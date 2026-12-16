@@ -107,6 +107,7 @@ struct MeshIn {
 }
 
 struct MeshOut {
+    @location(3) @interpolate(flat) id: u32,
     @builtin(position) pos: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -114,9 +115,10 @@ struct MeshOut {
 }
 
 @vertex
-fn vs_mesh(v: MeshIn) -> MeshOut {
+fn vs_mesh(v: MeshIn, @builtin(instance_index) id: u32) -> MeshOut {
     let world = object.model * vec4<f32>(v.pos, 1.0);
     var o: MeshOut;
+    o.id = id;
     o.pos = frame.view_proj * world;
     o.world = world.xyz;
     o.normal = (object.normal * vec4<f32>(v.normal, 0.0)).xyz;
@@ -289,3 +291,14 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     return vec4<f32>(mapped, base.a);
 }
 
+
+
+@fragment
+fn fs_pick(in: MeshOut) -> @location(0) u32 {
+    var alpha = object.color.a;
+    if object.material.z > 0.5 {
+        alpha *= textureSample(base_tex, base_sampler, in.uv).a;
+    }
+    if alpha < 0.004 { discard; }
+    return in.id;
+}

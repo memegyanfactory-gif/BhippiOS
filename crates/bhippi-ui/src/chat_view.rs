@@ -1857,6 +1857,18 @@ impl ChatView {
         &self.input
     }
 
+    /// Writes words at the caret of the message box, keeping what is there.
+    pub fn insert_text(&mut self, words: &str, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            let mut draft = input.draft().commit(words);
+            if !draft.text[draft.caret..].starts_with(char::is_whitespace) {
+                draft.text.insert(draft.caret, ' ');
+            }
+            draft.caret += 1;
+            input.set_draft(draft, cx);
+        });
+    }
+
     pub fn focus_input(&self, window: &mut Window, cx: &App) {
         window.focus(&self.input.focus_handle(cx));
     }

@@ -284,6 +284,7 @@ impl Library {
                 crate::library_built_in::pack(),
                 crate::library_built_in::sample_props(),
                 crate::library_built_in::surfaces(),
+                crate::library_built_in::humans(),
             ],
             refused: Vec::new(),
         };
@@ -348,6 +349,9 @@ impl Library {
                         8
                     } else if i.tags.iter().map(tag).any(|t| t == *w || t == one) {
                         5
+                    } else if p.id == "humans" && matches!(one, "male" | "man" | "men") {
+                        // Substrings also match female, woman, women and human.
+                        return None;
                     } else if name.contains(one) || i.id.contains(one) {
                         3
                     } else if i.tags.iter().map(tag).any(|t| t.contains(one)) {
@@ -451,17 +455,7 @@ fn import_item(
             .fix(format!("Use {}.", id_of(name))));
     }
     let folder = item.kind.folder();
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    for f in &item.files {
-        let file = f.rsplit('/').next().unwrap_or(f);
-        // Each keeps what comes after its name: chair.model.txt, chair.glb.
-        let rest = file
-            .strip_prefix(item.id.as_str())
-            .filter(|r| r.starts_with('.') || r.starts_with('-'))
-            .or_else(|| file.find('.').map(|at| &file[at..]))
-            .unwrap_or("");
-        files.push((format!("{folder}/{name}{rest}"), pack.read(f)?));
-    }
+    let mut files = target_files(pack, item, name)?;
     // A model given as its command lists only: its .glb is made here.
     let glb = format!("{folder}/{name}.glb");
     let makes_glb = item.kind == ItemKind::Model
@@ -504,6 +498,66 @@ fn import_item(
     }
     credit(root, pack, item, name)?;
     Ok(files.into_iter().map(|(f, _)| f).collect())
+}
+
+/// An item's file to place in a scene, and the files written for it, each
+/// with its text before (none when it is new).
+pub type ToPlace = (String, Vec<(String, Option<String>)>);
+
+/// Brings an item in to be placed in a scene. One that is in the project
+/// already, unchanged, is used again; a name taken by something else gets
+/// a number.
+pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace, EngineError> {
+    let (pack, item) = library.find(id)?;
+    let mut name = item.id.clone();
+    for n in 2..100 {
+        let files = match import_item(root, pack, item, &name, true) {
+            Ok(_) => {
+                let credits = std::fs::read_to_string(root.join("docs/credits.md")).ok();
+                let files = add(root, pack, item, &name)?;
+                let first = files.first().cloned().unwrap_or_default();
+                let mut written: Vec<_> = files.into_iter().map(|f| (f, None)).collect();
+                written.push(("docs/credits.md".into(), credits));
+                return Ok((first, written));
+            }
+            Err(e) if e.code == "file_exists" => target_files(pack, item, &name)?,
+            Err(e) => return Err(e),
+        };
+        let glb = format!("{}/{name}.glb", item.kind.folder());
+        let first = if item.kind == ItemKind::Model && root.join(&glb).is_file() {
+            Some(glb)
+        } else {
+            files.first().map(|(f, _)| f.clone())
+        };
+        let same =
+            files.iter().all(|(f, b)| std::fs::read(root.join(f)).is_ok_and(|now| now == *b));
+        if let Some(first) = first.filter(|f| same && root.join(f).is_file()) {
+            return Ok((first, Vec::new()));
+        }
+        name = format!("{}-{n}", item.id);
+    }
+    Err(EngineError::new("file_exists", id, "The project has too many copies of this."))
+}
+
+/// Where an item's own files go for `name`, with their bytes.
+fn target_files(
+    pack: &Loaded,
+    item: &Item,
+    name: &str,
+) -> Result<Vec<(String, Vec<u8>)>, EngineError> {
+    let folder = item.kind.folder();
+    let mut files = Vec::new();
+    for f in &item.files {
+        let file = f.rsplit('/').next().unwrap_or(f);
+        // Each keeps what comes after its name: chair.model.txt, chair.glb.
+        let rest = file
+            .strip_prefix(item.id.as_str())
+            .filter(|r| r.starts_with('.') || r.starts_with('-'))
+            .or_else(|| file.find('.').map(|at| &file[at..]))
+            .unwrap_or("");
+        files.push((format!("{folder}/{name}{rest}"), pack.read(f)?));
+    }
+    Ok(files)
 }
 
 /// Keeps who made what, and under which licence, in the project's docs.

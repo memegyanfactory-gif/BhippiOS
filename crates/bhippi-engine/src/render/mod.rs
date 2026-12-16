@@ -16,7 +16,9 @@
 pub mod components;
 pub mod math;
 pub mod probes;
+mod selection;
 pub mod shapes;
+pub use selection::Selection;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -221,7 +223,17 @@ struct Image {
     size: [u32; 2],
 }
 
+struct PickTarget {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    depth_texture: wgpu::Texture,
+    depth_buffer: wgpu::Buffer,
+    buffer: wgpu::Buffer,
+}
+
 struct Targets {
+    pick: Option<PickTarget>,
     size: (u32, u32),
     msaa: wgpu::TextureView,
     depth: wgpu::TextureView,
@@ -240,6 +252,10 @@ struct Dynamic {
 }
 
 pub struct GameRenderer {
+    pub selection: Option<Selection>,
+    pick_mesh: wgpu::RenderPipeline,
+    pick_blend: wgpu::RenderPipeline,
+    pick_quad: wgpu::RenderPipeline,
     device: wgpu::Device,
     queue: wgpu::Queue,
     frame_buf: wgpu::Buffer,
@@ -588,12 +604,20 @@ impl GameRenderer {
                 fragment: Some(wgpu::FragmentState {
                     module,
                     entry_point: Some(fs),
-                    targets: &[color(blend)],
+                    targets: &[if fs == "fs_pick" {
+                        Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::R32Uint,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })
+                    } else {
+                        color(blend)
+                    }],
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState { cull_mode: cull, ..Default::default() },
                 depth_stencil: Some(depth),
-                multisample: msaa,
+                multisample: if fs == "fs_pick" { Default::default() } else { msaa },
                 multiview_mask: None,
                 cache: None,
             })
@@ -630,6 +654,32 @@ impl GameRenderer {
             None,
             depth_state(false, wgpu::CompareFunction::Less),
             Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
+        let pick_mesh_pipeline = |cull| {
+            pipeline(
+                "editor mesh IDs",
+                &mesh_layout,
+                &game,
+                "vs_mesh",
+                "fs_pick",
+                &[Some(vertex_layout.clone())],
+                cull,
+                depth_state(true, wgpu::CompareFunction::Less),
+                None,
+            )
+        };
+        let pick_mesh = pick_mesh_pipeline(Some(wgpu::Face::Back));
+        let pick_blend = pick_mesh_pipeline(None);
+        let pick_quad = pipeline(
+            "editor sprite IDs",
+            &quad_layout,
+            &quad,
+            "vs_quad",
+            "fs_pick",
+            &[Some(quad_vertex_layout.clone())],
+            None,
+            depth_state(false, wgpu::CompareFunction::Always),
+            None,
         );
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -760,6 +810,10 @@ impl GameRenderer {
             grids: HashMap::new(),
             mesh,
             mesh_blend,
+            pick_mesh,
+            pick_blend,
+            pick_quad,
+            selection: None,
             depth,
             quad_blend,
             quad_add,
@@ -996,7 +1050,11 @@ impl GameRenderer {
     }
 
     fn targets(&mut self, w: u32, h: u32) -> &Targets {
-        if self.targets.as_ref().is_none_or(|t| t.size != (w, h)) {
+        if self
+            .targets
+            .as_ref()
+            .is_none_or(|t| t.size != (w, h) || t.pick.is_some() != self.selection.is_some())
+        {
             let make = |samples, format, usage| {
                 self.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("game target"),
@@ -1025,7 +1083,38 @@ impl GameRenderer {
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             });
+            let pick = self.selection.as_ref().map(|_| {
+                let texture = make(
+                    1,
+                    wgpu::TextureFormat::R32Uint,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                );
+                let depth = make(
+                    1,
+                    DEPTH,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                );
+                PickTarget {
+                    view: texture.create_view(&Default::default()),
+                    texture,
+                    depth: depth.create_view(&Default::default()),
+                    depth_texture: depth,
+                    depth_buffer: self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("editor depth readback"),
+                        size: u64::from(row) * u64::from(h),
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    }),
+                    buffer: self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("editor ID readback"),
+                        size: u64::from(row) * u64::from(h),
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    }),
+                }
+            });
             self.targets = Some(Targets {
+                pick,
                 size: (w, h),
                 msaa: msaa.create_view(&Default::default()),
                 depth: depth.create_view(&Default::default()),
@@ -1120,7 +1209,16 @@ impl GameRenderer {
             let fov = cam.fov.to_radians();
             (view, math::perspective(fov, aspect, cam.near, cam.far), eye, cam.near, cam.far, fov)
         };
+        let proj = self.selection.as_ref().map_or(proj, |s| math::mul(&s.projection(), &proj));
         let view_proj = math::mul(&proj, &view);
+        let picking = self.selection.is_some();
+        let mut pick_ids = Vec::new();
+        let mut register = |e| {
+            if picking {
+                pick_ids.push(world.stable_id(e));
+            }
+            pick_ids.len() as u32
+        };
 
         // ---- lights ----
         let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
@@ -1253,6 +1351,7 @@ impl GameRenderer {
 
         // ---- meshes ----
         struct Draw {
+            pick: u32,
             model: Option<String>,
             primitive: Option<Primitive>,
             part: usize,
@@ -1310,6 +1409,7 @@ impl GameRenderer {
                             }),
                         });
                         draws.push(Draw {
+                            pick: register(e),
                             model: Some(file.clone()),
                             primitive: None,
                             part: i,
@@ -1331,6 +1431,7 @@ impl GameRenderer {
                         emissive: [s.emissive[0], s.emissive[1], s.emissive[2], 0.0],
                     });
                     draws.push(Draw {
+                        pick: register(e),
                         model: None,
                         primitive: Some(p),
                         part: 0,
@@ -1392,6 +1493,7 @@ impl GameRenderer {
                     quads.push(QuadVertex { pos: corners[i], uv: uvs[i], color });
                 }
             };
+        let mut quad_ids = Vec::new();
         if two_d.is_some() {
             // Tilemaps under sprites, then sprites by draw order.
             let maps: Vec<(Entity, Tilemap)> =
@@ -1401,6 +1503,9 @@ impl GameRenderer {
                     continue;
                 }
                 let m = world.world_matrix(e);
+                if picking {
+                    quad_ids.push(register(e));
+                }
                 let first = quads.len() as u32;
                 let s = tm.tile_size;
                 for ([x, y], uv) in tm.draw_list() {
@@ -1430,6 +1535,9 @@ impl GameRenderer {
                     [x0, y0 + sh, 0.0],
                 ]
                 .map(|p| math::point(&m, p));
+                if picking {
+                    quad_ids.push(register(e));
+                }
                 let first = quads.len() as u32;
                 push_quad(&mut quads, c, s.uv(), math::linear4(s.tint));
                 batches.push((first, 6, Tex::Image(s.image.clone()), Kind::Overlay));
@@ -1625,40 +1733,59 @@ impl GameRenderer {
             }
         }
         let t = self.targets.as_ref().expect("made above");
-        {
+        for pick in std::iter::once(None).chain(t.pick.as_ref().map(Some)) {
             let resolve = t.resolve.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("game frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.msaa,
-                    resolve_target: Some(&resolve),
+                    view: pick.map_or(&t.msaa, |p| &p.view),
+                    resolve_target: pick.is_none().then_some(&resolve),
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear.unwrap_or(wgpu::Color::BLACK)),
-                        store: wgpu::StoreOp::Discard,
+                        load: wgpu::LoadOp::Clear(if pick.is_some() {
+                            wgpu::Color::TRANSPARENT
+                        } else {
+                            clear.unwrap_or(wgpu::Color::BLACK)
+                        }),
+                        store: if pick.is_some() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.depth,
+                    view: pick.map_or(&t.depth, |p| &p.depth),
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        store: if pick.is_some() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
             if two_d.is_none() {
-                pass.set_pipeline(&self.sky);
-                pass.set_bind_group(0, &self.frame_group, &[]);
-                pass.draw(0..3, 0..1);
+                if pick.is_none() {
+                    pass.set_pipeline(&self.sky);
+                    pass.set_bind_group(0, &self.frame_group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
                 let grid = baked.as_ref().and_then(|f| self.grids.get(f)?.as_ref());
                 let grid_group = grid.map_or(&self.no_grid, |g| &g.group);
                 for d in &draws {
                     let Some(part) = self.part_of(d.model.as_deref(), d.primitive, d.part) else {
                         continue;
                     };
-                    pass.set_pipeline(if d.blend { &self.mesh_blend } else { &self.mesh });
+                    pass.set_pipeline(match (pick.is_some(), d.blend) {
+                        (true, true) => &self.pick_blend,
+                        (true, false) => &self.pick_mesh,
+                        (false, true) => &self.mesh_blend,
+                        (false, false) => &self.mesh,
+                    });
                     pass.set_bind_group(0, &self.frame_group, &[]);
                     pass.set_bind_group(
                         1,
@@ -1676,7 +1803,8 @@ impl GameRenderer {
                     pass.set_bind_group(3, grid_group, &[]);
                     pass.set_vertex_buffer(0, part.vertices.slice(..));
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..part.count, 0, 0..1);
+                    let id = if pick.is_some() { d.pick } else { 0 };
+                    pass.draw_indexed(0..part.count, 0, id..id + 1);
                 }
             }
             if let Some(vb) = &quad_vb {
@@ -1699,7 +1827,19 @@ impl GameRenderer {
                         &self.quad_views.group,
                         &[(view_slot * self.quad_views.stride) as u32],
                     );
-                    for (first, n, tex, kind) in list.iter() {
+                    for (index, (first, n, tex, kind)) in list.iter().enumerate() {
+                        if pick.is_some() {
+                            if view_slot != 0 {
+                                break;
+                            }
+                            let Some(&id) = quad_ids.get(index) else {
+                                break;
+                            };
+                            pass.set_pipeline(&self.pick_quad);
+                            pass.set_bind_group(1, group(tex), &[]);
+                            pass.draw(*first..*first + *n, id..id + 1);
+                            continue;
+                        }
                         pass.set_pipeline(match kind {
                             Kind::Blend => &self.quad_blend,
                             Kind::Add => &self.quad_add,
@@ -1711,19 +1851,35 @@ impl GameRenderer {
                 }
             }
         }
-        encoder.copy_texture_to_buffer(
-            t.resolve.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &t.readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(t.row),
-                    rows_per_image: Some(h),
+        let want_depth = self.selection.as_ref().is_some_and(|s| s.want_depth);
+        let mut copy = |texture: &wgpu::Texture, buffer: &wgpu::Buffer| {
+            encoder.copy_texture_to_buffer(
+                texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(t.row),
+                        rows_per_image: Some(h),
+                    },
                 },
-            },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            )
+        };
+        copy(&t.resolve, &t.readback);
+        if let Some(p) = &t.pick {
+            copy(&p.texture, &p.buffer);
+            if want_depth {
+                copy(&p.depth_texture, &p.depth_buffer);
+            }
+        }
         self.queue.submit([encoder.finish()]);
+        if let Some(p) = &t.pick {
+            p.buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            if want_depth {
+                p.depth_buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            }
+        }
         let slice = t.readback.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
@@ -1736,6 +1892,34 @@ impl GameRenderer {
             }
         }
         t.readback.unmap();
+        if let (Some(p), Some(selection)) = (&t.pick, &mut self.selection) {
+            selection.view_proj = view_proj;
+            selection.width = w;
+            selection.ids = pick_ids;
+            selection.pixels.clear();
+            {
+                let data = p.buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
+                for row in data.chunks_exact(t.row as usize) {
+                    selection
+                        .pixels
+                        .extend_from_slice(bytemuck::cast_slice(&row[..w as usize * 4]));
+                }
+            }
+            p.buffer.unmap();
+            selection.depths.clear();
+            if want_depth {
+                {
+                    let data =
+                        p.depth_buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
+                    for row in data.chunks_exact(t.row as usize) {
+                        let row: &[f32] = bytemuck::cast_slice(&row[..w as usize * 4]);
+                        selection.depths.extend_from_slice(row);
+                    }
+                }
+                p.depth_buffer.unmap();
+            }
+            selection.outline(&mut bgra);
+        }
         Ok(Frame { width: w, height: h, bgra })
     }
 

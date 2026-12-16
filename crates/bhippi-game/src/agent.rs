@@ -499,7 +499,7 @@ impl GameTools {
             tool(
                 "scene_add_entity",
                 "Adds an entity to a scene with its components (see engine_docs). Checked before it is written.",
-                json!({ "file": s("The scene file"), "name": s("Lowercase, hyphenated"), "parent": s("The parent's name (optional)"), "components": { "type": "object" } }),
+                json!({ "file": s("The scene file"), "name": s("Lowercase, hyphenated"), "parent": s("The parent's name (optional)"), "prefab": s("prefabs/*.prefab.json: adds an instance of it (optional)"), "components": { "type": "object" } }),
                 &["file", "name"],
             ),
             tool(

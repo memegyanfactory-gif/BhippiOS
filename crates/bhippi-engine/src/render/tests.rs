@@ -457,3 +457,113 @@ fn a_full_glyph_atlas_starts_again_without_losing_this_frames_text() {
     let f = r.render(&w, &[], &[back, p], 160, 40).unwrap();
     assert!(bright(&f, [0, 0, 160, 40], 100.0) > 40, "the new text still draws");
 }
+
+#[test]
+fn editor_selects_front_mesh_frames_and_restores_play_pixels() {
+    let dir = project("scene-pick");
+    let Some(mut r) = renderer(&dir) else {
+        return;
+    };
+    let mut world = World::new();
+    camera(&mut world);
+    let front =
+        put(&mut world, "near", Transform { translation: [0., 1., 1.], ..Default::default() });
+    let back = put(&mut world, "far", Transform::default());
+    world.insert(front, MeshRenderer::default());
+    world.insert(back, MeshRenderer::default());
+    let draw = |r: &mut GameRenderer| r.render(&world, &[], &[], 161, 121).unwrap();
+    let play = draw(&mut r);
+    r.selection = Some(Selection::default());
+    assert_eq!(draw(&mut r).bgra, play.bgra);
+    let s = r.selection.as_mut().unwrap();
+    assert!(s.apply(Some([80, 60])));
+    assert_eq!(s.selected(), world.stable_id(front));
+    assert!(!s.apply(Some([161, 0])));
+    let outlined = draw(&mut r);
+    let amber =
+        |f: &Frame| f.bgra.as_chunks::<4>().0.iter().filter(|v| **v == [35, 185, 255, 255]).count();
+    assert!(amber(&outlined) > 0);
+    assert!(r.selection.as_mut().unwrap().apply(None));
+    assert!(amber(&draw(&mut r)) > amber(&outlined));
+    assert!(r.selection.as_mut().unwrap().apply(None));
+    let _ = r.render(&world, &[], &[], 123, 93).unwrap();
+    let s = r.selection.as_mut().unwrap();
+    assert!(!s.apply(Some([130, 60])));
+    assert!(s.apply(Some([0, 0])));
+    assert_eq!(s.selected(), None);
+    r.selection = None;
+    assert_eq!(draw(&mut r).bgra, play.bgra);
+}
+
+#[test]
+fn editor_picks_through_transparent_sprite_pixels() {
+    let dir = project("pick-sprites");
+    let Some(mut r) = renderer(&dir) else {
+        return;
+    };
+    let mut world = World::new();
+    let cam = put(&mut world, "camera", Transform::default());
+    world.insert(cam, Camera2d { view_height: 10.0, ..Default::default() });
+    let mut ids = Vec::new();
+    for (order, file) in [(0, "back.png"), (1, "front.png")] {
+        image::RgbaImage::from_fn(16, 16, |x, _| {
+            image::Rgba([255, 255, 255, if order == 1 && x < 8 { 0 } else { 255 }])
+        })
+        .save(dir.join(file))
+        .unwrap();
+        let e = put(&mut world, file, Transform::default());
+        world.insert(
+            e,
+            Sprite { image: file.into(), order, size: [8.0, 8.0], ..Default::default() },
+        );
+        ids.push(world.stable_id(e));
+    }
+    r.selection = Some(Selection::default());
+    r.render(&world, &[], &[], 100, 100).unwrap();
+    let s = r.selection.as_mut().unwrap();
+    for (i, x) in [25, 75].into_iter().enumerate() {
+        assert!(s.apply(Some([x, 50])));
+        assert_eq!(s.selected(), ids[i]);
+    }
+}
+
+/// G4-D11: what the editor's outline and picking cost per frame at 1080p.
+///   cargo test -p bhippi-engine --release --lib selection_costs -- --ignored --nocapture
+#[test]
+#[ignore = "timing: run in release with --ignored"]
+fn selection_costs_little_per_frame() {
+    let dir = project("select-time");
+    let Some(mut r) = renderer(&dir) else { return };
+    let mut world = World::new();
+    camera(&mut world);
+    for i in 0..200 {
+        let at = [(i % 20) as f32 - 10., (i / 20) as f32 * 0.5, -(i as f32) * 0.1];
+        let e = put(&mut world, "box", Transform { translation: at, ..Default::default() });
+        world.insert(e, MeshRenderer::default());
+    }
+    let near =
+        put(&mut world, "near", Transform { translation: [0., 1., 1.], ..Default::default() });
+    world.insert(near, MeshRenderer::default());
+    let mut time = |selection: Option<Selection>| {
+        r.selection = selection;
+        let mut ms: Vec<f64> = (0..130)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                r.render(&world, &[], &[], 1920, 1080).unwrap();
+                t.elapsed().as_secs_f64() * 1000.
+            })
+            .skip(10)
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        (ms[60], ms[114])
+    };
+    let play = time(None);
+    let off = time(Some(Selection::default()));
+    let mut chosen = Selection::default();
+    chosen.restore(world.stable_id(near).unwrap());
+    let on = time(Some(chosen));
+    eprintln!(
+        "1920x1080, 201 boxes, median and 95th percentile in ms: play {play:.2?}, editor {off:.2?}, selected {on:.2?}"
+    );
+    assert!(on.0 < 16.6, "the editor holds 60 fps with a selection");
+}

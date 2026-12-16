@@ -32,7 +32,7 @@ use super::{EngineError, Entity, Name, StableId, Transform, World, did_you_mean}
 /// The scene file version this engine writes and reads.
 pub const SCENE_VERSION: u64 = 1;
 const SCHEMA: &str = "https://bhippi.dev/schemas/scene.schema.json";
-const FIELDS: [&str; 4] = ["id", "parent", "name", "components"];
+const FIELDS: [&str; 6] = ["id", "parent", "name", "components", "prefab", "overrides"];
 
 /// A component scene files can hold. `check` refuses values that must not
 /// be saved or loaded (NaN positions, …), with a reason.
@@ -249,7 +249,7 @@ pub fn load_scene(text: &str, registry: &Registry, file: &str) -> Result<World, 
                     format!("Entities have no field '{key}'."),
                 )
                 .suggest(did_you_mean(key, FIELDS))
-                .fix("Use only id, parent, name and components."));
+                .fix("Use only id, parent, name, components, prefab and overrides."));
             }
         }
         let id = obj.get("id").and_then(Value::as_u64).unwrap_or(0);
@@ -282,7 +282,9 @@ pub fn load_scene(text: &str, registry: &Registry, file: &str) -> Result<World, 
                 None => return Err(EngineError::new("bad_value", place, "\"name\" must be text.")),
             }
         }
-        if let Some(comps) = obj.get("components") {
+        // An instance's values are parts of its prefab's, checked together
+        // once it is written out (`files::prefab`).
+        if let Some(comps) = obj.get("components").filter(|_| !obj.contains_key("prefab")) {
             let Some(comps) = comps.as_object() else {
                 return Err(EngineError::new(
                     "bad_value",

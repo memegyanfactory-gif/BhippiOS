@@ -13,6 +13,12 @@ macro_rules! files {
     };
 }
 files![
+    "base-human-female.model.txt",
+    "base-human-female.base.txt",
+    "base-human-female.png",
+    "base-human-male.model.txt",
+    "base-human-male.base.txt",
+    "base-human-male.png",
     "glacier-ceramic.png",
     "verdigris-copper.png",
     "volcanic-brass.png",
@@ -118,4 +124,11 @@ pub(crate) fn surfaces() -> Loaded {
     let pack = serde_json::from_str(include_str!("../library/surfaces.json"))
         .unwrap_or_else(|_| Pack::empty("Surface studies"));
     Loaded::built_in("surfaces", pack)
+}
+
+/// Male and female bodies to start a character on, from MakeHuman (CC0).
+pub(crate) fn humans() -> Loaded {
+    let pack = serde_json::from_str(include_str!("../library/humans.json"))
+        .unwrap_or_else(|_| Pack::empty("Base humans"));
+    Loaded::built_in("humans", pack)
 }

@@ -150,6 +150,8 @@ pub struct TextInput {
     /// image files (what Windows' screenshot tool leaves on the clipboard
     /// beside the picture) is handed over as the pictures, not typed.
     image_paste: bool,
+    /// Small text, for the dense fields of an inspector.
+    compact: bool,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -184,7 +186,13 @@ impl TextInput {
             blink_key: (0, 0),
             masked: false,
             image_paste: false,
+            compact: false,
         }
+    }
+
+    /// See the field.
+    pub fn set_compact(&mut self, compact: bool) {
+        self.compact = compact;
     }
 
     /// Offers `completion` after the text (or nothing). See the field.
@@ -924,8 +932,8 @@ impl Render for TextInput {
             .w_full()
             .cursor(if self.disabled { CursorStyle::Arrow } else { CursorStyle::IBeam })
             .font_family(FONT_UI)
-            .text_size(px(15.))
-            .line_height(px(22.))
+            .text_size(px(if self.compact { crate::theme::TEXT_META } else { 15. }))
+            .line_height(px(if self.compact { 18. } else { 22. }))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::delete_word_left))

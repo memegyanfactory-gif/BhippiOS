@@ -9,6 +9,7 @@ pub mod files;
 pub mod frames;
 pub mod hud;
 pub mod input;
+pub mod inspect;
 pub mod particles;
 pub mod physics;
 pub mod physics2d;

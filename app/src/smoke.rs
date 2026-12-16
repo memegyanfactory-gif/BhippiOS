@@ -82,7 +82,12 @@
 //!   Files pane on recipe graphs; `-window` after a name puts the pane in
 //!   its own window; see `workspace/picture_demo.rs`).
 //!   Load limit (engine plan G3.23): `load-card` (long work with Pause and
-//!   Stop), `pane-game-held` (a game held back, with its stats).
+//!   Stop), `pane-game-held` (a game held back, with its stats),
+//!   `pane-game-tree` (the scene tree), `pane-game-hud` (a selected HUD
+//!   widget; `-text` with its text open, `-phone` with the safe area),
+//!   `pane-game-prefab` (a prefab open for editing),
+//!   `pane-game-inspector` (the cube's fields; `-mesh` with the mesh list
+//!   open, `-error` with a refused value).
 //!   Model and Paint modes (engine plan G3.13): `model-block`, `paint-clay`.
 //!   Draw editor (engine plan G3.21): `draw-sprite`, `draw-tiles`,
 //!   `draw-ground`, `draw-shape`, `draw-damaged` (`-window` as above).
@@ -878,6 +883,12 @@ pub fn run(
                                 // `pane-game-*` (not `-empty`): a small 3D game to play.
                                 if show.starts_with("pane-game") && show != "pane-game-empty" {
                                     write_demo_game(&dir);
+                                    if ["tree", "hud", "prefab"]
+                                        .iter()
+                                        .any(|w| show.starts_with(&format!("pane-game-{w}")))
+                                    {
+                                        write_demo_parts(&dir);
+                                    }
                                 }
                             }
                             // `pane-code`: the Files pane on a Rust file, for syntax colours.
@@ -2799,6 +2810,36 @@ pub(crate) fn ws<R>(
         let workspace = shell.workspace().clone();
         workspace.update(cx, |w, cx| f(w, window, cx))
     })
+}
+
+/// A HUD and two lamps made from one prefab, for the editor's smoke keys.
+fn write_demo_parts(dir: &std::path::Path) {
+    for folder in ["ui", "prefabs"] {
+        let _ = std::fs::create_dir_all(dir.join(folder));
+    }
+    let _ = std::fs::write(
+        dir.join("ui/hud.ui.json"),
+        r#"{ "version": 1, "root": { "id": "hud", "kind": "panel", "anchor": "stretch", "children": [
+  { "id": "score", "kind": "text", "anchor": "top-left", "offset": [32, 120], "size": [180, 36], "text": "Score 120", "font_size": 28 },
+  { "id": "jump", "kind": "button", "anchor": "bottom-right", "offset": [32, 160], "size": [140, 56], "text": "Jump" } ] } }"#,
+    );
+    let _ = std::fs::write(
+        dir.join("prefabs/lamp.prefab.json"),
+        r#"{ "version": 1, "entities": [
+  { "id": 1, "name": "lamp", "components": { "transform": {}, "mesh": { "primitive": "cylinder", "surface": { "color": [0.2, 0.2, 0.22, 1] } } } },
+  { "id": 2, "parent": 1, "name": "bulb", "components": { "transform": { "translation": [0, 0.8, 0], "scale": [0.6, 0.6, 0.6] }, "mesh": { "primitive": "sphere", "surface": { "color": [1, 0.85, 0.4, 1] } } } }
+] }"#,
+    );
+    let scene = dir.join("scenes/main.scene.json");
+    let Ok(text) = std::fs::read_to_string(&scene) else { return };
+    let Some((all, _)) = text.rsplit_once("\n] }") else { return };
+    let lamp = |id: u32, x: f32| {
+        format!(
+            r#",
+  {{ "id": {id}, "name": "lamp-{id}", "prefab": "prefabs/lamp.prefab.json", "components": {{ "transform": {{ "translation": [{x}, 0.5, -1] }} }} }}"#
+        )
+    };
+    let _ = std::fs::write(&scene, format!("{all}{}{}\n] }}", lamp(6, -2.5), lamp(7, 3.5)));
 }
 
 /// A small 3D game for the Game pane's smoke keys: a floor, a red cube, a

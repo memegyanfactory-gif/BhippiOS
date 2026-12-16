@@ -75,7 +75,9 @@ pub(crate) fn walk(root: &Path) -> Vec<String> {
             let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
             // Hidden entries (.git, .gitignore, .bhippi, editor settings)
             // belong to tools around the game, not to it.
-            if name.starts_with('.') {
+            // GameBench exports a second copy of the game here. Only the
+            // root output directory is reserved. Nested assets still count.
+            if name.starts_with('.') || (is_dir && rel.as_os_str().is_empty() && name == "export") {
                 continue;
             }
             if is_dir {
@@ -345,7 +347,13 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
                     }
                 }
             }
-            FileKind::Scene | FileKind::Prefab | FileKind::Plan => {}
+            FileKind::Scene => {
+                let read = super::prefab::from_project(root);
+                if let Err(e) = super::prefab::load(&text, registry, path, &read) {
+                    errors.push(e);
+                }
+            }
+            FileKind::Prefab | FileKind::Plan => {}
         }
         for (pointer, target, what) in refs {
             let clean = target.split('#').next().unwrap_or(&target);

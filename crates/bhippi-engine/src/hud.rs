@@ -133,6 +133,32 @@ pub fn place(anchor: Anchor, offset: [f32; 2], size: [f32; 2], parent: [f32; 4])
     [x, y, size[0], size[1]]
 }
 
+/// The offset and size that keep a widget at `rect` when its anchor becomes
+/// `anchor`. A size of 0 (fit the content) stays 0, except for Stretch.
+pub fn reanchor(
+    anchor: Anchor,
+    rect: [f32; 4],
+    size: [f32; 2],
+    parent: [f32; 4],
+) -> ([f32; 2], [f32; 2]) {
+    if anchor == Anchor::Stretch {
+        let right = parent[0] + parent[2] - rect[0] - rect[2];
+        let bottom = parent[1] + parent[3] - rect[1] - rect[3];
+        return ([rect[0] - parent[0], rect[1] - parent[1]], [right, bottom]);
+    }
+    let at = place(anchor, [0.0; 2], [rect[2], rect[3]], parent);
+    let (dx, dy) = inward(anchor);
+    ([(rect[0] - at[0]) * dx, (rect[1] - at[1]) * dy], size)
+}
+
+/// Which way a positive offset moves a widget: 1 to the right and down, -1
+/// to the left and up (from right and bottom edges offsets point inward).
+pub fn inward(anchor: Anchor) -> (f32, f32) {
+    let right = matches!(anchor, Anchor::TopRight | Anchor::Right | Anchor::BottomRight);
+    let bottom = matches!(anchor, Anchor::BottomLeft | Anchor::Bottom | Anchor::BottomRight);
+    (if right { -1.0 } else { 1.0 }, if bottom { -1.0 } else { 1.0 })
+}
+
 fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
 }
@@ -140,6 +166,44 @@ fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
 impl Hud {
     pub fn new(file: UiFile) -> Self {
         Self { file, texts: HashMap::new(), hidden: HashMap::new(), pointer: None, down: None }
+    }
+
+    pub fn file(&self) -> &UiFile {
+        &self.file
+    }
+
+    /// Another version of the file (the editor changed it). What scripts
+    /// set stays, except the text of `edited`, which shows as written.
+    pub fn set_file(&mut self, file: UiFile, edited: Option<&str>) -> UiFile {
+        if let Some(id) = edited {
+            self.texts.remove(id);
+        }
+        std::mem::replace(&mut self.file, file)
+    }
+
+    pub fn node(&self, id: &str) -> Option<&UiNode> {
+        Self::find(&self.file.root, id)
+    }
+
+    /// The widget `id` sits in, or `None` for the root.
+    pub fn parent_of(&self, id: &str) -> Option<&UiNode> {
+        fn walk<'a>(n: &'a UiNode, id: &str) -> Option<&'a UiNode> {
+            if n.children.iter().any(|c| c.id == id) {
+                return Some(n);
+            }
+            n.children.iter().find_map(|c| walk(c, id))
+        }
+        walk(&self.file.root, id)
+    }
+
+    /// The topmost widget at `at` one can see: containers without a colour
+    /// let the click through.
+    pub fn pick(placed: &[Placed], at: [f32; 2]) -> Option<&Placed> {
+        placed.iter().rev().find(|p| {
+            inside(p.rect, at)
+                && !(p.kind == UiKind::Panel && p.color[3] <= 0.0)
+                && !(p.kind == UiKind::Text && p.text.as_deref().unwrap_or("").is_empty())
+        })
     }
 
     fn find<'a>(node: &'a UiNode, id: &str) -> Option<&'a UiNode> {
@@ -310,6 +374,33 @@ mod tests {
 
     fn rect(placed: &[Placed], id: &str) -> [f32; 4] {
         placed.iter().find(|p| p.id == id).unwrap().rect
+    }
+
+    #[test]
+    fn a_new_anchor_keeps_the_place() {
+        let h = hud();
+        let placed = h.layout([800.0, 600.0], &RoughMeasure);
+        let parent = [0.0, 0.0, 800.0, 600.0];
+        for anchor in [
+            Anchor::TopLeft,
+            Anchor::Top,
+            Anchor::TopRight,
+            Anchor::Left,
+            Anchor::Center,
+            Anchor::Right,
+            Anchor::BottomLeft,
+            Anchor::Bottom,
+            Anchor::BottomRight,
+            Anchor::Stretch,
+        ] {
+            let was = rect(&placed, "pause");
+            let (offset, size) = reanchor(anchor, was, [was[2], was[3]], parent);
+            assert_eq!(place(anchor, offset, size, parent), was, "{anchor:?}");
+        }
+        // The topmost visible widget, not the clear panel over everything.
+        assert_eq!(Hud::pick(&placed, [750.0, 20.0]).unwrap().id, "pause");
+        assert!(Hud::pick(&placed, [400.0, 500.0]).is_none());
+        assert_eq!(h.parent_of("health-fill").unwrap().id, "health");
     }
 
     #[test]

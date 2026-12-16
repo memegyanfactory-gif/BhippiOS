@@ -459,3 +459,29 @@ fn a_scan_is_lifted_onto_the_ground() {
     assert_eq!(doc["nodes"][2]["children"], json!([0, 1]));
     assert_eq!(doc["nodes"][2]["translation"], json!([0.0, 0.25, 0.0]));
 }
+
+/// G4-D7: placing again reuses the imported copy and credits it once; an
+/// edited copy is kept and the next one gets a number.
+#[test]
+fn placing_twice_imports_once_and_never_replaces_an_edited_copy() {
+    let d = Dir::new("place");
+    let library = Library::open(None, None);
+    let credits = || std::fs::read_to_string(d.0.join("docs/credits.md")).unwrap();
+    let (first, written) = add_to_place(&d.0, &library, "starter/chair").unwrap();
+    assert_eq!(first, "assets/models/chair.glb");
+    assert_eq!(written.last().unwrap(), &("docs/credits.md".to_string(), None));
+    let before = credits();
+    assert_eq!(before.matches("- chair: ").count(), 1);
+
+    let (again, written) = add_to_place(&d.0, &library, "starter/chair").unwrap();
+    assert_eq!((again, written.len()), (first, 0));
+    assert_eq!(credits(), before);
+
+    let mine = d.0.join("assets/models/chair.model.txt");
+    std::fs::write(&mine, "my own").unwrap();
+    let (next, written) = add_to_place(&d.0, &library, "starter/chair").unwrap();
+    assert_eq!(next, "assets/models/chair-2.glb");
+    assert_eq!(written.last().unwrap().1.as_deref(), Some(before.as_str()));
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own");
+    assert_eq!(add_to_place(&d.0, &library, "starter/nothing").unwrap_err().code, "unknown_item");
+}

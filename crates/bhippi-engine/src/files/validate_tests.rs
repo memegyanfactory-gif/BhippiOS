@@ -54,6 +54,19 @@ fn codes(r: &Report) -> Vec<(String, String)> {
 }
 
 #[test]
+fn exported_game_does_not_reenter_source_validation() {
+    let root = project("export");
+    write(&root, "export/demo/game.json", "second game's manifest");
+    write(&root, "export/demo/demo.exe", "binary");
+    let report = check(&root);
+    assert!(report.is_clean(), "{:?}", report.errors);
+    assert_eq!(report.files, 8);
+    write(&root, "assets/export/extra.png", "png");
+    assert_eq!(check(&root).files, 9);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_tidy_project_is_clean() {
     let root = project("clean");
     let r = check(&root);

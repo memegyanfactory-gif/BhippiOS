@@ -28,7 +28,9 @@ use bhippi_engine::input::DeviceEvent;
 use bhippi_engine::sim::state_hash;
 use bhippi_engine::world::{EngineError, Registry, load_scene, save_scene};
 
+mod editor;
 pub mod runtime;
+mod scene_edit;
 use runtime::Runtime;
 
 /// The open game: its runtime and what Stop restores.
@@ -38,6 +40,17 @@ struct Game {
     dimension: bhippi_engine::files::kinds::Dimension,
     actions: bhippi_engine::input::ActionMap,
     pristine: String,
+    source: String,
+    history: scene_edit::History,
+    /// `ui/hud.ui.json` as read or last saved.
+    hud_source: Option<String>,
+    /// The HUD to go back to when a drag ends.
+    hud_preview: Option<bhippi_engine::files::kinds::UiFile>,
+    selected: scene_edit::Focus,
+    /// The prefab open for editing.
+    open: Option<scene_edit::Open>,
+    scene_file: PathBuf,
+    preview: Option<(bhippi_engine::world::Entity, bhippi_engine::world::Transform)>,
     seed: u64,
     playing: bool,
     /// Input actions waiting for the next step.
@@ -59,6 +72,15 @@ struct Player {
     renderer: Option<bhippi_engine::render::GameRenderer>,
     size: (u32, u32),
     dirty: bool,
+    editing: bool,
+    pick_sequence: Option<u64>,
+    selection_visible: bool,
+    /// The picture last published.
+    published: Option<u64>,
+    /// The editor state last told to the host.
+    told: bhippi_engine::control::EditorState,
+    /// Where something is being placed.
+    placing: Option<[u32; 2]>,
     /// Keeps the drawing under the load limit.
     pace: Pace,
 }
@@ -134,7 +156,9 @@ impl Player {
 
     fn load(&mut self, project: &Path, seed: u64) -> Result<(), EngineError> {
         let report = validate_project(project, &self.registry, &Migrations::new());
-        if let Some(first) = report.errors.into_iter().next() {
+        // An asset nothing uses is untidy, not broken. Swapping a mesh in the
+        // inspector leaves the old file behind, and the game must still open.
+        if let Some(first) = report.errors.into_iter().find(|e| e.code != "unused_asset") {
             return Err(first);
         }
         let game_text = std::fs::read_to_string(project.join("game.json"))
@@ -144,7 +168,13 @@ impl Player {
         let scene_text = std::fs::read_to_string(project.join(&game.start_scene)).map_err(|e| {
             EngineError::new("read_failed", game.start_scene.clone(), e.to_string())
         })?;
-        let world = load_scene(&scene_text, &self.registry, &game.start_scene)?;
+        let read = bhippi_engine::files::prefab::from_project(project);
+        let world = bhippi_engine::files::prefab::load(
+            &scene_text,
+            &self.registry,
+            &game.start_scene,
+            &read,
+        )?;
         let pristine = save_scene(&world, &self.registry)?;
         let entities = world.len();
         let rt = Runtime::start(
@@ -161,12 +191,23 @@ impl Player {
             dimension: game.dimension,
             actions: game.actions,
             pristine,
+            source: scene_text,
+            history: Default::default(),
+            hud_source: std::fs::read_to_string(project.join(scene_edit::HUD)).ok(),
+            hud_preview: None,
+            selected: Default::default(),
+            open: None,
+            scene_file: project.join(&game.start_scene),
+            preview: None,
             seed,
             playing: false,
             inputs: Vec::new(),
             devices: Vec::new(),
             pointer: None,
         });
+        self.editing = self.mode == Mode::Editor;
+        self.pick_sequence = None;
+        self.placing = None;
         self.renderer = None; // a new project: its files load afresh
         self.dirty = true;
         self.emit(&Event::Loaded { name: game.name, scene: game.start_scene, entities });
@@ -206,9 +247,59 @@ impl Player {
     /// Handles one command; `false` means quit.
     fn handle(&mut self, command: Command) -> bool {
         let result: Result<(), EngineError> = (|| {
+            if matches!(
+                command,
+                Command::Play | Command::Step { .. } | Command::Stop | Command::ScenePick { .. }
+            ) && let Some(game) = self.game.as_mut()
+                && game.preview.take().is_some()
+            {
+                self.dirty = true;
+            }
+            if matches!(command, Command::Play | Command::Step { .. } | Command::Test { .. })
+                && let Some(game) = self.game.as_mut()
+            {
+                if let Some(s) = game.scope() {
+                    let why = "Save or cancel the open prefab before playing.";
+                    return Err(EngineError::new("scene_edit", s.path, why));
+                }
+                self.dirty |= game.end_hud_preview();
+                game.selected = Default::default();
+                self.placing = None;
+            }
+            let Some(command) = self.edit(command)? else { return Ok(()) };
             match command {
+                Command::SceneTransform { id, original, value, commit } => {
+                    if self.editing
+                        && self.game.as_ref().is_some_and(|g| g.selected.entity == Some(id))
+                    {
+                        self.dirty = true;
+                        let game = self.game.as_mut().ok_or_else(no_game)?;
+                        game.preview = None;
+                        if let Some(value) = value {
+                            game.edit_transform(&self.registry, id, original, value, commit)?;
+                        }
+                    }
+                }
                 Command::Load { project, seed } => self.load(&project, seed.unwrap_or(0))?,
+                Command::ScenePick { sequence, pixel } => self.pick(sequence, pixel),
+                // Taken by `edit` above.
+                Command::SceneHistory { .. }
+                | Command::SceneInspect { .. }
+                | Command::SceneFields { .. }
+                | Command::SceneTree
+                | Command::SceneSelect { .. }
+                | Command::SceneDuplicate { .. }
+                | Command::SceneDelete { .. }
+                | Command::PlacePreview { .. }
+                | Command::ScenePlace { .. }
+                | Command::HudInspect { .. }
+                | Command::HudFields { .. }
+                | Command::ScenePrefab { .. }
+                | Command::RemoveUnused { .. } => {}
                 Command::Play => {
+                    self.editing = false;
+                    self.pick_sequence = None;
+                    self.dirty = true;
                     self.game.as_mut().ok_or_else(no_game)?.playing = true;
                     let s = self.state()?;
                     self.emit(&s);
@@ -221,6 +312,9 @@ impl Player {
                     self.emit(&s);
                 }
                 Command::Step { frames } => {
+                    self.editing = false;
+                    self.pick_sequence = None;
+                    self.dirty = true;
                     self.step(frames)?;
                     let s = self.state()?;
                     self.emit(&s);
@@ -237,6 +331,10 @@ impl Player {
                         self.mode != Mode::Headless,
                     )?;
                     game.playing = false;
+                    game.hud_preview = None;
+                    game.selected = Default::default();
+                    self.editing = self.mode == Mode::Editor;
+                    self.pick_sequence = None;
                     game.inputs.clear();
                     game.devices.clear();
                     self.dirty = true;
@@ -358,7 +456,7 @@ impl Player {
             return;
         }
         self.pace.last_draw = Some(Instant::now());
-        let Some(game) = self.game.as_ref() else { return };
+        let Some(game) = self.game.as_mut() else { return };
         self.dirty = false;
         if self.renderer.is_none() {
             match bhippi_engine::render::GameRenderer::new(&game.project) {
@@ -373,14 +471,54 @@ impl Player {
             }
         }
         let renderer = self.renderer.as_mut().expect("made above");
+        self.pick_sequence = None;
+        if self.editing {
+            let s = renderer.selection.get_or_insert_with(Default::default);
+            s.want_depth = self.placing.is_some();
+            match game.selected.entity {
+                Some(id) => s.restore(id),
+                None if s.selected().is_some() => s.clear(),
+                None => {}
+            }
+        } else {
+            renderer.selection = None;
+        }
         let scale = if playing { self.pace.gpu.scale } else { 1.0 };
-        match game.rt.draw_scaled(renderer, self.size, scale) {
+        // A preview exists only for the duration of this draw. Physics,
+        // queries, scripts and Play always see the committed transform.
+        let preview =
+            game.preview.map(|(e, value)| (e, game.rt.sim.world.insert(e, value).flatten()));
+        let frame = game.rt.draw_scaled(renderer, self.size, scale);
+        let gizmo = renderer.selection.as_ref().and_then(|s| s.gizmo(&game.rt.sim.world));
+        if let Some((e, old)) = preview {
+            if let Some(t) = old {
+                game.rt.sim.world.insert(e, t);
+            } else {
+                game.rt.sim.world.remove::<bhippi_engine::world::Transform>(e);
+            }
+        }
+        let (can_undo, can_redo) = game.available();
+        match frame {
             Ok(f) => {
                 if let Some(w) = self.frames.as_mut() {
-                    let _ = w.write(f.width, f.height, &f.bgra);
+                    let published = w.write(f.width, f.height, &f.bgra).ok();
+                    self.published = published;
+                    if self.editing {
+                        self.pick_sequence = published;
+                        if published.is_some()
+                            && (gizmo.is_some() || self.selection_visible || can_undo || can_redo)
+                        {
+                            self.selection_visible = gizmo.is_some();
+                            self.emit(&Event::SceneSelection { gizmo, can_undo, can_redo });
+                        }
+                    }
                 }
             }
             Err(e) => self.error(EngineError::new("render_failed", "", e)),
+        }
+        self.tell_state();
+        if let Some(pixel) = self.placing {
+            self.place_point(pixel);
         }
         let problems = std::mem::take(&mut self.renderer.as_mut().expect("made above").errors);
         for text in problems {
@@ -452,6 +590,12 @@ pub fn run(args: Vec<String>) {
         renderer: None,
         size: (1280, 720),
         dirty: false,
+        editing: false,
+        pick_sequence: None,
+        selection_visible: false,
+        published: None,
+        told: Default::default(),
+        placing: None,
         pace: Pace::new(),
     };
     player.emit(&Event::Ready { version: env!("CARGO_PKG_VERSION").into(), mode: player.mode });
@@ -507,7 +651,6 @@ pub fn run(args: Vec<String>) {
         if let Some(event) = player.pace.read(playing && player.frames.is_some()) {
             player.emit(&event);
         }
-        player.draw();
         match next {
             Some(Some(line)) if line.trim().is_empty() => {}
             Some(Some(line)) => match serde_json::from_str::<Command>(&line) {
@@ -526,5 +669,8 @@ pub fn run(args: Vec<String>) {
             // Nothing arrived while playing: time moved on, keep going.
             None => {}
         }
+        // Stopped editors block on recv() until the next command. Publish
+        // the result of this command before waiting for another one.
+        player.draw();
     }
 }

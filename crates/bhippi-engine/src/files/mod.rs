@@ -14,6 +14,7 @@
 //! | `plan.json` | [`FileKind::Plan`] |
 
 pub mod kinds;
+pub mod prefab;
 pub mod validate;
 
 use schemars::generate::SchemaSettings;
@@ -136,6 +137,12 @@ fn scene_schema(kind: FileKind, registry: &Registry) -> Value {
             "additionalProperties": false
         }),
     );
+    if kind == FileKind::Scene {
+        // What a prefab instance says (see `prefab`).
+        let own = &mut defs["Entity"]["properties"];
+        own["prefab"] = json!({ "type": "string", "description": "An instance of this prefabs/*.prefab.json; components then hold only what differs on its root." });
+        own["overrides"] = json!({ "type": "object", "description": "What differs on the prefab's other entities: their id in the prefab to components." });
+    }
     let mut entities = json!({ "type": "array", "items": { "$ref": "#/$defs/Entity" } });
     if kind == FileKind::Prefab {
         entities["minItems"] = json!(1);

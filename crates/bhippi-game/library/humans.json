@@ -1,0 +1,61 @@
+{
+  "format": "bhippi-pack",
+  "version": 1,
+  "name": "Base humans",
+  "licence": "CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/",
+  "source": "MakeHuman https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data",
+  "items": [
+    {
+      "id": "base-human-female",
+      "name": "Base human female",
+      "kind": "model",
+      "tags": [
+        "human",
+        "character",
+        "body",
+        "person",
+        "base-mesh",
+        "female",
+        "woman",
+        "women"
+      ],
+      "files": [
+        "base-human-female.model.txt",
+        "base-human-female.base.txt"
+      ],
+      "thumbnail": "base-human-female.png",
+      "triangles": 27036,
+      "size_m": [
+        1.0258,
+        1.68,
+        0.4051
+      ]
+    },
+    {
+      "id": "base-human-male",
+      "name": "Base human male",
+      "kind": "model",
+      "tags": [
+        "human",
+        "character",
+        "body",
+        "person",
+        "base-mesh",
+        "male",
+        "man",
+        "men"
+      ],
+      "files": [
+        "base-human-male.model.txt",
+        "base-human-male.base.txt"
+      ],
+      "thumbnail": "base-human-male.png",
+      "triangles": 27036,
+      "size_m": [
+        1.1781,
+        1.8,
+        0.4964
+      ]
+    }
+  ]
+}

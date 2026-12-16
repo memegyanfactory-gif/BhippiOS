@@ -179,7 +179,8 @@ pub(crate) fn lighting(
     let path = crate::agent::inside(root, file)?;
     let bad = |e: String| EngineError::new("lighting", file, e);
     let text = std::fs::read_to_string(&path).map_err(|e| bad(e.to_string()))?;
-    let world = bhippi_engine::world::load_scene(&text, &bhippi_engine::registry(), file)?;
+    let read = bhippi_engine::files::prefab::from_project(root);
+    let world = bhippi_engine::files::prefab::load(&text, &bhippi_engine::registry(), file, &read)?;
     let doc: Value = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
     let mut envs = doc["entities"]
         .as_array()
@@ -271,6 +272,10 @@ pub fn place_model(root: &Path, model: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
+fn entities_have_prefabs(doc: &Value) -> bool {
+    doc["entities"].as_array().is_some_and(|l| l.iter().any(|e| !e["prefab"].is_null()))
+}
+
 /// Applies one tool's edit to the scene at `path`; returns the entity count.
 pub fn edit_scene(
     root: &Path,
@@ -309,6 +314,10 @@ pub fn edit_scene(
                 .unwrap_or(0)
                 + 1;
             let mut e = json!({ "id": id, "name": name, "components": args.get("components").cloned().unwrap_or(json!({})) });
+            let prefab = arg("prefab");
+            if !prefab.is_empty() {
+                e["prefab"] = json!(prefab);
+            }
             let parent = arg("parent");
             if !parent.is_empty() {
                 let p = find(entities, &parent).ok_or_else(|| not_found(&parent, entities))?;
@@ -368,8 +377,15 @@ pub fn edit_scene(
     crate::rounds::check_scene(root, &doc)?;
     // Checked with the engine's own loader; saved in its canonical form.
     let registry = bhippi_engine::registry();
-    let world = load_scene(&doc.to_string(), &registry, file)?;
-    let out = save_scene(&world, &registry)?;
+    let read = bhippi_engine::files::prefab::from_project(root);
+    let world = bhippi_engine::files::prefab::load(&doc.to_string(), &registry, file, &read)?;
+    // The canonical form writes instances out; a scene that has some keeps
+    // them, so it stays tied to its prefabs.
+    let out = if entities_have_prefabs(&doc) {
+        serde_json::to_string_pretty(&doc).expect("scene JSON") + "\n"
+    } else {
+        save_scene(&world, &registry)?
+    };
     std::fs::write(path, out).map_err(|e| EngineError::new("write_failed", file, e.to_string()))?;
     Ok(count)
 }

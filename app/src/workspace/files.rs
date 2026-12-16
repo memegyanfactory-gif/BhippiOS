@@ -1032,8 +1032,16 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         };
         let path = row.path.clone();
         let is_dir = row.is_dir;
+        // Models, pictures and prefabs can be put in the game's scene.
+        let drag = self
+            .browser
+            .dir
+            .clone()
+            .filter(|_| !is_dir && super::game_pane::can_place(&path))
+            .map(|root| super::game_pane::FileDrag { root, path: path.clone() });
         div()
             .id(("tree-row", ix))
+            .when_some(drag, |d, drag| d.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone())))
             .flex()
             .flex_none()
             .items_center()

@@ -13,6 +13,12 @@
 //! game runs or a picture is still on its way; a stopped or paused game
 //! costs nothing.
 
+mod gizmo;
+mod hud;
+mod inspector;
+mod placing;
+mod scene;
+
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -34,6 +40,10 @@ use gpui::{
 };
 
 use super::studio::{StudioClosed, StudioView};
+pub(super) use placing::{FileDrag, can_place, drag_card};
+
+/// The project's HUD file.
+const HUD: &str = "ui/hud.ui.json";
 
 /// Where the viewport was last laid out, and the window's scale.
 type Placed = Rc<Cell<Option<(Bounds<Pixels>, f32)>>>;
@@ -44,6 +54,8 @@ const MAX_FRAME: (u32, u32) = (3840, 2160);
 const CONSOLE_LINES: usize = 200;
 /// After the last change, frames are still looked for this long.
 const SETTLE: Duration = Duration::from_millis(500);
+/// An edit may have to load a model before its picture comes.
+const SLOW: Duration = Duration::from_secs(15);
 
 /// The shape the viewport takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +114,8 @@ enum Run {
 /// An open panel from More.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
+    Scene,
+    Inspector,
     Plan,
     Library,
     Console,
@@ -114,8 +128,6 @@ pub struct GamePane {
     /// The smoke run asked for the editor before the folder was known:
     /// whether it goes on to Paint.
     studio_when_ready: Option<bool>,
-    /// A model was placed while the game played.
-    scene_changed: bool,
     focus: FocusHandle,
     folder: Option<PathBuf>,
     run: Run,
@@ -123,6 +135,14 @@ pub struct GamePane {
     frames_name: String,
     reader: Option<FrameReader>,
     frame: Option<Arc<RenderImage>>,
+    displayed: Option<(u64, u32, u32)>,
+    tools: gizmo::Tools,
+    inspector: inspector::Inspector,
+    scene: scene::Scene,
+    hud: hud::HudTools,
+    placing: Option<placing::Placing>,
+    /// Where the side panel is: nothing is placed through it.
+    panel: Rc<Cell<Option<Bounds<Pixels>>>>,
     stale: Vec<Arc<RenderImage>>,
     area: Placed,
     /// The frame size last sent to the player.
@@ -165,7 +185,6 @@ impl GamePane {
         Self {
             studio: None,
             studio_when_ready: None,
-            scene_changed: false,
             focus: cx.focus_handle(),
             folder: None,
             run: Run::NoGame,
@@ -173,6 +192,13 @@ impl GamePane {
             frames_name: format!("Local\\bhippi-frames-{}-{n}", std::process::id()),
             reader: None,
             frame: None,
+            displayed: None,
+            tools: Default::default(),
+            inspector: Default::default(),
+            scene: Default::default(),
+            hud: Default::default(),
+            placing: None,
+            panel: Default::default(),
             stale: Vec::new(),
             area: Rc::new(Cell::new(None)),
             sent_size: None,
@@ -248,7 +274,7 @@ impl GamePane {
         if let Some(id) = chosen {
             panel.update(cx, |p, cx| p.choose(&id, cx));
         }
-        cx.subscribe(&panel, |this, _, _: &super::game_library::Placed, cx| this.scene_placed(cx))
+        cx.subscribe(&panel, |this, _, e: &super::game_library::Imported, cx| this.imported(e, cx))
             .detach();
         self.library = Some(panel);
     }
@@ -258,6 +284,10 @@ impl GamePane {
             h.quit();
         }
         self.reader = None;
+        self.displayed = None;
+        self.tools = Default::default();
+        self.reset_inspector();
+        self.reset_scene();
         self.sent_size = None;
         self.ticking = false;
         self.loaded = false;
@@ -300,6 +330,26 @@ impl GamePane {
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        if matches!(
+            command,
+            Command::Load { .. } | Command::Play | Command::Step { .. } | Command::Stop
+        ) {
+            self.tools = Default::default();
+            self.reset_inspector();
+            self.reset_scene();
+        }
+        if matches!(
+            command,
+            Command::ScenePlace { .. }
+                | Command::SceneFields { .. }
+                | Command::SceneHistory { .. }
+                | Command::ScenePrefab { .. }
+                | Command::RemoveUnused { .. }
+                | Command::PlacePreview { pixel: Some(_) }
+        ) {
+            // Until its picture, its answer or an error is here.
+            self.awake_until = Instant::now() + SLOW;
+        }
         if let Some(h) = self.host.as_mut()
             && let Err(e) = h.send(command)
         {
@@ -309,6 +359,9 @@ impl GamePane {
     }
 
     fn play(&mut self, cx: &mut Context<Self>) {
+        if self.prefab_blocks_play(cx) {
+            return;
+        }
         if self.start(cx) {
             self.send(Command::Play, cx);
             self.run = Run::Playing;
@@ -331,27 +384,7 @@ impl GamePane {
     fn stop(&mut self, cx: &mut Context<Self>) {
         self.send(Command::Stop, cx);
         self.run = Run::Stopped;
-        if std::mem::take(&mut self.scene_changed) {
-            self.load_again(cx);
-        }
-    }
-
-    /// The scene file changed: the player has its own copy, and takes the
-    /// new one, after the game when one is on.
-    fn scene_placed(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.run, Run::Playing | Run::Paused) {
-            self.scene_changed = true;
-        } else {
-            self.load_again(cx);
-        }
-    }
-
-    fn load_again(&mut self, cx: &mut Context<Self>) {
-        if let Some(project) = self.game_root().map(Path::to_path_buf)
-            && self.host.is_some()
-        {
-            self.send(Command::Load { project, seed: None }, cx);
-        }
+        self.ask_tree(cx);
     }
 
     fn focus_viewport_soon(&mut self, cx: &mut Context<Self>) {
@@ -365,7 +398,7 @@ impl GamePane {
 
     /// Keep reading events and frames for a while (or while playing).
     fn wake(&mut self, cx: &mut Context<Self>) {
-        self.awake_until = Instant::now() + SETTLE;
+        self.awake_until = self.awake_until.max(Instant::now() + SETTLE);
         cx.notify();
         if self.ticking {
             return;
@@ -391,13 +424,35 @@ impl GamePane {
         let mut changed = false;
         while let Some(event) = self.host.as_mut().and_then(|h| h.recv(Duration::ZERO)) {
             changed = true;
+            if matches!(event, Event::Error { .. } | Event::PlacePoint { .. }) {
+                self.awake_until = Instant::now() + SETTLE;
+            }
             match event {
+                Event::SceneSelection { gizmo, can_undo, can_redo } if self.run == Run::Stopped => {
+                    self.tools.can_undo = can_undo;
+                    self.tools.can_redo = can_redo;
+                    self.selection_changed(gizmo, cx)
+                }
+                Event::SceneDetails { details }
+                    if matches!(self.run, Run::Stopped | Run::Paused) =>
+                {
+                    self.inspected(details, cx)
+                }
+                Event::SceneTree { rows, widgets } => self.tree_came(rows, widgets, cx),
+                Event::EditorState { state } if self.run != Run::Playing => {
+                    self.state_came(*state, cx)
+                }
+                Event::PlacePoint { position, at } => self.place_came(position, at, cx),
+                Event::Unused { files } => self.unused_came(files, cx),
                 Event::Loaded { name, .. } => {
+                    self.tools = Default::default();
+                    self.reset_inspector();
                     self.loaded = true;
                     self.name = name;
                     if self.run == Run::Starting {
                         self.run = Run::Stopped;
                     }
+                    self.scene_loaded(cx);
                 }
                 Event::State { frame, .. } => self.game_frame = frame,
                 Event::Stopped { .. } => self.game_frame = 0,
@@ -406,6 +461,11 @@ impl GamePane {
                     self.held = held.then_some((cap, scale, limit));
                 }
                 Event::Error { error } => {
+                    if error.code == "scene_edit"
+                        || (error.code == "scene_field" && !self.field_refused(&error, cx))
+                    {
+                        self.tools.error = Some(error.message.clone());
+                    }
                     self.log(format!("{}: {}", error.code, error.message));
                     if !self.loaded && error.code != "no_game" {
                         // The project did not load: say why instead of an empty picture.
@@ -436,10 +496,16 @@ impl GamePane {
         if let Some(f) = self.reader.as_mut().and_then(FrameReader::read)
             && let Some(buf) = image::RgbaImage::from_raw(f.width, f.height, f.bgra)
         {
+            if self.sent_size == Some((f.width, f.height)) {
+                self.awake_until = Instant::now() + SETTLE;
+            }
+            self.displayed = Some((f.sequence, f.width, f.height));
             let picture = Arc::new(RenderImage::new(vec![image::Frame::new(buf)]));
             self.stale.extend(self.frame.replace(picture));
             self.shown_frames += 1;
             changed = true;
+            self.inspector_demo(cx);
+            self.hud_shown(cx);
         }
         let now = Instant::now();
         let elapsed = now - self.fps_mark.0;
@@ -472,37 +538,88 @@ impl GamePane {
         Some((Bounds::new(origin, gpui::size(px(vw), px(vh))), scale))
     }
 
-    fn send_size(&mut self) {
-        let Some((b, scale)) = self.viewport() else { return };
-        let size = (
+    fn frame_size(b: Bounds<Pixels>, scale: f32) -> (u32, u32) {
+        (
             ((f32::from(b.size.width) * scale).round() as u32).clamp(1, MAX_FRAME.0),
             ((f32::from(b.size.height) * scale).round() as u32).clamp(1, MAX_FRAME.1),
-        );
+        )
+    }
+
+    fn send_size(&mut self) {
+        let Some((b, scale)) = self.viewport() else { return };
+        let size = Self::frame_size(b, scale);
         if self.sent_size != Some(size)
             && let Some(h) = self.host.as_mut()
         {
             let _ = h.send(Command::Resize { width: size.0, height: size.1 });
             self.sent_size = Some(size);
+            // A cold renderer can take longer than the usual settle window.
+            self.awake_until = Instant::now() + SLOW;
         }
     }
 
-    /// A pointer position in frame pixels, when it is over the viewport.
-    fn to_frame(&self, at: gpui::Point<Pixels>) -> Option<(f32, f32)> {
-        let (b, scale) = self.viewport()?;
-        b.contains(&at)
-            .then(|| (f32::from(at.x - b.origin.x) * scale, f32::from(at.y - b.origin.y) * scale))
+    /// Map logical pointer positions to the centred native-pixel image.
+    /// During resize an older image can still be visible. Wait for the
+    /// matching frame before accepting a scene pick.
+    fn to_frame(
+        (b, scale): (Bounds<Pixels>, f32),
+        at: gpui::Point<Pixels>,
+        scene: Option<(u32, u32)>,
+    ) -> Option<(f32, f32)> {
+        if !b.contains(&at) {
+            return None;
+        }
+        let x = f32::from(at.x - b.origin.x) * scale;
+        let y = f32::from(at.y - b.origin.y) * scale;
+        let Some((w, h)) = scene else {
+            return Some((x, y));
+        };
+        let width = f32::from(b.size.width) * scale;
+        let height = f32::from(b.size.height) * scale;
+        if Self::frame_size(b, scale) != (w, h) {
+            return None;
+        }
+        let x = x - (width - w as f32) * 0.5;
+        let y = y - (height - h as f32) * 0.5;
+        (x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32).then_some((x, y))
     }
 
     fn pointer(&mut self, at: gpui::Point<Pixels>, down: Option<bool>, cx: &mut Context<Self>) {
-        if !matches!(self.run, Run::Playing | Run::Paused) {
+        if !self.standalone && matches!(self.run, Run::Stopped | Run::Paused) {
+            if down == Some(true) {
+                self.pick_at(at, cx);
+            }
             return;
         }
-        if let Some((x, y)) = self.to_frame(at) {
+        if self.run != Run::Playing {
+            return;
+        }
+        if let Some((x, y)) = self.viewport().and_then(|v| Self::to_frame(v, at, None)) {
             self.send(Command::Pointer { x, y, down }, cx);
         }
     }
 
+    /// Selects what the picture shows there: in a paused game only the HUD.
+    fn pick_at(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some((sequence, w, h)) = self.displayed
+            && self.sent_size == Some((w, h))
+            && let Some(viewport) = self.viewport()
+            && let Some((x, y)) = Self::to_frame(viewport, at, Some((w, h)))
+        {
+            self.send(Command::ScenePick { sequence, pixel: Some([x as u32, y as u32]) }, cx);
+        }
+    }
+
     fn key(&mut self, key: &str, down: bool, cx: &mut Context<Self>) {
+        if self.run == Run::Stopped
+            && down
+            && key.eq_ignore_ascii_case("f")
+            && !self.standalone
+            && let Some((sequence, w, h)) = self.displayed
+            && self.sent_size == Some((w, h))
+        {
+            self.send(Command::ScenePick { sequence, pixel: None }, cx);
+        }
         if self.run != Run::Playing {
             return;
         }
@@ -575,6 +692,17 @@ impl GamePane {
             }
             "device" => self.device = Device::PhonePortrait,
             "more" => self.more_menu = true,
+            "tree" => self.demo_scene("tree", cx),
+            "hud" => self.demo_scene("hud", cx),
+            "hud-text" => self.demo_scene("hud-text", cx),
+            "hud-phone" => {
+                self.device = Device::PhonePortrait;
+                self.demo_scene("hud", cx);
+            }
+            "prefab" => self.demo_scene("prefab", cx),
+            "inspector" => self.demo_inspector("", cx),
+            "inspector-mesh" => self.demo_inspector("mesh", cx),
+            "inspector-error" => self.demo_inspector("error", cx),
             "plan" => {
                 self.side = Some(Side::Plan);
                 self.reload_plan();
@@ -777,6 +905,7 @@ impl GamePane {
             _ => {
                 row = row.child(
                     button("game-play", Icon::Play, false, theme)
+                        .when(self.scene.state.scope.is_some(), |b| b.opacity(0.38))
                         .tooltip(bhippi_ui::kit::tooltip(if self.run == Run::Paused {
                             "Resume"
                         } else {
@@ -851,9 +980,13 @@ impl GamePane {
                         this.side = if this.side == Some(side) { None } else { Some(side) };
                         this.more_menu = false;
                         this.library = None;
+                        if this.side == Some(Side::Inspector) {
+                            this.open_inspector(cx);
+                        }
                         if this.side == Some(Side::Library) {
                             this.open_library(cx);
                         }
+                        this.ask_tree(cx);
                         if this.side == Some(Side::Plan) {
                             this.reload_plan();
                             this.watch_plan(cx);
@@ -869,6 +1002,8 @@ impl GamePane {
                     .flex_col()
                     .p(px(SPACE_XS))
                     .min_w(px(180.))
+                    .child(row("game-scene", Icon::Layers, "Scene", Side::Scene, cx))
+                    .child(row("game-inspector", Icon::List, "Inspector", Side::Inspector, cx))
                     .child(row("game-plan", Icon::ListTodo, "Plan", Side::Plan, cx))
                     .child(row("game-library", Icon::Cube, "Library", Side::Library, cx))
                     .child(row("game-console", Icon::Terminal, "Console", Side::Console, cx))
@@ -904,11 +1039,33 @@ impl GamePane {
         )
     }
 
-    fn side_panel(&self, side: Side, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn side_panel(
+        &self,
+        side: Side,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         // The library is tall, but stays inside a short pane.
-        let pane = self.area.get().map_or(600., |(b, _)| f32::from(b.size.height));
-        let room = (pane - 64.).clamp(240., 560.);
+        let (across, pane) = self
+            .area
+            .get()
+            .map_or((600., 600.), |(b, _)| (f32::from(b.size.width), f32::from(b.size.height)));
+        // The inspector leaves the strip and the tools at the bottom free.
+        let below = if matches!(side, Side::Inspector | Side::Scene) { 164. } else { 64. };
+        let mut room = (pane - below).clamp(240., 560.);
+        if self.crowded() {
+            room -= 60. * self.messages(theme, cx).len() as f32;
+        }
+        if side == Side::Scene {
+            // A narrow pane keeps some of the picture in sight.
+            let most = if across < 620. { pane * 0.5 } else { room };
+            room = self.tree_height().min(most).min(room);
+        }
+        let wide = if side == Side::Library { 324. } else { 300. };
         let (title, glyph) = match side {
+            Side::Scene => ("Scene", Icon::Layers),
+            Side::Inspector => ("Inspector", Icon::List),
             Side::Plan => ("Plan", Icon::ListTodo),
             Side::Library => ("Library", Icon::Cube),
             Side::Console => ("Console", Icon::Terminal),
@@ -934,6 +1091,8 @@ impl GamePane {
                     })),
             );
         let body = match side {
+            Side::Scene => self.scene_body(theme, window, cx),
+            Side::Inspector => self.inspector_body(theme, window, cx),
             Side::Plan => self.plan_body(theme, cx),
             Side::Library => div()
                 .flex_1()
@@ -1005,14 +1164,22 @@ impl GamePane {
                     .into_any_element()
             }
         };
+        // Short when there is nothing to list.
+        let inspecting =
+            side == Side::Scene || (side == Side::Inspector && self.inspector.name().is_some());
+        let panel = self.panel.clone();
         own_presses(
             card(theme)
                 .id("game-side")
-                .w(px(if side == Side::Library { 324. } else { 300. }))
+                .w(px(f32::min(wide, across - 2. * SPACE_SM)))
                 .max_h(px(420.))
-                .when(side == Side::Library, |d| d.h(px(room)).max_h(px(room)))
+                .when(side == Side::Library || inspecting, |d| d.h(px(room)).max_h(px(room)))
                 .flex()
                 .flex_col()
+                .relative()
+                .child(
+                    canvas(move |b, _, _| panel.set(Some(b)), |_, _, _, _| ()).absolute().inset_0(),
+                )
                 .child(header)
                 .child(body),
         )
@@ -1355,6 +1522,17 @@ impl Render for GamePane {
             Run::Failed(m) => return root.child(self.failed(&m, &theme, cx)).into_any_element(),
             _ => {}
         }
+        if self.run == Run::Stopped && self.host.is_none() && !self.standalone {
+            self.start(cx);
+        }
+        if self.side == Some(Side::Inspector) {
+            self.fill_boxes(window, cx);
+        }
+        self.open_text(window, cx);
+        // A drag let go outside the pane says nothing: it is simply over.
+        if !cx.has_active_drag() && self.placing.as_ref().is_some_and(|p| !p.is_dropped()) {
+            self.end_placing(cx);
+        }
         let area = self.area.clone();
         let picture = self.frame.clone();
         let device = self.device;
@@ -1362,16 +1540,38 @@ impl Render for GamePane {
         let waiting = picture.is_none();
         let stage = div()
             .id("game-stage")
-            .on_drop(cx.listener(|this, drag: &super::game_library::LibraryDrag, _, cx| {
-                if let Some(panel) = &this.library {
-                    panel.update(cx, |panel, cx| panel.add(drag.0.clone(), true, cx));
-                }
+            .on_drag_move(cx.listener(|this, e, _, cx| this.library_dragged(e, cx)))
+            .on_drag_move(cx.listener(|this, e, _, cx| this.file_dragged(e, cx)))
+            .on_drop(cx.listener(|this, _: &super::game_library::LibraryDrag, _, cx| {
+                this.dropped(cx);
             }))
+            .on_drop(cx.listener(|this, _: &FileDrag, _, cx| this.dropped(cx)))
             .track_focus(&self.focus)
             .absolute()
             .inset_0()
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if !e.is_held {
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if !e.is_held && this.focus.is_focused(window) {
+                    if this.run == Run::Stopped && this.history_shortcut(e, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if this.scene_key(e, cx)
+                        || (e.keystroke.key == "escape" && this.cancel_hud_drag(cx))
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if this.run == Run::Stopped
+                        && (e.keystroke.modifiers.control
+                            || e.keystroke.modifiers.alt
+                            || e.keystroke.modifiers.platform)
+                    {
+                        return;
+                    }
+                    if this.transform_key(&e.keystroke.key, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     this.key(&e.keystroke.key, true, cx);
                 }
             }))
@@ -1384,17 +1584,34 @@ impl Render for GamePane {
                     this.device_menu = false;
                     this.more_menu = false;
                     window.focus(&this.focus);
+                    if e.click_count == 2 {
+                        this.text_after_pick();
+                    }
                     this.pointer(e.position, Some(true), cx);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, _, cx| {
-                    this.pointer(e.position, Some(false), cx)
+                    if !this.hud_drag(e.position, true, cx)
+                        && !this.transform_drag(e.position, true, cx)
+                    {
+                        this.pointer(e.position, Some(false), cx);
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.cancel_hud_drag(cx);
+                    this.cancel_drag(cx);
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                if this.run == Run::Playing {
+                if this.hud_drag(e.position, false, cx) {
+                } else if this.run == Run::Stopped {
+                    this.transform_drag(e.position, false, cx);
+                } else if this.run == Run::Playing {
                     this.pointer(e.position, None, cx);
                 }
             }))
@@ -1405,10 +1622,10 @@ impl Render for GamePane {
                         let changed = area.get().map(|(b, s)| (b.size, s))
                             != Some((bounds.size, window.scale_factor()));
                         area.set(Some((bounds, window.scale_factor())));
+                        if changed {
+                            window.refresh();
+                        }
                         let Some(picture) = picture else {
-                            if changed {
-                                window.refresh();
-                            }
                             return;
                         };
                         // Drawn at its own pixel size, centred: while resizing the last
@@ -1456,12 +1673,21 @@ impl Render for GamePane {
                 self.wake(cx);
             }
         }
+        let stage = if self.run == Run::Stopped
+            && !self.standalone
+            && let Some(g) = self.tools.selected
+        {
+            stage.child(self.handles(g, &theme, cx))
+        } else {
+            stage
+        };
+        let stage = stage.children(self.hud_layer(&theme, cx)).children(self.marker(&theme));
         let mut root = root.child(stage);
         if waiting {
             let label = match self.run {
                 Run::Starting | Run::Playing => "Starting the game…",
                 Run::Paused => "Paused",
-                _ => "Press Play to start",
+                _ => "Loading scene...",
             };
             root = root.child(
                 div().absolute().inset_0().flex().items_center().justify_center().child(
@@ -1481,6 +1707,18 @@ impl Render for GamePane {
         if self.standalone {
             return root.into_any_element();
         }
+        let state = &self.scene.state;
+        if (self.run == Run::Paused && self.tools.error.is_some())
+            || self.run == Run::Stopped
+                && (self.tools.selected.is_some()
+                    || state.widget.is_some()
+                    || state.scope.is_some()
+                    || self.tools.can_undo
+                    || self.tools.can_redo
+                    || self.tools.error.is_some())
+        {
+            root = root.child(self.history_controls(&theme, cx));
+        }
         let mut corner = div()
             .absolute()
             .top(px(SPACE_SM))
@@ -1496,8 +1734,11 @@ impl Render for GamePane {
         if self.more_menu {
             corner = corner.child(self.more_menu(&theme, cx));
         }
+        if self.crowded() && self.run != Run::Playing {
+            corner = corner.children(self.messages(&theme, cx));
+        }
         if let Some(side) = self.side {
-            corner = corner.child(self.side_panel(side, &theme, cx));
+            corner = corner.child(self.side_panel(side, &theme, window, cx));
         }
         root.child(corner).into_any_element()
     }
@@ -1507,7 +1748,7 @@ impl super::Workspace {
     /// The Game pane's view, made the first time it is asked for; it plays
     /// the project of the chat in front.
     pub(super) fn game_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let pane = self.game.get_or_insert_with(|| cx.new(GamePane::new)).clone();
+        let pane = self.game_pane(cx);
         let folder = self.focused_chat_id().and_then(|id| self.chat_folder(&id));
         pane.update(cx, |pane, cx| pane.set_folder(folder, cx));
         pane.into_any_element()
@@ -1515,7 +1756,48 @@ impl super::Workspace {
 
     /// The smoke run (`pane-game-*`): see [`GamePane::demo`].
     pub fn demo_game(&mut self, what: &str, cx: &mut Context<Self>) {
-        let pane = self.game.get_or_insert_with(|| cx.new(GamePane::new)).clone();
+        let pane = self.game_pane(cx);
         pane.update(cx, |pane, cx| pane.demo(what, cx));
+    }
+
+    fn game_pane(&mut self, cx: &mut Context<Self>) -> Entity<GamePane> {
+        if let Some(pane) = &self.game {
+            return pane.clone();
+        }
+        let pane = cx.new(GamePane::new);
+        cx.subscribe(&pane, |this, _, ask: &scene::Ask, cx| {
+            let chat = this.focused_chat_id().and_then(|id| this.chat_view(&id).cloned());
+            let Some(chat) = chat else { return };
+            // Into the message box; the user writes on and sends it.
+            chat.update(cx, |chat, cx| chat.insert_text(&ask.0, cx));
+            cx.defer(move |cx| {
+                if let Some(w) = cx.active_window() {
+                    let _ = w.update(cx, |_, window, cx| chat.read(cx).focus_input(window, cx));
+                }
+            });
+        })
+        .detach();
+        self.game = Some(pane.clone());
+        pane
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    #[test]
+    fn selection_tracks_dpi_letterboxing_and_native_frame_limits() {
+        let view = Bounds::new(gpui::point(px(10.), px(20.)), gpui::size(px(400.), px(200.)));
+        let centre = gpui::point(px(210.), px(120.));
+        for (scale, w, h) in [(1., 400, 200), (1.25, 500, 250), (1.5, 600, 300), (2., 800, 400)] {
+            let map = |at| GamePane::to_frame((view, scale), at, Some((w, h)));
+            assert_eq!(map(centre), Some((w as f32 * 0.5, h as f32 * 0.5)));
+            assert_eq!(map(gpui::point(px(9.), px(120.))), None);
+            assert_eq!(GamePane::to_frame((view, scale), centre, Some((w + 1, h))), None);
+        }
+        let huge = Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(2500.), px(1500.)));
+        let map = |x| GamePane::to_frame((huge, 2.), gpui::point(px(x), px(750.)), Some(MAX_FRAME));
+        assert_eq!(map(50.), None);
+        assert_eq!(map(1250.), Some((1920., 1080.)));
     }
 }

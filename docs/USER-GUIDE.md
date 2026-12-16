@@ -99,6 +99,28 @@ Bhippi has its own game engine. Open the **Game** pane from the top bar (the gam
 
 The engine reference agents use is in `docs/engine/reference/` (made with `cargo xtask engine-docs`).
 
+### Editing the scene in the Game pane
+
+Stop or pause the game, then click an object in the picture. Its name and key values show at the bottom, with buttons for all its fields, duplicate, delete and **Ask about this**.
+
+| Keys | What they do |
+|---|---|
+| W, E, R | Move, rotate, scale. Drag a handle; the grid button turns snapping on and off |
+| F | Frame the chosen object; again to go back |
+| Ctrl+D, Delete | Duplicate or delete the object with everything under it |
+| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
+| Esc | Stop the drag you are in and leave everything as it was |
+
+- **More > Scene** lists every object and every HUD element. Choosing one there chooses it in the picture too.
+- **HUD:** click a label or button to move it or pull its handles; double-click to change its text. The anchor button says which edge it keeps to. Check it on a phone with the device button: the dashed line is the safe area.
+- **Placing:** drag from **More > Library** or the Files pane into the picture: models in a 3D scene, sprites and pictures in a 2D one, prefabs in both. The marker shows where it lands. Placing the same library item again uses the copy you already have.
+- **Ask about this** puts the object's file and ID into your message, after anything you have typed. You send it yourself.
+- **Prefabs:** the prefab button on an instance opens its shared source. Nothing is saved until you press the tick, which changes every instance; the cross drops your changes. What you change on one instance, with the prefab closed, stays on that one.
+
+**Saving.** Every finished edit is saved at once to the same files the agent uses, after a check. While the game is paused only HUD edits are possible; they are kept, and the running game's state is not saved. Nothing can be edited while the game runs.
+
+**When something goes wrong.** Undo goes back up to 100 steps, across the scene, HUD and prefab files and whatever a drop added. It ends when you close or reload the project. If you or an agent changed a file in the meantime, Bhippi says so and keeps the newer file. An object that others refer to cannot be deleted until they stop. When a model is no longer used, a note offers to remove it; that can be undone too.
+
 ### Creating a prop in the Game pane
 
 Stop the game and press the cube button in the Game pane. The editor opens on the project's first model, or on an empty one called `workpiece`. The name at the top left opens another model, or starts a new one: type its name and press Enter. The cross at the top right goes back to the scene.
@@ -119,7 +141,7 @@ Stop the game and press the cube button in the Game pane. The editor opens on th
 
 Undo (Ctrl+Z) takes back the last step of the mode you are in. The box at the bottom takes any command an agent can use, for example `cylinder radius=0.3 depth=1.5`, or `layer_set layer=clay opacity=0.5` in Paint. A refused command says why and changes nothing. What you do is kept as `.model.txt` and `.paint.txt` in `assets/models`, beside the `.glb` the game uses, so you and the agent can take turns on one model.
 
-Open **More > Library** to search by name or kind. The plus button copies an item into the project; drag a model onto the viewport to also put it in the start scene, at the origin. If that fails, the message says why.
+Open **More > Library** to search by name or kind. The plus button copies an item into the project; drag a model or sprite into the picture to place it. If that fails, the message says why.
 
 Ask for `library_fetch` with a [Poly Haven](https://polyhaven.com) asset ID to add a free (CC0) asset to your library: kind `model` (such as `boulder_01`), `texture` (such as `rock_wall_02`, with colour, normal, roughness, occlusion and height at 1K) or `hdri` (a sky for lighting, such as `studio_small_09`). The item keeps its source and licence. Scanned models are set on the ground; open edges or shared texture space are noted on the item, as scans often have them.
 

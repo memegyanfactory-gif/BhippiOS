@@ -26,6 +26,11 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 | Area | Windows | macOS |
 |---|---|---|
+| G4.1 Game pane selection, outlines and F framing | Renderer, player and coordinate tests passed. Smoke window inspected 2026-12-16 | [unverified] Check Metal R32Uint picking, Retina scaling and frame delivery |
+| G4.2 Game pane move, rotate and scale | Parent transforms, cancellation, save conflicts and shortcuts checked 2026-12-16 | [unverified] Check dragging, keyboard focus and scene replacement |
+| G4.3 transform history | Windows host tests and Game pane buttons and shortcuts checked 2026-12-16 | [unverified] Check Command+Z and Command+Shift+Z with viewport and text focus |
+| G4.4 inspector | Engine, host and pane tests passed. Typing, mesh swap and undo checked in the smoke window 2026-12-16 | [unverified] Check text fields, Escape and focus changes |
+| G4.5 to G4.10 scene tree, HUD editing, placing, Ask and prefabs | Player and pane tests passed. Every tool driven in the smoke window 2026-12-16 | [unverified] Check Command+D, Delete, dragging from Files and Library, and Retina HUD handles |
 | CPU lighting prototype and CC0 model library | Probe and library tests passed 2026-12-16 | [unverified] |
 | Project CLI launcher, compact activity and selected rail tile | Offline smoke inspected 2026-12-12 | [unverified] |
 | App window, chat, agents, panes (GPUI) | Works | Not built (GPUI 0.2.2 has a macOS back end; port needed) |
@@ -244,6 +249,11 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | File / crate | Windows feature | macOS status |
 |---|---|---|
+| `bhippi-player/tests/host.rs` | G4.1 stopped selection test uses the Windows shared frame transport | Run the same test when shared frames are available on macOS. Selection rendering uses wgpu |
+| `bhippi-player/tests/host.rs` | G4.2 transform integration test uses the same Windows frame reader to pick the platform | Enable with the macOS shared frame transport. The scene writer uses Rust filesystem APIs |
+| `bhippi-player/tests/host.rs` | G4.3 history test uses shared frames to select the box | Enable when the macOS frame reader is available. The history stacks use standard Rust collections |
+| `bhippi-player/tests/host.rs` | None: the G4.4 inspector test needs no shared frames | Should run as it is [unverified] |
+| `bhippi-player/tests/editor.rs` | G4.5 to G4.10 tests read pictures through the Windows shared frames | Enable with the macOS shared frame transport. The edit code itself uses Rust filesystem APIs |
 | `bhippi-ui/src/chat_view.rs`, `chat_view/media.rs` | Explorer folder links and hidden FFmpeg subprocesses | Uses open for directories. Check FFmpeg, FFprobe and FFplay from the app environment [unverified] |
 | `app/src/workspace/terminal_pane.rs`, `file_view.rs` | Uses existing CLI resolution and file reveal helpers | Check executable discovery and Finder reveal [unverified] |
 | `app/src/instance.rs` | mutex, named pipe | not started |

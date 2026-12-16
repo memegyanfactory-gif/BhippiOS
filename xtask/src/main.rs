@@ -140,7 +140,7 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
                     "-c",
                     r#"mcp_servers.bhippi-game.default_tools_approval_mode="approve""#,
                     "--skip-git-repo-check",
-                    &prompt,
+                    "-",
                 ]);
             }
             "gemini" => {
@@ -152,14 +152,11 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
                     "auto_edit",
                     "--allowed-mcp-server-names",
                     "bhippi-game",
-                    "-p",
-                    &prompt,
                 ]);
             }
             _ => {
                 command.args([
                     "-p",
-                    &prompt,
                     "--mcp-config",
                     ".mcp.json",
                     "--allowedTools",
@@ -172,22 +169,32 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
                 ]);
             }
         }
+        // The brief goes in as standard input: Windows refuses line breaks in
+        // the arguments of a .cmd file. A file ends by itself, so no agent
+        // waits for more.
+        let brief_file = out.join(format!("{}.prompt.txt", brief.id));
+        fs::write(&brief_file, prompt).map_err(|e| e.to_string())?;
         let status = command
             .current_dir(&dir)
-            // codex waits for more input for ever when this stays open.
-            .stdin(std::process::Stdio::null())
-            .stdout(fs::File::create(dir.join("agent.log")).map_err(|e| e.to_string())?)
+            .stdin(fs::File::open(&brief_file).map_err(|e| e.to_string())?)
+            .stdout(fs::File::create(dir.join(".agent.log")).map_err(|e| e.to_string())?)
             .status();
         let minutes = started.elapsed().as_secs_f64() / 60.0;
         let exit = status.map_err(|e| format!("could not start {exe}: {e}"))?;
         // What it left is scored either way, and the other briefs still run.
         let mut s = bhippi_game::bench::score(&player(), &dir, &brief.id);
         if !exit.success() {
-            s.notes.push(format!("{provider} ended with {exit}; see agent.log"));
+            s.notes.push(format!("{provider} ended with {exit}; see .agent.log"));
         }
         s.notes.push(format!("{minutes:.1} min"));
         println!("   {} points", s.points);
+        // Keep individual results even if the next brief is interrupted or
+        // another --only run replaces the summary.
+        save_brief_score(&out, &s)?;
         scores.push(s);
+    }
+    if scores.is_empty() {
+        return Err(format!("unknown GameBench brief: {}", only.unwrap_or_default()));
     }
     fs::write(
         out.join("scores.json"),
@@ -198,6 +205,31 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
         .map_err(|e| e.to_string())?;
     println!("scores in {}", out.display());
     Ok(())
+}
+
+fn save_brief_score(out: &Path, score: &bhippi_game::bench::Score) -> Result {
+    fs::write(
+        out.join(format!("{}.score.json", score.brief)),
+        serde_json::to_string_pretty(&[score]).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[test]
+fn gamebench_keeps_both_single_brief_results() {
+    let out = std::env::temp_dir().join(format!("bench-scores-{}", std::process::id()));
+    fs::create_dir_all(&out).unwrap();
+    for id in ["orchard", "lane-runner"] {
+        let score = bhippi_game::bench::Score { brief: id.into(), ..Default::default() };
+        save_brief_score(&out, &score).unwrap();
+    }
+    for id in ["orchard", "lane-runner"] {
+        let file = out.join(format!("{id}.score.json"));
+        let result: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(result[0]["brief"], id);
+        fs::remove_file(file).unwrap();
+    }
+    fs::remove_dir(out).unwrap();
 }
 
 /// `cargo xtask engine-docs`: the reference agents read (the same text
