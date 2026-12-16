@@ -456,6 +456,8 @@ impl Claude {
             self.tool_result("t-u1", "Updated task #1 status", false, None);
             self.stream_text(&format!("msg-{turn}-end"), 0, &["Tasks set."]);
             self.result_ok(None);
+        } else if text.contains("longcmd") {
+            self.long_command_turn(turn);
         } else if text.contains("permission") {
             self.permission_turn(turn);
         } else if text.contains("question") {
@@ -620,6 +622,44 @@ impl Claude {
             format!("skipped={reason}")
         };
         self.stream_text(&format!("msg-{turn}-end"), 0, &[&reply]);
+        self.result_ok(None);
+    }
+
+    /// Asks the client and waits for its answer.
+    fn ask(&mut self, id: &str, request: Value) -> Value {
+        self.send(&json!({ "type": "control_request", "request_id": id, "request": request }));
+        loop {
+            let Ok(message) = self.rx.recv() else { std::process::exit(0) };
+            if message["type"] == "control_response" && message["response"]["request_id"] == id {
+                return message["response"]["response"].clone();
+            }
+            self.backlog.push_back(message);
+        }
+    }
+
+    /// A command longer than Windows takes: the hook, then the permission
+    /// for what it made of it, as 2.1.348 does.
+    fn long_command_turn(&mut self, turn: u32) {
+        let mut input = json!({ "command": format!("echo start # {}", "x".repeat(40_000)) });
+        self.tool_use(turn, "t-long", "Bash", input.clone());
+        let hook = json!({
+            "subtype": "hook_callback", "callback_id": "bhippi-long-command",
+            "tool_use_id": "t-long",
+            "input": { "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                "tool_use_id": "t-long", "tool_input": input }
+        });
+        let answer = self.ask("hook-1", hook);
+        let updated = &answer["hookSpecificOutput"]["updatedInput"];
+        if updated.is_object() {
+            input = updated.clone();
+        }
+        let request = json!({ "subtype": "can_use_tool", "tool_name": "Bash",
+            "input": input, "tool_use_id": "t-long" });
+        let answer = self.ask("perm-long", request);
+        let command = answer["updatedInput"]["command"].as_str().unwrap_or_default();
+        let fits = command.len() < 30_000;
+        self.tool_result("t-long", if fits { "ran" } else { "too long" }, !fits, None);
+        self.stream_text(&format!("msg-{turn}-end"), 0, &[&format!("ran={command}")]);
         self.result_ok(None);
     }
 

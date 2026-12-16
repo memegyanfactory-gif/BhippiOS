@@ -138,6 +138,12 @@ pub const INTENT_GUIDANCE: &str = "Do what the user asked, the way they asked. W
     of the chat until they lift it. A message sent while you work is a change of direction: \
     follow it at once, and make your plan match what they want, not what you were doing.";
 
+/// What agents on Windows are told when Bhippi cannot shorten their
+/// commands itself (it does for Claude): the system's limit on a command.
+pub const LONG_COMMAND_GUIDANCE: &str = "On Windows one shell command can hold about 30,000 \
+    characters, less with many quotes. Write a long script or long file contents to a file with \
+    your file editing tool, then run it with a short command.";
+
 impl StartOptions {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
         Self {

@@ -658,3 +658,46 @@ fn a_stopped_editor_draws_nothing_while_nothing_changes() {
     }
     e.end();
 }
+
+/// G4.11: what an agent writes while the game is open shows at once when
+/// stopped, with undo and the selection kept; the editor's own edits do not
+/// count, and files that do not load leave the last good scene.
+#[test]
+fn files_changed_by_someone_else_are_read_again() {
+    let scene = r#"{ "version": 1, "entities": [
+        { "id": 1, "name": "camera", "components": { "camera": {}, "transform": { "translation": [0, 1, 5] } } },
+        { "id": 2, "name": "box", "components": { "transform": {}, "mesh": {} } }
+    ] }"#;
+    let mut e = Editor::new("refresh", "3d", &[(SCENE, scene)]);
+    let loads =
+        |events: &[Event]| events.iter().filter(|e| matches!(e, Event::Loaded { .. })).count();
+    e.select(2);
+    e.ok(e.set(StableId(2), "transform", "/translation", json!([1, 0, 0])));
+    assert_eq!(loads(&e.ok(Command::Refresh)), 0, "its own edit is no news");
+
+    let text = e.read(SCENE);
+    let more = text.replacen("\"box\"", "\"crate\"", 1);
+    assert_ne!(text, more);
+    std::fs::write(e.root.join(SCENE), &more).unwrap();
+    assert_eq!(loads(&e.ok(Command::Refresh)), 1);
+    assert!(e.tree().0.iter().any(|r| r.name == "crate"));
+    assert_eq!(e.selected, Some(StableId(2)), "still selected");
+    assert_eq!(e.undo, (true, false), "undo is kept");
+    assert_eq!(loads(&e.ok(Command::Refresh)), 0);
+
+    std::fs::write(e.root.join(SCENE), "{ half").unwrap();
+    let why = e.refused(Command::Refresh);
+    assert!(why.message.starts_with("The changed files do not load"), "{why:?}");
+    assert!(e.tree().0.iter().any(|r| r.name == "crate"), "the last good scene stays");
+    e.ok(Command::Refresh);
+
+    // A running game is left alone until it stops.
+    std::fs::write(e.root.join(SCENE), &text).unwrap();
+    e.ok(Command::Step { frames: 1 });
+    assert_eq!(loads(&e.ok(Command::Refresh)), 0);
+    assert_eq!(loads(&e.ok(Command::Stop)), 1);
+    assert!(e.tree().0.iter().any(|r| r.name == "box"));
+    e.ok(Command::SceneHistory { redo: false });
+    assert_eq!(e.json(SCENE)["entities"][1]["components"]["transform"], json!({}));
+    e.end();
+}

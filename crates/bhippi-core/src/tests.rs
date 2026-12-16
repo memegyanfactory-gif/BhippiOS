@@ -688,8 +688,11 @@ fn sessions_are_told_to_plan_unless_the_setting_is_off() {
     h.collect_until(is_status(ChatStatus::Idle));
     // The plan line first (Codex looks for it there), then the standing
     // "do what the user asked, the way they asked" line.
-    let expected =
+    let mut expected =
         format!("{}\n\n{}", bhippi_protocol::PLAN_GUIDANCE, bhippi_protocol::INTENT_GUIDANCE);
+    if cfg!(windows) {
+        expected += &format!("\n\n{}", bhippi_protocol::LONG_COMMAND_GUIDANCE);
+    }
     assert_eq!(lock(&h.starts)[0].instructions.as_deref(), Some(expected.as_str()));
     assert!(expected.contains("change code only when they ask"));
     lock(&h.store).set_setting(crate::PLAN_TASKS_SETTING, "off").unwrap();

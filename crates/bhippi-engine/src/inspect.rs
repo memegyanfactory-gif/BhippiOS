@@ -82,6 +82,9 @@ pub struct Change {
     pub value: Option<Value>,
 }
 
+/// What the engine writes for itself: nothing to set by hand.
+const KEPT: &[(&str, &str)] = &[("animation", "/finished"), ("animation", "/fading")];
+
 const PICTURES: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
 /// File fields are plain strings in the schema: which ones they are.
@@ -260,6 +263,7 @@ fn parts(world: &World, registry: &Registry, id: StableId) -> Vec<Part> {
             };
             let mut r = Reader { root: &root, component: name, out: Vec::new() };
             r.read(&types[name], &value, String::new(), String::new(), 0);
+            r.out.retain(|f| !KEPT.contains(&(name, f.path.as_str())));
             Some(Part { component: name.to_string(), fields: r.out })
         })
         .collect();
@@ -587,6 +591,7 @@ mod tests {
                     (name, f.path.as_str()),
                     ("emitter", "/shape/kind")
                         | ("sprite-animation", "/clips")
+                        | ("animation", "/shapes")
                         | ("tilemap", "/tiles" | "/solid")
                         | ("sprite", "/grid")
                 );

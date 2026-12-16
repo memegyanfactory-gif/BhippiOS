@@ -3,6 +3,7 @@
 //! and read back as BGRA frames) and its world (G2: entities, components,
 //! scene tree, change ticks, scenes as text; project file schemas and migrations).
 
+pub mod anim;
 pub mod audio;
 pub mod control;
 pub mod files;
@@ -34,6 +35,7 @@ pub fn registry() -> world::Registry {
     particles::register(&mut r);
     twod::register(&mut r);
     render::register(&mut r);
+    anim::register(&mut r);
     hud::register(&mut r);
     r
 }

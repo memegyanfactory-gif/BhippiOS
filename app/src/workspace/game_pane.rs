@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bhippi_engine::control::{Command, Event, Mode};
+use bhippi_engine::files::{Stamps, stamps};
 use bhippi_engine::frames::FrameReader;
 use bhippi_engine::input::DeviceEvent;
 use bhippi_game::{PlayerHost, PlayerOptions};
@@ -170,6 +171,11 @@ pub struct GamePane {
     plan: Option<bhippi_engine::files::kinds::PlanFile>,
     plan_stamp: Option<std::time::SystemTime>,
     plan_watch: bool,
+    /// The game's files as the player was last told of them, and as they
+    /// were a moment ago (a write still going on is waited for).
+    files: Option<Stamps>,
+    files_before: Option<Stamps>,
+    files_watch: bool,
     /// An exported game: only the picture, playing from the start.
     standalone: bool,
     /// Play as soon as the folder is known (smoke keys).
@@ -220,6 +226,9 @@ impl GamePane {
             plan: None,
             plan_stamp: None,
             plan_watch: false,
+            files: None,
+            files_before: None,
+            files_watch: false,
             standalone: false,
             play_when_ready: false,
             loaded: false,
@@ -318,6 +327,8 @@ impl GamePane {
                 self.log("Game player started.".into());
                 self.host = Some(host);
                 self.run = Run::Starting;
+                (self.files, self.files_before) = (None, None);
+                self.watch_files(cx);
                 self.wake(cx);
                 true
             }
@@ -447,16 +458,19 @@ impl GamePane {
                 Event::Loaded { name, .. } => {
                     self.tools = Default::default();
                     self.reset_inspector();
-                    self.loaded = true;
+                    let again = std::mem::replace(&mut self.loaded, true);
                     self.name = name;
                     if self.run == Run::Starting {
                         self.run = Run::Stopped;
                     }
-                    self.scene_loaded(cx);
+                    self.scene_loaded(again, cx);
+                    // Its picture comes when the models are read.
+                    self.awake_until = Instant::now() + SLOW;
                 }
                 Event::State { frame, .. } => self.game_frame = frame,
                 Event::Stopped { .. } => self.game_frame = 0,
                 Event::Log { text } => self.log(text),
+                Event::Reloaded { file, ms } => self.log(format!("{file} reloaded, {ms:.0} ms")),
                 Event::Load { cap, scale, held, limit, .. } if !self.held_demo => {
                     self.held = held.then_some((cap, scale, limit));
                 }
@@ -677,6 +691,80 @@ impl GamePane {
             }
         })
         .detach();
+    }
+
+    /// While a game is open, look once a second whether someone else (an
+    /// agent, another program) changed its files. Only file times are read,
+    /// away from the interface.
+    fn watch_files(&mut self, cx: &mut Context<Self>) {
+        if self.files_watch || self.standalone {
+            return;
+        }
+        self.files_watch = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let root = this.update(cx, |this, _| {
+                    let open = this.host.is_some();
+                    let root = this.game_root().filter(|_| open).map(Path::to_path_buf);
+                    this.files_watch = root.is_some();
+                    root
+                });
+                let Ok(Some(root)) = root else { break };
+                let of = root.clone();
+                let now = cx.background_executor().spawn(async move { stamps(&of) }).await;
+                let told = this.update(cx, |this, cx| {
+                    if this.game_root() == Some(root.as_path()) {
+                        this.files_now(now, cx);
+                    }
+                });
+                if told.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Tells the player what changed on disk: a stopped one reads the
+    /// project again, a running one takes the new scripts.
+    fn files_now(&mut self, now: Stamps, cx: &mut Context<Self>) {
+        let settled = self.files_before.as_ref() == Some(&now);
+        let news = self.files.as_ref() != Some(&now);
+        if !settled {
+            self.files_before = Some(now);
+            return;
+        }
+        if !news || !self.loaded {
+            return;
+        }
+        match self.run {
+            Run::Stopped => {
+                // Reading a changed project takes a moment.
+                self.awake_until = Instant::now() + Duration::from_secs(3);
+                self.send(Command::Refresh, cx);
+            }
+            Run::Playing | Run::Paused => {
+                let old = self.files.as_ref();
+                let changed: Vec<String> = now
+                    .iter()
+                    .filter(|(f, s)| {
+                        f.starts_with("scripts/")
+                            && f.ends_with(".ts")
+                            && !f.ends_with(".d.ts")
+                            && old.is_some_and(|o| o.get(*f) != Some(s))
+                    })
+                    .map(|(f, _)| f.clone())
+                    .collect();
+                for file in changed {
+                    self.send(Command::ReloadScript { file }, cx);
+                }
+                // The rest waits in the player until the game stops.
+                self.send(Command::Refresh, cx);
+            }
+            _ => return,
+        }
+        self.files = Some(now);
     }
 
     /// The smoke run (`pane-game-*` keys).

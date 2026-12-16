@@ -91,6 +91,25 @@ pub(crate) fn walk(root: &Path) -> Vec<String> {
     out
 }
 
+/// When each file a running game reads was last changed, and its length.
+pub type Stamps = std::collections::BTreeMap<String, (std::time::SystemTime, u64)>;
+
+/// The stamp of one file of the project, if it is there.
+pub fn stamp(root: &Path, file: &str) -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(root.join(file)).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// The stamps of everything the game reads: not its plan, docs and tests.
+pub fn stamps(root: &Path) -> Stamps {
+    let folders = ["scenes/", "prefabs/", "scripts/", "ui/", "assets/", "materials/", "graphs/"];
+    walk(root)
+        .into_iter()
+        .filter(|f| f == "game.json" || folders.iter().any(|d| f.starts_with(d)))
+        .filter_map(|f| stamp(root, &f).map(|s| (f, s)))
+        .collect()
+}
+
 /// The name part to check (without the folder and the kind's suffix).
 fn stem_of(path: &str) -> (&str, &str) {
     let file = path.rsplit('/').next().unwrap_or(path);
@@ -275,6 +294,7 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
     }
     // Schemas and references.
     let mut mentioned = String::new();
+    let mut rigs = crate::anim::Rigs::new(root);
     for path in &files {
         let Ok(text) = std::fs::read_to_string(root.join(path)) else { continue };
         if path.ends_with(".json") || path.ends_with(".ts") || path.ends_with(".md") {
@@ -349,8 +369,9 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
             }
             FileKind::Scene => {
                 let read = super::prefab::from_project(root);
-                if let Err(e) = super::prefab::load(&text, registry, path, &read) {
-                    errors.push(e);
+                match super::prefab::load(&text, registry, path, &read) {
+                    Ok(world) => errors.extend(crate::anim::check(&world, &mut rigs, path)),
+                    Err(e) => errors.push(e),
                 }
             }
             FileKind::Prefab | FileKind::Plan => {}

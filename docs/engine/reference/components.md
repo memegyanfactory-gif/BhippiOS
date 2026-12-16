@@ -1,5 +1,6 @@
 # Components
 
+- animation: Plays the clips of the entity's model file (its `mesh`). Set `clip` from
 - audio-listener: Where the game hears from (one per scene; the first found is used).
 - audio-source: A sound playing from an entity.
 - camera: The 3D view, looking along the entity's −Z.
@@ -16,6 +17,7 @@
 - move-intent-2d: What a 2D character wants this step: a direction (x, y; length up to 1;
 - rigid-body: A body in the physics world.
 - sky: The background and soft ambient light (a static sky, tier A).
+- socket: Follows a bone of the model on its parent: a hand, the head, the back.
 - sprite: An image drawn at its entity.
 - sprite-animation: Plays clips on the entity's sprite.
 - tilemap: A grid of square tiles.

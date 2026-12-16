@@ -14,8 +14,8 @@ use tokio::process::Child;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use super::map;
 use super::stream::{Translator, TurnResult};
+use super::{long_command, map};
 use crate::process::{self, StderrTail};
 
 /// How long an interrupted turn may take to end before we stop waiting.
@@ -27,7 +27,7 @@ const STEER_SETTLE: Duration = Duration::from_millis(1500);
 /// How long the CLI gets to exit after its stdin closes before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 
-fn new_id() -> String {
+pub(super) fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
@@ -88,7 +88,11 @@ impl Transport {
     /// Sends `initialize` and waits for its answer, refusing anything the CLI
     /// asks meanwhile.
     pub(crate) async fn initialize(&mut self, deadline: Instant) -> Result<Value, StartError> {
-        let id = self.request(json!({ "subtype": "initialize" }));
+        let mut start = json!({ "subtype": "initialize" });
+        if let Some(hooks) = long_command::hooks() {
+            start["hooks"] = hooks;
+        }
+        let id = self.request(start);
         loop {
             let message = match tokio::time::timeout_at(deadline, self.incoming.recv()).await {
                 Err(_) => return Err(StartError::Timeout),
@@ -180,6 +184,9 @@ pub(crate) struct Session {
     paused: bool,
     /// `can_use_tool` requests that came while paused, as received.
     held: Vec<Value>,
+    /// What the agent wrote where [`long_command`] put a command in a file,
+    /// by tool call.
+    shortened: HashMap<String, Value>,
 }
 
 impl Session {
@@ -210,6 +217,7 @@ impl Session {
             mode: PermissionMode::Ask,
             paused: false,
             held: Vec::new(),
+            shortened: HashMap::new(),
         }
     }
 
@@ -462,8 +470,22 @@ impl Session {
         let Some(request_id) = message.get("request_id").and_then(Value::as_str) else { return };
         let request = message.get("request").unwrap_or(&Value::Null);
         let subtype = request.get("subtype").and_then(Value::as_str).unwrap_or_default();
+        if subtype == "hook_callback"
+            && let Some(answer) = long_command::answer(request)
+        {
+            // An approval card shows the command as the agent wrote it.
+            let id = request.pointer("/input/tool_use_id").or_else(|| request.get("tool_use_id"));
+            if answer.get("hookSpecificOutput").is_some()
+                && let Some(id) = id.and_then(Value::as_str)
+                && let Some(asked) = request.pointer("/input/tool_input")
+            {
+                self.shortened.insert(id.to_owned(), asked.clone());
+            }
+            self.t.send(&map::control_success(request_id, answer));
+            return;
+        }
         if subtype != "can_use_tool" {
-            // Hooks, MCP messages, elicitation, dialogs: not served by this client.
+            // Other hooks, MCP messages, elicitation, dialogs: not served by this client.
             self.t.send(&map::control_error(
                 request_id,
                 &format!("unsupported control request: {subtype}"),
@@ -515,6 +537,8 @@ impl Session {
                 return;
             }
         }
+        let asked = tool_call_id.as_deref().and_then(|id| self.shortened.remove(id));
+        let shown = asked.as_ref().unwrap_or(&input);
         let known = tool_call_id.as_deref().and_then(|id| self.tr.tool(id));
         let kind = known.map_or_else(|| map::tool_kind(tool_name), |t| t.kind);
         let title = request
@@ -522,12 +546,12 @@ impl Session {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .or_else(|| known.map(|t| t.title.clone()))
-            .unwrap_or_else(|| map::tool_title(tool_name, &input));
+            .unwrap_or_else(|| map::tool_title(tool_name, shown));
         let detail = ["description", "decision_reason"]
             .iter()
             .find_map(|k| request.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
             .map(str::to_owned)
-            .or_else(|| map::compact_json(Some(&input)));
+            .or_else(|| map::compact_json(Some(shown)));
 
         let approval_id = new_id();
         self.approvals.push(PendingApproval {
@@ -765,6 +789,7 @@ impl Session {
         let Some(turn) = self.turn.take() else { return };
         let cancelled = turn.cancel_deadline.is_some();
         self.abandoned = cancelled && result.is_none();
+        self.shortened.clear();
         for approval in std::mem::take(&mut self.approvals) {
             self.t.send(&map::deny(&approval.request_id, "The turn ended.", true));
         }

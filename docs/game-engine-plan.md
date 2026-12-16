@@ -1489,8 +1489,8 @@ Rust makes speed possible; these rules make it happen.
 | G1 | 3D file viewer | M | 16 / 16 | **Tasks done** (2026-12-11, G1.5 per-project cache); the exit gate waits for the owner (A7/A8 decision, A11/A21 look) |
 | G2 | Engine core, Game pane, AI loop | XL | 31 / 31 | **Tasks done** (2026-12-11): G2.12 HUD text drawing and `engine.ui`, G2.20 composer QA button; exit gate: GameBench runs (B44, B46) and the owner |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 40 / 41 | Started 2026-12-13. Done: G3.0–G3.27, G3.29–G3.39 (2026-12-16). Open: G3.28 (the full scores need Gemini signed in and the owner's yes to 60 games). Acceptance still open: C14 (Paint and node file parity), C20 (two reference sheets missing), C35 (scores), C37 (50 props across three providers), and manual checks C23, C25, C36, C38 |
-| G4 | Editing in the viewport | L | 10 / 10 | Built and checked on Windows. macOS unverified. Next: G5 |
-| G5 | Characters and effects | XL | 0 / 14 | Not started. Detail and acceptance tests written 2026-12-16 (§17.6). Next: G5.5a |
+| G4 | Editing in the viewport | L | 11 / 11 | Built and checked on Windows. macOS unverified. Next: G5 |
+| G5 | Characters and effects | XL | 0 / 14 | Started 2026-12-16 (§17.6). Done: G5.5a (animated 3D characters in games). Next: G5.1 |
 | G6 | Mobile and web export | L | 0 / 10 | Not started |
 | G7 | Rendering V1 and suite Full tier | XL | 0 / 17 | Not started |
 | G8+ | Advanced | open | — | Not started |
@@ -1787,14 +1787,16 @@ Use a saved scene with two overlapping meshes, a platform under a rotated parent
 | G4-D9 | Edit one instance, then edit the shared source. Verify instance edits stay local, source changes reach both instances, cancel writes nothing and reopening preserves the result. |
 | G4-D10 | Using only the viewport and its controls, change a HUD label, move a platform and swap a mesh. Close and reopen, validate with zero errors and play the edited scene. Record before and after screenshots and validator output. |
 | G4-D11 | Inspect narrow and wide screenshots for clipping, alignment, grouped icon controls, tooltips and visible state. Check idle redraws and compare frame timings with selection off and on under §16.3. |
+- [x] **G4.11 Follow changes on disk.** Added 2026-12-16 while checking G5.5a: the pane read the project only when it was opened, so an agent's edits did not show. Stopped, it reads changed files again within about two seconds and keeps undo and the selection. Running, changed scripts are swapped in with their state, and the rest waits for Stop.
+  Evidence (Windows, 2026-12-16): `files_changed_by_someone_else_are_read_again` (own edits are no news, broken files leave the last good scene, a running game is left alone). In the smoke window a character written to the scene file from outside appeared in the picture and the tree with the old selection kept. The check reads file times once a second away from the interface, and only while a game is open.
 
 Exit gate: a user changes a HUD label, moves a platform and swaps a mesh without chat or files.
 
 ### 17.6 G5 — Characters and effects
 
-**Proposed 2026-12-16. Asked for an OK, the owner answered "continue" in chat the same day, taken as the go-ahead (§17.0, §16.2). Nothing here is built yet.** The fourteen tasks and the exit gate are the ones of the outline; only detail and acceptance checks were added.
+**Proposed 2026-12-16. Asked for an OK, the owner answered "continue" in chat the same day, taken as the go-ahead (§17.0, §16.2).** The fourteen tasks and the exit gate are the ones of the outline; only detail and acceptance checks were added.
 
-Starting point: `bhippi-formats` reads skins, clips and blend shapes (FBX, glTF, .blend) and poses them on the CPU for the file viewer. The game renderer draws static meshes only, so a game cannot show an animated 3D character yet. 2D games have frame-by-frame animation.
+Starting point: `bhippi-formats` reads skins, clips and blend shapes (FBX, glTF, .blend) and poses them on the CPU for the file viewer. Until G5.5a the game renderer drew static meshes only. 2D games have frame-by-frame animation.
 
 Order: G5.5a first, as everything else is seen through it. Then G5.1, G5.2, G5.13, G5.4, G5.3, G5.5b, G5.6, G5.9, G5.14. G5.7, G5.8 and G5.10 to G5.12 do not depend on the characters and can come at any point.
 
@@ -1803,7 +1805,9 @@ Order: G5.5a first, as everything else is seen through it. Then G5.1, G5.2, G5.1
 - [ ] **G5.3 Animation editor.** A timeline under the Game pane with dope sheet, curves and layers. Keys at the pointer, auto-key, copy, mirror and loop. Uses the G4 history. The agent has the same operations as commands. Check G5-D3.
 - [ ] **G5.4 Retargeting and mocap.** Read BVH; FBX is read already. Map bones by humanoid role, keep proportions, lock the feet while they are down. Check G5-D4.
 - [ ] **G5.5 Runtime animation.** Check G5-D5.
-  - [ ] G5.5a Skinning on the GPU in the game renderer, clips, crossfade, blend shapes, bounds and shadows that follow the pose, sockets for held things.
+  - [x] G5.5a Skinning on the GPU in the game renderer, clips, crossfade, blend shapes, bounds and shadows that follow the pose, sockets for held things.
+    Evidence (Windows, 2026-12-16): components `animation` and `socket` (`bhippi-engine/src/anim.rs`); the renderer bends meshes in the vertex shader for the picture, shadows, outline and picking. G5-D5: eight Khronos samples with bones or blend shapes (CesiumMan, BrainStem, Fox, RiggedFigure, RiggedSimple, SimpleSkin, AnimatedMorphCube, MorphStressTest) are at most 0.0085 mm from the viewer's pose and 0 pixels differ at 800x800 (`khronos_samples_stand_as_in_the_viewer`, set `BHIPPI_GLTF_CORPUS`). A game whose script switches clips gives the same state hashes twice (`a_script_switches_clips_and_a_second_run_is_the_same`). 50 characters of 10,000 triangles: 3.58 ms a frame (§20). Seen in the app: the Khronos fox walks with an object on its head bone, `docs/screenshots/g5-5a-fox.png`. The inspector offers the model's own clips and bones, the validator names wrong ones, agents read topic `animation`.
+    Limits: dual-quaternion skins are drawn with linear skinning in a game. A file without normals keeps the bent normals of its rest pose, where the viewer smooths each pose anew. Blend shapes are added on the CPU, only when a weight changes. There is no culling of meshes, so there are no bounds to follow the pose yet. A character file is read twice, by the simulation and the renderer.
   - [ ] G5.5b Blend trees, state machines, events, root motion and runtime IK, kept as project files and driven from scripts. The same input gives the same pose.
 - [ ] **G5.6 Ragdolls, joints.** PX1.1, PX2.1 to PX2.3. Check G5-D6.
 - [ ] **G5.7 Cloth (XPBD) and bake.** PX2.4 and PX2.8, plus baking to an animation. Check G5-D7.
@@ -2188,6 +2192,8 @@ Exit gate: a scene of one billion instanced source triangles moves at the frame 
 ## 20. Measurements
 | Date | Item | Value | Machine | Notes |
 |---|---|---|---|---|
+| 2026-12-16 | G4.11 and G5.5a full checks | `cargo test --workspace` 2,367 passed, 0 failed, 40 ignored. Clippy clean, smoke exit 0 with no failures | Windows | |
+| 2026-12-16 | G5-D5 50 characters of 10,000 triangles, each in its own pose, 1920x1080, median (95th percentile) of 100 frames | 3.58 ms (4.53), of which clips 0.03 ms | Ryzen 9 5950X, RTX 3080 | Release build, render and readback, one shadow light. `fifty_characters_hold_the_frame_cap`. Simple two-bone characters: a skeleton of 60 bones costs more on the CPU |
 | 2026-12-16 | G4-D11 frame time at 1920x1080, 201 boxes, median (95th percentile) of 120 frames | play 3.32 ms (5.38), editor 5.64 ms (10.25), with a selection 7.67 ms (11.00) | Ryzen 9 5950X, RTX 3080 | Release build, render and readback. The editor draws only when something changes |
 | 2026-12-16 | G4.5 to G4.10 editing | 8 editor tests in the real player, library and Game pane tests passed | Windows | `bhippi-player/tests/editor.rs` |
 | 2026-12-16 | G4.4 inspector | 10 player host tests, 5 inspect tests and 3 inspector tests passed | Windows | The player no longer refuses to open a game over an unused asset |
@@ -2237,6 +2243,7 @@ With `PATH_ONLY=1` the original water estimator gives 0.3009 pixel RMS and 0.038
 ## 21. Change log
 | Date | Change | Approved by |
 |---|---|---|
+| 2026-12-16 | Added G4.11 (the Game pane follows changes on disk), a gap found while checking G5.5a. Exit gate unchanged. | owner in chat ("complete the full g thing") |
 | 2026-12-16 | Proposed detail and thirteen acceptance checks for §17.6 G5. Tasks and exit gate unchanged. | owner in chat ("continue") |
 | 2026-12-16 | Expanded §17.5 G4 from ten outline items into ten proposed tasks and eleven acceptance checks. Exit gate unchanged. | owner in chat |
 | 2026-12-16 | R26 native Blender coverage, speed comparisons, AI operation coverage, CC0 props and matched CPU lighting and water references | owner in chat |

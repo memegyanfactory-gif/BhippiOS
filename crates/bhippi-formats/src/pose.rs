@@ -3,7 +3,7 @@
 //! transforms down the bone tree, then the skinned meshes' vertices.
 //! Pure CPU code, shared by the viewer and the tests.
 
-use crate::model::{self, Clip, Mesh, Model, Track};
+use crate::model::{self, Bone, Clip, Mesh, Model, MorphChannel, Track};
 
 type M4 = [[f32; 4]; 4];
 /// A posed mesh: positions and normals.
@@ -12,7 +12,12 @@ pub type Posed = (Vec<[f32; 3]>, Vec<[f32; 3]>);
 /// Every bone's world transform at `time` seconds of `clip` (`None`: at
 /// rest), with the model's root conversion applied.
 pub fn bone_worlds(model: &Model, clip: Option<&Clip>, time: f32) -> Vec<M4> {
-    let mut local: Vec<M4> = model.bones.iter().map(|b| b.rest).collect();
+    bones_at(&model.bones, &model.root, clip, time)
+}
+
+/// [`bone_worlds`] for a skeleton kept without its model.
+pub fn bones_at(bones: &[Bone], root: &M4, clip: Option<&Clip>, time: f32) -> Vec<M4> {
+    let mut local: Vec<M4> = bones.iter().map(|b| b.rest).collect();
     if let Some(clip) = clip {
         for track in &clip.tracks {
             if let Some(slot) = local.get_mut(track.bone) {
@@ -21,7 +26,7 @@ pub fn bone_worlds(model: &Model, clip: Option<&Clip>, time: f32) -> Vec<M4> {
         }
     }
     let mut world: Vec<M4> = Vec::with_capacity(local.len());
-    for (i, bone) in model.bones.iter().enumerate() {
+    for (i, bone) in bones.iter().enumerate() {
         let w = match bone.parent {
             // Parents come first (checked when the model is finished).
             Some(p) if bone.inherit && p < i => model::mul(&world[p], &local[i]),
@@ -29,13 +34,18 @@ pub fn bone_worlds(model: &Model, clip: Option<&Clip>, time: f32) -> Vec<M4> {
         };
         world.push(w);
     }
-    world.iter().map(|w| model::mul(&model.root, w)).collect()
+    world.iter().map(|w| model::mul(root, w)).collect()
 }
 
 /// Every blend-shape channel's weight at `time` seconds of `clip`: its
 /// track's value, else its weight at rest.
 pub fn channel_weights(model: &Model, clip: Option<&Clip>, time: f32) -> Vec<f32> {
-    let mut out: Vec<f32> = model.morph_channels.iter().map(|c| c.weight).collect();
+    weights_at(&model.morph_channels, clip, time)
+}
+
+/// [`channel_weights`] for channels kept without their model.
+pub fn weights_at(channels: &[MorphChannel], clip: Option<&Clip>, time: f32) -> Vec<f32> {
+    let mut out: Vec<f32> = channels.iter().map(|c| c.weight).collect();
     for track in clip.iter().flat_map(|c| c.weights.iter()) {
         if let Some(slot) = out.get_mut(track.channel) {
             *slot = sample_scalar(&track.times, &track.weights, time);
@@ -48,9 +58,27 @@ pub fn channel_weights(model: &Model, clip: Option<&Clip>, time: f32) -> Vec<f32
 /// [`channel_weights`]), then its skin for the bone `worlds`. `None`
 /// when it stays as read (no skin, no blend shape in use).
 pub fn pose_mesh(mesh: &Mesh, worlds: &[M4], weights: &[f32]) -> Option<Posed> {
+    let Some((positions, mut normals)) = morph_mesh(mesh, weights) else {
+        return skin_mesh(mesh, worlds);
+    };
+    match &mesh.skin {
+        Some(skin) => Some(skin_points(mesh, skin, &positions, &normals, worlds)),
+        None => {
+            if normals.len() != positions.len() {
+                normals = model::smooth_normals(&positions, &mesh.indices);
+            }
+            Some((positions, normals))
+        }
+    }
+}
+
+/// A mesh with its blend shapes at the channel `weights`, before its skin
+/// moves it (in bind space when it has one). `None` when no shape is in
+/// use. The normals may be empty, as the mesh's own may be.
+pub fn morph_mesh(mesh: &Mesh, weights: &[f32]) -> Option<Posed> {
     let in_use = mesh.morphs.iter().any(|m| weights.get(m.channel).is_some_and(|&w| w != 0.0));
     if !in_use {
-        return skin_mesh(mesh, worlds);
+        return None;
     }
     let (base_p, base_n) = match &mesh.skin {
         Some(s) => (&s.bind_positions, &s.bind_normals),
@@ -90,15 +118,7 @@ pub fn pose_mesh(mesh: &Mesh, worlds: &[M4], weights: &[f32]) -> Option<Posed> {
             }
         }
     }
-    match &mesh.skin {
-        Some(skin) => Some(skin_points(mesh, skin, &positions, &normals, worlds)),
-        None => {
-            if normals.len() != positions.len() {
-                normals = model::smooth_normals(&positions, &mesh.indices);
-            }
-            Some((positions, normals))
-        }
-    }
+    Some((positions, normals))
 }
 
 /// How much each in-between shape counts at channel weight `w`, for shapes
@@ -368,7 +388,7 @@ pub fn decompose(m: &M4) -> ([f32; 3], [f32; 4], [f32; 3]) {
     (t, normalize4(q), s)
 }
 
-pub(crate) fn mul_quat(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub fn mul_quat(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [
         a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
         a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],

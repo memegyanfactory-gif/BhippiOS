@@ -268,3 +268,33 @@ async fn interrupt_stops_the_turn_and_the_session_stays_usable() {
     assert!(final_text(&events).to_lowercase().contains("mango"));
     let _ = std::fs::remove_dir_all(&cwd);
 }
+
+/// A long Bash command goes through Bhippi's hook into a file and runs.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "talks to the real Claude account"]
+async fn a_long_command_runs_from_a_file() {
+    let dir = scratch_dir("long");
+    let mut opts = StartOptions::new(&dir);
+    opts.model = Some("haiku".into());
+    opts.mode = PermissionMode::FullAuto;
+    let handle = ClaudeAdapter::new().start(opts).await.expect("start");
+    send(
+        &handle,
+        "Make exactly one Bash call and use no other tool. The command: cat > list.txt <<'E' with \
+         180 lines written out in full, line N being `N: the quick brown fox jumps over the dog`, \
+         then E, then `wc -l list.txt; echo $BASH_SOURCE`. No loops: every line literally.",
+    )
+    .await;
+    let events = until(&handle, turn_ended).await;
+    let output = events
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::ToolEnd { ok: true, output: Some(o), .. } => Some(o.clone()),
+            _ => None,
+        })
+        .expect("the command ran");
+    println!("  {output}");
+    assert!(output.contains("bhippi-commands"), "it was read from a file");
+    assert!(dir.join("list.txt").is_file());
+}

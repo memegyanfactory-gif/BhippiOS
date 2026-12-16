@@ -208,7 +208,10 @@ pub fn check_model(model: &Model, shown: &str, expect: &Expect) -> AssetCheck {
         "materials": model.materials.iter().map(|m| m.name.as_str()).take(40).collect::<Vec<_>>(),
         "textures": model.textures.iter().map(|t| format!("{} x {}", t.width, t.height)).take(40).collect::<Vec<_>>(),
         "texture_mb": (texture_mb * 100.0).round() / 100.0,
-        "bones": model.stats.bones, "clips": model.clips.iter().map(|c| c.name.as_str()).take(40).collect::<Vec<_>>(),
+        "bones": model.stats.bones,
+        "bone_names": model.bones.iter().map(|b| b.name.as_str()).take(80).collect::<Vec<_>>(),
+        "shapes": model.morph_channels.iter().map(|c| c.name.as_str()).take(80).collect::<Vec<_>>(),
+        "clips": model.clips.iter().map(|c| c.name.as_str()).take(40).collect::<Vec<_>>(),
     });
     AssetCheck { file: shown.into(), passed: items.iter().all(|i| i.ok), items, notes, facts }
 }

@@ -529,3 +529,14 @@ Owner: "i tried to scroll in file / code in a .md file it is slugish make sure i
 - [ ] **U24.5** A real conversation seen compacting at 400k. [unverified]: no run that long was made.
 - [x] **U24.7** A `--smoke` or `--perf` run without the demo agent beside the program stops with a message. Before, it talked to the user's real agent and spent their usage (seen 2026-12-16). `app/src/main.rs`.
 - [ ] **U24.6** Felt by the owner in an installed version.
+
+## U25. "The command was too long" (owner, 2026-12-16)
+
+Owner, with a screenshot of a failed step: "why this keep happning like command was to long fix tis issue for bhippi to so it can do everything without any issues".
+
+Cause: on Windows one command line holds about 32,000 characters. Claude Code refuses a longer Bash or PowerShell command after the agent has written all of it, and the agent has to start again.
+
+- [x] **U25.1** Claude: Bhippi is asked before every Bash and PowerShell command (a `PreToolUse` hook registered in `initialize`, on Windows only). One over 6,000 characters goes into a file in `%TEMP%\bhippi-commands`, and the same shell reads it, so `cd` and variables stay. Files go after a day. Permissions are not loosened: the CLI still asks where it would, and the approval card shows the command the agent wrote. `crates/bhippi-adapters/src/claude/long_command.rs`.
+  Evidence (2026-12-16): the real CLI (2.1.348) was probed: the hook runs before its length check, in default and bypass mode, and a 40,000-character command is refused without the file. Tests: `a_long_command_moves_into_a_file`, `the_shells_run_the_file_in_place` (real PowerShell and Git Bash, 40,000 characters), `a_command_too_long_for_windows_runs_from_a_file` (with the approval card). Live with the real Claude: `a_long_command_runs_from_a_file` (180 lines, 8,000 characters).
+- [x] **U25.2** Other agents offer no such hook here, so on Windows they are told the limit at the start of a session (`LONG_COMMAND_GUIDANCE`). Evidence: `sessions_are_told_to_plan_unless_the_setting_is_off`. Whether each of them follows it: [unverified].
+- Works in chats started after the update is installed. Claude run by hand in a terminal tab keeps its own behaviour.

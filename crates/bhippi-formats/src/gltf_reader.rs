@@ -70,6 +70,11 @@ fn index_list(v: &Value, key: &str) -> Vec<usize> {
 
 /// `%20` and friends in a relative URI.
 fn percent_decode(s: &str) -> String {
+    String::from_utf8_lossy(&percent_bytes(s)).into_owned()
+}
+
+/// The bytes of percent-encoded data, which need not be text.
+fn percent_bytes(s: &str) -> Vec<u8> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -85,7 +90,7 @@ fn percent_decode(s: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 /// A buffer or image URI: embedded base64 data, or a file beside the glTF.
@@ -98,7 +103,7 @@ fn load_uri(uri: &str, dir: &Path) -> Result<Vec<u8>, String> {
                 .decode(data.trim())
                 .map_err(|e| format!("bad base64 data: {e}"));
         }
-        return Ok(percent_decode(data).into_bytes());
+        return Ok(percent_bytes(data));
     }
     let path = dir.join(percent_decode(uri));
     std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))

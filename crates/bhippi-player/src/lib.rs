@@ -59,6 +59,8 @@ struct Game {
     devices: Vec<bhippi_engine::input::DeviceEvent>,
     /// The pointer's last position, for mouse movement.
     pointer: Option<[f32; 2]>,
+    /// The project's files as this editor last read or wrote them.
+    seen: bhippi_engine::files::Stamps,
 }
 
 struct Player {
@@ -73,6 +75,8 @@ struct Player {
     size: (u32, u32),
     dirty: bool,
     editing: bool,
+    /// Files may have changed on disk: looked at when nothing is half done.
+    refresh: bool,
     pick_sequence: Option<u64>,
     selection_visible: bool,
     /// The picture last published.
@@ -155,6 +159,8 @@ impl Player {
     }
 
     fn load(&mut self, project: &Path, seed: u64) -> Result<(), EngineError> {
+        // Before reading: a change in the meantime is seen next time.
+        let seen = bhippi_engine::files::stamps(project);
         let report = validate_project(project, &self.registry, &Migrations::new());
         // An asset nothing uses is untidy, not broken. Swapping a mesh in the
         // inspector leaves the old file behind, and the game must still open.
@@ -204,6 +210,7 @@ impl Player {
             inputs: Vec::new(),
             devices: Vec::new(),
             pointer: None,
+            seen,
         });
         self.editing = self.mode == Mode::Editor;
         self.pick_sequence = None;
@@ -296,6 +303,7 @@ impl Player {
                 | Command::HudFields { .. }
                 | Command::ScenePrefab { .. }
                 | Command::RemoveUnused { .. } => {}
+                Command::Refresh => self.refresh = true,
                 Command::Play => {
                     self.editing = false;
                     self.pick_sequence = None;
@@ -416,6 +424,11 @@ impl Player {
             }
             Ok(())
         })();
+        if self.refresh
+            && let Err(e) = self.read_changes()
+        {
+            self.error(e);
+        }
         match result {
             Err(e) if e.code == "quit" => {
                 self.emit(&Event::Bye);
@@ -488,6 +501,9 @@ impl Player {
         // queries, scripts and Play always see the committed transform.
         let preview =
             game.preview.map(|(e, value)| (e, game.rt.sim.world.insert(e, value).flatten()));
+        if !playing {
+            game.rt.pose_still();
+        }
         let frame = game.rt.draw_scaled(renderer, self.size, scale);
         let gizmo = renderer.selection.as_ref().and_then(|s| s.gizmo(&game.rt.sim.world));
         if let Some((e, old)) = preview {
@@ -591,6 +607,7 @@ pub fn run(args: Vec<String>) {
         size: (1280, 720),
         dirty: false,
         editing: false,
+        refresh: false,
         pick_sequence: None,
         selection_visible: false,
         published: None,

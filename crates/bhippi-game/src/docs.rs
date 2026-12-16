@@ -42,6 +42,38 @@ Explosion: an entity with emitter (start from the explosion preset values).
 Check behaviour: game_run with inputs at frames and watch the entities that should change; the same
   run with no input must not pass (that proves the test checks real behaviour).";
 
+/// Topic `animation`. Its scene is run by a test.
+const ANIMATION: &str = "\
+# Animated characters (3D)
+
+A .glb with a skeleton and clips moves when its entity has an `animation` component. asset_inspect
+lists the file's clips, bones and blend shapes; game_validate names a clip, shape or bone the model
+does not have (unknown_clip, unknown_shape, unknown_bone).
+
+The hero plays `idle`; what it holds hangs under an entity with a `socket`, which follows the bone:
+```scene
+{ \"version\": 1, \"entities\": [
+  { \"id\": 1, \"name\": \"hero\", \"components\": {
+    \"transform\": {}, \"mesh\": { \"model\": \"assets/models/hero.glb\" }, \"animation\": { \"clip\": \"idle\" } } },
+  { \"id\": 2, \"name\": \"right hand\", \"parent\": 1, \"components\": { \"socket\": { \"bone\": \"hand_r\" } } },
+  { \"id\": 3, \"name\": \"lamp\", \"parent\": 2, \"components\": {
+    \"transform\": { \"scale\": [0.1, 0.1, 0.1] }, \"mesh\": { \"primitive\": \"cube\" } } } ] }
+```
+A script switches clips by setting the name; the old one fades out over `fade` seconds. Set it every
+frame if that is simpler: the same name changes nothing.
+```script
+export function onUpdate(state, dt) {
+  const hero = engine.find(\"hero\");
+  const walking = engine.input(\"move_x\") !== 0;
+  const now = engine.get(hero, \"animation\");
+  engine.set(hero, \"animation\", { ...now, clip: walking ? \"walk\" : \"idle\" });
+}
+```
+- One-off moves (jump, hit): looping false; when `finished` is true, set the next clip.
+- The same clip again from its start: time 0.   Faces: shapes { \"smile\": 0.6 }.
+- Match `speed` to how fast the character moves, or the feet slide.
+- The collider does not bend with the pose: use one capsule for the whole character.";
+
 /// Topic `graphs`: the file, the commands, and the order of work.
 const GRAPHS: &str = "\
 # Node graphs
@@ -314,7 +346,7 @@ A pack with no licence, or with a file missing, is refused; library_search says 
 const INDEX: &str = "\
 engine_docs topics: components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-recipes, modelling and texturing (3D assets with model_run and paint_run), drawing (2D art with draw_run), library (ready assets and packs), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing (2D art with draw_run), library (ready assets and packs), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -416,6 +448,11 @@ pub fn topic(name: &str) -> String {
             }
             out.push_str("\nRead one with engine_docs topic <name>.");
             out
+        }
+        // "animation" alone is the component's schema; it comes along.
+        "animation" => {
+            let own = schemas.iter().find(|(n, _)| *n == "animation").map(|(_, s)| pretty(s));
+            format!("{ANIMATION}\n\n```json\n{}\n```", own.unwrap_or_default())
         }
         "graphs" => GRAPHS.to_string(),
         "modelling" | "modeling" => {
@@ -550,6 +587,19 @@ mod tests {
             assert!(t.contains(&format!("\n- {}: ", c.name)), "{}", c.name);
         }
         assert!(topic("texturng").contains("Did you mean \"texturing\""));
+    }
+
+    /// The animation topic's scene loads, and its script's calls exist.
+    #[test]
+    fn the_animation_example_loads() {
+        let scene = example(ANIMATION, "scene").join("\n");
+        let w = bhippi_engine::world::load_scene(&scene, &bhippi_engine::registry(), "s").unwrap();
+        assert_eq!(w.query::<bhippi_engine::anim::Socket>().count(), 1);
+        let api = topic("scripts");
+        for call in ["find(", "input(", "get<", "set<"] {
+            assert!(api.contains(call), "{call}");
+        }
+        assert!(topic("animation").contains("\"looping\""), "its schema comes along");
     }
 
     #[test]

@@ -121,12 +121,18 @@ impl Scene {
 }
 
 impl GamePane {
-    /// The project's scene file and kind, when it has been loaded.
-    pub(super) fn scene_loaded(&mut self, cx: &mut Context<Self>) {
+    /// The player has read the project; `again` when it was open already:
+    /// the tree then stays until the new one comes.
+    pub(super) fn scene_loaded(&mut self, again: bool, cx: &mut Context<Self>) {
         let game = self.game_root().map(|r| r.join("game.json"));
         let game = game.and_then(|p| std::fs::read_to_string(p).ok());
         let game: serde_json::Value =
             game.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        if again {
+            self.reset_scene();
+            self.ask_tree(cx);
+            return;
+        }
         let old = std::mem::take(&mut self.scene);
         self.scene.file = game["start_scene"].as_str().unwrap_or_default().to_string();
         self.scene.flat = game["dimension"] == "2d";

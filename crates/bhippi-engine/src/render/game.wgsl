@@ -38,12 +38,14 @@ struct Object {
     color: vec4<f32>,       // linear RGBA
     material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
     emissive: vec4<f32>,
+    skin: vec4<u32>,        // x where its bones start in the palette
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
 @group(1) @binding(0) var<uniform> object: Object;
+@group(1) @binding(1) var<storage, read> bones: array<mat4x4<f32>>;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_sampler: sampler;
 @group(2) @binding(2) var metal_rough_tex: texture_2d<f32>;
@@ -116,6 +118,27 @@ struct MeshOut {
 
 @vertex
 fn vs_mesh(v: MeshIn, @builtin(instance_index) id: u32) -> MeshOut {
+    return placed(v, id);
+}
+
+// A vertex its bones move (up to four, blended).
+@vertex
+fn vs_skinned(
+    v: MeshIn,
+    @location(3) joints: vec4<u32>,
+    @location(4) weights: vec4<f32>,
+    @builtin(instance_index) id: u32,
+) -> MeshOut {
+    let b = object.skin.x;
+    let skin = bones[b + joints.x] * weights.x + bones[b + joints.y] * weights.y
+        + bones[b + joints.z] * weights.z + bones[b + joints.w] * weights.w;
+    var posed = v;
+    posed.pos = (skin * vec4<f32>(v.pos, 1.0)).xyz;
+    posed.normal = normalize((skin * vec4<f32>(v.normal, 0.0)).xyz);
+    return placed(posed, id);
+}
+
+fn placed(v: MeshIn, id: u32) -> MeshOut {
     let world = object.model * vec4<f32>(v.pos, 1.0);
     var o: MeshOut;
     o.id = id;

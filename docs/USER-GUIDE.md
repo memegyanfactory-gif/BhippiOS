@@ -119,6 +119,10 @@ Stop or pause the game, then click an object in the picture. Its name and key va
 
 **Saving.** Every finished edit is saved at once to the same files the agent uses, after a check. While the game is paused only HUD edits are possible; they are kept, and the running game's state is not saved. Nothing can be edited while the game runs.
 
+- **Characters that move:** give an object whose model has clips an animation ("make the fox walk"). Its fields then list the model's own clips, with speed and how long one clip takes to fade into the next. Press Play to see it move. A hat or a tool can follow a hand or the head.
+
+**Changes from outside.** When an agent or another program changes the game's files, a stopped game shows them within about two seconds; undo and your selection stay. While the game runs, changed scripts are taken in at once and the rest after Stop.
+
 **When something goes wrong.** Undo goes back up to 100 steps, across the scene, HUD and prefab files and whatever a drop added. It ends when you close or reload the project. If you or an agent changed a file in the meantime, Bhippi says so and keeps the newer file. An object that others refer to cannot be deleted until they stop. When a model is no longer used, a note offers to remove it; that can be undone too.
 
 ### Creating a prop in the Game pane

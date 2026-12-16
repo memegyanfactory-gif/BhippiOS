@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use wgpu::util::DeviceExt as _;
 
+use bhippi_formats::pose as posing;
 pub use components::{
     Camera, Environment, EnvironmentMode, Light, LightKind, MeshRenderer, Primitive, Sky, Surface,
     register,
@@ -108,6 +109,8 @@ struct ObjectU {
     color: [f32; 4],
     material: [f32; 4],
     emissive: [f32; 4],
+    /// x: where its bones start in the palette.
+    skin: [u32; 4],
 }
 
 #[repr(C)]
@@ -126,7 +129,33 @@ struct QuadVertex {
     color: [f32; 4],
 }
 
+/// Which of its part's bones move a vertex, and how much.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SkinVertex {
+    joints: [u16; 4],
+    weights: [f32; 4],
+}
+
+/// The moving side of a part.
+struct Moving {
+    /// Its mesh as read: blend shapes are added to it, its skin says which
+    /// bones move it.
+    mesh: bhippi_formats::Mesh,
+    /// The vertices where bones move them from, and the bones of each.
+    skinned: Option<(wgpu::Buffer, wgpu::Buffer)>,
+}
+
+/// A part of one entity with blend shapes showing.
+struct Morphed {
+    weights: Vec<f32>,
+    vertices: wgpu::Buffer,
+    /// The last frame that drew it.
+    frame: u64,
+}
+
 struct Part {
+    moving: Option<Box<Moving>>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
@@ -214,6 +243,8 @@ fn maps_group(
 }
 
 struct GpuModel {
+    /// Its skeleton and clips, when it has any.
+    rig: Option<crate::anim::Rig>,
     parts: Vec<Part>,
     materials: Vec<GpuMaterial>,
 }
@@ -251,10 +282,24 @@ struct Dynamic {
     size: u64,
 }
 
+/// The pipelines that draw meshes, one set for still ones and one for
+/// those that bones bend.
+struct MeshPipelines {
+    mesh: wgpu::RenderPipeline,
+    blend: wgpu::RenderPipeline,
+    pick: wgpu::RenderPipeline,
+    pick_blend: wgpu::RenderPipeline,
+    depth: wgpu::RenderPipeline,
+}
+
 pub struct GameRenderer {
     pub selection: Option<Selection>,
-    pick_mesh: wgpu::RenderPipeline,
-    pick_blend: wgpu::RenderPipeline,
+    still: MeshPipelines,
+    skinned: MeshPipelines,
+    /// Every moving part's bone matrices, one after the other.
+    palette: wgpu::Buffer,
+    morphed: HashMap<(Entity, usize), Morphed>,
+    frames: u64,
     pick_quad: wgpu::RenderPipeline,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -273,9 +318,6 @@ pub struct GameRenderer {
     linear: wgpu::Sampler,
     pixel: wgpu::Sampler,
     sky: wgpu::RenderPipeline,
-    mesh: wgpu::RenderPipeline,
-    mesh_blend: wgpu::RenderPipeline,
-    depth: wgpu::RenderPipeline,
     quad_blend: wgpu::RenderPipeline,
     quad_add: wgpu::RenderPipeline,
     quad_overlay: wgpu::RenderPipeline,
@@ -297,6 +339,63 @@ pub struct GameRenderer {
     atlas_group: Option<wgpu::BindGroup>,
     /// Problems (missing or unreadable files), each once.
     pub errors: Vec<String>,
+}
+
+/// Room for `count` bone matrices.
+fn palette_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("game bones"),
+        size: (count * std::mem::size_of::<M4>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// The bind group of a buffer read with dynamic offsets, with a second
+/// buffer beside it when the layout has one.
+fn dynamic_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+    size: u64,
+    extra: Option<&wgpu::Buffer>,
+) -> wgpu::BindGroup {
+    let one = wgpu::BindGroupEntry {
+        binding: 0,
+        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer,
+            offset: 0,
+            size: wgpu::BufferSize::new(size),
+        }),
+    };
+    let beside =
+        extra.map(|b| wgpu::BindGroupEntry { binding: 1, resource: b.as_entire_binding() });
+    let entries: Vec<_> = std::iter::once(one).chain(beside).collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("game dynamic"),
+        layout,
+        entries: &entries,
+    })
+}
+
+fn vertex_buffer(
+    device: &wgpu::Device,
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    uvs: &[[f32; 2]],
+) -> wgpu::Buffer {
+    let vertices: Vec<Vertex> = (0..positions.len())
+        .map(|i| Vertex {
+            pos: positions[i],
+            normal: normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
+            uv: uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+        })
+        .collect();
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("game vertices"),
+        contents: bytemuck::cast_slice(&vertices),
+        usage: wgpu::BufferUsages::VERTEX,
+    })
 }
 
 fn round_up(n: u64, to: u64) -> u64 {
@@ -370,23 +469,35 @@ impl GameRenderer {
                 },
             ],
         });
-        let dynamic_layout = |label, visibility| {
+        let dynamic_layout = |label, visibility, with_bones: bool| {
+            let uniform = wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: None,
+                },
+                count: None,
+            };
+            let bones = wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            };
+            let both = [uniform, bones];
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(label),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: true,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
+                entries: if with_bones { &both } else { &both[..1] },
             })
         };
-        let object_layout = dynamic_layout("game object", vf);
-        let dynamic_layout_vertex = dynamic_layout("game view", wgpu::ShaderStages::VERTEX);
+        let object_layout = dynamic_layout("game object", vf, true);
+        let dynamic_layout_vertex = dynamic_layout("game view", wgpu::ShaderStages::VERTEX, false);
         let maps_layout = {
             let map = |binding| wgpu::BindGroupLayoutEntry {
                 binding,
@@ -633,43 +744,63 @@ impl GameRenderer {
             depth_state(false, wgpu::CompareFunction::Always),
             None,
         );
-        let mesh = pipeline(
-            "game mesh",
-            &mesh_layout,
-            &game,
-            "vs_mesh",
-            "fs_mesh",
-            &[Some(vertex_layout.clone())],
-            Some(wgpu::Face::Back),
-            depth_state(true, wgpu::CompareFunction::Less),
-            None,
-        );
-        let mesh_blend = pipeline(
-            "game mesh transparent",
-            &mesh_layout,
-            &game,
-            "vs_mesh",
-            "fs_mesh",
-            &[Some(vertex_layout.clone())],
-            None,
-            depth_state(false, wgpu::CompareFunction::Less),
-            Some(wgpu::BlendState::ALPHA_BLENDING),
-        );
-        let pick_mesh_pipeline = |cull| {
-            pipeline(
-                "editor mesh IDs",
-                &mesh_layout,
-                &game,
-                "vs_mesh",
-                "fs_pick",
-                &[Some(vertex_layout.clone())],
-                cull,
-                depth_state(true, wgpu::CompareFunction::Less),
-                None,
-            )
+        let mesh_pipelines =
+            |vs: &'static str, vs_depth: &str, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+                let back = Some(wgpu::Face::Back);
+                let solid = depth_state(true, wgpu::CompareFunction::Less);
+                let pass = |label, fs, cull, depth, blend| {
+                    pipeline(label, &mesh_layout, &game, vs, fs, buffers, cull, depth, blend)
+                };
+                MeshPipelines {
+                    mesh: pass("game mesh", "fs_mesh", back, solid.clone(), None),
+                    blend: pass(
+                        "game mesh transparent",
+                        "fs_mesh",
+                        None,
+                        depth_state(false, wgpu::CompareFunction::Less),
+                        Some(wgpu::BlendState::ALPHA_BLENDING),
+                    ),
+                    pick: pass("editor mesh IDs", "fs_pick", back, solid.clone(), None),
+                    pick_blend: pass("editor mesh IDs", "fs_pick", None, solid, None),
+                    depth: device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                        label: Some("game cascades"),
+                        layout: Some(&depth_layout),
+                        vertex: wgpu::VertexState {
+                            module: &depth_shader,
+                            entry_point: Some(vs_depth),
+                            buffers,
+                            compilation_options: Default::default(),
+                        },
+                        fragment: None,
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: Some(wgpu::DepthStencilState {
+                            format: DEPTH,
+                            depth_write_enabled: Some(true),
+                            depth_compare: Some(wgpu::CompareFunction::Less),
+                            stencil: Default::default(),
+                            bias: wgpu::DepthBiasState {
+                                constant: 2,
+                                slope_scale: 2.0,
+                                clamp: 0.0,
+                            },
+                        }),
+                        multisample: Default::default(),
+                        multiview_mask: None,
+                        cache: None,
+                    }),
+                }
+            };
+        let still = mesh_pipelines("vs_mesh", "vs_depth", &[Some(vertex_layout.clone())]);
+        let skin_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<SkinVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![3 => Uint16x4, 4 => Float32x4],
         };
-        let pick_mesh = pick_mesh_pipeline(Some(wgpu::Face::Back));
-        let pick_blend = pick_mesh_pipeline(None);
+        let skinned = mesh_pipelines(
+            "vs_skinned",
+            "vs_depth_skinned",
+            &[Some(vertex_layout.clone()), Some(skin_layout)],
+        );
         let pick_quad = pipeline(
             "editor sprite IDs",
             &quad_layout,
@@ -717,30 +848,13 @@ impl GameRenderer {
             depth_state(false, wgpu::CompareFunction::Always),
             wgpu::BlendState::ALPHA_BLENDING,
         );
-        let depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("game cascades"),
-            layout: Some(&depth_layout),
-            vertex: wgpu::VertexState {
-                module: &depth_shader,
-                entry_point: Some("vs_depth"),
-                buffers: &[Some(vertex_layout.clone())],
-                compilation_options: Default::default(),
-            },
-            fragment: None,
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let palette = palette_buffer(&device, 64);
 
-        let make_dynamic = |label, layout: &wgpu::BindGroupLayout, size: u64, capacity: u64| {
+        let make_dynamic = |label,
+                            layout: &wgpu::BindGroupLayout,
+                            size: u64,
+                            capacity: u64,
+                            extra: Option<&wgpu::Buffer>| {
             let stride = round_up(size, align);
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -748,18 +862,7 @@ impl GameRenderer {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &buffer,
-                        offset: 0,
-                        size: wgpu::BufferSize::new(size),
-                    }),
-                }],
-            });
+            let group = dynamic_group(&device, layout, &buffer, size, extra);
             Dynamic { buffer, group, stride, capacity, size }
         };
         let objects = make_dynamic(
@@ -767,10 +870,11 @@ impl GameRenderer {
             &object_layout,
             std::mem::size_of::<ObjectU>() as u64,
             256,
+            Some(&palette),
         );
         let cascade_views =
-            make_dynamic("game cascade views", &dynamic_layout_vertex, 64, CASCADES as u64);
-        let quad_views = make_dynamic("game quad views", &dynamic_layout_vertex, 64, 2);
+            make_dynamic("game cascade views", &dynamic_layout_vertex, 64, CASCADES as u64, None);
+        let quad_views = make_dynamic("game quad views", &dynamic_layout_vertex, 64, 2, None);
 
         let mut r = Self {
             white: Self::texture_group(&device, &queue, &tex_layout, &linear, 1, 1, &[255; 4]),
@@ -808,13 +912,13 @@ impl GameRenderer {
             grid_layout,
             no_grid,
             grids: HashMap::new(),
-            mesh,
-            mesh_blend,
-            pick_mesh,
-            pick_blend,
+            still,
+            skinned,
+            palette,
+            morphed: HashMap::new(),
+            frames: 0,
             pick_quad,
             selection: None,
-            depth,
             quad_blend,
             quad_add,
             quad_overlay,
@@ -838,7 +942,7 @@ impl GameRenderer {
         ] {
             let s = shapes::build(p);
             let part = r.part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
-            r.shapes.insert(p, GpuModel { parts: vec![part], materials: vec![] });
+            r.shapes.insert(p, GpuModel { rig: None, parts: vec![part], materials: vec![] });
         }
         Ok(r)
     }
@@ -894,24 +998,53 @@ impl GameRenderer {
         indices: &[u32],
         material: Option<usize>,
     ) -> Part {
-        let vertices: Vec<Vertex> = (0..positions.len())
-            .map(|i| Vertex {
-                pos: positions[i],
-                normal: normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
-                uv: uvs.get(i).copied().unwrap_or([0.0, 0.0]),
-            })
-            .collect();
-        let vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("game vertices"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let vertices = vertex_buffer(&self.device, positions, normals, uvs);
         let indices_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("game indices"),
             contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        Part { vertices, indices: indices_buf, count: indices.len() as u32, material }
+        let count = indices.len() as u32;
+        Part { moving: None, vertices, indices: indices_buf, count, material }
+    }
+
+    /// What lets a mesh of a moving model move: its skin and blend shapes.
+    fn moving(&self, mesh: bhippi_formats::Mesh) -> Option<Box<Moving>> {
+        if mesh.skin.is_none() && mesh.morphs.is_empty() {
+            return None;
+        }
+        let skinned = mesh.skin.as_ref().map(|skin| {
+            let smooth;
+            let normals = if skin.bind_normals.len() == skin.bind_positions.len() {
+                &skin.bind_normals
+            } else {
+                smooth = bhippi_formats::smooth_normals(&skin.bind_positions, &mesh.indices);
+                &smooth
+            };
+            let bones: Vec<SkinVertex> = skin
+                .joints
+                .iter()
+                .zip(&skin.weights)
+                .map(|(joints, w)| {
+                    let total: f32 = w.iter().sum();
+                    if total > 0.0 {
+                        SkinVertex { joints: *joints, weights: w.map(|w| w / total) }
+                    } else {
+                        // No weights: it goes with the first bone, as in the viewer.
+                        SkinVertex { joints: [0; 4], weights: [1.0, 0.0, 0.0, 0.0] }
+                    }
+                })
+                .collect();
+            (
+                vertex_buffer(&self.device, &skin.bind_positions, normals, &mesh.uvs),
+                self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("game skin"),
+                    contents: bytemuck::cast_slice(&bones),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            )
+        });
+        Some(Box::new(Moving { mesh, skinned }))
     }
 
     fn report(&mut self, line: String) {
@@ -995,21 +1128,24 @@ impl GameRenderer {
                         ),
                     })
                     .collect();
-                let parts = m
-                    .meshes
-                    .iter()
+                let still = m.bones.is_empty() && m.morph_channels.is_empty();
+                let rig = (!still).then(|| crate::anim::Rig::of(&m));
+                let parts = std::mem::take(&mut m.meshes)
+                    .into_iter()
                     .filter(|mesh| !mesh.indices.is_empty())
                     .map(|mesh| {
-                        self.part(
+                        let mut part = self.part(
                             &mesh.positions,
                             &mesh.normals,
                             &mesh.uvs,
                             &mesh.indices,
                             mesh.material,
-                        )
+                        );
+                        part.moving = self.moving(mesh);
+                        part
                     })
                     .collect();
-                Some(GpuModel { parts, materials })
+                Some(GpuModel { rig, parts, materials })
             }
             Err(e) => {
                 self.report(format!("model {file}: {e}"));
@@ -1133,6 +1269,7 @@ impl GameRenderer {
         layout: &wgpu::BindGroupLayout,
         d: &mut Dynamic,
         items: &[&[u8]],
+        extra: Option<&wgpu::Buffer>,
     ) {
         let needed = items.len() as u64;
         if needed > d.capacity {
@@ -1143,18 +1280,7 @@ impl GameRenderer {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            d.group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("game dynamic"),
-                layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &d.buffer,
-                        offset: 0,
-                        size: wgpu::BufferSize::new(d.size),
-                    }),
-                }],
-            });
+            d.group = dynamic_group(device, layout, &d.buffer, d.size, extra);
             d.capacity = capacity;
         }
         let mut bytes = vec![0u8; (d.stride * needed.max(1)) as usize];
@@ -1361,9 +1487,15 @@ impl GameRenderer {
             blend: bool,
             shadow: bool,
             depth: f32,
+            /// Bent by its bones.
+            skinned: bool,
+            /// Blend shapes show: the entity's own copy of the part.
+            morphed: Option<(Entity, usize)>,
         }
         let mut object_data: Vec<ObjectU> = Vec::new();
         let mut draws: Vec<Draw> = Vec::new();
+        let mut bones: Vec<M4> = Vec::new();
+        self.frames += 1;
         if two_d.is_none() {
             let mut meshes: Vec<(Entity, MeshRenderer)> =
                 world.query::<MeshRenderer>().map(|(e, m)| (e, m.clone())).collect();
@@ -1381,7 +1513,44 @@ impl GameRenderer {
                     // only for posing bones).
                     let m = world_m;
                     let normal = math::transpose(&math::invert(&m));
+                    // Without an animation a model stands as its file shows it.
+                    let pose = world
+                        .get::<crate::anim::Animation>(e)
+                        .zip(model.rig.as_ref())
+                        .map(|(a, rig)| crate::anim::pose(rig, Some(a)));
                     for (i, part) in model.parts.iter().enumerate() {
+                        let moving = pose.as_ref().zip(part.moving.as_deref());
+                        let skin = moving.and_then(|(p, m)| Some((p, m.mesh.skin.as_ref()?)));
+                        let first = bones.len() as u32;
+                        if let Some((p, skin)) = skin {
+                            bones.extend(skin.bones.iter().zip(&skin.inverse_bind).map(
+                                |(&b, bind)| {
+                                    let at = p.bones.get(b).unwrap_or(&math::IDENTITY);
+                                    math::mul(at, bind)
+                                },
+                            ));
+                        }
+                        let morphed = moving.is_some_and(|(p, m)| {
+                            let known = self.morphed.get_mut(&(e, i));
+                            if let Some(known) = known.filter(|k| k.weights == p.shapes) {
+                                known.frame = self.frames;
+                                return true;
+                            }
+                            let Some((at, mut normals)) = posing::morph_mesh(&m.mesh, &p.shapes)
+                            else {
+                                return false;
+                            };
+                            if normals.len() != at.len() {
+                                normals = bhippi_formats::smooth_normals(&at, &m.mesh.indices);
+                            }
+                            let copy = Morphed {
+                                weights: p.shapes.clone(),
+                                vertices: vertex_buffer(&self.device, &at, &normals, &m.mesh.uvs),
+                                frame: self.frames,
+                            };
+                            self.morphed.insert((e, i), copy);
+                            true
+                        });
                         let mat = part.material.and_then(|i| model.materials.get(i));
                         let mut color = mat.map_or([0.8, 0.8, 0.8, 1.0], |m| m.color);
                         if let Some(t) = mr.tint {
@@ -1407,6 +1576,7 @@ impl GameRenderer {
                             emissive: mat.map_or([0.0; 4], |m| {
                                 [m.emissive[0], m.emissive[1], m.emissive[2], 0.0]
                             }),
+                            skin: [first, 0, 0, 0],
                         });
                         draws.push(Draw {
                             pick: register(e),
@@ -1418,6 +1588,8 @@ impl GameRenderer {
                             blend: color[3] < 0.999,
                             shadow: mr.cast_shadows,
                             depth,
+                            skinned: skin.is_some(),
+                            morphed: morphed.then_some((e, i)),
                         });
                     }
                 } else if let Some(p) = mr.primitive {
@@ -1429,6 +1601,7 @@ impl GameRenderer {
                         color,
                         material: [s.metallic, s.roughness, 0.0, 0.0],
                         emissive: [s.emissive[0], s.emissive[1], s.emissive[2], 0.0],
+                        skin: [0; 4],
                     });
                     draws.push(Draw {
                         pick: register(e),
@@ -1440,9 +1613,23 @@ impl GameRenderer {
                         blend: color[3] < 0.999,
                         shadow: mr.cast_shadows,
                         depth,
+                        skinned: false,
+                        morphed: None,
                     });
                 }
             }
+        }
+        self.morphed.retain(|_, m| m.frame == self.frames);
+        if !bones.is_empty() {
+            let size = std::mem::size_of_val(bones.as_slice()) as u64;
+            if size > self.palette.size() {
+                self.palette = palette_buffer(&self.device, bones.len().next_power_of_two());
+                let o = &mut self.objects;
+                let palette = Some(&self.palette);
+                o.group =
+                    dynamic_group(&self.device, &self.object_layout, &o.buffer, o.size, palette);
+            }
+            self.queue.write_buffer(&self.palette, 0, bytemuck::cast_slice(&bones));
         }
         // Opaque front to back, then transparent back to front.
         draws.sort_by(|a, b| {
@@ -1459,6 +1646,7 @@ impl GameRenderer {
             &self.object_layout,
             &mut self.objects,
             &object_bytes,
+            Some(&self.palette),
         );
         let cascade_bytes: Vec<&[u8]> = cascades.iter().map(bytemuck::bytes_of).collect();
         Self::upload(
@@ -1467,6 +1655,7 @@ impl GameRenderer {
             &self.dynamic_layout_vertex,
             &mut self.cascade_views,
             &cascade_bytes,
+            None,
         );
 
         // ---- quads ----
@@ -1686,6 +1875,7 @@ impl GameRenderer {
             &self.dynamic_layout_vertex,
             &mut self.quad_views,
             &[bytemuck::bytes_of(&world_quads), bytemuck::bytes_of(&screen)],
+            None,
         );
         let _ = hud_first;
 
@@ -1711,7 +1901,6 @@ impl GameRenderer {
                     }),
                     ..Default::default()
                 });
-                pass.set_pipeline(&self.depth);
                 pass.set_bind_group(
                     0,
                     &self.cascade_views.group,
@@ -1721,13 +1910,13 @@ impl GameRenderer {
                     let Some(part) = self.part_of(d.model.as_deref(), d.primitive, d.part) else {
                         continue;
                     };
+                    pass.set_pipeline(&self.pipelines(d.skinned).depth);
                     pass.set_bind_group(
                         1,
                         &self.objects.group,
                         &[(u64::from(d.object) * self.objects.stride) as u32],
                     );
-                    pass.set_vertex_buffer(0, part.vertices.slice(..));
-                    pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
                     pass.draw_indexed(0..part.count, 0, 0..1);
                 }
             }
@@ -1780,11 +1969,12 @@ impl GameRenderer {
                     let Some(part) = self.part_of(d.model.as_deref(), d.primitive, d.part) else {
                         continue;
                     };
+                    let with = self.pipelines(d.skinned);
                     pass.set_pipeline(match (pick.is_some(), d.blend) {
-                        (true, true) => &self.pick_blend,
-                        (true, false) => &self.pick_mesh,
-                        (false, true) => &self.mesh_blend,
-                        (false, false) => &self.mesh,
+                        (true, true) => &with.pick_blend,
+                        (true, false) => &with.pick,
+                        (false, true) => &with.blend,
+                        (false, false) => &with.mesh,
                     });
                     pass.set_bind_group(0, &self.frame_group, &[]);
                     pass.set_bind_group(
@@ -1801,8 +1991,7 @@ impl GameRenderer {
                     });
                     pass.set_bind_group(2, maps.map_or(&self.no_maps, |m| &m.maps), &[]);
                     pass.set_bind_group(3, grid_group, &[]);
-                    pass.set_vertex_buffer(0, part.vertices.slice(..));
-                    pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
                     let id = if pick.is_some() { d.pick } else { 0 };
                     pass.draw_indexed(0..part.count, 0, id..id + 1);
                 }
@@ -1921,6 +2110,32 @@ impl GameRenderer {
             selection.outline(&mut bgra);
         }
         Ok(Frame { width: w, height: h, bgra })
+    }
+
+    fn pipelines(&self, skinned: bool) -> &MeshPipelines {
+        if skinned { &self.skinned } else { &self.still }
+    }
+
+    /// A part's vertices as they are drawn: its own, those its bones move,
+    /// or the entity's copy with its blend shapes.
+    fn bind_vertices(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        part: &Part,
+        skinned: bool,
+        morphed: Option<(Entity, usize)>,
+    ) {
+        let mut vertices = &part.vertices;
+        let bound = part.moving.as_ref().and_then(|m| m.skinned.as_ref()).filter(|_| skinned);
+        if let Some((bind, bones)) = bound {
+            vertices = bind;
+            pass.set_vertex_buffer(1, bones.slice(..));
+        }
+        if let Some(m) = morphed.and_then(|key| self.morphed.get(&key)) {
+            vertices = &m.vertices;
+        }
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
     }
 
     fn part_of(

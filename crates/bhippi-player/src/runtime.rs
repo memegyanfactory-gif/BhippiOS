@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use bhippi_engine::anim::{self, Rigs};
 use bhippi_engine::audio::{AudioSystem, Backend, KiraBackend, NullBackend};
 use bhippi_engine::files::kinds::Dimension;
 use bhippi_engine::hud::Hud;
@@ -52,6 +53,8 @@ pub struct Runtime {
     /// The last `ui-text` component values applied, by widget (applied
     /// again only when they change, so `engine.ui` calls stay).
     ui_text_seen: HashMap<String, (String, bool)>,
+    /// Skeletons and clips of the models that move.
+    rigs: Rigs,
     project: PathBuf,
 }
 
@@ -131,6 +134,7 @@ impl Runtime {
             clicks: Vec::new(),
             text: TextEngine::default(),
             ui_text_seen: HashMap::new(),
+            rigs: Rigs::new(project),
             project: project.to_path_buf(),
         })
     }
@@ -175,6 +179,8 @@ impl Runtime {
                 bhippi_engine::twod::animate(&mut self.sim.world, dt);
                 bhippi_engine::twod::follow(&mut self.sim.world, dt);
             }
+            anim::animate(&mut self.sim.world, &mut self.rigs, dt);
+            logs.append(&mut self.rigs.errors);
             self.particles.step(&self.sim.world, dt);
             self.sim.step(1);
             self.audio.update(&mut self.sim.world);
@@ -185,6 +191,16 @@ impl Runtime {
             }
         }
         Ok((logs, seen))
+    }
+
+    /// Adds the model's clip and bone names to what the inspector shows.
+    pub fn offer_names(&mut self, details: &mut bhippi_engine::inspect::Details) {
+        anim::offer(&self.sim.world, &mut self.rigs, details);
+    }
+
+    /// Puts held things on their bones while nothing runs (the editor).
+    pub fn pose_still(&mut self) {
+        anim::follow(&mut self.sim.world, &mut self.rigs);
     }
 
     /// Puts what scripts changed on the HUD: `ui-text` components (when

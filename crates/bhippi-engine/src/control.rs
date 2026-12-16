@@ -246,6 +246,9 @@ pub enum Command {
         #[serde(default)]
         no_input: bool,
     },
+    /// Files may have changed on disk: a stopped editor reads the project
+    /// again if something other than its own edits did (undo is kept).
+    Refresh,
     /// A script changed on disk: transpile and swap it in, keeping its state.
     ReloadScript {
         file: String,

@@ -1,5 +1,60 @@
 {
   "$defs": {
+    "Animation": {
+      "additionalProperties": false,
+      "description": "Plays the clips of the entity's model file (its `mesh`). Set `clip` from\na script to switch: the old one fades into the new one.",
+      "properties": {
+        "clip": {
+          "default": "",
+          "description": "A clip of the model by name; empty is the pose the model was made in.",
+          "type": "string"
+        },
+        "fade": {
+          "default": 0.20000000298023224,
+          "description": "Seconds to blend from the old clip to a new one.",
+          "format": "float",
+          "type": "number"
+        },
+        "fading": {
+          "$ref": "#/$defs/Fade",
+          "description": "The crossfade going on (kept by the engine)."
+        },
+        "finished": {
+          "description": "A clip that does not loop has ended (kept by the engine).",
+          "type": "boolean"
+        },
+        "looping": {
+          "default": true,
+          "description": "Start again at the end, or stay on the last pose.",
+          "type": "boolean"
+        },
+        "playing": {
+          "default": true,
+          "type": "boolean"
+        },
+        "shapes": {
+          "additionalProperties": {
+            "format": "float",
+            "type": "number"
+          },
+          "description": "Blend shapes by name, 0 to 1 (\"smile\": 0.5). They win over the clip.",
+          "type": "object"
+        },
+        "speed": {
+          "default": 1.0,
+          "description": "1 is as made, 2 twice as fast, below 0 backwards.",
+          "format": "float",
+          "type": "number"
+        },
+        "time": {
+          "default": 0.0,
+          "description": "Seconds into the clip. The engine moves it; set it to 0 to start again.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
     "AudioListener": {
       "additionalProperties": false,
       "description": "Where the game hears from (one per scene; the first found is used).",
@@ -496,6 +551,9 @@
         "components": {
           "additionalProperties": false,
           "properties": {
+            "animation": {
+              "$ref": "#/$defs/Animation"
+            },
             "audio-listener": {
               "$ref": "#/$defs/AudioListener"
             },
@@ -544,6 +602,9 @@
             "sky": {
               "$ref": "#/$defs/Sky"
             },
+            "socket": {
+              "$ref": "#/$defs/Socket"
+            },
             "sprite": {
               "$ref": "#/$defs/Sprite"
             },
@@ -571,10 +632,18 @@
           "minLength": 1,
           "type": "string"
         },
+        "overrides": {
+          "description": "What differs on the prefab's other entities: their id in the prefab to components.",
+          "type": "object"
+        },
         "parent": {
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
+        },
+        "prefab": {
+          "description": "An instance of this prefabs/*.prefab.json; components then hold only what differs on its root.",
+          "type": "string"
         }
       },
       "required": [
@@ -640,6 +709,35 @@
         }
       ]
     },
+    "Fade": {
+      "additionalProperties": false,
+      "description": "Where a crossfade stands.",
+      "properties": {
+        "cover": {
+          "default": 0.0,
+          "description": "How much the current clip covers them, 0 to 1.",
+          "format": "float",
+          "type": "number"
+        },
+        "current": {
+          "default": null,
+          "description": "The clip last played, to notice a new one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "default": [],
+          "description": "The clips fading out, the oldest first.",
+          "items": {
+            "$ref": "#/$defs/Layer"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Grid": {
       "additionalProperties": false,
       "description": "A grid atlas: an image cut into equal cells, numbered left to right,\ntop to bottom from 0.",
@@ -659,6 +757,32 @@
         "columns",
         "rows"
       ],
+      "type": "object"
+    },
+    "Layer": {
+      "additionalProperties": false,
+      "description": "A clip on its way out.",
+      "properties": {
+        "clip": {
+          "default": "",
+          "type": "string"
+        },
+        "cover": {
+          "default": 0.0,
+          "description": "How much it covered the ones before it when it was replaced.",
+          "format": "float",
+          "type": "number"
+        },
+        "looping": {
+          "default": false,
+          "type": "boolean"
+        },
+        "time": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        }
+      },
       "type": "object"
     },
     "Light": {
@@ -1135,6 +1259,18 @@
           "maxItems": 3,
           "minItems": 3,
           "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Socket": {
+      "additionalProperties": false,
+      "description": "Follows a bone of the model on its parent: a hand, the head, the back.\nThe engine sets this entity's transform; put the held thing under it and\nmove that to fit.",
+      "properties": {
+        "bone": {
+          "default": "",
+          "description": "The bone's name in the model file.",
+          "type": "string"
         }
       },
       "type": "object"

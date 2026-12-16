@@ -1763,6 +1763,9 @@ impl Inner {
             guidance.push(bhippi_protocol::PLAN_GUIDANCE);
         }
         guidance.push(bhippi_protocol::INTENT_GUIDANCE);
+        if cfg!(windows) && target.agent_id != "claude" {
+            guidance.push(bhippi_protocol::LONG_COMMAND_GUIDANCE);
+        }
         opts.add_dirs = self.chat_dirs(&target.chat_id);
         // The app's own extras (computer use, other apps), when attached.
         let extra = self.extra_guidance(&target.chat_id);

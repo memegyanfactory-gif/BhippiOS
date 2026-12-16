@@ -551,3 +551,91 @@ fn inspector_swaps_a_mesh_and_refuses_bad_values_without_writing() {
     h.quit();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// G5-D5: a script switches a character's clips, and the same inputs give
+/// the same state twice, with crossfades on the way.
+#[test]
+fn a_script_switches_clips_and_a_second_run_is_the_same() {
+    let root = project("clips");
+    let write = |path: &str, text: &str| {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    // One triangle on a node that two clips move.
+    let floats: [f32; 17] = [0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 1., 0., 0., 0., 2., 0., 0.];
+    let hex: String = floats
+        .iter()
+        .flat_map(|f| f.to_le_bytes())
+        .fold(String::new(), |s, b| s + &format!("%{b:02x}"));
+    let clip = |name: &str| {
+        format!(
+            r#"{{ "name": "{name}", "samplers": [{{ "input": 1, "output": 2 }}],
+                "channels": [{{ "sampler": 0, "target": {{ "node": 0, "path": "translation" }} }}] }}"#
+        )
+    };
+    write(
+        "assets/models/hero.gltf",
+        &format!(
+            r#"{{ "asset": {{ "version": "2.0" }}, "scene": 0, "scenes": [{{ "nodes": [0] }}],
+            "nodes": [{{ "name": "hips", "mesh": 0 }}],
+            "meshes": [{{ "primitives": [{{ "attributes": {{ "POSITION": 0 }} }}] }}],
+            "animations": [{}, {}],
+            "buffers": [{{ "uri": "data:application/octet-stream,{hex}", "byteLength": 68 }}],
+            "bufferViews": [{{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }},
+                {{ "buffer": 0, "byteOffset": 36, "byteLength": 8 }},
+                {{ "buffer": 0, "byteOffset": 44, "byteLength": 24 }}],
+            "accessors": [
+                {{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0] }},
+                {{ "bufferView": 1, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1] }},
+                {{ "bufferView": 2, "componentType": 5126, "count": 2, "type": "VEC3" }}] }}"#,
+            clip("idle"),
+            clip("walk")
+        ),
+    );
+    write(
+        "scenes/main.scene.json",
+        r#"{ "version": 1, "entities": [ { "id": 1, "name": "Hero", "components": {
+            "transform": {}, "mesh": { "model": "assets/models/hero.gltf" }, "animation": { "clip": "idle" } } } ] }"#,
+    );
+    write(
+        "scripts/hero.ts",
+        r#"export function onUpdate(state: { was?: string }) {
+            const hero = engine.find("Hero")!;
+            const now = engine.get(hero, "animation")!;
+            const clip = engine.input("move_x") !== 0 ? "walk" : "idle";
+            if (state.was !== clip) engine.log(`${clip} from ${(now.time ?? 0) > 0}`);
+            state.was = clip;
+            engine.set(hero, "animation", { ...now, clip });
+        }"#,
+    );
+    let run = || {
+        let mut h = host(&[]);
+        load(&mut h, &root);
+        let mut seen = Vec::new();
+        for (value, frames) in [(0.0, 30), (1.0, 7), (0.0, 5), (1.0, 40)] {
+            h.send(Command::Input { action: "move_x".into(), value }).unwrap();
+            h.send(Command::Step { frames }).unwrap();
+            loop {
+                match raw(&mut h) {
+                    Event::Log { text } => seen.push(text),
+                    Event::State { frame, hash, .. } => {
+                        seen.push(format!("{frame} {hash}"));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        h.quit();
+        seen
+    };
+    let first = run();
+    let told: Vec<&String> =
+        first.iter().filter(|l| !l.starts_with(|c: char| c.is_ascii_digit())).collect();
+    assert_eq!(told, ["idle from false", "walk from true", "idle from true", "walk from true"]);
+    let hashes: std::collections::HashSet<_> = first.iter().collect();
+    assert!(hashes.len() > 6, "each stretch leaves another state: {first:?}");
+    assert_eq!(first, run());
+    std::fs::remove_dir_all(root).ok();
+}

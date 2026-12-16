@@ -128,7 +128,7 @@ pub(super) fn glyph_of(component: &str) -> Icon {
         "camera" | "camera-2d" => Icon::Camera,
         "audio-source" | "audio-listener" => Icon::VolumeUp,
         "sprite" => Icon::FileImage,
-        "sprite-animation" => Icon::Play,
+        "animation" | "sprite-animation" => Icon::Play,
         "tilemap" => Icon::Grid,
         "emitter" => Icon::Flame,
         "collider" | "collider-2d" => Icon::Bounds,
@@ -846,7 +846,8 @@ impl GamePane {
                 for o in options {
                     let on = now == Some(o);
                     let glyph = if on { Icon::Check } else { Icon::Circle };
-                    list.push((glyph, shown_name(o), vec![set(&f.path, Some(o))], on));
+                    let name = if o.is_empty() { "None".into() } else { shown_name(o) };
+                    list.push((glyph, name, vec![set(&f.path, Some(o))], on));
                 }
             }
             FieldKind::File { extensions } => {

@@ -259,6 +259,7 @@ impl Game {
             None
         };
         self.write(moves)?;
+        self.wrote(moves.iter().map(|m| m.path));
         if let Some(world) = world {
             self.install(registry, world)?;
         }
@@ -273,6 +274,18 @@ impl Game {
             }
         }
         Ok(())
+    }
+
+    /// These files are as this editor left them.
+    fn wrote<'a>(&mut self, files: impl Iterator<Item = &'a str>) {
+        for f in files {
+            match bhippi_engine::files::stamp(&self.project, f) {
+                Some(s) => drop(self.seen.insert(f.to_string(), s)),
+                None => drop(self.seen.remove(f)),
+            }
+        }
+        // Only what `stamps` looks at.
+        self.seen.remove(CREDITS);
     }
 
     fn write(&self, moves: &[Move]) -> Result<(), EngineError> {
@@ -868,6 +881,7 @@ impl Game {
             });
         }
         let after = self.step(registry, vec![file], Focus::entity(StableId(id)))?;
+        self.wrote(written.iter().map(|(path, _)| path.as_str()));
         if let Some(step) = self.history.undo.back_mut() {
             step.files.extend(along);
         }

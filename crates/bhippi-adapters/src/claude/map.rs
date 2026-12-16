@@ -684,7 +684,7 @@ pub(crate) fn control_request(request_id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": request_id, "request": request })
 }
 
-fn control_success(request_id: &str, response: Value) -> Value {
+pub(super) fn control_success(request_id: &str, response: Value) -> Value {
     json!({
         "type": "control_response",
         "response": { "subtype": "success", "request_id": request_id, "response": response }

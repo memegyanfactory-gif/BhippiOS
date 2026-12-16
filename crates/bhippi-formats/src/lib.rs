@@ -22,7 +22,10 @@ pub mod wire;
 
 use std::path::Path;
 
-pub use model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
+pub use model::{
+    Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Texture,
+    Track, WeightTrack, smooth_normals,
+};
 
 /// Names the readers' current behaviour. Change it whenever a reader's
 /// output for the same file changes (a fix or a new feature), so caches of

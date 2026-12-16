@@ -33,6 +33,7 @@
 //! - Subagent output (`parent_tool_use_id` set) is not shown; the subagent's
 //!   `Task` tool call is.
 
+mod long_command;
 mod map;
 mod session;
 mod stream;

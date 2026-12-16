@@ -42,7 +42,10 @@ impl Player {
         let mut changed = true;
         match command {
             Command::SceneInspect { id } => {
-                let d = inspect::details(&game.rt.sim.world, registry, &game.project, id);
+                let mut d = inspect::details(&game.rt.sim.world, registry, &game.project, id);
+                if let Some(d) = &mut d {
+                    game.rt.offer_names(d);
+                }
                 answer = Some(Event::SceneDetails { details: d.map(Box::new) });
                 changed = false;
             }
@@ -125,6 +128,45 @@ impl Player {
             self.emit(&event);
         }
         Ok(None)
+    }
+
+    /// Reads the project again when someone else changed its files, once no
+    /// edit is half done. Undo and what was selected stay.
+    pub(super) fn read_changes(&mut self) -> Result<(), EngineError> {
+        let Some(game) = self.game.as_mut().filter(|_| self.mode == Mode::Editor) else {
+            self.refresh = false;
+            return Ok(());
+        };
+        let busy = game.preview.is_some() || game.hud_preview.is_some() || game.scope().is_some();
+        if !self.editing || busy || self.placing.is_some() {
+            return Ok(()); // later
+        }
+        self.refresh = false;
+        let now = bhippi_engine::files::stamps(&game.project);
+        if now == game.seen {
+            return Ok(());
+        }
+        let (project, seed) = (game.project.clone(), game.seed);
+        let history = std::mem::take(&mut game.history);
+        let selected = game.selected.clone();
+        let result = self.load(&project, seed);
+        let Some(game) = self.game.as_mut() else { return result };
+        game.history = history;
+        if let Err(e) = result {
+            // Told once; the last good scene stays until the next change.
+            game.seen = now;
+            let place =
+                if e.location.is_empty() { String::new() } else { format!(" ({})", e.location) };
+            let why = format!("The changed files do not load: {}{place}", e.message);
+            return Err(EngineError { code: "scene_edit".into(), message: why, ..e });
+        }
+        let hud = game.rt.hud.as_ref();
+        if selected.entity.is_none_or(|id| game.rt.sim.world.entity(id).is_some())
+            && selected.widget.as_ref().is_none_or(|w| hud.is_some_and(|h| h.node(w).is_some()))
+        {
+            game.selected = selected;
+        }
+        Ok(())
     }
 
     /// A click on the picture: a HUD widget first, else the object there.

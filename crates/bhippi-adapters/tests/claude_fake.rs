@@ -537,6 +537,34 @@ async fn permission_allow_once_and_always() {
     .await;
 }
 
+/// A command longer than Windows takes runs from a file, and the approval
+/// card shows what the agent wrote.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_command_too_long_for_windows_runs_from_a_file() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("longcmd"))).await.expect("send");
+        let events = until(&handle, |e| matches!(e, AgentEvent::ApprovalRequest { .. })).await;
+        let Some(AgentEvent::ApprovalRequest { approval_id, title, detail, .. }) = events.last()
+        else {
+            unreachable!()
+        };
+        assert!(title.contains("echo start"), "{title}");
+        assert!(detail.as_deref().is_some_and(|d| d.contains("echo start")), "{detail:?}");
+        approve(&handle, approval_id.clone(), ApprovalDecision::AllowOnce).await;
+        let events = until(&handle, is_turn_end).await;
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::ToolEnd { ok: true, .. })));
+        let replies = done_texts(&events);
+        let file = replies[0].split('\'').nth(1).expect("a file");
+        let kept = std::fs::read_to_string(file).expect("the command");
+        assert!(kept.starts_with("echo start # xxx") && kept.len() > 40_000);
+        std::fs::remove_file(file).expect("remove");
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn permission_deny() {
     let adapter = adapter();
