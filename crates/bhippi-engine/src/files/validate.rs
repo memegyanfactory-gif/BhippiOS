@@ -40,6 +40,26 @@ const TOP_LEVEL: [&str; 16] = [
     "tests",
     ".bhippi",
 ];
+/// What says that the folder is an app's as well (a phone app with the game
+/// inside it): what else lies at its root is the app's, not the game's.
+const APP_FILES: [&str; 9] = [
+    "package.json",
+    "pubspec.yaml",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "Cargo.toml",
+    "capacitor.config.ts",
+    "capacitor.config.js",
+    "capacitor.config.json",
+    "app.json",
+];
+
+/// Whether an entry at the root belongs to tools or an app beside the game,
+/// so the game does not read it.
+fn beside_the_game(name: &str, app: bool) -> bool {
+    name == "node_modules" || (app && !TOP_LEVEL.contains(&name))
+}
+
 /// The folders under `assets/`.
 const ASSET_FOLDERS: [&str; 7] =
     ["models", "textures", "audio", "sprites", "tiles", "fonts", "light"];
@@ -64,9 +84,10 @@ impl Report {
 }
 
 /// Every file of the project (relative paths with `/`), skipping `.bhippi/`.
-pub(crate) fn walk(root: &Path) -> Vec<String> {
+pub fn walk(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![PathBuf::new()];
+    let app = APP_FILES.iter().any(|f| root.join(f).is_file());
     while let Some(rel) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(root.join(&rel)) else { continue };
         for e in entries.flatten() {
@@ -78,6 +99,9 @@ pub(crate) fn walk(root: &Path) -> Vec<String> {
             // GameBench exports a second copy of the game here. Only the
             // root output directory is reserved. Nested assets still count.
             if name.starts_with('.') || (is_dir && rel.as_os_str().is_empty() && name == "export") {
+                continue;
+            }
+            if rel.as_os_str().is_empty() && beside_the_game(&name, app) {
                 continue;
             }
             if is_dir {

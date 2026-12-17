@@ -176,6 +176,45 @@ pub fn detect(dir: &Path) -> Option<Project> {
     })
 }
 
+/// The project of `dir`: its own, or the one in a folder inside it (an app
+/// beside a game, or `app/` in a repository), phone apps first.
+pub fn project_in(dir: &Path) -> Option<Project> {
+    if let Some(own) = detect(dir) {
+        return Some(own);
+    }
+    let mut level = vec![dir.to_path_buf()];
+    let mut web = None;
+    for _ in 0..2 {
+        let mut next = Vec::new();
+        for folder in &level {
+            let mut inside: Vec<PathBuf> = std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    !name.starts_with('.')
+                        && !["node_modules", "target", "dist", "build", "export"]
+                            .contains(&name.as_str())
+                })
+                .map(|e| e.path())
+                .collect();
+            inside.sort();
+            next.extend(inside);
+        }
+        for folder in &next {
+            match detect(folder) {
+                Some(p) if p.is_phone_app() => return Some(p),
+                Some(p) if web.is_none() => web = Some(p),
+                _ => {}
+            }
+        }
+        level = next;
+    }
+    web
+}
+
 /// `applicationId "com.example.app"` (or `= "…"`) in the app module.
 fn gradle_app_id(dir: &Path) -> Option<String> {
     ["app/build.gradle", "app/build.gradle.kts"].iter().find_map(|file| {
@@ -188,6 +227,15 @@ fn gradle_app_id(dir: &Path) -> Option<String> {
 }
 
 impl Project {
+    /// Made for a phone: a native or cross-platform app, or a web app that
+    /// can be installed (it has a web manifest). A plain web page is not.
+    pub fn is_phone_app(&self) -> bool {
+        self.kind != ProjectKind::Web
+            || ["manifest.json", "manifest.webmanifest", "site.webmanifest"].iter().any(|f| {
+                ["", "public", "static", "src"].iter().any(|d| self.dir.join(d).join(f).is_file())
+            })
+    }
+
     /// The commands that put the project on the device `serial`, in order.
     pub fn steps(&self, serial: &str) -> Vec<Step> {
         let mut steps = Vec::new();

@@ -15,6 +15,33 @@ pub enum Primitive {
     Plane,
     Cylinder,
     Capsule,
+    /// Point up, standing on a round base.
+    Cone,
+    /// A ring lying flat.
+    Torus,
+    /// Flat and round, facing up (Y).
+    Disc,
+    /// An upright tube, open at both ends.
+    Pipe,
+}
+
+impl Primitive {
+    pub const ALL: [Primitive; 9] = [
+        Primitive::Cube,
+        Primitive::Sphere,
+        Primitive::Plane,
+        Primitive::Cylinder,
+        Primitive::Capsule,
+        Primitive::Cone,
+        Primitive::Torus,
+        Primitive::Disc,
+        Primitive::Pipe,
+    ];
+
+    /// A sheet with one side only.
+    pub fn is_flat(self) -> bool {
+        matches!(self, Primitive::Plane | Primitive::Disc)
+    }
 }
 
 /// Surface look (metallic-roughness PBR).

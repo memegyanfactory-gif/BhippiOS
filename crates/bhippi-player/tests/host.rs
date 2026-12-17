@@ -46,7 +46,8 @@ fn raw(h: &mut PlayerHost) -> Event {
 fn next(h: &mut PlayerHost) -> Event {
     loop {
         match h.recv(WAIT).expect("an event in time") {
-            Event::Log { .. } => continue,
+            // The cameras come with every picture that changes them.
+            Event::Log { .. } | Event::Views { .. } => continue,
             e => return e,
         }
     }
@@ -273,7 +274,8 @@ fn stopped_picks_follow_published_frames_and_never_leak_into_play() {
     h.send(Command::Resize { width: 162, height: 122 }).unwrap();
     let resized = read(&mut reader);
     assert_eq!(resized.width, 162);
-    let pick = |sequence| Command::ScenePick { sequence, pixel: Some([81, 61]) };
+    let pick =
+        |sequence| Command::ScenePick { sequence, pixel: Some([81, 61]), mode: Default::default() };
     h.send(pick(first.sequence)).unwrap();
     // A query is a barrier in the player's command queue.
     assert_eq!(state(&mut h).0, 0);
@@ -316,7 +318,12 @@ fn scene_drag_previews_cancels_and_commits_only_against_unchanged_source() {
         assert!(start.elapsed() < WAIT);
         std::thread::sleep(Duration::from_millis(10));
     };
-    h.send(Command::ScenePick { sequence: first.sequence, pixel: Some([80, 60]) }).unwrap();
+    h.send(Command::ScenePick {
+        sequence: first.sequence,
+        pixel: Some([80, 60]),
+        mode: Default::default(),
+    })
+    .unwrap();
     let selected = |h: &mut PlayerHost| match next(h) {
         Event::SceneSelection { gizmo: Some(g), .. } => g,
         e => panic!("{e:?}"),
@@ -385,13 +392,18 @@ fn scene_history_groups_previews_preserves_bytes_and_rejects_external_changes() 
     let id = StableId(7);
     let base = Transform::default();
     let check = |h: &mut PlayerHost, expected: Option<Transform>, undo, redo| {
-        let Event::SceneSelection { gizmo, can_undo, can_redo } = next(h) else {
+        let Event::SceneSelection { gizmo, can_undo, can_redo, .. } = next(h) else {
             panic!("missing selection")
         };
         assert_eq!(gizmo.map(|g| (g.id, g.transform)), expected.map(|t| (id, t)));
         assert_eq!((can_undo, can_redo), (undo, redo));
     };
-    h.send(Command::ScenePick { sequence: read(&mut reader), pixel: Some([80, 60]) }).unwrap();
+    h.send(Command::ScenePick {
+        sequence: read(&mut reader),
+        pixel: Some([80, 60]),
+        mode: Default::default(),
+    })
+    .unwrap();
     check(&mut h, Some(base), false, false);
     let change = |original, value, commit| Command::SceneTransform {
         id,
@@ -408,7 +420,12 @@ fn scene_history_groups_previews_preserves_bytes_and_rejects_external_changes() 
     h.send(change(base, moved, true)).unwrap();
     check(&mut h, Some(moved), true, false);
     let saved = std::fs::read_to_string(&path).unwrap();
-    h.send(Command::ScenePick { sequence: read(&mut reader), pixel: Some([0, 0]) }).unwrap();
+    h.send(Command::ScenePick {
+        sequence: read(&mut reader),
+        pixel: Some([0, 0]),
+        mode: Default::default(),
+    })
+    .unwrap();
     check(&mut h, None, true, false);
     let undo = Command::SceneHistory { redo: false };
     let redo = Command::SceneHistory { redo: true };

@@ -207,30 +207,50 @@ impl FrameWriter {
 
     /// Publishes one BGRA frame (`width * height * 4` bytes, tightly packed).
     pub fn write(&mut self, width: u32, height: u32, bgra: &[u8]) -> Result<u64, EngineError> {
-        if width > self.max_width
-            || height > self.max_height
-            || bgra.len() != width as usize * height as usize * 4
-        {
-            return Err(EngineError::new(
+        let fits = bgra.len() == width as usize * height as usize * 4;
+        self.write_with(width, height, |slot| {
+            if fits {
+                slot.copy_from_slice(bgra);
+            }
+            fits
+        })
+    }
+
+    /// Publishes the frame `fill` puts straight into the region, unless it
+    /// says that it could not. What is there before it is of no use.
+    pub fn write_with(
+        &mut self,
+        width: u32,
+        height: u32,
+        fill: impl FnOnce(&mut [u8]) -> bool,
+    ) -> Result<u64, EngineError> {
+        let bad = || {
+            EngineError::new(
                 "bad_frame",
                 "frames",
                 format!(
                     "A {width}×{height} frame does not fit the {}×{} region.",
                     self.max_width, self.max_height
                 ),
-            ));
+            )
+        };
+        if width > self.max_width || height > self.max_height {
+            return Err(bad());
         }
         let h = header(&self.region);
         let latest = h.latest.load(Ordering::Acquire);
         let reading = h.reading.load(Ordering::Acquire);
         let slot = (0..SLOTS as u32).find(|s| *s != latest && *s != reading).unwrap_or(0) as usize;
-        // SAFETY: the slot is neither published nor being read, so only we touch it.
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                bgra.as_ptr(),
+        // SAFETY: the slot is neither published nor being read, so only we
+        // touch it, and it is as long as the largest frame.
+        let room = unsafe {
+            std::slice::from_raw_parts_mut(
                 slot_ptr(&self.region, slot, self.max_width, self.max_height),
-                bgra.len(),
-            );
+                width as usize * height as usize * 4,
+            )
+        };
+        if !fill(room) {
+            return Err(bad());
         }
         let sequence = h.published.load(Ordering::Relaxed) + 1;
         let s = &h.slots[slot];

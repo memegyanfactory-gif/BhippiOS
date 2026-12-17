@@ -46,7 +46,7 @@ Bhippi OS is a Windows desktop app (all Rust, GPUI) that runs your coding-agent 
 ## Projects, chats and worktrees
 
 - **Add project** (sidebar) › **Open folder…** adds a folder you have; **New project…** creates `<Projects folder>\<name>` with `git init` and opens a first chat (the Projects folder is in Settings › General). Both are also in the palette.
-- Each chat gets a planet name. Click a chat to show it; **Ctrl+click** (or the split button) opens it beside the others, up to four (2x2). Ctrl+W closes a pane, Ctrl+Tab moves between panes, Esc stops a running agent.
+- Each chat gets a planet name. Click a chat to show it; **Ctrl+click** (or the split button) opens it beside the others, up to four (2x2). Ctrl+W closes a pane, Ctrl+Tab moves between panes, **Tab** and **Shift+Tab** go to the next and previous chat (what you typed or attached waits in its chat; while you type, Tab first takes a suggestion, or sends at once to a working agent), **Ctrl+Space** fills the window with the chat or panel under the pointer and brings the others back, Esc stops a running agent.
 - A second chat in the same git project gets its **own worktree** so two agents never edit the same files. Its branch is named for the work, the way Claude's and Codex's apps do it: the chat starts on a placeholder (`new-chat-…`), and once its first turn is over (the agent has read the code and understood the task) the chat's own provider and model name it from your request and the agent's reply (Claude for a Claude chat, Antigravity for an Antigravity chat, and so on, on the chat's own account; a few hundred tokens), e.g. `fix/hook-reads-file-path` or `feat/csv-date-column`. If that agent cannot answer, the name comes from your request's words; another provider is never used. A branch already named (by you or the agent) is never renamed; the planet is only the chat's name (Settings › Projects sets when chats get a worktree; Settings › Git sets the worktree location and branch prefix). Worktrees are kept when a chat is archived.
 - **Remove worktree…** (a quiet or archived chat's ⋯ menu) deletes the chat's worktree folder and puts the chat back in the project folder. The branch is kept, with its commits, unless you tick **Also delete branch**; a branch that is checked out in another worktree is always kept, and the dialog says where. Uncommitted or untracked changes block it until you tick **Discard them**. A folder that is no longer a valid git worktree (its `.git` file was deleted, or git no longer lists it) can't be checked by git, so the dialog says so and treats everything in it as uncommitted: tick **Discard everything in the folder** and Bhippi clears git's stale record and deletes the folder itself (read-only files and very long paths included). A worktree whose folder is already gone is just forgotten. A locked worktree is unlocked and removed. Bhippi never deletes a worktree it did not create, nor one another chat still works in: then the chat only leaves it ("Leave worktree").
 - **Your own worktrees**: when the project's repository has worktrees you made yourself (for example `D:\Projects\X-feature` on `feature/x`), the chat's Environment card lists them under **Your other worktrees** (with who works there), and the project's ⋯ menu offers **Work in feature/x (D:\Projects\X-feature)**, a new chat working in that folder instead of a worktree of its own. **Work here** in the Environment card moves the current chat there (only a chat whose own worktree is still empty and unnamed; one that holds work stays put). A new chat whose first message names the branch (`feature/x`) or the folder (`X-feature`, or its full path) is moved there by itself before its agent starts. If another chat already works in that worktree, Bhippi does not move a chat there on its own and tells you; when you join it anyway, both chats are told whenever they edit the same file. Bhippi never deletes your worktrees or their branches.
@@ -88,7 +88,9 @@ Open **Game** with the gamepad on the top bar. Use the pop-out button for a larg
 
 1. **Choose a folder.** The pane initially follows the workspace. Select the folder icon on the new game screen or in **More** while stopped. Choose an existing game folder to open it. The selected folder stays active when you change chats. Use the return arrow beside the folder to follow the workspace again.
 2. **Create a project.** Choose **Blank scene** for an open 3D stage or start with Runner, Topple, Platformer or Coin Hunt. An empty folder becomes the game root. In a folder containing other files the editor creates a separate subfolder, such as `daylight`. An existing subfolder with that name is preserved.
-3. **Build the scene.** Drag a model from **Library** onto the ground. Select it in **Scene**, then use W, E or R for move, rotate or scale. **Inspector** lets you enter exact values. Select Sun to change its light or Sky to edit the horizon. In Daylight, open Sky?s Environment settings and toggle Atmosphere for soft clouds, haze and sky reflections. Existing scenes keep their lighting unless you enable this option on a live Environment with Show sky on. Edits save to the game folder. Undo with Ctrl+Z.
+In the stopped 3D viewport you look around, select and move things with Maya's keys and mouse: see [Maya's keys](#looking-selecting-and-moving) below. The editor's views leave the saved camera unchanged.
+
+3. **Build the scene.** Drag a model from **Library** onto the ground. Select it in **Scene**, then use W, E or R for move, rotate or scale. **Inspector** lets you enter exact values. Select Sun to change its light or Sky to edit the horizon. In Daylight, open Sky's Environment settings and toggle Atmosphere for soft clouds, haze and sky reflections. Existing scenes keep their lighting unless you enable this option on a live Environment with Show sky on. Edits save to the game folder. Undo with Ctrl+Z.
 4. **Preview.** Choose Play. In the blank scene, move with WASD or arrows and change height with Q/E. Stop returns to editing. On small windows, check **More** for tools that do not fit on the toolbar.
 
 - **Play:** the card at the top right has **Play**; while the game runs it shows **Pause**, **Step** (one frame) and **Stop**. Stop puts the scene back exactly as it was before you pressed Play. Keys, the mouse and touch reach the game when the picture has focus.
@@ -105,15 +107,40 @@ The engine reference agents use is in `docs/engine/reference/` (made with `cargo
 
 ### Editing the scene in the Game pane
 
-Stop or pause the game, then click an object in the picture. Its name and key values show at the bottom, with buttons for all its fields, duplicate, delete and **Ask about this**.
+Stop the game, then click an object in the picture. Its name and key values show at the bottom, with buttons for all its fields, duplicate, delete and **Ask about this**.
 
-| Keys | What they do |
+**Room to work.** In a large pane the editor opens out: tools and play controls along the top, **Scene** and **Details** at the right, and a dock at the bottom with **Content**, **Library**, **Console**, **Plan** and **Stats**. Press **Ctrl+Space** with the pointer over it, or the arrows at the top right, to fill the window, and again to come back.
+
+**Content** shows everything the game is made of in one grid. Press the tags on top (Levels, Models, HUD, Materials, FX and so on) to see only those; several can be on together. Type to search, or choose a folder at the side. Double-click a level to open it, a model to edit it and any other file to read it. Drag models, pictures and prefabs into the scene.
+
+#### Looking, selecting and moving
+
+The keys and mouse are Maya's.
+
+| Looking | |
 |---|---|
-| W, E, R | Move, rotate, scale. Drag a handle; the grid button turns snapping on and off |
-| F | Frame the chosen object; again to go back |
-| Ctrl+D, Delete | Duplicate or delete the object with everything under it |
-| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
-| Esc | Stop the drag you are in and leave everything as it was |
+| Alt + left drag | Orbit |
+| Middle drag, or Alt + middle | Pan |
+| Wheel, or Alt + right drag | Nearer or farther |
+| Right drag, with W A S D and Q E | Look around and fly; Shift is faster, the wheel sets the speed |
+| F, A | Frame the selection, or everything (with Shift in all views) |
+| Space | Tap: four views (top, perspective, front, side), or the one under the pointer alone. Hold: choose a view and its shading |
+| 4, 5, 6, 7, 8 | Wireframe, solid, textured, lit, X-ray. Alt+5 adds the wireframe |
+
+| Selecting and moving | |
+|---|---|
+| Click, or drag over empty space | Select one, or all that the rectangle touches. Shift toggles, Ctrl removes, Ctrl+Shift adds |
+| Q, W, E, R | Select, move, rotate, scale |
+| Drag an object | It follows the pointer: over the ground when you look down, across the view when you look level. Esc puts it back |
+| X, V, C, J held | Snap to the grid, to a vertex, stand on what is below, or go in even steps |
+| Shift + drag a handle | Move a copy |
+| + and - | Larger or smaller handles |
+| Z, Shift+Z | Undo, redo (Ctrl+Z and Ctrl+Y too) |
+| Ctrl+D, Delete, G | Duplicate, delete, repeat the last thing you made |
+| H | Hide the object's mesh, or show it again (it stays in **Scene**) |
+| Arrow keys | Up selects the parent, down the first child, left and right the neighbours |
+
+**Menus round the pointer.** Hold **Shift and the right button**: shapes lie round the pointer (cube below, sphere right, cylinder left) with lights and the camera in the list. Move towards one and let go. With an object selected the same menu edits it. **Ctrl and the right button** selects; a **right click** acts on the object. The places never change, so a known choice is one quick stroke.
 
 - **More > Scene** lists every object and every HUD element. Choosing one there chooses it in the picture too.
 - **HUD:** click a label or button to move it or pull its handles; double-click to change its text. The anchor button says which edge it keeps to. Check it on a phone with the device button: the dashed line is the safe area.

@@ -10,7 +10,7 @@
 //! While a prefab is open ([`Open`]) edits go to a draft of it, shown on
 //! every instance, and reach its file as one step when saved.
 use super::Game;
-use bhippi_engine::control::{Scope, TreeRow, Widget, WidgetRow};
+use bhippi_engine::control::{Scope, SelectMode, TreeRow, Widget, WidgetRow};
 use bhippi_engine::files::kinds::{Anchor, Dimension, UiFile, UiNode};
 use bhippi_engine::files::prefab::{child_id, from_project, load, root_of, split_id};
 use bhippi_engine::hud::{Hud, reanchor};
@@ -31,15 +31,42 @@ const CREDITS: &str = "docs/credits.md";
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Focus {
     pub entity: Option<StableId>,
+    /// What else is selected; `entity` leads.
+    pub others: Vec<StableId>,
     pub widget: Option<String>,
 }
 
 impl Focus {
     pub(super) fn entity(id: StableId) -> Self {
-        Self { entity: Some(id), widget: None }
+        Self { entity: Some(id), ..Self::default() }
     }
     pub(super) fn widget(id: &str) -> Self {
-        Self { entity: None, widget: Some(id.to_string()) }
+        Self { widget: Some(id.to_string()), ..Self::default() }
+    }
+    /// The last one leads.
+    pub(super) fn of(mut ids: Vec<StableId>) -> Self {
+        Self { entity: ids.pop(), others: ids, widget: None }
+    }
+    /// Every selected object, the lead last.
+    pub(super) fn all(&self) -> Vec<StableId> {
+        self.others.iter().chain(&self.entity).copied().collect()
+    }
+    /// With `ids` joined to it.
+    pub(super) fn joined(&self, ids: &[StableId], mode: SelectMode) -> Self {
+        let mut all = if mode == SelectMode::Replace { Vec::new() } else { self.all() };
+        for id in ids {
+            let at = all.iter().position(|a| a == id);
+            match (mode, at) {
+                (SelectMode::Remove, None) => {}
+                (SelectMode::Remove | SelectMode::Toggle, Some(i)) => drop(all.remove(i)),
+                (_, found) => {
+                    // Chosen again it leads.
+                    found.map(|i| all.remove(i));
+                    all.push(*id);
+                }
+            }
+        }
+        Self::of(all)
     }
 }
 
@@ -431,7 +458,7 @@ impl Game {
                 before: Some(self.source.clone().into_bytes()),
                 after: Some(pretty(&doc).into_bytes()),
             };
-            let after = Focus { entity: after.map(StableId), widget: None };
+            let after = self.still(after.map(StableId));
             return self.step(registry, vec![file], after);
         };
         let instance = self.instance_of(at).map(|(i, _)| i);
@@ -459,7 +486,15 @@ impl Game {
         let id = after.zip(instance).and_then(|(own, instance)| {
             if Some(own) == root { Some(StableId(instance)) } else { child_id(instance, own) }
         });
-        Ok(Focus { entity: id, widget: None })
+        Ok(self.still(id))
+    }
+
+    /// The selection as it is when `id` leads it, else `id` alone.
+    fn still(&self, id: Option<StableId>) -> Focus {
+        if id.is_some() && id == self.selected.entity {
+            return Focus { widget: None, ..self.selected.clone() };
+        }
+        Focus { entity: id, ..Focus::default() }
     }
 
     /// Changes one entity wherever it is written: its own entry, what an
@@ -472,64 +507,107 @@ impl Game {
         component: &str,
         change: impl FnOnce(&World, StableId, Option<&Value>, &mut Value) -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
+        let mut change = Some(change);
+        self.change_entities(registry, &[id], component, |world, _, own, base, entity| {
+            change.take().expect("one entity")(world, own, base, entity)
+        })
+    }
+
+    /// The same for several entities as one step. `change` gets the place
+    /// in `ids` and the entity's ID in the document; `ids` leads with the
+    /// one to select.
+    fn change_entities(
+        &mut self,
+        registry: &Registry,
+        ids: &[StableId],
+        component: &str,
+        mut change: impl FnMut(
+            &World,
+            usize,
+            StableId,
+            Option<&Value>,
+            &mut Value,
+        ) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
         let missing = || self.fail("Missing scene entity.");
+        let first = *ids.first().ok_or_else(missing)?;
         if let Some(o) = &self.open {
-            if self.instance_of(id).is_none_or(|(_, prefab)| prefab != o.path) {
-                return Err(self.fail(
-                    "This is not part of the open prefab. Save or cancel the prefab first.",
-                ));
-            }
             let draft: Value = serde_json::from_str(&o.draft).map_err(|_| missing())?;
-            let own = match split_id(id) {
-                Some((_, child)) => child,
-                None if component == "transform" => {
+            let mut owns = Vec::new();
+            for &id in ids {
+                if self.instance_of(id).is_none_or(|(_, prefab)| prefab != o.path) {
                     return Err(self.fail(
-                        "Each instance has its own place. Save or cancel the prefab to move one.",
+                        "This is not part of the open prefab. Save or cancel the prefab first.",
                     ));
                 }
-                None => root_of(&draft).and_then(|r| r["id"].as_u64()).ok_or_else(missing)?,
-            };
-            self.change_doc(registry, id, |game, world, doc| {
-                let e = entry(doc, own).ok_or_else(|| game.fail("Missing prefab entity."))?;
-                change(world, StableId(own), None, e)?;
-                Ok(Some(own))
+                owns.push(match split_id(id) {
+                    Some((_, child)) => child,
+                    None if component == "transform" => {
+                        return Err(self.fail(
+                            "Each instance has its own place. Save or cancel the prefab to move one.",
+                        ));
+                    }
+                    None => root_of(&draft).and_then(|r| r["id"].as_u64()).ok_or_else(missing)?,
+                });
+            }
+            self.change_doc(registry, first, |game, world, doc| {
+                for (i, own) in owns.iter().enumerate() {
+                    let e = entry(doc, *own).ok_or_else(|| game.fail("Missing prefab entity."))?;
+                    change(world, i, StableId(*own), None, e)?;
+                }
+                Ok(owns.first().copied())
             })?;
             return Ok(());
         }
-        let (holder, child) = match split_id(id) {
-            Some((instance, child)) => (instance, Some(child)),
-            None => (id.0, None),
-        };
-        self.change_doc(registry, id, |game, world, doc| {
+        self.change_doc(registry, first, |game, world, doc| {
             let missing = || game.fail("Missing scene entity.");
-            let e = entry(doc, holder).ok_or_else(missing)?;
-            let Some(prefab) = e.get("prefab").and_then(Value::as_str) else {
-                if child.is_some() {
-                    return Err(missing());
+            for (i, &id) in ids.iter().enumerate() {
+                let (holder, child) = match split_id(id) {
+                    Some((instance, child)) => (instance, Some(child)),
+                    None => (id.0, None),
+                };
+                let e = entry(doc, holder).ok_or_else(missing)?;
+                let Some(prefab) = e.get("prefab").and_then(Value::as_str) else {
+                    if child.is_some() {
+                        return Err(missing());
+                    }
+                    change(world, i, id, None, e)?;
+                    continue;
+                };
+                let text = from_project(&game.project)(prefab).map_err(|e| game.fail(&e))?;
+                let source: Value = serde_json::from_str(&text).map_err(|_| missing())?;
+                let base = match child {
+                    None => root_of(&source),
+                    Some(c) => entities(&source).iter().find(|e| e["id"].as_u64() == Some(c)),
+                };
+                let base = base.ok_or_else(missing)?["components"].clone();
+                let slot = match child {
+                    None => &mut e["components"],
+                    Some(c) => &mut e["overrides"][c.to_string()],
+                };
+                let mut own = json!({ "components": {} });
+                if slot.is_object() {
+                    own["components"] = slot.clone();
                 }
-                change(world, id, None, e)?;
-                return Ok(Some(id.0));
-            };
-            let text = from_project(&game.project)(prefab).map_err(|e| game.fail(&e))?;
-            let source: Value = serde_json::from_str(&text).map_err(|_| missing())?;
-            let base = match child {
-                None => root_of(&source),
-                Some(c) => entities(&source).iter().find(|e| e["id"].as_u64() == Some(c)),
-            };
-            let base = base.ok_or_else(missing)?["components"].clone();
-            let slot = match child {
-                None => &mut e["components"],
-                Some(c) => &mut e["overrides"][c.to_string()],
-            };
-            let mut own = json!({ "components": {} });
-            if slot.is_object() {
-                own["components"] = slot.clone();
+                change(world, i, id, Some(&base), &mut own)?;
+                *slot = own["components"].take();
             }
-            change(world, id, Some(&base), &mut own)?;
-            *slot = own["components"].take();
-            Ok(Some(id.0))
+            Ok(Some(first.0))
         })?;
         Ok(())
+    }
+
+    /// Puts several objects where they were moved to, as one step.
+    pub(super) fn write_transforms(
+        &mut self,
+        registry: &Registry,
+        moved: &[(StableId, Transform)],
+    ) -> Result<(), EngineError> {
+        let ids: Vec<StableId> = moved.iter().map(|(id, _)| *id).collect();
+        self.change_entities(registry, &ids, "transform", |_, i, _, _, entity| {
+            entity["components"]["transform"] = plain(serde_json::to_string(&moved[i].1));
+            Ok(())
+        })
     }
 
     pub(super) fn edit_transform(
@@ -548,14 +626,15 @@ impl Game {
         if value == original {
             return Ok(());
         }
+        // The rest of the selection goes along.
+        let mut moved = vec![(e, id, value)];
+        moved.extend(super::moving::along(world, id, &self.selected.all(), original, value));
         if !commit {
-            self.preview = Some((e, value));
+            self.preview = moved.into_iter().map(|(e, _, t)| (e, t)).collect();
             return Ok(());
         }
-        self.change_entity(registry, id, "transform", |_, _, _, entity| {
-            entity["components"]["transform"] = plain(serde_json::to_string(&value));
-            Ok(())
-        })
+        let moved: Vec<_> = moved.into_iter().map(|(_, id, t)| (id, t)).collect();
+        self.write_transforms(registry, &moved)
     }
 
     /// Sets fields of one component (the inspector). A refused value names
@@ -623,7 +702,20 @@ impl Game {
     // ------------------------------------------------------------ the tree
 
     /// The scene's objects in tree order, without what the engine adds.
-    pub(super) fn tree(&self, registry: &Registry) -> Result<Vec<TreeRow>, EngineError> {
+    pub(super) fn tree(&mut self, registry: &Registry) -> Result<Vec<TreeRow>, EngineError> {
+        // Reading a large scene takes long, and the host asks often.
+        if let Some((pristine, source, rows)) = &self.listed
+            && *pristine == self.pristine
+            && *source == self.source
+        {
+            return Ok(rows.clone());
+        }
+        let rows = self.list(registry)?;
+        self.listed = Some((self.pristine.clone(), self.source.clone(), rows.clone()));
+        Ok(rows)
+    }
+
+    fn list(&self, registry: &Registry) -> Result<Vec<TreeRow>, EngineError> {
         const KINDS: [&str; 14] = [
             "camera",
             "camera-2d",
@@ -677,6 +769,10 @@ impl Game {
     /// The instance an entity is (or is part of), and its prefab.
     pub(super) fn instance_of(&self, id: StableId) -> Option<(u64, String)> {
         let instance = split_id(id).map_or(id.0, |(i, _)| i);
+        // Reading a large scene takes long, and most have none.
+        if !self.source.contains("\"prefab\"") {
+            return None;
+        }
         let doc: Value = serde_json::from_str(&self.source).ok()?;
         let e = entities(&doc).iter().find(|e| e["id"].as_u64() == Some(instance))?;
         Some((instance, e["prefab"].as_str()?.to_string()))
@@ -700,17 +796,30 @@ impl Game {
             })
     }
 
-    /// Copies an entity with everything below it: new ids, names of their
+    /// `id`, with the rest of the selection when it is part of it. First the
+    /// one that leads.
+    pub(super) fn with(&self, id: StableId) -> Vec<StableId> {
+        let mut all = self.selected.all();
+        all.reverse();
+        if all.contains(&id) { all } else { vec![id] }
+    }
+
+    /// Copies entities with everything below them: new ids, names of their
     /// own, and cameras in the copy follow the copied objects.
     pub(super) fn duplicate(
         &mut self,
         registry: &Registry,
-        id: StableId,
+        which: &[StableId],
     ) -> Result<Focus, EngineError> {
-        let own = self.own_id(id)?;
-        self.change_doc(registry, id, |game, world, doc| {
+        let owns = which.iter().map(|id| self.own_id(*id)).collect::<Result<Vec<_>, _>>()?;
+        let lead = *which.first().ok_or_else(|| self.fail("Nothing is selected."))?;
+        let mut others = Vec::new();
+        let mut focus = self.change_doc(registry, lead, |game, world, doc| {
             let missing = || game.fail("Selection no longer exists.");
-            let ids = below(world, world.entity(own).ok_or_else(missing)?);
+            let mut ids = HashSet::new();
+            for own in &owns {
+                ids.extend(below(world, world.entity(*own).ok_or_else(missing)?));
+            }
             let mut taken: HashSet<String> = world.entities().map(|e| world.name_of(e)).collect();
             let top = highest(doc);
             let list = doc["entities"].as_array_mut().ok_or_else(missing)?;
@@ -753,21 +862,36 @@ impl Game {
             }
             let at = picked.last().map_or(list.len(), |i| i + 1);
             list.splice(at..at, copies);
-            Ok(new_ids.get(&own.0).copied())
-        })
+            let mut made = owns.iter().filter_map(|own| new_ids.get(&own.0).copied());
+            let first = made.next();
+            others = made.rev().map(StableId).collect();
+            Ok(first)
+        })?;
+        // In a prefab the copies get other ids in the scene: the lead alone.
+        if self.open.is_none() && focus.entity != self.selected.entity {
+            focus.others = others;
+            if let Some(step) = self.history.undo.back_mut() {
+                step.after = focus.clone();
+            }
+        }
+        Ok(focus)
     }
 
-    /// Removes an entity with everything below it, unless something that
+    /// Removes entities with everything below them, unless something that
     /// stays needs one of them by name.
     pub(super) fn delete(
         &mut self,
         registry: &Registry,
-        id: StableId,
+        which: &[StableId],
     ) -> Result<Focus, EngineError> {
-        let own = self.own_id(id)?;
-        self.change_doc(registry, id, |game, world, doc| {
+        let owns = which.iter().map(|id| self.own_id(*id)).collect::<Result<Vec<_>, _>>()?;
+        let lead = *which.first().ok_or_else(|| self.fail("Nothing is selected."))?;
+        self.change_doc(registry, lead, |game, world, doc| {
             let missing = || game.fail("Selection no longer exists.");
-            let ids = below(world, world.entity(own).ok_or_else(missing)?);
+            let mut ids = HashSet::new();
+            for own in &owns {
+                ids.extend(below(world, world.entity(*own).ok_or_else(missing)?));
+            }
             // Names are looked up in the whole scene, also for a prefab's part.
             let scene = &game.rt.sim.world;
             let leaves = |e: &Entity| match (&game.open, scene.stable_id(*e)) {
@@ -886,6 +1010,31 @@ impl Game {
             step.files.extend(along);
         }
         Ok(after)
+    }
+
+    /// Adds an object with these components, and selects it.
+    pub(super) fn create(
+        &mut self,
+        registry: &Registry,
+        name: &str,
+        components: Value,
+    ) -> Result<Focus, EngineError> {
+        if self.open.is_some() {
+            return Err(self.fail("Save or cancel the open prefab first."));
+        }
+        let bad = || self.fail("Invalid scene.");
+        let mut doc: Value = serde_json::from_str(&self.source).map_err(|_| bad())?;
+        let world = &self.rt.sim.world;
+        let taken = world.entities().map(|e| world.name_of(e)).collect();
+        let id = highest(&doc) + 1;
+        let made = json!({ "id": id, "name": free_name(name, &taken), "components": components });
+        doc["entities"].as_array_mut().ok_or_else(bad)?.push(made);
+        let file = FileStep {
+            path: self.scene_path(),
+            before: Some(self.source.clone().into_bytes()),
+            after: Some(pretty(&doc).into_bytes()),
+        };
+        self.step(registry, vec![file], Focus::entity(StableId(id)))
     }
 
     // ----------------------------------------------------------------- HUD

@@ -162,7 +162,9 @@ impl GamePane {
         why: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
-        let covered = self.side.is_some() && self.panel.get().is_some_and(|b| b.contains(&at));
+        let covered = self.side.is_some()
+            && !self.bench()
+            && self.panel.get().is_some_and(|b| b.contains(&at));
         let Some(([x, y], (_, w, h))) = self.viewport().zip(self.displayed).and_then(|(v, d)| {
             let (x, y) = Self::to_frame(v, at, Some((d.1, d.2))).filter(|_| !covered)?;
             Some(([x as u32, y as u32], d))

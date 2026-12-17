@@ -3,72 +3,95 @@
 //! write with `model_run` and `paint_run`, through the same code, so a
 //! person and an agent can take turns on one asset.
 //!
-//! The view is drawn on the CPU. Each pixel knows its face, which gives
-//! exact picking, polygon edges and the highlight of what is selected.
+//! The view is drawn on the CPU (`bhippi_texture::view`). Each pixel knows
+//! its face, which gives exact picking. A drag moves the drawn points and
+//! runs one command when it ends. What is shown is Y up; the lists are Z up
+//! ([`modelling`] turns one into the other).
 
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bhippi_engine::world::EngineError;
-use bhippi_geom::{FaceId, ops};
-use bhippi_texture::preview::{NO_FACE, PreviewOptions, preview_faces};
-use image::{Rgba, RgbaImage};
+use bhippi_geom::{Mesh, ops};
 use serde_json::json;
 
-use crate::asset_tools::{
-    Asset, AssetTools, MODEL, NO_PICTURE, PAINT, Place, plain_clay, steps, to8,
+use crate::asset_tools::{Asset, AssetTools, MODEL, NO_PICTURE, PAINT, Place, steps};
+
+pub mod eye;
+pub mod select;
+
+pub use bhippi_geom as geom;
+pub use bhippi_texture::pick::{self, Kind};
+pub use bhippi_texture::view::{
+    Camera, Deform, Frame, Geometry, Ink, Marks, Renderer, Shading, Shape, Style,
 };
+pub use eye::{Eye, Side};
+pub use select::{Chosen, How, Ids, Mode};
 
 /// Where an editor keeps its assets.
 const FOLDER: &str = "assets/models";
 /// Texture size of an asset first painted here.
 const RESOLUTION: u32 = 512;
 
-/// Where the view is seen from.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Look {
-    /// Degrees round the up axis, and above the ground.
-    pub yaw: f32,
-    pub pitch: f32,
-    /// In radii of the asset.
-    pub distance: f32,
-    /// What is behind it, display-encoded.
-    pub background: [f32; 3],
+type V3 = [f32; 3];
+
+/// A place or a direction in the view, as the command lists have it.
+pub fn modelling([x, y, z]: V3) -> V3 {
+    [x, 0.0 - z, y]
 }
 
-impl Default for Look {
-    fn default() -> Self {
-        Self { yaw: 35.0, pitch: 25.0, distance: 4.0, background: [0.12; 3] }
+/// The asset as it is drawn and picked: its mesh and what drawing needs,
+/// made once per edit.
+pub struct Model {
+    asset: Arc<Asset>,
+    pub geometry: Geometry,
+}
+
+impl Model {
+    /// Y up.
+    pub fn mesh(&self) -> &Mesh {
+        &self.asset.mesh
+    }
+
+    /// Draws it, with drags that are not commands yet.
+    pub fn draw(
+        &self,
+        renderer: &mut Renderer,
+        shape: &Shape,
+        camera: &Camera,
+        marks: &Marks,
+        style: &Style,
+    ) -> Frame {
+        let set = self.asset.set().map(|s| s.1);
+        renderer.draw(&self.geometry, shape, set, camera, marks, style)
+    }
+
+    /// The lines an inserted loop through an edge would add.
+    pub fn loop_lines(&self, edge: u32, fraction: f32) -> Vec<[V3; 2]> {
+        let lines = ops::loop_lines(self.mesh(), bhippi_geom::EdgeId(edge), f64::from(fraction));
+        lines.into_iter().map(|l| l.map(|p| p.map(|c| c as f32))).collect()
     }
 }
 
-/// How the faces are marked in the view.
-#[derive(Clone, Debug, Default)]
-pub struct Marks {
-    /// Draw the edges of the polygons.
-    pub edges: bool,
-    pub selected: Vec<u32>,
-    /// Display-encoded colour of the selection.
-    pub colour: [f32; 3],
+/// Ids as a command list has them.
+pub fn listed(ids: &Ids) -> String {
+    let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+    format!("[{}]", ids.join(", "))
 }
 
-/// A picture of the asset, and the face at each pixel.
-pub struct View {
-    pub image: RgbaImage,
-    faces: Vec<u32>,
-}
-
-impl View {
-    /// The face at a place in the picture, both from 0 to 1.
-    pub fn face_at(&self, x: f32, y: f32) -> Option<u32> {
-        let (w, h) = self.image.dimensions();
-        if !(0.0..1.0).contains(&x) || !(0.0..1.0).contains(&y) {
-            return None;
-        }
-        let (x, y) = ((x * w as f32) as u32, (y * h as f32) as u32);
-        self.faces.get((y * w + x) as usize).copied().filter(|f| *f != NO_FACE)
-    }
+/// What is chosen once a command has run. Most commands number the mesh
+/// afresh, in the old order with what is new at the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    Nothing,
+    /// The command keeps every id.
+    Same,
+    /// The same faces, found by their place in the order.
+    Faces,
+    /// The faces it made; this many old ones went.
+    NewFaces(usize),
+    /// The edges between points it made.
+    NewEdges,
 }
 
 /// A layer as the Paint panel lists it.
@@ -91,7 +114,7 @@ pub struct Facts {
     pub layers: Vec<LayerRow>,
     pub unwrapped: bool,
     pub baked: bool,
-    /// What the checks found, and why the paint no longer fits.
+    /// Why the paint no longer fits ([`Studio::problems`] has the checks).
     pub problems: Vec<String>,
 }
 
@@ -104,6 +127,8 @@ pub struct Studio {
     name: String,
     place: Place,
     tools: AssetTools,
+    /// Of the asset as last drawn.
+    model: Mutex<Option<Arc<Model>>>,
 }
 
 /// The assets of a project that can be edited: those with a command list.
@@ -143,6 +168,7 @@ impl Studio {
             name: name.to_string(),
             place,
             tools: AssetTools::default(),
+            model: Mutex::default(),
         })
     }
 
@@ -194,8 +220,9 @@ impl Studio {
         self.edit(paint, json!({ "commands": all }))
     }
 
-    /// Takes the last step of the mode's list back.
-    pub fn undo(&self, paint: bool) -> Result<(), EngineError> {
+    /// Takes the last step of the mode's list back. Gives the lines that
+    /// were taken, to run again when that is undone.
+    pub fn undo(&self, paint: bool) -> Result<Vec<String>, EngineError> {
         let text = self.place.read(if paint { PAINT } else { MODEL })?.unwrap_or_default();
         // The first lines of the lists are their headers.
         let facts = self.facts()?;
@@ -204,11 +231,97 @@ impl Studio {
             return Err(EngineError::new("nothing_to_undo", self.file(paint), "Nothing to undo."));
         }
         let back = |keep: usize| self.edit(paint, json!({ "commands": [], "keep_steps": keep }));
-        match back(have - 1) {
+        let gone = match back(have - 1) {
             // That was the bake an unwrap brought along: both go.
-            Err(e) if e.code == "no_bake" && have > 1 => back(have - 2),
-            done => done,
+            Err(e) if e.code == "no_bake" && have > 1 => back(have - 2).map(|()| 2)?,
+            done => done.map(|()| 1)?,
+        };
+        let lines: Vec<&str> = steps(&text).collect();
+        Ok(lines[lines.len().saturating_sub(gone)..].iter().map(|l| l.to_string()).collect())
+    }
+
+    /// Runs modelling commands in place of the last `back` steps (0: after
+    /// them), all or none. `chosen` is what was chosen before those steps;
+    /// gives what is chosen now.
+    pub fn model_edit(
+        &self,
+        back: usize,
+        commands: &[String],
+        chosen: &Chosen,
+        after: After,
+    ) -> Result<Chosen, EngineError> {
+        let old = self.asset()?;
+        let have = old.as_ref().map_or(0, |a| a.history.applied());
+        let back = back.min(have);
+        let before = old.map(|a| {
+            let mut history = a.history.clone();
+            (0..back).for_each(|_| {
+                history.undo();
+            });
+            history.mesh().clone()
+        });
+        let before = before.unwrap_or_default();
+        self.edit(false, json!({ "commands": commands, "keep_steps": have - back }))?;
+        let Some(asset) = self.asset()? else { return Ok(Chosen::default()) };
+        let mesh = &asset.mesh;
+        Ok(match after {
+            After::Nothing => Chosen::default(),
+            After::Same => {
+                let mut same = chosen.clone();
+                same.keep(mesh);
+                same
+            }
+            After::Faces => {
+                let now: Vec<u32> = mesh.faces().map(|f| f.0).collect();
+                let places =
+                    before.faces().enumerate().filter(|(_, f)| chosen.faces.contains(&f.0));
+                Chosen::one(Kind::Face, places.filter_map(|(i, _)| now.get(i).copied()))
+            }
+            After::NewFaces(gone) => {
+                let old = before.face_count().saturating_sub(gone);
+                Chosen::one(Kind::Face, mesh.faces().skip(old).map(|f| f.0))
+            }
+            After::NewEdges => {
+                let new: Ids = mesh.vertices().skip(before.vertex_count()).map(|v| v.0).collect();
+                let ends = mesh.edges().filter(|e| {
+                    let (a, b) = mesh.edge_vertices(*e);
+                    new.contains(&a.0) && new.contains(&b.0)
+                });
+                Chosen::one(Kind::Edge, ends.map(|e| e.0))
+            }
+        })
+    }
+
+    /// Adds one of [`SOLIDS`], clear of what is there, and chooses it.
+    pub fn add(&self, solid: &str) -> Result<Chosen, EngineError> {
+        let slots = self.asset()?.map_or(0, |a| a.history.mesh().vertex_slots());
+        let lines = solid_lines(solid, self.free_place()?, slots).ok_or_else(|| {
+            EngineError::new("bad_argument", solid, "There is no solid of this name.")
+        })?;
+        self.model_edit(0, &lines, &Chosen::default(), After::NewFaces(0))
+    }
+
+    /// The asset ready to draw; `None` while it has no faces.
+    pub fn model(&self) -> Result<Option<Arc<Model>>, EngineError> {
+        let Some(asset) = self.asset()?.filter(|a| a.mesh.face_count() > 0) else {
+            return Ok(None);
+        };
+        let mut last = self.model.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = last.as_ref().filter(|m| Arc::ptr_eq(&m.asset, &asset)) {
+            return Ok(Some(m.clone()));
         }
+        let geometry = Geometry::new(&asset.mesh, asset.set().map(|s| s.0));
+        let model = Arc::new(Model { asset, geometry });
+        *last = Some(model.clone());
+        Ok(Some(model))
+    }
+
+    /// What the checks find: holes, parts poking into each other and so on.
+    /// They replay the whole list, so this is for when the hand rests.
+    pub fn problems(&self) -> Result<Vec<String>, EngineError> {
+        let Some(asset) = self.asset()? else { return Ok(Vec::new()) };
+        let found = asset.history.checks(&bhippi_geom::check::Budget::default());
+        Ok(found.iter().map(ToString::to_string).collect())
     }
 
     /// When the lists were last written, by anyone.
@@ -233,12 +346,6 @@ impl Studio {
             faces: asset.mesh.face_count(),
             vertices: asset.mesh.vertex_count(),
             size_m: [0, 1, 2].map(|k| if some { hi[k] - lo[k] } else { 0.0 }),
-            problems: asset
-                .history
-                .checks(&bhippi_geom::check::Budget::default())
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
             ..Facts::default()
         };
         if let Some(paint) = &asset.paint {
@@ -258,57 +365,6 @@ impl Studio {
         Ok(facts)
     }
 
-    /// Draws the asset, `size` pixels square. `None` while it has no faces.
-    pub fn draw(&self, size: u32, look: &Look, marks: &Marks) -> Result<Option<View>, EngineError> {
-        let Some(asset) = self.asset()?.filter(|a| a.mesh.face_count() > 0) else {
-            return Ok(None);
-        };
-        let plain;
-        let (uv, set) = match asset.set() {
-            Some(p) => p,
-            None => {
-                plain = plain_clay(&asset.mesh);
-                (&plain.0, &plain.1)
-            }
-        };
-        let size = size.clamp(16, 2048);
-        let options = PreviewOptions {
-            size,
-            yaw: look.yaw,
-            pitch: look.pitch,
-            distance: look.distance,
-            background: look.background,
-            ..PreviewOptions::default()
-        };
-        let (picture, faces) = preview_faces(&asset.mesh, uv, set, &options);
-        let at = |x: u32, y: u32| faces[(y * size + x) as usize];
-        let image = RgbaImage::from_fn(size, size, |x, y| {
-            let (c, face) = (picture.get(x, y), at(x, y));
-            let mut c = [c[0], c[1], c[2]];
-            let mix = |c: &mut [f32; 3], with: [f32; 3], part: f32| {
-                for k in 0..3 {
-                    c[k] += (with[k] - c[k]) * part;
-                }
-            };
-            let selected: HashSet<u32> = marks.selected.iter().copied().collect();
-            let chosen = |f: u32| f != NO_FACE && selected.contains(&f);
-            if chosen(face) {
-                mix(&mut c, marks.colour, 0.45);
-            }
-            // The next pixel to the right or below is another face.
-            let next = [(x + 1 < size).then(|| at(x + 1, y)), (y + 1 < size).then(|| at(x, y + 1))];
-            if next.iter().flatten().any(|n| *n != face) {
-                if chosen(face) != next.iter().flatten().any(|n| *n != face && chosen(*n)) {
-                    mix(&mut c, marks.colour, 0.9);
-                } else if marks.edges {
-                    mix(&mut c, [0.05; 3], 0.55);
-                }
-            }
-            Rgba([to8(c[0]), to8(c[1]), to8(c[2]), 255])
-        });
-        Ok(Some(View { image, faces }))
-    }
-
     /// Where a new solid a metre wide stands clear of the asset: in the
     /// middle of an empty one, else to its right.
     pub fn free_place(&self) -> Result<f32, EngineError> {
@@ -317,35 +373,53 @@ impl Studio {
         let right = xs.fold(f32::MIN, f32::max);
         Ok(if right == f32::MIN { 0.0 } else { ((right + 0.7) * 100.0).round() / 100.0 })
     }
+}
 
-    /// Every face, to tell afterwards which ones a command added.
-    pub fn face_ids(&self) -> Result<Vec<u32>, EngineError> {
-        Ok(self.asset()?.map_or_else(Vec::new, |a| a.mesh.faces().map(|f| f.0).collect()))
-    }
+/// What can be added, by name.
+pub const SOLIDS: [&str; 11] = [
+    "cube", "sphere", "cylinder", "cone", "torus", "plane", "disc", "pyramid", "prism", "pipe",
+    "helix",
+];
 
-    /// The whole part a face belongs to.
-    pub fn part_of(&self, face: u32) -> Result<Vec<u32>, EngineError> {
-        Ok(match self.asset()? {
-            Some(a) if a.mesh.has_face(FaceId(face)) => {
-                ops::linked(&a.mesh, FaceId(face)).iter().map(|f| f.0).collect()
-            }
-            _ => Vec::new(),
-        })
-    }
-
-    /// The edges round a selection of faces: what Bevel works on.
-    pub fn outline(&self, faces: &[u32]) -> Result<Vec<u32>, EngineError> {
-        let Some(asset) = self.asset()? else { return Ok(Vec::new()) };
-        let mut sides: HashMap<u32, u32> = HashMap::new();
-        for f in faces.iter().map(|f| FaceId(*f)).filter(|f| asset.mesh.has_face(*f)) {
-            for h in asset.mesh.face_halfedges(f) {
-                *sides.entry(h.edge().0).or_default() += 1;
-            }
+/// The commands that add a solid about a metre large, standing on the
+/// ground at `x`. `slots` is the number its first new vertex gets.
+fn solid_lines(what: &str, x: f32, slots: usize) -> Option<Vec<String>> {
+    let one = |line: String| Some(vec![line]);
+    match what {
+        "cube" => one(format!("box position=[{x}, 0, 0.5] size=[1, 1, 1]")),
+        "sphere" => one(format!("sphere position=[{x}, 0, 0.5] radius=0.5 segments=24 rings=12")),
+        "cylinder" => {
+            one(format!("cylinder position=[{x}, 0, 0.5] radius=0.5 depth=1 segments=32"))
         }
-        let mut edges: Vec<u32> =
-            sides.into_iter().filter(|(_, n)| *n == 1).map(|(e, _)| e).collect();
-        edges.sort_unstable();
-        Ok(edges)
+        "cone" => one(format!("cone position=[{x}, 0, 0.5] radius=0.5 depth=1 segments=32")),
+        "torus" => one(format!(
+            "torus position=[{x}, 0, 0.12] radius=0.38 tube=0.12 segments=32 tube_segments=12"
+        )),
+        "plane" => one(format!("plane position=[{x}, 0, 0] size=1")),
+        "disc" => one(format!("lathe position=[{x}, 0, 0] outline=[0.5, 0, 0, 0] segments=32")),
+        "pyramid" => one(format!("cone position=[{x}, 0, 0.5] radius=0.5 depth=1 segments=4")),
+        "prism" => one(format!("cylinder position=[{x}, 0, 0.5] radius=0.5 depth=1 segments=3")),
+        "pipe" => {
+            let segments = 32;
+            let ids: Vec<usize> = (slots..slots + 5 * segments).collect();
+            let wall = "[0.35, 0, 0.5, 0, 0.5, 1, 0.35, 1, 0.35, 0]";
+            Some(vec![
+                format!("lathe position=[{x}, 0, 0] outline={wall} segments={segments}"),
+                // The outline ends where it began.
+                format!("merge_near vertices={ids:?} distance=0.0001"),
+            ])
+        }
+        "helix" => {
+            let path: Vec<f32> = (0..=72)
+                .flat_map(|i| {
+                    let (s, c) = (i as f32 / 24.0 * std::f32::consts::TAU).sin_cos();
+                    [x + 0.4 * c, 0.4 * s, 0.1 + i as f32 / 72.0 * 0.8]
+                })
+                .map(|v| (v * 1e4).round() / 1e4)
+                .collect();
+            one(format!("pipe path={path:?} radius=0.08 segments=10"))
+        }
+        _ => None,
     }
 }
 
@@ -369,38 +443,69 @@ mod tests {
         [line.to_string()]
     }
 
+    /// The asset from above or the side, and its picture.
+    fn look(s: &Studio, pitch: f32) -> Option<(Arc<Model>, Frame)> {
+        let model = s.model().unwrap()?;
+        let mut eye = Eye::new(Side::Persp);
+        eye.pitch = pitch;
+        let size = [96.0, 96.0];
+        eye.frame(model.geometry.lo, model.geometry.hi, size);
+        let rest = model.geometry.rest.clone();
+        let frame = model.draw(
+            &mut Renderer::default(),
+            &rest,
+            &eye.camera(size),
+            &Marks::default(),
+            &Style { edges: false, ..Style::default() },
+        );
+        Some((model, frame))
+    }
+
     /// C23, Model mode: look from above, pick the top face where it is
     /// seen, extrude it; the list on disk is what an agent would write.
     #[test]
     fn a_face_is_picked_in_the_view_and_extruded() {
         let d = dir("model");
         let s = Studio::open(&d.0, "block").unwrap();
-        assert!(s.draw(64, &Look::default(), &Marks::default()).unwrap().is_none());
+        assert!(look(&s, 20.0).is_none());
         assert_eq!(s.facts().unwrap(), Facts::default());
         assert_eq!(s.free_place().unwrap(), 0.0);
-        s.run(false, &one("box position=[0, 0, 0.5] size=[1, 1, 1]")).unwrap();
-        let above = Look { pitch: 89.0, ..Look::default() };
-        let view = s.draw(128, &above, &Marks::default()).unwrap().unwrap();
-        let top = view.face_at(0.5, 0.5).expect("the top is in the middle");
-        assert_eq!(view.face_at(0.01, 0.01), None);
-        assert_eq!(view.face_at(1.5, 0.5), None);
-        assert_eq!(s.outline(&[top]).unwrap().len(), 4);
-        assert_eq!(s.part_of(top).unwrap().len(), 6);
+        let cube = s.add("cube").unwrap();
+        assert_eq!(cube.faces.len(), 6, "what was added is chosen");
+        let (model, above) = look(&s, 89.0).unwrap();
+        let top = above.face_at(48.0, 48.0).expect("the top is in the middle");
+        assert_eq!(above.face_at(1.0, 1.0), None);
+        assert_eq!(above.face_at(150.0, 48.0), None);
+        let top = Chosen::one(Kind::Face, [top]);
+        assert_eq!(top.perimeter(model.mesh()).len(), 4);
+        assert_eq!(top.parts(model.mesh()).len(), 6);
         assert_eq!(s.free_place().unwrap(), 1.2);
 
-        s.run(false, &one(&format!("extrude faces=[{top}] distance=0.5"))).unwrap();
+        let out = |d: f32| [format!("extrude faces={} distance={d}", listed(&top.faces))];
+        let after = s.model_edit(0, &out(0.5), &top, After::Faces).unwrap();
         let facts = s.facts().unwrap();
         assert_eq!((facts.model_steps, facts.faces), (2, 10));
         assert!((facts.size_m[1] - 1.5).abs() < 1e-5, "{:?}", facts.size_m);
-        assert!(facts.problems.is_empty(), "{:?}", facts.problems);
+        assert!(s.problems().unwrap().is_empty(), "{:?}", s.problems());
+        let (_, above) = look(&s, 89.0).unwrap();
+        assert_eq!(after.faces.first().copied(), above.face_at(48.0, 48.0), "still chosen");
+        // Put right afterwards: the last step is another one, not one more.
+        let again = s.model_edit(1, &out(0.25), &top, After::Faces).unwrap();
+        assert_eq!(again, after);
+        let facts = s.facts().unwrap();
+        assert_eq!(facts.model_steps, 2);
+        assert!((facts.size_m[1] - 1.25).abs() < 1e-5, "{:?}", facts.size_m);
         let list = std::fs::read_to_string(d.0.join("assets/models/block.model.txt")).unwrap();
         assert!(list.contains("extrude"), "{list}");
         assert_eq!(assets(&d.0), ["block"]);
 
         // Opened afresh, as after a restart, and taken back step by step.
         let s = Studio::open(&d.0, "block").unwrap();
-        s.undo(false).unwrap();
+        let taken = s.undo(false).unwrap();
         assert_eq!(s.facts().unwrap().faces, 6);
+        s.run(false, &taken).unwrap();
+        assert_eq!(s.facts().unwrap().faces, 10, "redone");
+        s.undo(false).unwrap();
         s.undo(false).unwrap();
         assert_eq!(s.undo(false).unwrap_err().code, "nothing_to_undo");
         // A refused command changes nothing.
@@ -409,22 +514,59 @@ mod tests {
         assert_eq!(s.facts().unwrap().model_steps, 1);
     }
 
+    /// Each solid is about a metre, sound, and beside what is there.
     #[test]
-    fn the_selection_and_the_edges_show() {
-        let d = dir("marks");
+    fn every_solid_stands_beside_the_last() {
+        let d = dir("solids");
+        let s = Studio::open(&d.0, "row").unwrap();
+        let mut faces = 0;
+        for solid in SOLIDS {
+            let new = s.add(solid).unwrap_or_else(|e| panic!("{solid}: {e:?}"));
+            let facts = s.facts().unwrap();
+            assert_eq!(new.faces.len(), facts.faces - faces, "{solid}");
+            faces = facts.faces;
+            let model = s.model().unwrap().unwrap();
+            let mesh = model.mesh();
+            assert_eq!(mesh.validate(), Vec::<String>::new(), "{solid}");
+            let flat = ["plane", "disc"].contains(&solid);
+            assert_eq!(select::borders(mesh, &new).is_empty(), !flat, "{solid}");
+            // Seen from outside, and from above when it is flat.
+            let up: f64 =
+                new.faces.iter().map(|f| mesh.face_area_normal(bhippi_geom::FaceId(*f))[1]).sum();
+            assert!(!flat || up > 0.5, "{solid} faces down");
+        }
+        assert!(s.model().unwrap().unwrap().mesh().volume() > 1.0);
+        assert!(s.add("teapot").is_err());
+        let found = s.problems().unwrap();
+        assert!(!found.iter().any(|p| p.contains("poke")), "{found:?}");
+    }
+
+    /// What is dragged on screen is what the command then does.
+    #[test]
+    fn a_drag_and_its_command_agree() {
+        let d = dir("drag");
         let s = Studio::open(&d.0, "block").unwrap();
-        s.run(false, &one("cube position=[0, 0, 0.5] size=1")).unwrap();
-        let look = Look::default();
-        let plain = s.draw(128, &look, &Marks::default()).unwrap().unwrap();
-        let face = plain.face_at(0.5, 0.6).unwrap();
-        let marks = Marks { edges: false, selected: vec![face], colour: [0.0, 0.4, 1.0] };
-        let marked = s.draw(128, &look, &marks).unwrap().unwrap();
-        let (a, b) = (plain.image.get_pixel(64, 76), marked.image.get_pixel(64, 76));
-        assert!(b[2] as i32 - b[0] as i32 > a[2] as i32 - a[0] as i32 + 40, "{a:?} {b:?}");
-        let edges = Marks { edges: true, ..Marks::default() };
-        let edged = s.draw(128, &look, &edges).unwrap().unwrap();
-        let darker = plain.image.pixels().zip(edged.image.pixels()).filter(|(a, b)| b[0] < a[0]);
-        assert!(darker.count() > 100);
+        s.add("cube").unwrap();
+        let model = s.model().unwrap().unwrap();
+        let points = Chosen::one(Kind::Face, [2]).points(model.mesh());
+        let by = [0.25, 0.5, -1.0];
+        let drag = Deform {
+            vertices: Arc::new(points.iter().copied().collect()),
+            to: [0, 1, 2].map(|k| {
+                let mut row = [0.0; 4];
+                (row[k], row[3]) = (1.0, by[k]);
+                row
+            }),
+        };
+        let shown = model.geometry.shape(&[drag]);
+        let line = format!("move_points vertices={} by={:?}", listed(&points), modelling(by));
+        let chosen = Chosen::one(Kind::Face, [2]);
+        assert_eq!(s.model_edit(0, &[line], &chosen, After::Same).unwrap(), chosen);
+        let now = s.model().unwrap().unwrap();
+        for v in now.mesh().vertices() {
+            let (a, b) = (shown.pos[v.index()], now.mesh().position(v).unwrap());
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-5), "{a:?} {b:?}");
+        }
     }
 
     /// C23, Paint mode: a material on a bare mesh brings its own UVs and
@@ -439,10 +581,10 @@ mod tests {
         let facts = s.facts().unwrap();
         assert!(facts.unwrapped && !facts.baked);
         assert_eq!(facts.paint_steps, 2, "the unwrap and the fill");
-        let look = Look::default();
         let mid = |s: &Studio| {
-            let v = s.draw(64, &look, &Marks::default()).unwrap().unwrap();
-            *v.image.get_pixel(32, 38)
+            let at = (56 * 96 + 48) * 4;
+            let (_, frame) = look(s, 25.0).unwrap();
+            [frame.bgra[at + 2], frame.bgra[at + 1], frame.bgra[at]]
         };
         let red = mid(&s);
         assert!(red[0] as i32 > red[2] as i32 + 60, "{red:?}");

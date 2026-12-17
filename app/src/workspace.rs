@@ -14,12 +14,15 @@ pub(crate) mod draw_editor;
 mod file_tree;
 mod file_view;
 mod files;
+mod game_content;
 pub(crate) mod game_library;
 pub(crate) mod game_pane;
+mod game_sound;
 mod handoff;
 mod history;
 mod image_overlay;
 mod image_view;
+pub(crate) mod manip;
 mod message_actions;
 mod mobile_pane;
 mod model_view;
@@ -30,6 +33,7 @@ pub(crate) mod panel_layout;
 mod panels;
 mod picture_demo;
 mod popout;
+mod previews;
 mod project_new;
 mod project_panel;
 pub mod pull_request;
@@ -39,9 +43,11 @@ mod selection;
 mod session_pane;
 mod sidebar;
 mod sidebar_collapsed;
+mod splitter;
 pub(crate) mod start;
 mod studio;
 mod subchat_ui;
+mod switching;
 mod tasks_all;
 mod tasks_pane;
 mod terminal_pane;
@@ -89,6 +95,9 @@ actions!(
         ToggleSidebar,
         ClosePane,
         FocusNextPane,
+        FillPanel,
+        NextChat,
+        PreviousChat,
         FindInDiff,
         CloseDiffSearch,
         DiffSearchNext,
@@ -101,6 +110,9 @@ pub fn init(cx: &mut gpui::App) {
         crate::shortcuts::rebindable(id).map(|r| r.default.to_string()).unwrap_or_default()
     });
 }
+
+const TAB_CHATS: &str = "Workspace && !BhippiTextInput && !BhippiTerminal && !KeepsTab";
+const TAB_CHATS_TYPING: &str = "Workspace > BhippiComposer > BhippiTextInput";
 
 /// The workspace's keys; `keys` gives a rebindable shortcut's keys by id.
 pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
@@ -118,6 +130,13 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
         ),
         binding(&keys(s::CLOSE_PANE), "ctrl-w", ClosePane, Some("Workspace")),
         binding(&keys(s::NEXT_PANE), "ctrl-tab", FocusNextPane, Some("Workspace")),
+        binding(&keys(s::FILL_PANEL), "ctrl-space", FillPanel, Some("Workspace")),
+        // Text boxes other than the message box, the terminal and a running
+        // game keep Tab.
+        KeyBinding::new("tab", NextChat, Some(TAB_CHATS)),
+        KeyBinding::new("shift-tab", PreviousChat, Some(TAB_CHATS)),
+        KeyBinding::new("tab", NextChat, Some(TAB_CHATS_TYPING)),
+        KeyBinding::new("shift-tab", PreviousChat, Some(TAB_CHATS_TYPING)),
         binding(&keys(s::FIND_IN_DIFF), "ctrl-f", FindInDiff, Some("DiffPane")),
         KeyBinding::new("escape", CloseDiffSearch, Some("DiffPane")),
         KeyBinding::new("f3", DiffSearchNext, Some("DiffPane")),
@@ -312,6 +331,7 @@ pub struct Workspace {
     /// Only opaque chat/call IDs and fixed, local action labels. Never retain tool input.
     /// Other chats' tool calls in flight: chat, call id, the pane it shows
     /// in, a short label, and the file (absolute) it works on when it names one.
+    previews: previews::Previews,
     surface_work: Vec<(String, String, PaneTab, &'static str, Option<SurfaceFile>)>,
     /// Chats whose worktree is being created, with the messages sent meanwhile.
     preparing: HashMap<String, Vec<(String, Vec<PathBuf>)>>,
@@ -400,6 +420,13 @@ pub struct Workspace {
     /// The Mobile pane's view, made the first time the pane is shown.
     mobile: Option<Entity<mobile_pane::MobilePane>>,
     game: Option<Entity<game_pane::GamePane>>,
+    /// The Game pane fills the window.
+    /// The panel with the window to itself (Ctrl+Space); see `filled`.
+    filled: Option<PanelKey>,
+    /// Takes the keys while a tool has the window and no chat is drawn.
+    filled_focus: gpui::FocusHandle,
+    /// What was typed and not sent in chats that left the screen.
+    drafts: HashMap<String, (bhippi_ui::dictation::Draft, Vec<std::path::PathBuf>)>,
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
@@ -574,11 +601,13 @@ impl Workspace {
         })
         .detach();
 
+        cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)).detach();
         let mut this = Self {
             store,
             core,
             worktrees_root,
             cwds: HashMap::new(),
+            previews: Default::default(),
             surface_work: Vec::new(),
             preparing: HashMap::new(),
             default_agent,
@@ -626,6 +655,9 @@ impl Workspace {
             web: None,
             mobile: None,
             game: None,
+            filled: None,
+            filled_focus: cx.focus_handle(),
+            drafts: HashMap::new(),
             confirm_remove: None,
             error: None,
             error_timer: Default::default(),
@@ -1156,6 +1188,7 @@ impl Workspace {
         }
         if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id) {
             self.focus_pane(ix, window, cx);
+            self.keep_filled(cx);
             return;
         }
         let mut pane = self.new_pane(chat_id, window, cx);
@@ -1168,10 +1201,23 @@ impl Workspace {
         } else {
             // The new chat takes the replaced one's panel (no re-layout).
             pane.uid = self.panes[self.focused].uid;
-            self.panes[self.focused] = pane;
+            let old = std::mem::replace(&mut self.panes[self.focused], pane);
+            // What was typed and attached there waits for the chat to come back.
+            let view = old.view.read(cx);
+            let (draft, files) = (view.draft(cx), view.attachments().to_vec());
+            if !draft.text.trim().is_empty() || !files.is_empty() {
+                self.drafts.insert(old.chat_id, (draft, files));
+            }
+        }
+        if let Some((draft, files)) = self.drafts.remove(chat_id) {
+            self.panes[self.focused].view.update(cx, |view, cx| {
+                view.set_draft(draft, cx);
+                view.add_attachments(files, cx);
+            });
         }
         self.refresh_pane_headers(cx);
         self.focus_pane(self.focused, window, cx);
+        self.keep_filled(cx);
     }
 
     fn focus_pane(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1186,6 +1232,7 @@ impl Workspace {
         self.panels.reveal = Some(panels::PanelKey::Chat(self.panes[ix].uid));
         self.note_visit();
         self.panel_follows_focus(cx);
+        self.open_due_previews(cx);
         // With several chats on screen a focus change never re-lays out
         // the window (another project's saved panels load only when its
         // chat is the one on screen).
@@ -2067,6 +2114,7 @@ impl Workspace {
                 self.load_usage(cx);
             }
             self.note_turn_end(&update.chat_id, before, *status);
+            self.follow_previews(&update.chat_id, before, *status, cx);
             self.notify_status(&update.chat_id, before, *status, cx);
         }
         // A new plan-limits reading: every chat on that account, and the
@@ -2610,6 +2658,7 @@ impl Render for Workspace {
             })
             .detach();
         }
+        self.focus_something(window, cx);
         let theme = active_theme(window, cx);
         let now = std::time::Instant::now();
         if self.hover_fx.is_animating(now)
@@ -2653,15 +2702,21 @@ impl Render for Workspace {
             .border_color(theme.border)
             .child(self.render_panel_surface(&theme, window, cx))
             .children(self.render_file_view(&theme, window, cx))
-            .children(self.render_right_column(&theme, cx))
+            .children(if self.filled().is_some() {
+                None
+            } else {
+                self.render_right_column(&theme, cx)
+            })
             // One Orchestrator button for the whole surface, at its
             // bottom-right corner (chats there keep their composer clear).
-            .child(bhippi_ui::chat_view::float_button(&theme).on_click(cx.listener(
-                |_, _, _, cx| {
-                    cx.stop_propagation();
-                    cx.emit(WorkspaceEvent::ChatRequest(ChatRequest::Orchestrator));
-                },
-            )));
+            .when(self.filled().is_none(), |d| {
+                d.child(bhippi_ui::chat_view::float_button(&theme).on_click(cx.listener(
+                    |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(WorkspaceEvent::ChatRequest(ChatRequest::Orchestrator));
+                    },
+                )))
+            });
 
         div()
             .key_context("Workspace")
@@ -2669,6 +2724,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(Self::close_focused_pane))
             .on_action(cx.listener(Self::focus_next_pane))
+            .on_action(cx.listener(Self::fill_panel))
+            .on_action(cx.listener(Self::next_chat))
+            .on_action(cx.listener(Self::previous_chat))
             .relative()
             .flex()
             .size_full()
@@ -2676,7 +2734,11 @@ impl Render for Workspace {
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .child(self.render_sidebar(&theme, window, cx))
+            .when(self.filled().is_none(), |d| d.child(self.render_sidebar(&theme, window, cx)))
+            // No size, so a click never moves the focus here.
+            .when(self.tool_filled(), |d| {
+                d.child(div().absolute().size_0().track_focus(&self.filled_focus))
+            })
             .child(surface)
             .children(self.render_error(&theme, cx))
             .children(self.render_handoff(&theme, window, cx))

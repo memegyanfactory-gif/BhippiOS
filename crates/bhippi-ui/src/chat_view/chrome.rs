@@ -956,13 +956,26 @@ impl ChatView {
         if compact {
             return frame
                 .flex()
-                .items_end()
-                .gap_1()
-                .min_h(px(44.))
-                .p(px(5.))
-                .child(div().flex_1().min_w_0().py(px(5.)).px_1().child(self.input.clone()))
-                .child(mic)
-                .child(button)
+                .flex_col()
+                .gap(px(SPACE_XS))
+                .pt(px(SPACE_SM + 2.))
+                .pb(px(5.))
+                .px(px(5.))
+                .child(measure)
+                .child(div().min_w_0().px(px(SPACE_SM)).child(self.input.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .w_full()
+                        .min_w_0()
+                        .text_size(px(TEXT_UI))
+                        .children(self.render_model_chip(true, theme, cx))
+                        .child(div().flex_1().min_w_0())
+                        .child(mic)
+                        .child(button),
+                )
                 .children(popover)
                 .children(menu);
         }

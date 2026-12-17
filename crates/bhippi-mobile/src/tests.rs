@@ -462,6 +462,21 @@ fn projects_are_recognised_and_know_their_commands() {
         !expo.kind.needs_java() && expo.is_ready("Android Bundled 5236ms index.js (715 modules)")
     );
 
+    // Inside a folder that is not a project itself, beside a game.
+    let around = make(
+        "around",
+        &[
+            ("game.json", "{}"),
+            ("site/package.json", r#"{"scripts":{"dev":"vite"}}"#),
+            ("phone/package.json", r#"{"dependencies":{"expo":"~52.0.0"}}"#),
+        ],
+    );
+    assert!(detect(&around).is_none());
+    let inside = crate::project::project_in(&around).unwrap();
+    assert_eq!((inside.kind, &inside.dir), (ProjectKind::Expo, &around.join("phone")));
+    assert!(inside.is_phone_app());
+    assert!(!detect(&around.join("site")).unwrap().is_phone_app());
+
     let web = detect(&make(
         "web",
         &[

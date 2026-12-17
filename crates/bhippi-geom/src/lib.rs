@@ -8,6 +8,7 @@ pub mod boolean;
 pub mod check;
 pub mod command;
 pub mod curve;
+pub mod edit;
 pub mod history;
 pub mod mesh;
 pub mod modifier;

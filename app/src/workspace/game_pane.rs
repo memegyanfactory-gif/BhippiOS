@@ -13,13 +13,16 @@
 //! game runs or a picture is still on its way; a stopped or paused game
 //! costs nothing.
 
+mod bench;
 mod gizmo;
 mod hud;
 mod inspector;
 mod placing;
 mod scene;
+mod views;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -40,8 +43,33 @@ use gpui::{
     prelude::*, px,
 };
 
+use super::game_content::{self as content, ContentPanel};
 use super::studio::{StudioClosed, StudioView};
 pub(super) use placing::{FileDrag, can_place, drag_card};
+
+/// The Content panel beside the picture, and how wide the pane has to be for
+/// it to open by itself.
+const CONTENT_WIDTH: f32 = 268.;
+const CONTENT_ROOM: f32 = 640.;
+
+/// A file of the game to show in the Files pane.
+pub(super) struct OpenFile {
+    pub root: PathBuf,
+    /// Relative to it.
+    pub path: String,
+}
+
+impl gpui::EventEmitter<OpenFile> for GamePane {}
+
+/// The user wants the engine to fill the window, or no longer.
+pub(in crate::workspace) struct FullScreen;
+
+impl gpui::EventEmitter<FullScreen> for GamePane {}
+
+/// The editor's layout as text, to be kept.
+pub(in crate::workspace) struct KeepLayout(String);
+
+impl gpui::EventEmitter<KeepLayout> for GamePane {}
 
 /// The project's HUD file.
 const HUD: &str = "ui/hud.ui.json";
@@ -57,6 +85,9 @@ const CONSOLE_LINES: usize = 200;
 const SETTLE: Duration = Duration::from_millis(500);
 /// An edit may have to load a model before its picture comes.
 const SLOW: Duration = Duration::from_secs(15);
+/// How long the first picture of a level may take: every model is read and
+/// every shader built.
+const COLD: Duration = Duration::from_secs(180);
 
 /// The shape the viewport takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,9 +161,24 @@ pub struct GamePane {
     /// whether it goes on to Paint.
     studio_when_ready: Option<bool>,
     focus: FocusHandle,
+    /// The folder of the chat in front.
     workspace_folder: Option<PathBuf>,
-    independent: bool,
+    /// The game the user picked for a chat's folder, instead of the one
+    /// found there. Each folder has its own: another chat shows its game.
+    picked: HashMap<PathBuf, PathBuf>,
+    /// The games found in the folder in front.
+    found: Vec<PathBuf>,
+    /// Games are looked for while there is none and the pane is open.
+    looking: bool,
+    open: bool,
     folder: Option<PathBuf>,
+    /// The Content panel, and whether the user wants it (`None`: where there
+    /// is room).
+    content: Option<Entity<ContentPanel>>,
+    content_wanted: Option<bool>,
+    bench: bench::Bench,
+    /// When the player was last started, to see what changed since.
+    started: std::time::SystemTime,
     run: Run,
     host: Option<PlayerHost>,
     frames_name: String,
@@ -140,6 +186,9 @@ pub struct GamePane {
     frame: Option<Arc<RenderImage>>,
     displayed: Option<(u64, u32, u32)>,
     tools: gizmo::Tools,
+    views: views::Views,
+    /// A paired phone looks at the picture.
+    phone: Option<Arc<bhippi_phone::FrameTap>>,
     inspector: inspector::Inspector,
     scene: scene::Scene,
     hud: hud::HudTools,
@@ -168,7 +217,14 @@ pub struct GamePane {
     /// Smoke: what is shown as held stays.
     held_demo: bool,
     ticking: bool,
+    nav_drag: Option<(MouseButton, gpui::Point<Pixels>)>,
+    boost: bool,
+    fly_keys: [bool; 6],
+    last_flight: Instant,
+    speed: f32,
     awake_until: Instant,
+    /// Until when the first picture of a level just loaded is waited for.
+    picture_due: Option<Instant>,
     /// `plan.json` as last read, and when the file was last changed.
     plan: Option<bhippi_engine::files::kinds::PlanFile>,
     plan_stamp: Option<std::time::SystemTime>,
@@ -195,8 +251,15 @@ impl GamePane {
             studio_when_ready: None,
             focus: cx.focus_handle(),
             workspace_folder: None,
-            independent: false,
+            picked: HashMap::new(),
+            found: Vec::new(),
+            looking: false,
+            open: true,
             folder: None,
+            content: None,
+            content_wanted: None,
+            bench: Default::default(),
+            started: std::time::SystemTime::now(),
             run: Run::NoGame,
             host: None,
             frames_name: format!("Local\\bhippi-frames-{}-{n}", std::process::id()),
@@ -204,6 +267,8 @@ impl GamePane {
             frame: None,
             displayed: None,
             tools: Default::default(),
+            views: Default::default(),
+            phone: None,
             inspector: Default::default(),
             scene: Default::default(),
             hud: Default::default(),
@@ -226,7 +291,13 @@ impl GamePane {
             held: None,
             held_demo: false,
             ticking: false,
+            nav_drag: None,
+            boost: false,
+            fly_keys: [false; 6],
+            last_flight: Instant::now(),
+            speed: 18.,
             awake_until: Instant::now(),
+            picture_due: None,
             plan: None,
             plan_stamp: None,
             plan_watch: false,
@@ -236,6 +307,95 @@ impl GamePane {
             standalone: false,
             play_when_ready: false,
             loaded: false,
+        }
+    }
+
+    /// The folder of the chat in front: its game is shown, also one made
+    /// later or inside a folder of it.
+    pub(super) fn follow(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.open = true;
+        if self.workspace_folder != folder {
+            self.workspace_folder = folder;
+            self.found.clear();
+            self.side = None;
+            self.library = None;
+            self.set_folder(self.target(), cx);
+        }
+        self.look_for_games(cx);
+    }
+
+    /// The pane was closed: nothing is looked for any more.
+    pub(super) fn closed(&mut self) {
+        self.open = false;
+    }
+
+    /// The folder to show for the chat in front.
+    fn target(&self) -> Option<PathBuf> {
+        let folder = self.workspace_folder.clone()?;
+        Some(self.picked.get(&folder).filter(|p| p.is_dir()).cloned().unwrap_or(folder))
+    }
+
+    fn is_picked(&self) -> bool {
+        self.workspace_folder.as_ref().is_some_and(|f| self.picked.contains_key(f))
+    }
+
+    /// Shows `root` for the chat in front from now on.
+    fn pick(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let folder = self.workspace_folder.clone().unwrap_or_default();
+        self.picked.insert(folder, root.clone());
+        self.switch_folder(Some(root), cx);
+    }
+
+    /// Looks for games every two seconds, only while there is none to show.
+    fn look_for_games(&mut self, cx: &mut Context<Self>) {
+        if self.looking || self.standalone || self.run != Run::NoGame {
+            return;
+        }
+        self.looking = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let folder = this.update(cx, |this, _| {
+                    let wanted = this.open && this.run == Run::NoGame;
+                    let folder = this.workspace_folder.clone().filter(|_| wanted);
+                    this.looking = folder.is_some();
+                    folder
+                });
+                let Ok(Some(folder)) = folder else { break };
+                let of = folder.clone();
+                let found = cx
+                    .background_spawn(async move {
+                        let mut games = bhippi_game::find::games(&of);
+                        // The one worked on last comes first.
+                        games.sort_by_key(|g| {
+                            let file = std::fs::metadata(g.join("game.json"));
+                            std::cmp::Reverse(file.and_then(|m| m.modified()).ok())
+                        });
+                        games
+                    })
+                    .await;
+                if this.update(cx, |this, cx| this.games_found(&folder, found, cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+            }
+        })
+        .detach();
+    }
+
+    fn games_found(&mut self, folder: &Path, found: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.workspace_folder.as_deref() != Some(folder) || self.run != Run::NoGame {
+            return;
+        }
+        // A picked folder still without a game waits for one of its own.
+        let show = if self.is_picked() {
+            self.target().filter(|t| t.join("game.json").is_file())
+        } else {
+            found.first().cloned()
+        };
+        self.found = found;
+        if let Some(root) = show {
+            self.folder = None;
+            self.set_folder(Some(root), cx);
         }
     }
 
@@ -249,7 +409,9 @@ impl GamePane {
         self.folder = folder;
         self.run = if self.game_root().is_some() { Run::Stopped } else { Run::NoGame };
         self.frame = None;
+        self.name.clear();
         self.console.clear();
+        self.open_content(cx);
         if self.library.is_some() {
             self.open_library(cx);
         }
@@ -280,6 +442,69 @@ impl GamePane {
         self.folder.as_deref().filter(|f| f.join("game.json").is_file())
     }
 
+    /// Makes the Content panel of the game in front.
+    fn open_content(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.content.take() {
+            self.stale.extend(old.update(cx, |c, _| c.take_pictures()));
+        }
+        let Some(root) = self.game_root().filter(|_| !self.standalone).map(Path::to_owned) else {
+            return;
+        };
+        let panel = cx.new(|cx| ContentPanel::new(root, &self.bench.layout, cx));
+        cx.subscribe(&panel, |this, panel, _: &content::Kept, cx| {
+            panel.read(cx).keep_in(&mut this.bench.layout);
+            this.layout_changed(cx);
+        })
+        .detach();
+        cx.subscribe(&panel, |this, panel, ask: &content::Open, cx| match ask {
+            content::Open::Moved(from, to) => {
+                if this.scene.file == *from {
+                    this.send(Command::OpenScene { file: to.clone() }, cx);
+                }
+            }
+            content::Open::Level(file) => {
+                if this.prefab_blocks_play(cx) {
+                    return;
+                }
+                if matches!(this.run, Run::Playing | Run::Paused) {
+                    this.stop(cx);
+                }
+                this.send(Command::OpenScene { file: file.clone() }, cx);
+                this.picture_due = Some(Instant::now() + COLD);
+            }
+            content::Open::Model(name) => {
+                this.open_studio(false, cx);
+                if let Some(studio) = &this.studio {
+                    studio.update(cx, |s, cx| s.open(name, cx));
+                }
+            }
+            content::Open::File(path) => {
+                let root = panel.read(cx).root().clone();
+                cx.emit(OpenFile { root, path: path.clone() });
+            }
+        })
+        .detach();
+        self.content = Some(panel);
+    }
+
+    /// Whether the Content panel is on show: asked for, or where there is
+    /// room for it and the picture.
+    fn content_shown(&self) -> bool {
+        self.content.is_some()
+            && self.content_wanted.unwrap_or_else(|| self.bench.room.get().0 >= CONTENT_ROOM)
+    }
+
+    fn toggle_content(&mut self, cx: &mut Context<Self>) {
+        if self.bench() {
+            self.more_menu = false;
+            self.open_dock(None, cx);
+            return;
+        }
+        self.content_wanted = Some(!self.content_shown());
+        self.more_menu = false;
+        cx.notify();
+    }
+
     fn open_library(&mut self, cx: &mut Context<Self>) {
         let folder = self.folder.clone();
         let chosen = self.library.take().and_then(|p| p.read(cx).chosen());
@@ -298,7 +523,7 @@ impl GamePane {
         }
         self.reader = None;
         self.displayed = None;
-        self.tools = Default::default();
+        self.tools.reset();
         self.reset_inspector();
         self.reset_scene();
         self.sent_size = None;
@@ -325,6 +550,7 @@ impl GamePane {
         let mut options = PlayerOptions::new(exe, Mode::Editor);
         options.prefix = vec!["--player".into()];
         options.extra = vec!["--frames".into(), self.frames_name.clone()];
+        self.started = std::time::SystemTime::now();
         match PlayerHost::spawn(options) {
             Ok(mut host) => {
                 let _ = host.send(Command::Load { project: root, seed: None });
@@ -349,7 +575,7 @@ impl GamePane {
             command,
             Command::Load { .. } | Command::Play | Command::Step { .. } | Command::Stop
         ) {
-            self.tools = Default::default();
+            self.tools.reset();
             self.reset_inspector();
             self.reset_scene();
         }
@@ -402,6 +628,11 @@ impl GamePane {
         self.ask_tree(cx);
     }
 
+    /// Puts the keyboard on the viewport.
+    pub(super) fn take_keys(&self, window: &mut Window) {
+        window.focus(&self.focus);
+    }
+
     fn focus_viewport_soon(&mut self, cx: &mut Context<Self>) {
         let focus = self.focus.clone();
         cx.defer(move |cx| {
@@ -432,9 +663,37 @@ impl GamePane {
     }
 
     /// One look at the player: events, then the newest frame. False when idle.
+    fn end_navigation(&mut self) {
+        self.nav_drag = None;
+        self.fly_keys = [false; 6];
+        self.boost = false;
+    }
     fn tick(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.ticking {
             return false;
+        }
+        if self.run != Run::Stopped {
+            self.end_navigation();
+        }
+        if self.nav_drag.is_some() && self.fly_keys.iter().any(|x| *x) {
+            let dt = self.last_flight.elapsed().as_secs_f32().min(0.1);
+            self.last_flight = Instant::now();
+            let mut travel: [f32; 3] = [0, 2, 4]
+                .map(|i| f32::from(self.fly_keys[i] as u8) - f32::from(self.fly_keys[i + 1] as u8));
+            let len = travel.iter().map(|a| a * a).sum::<f32>().sqrt().max(1.);
+            let speed = self.speed * if self.boost { 3. } else { 1. };
+            travel = travel.map(|v| v * speed * dt / len);
+            self.send(
+                Command::Navigate {
+                    turn: [0.; 2],
+                    travel,
+                    orbit: false,
+                    view: 0,
+                    zoom: 1.,
+                    at: None,
+                },
+                cx,
+            );
         }
         let mut changed = false;
         while let Some(event) = self.host.as_mut().and_then(|h| h.recv(Duration::ZERO)) {
@@ -443,11 +702,15 @@ impl GamePane {
                 self.awake_until = Instant::now() + SETTLE;
             }
             match event {
-                Event::SceneSelection { gizmo, can_undo, can_redo } if self.run == Run::Stopped => {
+                Event::SceneSelection { gizmo, can_undo, can_redo, others, .. }
+                    if self.run == Run::Stopped =>
+                {
                     self.tools.can_undo = can_undo;
                     self.tools.can_redo = can_redo;
-                    self.selection_changed(gizmo, cx)
+                    self.selection_changed(gizmo, others, cx)
                 }
+                Event::Views { views } => self.cameras_came(views, cx),
+                Event::Under { pixel, id, ground, .. } => self.under_came(pixel, id, ground, cx),
                 Event::SceneDetails { details }
                     if matches!(self.run, Run::Stopped | Run::Paused) =>
                 {
@@ -459,8 +722,8 @@ impl GamePane {
                 }
                 Event::PlacePoint { position, at } => self.place_came(position, at, cx),
                 Event::Unused { files } => self.unused_came(files, cx),
-                Event::Loaded { name, .. } => {
-                    self.tools = Default::default();
+                Event::Loaded { name, scene, .. } => {
+                    self.tools.reset();
                     self.reset_inspector();
                     let again = std::mem::replace(&mut self.loaded, true);
                     self.name = name;
@@ -468,8 +731,10 @@ impl GamePane {
                         self.run = Run::Stopped;
                     }
                     self.scene_loaded(again, cx);
+                    self.scene.file = scene;
                     // Its picture comes when the models are read.
-                    self.awake_until = Instant::now() + SLOW;
+                    self.picture_due = Some(Instant::now() + COLD);
+                    self.send_views(cx);
                 }
                 Event::State { frame, .. } => self.game_frame = frame,
                 Event::Stopped { .. } => self.game_frame = 0,
@@ -519,7 +784,15 @@ impl GamePane {
             }
             self.displayed = Some((f.sequence, f.width, f.height));
             let picture = Arc::new(RenderImage::new(vec![image::Frame::new(buf)]));
-            self.stale.extend(self.frame.replace(picture));
+            self.stale.extend(self.frame.replace(picture.clone()));
+            self.phone_frame();
+            if self.picture_due.take().is_some()
+                && self.views.as_played()
+                && let Some(content) = &self.content
+            {
+                let file = self.scene.file.clone();
+                content.update(cx, |c, cx| c.level_seen(file, picture, cx));
+            }
             self.shown_frames += 1;
             changed = true;
             self.inspector_demo(cx);
@@ -536,7 +809,10 @@ impl GamePane {
             cx.notify();
         }
         let go_on = self.host.is_some()
-            && (self.run == Run::Playing || self.run == Run::Starting || now < self.awake_until);
+            && (self.run == Run::Playing
+                || self.run == Run::Starting
+                || now < self.awake_until
+                || self.picture_due.is_some_and(|t| now < t));
         if !go_on {
             self.ticking = false;
             self.fps = 0.0;
@@ -624,20 +900,18 @@ impl GamePane {
             && let Some(viewport) = self.viewport()
             && let Some((x, y)) = Self::to_frame(viewport, at, Some((w, h)))
         {
-            self.send(Command::ScenePick { sequence, pixel: Some([x as u32, y as u32]) }, cx);
+            self.send(
+                Command::ScenePick {
+                    sequence,
+                    pixel: Some([x as u32, y as u32]),
+                    mode: Default::default(),
+                },
+                cx,
+            );
         }
     }
 
     fn key(&mut self, key: &str, down: bool, cx: &mut Context<Self>) {
-        if self.run == Run::Stopped
-            && down
-            && key.eq_ignore_ascii_case("f")
-            && !self.standalone
-            && let Some((sequence, w, h)) = self.displayed
-            && self.sent_size == Some((w, h))
-        {
-            self.send(Command::ScenePick { sequence, pixel: None }, cx);
-        }
         if self.run != Run::Playing {
             return;
         }
@@ -709,7 +983,8 @@ impl GamePane {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let root = this.update(cx, |this, _| {
-                    let open = this.host.is_some();
+                    // A game that did not load is tried again once mended.
+                    let open = this.host.is_some() || matches!(this.run, Run::Failed(_));
                     let root = this.game_root().filter(|_| open).map(Path::to_path_buf);
                     this.files_watch = root.is_some();
                     root
@@ -737,6 +1012,22 @@ impl GamePane {
         let news = self.files.as_ref() != Some(&now);
         if !settled {
             self.files_before = Some(now);
+            return;
+        }
+        if news && let Some(content) = &self.content {
+            content.update(cx, |c, cx| c.look(cx));
+        }
+        if matches!(self.run, Run::Failed(_)) {
+            // Changed since it was read: by then it may be whole.
+            let mended = match &self.files {
+                Some(old) => *old != now,
+                None => now.values().any(|(at, _)| *at > self.started),
+            };
+            self.files = Some(now);
+            if mended {
+                self.run = Run::Stopped;
+                cx.notify();
+            }
             return;
         }
         if !news || !self.loaded {
@@ -781,6 +1072,20 @@ impl GamePane {
                 } else {
                     self.studio_when_ready = Some(paint);
                 }
+            }
+            "content" => self.content_wanted = Some(true),
+            "editor" => self.demo_bench(cx),
+            "menu-create" | "menu-views" | "menu-object" => {
+                let what = what.to_string();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(45)).await;
+                    let _ = this.update(cx, |this, cx| this.demo_views(&what, cx));
+                })
+                .detach();
+            }
+            "views" => {
+                self.demo_bench(cx);
+                self.demo_views("views", cx);
             }
             "device" => self.device = Device::PhonePortrait,
             "more" => self.more_menu = true,
@@ -977,6 +1282,15 @@ impl GamePane {
                 .child(divider(theme));
         }
         let width = self.area.get().map_or(0., |(b, _)| f32::from(b.size.width));
+        if !self.standalone && width >= 230. {
+            row = row
+                .child(
+                    button("quick-content", Icon::FolderOpen, self.content_shown(), theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Content - Everything in this game"))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_content(cx))),
+                )
+                .when(running || width < 270., |d| d.child(divider(theme)));
+        }
         if !running && !self.standalone && width >= 270. {
             for (id, glyph, side, tip) in [
                 (
@@ -1007,73 +1321,84 @@ impl GamePane {
             row = row.child(divider(theme));
         }
         if !running && !self.standalone && (width < 270. || width >= 340.) {
-            for (id, glyph, tip, paint) in [
-                ("game-model", Icon::Cube, "Model an asset", false),
-                ("game-paint", Icon::Palette, "Paint an asset", true),
-            ] {
-                row = row.child(
-                    button(id, glyph, false, theme)
-                        .tooltip(bhippi_ui::kit::tooltip(tip))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_studio(paint, cx))),
-                );
-            }
+            row = row.children(self.make_buttons(theme, cx));
             row = row.child(divider(theme));
         }
-        match self.run {
-            Run::Playing => {
-                row = row.child(
-                    button("game-pause", Icon::Pause, false, theme)
-                        .tooltip(bhippi_ui::kit::tooltip("Pause"))
-                        .on_click(cx.listener(|this, _, _, cx| this.pause(cx))),
-                );
-            }
-            _ => {
-                row = row.child(
-                    button("game-play", Icon::Play, false, theme)
-                        .when(self.scene.state.scope.is_some(), |b| b.opacity(0.38))
-                        .tooltip(bhippi_ui::kit::tooltip(if self.run == Run::Paused {
-                            "Resume"
-                        } else {
-                            "Play"
-                        }))
-                        .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
-                );
-            }
+        row = row.children(self.run_buttons(theme, cx)).child(divider(theme));
+        row = row.child(self.device_button(theme, cx)).child(self.more_button(theme, cx));
+        if !self.standalone && width >= 300. {
+            row = row.child(self.full_button(theme, cx));
         }
-        if running {
-            row = row
-                .child(
-                    button("game-step", Icon::StepForward, false, theme)
-                        .tooltip(bhippi_ui::kit::tooltip("Step one frame"))
-                        .on_click(cx.listener(|this, _, _, cx| this.step(cx))),
-                )
-                .child(
-                    button("game-stop", Icon::Stop, false, theme)
-                        .tooltip(bhippi_ui::kit::tooltip("Stop (puts the scene back as it was)"))
-                        .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
-                );
-        }
-        row = row
-            .child(divider(theme))
-            .child(
-                button("game-device", self.device.glyph(), self.device_menu, theme)
-                    .tooltip(bhippi_ui::kit::tooltip(format!("Device: {}", self.device.label())))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.device_menu = !this.device_menu;
-                        this.more_menu = false;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                button("game-more", Icon::Ellipsis, self.more_menu, theme)
-                    .tooltip(bhippi_ui::kit::tooltip("Project folder, tools and panels"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.more_menu = !this.more_menu;
-                        this.device_menu = false;
-                        cx.notify();
-                    })),
-            );
         own_presses(card(theme).id("game-controls").child(row))
+    }
+
+    /// Play, or Pause, Step and Stop while it runs.
+    fn run_buttons(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<gpui::Stateful<gpui::Div>> {
+        let mut row = vec![if self.run == Run::Playing {
+            button("game-pause", Icon::Pause, false, theme)
+                .tooltip(bhippi_ui::kit::tooltip("Pause"))
+                .on_click(cx.listener(|this, _, _, cx| this.pause(cx)))
+        } else {
+            button("game-play", Icon::Play, false, theme)
+                .when(self.scene.state.scope.is_some(), |b| b.opacity(0.38))
+                .tooltip(bhippi_ui::kit::tooltip(if self.run == Run::Paused {
+                    "Resume"
+                } else {
+                    "Play"
+                }))
+                .on_click(cx.listener(|this, _, _, cx| this.play(cx)))
+        }];
+        if matches!(self.run, Run::Playing | Run::Paused) {
+            row.push(
+                button("game-step", Icon::StepForward, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Step one frame"))
+                    .on_click(cx.listener(|this, _, _, cx| this.step(cx))),
+            );
+            row.push(
+                button("game-stop", Icon::Stop, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Stop (puts the scene back as it was)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+            );
+        }
+        row
+    }
+
+    fn make_buttons(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Stateful<gpui::Div>> {
+        [
+            ("game-model", Icon::Cube, "Model an asset", false),
+            ("game-paint", Icon::Palette, "Paint an asset", true),
+        ]
+        .into_iter()
+        .map(|(id, glyph, tip, paint)| {
+            button(id, glyph, false, theme)
+                .tooltip(bhippi_ui::kit::tooltip(tip))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_studio(paint, cx)))
+        })
+        .collect()
+    }
+
+    fn device_button(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        button("game-device", self.device.glyph(), self.device_menu, theme)
+            .tooltip(bhippi_ui::kit::tooltip(format!("Device: {}", self.device.label())))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.device_menu = !this.device_menu;
+                this.more_menu = false;
+                cx.notify();
+            }))
+    }
+
+    fn more_button(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        button("game-more", Icon::Ellipsis, self.more_menu, theme)
+            .tooltip(bhippi_ui::kit::tooltip("Project folder, tools and panels"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.more_menu = !this.more_menu;
+                this.device_menu = false;
+                cx.notify();
+            }))
     }
 
     fn device_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1099,6 +1424,13 @@ impl GamePane {
 
     fn toggle_panel(&mut self, side: Side, cx: &mut Context<Self>) {
         self.device_menu = false;
+        if self.bench() && matches!(side, Side::Scene | Side::Inspector) {
+            self.more_menu = false;
+            self.inspector_refresh();
+            self.ask_tree(cx);
+            cx.notify();
+            return;
+        }
         self.side = if self.side == Some(side) { None } else { Some(side) };
         self.more_menu = false;
         self.library = None;
@@ -1150,6 +1482,16 @@ impl GamePane {
                                     })),
                             )
                     })
+                    .child(
+                        menu_row(
+                            "game-content",
+                            Icon::FolderOpen,
+                            "Content",
+                            self.content_shown(),
+                            theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_content(cx))),
+                    )
                     .child(row("game-scene", Icon::SceneTree, "Scene", Side::Scene, cx))
                     .child(row(
                         "game-inspector",
@@ -1244,7 +1586,37 @@ impl GamePane {
                         cx.notify();
                     })),
             );
-        let body = match side {
+        let body = self.side_body(side, theme, window, cx);
+        // Short when there is nothing to list.
+        let inspecting =
+            side == Side::Scene || (side == Side::Inspector && self.inspector.name().is_some());
+        let panel = self.panel.clone();
+        own_presses(
+            card(theme)
+                .id("game-side")
+                .w(px(f32::min(wide, across - 2. * SPACE_SM)))
+                .max_h(px(420.))
+                .when(side == Side::Library || inspecting, |d| d.h(px(room)).max_h(px(room)))
+                .flex()
+                .flex_col()
+                .relative()
+                .child(
+                    canvas(move |b, _, _| panel.set(Some(b)), |_, _, _, _| ()).absolute().inset_0(),
+                )
+                .child(header)
+                .child(body),
+        )
+    }
+
+    /// What a panel shows, under its title.
+    fn side_body(
+        &self,
+        side: Side,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        match side {
             Side::Scene => self.scene_body(theme, window, cx),
             Side::Inspector => self.inspector_body(theme, window, cx),
             Side::Plan => self.plan_body(theme, cx),
@@ -1317,26 +1689,7 @@ impl GamePane {
                     .child(fact("Device", self.device.label().into(), theme))
                     .into_any_element()
             }
-        };
-        // Short when there is nothing to list.
-        let inspecting =
-            side == Side::Scene || (side == Side::Inspector && self.inspector.name().is_some());
-        let panel = self.panel.clone();
-        own_presses(
-            card(theme)
-                .id("game-side")
-                .w(px(f32::min(wide, across - 2. * SPACE_SM)))
-                .max_h(px(420.))
-                .when(side == Side::Library || inspecting, |d| d.h(px(room)).max_h(px(room)))
-                .flex()
-                .flex_col()
-                .relative()
-                .child(
-                    canvas(move |b, _, _| panel.set(Some(b)), |_, _, _, _| ()).absolute().inset_0(),
-                )
-                .child(header)
-                .child(body),
-        )
+        }
     }
 
     /// The Plan panel: progress, then each phase with its tasks and tests.
@@ -1523,8 +1876,9 @@ impl GamePane {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             this.update_in(cx, |this, _, cx| {
-                this.independent = true;
-                this.switch_folder(Some(path), cx);
+                // The folder may hold its game deeper inside.
+                let root = bhippi_game::find::games(&path).into_iter().next().unwrap_or(path);
+                this.pick(root, cx);
             })
             .ok();
         })
@@ -1582,13 +1936,16 @@ impl GamePane {
                             .unwrap_or(path),
                     ),
             )
-            .when(self.independent, |d| {
+            .when(self.is_picked(), |d| {
                 d.child(
                     button("follow-workspace", Icon::Undo, false, theme)
-                        .tooltip(bhippi_ui::kit::tooltip("Return to the workspace folder"))
+                        .tooltip(bhippi_ui::kit::tooltip("Back to this chat's own game"))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.independent = false;
+                            if let Some(folder) = this.workspace_folder.clone() {
+                                this.picked.remove(&folder);
+                            }
                             this.switch_folder(this.workspace_folder.clone(), cx);
+                            this.look_for_games(cx);
                         })),
                 )
             })
@@ -1666,10 +2023,7 @@ impl GamePane {
             .on_click(cx.listener(move |this, _, _, cx| {
                 let Some(folder) = this.folder.clone() else { return };
                 match bhippi_game::templates::create_in_folder(&folder, t.key) {
-                    Ok(root) => {
-                        this.independent = true;
-                        this.switch_folder(Some(root), cx);
-                    }
+                    Ok(root) => this.pick(root, cx),
                     Err(e) => this.run = Run::Failed(format!("{} {}", e.message, e.fix)),
                 }
                 cx.notify();
@@ -1799,7 +2153,95 @@ impl Render for GamePane {
         for old in self.stale.drain(..) {
             cx.drop_image(old, Some(window));
         }
-        let root = div().id("game-pane").size_full().relative().overflow_hidden().bg(theme.bg);
+        let root = div()
+            .id("game-pane")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .bg(theme.bg);
+        if self.standalone {
+            return self.stage(root.size_full(), &theme, window, cx);
+        }
+        self.bench_changed(cx);
+        let shown = self.content_shown() && self.studio.is_none() && self.run != Run::NoGame;
+        let stage = self.stage(root, &theme, window, cx);
+        let marking = self.marking();
+        let measure = self.measure(cx.entity_id());
+        if self.bench() && self.studio.is_none() && self.run != Run::NoGame {
+            return self
+                .bench_view(stage, &theme, window, cx)
+                .relative()
+                .child(measure)
+                .children(marking)
+                .into_any_element();
+        }
+        let mut row = div().size_full().relative().flex().child(measure);
+        // Beside the picture, or under it in a narrow pane.
+        let narrow = self.bench.room.get().0 < CONTENT_ROOM - 120.;
+        if let Some(content) = self.content.clone().filter(|_| shown) {
+            let panel = div()
+                .flex_none()
+                .bg(theme.bg_raised)
+                .border_color(theme.border)
+                .flex()
+                .flex_col()
+                .child(self.content_header(&theme, cx))
+                .child(div().flex_1().min_h_0().child(content));
+            row = if narrow {
+                row.flex_col()
+                    .child(stage)
+                    .child(panel.w_full().h(gpui::relative(0.42)).border_t_1())
+            } else {
+                row.child(panel.h_full().w(px(CONTENT_WIDTH)).border_r_1()).child(stage)
+            };
+        } else {
+            row = row.child(stage);
+        }
+        row.children(marking).into_any_element()
+    }
+}
+
+impl GamePane {
+    fn content_header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = if self.name.is_empty() { "Content".to_string() } else { self.name.clone() };
+        div()
+            .flex_none()
+            .h(px(36.))
+            .px(px(SPACE_SM))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(icon(Icon::FolderOpen).size(px(GLYPH)).text_color(theme.text_muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(TEXT_UI))
+                    .text_color(theme.text)
+                    .child(name),
+            )
+            .child(
+                button("content-close", Icon::Close, false, theme)
+                    .size(px(26.))
+                    .tooltip(bhippi_ui::kit::tooltip("Hide the content"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_content(cx))),
+            )
+    }
+
+    /// The picture with everything that floats over it.
+    fn stage(
+        &mut self,
+        root: gpui::Stateful<gpui::Div>,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = *theme;
         if let Some(studio) = &self.studio {
             return root.child(studio.clone()).into_any_element();
         }
@@ -1811,7 +2253,7 @@ impl Render for GamePane {
         if self.run == Run::Stopped && self.host.is_none() && !self.standalone {
             self.start(cx);
         }
-        if self.side == Some(Side::Inspector) {
+        if self.showing(Side::Inspector) {
             self.fill_boxes(window, cx);
         }
         self.open_text(window, cx);
@@ -1824,6 +2266,9 @@ impl Render for GamePane {
         let device = self.device;
         let border = theme.border;
         let waiting = picture.is_none();
+        if !self.focus.is_focused(window) {
+            self.end_navigation();
+        }
         let stage = div()
             .id("game-stage")
             .on_drag_move(cx.listener(|this, e, _, cx| this.library_dragged(e, cx)))
@@ -1833,45 +2278,133 @@ impl Render for GamePane {
             }))
             .on_drop(cx.listener(|this, _: &FileDrag, _, cx| this.dropped(cx)))
             .track_focus(&self.focus)
+            // A running game gets Tab.
+            .when(self.run == Run::Playing, |d| d.key_context("KeepsTab"))
             .absolute()
             .inset_0()
+            .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, _| {
+                this.boost = e.modifiers.shift;
+            }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                if !e.is_held && this.focus.is_focused(window) {
-                    if this.run == Run::Stopped && this.history_shortcut(e, cx) {
+                if this.nav_drag.is_some_and(|p| p.0 == MouseButton::Right)
+                    && let Some(i) = ["d", "a", "e", "q", "w", "s"]
+                        .iter()
+                        .position(|k| e.keystroke.key.eq_ignore_ascii_case(k))
+                {
+                    if !this.fly_keys.iter().any(|x| *x) {
+                        this.last_flight = Instant::now();
+                    }
+                    this.boost = e.keystroke.modifiers.shift;
+                    this.fly_keys[i] = true;
+                    this.wake(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if !this.focus.is_focused(window) {
+                    return;
+                }
+                if e.is_held {
+                    // Only what grows with holding the key.
+                    if this.looking_around() {
                         cx.stop_propagation();
-                        return;
+                        if matches!(e.keystroke.key.as_str(), "+" | "=" | "-" | "_") {
+                            this.maya_key(e, cx);
+                        }
                     }
-                    if this.scene_key(e, cx)
-                        || (e.keystroke.key == "escape" && this.cancel_hud_drag(cx))
-                    {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if this.run == Run::Stopped
-                        && (e.keystroke.modifiers.control
-                            || e.keystroke.modifiers.alt
-                            || e.keystroke.modifiers.platform)
-                    {
-                        return;
-                    }
-                    if this.transform_key(&e.keystroke.key, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
+                    return;
+                }
+                if (this.run == Run::Stopped && this.history_shortcut(e, cx))
+                    || this.scene_key(e, cx)
+                    || (e.keystroke.key == "escape" && this.cancel_hud_drag(cx))
+                    || this.maya_key(e, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.run == Run::Playing {
                     this.key(&e.keystroke.key, true, cx);
                 }
             }))
-            .on_key_up(
-                cx.listener(|this, e: &KeyUpEvent, _, cx| this.key(&e.keystroke.key, false, cx)),
+            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
+                if let Some(i) = ["d", "a", "e", "q", "w", "s"]
+                    .iter()
+                    .position(|k| e.keystroke.key.eq_ignore_ascii_case(k))
+                {
+                    this.fly_keys[i] = false;
+                }
+                this.maya_key_up(&e.keystroke.key, cx);
+                if this.run == Run::Playing {
+                    this.key(&e.keystroke.key, false, cx);
+                }
+            }))
+            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+                if this.looking_around() {
+                    this.wheel(e, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    if this.looking_around() {
+                        window.focus(&this.focus);
+                        this.boost = e.modifiers.shift;
+                        this.right_down(e, cx);
+                        cx.stop_propagation();
+                    }
+                }),
             )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseUpEvent, _, cx| this.right_up(e, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    if this.looking_around() {
+                        window.focus(&this.focus);
+                        this.end_navigation();
+                        this.middle_down(e, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, e: &MouseUpEvent, _, cx| {
+                    this.end_navigation();
+                    this.transform_drag(e.position, true, cx);
+                }),
+            )
+            .map(|mut d| {
+                for button in [MouseButton::Right, MouseButton::Middle] {
+                    d = d.on_mouse_up_out(
+                        button,
+                        cx.listener(|this, e: &MouseUpEvent, _, cx| {
+                            this.end_navigation();
+                            this.press_dropped();
+                            this.transform_drag(e.position, true, cx);
+                        }),
+                    );
+                }
+                d
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.device_menu = false;
                     this.more_menu = false;
                     window.focus(&this.focus);
-                    if e.click_count == 2 {
-                        this.text_after_pick();
+                    if this.looking_around() {
+                        if e.modifiers.alt {
+                            this.look_from(e, cx);
+                            return;
+                        }
+                        if e.click_count == 2 {
+                            this.text_after_pick();
+                        }
+                        this.press(e, cx);
+                        return;
                     }
                     this.pointer(e.position, Some(true), cx);
                 }),
@@ -1879,8 +2412,14 @@ impl Render for GamePane {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, _, cx| {
+                    this.forget_copy();
+                    if this.nav_drag.is_some_and(|p| p.0 == MouseButton::Left) {
+                        this.end_navigation();
+                        return;
+                    }
                     if !this.hud_drag(e.position, true, cx)
                         && !this.transform_drag(e.position, true, cx)
+                        && !this.press_ended(cx)
                     {
                         this.pointer(e.position, Some(false), cx);
                     }
@@ -1888,17 +2427,33 @@ impl Render for GamePane {
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                cx.listener(|this, e: &MouseUpEvent, _, cx| {
+                    this.forget_copy();
+                    this.end_navigation();
                     this.cancel_hud_drag(cx);
-                    this.cancel_drag(cx);
+                    // A drag past the edge still counts.
+                    if !this.transform_drag(e.position, true, cx) {
+                        this.press_ended(cx);
+                    }
                 }),
             )
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                if this.hud_drag(e.position, false, cx) {
-                } else if this.run == Run::Stopped {
-                    this.transform_drag(e.position, false, cx);
-                } else if this.run == Run::Playing {
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                this.views.pointer = e.position;
+                // The keys work over the picture, unless someone types.
+                if window.focused(cx).is_none() {
+                    window.focus(&this.focus);
+                }
+                if this.look_moved(e, cx) || this.hud_drag(e.position, false, cx) {
+                    return;
+                }
+                if this.run == Run::Playing {
                     this.pointer(e.position, None, cx);
+                } else if this.looking_around() {
+                    let held = this.transform_drag(e.position, false, cx)
+                        || this.press_moved(Some(e.position), cx);
+                    if !held && e.pressed_button.is_none() {
+                        this.hover_handle(e.position, cx);
+                    }
                 }
             }))
             .child(
@@ -1959,15 +2514,12 @@ impl Render for GamePane {
                 self.wake(cx);
             }
         }
-        let stage = if self.run == Run::Stopped
-            && !self.standalone
-            && let Some(g) = self.tools.selected
-        {
-            stage.child(self.handles(g, &theme, cx))
-        } else {
-            stage
-        };
+        let handles = self.looking_around().then(|| self.paint_handles()).flatten();
+        let stage = stage.children(self.view_layer(&theme, cx)).children(handles.map(|paint| {
+            canvas(|_, _, _| (), move |_, _, window, _| paint(window)).absolute().inset_0()
+        }));
         let stage = stage.children(self.hud_layer(&theme, cx)).children(self.marker(&theme));
+        let stage = stage.children(self.selection_bar(&theme, cx));
         let mut root = root.child(stage);
         if waiting {
             let label = match self.run {
@@ -1993,18 +2545,8 @@ impl Render for GamePane {
         if self.standalone {
             return root.into_any_element();
         }
-        let state = &self.scene.state;
-        if (self.run == Run::Paused && self.tools.error.is_some())
-            || self.run == Run::Stopped
-                && (self.tools.selected.is_some()
-                    || state.widget.is_some()
-                    || state.scope.is_some()
-                    || self.tools.can_undo
-                    || self.tools.can_redo
-                    || self.tools.error.is_some())
-        {
-            root = root.child(self.history_controls(&theme, cx));
-        }
+        root = root.children(self.left_column(&theme, cx));
+        let bench = self.bench();
         let mut corner = div()
             .absolute()
             .top(px(SPACE_SM))
@@ -2013,7 +2555,7 @@ impl Render for GamePane {
             .flex_col()
             .items_end()
             .gap(px(SPACE_XS))
-            .child(self.controls(&theme, cx));
+            .when(!bench, |d| d.child(self.controls(&theme, cx)));
         if self.device_menu {
             corner = corner.child(self.device_menu(&theme, cx));
         }
@@ -2023,7 +2565,7 @@ impl Render for GamePane {
         if self.crowded() && self.run != Run::Playing {
             corner = corner.children(self.messages(&theme, cx));
         }
-        if let Some(side) = self.side {
+        if let Some(side) = self.side.filter(|_| !bench) {
             corner = corner.child(self.side_panel(side, &theme, window, cx));
         }
         root.child(corner).into_any_element()
@@ -2036,12 +2578,7 @@ impl super::Workspace {
     pub(super) fn game_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let pane = self.game_pane(cx);
         let folder = self.focused_chat_id().and_then(|id| self.chat_folder(&id));
-        pane.update(cx, |pane, cx| {
-            pane.workspace_folder = folder.clone();
-            if !pane.independent {
-                pane.set_folder(folder, cx);
-            }
-        });
+        pane.update(cx, |pane, cx| pane.follow(folder, cx));
         pane.into_any_element()
     }
 
@@ -2056,6 +2593,14 @@ impl super::Workspace {
             return pane.clone();
         }
         let pane = cx.new(GamePane::new);
+        let layout = super::splitter::Layout::KEY;
+        if let Some(text) = crate::prefs::get(&self.store, layout) {
+            pane.update(cx, |pane, _| pane.set_layout(&text));
+        }
+        cx.subscribe(&pane, move |this, _, keep: &KeepLayout, _| {
+            let _ = crate::prefs::set(&this.store, layout, &keep.0);
+        })
+        .detach();
         cx.subscribe(&pane, |this, _, ask: &scene::Ask, cx| {
             let chat = this.focused_chat_id().and_then(|id| this.chat_view(&id).cloned());
             let Some(chat) = chat else { return };
@@ -2064,6 +2609,30 @@ impl super::Workspace {
             cx.defer(move |cx| {
                 if let Some(w) = cx.active_window() {
                     let _ = w.update(cx, |_, window, cx| chat.read(cx).focus_input(window, cx));
+                }
+            });
+        })
+        .detach();
+        cx.subscribe(&pane, |_, _, _: &FullScreen, cx| {
+            // The pane is told once its own turn is over.
+            let this = cx.entity();
+            cx.defer(move |cx| {
+                this.update(cx, |this, cx| {
+                    let game = super::PanelKey::Tool(super::PaneTab::Game);
+                    let to = (this.filled() != Some(game.clone())).then_some(game);
+                    this.set_filled(to, cx);
+                });
+            });
+        })
+        .detach();
+        cx.subscribe(&pane, |_, _, ask: &OpenFile, cx| {
+            let (root, path) = (ask.root.clone(), ask.path.clone());
+            let this = cx.entity();
+            cx.defer(move |cx| {
+                if let Some(w) = cx.active_window() {
+                    let _ = w.update(cx, |_, window, cx| {
+                        this.update(cx, |this, cx| this.open_game_file(&root, &path, window, cx));
+                    });
                 }
             });
         })

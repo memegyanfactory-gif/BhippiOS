@@ -64,6 +64,8 @@ pub(super) struct Panels {
     pub browser_closed: Option<std::time::Instant>,
     /// The working surface's size in px, as last laid out.
     surface: Rc<Cell<(f32, f32)>>,
+    /// Its top left corner in the window, in px.
+    pub origin: Rc<Cell<(f32, f32)>>,
     /// The project whose panels are loaded.
     project: Option<String>,
     /// What was last written for it.
@@ -110,6 +112,7 @@ impl Default for Panels {
             popped: HashMap::new(),
             browser_closed: None,
             surface: Rc::new(Cell::new((0., 0.))),
+            origin: Rc::new(Cell::new((0., 0.))),
             project: None,
             saved_line: None,
             meta: HashMap::new(),
@@ -213,6 +216,9 @@ impl Workspace {
     /// Where every shown panel goes, and the dividers between them.
     pub(super) fn target_layout(&self) -> (Vec<(PanelKey, Rect)>, Vec<Divider>) {
         let mut keys = self.panel_keys();
+        if let Some(key) = self.filled.as_ref().filter(|k| keys.contains(k)) {
+            return (vec![(key.clone(), Rect::FULL)], Vec::new());
+        }
         let full_focus = !self.panels.auto_fit && self.panels.arrangement == Arrangement::FullFocus;
         if full_focus {
             keys = self.focused_panel().into_iter().collect();
@@ -279,6 +285,10 @@ impl Workspace {
             self.panels.tools.push(tab);
         }
         self.panels.focus = Some(PanelKey::Tool(tab));
+        // Another panel has the window to itself: it makes room.
+        if self.filled.as_ref().is_some_and(|k| *k != PanelKey::Tool(tab)) {
+            self.set_filled(None, cx);
+        }
         if let Some(handle) = self.panels.popped.get(&tab) {
             handle.update(cx, |_, window, _| window.activate_window()).ok();
         }
@@ -301,6 +311,9 @@ impl Workspace {
     pub fn close_panel(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
         if tab == PaneTab::Browser && self.panels.tools.contains(&tab) {
             self.panels.browser_closed = Some(std::time::Instant::now());
+        }
+        if let Some(pane) = self.game.as_ref().filter(|_| tab == PaneTab::Game) {
+            pane.update(cx, |pane, _| pane.closed());
         }
         self.panels.tools.retain(|t| *t != tab);
         if let Some(handle) = self.panels.popped.remove(&tab) {
@@ -816,6 +829,7 @@ impl Workspace {
         let focused = self.focused_panel();
         let split = frames.len() > 1;
         let surface = self.panels.surface.clone();
+        let origin = self.panels.origin.clone();
         // More panels than fit: they keep a usable size, laid out over
         // `scale` surface heights, and the surface scrolls.
         let scale = self.surface_scale();
@@ -901,6 +915,7 @@ impl Workspace {
                 canvas(
                     move |bounds, window, _| {
                         let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        origin.set((f32::from(bounds.left()), f32::from(bounds.top())));
                         // A new size (the window resized) is drawn again, so
                         // rules that read it (the right column) catch up.
                         if surface.replace(size) != size {
@@ -1151,6 +1166,7 @@ impl Workspace {
                     n if n.starts_with("browser_") => (PaneTab::Browser, "Browser tool"),
                     n if n.starts_with("mobile_") => (PaneTab::Mobile, "Mobile tool"),
                     n if n.starts_with("game_") => (PaneTab::Game, "Game tool"),
+                    n if n.starts_with("scene_") => (PaneTab::Game, "Editing the scene"),
                     _ => match kind {
                         ToolKind::Edit => (PaneTab::Files, "Editing"),
                         ToolKind::Read => (PaneTab::Files, "Reading"),
@@ -1159,6 +1175,9 @@ impl Workspace {
                         _ => return false,
                     },
                 };
+                if matches!(tab, PaneTab::Game | PaneTab::Mobile) {
+                    self.note_pane_tool(chat, tab);
+                }
                 let file = (tab == PaneTab::Files)
                     .then(|| input.as_deref().and_then(bhippi_core::presence::file_anchor))
                     .flatten()

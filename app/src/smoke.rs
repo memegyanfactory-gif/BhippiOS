@@ -6,6 +6,8 @@
 //! - `BHIPPI_SMOKE_AGENT`: agent to talk to (default: the demo agent). A real
 //!   agent spends the signed-in account's usage, so only one chat talks then.
 //! - `BHIPPI_SMOKE_HOLD_MS`: keep the window up this long at the end, for a screenshot.
+//! - `BHIPPI_SMOKE_KEYS`: keys to press once it shows, e.g. `ctrl-space`, with the
+//!   pointer over the panel `BHIPPI_SMOKE_OVER`, e.g. `Tool(Game)` or `Chat(1)`.
 //! - `BHIPPI_SMOKE_SIZE`: the window's size, e.g. `1280x688` (what a 1920×1080
 //!   display at 150% leaves), to check layouts at higher display scales.
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
@@ -85,7 +87,9 @@
 //!   Stop), `pane-game-held` (a game held back, with its stats),
 //!   `pane-game-tree` (the scene tree), `pane-game-hud` (a selected HUD
 //!   widget; `-text` with its text open, `-phone` with the safe area),
-//!   `pane-game-prefab` (a prefab open for editing),
+//!   `pane-game-prefab` (a prefab open for editing), `pane-game-content`
+//!   (the Content panel; with `BHIPPI_SMOKE_GAME=<folder>` any `pane-game-*`
+//!   shows a copy of that game, found in a subfolder of the project),
 //!   `pane-game-inspector` (the cube's fields; `-mesh` with the mesh list
 //!   open, `-error` with a refused value).
 //!   Model and Paint modes (engine plan G3.13): `model-block`, `paint-clay`.
@@ -290,7 +294,7 @@
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
@@ -888,6 +892,9 @@ pub fn run(
                                     if show == "pane-game-daylight-materials" {
                                         daylight_materials(&dir);
                                     }
+                                } else if let Some(game) = std::env::var_os("BHIPPI_SMOKE_GAME") {
+                                    // Inside a folder of the project, as an app has it.
+                                    copy_game(Path::new(&game), &dir.join("game"));
                                 } else if show.starts_with("pane-game") && show != "pane-game-empty" {
                                     write_demo_game(&dir);
                                     if ["tree", "hud", "prefab"]
@@ -1299,21 +1306,17 @@ pub fn run(
                 }
                 // The Orchestrator's bar: just opened, and with a review.
                 "orchestrator-bar" => {
-                    shell.demo_first_place();
                     shell.open_orchestrator(cx);
                 }
                 "orchestrator-answer" => {
-                    shell.demo_first_place();
                     shell.open_orchestrator(cx);
                     shell.send_to_orchestrator("What is on my plate today?", cx);
                 }
                 "orchestrator-working" => {
-                    shell.demo_first_place();
                     shell.open_orchestrator(cx);
                     shell.send_to_orchestrator("Be slow and tidy my downloads folder", cx);
                 }
                 "orchestrator-review" => {
-                    shell.demo_first_place();
                     shell.open_orchestrator(cx);
                     shell.demo_send_card(cx);
                 }
@@ -1408,6 +1411,18 @@ pub fn run(
                     (0..tabs).for_each(|_| window.focus_next());
                 });
             }
+        }
+        // Over the panel named in BHIPPI_SMOKE_OVER, the keys in BHIPPI_SMOKE_KEYS.
+        if let Ok(keys) = std::env::var("BHIPPI_SMOKE_KEYS") {
+            let over = std::env::var("BHIPPI_SMOKE_OVER").unwrap_or_default();
+            cx.background_executor().timer(Duration::from_secs(8)).await;
+            let places = ws(window, cx, |w, _, _| w.smoke_panels().0).unwrap_or_default();
+            if let Some((_, (x, y))) = places.iter().find(|p| p.0 == over) {
+                let at = gpui::point(gpui::px(*x), gpui::px(*y));
+                let _ = window.update(cx, |_, window, _| post_pointer(window, at));
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+            }
+            press(window, cx, &keys).await;
         }
         cx.background_executor().timer(Duration::from_millis(hold)).await;
 
@@ -1743,23 +1758,8 @@ async fn check(
                 failures.push(format!("could not save the Orchestrator settings: {err}"));
             }
         }
-        // The bubble opens in its own window, at the place saved for it.
-        let saved = window
-            .update(cx, |shell, window, cx| {
-                let area = cx.primary_display()?.bounds();
-                let anchor = (
-                    f32::from(area.origin.x) + crate::shell::bubble::WIDTH / 2. + 40.,
-                    f32::from(area.origin.y) + crate::shell::bubble::HEIGHT + 30.,
-                );
-                let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
-                let text = format!("{} {}", anchor.0, anchor.1);
-                let _ = locked.set_setting(crate::shell::bubble::BUBBLE_KEY, &text);
-                drop(locked);
-                shell.apply_orchestrator_settings(window, cx);
-                Some(anchor)
-            })
-            .ok()
-            .flatten();
+        // The bubble opens in its own window, at the top centre.
+        let expected = cx.update(|cx| crate::shell::bubble::top_centre(cx)).ok();
         let opened = window
             .update(cx, |shell, _, cx| {
                 shell.open_orchestrator(cx);
@@ -1778,19 +1778,19 @@ async fn check(
         }
         timer(300).await;
         let placed =
-            bubble.and_then(|b| b.update(cx, |_, w, _| crate::shell::bubble::anchor_of(w)).ok());
-        let at_saved = matches!((saved, placed), (Some(s), Some(p))
+            bubble.and_then(|b| b.update(cx, |_, w, _| crate::shell::bubble::place_of(w)).ok());
+        let at_top = matches!((expected, placed), (Some(s), Some(p))
             if (s.0 - p.0).abs() <= 2. && (s.1 - p.1).abs() <= 2.);
-        if bubble.is_none() || bubble == Some(main) || !at_saved {
+        if bubble.is_none() || bubble == Some(main) || !at_top {
             failures.push(format!(
-                "the bubble window: {:?} (app window {:?}), saved at {saved:?}, opened at {placed:?}",
+                "the bubble window: {:?} (app window {:?}), expected at {expected:?}, opened at {placed:?}",
                 bubble.map(|b| b.window_id()),
                 main.window_id()
             ));
         }
         let bubble_report = serde_json::json!({
             "ownWindow": bubble.is_some() && bubble != Some(main),
-            "savedAt": saved.map(|s| [s.0, s.1]),
+            "expectedAt": expected.map(|s| [s.0, s.1]),
             "openedAt": placed.map(|p| [p.0, p.1]),
         });
         let endpoint = window
@@ -1974,9 +1974,17 @@ async fn check(
         failures.push(format!("editor keys: {err}"));
     }
 
+    // Tab goes through the chats, and Ctrl+Space fills the window with the
+    // panel under the pointer.
+    let switching = switching_check(window, cx).await;
+    if let Err(err) = &switching {
+        failures.push(format!("switching: {err}"));
+    }
+
     let ok = failures.is_empty();
     let report = serde_json::json!({
         "editorKeys": editor_keys.is_ok(),
+        "switching": switching.is_ok(),
         "updates": updates,
         "window": frame.map(|(w, h, maximized)| serde_json::json!({ "size": [w, h], "maximized": maximized })),
         "version": env!("CARGO_PKG_VERSION"),
@@ -1994,6 +2002,109 @@ async fn check(
         "failures": failures,
     });
     (report, ok, handoff_target)
+}
+
+/// Puts a real pointer message in the window's own queue; the user's pointer
+/// is not touched.
+#[cfg(windows)]
+fn post_pointer(window: &Window, at: gpui::Point<gpui::Pixels>) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_MOUSEMOVE};
+
+    let scale = window.scale_factor();
+    let part = |v: gpui::Pixels| u32::from((f32::from(v) * scale).round() as i16 as u16);
+    let place = part(at.y) << 16 | part(at.x);
+    // SAFETY: the window is open (it is being updated); the message holds no pointers.
+    unsafe {
+        let _ = PostMessageW(
+            Some(HWND(crate::browser::window_hwnd(window) as _)),
+            WM_MOUSEMOVE,
+            WPARAM(0),
+            LPARAM(place as i32 as isize),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn post_pointer(_: &Window, _: gpui::Point<gpui::Pixels>) {}
+
+/// Tab and Shift+Tab with the message box focused go round the chats on
+/// screen; Ctrl+Space with the pointer over a panel gives it the window,
+/// whichever panel has the keyboard, and again brings the others back.
+async fn switching_check(window: WindowHandle<Shell>, cx: &mut AsyncApp) -> Result<(), String> {
+    let look =
+        |cx: &mut AsyncApp| ws(window, cx, |w, _, _| w.smoke_panels()).map_err(|e| e.to_string());
+    let (places, filled, first) = look(cx)?;
+    if places.len() < 2 || filled.is_some() {
+        return Err(format!("expected several panels side by side: {places:?}, {filled:?}"));
+    }
+    let _ = ws(window, cx, |w, window, cx| w.open_chat(&first, OpenMode::Replace, window, cx));
+    cx.background_executor().timer(Duration::from_millis(250)).await;
+    press(window, cx, "tab").await;
+    let second = look(cx)?.2;
+    if second == first {
+        return Err("Tab stayed on the same chat".into());
+    }
+    press(window, cx, "shift-tab").await;
+    let back = look(cx)?.2;
+    if back != first {
+        return Err(format!("Shift+Tab went to {back}, not back to {first}"));
+    }
+    if !cfg!(windows) {
+        return Ok(()); // No way to place the pointer without moving the user's.
+    }
+    let mut tried = 0;
+    for (name, _) in &places {
+        // Where it is now: more panels than fit scroll as one is focused.
+        let Some((_, (x, y))) = look(cx)?.0.into_iter().find(|(n, _)| n == name) else {
+            return Err(format!("{name} is gone"));
+        };
+        let at = gpui::point(gpui::px(x), gpui::px(y));
+        let seen = window
+            .update(cx, |_, window, _| {
+                let size = window.viewport_size();
+                at.x > gpui::px(0.)
+                    && at.y > gpui::px(60.)
+                    && at.x < size.width
+                    && at.y < size.height
+            })
+            .unwrap_or(false);
+        if !seen {
+            continue; // Scrolled out of view.
+        }
+        tried += 1;
+        let mut there = false;
+        for _ in 0..20 {
+            let _ = window.update(cx, |_, window, _| post_pointer(window, at));
+            cx.background_executor().timer(Duration::from_millis(30)).await;
+            there = window
+                .update(cx, |_, window, _| {
+                    let to = window.mouse_position() - at;
+                    f32::from(to.x).abs() < 2. && f32::from(to.y).abs() < 2.
+                })
+                .unwrap_or(false);
+            if there {
+                break;
+            }
+        }
+        if !there {
+            return Err(format!("the pointer did not reach {name}"));
+        }
+        press(window, cx, "ctrl-space").await;
+        let (now, filled, _) = look(cx)?;
+        if filled.as_ref() != Some(name) || now.len() != 1 {
+            return Err(format!("Ctrl+Space over {name} filled the window with {filled:?}"));
+        }
+        press(window, cx, "ctrl-space").await;
+        let (now, filled, _) = look(cx)?;
+        if filled.is_some() || now.len() != places.len() {
+            return Err(format!("Ctrl+Space did not bring the panels back from {name}"));
+        }
+    }
+    if tried < 2 {
+        return Err(format!("only {tried} of {} panels were in view", places.len()));
+    }
+    Ok(())
 }
 
 /// Hands Sun off through the dialog to a new demo chat and checks both sides.
@@ -2799,6 +2910,17 @@ fn init_repo(dir: &std::path::Path) -> std::io::Result<()> {
     git(&["init", "-q", "-b", "main"])?;
     git(&["add", "README.md"])?;
     git(&["commit", "-q", "-m", "init"])
+}
+
+/// Copies a game's own files (no hidden folders, no packages).
+fn copy_game(from: &Path, to: &Path) {
+    for file in bhippi_engine::files::project_files(from) {
+        let at = to.join(&file);
+        if let Some(folder) = at.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        let _ = std::fs::copy(from.join(&file), at);
+    }
 }
 
 /// Whether this is a `--smoke` run showing `key` (BHIPPI_SMOKE_SHOW).

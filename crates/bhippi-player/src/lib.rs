@@ -29,6 +29,7 @@ use bhippi_engine::sim::state_hash;
 use bhippi_engine::world::{EngineError, Registry, load_scene, save_scene};
 
 mod editor;
+mod moving;
 pub mod runtime;
 mod scene_edit;
 use runtime::Runtime;
@@ -42,6 +43,8 @@ struct Game {
     pristine: String,
     source: String,
     history: scene_edit::History,
+    /// The objects as last listed, and from which texts.
+    listed: Option<(String, String, Vec<bhippi_engine::control::TreeRow>)>,
     /// `ui/hud.ui.json` as read or last saved.
     hud_source: Option<String>,
     /// The HUD to go back to when a drag ends.
@@ -50,7 +53,8 @@ struct Game {
     /// The prefab open for editing.
     open: Option<scene_edit::Open>,
     scene_file: PathBuf,
-    preview: Option<(bhippi_engine::world::Entity, bhippi_engine::world::Transform)>,
+    /// Where things are shown while they are moved.
+    preview: Vec<(bhippi_engine::world::Entity, bhippi_engine::world::Transform)>,
     seed: u64,
     playing: bool,
     /// Input actions waiting for the next step.
@@ -67,6 +71,8 @@ struct Player {
     mode: Mode,
     registry: Registry,
     game: Option<Game>,
+    /// The scene opened instead of the start scene (editor).
+    scene: Option<String>,
     out: std::io::Stdout,
     /// Where frames go (`--frames`), the viewport size, and whether the
     /// picture is out of date.
@@ -74,6 +80,15 @@ struct Player {
     renderer: Option<bhippi_engine::render::GameRenderer>,
     size: (u32, u32),
     dirty: bool,
+    /// Only the views or the selection changed: views that look the same
+    /// are not drawn again.
+    partial: bool,
+    /// The editor's views and cameras. They outlive the renderer, playing,
+    /// and reading the project again.
+    views: bhippi_engine::render::views::Views,
+    /// The cameras the host knows; none to tell it in any case.
+    told_views: Option<Vec<bhippi_engine::control::ViewCamera>>,
+    drag: Option<moving::Drag>,
     editing: bool,
     /// Files may have changed on disk: looked at when nothing is half done.
     refresh: bool,
@@ -81,6 +96,15 @@ struct Player {
     selection_visible: bool,
     /// The picture last published.
     published: Option<u64>,
+    /// The first of those that show the same as it.
+    alike: u64,
+    /// The next picture is one of many: it may go without IDs.
+    quick: bool,
+    /// Since when such a one is shown. A full one follows soon.
+    rough: Option<Instant>,
+    /// What was selected, and the picture's size, when the host was last
+    /// told the editor's state.
+    told_for: Option<(scene_edit::Focus, (u32, u32))>,
     /// The editor state last told to the host.
     told: bhippi_engine::control::EditorState,
     /// Where something is being placed.
@@ -164,23 +188,25 @@ impl Player {
         let report = validate_project(project, &self.registry, &Migrations::new());
         // An asset nothing uses is untidy, not broken. Swapping a mesh in the
         // inspector leaves the old file behind, and the game must still open.
-        if let Some(first) = report.errors.into_iter().find(|e| e.code != "unused_asset") {
+        // The same for a folder the game does not know: game_validate tells.
+        let untidy = ["unused_asset", "unexpected_path"];
+        if let Some(first) = report.errors.into_iter().find(|e| !untidy.contains(&&*e.code)) {
             return Err(first);
         }
         let game_text = std::fs::read_to_string(project.join("game.json"))
             .map_err(|e| EngineError::new("read_failed", "game.json", e.to_string()))?;
         let game: GameFile = serde_json::from_str(&game_text)
             .map_err(|e| EngineError::new("bad_value", "game.json", e.to_string()))?;
-        let scene_text = std::fs::read_to_string(project.join(&game.start_scene)).map_err(|e| {
-            EngineError::new("read_failed", game.start_scene.clone(), e.to_string())
-        })?;
+        // The scene the editor opened, while its file is there.
+        let scene = self
+            .scene
+            .clone()
+            .filter(|s| project.join(s).is_file())
+            .unwrap_or_else(|| game.start_scene.clone());
+        let scene_text = std::fs::read_to_string(project.join(&scene))
+            .map_err(|e| EngineError::new("read_failed", scene.clone(), e.to_string()))?;
         let read = bhippi_engine::files::prefab::from_project(project);
-        let world = bhippi_engine::files::prefab::load(
-            &scene_text,
-            &self.registry,
-            &game.start_scene,
-            &read,
-        )?;
+        let world = bhippi_engine::files::prefab::load(&scene_text, &self.registry, &scene, &read)?;
         let pristine = save_scene(&world, &self.registry)?;
         let entities = world.len();
         let rt = Runtime::start(
@@ -201,10 +227,11 @@ impl Player {
             history: Default::default(),
             hud_source: std::fs::read_to_string(project.join(scene_edit::HUD)).ok(),
             hud_preview: None,
+            listed: None,
             selected: Default::default(),
             open: None,
-            scene_file: project.join(&game.start_scene),
-            preview: None,
+            scene_file: project.join(&scene),
+            preview: Vec::new(),
             seed,
             playing: false,
             inputs: Vec::new(),
@@ -215,9 +242,11 @@ impl Player {
         self.editing = self.mode == Mode::Editor;
         self.pick_sequence = None;
         self.placing = None;
+        self.drag = None;
+        self.told_views = None;
         self.renderer = None; // a new project: its files load afresh
         self.dirty = true;
-        self.emit(&Event::Loaded { name: game.name, scene: game.start_scene, entities });
+        self.emit(&Event::Loaded { name: game.name, scene, entities });
         Ok(())
     }
 
@@ -253,14 +282,20 @@ impl Player {
 
     /// Handles one command; `false` means quit.
     fn handle(&mut self, command: Command) -> bool {
+        if self.rough.is_some()
+            && asks_the_picture(&command).is_some_and(|s| s == u64::MAX || self.shows(s))
+        {
+            self.sharpen();
+        }
         let result: Result<(), EngineError> = (|| {
             if matches!(
                 command,
                 Command::Play | Command::Step { .. } | Command::Stop | Command::ScenePick { .. }
             ) && let Some(game) = self.game.as_mut()
-                && game.preview.take().is_some()
             {
-                self.dirty = true;
+                self.drag = None;
+                self.dirty |= !game.preview.is_empty();
+                game.preview.clear();
             }
             if matches!(command, Command::Play | Command::Step { .. } | Command::Test { .. })
                 && let Some(game) = self.game.as_mut()
@@ -281,18 +316,63 @@ impl Player {
                     {
                         self.dirty = true;
                         let game = self.game.as_mut().ok_or_else(no_game)?;
-                        game.preview = None;
+                        game.preview.clear();
+                        self.drag = None;
                         if let Some(value) = value {
                             game.edit_transform(&self.registry, id, original, value, commit)?;
                         }
                     }
                 }
-                Command::Load { project, seed } => self.load(&project, seed.unwrap_or(0))?,
-                Command::ScenePick { sequence, pixel } => self.pick(sequence, pixel),
+                Command::Load { project, seed } => {
+                    self.scene = None;
+                    self.views.forget_cameras();
+                    self.load(&project, seed.unwrap_or(0))?
+                }
+                Command::OpenScene { file } => {
+                    let game = self.game.as_ref().ok_or_else(no_game)?;
+                    let (project, seed) = (game.project.clone(), game.seed);
+                    let known = file.starts_with("scenes/")
+                        && file.ends_with(".scene.json")
+                        && !file.contains("..")
+                        && project.join(&file).is_file();
+                    if !known {
+                        return Err(EngineError::new("scene_edit", file, "No such scene."));
+                    }
+                    let before = self.scene.replace(file);
+                    let cameras = self.views.clone();
+                    self.views.forget_cameras();
+                    if let Err(e) = self.load(&project, seed) {
+                        self.views = cameras;
+                        // The scene that was open stays.
+                        self.scene = before;
+                        return Err(EngineError { code: "scene_edit".into(), ..e });
+                    }
+                }
+                Command::Navigate { turn, travel, orbit, view, zoom, at } => {
+                    if self.editing
+                        && self.game.as_ref().is_some_and(|g| {
+                            g.dimension != bhippi_engine::files::kinds::Dimension::TwoD
+                        })
+                        && let Some(s) = self.renderer.as_mut().and_then(|r| r.selection.as_mut())
+                    {
+                        s.unfocus();
+                        self.views.navigate(view, turn, travel, orbit, zoom, at, self.size);
+                        self.partial = true;
+                    }
+                }
+                Command::ScenePick { sequence, pixel, mode } => self.pick(sequence, pixel, mode),
+                Command::ScenePickBox { sequence, rect, mode } => {
+                    self.pick_box(sequence, rect, mode)
+                }
+                Command::SceneUnder { sequence, pixel } => self.under(sequence, pixel),
                 // Taken by `edit` above.
                 Command::SceneHistory { .. }
                 | Command::SceneInspect { .. }
                 | Command::SceneFields { .. }
+                | Command::Views { .. }
+                | Command::SceneFrame { .. }
+                | Command::SceneDrag { .. }
+                | Command::SceneCreate { .. }
                 | Command::SceneTree
                 | Command::SceneSelect { .. }
                 | Command::SceneDuplicate { .. }
@@ -342,6 +422,7 @@ impl Player {
                     game.hud_preview = None;
                     game.selected = Default::default();
                     self.editing = self.mode == Mode::Editor;
+                    self.told_views = None;
                     self.pick_sequence = None;
                     game.inputs.clear();
                     game.devices.clear();
@@ -454,13 +535,30 @@ impl Player {
     }
 }
 
+/// How long nothing may move before the full picture is drawn.
+const REST: Duration = Duration::from_millis(120);
+
 /// The largest frame the Game pane gets (4K).
 const MAX_FRAME: (u32, u32) = (3840, 2160);
 
 impl Player {
+    /// The full picture after the quick ones of a movement.
+    fn sharpen(&mut self) {
+        if self.rough.take().is_some() {
+            (self.partial, self.quick) = (true, false);
+            let alike = self.alike;
+            let still = !self.dirty;
+            self.draw();
+            if still {
+                self.alike = alike;
+            }
+        }
+    }
+
     /// Draws and publishes a frame when the picture is out of date.
     fn draw(&mut self) {
-        if !self.dirty || self.frames.is_none() {
+        let quick = std::mem::take(&mut self.quick);
+        if !(self.dirty || self.partial) || self.frames.is_none() {
             return;
         }
         // A still picture is always drawn; while playing the next one comes soon.
@@ -470,7 +568,8 @@ impl Player {
         }
         self.pace.last_draw = Some(Instant::now());
         let Some(game) = self.game.as_mut() else { return };
-        self.dirty = false;
+        let keep = !std::mem::take(&mut self.dirty);
+        self.partial = false;
         if self.renderer.is_none() {
             match bhippi_engine::render::GameRenderer::new(&game.project) {
                 Ok(r) => self.renderer = Some(r),
@@ -488,25 +587,44 @@ impl Player {
         if self.editing {
             let s = renderer.selection.get_or_insert_with(Default::default);
             s.want_depth = self.placing.is_some();
-            match game.selected.entity {
-                Some(id) => s.restore(id),
-                None if s.selected().is_some() => s.clear(),
-                None => {}
-            }
+            s.keep = keep;
+            s.quick = quick;
+            s.views = self.views.clone();
+            s.choose(game.selected.entity, &game.selected.others);
         } else {
             renderer.selection = None;
         }
         let scale = if playing { self.pace.gpu.scale } else { 1.0 };
         // A preview exists only for the duration of this draw. Physics,
         // queries, scripts and Play always see the committed transform.
-        let preview =
-            game.preview.map(|(e, value)| (e, game.rt.sim.world.insert(e, value).flatten()));
+        let world = &mut game.rt.sim.world;
+        let preview: Vec<_> = game
+            .preview
+            .iter()
+            .map(|(e, value)| (*e, world.insert(*e, *value).flatten()))
+            .collect();
         if !playing {
             game.rt.pose_still();
         }
-        let frame = game.rt.draw_scaled(renderer, self.size, scale);
-        let gizmo = renderer.selection.as_ref().and_then(|s| s.gizmo(&game.rt.sim.world));
-        if let Some((e, old)) = preview {
+        let (w, h) = runtime::part(self.size, scale);
+        let mut drawn = Ok(());
+        let written = self.frames.as_mut().expect("looked at above").write_with(w, h, |slot| {
+            drawn = game.rt.draw_scaled(renderer, self.size, scale, slot);
+            drawn.is_ok()
+        });
+        self.rough = (self.editing && quick && drawn.is_ok()).then(Instant::now);
+        let frame = drawn;
+        let now = Some((game.selected.clone(), self.size));
+        let camera_only = keep && self.told_for == now;
+        let drawn = renderer.selection.as_ref();
+        let gizmo = drawn.and_then(|s| s.gizmo(&game.rt.sim.world));
+        let places = drawn.map(|s| s.places(&game.rt.sim.world)).unwrap_or_default();
+        let others = game.selected.others.clone();
+        let cameras = drawn.map(|s| {
+            self.views = s.views.clone();
+            s.cameras()
+        });
+        for (e, old) in preview {
             if let Some(t) = old {
                 game.rt.sim.world.insert(e, t);
             } else {
@@ -514,25 +632,41 @@ impl Player {
             }
         }
         let (can_undo, can_redo) = game.available();
+        let news =
+            cameras.filter(|_| frame.is_ok()).filter(|c| self.told_views.as_ref() != Some(c));
         match frame {
-            Ok(f) => {
-                if let Some(w) = self.frames.as_mut() {
-                    let published = w.write(f.width, f.height, &f.bgra).ok();
-                    self.published = published;
-                    if self.editing {
-                        self.pick_sequence = published;
-                        if published.is_some()
-                            && (gizmo.is_some() || self.selection_visible || can_undo || can_redo)
-                        {
-                            self.selection_visible = gizmo.is_some();
-                            self.emit(&Event::SceneSelection { gizmo, can_undo, can_redo });
-                        }
+            Ok(()) => {
+                let published = written.ok();
+                self.published = published;
+                self.alike = published.unwrap_or(0);
+                if self.editing {
+                    self.pick_sequence = published;
+                    if let Some(views) = news {
+                        self.emit(&Event::Views { views: views.clone() });
+                        self.told_views = Some(views);
+                    }
+                    if published.is_some()
+                        && (gizmo.is_some() || self.selection_visible || can_undo || can_redo)
+                    {
+                        self.selection_visible = gizmo.is_some();
+                        self.emit(&Event::SceneSelection {
+                            gizmo,
+                            can_undo,
+                            can_redo,
+                            others,
+                            places,
+                            camera_only,
+                        });
                     }
                 }
             }
             Err(e) => self.error(EngineError::new("render_failed", "", e)),
         }
-        self.tell_state();
+        // While only cameras move it stays what it was.
+        if self.told_for != now || !(keep || quick) {
+            self.told_for = now;
+            self.tell_state();
+        }
         if let Some(pixel) = self.placing {
             self.place_point(pixel);
         }
@@ -582,6 +716,39 @@ impl Player {
     }
 }
 
+/// One of many while the pointer moves: only the last needs a picture.
+fn fleeting(command: &Command) -> bool {
+    use bhippi_engine::control::DragPhase;
+    matches!(
+        command,
+        Command::Resize { .. }
+            | Command::Navigate { .. }
+            | Command::SceneDrag { phase: DragPhase::Move, .. }
+            | Command::SceneTransform { commit: false, value: Some(_), .. }
+    )
+}
+
+/// A question about the scene that no picture changes.
+fn asks_the_scene(command: &Command) -> bool {
+    matches!(command, Command::SceneInspect { .. } | Command::SceneTree | Command::Query { .. })
+}
+
+/// Needs to know what lies under a pixel of the picture the host has: of
+/// which one.
+fn asks_the_picture(command: &Command) -> Option<u64> {
+    use bhippi_engine::control::DragPhase;
+    match command {
+        Command::ScenePick { sequence, .. } | Command::ScenePickBox { sequence, .. } => {
+            Some(*sequence)
+        }
+        // These take the last one.
+        Command::SceneUnder { .. } | Command::SceneDrag { phase: DragPhase::Start, .. } => {
+            Some(u64::MAX)
+        }
+        _ => None,
+    }
+}
+
 fn no_game() -> EngineError {
     EngineError::new("no_game", "", "No project is open.")
         .fix("Send a load command with the project folder first.")
@@ -601,16 +768,25 @@ pub fn run(args: Vec<String>) {
         mode,
         registry,
         game: None,
+        scene: None,
         out: std::io::stdout(),
         frames,
         renderer: None,
         size: (1280, 720),
         dirty: false,
+        partial: false,
+        views: Default::default(),
+        told_views: None,
+        drag: None,
         editing: false,
         refresh: false,
         pick_sequence: None,
         selection_visible: false,
         published: None,
+        alike: 0,
+        quick: false,
+        rough: None,
+        told_for: None,
         told: Default::default(),
         placing: None,
         pace: Pace::new(),
@@ -645,13 +821,25 @@ pub fn run(args: Vec<String>) {
         let _ = tx.send(None);
     });
     let mut last = Instant::now();
+    let mut pending = None;
     loop {
         let playing =
             player.mode != Mode::Headless && player.game.as_ref().is_some_and(|g| g.playing);
-        let next = if playing {
+        let next = if pending.is_some() {
+            pending.take()
+        } else if playing {
             match rx.recv_timeout(Duration::from_millis(4)) {
                 Ok(v) => Some(v),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else if let Some(since) = player.rough {
+            match rx.recv_timeout(REST.saturating_sub(since.elapsed())) {
+                Ok(v) => Some(v),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    player.sharpen();
+                    continue;
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         } else {
@@ -672,8 +860,26 @@ pub fn run(args: Vec<String>) {
             Some(Some(line)) if line.trim().is_empty() => {}
             Some(Some(line)) => match serde_json::from_str::<Command>(&line) {
                 Ok(command) => {
+                    let moving = fleeting(&command);
+                    // A new size gets its full picture at once.
+                    let mut quick = moving && !matches!(command, Command::Resize { .. });
                     if !player.handle(command) {
                         return;
+                    }
+                    // Avoid a GPU readback per mouse sample. Never reorder edits,
+                    // selection, or shutdown, and bound work under continuous input.
+                    if moving {
+                        for _ in 0..127 {
+                            let Ok(line)=rx.try_recv() else{break};
+                            if let Some(Ok(nav))=line.as_deref().map(serde_json::from_str::<Command>) && (fleeting(&nav) || asks_the_scene(&nav)){
+                                quick |= fleeting(&nav) && !matches!(nav, Command::Resize { .. });
+                                if !player.handle(nav){return}
+                            }else{
+                                pending=Some(line);
+                                break;
+                            }
+                        }
+                        player.quick = quick && player.editing;
                     }
                 }
                 Err(e) => player.error(

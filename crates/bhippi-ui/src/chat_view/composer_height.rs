@@ -21,8 +21,8 @@ const LINE_H: f32 = 22.;
 /// What the composer adds around its text: the box's paddings, its controls
 /// row and the margin under the box.
 const CHROME_H: f32 = 96.;
-/// The small host's box (the bubble) has its controls beside the text.
-const CHROME_H_COMPACT: f32 = 32.;
+/// The small host's box (the bubble) is tighter.
+const CHROME_H_COMPACT: f32 = 62.;
 
 /// How many lines of text the composer shows before it scrolls inside, in a
 /// pane `pane_h` high (0: not measured yet): the composer stays within
@@ -110,8 +110,8 @@ mod tests {
         assert_eq!(composer_lines(500., false), 4);
         assert_eq!(composer_lines(300., false), 2);
         assert_eq!(composer_lines(120., false), 2);
-        // The bubble's panel.
-        assert_eq!(composer_lines(420., true), 6);
+        // The bubble's panel, whose controls have their own row.
+        assert_eq!(composer_lines(420., true), 4);
         assert_eq!(composer_lines(240., true), 2);
     }
 }

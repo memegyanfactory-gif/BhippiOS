@@ -1,0 +1,467 @@
+//! The chat a phone has open. Its log is read once; after that every event
+//! of the core is folded in here, and the phone is told only what changed
+//! on its screen since the last time: pieces of text, single rows, or rows
+//! put in and taken out. Nothing is read or sent again as a whole.
+
+use std::collections::{HashMap, HashSet};
+
+use bhippi_core::CoreUpdate;
+use bhippi_protocol::AgentEvent;
+use bhippi_ui::steps::one_line;
+use bhippi_ui::transcript::{Transcript, TranscriptItem};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::host::ChatLog;
+use crate::views::{self, Head, Item};
+
+/// Rows a chat opens with (a few screens), and each "earlier" adds.
+pub const FIRST_ROWS: usize = 40;
+pub const MORE_ROWS: usize = 60;
+/// Longest output of one step, sent when the user opens it.
+const MAX_OUTPUT: usize = 24_000;
+
+/// One row of the chat and the name it keeps while the chat goes on.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Row {
+    pub key: String,
+    #[serde(flatten)]
+    pub item: Item,
+}
+
+/// A change to the rows the phone shows.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "o", rename_all = "snake_case")]
+pub enum Op {
+    /// The row is this now.
+    Set { key: String, item: Item },
+    /// More of a reply's text; `done` when it ended.
+    Add { key: String, text: String, done: bool },
+    /// At row `at`, `del` rows go and `items` come.
+    Cut { at: usize, del: usize, items: Vec<Row> },
+}
+
+/// What turns `old` into `new`.
+pub fn diff(old: &[Row], new: &[Row]) -> Vec<Op> {
+    let same = |a: &Row, b: &Row| a.key == b.key;
+    let front = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
+    let back = old[front..]
+        .iter()
+        .rev()
+        .zip(new[front..].iter().rev())
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let mut ops = Vec::new();
+    let kept = old[..front].iter().zip(&new[..front]);
+    let kept = kept.chain(old[old.len() - back..].iter().zip(&new[new.len() - back..]));
+    for (a, b) in kept.filter(|(a, b)| a.item != b.item) {
+        let more = match (&a.item, &b.item) {
+            (Item::Assistant { text: was, .. }, Item::Assistant { text, done, .. }) => {
+                text.strip_prefix(was.as_str()).map(|more| (more.to_string(), *done))
+            }
+            _ => None,
+        };
+        ops.push(match more {
+            Some((text, done)) => Op::Add { key: b.key.clone(), text, done },
+            None => Op::Set { key: b.key.clone(), item: b.item.clone() },
+        });
+    }
+    let (del, put) = (old.len() - front - back, &new[front..new.len() - back]);
+    if del > 0 || !put.is_empty() {
+        ops.push(Op::Cut { at: front, del, items: put.to_vec() });
+    }
+    ops
+}
+
+fn is_step(item: &TranscriptItem) -> bool {
+    matches!(item, TranscriptItem::Tool(_) | TranscriptItem::Thinking(_))
+}
+
+/// Where the newest `rows` rows before `end` begin: at a message of the
+/// user, so no run of steps is cut.
+fn start_of(items: &[TranscriptItem], end: usize, rows: usize) -> usize {
+    let mut count = 0;
+    for ix in (0..end).rev() {
+        count += usize::from(!is_step(&items[ix]) || ix + 1 == end || !is_step(&items[ix + 1]));
+        if count >= rows && matches!(items[ix], TranscriptItem::User(_)) {
+            return ix;
+        }
+    }
+    0
+}
+
+pub struct LiveChat {
+    pub id: String,
+    log: ChatLog,
+    transcript: Transcript,
+    /// The newest update of the app folded in (see [`crate::server`]).
+    tap: u64,
+    /// The first transcript item the phone shows.
+    start: usize,
+    sent: Vec<Row>,
+    sent_head: Option<Head>,
+    /// Step groups the user unfolded.
+    open: HashSet<String>,
+    changed: bool,
+    /// Its log has to be read again (a rewind, a lost update).
+    stale: bool,
+}
+
+impl LiveChat {
+    /// `partial`: the reply being written right now and its text so far
+    /// (the log gets it only when it is done).
+    pub fn new(
+        id: &str,
+        mut log: ChatLog,
+        partial: Option<(String, String)>,
+        tap: u64,
+        rows: usize,
+    ) -> Self {
+        let mut transcript = Transcript::from_events(&std::mem::take(&mut log.events));
+        if let Some((message_id, text)) = partial {
+            transcript.apply(&AgentEvent::MessageDelta { message_id, text });
+        }
+        let start = start_of(transcript.items(), transcript.len(), rows);
+        Self {
+            id: id.to_string(),
+            log,
+            transcript,
+            tap,
+            start,
+            sent: Vec::new(),
+            sent_head: None,
+            open: HashSet::new(),
+            changed: true,
+            stale: false,
+        }
+    }
+
+    /// Reads it again keeping what the user sees and unfolded.
+    pub fn reload(&mut self, log: ChatLog, partial: Option<(String, String)>, tap: u64) {
+        let shown = self.sent.len().max(FIRST_ROWS);
+        let mut fresh = Self::new(&self.id, log, partial, tap, shown);
+        std::mem::swap(&mut fresh.sent, &mut self.sent);
+        fresh.sent_head = self.sent_head.take();
+        std::mem::swap(&mut fresh.open, &mut self.open);
+        *self = fresh;
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.changed || self.stale
+    }
+
+    /// Its name, agent, model or status may be another now.
+    pub fn touch(&mut self, head: ChatLog) {
+        self.log = ChatLog { seq: self.log.seq, ..head };
+        self.changed = true;
+    }
+
+    /// Folds one update in (`tap`: its number among the app's updates).
+    pub fn on_update(&mut self, update: &CoreUpdate, tap: u64) {
+        if tap <= self.tap {
+            return;
+        }
+        self.tap = tap;
+        if let Some(seq) = update.seq {
+            if seq <= self.log.seq {
+                return;
+            }
+            // One was lost on the way: the log has it.
+            self.stale |= seq != self.log.seq + 1;
+            self.log.seq = seq;
+        }
+        match &update.event {
+            AgentEvent::ConversationRewound { .. } | AgentEvent::ConversationCleared => {
+                self.stale = true;
+            }
+            AgentEvent::ThinkingDelta { .. }
+            | AgentEvent::ThinkingProgress { .. }
+            | AgentEvent::UsageLimits { .. } => return,
+            AgentEvent::Status { status } => self.log.chat.status = *status,
+            _ => {}
+        }
+        self.transcript.apply(&update.event);
+        self.changed = true;
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        views::items(&self.transcript, self.start, &self.open)
+            .into_iter()
+            .map(|(mut key, item)| {
+                let n = seen.entry(key.clone()).or_default();
+                *n += 1;
+                if *n > 1 {
+                    key = format!("{key}~{n}");
+                }
+                Row { key, item }
+            })
+            .collect()
+    }
+
+    fn head(&self) -> Head {
+        let log = &self.log;
+        let chat = &log.chat;
+        Head {
+            id: chat.id.clone(),
+            name: views::chat_name(chat),
+            project_id: chat.project_id.clone(),
+            project: log.project.clone(),
+            agent_id: chat.agent_id.clone(),
+            agent: log.agent.clone(),
+            model: chat.model.clone(),
+            effort: chat.effort.clone(),
+            status: views::status_name(chat.status),
+            activity: self.transcript.activity().map(|a| one_line(a, 140)),
+            more: self.start > 0,
+            orchestrator: log.orchestrator,
+        }
+    }
+
+    /// The whole chat as the phone shows it first.
+    pub fn whole(&mut self) -> Value {
+        (self.sent, self.changed) = (self.rows(), false);
+        let head = self.sent_head.insert(self.head());
+        let mut chat = json!(head);
+        chat["items"] = json!(self.sent);
+        json!({"t":"chat","chat":chat})
+    }
+
+    /// What changed since the last message, if anything did.
+    pub fn patch(&mut self) -> Option<Value> {
+        self.changed = false;
+        let (rows, head) = (self.rows(), self.head());
+        let ops = diff(&self.sent, &rows);
+        self.sent = rows;
+        let head = (self.sent_head.as_ref() != Some(&head)).then(|| {
+            self.sent_head = Some(head.clone());
+            head
+        });
+        if ops.is_empty() && head.is_none() {
+            return None;
+        }
+        let mut msg = json!({"t":"patch","chat":self.id});
+        if !ops.is_empty() {
+            msg["ops"] = json!(ops);
+        }
+        if let Some(head) = head {
+            msg["head"] = json!(head);
+        }
+        Some(msg)
+    }
+
+    /// Shows earlier rows.
+    pub fn older(&mut self) {
+        self.start = start_of(self.transcript.items(), self.start, MORE_ROWS);
+        self.changed = true;
+    }
+
+    /// The user unfolded or folded a run of steps.
+    pub fn unfold(&mut self, key: &str, on: bool) {
+        if on && self.sent.iter().any(|r| r.key == key) {
+            self.open.insert(key.to_string());
+        } else {
+            self.open.remove(key);
+        }
+        self.changed = true;
+    }
+
+    /// What a step printed.
+    pub fn output(&self, step: &str) -> Option<String> {
+        self.transcript.items().iter().rev().find_map(|item| match item {
+            TranscriptItem::Tool(tool) if tool.tool_call_id == step => {
+                Some(views::clip(tool.output.trim(), MAX_OUTPUT))
+            }
+            _ => None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bhippi_protocol::{ChatStatus, ToolKind};
+
+    use super::*;
+
+    fn note(key: &str, text: &str) -> Row {
+        Row { key: key.into(), item: Item::Note { text: text.into() } }
+    }
+
+    fn says(key: &str, text: &str, done: bool) -> Row {
+        Row { key: key.into(), item: Item::Assistant { id: key.into(), text: text.into(), done } }
+    }
+
+    /// Does to `rows` what the web app does with the ops.
+    fn play(rows: &mut Vec<Row>, ops: &[Op]) {
+        for op in ops {
+            match op {
+                Op::Set { key, item } => {
+                    rows.iter_mut().find(|r| r.key == *key).unwrap().item = item.clone();
+                }
+                Op::Add { key, text: more, done: end } => {
+                    let row = rows.iter_mut().find(|r| r.key == *key).unwrap();
+                    let Item::Assistant { text, done, .. } = &mut row.item else { panic!() };
+                    text.push_str(more);
+                    *done = *end;
+                }
+                Op::Cut { at, del, items } => {
+                    rows.splice(at..&(at + del), items.iter().cloned());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changes_are_small_and_lead_to_the_same_rows() {
+        let before = vec![note("a", "1"), says("m", "Hel", false), note("b", "2"), note("c", "3")];
+        let after = vec![
+            note("a", "1"),
+            says("m", "Hello", true),
+            note("x", "new"),
+            note("b", "changed"),
+            note("c", "3"),
+        ];
+        let ops = diff(&before, &after);
+        assert_eq!(ops.len(), 3, "{ops:?}");
+        assert!(matches!(&ops[0], Op::Add { text, done: true, .. } if text == "lo"));
+        let mut rows = before.clone();
+        play(&mut rows, &ops);
+        assert_eq!(rows, after);
+        assert!(diff(&after, &after).is_empty());
+        for (a, b) in [(&before, &vec![]), (&vec![], &before), (&after, &before)] {
+            let mut rows = a.clone();
+            play(&mut rows, &diff(a, b));
+            assert_eq!(&rows, b);
+        }
+    }
+
+    fn log(events: Vec<AgentEvent>, seq: i64) -> ChatLog {
+        ChatLog {
+            chat: views::tests::chat("c", None, bhippi_protocol::ChatOrigin::User, 1),
+            project: "P".into(),
+            agent: "Echo".into(),
+            orchestrator: false,
+            events,
+            seq,
+        }
+    }
+
+    fn user(n: usize) -> AgentEvent {
+        AgentEvent::UserMessage { message_id: format!("u{n}"), text: "hi".into(), files: vec![] }
+    }
+
+    fn update(event: AgentEvent, seq: Option<i64>) -> CoreUpdate {
+        CoreUpdate { chat_id: "c".into(), event, seq }
+    }
+
+    fn start(id: &str) -> AgentEvent {
+        AgentEvent::ToolStart {
+            tool_call_id: id.into(),
+            kind: ToolKind::Bash,
+            title: "cargo test".into(),
+            input: None,
+        }
+    }
+
+    #[test]
+    fn streamed_text_goes_out_as_pieces_and_once() {
+        let mut live =
+            LiveChat::new("c", log(vec![user(1)], 1), Some(("m".into(), "One".into())), 5, 40);
+        let whole = live.whole();
+        assert_eq!(whole["chat"]["items"][1]["text"], "One");
+        let delta = |text: &str| {
+            update(AgentEvent::MessageDelta { message_id: "m".into(), text: text.into() }, None)
+        };
+        // Already in the text the chat opened with.
+        live.on_update(&delta("One"), 5);
+        assert!(!live.is_changed());
+        live.on_update(&delta(" two"), 6);
+        live.on_update(&delta(" three"), 7);
+        let patch = live.patch().unwrap();
+        assert_eq!(patch["ops"], json!([{"o":"add","key":"m:m","text":" two three","done":false}]));
+        assert!(patch.get("head").is_none());
+        assert!(live.patch().is_none(), "nothing new, nothing sent");
+        live.on_update(
+            &update(
+                AgentEvent::MessageDone { message_id: "m".into(), text: "One two three.".into() },
+                Some(2),
+            ),
+            8,
+        );
+        assert_eq!(
+            live.patch().unwrap()["ops"],
+            json!([{"o":"add","key":"m:m","text":".","done":true}])
+        );
+        assert!(!live.is_stale());
+    }
+
+    #[test]
+    fn outputs_and_steps_travel_only_when_opened() {
+        let secret = "line of output\n".repeat(400);
+        let events = vec![
+            user(1),
+            start("t1"),
+            AgentEvent::ToolEnd { tool_call_id: "t1".into(), ok: true, output: Some(secret) },
+        ];
+        let mut live = LiveChat::new("c", log(events, 3), None, 0, 40);
+        let whole = live.whole();
+        assert!(!whole.to_string().contains("line of output"));
+        let row = &whole["chat"]["items"][1];
+        assert_eq!((row["k"].as_str(), row["count"].as_u64()), (Some("steps"), Some(1)));
+        assert!(row["steps"].is_null());
+        live.unfold(row["key"].as_str().unwrap(), true);
+        let patch = live.patch().unwrap();
+        let step = &patch["ops"][0]["item"]["steps"][0];
+        assert_eq!((step["id"].as_str(), step["out"].as_bool()), (Some("t1"), Some(true)));
+        assert!(!patch.to_string().contains("line of output"));
+        assert!(live.output("t1").unwrap().starts_with("line of output"));
+        assert!(live.output("nope").is_none());
+    }
+
+    #[test]
+    fn a_lost_update_or_a_rewind_reads_the_log_again() {
+        let mut live = LiveChat::new("c", log(vec![user(1)], 1), None, 0, 40);
+        live.whole();
+        live.on_update(&update(user(2), Some(2)), 1);
+        assert!(!live.is_stale());
+        live.on_update(&update(user(4), Some(4)), 2);
+        assert!(live.is_stale());
+        live.reload(log((1..5).map(user).collect(), 4), None, 2);
+        assert!(!live.is_stale());
+        let patch = live.patch().unwrap();
+        assert_eq!(patch["ops"][0]["items"].as_array().unwrap().len(), 3);
+        live.on_update(&update(AgentEvent::ConversationCleared, Some(5)), 3);
+        assert!(live.is_stale());
+    }
+
+    #[test]
+    fn a_long_chat_opens_at_its_end_and_goes_back_in_parts() {
+        let mut events = Vec::new();
+        for n in 0..100 {
+            events.extend([user(n), start(&format!("t{n}"))]);
+        }
+        let mut live = LiveChat::new("c", log(events, 200), None, 0, 40);
+        let whole = live.whole();
+        let items = whole["chat"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 40);
+        assert_eq!(items[0]["k"], "user");
+        assert_eq!(whole["chat"]["more"], true);
+        live.older();
+        let patch = live.patch().unwrap();
+        assert_eq!(
+            (patch["ops"][0]["at"].as_u64(), patch["ops"][0]["del"].as_u64()),
+            (Some(0), Some(0))
+        );
+        assert_eq!(patch["ops"][0]["items"].as_array().unwrap().len(), 60);
+        for _ in 0..5 {
+            live.older();
+        }
+        assert_eq!(live.patch().unwrap()["head"]["more"], false);
+        live.on_update(&update(AgentEvent::Status { status: ChatStatus::Running }, Some(201)), 1);
+        assert_eq!(live.patch().unwrap()["head"]["status"], "running");
+    }
+}

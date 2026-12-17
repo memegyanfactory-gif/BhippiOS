@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use bhippi_mobile::{
     Adb, DeviceSpec, DeviceState, EmulatorDevice, Input, Key, MobileHost, Run, RunEnv, RunState,
-    Sdk, UiNode, catalog, detect, find, render_ui,
+    Sdk, UiNode, catalog, find, project_in, render_ui,
 };
 
 use bhippi_mobile::toolchain::{self, Item, Offer, Phase, Setup};
@@ -848,7 +848,7 @@ impl Mobile {
     /// run already going. Returns at once with what kind of project it is;
     /// [`Mobile::run_view`] says how it is getting on.
     pub fn run_begin(&self, who: &str, dir: &Path) -> Result<&'static str, String> {
-        let project = detect(dir).ok_or(
+        let project = project_in(dir).ok_or(
             "This folder is not a mobile project Bhippi can run: it looks for Expo, React \
              Native, Flutter, Capacitor, an Android Gradle project, or a web app with a dev \
              script.",
@@ -963,7 +963,8 @@ impl Mobile {
     /// Builds the file a store takes from the project in `dir`. Nothing
     /// is put on the phone, so it does not need one running.
     pub fn release_begin(&self, who: &str, dir: &Path) -> Result<&'static str, String> {
-        let project = detect(dir).ok_or("This folder is not a mobile project Bhippi can build.")?;
+        let project =
+            project_in(dir).ok_or("This folder is not a mobile project Bhippi can build.")?;
         let kind = project.kind;
         let mut inner = self.lock();
         let java_home = inner.sdk.as_ref().and_then(Sdk::java_home);
@@ -1920,7 +1921,7 @@ mod tests {
         assert_eq!(package["name"], "my-shop-");
         assert_eq!(package["scripts"]["dev"], "node server.js");
         // Run sees a web app with a dev server and nothing to install first.
-        let project = detect(&root).unwrap();
+        let project = bhippi_mobile::detect(&root).unwrap();
         assert_eq!(project.kind, bhippi_mobile::ProjectKind::Web);
         let steps: Vec<String> = project.steps("").iter().map(|s| s.line()).collect();
         assert_eq!(steps, ["npm install", "npm run dev"]);

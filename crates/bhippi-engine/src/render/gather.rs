@@ -1,0 +1,238 @@
+//! What there is to draw in the world, whatever looks at it: gathered once
+//! and kept while only cameras and the selection change.
+use std::collections::HashMap;
+
+use super::{
+    GameRenderer, M4, MeshRenderer, Morphed, ObjectU, Primitive, V3, math, objects_buffer,
+    objects_group, palette_buffer, posing, round, vertex_buffer,
+};
+use crate::world::{Entity, StableId, World};
+
+/// Which part is drawn, with which maps.
+pub(super) struct Group {
+    pub model: Option<String>,
+    pub primitive: Option<Primitive>,
+    pub part: usize,
+    /// The model's material, for its maps.
+    pub material: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Draw {
+    pub entity: Entity,
+    pub group: usize,
+    /// Its number in the objects; one more is its number in the ID picture.
+    pub object: u32,
+    pub blend: bool,
+    pub shadow: bool,
+    pub at: V3,
+    /// How far ahead of the camera.
+    pub depth: f32,
+    /// Bent by its bones.
+    pub skinned: bool,
+    /// Blend shapes show: the entity's own copy of the part.
+    pub morphed: Option<(Entity, usize)>,
+    /// Around it in the world: middle and radius. None where bones or
+    /// shapes may take it anywhere.
+    pub round: Option<(V3, f32)>,
+    /// Some of it may be on the picture.
+    pub seen: bool,
+}
+
+pub(super) struct Scene {
+    pub draws: Vec<Draw>,
+    pub groups: Vec<Group>,
+    /// The entity of each object.
+    pub ids: Vec<Option<StableId>>,
+}
+
+impl GameRenderer {
+    pub(super) fn bind_objects(&mut self) {
+        self.objects_group = objects_group(
+            &self.device,
+            &self.object_layout,
+            &self.objects,
+            &self.palette,
+            &self.order,
+        );
+    }
+
+    /// Goes through the world's meshes and hands them to the GPU.
+    pub(super) fn gather(&mut self, world: &World, two_d: bool) -> Scene {
+        let mut object_data: Vec<ObjectU> = Vec::new();
+        let mut ids: Vec<Option<StableId>> = Vec::new();
+        let mut draws: Vec<Draw> = Vec::new();
+        let mut groups: Vec<Group> = Vec::new();
+        // Where each model's parts start in `groups`, and each shape.
+        let mut model_groups: HashMap<String, usize> = HashMap::new();
+        let mut shape_groups: HashMap<Primitive, usize> = HashMap::new();
+        let mut bones: Vec<M4> = Vec::new();
+        self.frames += 1;
+        if !two_d {
+            let mut meshes: Vec<(Entity, MeshRenderer)> =
+                world.query::<MeshRenderer>().map(|(e, m)| (e, m.clone())).collect();
+            meshes.sort_by_key(|(e, _)| world.stable_id(*e));
+            for (e, mr) in meshes {
+                if !mr.visible {
+                    continue;
+                }
+                let world_m = world.world_matrix(e);
+                let at = [world_m[3][0], world_m[3][1], world_m[3][2]];
+                if let Some(file) = mr.model.clone() {
+                    self.load_model(&file);
+                    let Some(Some(model)) = self.models.get(&file) else { continue };
+                    let group = *model_groups.entry(file.clone()).or_insert_with(|| {
+                        groups.extend(model.parts.iter().enumerate().map(|(part, p)| Group {
+                            model: Some(file.clone()),
+                            primitive: None,
+                            part,
+                            material: p.material,
+                        }));
+                        groups.len() - model.parts.len()
+                    });
+                    // The meshes stand in metres already (`Model::root` is
+                    // only for posing bones).
+                    let m = world_m;
+                    let normal = math::transpose(&math::invert(&m));
+                    // Without an animation a model stands as its file shows it.
+                    let pose = world
+                        .get::<crate::anim::Animation>(e)
+                        .zip(model.rig.as_ref())
+                        .map(|(a, rig)| crate::anim::pose(rig, Some(a)));
+                    for (i, part) in model.parts.iter().enumerate() {
+                        let moving = pose.as_ref().zip(part.moving.as_deref());
+                        let skin = moving.and_then(|(p, m)| Some((p, m.mesh.skin.as_ref()?)));
+                        let first = bones.len() as u32;
+                        if let Some((p, skin)) = skin {
+                            bones.extend(skin.bones.iter().zip(&skin.inverse_bind).map(
+                                |(&b, bind)| {
+                                    let at = p.bones.get(b).unwrap_or(&math::IDENTITY);
+                                    math::mul(at, bind)
+                                },
+                            ));
+                        }
+                        let morphed = moving.is_some_and(|(p, m)| {
+                            let known = self.morphed.get_mut(&(e, i));
+                            if let Some(known) = known.filter(|k| k.weights == p.shapes) {
+                                known.frame = self.frames;
+                                return true;
+                            }
+                            let Some((at, mut normals)) = posing::morph_mesh(&m.mesh, &p.shapes)
+                            else {
+                                return false;
+                            };
+                            if normals.len() != at.len() {
+                                normals = bhippi_formats::smooth_normals(&at, &m.mesh.indices);
+                            }
+                            let copy = Morphed {
+                                weights: p.shapes.clone(),
+                                vertices: vertex_buffer(&self.device, &at, &normals, &m.mesh.uvs),
+                                frame: self.frames,
+                            };
+                            self.morphed.insert((e, i), copy);
+                            true
+                        });
+                        let mat = part.material.and_then(|i| model.materials.get(i));
+                        let mut color = mat.map_or([0.8, 0.8, 0.8, 1.0], |m| m.color);
+                        if let Some(t) = mr.tint {
+                            let t = math::linear4(t);
+                            color = [
+                                color[0] * t[0],
+                                color[1] * t[1],
+                                color[2] * t[2],
+                                color[3] * t[3],
+                            ];
+                        }
+                        let textured = mat.is_some_and(|m| m.textured);
+                        ids.push(world.stable_id(e));
+                        object_data.push(ObjectU {
+                            model: m,
+                            normal,
+                            color,
+                            material: [
+                                mat.map_or(0.0, |m| m.metallic),
+                                mat.map_or(0.6, |m| m.roughness),
+                                if textured { 1.0 } else { 0.0 },
+                                mat.map_or(0.0, |m| m.bump),
+                            ],
+                            emissive: mat.map_or([0.0; 4], |m| {
+                                [m.emissive[0], m.emissive[1], m.emissive[2], 0.0]
+                            }),
+                            skin: [first, object_data.len() as u32 + 1, 0, 0],
+                        });
+                        draws.push(Draw {
+                            entity: e,
+                            group: group + i,
+                            object: object_data.len() as u32 - 1,
+                            blend: color[3] < 0.999,
+                            shadow: mr.cast_shadows,
+                            at,
+                            depth: 0.0,
+                            skinned: skin.is_some(),
+                            morphed: morphed.then_some((e, i)),
+                            round: (skin.is_none() && !morphed).then(|| round(part.bounds, &m)),
+                            seen: true,
+                        });
+                    }
+                } else if let Some(p) = mr.primitive {
+                    let s = &mr.surface;
+                    let color = math::linear4(s.color);
+                    ids.push(world.stable_id(e));
+                    object_data.push(ObjectU {
+                        model: world_m,
+                        normal: math::transpose(&math::invert(&world_m)),
+                        color,
+                        material: [s.metallic, s.roughness, 0.0, 0.0],
+                        emissive: [
+                            s.emissive[0],
+                            s.emissive[1],
+                            s.emissive[2],
+                            if mr.ground_grid && p == Primitive::Plane { 1. } else { 0. },
+                        ],
+                        skin: [0, object_data.len() as u32 + 1, 0, 0],
+                    });
+                    let group = *shape_groups.entry(p).or_insert_with(|| {
+                        groups.push(Group {
+                            model: None,
+                            primitive: Some(p),
+                            part: 0,
+                            material: None,
+                        });
+                        groups.len() - 1
+                    });
+                    draws.push(Draw {
+                        entity: e,
+                        group,
+                        object: object_data.len() as u32 - 1,
+                        blend: color[3] < 0.999,
+                        shadow: mr.cast_shadows,
+                        at,
+                        depth: 0.0,
+                        skinned: false,
+                        morphed: None,
+                        round: self.shapes.get(&p).map(|s| round(s.parts[0].bounds, &world_m)),
+                        seen: true,
+                    });
+                }
+            }
+        }
+        self.morphed.retain(|_, m| m.frame == self.frames);
+        if !bones.is_empty() {
+            let size = std::mem::size_of_val(bones.as_slice()) as u64;
+            if size > self.palette.size() {
+                self.palette = palette_buffer(&self.device, bones.len().next_power_of_two());
+                self.bind_objects();
+            }
+            self.queue.write_buffer(&self.palette, 0, bytemuck::cast_slice(&bones));
+        }
+
+        if std::mem::size_of_val(object_data.as_slice()) as u64 > self.objects.size() {
+            self.objects = objects_buffer(&self.device, object_data.len().next_power_of_two());
+            self.bind_objects();
+        }
+        if !object_data.is_empty() {
+            self.queue.write_buffer(&self.objects, 0, bytemuck::cast_slice(&object_data));
+        }
+        Scene { draws, groups, ids }
+    }
+}

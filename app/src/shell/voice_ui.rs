@@ -17,7 +17,7 @@ use bhippi_voice::settings::{
 use bhippi_voice::stt::WHISPER_BUILT;
 use bhippi_voice::{Cue, Engine, VoiceEvent, VoiceService, VoiceSettings, WakeEvent};
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, SharedString, Window, div, prelude::*, px, rgba,
+    AnyElement, AppContext as _, Context, Entity, SharedString, Window, div, prelude::*, px,
 };
 
 use super::settings::{
@@ -478,7 +478,7 @@ impl Shell {
 
     /// The pill's live level: bars, newest on the right. Each bar eases
     /// towards its level frame by frame, so the wave moves smoothly.
-    pub(super) fn render_waveform(&mut self) -> impl IntoElement {
+    pub(super) fn render_waveform(&mut self, color: gpui::Rgba) -> impl IntoElement {
         let targets = newest_levels(&self.orchestrator.levels, PILL_BARS);
         let wave = &mut self.orchestrator.wave;
         wave.resize(PILL_BARS, 0.);
@@ -490,9 +490,9 @@ impl Shell {
         for level in wave.iter() {
             let height = 3. + level.clamp(0., 1.) * 15.;
             bars = bars.child(div().w(px(2.5)).h(px(height)).rounded_full().bg(if dim {
-                rgba(0xffffff59)
+                gpui::Rgba { a: color.a * 0.35, ..color }
             } else {
-                rgba(0xf5f5f7ff)
+                color
             }));
         }
         bars

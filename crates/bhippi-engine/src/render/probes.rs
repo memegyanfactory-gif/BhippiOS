@@ -274,12 +274,15 @@ struct Picture {
 
 impl Picture {
     fn at(&self, uv: [f32; 2]) -> [f32; 3] {
+        self.raw(uv).map(math::linear)
+    }
+    fn raw(&self, uv: [f32; 2]) -> V3 {
         let [w, h] = self.size;
         let x = ((uv[0].rem_euclid(1.0) * w as f32) as u32).min(w - 1);
         let y = ((uv[1].rem_euclid(1.0) * h as f32) as u32).min(h - 1);
         let i = (y as usize * w as usize + x as usize) * 4;
         match self.rgba.get(i..i + 3) {
-            Some(p) => [p[0], p[1], p[2]].map(|v| math::linear(f32::from(v) / 255.0)),
+            Some(p) => [p[0], p[1], p[2]].map(|v| f32::from(v) / 255.0),
             None => [1.0; 3],
         }
     }
@@ -323,6 +326,8 @@ impl Interface {
 }
 
 struct Look {
+    roughness: f32,
+    rough_map: Option<Picture>,
     interface: Option<Interface>,
     color: [f32; 3],
     glow: [f32; 3],
@@ -348,6 +353,33 @@ struct Lamp {
 }
 
 impl Lamp {
+    // Approximate the integral across a soft cone by its local chord.
+    fn shaft(&self, eye: V3, ray: V3, far: f32) -> V3 {
+        let Some([outer, _]) = self.cone else { return [0.; 3] };
+        let d = sub(self.pos, eye);
+        let k = dot(ray, self.dir);
+        let sin2 = (1. - k * k).max(0.0001);
+        let t = (dot(d, ray) - k * dot(d, self.dir)) / sin2;
+        let offset = sub(scale(ray, t), d);
+        let axial = dot(offset, self.dir);
+        if axial <= 0. || axial >= self.range || t <= 0. {
+            return [0.; 3];
+        }
+        let width = 0.14 + axial * (1. - outer * outer).sqrt() / outer.max(0.01);
+        let r = sub(offset, scale(self.dir, axial));
+        let r2 = dot(r, r) / (width * width);
+        if r2 >= 1. {
+            return [0.; 3];
+        }
+        let half = width * ((1. - r2) / sin2).sqrt();
+        let chord = (far.min(t + half) - (t - half).max(0.)).max(0.);
+        scale(
+            self.rgb,
+            0.055 * chord * (1. - r2).powi(2) * (1. - axial / self.range).powi(2)
+                / (1. + axial * axial * 0.35),
+        )
+    }
+
     /// (direction to the lamp, distance, light arriving at a face turned to it).
     fn reach(&self, p: V3) -> Option<(V3, f32, V3)> {
         let to = sub(self.pos, p);
@@ -472,6 +504,7 @@ struct Scene {
     // Cumulative surface area, triangle index. Textured lights still use path hits.
     emitters: Vec<(f32, usize)>,
     tris: Vec<Triangle>,
+    normals: Vec<[V3; 3]>,
     uvs: Vec<[[f32; 2]; 3]>,
     look_of: Vec<u32>,
     looks: Vec<Look>,
@@ -529,6 +562,7 @@ impl Scene {
             floor: None,
             emitters: Vec::new(),
             tris: Vec::new(),
+            normals: Vec::new(),
             uvs: Vec::new(),
             look_of: Vec::new(),
             looks: Vec::new(),
@@ -570,6 +604,8 @@ impl Scene {
                         interface,
                         color: [0, 1, 2].map(|c| mat.base_color[c] * tint[c]),
                         glow: mat.emissive,
+                        roughness: mat.roughness,
+                        rough_map: picture(mat.metal_rough_texture),
                         color_map: picture(mat.base_color_texture),
                         glow_map: picture(mat.emissive_texture),
                         closed: false,
@@ -588,6 +624,8 @@ impl Scene {
                                 interface,
                                 color: l.color,
                                 glow: l.glow,
+                                roughness: l.roughness,
+                                rough_map: l.rough_map.clone(),
                                 color_map: l.color_map.clone(),
                                 glow_map: l.glow_map.clone(),
                                 closed: shut,
@@ -596,13 +634,15 @@ impl Scene {
                         None => Look {
                             interface,
                             color: [0, 1, 2].map(|c| 0.8 * tint[c]),
+                            roughness: 1.,
+                            rough_map: None,
                             glow: [0.0; 3],
                             color_map: None,
                             glow_map: None,
                             closed: shut,
                         },
                     };
-                    s.push(&m, &mesh.positions, &mesh.uvs, &mesh.indices, look);
+                    s.push(&m, &mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices, look);
                 }
             } else if let Some(p) = mr.primitive {
                 let color = math::linear4(mr.surface.color);
@@ -614,11 +654,13 @@ impl Scene {
                     interface,
                     color: [color[0], color[1], color[2]],
                     glow: mr.surface.emissive,
+                    roughness: mr.surface.roughness,
+                    rough_map: None,
                     color_map: None,
                     glow_map: None,
-                    closed: p != super::Primitive::Plane,
+                    closed: !p.is_flat(),
                 };
-                s.push(&m, &shape.positions, &shape.uvs, &shape.indices, look);
+                s.push(&m, &shape.positions, &shape.normals, &shape.uvs, &shape.indices, look);
             }
         }
         if s.tris.is_empty() {
@@ -652,12 +694,14 @@ impl Scene {
         &mut self,
         m: &math::M4,
         positions: &[[f32; 3]],
+        normals: &[V3],
         uvs: &[[f32; 2]],
         indices: &[u32],
         look: Look,
     ) {
         let id = self.looks.len() as u32;
         self.looks.push(look);
+        let inv = math::invert(m);
         for t in indices.as_chunks::<3>().0 {
             let at = |i: u32| positions.get(i as usize).map(|p| math::point(m, *p));
             let (Some(a), Some(b), Some(c)) = (at(t[0]), at(t[1]), at(t[2])) else { continue };
@@ -677,6 +721,11 @@ impl Scene {
             }
             self.tris.push(Triangle { v0: v3a(a), v1: v3a(b), v2: v3a(c) });
             self.uvs.push([0, 1, 2].map(|k| uvs.get(t[k] as usize).copied().unwrap_or([0.0; 2])));
+            self.normals.push(t.map(|i| {
+                let Some(v) = normals.get(i as usize) else { return normalize(n) };
+                let q = [0, 1, 2].map(|j| inv[j][0] * v[0] + inv[j][1] * v[1] + inv[j][2] * v[2]);
+                if dot(q, q) > 1e-16 { normalize(q) } else { normalize(n) }
+            }));
             self.look_of.push(id);
         }
     }
@@ -751,7 +800,13 @@ impl Scene {
         let mut mapped = false;
         let mut specular_chain = false;
         for bounce in 0..=bounces {
-            let Some((tri, t)) = self.trace(from, dir, f32::MAX) else {
+            let surface = self.trace(from, dir, f32::MAX);
+            if bounce == 0 && self.film_sky.as_ref().is_some_and(|s| s.distance > 0.) {
+                for lamp in &self.lamps {
+                    sum = add(sum, lamp.shaft(from, dir, surface.map_or(f32::MAX, |s| s.1)));
+                }
+            }
+            let Some((tri, t)) = surface else {
                 let mut s = sky(dir);
                 if bounce == 0
                     && let Some(air) = &self.film_sky
@@ -778,7 +833,7 @@ impl Scene {
             {
                 let t0 = (t - 6.).max(0.) / air.distance;
                 let trans = (-4.60517 * t0 * t0).exp();
-                sum = scale(air.horizon, 1. - trans);
+                sum = add(sum, scale(air.horizon, 1. - trans));
                 through = scale(through, trans);
             }
             let look = &self.looks[self.look_of[tri] as usize];
@@ -796,10 +851,22 @@ impl Scene {
                 n = scale(n, -1.0);
             }
             let hit = add(from, scale(dir, t));
+            let geometric = n;
             let uv = {
                 let nn = dot(wide, wide).max(1e-30);
                 let w0 = dot(cross(sub(c, b), sub(hit, b)), wide) / nn;
                 let w1 = dot(cross(sub(a, c), sub(hit, c)), wide) / nn;
+                if self.film_sky.is_some() && look.interface.is_none() {
+                    let [na, nb, nc] = self.normals[tri];
+                    let mut smooth =
+                        normalize(add(add(scale(na, w0), scale(nb, w1)), scale(nc, 1. - w0 - w1)));
+                    if dot(smooth, n) < 0. {
+                        smooth = scale(smooth, -1.);
+                    }
+                    if dot(smooth, dir) < 0. && dot(smooth, n) > 0.1 {
+                        n = smooth;
+                    }
+                }
                 let u = &self.uvs[tri];
                 [0, 1].map(|k| u[0][k] * w0 + u[1][k] * w1 + u[2][k] * (1.0 - w0 - w1))
             };
@@ -826,8 +893,21 @@ impl Scene {
                 prev_pdf = 0.;
                 continue;
             }
+            if self.film_sky.is_some()
+                && look.roughness * look.rough_map.as_ref().map_or(1., |p| p.raw(uv)[1]) < 0.18
+                && bounce < bounces
+            {
+                let reflect = sub(dir, scale(n, 2. * dot(n, dir)));
+                let fresnel = 0.025 + 0.975 * (1. + dot(n, dir)).clamp(0., 1.).powi(5);
+                if dot(reflect, geometric) > 0. && rng.next() < fresnel {
+                    dir = reflect;
+                    from = add(hit, scale(geometric, 0.001));
+                    prev_pdf = 0.;
+                    continue;
+                }
+            }
             through = [0, 1, 2].map(|c| through[c] * (look.color[c] * tex[c]).clamp(0.0, 0.95));
-            from = add(hit, scale(n, 1e-3 * (1.0 + t * 1e-2)));
+            from = add(hit, scale(geometric, 1e-3 * (1.0 + t * 1e-2)));
             let mut direct = self.direct(from, n);
             let flux = self.floor.as_ref().and_then(|map| map.at(hit, n));
             mapped = flux.is_some();
@@ -1273,6 +1353,20 @@ mod tests {
     }
 
     #[test]
+    fn shaft_stops_at_opaque_foreground_and_fades_off_axis() {
+        let l = Lamp {
+            pos: [-2., 0., -4.],
+            dir: [1., 0., 0.],
+            rgb: [5.; 3],
+            range: 10.,
+            cone: Some([0.99, 0.997]),
+        };
+        let ray = [0., 0., -1.];
+        assert!(l.shaft([0.; 3], ray, 10.)[0] > 0.);
+        assert_eq!(l.shaft([0.; 3], ray, 2.), [0.; 3]);
+        assert_eq!(l.shaft([0., 3., 0.], ray, 10.), [0.; 3]);
+    }
+    #[test]
     fn wide_film_preserves_the_square_camera_and_repeats() {
         let mut w = World::new();
         put(&mut w, "slab", [0., 0., -3.], [1., 2., 1.], [0.9; 3]);
@@ -1554,9 +1648,12 @@ mod tests {
                     &math::IDENTITY,
                     &vertices,
                     &[],
+                    &[],
                     &faces,
                     Look {
                         interface: Some(Interface::Dielectric(1.333)),
+                        roughness: 1.,
+                        rough_map: None,
                         color: [1.; 3],
                         glow: [0.; 3],
                         color_map: None,

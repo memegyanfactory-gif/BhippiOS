@@ -4,7 +4,8 @@
 #![cfg(windows)]
 
 use bhippi_engine::control::{
-    Command, EditorState, Event, Mode, PrefabStep, Query, TreeRow, Widget, WidgetRow,
+    Command, Create, DragPhase, EditorState, Event, Gizmo, Mode, PrefabStep, Query, SelectMode,
+    Shading, Snap, TreeRow, ViewCamera, ViewKind, ViewState, Widget, WidgetRow,
 };
 use bhippi_engine::frames::{FrameReader, SharedFrame};
 use bhippi_engine::inspect::{Change, Details};
@@ -26,6 +27,9 @@ struct Editor {
     state: EditorState,
     selected: Option<StableId>,
     undo: (bool, bool),
+    others: Vec<StableId>,
+    gizmo: Option<Gizmo>,
+    cameras: Vec<ViewCamera>,
 }
 
 impl Editor {
@@ -49,6 +53,9 @@ impl Editor {
             state: Default::default(),
             selected: None,
             undo: (false, false),
+            others: Vec::new(),
+            gizmo: None,
+            cameras: Vec::new(),
         };
         e.frame();
         e
@@ -85,7 +92,10 @@ impl Editor {
     fn note(&mut self, e: &Event) {
         match e {
             Event::EditorState { state } => self.state = *state.clone(),
-            Event::SceneSelection { gizmo, can_undo, can_redo } => {
+            Event::Views { views } => self.cameras = views.clone(),
+            Event::SceneSelection { gizmo, can_undo, can_redo, others, .. } => {
+                self.others = others.clone();
+                self.gizmo = *gizmo;
                 self.selected = gizmo.map(|g| g.id);
                 self.undo = (*can_undo, *can_redo);
             }
@@ -199,7 +209,12 @@ impl Editor {
     }
 
     fn select(&mut self, id: u64) {
-        self.ok(Command::SceneSelect { id: Some(StableId(id)), widget: None });
+        self.ok(Command::SceneSelect {
+            id: Some(StableId(id)),
+            widget: None,
+            ids: vec![],
+            mode: Default::default(),
+        });
         assert_eq!(self.selected, Some(StableId(id)));
     }
 
@@ -209,13 +224,18 @@ impl Editor {
 
     fn pick(&mut self, pixel: [u32; 2]) {
         // The sequence of the newest picture.
-        self.ok(Command::SceneSelect { id: None, widget: None });
+        self.ok(Command::SceneSelect {
+            id: None,
+            widget: None,
+            ids: vec![],
+            mode: Default::default(),
+        });
         while self.frames.read().is_some() {}
         self.ok(Command::Resize { width: 162, height: 120 });
         self.frame();
         self.ok(Command::Resize { width: 160, height: 120 });
         let sequence = self.frame().sequence;
-        self.ok(Command::ScenePick { sequence, pixel: Some(pixel) });
+        self.ok(Command::ScenePick { sequence, pixel: Some(pixel), mode: Default::default() });
     }
 
     fn undo(&mut self) -> Vec<Event> {
@@ -401,7 +421,12 @@ fn hud_edits_while_paused_stay_and_the_game_does_not() {
     }
     assert_eq!(e.read(HUD), edited);
     e.reopen("hud");
-    e.ok(Command::SceneSelect { id: None, widget: Some("score".into()) });
+    e.ok(Command::SceneSelect {
+        id: None,
+        widget: Some("score".into()),
+        ids: vec![],
+        mode: Default::default(),
+    });
     let w = e.widget();
     assert_eq!((w.rect, w.text.as_deref()), ([12., 10., 80., 24.], Some("Points")));
     assert_eq!(e.problems(), []);
@@ -650,7 +675,7 @@ fn a_stopped_editor_draws_nothing_while_nothing_changes() {
     ] }"#;
     let mut e = Editor::new("idle", "3d", &[(SCENE, scene)]);
     for id in [None, Some(StableId(2))] {
-        e.ok(Command::SceneSelect { id, widget: None });
+        e.ok(Command::SceneSelect { id, widget: None, ids: vec![], mode: Default::default() });
         while e.frames.read().is_some() {}
         std::thread::sleep(Duration::from_millis(1500));
         assert!(e.frames.read().is_none(), "a picture without a change, {id:?}");
@@ -699,5 +724,553 @@ fn files_changed_by_someone_else_are_read_again() {
     assert!(e.tree().0.iter().any(|r| r.name == "box"));
     e.ok(Command::SceneHistory { redo: false });
     assert_eq!(e.json(SCENE)["entities"][1]["components"]["transform"], json!({}));
+    e.end();
+}
+
+/// Another scene of the project opens in the editor, is the one saved, stays
+/// open when files change, and Load goes back to the start scene. A folder
+/// the game does not know is no reason not to open it.
+#[test]
+fn another_scene_opens_and_is_the_one_edited() {
+    let scene = |name: &str| {
+        format!(
+            r#"{{ "version": 1, "entities": [
+            {{ "id": 1, "name": "camera", "components": {{ "camera": {{}}, "transform": {{ "translation": [0, 1, 5] }} }} }},
+            {{ "id": 2, "name": "{name}", "components": {{ "transform": {{}}, "mesh": {{}} }} }}
+        ] }}"#
+        )
+    };
+    const CAVE: &str = "scenes/cave.scene.json";
+    let (main, cave) = (scene("box"), scene("rock"));
+    let files = [(SCENE, main.as_str()), (CAVE, cave.as_str()), ("tools/build.py", "x")];
+    let mut e = Editor::new("scenes", "3d", &files);
+    let named = |e: &mut Editor, name: &str| e.tree().0.iter().any(|r| r.name == name);
+    assert!(named(&mut e, "box"));
+    e.ok(Command::OpenScene { file: CAVE.into() });
+    assert!(named(&mut e, "rock"));
+    let before = e.read(SCENE);
+    e.select(2);
+    e.ok(e.set(StableId(2), "transform", "/translation", json!([1, 0, 0])));
+    assert_eq!(e.read(SCENE), before, "the other scene is untouched");
+    assert_ne!(e.read(CAVE), cave);
+    std::fs::write(e.root.join(CAVE), scene("stone")).unwrap();
+    e.ok(Command::Refresh);
+    assert!(named(&mut e, "stone"), "still the opened scene");
+    for wrong in ["scenes/none.scene.json", "game.json", "scenes/../game.json"] {
+        e.refused(Command::OpenScene { file: wrong.into() });
+    }
+    assert!(named(&mut e, "stone"));
+    e.end();
+}
+
+// ------------------------------------------------ views and moving by hand
+
+const THINGS: &str = r#"{ "version": 1, "entities": [
+  {"id":1,"name":"Eye","components":{"transform":{"translation":[0,8,8],"rotation":[-0.38268343,0,0,0.92387953]},"camera":{}}},
+  {"id":2,"name":"Ground","components":{"transform":{"translation":[0,-0.5,0],"scale":[20,1,20]},"mesh":{"primitive":"cube"}}},
+  {"id":3,"name":"Post","components":{"transform":{"translation":[0,0.5,0]},"mesh":{"primitive":"cube"}}},
+  {"id":4,"name":"Table","components":{"transform":{"translation":[4,1,0],"scale":[2,2,2]},"mesh":{"primitive":"cube"}}},
+  {"id":5,"name":"Arm","components":{"transform":{"translation":[-4,0,0],"rotation":[0,0.70710677,0,0.70710677],"scale":[2,2,2]}}},
+  {"id":6,"parent":5,"name":"Hand","components":{"transform":{"translation":[0,0.5,0]},"mesh":{"primitive":"cube"}}}
+] }"#;
+
+fn views(shading: Shading) -> Command {
+    let of = |kind| ViewState { kind, shading, ..Default::default() };
+    let kinds = [ViewKind::Top, ViewKind::Persp, ViewKind::Front, ViewKind::Side];
+    Command::Views { views: kinds.map(of).into(), active: 1 }
+}
+
+impl Editor {
+    /// Four views of 400 by 300 each, the flat ones 20 metres high around
+    /// the origin.
+    fn four(tag: &str, shading: Shading) -> Self {
+        let mut e = Self::new(tag, "3d", &[(SCENE, THINGS)]);
+        e.ok(Command::Resize { width: 802, height: 602 });
+        e.ok(views(shading));
+        for view in [0, 2, 3] {
+            e.ok(Command::SceneFrame { all: true, view: Some(view) });
+            let zoom = 20.0 / e.cameras[view].ortho_height;
+            let to = e.cameras[view];
+            // The middle of all is not the origin.
+            let off =
+                |axis: [f32; 3]| -(0..3).map(|i| to.position[i] * axis[i]).sum::<f32>() / 20.0;
+            let travel = [off(to.right), off(to.up), 0.0];
+            e.navigate(view, [0.0; 3], zoom, None);
+            e.navigate(view, travel, 1.0, None);
+        }
+        assert_eq!(e.cameras.len(), 4);
+        e
+    }
+
+    fn navigate(&mut self, view: usize, travel: [f32; 3], zoom: f32, at: Option<[f32; 2]>) {
+        self.ok(Command::Navigate { turn: [0.0; 2], travel, orbit: true, view, zoom, at });
+    }
+
+    /// The pixel of the picture where a view shows a place.
+    fn pixel(&self, view: usize, p: [f32; 3]) -> [u32; 2] {
+        let c = self.cameras[view];
+        let d = [0, 1, 2].map(|i| p[i] - c.position[i]);
+        let dot = |a: [f32; 3]| (0..3).map(|i| a[i] * d[i]).sum::<f32>();
+        let half = if c.ortho_height > 0.0 {
+            c.ortho_height / 2.0
+        } else {
+            (c.fov.to_radians() / 2.0).tan() * dot(c.forward)
+        };
+        let (w, h) = (802.0, 602.0);
+        let aspect = c.rect[2] * w / (c.rect[3] * h);
+        let x = c.rect[0] + c.rect[2] * (0.5 + dot(c.right) / half / aspect / 2.0);
+        let y = c.rect[1] + c.rect[3] * (0.5 - dot(c.up) / half / 2.0);
+        [(x * w) as u32, (y * h) as u32]
+    }
+
+    fn newest(&mut self) -> u64 {
+        let mut last = None;
+        while let Some(f) = self.frames.read() {
+            last = Some(f.sequence);
+        }
+        last.unwrap_or_else(|| {
+            self.h.send(Command::Resize { width: 804, height: 602 }).unwrap();
+            self.frame();
+            self.ok(Command::Resize { width: 802, height: 602 });
+            self.frame().sequence
+        })
+    }
+
+    fn click(&mut self, pixel: [u32; 2], mode: SelectMode) {
+        let sequence = self.newest();
+        self.ok(Command::ScenePick { sequence, pixel: Some(pixel), mode });
+    }
+
+    fn marquee(&mut self, rect: [u32; 4], mode: SelectMode) {
+        let sequence = self.newest();
+        self.ok(Command::ScenePickBox { sequence, rect, mode });
+    }
+
+    fn all_selected(&self) -> Vec<u64> {
+        self.others.iter().chain(&self.selected).map(|s| s.0).collect()
+    }
+
+    fn drag(&mut self, id: u64, pixel: [u32; 2], phase: DragPhase, snap: Snap) {
+        self.ok(Command::SceneDrag { id: StableId(id), pixel, phase, snap });
+    }
+
+    /// Where an object of the saved scene stands.
+    fn stands(&self, id: u64) -> [f32; 3] {
+        let w = self.saved();
+        let m = w.world_matrix(w.entity(StableId(id)).unwrap());
+        [m[3][0], m[3][1], m[3][2]]
+    }
+}
+
+fn close(a: [f32; 3], b: [f32; 3], by: f32) {
+    assert!(a.iter().zip(&b).all(|(a, b)| (a - b).abs() <= by), "{a:?} is not {b:?}");
+}
+
+/// The four views: each has its camera, answers for its own pixels, and is
+/// told again after loading, stopping and resizing.
+#[test]
+fn each_view_picks_and_moves_for_itself() {
+    let mut e = Editor::four("views", Shading::Solid);
+    let kinds: Vec<_> = e.cameras.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, [ViewKind::Top, ViewKind::Persp, ViewKind::Front, ViewKind::Side]);
+    assert!(
+        e.cameras[0].rect[0] == 0.0 && e.cameras[3].rect[0] > 0.5 && e.cameras[3].rect[1] > 0.5
+    );
+    for (view, id, place) in [
+        (0, 4, [4.0, 2.0, 0.0]),
+        (1, 3, [0.0, 1.0, 0.0]),
+        (2, 6, [-4.0, 1.0, 1.0]),
+        (3, 4, [5.0, 1.0, 0.5]),
+    ] {
+        let at = e.pixel(view, place);
+        e.click(at, SelectMode::Replace);
+        assert_eq!(e.all_selected(), [id], "view {view}");
+        let g = e.gizmo.unwrap();
+        assert_eq!(g.view, 1, "the handles are the active view's");
+        close(g.world, e.stands(id), 1e-3);
+    }
+    let g = {
+        let at = e.pixel(2, [-4.0, 1.0, 1.0]);
+        e.click(at, SelectMode::Replace);
+        e.gizmo.unwrap()
+    };
+    // Turned a quarter and twice as large.
+    close(g.parent[0], [0.0, 0.0, -2.0], 1e-3);
+    close(g.parent[1], [0.0, 2.0, 0.0], 1e-3);
+
+    // What is under the pointer, without a picture or a selection.
+    let before = e.all_selected();
+    e.newest();
+    let pixel = e.pixel(0, [4.0, 2.0, 0.0]);
+    let out = e.ok(Command::SceneUnder { sequence: 0, pixel });
+    let under = Event::Under { pixel, id: Some(StableId(4)), view: 0, ground: false };
+    assert!(out.contains(&under), "{out:?}");
+    assert!(e.frames.read().is_none() && e.all_selected() == before);
+
+    // Moving one camera leaves the others.
+    let was = e.cameras.clone();
+    e.navigate(2, [0.25, 0.0, 0.0], 0.5, None);
+    assert_eq!((was[0], was[1], was[3]), (e.cameras[0], e.cameras[1], e.cameras[3]));
+    assert!((e.cameras[2].position[0] - was[2].position[0] - 5.0).abs() < 1e-3);
+    assert!((e.cameras[2].ortho_height - 10.0).abs() < 1e-3);
+    let was = e.cameras.clone();
+    for c in [Command::Step { frames: 1 }, Command::Stop] {
+        e.cameras.clear();
+        e.ok(c);
+    }
+    assert_eq!(e.cameras, was, "told again after a stop, as they were");
+    e.cameras.clear();
+    e.ok(views(Shading::Wire));
+    assert_eq!(e.cameras, was);
+    e.end();
+}
+
+/// Moving by hand in a flat view: exactly with the pointer, saved once.
+#[test]
+fn a_drag_follows_the_pointer_and_is_one_step() {
+    let mut e = Editor::four("drag", Shading::Solid);
+    let before = e.read(SCENE);
+    let from = e.pixel(0, [0.0, 1.0, 0.0]);
+    let to = |dx: i32, dy: i32| [(from[0] as i32 + dx) as u32, (from[1] as i32 + dy) as u32];
+    let metre = 20.0 / 300.0;
+    e.drag(3, from, DragPhase::Start, Snap::None);
+    assert_eq!(e.all_selected(), [3], "what is dragged is selected");
+    for i in 1..6 {
+        e.drag(3, to(i * 10, i * 4), DragPhase::Move, Snap::None);
+        let g = e.gizmo.unwrap();
+        close(g.world, [i as f32 * 10.0 * metre, 0.5, i as f32 * 4.0 * metre], 1e-3);
+    }
+    assert_eq!(e.read(SCENE), before, "only shown so far");
+    e.drag(3, to(50, 20), DragPhase::Cancel, Snap::None);
+    close(e.gizmo.unwrap().world, [0.0, 0.5, 0.0], 0.0);
+    assert_eq!((e.read(SCENE), e.undo), (before.clone(), (false, false)), "as if nothing happened");
+
+    e.drag(3, from, DragPhase::Start, Snap::None);
+    e.drag(3, to(30, 0), DragPhase::Move, Snap::None);
+    e.drag(3, to(60, 0), DragPhase::End, Snap::None);
+    close(e.stands(3), [60.0 * metre, 0.5, 0.0], 1e-3);
+    assert_eq!(e.undo, (true, false));
+    e.undo();
+    assert_eq!((e.read(SCENE), e.undo), (before.clone(), (false, true)), "one step, to the byte");
+
+    // A press without a move is no edit.
+    e.drag(3, from, DragPhase::Start, Snap::None);
+    e.drag(3, from, DragPhase::End, Snap::None);
+    assert_eq!((e.read(SCENE), e.undo), (before, (false, true)));
+
+    // From the front and the side: their own two axes.
+    for (view, axis) in [(2, 0), (3, 2)] {
+        let from = e.pixel(view, [0.0, 0.5, 0.0]);
+        e.drag(3, from, DragPhase::Start, Snap::None);
+        e.drag(3, [from[0] + 30, from[1] - 60], DragPhase::End, Snap::None);
+        let mut want = [0.0, 4.5, 0.0];
+        want[axis] = if view == 2 { 2.0 } else { -2.0 };
+        close(e.stands(3), want, 1e-3);
+        e.undo();
+    }
+    e.end();
+}
+
+/// In perspective a camera looking down moves things over the ground.
+#[test]
+fn a_drag_in_perspective_keeps_the_point_under_the_pointer() {
+    let mut e = Editor::four("drag3", Shading::Lit);
+    let held = [0.2, 1.0, 0.3];
+    let from = e.pixel(1, held);
+    e.drag(3, from, DragPhase::Start, Snap::None);
+    let target = [from[0] + 70, from[1] + 25];
+    e.drag(3, target, DragPhase::Move, Snap::None);
+    let at = e.gizmo.unwrap().world;
+    assert!((at[1] - 0.5).abs() < 1e-4, "over the ground: {at:?}");
+    let now = e.pixel(1, [held[0] + at[0], 1.0, held[2] + at[2]]);
+    assert!(
+        now[0].abs_diff(target[0]) <= 1 && now[1].abs_diff(target[1]) <= 1,
+        "{now:?} {target:?}"
+    );
+    // Over the sky it stays in the world.
+    e.drag(3, [from[0], 1], DragPhase::Move, Snap::None);
+    assert!(e.gizmo.unwrap().world.iter().all(|v| v.is_finite() && v.abs() < 400.0));
+    e.drag(3, from, DragPhase::Cancel, Snap::None);
+    e.end();
+}
+
+/// An object in a turned and scaled parent, and several at once.
+#[test]
+fn parented_and_several_objects_move_together() {
+    let mut e = Editor::four("drag2", Shading::Solid);
+    let before = e.read(SCENE);
+    let from = e.pixel(0, [-4.0, 2.0, 0.0]);
+    let at = e.pixel(0, [0.0, 1.0, 0.0]);
+    e.click(at, SelectMode::Replace);
+    e.click(from, SelectMode::Toggle);
+    assert_eq!(e.all_selected(), [3, 6]);
+    let (a, b, still) = (e.stands(3), e.stands(6), e.stands(4));
+    e.drag(6, from, DragPhase::Start, Snap::None);
+    e.drag(6, [from[0] + 30, from[1] + 45], DragPhase::End, Snap::None);
+    close(e.stands(6), [b[0] + 2.0, b[1], b[2] + 3.0], 1e-3);
+    close(e.stands(3), [a[0] + 2.0, a[1], a[2] + 3.0], 1e-3);
+    assert_eq!(e.stands(4), still);
+    assert_eq!(e.all_selected(), [3, 6], "still both");
+    e.undo();
+    assert_eq!((e.read(SCENE), e.all_selected()), (before.clone(), vec![3, 6]));
+
+    // A parent and its child: the child goes along once.
+    e.ok(Command::SceneSelect {
+        id: None,
+        widget: None,
+        ids: vec![StableId(5), StableId(6)],
+        mode: SelectMode::Replace,
+    });
+    e.drag(6, from, DragPhase::Start, Snap::None);
+    e.drag(6, [from[0] + 30, from[1]], DragPhase::End, Snap::None);
+    close(e.stands(6), [b[0] + 2.0, b[1], b[2]], 1e-3);
+    assert_eq!(
+        e.json(SCENE)["entities"][5],
+        serde_json::from_str::<Value>(&before).unwrap()["entities"][5]
+    );
+    e.undo();
+    e.end();
+}
+
+#[test]
+fn a_drag_snaps_to_the_grid_a_surface_and_a_vertex() {
+    let mut e = Editor::four("snap", Shading::Solid);
+    let from = e.pixel(0, [0.0, 1.0, 0.0]);
+    e.drag(3, from, DragPhase::Start, Snap::None);
+    e.drag(3, [from[0] + 28, from[1] - 20], DragPhase::Move, Snap::Grid(0.5));
+    close(e.gizmo.unwrap().world, [2.0, 0.5, -1.5], 1e-4);
+    // Onto the table, standing on it.
+    let table = e.pixel(0, [4.2, 2.0, 0.4]);
+    e.drag(3, table, DragPhase::Move, Snap::Surface);
+    let w = e.gizmo.unwrap().world;
+    close(w, [4.2, 2.5, 0.4], 0.07);
+    assert!((w[1] - 2.5).abs() < 2e-3, "its foot is on the table: {w:?}");
+    // Beside it, on the ground; itself is never in the way.
+    e.drag(3, e.pixel(0, [1.0, 0.0, 1.0]), DragPhase::Move, Snap::Surface);
+    assert!((e.gizmo.unwrap().world[1] - 0.5).abs() < 2e-3);
+    // The table's corner, from a few pixels away.
+    let corner = e.pixel(0, [5.0, 2.0, 1.0]);
+    e.drag(3, [corner[0] + 6, corner[1] - 5], DragPhase::Move, Snap::Vertex);
+    close(e.gizmo.unwrap().world, [5.0, 2.0, 1.0], 1e-3);
+    e.drag(3, [corner[0] + 25, corner[1]], DragPhase::End, Snap::Vertex);
+    assert!(e.stands(3)[0] > 6.0, "nothing near: free again");
+    e.undo();
+
+    // In perspective too.
+    let from = e.pixel(1, [0.0, 1.0, 0.0]);
+    e.drag(3, from, DragPhase::Start, Snap::None);
+    e.drag(3, e.pixel(1, [4.0, 2.0, 0.0]), DragPhase::End, Snap::Surface);
+    let at = e.stands(3);
+    close(at, [4.0, 2.5, 0.0], 0.08);
+    assert!((at[1] - 2.5).abs() < 5e-3, "{at:?}");
+    e.end();
+}
+
+/// The marquee takes what it touches, also behind something, in its view.
+#[test]
+fn a_marquee_selects_what_it_touches() {
+    let mut e = Editor::four("box", Shading::Wire);
+    let around = |e: &Editor, view: usize, a: [f32; 3], b: [f32; 3]| {
+        let (a, b) = (e.pixel(view, a), e.pixel(view, b));
+        let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
+        [x, y, a[0].max(b[0]) - x, a[1].max(b[1]) - y]
+    };
+    // Above the ground in the front view: post and table, not the hand.
+    let rect = around(&e, 2, [-0.2, 0.3, 0.0], [3.5, 1.5, 0.0]);
+    e.marquee(rect, SelectMode::Replace);
+    assert_eq!(e.all_selected(), [3, 4]);
+    let rect = around(&e, 2, [-4.2, 0.3, 0.0], [-3.8, 0.6, 0.0]);
+    e.marquee(rect, SelectMode::Add);
+    assert_eq!(e.all_selected(), [3, 4, 6]);
+    e.marquee(rect, SelectMode::Toggle);
+    assert_eq!(e.all_selected(), [3, 4]);
+    // From the side post, table and hand are behind each other.
+    let rect = around(&e, 3, [0.0, 0.2, 0.2], [0.0, 0.8, -0.2]);
+    e.marquee(rect, SelectMode::Replace);
+    assert_eq!(e.all_selected(), [3, 4, 6]);
+    e.marquee(rect, SelectMode::Remove);
+    assert_eq!(e.all_selected(), [0u64; 0]);
+    // The ground under the table is not meant; alone it is.
+    let rect = around(&e, 0, [3.5, 0.0, -0.5], [4.5, 0.0, 0.5]);
+    e.marquee(rect, SelectMode::Replace);
+    assert_eq!(e.all_selected(), [4]);
+
+    // Several go and are copied as one step.
+    let before = e.read(SCENE);
+    e.ok(Command::SceneSelect {
+        id: None,
+        widget: None,
+        ids: vec![StableId(3), StableId(4)],
+        mode: SelectMode::Replace,
+    });
+    e.ok(Command::SceneDuplicate { id: StableId(4) });
+    assert_eq!(ids(&e.json(SCENE)).len(), 8);
+    assert_eq!(e.all_selected(), [7, 8], "the copies");
+    e.ok(Command::SceneDelete { id: StableId(8) });
+    assert_eq!(e.json(SCENE), serde_json::from_str::<Value>(&before).unwrap());
+    e.undo();
+    assert_eq!(e.all_selected(), [7, 8]);
+    e.undo();
+    assert_eq!((e.read(SCENE), e.all_selected()), (before, vec![3, 4]));
+    e.end();
+}
+
+/// A change of the lead by its handles: the others take the same step and
+/// turn about its pivot.
+#[test]
+fn handles_change_the_whole_selection_as_one_step() {
+    let mut e = Editor::four("multi", Shading::Solid);
+    let before = e.read(SCENE);
+    let pick = vec![StableId(6), StableId(4), StableId(3)];
+    e.ok(Command::SceneSelect { id: None, widget: None, ids: pick, mode: SelectMode::Replace });
+    let id = StableId(3);
+    let original = e.gizmo.unwrap().transform;
+    // A quarter turn about Y at the origin, one metre along X, twice as large.
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let value = Transform {
+        translation: [1.0, 0.5, 0.0],
+        rotation: [0.0, half, 0.0, half],
+        scale: [2.0, 2.0, 2.0],
+    };
+    let send = |value, commit| Command::SceneTransform { id, original, value, commit };
+    e.ok(send(Some(value), false));
+    assert_eq!(e.read(SCENE), before);
+    e.ok(send(None, false));
+    close(e.gizmo.unwrap().world, [0.0, 0.5, 0.0], 0.0);
+    e.ok(send(Some(value), true));
+    close(e.stands(3), [1.0, 0.5, 0.0], 1e-4);
+    close(e.stands(4), [1.0, 1.0, -4.0], 1e-3);
+    close(e.stands(6), [1.0, 1.0, 4.0], 1e-3);
+    let w = e.saved();
+    let m = w.world_matrix(w.entity(StableId(4)).unwrap());
+    close([m[0][0], m[0][1], m[0][2]], [0.0, 0.0, -4.0], 1e-3);
+    assert_eq!(e.all_selected(), [6, 4, 3]);
+    e.undo();
+    assert_eq!((e.read(SCENE), e.undo), (before, (false, true)));
+    e.end();
+}
+
+#[test]
+fn everything_that_can_be_made_stands_where_the_pointer_is() {
+    let mut e = Editor::four("make", Shading::Lit);
+    let before = e.read(SCENE);
+    let table = e.pixel(1, [4.0, 2.0, 0.0]);
+    for shape in Create::ALL {
+        e.ok(Command::SceneCreate { shape, pixel: Some(table) });
+        let id = e.selected.expect("selected").0;
+        assert_eq!(id, 7, "{shape:?}");
+        let at = e.stands(id);
+        assert!((at[0] - 4.0).abs() < 0.1 && at[2].abs() < 0.1 && at[1] > 1.95, "{shape:?} {at:?}");
+        assert_eq!(e.problems(), [], "{shape:?}");
+        e.undo();
+        assert_eq!(e.read(SCENE), before, "{shape:?}: one step");
+    }
+    // A cube stands on the table and has a name of its own.
+    e.ok(Command::SceneCreate { shape: Create::Cube, pixel: Some(table) });
+    e.ok(Command::SceneCreate { shape: Create::Cube, pixel: None });
+    let doc = e.json(SCENE);
+    assert_eq!(
+        (&doc["entities"][6]["name"], &doc["entities"][7]["name"]),
+        (&json!("cube"), &json!("cube-2"))
+    );
+    assert!((e.stands(7)[1] - 2.5).abs() < 0.02, "{:?}", e.stands(7));
+    // Without a place a camera sees what the view sees.
+    e.ok(Command::SceneCreate { shape: Create::Camera, pixel: None });
+    close(e.stands(9), [0.0, 8.0, 8.0], 0.01);
+    let w = e.saved();
+    let m = w.world_matrix(w.entity(StableId(9)).unwrap());
+    close([m[2][0], m[2][1], m[2][2]], e.cameras[1].forward.map(|v| -v), 1e-3);
+    e.end();
+}
+
+/// F: the view goes to what is selected, A: to everything.
+#[test]
+fn framing_moves_the_cameras_asked_for() {
+    let mut e = Editor::four("frame", Shading::Solid);
+    e.select(4);
+    let was = e.cameras.clone();
+    e.ok(Command::SceneFrame { all: false, view: Some(0) });
+    assert_eq!(e.cameras[1], was[1]);
+    close([e.cameras[0].position[0], 0.0, e.cameras[0].position[2]], [4.0, 0.0, 0.0], 1e-3);
+    assert!((e.cameras[0].ortho_height - 2.5).abs() < 1e-3);
+    e.ok(Command::SceneFrame { all: false, view: None });
+    let c = e.cameras[1];
+    let seen = [0, 1, 2].map(|i| c.position[i] + c.forward[i] * c.distance);
+    close(seen, [4.0, 1.0, 0.0], 1e-3);
+    e.end();
+}
+
+/// A moving camera gives a picture at once and the full one when it rests;
+/// a click means what the host saw, whichever of the two that was. Then
+/// nothing is drawn. Many sizes in a row end at the last one right away.
+#[test]
+fn pictures_follow_the_camera_and_the_last_size() {
+    let mut e = Editor::four("moving", Shading::Solid);
+    e.select(3);
+    let quiet = |e: &mut Editor| {
+        std::thread::sleep(Duration::from_millis(400));
+        while e.frames.read().is_some() {}
+    };
+    quiet(&mut e);
+    let go = |e: &mut Editor, turn| {
+        let (travel, orbit) = ([0.0; 3], true);
+        let c = Command::Navigate { turn, travel, orbit, view: 1, zoom: 1.0, at: None };
+        e.h.send(c).unwrap();
+        e.frame().sequence
+    };
+    let first = go(&mut e, [0.02, 0.0]);
+    let full = e.frame().sequence;
+    assert_eq!(full, first + 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(e.frames.read().is_none(), "at rest nothing is drawn");
+    e.ok(Command::Query { what: Query::State }); // the new camera
+    let pixel = e.pixel(0, [4.0, 2.0, 0.0]);
+    e.ok(Command::ScenePick { sequence: first, pixel: Some(pixel), mode: Default::default() });
+    assert_eq!(e.all_selected(), [4], "a click on the first of the two counts");
+    quiet(&mut e);
+    // The host need not ask about the object again for a camera.
+    let moved = |out: &[Event]| -> Vec<bool> {
+        let told = out.iter().filter_map(|e| match e {
+            Event::SceneSelection { camera_only, .. } => Some(*camera_only),
+            _ => None,
+        });
+        told.collect()
+    };
+    let (turn, travel) = ([0.01, 0.0], [0.0; 3]);
+    let c = Command::Navigate { turn, travel, orbit: true, view: 1, zoom: 1.0, at: None };
+    let told = moved(&e.ok(c));
+    assert!(!told.is_empty() && told.iter().all(|m| *m), "{told:?}");
+    let other = Command::SceneSelect {
+        id: Some(StableId(3)),
+        widget: None,
+        ids: vec![],
+        mode: Default::default(),
+    };
+    assert_eq!(moved(&e.ok(other)), [false], "another object");
+    let c = e.set(StableId(3), "transform", "/translation", json!([0.5, 0.5, 0.0]));
+    assert!(moved(&e.ok(c)).contains(&false), "its place in the file");
+    let name = |e: &mut Editor| e.tree().0.iter().find(|r| r.id.0 == 3).unwrap().name.clone();
+    let was = name(&mut e);
+    assert_eq!(name(&mut e), was, "listed again");
+    quiet(&mut e);
+    // At once, before the full picture.
+    let first = go(&mut e, [-0.02, 0.0]);
+    let pixel = e.pixel(2, [-4.0, 1.0, 1.0]);
+    e.ok(Command::ScenePick { sequence: first, pixel: Some(pixel), mode: Default::default() });
+    assert_eq!(e.all_selected(), [6]);
+    e.ok(Command::ScenePick { sequence: 1, pixel: Some(pixel), mode: SelectMode::Toggle });
+    assert_eq!(e.all_selected(), [6], "an old picture says nothing");
+    quiet(&mut e);
+
+    let start = Instant::now();
+    for i in 0..60 {
+        e.h.send(Command::Resize { width: 700 - i * 5, height: 500 }).unwrap();
+    }
+    let mut pictures = 1;
+    while e.frame().width != 700 - 59 * 5 {
+        pictures += 1;
+    }
+    assert!(pictures < 30, "{pictures} pictures for sizes nobody sees");
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     e.end();
 }

@@ -26,12 +26,16 @@ base64 = "0.22"
 sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 ureq = "3"
+# Listening to sounds and their waves: the same crates the engine plays with.
+kira = { version = "0.12", default-features = false, features = ["cpal"] }
+symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "wav", "mp3", "flac", "pcm"] }
 # Unpacks the embedded TypeScript checker (G2.9).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
 # A stand-in for Blender in the tests of blender_run (G3.26).
 bhippi-computer.workspace = true
+tempfile = "3"
 
 [build-dependencies]
 sha2 = "0.10"

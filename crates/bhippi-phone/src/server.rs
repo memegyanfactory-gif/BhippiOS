@@ -14,6 +14,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bhippi_protocol::AgentEvent;
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 use tungstenite::protocol::{Role, WebSocketConfig};
@@ -22,13 +23,15 @@ use tungstenite::{Message, WebSocket};
 use crate::host::PhoneHost;
 use crate::http::{self, Request, Response};
 use crate::input::InputSink;
+use crate::net::Socket;
 use crate::pairing::{Devices, PairRequest, Pairing, RequestState};
-use crate::session::{Link, Session};
+use crate::session::{Link, Out, Session};
 use crate::tls::Identity;
 use crate::voice::VoiceBackend;
+use crate::wire::{self, Wire};
 use crate::{PhoneEvent, Tap, assets, lan};
 
-type Tls = StreamOwned<ServerConnection, TcpStream>;
+type Tls = StreamOwned<ServerConnection, Socket>;
 
 /// The port phones are told to use, unless taken.
 pub const DEFAULT_PORT: u16 = 47820;
@@ -62,7 +65,7 @@ pub struct Connection {
 
 struct SyncSession {
     session: Mutex<Session>,
-    rx: Mutex<Receiver<Value>>,
+    rx: Mutex<Receiver<Out>>,
 }
 
 /// What every thread of the server shares.
@@ -83,6 +86,42 @@ pub struct Shared {
     allow_loopback: bool,
     next_id: AtomicU64,
     syncs: Mutex<HashMap<String, Arc<SyncSession>>>,
+    taps: Mutex<Taps>,
+    /// Wakes the hub thread.
+    nudge: SyncSender<Tap>,
+    /// The desktop's colours.
+    theme: Mutex<Value>,
+    /// Phones watching the viewport.
+    watching: Mutex<usize>,
+}
+
+/// The app's updates so far.
+#[derive(Default)]
+struct Taps {
+    count: u64,
+    /// The reply each chat is writing and its text so far, which its log
+    /// has only once it is done.
+    writing: HashMap<String, (String, String)>,
+}
+
+impl Taps {
+    fn note(&mut self, update: &bhippi_core::CoreUpdate) -> u64 {
+        self.count += 1;
+        match &update.event {
+            AgentEvent::MessageDelta { message_id, text } => {
+                let entry = self.writing.entry(update.chat_id.clone()).or_default();
+                if entry.0 != *message_id {
+                    *entry = (message_id.clone(), String::new());
+                }
+                entry.1.push_str(text);
+            }
+            AgentEvent::MessageDone { .. } | AgentEvent::Status { .. } => {
+                self.writing.remove(&update.chat_id);
+            }
+            _ => {}
+        }
+        self.count
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -92,6 +131,41 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Shared {
     pub fn emit(&self, event: PhoneEvent) {
         let _ = self.events.try_send(event);
+    }
+
+    /// How many updates came so far, and the reply `chat` is writing.
+    pub(crate) fn taps_of(&self, chat: &str) -> (u64, Option<(String, String)>) {
+        let taps = lock(&self.taps);
+        (taps.count, taps.writing.get(chat).cloned())
+    }
+
+    /// Has the hub thread look at once.
+    pub(crate) fn nudge(&self) {
+        let _ = self.nudge.try_send(Tap::Nudge);
+    }
+
+    /// A phone changed the chat's model: every phone showing it hears.
+    pub(crate) fn chat_changed(&self, _chat: &str) {
+        let _ = self.nudge.try_send(Tap::Changed);
+    }
+
+    pub(crate) fn theme(&self) -> Value {
+        lock(&self.theme).clone()
+    }
+
+    /// Counts the phones watching the viewport; the app hears of the first
+    /// and the last.
+    pub(crate) fn view_watched(&self, app: &dyn crate::PhoneApp, on: bool) {
+        let mut watching = lock(&self.watching);
+        *watching = if on { *watching + 1 } else { watching.saturating_sub(1) };
+        match (on, *watching) {
+            (true, 1) => app.watched(true),
+            (false, 0) => {
+                app.watched(false);
+                app.viewport().clear();
+            }
+            _ => {}
+        }
     }
 
     fn connections(&self) -> Vec<Connection> {
@@ -124,7 +198,7 @@ impl Shared {
         device: &crate::pairing::Device,
         address: IpAddr,
         sync_id: String,
-    ) -> (Arc<Link>, Receiver<Value>) {
+    ) -> (Arc<Link>, Receiver<Out>) {
         let (tx, rx) = mpsc::channel();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         (Arc::new(Link::new(id, device, address, tx, sync_id)), rx)
@@ -172,6 +246,7 @@ impl PhoneServer {
         )?;
         let tls = identity.server_config()?;
         let (events_tx, events_rx) = async_channel::bounded(256);
+        let (tap_tx, tap_rx) = mpsc::sync_channel(4096);
         let shared = Arc::new(Shared {
             host,
             voice,
@@ -189,6 +264,10 @@ impl PhoneServer {
             allow_loopback,
             next_id: AtomicU64::new(1),
             syncs: Mutex::new(HashMap::new()),
+            taps: Mutex::default(),
+            nudge: tap_tx.clone(),
+            theme: Mutex::new(crate::views::theme_vars(&bhippi_ui::theme::Theme::dark())),
+            watching: Mutex::new(0),
         });
         for listener in listeners {
             let shared = shared.clone();
@@ -196,7 +275,6 @@ impl PhoneServer {
                 .name("bhippi-phone-accept".into())
                 .spawn(move || accept_loop(listener, shared))?;
         }
-        let (tap_tx, tap_rx) = mpsc::sync_channel(4096);
         let hub_shared = shared.clone();
         std::thread::Builder::new()
             .name("bhippi-phone-hub".into())
@@ -283,6 +361,20 @@ impl PhoneServer {
         self.shared.input_paused.load(Ordering::SeqCst)
     }
 
+    /// The desktop's colours; phones follow when they change.
+    pub fn set_theme(&self, theme: &bhippi_ui::theme::Theme) {
+        let vars = crate::views::theme_vars(theme);
+        let mut kept = lock(&self.shared.theme);
+        if *kept == vars {
+            return;
+        }
+        kept.clone_from(&vars);
+        drop(kept);
+        for link in lock(&self.shared.links).iter() {
+            link.send(json!({"t":"theme","theme":vars}));
+        }
+    }
+
     pub fn connections(&self) -> Vec<Connection> {
         self.shared.connections()
     }
@@ -293,8 +385,12 @@ impl PhoneServer {
             return;
         }
         for link in lock(&self.shared.links).iter() {
-            link.send(json!({"t":"bye","reason":"Phone mode was turned off on the PC."}));
-            link.closed.store(true, Ordering::SeqCst);
+            link.close(json!({"t":"bye","reason":"Phone mode was turned off on the PC."}));
+        }
+        self.shared.nudge();
+        // The accepting threads wait for a phone: one last visit ends them.
+        for address in &self.addresses {
+            let _ = TcpStream::connect_timeout(address, Duration::from_millis(300));
         }
     }
 }
@@ -322,8 +418,7 @@ fn broadcast_input_state(shared: &Shared) {
 
 fn close_device(shared: &Shared, device_id: &str, reason: &str) {
     for link in lock(&shared.links).iter().filter(|l| l.device_id == device_id) {
-        link.send(json!({"t":"bye","reason":reason,"forget":true}));
-        link.closed.store(true, Ordering::SeqCst);
+        link.close(json!({"t":"bye","reason":reason,"forget":true}));
     }
     lock(&shared.syncs).retain(|_, s| lock(&s.session).link.device_id != device_id);
 }
@@ -346,9 +441,6 @@ fn bind_all(ips: &[Ipv4Addr], port: u16) -> io::Result<Vec<TcpListener>> {
                         out.push(more);
                     }
                 }
-                for l in &out {
-                    l.set_nonblocking(true)?;
-                }
                 return Ok(out);
             }
             Err(err) => last_err = Some(err),
@@ -361,6 +453,9 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     while !shared.stopping.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, peer)) => {
+                if shared.stopping.load(Ordering::SeqCst) {
+                    return;
+                }
                 if !lan::peer_allowed(peer.ip(), shared.allow_loopback) {
                     continue;
                 }
@@ -369,21 +464,17 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
                     .name("bhippi-phone-conn".into())
                     .spawn(move || serve(stream, peer, shared));
             }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(80));
-            }
             Err(_) => std::thread::sleep(Duration::from_millis(200)),
         }
     }
 }
 
 fn serve(stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
-    let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
     let Ok(conn) = ServerConnection::new(shared.tls.clone()) else { return };
-    let mut reader = BufReader::new(StreamOwned::new(conn, stream));
+    let mut reader = BufReader::new(StreamOwned::new(conn, Socket::new(stream)));
     loop {
         if shared.stopping.load(Ordering::SeqCst) {
             return;
@@ -466,10 +557,9 @@ pub(crate) fn route(request: &Request, peer: IpAddr, shared: &Arc<Shared>) -> Re
     let method = request.method.as_str();
     let path = request.path.as_str();
     if method == "GET"
-        && let Some(asset) = assets::get(path)
+        && let Some(response) = assets::respond(request)
     {
-        return Response::new(200, asset.content_type, asset.body)
-            .with("Cache-Control", asset.cache);
+        return response;
     }
     match (method, path) {
         ("GET", "/api/ping") => Response::json(200, &json!({"ok":true,"pc":shared.pc_name})),
@@ -548,7 +638,7 @@ fn sync(request: &Request, peer: IpAddr, shared: &Arc<Shared>) -> Response {
             let (link, rx) = shared.new_link(&device, peer, sid.clone());
             shared.devices.touch(&device.id, &peer.to_string());
             let session = Session::new(link.clone(), shared.clone());
-            session.greet();
+            session.greet(&body);
             shared.add_link(link);
             let sync = Arc::new(SyncSession { session: Mutex::new(session), rx: Mutex::new(rx) });
             lock(&shared.syncs).insert(sid.clone(), sync.clone());
@@ -562,19 +652,34 @@ fn sync(request: &Request, peer: IpAddr, shared: &Arc<Shared>) -> Response {
             session.handle(msg);
         }
     }
-    let wait = if msgs.is_empty() { Duration::from_secs(20) } else { Duration::from_millis(0) };
     let mut events = Vec::new();
-    let rx = lock(&sync.rx);
-    if let Ok(first) = rx.recv_timeout(wait) {
-        events.push(first);
-    }
-    while let Ok(more) = rx.try_recv() {
-        events.push(more);
-        if events.len() >= 500 {
-            break;
+    // Answers go to the poll that is waiting already; only without one do
+    // they come back here. (Waiting for it here would hold up to 20 s.)
+    let rx = if msgs.is_empty() { Some(lock(&sync.rx)) } else { sync.rx.try_lock().ok() };
+    if let Some(rx) = rx {
+        let wait = if msgs.is_empty() { Duration::from_secs(20) } else { Duration::ZERO };
+        let mut next = rx.recv_timeout(wait).ok();
+        while let Some(out) = next {
+            events.extend(match out {
+                Out::Json(value) => Some(value),
+                Out::Picture(bytes) => {
+                    use base64::Engine as _;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    Some(json!({"t":"picture","b64":b64}))
+                }
+                Out::Readable => None,
+            });
+            next = if events.len() < 500 { rx.try_recv().ok() } else { None };
         }
     }
-    Response::json(200, &json!({"sid":sid,"events":events}))
+    lock(&sync.session).link.went(events.len());
+    let response = Response::json(200, &json!({"sid":sid,"events":events}));
+    match wire::gzip(&response.body, 5).filter(|_| request.accepts_gzip()) {
+        Some(packed) if response.body.len() > 900 => {
+            Response::new(200, response.content_type, packed).with("Content-Encoding", "gzip")
+        }
+        _ => response,
+    }
 }
 
 fn ws_quiet(err: &tungstenite::Error) -> bool {
@@ -586,16 +691,18 @@ fn websocket(stream: Tls, peer: IpAddr, shared: &Arc<Shared>) {
     let config =
         WebSocketConfig::default().max_message_size(Some(1 << 20)).max_frame_size(Some(1 << 20));
     let mut ws = WebSocket::from_raw_socket(stream, Role::Server, Some(config));
-    let _ = ws.get_ref().sock.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = ws.get_ref().sock.tcp.set_read_timeout(Some(Duration::from_secs(10)));
     // The token comes in the first message, never in the URL.
-    let device = match ws.read() {
+    let hello = match ws.read() {
         Ok(Message::Text(text)) => serde_json::from_str::<Value>(&text)
             .ok()
-            .filter(|v| v.get("t").and_then(Value::as_str) == Some("hello"))
-            .and_then(|v| v.get("token").and_then(Value::as_str).map(str::to_string))
-            .and_then(|token| shared.devices.check(&token)),
+            .filter(|v| v.get("t").and_then(Value::as_str) == Some("hello")),
         _ => None,
-    };
+    }
+    .unwrap_or_default();
+    let device =
+        hello.get("token").and_then(Value::as_str).and_then(|token| shared.devices.check(token));
+    let packs = hello.get("z").and_then(Value::as_bool).unwrap_or(false);
     let Some(device) = device else {
         let _ = ws.send(Message::text(
             json!({"t":"bye","reason":"This phone is not paired.","forget":true}).to_string(),
@@ -608,89 +715,114 @@ fn websocket(stream: Tls, peer: IpAddr, shared: &Arc<Shared>) {
     let (link, rx) = shared.new_link(&device, peer, String::new());
     let mut session = Session::new(link.clone(), shared.clone());
     shared.add_link(link.clone());
-    session.greet();
-    let _ = ws.get_ref().sock.set_read_timeout(Some(Duration::from_millis(20)));
-    let mut last_heard = Instant::now();
-    'conn: loop {
-        if link.closed.load(Ordering::SeqCst) || shared.stopping.load(Ordering::SeqCst) {
-            while let Ok(value) = rx.try_recv() {
-                let _ = ws.send(Message::text(value.to_string()));
-            }
-            let _ = ws.close(None);
-            let _ = ws.flush();
-            break;
-        }
-        // Read everything that is there.
-        loop {
-            match ws.read() {
-                Ok(Message::Text(text)) => {
-                    last_heard = Instant::now();
-                    if let Ok(msg) = serde_json::from_str::<Value>(&text) {
-                        session.handle(&msg);
-                    }
-                }
-                Ok(Message::Close(_)) => break 'conn,
-                Ok(_) => last_heard = Instant::now(),
-                Err(err) if ws_quiet(&err) => break,
-                Err(_) => break 'conn,
-            }
-        }
-        while let Ok(value) = rx.try_recv() {
-            if ws.write(Message::text(value.to_string())).is_err() {
-                break 'conn;
-            }
-        }
-        match ws.flush() {
-            Ok(()) => {}
-            Err(err) if ws_quiet(&err) => {}
-            Err(_) => break,
-        }
-        // The phone pings every 15 s; a silent phone is gone.
-        if last_heard.elapsed() > Duration::from_secs(60) {
-            break;
-        }
+    session.greet(&hello);
+    // From here on this thread sleeps until the phone or Bhippi has
+    // something to say. What came with the hello is read first.
+    if ws.get_mut().sock.watch(link.out.clone()).is_ok() {
+        let _ = link.out.send(Out::Readable);
+        talk(&mut ws, &mut session, &link, &rx, shared, packs);
     }
     session.close();
     shared.drop_link(link.id);
+}
+
+/// A phone's conversation, until it goes or is sent away.
+fn talk(
+    ws: &mut WebSocket<Tls>,
+    session: &mut Session,
+    link: &Link,
+    rx: &Receiver<Out>,
+    shared: &Shared,
+    packs: bool,
+) {
+    let mut last_heard = Instant::now();
+    loop {
+        let mut next = match rx.recv_timeout(Duration::from_secs(15)) {
+            Ok(out) => Some(out),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        while let Some(out) = next {
+            let sent = match out {
+                Out::Readable => loop {
+                    match ws.read() {
+                        Ok(Message::Text(text)) => {
+                            last_heard = Instant::now();
+                            if let Ok(msg) = serde_json::from_str::<Value>(&text) {
+                                session.handle(&msg);
+                            }
+                        }
+                        Ok(Message::Close(_)) => return,
+                        Ok(_) => last_heard = Instant::now(),
+                        Err(err) if ws_quiet(&err) => break Ok(()),
+                        Err(_) => return,
+                    }
+                },
+                Out::Json(value) => {
+                    link.went(1);
+                    ws.write(match wire::encode(&value, packs) {
+                        Wire::Text(text) => Message::text(text),
+                        Wire::Binary(bytes) => Message::binary(bytes),
+                    })
+                }
+                Out::Picture(bytes) => ws.write(Message::binary(bytes)),
+            };
+            if sent.is_err() {
+                return;
+            }
+            next = rx.try_recv().ok();
+        }
+        if ws.flush().is_err_and(|err| !ws_quiet(&err)) {
+            return;
+        }
+        if link.closed.load(Ordering::SeqCst) || shared.stopping.load(Ordering::SeqCst) {
+            let _ = ws.close(None);
+            let _ = ws.flush();
+            return;
+        }
+        // The phone pings every 15 s; a silent phone is gone.
+        if last_heard.elapsed() > Duration::from_secs(60) {
+            return;
+        }
+    }
 }
 
 /// Feeds the core's updates to the sessions and tells phones what is stale.
 fn hub_loop(taps: Receiver<Tap>, shared: Arc<Shared>) {
     let mut pending_seen: Vec<String> = Vec::new();
     let mut last_housekeeping = Instant::now();
+    // When a phone has something waiting to be told.
+    let mut due: Option<Instant> = None;
     loop {
+        let wait = due.map_or(Duration::from_secs(1), |at| {
+            at.saturating_duration_since(Instant::now()).min(Duration::from_secs(1))
+        });
+        let mut next = match taps.recv_timeout(wait) {
+            Ok(tap) => Some(tap),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         if shared.stopping.load(Ordering::SeqCst) {
-            break;
+            return;
         }
-        match taps.recv_timeout(Duration::from_millis(120)) {
-            Ok(tap) => {
-                let links: Vec<Arc<Link>> = lock(&shared.links).clone();
-                for link in &links {
-                    match &tap {
-                        Tap::Update(update) => link.on_update(update, &shared),
-                        Tap::Changed => link.on_changed(),
-                    }
-                }
-                // Drain a burst before flushing.
-                while let Ok(tap) = taps.try_recv() {
+        let links: Vec<Arc<Link>> = lock(&shared.links).clone();
+        // A burst is taken in as a whole before anything is sent.
+        while let Some(tap) = next {
+            match &tap {
+                Tap::Update(update) => {
+                    let number = lock(&shared.taps).note(update);
+                    shared.host.note(update);
                     for link in &links {
-                        match &tap {
-                            Tap::Update(update) => link.on_update(update, &shared),
-                            Tap::Changed => link.on_changed(),
-                        }
+                        link.on_update(update, number, &shared);
                     }
                 }
+                Tap::Changed => links.iter().for_each(|link| link.on_changed()),
+                Tap::Nudge => {}
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                // The app is gone (or the tap was never wired): keep serving.
-                std::thread::sleep(Duration::from_millis(120));
-            }
+            next = taps.try_recv().ok();
         }
         let now = Instant::now();
-        for link in lock(&shared.links).iter() {
-            link.flush(now);
-        }
+        due = links.iter().filter_map(|link| link.flush(now, &shared)).min();
         if now.duration_since(last_housekeeping) >= Duration::from_secs(1) {
             last_housekeeping = now;
             // Long-poll sessions nobody polls any more.

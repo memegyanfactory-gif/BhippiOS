@@ -1790,6 +1790,31 @@ Use a saved scene with two overlapping meshes, a platform under a rotated parent
 - [x] **G4.11 Follow changes on disk.** Added 2026-12-16 while checking G5.5a: the pane read the project only when it was opened, so an agent's edits did not show. Stopped, it reads changed files again within about two seconds and keeps undo and the selection. Running, changed scripts are swapped in with their state, and the rest waits for Stop.
   Evidence (Windows, 2026-12-16): `files_changed_by_someone_else_are_read_again` (own edits are no news, broken files leave the last good scene, a running game is left alone). In the smoke window a character written to the scene file from outside appeared in the picture and the tree with the old selection kept. The check reads file times once a second away from the interface, and only while a game is open.
 
+Added 2026-12-17 at the owner's request: the editor should feel like Maya, look like an engine, and show what was made. Behaviour follows `docs/research/maya-controls.md`.
+
+- [ ] **G4.12 What was made shows up.** A game made in a project opens in the Game pane, an app in the Mobile pane, and both when it is both, also when the game lies in a subfolder. A slow first picture is waited for.
+- [ ] **G4.13 Content browser.** One grid of everything with filter tags on top, search and folders, thumbnails for models and levels, double click to open, drag to place. Only rows on screen are laid out.
+  How it must work (checked 2026-12-17 against Epic's Content Browser and editor interface pages; panel folding beyond "Move to Sidebar" is our own choice as those pages do not cover it):
+  - [ ] Folders are a real tree: an arrow opens and closes each, a double click too; only the first level is open at the start; what is open is remembered. Left and Right fold with the keyboard.
+  - [ ] Choosing a folder shows its folders and its own files. **All content** shows everything at once. Tags or a search look through everything below the folder.
+  - [ ] Back, forward, up and a path whose parts can be clicked.
+  - [ ] The folder tree can be resized and hidden. Tiles have a size slider (Ctrl+wheel too), or a plain list.
+  - [ ] Click chooses, Ctrl adds, Shift takes a range, arrow keys move, Enter opens, F2 renames, Delete removes.
+  - [ ] Right click: open, edit shape, rename, duplicate, delete, new folder, copy path, show in the file manager. A rename also changes the files that name it. What is still used is not deleted; the panel says where it is used. Deleted files are kept in `.bhippi/removed`; undo brings them back.
+- [ ] **G4.14 Engine editor layout.** With room, the pane has a top bar, scene and details at the right and a dock with Content, Library, Console, Plan and Stats. Ctrl+Space or the button fills the window.
+  - [ ] Every edge can be dragged: view and right side, scene and details, view and dock, folders and grid. The 3D view always keeps the most room. A double click on an edge gives the normal size back.
+  - [ ] Every panel folds. The dock leaves its row of tabs, the right side a slim strip with its two icons, Scene and Details each fold to their title. Dragging an edge almost shut folds it.
+  - [ ] **F11** leaves only the 3D view with its tools; again brings the panels back.
+  - [x] **Ctrl+Space** fills the window with the panel under the pointer, whichever panel has the keyboard, and again brings the others back. **Tab** and **Shift+Tab** go to the next and previous chat; text and files not sent yet wait in the chat they belong to.
+    Evidence (Windows, 2026-12-17): the smoke run's `switching` check presses the real keys with the pointer over each panel in view (it found that a filled Browser could not be left by the keyboard; fixed). Tests `the_panel_under_the_pointer_is_found`, `tab_goes_round_the_chats`. Game and chat filled were looked at with `BHIPPI_SMOKE_KEYS=ctrl-space`.
+  - [ ] Sizes and folds are remembered across restarts.
+- [ ] **G4.15 Four views and shading.** Top, perspective, front and side in one picture; Space makes the one under the pointer large. Wireframe, solid, textured, lit and X-ray by view, wireframe on shaded, grid.
+- [ ] **G4.16 Maya keys and manipulators.** Q W E R, F A, 4 to 8, X V C J held, G, + and -, Alt with the mouse buttons, marquee with Shift and Ctrl. Move, rotate and scale look as in Maya, light up and turn yellow in use.
+- [ ] **G4.17 Drag objects directly.** An object follows the pointer along what the view shows, onto the grid, a vertex or a surface when asked. One undo step; Esc puts it back.
+- [ ] **G4.18 Marking menus.** Shift and the right button create or edit, Ctrl selects, a right tap acts on the object, held Space chooses views. The places round the pointer stay the same.
+- [ ] **G4.19 Model editor.** Rectangle selection through the model, shading modes, four views, the same manipulators, keys and menus; the view turns only with Alt. Commands work on many vertices, edges or faces.
+- [ ] **G4.20 The viewport on the phone.** Phone mode shows the Game pane's picture live and can look around, play and stop.
+
 Exit gate: a user changes a HUD label, moves a platform and swaps a mesh without chat or files.
 
 ### 17.6 G5 — Characters and effects
@@ -2244,6 +2269,7 @@ With `PATH_ONLY=1` the original water estimator gives 0.3009 pixel RMS and 0.038
 ## 21. Change log
 | Date | Change | Approved by |
 |---|---|---|
+| 2026-12-17 | Added G4.12 to G4.20 (content browser, engine layout, Maya-like views, keys, manipulators and menus, direct dragging, model editor, phone viewport). Exit gate unchanged. | owner in chat ("keybinding should be like in maya", "it should have same 4 views like in maya") |
 | 2026-12-16 | Added G4.11 (the Game pane follows changes on disk), a gap found while checking G5.5a. Exit gate unchanged. | owner in chat ("complete the full g thing") |
 | 2026-12-16 | Proposed detail and thirteen acceptance checks for §17.6 G5. Tasks and exit gate unchanged. | owner in chat ("continue") |
 | 2026-12-16 | Expanded §17.5 G4 from ten outline items into ten proposed tasks and eleven acceptance checks. Exit gate unchanged. | owner in chat |
@@ -2295,3 +2321,17 @@ Owner-requested addition to G4. Preserve existing projects, shortcuts, 2D templa
 - [x] Build an original lighthouse island in Bhippi's game format. Keep the geometry, materials, lights, lens and camera shared with a Blender CPU comparison. Include a reproducible scene generator and the project. Regenerated all 1,504 entities and four props under target/IslandCheck and compared SHA-256 hashes against tools/coast/Beacon.
 - [x] Extend the existing Rust reference path tracer for rectangular stills. Expose real-time and offline modes through one command, deterministic sampling, bounded worker count, PNG output and a camera test. Keep the square bake reference unchanged. Passed wide_film_preserves_the_square_camera_and_repeats. Two 1200 by 800 renders at 64 spp matched byte for byte.
 - [x] Inspect the real-time, path-traced and Cycles views. Record settings, measured times and visible limitations. This is a preview of the CPU route, not completion of RT0-RT7 or evidence of general superiority over Cycles. See tools/coast/Beacon-Reach.png and tools/coast/README.md. Viewport 2.264 s, path 35.299 s, Cycles 60.901 s.
+
+### Beacon Reach surface and lighting benchmark (2026-12-17)
+
+- [x] Verified via shaft_stops_at_opaque_foreground_and_fades_off_axis and tools/coast/Beacon-Dusk.png. Test smooth vertex shading with geometric offsets, procedural stone and ocean displacement maps, and spot shafts in the still renderer. Retain the original probe bake path.
+- [x] Both basalt.glb and swell.glb passed asset_inspect. Use the model and paint tools to produce textured cliffs, reflective water and a dusk lighthouse test. Provide Eevee Plus and Bhippi Renderer aliases alongside the original CLI modes.
+- [x] See tools/coast/README.md, Dusk benchmark. Inspect matching frames and record separate CPU and viewport timings, settings, and limitations against Blender Cycles.
+
+- [x] Tests empty_grid_moves_without_selection_and_returns_to_authored_view and empty_space_navigation_works_without_a_selection. Verify editor-only free flight and wheel navigation over empty 3D space, preserving scene cameras and play inputs.
+- [ ] Investigate optional CUDA and OptiX transports and verify availability without changing power limits. Keep CPU fallback explicit.
+
+  - RT0.3 partial. Standalone spikes/render/examples/cuda.rs --tiny detected one RTX 3080 and compared a 256 by 256 orthographic sphere against CPU. All 65,536 pixels agreed within 1e-6. No old or absent driver test yet.
+  - BLOCKED: Full-scene GPU timing requires RT0.7 power validation. The standalone CUDA sample does not implement scene traversal. OptiX integration awaits U14 because the published NVIDIA header carries LicenseRef-NvidiaProprietary (https://github.com/NVIDIA/optix-dev/blob/main/include/optix.h). No NVIDIA SDK code is bundled.
+
+- [x] Verified in the running pane-game-daylight smoke window with two wheel notches each way and a right drag from (958,430) to (1040,498). The smoke report recorded zero failures. Flight speed 18 m/s and Shift 54 m/s are code settings, not manual keyboard measurements. Speed up navigation in empty space. Increase fly, pan, turn and wheel sensitivity, add hold-Shift boost and draw once for queued navigation while preserving following edits. Match the new default in fresh Daylight previews.

@@ -1,7 +1,11 @@
 // Bhippi phone app: keeps the app shell for a quick start. The API and the
 // socket are never cached; nothing about your chats is stored here.
-const SHELL = "bhippi-shell-v1";
-const FILES = ["/", "/app.js", "/app.css", "/pcm-worklet.js", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
+//
+// The shell is named by its version, which the PC writes in. The kept page
+// opens at once; when the PC has another one the page hears so when it
+// connects, drops this and loads again.
+const SHELL = "bhippi-shell-__VERSION__";
+const FILES = ["/", "/app.js?v=__VERSION__", "/app.css?v=__VERSION__", "/pcm-worklet.js", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -18,15 +22,8 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.pathname.startsWith("/api") || url.pathname === "/ws") return;
-  // Network first: the PC has the newest app; the cache covers a slow start.
-  e.respondWith(
-    fetch(e.request)
-      .then((res) => {
-        const copy = res.clone();
-        caches.open(SHELL).then((c) => c.put(e.request, copy));
-        return res;
-      })
-      .catch(() => caches.match(e.request)),
-  );
+  if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  const known = e.request.mode === "navigate" ? url.pathname === "/" && "/" : FILES.includes(url.pathname + url.search) && e.request;
+  if (!known) return;
+  e.respondWith(caches.match(known).then((kept) => kept || fetch(e.request)));
 });

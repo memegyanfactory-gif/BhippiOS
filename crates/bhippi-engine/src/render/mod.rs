@@ -14,13 +14,21 @@
 //! Missing files are reported once each in [`GameRenderer::errors`].
 
 pub mod components;
+mod editor;
+mod gather;
+mod geometry;
 pub mod math;
+mod outline;
 pub mod probes;
 mod selection;
 pub mod shapes;
-pub use selection::Selection;
+mod stages;
+mod studio;
+pub mod views;
+use gather::{Draw, Group, Scene};
+pub use selection::{Selection, Shot};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use wgpu::util::DeviceExt as _;
@@ -31,7 +39,10 @@ pub use components::{
     register,
 };
 use math::{M4, V3};
+use studio::{Layouts, Mark, Studio};
+use views::Eye;
 
+use crate::control::{Shading, ViewKind, ViewState};
 use crate::files::kinds::UiKind;
 use crate::hud::Placed;
 use crate::particles;
@@ -41,6 +52,8 @@ use crate::world::{Entity, World};
 
 pub const MAX_LIGHTS: usize = 16;
 pub const CASCADES: usize = 3;
+/// The bits of a number in the draw order that say how edges are coloured.
+const CLASS: u32 = 29;
 /// Each cascade's shadow map, in texels a side.
 pub const SHADOW_SIZE: u32 = 2048;
 /// Shadows reach this far from the camera (metres).
@@ -89,6 +102,31 @@ struct FrameU {
     grid_min: [f32; 4],
     /// Its size; w how far off a surface its light is read.
     grid_size: [f32; 4],
+    /// For the editor's shading: 1 in a flat view, how much nearer edges
+    /// are there, the axis the grid stands across.
+    studio: [f32; 4],
+}
+
+/// How one picture is drawn.
+struct Look<'a> {
+    size: (u32, u32),
+    eye: Eye,
+    state: ViewState,
+    /// With what only the editor shows.
+    editor: bool,
+    /// IDs under the pixels are asked for (the editor).
+    pick: bool,
+    /// The picture itself; without it only IDs and depths.
+    colour: bool,
+    depth: bool,
+    hide: &'a HashSet<Entity>,
+    /// The scene is as it was for the last picture.
+    keep: bool,
+    /// Draw the outline of what is selected into the picture, for those
+    /// without IDs.
+    outline: Option<[f32; 3]>,
+    /// What is selected; true for the lead's.
+    chosen: &'a HashMap<crate::world::StableId, bool>,
 }
 
 /// A baked light grid on the GPU.
@@ -109,7 +147,8 @@ struct ObjectU {
     color: [f32; 4],
     material: [f32; 4],
     emissive: [f32; 4],
-    /// x: where its bones start in the palette.
+    /// Where its bones start in the palette, its number in the ID picture,
+    /// and how its edges are coloured.
     skin: [u32; 4],
 }
 
@@ -160,6 +199,12 @@ struct Part {
     indices: wgpu::Buffer,
     count: u32,
     material: Option<usize>,
+    /// Around its vertices.
+    bounds: views::Bounds,
+    /// Its vertices and triangles, once something asked for them.
+    numbers: Option<geometry::Numbers>,
+    /// Its edges as lines, and how many indices, once a view showed them.
+    edges: Option<(wgpu::Buffer, u32)>,
 }
 
 struct GpuMaterial {
@@ -265,6 +310,8 @@ struct PickTarget {
 
 struct Targets {
     pick: Option<PickTarget>,
+    /// For the outline the GPU draws.
+    mask: Option<outline::Mask>,
     size: (u32, u32),
     msaa: wgpu::TextureView,
     depth: wgpu::TextureView,
@@ -307,7 +354,15 @@ pub struct GameRenderer {
     frame_group: wgpu::BindGroup,
     object_layout: wgpu::BindGroupLayout,
     dynamic_layout_vertex: wgpu::BindGroupLayout,
-    objects: Dynamic,
+    /// What every mesh drawn needs. Those alike and next to each other in
+    /// `order` are drawn as one.
+    objects: wgpu::Buffer,
+    /// Which of them are drawn, one after the other, for this camera.
+    order: wgpu::Buffer,
+    objects_group: wgpu::BindGroup,
+    /// What the last picture was made of. Holds while only cameras and the
+    /// selection change.
+    scene: Option<Scene>,
     cascade_views: Dynamic,
     quad_views: Dynamic,
     tex_layout: wgpu::BindGroupLayout,
@@ -332,13 +387,19 @@ pub struct GameRenderer {
     no_grid: wgpu::BindGroup,
     grids: HashMap<String, Option<GpuGrid>>,
     project: PathBuf,
-    targets: Option<Targets>,
+    /// For the last few picture sizes: the editor's views differ by a pixel.
+    targets: Vec<Targets>,
+    layouts: Layouts,
+    studio: Option<Studio>,
+    outliner: Option<outline::Outliner>,
     /// HUD text: the font, its glyph atlas and the atlas on the GPU.
     text: TextEngine,
     atlas: GlyphAtlas,
     atlas_group: Option<wgpu::BindGroup>,
     /// Problems (missing or unreadable files), each once.
     pub errors: Vec<String>,
+    /// Where the time goes, when someone asks.
+    pub stages: stages::Stages,
 }
 
 /// Room for `count` bone matrices.
@@ -351,30 +412,62 @@ fn palette_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     })
 }
 
-/// The bind group of a buffer read with dynamic offsets, with a second
-/// buffer beside it when the layout has one.
+/// Room for `count` meshes to draw.
+fn objects_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("game objects"),
+        size: (count * std::mem::size_of::<ObjectU>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Room for `count` numbers of meshes to draw.
+fn order_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("game draw order"),
+        size: (count * 4) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn objects_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    objects: &wgpu::Buffer,
+    palette: &wgpu::Buffer,
+    order: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("game objects"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: objects.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: palette.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 2, resource: order.as_entire_binding() },
+        ],
+    })
+}
+
+/// The bind group of a buffer read with dynamic offsets.
 fn dynamic_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
     size: u64,
-    extra: Option<&wgpu::Buffer>,
 ) -> wgpu::BindGroup {
-    let one = wgpu::BindGroupEntry {
-        binding: 0,
-        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-            buffer,
-            offset: 0,
-            size: wgpu::BufferSize::new(size),
-        }),
-    };
-    let beside =
-        extra.map(|b| wgpu::BindGroupEntry { binding: 1, resource: b.as_entire_binding() });
-    let entries: Vec<_> = std::iter::once(one).chain(beside).collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("game dynamic"),
         layout,
-        entries: &entries,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(size),
+            }),
+        }],
     })
 }
 
@@ -394,8 +487,17 @@ fn vertex_buffer(
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("game vertices"),
         contents: bytemuck::cast_slice(&vertices),
-        usage: wgpu::BufferUsages::VERTEX,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
     })
+}
+
+/// The middle and radius of a ball around a box of a mesh that stands as `m`.
+fn round([lo, hi]: views::Bounds, m: &M4) -> (V3, f32) {
+    let half = math::scale(math::sub(hi, lo), 0.5);
+    let long = |c: [f32; 4]| math::dot([c[0], c[1], c[2]], [c[0], c[1], c[2]]).sqrt();
+    // The furthest corner, wherever the axes point.
+    let radius = (0..3).map(|i| long(m[i]) * half[i]).sum::<f32>();
+    (math::point(m, math::add(lo, half)), radius * 1.001)
 }
 
 fn round_up(n: u64, to: u64) -> u64 {
@@ -420,6 +522,8 @@ impl GameRenderer {
         .map_err(|e| format!("No graphics adapter: {e}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: adapter.limits(),
+            // For the benches only.
+            required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             ..Default::default()
         }))
         .map_err(|e| format!("The graphics device could not start: {e}"))?;
@@ -474,8 +578,13 @@ impl GameRenderer {
                 binding: 0,
                 visibility,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
+                    // Objects with their bones are read by number.
+                    ty: if with_bones {
+                        wgpu::BufferBindingType::Storage { read_only: true }
+                    } else {
+                        wgpu::BufferBindingType::Uniform
+                    },
+                    has_dynamic_offset: !with_bones,
                     min_binding_size: None,
                 },
                 count: None,
@@ -490,10 +599,11 @@ impl GameRenderer {
                 },
                 count: None,
             };
-            let both = [uniform, bones];
+            let order = wgpu::BindGroupLayoutEntry { binding: 2, ..bones };
+            let all = [uniform, bones, order];
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(label),
-                entries: if with_bones { &both } else { &both[..1] },
+                entries: if with_bones { &all } else { &all[..1] },
             })
         };
         let object_layout = dynamic_layout("game object", vf, true);
@@ -850,11 +960,7 @@ impl GameRenderer {
         );
         let palette = palette_buffer(&device, 64);
 
-        let make_dynamic = |label,
-                            layout: &wgpu::BindGroupLayout,
-                            size: u64,
-                            capacity: u64,
-                            extra: Option<&wgpu::Buffer>| {
+        let make_dynamic = |label, layout: &wgpu::BindGroupLayout, size: u64, capacity: u64| {
             let stride = round_up(size, align);
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -862,19 +968,15 @@ impl GameRenderer {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let group = dynamic_group(&device, layout, &buffer, size, extra);
+            let group = dynamic_group(&device, layout, &buffer, size);
             Dynamic { buffer, group, stride, capacity, size }
         };
-        let objects = make_dynamic(
-            "game objects",
-            &object_layout,
-            std::mem::size_of::<ObjectU>() as u64,
-            256,
-            Some(&palette),
-        );
+        let objects = objects_buffer(&device, 256);
+        let order = order_buffer(&device, 256);
+        let objects_group = objects_group(&device, &object_layout, &objects, &palette, &order);
         let cascade_views =
-            make_dynamic("game cascade views", &dynamic_layout_vertex, 64, CASCADES as u64, None);
-        let quad_views = make_dynamic("game quad views", &dynamic_layout_vertex, 64, 2, None);
+            make_dynamic("game cascade views", &dynamic_layout_vertex, 64, CASCADES as u64);
+        let quad_views = make_dynamic("game quad views", &dynamic_layout_vertex, 64, 2);
 
         let mut r = Self {
             white: Self::texture_group(&device, &queue, &tex_layout, &linear, 1, 1, &[255; 4]),
@@ -901,6 +1003,9 @@ impl GameRenderer {
             object_layout,
             dynamic_layout_vertex,
             objects,
+            order,
+            objects_group,
+            scene: None,
             cascade_views,
             quad_views,
             tex_layout,
@@ -927,21 +1032,19 @@ impl GameRenderer {
             models: HashMap::new(),
             images: HashMap::new(),
             project: project.to_path_buf(),
-            targets: None,
+            targets: Vec::new(),
+            layouts: Layouts { mesh: mesh_layout, sky: sky_layout, quad: quad_layout },
+            studio: None,
+            outliner: None,
             text: TextEngine::default(),
             atlas: GlyphAtlas::new(ATLAS_SIZE),
             atlas_group: None,
+            stages: Default::default(),
             errors: Vec::new(),
         };
-        for p in [
-            Primitive::Cube,
-            Primitive::Sphere,
-            Primitive::Plane,
-            Primitive::Cylinder,
-            Primitive::Capsule,
-        ] {
+        for p in Primitive::ALL {
             let s = shapes::build(p);
-            let part = r.part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
+            let part = r.new_part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
             r.shapes.insert(p, GpuModel { rig: None, parts: vec![part], materials: vec![] });
         }
         Ok(r)
@@ -990,7 +1093,7 @@ impl GameRenderer {
         })
     }
 
-    fn part(
+    fn new_part(
         &self,
         positions: &[[f32; 3]],
         normals: &[[f32; 3]],
@@ -1002,10 +1105,21 @@ impl GameRenderer {
         let indices_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("game indices"),
             contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_SRC,
         });
+        let bounds = positions.iter().fold(None, |b, p| views::join(b, [*p, *p]));
+        let bounds = bounds.unwrap_or_default();
         let count = indices.len() as u32;
-        Part { moving: None, vertices, indices: indices_buf, count, material }
+        Part {
+            moving: None,
+            vertices,
+            indices: indices_buf,
+            count,
+            material,
+            bounds,
+            numbers: None,
+            edges: None,
+        }
     }
 
     /// What lets a mesh of a moving model move: its skin and blend shapes.
@@ -1134,7 +1248,7 @@ impl GameRenderer {
                     .into_iter()
                     .filter(|mesh| !mesh.indices.is_empty())
                     .map(|mesh| {
-                        let mut part = self.part(
+                        let mut part = self.new_part(
                             &mesh.positions,
                             &mesh.normals,
                             &mesh.uvs,
@@ -1185,11 +1299,17 @@ impl GameRenderer {
         self.images.get(file).and_then(|i| i.as_ref().map(|i| i.size))
     }
 
-    fn targets(&mut self, w: u32, h: u32) -> &Targets {
-        if self
-            .targets
-            .as_ref()
-            .is_none_or(|t| t.size != (w, h) || t.pick.is_some() != self.selection.is_some())
+    /// The place in `targets` of those for this size.
+    fn target(&mut self, w: u32, h: u32, picking: bool) -> usize {
+        let found =
+            self.targets.iter().position(|t| t.size == (w, h) && t.pick.is_some() == picking);
+        if let Some(i) = found {
+            return i;
+        }
+        // Views of one layout have at most four sizes; older ones go.
+        if self.targets.len() >= if picking { 4 } else { 1 } {
+            self.targets.remove(0);
+        }
         {
             let make = |samples, format, usage| {
                 self.device.create_texture(&wgpu::TextureDescriptor {
@@ -1219,7 +1339,7 @@ impl GameRenderer {
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             });
-            let pick = self.selection.as_ref().map(|_| {
+            let pick = picking.then(|| {
                 let texture = make(
                     1,
                     wgpu::TextureFormat::R32Uint,
@@ -1249,8 +1369,9 @@ impl GameRenderer {
                     }),
                 }
             });
-            self.targets = Some(Targets {
+            self.targets.push(Targets {
                 pick,
+                mask: None,
                 size: (w, h),
                 msaa: msaa.create_view(&Default::default()),
                 depth: depth.create_view(&Default::default()),
@@ -1259,7 +1380,7 @@ impl GameRenderer {
                 row,
             });
         }
-        self.targets.as_ref().expect("just made")
+        self.targets.len() - 1
     }
 
     /// Writes `items` into a dynamic buffer, growing it when needed.
@@ -1269,7 +1390,6 @@ impl GameRenderer {
         layout: &wgpu::BindGroupLayout,
         d: &mut Dynamic,
         items: &[&[u8]],
-        extra: Option<&wgpu::Buffer>,
     ) {
         let needed = items.len() as u64;
         if needed > d.capacity {
@@ -1280,7 +1400,7 @@ impl GameRenderer {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            d.group = dynamic_group(device, layout, &d.buffer, d.size, extra);
+            d.group = dynamic_group(device, layout, &d.buffer, d.size);
             d.capacity = capacity;
         }
         let mut bytes = vec![0u8; (d.stride * needed.max(1)) as usize];
@@ -1291,7 +1411,8 @@ impl GameRenderer {
         queue.write_buffer(&d.buffer, 0, &bytes);
     }
 
-    /// Draws `world` at `width × height` with its particles and HUD.
+    /// Draws `world` at `width × height` with its particles and HUD: the
+    /// game's own picture, or the editor's views when there is a selection.
     pub fn render(
         &mut self,
         world: &World,
@@ -1300,51 +1421,111 @@ impl GameRenderer {
         width: u32,
         height: u32,
     ) -> Result<Frame, String> {
-        let (w, h) = (width.max(1), height.max(1));
+        let (width, height) = (width.max(1), height.max(1));
+        let mut bgra = vec![0; width as usize * height as usize * 4];
+        self.render_into(world, particles, hud, (width, height), &mut bgra)?;
+        Ok(Frame { width, height, bgra })
+    }
+
+    /// `render`, into `out`: exactly `width × height × 4` bytes. No picture
+    /// is ever made twice in memory.
+    pub fn render_into(
+        &mut self,
+        world: &World,
+        particles: &[particles::Sprite],
+        hud: &[Placed],
+        (w, h): (u32, u32),
+        out: &mut [u8],
+    ) -> Result<(), String> {
+        if w == 0 || h == 0 || out.len() != w as usize * h as usize * 4 {
+            return Err("The picture does not fit where it should go.".into());
+        }
+        if let Some(mut s) = self.selection.take() {
+            let drawn = self.render_views(&mut s, world, particles, hud, (w, h), out);
+            self.selection = Some(s);
+            return drawn;
+        }
+        let aspect = w as f32 / h as f32;
+        let (none, nothing) = (HashSet::new(), HashMap::new());
+        let look = Look {
+            size: (w, h),
+            eye: self.game_eye(world, aspect).0,
+            state: ViewState::default(),
+            editor: false,
+            pick: false,
+            colour: true,
+            depth: false,
+            hide: &none,
+            keep: false,
+            outline: None,
+            chosen: &nothing,
+        };
+        self.shoot(world, particles, hud, &look, Shot::default(), Some(out))?;
+        Ok(())
+    }
+
+    /// The game's own camera: its place, and the lens when it has one.
+    fn game_eye(&self, world: &World, aspect: f32) -> (Eye, M4, Camera) {
+        if let Some((e, cam)) = world.query::<Camera2d>().next() {
+            let m = world.world_matrix(e);
+            return (Eye::sprites(&m, cam.view_height, aspect), m, Camera::default());
+        }
+        let found = world.query::<Camera>().next().map(|(e, c)| (world.world_matrix(e), c.clone()));
+        let (m, cam) = found.unwrap_or_else(|| {
+            let m = math::invert(&math::look_to(
+                [0.0, 2.0, 6.0],
+                math::sub([0.0, 0.0, 0.0], [0.0, 2.0, 6.0]),
+                [0.0, 1.0, 0.0],
+            ));
+            (m, Camera::default())
+        });
+        (Eye::perspective(&m, &cam, aspect), m, cam)
+    }
+
+    /// Draws one picture of the world.
+    fn shoot(
+        &mut self,
+        world: &World,
+        particles: &[particles::Sprite],
+        hud: &[Placed],
+        look: &Look,
+        // The view's last picture: its memory is used again.
+        mut shot: Shot,
+        // Where the picture goes instead of into the shot.
+        out: Option<&mut [u8]>,
+    ) -> Result<Shot, String> {
+        self.stages.start();
+        let (w, h) = look.size;
         let aspect = w as f32 / h as f32;
         let two_d = world.query::<Camera2d>().next().map(|(e, c)| (e, c.clone()));
+        let shading = look.state.shading;
+        // The game's lights, or the editor's studio.
+        let lit = shading == Shading::Lit;
+        let flat = look.eye.flat && two_d.is_none();
 
         // ---- camera ----
-        let (view, proj, cam_pos, near, far, fov) = if let Some((e, cam)) = &two_d {
-            let m = world.world_matrix(*e);
-            let (hh, hw) = (cam.view_height / 2.0, cam.view_height / 2.0 * aspect);
-            let view = math::look_to([m[3][0], m[3][1], 100.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]);
-            (
-                view,
-                math::ortho(-hw, hw, -hh, hh, 0.0, 200.0),
-                [m[3][0], m[3][1], 100.0],
-                0.0,
-                200.0,
-                0.0,
-            )
+        let Eye { near, far, fov, .. } = look.eye;
+        let (view, proj) = (look.eye.view(), look.eye.proj());
+        // Flat views look from very far away.
+        let cam_pos = if flat {
+            math::sub(look.eye.pos, math::scale(look.eye.forward, 10_000.0))
         } else {
-            let found =
-                world.query::<Camera>().next().map(|(e, c)| (world.world_matrix(e), c.clone()));
-            let (m, cam) = found.unwrap_or_else(|| {
-                let m = math::invert(&math::look_to(
-                    [0.0, 2.0, 6.0],
-                    math::sub([0.0, 0.0, 0.0], [0.0, 2.0, 6.0]),
-                    [0.0, 1.0, 0.0],
-                ));
-                (m, Camera::default())
-            });
-            let eye = [m[3][0], m[3][1], m[3][2]];
-            let forward = math::normalize([-m[2][0], -m[2][1], -m[2][2]]);
-            let up = math::normalize([m[1][0], m[1][1], m[1][2]]);
-            let view = math::look_to(eye, forward, up);
-            let fov = cam.fov.to_radians();
-            (view, math::perspective(fov, aspect, cam.near, cam.far), eye, cam.near, cam.far, fov)
+            look.eye.pos
         };
-        let proj = self.selection.as_ref().map_or(proj, |s| math::mul(&s.projection(), &proj));
         let view_proj = math::mul(&proj, &view);
-        let picking = self.selection.is_some();
-        let mut pick_ids = Vec::new();
-        let mut register = |e| {
+        let picking = look.pick;
+        // Remembers an entity and gives its number in the ID picture.
+        fn register(
+            ids: &mut Vec<Option<crate::world::StableId>>,
+            world: &World,
+            e: Entity,
+            picking: bool,
+        ) -> u32 {
             if picking {
-                pick_ids.push(world.stable_id(e));
+                ids.push(world.stable_id(e));
             }
-            pick_ids.len() as u32
-        };
+            ids.len() as u32
+        }
 
         // ---- lights ----
         let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
@@ -1357,7 +1538,7 @@ impl GameRenderer {
         let mut sun: Option<(V3, [f32; 3], bool)> = None;
         let mut lights = [GpuLight::zeroed(); MAX_LIGHTS];
         let mut count = 0usize;
-        if two_d.is_none() {
+        if two_d.is_none() && lit {
             let mut found: Vec<(Entity, Light)> =
                 world.query::<Light>().map(|(e, l)| (e, l.clone())).collect();
             found.sort_by_key(|(e, _)| world.stable_id(*e));
@@ -1376,7 +1557,7 @@ impl GameRenderer {
                 let rgb = l.color.map(|c| c * l.intensity);
                 match l.kind {
                     LightKind::Directional if sun.is_none() => {
-                        sun = Some((math::scale(fwd, -1.0), rgb, l.shadows))
+                        sun = Some((math::scale(fwd, -1.0), rgb, l.shadows && !flat && look.colour))
                     }
                     LightKind::Directional => {}
                     _ if count < MAX_LIGHTS => {
@@ -1461,7 +1642,7 @@ impl GameRenderer {
                 gnd[0],
                 gnd[1],
                 gnd[2],
-                if env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live {
+                if env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live && !flat {
                     env.haze_distance
                 } else {
                     0.0
@@ -1481,187 +1662,111 @@ impl GameRenderer {
                 (None, _) => [0.0; 4],
             },
             grid_size: grid.map_or([1.0; 4], |g| [g.size[0], g.size[1], g.size[2], g.lift]),
+            studio: [
+                if flat { 1.0 } else { 0.0 },
+                if flat { look.eye.half * 0.006 / (far - near) } else { 0.0 },
+                match look.eye.kind {
+                    ViewKind::Side => 0.0,
+                    ViewKind::Front => 2.0,
+                    ViewKind::Persp | ViewKind::Top => 1.0,
+                },
+                0.0,
+            ],
         };
         self.queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));
 
         // ---- meshes ----
-        struct Draw {
-            pick: u32,
-            model: Option<String>,
-            primitive: Option<Primitive>,
-            part: usize,
-            object: u32,
-            /// The model's material, for its maps.
-            material: Option<usize>,
-            blend: bool,
-            shadow: bool,
-            depth: f32,
-            /// Bent by its bones.
-            skinned: bool,
-            /// Blend shapes show: the entity's own copy of the part.
-            morphed: Option<(Entity, usize)>,
+        // Only the camera moved: what there is to draw is known.
+        let known = self.scene.take().filter(|_| look.keep);
+        let scene = match known {
+            Some(scene) => scene,
+            None => self.gather(world, two_d.is_some()),
+        };
+        let groups = &scene.groups;
+        let mut pick_ids = if picking { scene.ids.clone() } else { Vec::new() };
+        let mut draws: Vec<Draw> = Vec::with_capacity(scene.draws.len());
+        for d in scene.draws.iter().filter(|d| !look.hide.contains(&d.entity)) {
+            draws.push(Draw { depth: -math::point(&view, d.at)[2], ..*d });
         }
-        let mut object_data: Vec<ObjectU> = Vec::new();
-        let mut draws: Vec<Draw> = Vec::new();
-        let mut bones: Vec<M4> = Vec::new();
-        self.frames += 1;
-        if two_d.is_none() {
-            let mut meshes: Vec<(Entity, MeshRenderer)> =
-                world.query::<MeshRenderer>().map(|(e, m)| (e, m.clone())).collect();
-            meshes.sort_by_key(|(e, _)| world.stable_id(*e));
-            for (e, mr) in meshes {
-                if !mr.visible {
-                    continue;
-                }
-                let world_m = world.world_matrix(e);
-                let depth = -math::point(&view, [world_m[3][0], world_m[3][1], world_m[3][2]])[2];
-                if let Some(file) = mr.model.clone() {
-                    self.load_model(&file);
-                    let Some(Some(model)) = self.models.get(&file) else { continue };
-                    // The meshes stand in metres already (`Model::root` is
-                    // only for posing bones).
-                    let m = world_m;
-                    let normal = math::transpose(&math::invert(&m));
-                    // Without an animation a model stands as its file shows it.
-                    let pose = world
-                        .get::<crate::anim::Animation>(e)
-                        .zip(model.rig.as_ref())
-                        .map(|(a, rig)| crate::anim::pose(rig, Some(a)));
-                    for (i, part) in model.parts.iter().enumerate() {
-                        let moving = pose.as_ref().zip(part.moving.as_deref());
-                        let skin = moving.and_then(|(p, m)| Some((p, m.mesh.skin.as_ref()?)));
-                        let first = bones.len() as u32;
-                        if let Some((p, skin)) = skin {
-                            bones.extend(skin.bones.iter().zip(&skin.inverse_bind).map(
-                                |(&b, bind)| {
-                                    let at = p.bones.get(b).unwrap_or(&math::IDENTITY);
-                                    math::mul(at, bind)
-                                },
-                            ));
-                        }
-                        let morphed = moving.is_some_and(|(p, m)| {
-                            let known = self.morphed.get_mut(&(e, i));
-                            if let Some(known) = known.filter(|k| k.weights == p.shapes) {
-                                known.frame = self.frames;
-                                return true;
-                            }
-                            let Some((at, mut normals)) = posing::morph_mesh(&m.mesh, &p.shapes)
-                            else {
-                                return false;
-                            };
-                            if normals.len() != at.len() {
-                                normals = bhippi_formats::smooth_normals(&at, &m.mesh.indices);
-                            }
-                            let copy = Morphed {
-                                weights: p.shapes.clone(),
-                                vertices: vertex_buffer(&self.device, &at, &normals, &m.mesh.uvs),
-                                frame: self.frames,
-                            };
-                            self.morphed.insert((e, i), copy);
-                            true
-                        });
-                        let mat = part.material.and_then(|i| model.materials.get(i));
-                        let mut color = mat.map_or([0.8, 0.8, 0.8, 1.0], |m| m.color);
-                        if let Some(t) = mr.tint {
-                            let t = math::linear4(t);
-                            color = [
-                                color[0] * t[0],
-                                color[1] * t[1],
-                                color[2] * t[2],
-                                color[3] * t[3],
-                            ];
-                        }
-                        let textured = mat.is_some_and(|m| m.textured);
-                        object_data.push(ObjectU {
-                            model: m,
-                            normal,
-                            color,
-                            material: [
-                                mat.map_or(0.0, |m| m.metallic),
-                                mat.map_or(0.6, |m| m.roughness),
-                                if textured { 1.0 } else { 0.0 },
-                                mat.map_or(0.0, |m| m.bump),
-                            ],
-                            emissive: mat.map_or([0.0; 4], |m| {
-                                [m.emissive[0], m.emissive[1], m.emissive[2], 0.0]
-                            }),
-                            skin: [first, 0, 0, 0],
-                        });
-                        draws.push(Draw {
-                            pick: register(e),
-                            model: Some(file.clone()),
-                            primitive: None,
-                            part: i,
-                            object: object_data.len() as u32 - 1,
-                            material: part.material,
-                            blend: color[3] < 0.999,
-                            shadow: mr.cast_shadows,
-                            depth,
-                            skinned: skin.is_some(),
-                            morphed: morphed.then_some((e, i)),
-                        });
-                    }
-                } else if let Some(p) = mr.primitive {
-                    let s = &mr.surface;
-                    let color = math::linear4(s.color);
-                    object_data.push(ObjectU {
-                        model: world_m,
-                        normal: math::transpose(&math::invert(&world_m)),
-                        color,
-                        material: [s.metallic, s.roughness, 0.0, 0.0],
-                        emissive: [
-                            s.emissive[0],
-                            s.emissive[1],
-                            s.emissive[2],
-                            if mr.ground_grid && p == Primitive::Plane { 1. } else { 0. },
-                        ],
-                        skin: [0; 4],
-                    });
-                    draws.push(Draw {
-                        pick: register(e),
-                        model: None,
-                        primitive: Some(p),
-                        part: 0,
-                        object: object_data.len() as u32 - 1,
-                        material: None,
-                        blend: color[3] < 0.999,
-                        shadow: mr.cast_shadows,
-                        depth,
-                        skinned: false,
-                        morphed: None,
-                    });
-                }
-            }
+        self.stages.mark("walk");
+        // What lies beside the picture is not drawn; nor, in the editor's own
+        // shading, what is smaller than a pixel.
+        let sides = math::sides(&view_proj);
+        for d in &mut draws {
+            let Some((at, radius)) = d.round else { continue };
+            d.seen = sides.iter().all(|s| math::dot([s[0], s[1], s[2]], at) + s[3] > -radius)
+                && (lit || radius > look.eye.pixel(at, h) * 0.4);
         }
-        self.morphed.retain(|_, m| m.frame == self.frames);
-        if !bones.is_empty() {
-            let size = std::mem::size_of_val(bones.as_slice()) as u64;
-            if size > self.palette.size() {
-                self.palette = palette_buffer(&self.device, bones.len().next_power_of_two());
-                let o = &mut self.objects;
-                let palette = Some(&self.palette);
-                o.group =
-                    dynamic_group(&self.device, &self.object_layout, &o.buffer, o.size, palette);
-            }
-            self.queue.write_buffer(&self.palette, 0, bytemuck::cast_slice(&bones));
+        // How far away the nearest of each group is.
+        let mut nearest = vec![f32::MAX; groups.len()];
+        for d in draws.iter().filter(|d| d.seen) {
+            nearest[d.group] = nearest[d.group].min(d.depth);
         }
-        // Opaque front to back, then transparent back to front.
+        // Opaque first, alike ones together and the nearest of those first;
+        // then transparent back to front.
         draws.sort_by(|a, b| {
-            a.blend.cmp(&b.blend).then(if a.blend {
-                b.depth.total_cmp(&a.depth)
-            } else {
-                a.depth.total_cmp(&b.depth)
+            a.blend.cmp(&b.blend).then_with(|| {
+                if a.blend {
+                    return b.depth.total_cmp(&a.depth);
+                }
+                let near = nearest[a.group].total_cmp(&nearest[b.group]);
+                near.then(a.group.cmp(&b.group))
+                    .then(b.seen.cmp(&a.seen))
+                    .then(a.depth.total_cmp(&b.depth))
             })
         });
-        let object_bytes: Vec<&[u8]> = object_data.iter().map(bytemuck::bytes_of).collect();
-        Self::upload(
-            &self.device,
-            &self.queue,
-            &self.object_layout,
-            &mut self.objects,
-            &object_bytes,
-            Some(&self.palette),
-        );
+        let plain = match shading {
+            Shading::Wire => 0,
+            Shading::Xray => 4,
+            _ => 3,
+        };
+        // Each one's number, and how its edges are coloured.
+        let class = |d: &Draw| {
+            let id = scene.ids.get(d.object as usize).copied().flatten();
+            match id.and_then(|id| look.chosen.get(&id)) {
+                Some(true) => 1,
+                Some(false) => 2,
+                None => plain,
+            }
+        };
+        let order: Vec<u32> = draws.iter().map(|d| d.object | class(d) << CLASS).collect();
+        self.stages.mark("cull and sort");
+        if std::mem::size_of_val(order.as_slice()) as u64 > self.order.size() {
+            self.order = order_buffer(&self.device, order.len().next_power_of_two());
+            self.bind_objects();
+        }
+        if !order.is_empty() {
+            self.queue.write_buffer(&self.order, 0, bytemuck::cast_slice(&order));
+        }
+        // Meshes in a row that are drawn at once: those `wanted`, with up to
+        // `gap` others of their kind among them.
+        let rows = |wanted: &dyn Fn(usize) -> bool, gap: usize| -> Vec<std::ops::Range<u32>> {
+            let mut out: Vec<std::ops::Range<u32>> = Vec::new();
+            for i in (0..draws.len()).filter(|i| wanted(*i)) {
+                let d = &draws[i];
+                if let Some(row) = out.last_mut() {
+                    let first = &draws[row.start as usize];
+                    let like = first.group == d.group
+                        && first.blend == d.blend
+                        && first.skinned == d.skinned
+                        && first.morphed.is_none()
+                        && d.morphed.is_none();
+                    let between = i - row.end as usize;
+                    // Not over one that has its own shape or casts no shadow.
+                    let same = || {
+                        draws[row.end as usize..i].iter().all(|b| {
+                            b.morphed.is_none() && b.shadow == d.shadow && b.skinned == d.skinned
+                        })
+                    };
+                    if like && between <= gap && same() {
+                        row.end = i as u32 + 1;
+                        continue;
+                    }
+                }
+                out.push(i as u32..i as u32 + 1);
+            }
+            out
+        };
         let cascade_bytes: Vec<&[u8]> = cascades.iter().map(bytemuck::bytes_of).collect();
         Self::upload(
             &self.device,
@@ -1669,9 +1774,26 @@ impl GameRenderer {
             &self.dynamic_layout_vertex,
             &mut self.cascade_views,
             &cascade_bytes,
-            None,
         );
 
+        self.stages.mark("upload");
+        // ---- what only the editor shows ----
+        let studio_on = !lit || look.state.wire_over || look.state.grid || flat;
+        let wires = look.editor
+            && two_d.is_none()
+            && (look.state.wire_over || matches!(shading, Shading::Wire | Shading::Xray));
+        if look.editor && studio_on && two_d.is_none() && self.studio.is_none() {
+            self.studio = Some(Studio::new(&self.device, &self.layouts));
+        }
+        if wires {
+            let shown = groups.iter().map(|g| geometry::PartKey {
+                model: g.model.clone(),
+                primitive: g.primitive,
+                part: g.part,
+            });
+            let shown = shown.collect();
+            self.make_edges(&shown);
+        }
         // ---- quads ----
         let mut quads: Vec<QuadVertex> = Vec::new();
         // (first vertex, count, texture: None = white, Some(""), dot, or an image), pipeline kind.
@@ -1707,7 +1829,7 @@ impl GameRenderer {
                 }
                 let m = world.world_matrix(e);
                 if picking {
-                    quad_ids.push(register(e));
+                    quad_ids.push(register(&mut pick_ids, world, e, picking));
                 }
                 let first = quads.len() as u32;
                 let s = tm.tile_size;
@@ -1739,7 +1861,7 @@ impl GameRenderer {
                 ]
                 .map(|p| math::point(&m, p));
                 if picking {
-                    quad_ids.push(register(e));
+                    quad_ids.push(register(&mut pick_ids, world, e, picking));
                 }
                 let first = quads.len() as u32;
                 push_quad(&mut quads, c, s.uv(), math::linear4(s.tint));
@@ -1749,7 +1871,9 @@ impl GameRenderer {
         // Particles face the camera.
         let (right, up) =
             ([view[0][0], view[1][0], view[2][0]], [view[0][1], view[1][1], view[2][1]]);
-        for additive in [false, true] {
+        let effects =
+            two_d.is_some() || (!flat && matches!(shading, Shading::Lit | Shading::Textured));
+        for additive in [false, true].into_iter().filter(|_| effects) {
             let first = quads.len() as u32;
             for p in particles.iter().filter(|p| p.additive == additive) {
                 let (r, u) = (math::scale(right, p.size / 2.0), math::scale(up, p.size / 2.0));
@@ -1874,6 +1998,59 @@ impl GameRenderer {
                 hud_batches.push((first, n, Tex::Glyphs, Kind::Overlay));
             }
         }
+        // Where things without a surface stand.
+        let mark_first = quads.len() as u32;
+        let mut mark_squares: Vec<(u32, u32)> = Vec::new();
+        if look.editor && two_d.is_none() && look.state.grid {
+            let marks: Vec<(Entity, Mark)> = world
+                .entities()
+                .filter(|e| !look.hide.contains(e) && world.get::<MeshRenderer>(*e).is_none())
+                .filter_map(|e| {
+                    if let Some(l) = world.get::<Light>(e) {
+                        return Some((e, Mark::Light(l.kind)));
+                    }
+                    if let Some(c) = world.get::<Camera>(e) {
+                        return Some((e, Mark::Camera { half: (c.fov.to_radians() / 2.0).tan() }));
+                    }
+                    let bare = world.children(e).is_empty()
+                        && world.get::<crate::world::Transform>(e).is_some();
+                    bare.then_some((e, Mark::Empty))
+                })
+                .collect();
+            let mut squares = Vec::new();
+            for (e, kind) in marks {
+                let m = world.world_matrix(e);
+                let at = [m[3][0], m[3][1], m[3][2]];
+                if look.eye.on(at).is_none_or(|p| p.iter().any(|v| v.abs() > 1.2)) {
+                    continue;
+                }
+                let px = look.eye.pixel(at, h);
+                let chosen = world.stable_id(e).and_then(|id| look.chosen.get(&id));
+                let color = match (chosen, kind) {
+                    (Some(true), _) => [0.26, 1.0, 0.64, 1.0],
+                    (Some(false), _) => [1.0; 4],
+                    (None, Mark::Light(_)) => [1.0, 0.80, 0.36, 1.0],
+                    (None, Mark::Camera { .. }) => [0.55, 0.78, 1.0, 1.0],
+                    (None, Mark::Empty) => [0.72, 0.74, 0.78, 1.0],
+                };
+                quads.extend(studio::mark(kind, &m, &look.eye, px, math::linear4(color)));
+                let (r, u) =
+                    (math::scale(look.eye.right, 10.0 * px), math::scale(look.eye.up, 10.0 * px));
+                let c = [
+                    math::sub(math::sub(at, r), u),
+                    math::sub(math::add(at, r), u),
+                    math::add(math::add(at, r), u),
+                    math::add(math::sub(at, r), u),
+                ];
+                squares.push((register(&mut pick_ids, world, e, picking), c));
+            }
+            let lines = quads.len() as u32;
+            for (i, (id, c)) in squares.into_iter().enumerate() {
+                push_quad(&mut quads, c, [0.0, 0.0, 1.0, 1.0], [1.0; 4]);
+                mark_squares.push((lines + i as u32 * 6, id));
+            }
+        }
+        let mark_lines = mark_first..quads.len() as u32 - 6 * mark_squares.len() as u32;
         let quad_vb = (!quads.is_empty()).then(|| {
             self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("game quads"),
@@ -1889,7 +2066,6 @@ impl GameRenderer {
             &self.dynamic_layout_vertex,
             &mut self.quad_views,
             &[bytemuck::bytes_of(&world_quads), bytemuck::bytes_of(&screen)],
-            None,
         );
         let _ = hud_first;
 
@@ -1898,7 +2074,15 @@ impl GameRenderer {
             let l = math::linear4(c.clear_color);
             wgpu::Color { r: l[0] as f64, g: l[1] as f64, b: l[2] as f64, a: 1.0 }
         });
-        self.targets(w, h);
+        self.stages.mark("quads");
+        let target = self.target(w, h, look.editor);
+        self.stages.ready(&self.device, &self.queue);
+        let outline = look.outline.filter(|_| {
+            look.colour && two_d.is_none() && shading != Shading::Wire && !look.chosen.is_empty()
+        });
+        if let Some(lead) = outline {
+            self.ready_outline(target, lead);
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if shadows {
             for c in 0..CASCADES {
@@ -1913,6 +2097,7 @@ impl GameRenderer {
                         }),
                         stencil_ops: None,
                     }),
+                    timestamp_writes: self.stages.pass("shadows"),
                     ..Default::default()
                 });
                 pass.set_bind_group(
@@ -1920,23 +2105,31 @@ impl GameRenderer {
                     &self.cascade_views.group,
                     &[(c as u64 * self.cascade_views.stride) as u32],
                 );
-                for d in draws.iter().filter(|d| d.shadow && !d.blend) {
-                    let Some(part) = self.part_of(d.model.as_deref(), d.primitive, d.part) else {
+                let sides = math::sides(&cascades[c]);
+                let near = |d: &Draw| {
+                    d.round.is_none_or(|(at, radius)| {
+                        sides.iter().all(|s| math::dot([s[0], s[1], s[2]], at) + s[3] > -radius)
+                    })
+                };
+                let cast = |i: usize| draws[i].shadow && !draws[i].blend && near(&draws[i]);
+                pass.set_bind_group(1, &self.objects_group, &[]);
+                for row in rows(&cast, 6) {
+                    let d = &draws[row.start as usize];
+                    let g = &groups[d.group];
+                    let Some(part) = self.part_of(g.model.as_deref(), g.primitive, g.part) else {
                         continue;
                     };
                     pass.set_pipeline(&self.pipelines(d.skinned).depth);
-                    pass.set_bind_group(
-                        1,
-                        &self.objects.group,
-                        &[(u64::from(d.object) * self.objects.stride) as u32],
-                    );
                     self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
-                    pass.draw_indexed(0..part.count, 0, 0..1);
+                    pass.draw_indexed(0..part.count, 0, row);
                 }
             }
         }
-        let t = self.targets.as_ref().expect("made above");
-        for pick in std::iter::once(None).chain(t.pick.as_ref().map(Some)) {
+        let t = &self.targets[target];
+        let ids = t.pick.as_ref().filter(|_| picking);
+        let studio = self.studio.as_ref();
+        let colour = look.colour.then_some(None);
+        for pick in colour.into_iter().chain(ids.map(Some)) {
             let resolve = t.resolve.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("game frame"),
@@ -1961,7 +2154,7 @@ impl GameRenderer {
                     view: pick.map_or(&t.depth, |p| &p.depth),
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: if pick.is_some() {
+                        store: if pick.is_some() || outline.is_some() {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -1969,45 +2162,102 @@ impl GameRenderer {
                     }),
                     stencil_ops: None,
                 }),
+                timestamp_writes: self.stages.pass(if pick.is_some() { "ids" } else { "picture" }),
                 ..Default::default()
             });
             if two_d.is_none() {
-                if pick.is_none() {
-                    pass.set_pipeline(&self.sky);
+                let whole = |pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline| {
+                    pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, &self.frame_group, &[]);
                     pass.draw(0..3, 0..1);
+                };
+                // Without depths the grid can only lie behind.
+                let behind = flat || matches!(shading, Shading::Wire | Shading::Xray);
+                let mut ground = studio.filter(|_| pick.is_none() && look.state.grid);
+                if pick.is_none() {
+                    whole(
+                        &mut pass,
+                        match studio {
+                            Some(s) if !lit || flat => &s.backdrop,
+                            _ => &self.sky,
+                        },
+                    );
+                    if behind && let Some(s) = ground.take() {
+                        whole(&mut pass, &s.grid_behind);
+                    }
                 }
                 let grid = baked.as_ref().and_then(|f| self.grids.get(f)?.as_ref());
                 let grid_group = grid.map_or(&self.no_grid, |g| &g.group);
-                for d in &draws {
-                    let Some(part) = self.part_of(d.model.as_deref(), d.primitive, d.part) else {
+                let surfaces = pick.is_some() || shading != Shading::Wire;
+                // Groups 0 and 3 are the same for every mesh; the rest is set
+                // when it changes.
+                pass.set_bind_group(0, &self.frame_group, &[]);
+                pass.set_bind_group(1, &self.objects_group, &[]);
+                pass.set_bind_group(3, grid_group, &[]);
+                let (mut piped, mut mapped) = (None, None);
+                for row in rows(&|i| surfaces && draws[i].seen, 0) {
+                    let d = &draws[row.start as usize];
+                    let g = &groups[d.group];
+                    if d.blend
+                        && let Some(s) = ground.take()
+                    {
+                        whole(&mut pass, &s.grid);
+                        piped = None;
+                    }
+                    let Some(part) = self.part_of(g.model.as_deref(), g.primitive, g.part) else {
                         continue;
                     };
                     let with = self.pipelines(d.skinned);
-                    pass.set_pipeline(match (pick.is_some(), d.blend) {
-                        (true, true) => &with.pick_blend,
-                        (true, false) => &with.pick,
-                        (false, true) => &with.blend,
-                        (false, false) => &with.mesh,
-                    });
-                    pass.set_bind_group(0, &self.frame_group, &[]);
-                    pass.set_bind_group(
-                        1,
-                        &self.objects.group,
-                        &[(u64::from(d.object) * self.objects.stride) as u32],
-                    );
-                    let maps = d.material.and_then(|i| {
-                        d.model
-                            .as_ref()
-                            .and_then(|f| self.models.get(f))
-                            .and_then(|m| m.as_ref())
-                            .and_then(|m| m.materials.get(i))
-                    });
-                    pass.set_bind_group(2, maps.map_or(&self.no_maps, |m| &m.maps), &[]);
-                    pass.set_bind_group(3, grid_group, &[]);
+                    let shaded = studio.map(|s| if d.skinned { &s.skinned } else { &s.still });
+                    let pipeline: &wgpu::RenderPipeline = match (pick.is_some(), shaded, shading) {
+                        (true, ..) if d.blend => &with.pick_blend,
+                        (true, ..) => &with.pick,
+                        (_, Some(s), Shading::Solid) => &s.solid,
+                        (_, Some(s), Shading::Xray) => &s.xray,
+                        (_, Some(s), Shading::Textured) if d.blend => &s.textured_blend,
+                        (_, Some(s), Shading::Textured) => &s.textured,
+                        _ if d.blend => &with.blend,
+                        _ => &with.mesh,
+                    };
+                    if piped.replace(pipeline) != Some(pipeline) {
+                        pass.set_pipeline(pipeline);
+                    }
+                    let maps = self.maps_of(g);
+                    if mapped.replace(maps) != Some(maps) {
+                        pass.set_bind_group(2, maps, &[]);
+                    }
                     self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
-                    let id = if pick.is_some() { d.pick } else { 0 };
-                    pass.draw_indexed(0..part.count, 0, id..id + 1);
+                    pass.draw_indexed(0..part.count, 0, row);
+                }
+                if let Some(s) = ground.take() {
+                    whole(&mut pass, &s.grid);
+                }
+                let edges = wires && (pick.is_none() || shading == Shading::Wire);
+                let through = matches!(shading, Shading::Wire | Shading::Xray);
+                if edges {
+                    pass.set_bind_group(2, &self.no_maps, &[]);
+                }
+                for chosen in [false, true].into_iter().filter(|_| edges) {
+                    let wanted =
+                        |i: usize| draws[i].seen && matches!(order[i] >> CLASS, 1 | 2) == chosen;
+                    for row in rows(&wanted, 0) {
+                        let d = &draws[row.start as usize];
+                        let g = &groups[d.group];
+                        let part = self.part_of(g.model.as_deref(), g.primitive, g.part);
+                        let lines = part.and_then(|p| Some((p, p.edges.as_ref()?)));
+                        let (Some((part, (lines, count))), Some(s)) = (lines, studio) else {
+                            continue;
+                        };
+                        let with = if d.skinned { &s.skinned } else { &s.still };
+                        pass.set_pipeline(match pick {
+                            Some(_) => &with.edges_pick,
+                            None if through => &with.edges_through,
+                            None => &with.edges,
+                        });
+                        self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
+                        pass.set_index_buffer(lines.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..*count, 0, row);
+                    }
                 }
             }
             if let Some(vb) = &quad_vb {
@@ -2052,9 +2302,30 @@ impl GameRenderer {
                         pass.draw(*first..*first + *n, 0..1);
                     }
                 }
+                if let Some(s) = studio.filter(|_| !mark_squares.is_empty()) {
+                    pass.set_bind_group(0, &self.quad_views.group, &[0]);
+                    pass.set_bind_group(1, &self.white, &[]);
+                    if pick.is_none() {
+                        pass.set_pipeline(&s.marks);
+                        pass.draw(mark_lines.clone(), 0..1);
+                    } else {
+                        pass.set_pipeline(&self.pick_quad);
+                        for (first, id) in &mark_squares {
+                            let id = *id | studio::MARK;
+                            pass.draw(*first..*first + 6, id..id + 1);
+                        }
+                    }
+                }
             }
         }
-        let want_depth = self.selection.as_ref().is_some_and(|s| s.want_depth);
+        if outline.is_some() {
+            let marked = |i: usize| draws[i].seen && matches!(order[i] >> CLASS, 1 | 2);
+            let rows = rows(&marked, 0);
+            if !rows.is_empty() {
+                self.draw_outline(&mut encoder, t, &look.eye, (&draws, groups), &rows);
+            }
+        }
+        let want_depth = look.depth;
         let mut copy = |texture: &wgpu::Texture, buffer: &wgpu::Buffer| {
             encoder.copy_texture_to_buffer(
                 texture.as_image_copy(),
@@ -2069,61 +2340,84 @@ impl GameRenderer {
                 wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             )
         };
-        copy(&t.resolve, &t.readback);
-        if let Some(p) = &t.pick {
+        if look.colour {
+            copy(&t.resolve, &t.readback);
+        }
+        if let Some(p) = ids {
             copy(&p.texture, &p.buffer);
             if want_depth {
                 copy(&p.depth_texture, &p.depth_buffer);
             }
         }
+        self.stages.resolve(&mut encoder);
+        self.stages.mark("record");
         self.queue.submit([encoder.finish()]);
-        if let Some(p) = &t.pick {
+        self.stages.mark("submit");
+        if let Some(p) = ids {
             p.buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
             if want_depth {
                 p.depth_buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
             }
         }
-        let slice = t.readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
+        if look.colour {
+            t.readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        }
         self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
-        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
-        {
-            let data = slice.get_mapped_range().map_err(|e| e.to_string())?;
-            for row in 0..h as usize {
-                let start = row * t.row as usize;
-                bgra.extend_from_slice(&data[start..start + w as usize * 4]);
-            }
-        }
-        t.readback.unmap();
-        if let (Some(p), Some(selection)) = (&t.pick, &mut self.selection) {
-            selection.view_proj = view_proj;
-            selection.width = w;
-            selection.ids = pick_ids;
-            selection.pixels.clear();
+        self.stages.mark("wait for the GPU");
+        self.stages.read(&self.device);
+        self.stages.start();
+        // The rows without what fills them up.
+        let rows = |buffer: &wgpu::Buffer, out: &mut [u8]| -> Result<(), String> {
             {
-                let data = p.buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
-                for row in data.chunks_exact(t.row as usize) {
-                    selection
-                        .pixels
-                        .extend_from_slice(bytemuck::cast_slice(&row[..w as usize * 4]));
-                }
-            }
-            p.buffer.unmap();
-            selection.depths.clear();
-            if want_depth {
+                let data = buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
+                let wide = w as usize * 4;
+                for (to, from) in out.chunks_exact_mut(wide).zip(data.chunks_exact(t.row as usize))
                 {
-                    let data =
-                        p.depth_buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
-                    for row in data.chunks_exact(t.row as usize) {
-                        let row: &[f32] = bytemuck::cast_slice(&row[..w as usize * 4]);
-                        selection.depths.extend_from_slice(row);
-                    }
+                    to.copy_from_slice(&from[..wide]);
                 }
-                p.depth_buffer.unmap();
             }
-            selection.outline(&mut bgra);
+            buffer.unmap();
+            Ok(())
+        };
+        let count = w as usize * h as usize;
+        if look.colour {
+            match out {
+                Some(out) => {
+                    shot.bgra.clear();
+                    rows(&t.readback, out)?;
+                }
+                None => {
+                    shot.bgra.resize(count * 4, 0);
+                    rows(&t.readback, &mut shot.bgra)?;
+                }
+            }
         }
-        Ok(Frame { width: w, height: h, bgra })
+        match ids {
+            Some(p) => {
+                shot.pixels.resize(count, 0);
+                rows(&p.buffer, bytemuck::cast_slice_mut(&mut shot.pixels))?;
+            }
+            None => shot.pixels.clear(),
+        }
+        match ids.filter(|_| want_depth) {
+            Some(p) => {
+                shot.depths.resize(count, 0.0);
+                rows(&p.depth_buffer, bytemuck::cast_slice_mut(&mut shot.depths))?;
+            }
+            None => shot.depths.clear(),
+        }
+        (shot.key, shot.eye, shot.width, shot.height) = (None, look.eye, w, h);
+        shot.wires = shading == Shading::Wire;
+        shot.ids = pick_ids;
+        self.scene = Some(scene);
+        self.stages.mark("copy out");
+        Ok(shot)
+    }
+
+    fn maps_of(&self, g: &Group) -> &wgpu::BindGroup {
+        let model = g.model.as_ref().and_then(|f| self.models.get(f)?.as_ref());
+        let material = model.zip(g.material).and_then(|(m, i)| m.materials.get(i));
+        material.map_or(&self.no_maps, |m| &m.maps)
     }
 
     fn pipelines(&self, skinned: bool) -> &MeshPipelines {

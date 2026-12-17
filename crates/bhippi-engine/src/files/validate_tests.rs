@@ -192,6 +192,21 @@ fn hidden_entries_are_ignored() {
     std::fs::remove_dir_all(root).ok();
 }
 
+/// An app with the game in the same folder: packages and the app's own files
+/// are not the game's, so they are no fault.
+#[test]
+fn an_app_around_the_game_is_left_alone() {
+    let root = project("app");
+    write(&root, "node_modules/x/index.js", "x");
+    assert!(check(&root).is_clean(), "{:#?}", check(&root).errors);
+    write(&root, "src/App.tsx", "x");
+    assert_eq!(codes(&check(&root)), vec![("unexpected_path".into(), "src".into())]);
+    write(&root, "package.json", "{}");
+    let r = check(&root);
+    assert!(r.is_clean(), "{:#?}", r.errors);
+    std::fs::remove_dir_all(root).ok();
+}
+
 /// Node graphs (G3.31): in `graphs/`, checked with the node types' own names.
 #[test]
 fn graphs_are_checked_in_their_folder() {

@@ -17,7 +17,9 @@ def add(name,position,scale=(1,1,1),rotation=(0,0,0),**parts):
     parts['transform']=dict(translation=position,scale=scale,rotation=quat(*rotation))
     entities.append(dict(name=f'{name}-{idx}',id=idx,components=parts))
 def shape(kind,tag,p,s,h,rot=(0,0,0),rough=.78,glow=(0,0,0)):
-    if kind in ['fir','cairn','beacon-cap','headland']:
+    if tag in ['Ripple','Glint']:return
+    if kind=='cairn':kind='basalt'
+    if kind in ['fir','basalt','swell','beacon-cap','headland']:
         mesh=dict(model='assets/models/'+kind+'.glb',tint=rgb(h)+[1])
     else:
         mesh=dict(primitive=kind,surface=dict(color=rgb(h)+[1],roughness=rough,emissive=glow))
@@ -26,9 +28,13 @@ def box(*args,**kw):shape('cube',*args,**kw)
 def cyl(*args,**kw):shape('cylinder',*args,**kw)
 red='bc3b26'; ivory='fff0ce'; navy='193549'; copper='c77b42'; wood='835439'
 add('Camera',(10,8.6,22),rotation=(-10.1,24.45,0),camera=dict(fov=45,far=500))
-add('Golden Sun',(0,12,0),rotation=(-37,-57,0),light=dict(kind='directional',color=[1,.807,.60],intensity=3.8,shadows=True))
-add('Marine sky',(0,0,0),sky=dict(top=rgb('388bc7'),horizon=rgb('ffe8cb'),ground=rgb('8da3bb'),ambient=.83,sun_disc=True),environment=dict(atmosphere=True,haze_distance=208))
-box('Sea',(0,-.15,0),(310,.3,310),'167889',rough=.32)
+add('Golden Sun',(0,12,0),rotation=(-28,-55,0),light=dict(kind='directional',color=[1,.69,.43],intensity=2.8,shadows=True))
+add('Marine sky',(0,0,0),sky=dict(top=rgb('3b658c'),horizon=rgb('d5b5a2'),ground=rgb('53889b'),ambient=.85,sun_disc=True),environment=dict(atmosphere=True,haze_distance=148))
+box('Sea',(0,-.36,0),(410,.4,410),'0a3647',rough=.1)
+for i in range(-2,3):
+    for j in range(-2,2):
+        shape('swell','Sea swell',(i*13,-.156,j*13),(13,13,13),'ffffff')
+add('Fresnel beacon',(-1.13,10.1,-.29),rotation=(-6,-73,0),light=dict(kind='spot',color=[1,.68,.27],intensity=130,range=27,inner_angle=4,outer_angle=8,shadows=True))
 for i in range(460):
     x,z=u(-28,27),u(-29,11)
     if (x/7)**2+(z/5)**2<1:continue
@@ -41,7 +47,7 @@ for i in range(53):
     a=2*pi*i/53
     x,z=6.06*cos(a),4.37*sin(a)
     h=u(2.25,2.98)
-    shape('cairn','Cliff',(x,-.18,z),(u(.65,1.34),h+.18,u(.68,1.1)),choose(['ffd9b9','c2b4af','e6be9c','9c9ca6']),(0,u(0,360),0))
+    shape('cairn','Cliff',(x,-.18,z),(u(.65,1.34),(h+.18)*.78,u(.68,1.1)),choose(['ffd9b9','c2b4af','e6be9c','9c9ca6']),(0,u(0,360),0))
     if i%3:
         shape('cairn','Foreshore',(x*1.17,-.22,z*1.2),(u(.5,1.18),u(.5,1.6),u(.4,1.2)),choose(['b3b7c1','978e8b','cdc0ad']),(0,u(0,360),0))
     for j in range(2):
@@ -61,7 +67,7 @@ for i in range(16):
     cyl('Baluster',(tx+1.49*sin(a),9.58,tz+1.49*cos(a)),(.052,.69,.052),navy)
     for y in [9.59,9.91]:
         box('Rail',(tx+1.465*sin(a+pi/16),y,tz+1.465*cos(a+pi/16)),(.6,.043,.048),navy,(0,math.degrees(a+pi/16),0))
-    box('Lantern glass',(tx+.91*sin(a),9.96,tz+.91*cos(a)),(.30,.91,.035),'ffbd57',(0,math.degrees(a),0),.32,(1.55,.59,.08))
+    box('Lantern glass',(tx+.91*sin(a),9.96,tz+.91*cos(a)),(.30,.91,.035),'ffbd57',(0,math.degrees(a),0),.32,(6,2.1,.35))
 for y,r in [(4.21,1.335),(6.4,1.226),(8.35,1.12)]:
     for deg in [0,90,180,270]:
         a=math.radians(deg)

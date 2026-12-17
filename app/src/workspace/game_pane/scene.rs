@@ -23,7 +23,7 @@ enum Line {
 
 #[derive(Default)]
 pub(super) struct Scene {
-    rows: Vec<TreeRow>,
+    pub(super) rows: Vec<TreeRow>,
     widgets: Vec<WidgetRow>,
     /// What the tree shows: `rows` and `widgets` without what is folded.
     lines: Rc<Vec<Line>>,
@@ -33,7 +33,7 @@ pub(super) struct Scene {
     /// Assets the last edit left without a use.
     unused: Vec<String>,
     /// The scene file, relative to the project.
-    file: String,
+    pub(super) file: String,
     pub(super) flat: bool,
     pub(super) demo: Option<&'static str>,
 }
@@ -150,7 +150,7 @@ impl GamePane {
 
     /// Asks for the tree when it is on screen.
     pub(super) fn ask_tree(&mut self, cx: &mut Context<Self>) {
-        if self.side == Some(Side::Scene) && self.run == Run::Stopped && self.loaded {
+        if self.showing(Side::Scene) && self.run == Run::Stopped && self.loaded {
             self.send(Command::SceneTree, cx);
         }
     }
@@ -167,7 +167,13 @@ impl GamePane {
             self.scene.reveal(s.id);
         }
         self.scene_demo(cx);
+        self.select_from_tree(cx);
         cx.notify();
+    }
+
+    /// The objects that stand on their own, not inside another.
+    pub(super) fn top_objects(&self) -> impl Iterator<Item = StableId> + '_ {
+        self.scene.rows.iter().filter(|r| r.depth == 0).map(|r| r.id)
     }
 
     pub(super) fn state_came(&mut self, state: EditorState, cx: &mut Context<Self>) {
@@ -198,28 +204,36 @@ impl GamePane {
         cx.notify();
     }
 
-    fn select(&mut self, id: Option<StableId>, widget: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn select(
+        &mut self,
+        id: Option<StableId>,
+        widget: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.run == Run::Stopped || (self.run == Run::Paused && id.is_none()) {
             self.tools.error = None;
-            self.send(Command::SceneSelect { id, widget }, cx);
+            self.send(
+                Command::SceneSelect { id, widget, ids: Vec::new(), mode: Default::default() },
+                cx,
+            );
         }
     }
 
     /// The object that can be copied and removed: not an instance's inner
     /// part, unless its prefab is open.
-    fn own_object(&self) -> Option<StableId> {
+    pub(super) fn own_object(&self) -> Option<StableId> {
         let id = self.tools.selected.filter(|_| self.run == Run::Stopped)?.id;
         (split_id(id).is_some() == self.scene.state.scope.is_some()).then_some(id)
     }
 
-    fn duplicate(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn duplicate(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.own_object() {
             self.tools.error = None;
             self.send(Command::SceneDuplicate { id }, cx);
         }
     }
 
-    fn delete(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn delete(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.own_object() {
             self.tools.error = None;
             self.send(Command::SceneDelete { id }, cx);
@@ -233,13 +247,13 @@ impl GamePane {
         }
         match (e.keystroke.key.as_str(), m.control || m.platform) {
             ("d", true) => self.duplicate(cx),
-            ("delete", false) => self.delete(cx),
+            ("delete" | "backspace", false) => self.delete(cx),
             _ => return false,
         }
         true
     }
 
-    fn ask(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn ask(&mut self, cx: &mut Context<Self>) {
         let name = self.inspector.name().unwrap_or_default().to_string();
         let selected = self.tools.selected.map(|s| (s.id, name.as_str()));
         let text = reference(&self.scene.file, &self.scene.state, selected);
@@ -434,7 +448,10 @@ impl GamePane {
                 .p(px(SPACE_MD))
                 .text_size(px(TEXT_META))
                 .text_color(theme.text_muted)
-                .child("The scene is empty. Drag a model in from the Library.")
+                .child(match self.frame {
+                    Some(_) => "The scene is empty. Drag a model in from the Library.",
+                    None => "Loading…",
+                })
                 .into_any_element();
         }
         let running = self.run != Run::Stopped;

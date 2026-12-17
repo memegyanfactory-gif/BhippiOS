@@ -12,6 +12,7 @@
 
 use std::fmt;
 
+use crate::edit;
 use crate::mesh::{EdgeId, FaceId, KernelError, Mesh, VertexId};
 use crate::ops::{self, Axis, OpError};
 use crate::polys::Polys;
@@ -484,6 +485,152 @@ pub const COMMANDS: &[Spec] = &[
             p("factor", Kind::Point, "Times this along x, y and z"),
         ],
     },
+    // Many vertices, edges or faces at once: what the Model editor writes.
+    Spec {
+        name: "move_points",
+        about: "Moves vertices together. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to move"),
+            p("by", Kind::Point, "How far along x, y and z"),
+        ],
+    },
+    Spec {
+        name: "turn_points",
+        about: "Turns vertices round a line. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to turn"),
+            p("center", Kind::Point, "A point on the line"),
+            p("axis", Kind::Point, "The way the line runs"),
+            p("degrees", Kind::Number, "How far, counter-clockwise seen from the axis' tip"),
+        ],
+    },
+    Spec {
+        name: "scale_points",
+        about: "Scales vertices from a point. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to scale"),
+            p("center", Kind::Point, "The point that stays"),
+            p("factor", Kind::Point, "Times this along x, y and z"),
+        ],
+    },
+    Spec {
+        name: "average_points",
+        about: "Evens vertices out: each moves towards the middle of its neighbours. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to even out"),
+            p("strength", Kind::Number, "How far, above 0 to 1"),
+        ],
+    },
+    Spec {
+        name: "merge_near",
+        about: "Merges those of the vertices that are close together.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to merge"),
+            p("distance", Kind::Number, "How close, 0 or more"),
+        ],
+    },
+    Spec {
+        name: "collapse_edges",
+        about: "Shrinks edges to points; edges that touch become one point.",
+        params: &[p("edges", Kind::Edges, "The edges to shrink")],
+    },
+    Spec {
+        name: "delete_vertices",
+        about: "Removes vertices and closes the surface over them.",
+        params: &[p("vertices", Kind::Vertices, "The vertices to remove")],
+    },
+    Spec {
+        name: "delete_edges",
+        about: "Removes edges, joining the faces beside them, and vertices left in the middle of a line.",
+        params: &[p("edges", Kind::Edges, "The edges to remove")],
+    },
+    Spec {
+        name: "detach_faces",
+        about: "Loosens faces from the faces round them.",
+        params: &[p("faces", Kind::Faces, "The faces to loosen")],
+    },
+    Spec {
+        name: "duplicate_faces",
+        about: "Adds a copy of faces.",
+        params: &[
+            p("faces", Kind::Faces, "The faces to copy"),
+            p("by", Kind::Point, "Where the copy is, from the original"),
+        ],
+    },
+    Spec {
+        name: "flip_faces",
+        about: "Turns whole parts inside out.",
+        params: &[p("faces", Kind::Faces, "Every face of the parts")],
+    },
+    Spec {
+        name: "extrude_each",
+        about: "Extrudes each face on its own along its normal.",
+        params: &[
+            p("faces", Kind::Faces, "The faces to extrude"),
+            p("distance", Kind::Number, "How far"),
+        ],
+    },
+    Spec {
+        name: "poke_faces",
+        about: "Gives each face a middle point joined to its corners.",
+        params: &[p("faces", Kind::Faces, "The faces to poke")],
+    },
+    Spec {
+        name: "triangulate_faces",
+        about: "Cuts faces into triangles.",
+        params: &[p("faces", Kind::Faces, "The faces to cut")],
+    },
+    Spec {
+        name: "divide_faces",
+        about: "Cuts each face into four-sided faces; nothing moves.",
+        params: &[
+            p("faces", Kind::Faces, "The faces to divide"),
+            p("levels", Kind::Count, "How often, 1 to 4"),
+        ],
+    },
+    Spec {
+        name: "connect",
+        about: "Cuts faces between chosen corners.",
+        params: &[p(
+            "vertices",
+            Kind::Vertices,
+            "Corners that share faces, not next to each other",
+        )],
+    },
+    Spec {
+        name: "chamfer_vertices",
+        about: "Cuts vertices off, leaving a face.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to cut off"),
+            p("fraction", Kind::Number, "How far along their edges, 0 to 0.5"),
+        ],
+    },
+    Spec {
+        name: "extrude_edges",
+        about: "Pulls new faces out of border edges.",
+        params: &[
+            p("edges", Kind::Edges, "The border edges"),
+            p("by", Kind::Point, "How far along x, y and z"),
+        ],
+    },
+    Spec {
+        name: "fill_holes",
+        about: "Closes every hole the edges are on.",
+        params: &[p("edges", Kind::Edges, "Edges on the borders of the holes")],
+    },
+    Spec {
+        name: "bridge_edges",
+        about: "Joins two rows of border edges with a band of faces.",
+        params: &[p("edges", Kind::Edges, "The edges of both rows, as many in each")],
+    },
+    Spec {
+        name: "relief",
+        about: "Sample a 3D ridged stone map radially and directional waves along Z. Use on dense geometry.",
+        params: &[
+            p("stone", Kind::Number, "Radial relief"),
+            p("wave", Kind::Number, "Wave height"),
+        ],
+    },
     Spec {
         name: "subdivide",
         about: "Smooths the whole mesh: every face becomes quads, corners round off.",
@@ -637,6 +784,27 @@ pub enum Command {
     PaintWeight { vertex: u32, index: u32, delta: f32 },
     SmoothWeights { vertex: u32 },
     MirrorWeights { vertex: u32 },
+    Relief { stone: f32, wave: f32 },
+    MovePoints { vertices: Vec<VertexId>, by: [f32; 3] },
+    TurnPoints { vertices: Vec<VertexId>, center: [f32; 3], axis: [f32; 3], degrees: f32 },
+    ScalePoints { vertices: Vec<VertexId>, center: [f32; 3], factor: [f32; 3] },
+    AveragePoints { vertices: Vec<VertexId>, strength: f32 },
+    MergeNear { vertices: Vec<VertexId>, distance: f32 },
+    CollapseEdges { edges: Vec<EdgeId> },
+    DeleteVertices { vertices: Vec<VertexId> },
+    DeleteEdges { edges: Vec<EdgeId> },
+    DetachFaces { faces: Vec<FaceId> },
+    DuplicateFaces { faces: Vec<FaceId>, by: [f32; 3] },
+    FlipFaces { faces: Vec<FaceId> },
+    ExtrudeEach { faces: Vec<FaceId>, distance: f32 },
+    PokeFaces { faces: Vec<FaceId> },
+    TriangulateFaces { faces: Vec<FaceId> },
+    DivideFaces { faces: Vec<FaceId>, levels: u32 },
+    Connect { vertices: Vec<VertexId> },
+    ChamferVertices { vertices: Vec<VertexId>, fraction: f32 },
+    ExtrudeEdges { edges: Vec<EdgeId>, by: [f32; 3] },
+    FillHoles { edges: Vec<EdgeId> },
+    BridgeEdges { edges: Vec<EdgeId> },
     Subdivide { levels: u32 },
     Union,
     CutBox { position: [f32; 3], size: [f32; 3] },
@@ -987,6 +1155,107 @@ impl fmt::Display for Command {
                 write!(f, " vertex={vertex}")?;
                 Ok(())
             }
+            Command::MovePoints { vertices, by } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                f.write_str(" by=")?;
+                write_point(f, by)
+            }
+            Command::TurnPoints { vertices, center, axis, degrees } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                f.write_str(" center=")?;
+                write_point(f, center)?;
+                f.write_str(" axis=")?;
+                write_point(f, axis)?;
+                write!(f, " degrees={degrees}")
+            }
+            Command::ScalePoints { vertices, center, factor } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                f.write_str(" center=")?;
+                write_point(f, center)?;
+                f.write_str(" factor=")?;
+                write_point(f, factor)
+            }
+            Command::AveragePoints { vertices, strength } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                write!(f, " strength={strength}")
+            }
+            Command::MergeNear { vertices, distance } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                write!(f, " distance={distance}")
+            }
+            Command::CollapseEdges { edges } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)
+            }
+            Command::DeleteVertices { vertices } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)
+            }
+            Command::DeleteEdges { edges } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)
+            }
+            Command::DetachFaces { faces } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)
+            }
+            Command::DuplicateFaces { faces, by } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)?;
+                f.write_str(" by=")?;
+                write_point(f, by)
+            }
+            Command::FlipFaces { faces } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)
+            }
+            Command::ExtrudeEach { faces, distance } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)?;
+                write!(f, " distance={distance}")
+            }
+            Command::PokeFaces { faces } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)
+            }
+            Command::TriangulateFaces { faces } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)
+            }
+            Command::DivideFaces { faces, levels } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)?;
+                write!(f, " levels={levels}")
+            }
+            Command::Connect { vertices } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)
+            }
+            Command::ChamferVertices { vertices, fraction } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                write!(f, " fraction={fraction}")
+            }
+            Command::ExtrudeEdges { edges, by } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)?;
+                f.write_str(" by=")?;
+                write_point(f, by)
+            }
+            Command::FillHoles { edges } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)
+            }
+            Command::BridgeEdges { edges } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)
+            }
+            Command::Relief { stone, wave } => write!(f, " stone={stone} wave={wave}"),
             Command::Subdivide { levels } => write!(f, " levels={levels}"),
             Command::Union => Ok(()),
             Command::CutCylinder { position, axis, radius, depth, segments } => {
@@ -1095,6 +1364,27 @@ impl Command {
             Command::PaintWeight { .. } => "paint_weight",
             Command::SmoothWeights { .. } => "smooth_weights",
             Command::MirrorWeights { .. } => "mirror_weights",
+            Command::MovePoints { .. } => "move_points",
+            Command::TurnPoints { .. } => "turn_points",
+            Command::ScalePoints { .. } => "scale_points",
+            Command::AveragePoints { .. } => "average_points",
+            Command::MergeNear { .. } => "merge_near",
+            Command::CollapseEdges { .. } => "collapse_edges",
+            Command::DeleteVertices { .. } => "delete_vertices",
+            Command::DeleteEdges { .. } => "delete_edges",
+            Command::DetachFaces { .. } => "detach_faces",
+            Command::DuplicateFaces { .. } => "duplicate_faces",
+            Command::FlipFaces { .. } => "flip_faces",
+            Command::ExtrudeEach { .. } => "extrude_each",
+            Command::PokeFaces { .. } => "poke_faces",
+            Command::TriangulateFaces { .. } => "triangulate_faces",
+            Command::DivideFaces { .. } => "divide_faces",
+            Command::Connect { .. } => "connect",
+            Command::ChamferVertices { .. } => "chamfer_vertices",
+            Command::ExtrudeEdges { .. } => "extrude_edges",
+            Command::FillHoles { .. } => "fill_holes",
+            Command::BridgeEdges { .. } => "bridge_edges",
+            Command::Relief { .. } => "relief",
             Command::Subdivide { .. } => "subdivide",
             Command::Union => "union",
             Command::CutBox { .. } => "cut_box",
@@ -1285,6 +1575,75 @@ impl Command {
             },
             "smooth_weights" => Command::SmoothWeights { vertex: a.count("vertex")? },
             "mirror_weights" => Command::MirrorWeights { vertex: a.count("vertex")? },
+            "move_points" => {
+                Command::MovePoints { vertices: a.vertices("vertices")?, by: a.point("by")? }
+            }
+            "turn_points" => Command::TurnPoints {
+                vertices: a.vertices("vertices")?,
+                center: a.point("center")?,
+                axis: a.point("axis")?,
+                degrees: a.number("degrees")?,
+            },
+            "scale_points" => Command::ScalePoints {
+                vertices: a.vertices("vertices")?,
+                center: a.point("center")?,
+                factor: a.point("factor")?,
+            },
+            "average_points" => Command::AveragePoints {
+                vertices: a.vertices("vertices")?,
+                strength: a.number("strength")?,
+            },
+            "merge_near" => Command::MergeNear {
+                vertices: a.vertices("vertices")?,
+                distance: a.number("distance")?,
+            },
+            "collapse_edges" => Command::CollapseEdges {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+            },
+            "delete_vertices" => Command::DeleteVertices { vertices: a.vertices("vertices")? },
+            "delete_edges" => Command::DeleteEdges {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+            },
+            "detach_faces" => Command::DetachFaces {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+            },
+            "duplicate_faces" => Command::DuplicateFaces {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+                by: a.point("by")?,
+            },
+            "flip_faces" => Command::FlipFaces {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+            },
+            "extrude_each" => Command::ExtrudeEach {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+                distance: a.number("distance")?,
+            },
+            "poke_faces" => Command::PokeFaces {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+            },
+            "triangulate_faces" => Command::TriangulateFaces {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+            },
+            "divide_faces" => Command::DivideFaces {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+                levels: a.count("levels")?,
+            },
+            "connect" => Command::Connect { vertices: a.vertices("vertices")? },
+            "chamfer_vertices" => Command::ChamferVertices {
+                vertices: a.vertices("vertices")?,
+                fraction: a.number("fraction")?,
+            },
+            "extrude_edges" => Command::ExtrudeEdges {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+                by: a.point("by")?,
+            },
+            "fill_holes" => Command::FillHoles {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+            },
+            "bridge_edges" => Command::BridgeEdges {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+            },
+            "relief" => Command::Relief { stone: a.number("stone")?, wave: a.number("wave")? },
             "subdivide" => Command::Subdivide { levels: a.count("levels")? },
             "union" => Command::Union,
             "cut_box" => Command::CutBox { position: a.point("position")?, size: a.point("size")? },
@@ -1409,6 +1768,33 @@ impl Command {
             Command::DissolveEdges { edges } => ops::dissolve_edges(mesh, edges),
             Command::DissolveVertices { vertices } => ops::dissolve_vertices(mesh, vertices),
             Command::Mirror { axis, merge } => ops::mirror(mesh, *axis, f(*merge)),
+            Command::MergeNear { vertices, distance } => {
+                edit::merge_near(mesh, vertices, f(*distance))
+            }
+            Command::CollapseEdges { edges } => edit::collapse_edges(mesh, edges),
+            Command::DeleteVertices { vertices } => edit::delete_vertices(mesh, vertices),
+            Command::DeleteEdges { edges } => edit::delete_edges(mesh, edges),
+            Command::DetachFaces { faces } => edit::detach_faces(mesh, faces),
+            Command::DuplicateFaces { faces, by } => {
+                edit::duplicate_faces(mesh, faces, by.map(f64::from))
+            }
+            Command::FlipFaces { faces } => edit::flip_faces(mesh, faces),
+            Command::ExtrudeEach { faces, distance } => {
+                edit::extrude_each(mesh, faces, f(*distance))
+            }
+            Command::PokeFaces { faces } => edit::poke_faces(mesh, faces),
+            Command::TriangulateFaces { faces } => edit::triangulate_faces(mesh, faces),
+            Command::DivideFaces { faces, levels } => edit::divide_faces(mesh, faces, *levels),
+            Command::Connect { vertices } => edit::connect(mesh, vertices),
+            Command::ChamferVertices { vertices, fraction } => {
+                edit::chamfer_vertices(mesh, vertices, f(*fraction))
+            }
+            Command::ExtrudeEdges { edges, by } => {
+                edit::extrude_edges(mesh, edges, by.map(f64::from))
+            }
+            Command::FillHoles { edges } => edit::fill_holes(mesh, edges),
+            Command::BridgeEdges { edges } => edit::bridge_edges(mesh, edges),
+            Command::Relief { stone, wave } => ops::relief(mesh, f(*stone), f(*wave)),
             Command::Subdivide { levels } => ops::subdivide(mesh, *levels),
             Command::Union => ops::union_parts(mesh),
             Command::CutBox { position, size } => {
@@ -1493,6 +1879,42 @@ impl Command {
                 "No face is selected.",
             )
             .fix("List at least one face id."));
+        }
+        let moved = match self {
+            Command::MovePoints { vertices, by } => {
+                Some(edit::move_points(mesh, vertices, by.map(f64::from)))
+            }
+            Command::TurnPoints { vertices, center, axis, degrees } => Some(edit::turn_points(
+                mesh,
+                vertices,
+                center.map(f64::from),
+                axis.map(f64::from),
+                f64::from(*degrees),
+            )),
+            Command::ScalePoints { vertices, center, factor } => Some(edit::scale_points(
+                mesh,
+                vertices,
+                center.map(f64::from),
+                factor.map(f64::from),
+            )),
+            Command::AveragePoints { vertices, strength } => {
+                Some(edit::average_points(mesh, vertices, f64::from(*strength)))
+            }
+            _ => None,
+        };
+        if let Some(moved) = moved {
+            let moved_vertices = moved.map_err(|e| {
+                CommandError::new(e.code, self.name(), e.message)
+                    .fix("List vertices the mesh has, and finite numbers.")
+            })?;
+            let n = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
+            return Ok(Change {
+                vertices: (n.0, n.0),
+                edges: (n.1, n.1),
+                faces: (n.2, n.2),
+                moved_vertices,
+                ..Change::default()
+            });
         }
         let before = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
         let slots = (mesh.vertex_slots(), mesh.edge_slots(), mesh.face_slots());
@@ -1661,6 +2083,36 @@ mod tests {
             Command::PaintWeight { vertex: 0, index: 0, delta: 0.5 },
             Command::SmoothWeights { vertex: 0 },
             Command::MirrorWeights { vertex: 0 },
+            Command::Relief { stone: 0.1, wave: 0.0 },
+            Command::MovePoints { vertices: vec![VertexId(1), VertexId(4)], by: [0.5, -1.0, 0.25] },
+            Command::TurnPoints {
+                vertices: vec![VertexId(1), VertexId(4)],
+                center: [0.5, -1.0, 0.25],
+                axis: [0.5, -1.0, 0.25],
+                degrees: 0.2,
+            },
+            Command::ScalePoints {
+                vertices: vec![VertexId(1), VertexId(4)],
+                center: [0.5, -1.0, 0.25],
+                factor: [0.5, -1.0, 0.25],
+            },
+            Command::AveragePoints { vertices: vec![VertexId(1), VertexId(4)], strength: 0.2 },
+            Command::MergeNear { vertices: vec![VertexId(1), VertexId(4)], distance: 0.2 },
+            Command::CollapseEdges { edges: vec![EdgeId(1), EdgeId(5)] },
+            Command::DeleteVertices { vertices: vec![VertexId(1), VertexId(4)] },
+            Command::DeleteEdges { edges: vec![EdgeId(1), EdgeId(5)] },
+            Command::DetachFaces { faces: vec![FaceId(0), FaceId(2)] },
+            Command::DuplicateFaces { faces: vec![FaceId(0), FaceId(2)], by: [0.5, -1.0, 0.25] },
+            Command::FlipFaces { faces: vec![FaceId(0), FaceId(2)] },
+            Command::ExtrudeEach { faces: vec![FaceId(0), FaceId(2)], distance: 0.2 },
+            Command::PokeFaces { faces: vec![FaceId(0), FaceId(2)] },
+            Command::TriangulateFaces { faces: vec![FaceId(0), FaceId(2)] },
+            Command::DivideFaces { faces: vec![FaceId(0), FaceId(2)], levels: 2 },
+            Command::Connect { vertices: vec![VertexId(1), VertexId(4)] },
+            Command::ChamferVertices { vertices: vec![VertexId(1), VertexId(4)], fraction: 0.2 },
+            Command::ExtrudeEdges { edges: vec![EdgeId(1), EdgeId(5)], by: [0.5, -1.0, 0.25] },
+            Command::FillHoles { edges: vec![EdgeId(1), EdgeId(5)] },
+            Command::BridgeEdges { edges: vec![EdgeId(1), EdgeId(5)] },
             Command::Subdivide { levels: 2 },
             Command::Union,
             Command::CutBox { position: [0.0; 3], size: [0.1, 0.2, 0.3] },

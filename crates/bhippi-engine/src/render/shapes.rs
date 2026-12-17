@@ -31,11 +31,50 @@ pub fn build(p: Primitive) -> ShapeMesh {
                 ([r, -0.25 + (t - 0.25) / 0.5 * 0.5], [1.0, 0.0])
             }
         }),
+        Primitive::Cone => {
+            // The slope's normal, for radius 0.5 and height 1.
+            let mut m = lathe(32, 8, |t| ([0.5 * (1.0 - t), t - 0.5], [2.0, 1.0]));
+            cap(&mut m, 32, -0.5, -1.0);
+            m
+        }
+        Primitive::Torus => lathe(48, 24, |t| {
+            let a = std::f32::consts::TAU * t - std::f32::consts::PI;
+            ([0.35 + 0.15 * a.cos(), 0.15 * a.sin()], [a.cos(), a.sin()])
+        }),
+        Primitive::Disc => {
+            let mut m = empty();
+            cap(&mut m, 32, 0.0, 1.0);
+            m
+        }
+        Primitive::Pipe => {
+            // Four sides of the wall, each with its own normals.
+            let (inner, outer, h) = (0.35, 0.5, 0.5);
+            let sides: [([f32; 4], [f32; 2]); 4] = [
+                ([outer, -h, outer, h], [1.0, 0.0]),
+                ([outer, h, inner, h], [0.0, 1.0]),
+                ([inner, h, inner, -h], [-1.0, 0.0]),
+                ([inner, -h, outer, -h], [0.0, -1.0]),
+            ];
+            let mut m = empty();
+            for ([r0, y0, r1, y1], n) in sides {
+                let s = lathe(32, 1, |t| ([r0 + (r1 - r0) * t, y0 + (y1 - y0) * t], n));
+                let base = m.positions.len() as u32;
+                m.positions.extend(s.positions);
+                m.normals.extend(s.normals);
+                m.uvs.extend(s.uvs);
+                m.indices.extend(s.indices.iter().map(|i| i + base));
+            }
+            m
+        }
     }
 }
 
+fn empty() -> ShapeMesh {
+    ShapeMesh { positions: vec![], normals: vec![], uvs: vec![], indices: vec![] }
+}
+
 fn cube() -> ShapeMesh {
-    let mut m = ShapeMesh { positions: vec![], normals: vec![], uvs: vec![], indices: vec![] };
+    let mut m = empty();
     let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
         ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
         ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
@@ -95,28 +134,28 @@ fn lathe(segments: u32, rings: u32, profile: impl Fn(f32) -> ([f32; 2], [f32; 2]
 
 fn cylinder(segments: u32) -> ShapeMesh {
     let mut m = lathe(segments, 1, |t| ([0.5, t - 0.5], [1.0, 0.0]));
-    for (y, ny) in [(-0.5f32, -1.0f32), (0.5, 1.0)] {
-        let centre = m.positions.len() as u32;
-        m.positions.push([0.0, y, 0.0]);
-        m.normals.push([0.0, ny, 0.0]);
-        m.uvs.push([0.5, 0.5]);
-        for s in 0..=segments {
-            let a = std::f32::consts::TAU * s as f32 / segments as f32;
-            let (sin, cos) = a.sin_cos();
-            m.positions.push([0.5 * cos, y, -0.5 * sin]);
-            m.normals.push([0.0, ny, 0.0]);
-            m.uvs.push([0.5 + 0.5 * cos, 0.5 + 0.5 * sin]);
-        }
-        for s in 0..segments {
-            let (a, b) = (centre + 1 + s, centre + 2 + s);
-            if ny > 0.0 {
-                m.indices.extend([centre, a, b])
-            } else {
-                m.indices.extend([centre, b, a])
-            }
-        }
-    }
+    cap(&mut m, segments, -0.5, -1.0);
+    cap(&mut m, segments, 0.5, 1.0);
     m
+}
+
+/// A round lid of radius 0.5 at height `y`, facing up or down.
+fn cap(m: &mut ShapeMesh, segments: u32, y: f32, ny: f32) {
+    let centre = m.positions.len() as u32;
+    m.positions.push([0.0, y, 0.0]);
+    m.normals.push([0.0, ny, 0.0]);
+    m.uvs.push([0.5, 0.5]);
+    for s in 0..=segments {
+        let a = std::f32::consts::TAU * s as f32 / segments as f32;
+        let (sin, cos) = a.sin_cos();
+        m.positions.push([0.5 * cos, y, -0.5 * sin]);
+        m.normals.push([0.0, ny, 0.0]);
+        m.uvs.push([0.5 + 0.5 * cos, 0.5 + 0.5 * sin]);
+    }
+    for s in 0..segments {
+        let (a, b) = (centre + 1 + s, centre + 2 + s);
+        if ny > 0.0 { m.indices.extend([centre, a, b]) } else { m.indices.extend([centre, b, a]) }
+    }
 }
 
 #[cfg(test)]
@@ -126,13 +165,7 @@ mod tests {
     /// Every triangle faces outward: its normal agrees with the vertex normals.
     #[test]
     fn shapes_are_closed_and_face_outward() {
-        for p in [
-            Primitive::Cube,
-            Primitive::Sphere,
-            Primitive::Plane,
-            Primitive::Cylinder,
-            Primitive::Capsule,
-        ] {
+        for p in Primitive::ALL {
             let m = build(p);
             assert_eq!(m.positions.len(), m.normals.len());
             assert!(m.indices.iter().all(|i| (*i as usize) < m.positions.len()));

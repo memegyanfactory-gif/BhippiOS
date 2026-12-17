@@ -2,7 +2,8 @@
 //! [`Transcript`], step labels and summary lines the desktop chat uses, so a
 //! chat reads the same on both.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use base64::Engine as _;
 use bhippi_protocol::{
@@ -11,13 +12,10 @@ use bhippi_protocol::{
 use bhippi_ui::activity;
 use bhippi_ui::steps::{one_line, step_label};
 use bhippi_ui::transcript::{
-    ApprovalState, PlanReviewState, QuestionState, ToolState, Transcript, TranscriptItem,
+    ApprovalState, PlanReviewState, QuestionState, ToolCall, ToolState, Transcript, TranscriptItem,
 };
 use serde::Serialize;
 
-/// Most transcript items sent for one chat (newest kept); the phone asks
-/// for more when scrolled to the top.
-pub const DEFAULT_ITEMS: usize = 120;
 /// Longest text of one item, so a huge reply or output cannot stall the phone.
 const MAX_TEXT: usize = 24_000;
 const MAX_OUTPUT: usize = 1_500;
@@ -37,7 +35,7 @@ pub fn chat_name(chat: &Chat) -> String {
     chat.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| chat.planet_name.clone())
 }
 
-fn clip(text: &str, max: usize) -> String {
+pub fn clip(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }
@@ -52,8 +50,8 @@ fn clip(text: &str, max: usize) -> String {
 pub struct ProjectSummary {
     pub id: String,
     pub name: String,
-    /// A `data:` URL of the project's avatar, when it has artwork.
-    pub avatar: Option<String>,
+    /// Its avatar's name; the picture is sent to each phone once.
+    pub avatar: String,
     pub running: usize,
     pub waiting: usize,
     pub chats: usize,
@@ -91,20 +89,22 @@ pub struct ChatRow {
 pub struct ProjectView {
     pub id: String,
     pub name: String,
-    pub avatar: Option<String>,
+    pub avatar: String,
     pub path: String,
     pub chats: Vec<ChatRow>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Step {
+    pub id: String,
     pub verb: String,
     pub subject: Option<String>,
     pub added: Option<usize>,
     pub removed: Option<usize>,
     pub state: &'static str,
     pub kind: &'static str,
-    pub output: Option<String>,
+    /// It printed something, sent when the user asks for it.
+    pub out: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -143,12 +143,15 @@ pub enum Item {
         text: String,
         done: bool,
     },
-    /// A run of steps: the desktop's summary line and each step's label.
+    /// A run of steps: the desktop's summary line and, once unfolded on
+    /// the phone, each step's label.
     Steps {
         summary: String,
         running: bool,
         failed: usize,
-        steps: Vec<Step>,
+        count: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        steps: Option<Vec<Step>>,
     },
     Approval {
         id: String,
@@ -178,22 +181,22 @@ pub enum Item {
     },
 }
 
+/// What a chat's screen says around its rows.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct ChatView {
+pub struct Head {
     pub id: String,
     pub name: String,
     pub project_id: String,
     pub project: String,
+    pub agent_id: String,
     pub agent: String,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub status: &'static str,
     /// The live activity line ("Running the tests").
     pub activity: Option<String>,
-    pub items: Vec<Item>,
-    /// Older items were left out.
+    /// There are earlier rows.
     pub more: bool,
-    /// Approvals, questions or plans waiting for an answer.
-    pub pending: usize,
     pub orchestrator: bool,
 }
 
@@ -217,11 +220,12 @@ fn decision_name(d: ApprovalDecision) -> &'static str {
     }
 }
 
-/// Folds a chat's events into the phone's items.
-pub fn items(transcript: &Transcript) -> Vec<Item> {
+/// The phone's rows from transcript item `from` on, each with the name it
+/// keeps. `open`: the runs of steps whose steps are wanted.
+pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Vec<(String, Item)> {
     let all = transcript.items();
     let mut out = Vec::new();
-    let mut ix = 0;
+    let mut ix = from;
     while ix < all.len() {
         if let Some(group) = activity::group_at(all, ix) {
             let tools: Vec<_> = all[group.start..group.end]
@@ -235,138 +239,149 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
                 .collect();
             if !tools.is_empty() {
                 let summary = activity::summarize(tools.iter().copied());
-                let steps = tools
-                    .iter()
-                    .map(|tool| {
-                        let label = step_label(tool);
-                        let output = tool.output.trim();
-                        Step {
-                            verb: label.verb,
-                            subject: label.subject,
-                            added: label.counts.map(|c| c.0),
-                            removed: label.counts.map(|c| c.1),
-                            state: match tool.state {
-                                ToolState::Running => "running",
-                                ToolState::Ok => "ok",
-                                ToolState::Failed => "failed",
-                            },
-                            kind: kind_name(tool.kind),
-                            output: (!output.is_empty()).then(|| clip(output, MAX_OUTPUT)),
-                        }
-                    })
-                    .collect();
-                out.push(Item::Steps {
+                let key = format!("s:{}", tools[0].tool_call_id);
+                let steps = open.contains(&key).then(|| tools.iter().map(|t| step(t)).collect());
+                let item = Item::Steps {
                     summary: summary.text(),
                     running: summary.running,
                     failed: summary.failed,
+                    count: tools.len(),
                     steps,
-                });
+                };
+                out.push((key, item));
             }
             ix = group.end;
             continue;
         }
+        let mut push = |key: String, item: Item| out.push((key, item));
         match &all[ix] {
-            TranscriptItem::User(m) => out.push(Item::User {
-                id: m.message_id.clone(),
-                text: clip(&m.text, MAX_TEXT),
-                files: m.files.iter().map(|f| bhippi_ui::activity::file_name(f)).collect(),
-            }),
-            TranscriptItem::Assistant(m) => out.push(Item::Assistant {
-                id: m.message_id.clone(),
-                text: clip(&bhippi_protocol::spoken::display_text(&m.text), MAX_TEXT),
-                done: m.done,
-            }),
-            TranscriptItem::Approval(a) => out.push(Item::Approval {
-                id: a.approval_id.clone(),
-                title: a.title.clone(),
-                detail: a.detail.as_deref().map(|d| clip(d, MAX_OUTPUT)),
-                kind: kind_name(a.kind),
-                state: match a.state {
-                    ApprovalState::Pending => "pending".into(),
-                    ApprovalState::Decided(d) => decision_name(d).into(),
-                    ApprovalState::Resolved => "resolved".into(),
+            TranscriptItem::User(m) => push(
+                format!("u:{}", m.message_id),
+                Item::User {
+                    id: m.message_id.clone(),
+                    text: clip(&m.text, MAX_TEXT),
+                    files: m.files.iter().map(|f| bhippi_ui::activity::file_name(f)).collect(),
                 },
-            }),
-            TranscriptItem::Question(q) => out.push(Item::Question {
-                id: q.question_id.clone(),
-                questions: q
-                    .questions
-                    .iter()
-                    .map(|q| QuestionView {
-                        id: q.id.clone(),
-                        header: q.header.clone(),
-                        question: q.question.clone(),
-                        options: q
-                            .options
-                            .iter()
-                            .map(|o| OptionView {
-                                label: o.label.clone(),
-                                description: o.description.clone(),
-                            })
-                            .collect(),
-                        multi: q.multi_select,
-                        other: q.allow_other,
-                    })
-                    .collect(),
-                state: match &q.state {
-                    QuestionState::Pending => "pending".into(),
-                    QuestionState::Answered(Some(answers)) => {
-                        let picked: Vec<String> = answers.iter().flat_map(|a| a.values()).collect();
-                        format!("answered: {}", picked.join(", "))
-                    }
-                    QuestionState::Answered(None) => "skipped".into(),
-                    QuestionState::Resolved => "resolved".into(),
+            ),
+            TranscriptItem::Assistant(m) => push(
+                format!("m:{}", m.message_id),
+                Item::Assistant {
+                    id: m.message_id.clone(),
+                    text: clip(&bhippi_protocol::spoken::display_text(&m.text), MAX_TEXT),
+                    done: m.done,
                 },
-            }),
-            TranscriptItem::PlanReview(p) => out.push(Item::PlanReview {
-                id: p.approval_id.clone(),
-                plan: clip(&p.plan, MAX_TEXT),
-                state: match &p.state {
-                    PlanReviewState::Pending => "pending".into(),
-                    PlanReviewState::Decided(PlanDecision::Approve { .. }) => "approved".into(),
-                    PlanReviewState::Decided(PlanDecision::KeepPlanning { .. }) => {
-                        "kept planning".into()
-                    }
-                    PlanReviewState::Resolved => "resolved".into(),
+            ),
+            TranscriptItem::Approval(a) => push(
+                format!("a:{}", a.approval_id),
+                Item::Approval {
+                    id: a.approval_id.clone(),
+                    title: a.title.clone(),
+                    detail: a.detail.as_deref().map(|d| clip(d, MAX_OUTPUT)),
+                    kind: kind_name(a.kind),
+                    state: match a.state {
+                        ApprovalState::Pending => "pending".into(),
+                        ApprovalState::Decided(d) => decision_name(d).into(),
+                        ApprovalState::Resolved => "resolved".into(),
+                    },
                 },
-            }),
-            TranscriptItem::Plan(entries) => out.push(Item::Plan {
-                entries: entries
-                    .iter()
-                    .map(|e| PlanEntry {
-                        text: e.content.clone(),
-                        status: match e.status {
-                            PlanItemStatus::Pending => "pending",
-                            PlanItemStatus::InProgress => "in_progress",
-                            PlanItemStatus::Completed => "completed",
-                        },
-                    })
-                    .collect(),
-            }),
+            ),
+            TranscriptItem::Question(q) => push(
+                format!("q:{}", q.question_id),
+                Item::Question {
+                    id: q.question_id.clone(),
+                    questions: q
+                        .questions
+                        .iter()
+                        .map(|q| QuestionView {
+                            id: q.id.clone(),
+                            header: q.header.clone(),
+                            question: q.question.clone(),
+                            options: q
+                                .options
+                                .iter()
+                                .map(|o| OptionView {
+                                    label: o.label.clone(),
+                                    description: o.description.clone(),
+                                })
+                                .collect(),
+                            multi: q.multi_select,
+                            other: q.allow_other,
+                        })
+                        .collect(),
+                    state: match &q.state {
+                        QuestionState::Pending => "pending".into(),
+                        QuestionState::Answered(Some(answers)) => {
+                            let picked: Vec<String> =
+                                answers.iter().flat_map(|a| a.values()).collect();
+                            format!("answered: {}", picked.join(", "))
+                        }
+                        QuestionState::Answered(None) => "skipped".into(),
+                        QuestionState::Resolved => "resolved".into(),
+                    },
+                },
+            ),
+            TranscriptItem::PlanReview(p) => push(
+                format!("r:{}", p.approval_id),
+                Item::PlanReview {
+                    id: p.approval_id.clone(),
+                    plan: clip(&p.plan, MAX_TEXT),
+                    state: match &p.state {
+                        PlanReviewState::Pending => "pending".into(),
+                        PlanReviewState::Decided(PlanDecision::Approve { .. }) => "approved".into(),
+                        PlanReviewState::Decided(PlanDecision::KeepPlanning { .. }) => {
+                            "kept planning".into()
+                        }
+                        PlanReviewState::Resolved => "resolved".into(),
+                    },
+                },
+            ),
+            TranscriptItem::Plan(entries) => push(
+                format!("x:{ix}"),
+                Item::Plan {
+                    entries: entries
+                        .iter()
+                        .map(|e| PlanEntry {
+                            text: e.content.clone(),
+                            status: match e.status {
+                                PlanItemStatus::Pending => "pending",
+                                PlanItemStatus::InProgress => "in_progress",
+                                PlanItemStatus::Completed => "completed",
+                            },
+                        })
+                        .collect(),
+                },
+            ),
             TranscriptItem::Error(e) => {
-                out.push(Item::Error { text: clip(&e.message, MAX_OUTPUT) })
+                push(format!("x:{ix}"), Item::Error { text: clip(&e.message, MAX_OUTPUT) })
             }
-            TranscriptItem::Handoff(h) => out.push(Item::Note {
-                text: match h.direction {
-                    bhippi_protocol::HandoffDirection::To => {
-                        format!("Handed off to {}", h.chat_name)
-                    }
-                    bhippi_protocol::HandoffDirection::From => {
-                        format!("Continued from {}", h.chat_name)
-                    }
+            TranscriptItem::Handoff(h) => push(
+                format!("x:{ix}"),
+                Item::Note {
+                    text: match h.direction {
+                        bhippi_protocol::HandoffDirection::To => {
+                            format!("Handed off to {}", h.chat_name)
+                        }
+                        bhippi_protocol::HandoffDirection::From => {
+                            format!("Continued from {}", h.chat_name)
+                        }
+                    },
                 },
-            }),
-            TranscriptItem::PeerEditing(p) => {
-                out.push(Item::Note { text: format!("{} is also editing {}", p.chat_name, p.path) })
-            }
-            TranscriptItem::HandoffReport(r) => out.push(Item::Note {
-                text: format!(
-                    "{} {}: {}",
-                    r.chat_name,
-                    if r.ok { "finished" } else { "stopped" },
-                    one_line(&r.summary, 160)
-                ),
-            }),
+            ),
+            TranscriptItem::PeerEditing(p) => push(
+                format!("x:{ix}"),
+                Item::Note { text: format!("{} is also editing {}", p.chat_name, p.path) },
+            ),
+            TranscriptItem::HandoffReport(r) => push(
+                format!("x:{ix}"),
+                Item::Note {
+                    text: format!(
+                        "{} {}: {}",
+                        r.chat_name,
+                        if r.ok { "finished" } else { "stopped" },
+                        one_line(&r.summary, 160)
+                    ),
+                },
+            ),
             TranscriptItem::Subagents(group) => {
                 let names: Vec<String> = group
                     .task_ids
@@ -375,28 +390,35 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
                     .map(|t| one_line(&t.description, 60))
                     .collect();
                 let n = group.task_ids.len();
-                out.push(Item::Note {
-                    text: format!(
-                        "{n} subagent{}{}",
-                        if n == 1 { "" } else { "s" },
-                        if names.is_empty() {
-                            String::new()
-                        } else {
-                            format!(": {}", names.join(" · "))
-                        }
-                    ),
-                });
+                push(
+                    format!("x:{ix}"),
+                    Item::Note {
+                        text: format!(
+                            "{n} subagent{}{}",
+                            if n == 1 { "" } else { "s" },
+                            if names.is_empty() {
+                                String::new()
+                            } else {
+                                format!(": {}", names.join(" · "))
+                            }
+                        ),
+                    },
+                );
             }
-            TranscriptItem::AccountChange(_) | TranscriptItem::AccountNotice(_) => {
-                out.push(Item::Note { text: "The chat's account changed (limits).".into() })
-            }
-            TranscriptItem::ComputerStopped(stop) => out.push(Item::Note {
-                text: if stop.allowed {
-                    format!("Computer use stopped: {}. Allowed again since.", stop.reason)
-                } else {
-                    format!("Computer use stopped: {}.", stop.reason)
+            TranscriptItem::AccountChange(_) | TranscriptItem::AccountNotice(_) => push(
+                format!("x:{ix}"),
+                Item::Note { text: "The chat's account changed (limits).".into() },
+            ),
+            TranscriptItem::ComputerStopped(stop) => push(
+                format!("x:{ix}"),
+                Item::Note {
+                    text: if stop.allowed {
+                        format!("Computer use stopped: {}. Allowed again since.", stop.reason)
+                    } else {
+                        format!("Computer use stopped: {}.", stop.reason)
+                    },
                 },
-            }),
+            ),
             TranscriptItem::Tool(_) | TranscriptItem::Thinking(_) => {}
         }
         ix += 1;
@@ -404,48 +426,76 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
     out
 }
 
-fn pending_count(items: &[Item]) -> usize {
-    items
-        .iter()
-        .filter(|i| match i {
-            Item::Approval { state, .. }
-            | Item::Question { state, .. }
-            | Item::PlanReview { state, .. } => state == "pending",
-            _ => false,
-        })
-        .count()
+fn step(tool: &ToolCall) -> Step {
+    let label = step_label(tool);
+    Step {
+        id: tool.tool_call_id.clone(),
+        verb: label.verb,
+        subject: label.subject,
+        added: label.counts.map(|c| c.0),
+        removed: label.counts.map(|c| c.1),
+        state: match tool.state {
+            ToolState::Running => "running",
+            ToolState::Ok => "ok",
+            ToolState::Failed => "failed",
+        },
+        kind: kind_name(tool.kind),
+        out: !tool.output.trim().is_empty(),
+    }
 }
 
-/// A chat's phone view from its stored events. `limit`: newest items kept.
-pub fn chat_view(
-    chat: &Chat,
-    project_name: &str,
-    agent_name: &str,
-    events: &[AgentEvent],
-    limit: usize,
-    orchestrator: bool,
-) -> ChatView {
-    let transcript = Transcript::from_events(events);
-    let mut all = items(&transcript);
-    let pending = pending_count(&all);
-    let more = all.len() > limit;
-    if more {
-        all.drain(..all.len() - limit);
+/// A list's line for a step that just started ("Running the tests").
+pub fn working_line(id: &str, kind: ToolKind, title: &str, input: Option<&str>) -> String {
+    let call = ToolCall {
+        tool_call_id: id.into(),
+        kind,
+        title: title.into(),
+        input: input.map(str::to_string),
+        output: String::new(),
+        state: ToolState::Running,
+    };
+    one_line(&bhippi_ui::steps::running_text(&call), 100)
+}
+
+/// "#rrggbb", or "#rrggbbaa" when it is not solid, from parts of 0 to 1.
+pub fn hex(r: f32, g: f32, b: f32, a: f32) -> String {
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    let solid = format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b));
+    if a >= 0.999 { solid } else { format!("{solid}{:02x}", byte(a)) }
+}
+
+/// The desktop's colours as the web app's variables.
+pub fn theme_vars(t: &bhippi_ui::theme::Theme) -> serde_json::Value {
+    let mut vars = serde_json::Map::new();
+    vars.insert("dark".into(), t.is_dark().into());
+    for (name, c) in [
+        ("bg", t.bg),
+        ("side", t.bg_sidebar),
+        ("surface", t.bg_raised),
+        ("hover", t.bg_hover),
+        ("active", t.bg_active),
+        ("edge", t.border),
+        ("edge-2", t.window_border),
+        ("text", t.text),
+        ("muted", t.text_muted),
+        ("faint", t.text_faint),
+        ("accent", t.accent),
+        ("green", t.accent_green),
+        ("amber", t.progress),
+        ("warn", t.warn),
+        ("red", t.danger),
+        ("red-soft", t.danger_soft),
+        ("popover", t.popover),
+        ("bubble", t.user_bubble),
+        ("code", t.code_bg),
+        ("code-edge", t.code_border),
+        ("link", t.link),
+        ("add", t.diff_add),
+        ("del", t.diff_del),
+    ] {
+        vars.insert(name.into(), hex(c.r, c.g, c.b, c.a).into());
     }
-    ChatView {
-        id: chat.id.clone(),
-        name: chat_name(chat),
-        project_id: chat.project_id.clone(),
-        project: project_name.to_string(),
-        agent: agent_name.to_string(),
-        model: chat.model.clone(),
-        status: status_name(chat.status),
-        activity: transcript.activity().map(|a| one_line(a, 140)),
-        items: all,
-        more,
-        pending,
-        orchestrator,
-    }
+    vars.into()
 }
 
 /// What a chat row says: the live activity while it works, else the first
@@ -482,8 +532,8 @@ pub fn row_line(chat: &Chat, events: &[AgentEvent]) -> Option<String> {
     })
 }
 
-/// A chat row; `events` only needed for its line.
-pub fn chat_row(chat: &Chat, agent_name: &str, depth: usize, events: &[AgentEvent]) -> ChatRow {
+/// A chat row; `line` is [`row_line`]'s.
+pub fn chat_row(chat: &Chat, agent_name: &str, depth: usize, line: Option<String>) -> ChatRow {
     ChatRow {
         id: chat.id.clone(),
         name: chat_name(chat),
@@ -492,7 +542,7 @@ pub fn chat_row(chat: &Chat, agent_name: &str, depth: usize, events: &[AgentEven
         status: status_name(chat.status),
         depth,
         branch: chat.branch.clone(),
-        line: row_line(chat, events),
+        line,
         updated_at: chat.updated_at,
         pinned: chat.pinned,
     }
@@ -544,31 +594,69 @@ pub fn tree_order(chats: &[Chat]) -> Vec<(usize, &Chat)> {
     out
 }
 
-/// The avatar of a project as a `data:` URL.
-pub fn avatar_url(saved: Option<&str>, project_path: &str) -> Option<String> {
-    use bhippi_ui::avatars::{Avatar, builtin_svg, pixel_svg};
-    let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
-    match Avatar::resolve(saved, project_path) {
-        Avatar::Pixel(n) => {
-            pixel_svg(n).map(|svg| format!("data:image/svg+xml;base64,{}", b64(svg)))
+/// The side of a photo avatar on the phone, in pixels.
+const AVATAR_SIDE: u32 = 120;
+
+/// A project's avatar, by a short name that changes when the picture does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AvatarRef {
+    Pixel(u8),
+    Builtin(u8),
+    File(PathBuf, u64),
+}
+
+impl AvatarRef {
+    pub fn of(saved: Option<&str>, project_path: &str) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        use bhippi_ui::avatars::Avatar;
+        match Avatar::resolve(saved, project_path) {
+            Avatar::Pixel(n) => Self::Pixel(n),
+            Avatar::Builtin(n) => Self::Builtin(n),
+            Avatar::File(path) => {
+                let mut hash = DefaultHasher::new();
+                path.hash(&mut hash);
+                if let Ok(meta) = std::fs::metadata(&path) {
+                    (meta.len(), meta.modified().ok()).hash(&mut hash);
+                }
+                Self::File(path, hash.finish())
+            }
         }
-        Avatar::Builtin(n) => {
-            builtin_svg(n).map(|svg| format!("data:image/svg+xml;base64,{}", b64(svg)))
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Self::Pixel(n) => format!("p{n}"),
+            Self::Builtin(n) => format!("b{n}"),
+            Self::File(_, hash) => format!("f{hash:016x}"),
         }
-        Avatar::File(path) => {
-            let bytes = std::fs::read(path).ok().filter(|b| b.len() < 256 * 1024)?;
-            Some(format!("data:image/png;base64,{}", b64(&bytes)))
+    }
+
+    /// The picture as a `data:` URL (a photo made small).
+    pub fn url(&self) -> Option<String> {
+        use bhippi_ui::avatars::{builtin_svg, pixel_svg};
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let svg = |svg: &[u8]| format!("data:image/svg+xml;base64,{}", b64(svg));
+        match self {
+            Self::Pixel(n) => pixel_svg(*n).map(svg),
+            Self::Builtin(n) => builtin_svg(*n).map(svg),
+            Self::File(path, _) => {
+                let photo = image::open(path).ok()?.thumbnail(AVATAR_SIDE, AVATAR_SIDE);
+                let mut png = std::io::Cursor::new(Vec::new());
+                photo.write_to(&mut png, image::ImageFormat::Png).ok()?;
+                Some(format!("data:image/png;base64,{}", b64(png.get_ref())))
+            }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bhippi_protocol::{ChatOrigin, PermissionMode, WorkspaceMode};
 
     use super::*;
 
-    fn chat(id: &str, parent: Option<&str>, origin: ChatOrigin, updated: i64) -> Chat {
+    pub fn chat(id: &str, parent: Option<&str>, origin: ChatOrigin, updated: i64) -> Chat {
         Chat {
             id: id.into(),
             project_id: "p".into(),
@@ -633,11 +721,13 @@ mod tests {
         ];
         let mut c = chat("a", None, ChatOrigin::User, 1);
         c.status = ChatStatus::Running;
-        let view = chat_view(&c, "Shop", "Echo", &events, DEFAULT_ITEMS, false);
-        assert_eq!(view.status, "running");
-        assert!(matches!(&view.items[0], Item::User { text, .. } if text == "fix it"));
-        let Item::Steps { summary, steps, running, .. } = &view.items[1] else {
-            panic!("a step group: {:?}", view.items);
+        let transcript = Transcript::from_events(&events);
+        let rows = items(&transcript, 0, &HashSet::new());
+        assert!(matches!(&rows[0].1, Item::User { text, .. } if text == "fix it"));
+        assert!(matches!(&rows[1].1, Item::Steps { steps: None, count: 2, .. }), "folded");
+        let rows = items(&transcript, 0, &HashSet::from(["s:t1".to_string()]));
+        let Item::Steps { summary, steps: Some(steps), running, .. } = &rows[1].1 else {
+            panic!("a step group: {rows:?}");
         };
         assert!(*running);
         assert_eq!(steps.len(), 2);
@@ -647,7 +737,7 @@ mod tests {
             summary.to_lowercase().contains("main.rs") || summary.contains("Read"),
             "{summary}"
         );
-        let Item::Assistant { text, .. } = &view.items[2] else { panic!() };
+        let Item::Assistant { text, .. } = &rows[2].1 else { panic!() };
         assert!(
             text.contains("> Done.") && text.contains("All fixed."),
             "the spoken line is a caption: {text}"
@@ -657,24 +747,19 @@ mod tests {
     }
 
     #[test]
-    fn long_chats_send_their_newest_items() {
-        let events: Vec<AgentEvent> = (0..10)
-            .map(|n| AgentEvent::UserMessage {
-                message_id: format!("u{n}"),
-                text: format!("m{n}"),
-                files: vec![],
-            })
-            .collect();
-        let view = chat_view(&chat("a", None, ChatOrigin::User, 1), "P", "E", &events, 3, false);
-        assert!(view.more);
-        assert_eq!(view.items.len(), 3);
-        assert!(matches!(&view.items[2], Item::User { text, .. } if text == "m9"));
+    fn avatars_become_data_urls() {
+        let avatar = AvatarRef::of(Some("builtin:3"), "D:/x");
+        assert_eq!(avatar.name(), "b3");
+        assert!(avatar.url().unwrap().starts_with("data:image/svg+xml;base64,"));
+        assert!(AvatarRef::of(None, "D:/y").url().is_some());
     }
 
     #[test]
-    fn avatars_become_data_urls() {
-        let url = avatar_url(Some("builtin:3"), "D:/x").unwrap();
-        assert!(url.starts_with("data:image/svg+xml;base64,"));
-        assert!(avatar_url(None, "D:/y").is_some());
+    fn the_phone_wears_the_desktops_colours() {
+        let vars = theme_vars(&bhippi_ui::theme::Theme::dark());
+        assert_eq!(vars["bg"], "#1f1f1f");
+        assert_eq!(vars["accent"], "#3b82f6");
+        assert_eq!(vars["dark"], true);
+        assert_eq!(theme_vars(&bhippi_ui::theme::Theme::light())["dark"], false);
     }
 }

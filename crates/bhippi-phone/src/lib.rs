@@ -11,7 +11,11 @@
 //! - [`pairing`]: codes, the PC's Allow, hashed device tokens.
 //! - [`server`]: HTTPS, the WebSocket and long-poll sessions, the hub.
 //! - [`session`]: one phone's messages.
+//! - [`net`], [`wire`]: waiting without polling, and small messages.
 //! - [`host`], [`views`]: what the phone sees, from the core.
+//! - [`live`]: the open chat, sent as changes.
+//! - [`picker`]: the composer's model picker with its usage rings.
+//! - [`viewport`]: the Game pane's pictures and what fingers do to it.
 //! - [`voice`]: the phone's mic through Bhippi's speech engines.
 //! - [`input`]: the trackpad and keyboard, through `SendInput`.
 //! - [`qr`]: the QR code's modules for the app to paint.
@@ -21,17 +25,24 @@ pub mod host;
 pub mod http;
 pub mod input;
 pub mod lan;
+pub mod live;
+pub mod net;
 pub mod pairing;
+pub mod picker;
 pub mod server;
 pub mod session;
 pub mod tls;
+pub mod viewport;
 pub mod views;
 pub mod voice;
+pub mod wire;
 
-pub use host::{CoreHost, PhoneHost};
+pub use host::{ChatLog, CoreHost, PhoneApp, PhoneHost};
 pub use input::{InputSink, SystemInput};
 pub use pairing::{DEVICES_KEY, Device, Devices, PairRequest};
+pub use picker::{Pick, PickerInput};
 pub use server::{Bind, Connection, DEFAULT_PORT, PhoneOptions, PhoneServer};
+pub use viewport::{FrameTap, GameState, Phase, ViewInput};
 pub use voice::{SystemVoice, VoiceBackend};
 
 /// Setting: phone mode is on ("on"); off by default.
@@ -60,6 +71,8 @@ pub enum PhoneEvent {
 pub enum Tap {
     Update(bhippi_core::CoreUpdate),
     Changed,
+    /// Nothing new; look whether a phone waits for something.
+    Nudge,
 }
 
 /// The QR code for `text`: its width and the dark modules, row by row.

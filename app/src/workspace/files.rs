@@ -327,6 +327,28 @@ impl Workspace {
         self.open_in_editor(path, window, cx);
     }
 
+    /// Shows a file of the game at `root` in the Files pane: in the tree of
+    /// the folder in front when it lies there, else in the game's own.
+    pub(super) fn open_game_file(
+        &mut self,
+        root: &Path,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_panel(PaneTab::Files, window, cx);
+        let file = root.join(path);
+        let inside = self.browser.dir.as_ref().and_then(|d| file.strip_prefix(d).ok());
+        let path = match inside {
+            Some(rel) => rel.to_string_lossy().replace('\\', "/"),
+            None => {
+                self.browser.dir = Some(root.to_path_buf());
+                path.to_string()
+            }
+        };
+        self.open_file(&path, window, cx);
+    }
+
     /// Opens `path` as text in the editor (an SVG's source, say).
     pub fn open_in_editor(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dir) = self.browser.dir.clone().or_else(|| self.focused_dir()) else { return };

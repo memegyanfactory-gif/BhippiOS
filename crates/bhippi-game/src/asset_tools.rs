@@ -414,10 +414,25 @@ fn draw_model(
     wireframe: bool,
     shades: [f32; 2],
 ) -> Result<RgbaImage, String> {
-    let bounds = model.bounds().ok_or("the file has nothing to draw")?;
+    draw_with(&mut studio_viewer()?, model, views, size, wireframe, shades)
+}
+
+pub(crate) fn studio_viewer() -> Result<Viewer, String> {
     let mut viewer = Viewer::new()?;
     let studio = bhippi_engine::hdri::BUILT_IN[0].0;
     viewer.set_environment(&bhippi_engine::built_in_environment(studio)?);
+    Ok(viewer)
+}
+
+fn draw_with(
+    viewer: &mut Viewer,
+    model: &Model,
+    views: &[Shot],
+    size: u32,
+    wireframe: bool,
+    shades: [f32; 2],
+) -> Result<RgbaImage, String> {
+    let bounds = model.bounds().ok_or("the file has nothing to draw")?;
     viewer.set_model(model);
     on_a_readable_backdrop(views, shades, |(name, yaw, pitch), shade| {
         let mut view = View::framing(bounds, size, size);
@@ -751,7 +766,12 @@ impl AssetTools {
         } else {
             self.save(place, MODEL, Asset::with(place, history, text, base))?
         };
-        let found = asset.history.checks(&Budget::default());
+        // The editor asks for the checks when the hand rests: they replay
+        // the whole list.
+        let found = match flag(args, NO_PICTURE) {
+            true => Vec::new(),
+            false => asset.history.checks(&Budget::default()),
+        };
         let mesh = asset.history.mesh();
         let mut report = json!({
             "file": shown, "written": !dry, "glb": place.shown(".glb"),

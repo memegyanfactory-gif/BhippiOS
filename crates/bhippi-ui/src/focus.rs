@@ -22,6 +22,9 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", FocusNext, Some(&context)),
         KeyBinding::new("shift-tab", FocusPrev, Some(&context)),
+        // Where the app gives Tab another meaning.
+        KeyBinding::new("f6", FocusNext, Some(&context)),
+        KeyBinding::new("shift-f6", FocusPrev, Some(&context)),
     ]);
 }
 

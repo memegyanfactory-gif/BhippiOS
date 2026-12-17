@@ -40,6 +40,8 @@ pub struct PhoneState {
     pub error: Option<String>,
     /// The smoke run's server (loopback only).
     demo: bool,
+    /// Reads the Game pane for the phones that watch it.
+    pub(super) watching: Option<gpui::Task<()>>,
 }
 
 /// This PC's name as Windows knows it.
@@ -98,7 +100,8 @@ impl Shell {
             return;
         };
         let pc = pc_name();
-        let host = Arc::new(CoreHost::new(hub, orchestrator_dir, pc.clone()));
+        let window = self.phone_window(cx);
+        let host = Arc::new(CoreHost::new(hub, orchestrator_dir, pc.clone()).with_app(window));
         let voice = Arc::new(SystemVoice::new(
             self.store.clone(),
             super::voice_ui::whisper_model_path(),
@@ -158,6 +161,7 @@ impl Shell {
             server.stop();
         }
         self.phone.qr = None;
+        self.phone.watching = None;
         self.phone.pending.clear();
         self.phone.connections.clear();
         self.phone.last_input = None;
@@ -266,6 +270,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let server = self.phone.server.as_ref()?;
+        // Phones wear the colours Bhippi has now.
+        server.set_theme(&glass::theme());
         let first = self.phone.connections.first()?;
         let paused = server.input_paused();
         let controlling = !paused

@@ -1857,6 +1857,20 @@ impl ChatView {
         &self.input
     }
 
+    /// What is typed and not sent.
+    pub fn draft(&self, cx: &App) -> crate::dictation::Draft {
+        self.input.read(cx).draft()
+    }
+
+    pub fn set_draft(&mut self, draft: crate::dictation::Draft, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_draft(draft, cx));
+    }
+
+    /// A menu over the message box is open.
+    pub fn has_popup(&self) -> bool {
+        self.picker_open || self.mode_menu_open || self.limits_open
+    }
+
     /// Writes words at the caret of the message box, keeping what is there.
     pub fn insert_text(&mut self, words: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {

@@ -66,6 +66,7 @@ pub const MISSION_CONTROL: &str = "mission_control";
 pub const SIDEBAR: &str = "sidebar";
 pub const CLOSE_PANE: &str = "close_pane";
 pub const NEXT_PANE: &str = "next_pane";
+pub const FILL_PANEL: &str = "fill_panel";
 pub const FIND_IN_DIFF: &str = "find_in_diff";
 pub const STOP_AGENT: &str = "chat.stop";
 pub const DICTATE: &str = "chat.dictate";
@@ -105,6 +106,12 @@ pub const REBINDABLE: &[Rebindable] = &[
         what: "Focus the next chat pane",
         scope: Scope::ProjectWindow,
         default: "ctrl-tab",
+    },
+    Rebindable {
+        id: FILL_PANEL,
+        what: "Fill the window with the panel under the pointer, or go back",
+        scope: Scope::ProjectWindow,
+        default: "ctrl-space",
     },
     Rebindable {
         id: FIND_IN_DIFF,
@@ -156,7 +163,13 @@ pub const FIXED: &[(&str, &str, Scope, &[&str])] = &[
     ),
     ("Alt+F4", "Close the window (Bhippi keeps running when set)", Scope::Everywhere, &["alt-f4"]),
     ("Esc", "Close the open menu, dialog or palette", Scope::Everywhere, &[]),
-    ("Tab / Shift+Tab", "Move keyboard focus", Scope::Everywhere, &["tab", "shift-tab"]),
+    (
+        "Tab / Shift+Tab",
+        "Next or previous chat (in forms and Settings: move between controls)",
+        Scope::Everywhere,
+        &["tab", "shift-tab"],
+    ),
+    ("F6 / Shift+F6", "Move between controls", Scope::Everywhere, &["f6", "shift-f6"]),
     ("Enter", "Send (or a new line with \"Ctrl+Enter sends\")", Scope::Chat, &["enter"]),
     ("Ctrl+Enter", "Send (always)", Scope::Chat, &["ctrl-enter"]),
     ("Shift+Enter", "New line", Scope::Chat, &["shift-enter"]),

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use bhippi_core::{ChatHub, Core, NewChat, Placement, SharedStore};
+use bhippi_core::{ChatHub, Core, CoreUpdate, NewChat, Placement, SharedStore};
 use bhippi_protocol::{
     AdapterError, AgentAdapter, AgentEvent, Capabilities, ChatOrigin, ChatStatus, Install,
     PermissionMode, SessionCommand, SessionHandle, StartOptions,
@@ -19,11 +19,14 @@ use bhippi_store::Store;
 use rustls::pki_types::{CertificateDer, ServerName};
 use serde_json::{Value, json};
 
-use crate::host::{CoreHost, PhoneHost};
+use crate::Tap;
+use crate::host::{CoreHost, PhoneApp, PhoneHost};
 use crate::input::Action;
 use crate::input::tests::Recorder;
 use crate::pairing::Devices;
+use crate::picker::{Pick, PickerInput};
 use crate::server::{Bind, PhoneOptions, PhoneServer};
+use crate::viewport::{FrameTap, ViewInput};
 use crate::voice::tests::FakeVoice;
 
 /// Replies "Echo: <text>" to every message.
@@ -124,7 +127,8 @@ fn the_host_shows_projects_chats_and_runs_messages() {
     assert_eq!(home.projects.len(), 1, "the Orchestrator's hidden project is not listed");
     assert_eq!(home.projects[0].chats, 2);
     assert_eq!(home.running, 0);
-    assert!(home.projects[0].avatar.as_deref().is_some_and(|a| a.starts_with("data:image/")));
+    let avatar = s.host.avatar(&home.projects[0].avatar);
+    assert!(avatar.is_some_and(|a| a.starts_with("data:image/")));
 
     let project = s.host.project(&s.project).unwrap();
     let order: Vec<(usize, &str)> =
@@ -134,26 +138,20 @@ fn the_host_shows_projects_chats_and_runs_messages() {
     s.host.send(&parent, "hello phone").unwrap();
     wait_until("the echo", || s.host.last_reply(&parent).as_deref() == Some("Echo: hello phone"));
     wait_until("idle", || s.host.status(&parent) == Some(ChatStatus::Idle));
-    let chat = s.host.chat(&parent, 50).unwrap();
-    assert_eq!(chat.project, "Shop");
-    assert_eq!(chat.agent, "Echo");
-    let texts: Vec<String> =
-        chat.items
-            .iter()
-            .filter_map(|i| match i {
-                crate::views::Item::User { text, .. }
-                | crate::views::Item::Assistant { text, .. } => Some(text.clone()),
-                _ => None,
-            })
-            .collect();
-    assert_eq!(texts, vec!["hello phone".to_string(), "Echo: hello phone".to_string()]);
+    let log = s.host.log(&parent).unwrap();
+    let chat = crate::live::LiveChat::new(&parent, log, None, 0, 50).whole();
+    assert_eq!(chat["chat"]["project"], "Shop");
+    assert_eq!(chat["chat"]["agent"], "Echo");
+    let items = chat["chat"]["items"].as_array().unwrap();
+    let texts: Vec<&str> = items.iter().filter_map(|i| i["text"].as_str()).collect();
+    assert_eq!(texts, vec!["hello phone", "Echo: hello phone"]);
     assert!(s.host.send(&parent, "   ").is_err());
-    assert!(s.host.chat("nope", 10).is_none());
+    assert!(s.host.log("nope").is_none());
 
     // The Orchestrator's run is made once, then reused.
     let orch = s.host.orchestrator().unwrap();
     assert_eq!(s.host.orchestrator().unwrap(), orch);
-    assert!(s.host.chat(&orch, 10).unwrap().orchestrator);
+    assert!(s.host.log(&orch).unwrap().orchestrator);
     s.host.send(&orch, "status?").unwrap();
     // The core puts the Orchestrator's context before the first message.
     wait_until("the Orchestrator's reply", || {
@@ -253,26 +251,274 @@ fn expect(ws: &mut Ws, what: &str, ok: impl Fn(&Value) -> bool) -> Value {
     }
 }
 
-#[test]
-fn a_phone_pairs_connects_chats_and_drives_the_pc() {
-    let s = setup();
-    let chat = new_chat(&s, None);
-    let recorder = Arc::new(Recorder::default());
+type Started =
+    (PhoneServer, async_channel::Receiver<crate::PhoneEvent>, std::sync::mpsc::SyncSender<Tap>);
+
+fn serve(s: &Setup, host: Arc<CoreHost>, recorder: Arc<Recorder>, input: bool) -> Started {
     let voice = Arc::new(FakeVoice { replies: Mutex::new(vec![]) });
-    let (server, events, taps) = PhoneServer::start(
+    PhoneServer::start(
         PhoneOptions {
             dir: s.dir.join("phone"),
             pc_name: "TEST-PC".into(),
             port: 0,
             bind: Bind::Loopback,
-            input_enabled: true,
+            input_enabled: input,
         },
-        s.host.clone(),
+        host,
         voice,
-        recorder.clone(),
+        recorder,
         Devices::new(s.store.clone()),
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// Pairs a phone, the PC saying yes; its token.
+fn paired(server: &PhoneServer) -> String {
+    let (ca, port) = (server.ca_der(), server.port());
+    let ask = json!({"code":server.code(),"name":"Test phone"});
+    let (_, body) = https(&ca, port, "POST", "/api/pair", Some(ask), None);
+    let request = body["request"].as_str().unwrap().to_string();
+    server.answer(&request, true);
+    let (_, poll) = https(&ca, port, "GET", &format!("/api/pair/{request}"), None, None);
+    poll["token"].as_str().unwrap().to_string()
+}
+
+/// A window that answers from a list and writes down what it is asked.
+struct FakeApp {
+    input: Mutex<PickerInput>,
+    asked: Mutex<Vec<String>>,
+    frames: Arc<FrameTap>,
+}
+
+impl FakeApp {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            input: Mutex::new(crate::picker::tests::input()),
+            asked: Mutex::default(),
+            frames: Arc::default(),
+        })
+    }
+
+    fn note(&self, what: String) {
+        self.asked.lock().unwrap().push(what);
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl PhoneApp for FakeApp {
+    fn picker(&self, _: &str) -> Result<PickerInput, String> {
+        Ok(self.input.lock().unwrap().clone())
+    }
+    fn choose(&self, _: &str, pick: &Pick) -> Result<(), String> {
+        self.note(format!("choose {} {:?}", pick.agent, pick.model));
+        let mut input = self.input.lock().unwrap();
+        input.choice.agent_id = pick.agent.clone().into();
+        input.choice.model = pick.model.clone();
+        input.choice.effort = pick.effort.clone();
+        Ok(())
+    }
+    fn favorite(&self, agent: &str, model: &str) -> Result<(), String> {
+        self.note(format!("favorite {agent} {model}"));
+        Ok(())
+    }
+    fn viewport(&self) -> Arc<FrameTap> {
+        self.frames.clone()
+    }
+    fn watched(&self, on: bool) {
+        self.note(format!("watched {on}"));
+    }
+    fn view(&self, input: ViewInput) {
+        self.note(format!("{input:?}"));
+    }
+}
+
+#[test]
+fn models_are_shown_and_only_offered_ones_are_taken() {
+    let s = setup();
+    let chat = new_chat(&s, None);
+    let app = FakeApp::new();
+    let host = Arc::new(
+        CoreHost::new(s.hub.clone(), s.dir.join("orchestrator"), "TEST-PC".into())
+            .with_app(app.clone()),
+    );
+    let (server, _events, _taps) = serve(&s, host, Arc::new(Recorder::default()), true);
+    let token = paired(&server);
+    let mut ws = open_ws(&server.ca_der(), server.port());
+    send(&mut ws, json!({"t":"hello","token":token,"view":"chat"}));
+    send(&mut ws, json!({"t":"picker","chat":chat}));
+    let first = expect(&mut ws, "the picker", |v| v["t"] == "picker");
+    assert!(first["picker"]["logos"].is_object(), "logos come with the first");
+    let tiles = first["picker"]["tiles"].as_array().unwrap();
+    let ready = tiles.iter().find(|t| t["status"] == "ready").unwrap();
+    let agent = ready["agent"].as_str().unwrap();
+    let model = first["picker"]["models"][agent][0]["id"].as_str().unwrap().to_string();
+
+    // Something the desktop does not offer never reaches the app.
+    for bad in [
+        json!({"t":"choose","chat":chat,"agent":"nobody","model":"x"}),
+        json!({"t":"choose","chat":chat,"agent":agent,"account":ready["account"],"model":"made-up"}),
+        json!({"t":"choose","chat":chat,"agent":agent,"account":"not-mine","model":model}),
+    ] {
+        send(&mut ws, bad);
+        expect(&mut ws, "refused", |v| v["t"] == "error" && v["of"] == "picker");
+    }
+    assert!(app.asked().is_empty());
+
+    send(
+        &mut ws,
+        json!({"t":"choose","chat":chat,"agent":agent,"account":ready["account"],"model":model}),
+    );
+    let next = expect(&mut ws, "the new picker", |v| v["t"] == "picker");
+    assert_eq!(next["chosen"], true);
+    assert_eq!(next["picker"]["model"], model.as_str());
+    assert!(next["picker"]["logos"].is_null(), "logos are sent once");
+    assert_eq!(app.asked(), vec![format!("choose {agent} {:?}", Some(&model))]);
+    send(&mut ws, json!({"t":"favorite","agent":agent,"model":model}));
+    wait_until("the star", || app.asked().last().unwrap().starts_with("favorite"));
+    server.stop();
+}
+
+#[test]
+fn the_viewport_is_watched_and_played_only_with_leave() {
+    let s = setup();
+    let app = FakeApp::new();
+    let host = Arc::new(
+        CoreHost::new(s.hub.clone(), s.dir.join("orchestrator"), "TEST-PC".into())
+            .with_app(app.clone()),
+    );
+    let (server, _events, _taps) = serve(&s, host, Arc::new(Recorder::default()), false);
+    let token = paired(&server);
+
+    // A stranger gets nothing.
+    let mut stranger = open_ws(&server.ca_der(), server.port());
+    send(&mut stranger, json!({"t":"view_watch","w":400,"h":300}));
+    expect(&mut stranger, "bye", |v| v["t"] == "bye");
+    assert!(app.asked().is_empty());
+
+    let mut ws = open_ws(&server.ca_der(), server.port());
+    send(&mut ws, json!({"t":"hello","token":token,"view":"viewport"}));
+    send(&mut ws, json!({"t":"view_watch","w":400,"h":300}));
+    expect(&mut ws, "the state", |v| v["t"] == "view_state");
+    assert_eq!(app.asked(), vec!["watched true"]);
+    app.frames.put(640, 480, Arc::new(vec![90u8; 640 * 480 * 4]));
+    let jpeg = loop {
+        if let tungstenite::Message::Binary(bytes) = ws.read().unwrap() {
+            break bytes;
+        }
+    };
+    assert_eq!(jpeg[..5], [crate::wire::PICTURE, 1, 0, 0, 0]);
+    let picture = image::load_from_memory(&jpeg[5..]).unwrap();
+    assert_eq!((picture.width(), picture.height()), (400, 300), "the phone's size");
+
+    // Looking needs no more than pairing; playing needs what the trackpad needs.
+    send(&mut ws, json!({"t":"view","a":"orbit","dx":4,"dy":2}));
+    send(&mut ws, json!({"t":"view","a":"touch","id":0,"p":"down","x":0.5,"y":0.5}));
+    expect(&mut ws, "refused", |v| v["t"] == "input" && v["allowed"] == false);
+    assert_eq!(app.asked(), vec!["watched true", "Orbit { dx: 4.0, dy: 2.0 }"]);
+    server.set_input_enabled(true);
+    send(&mut ws, json!({"t":"view","a":"touch","id":0,"p":"down","x":0.5,"y":0.5}));
+    wait_until("the touch", || app.asked().last().unwrap().starts_with("Touch"));
+
+    // Hidden, it is no longer watched.
+    send(&mut ws, json!({"t":"hidden","on":true}));
+    wait_until("not watched", || app.asked().last().unwrap() == "watched false");
+    server.stop();
+}
+
+#[test]
+fn a_phone_hears_only_what_its_screen_shows() {
+    let s = setup();
+    let (chat, other) = (new_chat(&s, None), new_chat(&s, None));
+    let (server, _events, taps) = serve(&s, s.host.clone(), Arc::new(Recorder::default()), true);
+    let token = paired(&server);
+    let mut ws = open_ws(&server.ca_der(), server.port());
+    send(&mut ws, json!({"t":"hello","token":token}));
+    expect(&mut ws, "avatars", |v| v["t"] == "avatars");
+    send(&mut ws, json!({"t":"chat","id":chat}));
+    expect(&mut ws, "chat", |v| v["t"] == "chat");
+
+    let tell = |id: &str, text: &str| {
+        let event = AgentEvent::MessageDelta { message_id: "m1".into(), text: text.into() };
+        taps.send(Tap::Update(CoreUpdate { chat_id: id.into(), event, seq: None })).unwrap();
+    };
+    tell(&other, "not for this screen");
+    tell(&chat, "one ");
+    let patch = expect(&mut ws, "the first piece", |v| {
+        assert_ne!(v["t"], "home", "no list is on screen");
+        v["t"] == "patch"
+    });
+    assert_eq!(patch["chat"], chat.as_str());
+    assert!(!patch.to_string().contains("not for this screen"));
+    tell(&chat, "two");
+    let patch = expect(&mut ws, "the next piece", |v| v["t"] == "patch");
+    assert_eq!(patch["ops"][0]["o"], "add");
+    assert_eq!(patch["ops"][0]["text"], "two");
+
+    // Another phone opening it in the middle has the whole text so far.
+    let mut second = open_ws(&server.ca_der(), server.port());
+    let names = s.host.home().projects[0].avatar.clone();
+    send(&mut second, json!({"t":"hello","token":token,"view":"chat","have":[names]}));
+    send(&mut second, json!({"t":"chat","id":chat}));
+    let whole = expect(&mut second, "chat", |v| v["t"] == "chat");
+    assert_eq!(whole["chat"]["items"][0]["text"], "one two");
+    send(&mut second, json!({"t":"home"}));
+    expect(&mut second, "home", |v| {
+        assert_ne!(v["t"], "avatars", "it has them");
+        v["t"] == "home"
+    });
+
+    // A hidden page hears nothing until it is back.
+    send(&mut ws, json!({"t":"hidden","on":true}));
+    send(&mut ws, json!({"t":"ping"}));
+    expect(&mut ws, "pong", |v| v["t"] == "pong");
+    tell(&chat, " three");
+    std::thread::sleep(Duration::from_millis(250));
+    send(&mut ws, json!({"t":"ping"}));
+    expect(&mut ws, "pong", |v| {
+        assert_ne!(v["t"], "patch");
+        v["t"] == "pong"
+    });
+    send(&mut ws, json!({"t":"hidden","on":false}));
+    let patch = expect(&mut ws, "what it missed", |v| v["t"] == "patch");
+    assert_eq!(patch["ops"][0]["text"], " three");
+    server.stop();
+}
+
+#[test]
+fn a_message_does_not_wait_for_the_long_poll() {
+    let s = setup();
+    let chat = new_chat(&s, None);
+    let (server, _events, _taps) = serve(&s, s.host.clone(), Arc::new(Recorder::default()), true);
+    let (ca, port, token) = (server.ca_der(), server.port(), paired(&server));
+    let (_, first) =
+        https(&ca, port, "POST", "/api/sync", Some(json!({"msgs":[],"view":"home"})), Some(&token));
+    let sid = first["sid"].as_str().unwrap().to_string();
+    let poll = {
+        let (ca, token, sid) = (ca.clone(), token.clone(), sid.clone());
+        std::thread::spawn(move || {
+            https(&ca, port, "POST", "/api/sync", Some(json!({"sid":sid,"msgs":[]})), Some(&token))
+        })
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    let msgs = json!({"sid":sid,"msgs":[{"t":"chat","id":chat}]});
+    let (status, _) = https(&ca, port, "POST", "/api/sync", Some(msgs), Some(&token));
+    assert_eq!(status, 200);
+    let (_, heard) = poll.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    assert!(heard["events"].as_array().unwrap().iter().any(|e| e["t"] == "chat"));
+    server.stop();
+}
+
+#[test]
+fn a_phone_pairs_connects_chats_and_drives_the_pc() {
+    let s = setup();
+    let chat = new_chat(&s, None);
+    let recorder = Arc::new(Recorder::default());
+    let (server, events, taps) = serve(&s, s.host.clone(), recorder.clone(), true);
     let port = server.port();
     let ca = server.ca_der();
     assert!(server.pairing_url().unwrap().starts_with(&format!("https://127.0.0.1:{port}/#pair=")));
@@ -343,8 +589,8 @@ fn a_phone_pairs_connects_chats_and_drives_the_pc() {
     });
     send(&mut ws, json!({"t":"send","chat":chat,"text":"from the phone"}));
     expect(&mut ws, "sent", |v| v["t"] == "sent");
-    expect(&mut ws, "dirty chat", |v| {
-        v["t"] == "dirty" && v["chats"].as_array().is_some_and(|c| !c.is_empty())
+    expect(&mut ws, "the message in the chat", |v| {
+        v["t"] == "patch" && v.to_string().contains("from the phone")
     });
     wait_until("the echo", || s.host.last_reply(&chat).as_deref() == Some("Echo: from the phone"));
 

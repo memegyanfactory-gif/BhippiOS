@@ -6,6 +6,7 @@ use bhippi_store::Store;
 
 pub const AGENT_KEY: &str = "orchestrator.agent";
 pub const MODEL_KEY: &str = "orchestrator.model";
+pub const EFFORT_KEY: &str = "orchestrator.effort";
 pub const MAX_CHILDREN_KEY: &str = "orchestrator.max_children";
 pub const DOUBLE_CTRL_KEY: &str = "orchestrator.double_ctrl";
 pub const DOUBLE_CTRL_SCOPE_KEY: &str = "orchestrator.double_ctrl_scope";
@@ -28,6 +29,8 @@ pub struct OrchestratorSettings {
     pub agent: String,
     /// `None`: the agent's default model.
     pub model: Option<String>,
+    /// How hard that model thinks; `None`: its default.
+    pub effort: Option<String>,
     /// How many chats one Orchestrator run may spawn; 0 is no limit.
     pub max_children: usize,
     /// Double-tapping Ctrl opens the Orchestrator.
@@ -45,6 +48,7 @@ impl Default for OrchestratorSettings {
         Self {
             agent: DEFAULT_AGENT.into(),
             model: None,
+            effort: None,
             max_children: DEFAULT_MAX_CHILDREN,
             double_ctrl: true,
             double_ctrl_everywhere: true,
@@ -61,6 +65,7 @@ impl OrchestratorSettings {
         Self {
             agent: get(AGENT_KEY).filter(|a| !a.is_empty()).unwrap_or(defaults.agent),
             model: get(MODEL_KEY).filter(|m| !m.is_empty()),
+            effort: get(EFFORT_KEY).filter(|e| !e.is_empty()),
             max_children: get(MAX_CHILDREN_KEY)
                 .and_then(|n| n.parse().ok())
                 .map_or(defaults.max_children, |n: usize| n.min(50)),
@@ -75,6 +80,7 @@ impl OrchestratorSettings {
     pub fn save(&self, store: &Store) -> bhippi_store::Result<()> {
         store.set_setting(AGENT_KEY, &self.agent)?;
         store.set_setting(MODEL_KEY, self.model.as_deref().unwrap_or(""))?;
+        store.set_setting(EFFORT_KEY, self.effort.as_deref().unwrap_or(""))?;
         store.set_setting(MAX_CHILDREN_KEY, &self.max_children.to_string())?;
         store.set_setting(DOUBLE_CTRL_KEY, if self.double_ctrl { "on" } else { "off" })?;
         store.set_setting(
@@ -213,6 +219,7 @@ mod tests {
         let chosen = OrchestratorSettings {
             agent: "codex".into(),
             model: Some("gpt-5".into()),
+            effort: Some("high".into()),
             max_children: 3,
             double_ctrl: false,
             double_ctrl_everywhere: false,
@@ -222,8 +229,10 @@ mod tests {
         assert_eq!(OrchestratorSettings::load(&store), chosen);
         store.set_setting(MAX_CHILDREN_KEY, "lots").unwrap();
         store.set_setting(MODEL_KEY, "").unwrap();
+        store.set_setting(EFFORT_KEY, "").unwrap();
         let loaded = OrchestratorSettings::load(&store);
         assert_eq!((loaded.max_children, loaded.model), (DEFAULT_MAX_CHILDREN, None));
+        assert_eq!(loaded.effort, None);
         // 0 is no limit (the default); the most a limit can be is 50.
         store.set_setting(MAX_CHILDREN_KEY, "0").unwrap();
         assert_eq!(OrchestratorSettings::load(&store).max_children, 0);

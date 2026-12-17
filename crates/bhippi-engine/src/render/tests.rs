@@ -595,3 +595,105 @@ fn outdoor_atmosphere_is_optional_stable_and_respects_hidden_sky() {
     assert_eq!(hidden, render(&mut r, &w));
     assert!(r.errors.is_empty(), "{:?}", r.errors);
 }
+
+#[test]
+fn empty_grid_moves_without_selection_and_returns_to_authored_view() {
+    let Some(mut r) = renderer(&project("empty-navigation")) else { return };
+    let mut w = World::new();
+    let g = put(&mut w, "Grid", Transform { scale: [80., 1., 80.], ..Default::default() });
+    w.insert(
+        g,
+        MeshRenderer { primitive: Some(Primitive::Plane), ground_grid: true, ..Default::default() },
+    );
+    let sky = put(&mut w, "Sky", Transform::default());
+    w.insert(sky, Sky::default());
+    w.insert(sky, Environment { atmosphere: true, ..Default::default() });
+    r.selection = Some(Selection::default());
+    let draw = |r: &mut GameRenderer| r.render(&w, &[], &[], 160, 112).unwrap().bgra;
+    let first = draw(&mut r);
+    r.selection.as_mut().unwrap().navigate([0.; 2], [0., 0., 1.], false);
+    let zoomed = draw(&mut r);
+    assert!(first != zoomed);
+    r.selection.as_mut().unwrap().navigate([0.3, 0.1], [0.; 3], false);
+    let rotated = draw(&mut r);
+    assert!(zoomed != rotated);
+    r.selection.as_mut().unwrap().navigate([0.; 2], [1., 0., 1.], false);
+    assert!(rotated != draw(&mut r));
+    r.selection = None;
+    assert!(first == draw(&mut r));
+    assert!(w.query::<Camera>().next().is_none());
+}
+
+/// While the camera moves pictures come without IDs and with an outline the
+/// GPU draws. They look like the full one, and the full one that follows is
+/// to the bit what a renderer that never moved draws.
+#[test]
+fn moving_pictures_look_the_same_and_the_still_one_is_exact() {
+    let dir = project("moving");
+    let (Some(mut r), Some(mut fresh)) = (renderer(&dir), renderer(&dir)) else { return };
+    let mut w = World::new();
+    camera(&mut w);
+    let sun = put(&mut w, "sun", Transform { rotation: rotation_x(-50.0), ..Default::default() });
+    w.insert(sun, Light { kind: LightKind::Directional, shadows: true, ..Default::default() });
+    let mut put_mesh = |primitive, at: V3, scale: V3| {
+        let t = Transform { translation: at, scale, ..Default::default() };
+        let e = put(&mut w, "mesh", t);
+        w.insert(e, MeshRenderer { primitive: Some(primitive), ..Default::default() });
+        w.stable_id(e).unwrap()
+    };
+    put_mesh(Primitive::Plane, [0.0; 3], [20.0, 1.0, 20.0]);
+    let lead = put_mesh(Primitive::Cube, [-1.0, 0.5, 0.0], [1.0; 3]);
+    let other = put_mesh(Primitive::Sphere, [1.0, 0.5, 0.0], [1.0; 3]);
+    // Before both of them: the line follows only what is seen.
+    put_mesh(Primitive::Cube, [0.0, 0.5, 1.2], [1.0, 1.0, 0.2]);
+
+    let (wide, high) = (320u32, 200u32);
+    let views = |shading| {
+        let mut s = Selection::default();
+        s.views.set(vec![ViewState { shading, ..Default::default() }], 0);
+        s.choose(Some(lead), &[other]);
+        s
+    };
+    for shading in [Shading::Lit, Shading::Solid] {
+        r.selection = Some(views(shading));
+        let first = r.render(&w, &[], &[], wide, high).unwrap();
+        assert!(r.selection.as_ref().unwrap().has_ids());
+        let mut quick = None;
+        for _ in 0..3 {
+            let s = r.selection.as_mut().unwrap();
+            s.views.navigate(0, [0.1, 0.0], [0.0; 3], true, 1.0, None, (wide, high));
+            (s.keep, s.quick) = (true, true);
+            quick = Some(r.render(&w, &[], &[], wide, high).unwrap());
+            assert!(!r.selection.as_ref().unwrap().has_ids());
+        }
+        let quick = quick.unwrap();
+        r.selection.as_mut().unwrap().keep = true;
+        let still = r.render(&w, &[], &[], wide, high).unwrap();
+        assert!(first.bgra != still.bgra && r.selection.as_ref().unwrap().has_ids());
+
+        let mut s = views(shading);
+        s.views = r.selection.as_ref().unwrap().views.clone();
+        fresh.selection = Some(s);
+        let exact = fresh.render(&w, &[], &[], wide, high).unwrap();
+        assert!(exact.bgra == still.bgra, "{shading:?}: the still picture differs");
+
+        let far = |a: &[u8; 4], b: &[u8; 4]| (0..3).any(|i| a[i].abs_diff(b[i]) > 40);
+        let pairs = quick.bgra.as_chunks::<4>().0.iter().zip(still.bgra.as_chunks::<4>().0);
+        let off = pairs.filter(|(a, b)| far(a, b)).count();
+        let count = |f: &Frame, c: [u8; 3]| {
+            f.bgra.as_chunks::<4>().0.iter().filter(|p| p[..3] == c).count() as f32
+        };
+        for (f, colour) in [(&quick, [163, 255, 67]), (&quick, [255, 255, 255])] {
+            let (now, then) = (count(f, colour), count(&still, colour));
+            assert!(then > 100.0, "{shading:?}: no line in {colour:?}");
+            assert!((now / then - 1.0).abs() < 0.15, "{shading:?} {colour:?}: {now} for {then}");
+        }
+        // The line may stand a pixel beside: a small part of its length.
+        assert!(off < 250, "{shading:?}: {off} pixels look different");
+
+        // The same again draws nothing.
+        r.selection.as_mut().unwrap().keep = true;
+        let again = r.render(&w, &[], &[], wide, high).unwrap();
+        assert!(again.bgra == still.bgra && r.selection.as_ref().unwrap().drawn() == 0);
+    }
+}

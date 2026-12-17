@@ -81,6 +81,18 @@ pub fn look_to(eye: V3, dir: V3, up: V3) -> M4 {
     ]
 }
 
+/// The planes left, right, below and above what a matrix shows: the
+/// normal points in, then the offset.
+pub fn sides(m: &M4) -> [[f32; 4]; 4] {
+    let row = |r: usize| [m[0][r], m[1][r], m[2][r], m[3][r]];
+    [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)].map(|(r, sign)| {
+        let (w, v) = (row(3), row(r));
+        let p = [0, 1, 2, 3].map(|i| w[i] + sign * v[i]);
+        let l = dot([p[0], p[1], p[2]], [p[0], p[1], p[2]]).sqrt().max(1e-12);
+        p.map(|v| v / l)
+    })
+}
+
 pub fn transpose(m: &M4) -> M4 {
     let mut o = [[0.0; 4]; 4];
     for (c, col) in m.iter().enumerate() {

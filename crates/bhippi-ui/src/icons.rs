@@ -23,6 +23,8 @@ pub enum Icon {
     Close,
     PanelLeft,
     PanelRight,
+    PanelBottom,
+    FocusView,
     ArrowUp,
     Stop,
     Mic,
@@ -83,6 +85,7 @@ pub enum Icon {
     /// Dock a popped-out panel back into the window.
     Dock,
     Pencil,
+    More,
     Zap,
     Key,
     Shield,
@@ -230,10 +233,85 @@ pub enum Icon {
     Flame,
     /// Two circles over each other: the frame before under this one.
     Onion,
+    Shrink,
+    Expand,
+    ShadeTextured,
+    Cone,
+    Torus,
+    Disc,
+    Pipe,
+    Capsule,
+    PlaneMesh,
+    LightPoint,
+    LightSpot,
+    SelectArrow,
+    QuadView,
+    SingleView,
+    ShadeSolid,
+    XRay,
+    WireOnShaded,
+    AxisLocal,
+    StandOn,
+    Marquee,
+    Invert,
+    /// A solid with four sides and a tip.
+    Pyramid,
+    /// A solid with a triangle at each end.
+    Prism,
+    /// A coil.
+    Helix,
+    /// A block with its corner marked: choose vertices.
+    PickVertex,
+    /// A block with an edge marked: choose edges.
+    PickEdge,
+    /// A block with a side filled: choose faces.
+    PickFace,
+    /// A block with a corner, an edge and a side marked.
+    PickAny,
+    /// A grid with a new line across it.
+    InsertLoop,
+    /// Two edges joined by a band.
+    Bridge,
+    /// A ring of edges with a new face inside.
+    FillHole,
+    /// Points drawn into one.
+    MergePoints,
+    /// An edge shrunk to a point.
+    CollapseEdge,
+    /// A corner cut off with a face.
+    Chamfer,
+    /// Two corners of a face joined.
+    Connect,
+    /// A bent line made even.
+    EvenOut,
+    /// A face with a point in its middle.
+    Poke,
+    /// A face cut into four.
+    Divide,
+    /// A face cut into triangles.
+    Triangles,
+    /// A face taken out of a surface.
+    Extract,
+    /// Faces pulled out one by one.
+    ExtrudeEach,
+    /// A choice spreading outwards.
+    GrowPick,
+    /// A choice drawing in.
+    ShrinkPick,
+    /// A line running round a ball.
+    EdgeLoop,
+    /// Edges side by side round a ball.
+    EdgeRing,
+    /// The outline round some faces.
+    Perimeter,
+    /// Every face of a part.
+    WholePart,
+    /// A choice that reaches what is behind.
+    SeeThrough,
 }
 
 impl Icon {
-    pub const ALL: [Self; 153] = [
+    pub const ALL: [Self; 204] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -243,6 +321,8 @@ impl Icon {
         Self::Close,
         Self::PanelLeft,
         Self::PanelRight,
+        Self::PanelBottom,
+        Self::FocusView,
         Self::ArrowUp,
         Self::Stop,
         Self::Mic,
@@ -300,6 +380,7 @@ impl Icon {
         Self::Tiles,
         Self::Dock,
         Self::Pencil,
+        Self::More,
         Self::Zap,
         Self::Key,
         Self::Shield,
@@ -387,11 +468,86 @@ impl Icon {
         Self::Mirror,
         Self::Flame,
         Self::Onion,
+        Self::Shrink,
+        Self::Expand,
+        Self::ShadeTextured,
+        Self::Cone,
+        Self::Torus,
+        Self::Disc,
+        Self::Pipe,
+        Self::Capsule,
+        Self::PlaneMesh,
+        Self::LightPoint,
+        Self::LightSpot,
+        Self::SelectArrow,
+        Self::QuadView,
+        Self::SingleView,
+        Self::ShadeSolid,
+        Self::XRay,
+        Self::WireOnShaded,
+        Self::AxisLocal,
+        Self::StandOn,
+        Self::Marquee,
+        Self::Invert,
+        Self::Pyramid,
+        Self::Prism,
+        Self::Helix,
+        Self::PickVertex,
+        Self::PickEdge,
+        Self::PickFace,
+        Self::PickAny,
+        Self::InsertLoop,
+        Self::Bridge,
+        Self::FillHole,
+        Self::MergePoints,
+        Self::CollapseEdge,
+        Self::Chamfer,
+        Self::Connect,
+        Self::EvenOut,
+        Self::Poke,
+        Self::Divide,
+        Self::Triangles,
+        Self::Extract,
+        Self::ExtrudeEach,
+        Self::GrowPick,
+        Self::ShrinkPick,
+        Self::EdgeLoop,
+        Self::EdgeRing,
+        Self::Perimeter,
+        Self::WholePart,
+        Self::SeeThrough,
     ];
 
     /// File name inside the `icons/` asset folder.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Pyramid => "pyramid",
+            Self::Prism => "prism",
+            Self::Helix => "helix",
+            Self::PickVertex => "pick-vertex",
+            Self::PickEdge => "pick-edge",
+            Self::PickFace => "pick-face",
+            Self::PickAny => "pick-any",
+            Self::InsertLoop => "insert-loop",
+            Self::Bridge => "bridge",
+            Self::FillHole => "fill-hole",
+            Self::MergePoints => "merge-points",
+            Self::CollapseEdge => "collapse-edge",
+            Self::Chamfer => "chamfer",
+            Self::Connect => "connect",
+            Self::EvenOut => "even-out",
+            Self::Poke => "poke",
+            Self::Divide => "divide",
+            Self::Triangles => "triangles",
+            Self::Extract => "extract",
+            Self::ExtrudeEach => "extrude-each",
+            Self::GrowPick => "grow-pick",
+            Self::ShrinkPick => "shrink-pick",
+            Self::EdgeLoop => "edge-loop",
+            Self::EdgeRing => "edge-ring",
+            Self::Perimeter => "perimeter",
+            Self::WholePart => "whole-part",
+            Self::SeeThrough => "see-through",
             Self::Plus => "plus",
             Self::Search => "search",
             Self::ChevronDown => "chevron-down",
@@ -401,6 +557,8 @@ impl Icon {
             Self::Close => "x",
             Self::PanelLeft => "panel-left",
             Self::PanelRight => "panel-right",
+            Self::PanelBottom => "panel-bottom",
+            Self::FocusView => "focus-view",
             Self::ArrowUp => "arrow-up",
             Self::Stop => "stop",
             Self::Mic => "mic",
@@ -459,6 +617,7 @@ impl Icon {
             Self::Tiles => "tiles",
             Self::Dock => "dock",
             Self::Pencil => "pencil",
+            Self::More => "more",
             Self::Zap => "zap",
             Self::Key => "key",
             Self::Shield => "shield",
@@ -545,6 +704,27 @@ impl Icon {
             Self::Mirror => "mirror",
             Self::Flame => "flame",
             Self::Onion => "onion",
+            Self::Shrink => "shrink",
+            Self::Expand => "expand",
+            Self::ShadeTextured => "shade-textured",
+            Self::Cone => "cone",
+            Self::Torus => "torus",
+            Self::Disc => "disc",
+            Self::Pipe => "pipe",
+            Self::Capsule => "capsule",
+            Self::PlaneMesh => "plane-mesh",
+            Self::LightPoint => "light-point",
+            Self::LightSpot => "light-spot",
+            Self::SelectArrow => "select-arrow",
+            Self::QuadView => "quad-view",
+            Self::SingleView => "single-view",
+            Self::ShadeSolid => "shade-solid",
+            Self::XRay => "x-ray",
+            Self::WireOnShaded => "wire-on-shaded",
+            Self::AxisLocal => "axis-local",
+            Self::StandOn => "stand-on",
+            Self::Marquee => "marquee",
+            Self::Invert => "invert",
         }
     }
 
@@ -556,6 +736,85 @@ impl Icon {
     /// The drawing, as SVG elements on a 24×24 grid.
     const fn body(self) -> &'static str {
         match self {
+            Self::Pyramid => r##"<path d="m12 3 9 14-9 4-9-4Z"/><path d="M12 3v18"/>"##,
+            Self::Prism => {
+                r##"<path d="M4 8 15 4l5 4v9l-5 3-11-3Z"/><path d="M4 8l11 3 5-3"/><path d="M15 11v9"/>"##
+            }
+            Self::Helix => {
+                r##"<path d="M19 4c0 3-14 2-14 5s14 2 14 5-14 2-14 6"/><path d="M5 4c0 1.4 3 1.9 6 2.4"/>"##
+            }
+            Self::PickVertex => {
+                r##"<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z"/><path d="m4 7.5 8 4.5 8-4.5"/><path d="M12 12v9"/><circle cx="12" cy="12" r="1.7" fill="#000" stroke="none"/><circle cx="12" cy="3" r="1.7" fill="#000" stroke="none"/><circle cx="4" cy="7.5" r="1.7" fill="#000" stroke="none"/><circle cx="20" cy="7.5" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::PickEdge => {
+                r##"<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z" opacity=".45"/><path d="m4 7.5 8 4.5 8-4.5" opacity=".45"/><path d="M12 12v9" stroke-width="3"/>"##
+            }
+            Self::PickFace => {
+                r##"<path d="m4 7.5 8 4.5v9l-8-4.5Z" fill="#000"/><path d="m12 3 8 4.5v9L12 21"/><path d="M4 7.5 12 3"/><path d="m12 12 8-4.5"/>"##
+            }
+            Self::PickAny => {
+                r##"<path d="m4 7.5 8 4.5v9l-8-4.5Z" fill="#000" fill-opacity=".45"/><path d="m12 3 8 4.5v9L12 21" opacity=".6"/><path d="M4 7.5 12 3"/><path d="m12 12 8-4.5" stroke-width="3"/><circle cx="12" cy="3.4" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::InsertLoop => {
+                r##"<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 12h18" opacity=".5"/><path d="M14 2v20" stroke-width="2.6"/>"##
+            }
+            Self::Bridge => {
+                r##"<path d="M4 4v16" stroke-width="2.6"/><path d="M20 4v16" stroke-width="2.6"/><path d="M4 8h16"/><path d="M4 16h16"/>"##
+            }
+            Self::FillHole => {
+                r##"<path d="m8 3 8 0 5 9-5 9H8l-5-9Z"/><path d="M9.5 7.5h5L17 12l-2.5 4.5h-5L7 12Z" fill="#000" stroke="none"/>"##
+            }
+            Self::MergePoints => {
+                r##"<path d="M4 4l4.5 4.5M5.5 8.6h3V5.5"/><path d="m20 4-4.5 4.5M18.5 8.6h-3V5.5"/><path d="m4 20 4.5-4.5M5.5 15.4h3v3"/><path d="m20 20-4.5-4.5M18.5 15.4h-3v3"/><circle cx="12" cy="12" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::CollapseEdge => {
+                r##"<path d="M3 12h5.5M6 9.5 8.5 12 6 14.5"/><path d="M21 12h-5.5M18 9.5 15.5 12l2.5 2.5"/><path d="M12 3v5M12 16v5"/><circle cx="12" cy="12" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::Chamfer => {
+                r##"<path d="M9 4H4v16h16v-5"/><path d="M9 4 20 15"/><circle cx="9" cy="4" r="1.7" fill="#000" stroke="none"/><circle cx="20" cy="15" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::Connect => {
+                r##"<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 4 20 20" stroke-width="2.4"/><circle cx="4.5" cy="4.5" r="1.7" fill="#000" stroke="none"/><circle cx="19.5" cy="19.5" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::EvenOut => {
+                r##"<path d="m3 17 4.5-9 4.5 7L16.5 6 21 14" opacity=".45"/><path d="M3 14c5-3.5 13-3.5 18 0" stroke-width="2.4"/>"##
+            }
+            Self::Poke => {
+                r##"<rect x="4" y="4" width="16" height="16" rx="1"/><path d="m4 4 16 16M20 4 4 20"/><circle cx="12" cy="12" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::Divide => {
+                r##"<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M12 4v16M4 12h16"/>"##
+            }
+            Self::Triangles => {
+                r##"<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 20 20 4"/>"##
+            }
+            Self::Extract => {
+                r##"<path d="M13 4H4v16h16v-9"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1" fill="#000" fill-opacity=".35"/>"##
+            }
+            Self::ExtrudeEach => {
+                r##"<path d="M3 20h18"/><path d="M4.5 20v-7h4v7M15.5 20v-7h4v7"/><path d="M6.5 10V4M4.5 6l2-2 2 2M17.5 10V4M15.5 6l2-2 2 2"/>"##
+            }
+            Self::GrowPick => {
+                r##"<rect x="9" y="9" width="6" height="6" rx="1" fill="#000"/><path d="M12 6V2.5M10.5 4 12 2.5 13.5 4M12 18v3.5M10.5 20l1.5 1.5 1.5-1.5M6 12H2.5M4 10.5 2.5 12 4 13.5M18 12h3.5M20 10.5l1.5 1.5-1.5 1.5"/>"##
+            }
+            Self::ShrinkPick => {
+                r##"<rect x="9" y="9" width="6" height="6" rx="1"/><path d="M12 2.5V6M10.5 4.5 12 6l1.5-1.5M12 21.5V18M10.5 19.5 12 18l1.5 1.5M2.5 12H6M4.5 10.5 6 12l-1.5 1.5M21.5 12H18M19.5 10.5 18 12l1.5 1.5"/>"##
+            }
+            Self::EdgeLoop => {
+                r##"<circle cx="12" cy="12" r="9" opacity=".5"/><ellipse cx="12" cy="12" rx="9" ry="3.5" stroke-width="2.4"/>"##
+            }
+            Self::EdgeRing => {
+                r##"<circle cx="12" cy="12" r="9" opacity=".5"/><path d="M6.5 9.5v5M12 8.5v7M17.5 9.5v5" stroke-width="2.4"/>"##
+            }
+            Self::Perimeter => {
+                r##"<path d="M9 3v18M15 3v18M3 9h18M3 15h18" opacity=".4"/><rect x="5" y="5" width="14" height="14" rx="1" stroke-width="2.4"/>"##
+            }
+            Self::WholePart => {
+                r##"<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z" fill="#000" fill-opacity=".3"/><path d="m4 7.5 8 4.5 8-4.5"/><path d="M12 12v9"/>"##
+            }
+            Self::SeeThrough => {
+                r##"<rect x="3" y="3" width="11" height="11" rx="1" stroke-dasharray="3 2.4"/><rect x="10" y="10" width="11" height="11" rx="1"/>"##
+            }
             Self::Plus => r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#,
             Self::Search => r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#,
             Self::ChevronDown => r#"<path d="m6 9 6 6 6-6"/>"#,
@@ -565,6 +824,12 @@ impl Icon {
             Self::Close => r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#,
             Self::PanelLeft => {
                 r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>"#
+            }
+            Self::PanelBottom => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 15h18"/>"#
+            }
+            Self::FocusView => {
+                r#"<path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><rect width="8" height="8" x="8" y="8" rx="1"/>"#
             }
             Self::PanelRight => {
                 r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>"#
@@ -701,6 +966,9 @@ impl Icon {
             }
             Self::Dock => {
                 r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M14 10h-4V6"/><path d="m10 10 7-7"/><path d="M3 15h18"/>"#
+            }
+            Self::More => {
+                r#"<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>"#
             }
             Self::Pencil => {
                 r#"<path d="M16.9 3.6a2.1 2.1 0 0 1 3 3L8.5 18 4 19.5 5.5 15Z"/><path d="m14.5 6 3 3"/>"#
@@ -928,6 +1196,67 @@ impl Icon {
                 r#"<path d="M12 3c1 4 5 5.5 5 10.5a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.500 1 2.200 1.800 2.500C10.500 9 10.500 6 12 3Z"/>"#
             }
             Self::Onion => r#"<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/>"#,
+            Self::Shrink => {
+                r##"<path d="M20 4l-6 6"/><path d="M14 5v5h5"/><path d="m4 20 6-6"/><path d="M10 19v-5H5"/>"##
+            }
+            Self::Expand => {
+                r##"<path d="m14 10 6-6"/><path d="M15 4h5v5"/><path d="m10 14-6 6"/><path d="M9 20H4v-5"/>"##
+            }
+            Self::ShadeTextured => {
+                r##"<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 9 9h-9Z" fill="#000"/><path d="M12 21a9 9 0 0 1-9-9h9Z" fill="#000"/>"##
+            }
+            Self::Cone => {
+                r#"<path d="M12 3 4.5 18"/><path d="m12 3 7.5 15"/><ellipse cx="12" cy="18" rx="7.5" ry="2.8"/>"#
+            }
+            Self::Torus => {
+                r#"<ellipse cx="12" cy="12" rx="9.5" ry="6"/><path d="M8 11.300c1 1.3 2.4 1.9 4 1.900s3-.6 4-1.9"/><path d="M9.2 12.400c.7-.7 1.7-1.1 2.8-1.100s2.1.4 2.8 1.1"/>"#
+            }
+            Self::Disc => {
+                r#"<ellipse cx="12" cy="12" rx="9.5" ry="4.5"/><path d="M12 12h9.5"/><path d="M12 12 5.5 8.8"/><path d="M12 12l-4 4"/>"#
+            }
+            Self::Pipe => {
+                r#"<ellipse cx="12" cy="6" rx="7.5" ry="3"/><ellipse cx="12" cy="6" rx="3.5" ry="1.3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/>"#
+            }
+            Self::Capsule => {
+                r#"<path d="M7 8a5 5 0 0 1 10 0v8a5 5 0 0 1-10 0Z"/><path d="M7 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>"#
+            }
+            Self::PlaneMesh => {
+                r#"<path d="m12 6 9.5 6-9.5 6-9.5-6Z"/><path d="m7.2 9 9.6 6"/><path d="m16.8 9-9.6 6"/>"#
+            }
+            Self::LightPoint => {
+                r#"<path d="M9 17.500c0-2-2.5-3.2-2.5-6.800a5.5 5.5 0 0 1 11 0c0 3.6-2.5 4.8-2.5 6.800Z"/><path d="M9.5 21h5"/>"#
+            }
+            Self::LightSpot => {
+                r#"<path d="M9 3h6l1 5H8Z"/><path d="M8 8 4 19"/><path d="m16 8 4 11"/><ellipse cx="12" cy="19" rx="8" ry="2.2"/>"#
+            }
+            Self::SelectArrow => r#"<path d="m5 3 14 8.5-6.2 1.300L9.5 19Z"/>"#,
+            Self::QuadView => {
+                r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/><path d="M3 12h18"/>"#
+            }
+            Self::SingleView => {
+                r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m8 16 4-9 4 9"/><path d="M9.5 13h5"/>"#
+            }
+            Self::ShadeSolid => {
+                r##"<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18c3.5-4.5 3.5-13.5 0-18Z" fill="#000"/>"##
+            }
+            Self::XRay => {
+                r#"<rect x="3" y="7" width="14" height="14" rx="1.5" stroke-dasharray="2.5 2.5"/><rect x="7" y="3" width="14" height="14" rx="1.5"/>"#
+            }
+            Self::WireOnShaded => {
+                r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c-5 4.5-5 13.5 0 18"/><path d="M12 3c5 4.5 5 13.5 0 18"/>"#
+            }
+            Self::AxisLocal => {
+                r#"<path d="M9 15V4"/><path d="m6.5 6.5 2.5-2.5 2.5 2.5"/><path d="M9 15h11"/><path d="m17.5 12.5 2.5 2.5-2.5 2.5"/><path d="m9 15-5 5"/><circle cx="9" cy="15" r="1.5"/>"#
+            }
+            Self::StandOn => {
+                r#"<path d="M7 4h10v9H7Z"/><path d="M3 20h18"/><path d="M12 13v5"/><path d="m9.8 16 2.2 2.2 2.2-2.2"/>"#
+            }
+            Self::Marquee => {
+                r#"<path d="M4 4h16v16H4Z" stroke-dasharray="3 2.7"/><path d="m10 9 6 3.6-2.7.6-1.3 2.500Z"/>"#
+            }
+            Self::Invert => {
+                r##"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M21 3 3 21h16a2 2 0 0 0 2-2Z" fill="#000"/>"##
+            }
             Self::Scatter => {
                 r#"<circle cx="6" cy="17" r="1.5"/><circle cx="11" cy="10" r="1.5"/><circle cx="18" cy="14" r="1.5"/><circle cx="16" cy="5" r="1.5"/><circle cx="5" cy="6" r="1.5"/><circle cx="13" cy="19" r="1.5"/>"#
             }

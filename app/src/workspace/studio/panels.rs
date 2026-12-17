@@ -1,0 +1,834 @@
+//! What floats on the picture of the Model editor: one bar on top, the
+//! manipulators at the left, the tools for what is chosen below. A wide
+//! editor has a side panel with the same tools by name instead.
+
+use bhippi_game::studio::Mode;
+use gpui::{DragMoveEvent, Stateful};
+
+use super::super::splitter::{Edge, OVER, Span, grip};
+use super::acts::at_hand;
+use super::*;
+
+/// From this size on it is laid out with a side panel, as the scene is.
+const ROOM: (f32, f32) = (980., 540.);
+pub(super) const SIDE: Span = Span { least: 200., most: 420., usual: 248. };
+const SIDE_EDGE: Edge = Edge("edge-studio");
+const BAR: f32 = 40.;
+/// Below the picture's last line: the facts and the views' names.
+const LOW: f32 = 38.;
+
+impl StudioView {
+    fn wide(&self) -> bool {
+        let (w, h) = self.room.get();
+        w >= ROOM.0 && h >= ROOM.1
+    }
+
+    pub(super) fn toggle_typing(&mut self, cx: &mut Context<Self>) {
+        self.typing ^= true;
+        self.to_command = self.typing;
+        if !self.typing {
+            // The stage has the keys again.
+            self.focused = false;
+        }
+        cx.notify();
+    }
+
+    /// Keeps the editor's size; crossing a step of the layout draws again.
+    fn measure(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (room, view) = (self.room.clone(), cx.entity_id());
+        canvas(
+            move |b, window, _| {
+                let now = (f32::from(b.size.width), f32::from(b.size.height));
+                if room.replace(now) != now {
+                    window.on_next_frame(move |_, cx| cx.notify(view));
+                }
+            },
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// Something over the picture. A press there leaves the keys with the
+    /// picture.
+    fn over_it(&self, what: Div, cx: &mut Context<Self>) -> Div {
+        let what = what.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, _| {
+                window.focus(&this.focus);
+                window.prevent_default();
+            }),
+        );
+        own_presses(div().child(what))
+    }
+
+    pub(super) fn laid_out(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let wide = self.wide();
+        let stage = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .child(self.stage(theme, cx))
+            .when(!wide, |d| {
+                let bar = card(theme).child(self.bar(theme, cx));
+                d.child(
+                    self.over_it(bar, cx)
+                        .absolute()
+                        .top(px(SPACE_SM))
+                        .left(px(SPACE_SM))
+                        .right(px(SPACE_SM)),
+                )
+            })
+            .when(!self.paint, |d| {
+                let top = if wide { SPACE_SM } else { SPACE_SM * 2. + BAR };
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(top))
+                        .left(px(SPACE_SM))
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(SPACE_XS))
+                        .child(self.over_it(self.rail(theme, cx), cx))
+                        .child(self.over_it(self.adder(theme, cx), cx)),
+                )
+            })
+            .when(self.paint && !wide && !self.facts.layers.is_empty(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .right(px(SPACE_SM))
+                        .top(px(SPACE_SM * 2. + BAR))
+                        .child(self.layers(theme, cx)),
+                )
+            })
+            .children(self.notes(wide, theme))
+            .child(self.facts_chip(theme, cx))
+            .child(self.low(wide, theme, cx));
+        let mut row = div().flex_1().min_h_0().w_full().flex().child(stage);
+        if wide {
+            row = row.child(if self.side_open {
+                self.side(theme, cx).into_any_element()
+            } else {
+                self.strip(theme, cx).into_any_element()
+            });
+        }
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(self.measure(cx))
+            .when(wide, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .bg(theme.bg_raised)
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(self.bar(theme, cx)),
+                )
+            })
+            .child(row)
+            .when_some(self.menu, |d, menu| {
+                let at = div().absolute();
+                let at = match menu {
+                    Menu::Assets => at.top(px(SPACE_SM * 2. + BAR)).left(px(SPACE_SM)),
+                    Menu::Materials => at.bottom(px(LOW + BAR + SPACE_SM)).left_0().right_0(),
+                };
+                d.child(
+                    at.flex()
+                        .justify_center()
+                        .when(menu == Menu::Assets, |d| d.justify_start())
+                        .child(self.menu(menu, theme, cx)),
+                )
+            })
+            .child(self.marking.clone())
+    }
+
+    // ---------------------------------------------------------- the bar
+
+    fn bar(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let (w, _) = self.room.get();
+        let wide = self.wide();
+        let name = self.studio.as_ref().map_or_else(String::new, |s| s.name().to_string());
+        let hover = theme.bg_hover;
+        let picker = div()
+            .id("studio-asset")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .h(px(30.))
+            .px(px(6.))
+            .max_w(px(if w < 520. { 110. } else { 200. }))
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .when(self.menu == Some(Menu::Assets), |d| d.bg(theme.bg_active))
+            .hover(move |s| s.bg(hover))
+            .text_size(px(TEXT_UI))
+            .child(icon(Icon::Cube).flex_none().size(px(15.)).text_color(theme.text_muted))
+            .when(w >= 400., |d| d.child(div().min_w_0().truncate().child(name)))
+            .child(icon(Icon::ChevronDown).flex_none().size(px(12.)).text_color(theme.text_muted))
+            .tooltip(tooltip("The model: open another, start a new one, shape or paint"))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Assets, cx)));
+        let steps = if self.paint { self.facts.paint_steps } else { self.facts.model_steps };
+        let again = self.future.last().is_some_and(|f| f.paint == self.paint);
+        let history = row()
+            .child(
+                button("undo", Icon::Undo, false, theme)
+                    .when(steps == 0, |b| b.opacity(0.36))
+                    .tooltip(tooltip("Undo (Z)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+            )
+            .child(
+                button("redo", Icon::Redo, false, theme)
+                    .when(!again, |b| b.opacity(0.36))
+                    .tooltip(tooltip("Redo (Shift+Z)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
+            );
+        let modes = if self.paint { self.maps(theme, cx) } else { self.kinds(theme, cx) };
+        let mut left = row().flex_1().min_w_0().child(picker);
+        if w >= 620. {
+            left = left
+                .child(divider(theme))
+                .child(
+                    button("studio-model", Icon::Pencil, !self.paint, theme)
+                        .tooltip(tooltip("Shape the model"))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_mode(false, cx))),
+                )
+                .child(
+                    button("studio-paint", Icon::Palette, self.paint, theme)
+                        .tooltip(tooltip("Paint the model"))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_mode(true, cx))),
+                );
+        }
+        let mut right = row().flex_1().justify_end();
+        if wide {
+            left = left.child(divider(theme)).child(history);
+            right = right.child(self.looks(theme, cx)).child(divider(theme));
+        } else {
+            right = right.child(history).child(divider(theme));
+        }
+        right = right
+            .when(!self.paint, |d| {
+                d.child(
+                    button("studio-more", Icon::More, false, theme)
+                        .tooltip(tooltip("Select, frame, mirror and more"))
+                        .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                            let menu = this.more_menu();
+                            this.open_menu(menu, e.position(), true, cx);
+                        })),
+                )
+            })
+            .child(
+                button("studio-close", Icon::Close, false, theme)
+                    .tooltip(tooltip("Back to the scene"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StudioClosed))),
+            );
+        div()
+            .h(px(BAR - 2.))
+            .px(px(3.))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .child(left)
+            .child(modes)
+            .child(right)
+    }
+
+    pub(super) fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
+        self.menu = if self.menu == Some(menu) { None } else { Some(menu) };
+        cx.notify();
+    }
+
+    /// A button for one of the tools; faint, and saying what it needs,
+    /// while it cannot run.
+    pub(super) fn tool_button(
+        &self,
+        id: &'static str,
+        on: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let a = act(id).expect("a listed tool");
+        let ready = self.usable(a);
+        button(id, a.icon, on, theme)
+            .when(!ready, |b| b.opacity(0.36))
+            .tooltip(tooltip(tip(a, ready)))
+            .on_click(cx.listener(move |this, _, _, cx| this.act(id, cx)))
+    }
+
+    /// What a click chooses: one control of four parts.
+    fn kinds(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let mut parts = row()
+            .gap(px(0.))
+            .p(px(1.))
+            .rounded(px(RADIUS_SM + 1.))
+            .bg(theme.bg)
+            .border_1()
+            .border_color(theme.border);
+        for (id, mode) in [
+            ("mode-object", Mode::Object),
+            ("mode-vertex", Mode::Vertex),
+            ("mode-edge", Mode::Edge),
+            ("mode-face", Mode::Face),
+        ] {
+            parts = parts
+                .child(self.tool_button(id, self.mode == mode, theme, cx).size(px(26.)).w(px(30.)));
+        }
+        parts
+    }
+
+    /// How the view in front is drawn, the grid, and one view or four.
+    fn looks(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let pane = &self.views[self.active];
+        let mut looks = row();
+        for (shading, glyph, label, key) in SHADINGS {
+            looks = looks.child(
+                button(("shade", shading as usize), glyph, pane.shading == shading, theme)
+                    .tooltip(tooltip(format!("{label} ({key})")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_shading(shading, cx))),
+            );
+        }
+        looks
+            .child(divider(theme))
+            .child(
+                button("wire-over", Icon::WireOnShaded, pane.wire, theme)
+                    .tooltip(tooltip("Wireframe on shaded (Alt+5)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_wire(cx))),
+            )
+            .child(
+                button("grid", Icon::Checker, self.grid, theme)
+                    .tooltip(tooltip("Grid"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_grid(cx))),
+            )
+            .child(
+                button("four", Icon::QuadView, self.quad, theme)
+                    .tooltip(tooltip("Four views (tap Space)"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_quad(cx))),
+            )
+    }
+
+    // ------------------------------------------------------ at the left
+
+    fn rail(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let mut column = card(theme).flex().flex_col().items_center().p(px(SPACE_XS)).gap(px(2.));
+        for (tool, id, glyph, tip) in [
+            (Tool::Select, "tool-select", Icon::SelectArrow, "Select (Q)"),
+            (Tool::Move, "tool-move", Icon::Move, "Move (W)"),
+            (Tool::Rotate, "tool-rotate", Icon::RotateObject, "Rotate (E)"),
+            (Tool::Scale, "tool-scale", Icon::ScaleObject, "Scale (R)"),
+        ] {
+            let on = self.manip_tool == tool && !self.looping;
+            column = column.child(
+                button(id, glyph, on, theme)
+                    .tooltip(tooltip(tip))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_tool(tool, cx))),
+            );
+        }
+        let clear = self.views[self.active].is_clear();
+        column.child(div().w(px(18.)).h(px(1.)).my(px(3.)).bg(theme.border)).child(
+            button("through", Icon::SeeThrough, self.goes_through(self.active), theme)
+                .tooltip(tooltip(if clear {
+                    "Nothing is hidden in this shading: a rectangle takes everything"
+                } else if self.through {
+                    "Select through: a rectangle takes what is hidden too"
+                } else {
+                    "Select through is off: a rectangle takes only what is seen"
+                }))
+                .on_click(cx.listener(|this, _, _, cx| this.act("through", cx))),
+        )
+    }
+
+    fn adder(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        card(theme).p(px(SPACE_XS)).child(
+            button("add-solid", Icon::Plus, false, theme)
+                .tooltip(tooltip("Add a solid (Shift + right button)"))
+                .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                    let menu = this.solids_menu();
+                    this.open_menu(menu, e.position(), true, cx);
+                })),
+        )
+    }
+
+    // --------------------------------------------------------- messages
+
+    fn notes(&self, wide: bool, theme: &Theme) -> Option<Div> {
+        let mut notes = div()
+            .absolute()
+            .left(px(56.))
+            .right(px(56.))
+            .top(px(if wide { SPACE_SM } else { SPACE_SM * 2. + BAR }))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(SPACE_XS));
+        let mut any = false;
+        let mut say = |d: Div, glyph: Option<Icon>, text: SharedString, colour: gpui::Rgba| {
+            any = true;
+            let note = pill(theme)
+                .h_auto()
+                .min_h(px(24.))
+                .max_w_full()
+                .py(px(3.))
+                .text_color(colour)
+                .children(glyph.map(|g| icon(g).flex_none().size(px(12.)).text_color(colour)))
+                .child(div().min_w_0().child(text));
+            d.child(note)
+        };
+        if self.looping {
+            notes = say(notes, None, "Drag on an edge to cut a loop. Esc ends".into(), theme.text);
+        }
+        if let Some((text, _)) = &self.note {
+            notes = say(notes, Some(Icon::AlertTriangle), text.clone(), theme.text_muted);
+        }
+        if let Some(e) = &self.error {
+            notes = say(notes, Some(Icon::AlertTriangle), e.clone().into(), theme.danger);
+        }
+        any.then_some(notes)
+    }
+
+    /// What the checks found, in one line.
+    fn found(&self) -> Option<String> {
+        let mut all = self.facts.problems.iter().chain(&self.problems);
+        let first = all.next()?;
+        let more = all.count();
+        Some(if more == 0 { first.clone() } else { format!("{first} (and {more} more)") })
+    }
+
+    // ----------------------------------------------------------- below
+
+    fn chosen_text(&self) -> Option<String> {
+        let chosen = self.chosen.in_mode(self.mode);
+        let parts: Vec<String> = [
+            (chosen.vertices.len(), "vertex", "vertices"),
+            (chosen.edges.len(), "edge", "edges"),
+            (chosen.faces.len(), "face", "faces"),
+        ]
+        .into_iter()
+        .filter(|p| p.0 > 0)
+        .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+        .collect();
+        (!parts.is_empty() && !self.paint).then(|| parts.join(", "))
+    }
+
+    /// The smallest true thing to say: what is chosen, else how large it
+    /// is; with room, all of it.
+    fn facts_chip(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let f = &self.facts;
+        let (w, _) = self.room.get();
+        let panel = self.wide() && self.side_open;
+        let [x, y, z] = f.size_m;
+        let mut chip = pill(theme).overflow_hidden().whitespace_nowrap();
+        let mut facts: Vec<(&str, String)> = Vec::new();
+        let chosen = self.chosen_text();
+        if let Some(text) = &chosen {
+            facts.push(("", text.clone()));
+        }
+        // Two views side by side leave no room for more.
+        let tight = w < if self.quad { 900. } else { 700. };
+        if f.faces > 0 && (!tight || (chosen.is_none() && !self.quad)) {
+            facts.push(("", format!("{x:.2} × {y:.2} × {z:.2} m")));
+        }
+        if f.faces > 0 && !tight {
+            facts.push(("Faces", f.faces.to_string()));
+            facts.push(("Vertices", f.vertices.to_string()));
+        }
+        // The side panel says it already.
+        let some = !facts.is_empty() && !panel;
+        for (i, (label, value)) in facts.into_iter().enumerate() {
+            chip = chip.child(
+                div()
+                    .flex()
+                    .gap(px(SPACE_XS))
+                    .when(i > 0, |d| d.ml(px(SPACE_SM)))
+                    .when(!label.is_empty(), |d| d.child(label.to_string()))
+                    .child(
+                        div()
+                            .when(i == 0 && chosen.is_some(), |d| d.text_color(theme.text))
+                            .child(value),
+                    ),
+            );
+        }
+        let hover = theme.bg_hover;
+        div()
+            .absolute()
+            .left(px(SPACE_SM))
+            .bottom(px(SPACE_SM))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .when(!panel, |d| {
+                d.child(own_presses(
+                    pill(theme)
+                        .id("studio-type")
+                        .px(px(5.))
+                        .cursor_pointer()
+                        .when(self.typing, |d| d.border_color(theme.accent))
+                        .hover(move |s| s.bg(hover))
+                        .child(icon(Icon::Terminal).size(px(13.)).text_color(if self.typing {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        }))
+                        .tooltip(tooltip("Type a command (:)"))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_typing(cx))),
+                ))
+            })
+            .when(some, |d| d.child(chip))
+            .when_some(self.found(), |d, text| {
+                d.child(
+                    own_presses(
+                        pill(theme)
+                            .id("studio-found")
+                            .px(px(5.))
+                            .child(icon(Icon::AlertTriangle).size(px(13.)).text_color(theme.warn)),
+                    )
+                    .tooltip(tooltip(text)),
+                )
+            })
+    }
+
+    /// Under the picture's middle: the last tool's number, the tools for
+    /// what is chosen, and the command line when it is open.
+    fn low(&self, wide: bool, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let panel = wide && self.side_open;
+        let holding = self.press.as_ref().is_some_and(Press::holds);
+        let mut low = div()
+            .absolute()
+            .left(px(SPACE_SM))
+            .right(px(SPACE_SM))
+            .bottom(px(LOW))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(SPACE_XS));
+        if self.paint {
+            if !panel {
+                low = low.child(self.over_it(self.fills(theme, cx), cx));
+            }
+        } else if !holding {
+            if let Some(dial) = &self.dial {
+                low = low.child(self.over_it(self.dial_card(dial, theme, cx), cx));
+            }
+            if !panel && self.chosen_text().is_some() {
+                let mut tools = group(theme);
+                for id in at_hand(self.mode) {
+                    let on = *id == "loop" && self.looping;
+                    tools = tools.child(self.tool_button(id, on, theme, cx));
+                }
+                if self.mode != Mode::Multi {
+                    tools = tools.child(divider(theme)).child(
+                        button("tools-more", Icon::More, false, theme)
+                            .tooltip(tooltip("More tools"))
+                            .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                                let menu = this.rest_menu();
+                                this.open_menu(menu, e.position(), true, cx);
+                            })),
+                    );
+                }
+                low = low.child(self.over_it(tools, cx));
+            }
+        }
+        if self.typing && !panel {
+            low = low.child(own_presses(self.command_line(theme, cx)).w_full().max_w(px(560.)));
+        }
+        low
+    }
+
+    fn command_line(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        card(theme)
+            .h(px(32.))
+            .px(px(SPACE_SM))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" && this.typing {
+                    this.toggle_typing(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(icon(Icon::Terminal).flex_none().size(px(13.)).text_color(theme.text_muted))
+            .child(div().flex_1().min_w_0().text_size(px(TEXT_UI)).child(self.command.clone()))
+    }
+
+    /// The last tool's number: drag it, or step it with the arrows.
+    fn dial_card(&self, d: &Dial, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let whole = d.name == "Levels" || d.name == "Divisions";
+        let text = match (whole, d.unit) {
+            (true, _) => format!("{:.0}", d.value.round().max(1.)),
+            (_, "") => format!("{:.2}", d.value),
+            (_, unit) => format!("{:.3} {unit}", d.value),
+        };
+        let step = if whole { 1. } else { d.fine * 10. };
+        let hover = theme.bg_hover;
+        let turn = |id, glyph, tip: &'static str, by: f32, cx: &mut Context<Self>| {
+            button(id, glyph, false, theme).size(px(26.)).tooltip(tooltip(tip)).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    if let Some(v) = this.dial.as_ref().map(|d| d.value) {
+                        this.turn_dial(v + by, cx);
+                    }
+                }),
+            )
+        };
+        let value = div()
+            .id("dial-value")
+            .h(px(26.))
+            .min_w(px(72.))
+            .px(px(SPACE_SM))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS_SM))
+            .border_1()
+            .border_color(if d.held.is_some() { theme.accent } else { theme.border })
+            .bg(theme.bg)
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .hover(move |s| s.bg(hover))
+            .text_size(px(TEXT_UI))
+            .child(text)
+            .tooltip(tooltip("Drag to change"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    if let Some(d) = &mut this.dial {
+                        d.held = Some((e.position.x, d.value));
+                    }
+                    cx.notify();
+                }),
+            );
+        let room = self.room.get().0 >= 420.;
+        group(theme)
+            .pl(px(SPACE_SM))
+            .gap(px(SPACE_XS))
+            .text_size(px(TEXT_UI))
+            .child(d.label)
+            .when(room, |r| {
+                let name = div().text_size(px(TEXT_META)).text_color(theme.text_muted);
+                r.child(name.child(d.name))
+            })
+            .child(turn("dial-less", Icon::ChevronLeft, "Less", -step, cx))
+            .child(value)
+            .child(turn("dial-more", Icon::ChevronRight, "More", step, cx))
+            .child(
+                button("dial-close", Icon::Close, false, theme)
+                    .size(px(26.))
+                    .tooltip(tooltip("Done"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.dial = None;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    // ----------------------------------------------------------- paint
+
+    fn maps(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let mut maps = row();
+        for (id, glyph, on, tip, command) in [
+            (
+                "unwrap",
+                Icon::Layout,
+                self.facts.unwrapped,
+                "Unwrap: lay the surface out flat for painting",
+                "uv_unwrap resolution=512",
+            ),
+            (
+                "bake",
+                Icon::Flame,
+                self.facts.baked,
+                "Bake: find edges and corners, for wear and dirt",
+                "bake",
+            ),
+        ] {
+            maps =
+                maps.child(button(id, glyph, on, theme).tooltip(tooltip(tip)).on_click(
+                    cx.listener(move |this, _, _, cx| this.run(vec![command.into()], cx)),
+                ));
+        }
+        maps
+    }
+
+    /// Colours to fill with, and the smart materials.
+    fn fills(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let mut colours = group(theme).gap(px(6.)).pl(px(SPACE_SM));
+        for (name, c, rough) in FILLS {
+            colours = colours.child(
+                div()
+                    .id(name)
+                    .size(px(20.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(gpui::Rgba { r: c[0], g: c[1], b: c[2], a: 1. })
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.8))
+                    .tooltip(tooltip(format!("Fill with {name}")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let line = fill(&this.free_name(name), c, rough);
+                        this.run(vec![line], cx)
+                    })),
+            );
+        }
+        colours.child(divider(theme)).child(
+            button("materials", Icon::Sparkles, self.menu == Some(Menu::Materials), theme)
+                .tooltip(tooltip("Put on a smart material"))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Materials, cx))),
+        )
+    }
+
+    // ------------------------------------------------------- the side
+
+    /// A wide editor's side: the tools by name, the solids, the model's
+    /// facts and the command line.
+    fn side(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = |text: &'static str| {
+            div()
+                .flex_none()
+                .h(px(34.))
+                .px(px(SPACE_MD))
+                .flex()
+                .items_center()
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_muted)
+                .child(div().flex_1().child(text))
+        };
+        let line = || div().flex_none().h(px(1.)).w_full().bg(theme.border);
+        let fold = button("side-fold", Icon::ChevronsRight, false, theme)
+            .size(px(24.))
+            .tooltip(tooltip("Fold this side away"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.side_open = false;
+                cx.notify();
+            }));
+        let mut list =
+            div().id("studio-side-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
+        if self.paint {
+            list = list
+                .child(title("Fill").pr(px(SPACE_XS)).child(fold))
+                .child(div().px(px(SPACE_SM)).pb(px(SPACE_SM)).child(self.fills(theme, cx)))
+                .child(line())
+                .child(div().p(px(SPACE_SM)).child(self.layers(theme, cx)));
+        } else {
+            list = list.child(
+                title(match self.mode {
+                    Mode::Object => "Object tools",
+                    Mode::Vertex => "Vertex tools",
+                    Mode::Edge => "Edge tools",
+                    Mode::Face => "Face tools",
+                    Mode::Multi => "Tools",
+                })
+                .pr(px(SPACE_XS))
+                .child(fold),
+            );
+            let mut tools = div().px(px(SPACE_XS)).pb(px(SPACE_SM)).flex().flex_col();
+            for id in tools_for(self.mode).iter().filter(|id| !id.is_empty()) {
+                tools = tools.child(self.tool_row(id, theme, cx));
+            }
+            let mut solids = div().px(px(SPACE_SM)).pb(px(SPACE_SM)).flex().flex_wrap().gap(px(2.));
+            for id in studio::SOLIDS {
+                solids = solids.child(self.tool_button(id, false, theme, cx));
+            }
+            list = list.child(tools).child(line()).child(title("Add")).child(solids);
+        }
+        let f = &self.facts;
+        let [w, h, d] = f.size_m;
+        let facts = div()
+            .px(px(SPACE_MD))
+            .pb(px(SPACE_SM))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .when(!self.paint, |x| {
+                let chosen = self.chosen_text().unwrap_or_else(|| "Nothing".into());
+                x.child(fact("Chosen", chosen, theme))
+            })
+            .child(fact("Size", format!("{w:.2} × {h:.2} × {d:.2} m"), theme))
+            .child(fact("Faces", f.faces.to_string(), theme))
+            .child(fact("Vertices", f.vertices.to_string(), theme));
+        div()
+            .relative()
+            .flex_none()
+            .w(px(SIDE.fit(self.side_width, self.room.get().0 - 420.)))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(theme.bg_raised)
+            .border_l_1()
+            .border_color(theme.border)
+            .child(list)
+            .child(line())
+            .child(title("Model"))
+            .child(facts)
+            .child(div().flex_none().p(px(SPACE_SM)).child(self.command_line(theme, cx)))
+            .child(grip(SIDE_EDGE, true, theme).left(px(OVER)).on_click(cx.listener(
+                |this, e: &ClickEvent, _, cx| {
+                    if e.click_count() >= 2 {
+                        this.side_width = SIDE.usual;
+                        cx.notify();
+                    }
+                },
+            )))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<Edge>, _, cx| {
+                if *e.drag(cx) == SIDE_EDGE {
+                    let to = f32::from(e.bounds.right() - e.event.position.x);
+                    let to = SIDE.drag(to, this.room.get().0 - 420.);
+                    this.side_open = to.is_some();
+                    this.side_width = to.unwrap_or(SIDE.usual);
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn tool_row(
+        &self,
+        id: &'static str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let a = act(id).expect("a listed tool");
+        let ready = self.usable(a);
+        let row_id = SharedString::from(format!("row-{id}"));
+        menu_row(row_id, a.icon, a.label, id == "loop" && self.looping, theme)
+            .when(!ready, |r| r.opacity(0.4))
+            .tooltip(tooltip(tip(a, ready)))
+            .when(!a.key.is_empty(), |r| {
+                r.child(div().flex_1())
+                    .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(a.key))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.act(id, cx)))
+    }
+
+    /// The side when folded.
+    fn strip(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_none()
+            .w(px(36.))
+            .h_full()
+            .pt(px(SPACE_XS))
+            .flex()
+            .flex_col()
+            .items_center()
+            .bg(theme.bg_raised)
+            .border_l_1()
+            .border_color(theme.border)
+            .child(
+                button("side-unfold", Icon::ChevronsLeft, false, theme)
+                    .tooltip(tooltip("Show the tools by name"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.side_open = true;
+                        cx.notify();
+                    })),
+            )
+    }
+}
+
+fn row() -> Div {
+    div().flex().items_center().gap(px(2.))
+}

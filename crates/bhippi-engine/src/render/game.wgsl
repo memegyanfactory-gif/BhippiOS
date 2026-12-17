@@ -30,6 +30,7 @@ struct Frame {
     background: vec4<f32>,  // rgb linear, w 1 when the sky is shown instead
     grid_min: vec4<f32>,    // the baked grid's corner, w 0 live, 1 baked, 2 no soft light
     grid_size: vec4<f32>,   // its size, w how far off a surface it is read
+    studio: vec4<f32>,      // for studio.wgsl: x 1 in a flat view, y how much nearer edges are there, z the grid's axis
 }
 
 struct Object {
@@ -38,14 +39,18 @@ struct Object {
     color: vec4<f32>,       // linear RGBA
     material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
     emissive: vec4<f32>, // rgb glow, w enables the optional ground grid
-    skin: vec4<u32>,        // x where its bones start in the palette
+    skin: vec4<u32>,        // x where its bones start in the palette, y its number in the ID picture
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
-@group(1) @binding(0) var<uniform> object: Object;
+@group(1) @binding(0) var<storage, read> objects: array<Object>;
 @group(1) @binding(1) var<storage, read> bones: array<mat4x4<f32>>;
+// Which objects are drawn, one after the other. The upper bits say how the
+// edges are coloured.
+@group(1) @binding(2) var<storage, read> order: array<u32>;
+const OBJECT: u32 = 0x1fffffffu;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_sampler: sampler;
 @group(2) @binding(2) var metal_rough_tex: texture_2d<f32>;
@@ -140,6 +145,32 @@ fn daylight_sky(dir: vec3<f32>) -> vec3<f32> {
     return mix(sky, frame.sky_ground.rgb, smoothstep(0.0, 0.34, -dir.y));
 }
 
+// Integrate the visible chord through the beam, clipped at the first surface.
+fn shafts(ray: vec3<f32>, far_t: f32) -> vec3<f32> {
+    var result = vec3<f32>(0.0);
+    for (var i = 0u; i < min(frame.light_count.x, MAX_LIGHTS); i++) {
+        let li = frame.lights[i];
+        if li.color.w < 0.5 { continue; }
+        let axis = normalize(li.dir_outer.xyz);
+        let offset = li.pos_range.xyz - frame.camera_pos.xyz;
+        let k = dot(ray, axis);
+        let sin2 = max(0.0001, 1.0 - k * k);
+        let t = (dot(offset, ray) - k * dot(offset, axis)) / sin2;
+        let delta = t * ray - offset;
+        let z = dot(delta, axis);
+        if z <= 0.0 || z >= li.pos_range.w || t <= 0.0 { continue; }
+        let cosine = li.dir_outer.w;
+        let width = 0.14 + z * sqrt(max(0.0,1.0-cosine*cosine)) / max(0.01,cosine);
+        let r = (delta - axis * z) / width;
+        let s = max(0.0, 1.0-dot(r,r));
+        let h = width * sqrt(s/sin2);
+        let chord = max(0.0, min(far_t,t+h)-max(0.0,t-h));
+        let fade = 1.0-z/li.pos_range.w;
+        result += li.color.rgb * (0.055*chord*s*s*fade*fade/(1.0+0.35*z*z));
+    }
+    return result;
+}
+
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     if frame.background.w < 0.5 {
@@ -148,7 +179,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let far = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let dir = normalize(far.xyz / far.w - frame.camera_pos.xyz);
     if frame.sky_ground.w > 0.5 {
-        return vec4<f32>(daylight_sky(dir), 1.0);
+        return vec4<f32>(daylight_sky(dir)+shafts(dir,10000.0), 1.0);
     }
     var c = sky_color(dir);
     if frame.sun_dir.w > 0.5 && frame.sky_horizon.w > 0.5 {
@@ -176,7 +207,7 @@ struct MeshOut {
 
 @vertex
 fn vs_mesh(v: MeshIn, @builtin(instance_index) id: u32) -> MeshOut {
-    return placed(v, id);
+    return placed(v, order[id]);
 }
 
 // A vertex its bones move (up to four, blended).
@@ -187,22 +218,24 @@ fn vs_skinned(
     @location(4) weights: vec4<f32>,
     @builtin(instance_index) id: u32,
 ) -> MeshOut {
-    let b = object.skin.x;
+    let entry = order[id];
+    let b = objects[entry & OBJECT].skin.x;
     let skin = bones[b + joints.x] * weights.x + bones[b + joints.y] * weights.y
         + bones[b + joints.z] * weights.z + bones[b + joints.w] * weights.w;
     var posed = v;
     posed.pos = (skin * vec4<f32>(v.pos, 1.0)).xyz;
     posed.normal = normalize((skin * vec4<f32>(v.normal, 0.0)).xyz);
-    return placed(posed, id);
+    return placed(posed, entry);
 }
 
-fn placed(v: MeshIn, id: u32) -> MeshOut {
-    let world = object.model * vec4<f32>(v.pos, 1.0);
+fn placed(v: MeshIn, entry: u32) -> MeshOut {
+    let id = entry & OBJECT;
+    let world = objects[id].model * vec4<f32>(v.pos, 1.0);
     var o: MeshOut;
-    o.id = id;
+    o.id = entry;
     o.pos = frame.view_proj * world;
     o.world = world.xyz;
-    o.normal = (object.normal * vec4<f32>(v.normal, 0.0)).xyz;
+    o.normal = (objects[id].normal * vec4<f32>(v.normal, 0.0)).xyz;
     o.uv = v.uv;
     return o;
 }
@@ -339,6 +372,7 @@ fn grid_line(p: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let object = objects[in.id & OBJECT];
     var n = normalize(in.normal);
     if !front { n = -n; }
     let v = normalize(frame.camera_pos.xyz - in.world);
@@ -406,7 +440,7 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let d = clamp(dot(-v, frame.sun_dir.xyz), 0.0, 1.0);
         let sun = frame.sun_color.rgb * (frame.sun_dir.w * frame.sky_horizon.w);
         let haze = frame.sky_horizon.rgb + sun * (0.115 * pow(d, 19.0) + 0.24 * pow(d, 128.0));
-        return vec4<f32>(mix(haze, mapped, transmission), base.a);
+        return vec4<f32>(mix(haze, mapped, transmission)+shafts(-v,distance(in.world,frame.camera_pos.xyz)), base.a);
     }
     return vec4<f32>(mapped, base.a);
 }
@@ -415,10 +449,11 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
 
 @fragment
 fn fs_pick(in: MeshOut) -> @location(0) u32 {
+    let object = objects[in.id & OBJECT];
     var alpha = object.color.a;
     if object.material.z > 0.5 {
         alpha *= textureSample(base_tex, base_sampler, in.uv).a;
     }
     if alpha < 0.004 { discard; }
-    return in.id;
+    return object.skin.y;
 }

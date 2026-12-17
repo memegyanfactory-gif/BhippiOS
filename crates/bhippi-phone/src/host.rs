@@ -2,21 +2,67 @@
 //! one on the core's [`ChatHub`] (the same calls the app, the Orchestrator's
 //! tools and the bubble use).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bhippi_core::orchestrator::OrchestratorSettings;
-use bhippi_core::{ChatHub, NewChat, Placement};
+use bhippi_core::{ChatHub, CoreUpdate, NewChat, Placement};
 use bhippi_protocol::{
-    ApprovalDecision, ChatOrigin, ChatStatus, PermissionMode, PlanDecision, QuestionAnswer,
+    AgentEvent, ApprovalDecision, Chat, ChatOrigin, ChatStatus, PermissionMode, PlanDecision,
+    QuestionAnswer,
 };
 
-use crate::views::{self, ChatView, Home, ProjectSummary, ProjectView};
+use crate::picker::{Pick, PickerInput};
+use crate::viewport::{FrameTap, ViewInput};
+use crate::views::{self, AvatarRef, Home, ProjectSummary, ProjectView};
+
+/// A chat and its log, for [`crate::live::LiveChat`].
+#[derive(Debug, Clone)]
+pub struct ChatLog {
+    pub chat: Chat,
+    /// The project's name as shown ("Orchestrator" for its own).
+    pub project: String,
+    /// The agent's display name.
+    pub agent: String,
+    pub orchestrator: bool,
+    /// What its transcript is made of (rewound parts left out).
+    pub events: Vec<AgentEvent>,
+    /// The newest stored event's number.
+    pub seq: i64,
+}
+
+/// What only the app's window knows: the model picker's providers, their
+/// usage, and the Game pane. Called from the server's threads.
+pub trait PhoneApp: Send + Sync {
+    fn picker(&self, chat: &str) -> Result<PickerInput, String>;
+    /// Exactly what picking it in the chat's composer does.
+    fn choose(&self, chat: &str, pick: &Pick) -> Result<(), String>;
+    /// Stars or unstars a model.
+    fn favorite(&self, agent: &str, model: &str) -> Result<(), String>;
+    /// Where the Game pane's pictures come in while [`Self::watched`].
+    fn viewport(&self) -> Arc<FrameTap>;
+    /// The first phone started watching the viewport, or the last one stopped.
+    fn watched(&self, on: bool);
+    fn view(&self, input: ViewInput);
+}
 
 pub trait PhoneHost: Send + Sync {
     fn home(&self) -> Home;
     fn project(&self, id: &str) -> Option<ProjectView>;
-    fn chat(&self, id: &str, limit: usize) -> Option<ChatView>;
+    /// The whole log of a chat.
+    fn log(&self, id: &str) -> Option<ChatLog>;
+    /// The same without the events, which is quick.
+    fn head(&self, id: &str) -> Option<ChatLog>;
+    /// Chats working and waiting for the user, in all projects.
+    fn counts(&self) -> (usize, usize);
+    /// The picture behind an avatar's name in the lists, as a `data:` URL.
+    fn avatar(&self, name: &str) -> Option<String>;
+    /// Hears every update of the core (for the lists' live lines).
+    fn note(&self, _: &CoreUpdate) {}
+    fn app(&self) -> Option<Arc<dyn PhoneApp>> {
+        None
+    }
     fn send(&self, chat: &str, text: &str) -> Result<(), String>;
     fn stop(&self, chat: &str);
     fn approve(&self, chat: &str, id: &str, decision: ApprovalDecision);
@@ -39,16 +85,108 @@ pub struct CoreHost {
     /// Called after the phone made the Orchestrator's run, so the app's
     /// bubble shows the same run.
     on_orchestrator: Option<OnOrchestrator>,
+    app: Option<Arc<dyn PhoneApp>>,
+    lines: Mutex<Lines>,
+    avatars: Mutex<HashMap<String, AvatarRef>>,
+}
+
+/// The lists' second lines, so a list never reads whole logs twice.
+#[derive(Default)]
+struct Lines {
+    /// What working chats do right now, as told by [`PhoneHost::note`].
+    live: HashMap<String, String>,
+    /// The last reply's line of the others, good until the chat changes.
+    settled: HashMap<String, (i64, ChatStatus, Option<String>)>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn is_working(status: ChatStatus) -> bool {
+    matches!(status, ChatStatus::Running | ChatStatus::Queued)
 }
 
 impl CoreHost {
     pub fn new(hub: ChatHub, orchestrator_dir: PathBuf, pc_name: String) -> Self {
-        Self { hub, orchestrator_dir, pc_name, on_orchestrator: None }
+        Self {
+            hub,
+            orchestrator_dir,
+            pc_name,
+            on_orchestrator: None,
+            app: None,
+            lines: Mutex::default(),
+            avatars: Mutex::default(),
+        }
     }
 
     pub fn on_orchestrator(mut self, f: impl Fn(&str) + Send + Sync + 'static) -> Self {
         self.on_orchestrator = Some(Arc::new(f));
         self
+    }
+
+    /// The app behind the picker and the viewport.
+    pub fn with_app(mut self, app: Arc<dyn PhoneApp>) -> Self {
+        self.app = Some(app);
+        self
+    }
+
+    /// A chat's second line in a list.
+    fn line(&self, chat: &Chat) -> Option<String> {
+        if chat.status == ChatStatus::Waiting {
+            return views::row_line(chat, &[]);
+        }
+        {
+            let lines = lock(&self.lines);
+            if is_working(chat.status) {
+                if let Some(line) = lines.live.get(&chat.id) {
+                    return Some(line.clone());
+                }
+            } else if let Some((at, status, line)) = lines.settled.get(&chat.id)
+                && (*at, *status) == (chat.updated_at, chat.status)
+            {
+                return line.clone();
+            }
+        }
+        let events = self.hub.with_store(|s| s.list_events(&chat.id)).unwrap_or_default();
+        let line = views::row_line(chat, &events);
+        let mut lines = lock(&self.lines);
+        if is_working(chat.status) {
+            if let Some(line) = &line {
+                lines.live.insert(chat.id.clone(), line.clone());
+            }
+        } else {
+            let kept = (chat.updated_at, chat.status, line.clone());
+            lines.settled.insert(chat.id.clone(), kept);
+        }
+        line
+    }
+
+    /// The avatar's name; its picture goes to a phone that lacks it.
+    fn avatar_name(&self, saved: Option<&str>, path: &str) -> String {
+        let avatar = AvatarRef::of(saved, path);
+        let name = avatar.name();
+        lock(&self.avatars).entry(name.clone()).or_insert(avatar);
+        name
+    }
+
+    fn described(&self, chat: Chat, events: Vec<AgentEvent>, seq: i64) -> Option<ChatLog> {
+        let orchestrator =
+            self.orchestrator_project_id().as_deref() == Some(chat.project_id.as_str());
+        let project = if orchestrator {
+            "Orchestrator".to_string()
+        } else {
+            self.hub.project(&chat.project_id).ok()?.name
+        };
+        let agent = self.hub.agent_name(&chat.agent_id);
+        Some(ChatLog { chat, project, agent, orchestrator, events, seq })
+    }
+
+    /// The projects the app lists (not the Orchestrator's own).
+    fn shown_projects(store: &bhippi_store::Store) -> Vec<bhippi_protocol::Project> {
+        let mut projects = store.list_projects().unwrap_or_default();
+        projects.retain(|p| !store.is_hidden_project(&p.id).unwrap_or(false));
+        projects
     }
 
     fn orchestrator_project_id(&self) -> Option<String> {
@@ -70,14 +208,7 @@ impl PhoneHost for CoreHost {
     fn home(&self) -> Home {
         let orchestrator_project = self.orchestrator_project_id();
         let (projects, chats, avatars) = self.hub.with_store(|s| {
-            let projects = s.list_projects().unwrap_or_default();
-            let hidden: Vec<String> = projects
-                .iter()
-                .filter(|p| s.is_hidden_project(&p.id).unwrap_or(false))
-                .map(|p| p.id.clone())
-                .collect();
-            let projects: Vec<_> =
-                projects.into_iter().filter(|p| !hidden.contains(&p.id)).collect();
+            let projects = Self::shown_projects(s);
             let chats = s.list_chats().unwrap_or_default();
             let avatars = s.project_avatars().unwrap_or_default();
             (projects, chats, avatars)
@@ -91,7 +222,7 @@ impl PhoneHost for CoreHost {
                 ProjectSummary {
                     id: p.id.clone(),
                     name: p.name.clone(),
-                    avatar: views::avatar_url(saved, &p.path),
+                    avatar: self.avatar_name(saved, &p.path),
                     running: mine
                         .iter()
                         .filter(|c| matches!(c.status, ChatStatus::Running | ChatStatus::Queued))
@@ -106,11 +237,9 @@ impl PhoneHost for CoreHost {
         summaries.sort_by_key(|p| {
             (std::cmp::Reverse(p.running + p.waiting > 0), std::cmp::Reverse(p.updated_at))
         });
-        let orchestrator =
-            orchestrator_project.and_then(|_| self.latest_orchestrator_chat()).map(|c| {
-                let events = self.hub.with_store(|s| s.list_events(&c.id)).unwrap_or_default();
-                views::chat_row(&c, &self.hub.agent_name(&c.agent_id), 0, &events)
-            });
+        let orchestrator = orchestrator_project
+            .and_then(|_| self.latest_orchestrator_chat())
+            .map(|c| views::chat_row(&c, &self.hub.agent_name(&c.agent_id), 0, self.line(&c)));
         Home {
             pc: self.pc_name.clone(),
             running: summaries.iter().map(|p| p.running).sum(),
@@ -129,36 +258,66 @@ impl PhoneHost for CoreHost {
         let rows = views::tree_order(&chats)
             .into_iter()
             .map(|(depth, chat)| {
-                // Only working chats need their log for the live line, and
-                // the last reply for the others is one query either way.
-                let events = self.hub.with_store(|s| s.list_events(&chat.id)).unwrap_or_default();
-                views::chat_row(chat, &self.hub.agent_name(&chat.agent_id), depth, &events)
+                let agent = self.hub.agent_name(&chat.agent_id);
+                views::chat_row(chat, &agent, depth, self.line(chat))
             })
             .collect();
         Some(ProjectView {
             id: project.id,
             name: project.name,
-            avatar: views::avatar_url(saved.as_deref(), &project.path),
+            avatar: self.avatar_name(saved.as_deref(), &project.path),
             path: project.path,
             chats: rows,
         })
     }
 
-    fn chat(&self, id: &str, limit: usize) -> Option<ChatView> {
+    fn log(&self, id: &str) -> Option<ChatLog> {
         let chat = self.hub.chat(id).ok()?;
-        let project = self.hub.project(&chat.project_id).ok()?;
-        let events = self.hub.with_store(|s| s.list_events(id)).ok()?;
-        let orchestrator =
-            self.orchestrator_project_id().as_deref() == Some(chat.project_id.as_str());
-        let project_name = if orchestrator { "Orchestrator".to_string() } else { project.name };
-        Some(views::chat_view(
-            &chat,
-            &project_name,
-            &self.hub.agent_name(&chat.agent_id),
-            &events,
-            limit,
-            orchestrator,
-        ))
+        let (events, seq) = self.hub.with_store(|s| {
+            // Together, so the number is the last of these events.
+            (s.list_events(id).unwrap_or_default(), s.last_event_seq(id).unwrap_or_default())
+        });
+        self.described(chat, bhippi_protocol::visible_events(events), seq)
+    }
+
+    fn head(&self, id: &str) -> Option<ChatLog> {
+        self.described(self.hub.chat(id).ok()?, Vec::new(), 0)
+    }
+
+    fn counts(&self) -> (usize, usize) {
+        let (projects, chats) =
+            self.hub.with_store(|s| (Self::shown_projects(s), s.list_chats().unwrap_or_default()));
+        let mine = |c: &&Chat| !c.archived && projects.iter().any(|p| p.id == c.project_id);
+        let count = |f: &dyn Fn(ChatStatus) -> bool| {
+            chats.iter().filter(mine).filter(|c| f(c.status)).count()
+        };
+        (count(&is_working), count(&|s| s == ChatStatus::Waiting))
+    }
+
+    fn avatar(&self, name: &str) -> Option<String> {
+        let avatar = lock(&self.avatars).get(name).cloned()?;
+        avatar.url()
+    }
+
+    fn note(&self, update: &CoreUpdate) {
+        let line = match &update.event {
+            AgentEvent::Activity { text: Some(text) } if !text.trim().is_empty() => {
+                bhippi_ui::steps::one_line(text, 100)
+            }
+            AgentEvent::ToolStart { tool_call_id, kind, title, input } => {
+                views::working_line(tool_call_id, *kind, title, input.as_deref())
+            }
+            AgentEvent::Status { status } if !is_working(*status) => {
+                lock(&self.lines).live.remove(&update.chat_id);
+                return;
+            }
+            _ => return,
+        };
+        lock(&self.lines).live.insert(update.chat_id.clone(), line);
+    }
+
+    fn app(&self) -> Option<Arc<dyn PhoneApp>> {
+        self.app.clone()
     }
 
     fn send(&self, chat: &str, text: &str) -> Result<(), String> {

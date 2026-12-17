@@ -15,8 +15,12 @@ struct MeshIn {
     @location(2) uv: vec2<f32>,
 }
 
-@group(1) @binding(0) var<uniform> object: Object;
+@group(1) @binding(0) var<storage, read> objects: array<Object>;
 @group(1) @binding(1) var<storage, read> bones: array<mat4x4<f32>>;
+// Which objects are drawn, one after the other. The upper bits say how the
+// edges are coloured.
+@group(1) @binding(2) var<storage, read> order: array<u32>;
+const OBJECT: u32 = 0x1fffffffu;
 
 struct Cascade {
     view_proj: mat4x4<f32>,
@@ -29,15 +33,17 @@ fn vs_depth_skinned(
     v: MeshIn,
     @location(3) joints: vec4<u32>,
     @location(4) weights: vec4<f32>,
+    @builtin(instance_index) id: u32,
 ) -> @builtin(position) vec4<f32> {
-    let b = object.skin.x;
+    let object = order[id] & OBJECT;
+    let b = objects[object].skin.x;
     let skin = bones[b + joints.x] * weights.x + bones[b + joints.y] * weights.y
         + bones[b + joints.z] * weights.z + bones[b + joints.w] * weights.w;
-    return cascade.view_proj * object.model * skin * vec4<f32>(v.pos, 1.0);
+    return cascade.view_proj * objects[object].model * skin * vec4<f32>(v.pos, 1.0);
 }
 
 @vertex
-fn vs_depth(v: MeshIn) -> @builtin(position) vec4<f32> {
-    return cascade.view_proj * object.model * vec4<f32>(v.pos, 1.0);
+fn vs_depth(v: MeshIn, @builtin(instance_index) id: u32) -> @builtin(position) vec4<f32> {
+    return cascade.view_proj * objects[order[id] & OBJECT].model * vec4<f32>(v.pos, 1.0);
 }
 

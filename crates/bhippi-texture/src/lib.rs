@@ -12,7 +12,8 @@
 //! - [`export`]: texture export presets for ours, Unreal, Unity, Godot and
 //!   glTF (G3.12);
 //! - [`command`]: all of it as text commands, the saved form of a material;
-//! - [`preview`]: a small CPU picture of the result.
+//! - [`preview`]: a small CPU picture of the result;
+//! - [`view`]: the Model editor's view: cameras, a fast CPU raster, picking.
 //!
 //! No UI and no GPU.
 
@@ -22,10 +23,12 @@ pub mod export;
 pub mod image;
 pub mod layers;
 mod math;
+pub mod pick;
 pub mod preview;
 pub mod smart;
 pub mod surface;
 pub mod uv;
+pub mod view;
 
 pub use bake::{BakeError, BakeOptions, BakeSet, bake, bake_parts};
 pub use command::TextureDoc;

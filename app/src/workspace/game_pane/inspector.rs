@@ -160,7 +160,12 @@ impl Inspector {
     }
 
     /// What the mesh is now: its file, or its built-in shape.
-    fn mesh_name(&self) -> Option<String> {
+    /// Whether the selected object's mesh is shown; none without a mesh.
+    pub(super) fn mesh_seen(&self) -> Option<bool> {
+        self.field("mesh", "/visible").and_then(|f| f.value.as_bool())
+    }
+
+    pub(super) fn mesh_name(&self) -> Option<String> {
         let value = |path| self.field("mesh", path).and_then(|f| f.value.as_str());
         value("/model").or_else(|| value("/primitive")).map(shown_name)
     }
@@ -207,6 +212,11 @@ impl GamePane {
         self.inspector.demo = old.demo;
     }
 
+    /// The fields are about to be shown: their boxes are filled again.
+    pub(super) fn inspector_refresh(&mut self) {
+        self.inspector.fresh = true;
+    }
+
     /// A refused value: shown by its field. False when it is not on screen.
     pub(super) fn field_refused(&mut self, error: &EngineError, cx: &mut Context<Self>) -> bool {
         let Some((id, key)) = error.location.split_once('/') else { return false };
@@ -226,6 +236,12 @@ impl GamePane {
     }
 
     pub(super) fn open_inspector(&mut self, cx: &mut Context<Self>) {
+        if self.bench() {
+            // Always there beside the picture.
+            self.inspector.fresh = true;
+            cx.notify();
+            return;
+        }
         self.side = Some(Side::Inspector);
         self.library = None;
         self.more_menu = false;
@@ -354,7 +370,7 @@ impl GamePane {
     /// The selected object at a glance: its name, place and mesh.
     pub(super) fn strip(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let d = self.inspector.details.as_ref()?;
-        let open = self.side == Some(Side::Inspector);
+        let open = self.showing(Side::Inspector);
         let pair = |label: &'static str, value: String| {
             div()
                 .flex()
@@ -916,7 +932,7 @@ impl GamePane {
                 && self.sent_size == Some((w, h))
             {
                 let pixel = Some([w / 2, h * 2 / 5]);
-                self.send(Command::ScenePick { sequence, pixel }, cx);
+                self.send(Command::ScenePick { sequence, pixel, mode: Default::default() }, cx);
             }
             return;
         }

@@ -36,7 +36,7 @@ fn main() -> Result<(), String> {
         .map_err(|e| e.message)?;
     let start = Instant::now();
     let bytes = match a[2].as_str() {
-        "realtime" => {
+        "eevee-plus" | "realtime" => {
             let mut r = GameRenderer::new(root)?;
             let f = r.render(&world, &[], &[], width, height)?;
             if !r.errors.is_empty() {
@@ -44,7 +44,7 @@ fn main() -> Result<(), String> {
             }
             f.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect::<Vec<_>>()
         }
-        "path" => {
+        "bhippi-renderer" | "path" => {
             let (e, cam) = world.query::<Camera>().next().ok_or("Missing camera")?;
             let m = world.world_matrix(e);
             let camera = ReferenceCamera {
@@ -63,7 +63,7 @@ fn main() -> Result<(), String> {
                 .flat_map(|c| c.map(display))
                 .collect()
         }
-        _ => return Err("Choose realtime or path".into()),
+        _ => return Err("Choose eevee-plus or bhippi-renderer".into()),
     };
     println!("{} {}x{} render {:.3} s", a[2], width, height, start.elapsed().as_secs_f64());
     image::save_buffer(&a[3], &bytes, width, height, image::ColorType::Rgb8)

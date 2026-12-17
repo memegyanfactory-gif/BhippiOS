@@ -2,20 +2,25 @@
 //! by the app's Game pane and by agent tools alike.
 
 pub mod agent;
+pub mod arrange;
 pub mod asset_gate;
 mod asset_tools;
 mod base_mesh;
 pub mod bench;
+pub mod content;
 pub mod docs;
 pub mod draw_tools;
 pub mod export;
+pub mod find;
 pub mod gate;
 mod graph_tools;
 pub mod guidance;
 pub mod library;
 mod library_built_in;
+pub mod listen;
 pub mod perf;
 pub mod picture;
+mod pictures;
 pub mod plan;
 pub mod player;
 pub mod project;
@@ -25,5 +30,6 @@ pub mod studio;
 pub mod templates;
 pub mod tools;
 pub mod typecheck;
+pub mod waves;
 
 pub use player::{PlayerHost, PlayerOptions};

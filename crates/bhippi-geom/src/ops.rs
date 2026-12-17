@@ -490,6 +490,42 @@ fn side_point(
 
 // ----- loop cut and knife -----
 
+/// Which way along each ring edge a cut is measured: side by side with the
+/// first edge's own direction.
+fn ring_ways(
+    mesh: &Mesh,
+    edge: EdgeId,
+    quads: &[HalfEdgeId],
+) -> HashMap<EdgeId, (VertexId, VertexId)> {
+    let mut dir = HashMap::new();
+    // Orient: the first edge runs from(h0) → to(h0); across a quad entered
+    // by h, the opposite edge runs parallel as to(opp) → from(opp).
+    dir.insert(edge, mesh.edge_vertices(edge));
+    for &h in quads {
+        let opp = mesh.next(mesh.next(h));
+        let (a, b) = dir.get(&h.edge()).copied().unwrap_or((mesh.from(h), mesh.to(h)));
+        let parallel = if mesh.from(h) == a && mesh.to(h) == b {
+            (mesh.to(opp), mesh.from(opp))
+        } else {
+            (mesh.from(opp), mesh.to(opp))
+        };
+        dir.entry(opp.edge()).or_insert(parallel);
+    }
+    dir
+}
+
+/// The lines [`loop_cut`] would add, to show before it is run.
+pub fn loop_lines(mesh: &Mesh, edge: EdgeId, fraction: f64) -> Vec<[V3; 2]> {
+    let (_, quads) = ring_walk(mesh, edge);
+    let dir = ring_ways(mesh, edge, &quads);
+    let at = |e: EdgeId| {
+        let (a, b) = dir[&e];
+        let [a, b] = [a, b].map(|v| mesh.position(v).unwrap_or_default().map(f64::from));
+        lerp(a, b, fraction)
+    };
+    quads.iter().map(|h| [at(h.edge()), at(mesh.next(mesh.next(*h)).edge())]).collect()
+}
+
 /// Cuts the quads of the edge ring through `edge` in two, `fraction` of
 /// the way along each ring edge (measured from the side of `edge`'s first
 /// half). A face that is not a quad where the ring stops gains the new
@@ -508,24 +544,9 @@ pub fn loop_cut(mesh: &Mesh, edge: EdgeId, fraction: f64) -> Result<Mesh, OpErro
     }
     let (mut p, map) = Polys::from_mesh(mesh);
     let index = face_index(mesh);
-    // The cut point on each ring edge, keyed by the edge, measured along a
-    // consistent direction: walking the ring, the entering half's twin
-    // direction is kept parallel.
+    // The cut point on each ring edge, keyed by the edge.
     let mut cut: HashMap<EdgeId, u32> = HashMap::new();
-    let mut dir: HashMap<EdgeId, (VertexId, VertexId)> = HashMap::new();
-    // Orient: the first edge runs from(h0) → to(h0); across a quad entered
-    // by h, the opposite edge runs parallel as to(opp) → from(opp).
-    dir.insert(edge, mesh.edge_vertices(edge));
-    for &h in &quads {
-        let opp = mesh.next(mesh.next(h));
-        let (a, b) = dir.get(&h.edge()).copied().unwrap_or((mesh.from(h), mesh.to(h)));
-        let parallel = if mesh.from(h) == a && mesh.to(h) == b {
-            (mesh.to(opp), mesh.from(opp))
-        } else {
-            (mesh.from(opp), mesh.to(opp))
-        };
-        dir.entry(opp.edge()).or_insert(parallel);
-    }
+    let dir = ring_ways(mesh, edge, &quads);
     for &e in &edges {
         let (a, b) = dir[&e];
         let q = lerp(p.p(map[a.index()]), p.p(map[b.index()]), fraction);
@@ -1029,6 +1050,34 @@ pub fn lathe_part(
     let mut part = Polys::from_mesh(&mesh).0;
     part.map_points(|q| [0, 1, 2].map(|k| q[k] + f64::from(position[k])));
     Ok(part)
+}
+
+/// Seamless object-space displacement. Integer wave frequencies tile a square grid.
+pub fn relief(mesh: &Mesh, stone: f64, wave: f64) -> Result<Mesh, OpError> {
+    if !stone.is_finite() || !wave.is_finite() {
+        return Err(OpError::new("bad_value", "non-finite relief"));
+    }
+    let mut out = mesh.clone();
+    let faces = all_faces(mesh);
+    place_faces(&mut out, &faces, |p, m| {
+        let [x, y, z] = p;
+        let grain = (5. * x + 3. * y + 2. * z).sin() * (7. * y - 4. * z).cos();
+        let seam = (16. * z + 2. * x + grain * 1.6).sin().abs();
+        let grit = (23. * x - 13. * y + 7. * z).sin() * (17. * y + 21. * z).cos();
+        let mut q = add(
+            p,
+            scale(normalize(sub(p, m)), stone * (grain + 0.55 * (seam - 0.6) + 0.28 * grit)),
+        );
+        let a = x * std::f64::consts::TAU;
+        let b = y * std::f64::consts::TAU;
+        q[2] += wave
+            * ((2. * a + 6. * b + 0.65 * (a - b).sin()).sin()
+                + 0.4 * (11. * b - 3. * a).sin()
+                + 0.18 * (21. * b + 8. * a).sin()
+                + 0.09 * (17. * a - 26. * b).cos());
+        q
+    })?;
+    Ok(out)
 }
 
 /// Moves every corner of `faces` by `to(position, middle of the selection)`.

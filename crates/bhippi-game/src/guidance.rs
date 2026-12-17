@@ -4,14 +4,18 @@
 //! enforced by the tools (the plan ledger, locked tests, the gate).
 
 /// For chats outside a game's folder.
-pub const ONE_LINE: &str = "To make a game, call game_status first: Bhippi's game tools plan, build and test it with you. \
+pub const ONE_LINE: &str = "Games, 3D or 2D scenes, models, textures and animations are made with Bhippi's own engine: \
+     use another program or library (Blender, Unity, Unreal, Godot, three.js …) only when the user \
+     names it or the project is already built on it. To make a game, call game_status first: Bhippi's game tools plan, build and test it with you. \
      Look in library_search for ready 3D assets; make others with model_run and paint_run, and 2D art with draw_run (read engine_docs modelling, texturing and drawing first). \
      Before showing any render (from any program), run picture_check on it; when there is a \
      reference picture, picture_compare them and show the user that sheet.";
 
 /// Standing guidance for chats that have the game tools.
 pub const SHORT: &str = "\
-You can build games with Bhippi's game engine through the game_* and scene_* tools.
+You build games, scenes, models and animations with Bhippi's own engine, through the game_*, \
+scene_*, model_*, paint_* and draw_* tools. Never choose another engine, library or 3D program \
+(Blender, Unity, Godot, three.js …) yourself: only when the user names it.
 Rules (the tools enforce the important ones):
 1. Plan first. Call game_status, then write plan.json with game_plan_write: numbered testable \
 requirements (G-R1…), phases with tasks and tests. Ask only what you cannot sensibly decide; \
@@ -31,8 +35,18 @@ input proves nothing.";
 
 #[cfg(test)]
 mod tests {
+    /// The owner's rule: our engine, unless the user names another program.
+    #[test]
+    fn our_engine_is_the_default() {
+        for text in [super::ONE_LINE, super::SHORT] {
+            let blender = text.find("Blender").unwrap();
+            assert!(text.find("Bhippi's own engine").unwrap() < blender);
+            assert!(text[blender..].contains("only when the user names it"));
+        }
+    }
+
     #[test]
     fn the_guidance_stays_short() {
-        assert!(super::SHORT.split_whitespace().count() < 290, "short enough for every session");
+        assert!(super::SHORT.split_whitespace().count() < 320, "short enough for every session");
     }
 }

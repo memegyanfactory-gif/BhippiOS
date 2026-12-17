@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 use crate::world::scene::SCENE_VERSION;
 use crate::world::{EngineError, Registry, StableId, World, load_scene};
 pub use kinds::{GameFile, MaterialFile, PlanFile, UiFile};
-pub use validate::{Report, Stamps, stamp, stamps, validate_project};
+pub use validate::{Report, Stamps, stamp, stamps, validate_project, walk as project_files};
 
 /// A kind of project file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

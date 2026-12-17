@@ -15,19 +15,17 @@ use std::time::{Duration, Instant};
 use bhippi_protocol::spoken::{self, SpokenPlan};
 
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::Theme;
 use bhippi_ui::transcript::TranscriptItem;
-use gpui::{AnyElement, Context, FontWeight, Rgba, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgba};
 
 use super::Shell;
-use super::bubble::shape;
 use super::orchestrator::PANEL_WIDTH;
 use super::voice::VoiceUpdate;
 
 /// The voice card's height (the panel above it gives up this much).
 pub const VOICE_CARD_HEIGHT: f32 = 84.;
 const CARD_BG: u32 = 0x161618ff;
-const ORB: f32 = 52.;
+const ORB: f32 = 60.;
 
 /// Where the conversation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -224,10 +222,6 @@ fn replies(items: &[TranscriptItem]) -> impl Iterator<Item = (&str, &str, bool)>
     })
 }
 
-fn with_alpha(color: Rgba, a: f32) -> Rgba {
-    Rgba { a: a.clamp(0., 1.), ..color }
-}
-
 impl Shell {
     /// The run's assistant messages so far (where the next reply starts).
     pub(super) fn assistant_count(&self, cx: &Context<Self>) -> usize {
@@ -375,11 +369,7 @@ impl Shell {
 
     /// The conversation card above the pill: the orb, the caption and
     /// what is happening. Click the orb to send now (or interrupt).
-    pub(super) fn render_voice_card(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn render_voice_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let talk = &self.orchestrator.talk;
         if !talk.active() {
             return talk.just_ended().then(|| self.render_ended_card());
@@ -403,14 +393,14 @@ impl Shell {
             .flex()
             .items_center()
             .gap_3()
-            .w(px(PANEL_WIDTH))
+            .w(px(PANEL_WIDTH - 16.))
             .h(px(VOICE_CARD_HEIGHT))
             .px_3()
-            .rounded(px(18.))
+            .rounded(px(16.))
             .bg(rgba(CARD_BG))
             .border_1()
             .border_color(rgba(0xffffff1f))
-            .child(self.render_orb(theme, cx))
+            .child(self.render_orb(cx))
             .child(
                 div()
                     .flex_1()
@@ -447,7 +437,7 @@ impl Shell {
                     .child(icon(Icon::Close).size(px(13.)).text_color(rgba(0xf5f5f7b3)))
                     .on_click(cx.listener(|this, _, _, cx| this.end_talk(cx))),
             );
-        Some(shape(card, 18., rgba(CARD_BG)).into_any_element())
+        Some(card.into_any_element())
     }
 
     /// The card for a moment after the conversation ended (with the
@@ -458,10 +448,10 @@ impl Shell {
             .flex()
             .items_center()
             .gap_3()
-            .w(px(PANEL_WIDTH))
+            .w(px(PANEL_WIDTH - 16.))
             .h(px(VOICE_CARD_HEIGHT))
             .px_3()
-            .rounded(px(18.))
+            .rounded(px(16.))
             .bg(rgba(CARD_BG))
             .border_1()
             .border_color(rgba(0xffffff1f))
@@ -496,7 +486,7 @@ impl Shell {
                         self.voice.settings.wake_word
                     ))),
             );
-        shape(card, 18., rgba(CARD_BG)).into_any_element()
+        card.into_any_element()
     }
 
     /// Ends the conversation (the card's ×).
@@ -510,71 +500,23 @@ impl Shell {
         cx.notify();
     }
 
-    /// The orb: green and following your voice while it listens, three
-    /// dots circling while it thinks, the theme's accent swelling with
-    /// Bhippi's voice while it speaks.
-    fn render_orb(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let talk = &self.orchestrator.talk;
-        let t = talk.since.map_or(0., |s| s.elapsed().as_secs_f32());
-        let (color, level) = match talk.phase {
-            TalkPhase::Listening => (theme.accent_green, talk.mic_level),
-            TalkPhase::Speaking => (theme.accent, talk.speaker_level),
-            _ => (rgba(0xf5f5f7ff), 0.),
-        };
-        // A slow breath under the level, so the orb is never still.
-        let breath = 0.5 + 0.5 * (t * 1.6).sin();
-        let core = 26. + 10. * level + 2. * breath;
-        let halo = core + 10. + 14. * level;
-        let centred = |size: f32| {
-            div()
-                .absolute()
-                .left(px((ORB - size) / 2.))
-                .top(px((ORB - size) / 2.))
-                .size(px(size))
-                .rounded_full()
-        };
-        let mut orb = div()
+    /// The orb ([`super::orb`]), large. A click sends what was said now, or
+    /// stops Bhippi and listens.
+    fn render_orb(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let speaking = self.orchestrator.talk.phase == TalkPhase::Speaking;
+        div()
             .id("voice-orb")
             .occlude()
-            .relative()
             .flex_none()
             .size(px(ORB))
+            .rounded_full()
             .cursor_pointer()
-            .child(centred(halo).bg(with_alpha(color, 0.10 + 0.12 * level)))
-            .child(centred(core + 6.).bg(with_alpha(color, 0.22)))
-            .child(centred(core).bg(with_alpha(
-                color,
-                if talk.phase == TalkPhase::Thinking { 0.16 } else { 0.92 },
-            )));
-        if talk.phase == TalkPhase::Thinking {
-            for i in 0..3 {
-                let angle = t * 3.2 + i as f32 * std::f32::consts::TAU / 3.;
-                let (x, y) = (ORB / 2. + 13. * angle.cos(), ORB / 2. + 13. * angle.sin());
-                orb = orb.child(
-                    div()
-                        .absolute()
-                        .left(px(x - 3.))
-                        .top(px(y - 3.))
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(with_alpha(rgba(0xf5f5f7ff), 0.55 + 0.3 * i as f32 / 2.)),
-                );
-            }
-        } else {
-            orb = orb.child(
-                icon(if talk.phase == TalkPhase::Speaking { Icon::Stop } else { Icon::Mic })
-                    .absolute()
-                    .left(px(ORB / 2. - 7.))
-                    .top(px(ORB / 2. - 7.))
-                    .size(px(14.))
-                    .text_color(rgba(0x0b0b0cff)),
-            );
-        }
-        // Click: send what was said now, or stop Bhippi and listen.
-        orb.on_click(cx.listener(|this, _, _, cx| {
-            this.orchestrator.voice.stop(true);
-            cx.notify();
-        }))
+            .tooltip(bhippi_ui::kit::tooltip(if speaking { "Stop and listen" } else { "Send now" }))
+            .child(self.orchestrator.orb.draw(ORB, false))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.orchestrator.voice.stop(true);
+                cx.notify();
+            }))
     }
 }
 

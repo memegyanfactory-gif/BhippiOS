@@ -40,7 +40,7 @@ pub use fake::FakeDevice;
 pub use fit::{Fit, Rect};
 pub use host::MobileHost;
 pub use look::{Button, Look, Side};
-pub use project::{Manager, Project, ProjectKind, Step, detect, local_url, plain};
+pub use project::{Manager, Project, ProjectKind, Step, detect, local_url, plain, project_in};
 pub use record::{AndroidRecording, GifRecording, Recording};
 pub use run::{FetchParts, Run, RunEnv, RunState, ShowUrl};
 pub use screen::{Layout, Screen, Shape};

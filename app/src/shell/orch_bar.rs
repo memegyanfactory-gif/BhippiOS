@@ -1,8 +1,12 @@
 //! The Orchestrator's bar (plan `docs/orchestrator-plan.md`): the small
-//! thing you talk to. An orb, one line to type in, the microphone, and
-//! Send (Stop while it works); a card next to it with what it is doing and
-//! its short answer. The full chat is one click away (see
-//! [`super::orchestrator`]).
+//! thing you talk to. An orb, one line to type in, the model, the
+//! microphone, and Send (Stop while it works); under it what it is doing
+//! and its short answer, or the model picker. The orb opens the full chat
+//! (see [`super::orchestrator`]).
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use bhippi_mcp::approvals::{ApprovalAnswer, ApprovalPrompt};
 use bhippi_protocol::{BhippiCommand, ChatStatus, spoken};
@@ -13,16 +17,17 @@ use bhippi_ui::theme::Theme;
 use bhippi_ui::transcript::TranscriptItem;
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
-    AnyElement, AppContext as _, Context, FontWeight, Rgba, SharedString, Window,
-    WindowControlArea, div, prelude::*, px, rgba,
+    AnyElement, AppContext as _, Context, FontWeight, MouseButton, MouseDownEvent, Rgba,
+    SharedString, Window, div, prelude::*, px,
 };
 
 use super::Shell;
-use super::bubble::shape;
+use super::orb::Mood;
 use super::orchestrator::PANEL_WIDTH;
+use super::voice_talk::TalkPhase;
 
 const BAR_HEIGHT: f32 = 48.;
-const CARD_RADIUS: f32 = 16.;
+const ORB: f32 = 36.;
 /// The most words the card shows of an answer; the chat has the rest.
 const CARD_WORDS: usize = 45;
 const HINT: &str = "Ask, or tell me what to do";
@@ -163,6 +168,10 @@ impl Shell {
 
     /// Swaps between the bar and the full chat; the keyboard follows.
     pub(super) fn show_full_chat(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.orchestrator.expanded != on {
+            // What comes in its place fades in while the shape flows.
+            self.orchestrator.swap = self.orchestrator.motion.then(std::time::Instant::now);
+        }
         self.orchestrator.expanded = on;
         if on {
             if let Some(view) = &self.orchestrator.view {
@@ -202,27 +211,79 @@ impl Shell {
         }
     }
 
-    /// The bar. `tint` and `glow` (0 to 1) are the run's state on the orb.
-    pub(super) fn render_bar(
+    /// Moves the orb on and asks for its next frame: every one while
+    /// something happens, about 24 a second while it only breathes, none
+    /// when it stands still.
+    pub(super) fn tick_orb(
         &mut self,
         tint: Rgba,
-        glow: f32,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) {
+        let status = self.run_status(cx);
+        let talk = &self.orchestrator.talk;
+        let hears = self.orchestrator.listening || self.voice.mic_live || self.voice.dictating;
+        let heard = self.orchestrator.levels.back().copied().unwrap_or(0.);
+        let (mood, tint, level) = if talk.phase == TalkPhase::Speaking {
+            (Mood::Speaking, theme.accent, talk.speaker_level)
+        } else if talk.phase == TalkPhase::Listening {
+            (Mood::Listening, theme.accent_green, talk.mic_level)
+        } else if status == ChatStatus::Waiting || self.run_prompt(cx).is_some() {
+            (Mood::NeedsYou, theme.warn, 0.)
+        } else if talk.phase == TalkPhase::Thinking || self.orchestrator.transcribing {
+            (Mood::Working, theme.accent_green, 0.)
+        } else if hears {
+            (Mood::Listening, tint, heard)
+        } else if working(status) {
+            (Mood::Working, theme.accent_green, 0.)
+        } else if status == ChatStatus::Error {
+            (Mood::Failed, theme.danger, 0.)
+        } else {
+            (Mood::Idle, tint, 0.)
+        };
+        let o = &mut self.orchestrator;
+        let now = Instant::now();
+        let busy = o.orb.tick(mood, tint, level, &o.levels, o.motion, now);
+        if busy {
+            self.next_bubble_frame(60., window);
+        } else if o.motion && mood != Mood::Failed {
+            self.next_bubble_frame(24., window);
+        }
+    }
+
+    /// Draws the bubble again at `rate` frames a second at most, however
+    /// fast the screen is. Only its own window is drawn, not the app's.
+    pub(super) fn next_bubble_frame(&self, rate: f32, window: &mut Window) {
+        /// Clears the mark when the frame came, or its window closed first.
+        struct Waiting(Rc<Cell<bool>>);
+        impl Drop for Waiting {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        fn wait(due: Instant, waiting: Waiting, window: &mut Window) {
+            window.on_next_frame(move |window, _| {
+                if Instant::now() < due {
+                    return wait(due, waiting, window);
+                }
+                drop(waiting);
+                window.refresh();
+            });
+        }
+        let waiting = &self.orchestrator.frame_waiting;
+        if !waiting.replace(true) {
+            // A little early, so a 60 Hz screen does not miss every other.
+            let due = Instant::now() + Duration::from_secs_f32(1. / rate - 0.003);
+            wait(due, Waiting(waiting.clone()), window);
+        }
+    }
+
+    /// The bar.
+    pub(super) fn render_bar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mic_on = self.orchestrator.listening;
         let status = self.run_status(cx);
         let busy = working(status);
-        // Amber when it needs you, alive and green while it works.
-        let tint = if self.voice.mic_live || self.voice.dictating {
-            tint
-        } else if status == ChatStatus::Waiting || self.run_prompt(cx).is_some() {
-            theme.warn
-        } else if busy {
-            theme.accent_green
-        } else {
-            tint
-        };
         let typed =
             self.orchestrator.bar_input.as_ref().is_some_and(|i| !i.read(cx).text().is_empty());
         if let Some(input) = &self.orchestrator.bar_input {
@@ -230,7 +291,12 @@ impl Shell {
             input.update(cx, |input, cx| input.set_placeholder(hint, cx));
         }
         let middle = if mic_on {
-            div().flex_1().flex().justify_center().child(self.render_waveform()).into_any_element()
+            div()
+                .flex_1()
+                .flex()
+                .justify_center()
+                .child(self.render_waveform(theme.text))
+                .into_any_element()
         } else {
             div()
                 .id("orch-bar-text")
@@ -248,10 +314,7 @@ impl Shell {
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.orchestrator.talk.active() { this.end_talk(cx) } else { this.press_mic(cx) }
             }));
-        let chat = kit::icon_button("orch-bar-chat", Icon::Message, false, theme)
-            .occlude()
-            .tooltip(kit::tooltip("Show the full chat"))
-            .on_click(cx.listener(|this, _, window, cx| this.show_full_chat(true, window, cx)));
+        let model = self.render_bar_model(theme, cx);
         // One round button: Stop while it works, Send once something is typed.
         let stop = busy && !typed;
         let ready = stop || typed;
@@ -288,23 +351,75 @@ impl Shell {
             .gap_1()
             .w(px(PANEL_WIDTH))
             .h(px(BAR_HEIGHT))
-            .px(px(8.))
-            .rounded_full()
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.window_border)
-            .text_color(theme.text)
-            // Drag it anywhere; it stays there.
-            .window_control_area(WindowControlArea::Drag)
-            .child(orb(tint, glow))
+            .flex_none()
+            .pl(px(10.))
+            .pr(px(8.))
+            .child(
+                div()
+                    .id("orch-bar-orb")
+                    .flex_none()
+                    .cursor_pointer()
+                    .rounded_full()
+                    .hover(|s| s.opacity(0.8))
+                    .tooltip(kit::tooltip("Open the full chat"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.show_full_chat(true, window, cx)),
+                    )
+                    .child(self.orchestrator.orb.draw(ORB, is_light(theme))),
+            )
             .child(middle)
+            .children(model)
             .child(mic)
-            .child(chat)
             .child(act);
-        shape(bar, f32::INFINITY, theme.popover).into_any_element()
+        bar.into_any_element()
     }
 
-    /// The card by the bar: a review to answer, what is going on, or the
+    /// Which model answers; a press shows the same picker as in chats.
+    fn render_bar_model(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = self.orchestrator.view.clone()?;
+        let (agent, chip) = view.read(cx).chosen_model()?;
+        let open = view.read(cx).is_model_picker_open();
+        let hover = theme.bg_hover;
+        let effort = chip.effort.as_deref().map(bhippi_ui::composer::effort_label);
+        let about = [Some(chip.provider_name.to_string()), Some(chip.model.clone()), effort]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ");
+        Some(
+            div()
+                .id("orch-bar-model")
+                .occlude()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.))
+                .h(px(28.))
+                .max_w(px(132.))
+                .px(px(8.))
+                .rounded_full()
+                .cursor_pointer()
+                .when(open, |b| b.bg(theme.bg_active))
+                .when(!open, |b| b.hover(move |s| s.bg(hover)))
+                .text_size(px(12.))
+                .text_color(if chip.unavailable { theme.danger } else { theme.text_muted })
+                .child(bhippi_ui::chat_view::provider_mark(&agent, 14., theme))
+                .child(div().min_w_0().ellipsis().child(chip.model))
+                .child(icon(Icon::ChevronDown).size(px(11.)).text_color(theme.text_faint))
+                .when(!open, |b| b.tooltip(kit::tooltip(format!("{about}: choose another model"))))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        view.update(cx, |view, cx| view.toggle_model_picker(event, window, cx));
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The card under the bar: a review to answer, what is going on, or the
     /// short answer. `None` when there is nothing to say.
     pub(super) fn render_answer_card(
         &self,
@@ -323,13 +438,13 @@ impl Shell {
         };
         let card = body
             .w(px(PANEL_WIDTH))
-            .p(px(14.))
-            .rounded(px(CARD_RADIUS))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.window_border)
-            .text_color(theme.text);
-        Some(shape(card, CARD_RADIUS, theme.popover).into_any_element())
+            .flex_none()
+            .px(px(16.))
+            .pt(px(12.))
+            .pb(px(16.))
+            .border_t_1()
+            .border_color(theme.border);
+        Some(card.into_any_element())
     }
 
     fn review_card(prompt: ApprovalPrompt, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -454,41 +569,9 @@ impl Shell {
     }
 }
 
-/// The orb: a lit ball in the run's colour with a soft ring that breathes
-/// while it works.
-fn orb(tint: Rgba, glow: f32) -> impl IntoElement {
-    let with = |a: f32| Rgba { a, ..tint };
-    let lift = |c: f32| c + (1. - c) * 0.55;
-    let light = Rgba { r: lift(tint.r), g: lift(tint.g), b: lift(tint.b), a: 1. };
-    let shine = div()
-        .absolute()
-        .top(px(4.))
-        .left(px(5.))
-        .w(px(8.))
-        .h(px(5.))
-        .rounded_full()
-        .bg(rgba(0xffffff66));
-    div()
-        .flex_none()
-        .size(px(32.))
-        .mr_1()
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(with(0.22 * glow))
-        .child(
-            div()
-                .relative()
-                .size(px(22.))
-                .rounded_full()
-                .bg(gpui::linear_gradient(
-                    160.,
-                    gpui::linear_color_stop(light, 0.),
-                    gpui::linear_color_stop(with(1.), 0.85),
-                ))
-                .child(shine),
-        )
+/// The theme's surfaces are light.
+pub(super) fn is_light(theme: &Theme) -> bool {
+    theme.popover.r + theme.popover.g + theme.popover.b > 1.5
 }
 
 #[cfg(test)]

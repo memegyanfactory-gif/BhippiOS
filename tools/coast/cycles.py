@@ -1,7 +1,7 @@
 """Read the exact Bhippi level. Blender 5.x, Cycles CPU only.
 blender -b -t 3 -P tools/coast/cycles.py -- ROOT OUT WIDTH HEIGHT SPP
 """
-import bpy, json, math, sys, time
+import os, bpy, json, math, sys, time
 from pathlib import Path
 from mathutils import Matrix, Quaternion
 
@@ -115,10 +115,32 @@ for entity in entities:
         data.sensor_fit='VERTICAL'
         data.lens=data.sensor_height/(2*math.tan(math.radians(c['camera']['fov'])/2))
     elif 'light' in c:
-        data=bpy.data.lights.new('Sun','SUN')
+        spot=c['light']['kind']=='spot'
+        data=bpy.data.lights.new('Beacon' if spot else 'Sun','SPOT' if spot else 'SUN')
         data.energy=c['light']['intensity']
         data.color=c['light']['color']
-        data.angle=math.radians(.54)
+        if spot:
+            light=c['light']
+            data.spot_size=math.radians(2*light['outer_angle'])
+            data.spot_blend=1-light['inner_angle']/light['outer_angle']
+            data.energy*=4*math.pi
+            data.shadow_soft_size=.12
+            length=light['range']
+            radius=length*math.tan(data.spot_size/2)
+            bpy.ops.mesh.primitive_cone_add(vertices=48,radius1=radius,radius2=.14,depth=length)
+            mist=bpy.context.object
+            mist.name='Marine mist'
+            mist.matrix_world=matrix @ Matrix.Translation((0,0,-length/2))
+            fog=bpy.data.materials.new('Salt spray')
+            fog.use_nodes=True
+            nt=fog.node_tree
+            scatter=nt.nodes.new('ShaderNodeVolumeScatter')
+            scatter.inputs['Density'].default_value=.09
+            output=nt.nodes.get('Material Output')
+            nt.links.remove(output.inputs[0].links[0])
+            nt.links.new(scatter.outputs[0],output.inputs['Volume'])
+            mist.data.materials.append(fog)
+        else:data.angle=math.radians(.54)
     elif 'sky' in c:
         sky(c['sky'])
         continue
@@ -136,8 +158,9 @@ for entity in entities:
         obj.material_slots[0].link='OBJECT'
         obj.material_slots[0].material=mat
 bpy.context.view_layer.update()
-bpy.ops.file.pack_all()
-bpy.ops.wm.save_as_mainfile(filepath=str(out.with_suffix('.blend')),compress=True)
+if not os.environ.get('BEACON_BENCH'):
+    bpy.ops.file.pack_all()
+    bpy.ops.wm.save_as_mainfile(filepath=str(out.with_suffix('.blend')),compress=True)
 t=time.perf_counter()
 bpy.ops.render.render(write_still=True)
 print("CYCLES WALL",time.perf_counter()-t,flush=True)

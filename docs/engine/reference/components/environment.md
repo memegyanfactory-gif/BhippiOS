@@ -30,6 +30,11 @@ without one is live with the sky shown.
   "additionalProperties": false,
   "description": "How the scene is lit beside its lights, and what is behind it. A scene\nwithout one is live with the sky shown.",
   "properties": {
+    "atmosphere": {
+      "default": false,
+      "description": "Add cloud layers, sun haze, distance fog and sky reflections to live outdoor scenes.",
+      "type": "boolean"
+    },
     "background": {
       "default": [
         0.05000000074505806,
@@ -51,6 +56,12 @@ without one is live with the sky shown.
         "string",
         "null"
       ]
+    },
+    "haze_distance": {
+      "default": 66.0,
+      "description": "Metres beyond the near field at which haze hides 99 percent of the scene.",
+      "format": "float",
+      "type": "number"
     },
     "mode": {
       "$ref": "#/$defs/EnvironmentMode",

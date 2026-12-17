@@ -50,7 +50,7 @@ pub fn to_display(c: f32) -> f32 {
 }
 
 /// Light leaving a surface towards `v` (linear).
-fn shade(n: V3, v: V3, base: V3, rough: f32, metal: f32, ao: f32) -> V3 {
+pub(crate) fn shade(n: V3, v: V3, base: V3, rough: f32, metal: f32, ao: f32) -> V3 {
     let a = (rough * rough).max(0.002);
     let f0 = base.map(|c| 0.04 + (c - 0.04) * metal);
     let nv = dot(n, v).max(1e-3);

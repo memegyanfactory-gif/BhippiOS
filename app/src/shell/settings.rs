@@ -1798,13 +1798,14 @@ impl Shell {
                 .on_click(cx.listener(save(Box::new(move |s| {
                     s.agent = id.clone();
                     s.model = None;
+                    s.effort = None;
                 })))),
             );
         }
         let mut models =
             div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(420.)).child(
                 pick_button("orch-model-default", "Default", settings.model.is_none())
-                    .on_click(cx.listener(save(Box::new(|s| s.model = None)))),
+                    .on_click(cx.listener(save(Box::new(|s| (s.model, s.effort) = (None, None))))),
             );
         if let Some(Ok(list)) =
             workspace.agent_extras(&settings.agent).and_then(|e| e.models.as_ref())
@@ -1817,7 +1818,9 @@ impl Shell {
                         bhippi_ui::composer::model_label(model),
                         settings.model.as_deref() == Some(model.id.as_str()),
                     )
-                    .on_click(cx.listener(save(Box::new(move |s| s.model = Some(id.clone()))))),
+                    .on_click(cx.listener(save(Box::new(move |s| {
+                        (s.model, s.effort) = (Some(id.clone()), None)
+                    })))),
                 );
             }
         }
@@ -1864,8 +1867,8 @@ impl Shell {
                 [
                     note_row(
                         "One lead agent above every project. Double-tap Ctrl to talk to it: a \
-                         small bubble opens on top of whatever you are doing, even with Bhippi \
-                         minimised. It can create and open projects and start, check on and hand \
+                         bar slides out of the top edge of the screen, over whatever you are \
+                         doing, even with Bhippi minimised. It can create and open projects and start, check on and hand \
                          off chats with any agent. It works in its own folder, not in your \
                          projects.",
                     ),
@@ -1928,7 +1931,7 @@ impl Shell {
                     setting_row(
                         "Where",
                         "Everywhere (the default) also works while another app is in front or \
-                         Bhippi is minimised; the bubble opens on top and Bhippi's window stays \
+                         Bhippi is minimised; the bar opens on top and Bhippi's window stays \
                          where it is. It needs a keyboard hook, which sees every key press; \
                          Bhippi only checks whether Ctrl went down or up alone, and never records \
                          or stores any key.",

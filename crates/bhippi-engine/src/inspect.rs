@@ -562,7 +562,7 @@ mod tests {
         assert!(tint.optional && tint.value.is_null());
         assert_eq!(tint.kind, FieldKind::Color { alpha: true });
         let FieldKind::Choice { options } = &field(&d, "mesh", "/primitive").kind else { panic!() };
-        assert_eq!(options.len(), 5);
+        assert_eq!(options.len(), crate::render::Primitive::ALL.len());
         assert!(options.iter().any(|o| o == "plane"), "a documented choice is there too");
         assert!(matches!(field(&d, "mesh", "/model").kind, FieldKind::File { .. }));
         // The fields of the shape it has, not of the others.

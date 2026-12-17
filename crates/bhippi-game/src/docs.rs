@@ -27,6 +27,32 @@ docs/                     one page per system you touch
 
 Names: lowercase, hyphenated, no spaces. Every file has a version and validates (game_validate).";
 
+/// Topic `tests`. Its example is checked by a test.
+const TESTS: &str = r#"# Tests (tests/<name>.test.ts)
+
+A test loads the saved start scene, runs a number of fixed steps (60 a second) with the inputs it
+names, then calls check(). Run one with game_test. Scripts' API (engine.*) works in check().
+
+```ts
+// Pressing right moves the player to the right.
+export const frames = 120;                                        // how many steps to run
+export const inputs = [{ frame: 10, action: "move_x", value: 1 }]; // optional; actions of game.json
+
+export function check(): true | string {
+  const p = engine.find("player");                                 // an entity by name
+  const t = p === undefined ? undefined : engine.get(p, "transform");
+  if (!t) return "no player";
+  return t.translation[0] > 1 ? true : `the player is at x ${t.translation[0].toFixed(2)}`;
+}
+```
+
+- check() returns true, or a sentence that says what was wrong with the numbers seen.
+- A test of input must fail when run with no input (game_test no_input: true), else it proves nothing.
+- A scene with no controls (a camera drift, a flickering light) has no inputs: compare with the
+  values the scene starts with.
+- Write them before the phase; once the user approves them they are locked. plan.json names each in
+  phases[].tests[].file."#;
+
 const RECIPES: &str = "\
 # Recipes
 
@@ -350,10 +376,39 @@ kind is model, material, texture, sprite, tiles, sound, font or graph. size_m is
 A pack with no licence, or with a file missing, is refused; library_search says why.
 ";
 
+const EDITOR: &str = "\
+# The editor the user works in
+
+What the user sees in the Game pane, so that you can tell them where things are and read what they say.
+It edits the same files you do: every finished edit of theirs is saved to the scene at once, and your
+changes to files show up there within about two seconds. Read the scene again before you change it.
+
+Views: one, or four (top, persp, front, side; tap Space over one to make it large). Top looks down -Y,
+front along -Z, side along -X; Y is up, units are metres. Each view has its own shading.
+Looking: Alt+left orbits, middle (or Alt+middle) pans, wheel or Alt+right goes nearer; right held looks
+around and W A S D Q E flies. F frames the selection, A everything (with Shift in all views).
+Selecting: click; drag over empty space for a rectangle; Shift toggles, Ctrl removes, Ctrl+Shift adds.
+Tools: Q select, W move, E rotate, R scale, + and - size of the handles. Dragging an object by its body
+moves it along what the view shows: over the ground when looking down, across the view when level.
+Held while dragging: X grid (0.5 m), V nearest vertex, C stands on the surface below, J even steps
+(0.5 m, 15 degrees, 0.1). Shift+drag on a handle moves a copy.
+Shading: 4 wireframe, 5 solid, 6 textured, 7 lit as in the game, 8 X-ray, Alt+5 wireframe on shaded.
+Menus: Shift+right creates (cube below, sphere right, cylinder left, plane up left ...) or edits what is
+selected; Ctrl+right selects; a right click acts on the object; Space held chooses views.
+Editing: Ctrl+D duplicate, Del delete, H hide or show (mesh.visible), arrow keys walk the tree,
+Z or Ctrl+Z undo, Shift+Z redo, G repeats the last creation.
+Ctrl+Space fills the window: scene tree and details at the right, content and console below.
+
+The same with your tools: scene_read, scene_add_entity and scene_set_component place and change objects
+(\"move it half a metre left\" is translation x - 0.5 seen from the front); game_screenshot shows the result.
+Model mode (the cube button) edits a model as the command list model_run uses: the user's clicks become
+lines of <name>.model.txt, so read that file before you run more commands on the model.
+";
+
 const INDEX: &str = "\
-engine_docs topics: components (every component), <component name> (its JSON schema), files,
+engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing (2D art with draw_run), library (ready assets and packs), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing (2D art with draw_run), library (ready assets and packs), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -435,6 +490,8 @@ pub fn topic(name: &str) -> String {
     match name.as_str() {
         "" | "index" => INDEX.to_string(),
         "files" => FILES.to_string(),
+        "tests" | "test" | "testing" => TESTS.to_string(),
+        "editor" | "viewport" | "keys" => EDITOR.to_string(),
         "recipes" => format!("{RECIPES}\n\nSee character-from-reference for the character workflow."),
         "character-from-reference" => r#"Character from a reference
 1. Reference sheet. Use the supplied sheet, or ask for one with reference_image (turnaround true): front, right, back and left views in one pose. When it answers no_image_provider, ask the user for a sheet. Check consistent height, ground line and camera scale. Save the approved sheet in the project.
@@ -527,6 +584,7 @@ pub fn topic(name: &str) -> String {
                 "scene",
                 "ui",
                 "game",
+                "tests",
                 "recipes",
                 "character-from-reference",
                 "graphs",
@@ -594,6 +652,22 @@ mod tests {
             assert!(t.contains(&format!("\n- {}: ", c.name)), "{}", c.name);
         }
         assert!(topic("texturng").contains("Did you mean \"texturing\""));
+    }
+
+    /// The tests topic's example has what a test needs, and names real calls.
+    #[test]
+    fn the_test_example_is_a_test() {
+        let text = topic("tests");
+        assert_eq!(text, topic("testing"));
+        let code = example(TESTS, "ts").join("\n");
+        for part in ["export const frames", "export const inputs", "export function check()"] {
+            assert!(code.contains(part), "{part}");
+        }
+        let api = topic("scripts");
+        for call in ["find(", "get<"] {
+            assert!(api.contains(call), "{call}");
+        }
+        assert!(INDEX.contains("tests ("));
     }
 
     /// The animation topic's scene loads, and its script's calls exist.

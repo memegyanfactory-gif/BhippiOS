@@ -14,11 +14,14 @@ pub mod keys;
 pub mod load_card;
 mod motion;
 mod new_project;
+mod notch;
+mod orb;
 mod orch_bar;
 pub mod orchestrator;
 mod organize;
 mod palette;
 pub mod phone;
+mod phone_host;
 mod providers;
 pub mod settings;
 mod settings_extra;
@@ -361,12 +364,11 @@ impl Shell {
         self.quiet = quiet;
     }
 
-    /// Saves where the app window and the Orchestrator's bubble are.
+    /// Saves where the app window is.
     fn save_places(&self) {
         if let Some(bounds) = &self.bounds {
             window_state::save(&self.store, bounds);
         }
-        self.save_bubble_anchor();
     }
 
     /// The window moved, was resized, maximised or restored.

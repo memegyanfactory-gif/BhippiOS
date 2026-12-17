@@ -21,6 +21,26 @@ Draws a model file or a built-in shape at the entity.
           "const": "plane",
           "description": "Flat, facing up (Y), 1 × 1.",
           "type": "string"
+        },
+        {
+          "const": "cone",
+          "description": "Point up, standing on a round base.",
+          "type": "string"
+        },
+        {
+          "const": "torus",
+          "description": "A ring lying flat.",
+          "type": "string"
+        },
+        {
+          "const": "disc",
+          "description": "Flat and round, facing up (Y).",
+          "type": "string"
+        },
+        {
+          "const": "pipe",
+          "description": "An upright tube, open at both ends.",
+          "type": "string"
         }
       ]
     },

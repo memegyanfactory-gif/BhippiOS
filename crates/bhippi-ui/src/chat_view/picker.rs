@@ -79,6 +79,47 @@ impl ChatView {
         cx.notify();
     }
 
+    pub fn is_model_picker_open(&self) -> bool {
+        self.picker_open
+    }
+
+    /// A press on a chip outside the chat (the Orchestrator's bar): opens
+    /// the picker, or closes it.
+    pub fn toggle_model_picker(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.chip_pressed(Popup::Picker, event, window, cx);
+    }
+
+    /// The chosen agent and what its chip says.
+    pub fn chosen_model(&self) -> Option<(gpui::SharedString, crate::composer::ChipSummary)> {
+        Some((self.picker.choice()?.agent_id.clone(), self.picker.chip()?))
+    }
+
+    /// The open picker alone, `width` wide and without a frame, for a host
+    /// that shows it somewhere else than over the message box.
+    pub fn model_picker(
+        &self,
+        width: f32,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let picker = self.picker_open.then(|| self.render_picker(width, theme, window, cx))?;
+        Some(
+            picker
+                .border_0()
+                .rounded(px(0.))
+                .shadow(Vec::new())
+                .border_t_1()
+                .border_color(theme.border)
+                .into_any_element(),
+        )
+    }
+
     /// Opens the permission-mode menu.
     pub fn open_mode_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(choice) = self.picker.choice() else { return };
@@ -360,7 +401,11 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (popover, left) = if self.picker_open {
-            (self.render_picker(theme, window, cx).into_any_element(), false)
+            // In the small host it is as wide as the message box.
+            let room = self.composer_w.get();
+            let width =
+                if self.compact && room > 0. { room.min(PICKER_WIDTH) } else { PICKER_WIDTH };
+            (self.render_picker(width, theme, window, cx).into_any_element(), false)
         } else if self.mode_menu_open {
             (self.render_mode_menu(theme, cx).into_any_element(), true)
         } else {
@@ -410,6 +455,7 @@ fn control(id: &'static str, open: bool, theme: &Theme) -> Stateful<Div> {
 impl ChatView {
     fn render_picker(
         &self,
+        width: f32,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -551,16 +597,16 @@ impl ChatView {
                     .child(div().flex_1().min_w_0().child(self.search.clone())),
             )
             .child(header)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(list_body)
-                    .when(!efforts.is_empty(), |body| {
-                        body.child(self.effort_column(&efforts, theme, cx))
-                    }),
-            )
+            .child(div().flex().flex_1().min_h_0().child(list_body).when(
+                !efforts.is_empty(),
+                |body| {
+                    let narrow = width < PICKER_WIDTH;
+                    body.child(
+                        self.effort_column(&efforts, theme, cx)
+                            .when(narrow, |column| column.w(px(104.))),
+                    )
+                },
+            ))
             .when_some(self.picker_footer(provider.as_ref(), theme, cx), |main, footer| {
                 main.child(footer)
             });
@@ -580,7 +626,7 @@ impl ChatView {
             .occlude()
             .cursor_default()
             .flex()
-            .w(px(PICKER_WIDTH))
+            .w(px(width))
             .h(px(PICKER_HEIGHT))
             .rounded(px(RADIUS))
             .border_1()
