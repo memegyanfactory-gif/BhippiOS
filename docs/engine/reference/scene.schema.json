@@ -849,8 +849,16 @@
         },
         "shadows": {
           "default": true,
-          "description": "Directional only in G2 (cascaded shadow maps).",
+          "description": "Suns and spots always; in Eevee Plus a point light casts one once its\n`size` is set and the shadow atlas has room.",
           "type": "boolean"
+        },
+        "size": {
+          "description": "How big the light is: what makes its shadows soft. Directional: how\nwide the sun looks, in degrees (0.53 is the real sun in clear air).\nPoint and spot: the bulb's radius in metres. 0 is perfectly sharp.\nLeft out: 2 degrees, or 0.08 metres. The brightness stays the same.",
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -1544,6 +1552,11 @@
           "minItems": 3,
           "type": "array"
         },
+        "ior": {
+          "description": "Index of refraction, 1–3: water 1.33, glass 1.5, diamond 2.42.",
+          "format": "float",
+          "type": "number"
+        },
         "metallic": {
           "default": 0.0,
           "format": "float",
@@ -1551,6 +1564,11 @@
         },
         "roughness": {
           "default": 0.6000000238418579,
+          "format": "float",
+          "type": "number"
+        },
+        "transmission": {
+          "description": "Glass: how much of the light that is not reflected goes through, 0–1.\n`color` tints it, `roughness` frosts it. A closed shape bends light as\na solid, an open sheet (plane, disc) is a thin pane. Above 0, the\nalpha of `color` is not used.",
           "format": "float",
           "type": "number"
         }

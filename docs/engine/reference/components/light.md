@@ -77,8 +77,16 @@ A light at the entity.
     },
     "shadows": {
       "default": true,
-      "description": "Directional only in G2 (cascaded shadow maps).",
+      "description": "Suns and spots always; in Eevee Plus a point light casts one once its\n`size` is set and the shadow atlas has room.",
       "type": "boolean"
+    },
+    "size": {
+      "description": "How big the light is: what makes its shadows soft. Directional: how\nwide the sun looks, in degrees (0.53 is the real sun in clear air).\nPoint and spot: the bulb's radius in metres. 0 is perfectly sharp.\nLeft out: 2 degrees, or 0.08 metres. The brightness stays the same.",
+      "format": "float",
+      "type": [
+        "number",
+        "null"
+      ]
     }
   },
   "type": "object"

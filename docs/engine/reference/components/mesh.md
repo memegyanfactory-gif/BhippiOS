@@ -79,6 +79,11 @@ Draws a model file or a built-in shape at the entity.
           "minItems": 3,
           "type": "array"
         },
+        "ior": {
+          "description": "Index of refraction, 1–3: water 1.33, glass 1.5, diamond 2.42.",
+          "format": "float",
+          "type": "number"
+        },
         "metallic": {
           "default": 0.0,
           "format": "float",
@@ -86,6 +91,11 @@ Draws a model file or a built-in shape at the entity.
         },
         "roughness": {
           "default": 0.6000000238418579,
+          "format": "float",
+          "type": "number"
+        },
+        "transmission": {
+          "description": "Glass: how much of the light that is not reflected goes through, 0–1.\n`color` tints it, `roughness` frosts it. A closed shape bends light as\na solid, an open sheet (plane, disc) is a thin pane. Above 0, the\nalpha of `color` is not used.",
           "format": "float",
           "type": "number"
         }
