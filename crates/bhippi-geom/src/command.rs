@@ -219,6 +219,25 @@ pub const RIG_COMMANDS: &[Spec] = &[
         about: "Copy influences to the opposite X vertex.",
         params: &[p("vertex", Kind::Count, "vertex")],
     },
+    Spec {
+        name: "weight_paint",
+        about: "Apply one signed weight stroke to a selection.",
+        params: &[
+            p("vertices", Kind::Vertices, "Selected vertices"),
+            p("index", Kind::Count, "Bone index"),
+            p("delta", Kind::Number, "Signed influence"),
+        ],
+    },
+    Spec {
+        name: "weight_smooth",
+        about: "Average neighbouring weights from before the stroke.",
+        params: &[p("vertices", Kind::Vertices, "Selected vertices")],
+    },
+    Spec {
+        name: "weight_mirror",
+        about: "Reflect selected influences across X in one stroke.",
+        params: &[p("vertices", Kind::Vertices, "Source vertices")],
+    },
 ];
 
 pub fn all_commands() -> impl Iterator<Item = &'static Spec> {
@@ -784,6 +803,9 @@ pub enum Command {
     PaintWeight { vertex: u32, index: u32, delta: f32 },
     SmoothWeights { vertex: u32 },
     MirrorWeights { vertex: u32 },
+    WeightPaint { vertices: Vec<VertexId>, index: u32, delta: f32 },
+    WeightSmooth { vertices: Vec<VertexId> },
+    WeightMirror { vertices: Vec<VertexId> },
     Relief { stone: f32, wave: f32 },
     MovePoints { vertices: Vec<VertexId>, by: [f32; 3] },
     TurnPoints { vertices: Vec<VertexId>, center: [f32; 3], axis: [f32; 3], degrees: f32 },
@@ -1155,6 +1177,15 @@ impl fmt::Display for Command {
                 write!(f, " vertex={vertex}")?;
                 Ok(())
             }
+            Command::WeightPaint { vertices, index, delta } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                write!(f, " index={index} delta={delta}")
+            }
+            Command::WeightSmooth { vertices } | Command::WeightMirror { vertices } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)
+            }
             Command::MovePoints { vertices, by } => {
                 f.write_str(" vertices=")?;
                 write_ids(f, vertices)?;
@@ -1364,6 +1395,9 @@ impl Command {
             Command::PaintWeight { .. } => "paint_weight",
             Command::SmoothWeights { .. } => "smooth_weights",
             Command::MirrorWeights { .. } => "mirror_weights",
+            Command::WeightPaint { .. } => "weight_paint",
+            Command::WeightSmooth { .. } => "weight_smooth",
+            Command::WeightMirror { .. } => "weight_mirror",
             Command::MovePoints { .. } => "move_points",
             Command::TurnPoints { .. } => "turn_points",
             Command::ScalePoints { .. } => "scale_points",
@@ -1575,6 +1609,13 @@ impl Command {
             },
             "smooth_weights" => Command::SmoothWeights { vertex: a.count("vertex")? },
             "mirror_weights" => Command::MirrorWeights { vertex: a.count("vertex")? },
+            "weight_paint" => Command::WeightPaint {
+                vertices: a.vertices("vertices")?,
+                index: a.count("index")?,
+                delta: a.number("delta")?,
+            },
+            "weight_smooth" => Command::WeightSmooth { vertices: a.vertices("vertices")? },
+            "weight_mirror" => Command::WeightMirror { vertices: a.vertices("vertices")? },
             "move_points" => {
                 Command::MovePoints { vertices: a.vertices("vertices")?, by: a.point("by")? }
             }
@@ -1832,6 +1873,15 @@ impl Command {
             }
             Command::SmoothWeights { vertex } => Some(rig.smooth(mesh, VertexId(*vertex))),
             Command::MirrorWeights { vertex } => Some(rig.mirror_weights(mesh, VertexId(*vertex))),
+            Command::WeightPaint { vertices, index, delta } => {
+                Some(rig.stroke(mesh, vertices, crate::rig::Stroke::Paint(*index as usize, *delta)))
+            }
+            Command::WeightSmooth { vertices } => {
+                Some(rig.stroke(mesh, vertices, crate::rig::Stroke::Smooth))
+            }
+            Command::WeightMirror { vertices } => {
+                Some(rig.stroke(mesh, vertices, crate::rig::Stroke::Mirror))
+            }
             _ => None,
         };
         mesh.rig = rig;
@@ -2083,6 +2133,13 @@ mod tests {
             Command::PaintWeight { vertex: 0, index: 0, delta: 0.5 },
             Command::SmoothWeights { vertex: 0 },
             Command::MirrorWeights { vertex: 0 },
+            Command::WeightPaint {
+                vertices: vec![VertexId(0), VertexId(1)],
+                index: 1,
+                delta: 0.25,
+            },
+            Command::WeightSmooth { vertices: vec![VertexId(0), VertexId(1)] },
+            Command::WeightMirror { vertices: vec![VertexId(0), VertexId(1)] },
             Command::Relief { stone: 0.1, wave: 0.0 },
             Command::MovePoints { vertices: vec![VertexId(1), VertexId(4)], by: [0.5, -1.0, 0.25] },
             Command::TurnPoints {

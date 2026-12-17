@@ -90,9 +90,13 @@
 //!   `pane-game-prefab` (a prefab open for editing), `pane-game-content`
 //!   (the Content panel; with `BHIPPI_SMOKE_GAME=<folder>` any `pane-game-*`
 //!   shows a copy of that game, found in a subfolder of the project),
+//!   `pane-game-empty` (no game: the clean world with its New game bar),
+//!   `pane-game-examples` (the examples opened from that bar),
+//!   `pane-game-failed` (a game that cannot open),
 //!   `pane-game-inspector` (the cube's fields; `-mesh` with the mesh list
 //!   open, `-error` with a refused value).
 //!   Model and Paint modes (engine plan G3.13): `model-block`, `paint-clay`.
+//!   For skeletons and weight colours set `BHIPPI_STUDIO_DEMO=rig` with `model-block`.
 //!   Draw editor (engine plan G3.21): `draw-sprite`, `draw-tiles`,
 //!   `draw-ground`, `draw-shape`, `draw-damaged` (`-window` as above).
 //!   First run (U9.7): `first-run` (no project: the start screen and the
@@ -100,6 +104,9 @@
 //!   shown open, as when pointed at), `first-run-panels` (a project with
 //!   every panel closed), `tour-1` … `tour-6` (the intro tour's steps over
 //!   the first-run window; nothing is saved but the run's own data).
+//!   Nothing lost (U26): `chats-kept` (a chat just after `/clear` with "Show
+//!   earlier messages", and a project's Archived list open) and
+//!   `chats-kept-earlier` (the same once that was pressed).
 //!   Layout (0.1.10, C4; added, not run): `layout-multi` (Multi-chat: the
 //!   open and working chats tiled, the side panel listing working projects),
 //!   `layout-docked` (a docked arrangement: one tall pane, the others stacked
@@ -441,6 +448,9 @@ pub fn run(
                     // dragged (`panels-moved`); the same saved and put back as
                     // at a restart (`layout-restored`).
                     "new-menu" => workspace.demo_new_menu(window, cx),
+                    "chats-kept" | "chats-kept-earlier" => {
+                        workspace.demo_chats_kept(show == "chats-kept-earlier", window, cx);
+                    }
                     "new-terminal" => {
                         let first = workspace.projects().first().map(|p| p.id.clone());
                         if let Some(first) = first {
@@ -752,7 +762,7 @@ pub fn run(
                     "chat-signed-out" | "chat-not-installed" => {
                         let agent = if show == "chat-signed-out" { "codex" } else { "gemini" };
                         if let Some(id) = workspace.open_chats().1 {
-                            workspace.choose(&id, Some(agent), Some(None), Some(None), None, cx);
+                            workspace.choose(&id, Some(agent), Some(None), Some(None), None, None, cx);
                         }
                     }
                     // A shell that is not there: the Terminal pane's error state.
@@ -895,8 +905,17 @@ pub fn run(
                                 } else if let Some(game) = std::env::var_os("BHIPPI_SMOKE_GAME") {
                                     // Inside a folder of the project, as an app has it.
                                     copy_game(Path::new(&game), &dir.join("game"));
-                                } else if show.starts_with("pane-game") && show != "pane-game-empty" {
+                                } else if show.starts_with("pane-game")
+                                    && !matches!(
+                                        show.as_str(),
+                                        "pane-game-empty" | "pane-game-examples"
+                                    )
+                                {
                                     write_demo_game(&dir);
+                                    // A game that cannot open: its error and the way out.
+                                    if show == "pane-game-failed" {
+                                        let _ = std::fs::write(dir.join("game.json"), "{ broken");
+                                    }
                                     if ["tree", "hud", "prefab"]
                                         .iter()
                                         .any(|w| show.starts_with(&format!("pane-game-{w}")))
@@ -1076,7 +1095,7 @@ pub fn run(
                     // "demo" chat): "<Agent> · Unavailable", picker unlocked.
                     "picker-unavailable" => {
                         if let Some(id) = &mercury {
-                            workspace.choose(id, Some("retired"), Some(None), Some(None), None, cx);
+                            workspace.choose(id, Some("retired"), Some(None), Some(None), None, None, cx);
                             if let Some(view) = workspace.chat_view(id).cloned() {
                                 view.update(cx, |v, cx| v.open_model_picker(window, cx));
                             }
@@ -1088,7 +1107,7 @@ pub fn run(
                         if show == "claude"
                             && let Some(id) = &focused
                         {
-                            workspace.choose(id, Some("claude"), Some(None), Some(None), None, cx);
+                            workspace.choose(id, Some("claude"), Some(None), Some(None), None, None, cx);
                         }
                         if let Some(view) = focused.and_then(|id| workspace.chat_view(&id).cloned())
                         {

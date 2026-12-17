@@ -33,6 +33,28 @@ impl AgentAdapter for Named {
         None
     }
     async fn start(&self, _: StartOptions) -> Result<SessionHandle, AdapterError> {
+        if std::env::var_os("BHIPPI_PHONE_ECHO").is_some() {
+            let (commands, rx) = async_channel::unbounded();
+            let (tx, events) = async_channel::unbounded();
+            tokio::spawn(async move {
+                let _ = tx.send(AgentEvent::SessionReady { native_session_id: None }).await;
+                let mut turn = 0;
+                while let Ok(bhippi_protocol::SessionCommand::Send(input)) = rx.recv().await {
+                    turn += 1;
+                    let _ = tx.send(AgentEvent::Status { status: ChatStatus::Running }).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                    let line = input
+                        .text
+                        .lines()
+                        .rev()
+                        .find(|s| s.trim() == "Phone check")
+                        .unwrap_or_default();
+                    let _ = tx.send(reply(&format!("echo-{turn}"), &format!("Echo: {line}"))).await;
+                    let _ = tx.send(AgentEvent::Status { status: ChatStatus::Idle }).await;
+                }
+            });
+            return Ok(SessionHandle { commands, events });
+        }
         Err(AdapterError::NotInstalled(self.1.into()))
     }
 }

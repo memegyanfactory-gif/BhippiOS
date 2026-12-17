@@ -244,10 +244,6 @@ impl ChatView {
             (AgentEvent::Status { status: ChatStatus::Done }, t0 + 56 * s),
         ];
         self.load_timed(events.into_iter().map(|(e, t)| (e, Some(t))).collect(), cx);
-        // The turn opened, so its activity lines (and their thumbnails) show.
-        let keys: Vec<String> = self.spans.iter().map(super::turn_key).collect();
-        self.expanded.extend(keys);
-        self.rebuild_rows(0);
         // A pasted image and a file waiting in the composer.
         let pasted: PathBuf = dir.join("pasted-1795982299226-40692-0.png");
         if !pasted.is_file() {

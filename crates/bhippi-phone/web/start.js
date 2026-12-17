@@ -135,6 +135,8 @@ async function wakeLock(on) {
 document.addEventListener("visibilitychange", () => {
   if (!S.token) return;
   if (document.hidden) {
+    clearTimeout(net.watchdog);
+    net.watchdog=null;
     pad.release();
     viewport.still();
     net.send({ t: "hidden", on: true });
@@ -146,6 +148,7 @@ document.addEventListener("visibilitychange", () => {
     return net.openWs();
   }
   net.send({ t: "hidden", on: false });
+  net.probe();
   askScreen();
 });
 

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::{
     GameRenderer, M4, MeshRenderer, Morphed, ObjectU, Primitive, V3, math, objects_buffer,
-    objects_group, palette_buffer, posing, round, vertex_buffer,
+    objects_group, palette_buffer, posing, round, screen, vertex_buffer,
 };
 use crate::world::{Entity, StableId, World};
 
@@ -144,6 +144,9 @@ impl GameRenderer {
                             ];
                         }
                         let textured = mat.is_some_and(|m| m.textured);
+                        let [clear, thick] = mat.map_or([0; 2], |mat| {
+                            screen::glass(mat.transmission, mat.ior, part.bounds, &m)
+                        });
                         ids.push(world.stable_id(e));
                         object_data.push(ObjectU {
                             model: m,
@@ -158,7 +161,7 @@ impl GameRenderer {
                             emissive: mat.map_or([0.0; 4], |m| {
                                 [m.emissive[0], m.emissive[1], m.emissive[2], 0.0]
                             }),
-                            skin: [first, object_data.len() as u32 + 1, 0, 0],
+                            skin: [first, object_data.len() as u32 + 1, clear, thick],
                         });
                         draws.push(Draw {
                             entity: e,
@@ -177,6 +180,9 @@ impl GameRenderer {
                 } else if let Some(p) = mr.primitive {
                     let s = &mr.surface;
                     let color = math::linear4(s.color);
+                    let bounds = self.shapes.get(&p).map(|s| s.parts[0].bounds);
+                    let [clear, thick] =
+                        screen::glass(s.transmission, s.ior, bounds.unwrap_or_default(), &world_m);
                     ids.push(world.stable_id(e));
                     object_data.push(ObjectU {
                         model: world_m,
@@ -189,7 +195,7 @@ impl GameRenderer {
                             s.emissive[2],
                             if mr.ground_grid && p == Primitive::Plane { 1. } else { 0. },
                         ],
-                        skin: [0, object_data.len() as u32 + 1, 0, 0],
+                        skin: [0, object_data.len() as u32 + 1, clear, thick],
                     });
                     let group = *shape_groups.entry(p).or_insert_with(|| {
                         groups.push(Group {

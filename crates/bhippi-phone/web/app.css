@@ -151,6 +151,11 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .msg-user.waiting .bubble { opacity: 0.6; }
 .msg-user.failed .bubble { opacity: 1; box-shadow: inset 0 0 0 1px var(--red); }
 .msg-user.failed .files { color: var(--red); }
+.chat-search { display:flex; align-items:center; gap:9px; padding:0 12px; background:var(--bubble); border:1px solid var(--edge-2); border-radius:14px; margin-bottom:12px; color:var(--muted) }
+.chat-search input { flex:1; min-width:0; height:44px; background:transparent; color:var(--text); border:0; font-size:16px }
+.chat-search svg,.chat-row .name svg { width:16px; height:16px; flex:none; color:var(--muted) }
+.chat-search:focus-within { border-color:var(--muted) }
+.chat-search input:focus-visible { outline:none }
 .files { font-size: 12px; color: var(--muted); margin-top: 4px; text-align: right; overflow-wrap: anywhere; }
 .msg-ai { margin: 10px 0; word-wrap: break-word; }
 .md p { margin: 0 0 10px; }
@@ -208,6 +213,18 @@ li.in_progress .check { border-color: var(--text); }
 .note { text-align: center; font-size: 12.5px; color: var(--faint); margin: 12px 0; }
 .more { display: block; margin: 4px auto 10px; color: var(--muted); font-size: 13px; padding: 6px 12px; }
 .working { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13.5px; margin: 10px 0 4px; min-height: 20px; min-width: 0; }
+.activity-mark { display:flex; gap:2px; align-items:center; justify-content:center; width:18px; color:var(--green); flex:none }
+.reasoning .activity-mark { color:var(--muted) }
+.activity-mark i { width:3px; height:3px; background:currentColor; border-radius:50% }
+@media (prefers-reduced-motion: no-preference) {
+  .working:not([hidden]) .activity-mark i { animation:thought 1.4s infinite }
+  .working.reasoning:not([hidden]) .activity-mark i { animation-duration:1.309s }
+  .working:not([hidden]) .activity-mark i:nth-child(2) { animation-delay:.198s }
+  .working:not([hidden]) .activity-mark i:nth-child(3) { animation-delay:.396s }
+  .working:not([hidden]) .ell { background:linear-gradient(90deg,var(--muted) 35%,var(--text) 50%,var(--muted) 65%) 100% 0/300% 100%; background-clip:text; -webkit-background-clip:text; color:transparent; animation:activity-sweep 1.8s linear infinite }
+}
+@keyframes activity-sweep { to { background-position:0 0 } }
+@keyframes thought { 0%,50%,100% {opacity:.45} 25% {opacity:1} }
 
 .composer { flex: none; padding: 6px 10px 8px; background: var(--bg); }
 .composer .box { background: var(--surface); border: 1px solid var(--edge-2); border-radius: 22px; padding: 6px 6px 6px 14px; width: 100%; }

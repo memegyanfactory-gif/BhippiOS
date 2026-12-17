@@ -206,6 +206,14 @@ impl LiveChat {
     fn head(&self) -> Head {
         let log = &self.log;
         let chat = &log.chat;
+        use bhippi_ui::chat_view::turns;
+        let live = turns::live_status(self.transcript.items(), chat.status).map(|line| {
+            turns::with_agent_words(
+                line,
+                self.transcript.activity(),
+                self.transcript.thinking_tokens(),
+            )
+        });
         Head {
             id: chat.id.clone(),
             name: views::chat_name(chat),
@@ -216,7 +224,8 @@ impl LiveChat {
             model: chat.model.clone(),
             effort: chat.effort.clone(),
             status: views::status_name(chat.status),
-            activity: self.transcript.activity().map(|a| one_line(a, 140)),
+            thinking: live.as_ref().is_some_and(|l| matches!(l.kind, turns::LiveKind::Thinking)),
+            activity: live.map(|l| one_line(&l.text, 140)),
             more: self.start > 0,
             orchestrator: log.orchestrator,
         }

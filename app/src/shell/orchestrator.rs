@@ -651,7 +651,11 @@ impl Shell {
     fn make_orchestrator_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat_id) = self.orchestrator.chat_id.clone() else { return };
         let hub = self.workspace.read(cx).hub();
-        let events = hub.with_store(|s| s.list_events(&chat_id)).unwrap_or_default();
+        // What came before the last `/clear` is only offered, not read.
+        let events = hub
+            .with_store(|s| s.list_events_timed_from(&chat_id, s.conversation_start(&chat_id)?))
+            .unwrap_or_default();
+        let events = events.into_iter().map(|(event, _)| event).collect();
         let fresh = self.orchestrator.view.is_none();
         let view = cx.new(|cx| {
             let mut view = ChatView::new(window, cx);
@@ -951,6 +955,18 @@ impl Shell {
             ChatViewEvent::Request(bhippi_ui::ChatRequest::AllowComputer) => {
                 let id = chat_id.to_string();
                 self.allow_computer(&id, cx);
+            }
+            ChatViewEvent::ShowEarlier => {
+                if let Some(view) = self.orchestrator.view.clone() {
+                    let hub = self.workspace.read(cx).hub();
+                    let from = view.read(cx).earlier_from();
+                    match hub.with_store(|s| crate::workspace::earlier_page(s, chat_id, from)) {
+                        Ok(page) => view.update(cx, |view, cx| {
+                            view.show_earlier(page.events, page.from, page.more, cx);
+                        }),
+                        Err(err) => self.error = Some(err.to_string().into()),
+                    }
+                }
             }
             // The bubble has no Session pane; subagents show in the app
             // window. Its compact view has no title menu, home or panels.

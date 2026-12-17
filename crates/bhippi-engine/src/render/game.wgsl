@@ -10,7 +10,7 @@ struct GpuLight {
     pos_range: vec4<f32>,  // xyz position, w range
     color: vec4<f32>,      // rgb × intensity, w kind (0 point, 1 spot)
     dir_outer: vec4<f32>,  // xyz direction the spot points, w cos(outer)
-    inner: vec4<f32>,      // x cos(inner)
+    inner: vec4<f32>,      // cos(inner), first tile + 1 or zero (a bulb has six), cone width at unit depth, emitter radius
 }
 
 struct Frame {
@@ -23,7 +23,7 @@ struct Frame {
     sky_top: vec4<f32>,     // rgb linear, w ambient strength
     sky_horizon: vec4<f32>, // rgb linear, w sun disc on/off
     sky_ground: vec4<f32>, // linear ground colour, w is the atmospheric visibility distance, zero when disabled
-    splits: vec4<f32>,      // view-space distances where cascades end
+    splits: vec4<f32>,      // view-space distances where cascades end, w widest sun penumbra in texels
     cascades: array<mat4x4<f32>, 3>,
     light_count: vec4<u32>,
     lights: array<GpuLight, 16>,
@@ -31,6 +31,8 @@ struct Frame {
     grid_min: vec4<f32>,    // the baked grid's corner, w 0 live, 1 baked, 2 no soft light
     grid_size: vec4<f32>,   // its size, w how far off a surface it is read
     studio: vec4<f32>,      // for studio.wgsl: x 1 in a flat view, y how much nearer edges are there, z the grid's axis
+    sun_texels: vec4<f32>, // xyz cascade texel widths in metres, w tan(sun angular radius)
+    spot_views: array<mat4x4<f32>, 16>,
 }
 
 struct Object {
@@ -39,7 +41,7 @@ struct Object {
     color: vec4<f32>,       // linear RGBA
     material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
     emissive: vec4<f32>, // rgb glow, w enables the optional ground grid
-    skin: vec4<u32>,        // x where its bones start in the palette, y its number in the ID picture
+    skin: vec4<u32>,        // x where its bones start in the palette, y its number in the ID picture, zw for glass (screen.wgsl)
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -240,8 +242,110 @@ fn placed(v: MeshIn, entry: u32) -> MeshOut {
     return o;
 }
 
-// The sun's shadow: 1 lit, 0 in shadow (3×3 PCF in the right cascade).
-fn sun_shadow(world: vec3<f32>, n: vec3<f32>) -> f32 {
+// The surface a shadow falls on: the mesh's own normal (no normal map), and
+// how far this pixel turns its disk of taps, so steps between them turn into
+// fine grain.
+struct Facing {
+    plane: vec3<f32>,
+    turn: f32,
+}
+
+// Even in every part of the picture, with neighbours far apart.
+fn grain(pixel: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// `count` places evenly over a disk of radius 1.
+fn spiral(i: u32, count: u32, turn: f32) -> vec2<f32> {
+    let angle = f32(i) * 2.3999632 + turn;
+    return sqrt((f32(i) + 0.5) / f32(count)) * vec2<f32>(cos(angle), sin(angle));
+}
+
+struct Emitter {
+    // Orthographic: metres per unit depth in x. A spot: the depth where its
+    // distance becomes endless in y.
+    projection: vec2<f32>,
+    // The penumbra's radius in texels for each unit of gap.
+    scale: f32,
+    // How far blockers are looked for, and the widest penumbra, in texels.
+    reach: f32,
+    widest: f32,
+    // How the surface's depth changes from texel to texel.
+    slope: vec2<f32>,
+    turn: f32,
+}
+
+// Contact hardening (Fernando 2005): how far off the blockers are says how
+// wide the penumbra is. What blocks lies before both the place itself and
+// the plane of its surface, so a wide disk does not find the surface.
+fn visibility(pixel: vec2<f32>, z: f32, layer: i32, origin: vec2<f32>, side: f32, e: Emitter) -> f32 {
+    let size = f32(textureDimensions(shadow_map).x);
+    let lo = origin + 0.5;
+    let hi = origin + side - 0.5;
+    // Orthographic: metres. A spot: (receiver - blocker) / blocker, by
+    // similar triangles.
+    var unit = e.projection.x;
+    if layer == i32(CASCADES) { unit = 1.0 / max(e.projection.y - z, 1e-6); }
+    var gap = 0.0;
+    var blockers = 0.0;
+    if e.reach <= 3.0 {
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let tap = clamp(pixel + vec2<f32>(f32(x), f32(y)) * 3.0, lo, hi);
+                let d = textureLoad(shadow_map, vec2<i32>(tap), layer, 0);
+                if d < z {
+                    gap += (z - d) * unit;
+                    blockers += 1.0;
+                }
+            }
+        }
+    } else {
+        for (var i = 0u; i < 16u; i++) {
+            let tap = clamp(pixel + spiral(i, 16u, e.turn) * e.reach, lo, hi);
+            let d = textureLoad(shadow_map, vec2<i32>(tap), layer, 0);
+            let before = z + min(dot(e.slope, tap - pixel), 0.0);
+            if d < before {
+                gap += (before - d) * unit;
+                blockers += 1.0;
+            }
+        }
+        // No part of the light is seen from here.
+        if blockers > 15.5 { return 0.0; }
+    }
+    if blockers == 0.0 { return 1.0; }
+    let radius = clamp(gap * e.scale / blockers, 1.15, e.widest);
+    var sum = 0.0;
+    var weight = 0.0;
+    if radius <= 4.5 {
+        // Centre-weighted disk. Clamp bilinear footprints inside the current tile.
+        for (var y = -2; y <= 2; y++) {
+            for (var x = -2; x <= 2; x++) {
+                let delta = vec2<f32>(f32(x), f32(y)) * 0.5;
+                let w = max(0.0, 1.2 - dot(delta, delta));
+                if w > 0.0 {
+                    let tap = clamp(pixel + delta * radius, lo, hi);
+                    sum += w * textureSampleCompareLevel(shadow_map, shadow_sampler, tap / size, layer, z);
+                    weight += w;
+                }
+            }
+        }
+        return sum / weight;
+    }
+    // The same disk, with more taps the wider it is.
+    let count = clamp(u32(radius * 2.5), 16u, 48u);
+    for (var i = 0u; i < count; i++) {
+        let delta = spiral(i, count, e.turn) * 1.0954;
+        let w = max(0.0, 1.2 - dot(delta, delta));
+        let tap = clamp(pixel + delta * radius, lo, hi);
+        let before = z + min(dot(e.slope, tap - pixel), 0.0);
+        sum += w * textureSampleCompareLevel(shadow_map, shadow_sampler, tap / size, layer, before);
+        weight += w;
+    }
+    return sum / weight;
+}
+
+// The sun's shadow: 1 lit, 0 in shadow.
+fn sun_shadow(world: vec3<f32>, n: vec3<f32>, on: Facing) -> f32 {
     if frame.sun_color.w < 0.5 {
         return 1.0;
     }
@@ -250,21 +354,78 @@ fn sun_shadow(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if depth > frame.splits.x { c = 1u; }
     if depth > frame.splits.y { c = 2u; }
     if depth > frame.splits.z { return 1.0; }
-    // Push along the normal by about a texel of this cascade.
-    let bias = 0.02 * f32(c + 1u);
+    // The depth pass already applies slope bias. A fixed fraction of its
+    // depth range can remove the entire shadow of a small object.
+    let bias = 0.45 * frame.sun_texels[c];
     let p = frame.cascades[c] * vec4<f32>(world + n * bias, 1.0);
     let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map).xy);
-    var lit = 0.0;
-    for (var x = -1; x <= 1; x++) {
-        for (var y = -1; y <= 1; y++) {
-            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(f32(x), f32(y)) * texel, i32(c), p.z - 0.001);
-        }
+    let side = f32(textureDimensions(shadow_map).x);
+    let m = frame.cascades[c];
+    let span = 1.0 / length(vec3<f32>(m[0].z,m[1].z,m[2].z));
+    var e: Emitter;
+    e.projection = vec2<f32>(span, 0.0);
+    e.scale = frame.sun_texels.w / frame.sun_texels[c];
+    e.widest = frame.splits.w;
+    e.reach = 3.0;
+    e.turn = on.turn;
+    if e.widest > 4.5 {
+        // Blockers up to 12 m off are looked for over all of the sun.
+        e.reach = clamp(e.scale * 12.0, 3.0, e.widest);
+        let x = dot(on.plane, normalize(vec3<f32>(m[0].x, m[1].x, m[2].x)));
+        let y = dot(on.plane, normalize(vec3<f32>(m[0].y, m[1].y, m[2].y)));
+        let towards = min(dot(on.plane, vec3<f32>(m[0].z, m[1].z, m[2].z)) * span, -0.17);
+        e.slope = vec2<f32>(-x, y) * (frame.sun_texels[c] / (span * towards));
     }
-    return lit / 9.0;
+    return visibility(uv * side, p.z, i32(c), vec2<f32>(0.), side, e);
+}
+
+// The shadow of a spot, or of a bulb: six tiles, a side of the cube each
+// (+X, -X, +Y, -Y, +Z, -Z).
+fn lamp_shadow(world: vec3<f32>, n: vec3<f32>, li: GpuLight, on: Facing) -> f32 {
+    var index = u32(li.inner.y) - 1u;
+    var axis = li.dir_outer.xyz;
+    let ray = world - li.pos_range.xyz;
+    if li.color.w < 0.5 {
+        let a = abs(ray);
+        if a.x >= a.y && a.x >= a.z {
+            axis = vec3<f32>(select(-1.0, 1.0, ray.x >= 0.0), 0.0, 0.0);
+        } else if a.y >= a.z {
+            axis = vec3<f32>(0.0, select(-1.0, 1.0, ray.y >= 0.0), 0.0);
+            index += 2u;
+        } else {
+            axis = vec3<f32>(0.0, 0.0, select(-1.0, 1.0, ray.z >= 0.0));
+            index += 4u;
+        }
+        if axis.x + axis.y + axis.z < 0.0 { index += 1u; }
+    }
+    let tiles = frame.light_count.y;
+    let side = f32(textureDimensions(shadow_map).x / tiles);
+    let depth = dot(ray, axis);
+    let bias = 0.45 * depth * li.inner.z / side;
+    let m = frame.spot_views[index];
+    let clip = m * vec4<f32>(world + n * bias, 1.0);
+    if clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= clip.w { return 1.0; }
+    let p = clip.xyz / clip.w;
+    let pixel = (p.xy * vec2<f32>(0.5, -0.5) + 0.5) * side;
+    let origin = vec2<f32>(f32(index % tiles), f32(index / tiles)) * side;
+    let near = min(li.pos_range.w * 0.005, 0.02);
+    let depth_scale = li.pos_range.w / (li.pos_range.w - near);
+    var e: Emitter;
+    e.projection = vec2<f32>(0.0, depth_scale);
+    e.scale = li.inner.w * side / (depth * li.inner.z);
+    e.widest = clamp(side / 32.0, 4.5, 48.0);
+    // All of the light, for blockers from a third of the way on.
+    e.reach = clamp(e.scale * 2.0, 3.0, e.widest);
+    e.turn = on.turn;
+    // One over the distance is even across a plane as the light sees it.
+    let x = dot(on.plane, normalize(vec3<f32>(m[0].x, m[1].x, m[2].x)));
+    let y = dot(on.plane, normalize(vec3<f32>(m[0].y, m[1].y, m[2].y)));
+    let towards = min(dot(on.plane, ray), -0.17 * depth);
+    e.slope = vec2<f32>(-x, y) * (depth_scale * near * li.inner.z / (side * towards));
+    return visibility(origin + pixel, p.z, i32(CASCADES), origin, side, e);
 }
 
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> vec3<f32> {
@@ -370,53 +531,77 @@ fn grid_line(p: vec2<f32>) -> f32 {
     return max(lines.x, lines.y);
 }
 
-@fragment
-fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+// A place on a mesh, with its material's maps.
+struct Place {
+    n: vec3<f32>,
+    v: vec3<f32>,           // towards the camera
+    base: vec4<f32>,
+    albedo: vec3<f32>,      // the base colour with the ground grid on it
+    metallic: f32,
+    rough: f32,
+    occlusion: f32,
+    glow: vec3<f32>,
+    on: Facing,
+}
+
+fn point_at(in: MeshOut, front: bool) -> Place {
     let object = objects[in.id & OBJECT];
-    var n = normalize(in.normal);
-    if !front { n = -n; }
-    let v = normalize(frame.camera_pos.xyz - in.world);
-    var base = object.color;
+    var s: Place;
+    s.n = normalize(in.normal);
+    if !front { s.n = -s.n; }
+    s.on = Facing(s.n, grain(in.pos.xy) * 2.0 * PI);
+    s.v = normalize(frame.camera_pos.xyz - in.world);
+    s.base = object.color;
     if object.material.z > 0.5 {
-        base *= textureSample(base_tex, base_sampler, in.uv);
+        s.base *= textureSample(base_tex, base_sampler, in.uv);
     }
-    var albedo = base.rgb;
+    s.albedo = s.base.rgb;
     if object.emissive.w > 0.5 {
         let minor = grid_line(in.world.xz);
         let major = grid_line(in.world.xz * 0.2);
         let fade = 1.0 - smoothstep(12.0, 42.0, distance(frame.camera_pos.xyz, in.world));
-        albedo *= 1.0 - fade * max(0.20 * minor, 0.36 * major);
+        s.albedo *= 1.0 - fade * max(0.20 * minor, 0.36 * major);
     }
     let mr = textureSample(metal_rough_tex, base_sampler, in.uv);
-    let occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
-    let glow = textureSample(emissive_tex, base_sampler, in.uv).rgb;
-    let metallic = object.material.x * mr.b;
-    let rough = clamp(object.material.y * mr.g, 0.04, 1.0);
+    s.occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
+    s.glow = object.emissive.rgb * textureSample(emissive_tex, base_sampler, in.uv).rgb;
+    s.metallic = object.material.x * mr.b;
+    s.rough = clamp(object.material.y * mr.g, 0.04, 1.0);
     if object.material.w > 0.0 {
-        n = bumped(n, in.world, in.uv, textureSample(normal_tex, base_sampler, in.uv).xyz, object.material.w);
+        s.n = bumped(s.n, in.world, in.uv, textureSample(normal_tex, base_sampler, in.uv).xyz, object.material.w);
     }
-    let ambient = soft_light(in.world, n);
-    var c = albedo * ambient * (1.0 - metallic * 0.5) * occlusion;
+    return s;
+}
+
+// The light from all around: soft, with a broad shine outdoors.
+fn indirect(s: Place, world: vec3<f32>) -> vec3<f32> {
+    let ambient = soft_light(world, s.n);
     if frame.sky_ground.w > 0.5 {
         // Approximate the broad sky reflection with the three sky colours.
         // Rough surfaces see a wider, dimmer reflection. No cloud sampling
         // or extra textures are needed in the object pass.
-        let reflected = reflect(-v, n);
-        let radiance = mix(sky_color(reflected), ambient, rough * rough);
-        let f0 = mix(vec3<f32>(0.04), albedo, metallic);
-        let grazing = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
-        let fresnel = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * grazing;
-        let diffuse = albedo * ambient * (1.0 - metallic) * (1.0 - fresnel);
-        let specular = radiance * fresnel * (1.0 - 0.6 * rough) * frame.sky_top.w;
-        c = (diffuse + specular) * occlusion;
+        let reflected = reflect(-s.v, s.n);
+        let radiance = mix(sky_color(reflected), ambient, s.rough * s.rough);
+        let f0 = mix(vec3<f32>(0.04), s.albedo, s.metallic);
+        let grazing = pow(1.0 - clamp(dot(s.n, s.v), 0.0, 1.0), 5.0);
+        let fresnel = f0 + (max(vec3<f32>(1.0 - s.rough), f0) - f0) * grazing;
+        let diffuse = s.albedo * ambient * (1.0 - s.metallic) * (1.0 - fresnel);
+        let specular = radiance * fresnel * (1.0 - 0.6 * s.rough) * frame.sky_top.w;
+        return (diffuse + specular) * s.occlusion;
     }
+    return s.albedo * ambient * (1.0 - s.metallic * 0.5) * s.occlusion;
+}
+
+// The sun and the lamps.
+fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
+    var c = vec3<f32>(0.0);
     if frame.sun_dir.w > 0.5 {
         let l = normalize(frame.sun_dir.xyz);
-        c += shade(n, v, l, frame.sun_color.rgb, albedo, metallic, rough) * sun_shadow(in.world, n);
+        c += shade(s.n, s.v, l, frame.sun_color.rgb, s.albedo, s.metallic, s.rough) * sun_shadow(world, s.n, s.on);
     }
     for (var i = 0u; i < min(frame.light_count.x, MAX_LIGHTS); i++) {
         let li = frame.lights[i];
-        let to = li.pos_range.xyz - in.world;
+        let to = li.pos_range.xyz - world;
         let dist = length(to);
         let l = to / max(dist, 1e-4);
         // Inverse square, windowed to reach zero at the range.
@@ -426,26 +611,38 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
             let cd = dot(-l, normalize(li.dir_outer.xyz));
             att *= smoothstep(li.dir_outer.w, li.inner.x, cd);
         }
-        c += shade(n, v, l, li.color.rgb * att, albedo, metallic, rough);
+        if li.inner.y > 0.0 && att > 0.0 && dot(s.n, l) > 0.0 {
+            att *= lamp_shadow(world, s.n, li, s.on);
+        }
+        c += shade(s.n, s.v, l, li.color.rgb * att, s.albedo, s.metallic, s.rough);
     }
-    c += object.emissive.rgb * glow;
-    // ACES-like filmic curve (the frame is sRGB).
+    return c;
+}
+
+// Light as the picture shows it.
+fn developed(c: vec3<f32>, world: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    // ACES-like filmic curve (the frame is sRGB). `uncurve` in render/screen.rs undoes it.
     let x = c;
     let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
     if frame.sky_ground.w > 0.5 {
         // The sky bypasses the filmic curve. Blend in the same linear
         // display space, and leave nearby props and the grid crisp.
-        let metres = max(0.0, distance(in.world, frame.camera_pos.xyz) - 6.0);
+        let metres = max(0.0, distance(world, frame.camera_pos.xyz) - 6.0);
         let transmission = exp(-4.60517 * metres * metres / (frame.sky_ground.w * frame.sky_ground.w));
         let d = clamp(dot(-v, frame.sun_dir.xyz), 0.0, 1.0);
         let sun = frame.sun_color.rgb * (frame.sun_dir.w * frame.sky_horizon.w);
         let haze = frame.sky_horizon.rgb + sun * (0.115 * pow(d, 19.0) + 0.24 * pow(d, 128.0));
-        return vec4<f32>(mix(haze, mapped, transmission)+shafts(-v,distance(in.world,frame.camera_pos.xyz)), base.a);
+        return mix(haze, mapped, transmission) + shafts(-v, distance(world, frame.camera_pos.xyz));
     }
-    return vec4<f32>(mapped, base.a);
+    return mapped;
 }
 
-
+@fragment
+fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let s = point_at(in, front);
+    let c = indirect(s, in.world) + direct(s, in.world) + s.glow;
+    return vec4<f32>(developed(c, in.world, s.v), s.base.a);
+}
 
 @fragment
 fn fs_pick(in: MeshOut) -> @location(0) u32 {

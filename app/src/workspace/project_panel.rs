@@ -149,7 +149,11 @@ impl Workspace {
             .mt(px(SPACE_XS))
             .pb(px(SPACE_LG))
             .overflow_y_scroll();
-        if chats.is_empty() {
+        // A search that only finds archived chats lists those, below.
+        let found_archived = query
+            .as_deref()
+            .is_some_and(|q| !self.archived_matches(&project.id, Some(q)).is_empty());
+        if chats.is_empty() && !found_archived {
             let searching = query.is_some();
             let kind = crate::empty_states::chats_empty(searching);
             let detail = query.as_deref().map(crate::empty_states::no_results_detail);
@@ -173,7 +177,7 @@ impl Workspace {
         }
         // The project's terminals, under its chats.
         body = body.children(self.render_panel_terminals(&project.id, theme, cx));
-        body = body.children(self.render_archived_worktrees(&project.id, theme, cx));
+        body = body.children(self.render_archived(&project.id, query.as_deref(), theme, cx));
         // Focus one project off: every other project follows, each under a
         // header row (a click shows it on top) with its chats.
         if !self.focus_project && query.is_none() {

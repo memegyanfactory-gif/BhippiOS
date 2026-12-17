@@ -7,6 +7,7 @@ pub mod asset_gate;
 mod asset_tools;
 mod base_mesh;
 pub mod bench;
+pub mod blank;
 pub mod content;
 pub mod docs;
 pub mod draw_tools;

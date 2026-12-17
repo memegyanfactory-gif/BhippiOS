@@ -6,8 +6,9 @@
 //! Play, or Pause / Step / Stop while running (Stop puts the scene back
 //! exactly as it was), the device chip (desktop, phone portrait or
 //! landscape, tablet: the viewport takes that shape) and More (console and
-//! stats, sliding over the viewport's edge). A folder without a
-//! `game.json` shows the empty state.
+//! stats, sliding over the viewport's edge). A folder without a game shows
+//! a clean world (sky, sun, ground) to build in, kept in Bhippi's own folder
+//! until the user saves it (`bhippi_game::blank`).
 //!
 //! It does no work when nothing changes: frames are read only while the
 //! game runs or a picture is still on its way; a stopped or paused game
@@ -170,6 +171,17 @@ pub struct GamePane {
     found: Vec<PathBuf>,
     /// Games are looked for while there is none and the pane is open.
     looking: bool,
+    /// Which look is going on: a new one ends the one before.
+    look: u64,
+    /// The folder's own game, left for the clean world because it does not
+    /// open.
+    aside: Option<PathBuf>,
+    /// The folder's own game, waiting while a clean world is on show.
+    waiting: Option<PathBuf>,
+    /// The examples are shown over the clean world.
+    examples: bool,
+    /// The clean world could not be made: the card with the templates shows.
+    no_blank: bool,
     open: bool,
     folder: Option<PathBuf>,
     /// The Content panel, and whether the user wants it (`None`: where there
@@ -254,6 +266,11 @@ impl GamePane {
             picked: HashMap::new(),
             found: Vec::new(),
             looking: false,
+            look: 0,
+            aside: None,
+            waiting: None,
+            examples: false,
+            no_blank: false,
             open: true,
             folder: None,
             content: None,
@@ -317,6 +334,9 @@ impl GamePane {
         if self.workspace_folder != folder {
             self.workspace_folder = folder;
             self.found.clear();
+            self.aside = None;
+            self.examples = false;
+            self.no_blank = false;
             self.side = None;
             self.library = None;
             self.set_folder(self.target(), cx);
@@ -343,19 +363,108 @@ impl GamePane {
     fn pick(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let folder = self.workspace_folder.clone().unwrap_or_default();
         self.picked.insert(folder, root.clone());
+        self.aside = None;
+        self.examples = false;
         self.switch_folder(Some(root), cx);
     }
 
-    /// Looks for games every two seconds, only while there is none to show.
+    /// Where the clean worlds lie, outside every project.
+    fn blanks() -> PathBuf {
+        crate::diagnostics::data_dir()
+            .unwrap_or_else(|| std::env::temp_dir().join("bhippi"))
+            .join("new-games")
+    }
+
+    /// Whether the clean world is on show, not a game of the folder.
+    fn is_blank(&self) -> bool {
+        !self.standalone && self.folder.as_ref().is_some_and(|f| f.starts_with(Self::blanks()))
+    }
+
+    /// Nothing of the folder's own is on show.
+    fn lacks_game(&self) -> bool {
+        self.run == Run::NoGame || self.is_blank()
+    }
+
+    /// The user's folder: where a new game goes.
+    fn home(&self) -> Option<PathBuf> {
+        if self.is_blank() { self.target() } else { self.folder.clone() }
+    }
+
+    /// Opens the clean world of the folder in front.
+    fn open_blank(&mut self, cx: &mut Context<Self>) {
+        let Some(home) = self.target() else { return };
+        match bhippi_game::blank::open(&Self::blanks(), &home) {
+            Ok(root) => self.set_folder(Some(root), cx),
+            Err(e) => {
+                self.no_blank = true;
+                self.folder = Some(home);
+                self.run = Run::NoGame;
+                self.log(format!("{}: {}", e.code, e.message));
+                cx.notify();
+            }
+        }
+    }
+
+    /// The clean world instead of a game that does not open.
+    fn leave_for_blank(&mut self, cx: &mut Context<Self>) {
+        self.shut_down();
+        if self.is_blank() {
+            if let Some(Err(e)) = self.folder.take().map(|f| bhippi_game::blank::set_aside(&f)) {
+                self.log(format!("{}: {}", e.code, e.message));
+            }
+        } else {
+            self.aside = self.folder.take();
+            self.waiting = self.aside.clone();
+        }
+        self.open_blank(cx);
+    }
+
+    /// Shows the folder's own game again.
+    fn open_waiting(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.waiting.take() else { return };
+        self.aside = None;
+        self.set_folder(Some(root), cx);
+    }
+
+    /// Saves the clean world in the user's folder and goes on there.
+    fn keep_blank(&mut self, cx: &mut Context<Self>) {
+        let (Some(root), Some(home)) =
+            (self.folder.clone().filter(|_| self.is_blank()), self.home())
+        else {
+            return;
+        };
+        // The player ends first: what it was told is written by then.
+        self.shut_down();
+        self.run = Run::Stopped;
+        match bhippi_game::blank::keep(&root, &home) {
+            Ok(game) => {
+                self.pick(game, cx);
+                let _ = std::fs::remove_dir_all(root);
+            }
+            Err(e) => {
+                let why = format!("The game was not saved. {} {}", e.message, e.fix);
+                self.log(why.clone());
+                self.tools.error = Some(why);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Looks for games every few seconds, only while there is none to show.
     fn look_for_games(&mut self, cx: &mut Context<Self>) {
-        if self.looking || self.standalone || self.run != Run::NoGame {
+        if self.looking || self.standalone || !self.open || !self.lacks_game() {
             return;
         }
         self.looking = true;
+        self.look += 1;
+        let look = self.look;
         cx.spawn(async move |this, cx| {
             loop {
                 let folder = this.update(cx, |this, _| {
-                    let wanted = this.open && this.run == Run::NoGame;
+                    if this.look != look {
+                        return None;
+                    }
+                    let wanted = this.open && this.lacks_game();
                     let folder = this.workspace_folder.clone().filter(|_| wanted);
                     this.looking = folder.is_some();
                     folder
@@ -373,17 +482,22 @@ impl GamePane {
                         games
                     })
                     .await;
-                if this.update(cx, |this, cx| this.games_found(&folder, found, cx)).is_err() {
-                    break;
-                }
-                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let told = this.update(cx, |this, cx| {
+                    if this.look == look {
+                        this.games_found(&folder, found, cx);
+                    }
+                    // Someone building in the clean world is rarely waiting.
+                    if this.is_blank() { 5 } else { 2 }
+                });
+                let Ok(pause) = told else { break };
+                cx.background_executor().timer(Duration::from_secs(pause)).await;
             }
         })
         .detach();
     }
 
     fn games_found(&mut self, folder: &Path, found: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if self.workspace_folder.as_deref() != Some(folder) || self.run != Run::NoGame {
+        if self.workspace_folder.as_deref() != Some(folder) || !self.lacks_game() {
             return;
         }
         // A picked folder still without a game waits for one of its own.
@@ -392,10 +506,28 @@ impl GamePane {
         } else {
             found.first().cloned()
         };
+        let show = show.filter(|root| bhippi_game::find::opens(root));
         self.found = found;
-        if let Some(root) = show {
-            self.folder = None;
-            self.set_folder(Some(root), cx);
+        let waiting = show.clone().or_else(|| self.aside.clone());
+        if self.waiting != waiting {
+            self.waiting = waiting;
+            cx.notify();
+        }
+        match show.filter(|root| self.aside.as_ref() != Some(root)) {
+            Some(root) => {
+                // Never taken from under someone's hands.
+                let blank = self.folder.clone().filter(|_| self.is_blank());
+                let busy = self.studio.is_some()
+                    || matches!(self.run, Run::Playing | Run::Paused | Run::Starting);
+                if blank.is_some_and(|b| busy || bhippi_game::blank::edited(&b)) {
+                    return;
+                }
+                self.waiting = None;
+                self.folder = None;
+                self.set_folder(Some(root), cx);
+            }
+            None if !self.is_blank() && !self.no_blank => self.open_blank(cx),
+            None => {}
         }
     }
 
@@ -407,7 +539,9 @@ impl GamePane {
         self.shut_down();
         self.close_studio(cx);
         self.folder = folder;
-        self.run = if self.game_root().is_some() { Run::Stopped } else { Run::NoGame };
+        let ready =
+            self.game_root().is_some_and(|r| self.standalone || bhippi_game::find::opens(r));
+        self.run = if ready { Run::Stopped } else { Run::NoGame };
         self.frame = None;
         self.name.clear();
         self.console.clear();
@@ -418,15 +552,19 @@ impl GamePane {
         self.plan = None;
         self.plan_stamp = None;
         self.reload_plan();
-        if self.play_when_ready && self.game_root().is_some() {
+        // The smoke run's keys wait for the game itself.
+        let ready = ready && !self.is_blank();
+        if self.play_when_ready && ready {
             self.play_when_ready = false;
             self.play(cx);
         }
-        if self.game_root().is_some()
-            && let Some(paint) = self.studio_when_ready.take()
-        {
+        if ready && let Some(paint) = self.studio_when_ready.take() {
             self.demo_studio(paint, cx);
         }
+        // Looked for at once, not when the pause of the last look is over.
+        self.look += 1;
+        self.looking = false;
+        self.look_for_games(cx);
         cx.notify();
     }
 
@@ -1067,7 +1205,7 @@ impl GamePane {
         match what {
             "model-block" | "paint-clay" => {
                 let paint = what == "paint-clay";
-                if self.game_root().is_some() {
+                if self.game_root().is_some() && !self.is_blank() {
                     self.demo_studio(paint, cx);
                 } else {
                     self.studio_when_ready = Some(paint);
@@ -1086,6 +1224,16 @@ impl GamePane {
             "views" => {
                 self.demo_bench(cx);
                 self.demo_views("views", cx);
+            }
+            "examples" => {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.examples = true;
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
             "device" => self.device = Device::PhonePortrait,
             "more" => self.more_menu = true,
@@ -1123,7 +1271,7 @@ impl GamePane {
                 self.demo("playing", cx);
             }
             "play" | "playing" => {
-                if self.game_root().is_some() {
+                if self.game_root().is_some() && !self.is_blank() {
                     self.play(cx);
                 } else {
                     self.play_when_ready = true;
@@ -1901,8 +2049,8 @@ impl GamePane {
     }
 
     fn folder_tools(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let path = self
-            .folder
+        let home = self.home();
+        let path = home
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "Choose a folder".into());
@@ -1929,8 +2077,7 @@ impl GamePane {
                     .text_color(theme.text_muted)
                     .tooltip(bhippi_ui::kit::tooltip(path.clone()))
                     .child(
-                        self.folder
-                            .as_deref()
+                        home.as_deref()
                             .and_then(Path::file_name)
                             .map(|s| s.to_string_lossy().into_owned())
                             .unwrap_or(path),
@@ -1944,6 +2091,7 @@ impl GamePane {
                             if let Some(folder) = this.workspace_folder.clone() {
                                 this.picked.remove(&folder);
                             }
+                            (this.aside, this.examples) = (None, false);
                             this.switch_folder(this.workspace_folder.clone(), cx);
                             this.look_for_games(cx);
                         })),
@@ -2021,10 +2169,18 @@ impl GamePane {
                     }),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                let Some(folder) = this.folder.clone() else { return };
+                let Some(folder) = this.home() else { return };
                 match bhippi_game::templates::create_in_folder(&folder, t.key) {
                     Ok(root) => this.pick(root, cx),
-                    Err(e) => this.run = Run::Failed(format!("{} {}", e.message, e.fix)),
+                    Err(e) => {
+                        let why = format!("{} {}", e.message, e.fix);
+                        this.examples = false;
+                        if this.is_blank() {
+                            this.tools.error = Some(why);
+                        } else {
+                            this.run = Run::Failed(why);
+                        }
+                    }
                 }
                 cx.notify();
             }))
@@ -2064,8 +2220,22 @@ impl GamePane {
                             .gap(px(SPACE_SM))
                             .child(icon(Icon::Wireframe).size(px(22.)).text_color(theme.accent))
                             .child(
-                                div().text_size(px(18.)).text_color(theme.text).child("New game"),
-                            ),
+                                div()
+                                    .flex_1()
+                                    .text_size(px(18.))
+                                    .text_color(theme.text)
+                                    .child("New game"),
+                            )
+                            .when(self.examples, |d| {
+                                d.child(
+                                    button("examples-close", Icon::Close, false, theme)
+                                        .tooltip(bhippi_ui::kit::tooltip("Back to the scene"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.examples = false;
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
                     )
                     .child(self.folder_tools(theme, cx))
                     .when(self.folder.is_none(), |d| {
@@ -2077,7 +2247,8 @@ impl GamePane {
                         )
                     })
                     .when(self.folder.is_some(), |d| {
-                        d.child(self.template_tile(blank, theme, cx))
+                        // The clean world behind it is that already.
+                        d.when(!self.is_blank(), |d| d.child(self.template_tile(blank, theme, cx)))
                             .child(
                                 div()
                                     .mt(px(SPACE_XS))
@@ -2095,6 +2266,61 @@ impl GamePane {
                     }),
             ),
         )
+    }
+
+    /// Over the clean world: that it is a new game not saved yet, with Save,
+    /// the examples, and the way to the folder's own game.
+    fn blank_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.is_blank() || self.run != Run::Stopped {
+            return None;
+        }
+        let home = self.home()?;
+        let name = home.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let wide = self.area.get().is_some_and(|(b, _)| f32::from(b.size.width) >= 340.);
+        let mut row = div()
+            .flex()
+            .items_center()
+            .p(px(SPACE_XS))
+            .gap(px(SPACE_XS))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .pl(px(SPACE_XS))
+                    .child(icon(Icon::Daylight).size(px(GLYPH)).text_color(theme.warn))
+                    .child(div().text_size(px(TEXT_UI)).text_color(theme.text).child("New game"))
+                    .when(wide, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(TEXT_META))
+                                .text_color(theme.text_muted)
+                                .child("Not saved"),
+                        )
+                    }),
+            )
+            .child(divider(theme))
+            .child(
+                button("blank-save", Icon::Download, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip(format!("Save this game in {name}")))
+                    .on_click(cx.listener(|this, _, _, cx| this.keep_blank(cx))),
+            )
+            .child(
+                button("blank-examples", Icon::Grid, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Start from a playable example"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.examples = true;
+                        cx.notify();
+                    })),
+            );
+        if self.waiting.is_some() {
+            row = row.child(
+                button("blank-own", Icon::Gamepad, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip(format!("Open the game in {name}")))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_waiting(cx))),
+            );
+        }
+        Some(own_presses(card(theme).id("game-blank").child(row)))
     }
 
     fn failed(&self, message: &str, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2123,25 +2349,32 @@ impl GamePane {
                 )
                 .child(
                     div()
-                        .id("game-retry")
                         .mt(px(SPACE_XS))
-                        .px(px(SPACE_MD))
-                        .h(px(28.))
                         .flex()
                         .items_center()
-                        .gap(px(SPACE_XS))
-                        .rounded(px(RADIUS_SM))
-                        .bg(theme.bg_active)
-                        .cursor_pointer()
-                        .text_size(px(TEXT_UI))
-                        .text_color(theme.text)
-                        .child(icon(Icon::Play).size(px(GLYPH)).text_color(theme.text_muted))
-                        .child("Try again")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.shut_down();
-                            this.run = Run::Stopped;
-                            this.play(cx);
-                        })),
+                        .gap(px(SPACE_SM))
+                        .child(
+                            button("game-retry", Icon::Refresh, false, theme)
+                                .bg(theme.bg_active)
+                                .tooltip(bhippi_ui::kit::tooltip("Try again"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shut_down();
+                                    this.run = Run::Stopped;
+                                    this.play(cx);
+                                })),
+                        )
+                        .when(!self.standalone && self.target().is_some(), |d| {
+                            d.child(
+                                button("game-clean", Icon::Daylight, false, theme)
+                                    .bg(theme.bg_active)
+                                    .tooltip(bhippi_ui::kit::tooltip(
+                                        "Open a clean scene. This game stays as it is.",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.leave_for_blank(cx);
+                                    })),
+                            )
+                        }),
                 ),
         )
     }
@@ -2165,11 +2398,12 @@ impl Render for GamePane {
             return self.stage(root.size_full(), &theme, window, cx);
         }
         self.bench_changed(cx);
-        let shown = self.content_shown() && self.studio.is_none() && self.run != Run::NoGame;
+        let bare = self.run == Run::NoGame || self.examples;
+        let shown = self.content_shown() && self.studio.is_none() && !bare;
         let stage = self.stage(root, &theme, window, cx);
         let marking = self.marking();
         let measure = self.measure(cx.entity_id());
-        if self.bench() && self.studio.is_none() && self.run != Run::NoGame {
+        if self.bench() && self.studio.is_none() && !bare {
             return self
                 .bench_view(stage, &theme, window, cx)
                 .relative()
@@ -2246,8 +2480,11 @@ impl GamePane {
             return root.child(studio.clone()).into_any_element();
         }
         match self.run.clone() {
+            // A game is looked for, or the clean world comes in a moment.
+            Run::NoGame if self.looking && !self.no_blank => return root.into_any_element(),
             Run::NoGame => return root.child(self.empty(&theme, cx)).into_any_element(),
             Run::Failed(m) => return root.child(self.failed(&m, &theme, cx)).into_any_element(),
+            _ if self.examples => return root.child(self.empty(&theme, cx)).into_any_element(),
             _ => {}
         }
         if self.run == Run::Stopped && self.host.is_none() && !self.standalone {
@@ -2555,7 +2792,8 @@ impl GamePane {
             .flex_col()
             .items_end()
             .gap(px(SPACE_XS))
-            .when(!bench, |d| d.child(self.controls(&theme, cx)));
+            .when(!bench, |d| d.child(self.controls(&theme, cx)))
+            .children(self.blank_bar(&theme, cx));
         if self.device_menu {
             corner = corner.child(self.device_menu(&theme, cx));
         }

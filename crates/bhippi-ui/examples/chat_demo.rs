@@ -723,6 +723,7 @@ fn subscribe(
             | ChatViewEvent::UndoRestore { .. } => eprintln!("message action: {event:?}"),
             ChatViewEvent::Close
             | ChatViewEvent::Activated
+            | ChatViewEvent::ShowEarlier
             | ChatViewEvent::Mic
             | ChatViewEvent::StopDictation { .. } => {}
         }

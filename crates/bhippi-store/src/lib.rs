@@ -240,6 +240,11 @@ pub struct NewAccount {
 }
 
 const CHAT_COLUMNS: &str = "id, project_id, planet_name, title, agent_id, status, pinned, archived, created_at, updated_at, workspace_mode, branch, model, effort, mode, parent_chat_id, origin";
+/// `projects.hidden`: the user took the project off the list; its chats and
+/// their history stay, and adding the folder again brings them back. (0: shown,
+/// 1: the Orchestrator's hidden folder.)
+const PUT_AWAY: i64 = 2;
+
 /// Chats of projects the user sees (not the Orchestrator's hidden folder).
 const VISIBLE_PROJECT: &str = "project_id IN (SELECT id FROM projects WHERE hidden = 0)";
 
@@ -284,17 +289,26 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Adding a folder that is already a project returns the existing one.
+    /// Adding a folder that is already a project returns the existing one; one
+    /// the user removed from the list comes back with its chats.
     pub fn add_project(&self, path: &str) -> Result<Project> {
+        // Windows folders are the same in any letter case; the exact
+        // spelling wins, then one still on the list.
+        let same = if cfg!(windows) { "path = ?1 COLLATE NOCASE" } else { "path = ?1" };
         let existing = self
             .conn
             .query_row(
-                "SELECT id, name, path, created_at FROM projects WHERE path = ?1 AND hidden = 0",
-                [path],
+                &format!(
+                    "SELECT id, name, path, created_at FROM projects
+                     WHERE {same} AND hidden IN (0, ?2)
+                     ORDER BY path = ?1 DESC, hidden, created_at LIMIT 1"
+                ),
+                params![path, PUT_AWAY],
                 project_from_row,
             )
             .optional()?;
         if let Some(project) = existing {
+            self.conn.execute("UPDATE projects SET hidden = 0 WHERE id = ?1", [&project.id])?;
             return Ok(project);
         }
 
@@ -330,7 +344,7 @@ impl Store {
             .conn
             .query_row("SELECT hidden FROM projects WHERE id = ?1", [id], |r| r.get(0))
             .optional()?;
-        Ok(hidden.is_some_and(|h| h != 0))
+        Ok(hidden == Some(1))
     }
 
     /// The hidden project at `path` (made on first use): a folder chats can
@@ -361,7 +375,19 @@ impl Store {
         Ok(project)
     }
 
-    /// Removes the project and, by cascade, its chats and their events. Files on disk are untouched.
+    /// Takes the project off the list. Its chats and their history are kept
+    /// and come back when its folder is added again ([`Self::add_project`]).
+    pub fn put_project_away(&self, id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE projects SET hidden = ?1 WHERE id = ?2 AND hidden = 0",
+            params![PUT_AWAY, id],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes the project for good and, by cascade, its chats and their
+    /// events. Files on disk are untouched. The app's "Remove project" uses
+    /// [`Self::put_project_away`], which loses nothing.
     pub fn remove_project(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM projects WHERE id = ?1", [id])?;
         Ok(())
@@ -1084,6 +1110,148 @@ impl Store {
         Ok(events)
     }
 
+    /// [`Self::list_events_timed`] from event `from` on (its sequence
+    /// number), for showing a chat. A running tool reports its whole output
+    /// so far again and again; only the last few reports of each run of them
+    /// are read (they were 2 GB of one long chat, for 8 MB that shows).
+    pub fn list_events_timed_from(
+        &self,
+        chat_id: &str,
+        from: i64,
+    ) -> Result<Vec<(AgentEvent, i64)>> {
+        // Tools running side by side take turns reporting: one is not enough.
+        const REPORTS_KEPT: usize = 4;
+        let mut kept = Vec::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT seq, type = 'tool-update' FROM events WHERE chat_id = ?1 AND seq >= ?2
+             ORDER BY seq DESC",
+        )?;
+        let mut run = 0;
+        for row in stmt.query_map(params![chat_id, from], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (seq, report): (i64, bool) = row?;
+            run = if report { run + 1 } else { 0 };
+            if run <= REPORTS_KEPT {
+                kept.push(seq);
+            }
+        }
+        let mut stmt =
+            self.conn.prepare("SELECT payload, ts FROM events WHERE chat_id = ?1 AND seq = ?2")?;
+        let mut events = Vec::with_capacity(kept.len());
+        for seq in kept.into_iter().rev() {
+            let (payload, ts): (String, i64) =
+                stmt.query_row(params![chat_id, seq], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if let Ok(event) = serde_json::from_str(&payload) {
+                events.push((event, ts));
+            }
+        }
+        Ok(events)
+    }
+
+    /// The chat's newest `count` events, oldest first, for a line on what it
+    /// did last. Streamed tool output and thoughts are left out: they can be
+    /// gigabytes of a chat and never are that line.
+    pub fn recent_events(&self, chat_id: &str, count: usize) -> Result<Vec<AgentEvent>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT payload FROM events
+             WHERE chat_id = ?1 AND type NOT IN ('tool-update', 'thinking-delta')
+             ORDER BY seq DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![chat_id, count as i64], |r| r.get::<_, String>(0))?;
+        let mut events = Vec::new();
+        for payload in rows {
+            if let Ok(event) = serde_json::from_str(&payload?) {
+                events.push(event);
+            }
+        }
+        events.reverse();
+        Ok(events)
+    }
+
+    /// Where the conversation the chat shows starts: its last `/clear` marker,
+    /// or 0 when it was never cleared. Nothing before it needs reading to
+    /// open the chat.
+    pub fn conversation_start(&self, chat_id: &str) -> Result<i64> {
+        // The unary plus keeps SQLite on the small index by type: a long
+        // chat has hundreds of thousands of events and a handful of these.
+        let mut before = i64::MAX;
+        loop {
+            let cleared: i64 = self.conn.query_row(
+                "SELECT COALESCE(MAX(seq), 0) FROM events
+                 WHERE type = 'conversation-cleared' AND +chat_id = ?1 AND seq < ?2",
+                params![chat_id, before],
+                |r| r.get(0),
+            )?;
+            let start = self.whole_rewinds(chat_id, cleared)?;
+            if start == cleared {
+                return Ok(start);
+            }
+            // A rewind took that `/clear` back too: the one before it counts.
+            before = start;
+        }
+    }
+
+    /// Where to read from to show about `turns` more messages of the user
+    /// before event `before`. `None`: nothing was said before it. The flag
+    /// says whether there is still more before that.
+    pub fn earlier_start(
+        &self,
+        chat_id: &str,
+        before: i64,
+        turns: usize,
+    ) -> Result<Option<(i64, bool)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT seq FROM events WHERE type = 'user-message' AND +chat_id = ?1 AND seq < ?2
+             ORDER BY seq DESC LIMIT ?3",
+        )?;
+        let found: Vec<i64> = stmt
+            .query_map(params![chat_id, before, turns.max(1) as i64 + 1], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if found.is_empty() {
+            return Ok(None);
+        }
+        if found.len() <= turns.max(1) {
+            return Ok(Some((0, false)));
+        }
+        let start = self.whole_rewinds(chat_id, found[turns.max(1) - 1])?;
+        Ok(Some((start, start > 0)))
+    }
+
+    /// `start`, or earlier when a rewind after it took back a message from
+    /// before it: read from `start` alone, what that rewind removed would show.
+    fn whole_rewinds(&self, chat_id: &str, mut start: i64) -> Result<i64> {
+        let mut stmt = self.conn.prepare(
+            "SELECT seq, payload FROM events
+             WHERE type = 'conversation-rewound' AND +chat_id = ?1 ORDER BY seq DESC",
+        )?;
+        let rewinds: Vec<(i64, String)> = stmt
+            .query_map([chat_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (seq, payload) in rewinds {
+            if seq < start {
+                break;
+            }
+            let Ok(AgentEvent::ConversationRewound { message_id, error: None }) =
+                serde_json::from_str(&payload)
+            else {
+                continue;
+            };
+            let message: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT MAX(seq) FROM events WHERE type = 'user-message' AND +chat_id = ?1
+                     AND seq < ?2 AND json_extract(payload, '$.message_id') = ?3",
+                    params![chat_id, seq, message_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            if let Some(message) = message {
+                start = start.min(message);
+            }
+        }
+        Ok(start)
+    }
+
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -1759,6 +1927,130 @@ mod tests {
         store.remove_project(&project.id).unwrap();
         assert!(store.list_chats().unwrap().is_empty());
         assert!(store.list_events(&chat.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_project_put_away_keeps_its_chats_and_comes_back_whole() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let put_away = store.create_chat(&project.id, "claude").unwrap();
+        store.archive_chat(&put_away.id).unwrap();
+        store.append_event(&chat.id, &said("u1")).unwrap();
+
+        store.put_project_away(&project.id).unwrap();
+        assert!(store.list_projects().unwrap().is_empty());
+        assert!(store.list_chats().unwrap().is_empty());
+        assert!(store.archived_chats().unwrap().is_empty());
+        assert!(!store.is_hidden_project(&project.id).unwrap(), "not the Orchestrator's");
+        assert_eq!(store.list_events(&chat.id).unwrap(), vec![said("u1")]);
+
+        let back = store.add_project(&project.path).unwrap();
+        assert_eq!(back.id, project.id);
+        assert_eq!(store.list_chats().unwrap()[0].id, chat.id);
+        assert_eq!(store.archived_chats().unwrap()[0].id, put_away.id);
+
+        // The same folder, typed in other letter case.
+        if cfg!(windows) {
+            store.put_project_away(&project.id).unwrap();
+            let back = store.add_project(&project.path.to_lowercase()).unwrap();
+            assert_eq!((back.id, back.path), (project.id, project.path));
+            assert_eq!(store.list_projects().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn recent_events_are_the_newest_without_streamed_output() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap().id;
+        for id in ["u1", "u2", "u3"] {
+            store.append_event(&chat, &said(id)).unwrap();
+            let output = AgentEvent::ToolUpdate { tool_call_id: "t".into(), output: id.into() };
+            store.append_event(&chat, &output).unwrap();
+        }
+        assert_eq!(store.recent_events(&chat, 2).unwrap(), vec![said("u2"), said("u3")]);
+        assert_eq!(store.recent_events(&chat, 9).unwrap().len(), 3);
+    }
+
+    fn said(id: &str) -> AgentEvent {
+        AgentEvent::UserMessage { message_id: id.into(), text: id.into(), files: Vec::new() }
+    }
+
+    fn took_back(id: &str) -> AgentEvent {
+        AgentEvent::ConversationRewound { message_id: id.into(), error: None }
+    }
+
+    #[test]
+    fn a_chat_opens_at_its_last_clear_and_pages_back_to_its_first_message() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap().id;
+        let other = store.create_chat(&project.id, "claude").unwrap().id;
+        assert_eq!(store.conversation_start(&chat).unwrap(), 0);
+        assert_eq!(store.earlier_start(&chat, 0, 2).unwrap(), None);
+        // 1–4: four messages, 5: the clear, 6: what came after.
+        for id in ["u1", "u2", "u3", "u4"] {
+            store.append_event(&chat, &said(id)).unwrap();
+        }
+        store.append_event(&chat, &AgentEvent::ConversationCleared).unwrap();
+        store.append_event(&chat, &said("u5")).unwrap();
+        store.append_event(&other, &said("x")).unwrap();
+
+        assert_eq!(store.conversation_start(&chat).unwrap(), 5);
+        assert_eq!(store.conversation_start(&other).unwrap(), 0);
+        let shown: Vec<_> =
+            store.list_events_timed_from(&chat, 5).unwrap().into_iter().map(|(e, _)| e).collect();
+        assert_eq!(shown, vec![AgentEvent::ConversationCleared, said("u5")]);
+
+        // Two messages a page; the last page says there is no more.
+        assert_eq!(store.earlier_start(&chat, 5, 2).unwrap(), Some((3, true)));
+        assert_eq!(store.earlier_start(&chat, 3, 2).unwrap(), Some((0, false)));
+        assert_eq!(store.earlier_start(&chat, 5, 9).unwrap(), Some((0, false)));
+        assert_eq!(store.list_events_timed_from(&chat, 0).unwrap().len(), 6);
+    }
+
+    #[test]
+    fn showing_a_chat_skips_tool_reports_that_later_ones_replaced() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap().id;
+        let report =
+            |n: usize| AgentEvent::ToolUpdate { tool_call_id: "t".into(), output: "x".repeat(n) };
+        let end =
+            AgentEvent::ToolEnd { tool_call_id: "t".into(), ok: true, output: Some("done".into()) };
+        let mut log = vec![said("u1")];
+        log.extend((1..=20).map(report));
+        log.push(end.clone());
+        log.push(report(1));
+        store.append_events(&chat, &log).unwrap();
+
+        let shown: Vec<_> =
+            store.list_events_timed_from(&chat, 0).unwrap().into_iter().map(|(e, _)| e).collect();
+        let mut want = vec![said("u1")];
+        want.extend((17..=20).map(report));
+        want.extend([end, report(1)]);
+        assert_eq!(shown, want);
+        assert_eq!(store.list_events(&chat).unwrap().len(), log.len(), "all of it stays stored");
+    }
+
+    #[test]
+    fn a_rewind_past_the_start_moves_the_start_back() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap().id;
+        // u2 was taken back after the clear, and the clear with it: the
+        // conversation goes on from u1.
+        for event in
+            [said("u1"), said("u2"), AgentEvent::ConversationCleared, took_back("u2"), said("u3")]
+        {
+            store.append_event(&chat, &event).unwrap();
+        }
+        assert_eq!(store.conversation_start(&chat).unwrap(), 0);
+        assert_eq!(store.earlier_start(&chat, 5, 1).unwrap(), Some((2, true)));
+        // A refused rewind changes nothing.
+        let other = store.create_chat(&project.id, "claude").unwrap().id;
+        let refused =
+            AgentEvent::ConversationRewound { message_id: "u1".into(), error: Some("no".into()) };
+        for event in [said("u1"), AgentEvent::ConversationCleared, refused] {
+            store.append_event(&other, &event).unwrap();
+        }
+        assert_eq!(store.conversation_start(&other).unwrap(), 2);
     }
 
     #[test]

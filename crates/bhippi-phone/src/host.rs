@@ -148,7 +148,7 @@ impl CoreHost {
                 return line.clone();
             }
         }
-        let events = self.hub.with_store(|s| s.list_events(&chat.id)).unwrap_or_default();
+        let events = self.hub.with_store(|s| s.recent_events(&chat.id, 500)).unwrap_or_default();
         let line = views::row_line(chat, &events);
         let mut lines = lock(&self.lines);
         if is_working(chat.status) {
@@ -275,8 +275,12 @@ impl PhoneHost for CoreHost {
         let chat = self.hub.chat(id).ok()?;
         let (events, seq) = self.hub.with_store(|s| {
             // Together, so the number is the last of these events.
-            (s.list_events(id).unwrap_or_default(), s.last_event_seq(id).unwrap_or_default())
+            (
+                s.list_events_timed_from(id, 0).unwrap_or_default(),
+                s.last_event_seq(id).unwrap_or_default(),
+            )
         });
+        let events = events.into_iter().map(|(event, _)| event).collect::<Vec<_>>();
         self.described(chat, bhippi_protocol::visible_events(events), seq)
     }
 

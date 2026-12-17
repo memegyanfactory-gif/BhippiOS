@@ -16,7 +16,7 @@ const browser = [
 ].find(existsSync);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const server = spawn(exe, ["0"], { stdio: ["pipe", "pipe", "inherit"] });
+const server = spawn(exe, ["0"], { stdio: ["pipe", "pipe", "inherit"], env: mode.startsWith("send") ? {...process.env, BHIPPI_PHONE_ECHO:"1"} : process.env });
 const said = {};
 const heard = [];
 createInterface({ input: server.stdout }).on("line", (line) => {
@@ -141,9 +141,78 @@ async function perf() {
 try {
   if (mode === "shots") mkdirSync(folder, { recursive: true });
   await open();
+  if (mode === "send-poll") await cdp("Page.addScriptToEvaluateOnNewDocument", {source:'window.WebSocket = class { constructor(){throw Error("test HTTP fallback")} }'});
+  if (mode === "send") await cdp("Page.addScriptToEvaluateOnNewDocument", {source:'window.WebSocket=class extends WebSocket { constructor(...args){super(...args);window.demoSocket=this} }'});
   await pair();
   if (mode === "perf") await perf();
-  else {
+  else if(mode.startsWith("send")) {
+    mkdirSync(folder,{recursive:true});
+    await shot(mode+"-list");
+    await js(`location.hash="#/chat/${said.LONG}"`);
+    await until(()=>js('document.querySelectorAll(".rows .msg-user").length > 5'),"history");
+    const type = async text=>{
+      await js('document.querySelector(".composer textarea").focus()');
+      await cdp("Input.insertText",{text});
+    };
+    const press = async ()=>{
+      const p=await js('(()=>{const r=document.querySelector(".composer .send").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+      await touch("touchStart",[p]);
+      await touch("touchEnd",[]);
+    };
+    const count=()=>js('[...document.querySelectorAll(".rows .msg-ai")].filter(e=>e.textContent.includes("Echo: Phone check")).length');
+    await type("Phone check");
+    await press();
+    await sleep(340);
+    await shot(mode+"-working");
+    if(!await js('document.querySelector(".working:not([hidden]) .activity-mark")!==null')) throw Error("missing activity");
+    await until(async()=>await count()===1,"touch send and echo",6000);
+    console.log("touch sent and echoed");
+    await type("Phone check");
+    for(const type of ["keyDown","keyUp"]) await cdp("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
+    await until(async()=>await count()===2,"second identical send via Enter",5000);
+    await until(()=>js('!document.querySelector(".unsent").children.length'),"delivery reconciliation");
+    await shot(mode+"-result");
+    console.log("two identical confirmed turns");
+    await until(()=>js('document.querySelector(".working").hidden'),"activity stops");
+    for (const [width,height] of [[320,650],[430,900],[768,1024],[844,390],[390,844]]) {
+      await size(width,height,1);
+      await sleep(140);
+      if (!await js('(()=>{const r=document.querySelector(".composer .send").getBoundingClientRect();return r.right<=innerWidth && r.bottom<=innerHeight && document.documentElement.scrollWidth<=innerWidth})()'))
+        throw Error("composer overflow at "+width);
+    }
+    await js('document.querySelector(".composer textarea").focus()');
+    await cdp("Input.insertText",{text:"IME"});
+    await js('document.querySelector(".composer textarea").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true}))');
+    for(const type of ["keyDown","keyUp"]) await cdp("Input.dispatchKeyEvent",{type,key:"Enter",code:"Enter",modifiers:8,windowsVirtualKeyCode:13,text:type==="keyDown"?"\r":""});
+    if (!await js('document.querySelector(".composer textarea").value==="IME\\n"')) throw Error("composition or newline sent");
+    await js('document.querySelector(".composer textarea").value=""');
+    await type("Draft on another screen");
+    await tap("#back");
+    await there(".chat-search input");
+    await js('document.querySelector(".chat-search input").focus()');
+    await cdp("Input.insertText",{text:"export work 24"});
+    await until(()=>js('document.querySelectorAll(".chat-row").length===1'),"filter");
+    await shot(mode+"-search");
+    await tap(".chat-row");
+    await until(()=>js('document.querySelector(".composer textarea")?.value==="Draft on another screen"'),"saved draft");
+    await js('const field=document.querySelector(".composer textarea"); field.value=""; field.dispatchEvent(new Event("input"))');
+    if(mode==="send-poll"){
+      await js('const realFetch=window.fetch; window.fetch=(url,init)=>init?.body?.includes(\'"t":"send"\')?Promise.reject(Error("lost send")):realFetch(url,init)');
+      await type("Keep this after failure");
+      await press();
+      await there(".unsent .failed");
+      await tap(".unsent .failed");
+      await until(()=>js('document.querySelector(".composer textarea").value==="Keep this after failure"'),"restore after failed POST");
+    }else{
+      await type("Keep offline draft");
+      await js('window.demoSocket.close(); document.querySelector(".composer .send").click()');
+      await until(()=>js('document.querySelector(".composer textarea").value==="Keep offline draft"'),"offline recovery");
+      await until(()=>js('window.demoSocket.readyState===1'),"reconnect");
+      await sleep(500);
+      if(!await js('document.querySelector(".composer textarea").value==="Keep offline draft" && !document.querySelector(".rows").textContent.includes("Keep offline draft")')) throw Error("draft lost or resent");
+    }
+    console.log("search, navigation, draft recovery passed");
+  } else {
     const { shots } = await import("./shots.mjs");
     await shots({ js, tap, touch, shot, there, until, sleep, size, cdp, said, server });
   }

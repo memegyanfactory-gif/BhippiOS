@@ -1,5 +1,41 @@
 # Beacon Reach
 
+## Fox character and lighting comparison · 2026-12-17
+
+[Interactive matched detail viewer](Fox.html) · [Side by side PNG](Fox.png)
+
+| Mode | Total seconds | Render timer seconds |
+|---|---:|---:|
+| Blender Cycles CPU | 56.788 | 54.865 |
+| Bhippi Renderer CPU | 9.393 | 9.304 |
+| Blender Eevee on Mesa llvmpipe CPU | 30.900 | 28.879 |
+| Bhippi Eevee Plus viewport | 0.665 | 0.560 |
+
+One fresh process each, sequential after preview runs. The totals include loading,
+PNG encoding and exit. Only Blender includes PNG output in its render timer. The
+viewport draws one frame. Eevee uses 64 samples on a software Vulkan device, so the
+raster results do not measure GPU parity. Both path tracers use 64 samples and three
+bounces. The scene uses a sun, a spot and an emissive rim. Blender 5.3 uses AgX
+and a scattering cone. Bhippi uses its own display curve and depth approximation.
+The face and paws line up. Bhippi has stronger saturation, harder contact shadows
+and less visible grain. These results cover a single frozen pose at 960 × 720.
+
+Source: [Khronos Fox](https://github.com/KhronosGroup/glTF-Sample-Models/tree/main/2.0/Fox)
+by PixelMannen, tomkranis, AsoboStudio and scurest, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The local sample at target/gltf-corpus/Fox.glb was converted from centimetres
+to metres and frozen at frame 1 with fox_units.py. The resulting fox.glb passed asset_inspect.
+
+Use the optimized render_scene build below. Supply an isolated software Vulkan ICD.
+The run used Mesa 26.3.1 release MSVC x64, llvmpipe LLVM 23.1.6. The script checks
+the renderer name before rendering. No system graphics settings are changed.
+
+```powershell
+blender -b --factory-startup -t 3 --python-exit-code 1 -P tools/coast/fox_units.py
+python tools/coast/character.py target/foxbench target/debug/examples/render_scene.exe blender target/foxbench/x64/lvp_icd.x86_64.json
+```
+
+## Lighthouse scene
+
 Open the Beacon directory in the Game pane. The project contains 978 entities including a 20-tile wave field and a directional beacon. The saved scene is ready to render.
 
 ![Eevee Plus, Bhippi Renderer and Blender Cycles](Beacon-Dusk.png)

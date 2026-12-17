@@ -397,7 +397,11 @@ impl ChatView {
 
     pub(super) fn last_user_message(&self) -> Option<(usize, String)> {
         self.transcript.items().iter().enumerate().rev().find_map(|(ix, item)| match item {
-            TranscriptItem::User(m) if m.brief_from.is_none() && !m.text.is_empty() => {
+            TranscriptItem::User(m)
+                if m.brief_from.is_none()
+                    && !m.text.is_empty()
+                    && !self.earlier.is_past(&m.message_id) =>
+            {
                 Some((ix, m.message_id.clone()))
             }
             _ => None,
@@ -548,6 +552,8 @@ impl ChatView {
                     .into_any_element()
             }
         };
+        // Waiting for an account or a free slot, not for a step to end.
+        let held = self.transcript.status() == ChatStatus::Queued;
         let row =
             (!waiting && !is_editing).then(|| self.user_action_row(ix, message, &group, theme, cx));
         div()
@@ -572,7 +578,21 @@ impl ChatView {
                     cx,
                 ),
             )
-            .when(waiting, |d| {
+            .when(waiting && held, |d| {
+                // Nothing runs that could be broken into: no "Send now".
+                d.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(6.))
+                        .items_center()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_faint)
+                        .child(icon(Icon::Pause).size(px(12.)).text_color(theme.text_faint))
+                        .child(format!("Waiting · goes to {agent} as soon as it can start")),
+                )
+            })
+            .when(waiting && !held, |d| {
                 let hover = theme.bg_hover;
                 d.child(
                     div()
@@ -624,6 +644,9 @@ impl ChatView {
     ) -> AnyElement {
         let id = message.message_id.clone();
         let busy = self.busy();
+        // Before a `/clear`: the agent no longer has it, so it can be read
+        // and copied, not rewound to.
+        let past = self.earlier.is_past(&id);
         let menu_open = self.actions.menu.as_deref() == Some(id.as_str());
         let copy_key = format!("u:{id}");
         let copied = self.actions.copied(&copy_key);
@@ -706,9 +729,9 @@ impl ChatView {
             .h(px(26.))
             .when(!pinned, |row| row.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
             .children(time)
-            .child(fork)
-            .child(div().relative().child(rewind).children(menu))
-            .child(edit)
+            .when(!past, |row| {
+                row.child(fork).child(div().relative().child(rewind).children(menu)).child(edit)
+            })
             .child(copy)
             .into_any_element()
     }
@@ -1013,7 +1036,12 @@ impl ChatView {
                 })),
             );
         }
-        if newest && !self.busy() && user.brief_from.is_none() && !user.text.is_empty() {
+        if newest
+            && !self.busy()
+            && user.brief_from.is_none()
+            && !user.text.is_empty()
+            && !self.earlier.is_past(&user.message_id)
+        {
             let (id, text, files) =
                 (user.message_id.clone(), user.text.clone(), user.files.clone());
             actions = actions.child(

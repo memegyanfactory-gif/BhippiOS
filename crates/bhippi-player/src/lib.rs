@@ -186,11 +186,10 @@ impl Player {
         // Before reading: a change in the meantime is seen next time.
         let seen = bhippi_engine::files::stamps(project);
         let report = validate_project(project, &self.registry, &Migrations::new());
-        // An asset nothing uses is untidy, not broken. Swapping a mesh in the
-        // inspector leaves the old file behind, and the game must still open.
-        // The same for a folder the game does not know: game_validate tells.
-        let untidy = ["unused_asset", "unexpected_path"];
-        if let Some(first) = report.errors.into_iter().find(|e| !untidy.contains(&&*e.code)) {
+        // Untidy is not broken: swapping a mesh in the inspector leaves the
+        // old file behind, and the game must still open. game_validate tells.
+        let (broken, untidy) = report.opening();
+        if let Some(first) = broken {
             return Err(first);
         }
         let game_text = std::fs::read_to_string(project.join("game.json"))
@@ -247,6 +246,10 @@ impl Player {
         self.renderer = None; // a new project: its files load afresh
         self.dirty = true;
         self.emit(&Event::Loaded { name: game.name, scene, entities });
+        for e in untidy.iter().take(5) {
+            let text = format!("Warning: {} ({}) {}", e.message, e.location, e.fix);
+            self.emit(&Event::Log { text });
+        }
         Ok(())
     }
 

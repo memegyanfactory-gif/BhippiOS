@@ -199,7 +199,7 @@ impl crate::Inner {
 }
 
 impl ChatActor {
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.in_turn || self.ticket.is_some() || self.waiting_until.is_some()
     }
 

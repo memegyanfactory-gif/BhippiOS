@@ -158,8 +158,8 @@ impl Shell {
             );
         }
         self.workspace.update(cx, |w, cx| {
-            w.choose(id, Some(&pick.agent), Some(model), Some(effort), None, cx);
-            w.pin_account(id, pick.account.as_deref());
+            let account = pick.account.as_deref();
+            w.choose(id, Some(&pick.agent), Some(model), Some(effort), None, account, cx);
             w.push_composer_state(cx);
         });
         cx.notify();

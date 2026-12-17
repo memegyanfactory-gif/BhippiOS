@@ -387,10 +387,7 @@ impl ChatHub {
 
     /// Stops the chat's current turn (see [`crate::Core::interrupt`]).
     pub fn interrupt(&self, chat_id: &str) {
-        let sender = lock(&self.inner.chats).get(chat_id).cloned();
-        if let Some(sender) = sender {
-            let _ = sender.try_send(ChatCommand::Interrupt);
-        }
+        self.inner.interrupt(chat_id);
     }
 
     /// Answers an approval the chat's agent asked for (see [`crate::Core::approve`]).

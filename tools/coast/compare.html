@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fox • Bhippi and Blender</title>
+<style>
+*{box-sizing:border-box}body{background:#101419;color:#eef3f6;font:15px/1.45 system-ui;margin:0;padding:24px 30px}main{max-width:1800px;margin:auto}
+header,.line,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:18px}h1{font-size:27px;margin:0;font-weight:600;letter-spacing:-.8px}
+small,.muted,p{color:#abc0ca}small{font-size:12px}nav{gap:6px}button{border:1px solid #39444f;border-radius:22px;background:transparent;color:inherit;padding:8px 15px;cursor:pointer;font:inherit}button.active{background:#9ee5cd;color:#132721;border-color:transparent}
+#grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+article{overflow:hidden;background:#1b222b;border:1px solid #35404b;border-radius:14px}
+.info{padding:12px 15px}b{font-size:17px;letter-spacing:-.4px}.line{justify-content:space-between;gap:4px;font-variant-numeric:tabular-nums}strong{font-size:20px;color:#9ee5cd;font-weight:600}
+.frame{display:block;width:100%;aspect-ratio:4/3;background-size:cover;background-position:50% 50%;cursor:crosshair}
+.detail{height:150px;background-repeat:no-repeat;margin:0 1px 1px;background-size:265% auto}
+.tag{padding:7px 14px;font-weight:600;font-size:12px;color:#cbdae1}
+p{font-size:13px;max-width:1280px;margin:10px 0}a{color:#9ee5cd}#notes{padding:6px 2px}
+@media(max-width:960px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}body{padding:12px}.info{padding:8px}.detail{height:110px}b{font-size:14px}strong{font-size:16px}}
+@media(max-width:520px){#grid{gap:6px}.detail{height:78px}small{font-size:10px}button{font-size:12px;padding:7px 10px}}
+</style><main>
+<header><div><h1>Fox · Character &amp; lighting</h1><span class="muted">960 × 720 &nbsp; / &nbsp; Same pose, lens and lights &nbsp; / &nbsp; One fresh process per frame</span></div>
+<nav><button class="active">All four</button><button>Path tracing</button><button>Raster</button><button id="reset">Reset detail</button></nav></header>
+<div id="grid"></div>
+<div id="notes"><p>Move across a full frame to inspect the same point in every column. Click a frame for its original PNG. The first detail starts at the face. The second shows the paws and contact shadow.</p>
+<p>Compare total time for the wait from launch through PNG and exit. Blender’s internal timer includes saving. Bhippi’s excludes encoding. Both path tracers use 64 samples and three bounces. Blender uses AgX and a scattering volume. Bhippi uses its film curve and a depth-based shaft. The viewport draws one frame. Eevee uses 64 samples on Mesa llvmpipe CPU, so the raster times do not compare equivalent hardware.</p>
+<p>Blender 5.3.0 · Bhippi 0.1.34 · Static pose only. Fox by PixelMannen, tomkranis, AsoboStudio and scurest via <a href="https://github.com/KhronosGroup/glTF-Sample-Models/tree/main/2.0/Fox">Khronos</a>, CC BY 4.0. Converted to metres and frozen at frame 1.</p></div></main>
+<script>
+const timings=TIMING_DATA;
+const frames=FRAME_DATA;
+const grid=document.querySelector('#grid');
+for(const [key,title,device,group] of [
+ ['cycles','Blender Cycles','CPU · 64 samples','path'],['bhippi-renderer','Bhippi Renderer','CPU · 64 samples','path'],
+ ['eevee','Blender Eevee','CPU · llvmpipe · 64 samples','raster'],['eevee-plus','Bhippi Eevee Plus','Viewport · 1 frame','raster']]){
+ const t=timings[key],card=document.createElement('article');card.className=group;
+ card.innerHTML='<div class="info"><b>'+title+'</b><br><small>'+device+'</small></div><a class="frame" download="'+key+'.png"></a><div class="info"><div class="line"><span>Total time</span><strong>'+t.process.toFixed(3)+' s</strong></div><div class="line muted"><span>Render timer</span><span>'+t.render.toFixed(3)+' s</span></div></div><div class="tag">01 &nbsp; / &nbsp; <span>Face & ears</span></div><div class="detail zoom"></div><div class="tag">02 &nbsp; / &nbsp; Paws & shadow</div><div class="detail paws"></div>';
+ grid.appendChild(card);
+ const img=card.querySelector('a');img.href=frames[key];img.setAttribute('aria-label','Download '+title);
+ for(const el of card.querySelectorAll('.frame,.detail')) el.style.backgroundImage='url("'+frames[key]+'")';
+ img.onpointermove=e=>{if(e.pointerType==='mouse')zoom(e.offsetX/img.clientWidth,e.offsetY/img.clientHeight,'Matched detail')};
+}
+function zoom(x=.66,y=.32,title='Face & ears'){
+ for(const el of document.querySelectorAll('.detail')){
+ const w=el.clientWidth,h=el.clientHeight,paw=el.classList.contains('paws'),width=w*2.65;
+ const offset=(p,extent,size)=>Math.min(0,Math.max(size-extent,size/2-p*extent));
+ el.style.backgroundPosition=offset(paw?.57:x,width,w)+'px '+offset(paw?.644:y,width*.75,h)+'px';
+ if(!paw)el.previousElementSibling.querySelector('span').textContent=title;
+ }}
+document.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{
+ if(i!==3){for(const c of grid.children)c.hidden=i===1?c.className!=='path':i===2?c.className!=='raster':false;
+ grid.style.gridTemplateColumns=i?'repeat(2,minmax(0,1fr))':'';
+ document.querySelector('.active').classList.remove('active');b.classList.add('active')}
+ zoom()});
+window.onresize=()=>zoom();zoom();
+</script></html>

@@ -549,9 +549,12 @@ impl Session {
             "view_stop" => self.viewing = None,
             "send" => {
                 let chat = str_field(msg, "chat");
+                let request = msg.get("request").and_then(Value::as_u64);
                 match host.send(chat, str_field(msg, "text")) {
-                    Ok(()) => self.reply(json!({"t":"sent","chat":chat})),
-                    Err(why) => self.not_sent(chat, &why),
+                    Ok(()) => self.reply(json!({"t":"sent","chat":chat,"request":request})),
+                    Err(why) => self.reply(
+                        json!({"t":"error","of":"send","msg":why,"chat":chat,"request":request}),
+                    ),
                 }
             }
             "stop" => host.stop(str_field(msg, "chat")),

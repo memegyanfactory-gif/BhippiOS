@@ -249,3 +249,53 @@ the trust step. The "Allow ‹device›?" card appears over the window whenever 
 Internet relay / remote access outside the LAN, push notifications to the phone, several
 PCs in one phone app (one PC per origin works naturally), file uploads from the phone,
 screen streaming of the PC to the phone, IPv6-only networks.
+
+## 13. Phone chat reliability and desktop parity (2026-12-17)
+
+The desktop chat is the reference. Use the same fixture events on both surfaces. Check
+the paired LAN web app, independent of the Mobile development pane. No external relay.
+
+- [ ] P13.1 Reproduce delivery with a paired demo agent. Tap Send with the keyboard open,
+  send with Enter from a hardware keyboard, keep Shift+Enter for newlines, and leave IME
+  composition alone. Verify a real user row and reply in the remote transcript.
+  - WIP 2026-12-17. The paired Chromium touch harness in examples/look.mjs
+    (send and send-poll) saw two confirmed turns for identical text, via touch and
+    Enter. Shift+Enter and simulated IME composition kept the text in the box.
+    The original device failure has not been reproduced on a physical phone.
+- [ ] P13.2 Trace browser → WebSocket or HTTP sync → session → Hub → agent and back.
+  Track each pending send by chat and request ID. Reconcile identical messages individually.
+  Show pending, accepted, rejected and uncertain outcomes. Retain drafts on failure, route
+  change and reconnect. Never retry an uncertain send automatically. Test lost network,
+  rejected text, repeated taps, stale connections, suspension and old cached clients.
+  - WIP. The two send modes exercised a socket closing at Send, a failed HTTP POST,
+    tap to restore, and a draft across navigation. Acknowledgements carry request IDs.
+    The heartbeat checks for a dead socket on resume. Uncertain sends stay in memory
+    until resolved or the page reloads. Older versions and physical suspension still need testing.
+- [ ] P13.3 Match project and chat lists. Compare order, pinned and archived visibility,
+  nested chats, names, agent icons, status, timestamps, active selection, unread counts,
+  search, back navigation, empty/error states and retained position with desktop.
+  - WIP. Added pinned markers and search over names, agents, branches, models and
+    message previews. Both browser runs filtered 25 demo chats to one and reopened it.
+- [ ] P13.4 Match transcript layout. Compare user text, assistant prose, lists, quotes,
+  tables, links, fenced code, copy actions, images, file references, diffs, system notices,
+  errors, queues and turn boundaries. Keep scroll anchored when reading history or loading
+  older rows. Follow streaming output only at the end. Check repeated equal messages.
+- [ ] P13.5 Match activity. Compare starting, thinking, working, tool groups, expanded
+  details, duration, plan progress, approvals, questions, interrupted and finished turns.
+  Match desktop animation cadence and colour. Respect reduced motion and stop when idle.
+  - WIP. Chat heads use desktop turns::live_status and with_agent_words. The live
+    line uses three dots with the desktop thinking period and a 1.8 s shimmer.
+    Inspected send-working.png. Both modes checked that the line hides at idle.
+- [ ] P13.6 Compare composer controls, model, effort, permission mode, stop, queue and
+  steering behaviour. Verify that choices target the right chat, including after switching.
+  Document unavailable desktop actions. Never show a working control for an unsupported action.
+- [ ] P13.7 Verify safe areas, keyboard resize, touch targets, text scale, light/dark themes,
+  portrait and landscape at 320, 390, 430 and 768 CSS px. Compare screenshots against desktop,
+  run the long-chat benchmark, exercise offline/resume and service worker upgrade.
+  - WIP. No composer overflow at 320×650, 390×844, 430×900, 768×1024 or 844×390.
+    look.mjs perf showed 585/585 pieces. Opening took 395 ms with a 213 ms pause.
+    Streaming had 21 pauses over 50 ms, longest 83 ms. Performance still needs work.
+- [ ] P13.8 Release gate. Run phone integration tests and workspace checks. Exercise a real
+  paired iPhone Safari and Android Chrome on LAN. Check one visible turn per accepted send
+  on both screens, no lost drafts, no cross-chat delivery, and no stuck thinking state.
+  Record browser simulations separately from device evidence. Keep credentials out of reports.

@@ -8,6 +8,7 @@ mod composer_height;
 mod composer_menu;
 mod demo;
 mod dictation;
+mod earlier;
 mod file_cards;
 pub use file_cards::file_icon;
 mod image_demo;
@@ -381,6 +382,9 @@ pub enum ChatViewEvent {
     UndoRestore {
         undo_ref: String,
     },
+    /// The user asked for the messages from before the last `/clear` (or
+    /// for more of them); the host answers with [`ChatView::show_earlier`].
+    ShowEarlier,
     /// One of Bhippi's own slash commands the host carries out (`/clear`,
     /// `/compact`, `/export`, `/add-dir`, `/resume`), with what followed it.
     Command {
@@ -402,6 +406,8 @@ struct Row {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Extra {
     None,
+    /// Above the first message: "Show earlier messages".
+    Earlier,
     /// A time divider (Unix ms).
     Divider(i64),
     /// "Worked for 46s ⌄".
@@ -537,6 +543,8 @@ pub struct ChatView {
     image_jobs: HashMap<String, media::Job>,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
+    /// What was said before the last `/clear` (kept in the store).
+    earlier: earlier::Earlier,
     user_scrolled: Rc<Cell<bool>>,
     /// Expanded thinking blocks, tool groups and tool cards, by key.
     expanded: HashSet<String>,
@@ -707,6 +715,7 @@ impl ChatView {
 
         Self {
             transcript: Transcript::default(),
+            earlier: earlier::Earlier::default(),
             chat_name: SharedString::default(),
             project_name: SharedString::default(),
             agent_name: SharedString::default(),
@@ -1117,8 +1126,18 @@ impl ChatView {
         self.image_jobs.clear();
         // What a rewind took back is not shown.
         let events = bhippi_protocol::visible_by(events, |(event, _)| event);
-        // Nor what came before the last `/clear`.
+        // Nor what came before the last `/clear`, until the user asks for it.
+        let said = events.len();
         let events = bhippi_protocol::since_last_clear_by(events, |(event, _)| event);
+        self.earlier = earlier::Earlier { more: events.len() < said, ..Default::default() };
+        self.queue.clear();
+        self.qa = qa::Qa::default();
+        self.live = false;
+        self.fill(events, cx);
+    }
+
+    /// Draws these events from scratch, at the end of the conversation.
+    fn fill(&mut self, events: Vec<(AgentEvent, Option<i64>)>, cx: &mut Context<Self>) {
         self.clock = TurnClock::default();
         self.reset_actions();
         for (event, at) in &events {
@@ -1127,9 +1146,6 @@ impl ChatView {
             self.observe_actions(event, *at, cx);
         }
         self.transcript = Transcript::from_events(events.iter().map(|(event, _)| event));
-        self.queue.clear();
-        self.qa = qa::Qa::default();
-        self.live = false;
         self.following = true;
         self.expanded.clear();
         self.markdown.clear();
@@ -1163,9 +1179,12 @@ impl ChatView {
 
     /// Applies one event seen at `at_ms` (Unix ms).
     fn apply_at(&mut self, event: &AgentEvent, at_ms: Option<i64>, cx: &mut Context<Self>) {
-        // `/clear`: the chat empties (the store and `/export` keep it all).
+        // `/clear`: the chat empties (the store and `/export` keep it all,
+        // and "Show earlier messages" brings it back into view).
         if matches!(event, AgentEvent::ConversationCleared) {
+            let more = !self.transcript.is_empty() || self.earlier.more;
             self.load_timed(Vec::new(), cx);
+            self.earlier.more = more;
             return;
         }
         let was_busy = self.busy();
@@ -1899,8 +1918,9 @@ impl ChatView {
                     .into_iter()
                     .filter_map(|group| group_key(items, group.start)),
             );
-            keys.extend(self.spans.iter().map(turn_key));
             self.expanded.extend(keys);
+        } else {
+            self.expanded.extend(self.spans.iter().map(turn_key));
         }
         self.rows.clear();
         self.item_rows.clear();
@@ -2387,6 +2407,9 @@ impl ChatView {
         self.item_rows.truncate(first);
         for item in first..self.transcript.len() {
             self.item_rows.push(self.rows.len());
+            if item == 0 && self.earlier.more {
+                self.rows.push(Row { item, block: None, extra: Extra::Earlier });
+            }
             let span = self.span_at(item);
             if let Some(span_ix) = span {
                 let span = &self.spans[span_ix];
@@ -2448,9 +2471,10 @@ impl ChatView {
         self.spans[span].contains(ix).then_some(span)
     }
 
-    /// A finished turn shows only its prompt, summary and answer until opened.
+    /// A finished turn keeps all its replies and steps in view; the user can
+    /// fold it to its prompt, summary and answer.
     fn is_folded(&self, span: &TurnSpan) -> bool {
-        span.finished && span.summary().is_some() && !self.expanded.contains(&turn_key(span))
+        span.finished && span.summary().is_some() && self.expanded.contains(&turn_key(span))
     }
 
     fn is_split(&self, ix: usize) -> bool {
@@ -2705,9 +2729,11 @@ fn expand_key(item: &TranscriptItem) -> Option<String> {
 
 use self::steps_view::group_key;
 
-/// The key that opens a finished turn.
+/// The key that folds a finished turn. Turns are open until the user folds
+/// them: folded by themselves, all that was left of a long turn were the
+/// messages sent into it, and the replies between them looked deleted.
 fn turn_key(span: &TurnSpan) -> String {
-    format!("turn:{}", span.message_id)
+    format!("turn-folded:{}", span.message_id)
 }
 
 /// Height of the fade at the top of the transcript, under the header.
@@ -2856,6 +2882,10 @@ impl ChatView {
             .w_full()
             .overflow_hidden()
             .when(!home, |view| view.children(self.render_error_banner(theme, cx)))
+            // Just cleared: nothing to scroll yet, so the way back sits here.
+            .when(self.transcript.is_empty() && self.earlier.more, |view| {
+                view.child(div().flex_none().pt(px(12.)).child(self.render_earlier(theme, cx)))
+            })
             .child(body)
             // The running turn's task list, always in view.
             .when(!home, |view| view.children(self.render_pinned_plan(theme, cx)))
@@ -3050,6 +3080,10 @@ impl ChatView {
         let mut top = self.row_top(row_ix);
         match extra {
             Extra::None => {}
+            Extra::Earlier => {
+                let content = self.render_earlier(&theme, cx);
+                return self.column_row(content, 12., last_row);
+            }
             Extra::Divider(at) => {
                 let label = turns::clock_label(at, self.utc_offset);
                 let line = time_divider(&label, &theme);
@@ -3064,7 +3098,7 @@ impl ChatView {
                     return div().into_any_element();
                 };
                 let key = turn_key(&span);
-                let open = self.expanded.contains(&key);
+                let open = !self.expanded.contains(&key);
                 let note = self.transcript.turn_note(&span.message_id).cloned();
                 let row = turn_summary(&span, note.as_ref(), open, &theme)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)));
@@ -3397,7 +3431,7 @@ impl ChatView {
         }
         let items = self.transcript.items();
         let kind = |row: &Row| match row.extra {
-            Extra::Divider(_) => RowKind::Divider,
+            Extra::Divider(_) | Extra::Earlier => RowKind::Divider,
             Extra::Summary => RowKind::Step,
             Extra::Files => RowKind::Card,
             Extra::Footer => RowKind::Card,
@@ -3487,8 +3521,8 @@ fn time_divider(label: &str, theme: &Theme) -> impl IntoElement {
         .child(div().flex_1().h(px(1.)).bg(theme.border))
 }
 
-/// A finished turn folded to one row: "Worked for 46s" (or "Failed after
-/// 46s" with a warning icon) and a chevron that opens it.
+/// The row over a finished turn: "Worked for 46s" (or "Failed after 46s"
+/// with a warning icon) and a chevron that folds the turn and opens it.
 fn turn_summary(
     span: &TurnSpan,
     note: Option<&crate::transcript::TurnNote>,
@@ -4019,8 +4053,10 @@ fn account_change(change: &AccountChange, theme: &Theme) -> impl IntoElement {
         AccountChange::NoneAvailable { resets_at: Some(t) } => notice(
             Icon::Info,
             format!(
-                "Every account is at its limit. This chat waits and continues by itself ({}).",
-                lowercase_first(&resets_in(*t))
+                "Every account for this agent is at its limit. {}. Your message is kept and goes \
+                 out by itself then. To go on now, pick another account or agent in the model \
+                 menu, or press Stop to cancel.",
+                resets_in(*t)
             ),
             theme.warn,
             theme.warn_soft,

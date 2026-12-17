@@ -4,6 +4,7 @@
 
 use bhippi_core::checkpoints::{FileDelta, FileEffect};
 use bhippi_core::{RewindOutcome, RewindScope};
+use bhippi_protocol::AgentEvent;
 use bhippi_ui::{ChatViewEvent, CodeChange, CodeEffect, RewindChoice, RewindReport};
 use gpui::{Context, Window};
 
@@ -239,9 +240,34 @@ impl Workspace {
         .detach();
     }
 
+    /// The chat's conversation as it is shown: what came before its last
+    /// `/clear` is not even read (it can be gigabytes), only offered.
+    pub(super) fn conversation_events(&mut self, chat_id: &str) -> Vec<(AgentEvent, i64)> {
+        self.with_store(|store| {
+            let from = store.conversation_start(chat_id)?;
+            store.list_events_timed_from(chat_id, from)
+        })
+        .unwrap_or_default()
+    }
+
+    /// "Show earlier messages" was pressed in this chat's view: a page more
+    /// of what was said before the last `/clear`.
+    pub(super) fn show_earlier(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id) else { return };
+        let from = self.panes[ix].view.read(cx).earlier_from();
+        let Some((page, seq)) = self.with_store(|store| {
+            Ok((earlier_page(store, chat_id, from)?, store.last_event_seq(chat_id)?))
+        }) else {
+            return;
+        };
+        let pane = &mut self.panes[ix];
+        pane.loaded_seq = seq;
+        pane.view.update(cx, |view, cx| view.show_earlier(page.events, page.from, page.more, cx));
+    }
+
     /// Loads a chat's view again from the store (after a rewind hid part of it).
     pub(super) fn reload_chat_view(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        let events = self.with_store(|store| store.list_events_timed(chat_id)).unwrap_or_default();
+        let events = self.conversation_events(chat_id);
         let seq = self.with_store(|store| store.last_event_seq(chat_id)).unwrap_or(0);
         if let Some(pane) = self.panes.iter_mut().find(|p| p.chat_id == chat_id) {
             pane.loaded_seq = seq;
@@ -250,8 +276,7 @@ impl Workspace {
         }
         if let Some(view) = self.attached.get(chat_id).cloned() {
             let timed = self
-                .with_store(|store| store.list_events_timed(chat_id))
-                .unwrap_or_default()
+                .conversation_events(chat_id)
                 .into_iter()
                 .map(|(e, at)| (e, Some(at)))
                 .collect();
@@ -259,6 +284,35 @@ impl Workspace {
         }
         self.refresh_changes(cx);
     }
+}
+
+/// How many more of the user's messages one press of "Show earlier
+/// messages" brings back.
+const EARLIER_TURNS: usize = 10;
+
+/// What a chat's view shows after "Show earlier messages".
+pub(crate) struct EarlierPage {
+    /// The chat's events from `from` up to now.
+    pub events: Vec<(AgentEvent, i64)>,
+    pub from: i64,
+    /// There is still more before that.
+    pub more: bool,
+}
+
+/// The next page back. `from`: where the view starts now, `None` while it
+/// shows only what came after the last `/clear`.
+pub(crate) fn earlier_page(
+    store: &bhippi_store::Store,
+    chat_id: &str,
+    from: Option<i64>,
+) -> bhippi_store::Result<EarlierPage> {
+    let before = match from {
+        Some(from) => from,
+        None => store.conversation_start(chat_id)?,
+    };
+    let (from, more) =
+        store.earlier_start(chat_id, before, EARLIER_TURNS)?.unwrap_or((before, false));
+    Ok(EarlierPage { events: store.list_events_timed_from(chat_id, from)?, from, more })
 }
 
 fn report(outcome: RewindOutcome, resend: bool) -> RewindReport {
@@ -278,5 +332,33 @@ fn change(file: FileDelta) -> CodeChange {
         },
         added: file.added,
         removed: file.removed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_press_goes_a_page_further_back_until_the_first_message() {
+        let mut store = bhippi_store::Store::open_in_memory().unwrap();
+        let project = store.add_project(r"C:\demo").unwrap();
+        let chat = store.create_chat(&project.id, "claude").unwrap().id;
+        let said = |n: usize| AgentEvent::UserMessage {
+            message_id: format!("u{n}"),
+            text: n.to_string(),
+            files: Vec::new(),
+        };
+        for n in 1..=15 {
+            store.append_event(&chat, &said(n)).unwrap();
+        }
+        store.append_event(&chat, &AgentEvent::ConversationCleared).unwrap();
+        store.append_event(&chat, &said(16)).unwrap();
+
+        let first = earlier_page(&store, &chat, None).unwrap();
+        assert_eq!((first.events.len(), first.more), (12, true), "ten more, the clear, the last");
+        let all = earlier_page(&store, &chat, Some(first.from)).unwrap();
+        assert_eq!((all.events.len(), all.more), (17, false));
+        assert_eq!(all.events[0].0, said(1));
     }
 }

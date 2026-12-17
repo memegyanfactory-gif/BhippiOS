@@ -6,7 +6,8 @@
 //! scene softly; metallic-roughness meshes (model files or built-in
 //! shapes) lit by one directional sun with three shadow cascades and up
 //! to [`MAX_LIGHTS`] point and spot lights; filmic tone mapping; 4×
-//! multisampling; opaque first, then transparent back to front.
+//! multisampling; opaque first, then transparent back to front. Shiny
+//! surfaces and glass look into the picture of the rest (`screen`).
 //! 2D (a `camera-2d` in the scene): sprites and tilemaps in draw order.
 //! Both: particles as camera-facing quads, then the HUD on top (panels,
 //! images, buttons with hover/pressed, and text from [`crate::text`]).
@@ -15,11 +16,13 @@
 
 pub mod components;
 mod editor;
+pub mod film;
 mod gather;
 mod geometry;
 pub mod math;
 mod outline;
 pub mod probes;
+mod screen;
 mod selection;
 pub mod shapes;
 mod stages;
@@ -59,6 +62,14 @@ pub const SHADOW_SIZE: u32 = 2048;
 /// Shadows reach this far from the camera (metres).
 pub const SHADOW_DISTANCE: f32 = 80.0;
 const SAMPLES: u32 = 4;
+/// The widest penumbra in texels of a sun without a `size` of its own, as the
+/// agreed pictures (tests/golden) have it.
+const PLAIN_PENUMBRA: f32 = 4.5;
+/// And of one whose size is given.
+const WIDE_PENUMBRA: f32 = 24.0;
+/// How far a side of a bulb's shadow cube sees, in degrees: past the corner,
+/// so that soft edges run on from side to side.
+const CUBE_SIDE: f32 = 96.0;
 /// The HUD glyph atlas, in texels a side.
 const ATLAS_SIZE: u32 = 1024;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -105,6 +116,8 @@ struct FrameU {
     /// For the editor's shading: 1 in a flat view, how much nearer edges
     /// are there, the axis the grid stands across.
     studio: [f32; 4],
+    sun_texels: [f32; 4],
+    spot_views: [M4; MAX_LIGHTS],
 }
 
 /// How one picture is drawn.
@@ -137,6 +150,7 @@ struct GpuGrid {
     /// Stable ids of the lights it holds.
     lights: Vec<u64>,
     group: wgpu::BindGroup,
+    views: [wgpu::TextureView; 4],
 }
 
 #[repr(C)]
@@ -148,7 +162,7 @@ struct ObjectU {
     material: [f32; 4],
     emissive: [f32; 4],
     /// Where its bones start in the palette, its number in the ID picture,
-    /// and how its edges are coloured.
+    /// and for glass what `screen::glass` makes.
     skin: [u32; 4],
 }
 
@@ -215,17 +229,23 @@ struct GpuMaterial {
     textured: bool,
     /// Strength of the normal map; 0 without one.
     bump: f32,
+    /// How smooth its smoothest parts are.
+    gloss: f32,
+    transmission: f32,
+    ior: f32,
+    /// A map says where it is metal and how rough.
+    mapped: bool,
     maps: wgpu::BindGroup,
 }
 
-/// The bind group of a baked grid: its four volumes.
+/// The bind group of a baked grid: its four volumes, and those on their own.
 fn grid_group(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     dims: [u32; 3],
     volumes: &[Vec<[half::f16; 4]>; 4],
-) -> wgpu::BindGroup {
+) -> (wgpu::BindGroup, [wgpu::TextureView; 4]) {
     let size = wgpu::Extent3d { width: dims[0], height: dims[1], depth_or_array_layers: dims[2] };
     let views = volumes.each_ref().map(|texels| {
         let bytes: Vec<u8> = texels.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
@@ -254,11 +274,12 @@ fn grid_group(
             resource: wgpu::BindingResource::TextureView(v),
         })
         .collect();
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("baked light"),
         layout,
         entries: &entries,
-    })
+    });
+    (group, views)
 }
 
 /// The bind group of a material's maps: colour, metal and roughness,
@@ -312,6 +333,10 @@ struct Targets {
     pick: Option<PickTarget>,
     /// For the outline the GPU draws.
     mask: Option<outline::Mask>,
+    /// For shiny surfaces and glass.
+    screen: Option<screen::Screen>,
+    /// Its picture and depths can be read by them.
+    readable: bool,
     size: (u32, u32),
     msaa: wgpu::TextureView,
     depth: wgpu::TextureView,
@@ -352,6 +377,7 @@ pub struct GameRenderer {
     queue: wgpu::Queue,
     frame_buf: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
+    frame_layout: wgpu::BindGroupLayout,
     object_layout: wgpu::BindGroupLayout,
     dynamic_layout_vertex: wgpu::BindGroupLayout,
     /// What every mesh drawn needs. Those alike and next to each other in
@@ -363,6 +389,8 @@ pub struct GameRenderer {
     /// What the last picture was made of. Holds while only cameras and the
     /// selection change.
     scene: Option<Scene>,
+    /// Its shiny and its glass meshes.
+    special: screen::Special,
     cascade_views: Dynamic,
     quad_views: Dynamic,
     tex_layout: wgpu::BindGroupLayout,
@@ -385,6 +413,7 @@ pub struct GameRenderer {
     grid_layout: wgpu::BindGroupLayout,
     /// Stands in where no light is baked.
     no_grid: wgpu::BindGroup,
+    no_grid_views: [wgpu::TextureView; 4],
     grids: HashMap<String, Option<GpuGrid>>,
     project: PathBuf,
     /// For the last few picture sizes: the editor's views differ by a pixel.
@@ -392,6 +421,8 @@ pub struct GameRenderer {
     layouts: Layouts,
     studio: Option<Studio>,
     outliner: Option<outline::Outliner>,
+    /// Made when the first shiny or glass mesh shows.
+    screens: Option<screen::Screens>,
     /// HUD text: the font, its glyph atlas and the atlas on the GPU.
     text: TextEngine,
     atlas: GlyphAtlas,
@@ -663,7 +694,7 @@ impl GameRenderer {
             size: wgpu::Extent3d {
                 width: SHADOW_SIZE,
                 height: SHADOW_SIZE,
-                depth_or_array_layers: CASCADES as u32,
+                depth_or_array_layers: CASCADES as u32 + 1,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -677,7 +708,7 @@ impl GameRenderer {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let shadow_layers = (0..CASCADES as u32)
+        let shadow_layers = (0..=CASCADES as u32)
             .map(|i| {
                 shadow.create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2),
@@ -747,7 +778,7 @@ impl GameRenderer {
                 entries: &[volume(0), volume(1), volume(2), volume(3)],
             })
         };
-        let no_grid = grid_group(
+        let (no_grid, no_grid_views) = grid_group(
             &device,
             &queue,
             &grid_layout,
@@ -890,7 +921,7 @@ impl GameRenderer {
                             stencil: Default::default(),
                             bias: wgpu::DepthBiasState {
                                 constant: 2,
-                                slope_scale: 2.0,
+                                slope_scale: 1.5,
                                 clamp: 0.0,
                             },
                         }),
@@ -1000,12 +1031,14 @@ impl GameRenderer {
             queue,
             frame_buf,
             frame_group,
+            frame_layout,
             object_layout,
             dynamic_layout_vertex,
             objects,
             order,
             objects_group,
             scene: None,
+            special: Default::default(),
             cascade_views,
             quad_views,
             tex_layout,
@@ -1016,6 +1049,7 @@ impl GameRenderer {
             sky,
             grid_layout,
             no_grid,
+            no_grid_views,
             grids: HashMap::new(),
             still,
             skinned,
@@ -1036,6 +1070,7 @@ impl GameRenderer {
             layouts: Layouts { mesh: mesh_layout, sky: sky_layout, quad: quad_layout },
             studio: None,
             outliner: None,
+            screens: None,
             text: TextEngine::default(),
             atlas: GlyphAtlas::new(ATLAS_SIZE),
             atlas_group: None,
@@ -1172,19 +1207,23 @@ impl GameRenderer {
             return;
         }
         let grid = match probes::LightGrid::read(&self.project.join(file)) {
-            Ok(g) => Some(GpuGrid {
-                min: g.head.origin,
-                size: g.head.size,
-                lift: g.lift(),
-                group: grid_group(
+            Ok(g) => {
+                let (group, views) = grid_group(
                     &self.device,
                     &self.queue,
                     &self.grid_layout,
                     g.head.dims,
                     &g.volumes(),
-                ),
-                lights: g.head.lights,
-            }),
+                );
+                Some(GpuGrid {
+                    min: g.head.origin,
+                    size: g.head.size,
+                    lift: g.lift(),
+                    group,
+                    views,
+                    lights: g.head.lights,
+                })
+            }
             Err(e) => {
                 self.report(format!("baked light {file}: {e} The sky lights the scene instead."));
                 None
@@ -1228,6 +1267,15 @@ impl GameRenderer {
                         emissive: mat.emissive,
                         textured: mat.base_color_texture.is_some(),
                         bump: mat.normal_texture.map_or(0.0, |_| mat.normal_scale),
+                        transmission: mat.transmission,
+                        ior: mat.ior,
+                        mapped: mat.metal_rough_texture.is_some(),
+                        gloss: screen::gloss(
+                            mat.roughness,
+                            mat.metal_rough_texture
+                                .and_then(|i| m.textures.get(i))
+                                .map(|t| t.rgba.as_slice()),
+                        ),
                         maps: maps_group(
                             &self.device,
                             &self.maps_layout,
@@ -1299,13 +1347,23 @@ impl GameRenderer {
         self.images.get(file).and_then(|i| i.as_ref().map(|i| i.size))
     }
 
-    /// The place in `targets` of those for this size.
-    fn target(&mut self, w: u32, h: u32, picking: bool) -> usize {
+    /// The place in `targets` of those for this size. `readable`: shiny
+    /// surfaces and glass look into them; graphics cards draw a little faster
+    /// into those nothing reads.
+    fn target(&mut self, w: u32, h: u32, picking: bool, readable: bool) -> usize {
         let found =
             self.targets.iter().position(|t| t.size == (w, h) && t.pick.is_some() == picking);
         if let Some(i) = found {
-            return i;
+            if self.targets[i].readable || !readable {
+                return i;
+            }
+            self.targets.remove(i);
         }
+        let read = if readable {
+            wgpu::TextureUsages::TEXTURE_BINDING
+        } else {
+            wgpu::TextureUsages::empty()
+        };
         // Views of one layout have at most four sizes; older ones go.
         if self.targets.len() >= if picking { 4 } else { 1 } {
             self.targets.remove(0);
@@ -1325,11 +1383,11 @@ impl GameRenderer {
                 })
             };
             let msaa = make(SAMPLES, COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT);
-            let depth = make(SAMPLES, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT);
+            let depth = make(SAMPLES, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | read);
             let resolve = make(
                 1,
                 COLOR,
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | read,
             );
             let row = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
                 * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -1372,6 +1430,8 @@ impl GameRenderer {
             self.targets.push(Targets {
                 pick,
                 mask: None,
+                screen: None,
+                readable,
                 size: (w, h),
                 msaa: msaa.create_view(&Default::default()),
                 depth: depth.create_view(&Default::default()),
@@ -1530,19 +1590,32 @@ impl GameRenderer {
         // ---- lights ----
         let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
         let env = world.query::<Environment>().next().map(|(_, e)| e.clone()).unwrap_or_default();
+        let atmosphere = env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live;
         let baked = env.baked.clone().filter(|_| env.mode == EnvironmentMode::Baked);
         if let Some(file) = &baked {
             self.load_grid(file);
         }
         let grid = baked.as_ref().and_then(|f| self.grids.get(f)?.as_ref());
         let mut sun: Option<(V3, [f32; 3], bool)> = None;
+        let mut sun_slope = 0.;
+        let mut sun_widest = PLAIN_PENUMBRA;
         let mut lights = [GpuLight::zeroed(); MAX_LIGHTS];
+        let mut spot_views = [math::IDENTITY; MAX_LIGHTS];
+        let mut spot_count = 0usize;
         let mut count = 0usize;
         if two_d.is_none() && lit {
             let mut found: Vec<(Entity, Light)> =
                 world.query::<Light>().map(|(e, l)| (e, l.clone())).collect();
             found.sort_by_key(|(e, _)| world.stable_id(*e));
+            let casts = |l: &Light| l.shadows && !flat && look.colour && l.range > 0.;
+            // The spots still to come keep their place in the atlas.
+            let mut spots_left =
+                found.iter().filter(|(_, l)| l.kind == LightKind::Spot && casts(l)).count();
             for (e, l) in found {
+                let shadowed = casts(&l);
+                if l.kind == LightKind::Spot && shadowed {
+                    spots_left -= 1;
+                }
                 // Lamps in the baked light are not drawn twice.
                 let id = world.stable_id(e).map(|i| i.0);
                 if l.kind != LightKind::Directional
@@ -1557,6 +1630,10 @@ impl GameRenderer {
                 let rgb = l.color.map(|c| c * l.intensity);
                 match l.kind {
                     LightKind::Directional if sun.is_none() => {
+                        sun_slope = l.radius();
+                        if l.size.is_some() {
+                            sun_widest = WIDE_PENUMBRA;
+                        }
                         sun = Some((math::scale(fwd, -1.0), rgb, l.shadows && !flat && look.colour))
                     }
                     LightKind::Directional => {}
@@ -1572,6 +1649,43 @@ impl GameRenderer {
                             dir_outer: [fwd[0], fwd[1], fwd[2], l.outer_angle.to_radians().cos()],
                             inner: [l.inner_angle.to_radians().cos(), 0.0, 0.0, 0.0],
                         };
+                        // A bulb's shadow takes six views, so it is only drawn
+                        // for one whose size is given, while there is room.
+                        let bulb = l.kind == LightKind::Point
+                            && shadowed
+                            && l.size.is_some()
+                            && spot_count + 6 + spots_left <= MAX_LIGHTS;
+                        if bulb {
+                            let near = (l.range * 0.005).min(0.02);
+                            let side = CUBE_SIDE.to_radians();
+                            let proj = math::perspective(side, 1., near, l.range);
+                            lights[count].inner =
+                                [0., (spot_count + 1) as f32, 2. * (side * 0.5).tan(), l.radius()];
+                            for (axis, way) in
+                                [(0, 1.), (0, -1.), (1, 1.), (1, -1.), (2, 1.), (2, -1.)]
+                            {
+                                let mut dir = [0.; 3];
+                                dir[axis] = way;
+                                let view = math::look_to(pos, dir, [0., 1., 0.]);
+                                spot_views[spot_count] = math::mul(&proj, &view);
+                                spot_count += 1;
+                            }
+                        }
+                        if l.kind == LightKind::Spot && shadowed {
+                            let angle = l.outer_angle.to_radians();
+                            let proj = math::perspective(
+                                2. * angle,
+                                1.,
+                                (l.range * 0.005).min(0.02),
+                                l.range,
+                            );
+                            spot_views[spot_count] =
+                                math::mul(&proj, &math::look_to(pos, fwd, [0., 1., 0.]));
+                            lights[count].inner[1] = (spot_count + 1) as f32;
+                            lights[count].inner[2] = 2. * angle.tan();
+                            lights[count].inner[3] = l.radius();
+                            spot_count += 1;
+                        }
                         count += 1;
                     }
                     _ => {}
@@ -1589,7 +1703,10 @@ impl GameRenderer {
             0.7 * log + 0.3 * uni
         };
         let mut cascades = [math::IDENTITY; CASCADES];
+        let mut sun_texels = [0.; 4];
+        sun_texels[3] = sun_slope;
         let mut splits = [f32::MAX; 4];
+        splits[3] = sun_widest;
         if let Some((l, _, true)) = sun {
             let inv_view = math::invert(&view);
             for (c, out) in cascades.iter_mut().enumerate() {
@@ -1612,6 +1729,7 @@ impl GameRenderer {
                 // Snap the centre to whole texels so shadows do not shimmer as the camera moves.
                 let rot = math::look_to([0.0; 3], math::scale(l, -1.0), [0.0, 1.0, 0.0]);
                 let texel = 2.0 * radius / SHADOW_SIZE as f32;
+                sun_texels[c] = texel;
                 let mut c_ls = math::point(&rot, centre);
                 c_ls[0] = (c_ls[0] / texel).floor() * texel;
                 c_ls[1] = (c_ls[1] / texel).floor() * texel;
@@ -1628,7 +1746,15 @@ impl GameRenderer {
 
         let srgb = |c: [f32; 3]| [math::linear(c[0]), math::linear(c[1]), math::linear(c[2])];
         let (top, hor, gnd) = (srgb(sky.top), srgb(sky.horizon), srgb(sky.ground));
+        // One additional depth layer shared by all shadow-casting lamps.
+        let tiles = match spot_count {
+            0 | 1 => 1u32,
+            2..=4 => 2,
+            _ => 4,
+        };
         let frame = FrameU {
+            sun_texels,
+            spot_views,
             view_proj,
             inv_view_proj: math::invert(&view_proj),
             view,
@@ -1642,15 +1768,11 @@ impl GameRenderer {
                 gnd[0],
                 gnd[1],
                 gnd[2],
-                if env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live && !flat {
-                    env.haze_distance
-                } else {
-                    0.0
-                },
+                if atmosphere && !flat { env.haze_distance } else { 0.0 },
             ],
             splits,
             cascades,
-            light_count: [count as u32, 0, 0, 0],
+            light_count: [count as u32, tiles, 0, 0],
             lights,
             background: {
                 let b = srgb(env.background);
@@ -1680,13 +1802,19 @@ impl GameRenderer {
         let known = self.scene.take().filter(|_| look.keep);
         let scene = match known {
             Some(scene) => scene,
-            None => self.gather(world, two_d.is_some()),
+            None => {
+                let scene = self.gather(world, two_d.is_some());
+                self.find_special(world, &scene, atmosphere);
+                scene
+            }
         };
         let groups = &scene.groups;
         let mut pick_ids = if picking { scene.ids.clone() } else { Vec::new() };
         let mut draws: Vec<Draw> = Vec::with_capacity(scene.draws.len());
         for d in scene.draws.iter().filter(|d| !look.hide.contains(&d.entity)) {
-            draws.push(Draw { depth: -math::point(&view, d.at)[2], ..*d });
+            // Glass is drawn over what is behind it, and lets light by.
+            let blend = d.blend || (lit && self.special.glass.contains(&d.object));
+            draws.push(Draw { depth: -math::point(&view, d.at)[2], blend, ..*d });
         }
         self.stages.mark("walk");
         // What lies beside the picture is not drawn; nor, in the editor's own
@@ -1715,6 +1843,13 @@ impl GameRenderer {
                     .then(a.depth.total_cmp(&b.depth))
             })
         });
+        // Those that look into the picture, in the order drawn.
+        let among = |objects: &HashSet<u32>| -> Vec<bool> {
+            draws.iter().map(|d| lit && objects.contains(&d.object)).collect()
+        };
+        let (glass, shiny) = (among(&self.special.glass), among(&self.special.shiny));
+        let split =
+            look.colour && (0..draws.len()).any(|i| draws[i].seen && (glass[i] || shiny[i]));
         let plain = match shading {
             Shading::Wire => 0,
             Shading::Xray => 4,
@@ -1749,6 +1884,7 @@ impl GameRenderer {
                     let like = first.group == d.group
                         && first.blend == d.blend
                         && first.skinned == d.skinned
+                        && glass[row.start as usize] == glass[i]
                         && first.morphed.is_none()
                         && d.morphed.is_none();
                     let between = i - row.end as usize;
@@ -1767,7 +1903,8 @@ impl GameRenderer {
             }
             out
         };
-        let cascade_bytes: Vec<&[u8]> = cascades.iter().map(bytemuck::bytes_of).collect();
+        let cascade_bytes: Vec<&[u8]> =
+            cascades.iter().chain(&spot_views[..spot_count]).map(bytemuck::bytes_of).collect();
         Self::upload(
             &self.device,
             &self.queue,
@@ -2075,7 +2212,10 @@ impl GameRenderer {
             wgpu::Color { r: l[0] as f64, g: l[1] as f64, b: l[2] as f64, a: 1.0 }
         });
         self.stages.mark("quads");
-        let target = self.target(w, h, look.editor);
+        let target = self.target(w, h, look.editor, split);
+        if split {
+            self.ready_screen(target, &look.eye);
+        }
         self.stages.ready(&self.device, &self.queue);
         let outline = look.outline.filter(|_| {
             look.colour && two_d.is_none() && shading != Shading::Wire && !look.chosen.is_empty()
@@ -2084,13 +2224,17 @@ impl GameRenderer {
             self.ready_outline(target, lead);
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        if shadows {
-            for c in 0..CASCADES {
+        if shadows || spot_count > 0 {
+            for layer in 0..=CASCADES {
+                let spot = layer == CASCADES;
+                if (spot && spot_count == 0) || (!spot && !shadows) {
+                    continue;
+                }
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("sun cascade"),
+                    label: Some(if spot { "spot atlas" } else { "sun cascade" }),
                     color_attachments: &[],
                     depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &self.shadow_layers[c],
+                        view: &self.shadow_layers[layer],
                         depth_ops: Some(wgpu::Operations {
                             load: wgpu::LoadOp::Clear(1.0),
                             store: wgpu::StoreOp::Store,
@@ -2100,36 +2244,69 @@ impl GameRenderer {
                     timestamp_writes: self.stages.pass("shadows"),
                     ..Default::default()
                 });
-                pass.set_bind_group(
-                    0,
-                    &self.cascade_views.group,
-                    &[(c as u64 * self.cascade_views.stride) as u32],
-                );
-                let sides = math::sides(&cascades[c]);
-                let near = |d: &Draw| {
-                    d.round.is_none_or(|(at, radius)| {
-                        sides.iter().all(|s| math::dot([s[0], s[1], s[2]], at) + s[3] > -radius)
-                    })
-                };
-                let cast = |i: usize| draws[i].shadow && !draws[i].blend && near(&draws[i]);
-                pass.set_bind_group(1, &self.objects_group, &[]);
-                for row in rows(&cast, 6) {
-                    let d = &draws[row.start as usize];
-                    let g = &groups[d.group];
-                    let Some(part) = self.part_of(g.model.as_deref(), g.primitive, g.part) else {
-                        continue;
+                let views = if spot { &spot_views[..spot_count] } else { &cascades[layer..=layer] };
+                for (tile, matrix) in views.iter().enumerate() {
+                    if spot {
+                        let side = SHADOW_SIZE / tiles;
+                        let x = tile as u32 % tiles * side;
+                        let y = tile as u32 / tiles * side;
+                        pass.set_viewport(x as f32, y as f32, side as f32, side as f32, 0., 1.);
+                        pass.set_scissor_rect(x, y, side, side);
+                    }
+                    let c = layer + tile;
+                    pass.set_bind_group(
+                        0,
+                        &self.cascade_views.group,
+                        &[(c as u64 * self.cascade_views.stride) as u32],
+                    );
+                    let sides = math::sides(matrix);
+                    let near = |d: &Draw| {
+                        d.round.is_none_or(|(at, radius)| {
+                            sides.iter().all(|s| math::dot([s[0], s[1], s[2]], at) + s[3] > -radius)
+                        })
                     };
-                    pass.set_pipeline(&self.pipelines(d.skinned).depth);
-                    self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
-                    pass.draw_indexed(0..part.count, 0, row);
+                    let cast = |i: usize| draws[i].shadow && !draws[i].blend && near(&draws[i]);
+                    pass.set_bind_group(1, &self.objects_group, &[]);
+                    for row in rows(&cast, 6) {
+                        let d = &draws[row.start as usize];
+                        let g = &groups[d.group];
+                        let Some(part) = self.part_of(g.model.as_deref(), g.primitive, g.part)
+                        else {
+                            continue;
+                        };
+                        pass.set_pipeline(&self.pipelines(d.skinned).depth);
+                        self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
+                        pass.draw_indexed(0..part.count, 0, row);
+                    }
                 }
             }
         }
         let t = &self.targets[target];
         let ids = t.pick.as_ref().filter(|_| picking);
         let studio = self.studio.as_ref();
-        let colour = look.colour.then_some(None);
-        for pick in colour.into_iter().chain(ids.map(Some)) {
+        // The picture in one go, or what is solid first and then, over it,
+        // what looks into that.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Go {
+            Whole,
+            Under,
+            Over,
+        }
+        let goes: &[Go] = match (look.colour, split) {
+            (false, _) => &[],
+            (true, false) => &[Go::Whole],
+            (true, true) => &[Go::Under, Go::Over],
+        };
+        let colour = goes.iter().map(|go| (None, *go));
+        for (pick, go) in colour.chain(ids.map(|p| (Some(p), Go::Whole))) {
+            let mut into_picture = None;
+            if go == Go::Over
+                && let (Some(with), Some(screen)) = (&self.screens, &t.screen)
+            {
+                with.capture(&mut encoder, screen, &mut self.stages);
+                let grid = baked.as_ref().and_then(|f| self.grids.get(f)?.as_ref());
+                into_picture = self.screen_group(t, grid).map(|group| (with, group));
+            }
             let resolve = t.resolve.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("game frame"),
@@ -2138,12 +2315,16 @@ impl GameRenderer {
                     resolve_target: pick.is_none().then_some(&resolve),
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(if pick.is_some() {
-                            wgpu::Color::TRANSPARENT
+                        load: if go == Go::Over {
+                            wgpu::LoadOp::Load
                         } else {
-                            clear.unwrap_or(wgpu::Color::BLACK)
-                        }),
-                        store: if pick.is_some() {
+                            wgpu::LoadOp::Clear(if pick.is_some() {
+                                wgpu::Color::TRANSPARENT
+                            } else {
+                                clear.unwrap_or(wgpu::Color::BLACK)
+                            })
+                        },
+                        store: if pick.is_some() || go == Go::Under {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2153,8 +2334,12 @@ impl GameRenderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: pick.map_or(&t.depth, |p| &p.depth),
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: if pick.is_some() || outline.is_some() {
+                        load: if go == Go::Over {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(1.0)
+                        },
+                        store: if pick.is_some() || outline.is_some() || go == Go::Under {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2162,7 +2347,11 @@ impl GameRenderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: self.stages.pass(if pick.is_some() { "ids" } else { "picture" }),
+                timestamp_writes: self.stages.pass(match (pick.is_some(), go) {
+                    (true, _) => "ids",
+                    (_, Go::Over) => "shiny and glass",
+                    _ => "picture",
+                }),
                 ..Default::default()
             });
             if two_d.is_none() {
@@ -2174,7 +2363,10 @@ impl GameRenderer {
                 // Without depths the grid can only lie behind.
                 let behind = flat || matches!(shading, Shading::Wire | Shading::Xray);
                 let mut ground = studio.filter(|_| pick.is_none() && look.state.grid);
-                if pick.is_none() {
+                if go == Go::Over && behind {
+                    ground = None;
+                }
+                if pick.is_none() && go != Go::Over {
                     whole(
                         &mut pass,
                         match studio {
@@ -2188,6 +2380,9 @@ impl GameRenderer {
                 }
                 let grid = baked.as_ref().and_then(|f| self.grids.get(f)?.as_ref());
                 let grid_group = grid.map_or(&self.no_grid, |g| &g.group);
+                if go == Go::Under {
+                    ground = None;
+                }
                 let surfaces = pick.is_some() || shading != Shading::Wire;
                 // Groups 0 and 3 are the same for every mesh; the rest is set
                 // when it changes.
@@ -2195,7 +2390,18 @@ impl GameRenderer {
                 pass.set_bind_group(1, &self.objects_group, &[]);
                 pass.set_bind_group(3, grid_group, &[]);
                 let (mut piped, mut mapped) = (None, None);
-                for row in rows(&|i| surfaces && draws[i].seen, 0) {
+                // Group 3 is the one with the picture in it.
+                let mut looking = false;
+                let wanted = |i: usize| {
+                    surfaces
+                        && draws[i].seen
+                        && match go {
+                            Go::Whole => true,
+                            Go::Under => !draws[i].blend,
+                            Go::Over => draws[i].blend || shiny[i],
+                        }
+                };
+                for row in rows(&wanted, 0) {
                     let d = &draws[row.start as usize];
                     let g = &groups[d.group];
                     if d.blend
@@ -2209,6 +2415,12 @@ impl GameRenderer {
                     };
                     let with = self.pipelines(d.skinned);
                     let shaded = studio.map(|s| if d.skinned { &s.skinned } else { &s.still });
+                    let first = row.start as usize;
+                    let into = into_picture.as_ref().filter(|_| glass[first] || !d.blend);
+                    if into.is_some() != looking {
+                        looking = into.is_some();
+                        pass.set_bind_group(3, into.map_or(grid_group, |(_, group)| group), &[]);
+                    }
                     let pipeline: &wgpu::RenderPipeline = match (pick.is_some(), shaded, shading) {
                         (true, ..) if d.blend => &with.pick_blend,
                         (true, ..) => &with.pick,
@@ -2219,6 +2431,8 @@ impl GameRenderer {
                         _ if d.blend => &with.blend,
                         _ => &with.mesh,
                     };
+                    let pipeline =
+                        into.map_or(pipeline, |(with, _)| with.pipeline(d.skinned, glass[first]));
                     if piped.replace(pipeline) != Some(pipeline) {
                         pass.set_pipeline(pipeline);
                     }
@@ -2232,7 +2446,11 @@ impl GameRenderer {
                 if let Some(s) = ground.take() {
                     whole(&mut pass, &s.grid);
                 }
-                let edges = wires && (pick.is_none() || shading == Shading::Wire);
+                let edges =
+                    wires && go != Go::Under && (pick.is_none() || shading == Shading::Wire);
+                if looking && edges {
+                    pass.set_bind_group(3, grid_group, &[]);
+                }
                 let through = matches!(shading, Shading::Wire | Shading::Xray);
                 if edges {
                     pass.set_bind_group(2, &self.no_maps, &[]);
@@ -2260,7 +2478,7 @@ impl GameRenderer {
                     }
                 }
             }
-            if let Some(vb) = &quad_vb {
+            if let Some(vb) = quad_vb.as_ref().filter(|_| go != Go::Under) {
                 pass.set_vertex_buffer(0, vb.slice(..));
                 let group = |tex: &Tex| -> &wgpu::BindGroup {
                     match tex {

@@ -146,6 +146,7 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
 }
 
 pub use history::LayoutPreset;
+pub(crate) use message_actions::earlier_page;
 pub use panel_layout::Arrangement;
 pub use panels::PanelKey;
 pub use sidebar_collapsed::SidebarMode;
@@ -491,9 +492,9 @@ pub struct Workspace {
     user_worktrees: user_worktrees::UserWorktrees,
     /// Chat worktree folders deleted or moved outside Bhippi, and the question.
     missing: user_worktrees::MissingState,
-    /// Archived chats that still own a worktree.
-    archived_worktrees: Vec<Chat>,
-    /// Projects whose "Archived with worktrees" list is open.
+    /// Archived chats, newest first (listed under their project's chats).
+    archived: Vec<Chat>,
+    /// Projects whose "Archived" list is open.
     archived_open: HashSet<String>,
     /// Chats whose last turn ended while the user was looking elsewhere
     /// (their dot is green until they are opened).
@@ -694,7 +695,7 @@ impl Workspace {
             remove_worktree: None,
             user_worktrees: Default::default(),
             missing: Default::default(),
-            archived_worktrees: Vec::new(),
+            archived: Vec::new(),
             archived_open: HashSet::new(),
             unseen: HashSet::new(),
             folds: HashMap::new(),
@@ -1062,7 +1063,7 @@ impl Workspace {
         self.apply_saved_order();
         self.note_new_chats(std::time::Instant::now());
         self.load_avatars();
-        self.load_archived_worktrees();
+        self.load_archived();
         self.refresh_panel_branch(cx);
         let was_focused = self.focused_chat_id();
         let chats = &self.chats;
@@ -1134,7 +1135,7 @@ impl Workspace {
     /// A new live view for the chat, loaded with its saved history.
     fn new_pane(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Pane {
         // With their times: turns show how long they took, and time dividers.
-        let events = self.with_store(|store| store.list_events_timed(chat_id)).unwrap_or_default();
+        let events = self.conversation_events(chat_id);
         let loaded_seq = self.with_store(|store| store.last_event_seq(chat_id)).unwrap_or(0);
         let checkpoints = self.core.checkpoints().is_some();
         let view = cx.new(|cx| {
@@ -1554,6 +1555,7 @@ impl Workspace {
     }
 
     /// Saves a chat's agent, model, effort or mode; the next message uses them.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn choose(
         &mut self,
         chat_id: &str,
@@ -1561,6 +1563,7 @@ impl Workspace {
         model: Option<Option<String>>,
         effort: Option<Option<String>>,
         mode: Option<PermissionMode>,
+        account: Option<&str>,
         cx: &mut Context<Self>,
     ) {
         let Some(chat) = self.chats.iter().find(|c| c.id == chat_id).cloned() else { return };
@@ -1592,6 +1595,10 @@ impl Workspace {
             chat.model = model;
             chat.effort = effort;
             chat.mode = mode;
+        }
+        // The picked account first: the move below looks for one to run on.
+        if saved.is_some() {
+            self.pin_account(chat_id, account);
         }
         // The core moves the chat over now: the old agent's CLI stops and a
         // new agent's starts in the background, so the next message is quick.
@@ -1802,6 +1809,8 @@ impl Workspace {
         true
     }
 
+    /// Takes a project off the list. Nothing is deleted: adding its folder
+    /// again brings it back with every chat.
     pub fn remove_project(
         &mut self,
         project_id: &str,
@@ -1811,7 +1820,7 @@ impl Workspace {
         for chat in self.chats.iter().filter(|c| c.project_id == project_id) {
             self.core.close_chat(&chat.id);
         }
-        self.with_store(|store| store.remove_project(project_id));
+        self.with_store(|store| store.put_project_away(project_id));
         self.confirm_remove = None;
         self.reload(window, cx);
     }
@@ -1971,9 +1980,9 @@ impl Workspace {
                     Some(model.clone()),
                     Some(effort.clone()),
                     None,
+                    account.as_deref(),
                     cx,
                 );
-                self.pin_account(chat_id, account.as_deref());
                 self.push_composer_state(cx);
             }
             ChatViewEvent::ToggleFavoriteModel { agent_id, model_id } => {
@@ -1986,7 +1995,7 @@ impl Workspace {
                     self.confirm_bypass = Some(chat_id.to_string());
                     self.push_composer_state(cx);
                 } else {
-                    self.choose(chat_id, None, None, None, Some(*mode), cx);
+                    self.choose(chat_id, None, None, None, Some(*mode), None, cx);
                 }
             }
             ChatViewEvent::OpenProviderSetup { agent_id } => {
@@ -2033,6 +2042,7 @@ impl Workspace {
             ChatViewEvent::Command { command, args } => {
                 self.run_chat_command(chat_id, *command, args, window, cx);
             }
+            ChatViewEvent::ShowEarlier => self.show_earlier(chat_id, cx),
             // Rewind, edit, retry, fork and their previews: `message_actions`.
             ChatViewEvent::Rewind { .. }
             | ChatViewEvent::PreviewCode { .. }
@@ -2454,6 +2464,7 @@ impl Workspace {
                                                 None,
                                                 None,
                                                 Some(PermissionMode::FullAuto),
+                                                None,
                                                 cx,
                                             );
                                             cx.notify();
@@ -2476,7 +2487,8 @@ impl Workspace {
             .map(|c| c.id.clone())
             .collect();
         for chat_id in missing {
-            let events = self.with_store(|store| store.list_events(&chat_id)).unwrap_or_default();
+            let events =
+                self.with_store(|store| store.recent_events(&chat_id, 200)).unwrap_or_default();
             let last_line = events.iter().rev().find_map(activity_line);
             self.activity.insert(chat_id, Activity { last_line });
         }

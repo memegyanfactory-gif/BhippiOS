@@ -69,7 +69,7 @@ fn scene_3d() -> World {
             e,
             MeshRenderer {
                 primitive: Some(p),
-                surface: Surface { color, metallic: metal, roughness: rough, emissive: [0.0; 3] },
+                surface: Surface { color, metallic: metal, roughness: rough, ..Default::default() },
                 ..Default::default()
             },
         );

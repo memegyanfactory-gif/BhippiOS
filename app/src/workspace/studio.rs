@@ -127,6 +127,10 @@ pub struct StudioView {
     live: Option<Deform>,
     settling: VecDeque<Deform>,
     marks: Arc<Marks>,
+    rig_open: bool,
+    bone_index: usize,
+    bone_name: Entity<TextInput>,
+    joint_start: Option<[f32; 3]>,
     renderer: Arc<Mutex<Renderer>>,
 
     chosen: Chosen,
@@ -255,6 +259,10 @@ impl StudioView {
             live: None,
             settling: VecDeque::new(),
             marks: Arc::default(),
+            rig_open: false,
+            bone_index: 0,
+            bone_name: line_input("Bone name", cx),
+            joint_start: None,
             renderer: Arc::default(),
             chosen: Chosen::default(),
             mode: Mode::Object,
@@ -324,6 +332,9 @@ impl StudioView {
 
     /// Opens another asset, or a new one.
     pub fn open(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.bone_index = 0;
+        self.joint_start = None;
+        self.bone_name.update(cx, |input, cx| input.clear(cx));
         self.menu = None;
         self.error = None;
         self.press = None;
@@ -380,6 +391,19 @@ impl StudioView {
                     s.run(true, &[fill("clay", FILLS[0].1, FILLS[0].2)])?;
                     s.run(true, &["material_apply name=painted_metal_worn".into()])?;
                 }
+                if !paint
+                    && std::env::var("BHIPPI_STUDIO_DEMO").as_deref() == Ok("rig")
+                    && s.model()?.is_some_and(|m| m.mesh().rig.bones().is_empty())
+                {
+                    s.run(
+                        false,
+                        &[
+                            "bone index=0 label=Base parent=0 head=[0,0,0] tail=[0,0,0.5]".into(),
+                            "bone index=1 label=Spine parent=1 head=[0,0,0.5] tail=[0,0,1]".into(),
+                            "bind_weights".into(),
+                        ],
+                    )?;
+                }
                 Ok(())
             },
             move |this, done, cx| {
@@ -405,6 +429,10 @@ impl StudioView {
     fn demo_state(&mut self, what: &str, cx: &mut Context<Self>) {
         let Some((area, _)) = self.area.get() else { return };
         let menu = match what {
+            "rig" => {
+                self.bone_index = 1;
+                return self.rig_action("rig-toggle", cx);
+            }
             "" => return,
             "create" => {
                 self.put(Chosen::default());
@@ -488,6 +516,10 @@ impl StudioView {
                 }
                 let result = result.map_err(|e| this.error = Some(e.message)).ok();
                 done(this, result, cx);
+                if let Some(model) = &this.model {
+                    this.bone_index =
+                        this.bone_index.min(model.mesh().rig.bones().len().saturating_sub(1));
+                }
                 if let Some(m) = &this.model {
                     this.chosen.keep(m.mesh());
                 }
@@ -1329,6 +1361,37 @@ mod tests {
             s.run(true, &[format!("material_apply name={name} as={name}")]).unwrap();
         }
         assert_eq!(s.facts().unwrap().layers.len(), FILLS.len() + MATERIALS.len());
+    }
+
+    #[test]
+    fn rig_selection_reopens_and_undoes_as_one_stroke() {
+        let root = dir("rig-stroke");
+        let s = Studio::open(&root.0, "block").unwrap();
+        s.add("cube").unwrap();
+        let selection = Chosen::one(Kind::Vertex, [0, 1]);
+        s.run(
+            false,
+            &[
+                "bone index=0 label=Base parent=0 head=[0,0,0] tail=[0,0,0.5]".into(),
+                "bone index=1 label=Spine parent=1 head=[0,0,0.5] tail=[0,0,1]".into(),
+                "bind_weights".into(),
+            ],
+        )
+        .unwrap();
+        let rest = s.model().unwrap().unwrap();
+        let line = format!(
+            "weight_paint vertices={} index=1 delta=0.25",
+            studio::listed(&selection.vertices)
+        );
+        let kept = s.model_edit(0, &[line], &selection, After::Same).unwrap();
+        assert_eq!(kept.vertices, selection.vertices);
+        let reopened = Studio::open(&root.0, "block").unwrap();
+        let painted = reopened.model().unwrap().unwrap();
+        assert_ne!(rest.mesh().rig, painted.mesh().rig);
+        let redo = reopened.undo(false).unwrap();
+        assert_eq!(reopened.model().unwrap().unwrap().mesh().rig, rest.mesh().rig);
+        reopened.run(false, &redo).unwrap();
+        assert_eq!(reopened.model().unwrap().unwrap().mesh().rig, painted.mesh().rig);
     }
 
     #[test]

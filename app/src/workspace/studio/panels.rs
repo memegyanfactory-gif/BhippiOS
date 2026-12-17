@@ -105,6 +105,12 @@ impl StudioView {
                         .child(self.layers(theme, cx)),
                 )
             })
+            .when(self.rig_open && !self.paint, |d| {
+                let top = if wide { SPACE_SM } else { SPACE_SM * 2. + BAR };
+                d.child(
+                    own_presses(self.rig_panel(theme, cx)).absolute().left(px(50.)).top(px(top)),
+                )
+            })
             .children(self.notes(wide, theme))
             .child(self.facts_chip(theme, cx))
             .child(self.low(wide, theme, cx));
@@ -331,6 +337,11 @@ impl StudioView {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_tool(tool, cx))),
             );
         }
+        column = column.child(
+            button("rig-toggle", Icon::Bone, self.rig_open, theme)
+                .tooltip(tooltip("Skeleton and vertex weights"))
+                .on_click(cx.listener(|this, _, _, cx| this.rig_action("rig-toggle", cx))),
+        );
         let clear = self.views[self.active].is_clear();
         column.child(div().w(px(18.)).h(px(1.)).my(px(3.)).bg(theme.border)).child(
             button("through", Icon::SeeThrough, self.goes_through(self.active), theme)
@@ -343,6 +354,256 @@ impl StudioView {
                 }))
                 .on_click(cx.listener(|this, _, _, cx| this.act("through", cx))),
         )
+    }
+
+    fn rig_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let bones = self.model.as_ref().map_or(&[][..], |m| m.mesh().rig.bones());
+        let btn = |id: &'static str, glyph, tip: &'static str| {
+            button(id, glyph, id == "rig-start" && self.joint_start.is_some(), theme)
+                .tooltip(tooltip(tip))
+                .on_click(cx.listener(move |this, _, _, cx| this.rig_action(id, cx)))
+        };
+        let label = |text: &'static str| {
+            div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(text)
+        };
+        let name = bones.get(self.bone_index).map_or("New skeleton", |b| b.name.as_str());
+        card(theme)
+            .w(px(202.))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .p(px(SPACE_SM))
+            .child(
+                row()
+                    .child(btn("rig-prev", Icon::ChevronLeft, "Previous bone"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(TEXT_UI))
+                            .text_color(theme.text)
+                            .child(name.to_owned()),
+                    )
+                    .child(btn("rig-next", Icon::ChevronRight, "Next bone")),
+            )
+            .child(
+                row()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(TEXT_UI))
+                            .child(self.bone_name.clone()),
+                    )
+                    .child(btn("rig-name", Icon::Pencil, "Rename the selected bone")),
+            )
+            .child(label(if self.joint_start.is_some() {
+                "Select end, then press +"
+            } else if bones.is_empty() {
+                "Select a start point"
+            } else {
+                "Skeleton"
+            }))
+            .child(
+                row()
+                    .child(btn(
+                        "rig-start",
+                        Icon::PickVertex,
+                        "Set start at selection center · click again to clear",
+                    ))
+                    .child(btn(
+                        "rig-add",
+                        Icon::Plus,
+                        "Add bone to selection center from start or current tip · clears weights",
+                    ))
+                    .child(btn(
+                        "rig-head",
+                        Icon::ArrowDown,
+                        "Move bone start to selection center · clears weights",
+                    ))
+                    .child(btn(
+                        "rig-tail",
+                        Icon::ArrowUp,
+                        "Move bone tip to selection center · clears weights",
+                    ))
+                    .child(btn(
+                        "rig-reflect",
+                        Icon::Mirror,
+                        "Mirror bone across X · clears weights",
+                    )),
+            )
+            .child(div().h(px(1.)).bg(theme.border))
+            .child(label("Vertex weights"))
+            .child(
+                row()
+                    .child(btn(
+                        "rig-bind",
+                        Icon::SnapMagnet,
+                        "Bind automatic weights · replaces painted weights",
+                    ))
+                    .child(btn(
+                        "rig-paint",
+                        Icon::Bucket,
+                        "Add 25% influence to selected vertices, then normalize",
+                    ))
+                    .child(btn(
+                        "rig-erase",
+                        Icon::Eraser,
+                        "Subtract 25% influence from selected vertices, then normalize",
+                    ))
+                    .child(btn("rig-smooth", Icon::Smooth, "Smooth selected weights"))
+                    .child(btn("rig-mirror", Icon::Mirror, "Copy selected weights across X")),
+            )
+            .child(
+                row()
+                    .child(label("0"))
+                    .children(
+                        [0x2143c5, 0x467dc4, 0x83db80, 0xd98f46, 0xf63a20].map(|color| {
+                            div().flex_1().h(px(5.)).rounded_sm().bg(gpui::rgb(color))
+                        }),
+                    )
+                    .child(label("1")),
+            )
+    }
+
+    pub(super) fn rig_action(&mut self, id: &str, cx: &mut Context<Self>) {
+        if id == "rig-toggle" {
+            self.rig_open = !self.rig_open;
+            if self.rig_open {
+                self.set_tool(Tool::Select, cx);
+                self.set_kind(Mode::Vertex, cx);
+            } else {
+                self.remark(cx);
+            }
+            return;
+        }
+        if self.editing {
+            return self.say("Waiting for the previous edit", cx);
+        }
+        let Some(model) = &self.model else { return self.say("Add a mesh first", cx) };
+        let mesh = model.mesh();
+        let bones = mesh.rig.bones();
+        let n = bones.len();
+        let i = self.bone_index;
+        if matches!(id, "rig-prev" | "rig-next") && n > 0 {
+            self.bone_index = (i + if id == "rig-prev" { n - 1 } else { 1 }) % n;
+            self.bone_name.update(cx, |input, cx| input.clear(cx));
+            self.joint_start = None;
+            return self.remark(cx);
+        }
+        let point = self.pivot.map(studio::modelling);
+        if id == "rig-start" {
+            if self.joint_start.take().is_none() {
+                let Some(p) = point else { return self.say("Select vertices for the start", cx) };
+                self.joint_start = Some(p);
+            }
+            return cx.notify();
+        }
+        let name = self.bone_name.read(cx).text().trim().to_owned();
+        if !name.is_empty() && !name.chars().all(|c| c.is_alphanumeric() || "._-".contains(c)) {
+            return self.say("Use letters, digits, dots, underscores or hyphens", cx);
+        }
+        let mut lines = Vec::new();
+        let append = matches!(id, "rig-add" | "rig-reflect");
+        let label = if name.is_empty() {
+            (n + 1..)
+                .map(|k| format!("Bone_{k}"))
+                .find(|candidate| !bones.iter().any(|b| b.name == *candidate))
+                .unwrap()
+        } else {
+            name.clone()
+        };
+        let bone = bones.get(i);
+        if id == "rig-add" {
+            let Some(head) = self.joint_start.or_else(|| bone.map(|b| b.tail)) else {
+                return self.say("Set the start point first", cx);
+            };
+            let Some(tail) = point else { return self.say("Select vertices for the end", cx) };
+            let parent = if n == 0 { 0 } else { i + 1 };
+            lines.push(format!(
+                "bone index={n} label={label} parent={parent} head={head:?} tail={tail:?}"
+            ));
+        } else if let Some(b) = bone {
+            let parent = b.parent.map_or(0, |p| p + 1);
+            match id {
+                "rig-name" | "rig-head" | "rig-tail" => {
+                    let (mut head, mut tail, mut label) = (b.head, b.tail, b.name.clone());
+                    if id == "rig-name" {
+                        if name.is_empty() {
+                            return self.say("Enter a bone name", cx);
+                        }
+                        label = name;
+                    } else {
+                        let Some(p) = point else {
+                            return self.say("Select vertices to position the joint", cx);
+                        };
+                        if id == "rig-head" { head = p } else { tail = p }
+                    }
+                    lines.push(format!(
+                        "bone index={i} label={label} parent={parent} head={head:?} tail={tail:?}"
+                    ));
+                }
+                "rig-reflect" => {
+                    let reflect = |[x, y, z]: [f32; 3]| [-x, y, z];
+                    let parent = if let Some(p) = b.parent {
+                        let Some(j) = bones.iter().position(|other| {
+                            other.head == reflect(bones[p].head)
+                                && other.tail == reflect(bones[p].tail)
+                        }) else {
+                            return self.say("Mirror the parent bone first", cx);
+                        };
+                        j + 1
+                    } else {
+                        0
+                    };
+                    lines.push(format!("mirror_bone index={i} label={label} parent={parent}"));
+                }
+                "rig-bind" => lines.push("bind_weights".into()),
+                _ => {
+                    let points = self.chosen.in_mode(self.mode).points(mesh);
+                    if points.is_empty() {
+                        return self.say("Select vertices to paint", cx);
+                    }
+                    let vertices = studio::listed(&points);
+                    lines.push(match id {
+                        "rig-paint" => {
+                            format!("weight_paint vertices={vertices} index={i} delta=0.25")
+                        }
+                        "rig-erase" => {
+                            format!("weight_paint vertices={vertices} index={i} delta=-0.25")
+                        }
+                        "rig-smooth" => format!("weight_smooth vertices={vertices}"),
+                        "rig-mirror" => format!("weight_mirror vertices={vertices}"),
+                        _ => return,
+                    });
+                }
+            }
+        } else {
+            return self.say("Add a bone first", cx);
+        }
+        let chosen = self.chosen.clone();
+        let before = self.facts.model_steps;
+        let mode = self.mode;
+        self.dial = None;
+        let rename = id == "rig-name";
+        self.job(
+            move |s| s.model_edit(0, &lines, &chosen, After::Same),
+            move |this, done, cx| {
+                let Some(chosen) = done else { return };
+                let steps = this.facts.model_steps.saturating_sub(before);
+                this.past.push(Past { steps, chosen, mode });
+                this.future.clear();
+                if append {
+                    this.bone_index = n;
+                    this.joint_start = None;
+                }
+                if append || rename {
+                    this.bone_name.update(cx, |input, cx| input.clear(cx));
+                }
+            },
+            cx,
+        );
     }
 
     fn adder(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {

@@ -246,6 +246,19 @@ const net = {
   retry: 0,
   timer: null,
   polling: false,
+  watchdog: null,
+  probe() {
+    const ws=this.ws;
+    if (this.mode !== "ws" || !S.connected || document.hidden || !ws || ws.readyState !== 1 || this.watchdog) return;
+    this.watchdog=setTimeout(()=>{
+      this.watchdog=null;
+      if (this.ws!==ws || document.hidden || !S.token) return;
+      setConnected(false);
+      ws.close();
+      this.openWs();
+    },6000);
+    this.send({t:"ping"});
+  },
   /// Packed messages are unpacked one after the other, so order is kept.
   chain: null,
 
@@ -279,10 +292,17 @@ const net = {
       // What is on screen is asked for in the same breath.
       for (const m of [...screenAsks(), ...this.queue.splice(0)]) ws.send(JSON.stringify(m));
     };
-    ws.onmessage = (e) => this.take(e.data);
+    ws.onmessage = (e) => {
+      if (this.ws!==ws) return;
+      clearTimeout(this.watchdog);
+      this.watchdog=null;
+      this.take(e.data);
+    };
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      clearTimeout(this.watchdog);
+      this.watchdog=null;
       setConnected(false);
       if (!opened) return this.failWs();
       this.later(() => this.openWs());
@@ -353,7 +373,7 @@ const net = {
   },
 
   send(msg) {
-    const fleeting = ["move", "scroll", "voice_chunk", "view", "view_ack", "view_size", "unsubscribe"].includes(msg.t);
+    const fleeting = ["move", "scroll", "voice_chunk", "view", "view_ack", "view_size", "unsubscribe", "hidden", "ping"].includes(msg.t);
     if (this.mode === "ws") {
       if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(msg));
       else if (!fleeting && !SCREEN_ASKS.has(msg.t)) this.queue.push(msg);
@@ -366,7 +386,10 @@ const net = {
       queueMicrotask(() => {
         const batch = this.queue.splice(0);
         this.flushing = false;
-        if (batch.length) this.sync(batch).catch(() => {});
+        if (batch.length) this.sync(batch).catch(() => {
+          for (const m of batch) if (m.t === "send") delivery(m.chat,m.request,"unknown");
+          if (batch.some(m => m.t === "send") && S.connected && S.token) askScreen();
+        });
       });
     }
   },
@@ -392,19 +415,25 @@ function screenAsks() {
 }
 const askScreen = () => screenAsks().forEach((m) => net.send(m));
 
-setInterval(() => {
-  if (net.mode === "ws" && S.connected) net.send({ t: "ping" });
-}, 15000);
+setInterval(() => net.probe(), 15000);
 
 function setConnected(on) {
   if (S.connected === on) return;
   S.connected = on;
+  if (!on) {
+    for (const [id,pending] of outbox) for (const w of pending)
+      if (!w.accepted && !w.failed) delivery(id,w.request,"unknown");
+  }
   if (on) net.retry = 0;
   renderBanner();
   renderHeader();
 }
 
 function forget(reason) {
+  for (const pending of outbox.values()) for (const w of pending) clearTimeout(w.timer);
+  outbox.clear();
+  drafts.clear();
+  net.queue.length=0;
   S.token = null;
   store.del("token");
   if (net.ws) net.ws.close();
@@ -518,9 +547,12 @@ function onMessage(m) {
     case "audio":
       voice.playWav(m.wav);
       break;
+    case "sent":
+      delivery(m.chat,m.request,"accepted");
+      break;
     case "error":
       toast(m.msg, 3600);
-      if (m.of === "send" && chatView && chatView.id === m.chat) chatView.notSent();
+      if (m.of === "send") delivery(m.chat,m.request,"rejected");
       if (m.of === "picker") picker.failed(m.chat);
       break;
     case "bye":
@@ -718,22 +750,27 @@ function renderProject() {
   if (!p) return void (v.innerHTML = loading);
   let page = v.querySelector(".project");
   if (!page) {
-    v.innerHTML = `<div class="page project"><div class="list"></div>
+    v.innerHTML = `<div class="page project"><label class="chat-search">${ICON.search}<input type="search" placeholder="Search chats" aria-label="Search chats"></label><div class="list"></div>
+      <div class="empty no-match" hidden>No matching chats</div>
       <div class="card empty none" hidden><div class="title">No chats</div>Start one on the PC or from the Orchestrator.</div></div>`;
     page = v.querySelector(".project");
+    page.querySelector("input").addEventListener("input",renderProject);
     page.addEventListener("click", (e) => {
       const row = e.target.closest("[data-chat]");
       if (row) go({ name: "chat", id: row.dataset.chat });
     });
   }
   const list = page.querySelector(".list");
-  keyed(list, p.chats, (c) => c.id, (c) => `<button class="row chat-row d${Math.min(c.depth, 3)}" data-chat="${esc(c.id)}">
+  const query=page.querySelector("input").value.trim().toLowerCase();
+  const visible=p.chats.filter(c=>!query || [c.name,c.agent,c.model,c.branch,c.line].join(" ").toLowerCase().includes(query));
+  keyed(list, visible, (c) => c.id, (c) => `<button class="row chat-row d${Math.min(c.depth, 3)}" data-chat="${esc(c.id)}">
       <span class="dot ${c.status}"></span>
-      <span class="main"><div class="name"><span class="ell">${esc(c.name)}</span>${c.branch ? `<span class="tag">${esc(c.branch)}</span>` : ""}</div>
+      <span class="main"><div class="name">${c.pinned ? '<svg aria-label="Pinned" viewBox="0 0 24 24"><path d="M8 3h8l-1 7 4 4H5l4-4zM12 14v7"/></svg>' : ""}<span class="ell">${esc(c.name)}</span>${c.branch ? `<span class="tag">${esc(c.branch)}</span>` : ""}</div>
       <div class="meta">${esc(c.line || (c.status === "idle" ? "Idle" : ""))}</div>
       <div class="agent">${esc(c.agent)}${c.model ? " · " + esc(c.model) : ""} · ${agoText(c.updated_at)}</div></span>
       ${ICON.chev}</button>`);
-  list.hidden = !p.chats.length;
+  list.hidden = !visible.length;
+  page.querySelector(".no-match").hidden=!p.chats.length || !!visible.length;
   page.querySelector(".none").hidden = !!p.chats.length;
 }
 

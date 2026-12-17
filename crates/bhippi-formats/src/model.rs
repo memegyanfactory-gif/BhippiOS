@@ -45,6 +45,10 @@ pub struct Material {
     pub normal_scale: f32,
     /// Times `emissive` (sRGB).
     pub emissive_texture: Option<usize>,
+    /// How much light goes through, 0–1 (glTF's KHR_materials_transmission).
+    pub transmission: f32,
+    /// Index of refraction (glTF's KHR_materials_ior).
+    pub ior: f32,
 }
 
 impl Material {
@@ -74,6 +78,8 @@ impl Default for Material {
             normal_texture: None,
             normal_scale: 1.0,
             emissive_texture: None,
+            transmission: 0.0,
+            ior: 1.5,
         }
     }
 }

@@ -485,6 +485,25 @@ impl StudioView {
         let mut marks = Marks::default();
         if let Some(model) = self.model.as_ref().filter(|_| !self.paint) {
             let slots = model.geometry.slots();
+            if self.rig_open {
+                let mesh = model.mesh();
+                let rig = &mesh.rig;
+                let up = |[x, y, z]: [f32; 3]| [x, z, -y];
+                for (i, b) in rig.bones().iter().enumerate() {
+                    marks.bones.push(([up(b.head), up(b.tail)], i == self.bone_index));
+                }
+                if mesh.vertices().any(|v| rig.weights(v).is_some_and(|r| !r.is_empty())) {
+                    marks.weights = vec![0.; slots[0]];
+                    for v in mesh.vertices() {
+                        if let Some(&(_, w)) = rig
+                            .weights(v)
+                            .and_then(|row| row.iter().find(|p| p.0 == self.bone_index))
+                        {
+                            marks.weights[v.index()] = w;
+                        }
+                    }
+                }
+            }
             let list = |n: usize, ids: &Ids| {
                 let mut out = vec![false; n];
                 ids.iter().for_each(|i| {

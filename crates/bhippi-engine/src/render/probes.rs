@@ -18,6 +18,9 @@
 //!
 //! The result does not depend on the number of threads.
 
+mod focus;
+use focus::Focus;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -30,6 +33,7 @@ use obvhs::triangle::Triangle;
 use serde::{Deserialize, Serialize};
 
 use super::components::{Light, LightKind, MeshRenderer, Sky};
+use super::film;
 use super::math::{self, V3, add, cross, dot, normalize, scale, sub};
 use crate::physics::{BodyKind, Character, RigidBody};
 use crate::world::{Entity, World};
@@ -325,8 +329,10 @@ impl Interface {
     }
 }
 
+#[derive(Clone)]
 struct Look {
     roughness: f32,
+    metallic: f32,
     rough_map: Option<Picture>,
     interface: Option<Interface>,
     color: [f32; 3],
@@ -335,15 +341,118 @@ struct Look {
     glow_map: Option<Picture>,
     /// A closed shape: its back is only seen from inside it.
     closed: bool,
+    // The rest is for film only.
+    /// How much of it is there; light passes the rest as if it were not.
+    alpha: f32,
+    transmission: f32,
+    ior: f32,
+    /// Casts shadows.
+    casts: bool,
 }
 
 impl Look {
+    /// Solid and matte.
+    fn plain(color: V3) -> Self {
+        Self {
+            roughness: 1.,
+            metallic: 0.,
+            rough_map: None,
+            interface: None,
+            color,
+            glow: [0.; 3],
+            color_map: None,
+            glow_map: None,
+            closed: false,
+            alpha: 1.,
+            transmission: 0.,
+            ior: 1.5,
+            casts: true,
+        }
+    }
+
+    /// Whether light gets past it at all.
+    fn blocks(&self) -> bool {
+        self.interface.is_some() || (self.alpha >= 0.999 && self.transmission <= 0.)
+    }
+
+    /// Solid glass that bends the light it casts on (see [`focus`]).
+    fn bends(&self) -> bool {
+        self.casts
+            && self.interface.is_none()
+            && self.closed
+            && self.transmission > 0.
+            && self.ior >= film::BENDS
+    }
+
+    /// Light that meets it from `behind` goes nowhere.
+    fn blocks_from_behind(&self, behind: bool) -> bool {
+        self.interface.is_some() || (behind && self.closed)
+    }
+
+    /// Left out of a scene: in film only when there is nothing of it, in a
+    /// bake (whose light goes straight) also when it is mostly see-through.
+    fn skipped(&self, film: bool) -> bool {
+        if film { self.alpha <= 0.001 } else { self.alpha < 0.999 || self.transmission >= 0.5 }
+    }
+
+    /// What it is made of at `uv`, seen from `inside` it or not.
+    fn skin(&self, uv: [f32; 2], inside: bool) -> film::Skin {
+        let tex = self.color_map.as_ref().map_or([1.; 3], |m| m.at(uv));
+        let [_, rough, metal] = self.rough_map.as_ref().map_or([1.; 3], |m| m.raw(uv));
+        film::Skin {
+            color: [0, 1, 2].map(|c| (self.color[c] * tex[c]).clamp(0., 1.)),
+            metallic: self.metallic * metal,
+            rough: (self.roughness * rough).clamp(0.015, 1.),
+            transmission: self.transmission,
+            ior: self.ior,
+            solid: self.closed,
+            inside: inside && self.closed,
+        }
+    }
+
     fn sample_light(&self) -> bool {
         self.glow_map.is_none() && self.glow.iter().any(|&v| v > 0.)
     }
 }
 
+/// How many surfaces a camera path may pass on top of its bounces, so things
+/// behind glass are lit as well as those beside it.
+const PASSES: u32 = 12;
+
+/// A point a camera path scatters at, for the lights it can see.
+struct Stop {
+    /// Where shadow rays start, in front of the surface and behind it.
+    front: V3,
+    back: V3,
+    /// The side of the flat triangle that the path came from.
+    face: V3,
+    /// Inside a piece of glass.
+    inside: bool,
+    /// Light through solid glass is added by [`Focus`].
+    focused: bool,
+    /// The path goes on, and may run into the light by itself.
+    goes_on: bool,
+    /// The share of a light that surfaces before did not count yet, where
+    /// they saw it straight through this glass.
+    owed: V3,
+}
+
+/// What a shadow ray met on its way to a light.
+struct Clear {
+    /// What is left of the light.
+    left: V3,
+    /// It went through glass, straight on.
+    glass: bool,
+    /// Some of that glass bends light away from this straight line.
+    bent: bool,
+    /// It went through something that casts no shadow.
+    ghost: bool,
+}
+
 struct Lamp {
+    shadows: bool,
+    /// Its radius in metres.
+    size: f32,
     pos: V3,
     dir: V3,
     rgb: V3,
@@ -380,8 +489,22 @@ impl Lamp {
         )
     }
 
+    /// The tangent of half the angle it fills from `dist` away. The authored
+    /// cone and falloff stay those of its middle, so its size changes the
+    /// shadow and not the brightness.
+    fn slope(&self, dist: f32) -> f32 {
+        if dist > 0. { self.size.min(dist * 0.5) / dist } else { 0. }
+    }
+
+    /// How much of its light a spot sends along `dir`.
+    fn beam(&self, dir: V3) -> f32 {
+        let Some([outer, inner]) = self.cone else { return 1. };
+        let t = ((dot(dir, self.dir) - outer) / (inner - outer).max(1e-4)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
     /// (direction to the lamp, distance, light arriving at a face turned to it).
-    fn reach(&self, p: V3) -> Option<(V3, f32, V3)> {
+    fn reach(&self, p: V3, nearest: f32) -> Option<(V3, f32, V3)> {
         let to = sub(self.pos, p);
         let dist = dot(to, to).sqrt();
         if dist >= self.range {
@@ -389,12 +512,11 @@ impl Lamp {
         }
         let l = scale(to, 1.0 / dist.max(1e-4));
         let w = (1.0 - (dist / self.range).powi(4)).clamp(0.0, 1.0);
-        // Near the lamp one probe must not take it all: 0.5 m at least.
-        let mut att = w * w / (dist * dist).max(0.25);
-        if let Some([outer, inner]) = self.cone {
-            let cd = -dot(l, self.dir);
-            let t = ((cd - outer) / (inner - outer).max(1e-4)).clamp(0.0, 1.0);
-            att *= t * t * (3.0 - 2.0 * t);
+        // Near the lamp one probe must not take it all: `nearest` squared
+        // metres at least.
+        let mut att = w * w / (dist * dist).max(nearest);
+        if self.cone.is_some() {
+            att *= self.beam(scale(l, -1.));
         }
         (att > 0.0).then(|| (l, dist, scale(self.rgb, att)))
     }
@@ -456,7 +578,7 @@ fn floor_flux(scene: &Scene, config: FloorReceiver) -> Result<PhotonMap, BakeErr
         if id.is_multiple_of(4096) {
             bhippi_governor::breathe().map_err(|_| BakeError::Stopped)?;
         }
-        let (light, origin, normal) = scene.emitter_point(&mut rng);
+        let (light, origin, normal) = scene.emitter_point(rng.three());
         let mut power = scale(scene.looks[scene.look_of[light] as usize].glow, norm);
         let mut from = add(origin, scale(normal, 0.0001));
         let mut dir = cosine(normal, &mut rng);
@@ -500,6 +622,7 @@ struct FilmSky {
 
 struct Scene {
     film_sky: Option<FilmSky>,
+    focus: Option<Focus>,
     floor: Option<PhotonMap>,
     // Cumulative surface area, triangle index. Textured lights still use path hits.
     emitters: Vec<(f32, usize)>,
@@ -510,6 +633,9 @@ struct Scene {
     looks: Vec<Look>,
     bvh: Bvh2,
     sun: Option<(V3, V3)>,
+    sun_shadows: bool,
+    /// The tangent of half the angle the sun fills.
+    sun_size: f32,
     lamps: Vec<Lamp>,
     lights: Vec<u64>,
     lo: V3,
@@ -557,8 +683,19 @@ fn baked_light(world: &World, e: Entity, l: &Light, moving: &[String]) -> bool {
 
 impl Scene {
     fn new(world: &World, project: &Path, moving: &[String]) -> Result<Self, BakeError> {
+        Self::build(world, project, moving, false)
+    }
+
+    /// `film`: with see-through things, which a bake leaves out.
+    fn build(
+        world: &World,
+        project: &Path,
+        moving: &[String],
+        film: bool,
+    ) -> Result<Self, BakeError> {
         let mut s = Self {
             film_sky: None,
+            focus: None,
             floor: None,
             emitters: Vec::new(),
             tris: Vec::new(),
@@ -568,6 +705,8 @@ impl Scene {
             looks: Vec::new(),
             bvh: Bvh2::default(),
             sun: None,
+            sun_shadows: true,
+            sun_size: 0.,
             lamps: Vec::new(),
             lights: Vec::new(),
             lo: [f32::MAX; 3],
@@ -605,61 +744,55 @@ impl Scene {
                         color: [0, 1, 2].map(|c| mat.base_color[c] * tint[c]),
                         glow: mat.emissive,
                         roughness: mat.roughness,
+                        metallic: mat.metallic,
                         rough_map: picture(mat.metal_rough_texture),
                         color_map: picture(mat.base_color_texture),
                         glow_map: picture(mat.emissive_texture),
                         closed: false,
+                        alpha: if film && mat.transmission > 0. {
+                            1.
+                        } else {
+                            mat.base_color[3] * tint[3]
+                        },
+                        transmission: mat.transmission,
+                        ior: mat.ior.clamp(1., 3.),
+                        casts: mr.cast_shadows,
                     });
                 }
                 for mesh in &model.meshes {
-                    let mat = mesh.material.and_then(|i| model.materials.get(i));
-                    if mat.map_or(1.0, |m| m.base_color[3]) * tint[3] < 0.999 {
-                        continue;
-                    }
-                    let shut = closed(&mesh.positions, &mesh.indices);
                     let look = match mesh.material.filter(|i| *i < model.materials.len()) {
-                        Some(i) => {
-                            let l = &s.looks[first + i];
-                            Look {
-                                interface,
-                                color: l.color,
-                                glow: l.glow,
-                                roughness: l.roughness,
-                                rough_map: l.rough_map.clone(),
-                                color_map: l.color_map.clone(),
-                                glow_map: l.glow_map.clone(),
-                                closed: shut,
-                            }
-                        }
+                        Some(i) => s.looks[first + i].clone(),
                         None => Look {
                             interface,
-                            color: [0, 1, 2].map(|c| 0.8 * tint[c]),
-                            roughness: 1.,
-                            rough_map: None,
-                            glow: [0.0; 3],
-                            color_map: None,
-                            glow_map: None,
-                            closed: shut,
+                            alpha: tint[3],
+                            casts: mr.cast_shadows,
+                            ..Look::plain([0, 1, 2].map(|c| 0.8 * tint[c]))
                         },
                     };
+                    if look.skipped(film) {
+                        continue;
+                    }
+                    let look = Look { closed: closed(&mesh.positions, &mesh.indices), ..look };
                     s.push(&m, &mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices, look);
                 }
             } else if let Some(p) = mr.primitive {
                 let color = math::linear4(mr.surface.color);
-                if color[3] < 0.999 {
+                let look = Look {
+                    interface,
+                    glow: mr.surface.emissive,
+                    roughness: mr.surface.roughness,
+                    metallic: mr.surface.metallic,
+                    closed: !p.is_flat(),
+                    alpha: if film && mr.surface.transmission > 0. { 1. } else { color[3] },
+                    transmission: mr.surface.transmission,
+                    ior: mr.surface.ior,
+                    casts: mr.cast_shadows,
+                    ..Look::plain([color[0], color[1], color[2]])
+                };
+                if look.skipped(film) {
                     continue;
                 }
                 let shape = super::shapes::build(p);
-                let look = Look {
-                    interface,
-                    color: [color[0], color[1], color[2]],
-                    glow: mr.surface.emissive,
-                    roughness: mr.surface.roughness,
-                    rough_map: None,
-                    color_map: None,
-                    glow_map: None,
-                    closed: !p.is_flat(),
-                };
                 s.push(&m, &shape.positions, &shape.normals, &shape.uvs, &shape.indices, look);
             }
         }
@@ -671,10 +804,16 @@ impl Scene {
             let dir = normalize([-m[2][0], -m[2][1], -m[2][2]]);
             let rgb = scale(l.color, l.intensity);
             if l.kind == LightKind::Directional {
+                if s.sun.is_none() {
+                    s.sun_shadows = l.shadows;
+                    s.sun_size = l.radius();
+                }
                 s.sun = s.sun.or(Some((scale(dir, -1.0), rgb)));
             } else if baked_light(world, e, l, moving) {
                 let cos = |deg: f32| deg.to_radians().cos();
                 s.lamps.push(Lamp {
+                    shadows: l.shadows,
+                    size: l.radius(),
                     pos: [m[3][0], m[3][1], m[3][2]],
                     dir,
                     rgb,
@@ -734,17 +873,17 @@ impl Scene {
         self.emitters.last().map_or(0., |x| x.0)
     }
 
-    fn emitter_point(&self, rng: &mut Rng) -> (usize, V3, V3) {
+    fn emitter_point(&self, at: V3) -> (usize, V3, V3) {
         let area = self.area();
-        let pick = area * rng.next();
+        let pick = area * at[0];
         let i = self.emitters.partition_point(|x| x.0 < pick);
         let idx = self.emitters[i].1;
         let tri = &self.tris[idx];
         let a = tri.v0.to_array();
         let u = sub(tri.v1.to_array(), a);
         let v = sub(tri.v2.to_array(), a);
-        let r = rng.next().sqrt();
-        let t = rng.next();
+        let r = at[1].sqrt();
+        let t = at[2];
 
         (idx, add(a, add(scale(u, r * (1. - t)), scale(v, r * t))), normalize(cross(u, v)))
     }
@@ -756,7 +895,7 @@ impl Scene {
         if area <= 0. {
             return None;
         }
-        let (idx, point, normal) = self.emitter_point(rng);
+        let (idx, point, normal) = self.emitter_point(rng.three());
         let delta = sub(point, p);
         let d2 = dot(delta, delta);
         if d2 < 1e-10 {
@@ -775,6 +914,180 @@ impl Scene {
         Some((l, scale(light.glow, factor / (d2 + factor))))
     }
 
+    /// A glowing surface as light on `s`, weighed against the paths that run
+    /// into it by themselves (balance heuristic, as [`Self::area_light`]).
+    /// `at` picks the point on it.
+    fn glow_on(&self, stop: &Stop, s: &film::Surface, at: V3) -> V3 {
+        let area = self.area();
+        if area <= 0. {
+            return [0.; 3];
+        }
+        let (idx, point, normal) = self.emitter_point(at);
+        let delta = sub(point, stop.front);
+        let d2 = dot(delta, delta).max(1e-10);
+        let l = scale(delta, d2.sqrt().recip());
+        let light = &self.looks[self.look_of[idx] as usize];
+        let cos = -dot(normal, l);
+        if (light.closed && cos <= 0.) || cos.abs() < 1e-6 {
+            return [0.; 3];
+        }
+        let picked = d2 / (cos.abs() * area);
+        let rgb = scale(light.glow, light.alpha / picked);
+        self.light_on(stop, s, l, d2.sqrt() * 0.99999, rgb, picked, true)
+    }
+
+    /// Light of brightness `rgb` from `l` on `s`. `density`: how likely that
+    /// direction was picked, 0 when a path cannot find the light by itself.
+    #[allow(clippy::too_many_arguments)]
+    fn light_on(
+        &self,
+        stop: &Stop,
+        s: &film::Surface,
+        l: V3,
+        far: f32,
+        rgb: V3,
+        density: f32,
+        shadows: bool,
+    ) -> V3 {
+        let (soft, sharp, found) = s.parts(l);
+        if found <= 0. {
+            return [0.; 3];
+        }
+        let ahead = s.faces(l);
+        let mut sent = add(soft, sharp);
+        let mut weight = 1.;
+        if shadows {
+            let from = if ahead { stop.front } else { stop.back };
+            let Some(way) = self.clear(from, l, far) else { return [0.; 3] };
+            if way.glass {
+                // Highlights see the light where the glass bends it: their
+                // own path gets there.
+                sent = if way.bent && stop.focused { [0.; 3] } else { soft };
+            }
+            sent = [0, 1, 2].map(|c| sent[c] * way.left[c]);
+            let met = stop.goes_on && (dot(stop.face, l) > 0.) == ahead;
+            if met && density > 0. && !way.glass && !way.ghost {
+                weight = density / (density + found);
+            }
+        }
+        let owed = if stop.inside || !ahead { stop.owed } else { [1.; 3] };
+        [0, 1, 2].map(|c| sent[c] * rgb[c] * owed[c] * weight)
+    }
+
+    /// The sun and lamps on `s`, each from a point on its own surface.
+    /// `even`: the camera sample's number and its pixel's shift, so one
+    /// pixel's samples cover every light evenly; later bounces are random.
+    fn lamps_on(
+        &self,
+        stop: &Stop,
+        s: &film::Surface,
+        even: Option<(u32, V3)>,
+        rng: &mut Rng,
+    ) -> V3 {
+        let mut sum = [0.0f32; 3];
+        let mut light = 0u32;
+        let mut spot = |rng: &mut Rng| {
+            light += 1;
+            match even {
+                // Each light gets its own shift of the same even points.
+                Some((i, [x, y, _])) => film::even(i, film::even(light, [x, y])),
+                None => [rng.next(), rng.next()],
+            }
+        };
+        if let Some((axis, rgb)) = self.sun {
+            let size = self.sun_size;
+            let l = if size > 0. { disk_direction(axis, size, spot(rng)) } else { axis };
+            let density = disk_density(axis, size, l);
+            sum = add(sum, self.light_on(stop, s, l, f32::MAX, rgb, density, self.sun_shadows));
+        }
+        for lamp in &self.lamps {
+            let Some((axis, dist, rgb)) = lamp.reach(stop.front, 0.01) else { continue };
+            let size = lamp.slope(dist);
+            let l = if size > 0. { disk_direction(axis, size, spot(rng)) } else { axis };
+            let (far, density) = (dist / dot(l, axis).max(1e-5), disk_density(axis, size, l));
+            sum = add(sum, self.light_on(stop, s, l, far, rgb, density, lamp.shadows));
+        }
+        sum
+    }
+
+    /// What is left of a light `far` away in direction `dir`. Glass tints it
+    /// and lets it straight on, which is right for thin panes; for solid glass
+    /// [`Focus`] takes over where it can. None: nothing is left.
+    fn clear(&self, mut from: V3, dir: V3, mut far: f32) -> Option<Clear> {
+        let mut way = Clear { left: [1.; 3], glass: false, bent: false, ghost: false };
+        for _ in 0..64 {
+            let Some((tri, t)) = self.trace(from, dir, far) else { return Some(way) };
+            let look = &self.looks[self.look_of[tri] as usize];
+            if !look.casts {
+                way.ghost = true;
+            } else if look.blocks() {
+                return None;
+            } else if look.transmission > 0. {
+                let (wide, w) = self.place(tri, add(from, scale(dir, t)));
+                let cos = dot(normalize(wide), dir).abs();
+                let shade = look.skin(self.uv(tri, w), false).shade(cos);
+                way.left = [0, 1, 2].map(|c| way.left[c] * shade[c]);
+                way.glass = true;
+                way.bent |= look.bends();
+            } else {
+                way.left = scale(way.left, 1. - look.alpha);
+            }
+            if way.left.iter().all(|v| *v < 1e-4) {
+                return None;
+            }
+            let step = t + 1e-4 * (1. + t * 1e-2);
+            from = add(from, scale(dir, step));
+            far -= step;
+            if far <= 0. {
+                return Some(way);
+            }
+        }
+        None
+    }
+
+    /// A triangle's normal times twice its area, and how near `p` on it is to
+    /// each corner (the three add up to one).
+    fn place(&self, tri: usize, p: V3) -> (V3, V3) {
+        let t = &self.tris[tri];
+        let (a, b, c) = (t.v0.to_array(), t.v1.to_array(), t.v2.to_array());
+        let wide = cross(sub(b, a), sub(c, a));
+        let nn = dot(wide, wide).max(1e-30);
+        let w0 = dot(cross(sub(c, b), sub(p, b)), wide) / nn;
+        let w1 = dot(cross(sub(a, c), sub(p, c)), wide) / nn;
+        (wide, [w0, w1, 1.0 - w0 - w1])
+    }
+
+    fn uv(&self, tri: usize, w: V3) -> [f32; 2] {
+        let u = &self.uvs[tri];
+        [0, 1].map(|k| u[0][k] * w[0] + u[1][k] * w[1] + u[2][k] * w[2])
+    }
+
+    /// The sun and lamps a camera path ran into by itself between `run` and
+    /// `end` metres from where it last scattered. The other half of what
+    /// [`Self::light_on`] weighs.
+    fn ran_into(&self, start: V3, dir: V3, run: f32, end: f32, found: f32) -> V3 {
+        let mut sum = [0.; 3];
+        let mut add_light = |rgb: V3, density: f32| {
+            if density > 0. {
+                sum = add(sum, scale(rgb, density * found / (density + found)));
+            }
+        };
+        if let Some((axis, rgb)) = self.sun
+            && self.sun_shadows
+            && end == f32::MAX
+        {
+            add_light(rgb, disk_density(axis, self.sun_size, dir));
+        }
+        for lamp in self.lamps.iter().filter(|l| l.shadows) {
+            let Some((axis, dist, rgb)) = lamp.reach(start, 0.01) else { continue };
+            let far = dist / dot(dir, axis).max(1e-5);
+            if far > run && far <= end {
+                add_light(rgb, disk_density(axis, lamp.slope(dist), dir));
+            }
+        }
+        sum
+    }
+
     fn trace(&self, from: V3, dir: V3, far: f32) -> Option<(usize, f32)> {
         let mut hit = RayHit::none();
         let idx = &self.bvh.primitive_indices;
@@ -786,6 +1099,7 @@ impl Scene {
 
     /// Light coming from `dir` at `from`, and whether the ray met the inside
     /// of a closed shape first.
+    #[allow(clippy::too_many_arguments)]
     fn look(
         &self,
         mut from: V3,
@@ -794,26 +1108,53 @@ impl Scene {
         sky: &(impl Fn(V3) -> V3 + Sync),
         rng: &mut Rng,
         mut prev_pdf: f32,
+        even: Option<(u32, V3)>,
     ) -> (V3, bool) {
+        let film = self.film_sky.is_some();
         let (mut sum, mut through) = ([0.0f32; 3], [1.0f32; 3]);
+        // The roughest surface met so far: what follows it is no sharper, which
+        // keeps light through polished things from sparkling.
+        let mut dull = 0.0f32;
 
         let mut mapped = false;
         let mut specular_chain = false;
-        for bounce in 0..=bounces {
+
+        // Film only. How many surfaces were passed without using up a bounce.
+        let mut passes = 0;
+        // Where the path last scattered, how often it did, and how far it has
+        // come since (past things that are only partly there).
+        let (mut start, mut hops, mut run) = (from, 0u32, 0.0f32);
+        // Nothing but glass between the camera and here.
+        let mut looking = true;
+        // The share of lights the path runs into that is not counted yet:
+        // right from the last surface, and once it has gone through glass
+        // that surface already saw them through.
+        let (mut gain, mut owed) = ([1.0f32; 3], [1.0f32; 3]);
+        let most = if film { bounces + PASSES } else { bounces };
+        for step in 0..=most {
+            let bounce = step - passes;
+            if bounce > bounces {
+                break;
+            }
             let surface = self.trace(from, dir, f32::MAX);
-            if bounce == 0 && self.film_sky.as_ref().is_some_and(|s| s.distance > 0.) {
+            if film && prev_pdf > 0. {
+                let end = surface.map_or(f32::MAX, |s| run + s.1);
+                let lit = self.ran_into(start, dir, run, end, prev_pdf);
+                let lit = [0, 1, 2].map(|c| through[c] * gain[c] * lit[c]);
+                sum = add(sum, film::tame(lit, hops.saturating_sub(1), dull));
+            }
+            if step == 0 && self.film_sky.as_ref().is_some_and(|s| s.distance > 0.) {
                 for lamp in &self.lamps {
                     sum = add(sum, lamp.shaft(from, dir, surface.map_or(f32::MAX, |s| s.1)));
                 }
             }
             let Some((tri, t)) = surface else {
                 let mut s = sky(dir);
-                if bounce == 0
-                    && let Some(air) = &self.film_sky
-                {
+                if looking && let Some(air) = &self.film_sky {
                     if let Some(bg) = air.background {
                         s = bg;
                     } else if air.disc
+                        && hops == 0
                         && let Some((sun, light)) = self.sun
                     {
                         let d = dot(dir, sun).clamp(0., 1.);
@@ -824,10 +1165,11 @@ impl Scene {
                         );
                     }
                 }
-                sum = [0, 1, 2].map(|c| sum[c] + through[c] * s[c]);
+                let s = [0, 1, 2].map(|c| through[c] * s[c]);
+                sum = add(sum, if film { film::tame(s, hops, dull) } else { s });
                 break;
             };
-            if bounce == 0
+            if step == 0
                 && let Some(air) = &self.film_sky
                 && air.distance > 0.
             {
@@ -837,39 +1179,50 @@ impl Scene {
                 through = scale(through, trans);
             }
             let look = &self.looks[self.look_of[tri] as usize];
-            let (a, b, c) = {
-                let t = &self.tris[tri];
-                (t.v0.to_array(), t.v1.to_array(), t.v2.to_array())
-            };
-            let wide = cross(sub(b, a), sub(c, a));
+            let hit = add(from, scale(dir, t));
+            let (wide, place) = self.place(tri, hit);
             let mut n = normalize(wide);
             let exiting = dot(n, dir) > 0.;
             if exiting {
-                if look.closed && !matches!(look.interface, Some(Interface::Dielectric(_))) {
+                let see_through = matches!(look.interface, Some(Interface::Dielectric(_)))
+                    || (film && !look.blocks());
+                if look.closed && !see_through {
                     return (sum, bounce == 0);
                 }
                 n = scale(n, -1.0);
             }
-            let hit = add(from, scale(dir, t));
+            if film && look.alpha < 0.999 && rng.next() >= look.alpha {
+                let on = t + 1e-4 * (1. + t * 1e-2);
+                from = add(from, scale(dir, on));
+                run += on;
+                passes += u32::from(passes < PASSES);
+                continue;
+            }
             let geometric = n;
-            let uv = {
-                let nn = dot(wide, wide).max(1e-30);
-                let w0 = dot(cross(sub(c, b), sub(hit, b)), wide) / nn;
-                let w1 = dot(cross(sub(a, c), sub(hit, c)), wide) / nn;
-                if self.film_sky.is_some() && look.interface.is_none() {
-                    let [na, nb, nc] = self.normals[tri];
-                    let mut smooth =
-                        normalize(add(add(scale(na, w0), scale(nb, w1)), scale(nc, 1. - w0 - w1)));
-                    if dot(smooth, n) < 0. {
-                        smooth = scale(smooth, -1.);
-                    }
-                    if dot(smooth, dir) < 0. && dot(smooth, n) > 0.1 {
-                        n = smooth;
+            // Where shadow rays start on a smooth shape made of flat
+            // triangles: on the round surface it stands for, so the triangles
+            // do not show in the shadow's edge (Hanika 2021).
+            let mut round = hit;
+            if film && look.interface.is_none() {
+                let corners = self.normals[tri];
+                let mut smooth =
+                    normalize((0..3).fold([0.; 3], |sum, k| add(sum, scale(corners[k], place[k]))));
+                let outward = dot(smooth, n) > 0.;
+                if !outward {
+                    smooth = scale(smooth, -1.);
+                }
+                if dot(smooth, dir) < 0. && dot(smooth, n) > 0.1 {
+                    n = smooth;
+                    if outward && !exiting {
+                        let t = &self.tris[tri];
+                        for (k, v) in [t.v0, t.v1, t.v2].into_iter().enumerate() {
+                            let under = dot(sub(hit, v.to_array()), corners[k]).min(0.);
+                            round = sub(round, scale(corners[k], place[k] * under));
+                        }
                     }
                 }
-                let u = &self.uvs[tri];
-                [0, 1].map(|k| u[0][k] * w0 + u[1][k] * w1 + u[2][k] * (1.0 - w0 - w1))
-            };
+            }
+            let uv = self.uv(tri, place);
             let map = |m: &Option<Picture>| m.as_ref().map_or([1.0; 3], |m| m.at(uv));
             let (tex, glow) = (map(&look.color_map), map(&look.glow_map));
             // Paths from a mapped receiver through a specular chain to an
@@ -877,12 +1230,23 @@ impl Scene {
             let weight = if mapped && specular_chain && look.sample_light() {
                 0.
             } else if prev_pdf > 0. && look.sample_light() {
-                let f = prev_pdf * dot(n, dir).abs() * self.area();
-                f / (t * t + f)
+                let f = prev_pdf * dot(geometric, dir).abs() * self.area();
+                let far = run + t;
+                f / (far * far + f)
             } else {
                 1.
             };
-            sum = [0, 1, 2].map(|c| sum[c] + through[c] * look.glow[c] * glow[c] * weight);
+            let shine = [0, 1, 2].map(|c| through[c] * look.glow[c] * glow[c] * weight);
+            sum = add(
+                sum,
+                if film {
+                    // Textured lights are found by paths only.
+                    let gain = if look.sample_light() { gain } else { [1.; 3] };
+                    film::tame([0, 1, 2].map(|c| shine[c] * gain[c]), hops.saturating_sub(1), dull)
+                } else {
+                    shine
+                },
+            );
             if let Some(interface) = look.interface {
                 specular_chain = true;
                 let (next, side, jacobian) = interface.scatter(dir, n, exiting, rng);
@@ -891,20 +1255,67 @@ impl Scene {
                 through = [0, 1, 2].map(|c| through[c] * look.color[c] * tex[c]);
                 from = add(hit, scale(n, side * 0.0001));
                 prev_pdf = 0.;
+                (start, hops, run) = (from, hops + 1, 0.);
+                (gain, owed, looking) = ([1.; 3], [1.; 3], false);
                 continue;
             }
-            if self.film_sky.is_some()
-                && look.roughness * look.rough_map.as_ref().map_or(1., |p| p.raw(uv)[1]) < 0.18
-                && bounce < bounces
-            {
-                let reflect = sub(dir, scale(n, 2. * dot(n, dir)));
-                let fresnel = 0.025 + 0.975 * (1. + dot(n, dir)).clamp(0., 1.).powi(5);
-                if dot(reflect, geometric) > 0. && rng.next() < fresnel {
-                    dir = reflect;
-                    from = add(hit, scale(geometric, 0.001));
-                    prev_pdf = 0.;
-                    continue;
+            if film {
+                let mut skin = look.skin(uv, exiting);
+                let glass = skin.transmission > 0.;
+                // Glass behind something matte stays fairly clear: the matte
+                // surface saw the lights through it, and very rough glass
+                // would lose some of the sky's light.
+                skin.rough = skin.rough.max(if glass { dull.min(0.3) } else { dull });
+                dull = dull.max(skin.rough);
+                let s = film::Surface::new(n, scale(dir, -1.), &skin);
+                let off = scale(geometric, if glass { 1e-4 } else { 1e-3 } * (1.0 + t * 1e-2));
+                // Passing glass does not use up a bounce.
+                let free = skin.transmission >= 0.5 && passes < PASSES;
+                let stop = Stop {
+                    front: add(if glass { hit } else { round }, off),
+                    back: sub(hit, off),
+                    face: geometric,
+                    inside: glass && skin.inside,
+                    focused: !glass && self.focus.is_some(),
+                    goes_on: bounce < bounces || free,
+                    owed,
+                };
+                let even = even.filter(|_| hops == 0);
+                let three = |rng: &mut Rng, salt: u32| match even {
+                    Some((i, shift)) => film::even3(i, film::even3(salt, shift)),
+                    None => rng.three(),
+                };
+                let mut lit = self.lamps_on(&stop, &s, even, rng);
+                if !self.emitters.is_empty() {
+                    lit = add(lit, self.glow_on(&stop, &s, three(rng, 0)));
                 }
+                if stop.focused
+                    && let Some(focus) = &self.focus
+                {
+                    lit = add(lit, focus.on(hit, geometric, &s, rng));
+                }
+                sum = add(sum, film::tame([0, 1, 2].map(|c| through[c] * lit[c]), hops, dull));
+                if !stop.goes_on {
+                    break;
+                }
+                let Some((next, weight, density)) = s.next(three(rng, 1)) else { break };
+                let ahead = s.faces(next);
+                if (dot(next, geometric) > 0.) != ahead {
+                    break;
+                }
+                through = [0, 1, 2].map(|c| through[c] * weight[c]);
+                let (soft, sharp, _) = s.parts(next);
+                // Behind or inside glass, lights belong to the surface before
+                // it as far as that one counted them.
+                gain = if glass && (skin.inside || !ahead) { owed } else { [1.; 3] };
+                owed = [0, 1, 2].map(|c| gain[c] * sharp[c] / (soft[c] + sharp[c]).max(1e-12));
+                looking &= !ahead;
+                passes += u32::from(free);
+                from = if ahead { add(hit, off) } else { stop.back };
+                (dir, prev_pdf) = (next, density);
+                (start, hops, run) = (from, hops + 1, 0.);
+                specular_chain = false;
+                continue;
             }
             through = [0, 1, 2].map(|c| through[c] * (look.color[c] * tex[c]).clamp(0.0, 0.95));
             from = add(hit, scale(geometric, 1e-3 * (1.0 + t * 1e-2)));
@@ -942,7 +1353,7 @@ impl Scene {
             }
         }
         for lamp in &self.lamps {
-            let Some((l, dist, rgb)) = lamp.reach(p) else { continue };
+            let Some((l, dist, rgb)) = lamp.reach(p, 0.25) else { continue };
             let nl = dot(n, l);
             if nl > 0.0 && self.trace(p, l, dist).is_none() {
                 e = add(e, scale(rgb, nl));
@@ -970,7 +1381,8 @@ impl Scene {
             let (y, phi) = (1.0 - 2.0 * u, std::f32::consts::TAU * v);
             let r = (1.0 - y * y).max(0.0).sqrt();
             let d = [r * phi.cos(), y, r * phi.sin()];
-            let (light, shut) = self.look(p, d, o.bounces, sky, rng, 0.25 / std::f32::consts::PI);
+            let (light, shut) =
+                self.look(p, d, o.bounces, sky, rng, 0.25 / std::f32::consts::PI, None);
             inside += u32::from(shut);
             // The primary probe samples the full sphere, with density 1/(4 pi).
             if let Some((l, rgb)) = self.area_light(p, None, rng) {
@@ -992,7 +1404,7 @@ impl Scene {
         }
         // The lamps themselves, seen straight from here.
         for lamp in &self.lamps {
-            let Some((l, dist, rgb)) = lamp.reach(p) else { continue };
+            let Some((l, dist, rgb)) = lamp.reach(p, 0.25) else { continue };
             if self.trace(p, l, dist).is_none() {
                 for c in 0..3 {
                     let e = rgb[c] / (4.0 * std::f32::consts::PI);
@@ -1045,7 +1457,22 @@ impl ReferenceCamera {
         project: &Path,
         width: u32,
     ) -> Result<Vec<V3>, BakeError> {
-        let mut scene = Scene::new(world, project, &[])?;
+        self.sample_film(world, project, width, 0.).map(|f| f.0)
+    }
+
+    /// Zero error uses the entire budget. Otherwise return the adaptive film
+    /// and the actual number of camera samples traced, including misses.
+    pub fn sample_film(
+        &self,
+        world: &World,
+        project: &Path,
+        width: u32,
+        error: f32,
+    ) -> Result<(Vec<V3>, u64), BakeError> {
+        if !(0.0..=1.).contains(&error) {
+            return Err(BakeError::Bad("Film error must be 0 to 1".into()));
+        }
+        let mut scene = Scene::build(world, project, &[], true)?;
         let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
         let [top, horizon, ground] =
             [sky.top, sky.horizon, sky.ground].map(|c| c.map(math::linear));
@@ -1058,7 +1485,8 @@ impl ReferenceCamera {
             background: (!env.show_sky).then(|| env.background.map(math::linear)),
             disc: sky.sun_disc,
         });
-        self.film(&scene, width, move |d| {
+        scene.focus = Focus::new(&scene)?;
+        self.integrate(&scene, width, error, move |d| {
             let end = if d[1] >= 0. { top } else { ground };
             let t = (d[1].abs() * if atmosphere { 3.25 } else { 2.2 }).min(1.);
             let f = t * t * (3. - 2. * t);
@@ -1076,6 +1504,16 @@ impl ReferenceCamera {
         film_width: u32,
         sky: impl Fn(V3) -> V3 + Sync,
     ) -> Result<Vec<V3>, BakeError> {
+        self.integrate(scene, film_width, 0., sky).map(|f| f.0)
+    }
+
+    fn integrate(
+        &self,
+        scene: &Scene,
+        film_width: u32,
+        error: f32,
+        sky: impl Fn(V3) -> V3 + Sync,
+    ) -> Result<(Vec<V3>, u64), BakeError> {
         let n = film_width as usize;
         let height = self.resolution as usize;
         let axis = sub(self.target, self.eye);
@@ -1098,6 +1536,7 @@ impl ReferenceCamera {
         }
         let width = 2. * (self.vertical_fov.to_radians() * 0.5).tan();
         let mut output = vec![[0.; 3]; n * height];
+        let mut total = 0u64;
         let work = bhippi_governor::current();
         let rows = height.div_ceil(bhippi_governor::threads(3).max(1));
         std::thread::scope(|scope| {
@@ -1107,36 +1546,62 @@ impl ReferenceCamera {
                 let sky = &sky;
                 handles.push(scope.spawn(move || {
                     let _in = work.as_ref().map(|w| w.enter());
+                    let mut used = 0u64;
                     for (idx, pixel) in part.iter_mut().enumerate() {
                         let id = chunk * rows * n + idx;
                         if id.is_multiple_of(32) {
                             bhippi_governor::breathe().map_err(|_| BakeError::Stopped)?;
                         }
                         let mut rng = Rng((id as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                        for _ in 0..self.samples {
-                            let x = (((id % n) as f32 + rng.next()) / n as f32 - 0.5)
+                        let even = scene.film_sky.is_some().then(|| rng.three());
+                        let mut variance = [0.; 3];
+                        for i in 0..self.samples {
+                            let [jx, jy] = if scene.film_sky.is_some() {
+                                stratum(i % 16, (self.samples - i / 16 * 16).min(16), &mut rng)
+                            } else {
+                                [rng.next(), rng.next()]
+                            };
+                            let x = (((id % n) as f32 + jx) / n as f32 - 0.5)
                                 * (n as f32 / height as f32);
-                            let y = 0.5 - ((id / n) as f32 + rng.next()) / height as f32;
+                            let y = 0.5 - ((id / n) as f32 + jy) / height as f32;
                             let d = normalize(add(
                                 forward,
                                 add(scale(right, width * x), scale(up, width * y)),
                             ));
-                            *pixel = add(
-                                *pixel,
-                                scene.look(self.eye, d, self.bounces, sky, &mut rng, 0.).0,
-                            );
+                            let even = even.map(|shift| (i, shift));
+                            let value =
+                                scene.look(self.eye, d, self.bounces, sky, &mut rng, 0., even).0;
+                            used += 1;
+                            let count = (i + 1) as f32;
+                            let delta = sub(value, *pixel);
+                            *pixel = add(*pixel, scale(delta, 1. / count));
+                            if error > 0. {
+                                for k in 0..3 {
+                                    variance[k] += delta[k] * (value[k] - pixel[k]);
+                                }
+                                // Per-channel standard error, tested only on complete strata.
+                                if (i + 1) % 16 == 0
+                                    && (0..3).all(|k| {
+                                        variance[k]
+                                            <= count
+                                                * (count - 1.)
+                                                * (error * (0.05 + pixel[k].abs())).powi(2)
+                                    })
+                                {
+                                    break;
+                                }
+                            }
                         }
-                        *pixel = scale(*pixel, 1. / self.samples as f32);
                     }
-                    Ok::<_, BakeError>(())
+                    Ok::<_, BakeError>(used)
                 }));
             }
             for h in handles {
-                h.join().unwrap()?;
+                total += h.join().unwrap()?;
             }
             Ok::<_, BakeError>(())
         })?;
-        Ok(output)
+        Ok((output, total))
     }
 }
 
@@ -1150,6 +1615,36 @@ impl Rng {
         let x = (((self.0 >> 18) ^ self.0) >> 27) as u32;
         (x.rotate_right((self.0 >> 59) as u32) >> 8) as f32 / (1u32 << 24) as f32
     }
+
+    fn three(&mut self) -> V3 {
+        [self.next(), self.next(), self.next()]
+    }
+}
+
+/// How likely [`disk_direction`] is to give `l`, per solid angle.
+fn disk_density(axis: V3, slope: f32, l: V3) -> f32 {
+    let (side, cos) = (cross(axis, l), dot(axis, l));
+    if slope <= 0. || cos <= 0. || dot(side, side) > slope * slope * cos * cos * 1.0001 {
+        return 0.;
+    }
+    1. / (std::f32::consts::PI * slope * slope * cos * cos * cos)
+}
+
+/// Equal-area cells, including incomplete final batches such as 3 or 7 samples.
+fn stratum(i: u32, count: u32, rng: &mut Rng) -> [f32; 2] {
+    let mut rows = count.isqrt();
+    while !count.is_multiple_of(rows) {
+        rows -= 1;
+    }
+    let cols = count / rows;
+    [((i % cols) as f32 + rng.next()) / cols as f32, ((i / cols) as f32 + rng.next()) / rows as f32]
+}
+
+fn disk_direction(axis: V3, slope: f32, u: [f32; 2]) -> V3 {
+    let (t, b) = film::frame(axis);
+    let r = slope * u[0].sqrt();
+    let (sin, cos) = (std::f32::consts::TAU * u[1]).sin_cos();
+    normalize(add(axis, add(scale(t, r * cos), scale(b, r * sin))))
 }
 
 fn cosine(n: V3, rng: &mut Rng) -> V3 {
@@ -1355,6 +1850,8 @@ mod tests {
     #[test]
     fn shaft_stops_at_opaque_foreground_and_fades_off_axis() {
         let l = Lamp {
+            shadows: true,
+            size: 0.,
             pos: [-2., 0., -4.],
             dir: [1., 0., 0.],
             rgb: [5.; 3],
@@ -1366,6 +1863,47 @@ mod tests {
         assert_eq!(l.shaft([0.; 3], ray, 2.), [0.; 3]);
         assert_eq!(l.shaft([0., 3., 0.], ray, 10.), [0.; 3]);
     }
+    #[test]
+    fn stratified_samples_cover_each_cell_and_disk() {
+        let mut rng = Rng(57);
+        let mut cells = [false; 16];
+        for i in 0..16 {
+            let [x, y] = stratum(i, 16, &mut rng);
+            cells[(y * 4.) as usize * 4 + (x * 4.) as usize] = true;
+        }
+        assert!(cells.into_iter().all(|v| v));
+        let mut spread = 0.;
+        for _ in 0..1024 {
+            let l = disk_direction([0., 1., 0.], 0.1, [rng.next(), rng.next()]);
+            assert!((dot(l, l) - 1.).abs() < 1e-5 && l[1] > 0.9949);
+            spread += l[0] * l[0] + l[2] * l[2];
+        }
+        assert!((4.4..5.9).contains(&spread));
+    }
+
+    #[test]
+    fn adaptive_film_spends_less_on_clear_sky_and_repeats() {
+        let mut w = World::new();
+        put(&mut w, "edge", [0., 0., -3.], [1., 2., 1.], [0.9; 3]);
+        sky(&mut w, [0.4; 3], 1.);
+        let cam = ReferenceCamera {
+            eye: [0.; 3],
+            target: [0., 0., -1.],
+            up: [0., 1., 0.],
+            vertical_fov: 60.,
+            resolution: 24,
+            samples: 64,
+            bounces: 0,
+        };
+        let render = |threshold| cam.sample_film(&w, Path::new("."), 24, threshold).unwrap();
+        let fixed = render(0.);
+        let adaptive = render(0.01);
+        assert_eq!(fixed.1, 24 * 24 * 64);
+        assert!(adaptive.1 > 24 * 24 * 16 && adaptive.1 < fixed.1);
+        assert_eq!(adaptive, render(0.01));
+        assert_eq!(adaptive.0[0], fixed.0[0]);
+    }
+
     #[test]
     fn wide_film_preserves_the_square_camera_and_repeats() {
         let mut w = World::new();
@@ -1415,7 +1953,8 @@ mod tests {
             let mut rng = Rng(57);
             (0..8192)
                 .map(|_| {
-                    scene.look([0., 0.5, 0.], [0., -1., 0.], 1, &|_| [0.; 3], &mut rng, 0.).0[0]
+                    let down = [0., -1., 0.];
+                    scene.look([0., 0.5, 0.], down, 1, &|_| [0.; 3], &mut rng, 0., None).0[0]
                 })
                 .sum::<f32>()
                 / 8192.
@@ -1457,6 +1996,150 @@ mod tests {
         assert_eq!(side, 1.);
         assert_eq!(jacobian, 1.);
         assert!((r[1] + d[1]).abs() < 1e-6);
+    }
+
+    /// The mean light of `count` paths from one place, under a black sky.
+    fn seen(w: &World, from: V3, dir: V3, bounces: u32, count: u32) -> V3 {
+        let mut scene = Scene::build(w, Path::new("."), &[], true).unwrap();
+        scene.film_sky =
+            Some(FilmSky { horizon: [0.; 3], distance: 0., background: None, disc: false });
+        let mut rng = Rng(57);
+        let mut sum = [0.; 3];
+        for _ in 0..count {
+            let dir = normalize(dir);
+            let light = scene.look(from, dir, bounces, &|_| [0.; 3], &mut rng, 0., None).0;
+            sum = add(sum, light);
+        }
+        scale(sum, 1. / count as f32)
+    }
+
+    /// A sun from straight above.
+    fn noon(w: &mut World, size: f32) {
+        let e = w.spawn();
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        w.insert(e, Transform { rotation: [-half, 0., 0., half], ..Default::default() });
+        w.insert(
+            e,
+            Light {
+                kind: LightKind::Directional,
+                intensity: 3.,
+                size: Some(size),
+                ..Default::default()
+            },
+        );
+    }
+
+    fn surface(w: &mut World, e: Entity, change: impl Fn(&mut Surface)) {
+        change(&mut w.get_mut::<MeshRenderer>(e).unwrap().surface);
+    }
+
+    #[test]
+    fn coloured_glass_casts_a_coloured_shadow() {
+        let mut w = World::new();
+        put(&mut w, "floor", [0., -0.5, 0.], [20., 1., 20.], [1.; 3]);
+        let pane = put(&mut w, "glass", [0., 2., 0.], [4., 0.5, 4.], [0.9, 0.2, 0.1]);
+        noon(&mut w, 1.);
+        let floor = |w: &World| seen(w, [0., 1., 0.], [0.3, -1., 0.], 0, 256);
+        assert_eq!(floor(&w), [0.; 3], "a solid block lets light through");
+        surface(&mut w, pane, |s| (s.transmission, s.roughness) = (1., 0.));
+        let shaded = floor(&w);
+        let open = seen(&w, [6., 1., 0.], [0.3, -1., 0.], 0, 256);
+        // Two faces, each mirroring 4 %, and the colour once.
+        for (c, tint) in [0.9, 0.2, 0.1].map(math::linear).into_iter().enumerate() {
+            let expected = open[c] * tint * 0.96 * 0.96;
+            assert!((shaded[c] - expected).abs() < 0.01, "{shaded:?} {open:?}");
+        }
+        w.get_mut::<MeshRenderer>(pane).unwrap().cast_shadows = false;
+        assert!((floor(&w)[2] - open[2]).abs() < 0.01);
+    }
+
+    /// Light traced through glass: a flat slab passes on as much as the
+    /// straight way does, and a ball leaves a dark shadow with a bright spot
+    /// in it, losing only what it mirrors.
+    #[test]
+    fn solid_glass_bends_light_into_a_bright_spot() {
+        let build = |primitive, size: V3| {
+            let mut w = World::new();
+            put(&mut w, "floor", [0., -0.5, 0.], [20., 1., 20.], [1.; 3]);
+            let glass = put(&mut w, "glass", [0., 1.2, 0.], size, [1.; 3]);
+            w.get_mut::<MeshRenderer>(glass).unwrap().primitive = Some(primitive);
+            surface(&mut w, glass, |s| (s.transmission, s.roughness) = (1., 0.));
+            noon(&mut w, 0.5);
+            let mut scene = Scene::build(&w, Path::new("."), &[], true).unwrap();
+            scene.film_sky =
+                Some(FilmSky { horizon: [0.; 3], distance: 0., background: None, disc: false });
+            scene.focus = Focus::new(&scene).unwrap();
+            scene
+        };
+        let light = |scene: &Scene, x: f32| {
+            let mut rng = Rng(7);
+            let eye = [x, 0.1, 0.];
+            (0..64)
+                .map(|_| scene.look(eye, [0., -1., 0.], 0, &|_| [0.; 3], &mut rng, 0., None).0[0])
+                .sum::<f32>()
+                / 64.
+        };
+        let slab = build(Primitive::Cube, [4., 0.5, 4.]);
+        let (under, open) = (light(&slab, 0.), light(&slab, 6.));
+        // 0.96 a face, and what goes to and fro inside: 0.923.
+        assert!((under / open - 0.923).abs() < 0.04, "{under} of {open}");
+        let round = build(Primitive::Sphere, [1.6; 3]);
+        let ball = |x| light(&round, x);
+        let (middle, edge) = (ball(0.), ball(0.7));
+        assert!(middle > 3. * open, "spot {middle}, open {open}");
+        assert!(edge < 0.35 * open, "shadow {edge}, open {open}");
+        // Nothing is made up: all that landed is what met the ball, less what
+        // it mirrors away (a tenth going in, and about as much going out).
+        let met = 3. * std::f32::consts::PI * 0.8 * 0.8;
+        let passed = round.focus.as_ref().unwrap().total() / met;
+        assert!((0.78..0.93).contains(&passed), "the ball passes on {passed}");
+    }
+
+    #[test]
+    fn a_floor_is_seen_through_clear_glass_and_half_there_things() {
+        let mut w = World::new();
+        put(&mut w, "floor", [0., -0.5, 0.], [20., 1., 20.], [1.; 3]);
+        let block = put(&mut w, "block", [0., 2., 0.], [4., 0.5, 4.], [1.; 3]);
+        noon(&mut w, 1.);
+        let look = |w: &World| seen(w, [0., 4., 0.], [0.1, -1., 0.], 0, 4000)[0];
+        surface(&mut w, block, |s| (s.transmission, s.roughness) = (1., 0.));
+        let open = seen(&w, [6., 1., 0.], [0.3, -1., 0.], 0, 256)[0];
+        // Through it once by eye and once by the sun, 0.96 a face, and a
+        // little that goes to and fro inside. The sun mirrored in the glass
+        // is away from this line of sight.
+        let glass = look(&w);
+        assert!((0.8..1.0).contains(&(glass / open)), "{glass} of {open}");
+        // A quarter there: its top in full sun, the inside of its bottom in
+        // three quarters of it, and the floor below both.
+        surface(&mut w, block, |s| (s.transmission, s.color[3], s.roughness) = (0., 0.25, 0.6));
+        let part = look(&w) / open;
+        let expected = 0.25 + 0.75 * (0.25 * 0.75 + 0.75 * 0.75 * 0.75);
+        assert!((part - expected).abs() < 0.06, "{part} vs {expected}");
+        // A bake leaves both out.
+        let count = |w: &World, film| {
+            Scene::build(w, Path::new("."), &[], film).map(|s| s.tris.len()).unwrap()
+        };
+        assert_eq!((count(&w, true), count(&w, false)), (24, 12));
+        surface(&mut w, block, |s| (s.transmission, s.color[3]) = (1., 1.));
+        assert_eq!((count(&w, true), count(&w, false)), (24, 12));
+    }
+
+    /// With a bounce to spare, half the highlight is found by paths that run
+    /// into the light. Both ways must give the same brightness.
+    #[test]
+    fn a_highlight_is_as_bright_whichever_way_it_is_found() {
+        for rough in [0.15, 0.4] {
+            let mut w = World::new();
+            let floor = put(&mut w, "floor", [0., -0.5, 0.], [20., 1., 20.], [0.9; 3]);
+            surface(&mut w, floor, |s| (s.metallic, s.roughness) = (1., rough));
+            noon(&mut w, 6.);
+            let e = w.spawn();
+            w.insert(e, Transform { translation: [0.3, 2., 0.], ..Default::default() });
+            w.insert(e, Light { intensity: 8., range: 12., size: Some(0.2), ..Default::default() });
+            let at = |bounces| seen(&w, [0.05, 1., 0.], [0., -1., 0.], bounces, 60_000)[0];
+            let (one, both) = (at(0), at(1));
+            assert!(one > 0.1 && (both / one - 1.).abs() < 0.04, "{rough}: {one} {both}");
+        }
     }
 
     #[test]
@@ -1650,16 +2333,7 @@ mod tests {
                     &[],
                     &[],
                     &faces,
-                    Look {
-                        interface: Some(Interface::Dielectric(1.333)),
-                        roughness: 1.,
-                        rough_map: None,
-                        color: [1.; 3],
-                        glow: [0.; 3],
-                        color_map: None,
-                        glow_map: None,
-                        closed: false,
-                    },
+                    Look { interface: Some(Interface::Dielectric(1.333)), ..Look::plain([1.; 3]) },
                 );
                 scene.bvh = build_bvh2_from_tris(
                     &scene.tris,

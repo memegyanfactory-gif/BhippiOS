@@ -2,20 +2,14 @@
 //! cargo run -p bhippi-engine --example render_scene -- ROOT realtime|path OUT.png W H SPP BOUNCES
 use bhippi_engine::{
     files::prefab,
-    render::{Camera, GameRenderer, math, probes::ReferenceCamera},
+    render::{Camera, GameRenderer, film::display, math, probes::ReferenceCamera},
 };
 use std::{env, fs, path::Path, time::Instant};
 
-fn display(x: f32) -> u8 {
-    let x = x.max(0.);
-    let v = ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0., 1.);
-    let enc = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 };
-    (enc * 255.).round() as u8
-}
 fn main() -> Result<(), String> {
     let a: Vec<_> = env::args().collect();
-    if a.len() != 8 {
-        return Err("ROOT realtime|path OUT.png WIDTH HEIGHT SAMPLES BOUNCES".into());
+    if !(a.len() == 8 || (a.len() == 9 && matches!(a[2].as_str(), "path" | "bhippi-renderer"))) {
+        return Err("ROOT realtime|path OUT.png WIDTH HEIGHT SAMPLES BOUNCES [FILM_ERROR]".into());
     }
     let root = Path::new(&a[1]);
     let num = |i: usize| a[i].parse::<u32>().map_err(|e| e.to_string());
@@ -56,12 +50,19 @@ fn main() -> Result<(), String> {
                 samples,
                 bounces,
             };
-            camera
-                .render_film(&world, root, width)
+            let error = a
+                .get(8)
+                .map(|s| s.parse::<f32>())
+                .transpose()
                 .map_err(|e| e.to_string())?
-                .into_iter()
-                .flat_map(|c| c.map(display))
-                .collect()
+                .unwrap_or(0.);
+            let (pixels, used) =
+                camera.sample_film(&world, root, width, error).map_err(|e| e.to_string())?;
+            println!(
+                "camera samples {used}, mean {:.2} spp",
+                used as f64 / f64::from(width * height)
+            );
+            pixels.into_iter().flat_map(display).collect()
         }
         _ => return Err("Choose eevee-plus or bhippi-renderer".into()),
     };

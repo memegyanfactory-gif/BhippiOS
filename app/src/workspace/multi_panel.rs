@@ -212,21 +212,22 @@ impl Workspace {
         let drag = ChatDrag::new(chat.id.clone(), name.clone(), false);
         let ghost_theme = *theme;
         let id = chat.id.clone();
-        let delete_id = chat.id.clone();
+        let archive_id = chat.id.clone();
         let hover = theme.bg_hover;
         let group = SharedString::from(format!("multi-chat-{}", chat.id));
-        // Shown on hover: takes the chat out of the lists (it is kept in
-        // Settings › Archived chats, to restore or delete for good).
-        let delete = kit::icon_button_sm(format!("multi-delete-{}", chat.id), Icon::Trash, theme)
-            .invisible()
-            .group_hover(group.clone(), |s| s.visible())
-            .tooltip(kit::tooltip("Delete chat (kept in Settings › Archived chats)"))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                // The row's own click must not also open the chat.
-                cx.stop_propagation();
-                this.archive_chat(&delete_id, window, cx);
-                cx.notify();
-            }));
+        // Shown on hover: puts the chat away under the project's "Archived"
+        // (where a click brings it back). It deletes nothing, so no bin.
+        let archive =
+            kit::icon_button_sm(format!("multi-archive-{}", chat.id), Icon::Archive, theme)
+                .invisible()
+                .group_hover(group.clone(), |s| s.visible())
+                .tooltip(kit::tooltip("Archive: moves to Archived below, nothing is deleted"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    // The row's own click must not also open the chat.
+                    cx.stop_propagation();
+                    this.archive_chat(&archive_id, window, cx);
+                    cx.notify();
+                }));
         let card = div()
             .id(group.clone())
             .group(group)
@@ -264,7 +265,7 @@ impl Workspace {
                 c.child(icon(Icon::Square).size(px(ICON_XS)).text_color(theme.text_faint))
             })
             .when(dot != Dot::Idle, |c| c.child(kit::status_dot(dot, theme, window, cx)))
-            .child(delete);
+            .child(archive);
         div()
             .relative()
             .flex()

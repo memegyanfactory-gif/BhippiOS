@@ -530,6 +530,22 @@ Owner: "i tried to scroll in file / code in a .md file it is slugish make sure i
 - [x] **U24.7** A `--smoke` or `--perf` run without the demo agent beside the program stops with a message. Before, it talked to the user's real agent and spent their usage (seen 2026-12-16). `app/src/main.rs`.
 - [ ] **U24.6** Felt by the owner in an installed version.
 
+## U26. Nothing in a chat disappears, Stop stops, limits are current (owner, 2026-12-17)
+
+Owner: "previous chats in the chats gets removed, make sure each chat is stored and shown properly"; "it removes it and only shows what I wrote"; "when I try to stop it doesn't stop"; "it doesn't show accurate limit for each account".
+
+Screens looked at 2026-12-17: `chats-kept`, `chats-kept-earlier`, `pane-game-empty`. The database was checked read-only: no messages were lost. Chats had been archived, `/clear` hid what came before it, and finished turns folded away everything but the last reply.
+
+- [x] **U26.1** A finished turn keeps its replies and "Ran…" steps in view. "Worked for…" folds it when clicked. Before, messages sent into a running turn were all that was left of it. `ChatView::is_folded`.
+- [x] **U26.2** "Show earlier messages" brings back what was said before `/clear`, a page at a time; the agent is not told again. Evidence: `a_chat_opens_at_its_last_clear_and_pages_back_to_its_first_message`, `only_messages_before_the_last_clear_are_past`.
+- [x] **U26.3** Each project lists its archived chats, and search finds them. The bin in Multi-chat is an archive icon. "Remove project" keeps the project's chats (it deleted them before). Evidence: `a_project_put_away_keeps_its_chats_and_comes_back_whole`.
+- [x] **U26.4** Opening a long chat skips tool output that later output replaced. Evidence: `showing_a_chat_skips_tool_reports_that_later_ones_replaced`.
+- [x] **U26.5** Stop works while a chat starts, checks limits or waits for an account, and waiting messages are settled. Evidence: `stop_ends_a_start_that_hangs`, `stop_during_a_wait_settles_the_messages_sent_meanwhile`.
+- [x] **U26.6** Limits are asked again before a chat is called limited; a picked account or provider is used at once; two accounts with one sign-in are not tried twice. Evidence: `an_account_picked_while_waiting_is_asked_again_and_runs_the_message`, `a_chat_waiting_for_an_account_goes_on_with_another_provider`, `two_accounts_with_one_sign_in_are_not_tried_twice`.
+
+- [x] **U26.7** From a review of the above: a chat archived while it worked no longer comes back as running; a `/clear` sent while waiting no longer clears a later conversation; showing earlier messages keeps the reply being written; Mission Control and the phone no longer read whole chats. Evidence: `closing_a_chat_mid_turn_leaves_it_idle_with_nothing_waiting`, `a_clear_sent_while_waiting_runs_at_stop_and_spares_the_next_conversation`, `the_reply_being_written_survives_showing_earlier_messages`, `recent_events_are_the_newest_without_streamed_output`.
+- [x] **U26.8** The Game pane opens on a clean world with sky, sun and ground when there is no game, and nothing is written to the project until Save. Licence and read-me files no longer stop a game (owner, with a screenshot of "'LICENSES' is not lowercase and hyphenated"). `crates/bhippi-game/src/blank.rs`. Evidence: `a_clean_world_leaves_the_folder_alone_until_it_is_saved`, `documents_keep_their_names_and_untidy_ones_do_not_stop_a_game`.
+
 ## U25. "The command was too long" (owner, 2026-12-16)
 
 Owner, with a screenshot of a failed step: "why this keep happning like command was to long fix tis issue for bhippi to so it can do everything without any issues".

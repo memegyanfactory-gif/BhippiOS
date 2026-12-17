@@ -77,6 +77,7 @@ impl Workspace {
                     .filter(|c| c.project_id == project.id)
                     .filter(|c| c.display_name().to_lowercase().contains(q))
                     .count()
+                    + self.archived_matches(&project.id, Some(q)).len()
             });
             if matches == Some(0) {
                 continue;
@@ -90,6 +91,13 @@ impl Workspace {
             if inline && let Some(chats) = self.render_inline_chats(&project.id, theme, _window, cx)
             {
                 rows.push(chats);
+            }
+            // The project on show also lists the chats that were put away.
+            if inline
+                && selected.as_deref() == Some(project.id.as_str())
+                && let Some(archived) = self.render_archived(&project.id, None, theme, cx)
+            {
+                rows.push(archived);
             }
             // Its terminals made from its **+** (U15.1).
             if let Some(terminals) = self.render_project_terminals(&project.id, theme, cx) {
@@ -596,7 +604,7 @@ impl Workspace {
             .p(px(SPACE_MD))
             .text_size(px(TEXT_META))
             .child(div().text_color(theme.text_muted).child(format!(
-                "Remove this project and its {chat_count} chat{plural} from Bhippi? Files on disk are not touched."
+                "Take this project and its {chat_count} chat{plural} off the list? Nothing is deleted: add the folder again and they all come back."
             )))
             .child(
                 div()
@@ -916,7 +924,7 @@ impl Workspace {
                         this.chat_menu = None;
                         cx.notify();
                     }))
-                    // An archived chat (listed under "Archived with worktrees") only
+                    // An archived chat (listed under "Archived") only
                     // offers removing its worktree.
                     .when(!archived, |menu| {
                         menu.child(

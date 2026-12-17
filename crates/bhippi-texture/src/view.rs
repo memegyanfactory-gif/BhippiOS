@@ -335,6 +335,10 @@ pub type Ink = [f32; 4];
 /// What is chosen, by id.
 #[derive(Clone, Debug, Default)]
 pub struct Marks {
+    /// Empty outside weight painting. One influence per vertex slot.
+    pub weights: Vec<f32>,
+    /// Rest segments in view coordinates and whether they are active.
+    pub bones: Vec<([V3; 2], bool)>,
     pub vertices: Vec<bool>,
     pub edges: Vec<bool>,
     pub faces: Vec<bool>,
@@ -713,8 +717,26 @@ impl Renderer {
             }
         }
         self.strokes.append(&mut top);
-
         self.dots.clear();
+        for &([head, tail], active) in &marks.bones {
+            let Some((a, b)) = line(cam, head, tail) else { continue };
+            let ink = if active { [0.3, 1., 0.65, 1.] } else { [0.85, 0.9, 1., 0.9] };
+            for at in [a, b] {
+                if at[0] >= 0. && at[1] >= 0. && at[0] < cam.size[0] && at[1] < cam.size[1] {
+                    self.dots.push(Dot {
+                        at,
+                        half: 4. * px,
+                        ink: [0.035, 0.055, 0.09, 1.],
+                        behind: 1.,
+                    });
+                    self.dots.push(Dot { at, half: 2.5 * px, ink, behind: 1. });
+                }
+            }
+            for (width, ink) in [(5., [0.035, 0.055, 0.09, 0.95]), (2.5, ink)] {
+                self.strokes.push(Stroke { a, b, ink, width: width * px, behind: 1. });
+            }
+        }
+
         let any = style.dots || marks.vertices.iter().any(|v| *v);
         if any {
             let mut top = Vec::new();
@@ -1022,7 +1044,23 @@ impl Scene<'_> {
                         scale(base, 0.12 + 0.55 * l + 0.45 * m)
                     }
                 };
-                let shown = light.map(|v| self.lut[(v.clamp(0.0, 1.0).sqrt() * 1024.0) as usize]);
+                let shown = if marks.weights.is_empty() {
+                    light.map(|v| self.lut[(v.clamp(0.0, 1.0).sqrt() * 1024.0) as usize])
+                } else {
+                    let [a, b, c] = self.geometry.tris[t as usize]
+                        .v
+                        .map(|v| marks.weights.get(v as usize).copied().unwrap_or_default());
+                    let w = (a * b0 + b * b1 + c * b2).clamp(0., 1.);
+                    let lit = 0.65 + 0.35 * dot(n, view).abs();
+                    scale(
+                        [
+                            0.08 + 0.92 * w,
+                            0.22 + 0.72 * (1. - (2. * w - 1.).abs()),
+                            0.89 - 0.78 * w,
+                        ],
+                        lit,
+                    )
+                };
                 if style.shading == Shading::Xray {
                     mix(c, [shown[0], shown[1], shown[2], 0.45], 1.0);
                 } else {

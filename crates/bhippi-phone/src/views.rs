@@ -195,6 +195,7 @@ pub struct Head {
     pub status: &'static str,
     /// The live activity line ("Running the tests").
     pub activity: Option<String>,
+    pub thinking: bool,
     /// There are earlier rows.
     pub more: bool,
     pub orchestrator: bool,

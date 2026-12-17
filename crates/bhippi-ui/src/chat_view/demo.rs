@@ -101,7 +101,7 @@ Output files:\n  D:\\Projects\\Atlas\\renders\\logo.webp";
 
 /// The keys that open the apps turn and its Blender run.
 pub fn apps_open_keys() -> Vec<String> {
-    vec!["turn:p-u".into(), "group:p-l".into(), "group:p-b".into(), "tool:p-b".into()]
+    vec!["group:p-l".into(), "group:p-b".into(), "tool:p-b".into()]
 }
 
 /// A turn using the computer that the user stopped by moving the mouse:
@@ -471,7 +471,7 @@ pub fn actions_turn(now: i64, interrupted: bool) -> Timed {
 /// The keys that open the finished turn, its middle step group and the
 /// command inside it, so the screenshot shows step rows and a detail.
 pub fn finished_open_keys() -> Vec<String> {
-    vec!["turn:x-u".into(), "group:x-b1".into(), "tool:x-b1".into(), "group:x-e1".into()]
+    vec!["group:x-b1".into(), "tool:x-b1".into(), "group:x-e1".into()]
 }
 
 /// A running turn that keeps a task list (TodoWrite), with steps after it.

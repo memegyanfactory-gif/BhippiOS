@@ -166,6 +166,25 @@ fn marks_and_shadings_show() {
 }
 
 #[test]
+fn rig_colours_follow_weights_without_changing_picks() {
+    let m = made(&["cube position=[0, 0, 0] size=2"]);
+    let g = Geometry::new(&m, None);
+    let cam = corner([200., 200.], 8.);
+    let draw = |weights, bones| {
+        let marks = Marks { weights, bones, ..Marks::default() };
+        Renderer::default().draw(&g, &g.rest, None, &cam, &marks, &Style::default())
+    };
+    let cold = draw(vec![0.; 8], vec![]);
+    let hot = draw(vec![1.; 8], vec![]);
+    let rig = draw(vec![1.; 8], vec![([[0., -0.8, 0.], [0., 0.8, 0.]], true)]);
+    let i = (100 * 200 + 108) * 4;
+    assert!(cold.bgra[i] > cold.bgra[i + 2]);
+    assert!(hot.bgra[i] < hot.bgra[i + 2]);
+    assert_ne!(rig.bgra, hot.bgra);
+    assert_eq!(rig.face_at(100., 100.), cold.face_at(100., 100.));
+}
+
+#[test]
 fn a_hidden_vertex_shows_nowhere() {
     let m = made(&["cube position=[0, 0, 0] size=2"]);
     let g = Geometry::new(&m, None);

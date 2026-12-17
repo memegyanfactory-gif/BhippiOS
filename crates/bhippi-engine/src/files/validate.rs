@@ -64,6 +64,11 @@ fn beside_the_game(name: &str, app: bool) -> bool {
 const ASSET_FOLDERS: [&str; 7] =
     ["models", "textures", "audio", "sprites", "tiles", "fonts", "light"];
 
+/// Faults that leave the game whole: an asset nothing uses, a file in an
+/// unknown folder or with an untidy name. `game_validate` reports them, and
+/// the game opens and plays all the same.
+const UNTIDY: [&str; 4] = ["unused_asset", "unexpected_path", "wrong_folder", "bad_name"];
+
 /// What the validator found.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -75,6 +80,16 @@ pub struct Report {
 impl Report {
     pub fn is_clean(&self) -> bool {
         self.errors.is_empty()
+    }
+
+    /// The first error that keeps the game from opening, and the names and
+    /// folders to put right some time.
+    pub fn opening(self) -> (Option<EngineError>, Vec<EngineError>) {
+        let (untidy, broken): (Vec<_>, Vec<_>) =
+            self.errors.into_iter().partition(|e| UNTIDY.contains(&&*e.code));
+        let told = ["wrong_folder", "bad_name"];
+        let untidy = untidy.into_iter().filter(|e| told.contains(&&*e.code)).collect();
+        (broken.into_iter().next(), untidy)
     }
 
     /// The errors as the §6.2 JSON list: `{ "ok": …, "errors": [ … ] }`.
@@ -158,6 +173,18 @@ fn stem_of(path: &str) -> (&str, &str) {
     }
 }
 
+/// Words for people beside the assets: licences, credits, read-me files.
+/// They keep the name they came with, and no scene has to use them. Lists a
+/// model or picture is made from (`.model.txt`) are not among them.
+fn is_document(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let made = [".model.txt", ".paint.txt", ".base.txt", ".draw.txt"];
+    let (stem, ending) = file.rsplit_once('.').unwrap_or((file.as_str(), ""));
+    let known = ["license", "licence", "readme", "notice", "copying", "credits"];
+    (matches!(ending, "md" | "txt") && !made.iter().any(|m| file.ends_with(m)))
+        || (ending.is_empty() && known.iter().any(|k| stem.starts_with(k)))
+}
+
 /// Lowercase letters and digits in hyphen-separated words.
 fn good_name(stem: &str) -> bool {
     !stem.is_empty()
@@ -232,7 +259,8 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
             }
             continue;
         }
-        if top == "assets" {
+        let document = is_document(path);
+        if top == "assets" && !document {
             let sub = path.split('/').nth(1).unwrap_or("");
             if path.matches('/').count() < 2 || !ASSET_FOLDERS.contains(&sub) {
                 errors.push(
@@ -299,7 +327,7 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
         let is_named_file =
             !matches!(path.as_str(), "game.json" | "plan.json" | "PLAN.md" | "README.md");
         let (stem, suffix) = stem_of(path);
-        if is_named_file && top != "docs" && !good_name(stem) {
+        if is_named_file && !document && top != "docs" && !good_name(stem) {
             let folder = path.rsplit_once('/').map_or("", |(f, _)| f);
             let better = format!(
                 "{}{}{suffix}",
@@ -424,7 +452,7 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
         if made.is_some_and(|stem| all.contains(format!("{stem}.glb").as_str())) {
             continue;
         }
-        if !mentioned.contains(path.as_str()) {
+        if !mentioned.contains(path.as_str()) && !is_document(path) {
             errors.push(
                 EngineError::new(
                     "unused_asset",

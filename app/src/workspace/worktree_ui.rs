@@ -53,15 +53,14 @@ fn removable(workspace: WorkspaceMode, archived: bool, status: ChatStatus) -> bo
 }
 
 impl Workspace {
-    /// Archived chats that still own a worktree, for the sidebar.
-    pub(super) fn load_archived_worktrees(&mut self) {
-        self.archived_worktrees =
-            self.with_store(|store| store.archived_worktree_chats()).unwrap_or_default();
+    /// Archived chats, for the lists under their projects.
+    pub(super) fn load_archived(&mut self) {
+        self.archived = self.with_store(|store| store.archived_chats()).unwrap_or_default();
     }
 
     /// A chat, archived or not.
     fn any_chat(&self, chat_id: &str) -> Option<&Chat> {
-        self.chats.iter().chain(self.archived_worktrees.iter()).find(|c| c.id == chat_id)
+        self.chats.iter().chain(self.archived.iter()).find(|c| c.id == chat_id)
     }
 
     pub fn is_remove_worktree_open(&self) -> bool {
@@ -470,20 +469,31 @@ impl Workspace {
         )
     }
 
-    /// Under a project's chats: its archived chats that still own a
-    /// worktree, folded by default, each with ⋯ → Remove worktree….
-    pub(super) fn render_archived_worktrees(
+    /// A project's archived chats whose name has `query` in it (all without one).
+    pub(super) fn archived_matches(&self, project_id: &str, query: Option<&str>) -> Vec<&Chat> {
+        self.archived
+            .iter()
+            .filter(|c| c.project_id == project_id)
+            .filter(|c| query.is_none_or(|q| c.display_name().to_lowercase().contains(q)))
+            .collect()
+    }
+
+    /// Under a project's chats: its archived ones, folded until opened or
+    /// searched for. A click brings a chat back and shows it.
+    pub(super) fn render_archived(
         &self,
         project_id: &str,
+        query: Option<&str>,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let chats: Vec<&Chat> =
-            self.archived_worktrees.iter().filter(|c| c.project_id == project_id).collect();
+        /// Rows drawn at once; Settings › Archived chats has the rest.
+        const SHOWN: usize = 50;
+        let chats = self.archived_matches(project_id, query);
         if chats.is_empty() {
             return None;
         }
-        let open = self.archived_open.contains(project_id);
+        let open = query.is_some() || self.archived_open.contains(project_id);
         let toggle_id = project_id.to_string();
         let hover = theme.bg_hover;
         let mut section = div().flex().flex_col().child(
@@ -506,14 +516,29 @@ impl Workspace {
                     cx.notify();
                 }))
                 .child(icon(Icon::Archive).size(px(13.)))
-                .child(div().flex_1().child(format!("Archived with worktrees ({})", chats.len())))
+                .tooltip(bhippi_ui::kit::tooltip(
+                    "Chats you put away, with everything said in them",
+                ))
+                .child(div().flex_1().child("Archived"))
+                .child(bhippi_ui::kit::count_pill(chats.len(), None, theme))
                 .child(
                     icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(12.)),
                 ),
         );
         if open {
-            for chat in chats {
+            let older = chats.len().saturating_sub(SHOWN);
+            for chat in chats.into_iter().take(SHOWN) {
                 section = section.child(self.render_archived_row(chat, theme, cx));
+            }
+            if older > 0 {
+                section = section.child(
+                    div()
+                        .pl(px(28.))
+                        .py(px(4.))
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_faint)
+                        .child(format!("{older} older in Settings › Archived chats")),
+                );
             }
         }
         Some(section.into_any_element())
@@ -529,8 +554,30 @@ impl Workspace {
         let group = SharedString::from(format!("archived-row-{}", chat.id));
         let menu_open = self.chat_menu.as_deref() == Some(chat.id.as_str());
         let menu_id = chat.id.clone();
+        let (open_id, restore_id) = (chat.id.clone(), chat.id.clone());
+        let has_worktree = can_remove_worktree(chat);
+        let hover = theme.bg_hover;
+        let restore = bhippi_ui::kit::icon_button_sm(
+            format!("archived-restore-{}", chat.id),
+            Icon::Undo,
+            theme,
+        )
+        .size(px(24.))
+        .invisible()
+        .group_hover(group.clone(), |s| s.visible())
+        .tooltip(bhippi_ui::kit::tooltip("Restore: put it back in the list"))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.restore_chat(&restore_id, false, window, cx);
+        }));
         div()
             .id(SharedString::from(format!("archived-chat-{}", chat.id)))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tooltip(bhippi_ui::kit::tooltip("Restore and open"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.restore_chat(&open_id, true, window, cx);
+            }))
             .group(group.clone())
             .flex()
             .items_center()
@@ -551,32 +598,66 @@ impl Workspace {
                     .text_color(theme.text_faint)
                     .child(b)
             }))
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(
-                        bhippi_ui::kit::icon_button_sm(
-                            format!("archived-more-{id}"),
-                            Icon::Ellipsis,
-                            theme,
+            .child(restore)
+            // Its worktree can be removed while it stays archived.
+            .when(has_worktree, |row| {
+                row.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(
+                            bhippi_ui::kit::icon_button_sm(
+                                format!("archived-more-{id}"),
+                                Icon::Ellipsis,
+                                theme,
+                            )
+                            .size(px(24.))
+                            .when(!menu_open, |b| b.invisible().group_hover(group, |s| s.visible()))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.chat_menu =
+                                        if this.chat_menu.as_deref() == Some(menu_id.as_str()) {
+                                            None
+                                        } else {
+                                            Some(menu_id.clone())
+                                        };
+                                    cx.notify();
+                                },
+                            )),
                         )
-                        .size(px(24.))
-                        .when(!menu_open, |b| b.invisible().group_hover(group, |s| s.visible()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.chat_menu = if this.chat_menu.as_deref() == Some(menu_id.as_str())
-                            {
-                                None
-                            } else {
-                                Some(menu_id.clone())
-                            };
-                            cx.notify();
-                        })),
-                    )
-                    .when(menu_open, |more| more.child(self.render_chat_menu(chat, theme, cx))),
-            )
+                        .when(menu_open, |more| more.child(self.render_chat_menu(chat, theme, cx))),
+                )
+            })
             .into_any_element()
+    }
+}
+
+impl Workspace {
+    /// Smoke: the chat in front after `/clear`, another one archived with the
+    /// Archived list open; with `earlier`, the cleared messages shown again.
+    pub fn demo_chats_kept(&mut self, earlier: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_sidebar_mode(super::SidebarMode::Full, cx);
+        let Some(front) = self.open_chats().1 else { return };
+        let other = self.chats.iter().find(|c| c.id != front).map(|c| c.id.clone());
+        if let Some(other) = other {
+            self.archive_chat(&other, window, cx);
+        }
+        self.archived_open = self.projects.iter().map(|p| p.id.clone()).collect();
+        self.show_alone_with_tab(&front, "", window, cx);
+        // The demo agent knows no `/clear`: what one leaves in the store.
+        self.with_store(|store| {
+            store.append_event(&front, &bhippi_protocol::AgentEvent::ConversationCleared)
+        });
+        self.reload_chat_view(&front, cx);
+        if earlier && let Some(view) = self.chat_view(&front).cloned() {
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                let _ = view.update(cx, |_, cx| cx.emit(bhippi_ui::ChatViewEvent::ShowEarlier));
+            })
+            .detach();
+        }
+        cx.notify();
     }
 }
 

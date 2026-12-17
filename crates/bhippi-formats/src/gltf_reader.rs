@@ -371,6 +371,16 @@ fn material_color(m: &Value) -> ColorSource {
     color_source([1.0; 4], None)
 }
 
+/// How much light goes through a material, and its index of refraction. The
+/// extension's transmission map is not read.
+fn glass(m: &Value) -> (f32, f32) {
+    let part = |name: &str| m.get("extensions").and_then(|e| e.get(name));
+    let through = part("KHR_materials_transmission")
+        .map_or(0.0, |t| num(t, "transmissionFactor", 0.0).clamp(0.0, 1.0));
+    let ior = part("KHR_materials_ior").map_or(1.5, |i| num(i, "ior", 1.5).clamp(1.0, 3.0));
+    (through, ior)
+}
+
 /// The image a texture shows: its own source, else one from an image
 /// extension we can decode (WebP); GPU formats (Basis, DDS) are skipped.
 fn texture_image(doc: &Doc, texture: usize) -> Option<usize> {
@@ -424,6 +434,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         let normal = map(m.get("normalTexture"), "normal");
         let glow = map(m.get("emissiveTexture"), "emissive");
         let pbr = m.get("pbrMetallicRoughness");
+        let (transmission, ior) = glass(m);
         out.materials.push(Material {
             name: m.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
             base_color: color.factor,
@@ -436,6 +447,8 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             normal_texture: normal,
             normal_scale: m.get("normalTexture").map_or(1.0, |n| num(n, "scale", 1.0)),
             emissive_texture: glow,
+            transmission,
+            ior,
         });
         colors.push(color);
     }
@@ -1045,6 +1058,21 @@ fn determinant(m: &M4) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_is_read_from_its_extensions() {
+        let m = serde_json::json!({ "extensions": {
+            "KHR_materials_transmission": { "transmissionFactor": 0.9 },
+            "KHR_materials_ior": { "ior": 1.33 }
+        }});
+        assert_eq!(glass(&m), (0.9, 1.33));
+        assert_eq!(glass(&serde_json::json!({})), (0.0, 1.5));
+        // Named but empty: the extensions' own defaults.
+        let bare = serde_json::json!({ "extensions": {
+            "KHR_materials_transmission": {}, "KHR_materials_ior": {}
+        }});
+        assert_eq!(glass(&bare), (0.0, 1.5));
+    }
 
     #[test]
     fn strips_and_fans_become_triangles() {

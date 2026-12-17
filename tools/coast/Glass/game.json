@@ -1,0 +1,1 @@
+{"version": 1, "name": "Glass and metal | reflection test", "dimension": "3d", "start_scene": "scenes/main.scene.json", "targets": ["windows"], "engine": "0.1.34", "actions": {}}

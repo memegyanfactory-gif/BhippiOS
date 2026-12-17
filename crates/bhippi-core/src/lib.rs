@@ -26,6 +26,7 @@
 //! it ends in `Error`.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -183,6 +184,8 @@ enum ChatCommand {
     Action(bhippi_protocol::ChatAction, ChatTarget),
     /// The chat's agent, model, effort or mode was changed (see [`Core::retarget`]).
     Retarget(ChatTarget),
+    /// The user picked another account for the chat (see [`Core::set_chat_account`]).
+    AccountPicked(Account),
     Close,
 }
 
@@ -223,6 +226,52 @@ pub fn waiting_for_cli_text(agent_name: &str) -> String {
     format!("{agent_name} is updating… waiting for it")
 }
 
+/// Says that the user pressed Stop, ahead of the `Interrupt` command in the
+/// chat's queue: the actor reads no commands while it starts a CLI or asks
+/// accounts for their limits, which can take half a minute.
+#[derive(Default)]
+struct StopSignal {
+    requested: std::sync::atomic::AtomicU64,
+    handled: std::sync::atomic::AtomicU64,
+    notify: tokio::sync::Notify,
+}
+
+impl StopSignal {
+    fn request(&self) {
+        self.requested.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    /// The actor reached the `Interrupt` command that goes with a request.
+    fn handled(&self) {
+        self.handled.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn pending(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.requested.load(SeqCst) > self.handled.load(SeqCst)
+    }
+
+    /// `work`'s result, or `None` (dropping it) once the user pressed Stop.
+    async fn unless_stopped<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let stopped = async {
+            loop {
+                // Created before the check, so no request slips in between.
+                let next = self.notify.notified();
+                if self.pending() {
+                    return;
+                }
+                next.await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = stopped => None,
+            done = work => Some(done),
+        }
+    }
+}
+
 struct Inner {
     store: SharedStore,
     adapters: HashMap<String, Arc<dyn AgentAdapter>>,
@@ -230,6 +279,8 @@ struct Inner {
     agent_order: Vec<String>,
     updates: Sender<CoreUpdate>,
     chats: Mutex<HashMap<String, Sender<ChatCommand>>>,
+    /// Each open chat's Stop signal, made with its entry in `chats`.
+    stops: Mutex<HashMap<String, Arc<StopSignal>>>,
     scheduler: Mutex<Scheduler>,
     clock: Arc<dyn Clock>,
     secrets: Arc<dyn SecretStore>,
@@ -327,6 +378,7 @@ impl Core {
             agent_order,
             updates,
             chats: Mutex::new(HashMap::new()),
+            stops: Mutex::new(HashMap::new()),
             scheduler: Mutex::new(Scheduler::new(DEFAULT_MAX_RUNNING)),
             clock: options.clock,
             secrets: options.secrets,
@@ -587,7 +639,7 @@ impl Core {
     /// and goes back to `Idle` without starting its agent. The chat stays
     /// usable.
     pub fn interrupt(&self, chat_id: &str) {
-        self.command_existing(chat_id, ChatCommand::Interrupt);
+        self.inner.interrupt(chat_id);
     }
 
     /// Stops one background task (a subagent or command) of the chat's
@@ -643,9 +695,13 @@ impl Core {
     /// Pins a chat to one of its agent's accounts (the composer's account
     /// choice): its next turn runs there, restarting a live session on
     /// another account with that account's environment (`CLAUDE_CONFIG_DIR`,
-    /// `CODEX_HOME`, ...) and a summary of the conversation so far. If that
-    /// account is used up then, auto-switch moves on as usual. `None` lets
-    /// the switching strategy choose again.
+    /// `CODEX_HOME`, ...) and a summary of the conversation so far. `None`
+    /// lets the switching strategy choose again.
+    ///
+    /// A pick is a request to ask the provider: what Bhippi remembers about
+    /// the account's limit is dropped, so only the provider's own answer can
+    /// say it is used up (auto-switch then moves on as usual). A chat that
+    /// waits for an account tries again at once.
     pub fn set_chat_account(
         &self,
         chat_id: &str,
@@ -655,6 +711,7 @@ impl Core {
         let chat = store.chat(chat_id)?.ok_or_else(|| {
             AccountError::Store(bhippi_store::StoreError::UnknownChat(chat_id.to_string()))
         })?;
+        let mut picked = None;
         if let Some(account_id) = account_id {
             let account = store
                 .account(account_id)?
@@ -663,6 +720,10 @@ impl Core {
             if !account.enabled {
                 return Err(AccountError::Disabled(account.id));
             }
+            if account.exhausted_until.is_some() && !account.needs_login {
+                store.clear_account_exhausted(&account.id)?;
+            }
+            picked = Some(account);
         }
         // The chat's native session lives in the folder of the account it
         // last ran on. Once the chat is on an account with another folder,
@@ -685,6 +746,9 @@ impl Core {
         store.set_chat_account(chat_id, account_id)?;
         drop(store);
         self.inner.accounts_changed(&chat.agent_id);
+        if let Some(account) = picked {
+            self.command_existing(chat_id, ChatCommand::AccountPicked(account));
+        }
         Ok(())
     }
 
@@ -983,6 +1047,8 @@ impl Core {
             {
                 let store = lock(&inner.store);
                 let _ = store.set_account_identity(&account.id, None);
+                // The limit was that sign-in's; the next one may be another.
+                let _ = store.clear_account_exhausted(&account.id);
                 let _ = store.set_account_needs_login(&account.id, true);
             }
             inner.accounts_changed(&account.agent_id);
@@ -1084,7 +1150,9 @@ pub(crate) fn dispatch(
     let mut chats = lock(&inner.chats);
     let sender = chats.entry(target.chat_id.clone()).or_insert_with(|| {
         let (tx, rx) = async_channel::unbounded();
-        runtime.spawn(run_chat(inner.clone(), target, rx));
+        let stop = Arc::new(StopSignal::default());
+        lock(&inner.stops).insert(target.chat_id.clone(), stop.clone());
+        runtime.spawn(run_chat(inner.clone(), target, rx, stop));
         tx
     });
     // Unbounded and owned by the map, so this only fails if the actor panicked.
@@ -1839,14 +1907,13 @@ impl Inner {
     ) {
         let store = lock(&self.store);
         let result = match report.logged_in {
-            Some(true) => store
-                .set_account_identity(&account.id, report.identity.as_ref())
+            Some(true) => keep_identity(&store, &account.id, report.identity.as_ref())
                 .and_then(|()| store.set_account_needs_login(&account.id, false)),
             Some(false) => store
                 .set_account_identity(&account.id, None)
                 .and_then(|()| store.set_account_needs_login(&account.id, true)),
             None => match &report.identity {
-                Some(identity) => store.set_account_identity(&account.id, Some(identity)),
+                Some(identity) => keep_identity(&store, &account.id, Some(identity)),
                 None => Ok(()),
             },
         };
@@ -1855,6 +1922,67 @@ impl Inner {
             eprintln!("could not record the sign-in of account {}: {err}", account.id);
         }
         self.accounts_changed(&account.agent_id);
+    }
+
+    /// Stops the chat's turn, its wait for an account or its place in the
+    /// queue. The signal goes first: see [`StopSignal`].
+    fn interrupt(&self, chat_id: &str) {
+        let chats = lock(&self.chats);
+        let Some(sender) = chats.get(chat_id) else { return };
+        if let Some(stop) = lock(&self.stops).get(chat_id) {
+            stop.request();
+        }
+        let _ = sender.try_send(ChatCommand::Interrupt);
+    }
+
+    /// Reads a used-up account's limits from its CLI and, when none is full
+    /// any more, makes it usable again. Agents that report no limits keep
+    /// their reset time.
+    async fn refresh_exhausted(&self, account: &Account) {
+        let Some(adapter) = self.adapters.get(&account.agent_id).cloned() else { return };
+        let Ok(env) = accounts::account_env_with(account, &*self.secrets) else { return };
+        let Ok(Some(limits)) = adapter.usage_limits(&env).await else { return };
+        if limits.windows.is_empty() {
+            return;
+        }
+        let now = self.clock.now_secs();
+        let full = limits.windows.iter().any(|w| w.used_at(now) >= 100.0);
+        let snapshot = bhippi_protocol::LimitsSnapshot {
+            agent_id: account.agent_id.clone(),
+            plan: limits.plan,
+            windows: limits.windows,
+            updated_at_ms: self.clock.now_millis(),
+        };
+        {
+            let store = lock(&self.store);
+            let saved = store.set_usage_limits(&account.id, &snapshot);
+            if saved.is_ok() && !full {
+                let _ = store.clear_account_exhausted(&account.id);
+            }
+        }
+        self.accounts_changed(&account.agent_id);
+    }
+
+    /// Asks the account's CLI who it is signed in as now and records it. The
+    /// login can change outside Bhippi (`codex login` in a terminal), so what
+    /// was stored may name someone else. `None`: the CLI could not tell.
+    async fn current_identity(
+        &self,
+        account: &Account,
+    ) -> Option<bhippi_protocol::AccountIdentity> {
+        if account.kind == AccountKind::ApiKey {
+            return None;
+        }
+        let adapter = self.adapters.get(&account.agent_id)?.clone();
+        let env = accounts::account_env_with(account, &*self.secrets).ok()?;
+        let identity = adapter.account_status(&env).await.ok()?.identity?;
+        if account.identity.as_ref() != Some(&identity) {
+            if let Err(err) = keep_identity(&lock(&self.store), &account.id, Some(&identity)) {
+                eprintln!("could not record who account {} is: {err}", account.id);
+            }
+            self.accounts_changed(&account.agent_id);
+        }
+        Some(identity)
     }
 
     /// Tells the UI the agent's accounts changed and re-arms the reset watcher.
@@ -1885,7 +2013,11 @@ impl Inner {
         // A cooldown may outlive a provider reset while Bhippi is closed.
         // Reconcile it against the account's latest reported windows.
         for account in &mut all {
-            if account.exhausted_until.is_none() || account.needs_login {
+            // One that just failed this turn is used up, whatever it reported.
+            if account.exhausted_until.is_none()
+                || account.needs_login
+                || exclude.contains(&account.id)
+            {
                 continue;
             }
             let recovered =
@@ -2065,6 +2197,8 @@ struct Pending {
     seq: Option<i64>,
     /// Its recorded `UserMessage`'s id (checkpoints and rewinds name it).
     message_id: Option<String>,
+    /// It did not start at once, so the chat shows it as unread until it does.
+    waited: bool,
 }
 
 /// The message of the turn in flight (or waiting for an account).
@@ -2087,6 +2221,7 @@ struct Switch {
 /// One chat's state, owned by its actor task.
 struct ChatActor {
     inner: Arc<Inner>,
+    stop: Arc<StopSignal>,
     target: ChatTarget,
     session: Option<SessionHandle>,
     /// What the live session was started with or last switched to.
@@ -2163,8 +2298,49 @@ impl ChatActor {
                 files: files.iter().map(|f| f.to_string_lossy().into_owned()).collect(),
             },
         );
-        self.pending.push_back(Pending { text, files, target, seq, message_id: Some(message_id) });
-        self.pump().await;
+        let waits = self.waiting_until.is_some();
+        self.pending.push_back(Pending {
+            text,
+            files,
+            target: target.clone(),
+            seq,
+            message_id: Some(message_id.clone()),
+            waited: waits,
+        });
+        if waits {
+            // The user may have moved to another agent or account meanwhile,
+            // or bought more usage: check before making this wait too.
+            self.recheck_wait(Some(target)).await;
+        } else {
+            self.pump().await;
+        }
+        if let Some(left) =
+            self.pending.iter_mut().find(|p| p.message_id.as_deref() == Some(&message_id))
+        {
+            left.waited = true;
+        }
+    }
+
+    /// Drops the messages that wait here. They stay in the chat's history,
+    /// no longer shown as about to be read.
+    fn drop_pending(&mut self) {
+        for dropped in std::mem::take(&mut self.pending) {
+            if let Some(message_id) = dropped.message_id.filter(|_| dropped.waited) {
+                self.inner.record(self.chat_id(), AgentEvent::MessageRead { message_id });
+            }
+        }
+    }
+
+    /// The user pressed Stop before the turn reached the agent.
+    fn turn_stopped(&mut self) {
+        self.in_turn = false;
+        self.turn = None;
+        self.resuming = false;
+        self.drop_pending();
+        self.release();
+        self.inner.live_activity(self.chat_id(), None);
+        self.inner.record(self.chat_id(), AgentEvent::TurnInterrupted);
+        self.inner.status(self.chat_id(), ChatStatus::Idle);
     }
 
     /// Snapshots the working folder as the checkpoint of the message about
@@ -2222,7 +2398,14 @@ impl ChatActor {
         };
         if !sent {
             // The session went away: the message runs as the next turn.
-            self.pending.push_back(Pending { text, files, target, seq: None, message_id: None });
+            self.pending.push_back(Pending {
+                text,
+                files,
+                target,
+                seq: None,
+                message_id: None,
+                waited: false,
+            });
             self.pump().await;
         }
     }
@@ -2267,7 +2450,14 @@ impl ChatActor {
         };
         self.switch_to(&next.target).await;
         if let Some(message_id) = &next.message_id {
-            self.checkpoint(message_id).await;
+            if next.waited {
+                let message_id = message_id.clone();
+                self.inner.record(self.chat_id(), AgentEvent::MessageRead { message_id });
+            }
+            let stop = self.stop.clone();
+            if stop.unless_stopped(self.checkpoint(message_id)).await.is_none() {
+                return self.turn_stopped();
+            }
         }
         self.turn = Some(Turn {
             text: next.text,
@@ -2285,6 +2475,7 @@ impl ChatActor {
     async fn run_turn(&mut self, mut switched: Option<Switch>) {
         // The CLI refused to resume the chat's session once already.
         let mut resume_refused = false;
+        let stop = self.stop.clone();
         loop {
             let Some(turn) = &self.turn else {
                 self.release();
@@ -2295,7 +2486,15 @@ impl ChatActor {
                 Route::Unmanaged => None,
                 Route::Use(account) => Some(*account),
                 Route::NoneAvailable(_resets_at) => {
-                    self.refresh_exhausted_accounts().await;
+                    let agent_id = self.target.agent_id.clone();
+                    if stop
+                        .unless_stopped(self.refresh_exhausted_accounts(&agent_id, &turn.tried))
+                        .await
+                        .is_none()
+                    {
+                        return self.turn_stopped();
+                    }
+                    let Some(turn) = &self.turn else { return self.release() };
                     match self.inner.route(self.chat_id(), &self.target.agent_id, &turn.tried) {
                         Route::Use(account) => Some(*account),
                         Route::Unmanaged => None,
@@ -2378,9 +2577,12 @@ impl ChatActor {
                         }),
                 };
                 let started = match env {
-                    Ok(env) => self.inner.start_session(&self.target, env).await,
-                    Err(err) => Err(err),
+                    Ok(env) => {
+                        stop.unless_stopped(self.inner.start_session(&self.target, env)).await
+                    }
+                    Err(err) => Some(Err(err)),
                 };
+                let Some(started) = started else { return self.turn_stopped() };
                 match started {
                     Ok((handle, guidance)) => {
                         self.session_guidance = guidance;
@@ -2523,45 +2725,118 @@ impl ChatActor {
         }
     }
 
-    /// Refresh exhausted accounts before parking a turn: the stored cooldown
-    /// can outlive a provider reset while Bhippi is closed.
-    async fn refresh_exhausted_accounts(&self) {
+    /// Asks the CLIs of `agent_id`'s used-up accounts for their limits now,
+    /// before a turn is told to wait: the stored mark can outlive a reset,
+    /// an upgrade or a new sign-in. All at once, each with its own sign-in.
+    /// `tried`: accounts that failed this very turn; their marks are newer
+    /// than any reading, so they stay.
+    async fn refresh_exhausted_accounts(&self, agent_id: &str, tried: &[String]) {
         let accounts = lock(&self.inner.store)
-            .list_accounts(Some(&self.target.agent_id))
+            .list_accounts(Some(agent_id))
             .unwrap_or_default()
             .into_iter()
-            .filter(|account| account.exhausted_until.is_some() && !account.needs_login)
-            .collect::<Vec<_>>();
-        let Some(adapter) = self.inner.adapters.get(&self.target.agent_id).cloned() else {
-            return;
-        };
+            .filter(|a| a.enabled && a.exhausted_until.is_some() && !a.needs_login)
+            .filter(|a| !tried.contains(&a.id));
+        let mut checks = tokio::task::JoinSet::new();
         for account in accounts {
-            let Ok(env) = accounts::account_env_with(&account, &*self.inner.secrets) else {
-                continue;
-            };
-            let Ok(Some(limits)) = adapter.usage_limits(&env).await else {
-                continue;
-            };
-            if limits.windows.is_empty()
-                || limits.windows.iter().any(|w| w.used_at(self.inner.clock.now_secs()) >= 100.0)
-            {
-                continue;
-            }
-            let snapshot = bhippi_protocol::LimitsSnapshot {
-                agent_id: account.agent_id.clone(),
-                plan: limits.plan,
-                windows: limits.windows,
-                updated_at_ms: self.inner.clock.now_millis(),
-            };
-            let store = lock(&self.inner.store);
-            if store.set_usage_limits(&account.id, &snapshot).is_ok()
-                && store.clear_account_exhausted(&account.id).is_ok()
-            {
-                drop(store);
-                self.inner.accounts_changed(&account.agent_id);
+            let inner = self.inner.clone();
+            checks.spawn(async move { inner.refresh_exhausted(&account).await });
+        }
+        while checks.join_next().await.is_some() {}
+    }
+
+    /// The chat waits for an account: checks again now, for `target` when
+    /// the user moved the chat (its waiting messages then go there), and
+    /// goes on when an account can run it.
+    async fn recheck_wait(&mut self, target: Option<ChatTarget>) {
+        let Some(until) = self.waiting_until else { return };
+        if let Some(target) = target {
+            for waiting in &mut self.pending {
+                waiting.target = target.clone();
             }
         }
+        let Some(agent_id) = self.pending.front().map(|p| p.target.agent_id.clone()) else {
+            self.waiting_until = None;
+            return;
+        };
+        let mut route = self.inner.route(self.chat_id(), &agent_id, &[]);
+        if matches!(route, Route::NoneAvailable(_)) {
+            let stop = self.stop.clone();
+            // Stopped: the `Interrupt` behind it ends the wait.
+            if stop.unless_stopped(self.refresh_exhausted_accounts(&agent_id, &[])).await.is_none()
+            {
+                return;
+            }
+            route = self.inner.route(self.chat_id(), &agent_id, &[]);
+        }
+        match route {
+            Route::NoneAvailable(Some(at)) => {
+                if at != until {
+                    self.waiting_until = Some(at);
+                    let event = AgentEvent::NoAccountAvailable { resets_at: Some(at) };
+                    self.inner.record(self.chat_id(), event);
+                }
+            }
+            _ => self.on_wait_over().await,
+        }
     }
+
+    /// Two of Bhippi's accounts can be one sign-in (the same person signed in
+    /// twice, or the CLI's own login changed in a terminal): they share one
+    /// limit, so moving the turn from one to the other only fails again.
+    /// Passes over those, and says so once.
+    async fn skip_same_sign_ins(
+        &mut self,
+        used_up: &Account,
+        reason: ExhaustedReason,
+        until: Option<i64>,
+    ) {
+        let mut mine = None;
+        loop {
+            let Some(turn) = &self.turn else { return };
+            let Route::Use(next) =
+                self.inner.route(self.chat_id(), &self.target.agent_id, &turn.tried)
+            else {
+                return;
+            };
+            let (a, b) = tokio::join!(
+                async {
+                    match mine.take() {
+                        Some(known) => Some(known),
+                        None => self.inner.current_identity(used_up).await,
+                    }
+                },
+                self.inner.current_identity(&next),
+            );
+            let (Some(a), Some(b)) = (a, b) else { return };
+            if !a.same_as(&b) {
+                return;
+            }
+            mine = Some(a);
+            {
+                let store = lock(&self.inner.store);
+                let now = self.inner.clock.now_secs();
+                // Only a reading that shows the limit: any other would undo
+                // the mark below.
+                if let Ok(Some(reading)) = store.usage_limits(&used_up.id)
+                    && reading.windows.iter().any(|w| w.used_at(now) >= 100.0)
+                {
+                    let _ = store.set_usage_limits(&next.id, &reading);
+                }
+            }
+            self.inner.mark_exhausted(&next, reason, until);
+            if let Some(turn) = &mut self.turn {
+                turn.tried.push(next.id.clone());
+            }
+            let message = format!(
+                "\"{}\" and \"{}\" are signed in as the same account, so they share one limit. \
+                 Sign in to one of them again with another account in Settings › Providers.",
+                used_up.label, next.label
+            );
+            self.inner.record(self.chat_id(), AgentEvent::Error { message, fatal: false });
+        }
+    }
+
     /// No account can run the turn. With a reset time the chat waits for it
     /// (as `Queued`, without a slot) and keeps the turn; otherwise it fails.
     fn wait_for_account(&mut self, resets_at: Option<i64>) {
@@ -2584,6 +2859,8 @@ impl ChatActor {
                 target,
                 seq: turn.seq,
                 message_id: turn.message_id,
+                // The agent had it once: it is not shown as unread.
+                waited: false,
             });
         }
         self.in_turn = false;
@@ -2633,6 +2910,11 @@ impl ChatActor {
     /// say), starts the new one ahead of the next message. A busy chat
     /// moves over with its next message, as before.
     async fn on_retarget(&mut self, target: ChatTarget) {
+        // It waits for an account of the agent it was on: go on with the
+        // one the user moved it to.
+        if self.waiting_until.is_some() {
+            return self.recheck_wait(Some(target)).await;
+        }
         if !self.is_idle() {
             self.mode_mid_turn(&target).await;
             return;
@@ -2713,7 +2995,12 @@ impl ChatActor {
         }
         let fresh = !continuation
             && lock(&self.inner.store).native_session_id(self.chat_id()).ok().flatten().is_none();
-        match self.inner.start_session(&self.target, env).await {
+        let stop = self.stop.clone();
+        let Some(started) = stop.unless_stopped(self.inner.start_session(&self.target, env)).await
+        else {
+            return;
+        };
+        match started {
             Ok((handle, guidance)) => {
                 self.session_guidance = guidance;
                 self.session = Some(handle);
@@ -2783,18 +3070,20 @@ impl ChatActor {
     fn turn_failed(&mut self, message: String) {
         self.in_turn = false;
         self.turn = None;
-        self.pending.clear();
+        self.drop_pending();
         self.release();
         self.inner.fail(self.chat_id(), message);
     }
 
     async fn on_interrupt(&mut self) {
+        self.stop.handled();
         // A running turn's later messages stay: they go right after it.
         if !self.in_turn {
-            self.pending.clear();
+            self.drop_pending();
         }
         if self.waiting_until.take().is_some() {
             self.resuming = false;
+            self.inner.record(self.chat_id(), AgentEvent::TurnInterrupted);
             self.inner.status(self.chat_id(), ChatStatus::Idle);
         } else if self.ticket.take().is_some() {
             lock(&self.inner.scheduler).forget(&self.target.chat_id);
@@ -2821,6 +3110,13 @@ impl ChatActor {
         if let Some(turn) = &mut self.turn {
             turn.tried.push(account.id.clone());
         }
+        if reason != ExhaustedReason::AuthExpired {
+            let stop = self.stop.clone();
+            if stop.unless_stopped(self.skip_same_sign_ins(&account, reason, until)).await.is_none()
+            {
+                return self.turn_stopped();
+            }
+        }
         self.run_turn(Some(Switch { from: account, reason, resets_at: until })).await;
     }
 
@@ -2837,7 +3133,7 @@ impl ChatActor {
                 self.turn = None;
                 self.auto_allowed = 0;
                 if status == ChatStatus::Error {
-                    self.pending.clear();
+                    self.drop_pending();
                 }
                 // Before recording, so whoever sees the turn end also sees the slot free.
                 self.release();
@@ -2953,7 +3249,43 @@ impl ChatActor {
         }
         self.lose_open_tasks();
         lock(&self.inner.scheduler).forget(&self.target.chat_id);
+        let unfinished = self.busy() || self.turn.is_some() || !self.pending.is_empty();
+        // Closed and deleted: nothing left to say it to.
+        let known = || lock(&self.inner.store).chat(self.chat_id()).ok().flatten().is_some();
+        if !unfinished || !known() {
+            return;
+        }
+        self.drop_pending();
+        // The turn ends here. Without this the chat would stay "running"
+        // when it is restored, with nothing that Stop could reach. A chat
+        // already open again says by itself how it is.
+        if !lock(&self.inner.chats).contains_key(self.chat_id()) {
+            self.inner.record(self.chat_id(), AgentEvent::TurnInterrupted);
+            self.inner.status(self.chat_id(), ChatStatus::Idle);
+        }
     }
+}
+
+/// Records who an account is signed in as. A used-up mark belongs to the
+/// sign-in it was made for: another one starts without it.
+fn keep_identity(
+    store: &Store,
+    account_id: &str,
+    identity: Option<&bhippi_protocol::AccountIdentity>,
+) -> bhippi_store::Result<()> {
+    let before = store.account(account_id)?;
+    store.set_account_identity(account_id, identity)?;
+    if let (Some(before), Some(now)) = (before, identity)
+        && before.exhausted_until.is_some()
+        && let Some(was) = &before.identity
+        && was.email.is_some()
+        && now.email.is_some()
+        && !was.same_as(now)
+    {
+        store.clear_account_exhausted(account_id)?;
+        store.set_account_needs_login(account_id, before.needs_login)?;
+    }
+    Ok(())
 }
 
 /// A start failed because the CLI has no session with the id it was told to
@@ -2965,10 +3297,16 @@ fn is_resume_refusal(message: &str) -> bool {
     message.contains("no conversation found") || message.contains("no rollout found")
 }
 
-async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<ChatCommand>) {
+async fn run_chat(
+    inner: Arc<Inner>,
+    target: ChatTarget,
+    commands: Receiver<ChatCommand>,
+    stop: Arc<StopSignal>,
+) {
     let (grants, grants_rx) = async_channel::unbounded();
     let mut actor = ChatActor {
         inner,
+        stop,
         target,
         session: None,
         session_target: None,
@@ -2998,6 +3336,9 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
             None => Box::pin(std::future::pending()),
         };
         tokio::select! {
+            // Commands first: a Stop must reach the turn it was pressed on,
+            // not the one that starts when that turn ends.
+            biased;
             command = commands.recv() => match command {
                 Err(_) | Ok(ChatCommand::Close) => break,
                 Ok(ChatCommand::Send(text, files, target)) => {
@@ -3051,6 +3392,12 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
                     actor.on_action(action, target).await;
                 }
                 Ok(ChatCommand::Retarget(target)) => actor.on_retarget(target).await,
+                Ok(ChatCommand::AccountPicked(account)) => {
+                    // A pick for another agent comes with a `Retarget`.
+                    if actor.pending.front().is_some_and(|p| p.target.agent_id == account.agent_id) {
+                        actor.recheck_wait(None).await;
+                    }
+                }
                 Ok(ChatCommand::StopTask(task_id)) => {
                     if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::StopTask(task_id)).await;
@@ -3061,6 +3408,11 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
             Ok(ticket) = grants_rx.recv() => actor.on_grant(ticket).await,
             event = next_event(&actor.session) => actor.on_event(event).await,
             () = wait => actor.on_wait_over().await,
+        }
+        // `/clear` and the like that waited for a turn which was stopped or
+        // failed before it ran: now, or they would hit the next conversation.
+        if !actor.deferred.is_empty() && actor.is_idle() {
+            actor.run_deferred().await;
         }
     }
 

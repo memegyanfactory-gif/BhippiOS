@@ -2,6 +2,23 @@
 
 /// The chat on screen (also the Orchestrator's, under Talk).
 let chatView = null;
+const outbox = new Map();
+let requestNumber = 0;
+
+function delivery(id, request, state) {
+  const pending = outbox.get(id) || [];
+  const w = request == null ? pending.find(w => !w.failed && !w.accepted) : pending.find(w => w.request === request);
+  if (!w) return;
+  clearTimeout(w.timer);
+  w.accepted = state === "accepted";
+  w.rejected = state === "rejected";
+  w.failed = !w.accepted;
+  w.el.classList.toggle("failed", w.failed);
+  w.el.disabled = !w.failed;
+  w.el.lastElementChild.textContent = w.accepted ? "Received by desktop" :
+    state === "rejected" ? "Not sent · tap to edit" : "Delivery unknown · check chat before retrying";
+  if (w.accepted && chatView?.id === id) chatView.settle();
+}
 
 function keepChat(chat) {
   S.chats.delete(chat.id);
@@ -119,11 +136,12 @@ class ChatView {
     this.rows = [];
     this.outputs = new Map();
     this.texts = new Set();
-    this.waiting = [];
+    this.waiting = outbox.get(id) || [];
     this.stick = true;
     this.asked = false;
-    box.innerHTML = `<div class="older" hidden><span class="spinner small"></span></div><div class="rows"></div><div class="unsent"></div><div class="working" hidden><span class="dot running"></span><span class="ell"></span></div>`;
+    box.innerHTML = `<div class="older" hidden><span class="spinner small"></span></div><div class="rows"></div><div class="unsent"></div><div class="working" hidden role="status"><span class="activity-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="ell"></span></div>`;
     [this.top, this.list, this.unsent, this.live] = box.children;
+    this.unsent.append(...this.waiting.map(w => w.el));
     this.jump = fragment(`<button class="jump" aria-label="Newest" hidden>${ICON.down}</button>`);
     box.after(this.jump);
     this.jump.addEventListener("click", () => {
@@ -200,6 +218,7 @@ class ChatView {
     this.keep();
     const running = head.status === "running";
     this.live.hidden = !running;
+    this.live.classList.toggle("reasoning", !!head.thinking);
     if (running) this.live.lastElementChild.textContent = head.activity || "Working…";
     this.empty();
     renderHeader();
@@ -278,31 +297,33 @@ class ChatView {
   }
 
   /// A message of this phone, shown until Bhippi has it in the chat.
-  sent(text) {
-    const el = fragment(`<button class="msg-user waiting"><div class="bubble">${esc(text)}</div></button>`);
-    this.waiting.push({ text, el });
+  sent(text, request) {
+    const el = fragment(`<button disabled class="msg-user waiting"><div class="bubble">${esc(text)}</div><div class="files" role="status">Sending…</div></button>`);
+    const before = new Set(this.rows.filter(r => r.item.k === "user").map(r => r.key));
+    const w = { text, el, request, before };
+    this.waiting.push(w);
+    outbox.set(this.id, this.waiting);
+    const id=this.id;
+    w.timer=setTimeout(() => delivery(id,request,"unknown"),15000);
     this.unsent.append(el);
     this.stick = true;
-    this.empty();
+    if (this.chat) this.empty();
     this.toEnd();
   }
 
   settle() {
     if (!this.waiting.length) return;
-    const said = new Set(this.rows.slice(-12).filter((r) => r.item.k === "user").map((r) => r.item.text.trim()));
-    this.waiting = this.waiting.filter((w) => {
-      if (!said.has(w.text.trim())) return true;
+    const said = this.rows.filter(r => r.item.k === "user");
+    for (const w of [...this.waiting]) {
+      if (w.rejected) continue;
+      const row = said.find(r => !w.before.has(r.key) && r.item.text.trim() === w.text);
+      if (!row) continue;
+      for (const other of this.waiting) other.before.add(row.key);
+      clearTimeout(w.timer);
       w.el.remove();
-      return false;
-    });
-  }
-
-  notSent() {
-    const last = this.waiting[this.waiting.length - 1];
-    if (!last) return;
-    last.failed = true;
-    last.el.classList.add("failed");
-    last.el.append(fragment('<div class="files">Not sent · tap to edit</div>'));
+      this.waiting.splice(this.waiting.indexOf(w),1);
+    }
+    if (!this.waiting.length) outbox.delete(this.id);
   }
 
   output(step, text) {
@@ -365,7 +386,10 @@ class ChatView {
     } else if ((b = on(".msg-user.failed"))) {
       const ix = this.waiting.findIndex((w) => w.el === b);
       if (ix < 0) return;
+      if (!this.composer || drafts.get(this.id)) return toast("Finish your current draft first");
       const [w] = this.waiting.splice(ix, 1);
+      clearTimeout(w.timer);
+      if (!this.waiting.length) outbox.delete(this.id);
       w.el.remove();
       if (this.composer) this.composer.put(w.text);
     }
@@ -387,6 +411,7 @@ function composer(box, id, placeholder, say) {
   const ta = box.querySelector("textarea");
   const btn = box.querySelector(".send");
   let shape = "";
+  let lastSend = -Infinity;
   const me = {
     id,
     pill: box.querySelector(".pill"),
@@ -402,8 +427,7 @@ function composer(box, id, placeholder, say) {
     },
     put(text) {
       ta.value = text;
-      autosize(ta);
-      me.update();
+      changed();
       ta.focus();
     },
   };
@@ -413,19 +437,29 @@ function composer(box, id, placeholder, say) {
     me.update();
   };
   ta.addEventListener("input", changed);
+  ta.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (!e.repeat && ta.value.trim()) btn.click();
+  });
   // The tap must not take the focus, or the keyboard closes and the page jumps.
-  btn.addEventListener("pointerdown", (e) => e.preventDefault());
+  btn.addEventListener("mousedown", (e) => e.preventDefault());
   btn.addEventListener("click", () => {
     const text = ta.value.trim();
     if (!text) {
-      if (shape !== "stop") return;
+      if (shape !== "stop" || performance.now()-lastSend < 450) return;
       buzz(12);
       return net.send({ t: "stop", chat: me.id });
     }
+    if (!S.connected || (net.mode === "ws" ? net.ws?.readyState !== 1 : !net.sid)) {
+      toast("Reconnecting · your draft is saved");
+      return;
+    }
+    if (say(text) === false) return;
+    lastSend = performance.now();
     buzz();
     ta.value = "";
     changed();
-    say(text);
   });
   me.pill.addEventListener("click", () => picker.open(me.id));
   if (drafts.get(id)) {
@@ -443,8 +477,11 @@ function renderChat() {
   const known = S.chats.get(id);
   const view = (chatView = new ChatView(id, v.querySelector(".transcript")));
   view.composer = composer(v.querySelector(".composer"), id, "Message", (text) => {
-    net.send({ t: "send", chat: id, text });
-    view.sent(text);
+    if (!view.chat) { toast("Wait for this chat to load"); return false; }
+    const request=++requestNumber;
+    try { net.send({ t: "send", chat: id, text, request }); }
+    catch { toast("Could not send · your draft is saved"); return false; }
+    view.sent(text, request);
   });
   view.onHead = (chat) => {
     view.composer.update();

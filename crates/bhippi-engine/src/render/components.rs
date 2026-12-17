@@ -54,11 +54,39 @@ pub struct Surface {
     pub roughness: f32,
     /// Glow, linear RGB (can exceed 1).
     pub emissive: [f32; 3],
+    /// Glass: how much of the light that is not reflected goes through, 0–1.
+    /// `color` tints it, `roughness` frosts it. A closed shape bends light as
+    /// a solid, an open sheet (plane, disc) is a thin pane. Above 0, the
+    /// alpha of `color` is not used.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub transmission: f32,
+    /// Index of refraction, 1–3: water 1.33, glass 1.5, diamond 2.42.
+    #[serde(skip_serializing_if = "is_glass_index")]
+    pub ior: f32,
+}
+
+// Left out of files at their defaults, so scenes and light files made before
+// glass existed stay byte for byte the same.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_glass_index(v: &f32) -> bool {
+    *v == 1.5
 }
 
 impl Default for Surface {
     fn default() -> Self {
-        Self { color: [0.8, 0.8, 0.8, 1.0], metallic: 0.0, roughness: 0.6, emissive: [0.0; 3] }
+        Self {
+            color: [0.8, 0.8, 0.8, 1.0],
+            metallic: 0.0,
+            roughness: 0.6,
+            emissive: [0.0; 3],
+            transmission: 0.0,
+            ior: 1.5,
+        }
     }
 }
 
@@ -110,6 +138,12 @@ impl SceneComponent for MeshRenderer {
         if !(0.0..=1.0).contains(&s.metallic) || !(0.0..=1.0).contains(&s.roughness) {
             return Err("metallic and roughness are 0 to 1".into());
         }
+        if !(0.0..=1.0).contains(&s.transmission) {
+            return Err("transmission is 0 (solid) to 1 (glass)".into());
+        }
+        if !(1.0..=3.0).contains(&s.ior) {
+            return Err("ior is 1 to 3 (water 1.33, glass 1.5, diamond 2.42)".into());
+        }
         Ok(())
     }
 }
@@ -140,8 +174,15 @@ pub struct Light {
     /// Spot: full brightness inside `inner_angle`, none past `outer_angle` (degrees, half-angles).
     pub inner_angle: f32,
     pub outer_angle: f32,
-    /// Directional only in G2 (cascaded shadow maps).
+    /// Suns and spots always; in Eevee Plus a point light casts one once its
+    /// `size` is set and the shadow atlas has room.
     pub shadows: bool,
+    /// How big the light is: what makes its shadows soft. Directional: how
+    /// wide the sun looks, in degrees (0.53 is the real sun in clear air).
+    /// Point and spot: the bulb's radius in metres. 0 is perfectly sharp.
+    /// Left out: 2 degrees, or 0.08 metres. The brightness stays the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<f32>,
     /// Point and spot: keep it out of baked light, for one that moves,
     /// flickers or is switched by a script. Without baked light every light
     /// is live anyway.
@@ -158,7 +199,19 @@ impl Default for Light {
             inner_angle: 20.0,
             outer_angle: 30.0,
             shadows: true,
+            size: None,
             live: false,
+        }
+    }
+}
+
+impl Light {
+    /// Directional: the tangent of half the angle the light fills. Point and
+    /// spot: its radius in metres.
+    pub(crate) fn radius(&self) -> f32 {
+        match self.kind {
+            LightKind::Directional => (self.size.unwrap_or(2.0) * 0.5).to_radians().tan(),
+            _ => self.size.unwrap_or(0.08),
         }
     }
 }
@@ -170,6 +223,10 @@ impl SceneComponent for Light {
         }
         if self.kind != LightKind::Directional && !(self.range.is_finite() && self.range > 0.0) {
             return Err("range must be above 0 metres".into());
+        }
+        let most = if self.kind == LightKind::Directional { 90.0 } else { 100.0 };
+        if self.size.is_some_and(|s| !(0.0..=most).contains(&s)) {
+            return Err("size is 0 to 90 degrees for a directional light, 0 to 100 metres for a point or spot".into());
         }
         if self.kind == LightKind::Spot
             && !(0.0 < self.inner_angle
@@ -305,4 +362,25 @@ pub fn register(registry: &mut Registry) {
     registry.register::<Camera>("camera");
     registry.register::<Sky>("sky");
     registry.register::<Environment>("environment");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glass_fields_have_defaults_and_limits_and_stay_out_of_old_files() {
+        let old = r#"{"color":[1.0,1.0,1.0,1.0],"metallic":0.0,"roughness":0.5,"emissive":[0.0,0.0,0.0]}"#;
+        let surface: Surface = serde_json::from_str(old).unwrap();
+        assert_eq!((surface.transmission, surface.ior), (0.0, 1.5));
+        assert_eq!(serde_json::to_string(&surface).unwrap(), old);
+        let check = |transmission, ior| {
+            let surface = Surface { transmission, ior, ..Default::default() };
+            MeshRenderer { surface, ..Default::default() }.check()
+        };
+        assert!(check(1.0, 1.0).is_ok() && check(0.5, 3.0).is_ok());
+        for (t, i) in [(-0.1, 1.5), (1.1, 1.5), (f32::NAN, 1.5), (1.0, 0.9), (1.0, 3.1)] {
+            assert!(check(t, i).is_err(), "{t} {i}");
+        }
+    }
 }

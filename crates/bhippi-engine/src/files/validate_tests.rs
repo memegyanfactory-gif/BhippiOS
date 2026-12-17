@@ -224,3 +224,27 @@ fn graphs_are_checked_in_their_folder() {
     assert!(r.errors.iter().any(|e| e.code == "wrong_folder" && e.location.contains("lost")));
     std::fs::remove_dir_all(root).ok();
 }
+
+/// Licences and read-me files keep their names; an untidy name of anything
+/// else is reported and does not keep the game from opening.
+#[test]
+fn documents_keep_their_names_and_untidy_ones_do_not_stop_a_game() {
+    let root = project("documents");
+    write(&root, "assets/hdri/LICENSES.md", "CC0");
+    write(&root, "assets/textures/LICENSE", "MIT");
+    write(&root, "assets/audio/Read Me.txt", "thanks");
+    let r = check(&root);
+    assert!(r.is_clean(), "{:#?}", r.errors);
+    write(&root, "assets/hdri/Studio_09.bhdr", "x");
+    write(&root, "assets/models/Old.model.txt", "x");
+    let r = check(&root);
+    let bad: Vec<_> = r.errors.iter().filter(|e| e.code == "bad_name").collect();
+    assert_eq!(bad.len(), 2, "{:#?}", r.errors);
+    let (broken, untidy) = r.opening();
+    assert!(broken.is_none(), "{broken:?}");
+    assert_eq!(untidy.len(), 3, "two names and a folder: {untidy:#?}");
+    // A scene that is not there still does.
+    std::fs::remove_file(root.join("scenes/level-1.scene.json")).unwrap();
+    assert_eq!(check(&root).opening().0.unwrap().code, "missing_file");
+    std::fs::remove_dir_all(root).ok();
+}

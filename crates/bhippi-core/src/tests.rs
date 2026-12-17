@@ -95,6 +95,8 @@ struct ScriptedAdapter {
     /// The environments `account_status` and `sign_out` ran with, in order.
     auth_calls: AuthCalls,
     account_limits: Arc<Mutex<Option<bhippi_protocol::AccountUsageLimits>>>,
+    /// While set, starting a session never finishes (a slow CLI).
+    hang_starts: Arc<std::sync::atomic::AtomicBool>,
     /// Rewinds and forks its own sessions (like Claude Code).
     native: bool,
     /// Takes messages mid-turn.
@@ -118,6 +120,7 @@ impl ScriptedAdapter {
             logins: Arc::default(),
             auth_calls: Arc::default(),
             account_limits: Arc::default(),
+            hang_starts: Arc::default(),
             native: false,
             steer: false,
         }
@@ -178,6 +181,10 @@ impl AgentAdapter for ScriptedAdapter {
                 }
                 return Err(AdapterError::NotInstalled("scripted".into()));
             }
+        }
+        if self.hang_starts.load(std::sync::atomic::Ordering::SeqCst) {
+            lock(&self.starts).push(opts);
+            return std::future::pending().await;
         }
         let account_key = opts.env.first().map(|(_, v)| v.clone()).unwrap_or_default();
         if lock(&self.signed_out).contains(&account_key) {
@@ -2054,6 +2061,255 @@ fn interrupt_cancels_a_wait_and_no_reset_time_means_error() {
     );
     h.wait(0, |e| matches!(e, AgentEvent::Error { fatal: true, .. }));
     h.wait_status(0, ChatStatus::Error);
+}
+
+/// The messages of the user's that the chat said were read, in order.
+fn read_texts(events: &[AgentEvent]) -> Vec<String> {
+    let text_of = |id: &str| {
+        events.iter().find_map(|e| match e {
+            AgentEvent::UserMessage { message_id, text, .. } if message_id == id => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+    };
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::MessageRead { message_id } => text_of(message_id),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn stop_ends_a_start_that_hangs() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let hang = adapter.hang_starts.clone();
+    hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    let h = harness(adapter);
+    h.send("one");
+    wait_until("the start", || lock(&h.starts).len() == 1);
+    h.core.interrupt(&h.target.chat_id);
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(seen.contains(&AgentEvent::TurnInterrupted), "{seen:#?}");
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Error { .. })), "{seen:#?}");
+    assert_eq!(h.core.running_turns(), 0, "the slot is free again");
+
+    // The chat goes on as usual, and the old Stop does not end the new turn.
+    hang.store(false, std::sync::atomic::Ordering::SeqCst);
+    h.send("two");
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(!seen.contains(&AgentEvent::TurnInterrupted), "{seen:#?}");
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::MessageDone { .. })), "{seen:#?}");
+}
+
+#[test]
+fn closing_a_chat_mid_turn_leaves_it_idle_with_nothing_waiting() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let holds = adapter.holds.clone();
+    let h = harness(adapter);
+    h.send("work");
+    holds.wait_held("work");
+    h.send("next");
+    h.collect_until(|e| matches!(e, AgentEvent::UserMessage { text, .. } if text == "next"));
+    h.core.close_chat(&h.target.chat_id);
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(seen.contains(&AgentEvent::TurnInterrupted), "{seen:#?}");
+    assert_eq!(h.stored_status(), ChatStatus::Idle, "restored, it is not still running");
+    assert_eq!(read_texts(&h.stored_events()), ["next"]);
+
+    // An idle chat that is closed has nothing to add.
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("one");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.core.close_chat(&h.target.chat_id);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!h.stored_events().contains(&AgentEvent::TurnInterrupted));
+}
+
+#[test]
+fn a_clear_sent_while_waiting_runs_at_stop_and_spares_the_next_conversation() {
+    let h = acc_harness(1);
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 100));
+    h.add_profile("A");
+    h.limit(&profile_dir("A"), ExhaustedReason::UsageLimit, Some(T0 + 200));
+    h.send(0, "go");
+    h.wait_status(0, ChatStatus::Queued);
+    h.core.chat_action(h.chats[0].clone(), bhippi_protocol::ChatAction::Clear);
+    h.core.interrupt(&h.chats[0].chat_id);
+    h.wait_status(0, ChatStatus::Idle);
+    h.wait(0, is_cleared);
+
+    lock(&h.limits).clear();
+    h.clock.set_secs(T0 + 300);
+    h.send(0, "a new topic");
+    h.wait(0, |e| matches!(e, AgentEvent::MessageDone { .. }));
+    h.wait_status(0, ChatStatus::Idle);
+    std::thread::sleep(Duration::from_millis(50));
+    let cleared = h.events(0).iter().filter(|e| is_cleared(e)).count();
+    assert_eq!(cleared, 1, "the new conversation was cleared too");
+}
+
+#[test]
+fn accounts_that_just_failed_wait_even_when_their_readings_show_room() {
+    let h = acc_harness(1);
+    h.add_profile("A");
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 100));
+    h.limit(&profile_dir("A"), ExhaustedReason::UsageLimit, Some(T0 + 200));
+    // A limit the CLI's own numbers do not show.
+    *lock(&h.account_limits) = Some(bhippi_protocol::AccountUsageLimits {
+        plan: None,
+        windows: vec![bhippi_protocol::LimitWindow {
+            kind: "five_hour".into(),
+            label: "5-hour limit".into(),
+            used_pct: 10.0,
+            resets_at: Some(T0 + 3600),
+        }],
+    });
+    h.send(0, "go");
+    let end = h.wait(0, |e| {
+        matches!(e, AgentEvent::Status { status: ChatStatus::Queued | ChatStatus::Error })
+    });
+    assert_eq!(end, AgentEvent::Status { status: ChatStatus::Queued });
+    assert!(
+        h.events(0).contains(&AgentEvent::NoAccountAvailable { resets_at: Some(T0 + 100) }),
+        "{:#?}",
+        h.events(0)
+    );
+    assert_eq!(h.account("A").exhausted_until, Some(T0 + 200));
+}
+
+#[test]
+fn another_sign_in_does_not_inherit_the_used_up_mark() {
+    let h = acc_harness(0);
+    let a = h.add_profile("A");
+    let check = || h.core.check_account(&a.id).recv_blocking().unwrap().unwrap();
+    let sign_in = |email: &str| {
+        lock(&h.logins).insert(profile_dir("A"), identity(email));
+    };
+    sign_in("one@x.com");
+    check();
+    lock(&h.store)
+        .mark_account_exhausted(&a.id, ExhaustedReason::UsageLimit, Some(T0 + 600))
+        .unwrap();
+    // The same person again: still used up.
+    sign_in("ONE@x.com");
+    check();
+    assert_eq!(h.account("A").exhausted_until, Some(T0 + 600));
+    sign_in("two@x.com");
+    check();
+    let now = h.account("A");
+    assert_eq!((now.exhausted_until, now.needs_login), (None, false));
+}
+
+#[test]
+fn stop_during_a_wait_settles_the_messages_sent_meanwhile() {
+    let h = acc_harness(1);
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 100));
+    h.add_profile("A");
+    h.limit(&profile_dir("A"), ExhaustedReason::UsageLimit, Some(T0 + 200));
+    h.send(0, "go");
+    h.wait_status(0, ChatStatus::Queued);
+    h.send(0, "hello?");
+    h.wait(0, |e| matches!(e, AgentEvent::UserMessage { text, .. } if text == "hello?"));
+    h.core.interrupt(&h.chats[0].chat_id);
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(read_texts(&h.events(0)), ["hello?"], "no longer shown as about to be read");
+    h.clock.set_secs(T0 + 100);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!lock(&h.received).iter().any(|text| text.contains("hello?")));
+}
+
+#[test]
+fn an_account_picked_while_waiting_is_asked_again_and_runs_the_message() {
+    let h = acc_harness(1);
+    let a = h.add_profile("A");
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 100));
+    h.limit(&profile_dir("A"), ExhaustedReason::UsageLimit, Some(T0 + 200));
+    h.send(0, "go");
+    h.wait_status(0, ChatStatus::Queued);
+    // A has room again (bought, or reset early): Bhippi's note is stale.
+    lock(&h.limits).remove(&profile_dir("A"));
+    h.core.set_chat_account(&h.chats[0].chat_id, Some(&a.id)).unwrap();
+    h.wait(0, |e| matches!(e, AgentEvent::MessageDone { .. }));
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(h.chat_account(0).as_deref(), Some("A"));
+    assert_eq!(h.account("A").exhausted_until, None);
+}
+
+#[test]
+fn two_accounts_with_one_sign_in_are_not_tried_twice() {
+    let h = acc_harness(1);
+    h.add_profile("Twin");
+    h.add_profile("Other");
+    lock(&h.logins).insert(String::new(), identity("one@x.com"));
+    lock(&h.logins).insert(profile_dir("Twin"), identity("ONE@x.com"));
+    lock(&h.logins).insert(profile_dir("Other"), identity("two@x.com"));
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 600));
+    h.send(0, "go");
+    h.wait(0, |e| matches!(e, AgentEvent::MessageDone { .. }));
+    h.wait_status(0, ChatStatus::Idle);
+
+    let envs: Vec<_> = lock(&h.starts).iter().map(|s| s.env.clone()).collect();
+    assert_eq!(envs, [Vec::new(), profile_env("Other")], "the twin shares the used-up limit");
+    assert_eq!(h.account("Twin").exhausted_until, Some(T0 + 600));
+    let said = h.events(0).iter().any(|e| {
+        matches!(e, AgentEvent::Error { message, fatal: false }
+            if message.contains("\"Twin\"") && message.contains("share one limit"))
+    });
+    assert!(said, "the chat says why it passed the account over");
+}
+
+#[test]
+fn a_chat_waiting_for_an_account_goes_on_with_another_provider() {
+    let mut claude = ScriptedAdapter::new(Script::Reply);
+    claude.id = "claude";
+    let mut other = ScriptedAdapter::new(Script::Reply);
+    other.id = "other";
+    let received = other.received.clone();
+    lock(&claude.limits).insert(String::new(), (ExhaustedReason::UsageLimit, Some(4_000_000_000)));
+    lock(&claude.limits)
+        .insert(profile_dir("A"), (ExhaustedReason::UsageLimit, Some(4_000_000_000)));
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.add_project(r"D:\Projects\demo-app").unwrap();
+    let chat = store.create_chat(&project.id, "claude").unwrap();
+    let new = NewAccount {
+        id: None,
+        agent_id: "claude".into(),
+        label: "A".into(),
+        kind: AccountKind::Profile,
+        profile_dir: Some(PathBuf::from(profile_dir("A"))),
+        needs_login: false,
+    };
+    store.add_account(new, DEFAULT_ACCOUNT_LABEL).unwrap();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let (core, updates) =
+        Core::new(store.clone(), vec![Arc::new(claude), Arc::new(other)]).unwrap();
+    let target = ChatTarget {
+        chat_id: chat.id.clone(),
+        agent_id: "claude".into(),
+        cwd: project.path.into(),
+        settings: ChatSettings::default(),
+    };
+    let mut h = Harness { core, updates, store, target, starts: Arc::default() };
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Queued));
+
+    // As the app does when another provider is picked.
+    {
+        let store = lock(&h.store);
+        store.set_chat_settings(&chat.id, "other", None, None, PermissionMode::Ask).unwrap();
+        store.set_native_session_id(&chat.id, None).unwrap();
+        store.set_chat_account(&chat.id, None).unwrap();
+    }
+    h.target.agent_id = "other".into();
+    h.core.retarget(h.target.clone());
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::MessageDone { .. })), "{seen:#?}");
+    let received = lock(&received).clone();
+    assert_eq!(received.len(), 1, "the waiting message went out once");
+    assert!(received[0].ends_with("Fix the login page"), "{}", received[0]);
 }
 
 #[test]

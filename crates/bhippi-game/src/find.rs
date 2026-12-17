@@ -20,12 +20,31 @@ pub fn is_game(folder: &Path) -> bool {
         .is_some_and(|v| v["start_scene"].is_string())
 }
 
+/// Whether there is something to open: a `game.json` whose start scene is
+/// there. A file that cannot be read counts too, for its error must be seen.
+pub fn opens(folder: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(folder.join("game.json")) else { return false };
+    serde_json::from_str::<serde_json::Value>(&text).map_or(true, |v| {
+        v["start_scene"].as_str().is_some_and(|s| !s.is_empty() && folder.join(s).is_file())
+    })
+}
+
 /// The games in `folder`, the nearest first. A game at the root is the only
-/// one: what lies inside it belongs to it.
+/// one: what lies inside it belongs to it. One without its start scene is
+/// only the answer when there is no other.
 pub fn games(folder: &Path) -> Vec<PathBuf> {
-    if folder.join("game.json").is_file() {
+    let root = folder.join("game.json").is_file();
+    if root && opens(folder) {
         return vec![folder.to_path_buf()];
     }
+    let mut found = inside(folder);
+    if root && found.is_empty() {
+        found.push(folder.to_path_buf());
+    }
+    found
+}
+
+fn inside(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut level = vec![folder.to_path_buf()];
     let mut seen = 0;
@@ -86,6 +105,16 @@ mod tests {
         // At the root it is the one game, even while its file is half written.
         put("game.json", "{");
         assert_eq!(games(&d), vec![d.clone()]);
+        assert!(opens(&d), "its error is shown");
+        // Without its start scene it opens nothing, and one inside goes first.
+        put("game.json", r#"{"start_scene":"scenes/main.scene.json"}"#);
+        assert!(!opens(&d));
+        assert_eq!(games(&d).len(), 2);
+        std::fs::remove_dir_all(d.join("game")).unwrap();
+        std::fs::remove_dir_all(d.join("apps")).unwrap();
+        assert_eq!(games(&d), vec![d.clone()]);
+        put("scenes/main.scene.json", "{}");
+        assert!(opens(&d));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

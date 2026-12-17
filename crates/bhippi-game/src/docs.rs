@@ -142,7 +142,11 @@ bone index=0 label=spine parent=0 head=[0,0,0.9] tail=[0,0,1.5]
 bone index=1 label=arm.L parent=1 head=[0.2,0,1.5] tail=[0.6,0,1.5]
 mirror_bone index=1 label=arm.R parent=1
 bind_weights
-Paint by vertex id with paint_weight, smooth_weights or mirror_weights. Mirroring requires an exact X reflection of the vertex and bone endpoints.
+Paint by vertex id with paint_weight, smooth_weights or mirror_weights. For a selection use one undoable stroke:
+weight_paint vertices=[0,1] index=0 delta=0.25
+weight_smooth vertices=[0,1]
+weight_mirror vertices=[0,1]
+Mirror from the selected side to the opposite X vertices. Bone endpoints must reflect exactly. Vertex positions allow floating-point rounding.
 
 Units are metres. While modelling Z is up, the ground is z = 0 and the front faces -Y. (The .glb is Y up.)
 

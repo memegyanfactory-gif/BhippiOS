@@ -58,6 +58,327 @@ fn camera(w: &mut World) {
 }
 
 #[test]
+fn a_raised_blocker_has_a_wider_penumbra() {
+    let dir = project("penumbra");
+    let Some(mut renderer) = renderer(&dir) else { return };
+    let mut width = |h: f32| {
+        let mut w = World::new();
+        let cam = put(
+            &mut w,
+            "camera",
+            Transform {
+                translation: [0., 1., 1.],
+                rotation: rotation_x(-45.),
+                ..Default::default()
+            },
+        );
+        w.insert(cam, Camera::default());
+        let ground = put(&mut w, "ground", Transform { scale: [6., 1., 6.], ..Default::default() });
+        w.insert(ground, MeshRenderer { primitive: Some(Primitive::Plane), ..Default::default() });
+        // Slide the slab towards the lamp as it rises, keeping its shadow centred.
+        let slab = put(
+            &mut w,
+            "slab",
+            Transform { translation: [0., h, -h], scale: [0.25, 0.02, 0.2], ..Default::default() },
+        );
+        w.insert(slab, MeshRenderer::default());
+        let sun =
+            put(&mut w, "sun", Transform { rotation: rotation_x(-135.), ..Default::default() });
+        w.insert(sun, Light { kind: LightKind::Directional, intensity: 3., ..Default::default() });
+        let f = renderer.render(&w, &[], &[], 640, 640).unwrap();
+        let at = |x| luma(px(&f, x, 328));
+        let low = at(320);
+        let high = at(420);
+        assert!(high - low > 50.);
+        (320..420).filter(|&x| (0.05..0.95).contains(&((at(x) - low) / (high - low)))).count()
+    };
+    let near = width(0.04);
+    let far = width(0.85);
+    assert!(near > 0 && far > near, "near {near}, far {far}");
+}
+
+#[test]
+fn low_casters_keep_contact_under_sun_and_spots() {
+    let dir = project("contact");
+    let Some(mut r) = renderer(&dir) else { return };
+    for spots in [0, 1, 3] {
+        let mut w = World::new();
+        let camera = put(
+            &mut w,
+            "camera",
+            Transform {
+                translation: [0., 1., 1.],
+                rotation: rotation_x(-45.),
+                ..Default::default()
+            },
+        );
+        w.insert(camera, Camera::default());
+        let floor = put(&mut w, "floor", Transform { scale: [4., 1., 4.], ..Default::default() });
+        w.insert(floor, MeshRenderer { primitive: Some(Primitive::Plane), ..Default::default() });
+        let foot = put(
+            &mut w,
+            "foot",
+            Transform {
+                translation: [0., 0.03, 0.],
+                scale: [0.2, 0.06, 0.2],
+                ..Default::default()
+            },
+        );
+        w.insert(foot, MeshRenderer::default());
+        let mut lamps = Vec::new();
+        for _ in 0..spots.max(1) {
+            lamps.push(put(
+                &mut w,
+                "lamp",
+                Transform {
+                    translation: [0., 1., -1.],
+                    rotation: rotation_x(-135.),
+                    ..Default::default()
+                },
+            ));
+        }
+        let mut render = |shadows| {
+            for &lamp in &lamps {
+                w.insert(
+                    lamp,
+                    Light {
+                        kind: if spots == 0 { LightKind::Directional } else { LightKind::Spot },
+                        intensity: if spots == 0 { 3. } else { 6. / spots as f32 },
+                        shadows,
+                        ..Default::default()
+                    },
+                );
+            }
+            r.render(&w, &[], &[], 320, 320).unwrap()
+        };
+        let off = render(false);
+        let on = render(true);
+        // z=0.13 is 3 cm beyond the toe. The sun projects a 6 cm shadow.
+        let sample = |f: &Frame, x| luma(px(f, x, 179));
+        assert!(
+            sample(&on, 160) < sample(&off, 160) * 0.8,
+            "{spots} spots: contact {} vs {}",
+            sample(&on, 160),
+            sample(&off, 160)
+        );
+        assert!((sample(&on, 205) - sample(&off, 205)).abs() < 4., "lit ground changed");
+    }
+}
+
+/// A floor under a slab at `high` metres, seen from before it, with `lamp`
+/// behind the camera's far side shining down at 45 degrees.
+fn slab_shadow(r: &mut GameRenderer, high: f32, lamp: Light) -> Frame {
+    let mut w = World::new();
+    let eye =
+        Transform { translation: [0., 1., 1.], rotation: rotation_x(-45.), ..Default::default() };
+    let camera = put(&mut w, "camera", eye);
+    w.insert(camera, Camera::default());
+    let floor = put(&mut w, "floor", Transform { scale: [6., 1., 6.], ..Default::default() });
+    w.insert(floor, MeshRenderer { primitive: Some(Primitive::Plane), ..Default::default() });
+    let slab = put(
+        &mut w,
+        "slab",
+        Transform {
+            translation: [0., high, -high],
+            scale: [0.25, 0.02, 0.2],
+            ..Default::default()
+        },
+    );
+    w.insert(slab, MeshRenderer::default());
+    let from =
+        Transform { translation: [0., 2., -2.], rotation: rotation_x(-135.), ..Default::default() };
+    let light = put(&mut w, "lamp", from);
+    w.insert(light, lamp);
+    let f = r.render(&w, &[], &[], 640, 640).unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    f
+}
+
+/// How many pixels the side of the slab's shadow takes from dark to lit.
+fn penumbra(f: &Frame) -> usize {
+    let at = |x| luma(px(f, x, 328));
+    let (low, high) = (at(320), at(480));
+    assert!(high - low > 30., "a shadow: {low} against {high}");
+    (320..480).filter(|&x| (0.05..0.95).contains(&((at(x) - low) / (high - low)))).count()
+}
+
+/// The size of a light is what makes its shadow soft, for every kind.
+#[test]
+fn shadows_soften_with_the_size_of_the_light() {
+    let dir = project("light-size");
+    let Some(mut r) = renderer(&dir) else { return };
+    for (kind, intensity, small, large) in [
+        (LightKind::Directional, 3., 0.5, 8.),
+        (LightKind::Spot, 16., 0.01, 0.2),
+        (LightKind::Point, 16., 0.01, 0.2),
+    ] {
+        let mut width = |size| {
+            let size = Some(size);
+            penumbra(&slab_shadow(
+                &mut r,
+                0.6,
+                Light { kind, intensity, size, ..Default::default() },
+            ))
+        };
+        let (sharp, soft) = (width(small), width(large));
+        assert!(soft * 2 > sharp * 3, "{kind:?}: {sharp} pixels small, {soft} large");
+    }
+}
+
+/// A bulb's shadow takes six views: only one whose size is given has it.
+#[test]
+fn a_bulb_casts_a_live_shadow_once_it_has_a_size() {
+    let dir = project("bulb-shadow");
+    let Some(mut r) = renderer(&dir) else { return };
+    let mut centre = |size, shadows| {
+        let light = Light { intensity: 16., size, shadows, ..Default::default() };
+        let f = slab_shadow(&mut r, 0.4, light);
+        (luma(px(&f, 320, 328)), luma(px(&f, 480, 328)))
+    };
+    let (open, beside) = centre(Some(0.05), false);
+    let (plain, _) = centre(None, true);
+    let (dark, lit) = centre(Some(0.05), true);
+    assert_eq!(open, plain);
+    assert!(dark < open * 0.75, "in the shadow {dark}, without it {open}");
+    assert!((lit - beside).abs() < 4., "the lit floor changed: {beside} to {lit}");
+}
+
+/// A wide light at a low angle neither darkens a bare floor nor speckles it.
+#[test]
+fn a_wide_sun_leaves_a_bare_floor_clean() {
+    let dir = project("bare-floor");
+    let Some(mut r) = renderer(&dir) else { return };
+    let mut w = World::new();
+    camera(&mut w);
+    let floor = put(&mut w, "floor", Transform { scale: [30., 1., 30.], ..Default::default() });
+    w.insert(floor, MeshRenderer { primitive: Some(Primitive::Plane), ..Default::default() });
+    let low = Transform { rotation: rotation_x(-25.), ..Default::default() };
+    let sun = put(&mut w, "sun", low);
+    let mut render = |shadows| {
+        let kind = LightKind::Directional;
+        let light = Light { kind, intensity: 3., size: Some(8.), shadows, ..Default::default() };
+        w.insert(sun, light);
+        r.render(&w, &[], &[], 160, 120).unwrap()
+    };
+    let (off, on) = (render(false), render(true));
+    for y in (40..110).step_by(5) {
+        for x in (20..140).step_by(5) {
+            let (a, b) = (luma(px(&off, x, y)), luma(px(&on, x, y)));
+            assert!((a - b).abs() < 3., "at {x}, {y}: {a} without shadows, {b} with");
+        }
+    }
+}
+
+/// A camera at `at` looking along -Z, and where it shows a place.
+fn level_camera(
+    w: &mut World,
+    at: V3,
+    fov: f32,
+    size: (u32, u32),
+) -> impl Fn(V3) -> (u32, u32) + use<> {
+    let c = put(w, "camera", Transform { translation: at, ..Default::default() });
+    w.insert(c, Camera { fov, ..Default::default() });
+    let view = math::look_to(at, [0., 0., -1.], [0., 1., 0.]);
+    let aspect = size.0 as f32 / size.1 as f32;
+    let seen = math::mul(&math::perspective(fov.to_radians(), aspect, 0.1, 500.), &view);
+    move |p| {
+        let c = math::point(&seen, p);
+        let across = (c[0] * 0.5 + 0.5) * size.0 as f32;
+        (across as u32, ((0.5 - c[1] * 0.5) * size.1 as f32) as u32)
+    }
+}
+
+fn glowing(w: &mut World, at: V3, scale: V3, emissive: [f32; 3]) {
+    let e = put(w, "glow", Transform { translation: at, scale, ..Default::default() });
+    let surface = Surface { color: [0., 0., 0., 1.], emissive, ..Default::default() };
+    w.insert(e, MeshRenderer { surface, ..Default::default() });
+}
+
+/// A polished floor shows what stands on it, upside down; a matt one does
+/// not, and a scene without polish or glass makes nothing for them.
+#[test]
+fn a_polished_floor_mirrors_what_stands_on_it() {
+    let dir = project("mirror");
+    let Some(mut r) = renderer(&dir) else { return };
+    let mut w = World::new();
+    let size = (320, 240);
+    let on = level_camera(&mut w, [0., 1., 4.], 60., size);
+    let sky = put(&mut w, "sky", Transform::default());
+    w.insert(sky, Sky { top: [0.1, 0.2, 0.6], horizon: [0.1, 0.2, 0.6], ..Default::default() });
+    glowing(&mut w, [0., 0.75, -1.], [1., 1.5, 1.], [3., 0., 0.]);
+    let floor = put(&mut w, "floor", Transform { scale: [12., 1., 12.], ..Default::default() });
+    let mut render = |roughness| {
+        let color = [0.9, 0.9, 0.9, 1.];
+        let surface = Surface { color, metallic: 1., roughness, ..Default::default() };
+        let primitive = Some(Primitive::Plane);
+        w.insert(floor, MeshRenderer { primitive, surface, ..Default::default() });
+        let f = r.render(&w, &[], &[], size.0, size.1).unwrap();
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        (f, r.screens.is_some())
+    };
+    // Where the front of the box, half a metre up, stands in the mirror.
+    let (x, y) = on([0., -0.5, -0.5]);
+    let red = |f: &Frame, x| i32::from(px(f, x, y)[0]) - i32::from(px(f, x, y)[2]);
+    let (matt, made) = render(0.6);
+    assert!(!made, "nothing is made for a matt scene");
+    let (polished, made) = render(0.05);
+    assert!(made);
+    assert!(red(&matt, x) < 30, "matt: {:?}", px(&matt, x, y));
+    assert!(red(&polished, x) > 80, "polished: {:?}", px(&polished, x, y));
+    // Beside the box it mirrors the sky.
+    let aside = on([2.2, -0.5, -0.5]).0;
+    assert!(red(&polished, aside) < -20, "beside it: {:?}", px(&polished, aside, y));
+    assert!(render(0.05).0.bgra == polished.bgra, "the same again");
+    assert!(render(0.6).0.bgra == matt.bgra, "and matt as before");
+}
+
+/// Glass shows what is behind it: a sheet as it is, tinted by its colour, a
+/// ball the wrong way round.
+#[test]
+fn glass_shows_what_is_behind_it_and_a_ball_turns_it_round() {
+    let dir = project("glass");
+    let Some(mut r) = renderer(&dir) else { return };
+    let mut w = World::new();
+    let size = (320, 240);
+    let on = level_camera(&mut w, [0., 0., 4.], 40., size);
+    let sky = put(&mut w, "sky", Transform::default());
+    let dark = [0.; 3];
+    w.insert(sky, Sky { top: dark, horizon: dark, ground: dark, ambient: 0., sun_disc: false });
+    // Red on the left, green on the right.
+    glowing(&mut w, [-5., 0., -3.], [10., 20., 0.1], [0.6, 0., 0.]);
+    glowing(&mut w, [5., 0., -3.], [10., 20., 0.1], [0., 0.6, 0.]);
+    let plain = r.render(&w, &[], &[], size.0, size.1).unwrap();
+    let thing = put(&mut w, "glass", Transform::default());
+    let mut render = |primitive, color, scale| {
+        let surface =
+            Surface { color, transmission: 1., ior: 1.5, roughness: 0., ..Default::default() };
+        w.insert(thing, Transform { scale, ..Default::default() });
+        w.insert(thing, MeshRenderer { primitive: Some(primitive), surface, ..Default::default() });
+        let f = r.render(&w, &[], &[], size.0, size.1).unwrap();
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        f
+    };
+    let (left, y) = on([-0.25, 0., 0.43]);
+    let (right, _) = on([0.25, 0., 0.43]);
+    let [red, green, _] = px(&plain, left, y);
+    assert!(red > green + 80, "the wall: {:?}", px(&plain, left, y));
+
+    let pane = render(Primitive::Cube, [1.; 4], [1., 1., 0.05]);
+    let (a, b) = (px(&pane, left, y), px(&plain, left, y));
+    assert!((0..3).all(|i| a[i].abs_diff(b[i]) < 25), "a pane: {a:?} for {b:?}");
+    let blue = render(Primitive::Cube, [0., 0., 1., 1.], [1., 1., 0.05]);
+    assert!(px(&blue, left, y)[0] + 60 < b[0], "a blue pane stops red: {:?}", px(&blue, left, y));
+
+    let ball = render(Primitive::Sphere, [1.; 4], [1.; 3]);
+    let (l, g) = (px(&ball, left, y), px(&ball, right, y));
+    assert!(l[1] > l[0].saturating_add(50), "green on the left of the ball: {l:?}");
+    assert!(g[0] > g[1].saturating_add(50), "red on its right: {g:?}");
+    // Beside the ball nothing changes.
+    let (far, _) = on([-1.2, 0., 0.]);
+    assert_eq!(px(&ball, far, y), px(&plain, far, y));
+}
+
+#[test]
 fn the_sun_lights_meshes_and_casts_cascaded_shadows() {
     let dir = project("sun");
     let Some(mut r) = renderer(&dir) else { return };

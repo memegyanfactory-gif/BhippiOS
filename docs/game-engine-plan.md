@@ -2329,6 +2329,33 @@ Owner-requested addition to G4. Preserve existing projects, shortcuts, 2D templa
 - [x] Both basalt.glb and swell.glb passed asset_inspect. Use the model and paint tools to produce textured cliffs, reflective water and a dusk lighthouse test. Provide Eevee Plus and Bhippi Renderer aliases alongside the original CLI modes.
 - [x] See tools/coast/README.md, Dusk benchmark. Inspect matching frames and record separate CPU and viewport timings, settings, and limitations against Blender Cycles.
 
+### G5 character and effects comparison (2026-12-17)
+
+- [ ] Use shared geometry, pose, lighting, camera and output size for Bhippi Renderer,
+  Blender Cycles, Bhippi Eevee Plus and Blender Eevee. Only run Blender on CPU on this PC.
+  Record any unavailable backend explicitly. Show full views and matching pixel crops for
+  character details, shading, shadows, emissive surfaces and effects.
+- [ ] Render sequentially. Record samples, bounces, device, render and process times,
+  differences and unsupported features. Include new G5 effects as they become available.
+- [ ] Eevee Plus contact shadows (owner screenshot, 2026-12-17). Preserve shadows
+  from a 6 cm caster at its feet, scale bias with cascade resolution, and honour
+  shadow-enabled spotlights. Verify toggles, multiple lights, clean lit ground,
+  existing golden checks and the same Fox camera before and after.
+- [x] Bhippi Renderer: proper reflections and refraction (owner, 2026-12-17: "blender shows good reflections and our render doesnt"). GGX highlights, coloured metals, clear, frosted and tinted glass (`Surface.transmission`, `Surface.ior`, and glTF's KHR_materials_transmission and KHR_materials_ior), lights with a size. Evidence: `tools/coast/Glass` beside Cycles in `docs/render-comparison/2026-12-17-glass-cmp.jpg`; tests in `render/film.rs`, `render/probes.rs` and `glass_is_read_from_its_extensions`.
+- [x] Bhippi Renderer: true glass shadows (owner, 2026-12-17: "the shadow of glass is not accurate"). Light is traced from the sun, lamps and glowing surfaces through solid glass to where it lands (`render/probes/focus.rs`), so a ball leaves a dark shadow with a focused spot. Evidence: `solid_glass_bends_light_into_a_bright_spot`; the same picture. Rays are shared out by how bright each light is and spread narrowly where light is gathered, which took away the smudges the owner saw. At 960×540 and 64 samples the Glass scene takes 47.6 s against 25.5 s without traced light, one run each with other work going on.
+- [ ] Our own denoiser for film (§13A.9). There is none now: what looked like one was traced light spread too far.
+- [ ] Rendering on the GPU through CUDA (RT2). Only the driver probe under `spikes/render/examples` exists.
+- Limits: transmission maps and normal maps are not used in film; very rough metal and glass lose some light.
+- [ ] Eevee Plus glass and screen reflections: first version in (`render/screen.rs`, `screen.wgsl`, `capture.wgsl`). Balls show broken edges where the thing behind is hidden or off screen, frosted glass is too clear, rough metal has no surroundings to mirror and looks dark, and glass casts no shadow. See the last picture in `docs/render-comparison/2026-12-17-glass-cmp.jpg`.
+- [ ] Soft shadows (owner, 2026-12-17). Keep contact at the toes, widen the
+  penumbra with blocker separation, and inspect the result for edge steps and leaks.
+- [ ] Production rendering research (owner, 2026-12-17). Document public V-Ray
+  and Redshift evidence and the limits of the comparison. Improve the existing
+  reference film and Eevee Plus with common emitter sizes, contact hardening,
+  stratified film samples and an opt-in error-based sample budget. Compare
+  against fixed samples and higher-quality references. Keep probe bakes and
+  agreed tests intact. This does not close the RT0 approval or RT1 gates.
+
 - [x] Tests empty_grid_moves_without_selection_and_returns_to_authored_view and empty_space_navigation_works_without_a_selection. Verify editor-only free flight and wheel navigation over empty 3D space, preserving scene cameras and play inputs.
 - [ ] Investigate optional CUDA and OptiX transports and verify availability without changing power limits. Keep CPU fallback explicit.
 

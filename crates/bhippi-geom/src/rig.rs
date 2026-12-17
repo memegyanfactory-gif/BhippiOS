@@ -2,6 +2,11 @@
 use crate::{Mesh, VertexId};
 type Point = [f32; 3];
 pub type Weights = Vec<(usize, f32)>;
+pub(crate) enum Stroke {
+    Paint(usize, f32),
+    Smooth,
+    Mirror,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bone {
@@ -233,6 +238,10 @@ impl Rig {
         self.weights(v).filter(|r| !r.is_empty()).ok_or("Bind this mesh first")
     }
     pub fn smooth(&mut self, m: &Mesh, v: VertexId) -> Result<(), &'static str> {
+        self.weights[v.index()] = self.smoothed(m, v)?;
+        Ok(())
+    }
+    fn smoothed(&self, m: &Mesh, v: VertexId) -> Result<Weights, &'static str> {
         self.bound(v)?;
         if !m.has_vertex(v) {
             return Err("Missing vertex");
@@ -243,13 +252,17 @@ impl Rig {
                 add(&mut row, i, w);
             }
         }
-        if !row.is_empty() {
-            self.weights[v.index()] = normalize(row);
-        }
-        Ok(())
+        Ok(if row.is_empty() { self.bound(v)?.to_vec() } else { normalize(row) })
     }
     pub fn mirror_weights(&mut self, m: &Mesh, v: VertexId) -> Result<(), &'static str> {
         let p = mirror(m.position(v).ok_or("Missing vertex")?);
+        let target = Self::near(m, p)?;
+        let row = self.mirrored(v)?;
+        self.bound(target)?;
+        self.weights[target.index()] = row;
+        Ok(())
+    }
+    fn near(m: &Mesh, p: Point) -> Result<VertexId, &'static str> {
         // Trigonometric primitives accumulate a few ulps around each ring.
         let tolerance = 8. * f32::EPSILON * p.into_iter().map(f32::abs).fold(0., f32::max);
         let (target, _) = m
@@ -261,7 +274,9 @@ impl Rig {
             .filter(|&(_, d)| d <= tolerance * tolerance)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .ok_or("Missing mirrored vertex")?;
-        self.bound(target)?;
+        Ok(target)
+    }
+    fn mirrored(&self, v: VertexId) -> Result<Weights, &'static str> {
         let mut row = self.bound(v)?.to_vec();
         for (id, _) in &mut row {
             let b = &self.bones[*id];
@@ -271,7 +286,40 @@ impl Rig {
                 .position(|x| x.head == mirror(b.head) && x.tail == mirror(b.tail))
                 .ok_or("Missing mirrored bone")?;
         }
-        self.weights[target.index()] = row;
+        Ok(row)
+    }
+    /// Read from one snapshot so smoothing and bilateral strokes do not depend on selection order.
+    pub(crate) fn stroke(
+        &mut self,
+        m: &Mesh,
+        vertices: &[VertexId],
+        kind: Stroke,
+    ) -> Result<(), &'static str> {
+        let key = |p: Point| p.map(|x| if x == 0. { 0 } else { x.to_bits() });
+        let mut lookup = std::collections::HashMap::new();
+        if matches!(kind, Stroke::Mirror) {
+            for v in m.vertices() {
+                lookup.entry(key(m.position(v).unwrap())).or_insert(v);
+            }
+        }
+        let mut next = self.clone();
+        for &v in vertices {
+            let p = m.position(v).ok_or("Missing vertex")?;
+            match kind {
+                Stroke::Paint(i, d) => next.paint(v, i, d)?,
+                Stroke::Smooth => next.weights[v.index()] = self.smoothed(m, v)?,
+                Stroke::Mirror => {
+                    let q = mirror(p);
+                    let target = match lookup.get(&key(q)) {
+                        Some(&u) => u,
+                        None => Self::near(m, q)?,
+                    };
+                    self.bound(target)?;
+                    next.weights[target.index()] = self.mirrored(v)?;
+                }
+            }
+        }
+        *self = next;
         Ok(())
     }
 }
@@ -295,6 +343,9 @@ mod tests {
             "paint_weight index=1 vertex=0 delta=0.5",
             "smooth_weights vertex=0",
             "mirror_weights vertex=0",
+            "weight_paint vertices=[0,3] index=1 delta=0.25",
+            "weight_smooth vertices=[0,3]",
+            "weight_mirror vertices=[0,3]",
         ];
         assert_eq!(lines.len(), RIG_COMMANDS.len());
         for (spec, line) in RIG_COMMANDS.iter().zip(lines) {
@@ -430,6 +481,36 @@ mod tests {
             assert!((row.iter().map(|x| x.1).sum::<f32>() - 1.).abs() < 1e-6);
         }
     }
+    #[test]
+    fn stroke_is_atomic_and_one_history_step() {
+        let base = Mesh::build(
+            &[[-1., 0., 0.], [1., 0., 0.], [1., 1., 0.], [-1., 1., 0.]],
+            &[vec![0, 1, 2, 3]],
+        )
+        .unwrap();
+        let mut h = History::new(base.clone());
+        for line in [
+            "bone index=0 label=L parent=0 head=[-1,0,0] tail=[-1,1,0]",
+            "mirror_bone index=0 label=R parent=0",
+            "bind_weights",
+        ] {
+            h.run(Command::parse(line).unwrap()).unwrap();
+        }
+        let rest = h.mesh().clone();
+        assert!(
+            h.run(Command::parse("weight_paint vertices=[0,99] index=1 delta=0.25").unwrap())
+                .is_err()
+        );
+        assert_eq!(h.mesh(), &rest);
+        h.run(Command::parse("weight_paint vertices=[0,3] index=1 delta=0.25").unwrap()).unwrap();
+        for v in [VertexId(0), VertexId(3)] {
+            assert_ne!(h.mesh().rig.weights(v), rest.rig.weights(v));
+        }
+        assert_eq!(History::from_text(base, &h.to_text()).unwrap().mesh(), h.mesh());
+        assert!(h.undo());
+        assert_eq!(h.mesh(), &rest);
+    }
+
     #[test]
     fn four_strongest_and_invalid_edits() {
         let row = normalize((1..=8).map(|i| (i, i as f32)).collect());
