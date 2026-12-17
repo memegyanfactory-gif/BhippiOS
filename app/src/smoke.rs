@@ -1419,8 +1419,7 @@ pub fn run(
             let places = ws(window, cx, |w, _, _| w.smoke_panels().0).unwrap_or_default();
             if let Some((_, (x, y))) = places.iter().find(|p| p.0 == over) {
                 let at = gpui::point(gpui::px(*x), gpui::px(*y));
-                let _ = window.update(cx, |_, window, _| post_pointer(window, at));
-                cx.background_executor().timer(Duration::from_millis(100)).await;
+                send_pointer(window, at, cx);
             }
             press(window, cx, &keys).await;
         }
@@ -2004,29 +2003,43 @@ async fn check(
     (report, ok, handoff_target)
 }
 
-/// Puts a real pointer message in the window's own queue; the user's pointer
-/// is not touched.
+/// Gives the window a real pointer message at once; the user's pointer is not
+/// touched. Keys pressed before the next wait see it there, even with the
+/// user's pointer resting over the window. Not for use inside an update: the
+/// window answers the message by updating itself.
 #[cfg(windows)]
-fn post_pointer(window: &Window, at: gpui::Point<gpui::Pixels>) {
+fn send_pointer(
+    window: WindowHandle<Shell>,
+    at: gpui::Point<gpui::Pixels>,
+    cx: &mut AsyncApp,
+) -> bool {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_MOUSEMOVE};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_MOUSEMOVE};
 
-    let scale = window.scale_factor();
+    let Ok((hwnd, scale)) = window
+        .update(cx, |_, window, _| (crate::browser::window_hwnd(window), window.scale_factor()))
+    else {
+        return false;
+    };
     let part = |v: gpui::Pixels| u32::from((f32::from(v) * scale).round() as i16 as u16);
     let place = part(at.y) << 16 | part(at.x);
-    // SAFETY: the window is open (it is being updated); the message holds no pointers.
+    // SAFETY: the window is this thread's own and open; the message holds no pointers.
     unsafe {
-        let _ = PostMessageW(
-            Some(HWND(crate::browser::window_hwnd(window) as _)),
+        SendMessageW(
+            HWND(hwnd as _),
             WM_MOUSEMOVE,
-            WPARAM(0),
-            LPARAM(place as i32 as isize),
+            Some(WPARAM(0)),
+            Some(LPARAM(place as i32 as isize)),
         );
     }
+    let to = window.update(cx, |_, window, _| window.mouse_position() - at);
+    to.is_ok_and(|to| f32::from(to.x).abs() < 2. && f32::from(to.y).abs() < 2.)
 }
 
 #[cfg(not(windows))]
-fn post_pointer(_: &Window, _: gpui::Point<gpui::Pixels>) {}
+fn send_pointer(_: WindowHandle<Shell>, _: gpui::Point<gpui::Pixels>, _: &mut AsyncApp) -> bool {
+    false
+}
 
 /// Tab and Shift+Tab with the message box focused go round the chats on
 /// screen; Ctrl+Space with the pointer over a panel gives it the window,
@@ -2073,21 +2086,7 @@ async fn switching_check(window: WindowHandle<Shell>, cx: &mut AsyncApp) -> Resu
             continue; // Scrolled out of view.
         }
         tried += 1;
-        let mut there = false;
-        for _ in 0..20 {
-            let _ = window.update(cx, |_, window, _| post_pointer(window, at));
-            cx.background_executor().timer(Duration::from_millis(30)).await;
-            there = window
-                .update(cx, |_, window, _| {
-                    let to = window.mouse_position() - at;
-                    f32::from(to.x).abs() < 2. && f32::from(to.y).abs() < 2.
-                })
-                .unwrap_or(false);
-            if there {
-                break;
-            }
-        }
-        if !there {
+        if !send_pointer(window, at, cx) {
             return Err(format!("the pointer did not reach {name}"));
         }
         press(window, cx, "ctrl-space").await;
