@@ -1776,8 +1776,8 @@ mod listing_tests {
 
     /// Most estimated tokens the game tools may add to a chat outside a
     /// game, on every request for agents without tool search.
-    // Measured 1,941 est. tokens for the 14 tools on 2026-12-18 (was
-    // about 6,000 for all 45); trim descriptions to lower it, never raise it.
+    // Measured 1,941 est. tokens for the 14 tools on 2026-12-18; trim
+    // descriptions to lower it, never raise it.
     const OUTSIDE_BUDGET: usize = 2_000;
 
     #[test]
