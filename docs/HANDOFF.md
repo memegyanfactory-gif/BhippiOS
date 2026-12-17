@@ -104,6 +104,9 @@ cleaned on 2026-11-28.
 
 ## Known open items
 
+- Engine tests: `point_and_spot_lights_light_the_dark` once spun for 19 minutes in a full run (2026-12-18),
+  then passed 8 of 8 alone and in a full re-run. Cause not found; likely a GPU wait without a time limit.
+
 - Taskbar pin may still show the old planet icon (Windows cache): unpin and re-pin.
 - Not tried with real signed-in CLIs yet: Codex turns and limits, a real second Claude
   account and its auto-switch, Grok/Gemini/Kimi through ACP, agent questions and image

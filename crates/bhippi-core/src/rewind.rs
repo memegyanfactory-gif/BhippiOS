@@ -24,7 +24,7 @@ use crate::{ChatActor, ChatCommand, ChatTarget, Core, Route, StartError, account
 const NATIVE_REWIND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Settings key of a forked chat's first start: `<native session id>\n<message id to rewind to>`.
-const FORK_KEY: &str = "fork-source:";
+pub(crate) const FORK_KEY: &str = "fork-source:";
 
 /// What to take back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

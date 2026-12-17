@@ -62,6 +62,9 @@ use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
 use async_channel::Receiver;
+use bhippi_core::delete_chat::{
+    ChatFilePlaces, ChatFolder, DeleteChatError, DeletedChat, chat_folder, delete_chat_and_files,
+};
 use bhippi_core::{
     AgentInfo, ChatHub, ChatSettings, ChatTarget, ChatWorktree, Core, CoreUpdate, HubNotice,
     SharedStore, WorktreeError, chat_cwd, prepare_worktree,
@@ -1791,22 +1794,61 @@ impl Workspace {
         true
     }
 
-    /// Deletes an archived chat and its history for good. Its worktree
-    /// folder (if any) is left on disk. False when it could not be deleted.
+    /// What deleting this chat would do to its folder, for the question
+    /// asked first (git runs in the background).
+    pub fn look_at_chat_folder(&self, chat_id: &str, cx: &Context<Self>) -> gpui::Task<ChatFolder> {
+        let (store, id) = (self.store.clone(), chat_id.to_string());
+        cx.background_spawn(async move {
+            chat_project(&store, &id)
+                .map_or(ChatFolder::None, |project| chat_folder(&store, &id, &project))
+        })
+    }
+
+    /// Deletes a chat and its history for good, with what it left on disk
+    /// (its own worktree folder, checkpoints, agent session files, pasted
+    /// images), in the background. `discard`: work in its folder that was
+    /// never committed goes too; else the chat is kept when there is some.
     pub fn delete_chat_forever(
         &mut self,
         chat_id: &str,
+        discard: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> gpui::Task<Result<DeletedChat, DeleteChatError>> {
         self.core.close_chat(chat_id);
-        if self.with_store(|store| store.delete_chat(chat_id)).is_none() {
-            return false;
-        }
-        self.activity.remove(chat_id);
-        self.reload(window, cx);
-        cx.notify();
-        true
+        let (store, id) = (self.store.clone(), chat_id.to_string());
+        let checkpoints = self.core.checkpoints();
+        let work = cx.background_spawn(async move {
+            let project = chat_project(&store, &id)
+                .ok_or_else(|| DeleteChatError::Folder("its project is not known".into()))?;
+            let accounts = store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .list_accounts(None)
+                .unwrap_or_default();
+            let mut agent_homes = bhippi_adapters::locate::default_homes();
+            agent_homes.extend(accounts.into_iter().filter_map(|a| a.profile_dir));
+            let places = ChatFilePlaces {
+                checkpoints,
+                agent_homes,
+                pasted: Some(bhippi_ui::chat_view::paste_dir()),
+            };
+            delete_chat_and_files(&store, &places, &id, &project, discard)
+        });
+        let id = chat_id.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            if result.is_ok() {
+                this.update_in(cx, |this, window, cx| {
+                    this.activity.remove(&id);
+                    this.cwds.remove(&id);
+                    this.reload(window, cx);
+                    cx.notify();
+                })
+                .ok();
+            }
+            result
+        })
     }
 
     /// Takes a project off the list. Nothing is deleted: adding its folder
@@ -2526,6 +2568,13 @@ impl Workspace {
             self.focus_pane((self.focused + 1) % self.panes.len(), window, cx);
         }
     }
+}
+
+/// The project a chat belongs to (removed ones too).
+fn chat_project(store: &SharedStore, chat_id: &str) -> Option<Project> {
+    let store = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let chat = store.chat(chat_id).ok()??;
+    store.project(&chat.project_id).ok()?
 }
 
 /// Joins each chat's consecutive text deltas for the same message into one,

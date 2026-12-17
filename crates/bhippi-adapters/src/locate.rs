@@ -426,6 +426,17 @@ pub(crate) fn launch_for(program: PathBuf) -> Launch {
     }
 }
 
+/// The folders Claude Code and Codex keep their files in when no account folder is chosen.
+pub fn default_homes() -> Vec<PathBuf> {
+    [
+        crate::auto_compact::config_dir("CLAUDE_CONFIG_DIR", &[], ".claude"),
+        crate::auto_compact::config_dir("CODEX_HOME", &[], ".codex"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1399,7 +1399,7 @@ pub fn run(
                     });
                     shell.open_settings(Section::ArchivedChats, cx);
                     if show == "archived-chats-confirm" {
-                        shell.demo_archived_delete_confirm();
+                        shell.demo_archived_delete_confirm(cx);
                     }
                 }
                 "settings-privacy" => shell.open_settings(Section::Privacy, cx),
@@ -1931,11 +1931,17 @@ async fn check(
         let hidden = !listed(w);
         let restored = w.restore_chat(&chat, false, window, cx) && listed(w);
         w.archive_chat(&chat, window, cx);
-        let deleted = w.delete_chat_forever(&chat, window, cx) && !listed(w);
-        Some((hidden, restored, deleted, chat))
+        let delete = w.delete_chat_forever(&chat, false, window, cx);
+        Some((hidden, restored, delete, chat))
     });
+    let archived = match archived {
+        Ok(Some((hidden, restored, delete, chat))) => {
+            Some((hidden, restored, delete.await.map_err(|e| e.to_string()), chat))
+        }
+        _ => None,
+    };
     match archived {
-        Ok(Some((true, true, true, chat)))
+        Some((true, true, Ok(_), chat))
             if store
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

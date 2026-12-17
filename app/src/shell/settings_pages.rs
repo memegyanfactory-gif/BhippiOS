@@ -2,10 +2,11 @@
 //! Git, MCP servers, Notifications, Privacy & Security, Feedback and About,
 //! plus the settings search box.
 
+use bhippi_core::delete_chat::{ChatFolder, DeleteChatError, DeletedChat};
 use bhippi_terminal::ShellKind;
 use bhippi_ui::icons::Icon;
 use bhippi_ui::kit::Ellipsis as _;
-use bhippi_ui::theme::{CARD_PAD, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_META, TEXT_UI};
+use bhippi_ui::theme::{CARD_PAD, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI};
 use bhippi_ui::{TextInput, TextInputEvent};
 use chrono::{Local, TimeZone};
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
@@ -17,6 +18,19 @@ use super::settings::{
 use super::{Shell, glass};
 use crate::notify::NotifyKind;
 use crate::prefs::{self, WorkspaceModePref};
+
+/// The line shown after a chat was deleted.
+fn deleted_text(done: &DeletedChat) -> String {
+    let mut text = "Chat deleted.".to_string();
+    if done.bytes > 0 {
+        let size = bhippi_formats::picture::file_size_text(done.bytes);
+        text = format!("Chat deleted with its files: {size} freed.");
+    }
+    if let Some(first) = done.left.first() {
+        text.push_str(&format!(" Some files could not be deleted: {}", first.display()));
+    }
+    text
+}
 
 /// The value under HKCU\…\Run that starts Bhippi at sign-in.
 const RUN_VALUE: &str = "BhippiOS";
@@ -154,7 +168,7 @@ impl Shell {
 
     /// The smoke run: Settings › Archived chats with the first archived
     /// chat's "Delete forever?" open (nothing is deleted).
-    pub fn demo_archived_delete_confirm(&mut self) {
+    pub fn demo_archived_delete_confirm(&mut self, cx: &mut Context<Self>) {
         let first = self
             .store
             .lock()
@@ -163,7 +177,7 @@ impl Shell {
             .ok()
             .and_then(|chats| chats.into_iter().next());
         if let Some(chat) = first {
-            self.settings.confirm = Some(Confirm::DeleteChat(chat.id));
+            self.ask_delete_chat(&chat.id, cx);
         }
     }
 
@@ -492,34 +506,45 @@ impl Shell {
                 .single()
                 .map(|t| t.format("%-d %b %Y").to_string())
                 .unwrap_or_default();
+            let row = div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_SM))
+                .py(px(SPACE_MD))
+                .when(ix > 0, |r| r.border_t_1().border_color(glass::edge()));
             list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_LG))
-                    .py(px(SPACE_MD))
-                    .when(ix > 0, |r| r.border_t_1().border_color(glass::edge()))
-                    .child(
-                        div().flex_1().min_w_0().ellipsis().child(chat.display_name().to_string()),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(220.))
-                            .truncate()
-                            .text_size(px(TEXT_META))
-                            .text_color(glass::muted())
-                            .child(project_name(&chat.project_id)),
-                    )
-                    .child(
-                        div()
-                            .w(px(96.))
-                            .flex()
-                            .justify_end()
-                            .text_size(px(TEXT_META))
-                            .text_color(glass::faint())
-                            .child(when),
-                    )
-                    .child(self.archived_row_actions(&chat.id, cx)),
+                row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_LG))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .ellipsis()
+                                .child(chat.display_name().to_string()),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(220.))
+                                .truncate()
+                                .text_size(px(TEXT_META))
+                                .text_color(glass::muted())
+                                .child(project_name(&chat.project_id)),
+                        )
+                        .child(
+                            div()
+                                .w(px(96.))
+                                .flex()
+                                .justify_end()
+                                .text_size(px(TEXT_META))
+                                .text_color(glass::faint())
+                                .child(when),
+                        )
+                        .child(self.archived_row_actions(&chat.id, cx)),
+                )
+                .children(self.delete_chat_detail(&chat.id)),
             );
         }
         if archived.len() > SHOWN {
@@ -572,19 +597,135 @@ impl Shell {
                 [setting_block(
                     "Archived chats",
                     "Newest first. Their history and worktrees are kept. Open or Restore puts a chat \
-                     back in its project's list; Delete removes it and its history for good.",
+                     back in its project's list; Delete removes it, its history and its files on \
+                     this PC for good.",
                     list,
                 )],
             ))
             .into_any_element()
     }
 
+    /// Asks "Delete forever?" for this chat and looks at its folder meanwhile.
+    pub(super) fn ask_delete_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        self.settings.confirm = Some(Confirm::DeleteChat(chat_id.to_string()));
+        self.settings.chat_folder = None;
+        let look = self.workspace.update(cx, |w, cx| w.look_at_chat_folder(chat_id, cx));
+        let id = chat_id.to_string();
+        cx.spawn(async move |this, cx| {
+            let folder = look.await;
+            this.update(cx, |this, cx| {
+                if this.settings.confirm == Some(Confirm::DeleteChat(id.clone())) {
+                    this.settings.chat_folder = Some((id, folder));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn asked_folder(&self, chat_id: &str) -> Option<&ChatFolder> {
+        self.settings.chat_folder.as_ref().filter(|(id, _)| id == chat_id).map(|(_, f)| f)
+    }
+
+    /// Under a chat being asked about: what goes with it and what stays.
+    fn delete_chat_detail(&self, chat_id: &str) -> Option<AnyElement> {
+        if self.settings.confirm != Some(Confirm::DeleteChat(chat_id.to_string())) {
+            return None;
+        }
+        let folder = self.asked_folder(chat_id);
+        let danger = matches!(folder, Some(ChatFolder::Goes { unsaved: true, .. }));
+        let text = match folder {
+            None => "Looking at its folder…".to_string(),
+            Some(ChatFolder::None) => {
+                "Its messages, checkpoints, agent session and pasted images are deleted."
+                    .to_string()
+            }
+            Some(ChatFolder::Goes { path, unsaved: false }) => format!(
+                "Its folder is deleted too, with the build files in it: {}. Its commits stay in \
+                 your repository.",
+                path.display()
+            ),
+            Some(ChatFolder::Goes { path, unsaved: true }) => format!(
+                "Its folder has changes that were never committed. They will be lost: {}",
+                path.display()
+            ),
+            Some(ChatFolder::Stays { path }) => format!(
+                "Its folder stays, because you made it or another chat works in it: {}",
+                path.display()
+            ),
+        };
+        Some(
+            div()
+                .text_size(px(TEXT_META))
+                .text_color(if danger { glass::danger() } else { glass::muted() })
+                .child(text)
+                .into_any_element(),
+        )
+    }
+
+    fn delete_archived_chat(
+        &mut self,
+        chat_id: &str,
+        discard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings.deleting.insert(chat_id.to_string()) {
+            return;
+        }
+        self.settings.confirm = None;
+        self.settings.notice = None;
+        let work =
+            self.workspace.update(cx, |w, cx| w.delete_chat_forever(chat_id, discard, window, cx));
+        let id = chat_id.to_string();
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.settings.deleting.remove(&id);
+                let text = match result {
+                    Ok(done) => deleted_text(&done),
+                    Err(DeleteChatError::Unsaved(path)) => {
+                        this.settings.confirm = Some(Confirm::DeleteChat(id.clone()));
+                        this.settings.chat_folder =
+                            Some((id, ChatFolder::Goes { path, unsaved: true }));
+                        cx.notify();
+                        return;
+                    }
+                    Err(err) => format!(
+                        "The chat was kept: {err}. Close programs and terminals that use the \
+                         folder, then try again."
+                    ),
+                };
+                this.settings.notice = Some((Section::ArchivedChats, text));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Open, Restore and Delete for one archived chat; Delete asks first.
     fn archived_row_actions(&self, chat_id: &str, cx: &mut Context<Self>) -> AnyElement {
+        if self.settings.deleting.contains(chat_id) {
+            return controls()
+                .flex_none()
+                .child(
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(glass::muted())
+                        .child("Deleting with its files…"),
+                )
+                .into_any_element();
+        }
         let asking =
             self.settings.confirm.as_ref() == Some(&Confirm::DeleteChat(chat_id.to_string()));
         if asking {
             let id = chat_id.to_string();
+            let unsaved =
+                matches!(self.asked_folder(chat_id), Some(ChatFolder::Goes { unsaved: true, .. }));
             return controls()
                 .flex_none()
                 .child(
@@ -596,20 +737,10 @@ impl Shell {
                 .child(
                     danger_button(
                         SharedString::from(format!("archived-delete-yes-{id}")),
-                        "Delete",
+                        if unsaved { "Delete anyway" } else { "Delete" },
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.settings.confirm = None;
-                        let done = this
-                            .workspace
-                            .update(cx, |w, cx| w.delete_chat_forever(&id, window, cx));
-                        let text = if done {
-                            "Chat deleted.".to_string()
-                        } else {
-                            "Could not delete the chat.".to_string()
-                        };
-                        this.settings.notice = Some((Section::ArchivedChats, text));
-                        cx.notify();
+                        this.delete_archived_chat(&id, unsaved, window, cx);
                     })),
                 )
                 .child(
@@ -661,8 +792,7 @@ impl Shell {
                     "Delete",
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.settings.confirm = Some(Confirm::DeleteChat(delete_id.clone()));
-                    cx.notify();
+                    this.ask_delete_chat(&delete_id, cx);
                 })),
             )
             .into_any_element()

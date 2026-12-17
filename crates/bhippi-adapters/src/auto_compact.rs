@@ -46,7 +46,7 @@ pub fn codex_args(env: &[(String, String)]) -> Vec<String> {
 
 /// A CLI's config folder: `var` from `env` or the environment, else
 /// `default` in the home folder.
-fn config_dir(var: &str, env: &[(String, String)], default: &str) -> Option<PathBuf> {
+pub(crate) fn config_dir(var: &str, env: &[(String, String)], default: &str) -> Option<PathBuf> {
     env.iter()
         .rev()
         .find(|(k, v)| k == var && !v.is_empty())

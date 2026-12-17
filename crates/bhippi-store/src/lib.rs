@@ -900,6 +900,26 @@ impl Store {
         Ok(())
     }
 
+    /// Whether an event of this kind in any other chat mentions `text` (a
+    /// fork holds copies of its source's messages, so it names the same files).
+    pub fn mentioned_in_other_chat(&self, chat_id: &str, kind: &str, text: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM events
+             WHERE type = ?1 AND chat_id != ?2 AND instr(payload, ?3) > 0)",
+            [kind, chat_id, text],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The values of every setting whose key starts with `prefix`, with the keys.
+    pub fn settings_starting(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key, value FROM settings WHERE substr(key, 1, length(?1)) = ?1")?;
+        let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Records that the chat now works in its own git worktree on `branch`.
     pub fn set_chat_worktree(
         &self,

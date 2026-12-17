@@ -76,6 +76,9 @@ pub struct Checkpoints {
     root: PathBuf,
 }
 
+/// One checkpoint operation at a time.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Checkpoints {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
@@ -92,7 +95,6 @@ impl Checkpoints {
         let git_dir = self.root.join(format!("{:016x}.git", fnv1a(key.trim_end_matches('\\'))));
         // One checkpoint operation at a time: chats sharing a folder share
         // its shadow repository (and its index).
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let shadow = Shadow { git_dir, work_tree: folder, _guard: guard };
         if !shadow.git_dir.join("HEAD").exists() {
@@ -116,6 +118,38 @@ impl Checkpoints {
     /// The ref of a message's checkpoint.
     pub fn message_ref(chat_id: &str, message_id: &str) -> String {
         format!("refs/bhippi/{}/m/{}", clean(chat_id), clean(message_id))
+    }
+
+    /// Forgets every checkpoint of a chat, wherever it worked, and frees their
+    /// space. A shadow repository no other chat uses is deleted whole; from a
+    /// shared one only this chat's snapshots go.
+    pub fn forget_chat(&self, chat_id: &str) -> Result<()> {
+        let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Ok(repos) = std::fs::read_dir(&self.root) else { return Ok(()) };
+        let mine = clean(chat_id);
+        if mine.is_empty() {
+            return Ok(());
+        }
+        for git_dir in repos.flatten().map(|e| e.path()) {
+            // Snapshots' refs are always loose files: nothing here packs them.
+            let refs = git_dir.join("refs").join("bhippi");
+            if git_dir.extension() != Some(OsStr::new("git")) || !refs.join(&mine).is_dir() {
+                continue;
+            }
+            let others = std::fs::read_dir(&refs)
+                .map(|d| d.flatten().any(|e| e.file_name() != OsStr::new(&mine)))
+                .unwrap_or(true);
+            let gone = if others { refs.join(&mine) } else { git_dir.clone() };
+            bhippi_git::remove_dir_robust(&gone).map_err(|e| io_err(&gone, e))?;
+            if others {
+                let args: Vec<std::ffi::OsString> =
+                    ["prune", "--expire=now"].iter().map(Into::into).collect();
+                let mut cmd = Command::new("git");
+                cmd.arg("--git-dir").arg(&git_dir).args(&args).current_dir(&git_dir);
+                output(cmd, &args)?;
+            }
+        }
+        Ok(())
     }
 
     /// Snapshots `folder` as the checkpoint of `message_id`. Returns the

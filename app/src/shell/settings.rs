@@ -562,6 +562,10 @@ pub struct SettingsState {
     pub shells: Vec<bhippi_terminal::ShellSpec>,
     /// A question waiting for an answer on the page.
     pub confirm: Option<Confirm>,
+    /// What deleting the chat in question does to its folder, once known.
+    pub chat_folder: Option<(String, bhippi_core::delete_chat::ChatFolder)>,
+    /// Chats being deleted with their files (a big folder takes a while).
+    pub deleting: std::collections::HashSet<String>,
     /// A one-line result ("Browsing data cleared", "Saved to …").
     pub notice: Option<(Section, String)>,
     /// Settings › Shortcuts waits for new keys for this shortcut.
@@ -609,6 +613,8 @@ impl Default for SettingsState {
             mcp_form: None,
             shells: Vec::new(),
             confirm: None,
+            chat_folder: None,
+            deleting: std::collections::HashSet::new(),
             notice: None,
             recording: None,
             shortcut_notice: None,

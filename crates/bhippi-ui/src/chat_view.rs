@@ -43,6 +43,7 @@ use gpui::{
     div, font, list, prelude::*, px, relative,
 };
 
+pub use self::attach::paste_dir;
 pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_image};
 pub use self::composer_height::{COMPOSER_MAX_LINES, COMPOSER_MAX_SHARE, composer_lines};
 pub use self::dictation::LISTENING;
