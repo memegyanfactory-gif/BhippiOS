@@ -62,6 +62,7 @@ pub mod brief;
 pub mod checkpoints;
 pub mod commands;
 pub mod delete_chat;
+pub mod landing;
 mod rewind;
 pub use rewind::{ForkError, RewindOutcome, RewindScope};
 mod hub;
@@ -3243,6 +3244,13 @@ impl ChatActor {
                 // Before recording, so whoever sees the turn end also sees the slot free.
                 self.release();
                 self.inner.status(self.chat_id(), status);
+                if status != ChatStatus::Error {
+                    landing::after_turn(
+                        self.inner.clone(),
+                        self.chat_id().to_string(),
+                        self.target.cwd.clone(),
+                    );
+                }
                 self.run_deferred().await;
                 self.pump().await;
             }

@@ -520,6 +520,47 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trigger: Option<String>,
     },
+    /// Written by the core after a turn that edited files or claimed checks
+    /// (harness plan H2): what Bhippi checked of the agent's claims, by
+    /// code. Shown as a small pass/fail pill on the turn.
+    LandingCheck {
+        ok: bool,
+        checks: Vec<LandingItem>,
+    },
+}
+
+/// One check of a [`AgentEvent::LandingCheck`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandingItem {
+    pub kind: LandingKind,
+    pub ok: bool,
+    /// One short line: what passed, or what is wrong.
+    pub detail: String,
+}
+
+/// What a landing check looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LandingKind {
+    /// The files the reply says it made or changed exist.
+    Files,
+    /// `cargo check` on the Rust crates the turn touched.
+    Build,
+    /// Plan boxes ticked in the turn carry evidence.
+    Plan,
+    /// Screenshots and test runs the reply claims happened in its tool calls.
+    Claims,
+}
+
+impl LandingKind {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Files => "Files",
+            Self::Build => "Build",
+            Self::Plan => "Plan boxes",
+            Self::Claims => "Claims",
+        }
+    }
 }
 
 /// One question an agent asks.
@@ -677,6 +718,7 @@ impl AgentEvent {
             Self::Compacted { .. } => "compacted",
             Self::CommandsAvailable { .. } => "commands-available",
             Self::ConversationCleared => "conversation-cleared",
+            Self::LandingCheck { .. } => "landing-check",
         }
     }
 }
@@ -697,6 +739,14 @@ mod tests {
             },
             AgentEvent::Status { status: ChatStatus::Waiting },
             AgentEvent::ConversationCleared,
+            AgentEvent::LandingCheck {
+                ok: false,
+                checks: vec![LandingItem {
+                    kind: LandingKind::Files,
+                    ok: false,
+                    detail: "src/a.rs is missing".into(),
+                }],
+            },
             AgentEvent::CommandsAvailable { commands: Vec::new() },
             AgentEvent::AccountExhausted {
                 reason: ExhaustedReason::UsageLimit,
