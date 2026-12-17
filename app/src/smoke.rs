@@ -885,6 +885,9 @@ pub fn run(
                                 // `pane-game-*` (not `-empty`): a small 3D game to play.
                                 if show.starts_with("pane-game-daylight") {
                                     bhippi_game::templates::create(&dir, "daylight").expect("daylight demo");
+                                    if show == "pane-game-daylight-materials" {
+                                        daylight_materials(&dir);
+                                    }
                                 } else if show.starts_with("pane-game") && show != "pane-game-empty" {
                                     write_demo_game(&dir);
                                     if ["tree", "hud", "prefab"]
@@ -2844,6 +2847,29 @@ fn write_demo_parts(dir: &std::path::Path) {
         )
     };
     let _ = std::fs::write(&scene, format!("{all}{}{}\n] }}", lamp(6, -2.5), lamp(7, 3.5)));
+}
+
+// Smoke only. Put matte and polished surfaces under the same sky.
+fn daylight_materials(dir: &std::path::Path) {
+    let path = dir.join("scenes/main.scene.json");
+    let mut scene: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for (i, (shape, x, z, color, metallic, roughness)) in [
+        ("cube", -1.15, -0.6, [0.84, 0.46, 0.22, 1.], 0., 0.6),
+        ("sphere", 0., 0.75, [0.85, 0.89, 0.94, 1.], 0.95, 0.14),
+        ("sphere", 1.1, -0.6, [0.88, 0.91, 0.95, 1.], 0., 0.85),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        scene["entities"].as_array_mut().unwrap().push(serde_json::json!({
+            "id":i+5,"name":format!("Sample{i}"),"components":{
+                "transform":{"translation":[x,0.6,z],"scale":[1.2,1.2,1.2],"rotation":[0,0.25,0,0.9682458]},
+                "mesh":{"primitive":shape,"surface":{"color":color,"metallic":metallic,"roughness":roughness}}
+            }
+        }));
+    }
+    std::fs::write(path, serde_json::to_vec(&scene).unwrap()).unwrap();
 }
 
 /// A small 3D game for the Game pane's smoke keys: a floor, a red cube, a

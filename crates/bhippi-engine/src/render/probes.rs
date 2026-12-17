@@ -458,7 +458,16 @@ fn floor_flux(scene: &Scene, config: FloorReceiver) -> Result<PhotonMap, BakeErr
 }
 
 /// The scene as the rays see it.
+/// Only used for camera paths. Probe bakes must never accumulate camera haze.
+struct FilmSky {
+    horizon: V3,
+    distance: f32,
+    background: Option<V3>,
+    disc: bool,
+}
+
 struct Scene {
+    film_sky: Option<FilmSky>,
     floor: Option<PhotonMap>,
     // Cumulative surface area, triangle index. Textured lights still use path hits.
     emitters: Vec<(f32, usize)>,
@@ -516,6 +525,7 @@ fn baked_light(world: &World, e: Entity, l: &Light, moving: &[String]) -> bool {
 impl Scene {
     fn new(world: &World, project: &Path, moving: &[String]) -> Result<Self, BakeError> {
         let mut s = Self {
+            film_sky: None,
             floor: None,
             emitters: Vec::new(),
             tris: Vec::new(),
@@ -742,10 +752,35 @@ impl Scene {
         let mut specular_chain = false;
         for bounce in 0..=bounces {
             let Some((tri, t)) = self.trace(from, dir, f32::MAX) else {
-                let s = sky(dir);
+                let mut s = sky(dir);
+                if bounce == 0
+                    && let Some(air) = &self.film_sky
+                {
+                    if let Some(bg) = air.background {
+                        s = bg;
+                    } else if air.disc
+                        && let Some((sun, light)) = self.sun
+                    {
+                        let d = dot(dir, sun).clamp(0., 1.);
+                        let disc = ((d - 0.99974) / 0.0001).clamp(0., 1.);
+                        s = add(
+                            s,
+                            scale(light, 0.045 * d.powi(28) + 0.14 * d.powi(380) + disc * 2.),
+                        );
+                    }
+                }
                 sum = [0, 1, 2].map(|c| sum[c] + through[c] * s[c]);
                 break;
             };
+            if bounce == 0
+                && let Some(air) = &self.film_sky
+                && air.distance > 0.
+            {
+                let t0 = (t - 6.).max(0.) / air.distance;
+                let trans = (-4.60517 * t0 * t0).exp();
+                sum = scale(air.horizon, 1. - trans);
+                through = scale(through, trans);
+            }
             let look = &self.looks[self.look_of[tri] as usize];
             let (a, b, c) = {
                 let t = &self.tris[tri];
@@ -922,8 +957,47 @@ impl ReferenceCamera {
         self.frame(&scene, sky_light(&sky))
     }
 
+    /// Render static geometry to a rectangular linear HDR film. The existing
+    /// resolution is the film height, so the vertical field of view stays fixed.
+    pub fn render_film(
+        &self,
+        world: &World,
+        project: &Path,
+        width: u32,
+    ) -> Result<Vec<V3>, BakeError> {
+        let mut scene = Scene::new(world, project, &[])?;
+        let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
+        let [top, horizon, ground] =
+            [sky.top, sky.horizon, sky.ground].map(|c| c.map(math::linear));
+        let env =
+            world.query::<super::Environment>().next().map(|(_, e)| e.clone()).unwrap_or_default();
+        let atmosphere = env.atmosphere && env.show_sky && env.mode == super::EnvironmentMode::Live;
+        scene.film_sky = Some(FilmSky {
+            horizon: scale(horizon, sky.ambient),
+            distance: if atmosphere { env.haze_distance } else { 0. },
+            background: (!env.show_sky).then(|| env.background.map(math::linear)),
+            disc: sky.sun_disc,
+        });
+        self.film(&scene, width, move |d| {
+            let end = if d[1] >= 0. { top } else { ground };
+            let t = (d[1].abs() * if atmosphere { 3.25 } else { 2.2 }).min(1.);
+            let f = t * t * (3. - 2. * t);
+            std::array::from_fn(|i| (horizon[i] + (end[i] - horizon[i]) * f) * sky.ambient)
+        })
+    }
+
     fn frame(&self, scene: &Scene, sky: impl Fn(V3) -> V3 + Sync) -> Result<Vec<V3>, BakeError> {
-        let n = self.resolution as usize;
+        self.film(scene, self.resolution, sky)
+    }
+
+    fn film(
+        &self,
+        scene: &Scene,
+        film_width: u32,
+        sky: impl Fn(V3) -> V3 + Sync,
+    ) -> Result<Vec<V3>, BakeError> {
+        let n = film_width as usize;
+        let height = self.resolution as usize;
         let axis = sub(self.target, self.eye);
         let forward = normalize(axis);
         let side = cross(forward, self.up);
@@ -933,6 +1007,7 @@ impl ReferenceCamera {
             || dot(side, side) < 1e-12
             || n == 0
             || n > 8192
+            || !(1..=8192).contains(&height)
             || self.samples == 0
             || self.bounces > 128
             || !(self.vertical_fov > 0. && self.vertical_fov < 179.)
@@ -942,9 +1017,9 @@ impl ReferenceCamera {
             return Err(BakeError::Bad("Invalid reference camera or sample settings.".into()));
         }
         let width = 2. * (self.vertical_fov.to_radians() * 0.5).tan();
-        let mut output = vec![[0.; 3]; n * n];
+        let mut output = vec![[0.; 3]; n * height];
         let work = bhippi_governor::current();
-        let rows = n.div_ceil(bhippi_governor::threads(3).max(1));
+        let rows = height.div_ceil(bhippi_governor::threads(3).max(1));
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
             for (chunk, part) in output.chunks_mut(rows * n).enumerate() {
@@ -959,8 +1034,9 @@ impl ReferenceCamera {
                         }
                         let mut rng = Rng((id as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                         for _ in 0..self.samples {
-                            let x = ((id % n) as f32 + rng.next()) / n as f32 - 0.5;
-                            let y = 0.5 - ((id / n) as f32 + rng.next()) / n as f32;
+                            let x = (((id % n) as f32 + rng.next()) / n as f32 - 0.5)
+                                * (n as f32 / height as f32);
+                            let y = 0.5 - ((id / n) as f32 + rng.next()) / height as f32;
                             let d = normalize(add(
                                 forward,
                                 add(scale(right, width * x), scale(up, width * y)),
@@ -1194,6 +1270,31 @@ mod tests {
         w.insert(e, Transform { translation: at, ..Default::default() });
         w.insert(e, Light { intensity: 10.0, range: 12.0, live, ..Default::default() });
         w.stable_id(e).unwrap().0
+    }
+
+    #[test]
+    fn wide_film_preserves_the_square_camera_and_repeats() {
+        let mut w = World::new();
+        put(&mut w, "slab", [0., 0., -3.], [1., 2., 1.], [0.9; 3]);
+        let cam = ReferenceCamera {
+            eye: [0.; 3],
+            target: [0., 0., -1.],
+            up: [0., 1., 0.],
+            vertical_fov: 60.,
+            resolution: 24,
+            samples: 4,
+            bounces: 1,
+        };
+        let image = cam.render_film(&w, Path::new("."), 48).unwrap();
+        assert_eq!(image.len(), 48 * 24);
+        assert_eq!(image, cam.render_film(&w, Path::new("."), 48).unwrap());
+        assert!(image.iter().flatten().all(|x| x.is_finite()));
+        assert!(cam.render_film(&w, Path::new("."), 0).is_err());
+        let scene = Scene::new(&w, Path::new("."), &[]).unwrap();
+        assert_eq!(
+            cam.frame(&scene, |_| [1.; 3]).unwrap(),
+            cam.film(&scene, 24, |_| [1.; 3]).unwrap()
+        );
     }
 
     /// A closed white room, 6 m wide and 3 m high, walls 0.5 m thick.

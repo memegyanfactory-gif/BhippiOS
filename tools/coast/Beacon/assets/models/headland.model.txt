@@ -1,0 +1,2 @@
+bhippi-commands 1
+lathe position=[0, 0, 0] outline=[0, 0, 1, 0, 0.8, 0.22, 0.61, 0.31, 0.37, 0.69, 0.22, 0.83, 0, 1] segments=10

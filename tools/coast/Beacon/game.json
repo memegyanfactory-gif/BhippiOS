@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Beacon Reach",
+  "dimension": "3d",
+  "start_scene": "scenes/main.scene.json",
+  "targets": [
+    "windows"
+  ],
+  "engine": "0.1.33",
+  "actions": {}
+}

@@ -567,3 +567,31 @@ fn selection_costs_little_per_frame() {
     );
     assert!(on.0 < 16.6, "the editor holds 60 fps with a selection");
 }
+
+#[test]
+fn outdoor_atmosphere_is_optional_stable_and_respects_hidden_sky() {
+    let dir = project("atmosphere");
+    let Some(mut r) = renderer(&dir) else { return };
+    let mut w = World::new();
+    let camera = put(&mut w, "camera", Transform::default());
+    w.insert(camera, Camera::default());
+    let sky = put(&mut w, "sky", Transform::default());
+    w.insert(sky, Sky::default());
+    let render = |r: &mut GameRenderer, w: &World| r.render(w, &[], &[], 128, 96).unwrap().bgra;
+    let original = render(&mut r, &w);
+    let mut env = Environment::default();
+    w.insert(sky, env.clone());
+    assert_eq!(original, render(&mut r, &w));
+    env.atmosphere = true;
+    w.insert(sky, env.clone());
+    let daylight = render(&mut r, &w);
+    assert!(daylight != original);
+    assert_eq!(daylight, render(&mut r, &w));
+    env.show_sky = false;
+    w.insert(sky, env.clone());
+    let hidden = render(&mut r, &w);
+    env.atmosphere = false;
+    w.insert(sky, env);
+    assert_eq!(hidden, render(&mut r, &w));
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+}

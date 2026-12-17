@@ -22,7 +22,7 @@ struct Frame {
     sun_color: vec4<f32>,   // rgb × intensity, w 1 when it casts shadows
     sky_top: vec4<f32>,     // rgb linear, w ambient strength
     sky_horizon: vec4<f32>, // rgb linear, w sun disc on/off
-    sky_ground: vec4<f32>,
+    sky_ground: vec4<f32>, // linear ground colour, w is the atmospheric visibility distance, zero when disabled
     splits: vec4<f32>,      // view-space distances where cascades end
     cascades: array<mat4x4<f32>, 3>,
     light_count: vec4<u32>,
@@ -85,6 +85,61 @@ fn sky_color(dir: vec3<f32>) -> vec3<f32> {
     return c;
 }
 
+// A stationary layer projected onto the sky. Rotating the camera reveals
+// different cloud banks without scrolling a texture across the viewport.
+fn cloud_hash(cell: vec2<f32>) -> f32 {
+    var q = fract(cell.xyx * vec3<f32>(0.1031, 0.1030, 0.0973));
+    q += vec3<f32>(dot(q, q.yzx + vec3<f32>(33.33)));
+    return fract((q.x + q.y) * q.z);
+}
+
+fn cloud_noise(p: vec2<f32>) -> f32 {
+    let cell = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(cloud_hash(cell), cloud_hash(cell + vec2<f32>(1.0, 0.0)), u.x);
+    let b = mix(cloud_hash(cell + vec2<f32>(0.0, 1.0)), cloud_hash(cell + vec2<f32>(1.0)), u.x);
+    return mix(a, b, u.y);
+}
+
+fn cloud_bank(p: vec2<f32>) -> f32 {
+    let turn = mat2x2<f32>(vec2<f32>(1.72, 1.23), vec2<f32>(-1.23, 1.72));
+    var uv = p;
+    var density = 0.0;
+    var weight = 0.52;
+    for (var i = 0; i < 5; i++) {
+        density += cloud_noise(uv) * weight;
+        uv = turn * uv + vec2<f32>(3.2, 9.1);
+        weight *= 0.5;
+    }
+    return density;
+}
+
+fn daylight_sky(dir: vec3<f32>) -> vec3<f32> {
+    let y = max(dir.y, 0.0);
+    let horizon = frame.sky_horizon.rgb;
+    let zenith = frame.sky_top.rgb;
+    let middle = mix(zenith, horizon, vec3<f32>(0.27, 0.46, 0.95));
+    var sky = mix(horizon, middle, smoothstep(0.0, 0.23, y));
+    sky = mix(sky, zenith, smoothstep(0.16, 0.61, y));
+    let d = clamp(dot(dir, frame.sun_dir.xyz), 0.0, 1.0);
+    let sun = frame.sun_color.rgb * (frame.sun_dir.w * frame.sky_horizon.w);
+    let aureole = sun * (0.115 * pow(d, 19.0) + 0.24 * pow(d, 128.0));
+    sky += aureole;
+    if y > 0.015 {
+        let uv = dir.xz / (y + 0.065) * vec2<f32>(0.86, 1.32);
+        let bank = cloud_bank(uv + vec2<f32>(12.3, 2.6));
+        let wisps = cloud_noise(uv * vec2<f32>(2.1, 6.0) + vec2<f32>(4.7));
+        let cover = smoothstep(0.45, 0.72, bank + (wisps - 0.5) * 0.095);
+        let rim = mix(horizon, vec3<f32>(1.0), 0.55) + aureole * 0.55;
+        let base = mix(middle, horizon, 0.38) * 0.86;
+        let cloud = mix(rim, base, smoothstep(0.56, 0.85, bank) * 0.8);
+        sky = mix(sky, cloud, cover * smoothstep(0.015, 0.105, y) * 0.83);
+    }
+    sky += sun * (0.42 * pow(d, 720.0) + 1.8 * smoothstep(0.99974, 0.99984, d));
+    return mix(sky, frame.sky_ground.rgb, smoothstep(0.0, 0.34, -dir.y));
+}
+
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     if frame.background.w < 0.5 {
@@ -92,6 +147,9 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     }
     let far = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let dir = normalize(far.xyz / far.w - frame.camera_pos.xyz);
+    if frame.sky_ground.w > 0.5 {
+        return vec4<f32>(daylight_sky(dir), 1.0);
+    }
     var c = sky_color(dir);
     if frame.sun_dir.w > 0.5 && frame.sky_horizon.w > 0.5 {
         let d = dot(dir, frame.sun_dir.xyz);
@@ -305,6 +363,19 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     }
     let ambient = soft_light(in.world, n);
     var c = albedo * ambient * (1.0 - metallic * 0.5) * occlusion;
+    if frame.sky_ground.w > 0.5 {
+        // Approximate the broad sky reflection with the three sky colours.
+        // Rough surfaces see a wider, dimmer reflection. No cloud sampling
+        // or extra textures are needed in the object pass.
+        let reflected = reflect(-v, n);
+        let radiance = mix(sky_color(reflected), ambient, rough * rough);
+        let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+        let grazing = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+        let fresnel = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * grazing;
+        let diffuse = albedo * ambient * (1.0 - metallic) * (1.0 - fresnel);
+        let specular = radiance * fresnel * (1.0 - 0.6 * rough) * frame.sky_top.w;
+        c = (diffuse + specular) * occlusion;
+    }
     if frame.sun_dir.w > 0.5 {
         let l = normalize(frame.sun_dir.xyz);
         c += shade(n, v, l, frame.sun_color.rgb, albedo, metallic, rough) * sun_shadow(in.world, n);
@@ -327,6 +398,16 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // ACES-like filmic curve (the frame is sRGB).
     let x = c;
     let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    if frame.sky_ground.w > 0.5 {
+        // The sky bypasses the filmic curve. Blend in the same linear
+        // display space, and leave nearby props and the grid crisp.
+        let metres = max(0.0, distance(in.world, frame.camera_pos.xyz) - 6.0);
+        let transmission = exp(-4.60517 * metres * metres / (frame.sky_ground.w * frame.sky_ground.w));
+        let d = clamp(dot(-v, frame.sun_dir.xyz), 0.0, 1.0);
+        let sun = frame.sun_color.rgb * (frame.sun_dir.w * frame.sky_horizon.w);
+        let haze = frame.sky_horizon.rgb + sun * (0.115 * pow(d, 19.0) + 0.24 * pow(d, 128.0));
+        return vec4<f32>(mix(haze, mapped, transmission), base.a);
+    }
     return vec4<f32>(mapped, base.a);
 }
 

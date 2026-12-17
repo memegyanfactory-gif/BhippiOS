@@ -233,6 +233,10 @@ pub struct Environment {
     pub mode: EnvironmentMode,
     /// Show the sky behind the scene; else the `background` colour.
     pub show_sky: bool,
+    /// Add cloud layers, sun haze, distance fog and sky reflections to live outdoor scenes.
+    pub atmosphere: bool,
+    /// Metres beyond the near field at which haze hides 99 percent of the scene.
+    pub haze_distance: f32,
     /// sRGB, 0–1.
     pub background: [f32; 3],
     /// The baked light, `assets/light/<name>.light`.
@@ -245,6 +249,8 @@ impl Default for Environment {
         Self {
             mode: EnvironmentMode::Live,
             show_sky: true,
+            atmosphere: false,
+            haze_distance: 66.0,
             background: [0.05, 0.05, 0.06],
             baked: None,
         }
@@ -253,6 +259,9 @@ impl Default for Environment {
 
 impl SceneComponent for Environment {
     fn check(&self) -> Result<(), String> {
+        if !self.haze_distance.is_finite() || self.haze_distance < 1. {
+            return Err("haze_distance must be at least one metre".into());
+        }
         if self.mode == EnvironmentMode::Baked && self.baked.is_none() {
             return Err("baked light needs its file in \"baked\": run lighting_bake".into());
         }

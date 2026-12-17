@@ -39,11 +39,11 @@
         "light": {
           "kind": "directional",
           "color": [
-            1,
-            0.84,
-            0.51
+            1.0,
+            0.814,
+            0.535
           ],
-          "intensity": 1.38,
+          "intensity": 2.75,
           "shadows": true
         }
       }
@@ -55,21 +55,24 @@
         "sky": {
           "top": [
             0.16,
-            0.49,
-            0.88
+            0.47,
+            0.82
           ],
           "horizon": [
-            0.98,
-            0.912,
-            0.773
+            1.0,
+            0.906,
+            0.745
           ],
           "ground": [
-            0.45,
-            0.46,
-            0.49
+            0.53,
+            0.48,
+            0.44
           ],
-          "ambient": 0.79,
+          "ambient": 0.87,
           "sun_disc": true
+        },
+        "environment": {
+          "atmosphere": true
         }
       }
     },
@@ -90,10 +93,10 @@
             "color": [
               0.64,
               0.65,
-              0.67,
+              0.68,
               1
             ],
-            "roughness": 0.87
+            "roughness": 0.73
           },
           "ground_grid": true
         },

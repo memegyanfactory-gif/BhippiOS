@@ -24,6 +24,8 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 ## 1. What works where (keep current)
 
+Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison workflow under tools/coast. macOS rendering is [unverified].
+
 | Area | Windows | macOS |
 |---|---|---|
 | G4.1 Game pane selection, outlines and F framing | Renderer, player and coordinate tests passed. Smoke window inspected 2026-12-16 | [unverified] Check Metal R32Uint picking, Retina scaling and frame delivery |
@@ -247,6 +249,8 @@ Measured accuracy goes to §12 and to the engine plan §20.
 ---
 
 ## 10. Windows-only code register (keep current)
+
+Beacon Reach uses Rust, WGSL and a separate Blender comparison script. It adds no Windows APIs.
 
 The Game editor uses the GPUI folder picker and portable Rust file operations. No new Windows API is required.
 

@@ -1457,7 +1457,16 @@ impl GameRenderer {
                 .map_or([0.0; 4], |(_, c, s)| [c[0], c[1], c[2], if s { 1.0 } else { 0.0 }]),
             sky_top: [top[0], top[1], top[2], sky.ambient],
             sky_horizon: [hor[0], hor[1], hor[2], if sky.sun_disc { 1.0 } else { 0.0 }],
-            sky_ground: [gnd[0], gnd[1], gnd[2], 0.0],
+            sky_ground: [
+                gnd[0],
+                gnd[1],
+                gnd[2],
+                if env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live {
+                    env.haze_distance
+                } else {
+                    0.0
+                },
+            ],
             splits,
             cascades,
             light_count: [count as u32, 0, 0, 0],

@@ -1,0 +1,3 @@
+# resolution 128
+uv_unwrap resolution=128
+layer_add_fill name=finish base_color=[0.032, 0.21, 0.147] roughness=0.67
