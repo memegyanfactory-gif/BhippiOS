@@ -141,8 +141,80 @@ impl Rig {
             }
             std::mem::swap(&mut next, &mut rows);
         }
+        self.balance_symmetric_mesh(m, &mut rows);
         self.weights = rows;
         Ok(())
+    }
+
+    // Ties in the nearest source and four-weight cutoff favour lower bone IDs.
+    // Correct that bias only if reflection preserves the entire rig and mesh.
+    fn balance_symmetric_mesh(&self, m: &Mesh, rows: &mut [Weights]) {
+        let mut partners = Vec::new();
+        for b in &self.bones {
+            let mut matches = self
+                .bones
+                .iter()
+                .enumerate()
+                .filter(|(_, x)| x.head == mirror(b.head) && x.tail == mirror(b.tail));
+            let Some((id, _)) = matches.next() else { return };
+            if matches.next().is_some() {
+                return;
+            }
+            partners.push(id);
+        }
+        if self
+            .bones
+            .iter()
+            .enumerate()
+            .any(|(i, b)| b.parent.map(|p| partners[p]) != self.bones[partners[i]].parent)
+        {
+            return;
+        }
+        let key = |p: Point| p.map(|x| if x == 0. { 0 } else { x.to_bits() });
+        let vertices: std::collections::HashMap<_, _> =
+            m.vertices().map(|v| (key(m.position(v).unwrap()), v)).collect();
+        if vertices.len() != m.vertex_count() {
+            return;
+        }
+        let reflected = |v| vertices.get(&key(mirror(m.position(v).unwrap()))).copied();
+        let mut pairs = Vec::new();
+        for v in m.vertices() {
+            let Some(u) = reflected(v) else { return };
+            for h in m.outgoing(v) {
+                let Some(w) = reflected(m.to(h)) else { return };
+                if !m.outgoing(u).any(|e| m.to(e) == w) {
+                    return;
+                }
+            }
+            if v.index() <= u.index() {
+                pairs.push((v.index(), u.index()));
+            }
+        }
+        for (a, b) in pairs {
+            let mut row = rows[a].clone();
+            for &(i, w) in &rows[b] {
+                add(&mut row, partners[i], w);
+            }
+            if a == b {
+                // Keep bilateral influences together on the centre line.
+                row.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let mut kept = Vec::new();
+                for (i, w) in row {
+                    let j = partners[i];
+                    if i > j || kept.len() + 1 + usize::from(i != j) > 4 {
+                        continue;
+                    }
+                    kept.push((i, w));
+                    if i != j {
+                        kept.push((j, w));
+                    }
+                }
+                rows[a] = normalize(kept);
+            } else {
+                rows[a] = normalize(row);
+                rows[b] = rows[a].iter().map(|&(i, w)| (partners[i], w)).collect();
+            }
+        }
     }
     pub fn paint(&mut self, v: VertexId, bone: usize, delta: f32) -> Result<(), &'static str> {
         if bone >= self.bones.len() || !(-1.0..=1.0).contains(&delta) {
@@ -178,8 +250,17 @@ impl Rig {
     }
     pub fn mirror_weights(&mut self, m: &Mesh, v: VertexId) -> Result<(), &'static str> {
         let p = mirror(m.position(v).ok_or("Missing vertex")?);
-        let target =
-            m.vertices().find(|&u| m.position(u) == Some(p)).ok_or("Missing mirrored vertex")?;
+        // Trigonometric primitives accumulate a few ulps around each ring.
+        let tolerance = 8. * f32::EPSILON * p.into_iter().map(f32::abs).fold(0., f32::max);
+        let (target, _) = m
+            .vertices()
+            .map(|u| {
+                let d = sub(m.position(u).unwrap(), p);
+                (u, dot(d, d))
+            })
+            .filter(|&(_, d)| d <= tolerance * tolerance)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .ok_or("Missing mirrored vertex")?;
         self.bound(target)?;
         let mut row = self.bound(v)?.to_vec();
         for (id, _) in &mut row {
@@ -246,11 +327,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn elbow_quarter_turn_preserves_cylinder_volume() {
+    const N: u32 = 16;
+    fn cylinder() -> (Mesh, Rig, Vec<Point>) {
         let mut points = Vec::new();
         let mut faces = Vec::new();
-        const N: u32 = 16;
         for ring in 0..=20 {
             for side in 0..N {
                 let angle = std::f32::consts::TAU * side as f32 / N as f32;
@@ -264,7 +344,7 @@ mod tests {
         }
         faces.push((0..N).rev().collect());
         faces.push((20 * N..21 * N).collect());
-        let mut mesh = Mesh::build(&points, &faces).unwrap();
+        let mesh = Mesh::build(&points, &faces).unwrap();
         let mut rig = Rig::default();
         rig.set(0, Bone { name: "upper".into(), parent: None, head: [0., 0., -1.], tail: [0.; 3] })
             .unwrap();
@@ -274,6 +354,35 @@ mod tests {
         )
         .unwrap();
         rig.bind(&mesh).unwrap();
+        (mesh, rig, points)
+    }
+
+    #[test]
+    fn cylinder_mirrors_painted_weights_across_every_ring() {
+        let (mesh, rig, _) = cylinder();
+        let mut painted = rig.clone();
+        for v in mesh.vertices() {
+            let i = v.index() as u32;
+            let opposite = VertexId(i / N * N + (N + N / 2 - i % N) % N);
+            let row = rig.weights(v).unwrap();
+            assert!((1..=4).contains(&row.len()));
+            assert!((row.iter().map(|p| p.1).sum::<f32>() - 1.).abs() < 1e-6);
+            for &(id, w) in row {
+                let other = rig.weights(opposite).unwrap().iter().find(|p| p.0 == id).unwrap();
+                assert!((other.1 - w).abs() < 1e-5);
+            }
+            if i < opposite.index() as u32 {
+                painted.paint(v, 1 - row[0].0, 0.5).unwrap();
+                assert_ne!(painted.weights(v), painted.weights(opposite));
+                painted.mirror_weights(&mesh, v).unwrap();
+                assert_eq!(painted.weights(v), painted.weights(opposite));
+            }
+        }
+    }
+
+    #[test]
+    fn elbow_quarter_turn_preserves_cylinder_volume() {
+        let (mut mesh, rig, points) = cylinder();
         let rest = mesh.volume();
         assert!(rest > 0.);
         for (i, [x, y, z]) in points.into_iter().enumerate() {

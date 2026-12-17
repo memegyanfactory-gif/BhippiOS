@@ -1151,8 +1151,18 @@ bind_weights";
             let history = History::from_text(mesh, commands).unwrap();
             let mesh = history.mesh();
             let mut used = [false; 6];
+            let key = |p: [f32; 3]| p.map(|x| if x == 0. { 0 } else { x.to_bits() });
+            let vertices: std::collections::HashMap<_, _> =
+                mesh.vertices().map(|v| (key(mesh.position(v).unwrap()), v)).collect();
             for v in mesh.vertices() {
                 let row = mesh.rig.weights(v).unwrap();
+                let [x, y, z] = mesh.position(v).unwrap();
+                let other = mesh.rig.weights(vertices[&key([-x, y, z])]).unwrap();
+                for &(bone, weight) in row {
+                    let reflected = [0, 1, 3, 2, 5, 4][bone];
+                    let opposite = other.iter().find(|p| p.0 == reflected).map_or(0., |p| p.1);
+                    assert!((weight - opposite).abs() < 1e-5, "{gender} {v:?} {row:?} {other:?}");
+                }
                 assert!((1..=4).contains(&row.len()));
                 assert!((row.iter().map(|p| p.1).sum::<f32>() - 1.).abs() < 1e-5);
                 used[row[0].0] = true;
