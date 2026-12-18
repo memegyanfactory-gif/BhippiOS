@@ -205,14 +205,14 @@ Build phone apps without leaving the window.
 
 The **Game** pane holds Bhippi's own engine, written in Rust. You and your agents build a game in the same window as the chat.
 
-<p align="center"><img src="docs/screenshots/game-scene.png" alt="The Game pane beside two chats: a game scene with its player selected, the move manipulator and the scene tree" width="100%"></p>
+<p align="center"><img src="docs/screenshots/game-scene.png" alt="The Game pane: a sunlit level with sky, floor grid, a table, two chairs, a vase, a ball and a crate; the table selected with the move manipulator, the scene tree and its details" width="100%"></p>
 
 - **Scene editor:** select, move, rotate and scale objects in the view, with a scene tree, an inspector for every field, a content panel and prefabs. A daylight sky and ground are there from the first frame.
 
 - **Play** runs the game in the pane; HUD text and buttons are part of the scene.
 - **Model editor:** edit a model by vertex, edge or face with the same manipulators. <kbd>Tab</kbd> on a selected object opens its model, <kbd>Tab</kbd> again switches between Object and Edit mode, and a pill in the corner always says which mode you are in.
 
-  <p align="center"><img src="docs/screenshots/model-editor.png" alt="The model editor in Edit Mode: a cube with one face selected, beside two chats" width="100%"></p>
+  <p align="center"><img src="docs/screenshots/model-editor.png" alt="The model editor in Edit Mode: the chair model with its seat face selected and the face tools beside it" width="100%"></p>
 
 - **Paint:** texture a model in layers with ready materials, straight on the 3D view.
 
