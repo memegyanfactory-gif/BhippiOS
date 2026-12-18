@@ -633,7 +633,10 @@ impl StudioView {
             .flex_col()
             .items_center()
             .gap(px(SPACE_XS));
-        let mut any = false;
+        // What a drag does now: snap, soft selection, symmetry (G4.24).
+        let moving = self.moving_pill(theme);
+        let mut any = moving.is_some();
+        notes = notes.children(moving);
         let mut say = |d: Div, glyph: Option<Icon>, text: SharedString, colour: gpui::Rgba| {
             any = true;
             let note = pill(theme)
@@ -643,7 +646,8 @@ impl StudioView {
                 .py(px(3.))
                 .text_color(colour)
                 .children(glyph.map(|g| icon(g).flex_none().size(px(12.)).text_color(colour)))
-                .child(div().min_w_0().child(text));
+                // Wraps between words, never letter by letter.
+                .child(div().flex_shrink_0().max_w(px(320.)).whitespace_normal().child(text));
             d.child(note)
         };
         if self.looping {

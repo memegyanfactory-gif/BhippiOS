@@ -1100,18 +1100,6 @@ impl StudioView {
             stage =
                 stage.child(placed(b, origin).border_1().border_color(tint).bg(tint.opacity(0.12)));
         }
-        if let Some(moving) = self.moving_pill(theme) {
-            stage = stage.child(
-                div()
-                    .absolute()
-                    .top(px(SPACE_SM))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(moving),
-            );
-        }
         if let Some((text, p)) = self.drag_text() {
             let at = p - origin;
             stage = stage.child(

@@ -593,15 +593,19 @@ impl StudioView {
         if parts.is_empty() {
             return None;
         }
-        let mut row = pill(theme);
+        // Each part stays whole; a narrow pane wraps between parts.
+        let mut row = pill(theme).h_auto().min_h(px(24.)).py(px(3.)).flex_wrap().max_w_full();
         for (i, (glyph, label, value)) in parts.into_iter().enumerate() {
-            row = row
-                .when(i > 0, |d| {
-                    d.child(div().w(px(1.)).h(px(12.)).mx(px(SPACE_XS)).bg(theme.border))
-                })
+            let part = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .when(i > 0, |d| d.pl(px(SPACE_XS)).border_l_1().border_color(theme.border))
                 .child(icon(glyph).size(px(13.)).text_color(theme.accent))
                 .child(label)
                 .child(div().text_color(theme.text).child(value));
+            row = row.child(part);
         }
         Some(row)
     }
