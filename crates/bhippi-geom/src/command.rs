@@ -12,6 +12,7 @@
 
 use std::fmt;
 
+use crate::cut::{self, Keep, Stop};
 use crate::edit;
 use crate::mesh::{EdgeId, FaceId, KernelError, Mesh, VertexId};
 use crate::ops::{self, Axis, OpError};
@@ -679,6 +680,62 @@ pub const COMMANDS: &[Spec] = &[
             p("segments", Kind::Count, "Faces round it, at least 3"),
         ],
     },
+    // ----- G4.22 cutting tools -----
+    Spec {
+        name: "loop_cuts",
+        about: "Cuts evenly spaced loops across the ring of quads through an edge, slid together.",
+        params: &[
+            p("edge", Kind::Edge, "An edge the ring crosses"),
+            p("count", Kind::Count, "How many loops, 1 to 64"),
+            p("slide", Kind::Number, "Moves them all towards one side, above -1 and below 1"),
+        ],
+    },
+    Spec {
+        name: "multi_cut",
+        about: "Cuts a path from place to place; each next place shares a face with the one before.",
+        params: &[p(
+            "stops",
+            Kind::Pairs,
+            "Each place as an edge id and how far along it, 0 to 1 (0 and 1 are its vertices)",
+        )],
+    },
+    Spec {
+        name: "knife_path",
+        about: "Knife: cuts along lines between points on the model, seen along a view direction.",
+        params: &[
+            p("points", Kind::Points, "Two or more points on the model, in order"),
+            p("view", Kind::Point, "The direction the view looks along"),
+            p("through", Kind::Count, "1 cuts through the whole model, 0 only the surface seen"),
+        ],
+    },
+    Spec {
+        name: "bisect",
+        about: "Cuts the model along a plane, keeps both sides or one, and can fill the cut.",
+        params: &[
+            p("point", Kind::Point, "A point on the plane"),
+            p("normal", Kind::Point, "The plane's normal"),
+            p("keep", Kind::Count, "0 both sides, 1 the side the normal points to, 2 the other"),
+            p("fill", Kind::Count, "1 closes the cut of the side kept, 0 leaves it open"),
+        ],
+    },
+    Spec {
+        name: "edge_slide",
+        about: "Slides edges across their faces along the edges beside them. Ids stay.",
+        params: &[
+            p("edges", Kind::Edges, "The edges to slide"),
+            p("amount", Kind::Number, "-1 to 1: how far towards one side or the other"),
+            p("even", Kind::Count, "1 moves every point the same distance, 0 the same share"),
+        ],
+    },
+    Spec {
+        name: "vertex_slide",
+        about: "Slides a vertex along one of its edges. Ids stay.",
+        params: &[
+            p("vertex", Kind::Vertex, "The vertex to slide"),
+            p("toward", Kind::Vertex, "The neighbour it slides towards"),
+            p("amount", Kind::Number, "How far along the edge, 0 to 1"),
+        ],
+    },
 ];
 
 /// The command with this name.
@@ -831,6 +888,13 @@ pub enum Command {
     Union,
     CutBox { position: [f32; 3], size: [f32; 3] },
     CutCylinder { position: [f32; 3], axis: Axis, radius: f32, depth: f32, segments: u32 },
+    // ----- G4.22 cutting tools -----
+    LoopCuts { edge: EdgeId, count: u32, slide: f32 },
+    MultiCut { stops: Vec<[f32; 2]> },
+    KnifePath { points: Vec<[f32; 3]>, view: [f32; 3], through: u32 },
+    Bisect { point: [f32; 3], normal: [f32; 3], keep: u32, fill: u32 },
+    EdgeSlide { edges: Vec<EdgeId>, amount: f32, even: u32 },
+    VertexSlide { vertex: VertexId, toward: VertexId, amount: f32 },
 }
 
 /// The arguments of one call, checked against the command's parameters.
@@ -1012,6 +1076,37 @@ fn write_ids<T: fmt::Display>(f: &mut fmt::Formatter<'_>, ids: &[T]) -> fmt::Res
         write!(f, "{v}")?;
     }
     f.write_str("]")
+}
+
+// ----- G4.22 cutting tools: helpers -----
+
+/// A switch given as a whole number: 0 or 1.
+fn flag(name: &str, n: u32) -> Result<bool, OpError> {
+    match n {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(OpError::new("bad_value", format!("{name} is 0 or 1"))),
+    }
+}
+
+/// `multi_cut`'s places: an edge id and how far along it.
+fn multi_stops(mesh: &Mesh, stops: &[[f32; 2]]) -> Result<Vec<Stop>, OpError> {
+    stops
+        .iter()
+        .map(|[e, t]| {
+            if e.fract() != 0.0 || *e < 0.0 || *e > u32::MAX as f32 {
+                return Err(OpError::new("bad_value", format!("`{e}` is not an edge id")));
+            }
+            let e = EdgeId(*e as u32);
+            if !mesh.has_edge(e) {
+                return Err(OpError::new("missing_edge", format!("there is no edge {e}")));
+            }
+            if !(0.0..=1.0).contains(t) {
+                return Err(OpError::new("bad_value", "a place on an edge is 0 to 1 along it"));
+            }
+            Ok(Stop::on_edge(mesh, e, f64::from(*t)))
+        })
+        .collect()
 }
 
 /// The canonical text: reading it back gives the same command, and writing
@@ -1295,6 +1390,36 @@ impl fmt::Display for Command {
                 let axis = axis.name();
                 write!(f, " axis={axis} radius={radius} depth={depth} segments={segments}")
             }
+            // ----- G4.22 cutting tools -----
+            Command::LoopCuts { edge, count, slide } => {
+                write!(f, " edge={edge} count={count} slide={slide}")
+            }
+            Command::MultiCut { stops } => {
+                f.write_str(" stops=")?;
+                write_groups(f, stops)
+            }
+            Command::KnifePath { points, view, through } => {
+                f.write_str(" points=")?;
+                write_groups(f, points)?;
+                f.write_str(" view=")?;
+                write_point(f, view)?;
+                write!(f, " through={through}")
+            }
+            Command::Bisect { point, normal, keep, fill } => {
+                f.write_str(" point=")?;
+                write_point(f, point)?;
+                f.write_str(" normal=")?;
+                write_point(f, normal)?;
+                write!(f, " keep={keep} fill={fill}")
+            }
+            Command::EdgeSlide { edges, amount, even } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)?;
+                write!(f, " amount={amount} even={even}")
+            }
+            Command::VertexSlide { vertex, toward, amount } => {
+                write!(f, " vertex={vertex} toward={toward} amount={amount}")
+            }
         }
     }
 }
@@ -1423,6 +1548,13 @@ impl Command {
             Command::Union => "union",
             Command::CutBox { .. } => "cut_box",
             Command::CutCylinder { .. } => "cut_cylinder",
+            // ----- G4.22 cutting tools -----
+            Command::LoopCuts { .. } => "loop_cuts",
+            Command::MultiCut { .. } => "multi_cut",
+            Command::KnifePath { .. } => "knife_path",
+            Command::Bisect { .. } => "bisect",
+            Command::EdgeSlide { .. } => "edge_slide",
+            Command::VertexSlide { .. } => "vertex_slide",
         }
     }
 
@@ -1695,6 +1827,34 @@ impl Command {
                 depth: a.number("depth")?,
                 segments: a.count("segments")?,
             },
+            // ----- G4.22 cutting tools -----
+            "loop_cuts" => Command::LoopCuts {
+                edge: EdgeId(a.id("edge", Kind::Edge)?),
+                count: a.count("count")?,
+                slide: a.number("slide")?,
+            },
+            "multi_cut" => Command::MultiCut { stops: a.groups("stops", Kind::Pairs)? },
+            "knife_path" => Command::KnifePath {
+                points: a.groups("points", Kind::Points)?,
+                view: a.point("view")?,
+                through: a.count("through")?,
+            },
+            "bisect" => Command::Bisect {
+                point: a.point("point")?,
+                normal: a.point("normal")?,
+                keep: a.count("keep")?,
+                fill: a.count("fill")?,
+            },
+            "edge_slide" => Command::EdgeSlide {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+                amount: a.number("amount")?,
+                even: a.count("even")?,
+            },
+            "vertex_slide" => Command::VertexSlide {
+                vertex: VertexId(a.id("vertex", Kind::Vertex)?),
+                toward: VertexId(a.id("toward", Kind::Vertex)?),
+                amount: a.number("amount")?,
+            },
             other => unreachable!("command `{other}` is listed but not built"),
         })
     }
@@ -1845,6 +2005,26 @@ impl Command {
                 ops::cylinder_part(*position, *axis, *radius, *depth, *segments)
                     .and_then(|tool| ops::cut(mesh, &tool))
             }
+            // ----- G4.22 cutting tools -----
+            Command::LoopCuts { edge, count, slide } => {
+                cut::loop_cuts(mesh, *edge, *count, f(*slide))
+            }
+            Command::MultiCut { stops } => {
+                multi_stops(mesh, stops).and_then(|stops| cut::cut_path(mesh, &stops))
+            }
+            Command::KnifePath { points, view, through } => {
+                flag("through", *through).and_then(|through| {
+                    let points: Vec<_> = points.iter().map(|p| p.map(f64::from)).collect();
+                    cut::knife_path(mesh, &points, view.map(f64::from), through)
+                })
+            }
+            Command::Bisect { point, normal, keep, fill } => {
+                let keep = Keep::from_number(*keep)
+                    .ok_or_else(|| OpError::new("bad_value", "keep is 0, 1 or 2"));
+                keep.and_then(|keep| Ok((keep, flag("fill", *fill)?))).and_then(|(keep, fill)| {
+                    cut::bisect(mesh, point.map(f64::from), normal.map(f64::from), keep, fill)
+                })
+            }
             _ => return None,
         })
     }
@@ -1949,6 +2129,14 @@ impl Command {
             )),
             Command::AveragePoints { vertices, strength } => {
                 Some(edit::average_points(mesh, vertices, f64::from(*strength)))
+            }
+            // ----- G4.22 cutting tools -----
+            Command::EdgeSlide { edges, amount, even } => Some(
+                flag("even", *even)
+                    .and_then(|even| cut::edge_slide(mesh, edges, f64::from(*amount), even)),
+            ),
+            Command::VertexSlide { vertex, toward, amount } => {
+                Some(cut::vertex_slide(mesh, *vertex, *toward, f64::from(*amount)))
             }
             _ => None,
         };
@@ -2180,6 +2368,17 @@ mod tests {
                 depth: 2.0,
                 segments: 24,
             },
+            // ----- G4.22 cutting tools -----
+            Command::LoopCuts { edge: EdgeId(6), count: 3, slide: -0.25 },
+            Command::MultiCut { stops: vec![[3.0, 0.5], [7.0, 0.0]] },
+            Command::KnifePath {
+                points: vec![[0.0, 0.5, 0.0], [1.0, 0.5, 0.0]],
+                view: [0.0, 0.0, 1.0],
+                through: 1,
+            },
+            Command::Bisect { point: [0.0; 3], normal: [0.0, 0.0, 1.0], keep: 2, fill: 1 },
+            Command::EdgeSlide { edges: vec![EdgeId(1), EdgeId(5)], amount: -0.5, even: 1 },
+            Command::VertexSlide { vertex: VertexId(1), toward: VertexId(2), amount: 0.25 },
         ];
         // One of each: a new command without a test here fails this line.
         assert_eq!(all.len(), all_commands().count());
