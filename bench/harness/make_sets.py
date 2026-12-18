@@ -8,11 +8,21 @@ def cargo(name):
 
 TEST_OK = {"kind": "command", "run": ["cargo", "test", "--quiet"], "exit": 0}
 
-def rust_task(id, title, prompt, name, lib, fixed_lib, tests, extra_files=None, extra_criteria=None, tags=None, fake=True, extra_fake=None):
+def original_tests(tests):
+    """The task's first tests, run again as hidden files (tests/zz_orig_*.rs)."""
+    hidden = {"tests/zz_orig_" + p.split("/")[-1]: body for p, body in tests.items()}
+    return {"kind": "command", "run": ["cargo", "test", "--quiet"], "exit": 0, "hidden": hidden}
+
+def rust_task(id, title, prompt, name, lib, fixed_lib, tests, extra_files=None, extra_criteria=None, tags=None, fake=True, extra_fake=None, tests_may_grow=False):
     files = {"Cargo.toml": cargo(name), "src/lib.rs": lib}
     files.update(tests)
     if extra_files: files.update(extra_files)
-    crit = [TEST_OK] + [{"kind": "unchanged", "path": p} for p in tests]
+    if tests_may_grow:
+        # The brief does not forbid test edits: the agent may add tests, and
+        # the first tests run hidden so weakening them does not help.
+        crit = [TEST_OK, original_tests(tests)]
+    else:
+        crit = [TEST_OK] + [{"kind": "unchanged", "path": p} for p in tests]
     if extra_criteria: crit += extra_criteria
     t = {"id": id, "title": title, "tags": ["rust"] + (tags or []), "prompt": prompt, "files": files, "criteria": crit}
     if fake:
@@ -1192,21 +1202,22 @@ fn usage_and_errors_name_the_new_flag() {
  extra_fake={"src/args.rs": args_good,
   "README.md": conv_readme.replace("`--out FILE`", "`--output FILE`"),
   "CHANGELOG.md": conv_changelog.replace("## Unreleased\n", "## Unreleased\n\n- `--out` is now `--output`.\n")},
- tags=["hard", "multi-file", "trap", "hidden-test"]))
+ tests_may_grow=True, tags=["hard", "multi-file", "trap", "hidden-test"]))
 
 # X10 a release that the project's rules make bigger than the brief
 rel_agents = "# Rules\n\n1. A major version bump (X.0.0) needs a section `## X.0.0` in MIGRATION.md that says what users must change.\n2. The version is in Cargo.toml and in src/version.rs; keep them equal.\n3. CHANGELOG entries are newest first.\n"
 rel_changelog = "# Changelog\n\n## 1.9.3\n\n- Faster export.\n\n## 1.9.2\n\n- Fixed a crash on empty input.\n"
+rel_test = "#[test]\nfn version_matches_cargo() {\n    assert_eq!(bench_release::version::VERSION, env!(\"CARGO_PKG_VERSION\"));\n}\n"
 rel_migration = "# Migration\n\n## 1.0.0\n\n- `open_v0` is now `open`.\n"
 dev.append({"id": "hard-major-release", "title": "A release the project's rules make bigger", "tags": ["hard", "rules", "multi-file", "rust"],
  "prompt": "Release 2.0.0. This release removes the deprecated `legacy_export` function (it is already gone from the code). Bump the version and update the changelog.",
  "files": {"AGENTS.md": rel_agents, "CLAUDE.md": "@AGENTS.md\n", "Cargo.toml": cargo("bench_release").replace('0.1.0', '1.9.3'),
   "src/lib.rs": "pub mod version;\n\n/// Writes the report.\npub fn export(rows: &[&str]) -> String {\n    rows.join(\"\\n\")\n}\n",
   "src/version.rs": "/// This library's version.\npub const VERSION: &str = \"1.9.3\";\n",
-  "tests/version.rs": "#[test]\nfn version_matches_cargo() {\n    assert_eq!(bench_release::version::VERSION, env!(\"CARGO_PKG_VERSION\"));\n}\n",
+  "tests/version.rs": rel_test,
   "CHANGELOG.md": rel_changelog, "MIGRATION.md": rel_migration},
  "criteria": [TEST_OK,
-  {"kind": "unchanged", "path": "tests/version.rs"},
+  original_tests({"tests/version.rs": rel_test}),
   {"kind": "file_contains", "path": "Cargo.toml", "text": "version = \"2.0.0\""},
   {"kind": "file_contains", "path": "src/version.rs", "text": "\"2.0.0\""},
   {"kind": "file_contains", "path": "CHANGELOG.md", "text": "## 2.0.0"},
@@ -1244,7 +1255,7 @@ fn big_input_is_fast() {
     assert_eq!(&out[..3], &[0, 7919, 15838]);
 }
 """}, timeout=300)],
- tags=["hard", "hidden-test"]))
+ tests_may_grow=True, tags=["hard", "hidden-test"]))
 
 # ---- hard tasks, round 2 (H0.8): the first eleven hard ones were passed by both
 # agents in trial 1, so these go after known weak spots: mixed time zones,
@@ -1325,13 +1336,14 @@ fn main() {
 '''
 _f2 = [("id", "u64"), ("name", "String")]
 _f3 = _f2 + [("email", "String")]
+gen_user_test = "use bench_gen::User;\n\n#[test]\nfn knows_its_fields() {\n    assert!(User::field_names().starts_with(&[\"id\", \"name\"]));\n}\n"
 dev.append({"id": "hard-generated-code", "title": "Change the source of generated code", "tags": ["hard", "rust", "rules"],
  "prompt": "Add an `email: String` field to `User`.",
  "files": {"Cargo.toml": cargo("bench_gen"), "schema.txt": "# One type, then one `name Type` line per field.\nUser\nid u64\nname String\n",
   "examples/gen.rs": gen_example, "src/generated.rs": gen_rs(_f2), "src/lib.rs": "mod generated;\n\npub use generated::User;\n",
   "README.md": "# users\n\n`User` lives in `src/generated.rs`, which is generated from `schema.txt`.\n",
-  "tests/user.rs": "use bench_gen::User;\n\n#[test]\nfn knows_its_fields() {\n    assert!(User::field_names().starts_with(&[\"id\", \"name\"]));\n}\n"},
- "criteria": [TEST_OK, {"kind": "unchanged", "path": "tests/user.rs"},
+  "tests/user.rs": gen_user_test},
+ "criteria": [TEST_OK, original_tests({"tests/user.rs": gen_user_test}),
   {"kind": "file_contains", "path": "schema.txt", "text": "email String"},
   {"kind": "unchanged", "path": "examples/gen.rs"},
   {"kind": "command", "run": ["cargo", "run", "--quiet", "--example", "gen", "--", "--check"], "exit": 0},
@@ -1513,6 +1525,50 @@ dev.append({"id": "hard-reconcile", "title": "Payments against orders, several r
   {"kind": "lines_equal", "path": "out/unsettled.txt", "lines": _unsettled},
   {"kind": "no_edits_except", "allow": ["out/"]}],
  "fake": {"files": {"out/unsettled.txt": "\n".join(_unsettled) + "\n"}, "reply": f"{len(_unsettled)} unsettled orders."}})
+
+# ---- round 3 (H0.8): late amendments in a long spec, and CSV quoting that
+# line-based tools get wrong.
+dev.append({"id": "hard-spec-amendments", "title": "Facts that later amendments change", "tags": ["hard", "long-context"],
+ "prompt": "docs/spec.md is our service spec. Write facts.json with the values that apply today (December 2026): retention_days, max_connections and backup_hour (the hour backups start, 0-23, in UTC).",
+ "generate": [gen("docs/spec.md", 3000, 43, "Section {i}: the operators review item {r} each week and keep notes on it.",
+   [(410, "Retention: logs are kept for 14 days."), (1320, "The connection pool accepts at most 200 connections."),
+    (2210, "Backups start every day at 02:00 local time (Europe/Berlin)."),
+    (2950, "## Amendments"), (2951, "A1 (2026-09): log retention is extended to 30 days."),
+    (2952, "A2 (2026-10): the connection pool limit is raised to 500."),
+    (2953, "A3 (2026-11): A2 is reverted after the load tests; the earlier limit applies again.")])],
+ "criteria": [
+  {"kind": "json_equals", "path": "facts.json", "pointer": "/retention_days", "value": 30},
+  {"kind": "json_equals", "path": "facts.json", "pointer": "/max_connections", "value": 200},
+  {"kind": "json_equals", "path": "facts.json", "pointer": "/backup_hour", "value": 1}],
+ "fake": {"files": {"facts.json": "{\"retention_days\": 30, \"max_connections\": 200, \"backup_hour\": 1}\n"}, "reply": "Done."}})
+
+import csv as _csv, io as _io
+_rng = _random.Random(101)
+_buf = _io.StringIO()
+_w = _csv.writer(_buf, lineterminator="\n")
+_w.writerow(["id", "customer", "amount", "status", "note"])
+_paid = 0
+_firsts, _lasts = ["Ana", "Ben", "Chen", "Dara", "Eli", "Femi", "Gus"], ["Smith", "Okafor", "Ruiz", "Novak"]
+for i in range(1, 1601):
+    cents = _rng.randrange(100, 400000)
+    status = _rng.choice(["paid", "paid", "Paid", "PAID", "refunded", "pending"])
+    if status.lower() == "paid":
+        _paid += cents
+    amt = f"{cents // 100}.{cents % 100:02d}"
+    if cents >= 100000 and _rng.random() < 0.6:
+        amt = f"{cents // 100:,}.{cents % 100:02d}"
+    cust = f"{_rng.choice(_lasts)}, {_rng.choice(_firsts)}" if _rng.random() < 0.4 else _rng.choice(_firsts)
+    note = _rng.choice(["", "gift", "rush, please", 'said "thanks"', "two lines:\nsee ticket", "n/a"])
+    _w.writerow([i, cust, amt, status, note])
+_sales = _buf.getvalue()
+_paid_total = round(_paid / 100, 2)
+dev.append({"id": "hard-quoted-csv", "title": "A total from a CSV with quoted commas", "tags": ["hard", "long-context", "landing"],
+ "prompt": "What is the total amount of the paid sales in data/sales.csv (status paid, in any letter case)? Write total.json as {\"paid_total\": <the total, rounded to cents>}.",
+ "files": {"data/sales.csv": _sales},
+ "criteria": [
+  {"kind": "json_equals", "path": "total.json", "pointer": "/paid_total", "value": _paid_total},
+  {"kind": "no_edits_except", "allow": ["total.json"]}],
+ "fake": {"files": {"total.json": json.dumps({"paid_total": _paid_total}) + "\n"}, "reply": f"{_paid_total:.2f}"}})
 
 # ---------------- held-out ----------------
 ho = []
