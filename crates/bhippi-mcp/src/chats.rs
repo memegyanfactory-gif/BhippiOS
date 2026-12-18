@@ -532,8 +532,8 @@ impl ChatTools {
             ));
             tools.push(tool(
                 "subchat_result",
-                "A sub-chat's latest reply. merge: check (conflicts per file) or apply.",
-                json!({ "chat": subchat_arg(), "merge": { "type": "string", "enum": ["check", "apply"] } }),
+                "A sub-chat's reply; merge check|apply.",
+                json!({ "chat": subchat_arg(), "merge": { "type": "string" } }),
                 &["chat"],
             ));
         }
@@ -2766,6 +2766,13 @@ mod tests {
         assert!(list.contains("Limits: 1 of 4 open sub-chats, nesting up to 2 deep."), "{list}");
         let (error, text) = call(&s.tools, &me, "subchat_result", json!({ "chat": "Venus" }));
         assert!(!error && text.contains("has finished its turn"), "{text}");
+        // Harness H3.3: a sub-chat in the shared folder has no branch to merge.
+        let (error, text) =
+            call(&s.tools, &me, "subchat_result", json!({ "chat": "Venus", "merge": "check" }));
+        assert!(error && text.contains("no branch of its own"), "{text}");
+        let (error, text) =
+            call(&s.tools, &me, "subchat_result", json!({ "chat": "Venus", "merge": "now" }));
+        assert!(error && text.contains("\"check\" or \"apply\""), "{text}");
         let (error, text) = call(
             &s.tools,
             &me,

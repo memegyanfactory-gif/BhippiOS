@@ -110,7 +110,8 @@ impl ChatView {
                 }
                 cx.notify();
             }));
-        let mut column = div().flex().flex_col().gap(px(SPACE_SM)).w_full().child(pill);
+        let mut column =
+            div().flex().flex_col().items_start().gap(px(SPACE_SM)).w_full().child(pill);
         if open {
             column = column.child(card(landing, theme));
         }
