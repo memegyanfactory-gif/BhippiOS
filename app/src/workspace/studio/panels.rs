@@ -1026,7 +1026,14 @@ impl StudioView {
             for id in studio::SOLIDS {
                 solids = solids.child(self.tool_button(id, false, theme, cx));
             }
-            list = list.child(tools).child(line()).child(title("Add")).child(solids);
+            list = list
+                .child(tools)
+                .child(line())
+                .child(title("Modifiers"))
+                .child(self.modifiers_panel(theme, cx))
+                .child(line())
+                .child(title("Add"))
+                .child(solids);
         }
         let f = &self.facts;
         let [w, h, d] = f.size_m;

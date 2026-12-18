@@ -36,6 +36,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | G4.4 inspector | Engine, host and pane tests passed. Typing, mesh swap and undo checked in the smoke window 2026-12-16 | [unverified] Check text fields, Escape and focus changes |
 | G4.5 to G4.10 scene tree, HUD editing, placing, Ask and prefabs | Player and pane tests passed. Every tool driven in the smoke window 2026-12-16 | [unverified] Check Command+D, Delete, dragging from Files and Library, and Retina HUD handles |
 | Game editor refresh | GPUI folder picker, Daylight scene and toolbar | [unverified] Check the folder dialog, pop-out and Metal daylight rendering on Mac |
+| G4.26 modifier stack in the Model editor (2026-12-18) | Kernel, command and studio tests passed; panel built | [unverified] Check the Modifiers panel's value dragging and the cage-over-result drawing on Retina |
 | G5.1 skeletons and weights | CPU geometry, GLB export, Model editor rig controls and weight colours | [unverified] Check joint placement, selection strokes, replay and export on Mac |
 | Eevee Plus contact shadows | Sun cascades and tiled spotlight shadows checked on Windows | [unverified] Check depth-array reads and comparisons on Metal |
 | Bhippi Renderer glass, sized lights and traced glass shadows; Eevee Plus screen reflections and glass (2026-12-17) | Tests and comparison renders looked at on Windows | [unverified] Check the screen passes on Metal; the CPU renderer is portable Rust |
@@ -259,6 +260,8 @@ The CUDA experiment loads nvcuda.dll from System32 only on Windows. The Mac appl
 Beacon Reach uses Rust, WGSL and a separate Blender comparison script. It adds no Windows APIs.
 
 The Game editor uses the GPUI folder picker and portable Rust file operations. No new Windows API is required.
+
+The modifier stack (G4.26: `bhippi-geom` modifiers and `stack_ops`, the Modifiers panel) is portable Rust and GPUI. It adds no Windows APIs.
 
 G5.1 rig operations, GLB binding and the weight overlay use portable Rust. The rig panel uses GPUI. They add no Windows APIs.
 
