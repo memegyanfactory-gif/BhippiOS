@@ -374,7 +374,10 @@ pub fn tasks_live<'a>(
 pub fn live_status(items: &[TranscriptItem], status: ChatStatus) -> Option<LiveStatus> {
     match status {
         ChatStatus::Queued => {
-            return Some(LiveStatus::new(LiveKind::Queued, "Queued · waiting for a free slot"));
+            return Some(LiveStatus::new(
+                LiveKind::Queued,
+                "Queued · other chats use every slot (Settings › Projects › Chats running at once)",
+            ));
         }
         ChatStatus::Waiting => return Some(LiveStatus::new(LiveKind::Waiting, "Waiting for you")),
         ChatStatus::Running => {}
