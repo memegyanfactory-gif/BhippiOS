@@ -241,6 +241,8 @@
 //!   lines and the live line on a running command), `chat-steps` (the
 //!   turn finished and opened: step rows, one command opened to its input
 //!   and output), `chat-tasks` (a running turn with its task list card),
+//!   `chat-landing` (harness H2: a failed landing check opened, the one
+//!   follow-up chip and the passing check after it),
 //!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
 //!   its three choices; nobody waits on it).
 //!   Chat correctness (2026-11-30): `composer-long` (a draft of some forty
@@ -546,7 +548,7 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "message-actions" | "rewind-menu"
+                    | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "chat-landing" | "message-actions" | "rewind-menu"
                     | "rewind-confirm" | "edit-message" | "reply-actions"
                     | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
@@ -592,6 +594,7 @@ pub fn run(
                             "plan-card" => bhippi_ui::ChatDemo::PlanCard,
                             "chat-plan-live" => bhippi_ui::ChatDemo::PlanLive,
                             "chat-qa" => bhippi_ui::ChatDemo::Qa,
+                            "chat-landing" => bhippi_ui::ChatDemo::Landing,
                             "composer-attachments" => bhippi_ui::ChatDemo::Attachments,
                             _ => bhippi_ui::ChatDemo::Queue,
                         };
@@ -609,6 +612,7 @@ pub fn run(
                                 | "plan-card"
                                 | "chat-plan-live"
                                 | "chat-qa"
+                                | "chat-landing"
                                 | "message-actions"
                                 | "rewind-menu"
                                 | "rewind-confirm"

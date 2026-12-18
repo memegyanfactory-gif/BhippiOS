@@ -10,6 +10,8 @@ publish.workspace = true
 bhippi-protocol.workspace = true
 bhippi-store.workspace = true
 bhippi-git.workspace = true
+# On battery the landing gate skips `cargo check`.
+bhippi-governor.workspace = true
 async-channel.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true

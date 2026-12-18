@@ -18,6 +18,9 @@
 //! | `overloaded` | always fails as overloaded (529)                                  |
 //! | `quietturn`  | sends nothing for 3 seconds, then the default reply               |
 //! | `samecall`   | the same failing Read call three times, then text                 |
+//! | `[Landing c` | (at the start) Bhippi's landing follow-up: "Fixed: …", no tools  |
+//! | `landing`    | an Edit ticking a box in `NOTES.md` without evidence, then a reply |
+//! |              | naming a missing file and claiming the tests pass (no test run)  |
 //! | `subagent`   | TodoWrite (one task in progress), an `Agent` subagent call, then  |
 //! |              | TodoWrite with every task done                                    |
 //! | `crash`      | streams one text delta, writes to stderr, exits with code 3       |
@@ -392,6 +395,22 @@ impl Claude {
                 self.tool_result(&id, "File does not exist.", true, None);
             }
             self.stream_text(&format!("msg-{turn}-end"), 0, &["I could not read it."]);
+        } else if text.trim_start().starts_with("[Landing check]") {
+            self.stream_text(&format!("msg-{turn}"), 0, &["Fixed: the evidence is now written."]);
+            self.result_ok(None);
+        } else if text.contains("landing") {
+            self.tool_use(
+                turn,
+                "t-edit",
+                "Edit",
+                json!({ "file_path": "NOTES.md", "old_string": "- [ ] Ship it", "new_string": "- [x] Ship it" }),
+            );
+            self.tool_result("t-edit", "The file NOTES.md has been updated.", false, None);
+            self.stream_text(
+                &format!("msg-{turn}-end"),
+                0,
+                &["Updated `NOTES.md` and created `src/ghost.rs`.\nAll tests pass."],
+            );
             self.result_ok(None);
         } else if text.contains("subagent") {
             self.subagent_plan_turn(turn);

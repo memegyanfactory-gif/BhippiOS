@@ -288,6 +288,7 @@ pub fn current_branch(path: &Path) -> Result<Option<String>> {
     }
 }
 
+pub mod merge;
 pub mod remote;
 
 mod worktrees;

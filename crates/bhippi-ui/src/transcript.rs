@@ -47,6 +47,16 @@ pub enum TranscriptItem {
     /// Something the harness did by itself (a retry, a fallback, a silent
     /// turn, a loop, a sign-in or a crash; docs/harness-plan.md H1).
     Harness(bhippi_protocol::HarnessNotice),
+    /// What Bhippi checked of a turn's claims by code (harness plan H2): a
+    /// small pass/fail pill that opens into one row per check.
+    Landing(Landing),
+}
+
+/// A turn's landing check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    pub ok: bool,
+    pub checks: Vec<bhippi_protocol::LandingItem>,
 }
 
 /// One "Stopped: …" notice.
@@ -1009,6 +1019,12 @@ impl Transcript {
                     subchat: true,
                 }),
             )),
+            AgentEvent::LandingCheck { ok, checks } => {
+                Some(self.push(
+                    None,
+                    TranscriptItem::Landing(Landing { ok: *ok, checks: checks.clone() }),
+                ))
+            }
             AgentEvent::PeerEditing { chat_id, chat_name, path } => Some(self.push(
                 None,
                 TranscriptItem::PeerEditing(PeerEditing {
@@ -1328,7 +1344,8 @@ impl Transcript {
                 | TranscriptItem::HandoffReport(_)
                 | TranscriptItem::PeerEditing(_)
                 | TranscriptItem::ComputerStopped(_)
-                | TranscriptItem::Harness(_) => continue,
+                | TranscriptItem::Harness(_)
+                | TranscriptItem::Landing(_) => continue,
             };
             self.index.insert(key, ix);
         }

@@ -423,6 +423,20 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
             TranscriptItem::Harness(notice) => {
                 push(format!("x:{ix}"), Item::Note { text: notice.text() })
             }
+            TranscriptItem::Landing(check) => {
+                let failed: Vec<String> = check
+                    .checks
+                    .iter()
+                    .filter(|c| !c.ok)
+                    .map(|c| format!("{}: {}", c.kind.label(), one_line(&c.detail, 80)))
+                    .collect();
+                let text = if failed.is_empty() {
+                    format!("Checked: {} passed.", check.checks.len())
+                } else {
+                    format!("Check failed. {}", failed.join(" · "))
+                };
+                push(format!("x:{ix}"), Item::Note { text });
+            }
             TranscriptItem::Tool(_) | TranscriptItem::Thinking(_) => {}
         }
         ix += 1;

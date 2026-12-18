@@ -63,8 +63,12 @@ pub mod checkpoints;
 pub mod commands;
 pub mod delete_chat;
 pub mod env_snapshot;
+pub mod landing;
+pub mod notes;
+pub mod report;
 mod rewind;
 pub mod robust;
+pub mod screen;
 pub use rewind::{ForkError, RewindOutcome, RewindScope};
 mod hub;
 mod lost_tasks;
@@ -1383,6 +1387,10 @@ fn subchat_turn_end(
     if !was_working {
         return (cards, deliver);
     }
+    // Its report lacks parts: it is asked for them first (harness H3.2).
+    if status != ChatStatus::Error && report::needs_ask(store, chat_id).is_some() {
+        return (cards, deliver);
+    }
     let Ok(Some(parent)) = store.chat(parent_id) else { return (cards, deliver) };
     let ok = status != ChatStatus::Error;
     let summary = latest_reply(store, chat_id).as_deref().map(brief::report_summary);
@@ -1415,7 +1423,7 @@ fn subchat_turn_end(
 async fn deliver_results(inner: Arc<Inner>, runtime: tokio::runtime::Handle) {
     let hub = ChatHub { inner: inner.clone(), runtime };
     while let Ok(parent_id) = inner.deliveries.1.recv().await {
-        let message = {
+        let found = {
             let store = lock(&inner.store);
             let Ok(Some(parent)) = store.chat(&parent_id) else { continue };
             let pending = store
@@ -1434,18 +1442,37 @@ async fn deliver_results(inner: Arc<Inner>, runtime: tokio::runtime::Handle) {
                     continue;
                 }
                 let _ = store.set_result_state(&id, Some(bhippi_store::ResultState::Delivered));
-                results.push(subchats::SubChatResult {
-                    reply: latest_reply(&store, &id),
-                    ok: child.status != ChatStatus::Error,
-                    id: child.id,
-                    name: child.planet_name,
-                });
+                let project = store.project(&child.project_id).ok().flatten();
+                results.push((
+                    subchats::SubChatResult {
+                        reply: latest_reply(&store, &id),
+                        ok: child.status != ChatStatus::Error,
+                        id: child.id,
+                        name: child.planet_name,
+                        notes: Vec::new(),
+                    },
+                    project,
+                ));
             }
-            if results.is_empty() {
-                continue;
-            }
-            subchats::results_message(&results)
+            results
         };
+        if found.is_empty() {
+            continue;
+        }
+        // Checked by code outside the store's lock (it runs git).
+        let results: Vec<subchats::SubChatResult> = found
+            .into_iter()
+            .map(|(mut result, project)| {
+                if result.ok {
+                    let cwd =
+                        project.and_then(|p| worktree::chat_cwd(&inner.store, &result.id, &p).ok());
+                    let parsed = report::parse(result.reply.as_deref().unwrap_or(""));
+                    result.notes = report::notes(&parsed, cwd.as_deref());
+                }
+                result
+            })
+            .collect();
+        let message = subchats::results_message(&results);
         if let Err(err) = hub.send(&parent_id, &message) {
             eprintln!("could not hand sub-chat results to {parent_id}: {err}");
         }
@@ -1490,6 +1517,7 @@ impl Inner {
         event: AgentEvent,
         source: Option<(&ChatTarget, Option<&Account>)>,
     ) -> Option<i64> {
+        notes::observe(chat_id, &event);
         if matches!(
             event,
             AgentEvent::TurnInterrupted
@@ -2921,6 +2949,13 @@ impl ChatActor {
                 Some(line) => format!("{text}\n\n{line}"),
                 None => text,
             };
+            // A long task's working notes, once per session (harness H3.1).
+            let notes =
+                notes::line_once(&lock(&self.inner.store), self.chat_id(), fresh || continuation);
+            let text = match notes {
+                Some(line) => format!("{line}\n\n{text}"),
+                None => text,
+            };
             // After a loop: one short nudge ahead of the message (H1.4).
             let text = match self.guard.nudge.take() {
                 Some(nudge) => format!("{nudge}\n\n{text}"),
@@ -3610,6 +3645,14 @@ impl ChatActor {
                 self.inner.status(self.chat_id(), status);
                 if cut_off {
                     self.cut_off(ended.and_then(|t| t.message_id));
+                }
+                if status != ChatStatus::Error {
+                    report::after_turn(self.inner.clone(), self.chat_id());
+                    landing::after_turn(
+                        self.inner.clone(),
+                        self.chat_id().to_string(),
+                        self.target.cwd.clone(),
+                    );
                 }
                 self.run_deferred().await;
                 self.pump().await;

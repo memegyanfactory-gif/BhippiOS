@@ -209,6 +209,97 @@ pub(super) fn permissions_turn(now: i64) -> Vec<(AgentEvent, i64)> {
     ]
 }
 
+/// Smoke `chat-landing`: a turn whose landing check failed (a box ticked
+/// without evidence, a test run it never made), Bhippi's one follow-up, and
+/// the fixed turn's check passing.
+pub fn landing_turns(now: i64) -> Timed {
+    use bhippi_protocol::{LandingItem, LandingKind};
+    let t0 = now - 6 * 60_000;
+    let s = 1_000;
+    let item = |kind, ok, detail: &str| LandingItem { kind, ok, detail: detail.into() };
+    vec![
+        (user("l-u", "Finish H2.1 in docs/harness-plan.md and tick it."), t0),
+        (status(ChatStatus::Running), t0),
+        (
+            tool(
+                "l-e",
+                ToolKind::Edit,
+                "docs/harness-plan.md",
+                json!({
+                    "file_path": "docs/harness-plan.md",
+                    "old_string": "- [ ] H2.1 Landing gate",
+                    "new_string": "- [x] H2.1 Landing gate",
+                }),
+            ),
+            t0 + 8 * s,
+        ),
+        (end("l-e", true, ""), t0 + 9 * s),
+        (
+            say(
+                "l-a1",
+                "Done: the gate is in `crates/bhippi-core/src/landing.rs` and H2.1 is ticked. \
+                 All tests pass.",
+            ),
+            t0 + 20 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 20 * s),
+        (
+            AgentEvent::LandingCheck {
+                ok: false,
+                checks: vec![
+                    item(LandingKind::Files, true, "1 named file found"),
+                    item(LandingKind::Build, true, "cargo check bhippi-core passed"),
+                    item(
+                        LandingKind::Plan,
+                        false,
+                        "Ticked without evidence: \"H2.1 Landing gate\"",
+                    ),
+                    item(
+                        LandingKind::Claims,
+                        false,
+                        "Reply claims a test run, but no tool call made it",
+                    ),
+                ],
+            },
+            t0 + 24 * s,
+        ),
+        (
+            user(
+                "l-f",
+                "[Landing check] Bhippi checked your last turn by code and found:\n\
+                 - Plan boxes: Ticked without evidence\n- Claims: no test run",
+            ),
+            t0 + 25 * s,
+        ),
+        (status(ChatStatus::Running), t0 + 25 * s),
+        (
+            tool(
+                "l-t",
+                ToolKind::Bash,
+                "cargo test -p bhippi-core landing",
+                json!({ "command": "cargo test -p bhippi-core landing" }),
+            ),
+            t0 + 30 * s,
+        ),
+        (end("l-t", true, "test result: ok. 11 passed; 0 failed"), t0 + 70 * s),
+        (
+            say(
+                "l-a2",
+                "Fixed: ran the tests (11 passed) and wrote the test name after the H2.1 box.",
+            ),
+            t0 + 80 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 80 * s),
+        (
+            AgentEvent::LandingCheck {
+                ok: true,
+                checks: vec![item(LandingKind::Claims, true, "test run found in tool calls")],
+            },
+            t0 + 82 * s,
+        ),
+    ]
+}
+
 fn user(id: &str, text: &str) -> AgentEvent {
     AgentEvent::UserMessage { message_id: id.into(), text: text.into(), files: Vec::new() }
 }

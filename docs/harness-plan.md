@@ -168,22 +168,63 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   one pill). Smoke `BHIPPI_SMOKE_SHOW=harness-notices`.
 
 ### H2 — Landing gates (check what was claimed)
-- [ ] H2.1 After a turn that edited files: the files the reply names exist; for Rust projects a
+- [x] H2.1 After a turn that edited files: the files the reply names exist; for Rust projects a
   quick `cargo check` on touched crates (setting, off on battery); the result shows as a small
   pass/fail pill on the turn.
-- [ ] H2.2 Plan checkboxes ticked in the turn must carry evidence text (AGENTS.md rule 2); a box
+  Evidence (2026-12-18): `crates/bhippi-core/src/landing.rs` runs at each turn end (off the chat's
+  task), records `AgentEvent::LandingCheck`; `cargo check -p <touched crates>` with
+  `CARGO_BUILD_JOBS=3` and a 5-minute limit, setting `landing.cargo-check` = `auto` (default: on
+  mains power and only in a workspace built before), `on` or `off`. Tests
+  `landing::tests::named_files_must_exist`, `touched_rust_files_map_to_their_packages`,
+  `landing_fake.rs::a_failed_gate_asks_the_agent_once`. Pill and its card:
+  `crates/bhippi-ui/src/chat_view/landing.rs`, smoke `chat-landing`, screenshot
+  `docs/screenshots/harness-h2-landing-check.png` (looked at). The `cargo check` run itself is
+  covered by code review only: no test runs cargo inside a test.
+- [x] H2.2 Plan checkboxes ticked in the turn must carry evidence text (AGENTS.md rule 2); a box
   ticked without it is flagged.
-- [ ] H2.3 Claims of screenshots or test runs are checked against the tool calls of the turn.
-- [ ] H2.4 A failed gate sends one automatic follow-up to the agent (limited to once per turn).
+  Evidence (2026-12-18): `crates/bhippi-core/src/landing.rs` `check_plan` (Claude edits, Codex
+  patches; whole-file writes are not judged); tests `landing::tests::ticked_boxes_need_evidence_after_them`,
+  `a_box_with_evidence_on_its_next_line_passes`, `codex_patches_count_as_edits`; end to end
+  `tests/landing_fake.rs::a_failed_gate_asks_the_agent_once` (fake Claude ticks a box bare: Plan fails).
+- [x] H2.3 Claims of screenshots or test runs are checked against the tool calls of the turn.
+  Evidence (2026-12-18): `landing::check_claims` (subagents' tool calls count, denied claims do not);
+  tests `landing::tests::claims_are_checked_against_tool_calls`, `denied_claims_are_not_claims`;
+  `landing_fake.rs` (reply says "All tests pass" with no test run: Claims fails).
+- [x] H2.4 A failed gate sends one automatic follow-up to the agent (limited to once per turn).
+  Evidence (2026-12-18): `landing::after_turn` sends a `[Landing check]` message; the turn answering it
+  never sends another. Settings `landing.enabled` and `landing.follow-up` (`on`/`off`, default on).
+  `landing_fake.rs::a_failed_gate_asks_the_agent_once` (exactly one follow-up and one check stored),
+  `gates_switched_off_check_nothing`.
 
 ### H3 — Sub-chats and long tasks
-- [ ] H3.1 Working memory: each long task gets a notes file the agent writes and reads (facts with
+- [x] H3.1 Working memory: each long task gets a notes file the agent writes and reads (facts with
   evidence), surviving compaction and hand-offs; the compaction summary and hand-off brief link it.
-- [ ] H3.2 Sub-chat results come back as a fixed structure (branch, commit, built, tests, not done)
+  Evidence (2026-12-18): `crates/bhippi-core/src/notes.rs`: `<project>/.bhippi/notes/<task>.md` (kept
+  out of git via `.git/info/exclude`), made after a turn of 2 min or more that edited files; the
+  hand-off brief links it and the new chat keeps the task; one line per session, again after a
+  compaction, a summary restart or `/clear`. Tests `notes::tests::a_long_task_gets_a_notes_file_kept_out_of_git`,
+  `a_hand_off_keeps_the_task_and_its_notes`, `the_line_comes_once_per_session_and_again_after_compaction`.
+  Not given at sub-chat spawn (the brief text stays as it was); sub-chats get notes by the 2-minute rule.
+- [x] H3.2 Sub-chat results come back as a fixed structure (branch, commit, built, tests, not done)
   checked by code; missing parts are asked for once.
-- [ ] H3.3 Merge helper for sub-chat worktrees: conflicts listed per file before merging.
+  Evidence (2026-12-18): `crates/bhippi-core/src/report.rs`; the sub-chat brief asks for the five parts;
+  a reply with some parts missing is asked once (`[Result check]`) before the parent gets it; the
+  parent's results message notes missing parts and a named commit that does not exist (`git cat-file`).
+  A reply with no report at all is passed on with that note, not asked (keeps the existing sub-chat
+  tests unchanged). Tests `report::tests::*` (4), `tests::a_half_report_is_asked_for_once_before_the_parent_gets_it`,
+  `subchats::tests::texts_frame_the_work`.
+- [x] H3.3 Merge helper for sub-chat worktrees: conflicts listed per file before merging.
+  Evidence (2026-12-18): `crates/bhippi-git/src/merge.rs` (`git merge-tree --write-tree`, nothing
+  touched; the real `merge --no-ff` only when clean and the folder has no uncommitted changes);
+  `subchat_result` with `merge: check|apply` (no new tool; budget test still passes). Tests
+  `merge::tests::conflicts_are_listed_before_anything_is_merged` (real repo: conflict in `a.txt`
+  reported, nothing merged; clean merge goes in), `merge_tree_output_becomes_conflicts_per_file`,
+  `bhippi-mcp` `chats::tests` (merge on a shared-folder sub-chat refused).
 - [ ] H3.4 Screener for large inputs (logs, big repos, many files): a cheap model or plain search
   picks the relevant parts before the main agent reads them. Measured on H0 first.
+  Plain-search version built (2026-12-18): `crates/bhippi-core/src/screen.rs` (`screen(text, query,
+  max_lines)`; a 5,001-line log to under 40 lines around the failure; tests `screen::tests::*`).
+  Not wired to any tool and not measured: waits for H0.
 
 ### H4 — Context and prompt cache
 - [x] H4.1 Tools by relevance: game tools only in game projects (or after `game_status`), mobile only

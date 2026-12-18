@@ -831,6 +831,7 @@ dependencies = [
  "async-trait",
  "bhippi-adapters",
  "bhippi-git",
+ "bhippi-governor",
  "bhippi-protocol",
  "bhippi-store",
  "chrono",
