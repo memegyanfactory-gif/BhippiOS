@@ -114,15 +114,27 @@ pub struct Shape {
 }
 
 /// A drag: these vertices, taken through `to` (three rows of a matrix).
+/// With `weights` (one per vertex, soft selection) each goes that share
+/// of the way.
 #[derive(Clone, Debug)]
 pub struct Deform {
     pub vertices: Arc<Vec<u32>>,
     pub to: [[f32; 4]; 3],
+    pub weights: Option<Arc<Vec<f32>>>,
 }
 
 impl Deform {
     pub fn apply(&self, p: V3) -> V3 {
         self.to.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3])
+    }
+
+    /// The `i`th vertex's point `p`, moved by its share.
+    pub fn apply_at(&self, i: usize, p: V3) -> V3 {
+        let q = self.apply(p);
+        match self.weights.as_ref().and_then(|w| w.get(i)) {
+            Some(&w) => [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * w),
+            None => q,
+        }
     }
 }
 
@@ -301,9 +313,9 @@ impl Geometry {
         }
         let mut out = (*self.rest).clone();
         for d in drags {
-            for &v in d.vertices.iter() {
+            for (i, &v) in d.vertices.iter().enumerate() {
                 if let Some(p) = out.pos.get_mut(v as usize) {
-                    *p = d.apply(*p);
+                    *p = d.apply_at(i, *p);
                 }
             }
         }
@@ -342,6 +354,10 @@ pub struct Marks {
     pub vertices: Vec<bool>,
     pub edges: Vec<bool>,
     pub faces: Vec<bool>,
+    /// Hidden out of the way (H): not drawn. By id, like the above.
+    pub hidden_vertices: Vec<bool>,
+    pub hidden_edges: Vec<bool>,
+    pub hidden_faces: Vec<bool>,
 }
 
 fn on(list: &[bool], id: u32) -> bool {
@@ -632,6 +648,9 @@ impl Renderer {
         self.flats.clear();
         let reach = len(sub(g.hi, g.lo)).max(1e-3);
         for (i, t) in g.tris.iter().enumerate() {
+            if on(&marks.hidden_faces, t.face) {
+                continue;
+            }
             let p = t.v.map(|v| self.seen[v as usize]);
             if let [Some(a), Some(b), Some(c)] = p {
                 self.flats.extend(flat([a, b, c], i as u32, cam, reach));
@@ -696,7 +715,7 @@ impl Renderer {
         let mut top = Vec::new();
         for e in &g.edges {
             let chosen = on(&marks.edges, e.id);
-            if !(edges || chosen) {
+            if !(edges || chosen) || on(&marks.hidden_edges, e.id) {
                 continue;
             }
             let ends = (self.seen[e.a as usize], self.seen[e.b as usize]);
@@ -744,6 +763,9 @@ impl Renderer {
             let part = if g.vertices.len() > 2500 { 0.4 } else { 1.0 };
             for &v in &g.vertices {
                 let Some(at) = self.seen[v as usize] else { continue };
+                if on(&marks.hidden_vertices, v) {
+                    continue;
+                }
                 let chosen = on(&marks.vertices, v);
                 if chosen {
                     top.push(Dot { at, half: 2.5 * part * px, ink: style.dot_on, behind: through });

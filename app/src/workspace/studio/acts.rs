@@ -122,6 +122,22 @@ pub(super) const ACTS: &[Act] = &[
     a("in-edges", "To edges inside", Icon::PickEdge, "", Need::Some),
     a("in-faces", "To faces inside", Icon::PickFace, "", Need::Some),
     a("through", "Select through the model", Icon::SeeThrough, "", Need::Nothing),
+    // G4.25: choosing more cleverly.
+    a("linked-under", "Select linked under the pointer", Icon::WholePart, "L", Need::Model),
+    a("like-normal", "Select similar: facing the same way", Icon::PickSimilar, "", Need::Some),
+    a("like-area", "Select similar: same area", Icon::PickSimilar, "", Need::Some),
+    a("like-length", "Select similar: same length", Icon::PickSimilar, "", Need::Some),
+    a("checker", "Checker deselect", Icon::Checker, "", Need::Some),
+    a("sharp-edges", "Select sharp edges", Icon::SharpEdge, "", Need::Model),
+    a("hide", "Hide selected", Icon::EyeOff, "H", Need::Some),
+    a("hide-rest", "Hide unselected", Icon::EyeOff, "Shift+H", Need::Some),
+    a("reveal", "Reveal hidden", Icon::Eye, "Alt+H", Need::Model),
+    // G4.24: moving many points.
+    a("sphere-points", "To sphere", Icon::Sphere, "", Need::Some),
+    a("fatten", "Shrink / fatten along normals", Icon::Expand, "", Need::Some),
+    a("push-pull", "Push / pull from the centre", Icon::PushPull, "", Need::Some),
+    a("smooth-points", "Smooth vertices", Icon::EvenOut, "", Need::Some),
+    a("randomize", "Randomize vertices", Icon::Sparkles, "", Need::Some),
     // The view.
     a("frame", "Frame selection", Icon::FitScreen, "F", Need::Nothing),
     a("frame-all", "Frame all", Icon::Maximize, "A", Need::Nothing),
@@ -149,9 +165,21 @@ pub(super) fn tools_for(mode: Mode) -> &'static [&'static str] {
             "",
             "delete",
         ],
-        Mode::Vertex => {
-            &["merge", "merge-near", "connect", "chamfer", "average", "", "delete-vertices"]
-        }
+        Mode::Vertex => &[
+            "merge",
+            "merge-near",
+            "connect",
+            "chamfer",
+            "average",
+            "",
+            "sphere-points",
+            "fatten",
+            "push-pull",
+            "smooth-points",
+            "randomize",
+            "",
+            "delete-vertices",
+        ],
         Mode::Edge => &[
             "bevel-edges",
             "loop",
@@ -162,6 +190,10 @@ pub(super) fn tools_for(mode: Mode) -> &'static [&'static str] {
             "",
             "to-loop",
             "to-ring",
+            "sharp-edges",
+            "",
+            "fatten",
+            "smooth-points",
             "",
             "delete-edges",
         ],
@@ -179,6 +211,10 @@ pub(super) fn tools_for(mode: Mode) -> &'static [&'static str] {
             "duplicate",
             "extract",
             "merge-faces",
+            "",
+            "fatten",
+            "sphere-points",
+            "smooth-points",
             "",
             "delete",
         ],
@@ -406,6 +442,40 @@ pub(super) fn recipe(
             made("Mirror", None, make, After::Nothing)
         }
         "union" => made("Union", None, once("union".into()), After::Nothing),
+        // G4.24: tools for every point of the choice; ids stay.
+        "sphere-points" | "fatten" | "push-pull" | "smooth-points" | "randomize" => {
+            let p = listed(&c.points(mesh));
+            let small = (length * 0.2).max(1e-3);
+            let (label, number, make): (&'static str, Number, Make) = match id {
+                "sphere-points" => (
+                    "To sphere",
+                    part("Strength", 1., 1.),
+                    with(format!("sphere_points vertices={p}"), "strength"),
+                ),
+                "fatten" => (
+                    "Shrink / fatten",
+                    ("Distance", "m", small, (-1000., 1000.), length * 0.004),
+                    with(format!("push_points vertices={p}"), "distance"),
+                ),
+                "push-pull" => (
+                    "Push / pull",
+                    ("Distance", "m", small, (-1000., 1000.), length * 0.004),
+                    with(format!("pull_points vertices={p}"), "distance"),
+                ),
+                "smooth-points" => {
+                    let line = format!("smooth_points vertices={p} strength=0.5");
+                    let make: Make =
+                        Rc::new(move |x| vec![format!("{line} repeat={}", x.round().max(1.))]);
+                    ("Smooth", ("Repeat", "", 3., (1., 30.), 0.05), make)
+                }
+                _ => {
+                    let line = format!("randomize_points vertices={p} seed=1");
+                    let make: Make = Rc::new(move |x| vec![format!("{line} amount={x}")]);
+                    ("Randomize", ("Amount", "m", small * 0.1, (0., 1000.), length * 0.001), make)
+                }
+            };
+            made(label, Some(number), make, After::Same)
+        }
         _ => return Ok(None),
     };
     Ok(Some(Recipe { label, number, make, after, mode: next }))
@@ -532,6 +602,9 @@ impl StudioView {
             || id.starts_with("to-")
             || id.starts_with("in-")
             || ["all", "none", "invert", "grow", "shrink", "through", "frame", "frame-all"]
+                .contains(&id)
+            || id.starts_with("like-")
+            || ["linked-under", "checker", "sharp-edges", "hide", "hide-rest", "reveal"]
                 .contains(&id);
         if !choosing {
             self.last = Some(id);
@@ -579,6 +652,7 @@ impl StudioView {
             }
             "frame" => self.frame(false, false, cx),
             "frame-all" => self.frame(true, false, cx),
+            id if self.choose_more(id, cx) => {}
             _ => self.choose(id, cx),
         }
     }
@@ -664,7 +738,9 @@ impl StudioView {
                 "grid" => self.toggle_grid(cx),
                 "quad" => self.toggle_quad(cx),
                 "type" => self.toggle_typing(cx),
-                _ => {}
+                id => {
+                    self.points_act(id, cx);
+                }
             }
         }
     }
@@ -753,7 +829,7 @@ impl StudioView {
                     (NW, "merge-near"),
                     (W, "connect"),
                 ],
-                &[],
+                &["sphere-points", "fatten", "push-pull", "smooth-points", "randomize"],
             ),
             (_, "edge") => self.menu_of(
                 "Edges",
@@ -766,7 +842,7 @@ impl StudioView {
                     (SE, "bridge"),
                     (NE, "fill"),
                 ],
-                &["to-loop", "to-ring"],
+                &["to-loop", "to-ring", "sharp-edges", "", "fatten", "smooth-points"],
             ),
             _ => self
                 .menu_of(
@@ -781,7 +857,17 @@ impl StudioView {
                         (SW, "delete"),
                         (NW, "duplicate"),
                     ],
-                    &["extrude-each", "divide", "triangulate", "bridge-faces", "extract", ""],
+                    &[
+                        "extrude-each",
+                        "divide",
+                        "triangulate",
+                        "bridge-faces",
+                        "extract",
+                        "",
+                        "fatten",
+                        "sphere-points",
+                        "",
+                    ],
                 )
                 .row(self.mirrors()),
         }
@@ -813,17 +899,37 @@ impl StudioView {
 
     /// What has no button: choosing, framing and the whole model.
     pub(super) fn more_menu(&self) -> MarkMenu {
-        self.menu_of(
-            "",
-            &[],
-            &["all", "none", "invert", "grow", "shrink", "", "frame", "frame-all", "", "loop"],
-        )
-        .row(self.mark("smooth"))
-        .row(self.mirrors())
-        .row(self.mark("union"))
-        .row(self.mark("weld"))
-        .line()
-        .row(Mark::new("type", "Type a command", Icon::Terminal).key(":").checked(self.typing))
+        let mut menu = self
+            .menu_of(
+                "",
+                &[],
+                &[
+                    "all",
+                    "none",
+                    "invert",
+                    "grow",
+                    "shrink",
+                    "",
+                    "hide",
+                    "hide-rest",
+                    "reveal",
+                    "",
+                    "frame",
+                    "frame-all",
+                    "",
+                    "loop",
+                ],
+            )
+            .row(self.mark("smooth"))
+            .row(self.mirrors())
+            .row(self.mark("union"))
+            .row(self.mark("weld"))
+            .line();
+        for row in self.moving_rows() {
+            menu = menu.row(row);
+        }
+        menu.line()
+            .row(Mark::new("type", "Type a command", Icon::Terminal).key(":").checked(self.typing))
     }
 
     /// The right button alone: what a click chooses.
@@ -839,6 +945,9 @@ impl StudioView {
             .row(self.mark("all"))
             .row(self.mark("none"))
             .row(self.mark("invert"))
+            .line()
+            .row(self.mark("hide"))
+            .row(self.mark("reveal"))
             .line()
             .row(self.mark("through").checked(self.through))
             .row(self.mark("frame"))
@@ -858,7 +967,21 @@ impl StudioView {
                 (S, "to-faces"),
                 (SE, "to-loop"),
             ],
-            &["to-part", "to-perimeter", "to-border", "", "in-edges", "in-faces"],
+            &[
+                "to-part",
+                "to-perimeter",
+                "to-border",
+                "",
+                "in-edges",
+                "in-faces",
+                "",
+                "linked-under",
+                "like-normal",
+                "like-area",
+                "like-length",
+                "checker",
+                "sharp-edges",
+            ],
         )
     }
 
@@ -1019,7 +1142,8 @@ mod tests {
             };
             let model = s.model().unwrap().unwrap();
             let Some(r) = recipe(a.id, &model, &chosen, mode).unwrap() else {
-                assert!(["loop", "all", "invert"].contains(&a.id), "{} does nothing", a.id);
+                let choosing = ["loop", "all", "invert", "linked-under", "sharp-edges", "reveal"];
+                assert!(choosing.contains(&a.id), "{} does nothing", a.id);
                 continue;
             };
             let lines = (r.make)(r.number.map_or(0., |n| n.2));

@@ -52,7 +52,7 @@ impl Falloff {
     /// How much of the edit a point gets at `t` of the radius away (0 at
     /// the choice, 1 at the edge): 1 at 0, 0 from 1 on.
     pub fn weight(self, t: f64) -> f64 {
-        if !(t < 1.0) {
+        if t.is_nan() || t >= 1.0 {
             return 0.0;
         }
         let t = t.max(0.0);
@@ -433,7 +433,7 @@ pub fn randomize_points(
     amount: f64,
     seed: u32,
 ) -> Result<Vec<VertexId>, OpError> {
-    if !(amount >= 0.0) {
+    if amount.is_nan() || amount < 0.0 {
         return Err(OpError::new("bad_value", "amount must be 0 or more"));
     }
     let ids = points_of(mesh, vertices)?;

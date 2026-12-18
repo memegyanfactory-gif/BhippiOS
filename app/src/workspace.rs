@@ -146,6 +146,7 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
         KeyBinding::new("shift-f3", DiffSearchPrev, Some("DiffPane")),
         KeyBinding::new("ctrl-s", file_view::SaveFile, Some(file_view::KEY_CONTEXT)),
     ]);
+    game_pane::bind_stage_keys(cx);
 }
 
 pub use history::LayoutPreset;

@@ -236,6 +236,9 @@ impl StudioView {
                     .tooltip(tooltip("Back to the scene"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(StudioClosed))),
             );
+        // Soft selection, symmetry, snapping and pivot (G4.24), with room.
+        let moving = (!self.paint && w >= 760.)
+            .then(|| row().child(divider(theme)).child(self.moving_bar(theme, cx)));
         div()
             .h(px(BAR - 2.))
             .px(px(3.))
@@ -244,6 +247,7 @@ impl StudioView {
             .gap(px(SPACE_XS))
             .child(left)
             .child(modes)
+            .children(moving)
             .child(right)
     }
 

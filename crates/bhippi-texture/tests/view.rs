@@ -137,6 +137,7 @@ fn a_drag_shows_before_any_command_runs() {
     let up = Deform {
         vertices: Arc::new(g.vertices.clone()),
         to: [[1., 0., 0., 2.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+        weights: None,
     };
     let shape = g.shape(&[up]);
     let cam = front(true);
@@ -242,6 +243,7 @@ fn how_fast_it_turns() {
         let d = Deform {
             vertices: Arc::new(g.vertices.clone()),
             to: [[1., 0., 0., 0.1], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+            weights: None,
         };
         let t = Instant::now();
         g.shape(&[d]);

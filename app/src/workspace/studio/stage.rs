@@ -16,9 +16,13 @@ use gpui::{
     RenderImage, ScrollWheelEvent, Window, point, prelude::*, px, size,
 };
 
+use bhippi_game::studio::geom::soft::Plan;
+use bhippi_game::studio::moving::{self, Typed};
+
 use super::super::manip::{self, Change, Held, Lens, Manip, Part, Tool, V2, V3};
 use super::StudioView;
 use super::acts::SHADINGS;
+use super::points::{self, SnapTo};
 
 fn selection_key(key: &str, mode: Mode, component: Mode) -> Option<Mode> {
     match key {
@@ -126,6 +130,8 @@ pub(super) struct Press {
     grip: Option<Grip>,
     /// Moves in a row that came without a button.
     strays: u8,
+    /// A number typed during the drag (G4.24).
+    pub typed: Typed,
 }
 
 impl Press {
@@ -150,14 +156,18 @@ struct Grip {
     lens: Lens,
     points: Arc<Vec<u32>>,
     change: Change,
+    /// Soft selection and symmetry: who else moves, and how much.
+    plan: Option<Arc<Plan>>,
 }
 
 /// Snap keys held down.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Holds {
-    grid: bool,
-    vertex: bool,
-    step: bool,
+    pub grid: bool,
+    pub vertex: bool,
+    /// C: onto edges (Maya's curve snap).
+    pub edge: bool,
+    pub step: bool,
 }
 
 /// The edge an inserted loop would run through, and where along it.
@@ -517,6 +527,7 @@ impl StudioView {
 
     /// The choice changed: what is marked, then the pictures.
     pub(super) fn remark(&mut self, cx: &mut Context<Self>) {
+        self.points.hidden.strip(&mut self.chosen);
         let mut marks = Marks::default();
         if let Some(model) = self.model.as_ref().filter(|_| !self.paint) {
             let slots = model.geometry.slots();
@@ -549,6 +560,10 @@ impl StudioView {
                 out
             };
             let chosen = self.chosen.in_mode(self.mode);
+            if !self.rig_open {
+                marks.weights = self.soft_marks();
+            }
+            self.hidden_marks(&mut marks, slots);
             marks.vertices = list(slots[0], &chosen.vertices);
             if self.mode == Mode::Object {
                 marks.edges = list(slots[1], &chosen.to(Kind::Edge, model.mesh()));
@@ -560,7 +575,7 @@ impl StudioView {
         self.marks = Arc::new(marks);
         self.pivot = self
             .reach_of(&self.chosen.in_mode(self.mode))
-            .map(|(lo, hi)| [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.));
+            .map(|(lo, hi)| self.points.pivot.at(lo, hi));
         self.redraw_all(cx);
         cx.notify();
     }
@@ -569,7 +584,8 @@ impl StudioView {
     /// commands yet.
     pub(super) fn reshape(&mut self) {
         self.shape = self.model.as_ref().map(|m| {
-            let drags: Vec<Deform> = self.settling.iter().chain(&self.live).cloned().collect();
+            let drags: Vec<Deform> =
+                self.settling.iter().flatten().chain(&self.live).cloned().collect();
             m.geometry.shape(&drags)
         });
     }
@@ -653,7 +669,11 @@ impl StudioView {
         if let (Doing::Loop, Some((_, t))) = (press.doing, self.hot_edge) {
             return Some((format!("{:.0} %", t * 100.), press.now));
         }
-        Some((readout(press.grip.as_ref()?.change), press.now))
+        let text = readout(press.grip.as_ref()?.change);
+        if press.typed.is_active() {
+            return Some((format!("{text}   ⌨ {}  (Enter)", press.typed.shown()), press.now));
+        }
+        Some((text, press.now))
     }
 
     pub(super) fn marquee(&self) -> Option<Bounds<Pixels>> {
@@ -671,14 +691,14 @@ impl StudioView {
     }
 
     /// A window position in a view's picture.
-    fn pixel(&self, view: usize, p: Point<Pixels>) -> Option<V2> {
+    pub(super) fn pixel(&self, view: usize, p: Point<Pixels>) -> Option<V2> {
         let (_, scale) = self.area.get()?;
         let rect = self.rect_of(view)?;
         Some([f32::from(p.x - rect.origin.x) * scale, f32::from(p.y - rect.origin.y) * scale])
     }
 
     /// The component a click would take.
-    fn under(&self, view: usize, p: Point<Pixels>) -> Option<(Kind, u32)> {
+    pub(super) fn under(&self, view: usize, p: Point<Pixels>) -> Option<(Kind, u32)> {
         let (_, scale) = self.area.get()?;
         let at = self.pixel(view, p)?;
         let (model, shape) = (self.model.as_ref()?, self.shape.as_ref()?);
@@ -690,14 +710,15 @@ impl StudioView {
             let g = &model.geometry;
             pick::at(g, shape, at, reach * scale, kind, frame, through).map(|id| (kind, id))
         };
-        match self.mode {
+        let found = match self.mode {
             Mode::Object | Mode::Face => find(Kind::Face, 0.),
             Mode::Vertex => find(Kind::Vertex, REACH + 3.),
             Mode::Edge => find(Kind::Edge, REACH),
             Mode::Multi => find(Kind::Vertex, 7.)
                 .or_else(|| find(Kind::Edge, 5.))
                 .or_else(|| find(Kind::Face, 0.)),
-        }
+        };
+        points::visible(&self.points.hidden, found)
     }
 
     fn is_chosen(&self, (kind, id): (Kind, u32)) -> bool {
@@ -749,6 +770,17 @@ impl StudioView {
             }
             return;
         };
+        // Ctrl+click on what is not chosen: the shortest way to it (G4.25).
+        if how == How::Remove
+            && !double
+            && self.mode != Mode::Object
+            && !self.is_chosen((kind, id))
+            && let Some(path) = self.pick_path(kind, id)
+        {
+            self.last_pick = Some((kind, id));
+            How::Add.change(self.chosen.kind_mut(kind), path);
+            return self.remark(cx);
+        }
         let before = self.last_pick.replace((kind, id));
         let whole = |id| select::Chosen::one(Kind::Face, [id]).parts(mesh);
         let (ids, how): (Ids, How) = if self.mode == Mode::Object {
@@ -822,6 +854,7 @@ impl StudioView {
                 (kind, find(kind).into_iter().collect())
             }
         };
+        ids.retain(|i| !self.points.hidden.hides(kind, *i));
         if self.mode == Mode::Object {
             ids = Chosen::one(Kind::Face, ids).parts(model.mesh());
         }
@@ -902,6 +935,7 @@ impl StudioView {
             shift: m.shift,
             grip: None,
             strays: 0,
+            typed: Typed::default(),
         });
         cx.notify();
     }
@@ -1053,7 +1087,8 @@ impl StudioView {
                 Tool::Scale => Change::Scale([1.; 3]),
                 _ => Change::Move([0.; 3]),
             };
-            let grip = Grip { manip, lens: lens(&camera, rect), points, change };
+            let plan = self.soft_plan(&points);
+            let grip = Grip { manip, lens: lens(&camera, rect), points, change, plan };
             if let Some(p) = &mut self.press {
                 p.grip = Some(grip);
             }
@@ -1075,22 +1110,37 @@ impl StudioView {
             *degrees += ((last - *degrees) / 360.).round() * 360.;
         }
         if let Change::Move(by) = change
-            && (holds.grid || holds.vertex)
+            && let Some(to) = self.snap_to()
         {
-            change = Change::Move(self.snapped(grip, part, by, now));
+            change = Change::Move(self.snapped(grip, part, by, now, view, to));
         }
-        let live = Deform { vertices: grip.points.clone(), to: matrix(change, grip.manip.at) };
+        if let Some(typed) = self.press.as_ref().map(|p| &p.typed).filter(|t| t.is_active()) {
+            change = typed_change(change, typed, part);
+        }
+        let to = matrix(change, grip.manip.at);
+        let live = match &grip.plan {
+            Some(plan) => moving::soft_drags(plan, to),
+            None => vec![Deform { vertices: grip.points.clone(), to, weights: None }],
+        };
         if let Some(g) = self.press.as_mut().and_then(|p| p.grip.as_mut()) {
             g.change = change;
         }
-        self.live = Some(live);
+        self.live = live;
         self.reshape();
         self.redraw_all(cx);
     }
 
     /// A move that ends on the grid or on another vertex, along the handle
     /// held.
-    fn snapped(&self, grip: &Grip, part: Part, by: V3, now: Point<Pixels>) -> V3 {
+    fn snapped(
+        &self,
+        grip: &Grip,
+        part: Part,
+        by: V3,
+        now: Point<Pixels>,
+        view: usize,
+        to: SnapTo,
+    ) -> V3 {
         let from = grip.manip.at;
         let allowed = |k: usize| match part {
             Part::Axis(a) => k == a,
@@ -1098,7 +1148,17 @@ impl StudioView {
             // In a flat view the depth stays.
             _ => grip.lens.ortho_height == 0. || grip.lens.forward[k].abs() < 0.5,
         };
-        let goal = if self.holds.vertex {
+        let goal = if to == SnapTo::Edge {
+            match self.on_edge(&grip.lens, at(now), &grip.points) {
+                Some(p) => p,
+                None => return by,
+            }
+        } else if to == SnapTo::Face {
+            match self.on_face(view, now, &grip.points) {
+                Some(p) => p,
+                None => return by,
+            }
+        } else if to == SnapTo::Vertex {
             let place = at(now);
             let moved: std::collections::HashSet<u32> = grip.points.iter().copied().collect();
             let (Some(model), Some(shape)) = (&self.model, &self.shape) else { return by };
@@ -1106,7 +1166,7 @@ impl StudioView {
                 .geometry
                 .vertices
                 .iter()
-                .filter(|v| !moved.contains(v))
+                .filter(|v| !moved.contains(v) && !self.points.hidden.vertices.contains(v))
                 .filter_map(|v| {
                     let p = shape.pos[*v as usize];
                     let q = grip.lens.project(p)?;
@@ -1126,7 +1186,17 @@ impl StudioView {
     pub(super) fn released(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(press) = self.press.take() else { return };
         let view = press.view;
+        // A number is being typed: the drag waits for Enter or Esc.
+        if press.typed.is_active() && press.grip.is_some() {
+            self.press = Some(press);
+            return cx.notify();
+        }
         match press.doing {
+            // Alt+double click: the edge ring (G4.25).
+            Doing::Turn if !press.moved && press.double => {
+                self.redraw(view, cx);
+                self.pick_ring(view, p, press.how, cx);
+            }
             Doing::Turn | Doing::Slide | Doing::Zoom => self.redraw(view, cx),
             Doing::Loop => {
                 if let Some((edge, t)) = self.hot_edge.take() {
@@ -1149,10 +1219,11 @@ impl StudioView {
     /// The end of a drag: one command. Until it has run, the points stay
     /// shown where they were let go.
     fn drop_grip(&mut self, grip: Option<Grip>, cx: &mut Context<Self>) {
-        let live = self.live.take();
-        let (Some(grip), Some(live)) = (grip, live) else { return self.redraw_all(cx) };
+        let live = std::mem::take(&mut self.live);
+        let Some(grip) = grip.filter(|_| !live.is_empty()) else { return self.redraw_all(cx) };
         let points: Vec<String> = grip.points.iter().map(u32::to_string).collect();
-        let line = command(grip.change, grip.manip.at, &format!("[{}]", points.join(", ")));
+        let line = command(grip.change, grip.manip.at, &format!("[{}]", points.join(", ")))
+            .map(|l| self.soft_line(l));
         let Some(line) = line else {
             self.reshape();
             return self.redraw_all(cx);
@@ -1169,7 +1240,7 @@ impl StudioView {
             if matches!(press.doing, Doing::Turn | Doing::Slide | Doing::Zoom) {
                 self.views[press.view].eye = press.eye;
             }
-            self.live = None;
+            self.live.clear();
             self.reshape();
             self.redraw_all(cx);
             cx.notify();
@@ -1179,6 +1250,23 @@ impl StudioView {
     pub(super) fn wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
         let Some((view, rect)) = self.view_at(e.position) else { return };
         let lines = f32::from(e.delta.pixel_delta(px(20.)).y) / 20.;
+        // While dragging with soft selection, or with B held: the radius.
+        let dragging = self.press.as_ref().is_some_and(Press::holds);
+        if self.points.soft && (dragging || self.points.b_down.is_some()) {
+            self.size_radius(lines, cx);
+            if dragging {
+                let points =
+                    self.press.as_ref().and_then(|p| p.grip.as_ref()).map(|g| g.points.clone());
+                let plan = points.and_then(|p| self.soft_plan(&p));
+                if let Some(g) = self.press.as_mut().and_then(|p| p.grip.as_mut()) {
+                    g.plan = plan;
+                }
+                self.pull(cx);
+            } else {
+                self.remark(cx);
+            }
+            return;
+        }
         let on = [f32::from(e.position.x - rect.origin.x), f32::from(e.position.y - rect.origin.y)];
         let size = [f32::from(rect.size.width), f32::from(rect.size.height)];
         self.views[view].eye.zoom(0.9f32.powf(lines), on, size);
@@ -1200,6 +1288,21 @@ impl StudioView {
             && !matches!(key.as_str(), "+" | "=" | "-" | "_" | "left" | "right" | "up" | "down")
         {
             return true;
+        }
+        // A number typed during a drag (G4.24).
+        if self.press.as_ref().is_some_and(Press::holds) && !ctrl {
+            if key == "enter" && self.press.as_ref().is_some_and(|p| p.typed.is_active()) {
+                let grip = self.press.take().and_then(|p| p.grip);
+                self.drop_grip(grip, cx);
+                cx.notify();
+                return true;
+            }
+            let typing = self.press.as_mut().is_some_and(|p| p.typed.key(&key));
+            if typing {
+                self.pull(cx);
+                cx.notify();
+                return true;
+            }
         }
         match (key.as_str(), ctrl) {
             ("z", _) if m.shift => self.redo(cx),
@@ -1254,8 +1357,17 @@ impl StudioView {
                 }
             }
             ("delete" | "backspace", _) => self.act("delete", cx),
+            ("h", _) if m.alt => self.act("reveal", cx),
+            ("h", _) if m.shift => self.act("hide-rest", cx),
+            ("h", _) => self.act("hide", cx),
+            ("l", _) => self.pick_linked(m.shift, cx),
+            ("b", _) => {
+                self.points.b_down = Some(Instant::now());
+                self.points.b_wheeled = false;
+            }
             ("x", _) => self.hold(|h| h.grid = true, cx),
             ("v", _) => self.hold(|h| h.vertex = true, cx),
+            ("c", _) => self.hold(|h| h.edge = true, cx),
             ("j", _) => self.hold(|h| h.step = true, cx),
             ("left" | "right" | "up" | "down", _) => self.nudge(&key, cx),
             _ => return false,
@@ -1267,7 +1379,15 @@ impl StudioView {
         match key.to_ascii_lowercase().as_str() {
             "x" => self.hold(|h| h.grid = false, cx),
             "v" => self.hold(|h| h.vertex = false, cx),
+            "c" => self.hold(|h| h.edge = false, cx),
             "j" => self.hold(|h| h.step = false, cx),
+            "b" => {
+                // A tap switches soft selection; held, the wheel sized it.
+                let tap = self.points.b_down.take().is_some_and(|t| t.elapsed() < TAP);
+                if tap && !std::mem::take(&mut self.points.b_wheeled) {
+                    self.toggle_soft(cx);
+                }
+            }
             "space" => {
                 let Some(since) = self.space.take() else { return };
                 if std::mem::take(&mut self.space_menu) {
@@ -1314,6 +1434,7 @@ impl StudioView {
         by[k] = sign * way[k].signum() * self.grid_step().0 * 0.1;
         let points = listed(&self.chosen.in_mode(self.mode).points(model.mesh()));
         if let Some(line) = command(Change::Move(by), pivot, &points) {
+            let line = self.soft_line(line);
             self.moved_points(line, cx);
         }
     }
@@ -1337,6 +1458,23 @@ impl StudioView {
             });
         })
         .detach();
+    }
+
+    /// Alt+double click: the ring of edges across the one under the pointer.
+    fn pick_ring(&mut self, view: usize, p: Point<Pixels>, how: How, cx: &mut Context<Self>) {
+        if !matches!(self.mode, Mode::Edge | Mode::Multi) {
+            return;
+        }
+        let Some(model) = self.model.clone() else { return };
+        let Some((Kind::Edge, id)) = self.under(view, p) else { return };
+        let ring = select::edge_rings(model.mesh(), &[id].into());
+        let how = if how == How::Replace { How::Replace } else { How::Add };
+        if how == How::Replace {
+            self.put(Chosen::default());
+        }
+        how.change(&mut self.chosen.edges, ring);
+        self.last_pick = Some((Kind::Edge, id));
+        self.remark(cx);
     }
 
     // -------------------------------------------------------------- dial
@@ -1379,6 +1517,38 @@ impl StudioView {
     }
 }
 
+/// A typed number in place of the mouse's amount: along the typed axis,
+/// else the handle's (X when there is none). Turns are degrees, scales a
+/// factor.
+fn typed_change(change: Change, typed: &Typed, part: Part) -> Change {
+    let Some(v) = typed.value() else { return change };
+    let axis = typed.axis.or(match part {
+        Part::Axis(a) => Some(a),
+        _ => None,
+    });
+    let unit = |k: usize| {
+        let mut u = [0.; 3];
+        u[k] = 1.;
+        u
+    };
+    match change {
+        Change::Move(_) => {
+            let mut by = [0.; 3];
+            by[axis.unwrap_or(0)] = v;
+            Change::Move(by)
+        }
+        Change::Turn { axis: was, .. } => Change::Turn { axis: axis.map_or(was, unit), degrees: v },
+        Change::Scale(_) => match axis {
+            Some(k) => {
+                let mut by = [1.; 3];
+                by[k] = v;
+                Change::Scale(by)
+            }
+            None => Change::Scale([v; 3]),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1392,7 +1562,9 @@ mod tests {
             Change::Turn { axis: manip::norm([1., 2., -0.5]), degrees: 40. },
             Change::Scale([2., 0.5, 1.25]),
         ] {
-            let shown = Deform { vertices: Arc::new(vec![0]), to: matrix(change, pivot) }.apply(p);
+            let shown =
+                Deform { vertices: Arc::new(vec![0]), to: matrix(change, pivot), weights: None }
+                    .apply(p);
             let mut mesh = geom::Mesh::new();
             mesh.add_vertex(modelling(p));
             let line = command(change, pivot, "[0]").unwrap();
@@ -1417,6 +1589,25 @@ mod tests {
             let (a, b) = (c.project(p).unwrap(), l.project(p).unwrap());
             assert!((a[0] + 40. - b[0]).abs() < 0.05 && (a[1] + 30. - b[1]).abs() < 0.05);
         }
+    }
+
+    #[test]
+    fn typed_numbers_replace_the_mouse() {
+        let mut t = Typed::default();
+        for k in ["2", "x"] {
+            t.key(k);
+        }
+        let moved = typed_change(Change::Move([0.3, 0.1, 0.]), &t, Part::Centre);
+        assert_eq!(moved, Change::Move([2., 0., 0.]));
+        let mut t = Typed::default();
+        t.key("4");
+        t.key("5");
+        let turned =
+            typed_change(Change::Turn { axis: [0., 1., 0.], degrees: 3. }, &t, Part::Axis(2));
+        assert_eq!(turned, Change::Turn { axis: [0., 0., 1.], degrees: 45. });
+        let mut t = Typed::default();
+        t.key("2");
+        assert_eq!(typed_change(Change::Scale([1.2; 3]), &t, Part::Centre), Change::Scale([2.; 3]));
     }
 
     #[test]
