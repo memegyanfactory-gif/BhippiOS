@@ -37,6 +37,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | G4.4 inspector | Engine, host and pane tests passed. Typing, mesh swap and undo checked in the smoke window 2026-12-16 | [unverified] Check text fields, Escape and focus changes |
 | G4.5 to G4.10 scene tree, HUD editing, placing, Ask and prefabs | Player and pane tests passed. Every tool driven in the smoke window 2026-12-16 | [unverified] Check Command+D, Delete, dragging from Files and Library, and Retina HUD handles |
 | Game editor refresh | GPUI folder picker, Daylight scene and toolbar | [unverified] Check the folder dialog, pop-out and Metal daylight rendering on Mac |
+| Model editor follow-ups (2026-12-18): sharp edges split shading, paint carried through the modifier stack, bridge-loops twist, marking-menu list placement | Kernel (`carry.rs`), texture, game and UI tests passed on Windows | [unverified] Portable Rust and GPUI; check the Edges menu list beside the ring on a small Mac window |
 | G4.26 modifier stack in the Model editor (2026-12-18) | Kernel, command and studio tests passed; panel built | [unverified] Check the Modifiers panel's value dragging and the cage-over-result drawing on Retina |
 | G4.23 edge and vertex tools and edge marks | Kernel, command, texture and editor tests passed 2026-12-18; Edges menu and seam display looked at in the smoke window | [unverified] Portable Rust; check the target weld drag and the marking menu groups with a trackpad |
 | G4.22 cutting tools (knife, loop cuts, multi-cut, bisect, slides) | Kernel and studio tests passed; knife cut driven by mouse in the smoke window 2026-12-18 | [unverified] Pure Rust kernel and GPUI; check K, Enter, Esc and Ctrl+click focus on Mac |
@@ -270,6 +271,7 @@ The Game editor uses the GPUI folder picker and portable Rust file operations. N
 
 The modifier stack (G4.26: `bhippi-geom` modifiers and `stack_ops`, the Modifiers panel) is portable Rust and GPUI. It adds no Windows APIs.
 G4.22 cutting tools are pure Rust (`bhippi-geom::cut`) and GPUI drawing. They add no Windows APIs.
+The stack trace that carries paint and edge marks (`bhippi-geom::carry`) and the marking menu's list placement are portable Rust and GPUI; no Windows APIs.
 Harness H4 adds no Windows API; `env_snapshot::on_path` only differs in the executable endings it tries.
 Harness robustness (H1, 2026-12-18) is portable Rust (tokio timers, the store, JSON); no new Windows-only code.
 
@@ -336,6 +338,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-18 | Model editor follow-ups: sharp-edge shading, paint through the modifier stack, bridge twist, marking list beside the ring; no new Windows-only code |
 | 2026-12-18 | Harness H1: retries, fallback agent, turn watchdog, loop nudge, lenient MCP arguments, sign-in card, cut-off turns offered again; no new Windows-only code |
 | 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |
 | 2026-12-18 | Harness H4: context and prompt cache (tools by relevance, `more_tools`, environment snapshot); no new Windows-only code |

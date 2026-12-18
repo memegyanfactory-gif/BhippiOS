@@ -15,7 +15,7 @@ pub(super) const SIDE: Span = Span { least: 200., most: 420., usual: 248. };
 const SIDE_EDGE: Edge = Edge("edge-studio");
 const BAR: f32 = 40.;
 /// Below the picture's last line: the facts and the views' names.
-const LOW: f32 = 38.;
+pub(super) const LOW: f32 = 38.;
 
 impl StudioView {
     fn wide(&self) -> bool {
@@ -947,6 +947,42 @@ impl StudioView {
             .child(turn("dial-less", Icon::ChevronLeft, "Less", -step, cx))
             .child(value)
             .child(turn("dial-more", Icon::ChevronRight, "More", step, cx))
+            .when_some(d.second.clone(), |r, second| {
+                // The tool's second whole number, stepped by its arrows.
+                let step2 = |id, glyph, tip: &'static str, by: f32, cx: &mut Context<Self>| {
+                    button(id, glyph, false, theme).size(px(26.)).tooltip(tooltip(tip)).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let now = this.dial.as_ref().and_then(|d| d.second.as_ref());
+                            if let Some(v) = now.map(|s| s.value.get()) {
+                                this.turn_second(v + by, cx);
+                            }
+                        }),
+                    )
+                };
+                let shown = div()
+                    .h(px(26.))
+                    .min_w(px(36.))
+                    .px(px(SPACE_SM))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(RADIUS_SM))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.bg)
+                    .text_size(px(TEXT_UI))
+                    .child(format!("{:.0}", second.value.get()));
+                r.child(divider(theme))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child(second.name),
+                    )
+                    .child(step2("dial2-less", Icon::ChevronLeft, "Turn back one step", -1., cx))
+                    .child(shown)
+                    .child(step2("dial2-more", Icon::ChevronRight, "Turn on one step", 1., cx))
+            })
             .child(
                 button("dial-close", Icon::Close, false, theme)
                     .size(px(26.))

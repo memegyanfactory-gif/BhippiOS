@@ -5,6 +5,7 @@
 //! layers build on these. No UI and no GPU.
 
 pub mod boolean;
+pub mod carry;
 pub mod check;
 pub mod command;
 pub mod curve;

@@ -162,6 +162,11 @@ pub struct Geometry {
 }
 
 impl Geometry {
+    /// Whether it was made with UVs, so a material can be drawn on it.
+    pub fn painted(&self) -> bool {
+        self.skin.is_some()
+    }
+
     /// `uv` when a material is shown with it.
     pub fn new(mesh: &Mesh, uv: Option<&UvMap>) -> Self {
         let mut face_n = vec![[0.0f32; 3]; mesh.face_slots()];
@@ -193,6 +198,7 @@ impl Geometry {
             });
             if let (Some(f), Some(g)) = sides
                 && dot(face_n[f.index()], face_n[g.index()]) >= limit
+                && !mesh.marks.sharp(e)
             {
                 for (x, y) in [(h0, mesh.next(h1)), (h1, mesh.next(h0))] {
                     let (x, y) = (find(&mut root, x.0), find(&mut root, y.0));
@@ -1242,4 +1248,73 @@ struct Shade {
     v: V3,
     n: [V3; 3],
     lamp: V3,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bhippi_geom::edges::Mark;
+
+    /// Two quads side by side, folded 10° along the edge they share.
+    fn folded() -> (Mesh, bhippi_geom::EdgeId) {
+        let lift = 10f32.to_radians().sin();
+        let pts = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [1., 1., 0.],
+            [0., 1., 0.],
+            [2., 0., lift],
+            [2., 1., lift],
+        ];
+        let m = Mesh::build(&pts, &[vec![0, 1, 2, 3], vec![1, 4, 5, 2]]).unwrap();
+        let shared = m
+            .edges()
+            .find(|&e| {
+                let (a, b) = m.edge_vertices(e);
+                let mut k = [a.0, b.0];
+                k.sort();
+                k == [1, 2]
+            })
+            .unwrap();
+        (m, shared)
+    }
+
+    #[test]
+    fn sharp_edges_split_the_drawn_normals() {
+        let (mut m, shared) = folded();
+        let g = Geometry::new(&m, None);
+        // Smooth over the shallow fold: one normal a vertex.
+        assert_eq!(g.rest.normals.len(), 6);
+        m.marks.set(shared, Mark { sharp: true, ..Mark::default() });
+        let g = Geometry::new(&m, None);
+        // The fold's two vertices get a normal on each side.
+        assert_eq!(g.rest.normals.len(), 8);
+        // Each side is flat, so each side's normal is its face's.
+        let flat: Vec<_> = g.rest.normals.iter().filter(|n| n[2] > 0.9999).collect();
+        assert_eq!(flat.len(), 4, "{:?}", g.rest.normals);
+        // A seam alone changes nothing.
+        m.marks.set(shared, Mark { seam: true, ..Mark::default() });
+        assert_eq!(Geometry::new(&m, None).rest.normals.len(), 6);
+    }
+
+    #[test]
+    fn sharp_edges_split_the_exported_normals() {
+        let (mut m, shared) = folded();
+        let smooth = crate::surface::corner_normals(&m, 40.0);
+        let f: Vec<_> = m.faces().collect();
+        // Corner 1 of face 0 and corner 0 of face 1 are vertex 1.
+        assert_eq!(smooth[f[0].index()][1], smooth[f[1].index()][0]);
+        m.marks.set(shared, Mark { sharp: true, ..Mark::default() });
+        let sharp = crate::surface::corner_normals(&m, 40.0);
+        let (a, b) = (sharp[f[0].index()][1], sharp[f[1].index()][0]);
+        assert!(dot(a, b) < 0.999, "{a:?} {b:?}");
+        assert!(a[2] > 0.9999, "the flat side keeps its own normal: {a:?}");
+        // Elsewhere still smooth: the far corners keep their faces' normal.
+        assert_eq!(sharp[f[0].index()][0], smooth[f[0].index()][0]);
+        // 180° means the cage's directions: marks are not read there.
+        assert_eq!(
+            crate::surface::corner_normals(&m, 180.0)[f[0].index()][1],
+            smooth[f[0].index()][1]
+        );
+    }
 }

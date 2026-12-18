@@ -76,8 +76,11 @@ pub fn hard_edges(mesh: &Mesh, degrees: f32) -> Vec<EdgeId> {
 
 /// Normals per face corner (by face slot, in `Mesh::face_vertices` order).
 /// Faces round a vertex share a normal while the edges between them turn by
-/// at most `degrees`; 180 is smooth everywhere, 0 is flat shaded.
+/// at most `degrees`; 180 is smooth everywhere, 0 is flat shaded. Edges
+/// marked sharp (`Mesh::marks`) always break the shading, except at 180,
+/// which gives the cage's directions.
 pub fn corner_normals(mesh: &Mesh, degrees: f32) -> Vec<Vec<V3>> {
+    let use_marks = degrees < 180.0;
     let limit = degrees.clamp(0.0, 180.0).to_radians().cos() - 1e-5;
     let mut face_n = vec![[0.0; 3]; mesh.face_slots()];
     for f in mesh.faces() {
@@ -91,7 +94,9 @@ pub fn corner_normals(mesh: &Mesh, degrees: f32) -> Vec<Vec<V3>> {
         let b = normalize(sub(at(mesh.from(mesh.prev(h))), o));
         scale(face_n[f.index()], dot(a, b).clamp(-1.0, 1.0).acos())
     };
-    let soft = |a: FaceId, b: FaceId| dot(face_n[a.index()], face_n[b.index()]) >= limit;
+    let soft = |a: FaceId, b: FaceId, e: EdgeId| {
+        dot(face_n[a.index()], face_n[b.index()]) >= limit && !(use_marks && mesh.marks.sharp(e))
+    };
     let mut out = vec![Vec::new(); mesh.face_slots()];
     for f in mesh.faces() {
         for h in mesh.face_halfedges(f) {
@@ -101,7 +106,7 @@ pub fn corner_normals(mesh: &Mesh, degrees: f32) -> Vec<Vec<V3>> {
             loop {
                 let out_h = mesh.prev(at).twin();
                 let Some(next) = mesh.face(out_h) else { break };
-                if !soft(g, next) {
+                if !soft(g, next, out_h.edge()) {
                     break;
                 }
                 if out_h == h {
@@ -114,7 +119,7 @@ pub fn corner_normals(mesh: &Mesh, degrees: f32) -> Vec<Vec<V3>> {
             if !closed {
                 (at, g) = (h, f);
                 while let Some(next) = mesh.face(at.twin()) {
-                    if !soft(g, next) {
+                    if !soft(g, next, at.edge()) {
                         break;
                     }
                     let out_h = mesh.next(at.twin());

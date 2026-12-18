@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::carry::Trace;
 use crate::mesh::{KernelError, Mesh, VertexId};
 
 pub type V3 = [f64; 3];
@@ -107,6 +108,11 @@ impl Polys {
     /// drops corners repeated next to each other, and faces left with
     /// fewer than three corners. Returns how many points were merged away.
     pub fn weld(&mut self, distance: f64) -> usize {
+        self.weld_traced(distance, None)
+    }
+
+    /// [`Polys::weld`], keeping the faces' trace in step.
+    pub(crate) fn weld_traced(&mut self, distance: f64, tr: Option<&mut Trace>) -> usize {
         let cell = distance.max(1e-12) * 2.0;
         let key = |p: V3| {
             [
@@ -150,12 +156,8 @@ impl Polys {
             for i in f.iter_mut() {
                 *i = map[*i as usize];
             }
-            f.dedup();
-            while f.len() > 1 && f.first() == f.last() {
-                f.pop();
-            }
         }
-        self.faces.retain(|f| f.len() >= 3);
+        crate::ops::tidy_traced(self, tr);
         self.drop_unused();
         merged
     }
