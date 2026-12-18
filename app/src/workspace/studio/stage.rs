@@ -616,6 +616,17 @@ impl StudioView {
 
     pub(super) fn cut_loop(&mut self, edge: u32, fraction: f32, cx: &mut Context<Self>) {
         self.last = Some("loop");
+        // G4.22: several loops, slid together.
+        let loops = self.cut.loops;
+        if loops > 1 {
+            let slide = (fraction * 2. - 1.).clamp(-0.98, 0.98);
+            let number = ("Slide", "", slide, (-0.98, 0.98), 0.004);
+            let make = std::rc::Rc::new(move |x: f32| {
+                let x = (x * 1e4).round() / 1e4;
+                vec![format!("loop_cuts edge={edge} count={loops} slide={x}")]
+            });
+            return self.tool("Edge loops", Some(number), make, After::NewEdges, cx);
+        }
         let number = ("Place", "", fraction, (0.01, 0.99), 0.004);
         let make = std::rc::Rc::new(move |x: f32| {
             vec![format!("loop_cut edge={edge} fraction={}", (x * 1e4).round() / 1e4)]
@@ -633,6 +644,7 @@ impl StudioView {
         self.manip_tool = tool;
         self.looping = false;
         self.welding = false;
+        self.cut.tool = None;
         self.hot = None;
         self.hot_edge = None;
         cx.notify();
@@ -894,6 +906,10 @@ impl StudioView {
                 Some((Kind::Vertex, id)) => Doing::Weld(id),
                 _ => return,
             },
+            MouseButton::Left if self.cut.tool.is_some() => {
+                self.cut_press(view, e.position, m, cx);
+                return;
+            }
             MouseButton::Left if self.looping => match self.loop_at(view, e.position, None) {
                 Some(found) => {
                     self.hot_edge = Some(found);
@@ -940,6 +956,9 @@ impl StudioView {
             return;
         }
         let Some((view, rect)) = self.view_at(p) else { return };
+        if self.cut.tool.is_some() {
+            return self.cut_hover(view, p, cx);
+        }
         if self.looping {
             let next = self.loop_at(view, p, None);
             if next != self.hot_edge {
@@ -1216,6 +1235,9 @@ impl StudioView {
     }
 
     pub(super) fn wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        if self.cut_wheel(e, cx) {
+            return;
+        }
         let Some((view, rect)) = self.view_at(e.position) else { return };
         let lines = f32::from(e.delta.pixel_delta(px(20.)).y) / 20.;
         let on = [f32::from(e.position.x - rect.origin.x), f32::from(e.position.y - rect.origin.y)];
@@ -1238,6 +1260,9 @@ impl StudioView {
         if e.is_held
             && !matches!(key.as_str(), "+" | "=" | "-" | "_" | "left" | "right" | "up" | "down")
         {
+            return true;
+        }
+        if self.press.is_none() && self.cut_key(&key, m, cx) {
             return true;
         }
         match (key.as_str(), ctrl) {

@@ -808,13 +808,16 @@ impl StudioView {
                 low = low.child(self.over_it(self.fills(theme, cx), cx));
             }
         } else if !holding {
+            if let Some(card) = self.cut_card(theme, cx) {
+                low = low.child(self.over_it(card, cx));
+            }
             if let Some(dial) = &self.dial {
                 low = low.child(self.over_it(self.dial_card(dial, theme, cx), cx));
             }
             if !panel && self.chosen_text().is_some() {
                 let mut tools = group(theme);
                 for id in at_hand(self.mode) {
-                    let on = *id == "loop" && self.looping;
+                    let on = self.tool_on(id);
                     tools = tools.child(self.tool_button(id, on, theme, cx));
                 }
                 if self.mode != Mode::Multi {
@@ -1090,8 +1093,7 @@ impl StudioView {
         let a = act(id).expect("a listed tool");
         let ready = self.usable(a);
         let row_id = SharedString::from(format!("row-{id}"));
-        let on = (id == "loop" && self.looping) || (id == "target-weld" && self.welding);
-        menu_row(row_id, a.icon, a.label, on, theme)
+        menu_row(row_id, a.icon, a.label, self.tool_on(id), theme)
             .when(!ready, |r| r.opacity(0.4))
             .tooltip(tooltip(tip(a, ready)))
             .when(!a.key.is_empty(), |r| {

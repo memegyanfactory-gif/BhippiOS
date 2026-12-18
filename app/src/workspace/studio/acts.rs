@@ -141,6 +141,13 @@ pub(super) const ACTS: &[Act] = &[
     a("in-edges", "To edges inside", Icon::PickEdge, "", Need::Some),
     a("in-faces", "To faces inside", Icon::PickFace, "", Need::Some),
     a("through", "Select through the model", Icon::SeeThrough, "", Need::Nothing),
+    // ----- G4.22 cutting tools -----
+    a("knife", "Knife", Icon::Knife, "K", Need::Model),
+    a("multi-cut", "Multi-cut", Icon::MultiCut, "", Need::Model),
+    a("bisect", "Bisect", Icon::Bisect, "", Need::Model),
+    a("edge-slide", "Edge slide", Icon::EdgeSlide, "", Need::Edges(1)),
+    a("edge-slide-even", "Edge slide, even", Icon::EvenOut, "", Need::Edges(1)),
+    a("vertex-slide", "Vertex slide", Icon::VertexSlide, "", Need::Points(1)),
     // The view.
     a("frame", "Frame selection", Icon::FitScreen, "F", Need::Nothing),
     a("frame-all", "Frame all", Icon::Maximize, "A", Need::Nothing),
@@ -167,6 +174,9 @@ pub(super) fn tools_for(mode: Mode) -> &'static [&'static str] {
             "mirror-x",
             "union",
             "",
+            "knife",
+            "bisect",
+            "",
             "delete",
         ],
         Mode::Vertex => &[
@@ -179,6 +189,8 @@ pub(super) fn tools_for(mode: Mode) -> &'static [&'static str] {
             "",
             "rip",
             "dissolve-vertices",
+            "vertex-slide",
+            "knife",
             "",
             "delete-vertices",
         ],
@@ -207,6 +219,12 @@ pub(super) fn tools_for(mode: Mode) -> &'static [&'static str] {
             "clear-seam",
             "crease",
             "",
+            "knife",
+            "multi-cut",
+            "bisect",
+            "edge-slide",
+            "edge-slide-even",
+            "",
             "to-loop",
             "to-ring",
             "",
@@ -222,6 +240,11 @@ pub(super) fn tools_for(mode: Mode) -> &'static [&'static str] {
             "poke",
             "triangulate",
             "bridge-faces",
+            "",
+            "knife",
+            "multi-cut",
+            "bisect",
+            "loop",
             "",
             "duplicate",
             "extract",
@@ -553,6 +576,16 @@ pub(super) fn recipe(
                 Rc::new(|x| vec![format!("unsubdivide levels={}", x.round().clamp(1., 4.))]);
             made("Un-subdivide", Some(n), make, After::Nothing)
         }
+        // ----- G4.22 cutting tools -----
+        "edge-slide" | "edge-slide-even" => {
+            let even = u8::from(id == "edge-slide-even");
+            let line = format!("edge_slide edges={e}");
+            let make: Make = Rc::new(move |x| {
+                vec![format!("{line} amount={} even={even}", (x * 1e4).round() / 1e4)]
+            });
+            let n: Number = ("Amount", "", 0.25, (-1., 1.), 0.004);
+            made("Edge slide", Some(n), make, After::Same)
+        }
         _ => return Ok(None),
     };
     Ok(Some(Recipe { label, number, make, after, mode: next }))
@@ -695,6 +728,9 @@ impl StudioView {
                 }
                 Ok(None) => {}
             }
+        }
+        if self.start_cut(id, cx) {
+            return;
         }
         match id {
             "loop" => {
@@ -890,6 +926,8 @@ impl StudioView {
             if self.model.is_some() {
                 menu = menu.line().row(self.mark("smooth")).row(self.mirrors());
                 menu = menu.row(self.mark("weld")).row(self.mark("loop"));
+                menu = menu.row(self.mark("knife")).row(self.mark("multi-cut"));
+                menu = menu.row(self.mark("bisect"));
             }
             return menu;
         }
@@ -908,7 +946,7 @@ impl StudioView {
                         (SE, "reverse"),
                         (W, "smooth"),
                     ],
-                    &["divide", "triangulate", "weld", "unsubdivide", ""],
+                    &["divide", "triangulate", "weld", "unsubdivide", "", "knife", "bisect", ""],
                 )
                 .row(self.mirrors())
                 .line()
@@ -925,7 +963,7 @@ impl StudioView {
                     (S, "target-weld"),
                     (SE, "rip"),
                 ],
-                &["dissolve-vertices"],
+                &["dissolve-vertices", "vertex-slide", "knife"],
             ),
             (_, "edge") => self
                 .menu_of(
@@ -940,7 +978,17 @@ impl StudioView {
                         (NE, "fill"),
                         (NW, "dissolve-edges"),
                     ],
-                    &["to-loop", "to-ring", ""],
+                    &[
+                        "knife",
+                        "multi-cut",
+                        "bisect",
+                        "edge-slide",
+                        "edge-slide-even",
+                        "",
+                        "to-loop",
+                        "to-ring",
+                        "",
+                    ],
                 )
                 .row(self.group("Cut and divide", Icon::SubdivideEdge, &EDGE_CUTS))
                 .row(self.group("Join and fill", Icon::BridgeLoops, &EDGE_JOINS))
@@ -958,7 +1006,18 @@ impl StudioView {
                         (SW, "delete"),
                         (NW, "duplicate"),
                     ],
-                    &["extrude-each", "divide", "triangulate", "bridge-faces", "extract", ""],
+                    &[
+                        "extrude-each",
+                        "divide",
+                        "triangulate",
+                        "bridge-faces",
+                        "extract",
+                        "",
+                        "knife",
+                        "multi-cut",
+                        "bisect",
+                        "",
+                    ],
                 )
                 .row(self.mirrors()),
         }
@@ -993,7 +1052,21 @@ impl StudioView {
         self.menu_of(
             "",
             &[],
-            &["all", "none", "invert", "grow", "shrink", "", "frame", "frame-all", "", "loop"],
+            &[
+                "all",
+                "none",
+                "invert",
+                "grow",
+                "shrink",
+                "",
+                "frame",
+                "frame-all",
+                "",
+                "loop",
+                "knife",
+                "multi-cut",
+                "bisect",
+            ],
         )
         .row(self.mark("smooth"))
         .row(self.mirrors())
@@ -1219,11 +1292,18 @@ mod tests {
             };
             let model = s.model().unwrap().unwrap();
             let Some(r) = recipe(a.id, &model, &chosen, mode).unwrap() else {
-                assert!(
-                    ["loop", "all", "invert", "target-weld"].contains(&a.id),
-                    "{} does nothing",
-                    a.id
-                );
+                // Tools used with the mouse in the view (G4.22 cuts too).
+                let by_hand = [
+                    "loop",
+                    "all",
+                    "invert",
+                    "target-weld",
+                    "knife",
+                    "multi-cut",
+                    "bisect",
+                    "vertex-slide",
+                ];
+                assert!(by_hand.contains(&a.id), "{} does nothing", a.id);
                 continue;
             };
             let lines = (r.make)(r.number.map_or(0., |n| n.2));

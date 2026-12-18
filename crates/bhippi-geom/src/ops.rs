@@ -191,7 +191,7 @@ pub fn edge_ring(mesh: &Mesh, edge: EdgeId) -> Vec<EdgeId> {
 
 /// The ring's edges and the quads it crosses (each with the half-edge of
 /// the ring edge it enters by).
-fn ring_walk(mesh: &Mesh, edge: EdgeId) -> (Vec<EdgeId>, Vec<HalfEdgeId>) {
+pub(crate) fn ring_walk(mesh: &Mesh, edge: EdgeId) -> (Vec<EdgeId>, Vec<HalfEdgeId>) {
     if !mesh.has_edge(edge) {
         return (Vec::new(), Vec::new());
     }
@@ -492,7 +492,7 @@ fn side_point(
 
 /// Which way along each ring edge a cut is measured: side by side with the
 /// first edge's own direction.
-fn ring_ways(
+pub(crate) fn ring_ways(
     mesh: &Mesh,
     edge: EdgeId,
     quads: &[HalfEdgeId],

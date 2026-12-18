@@ -7,6 +7,7 @@
 //! file the asset and its edits.
 
 mod acts;
+mod cutting;
 mod panels;
 mod stage;
 
@@ -184,6 +185,8 @@ pub struct StudioView {
     /// Target weld (G4.23): a vertex dragged onto another is welded to it.
     welding: bool,
     hot_edge: Option<LoopAt>,
+    /// The cutting tools (G4.22).
+    cut: cutting::Cuts,
     last_pick: Option<(Kind, u32)>,
     before_double: Option<(Kind, u32)>,
     wheeled: Option<Instant>,
@@ -302,6 +305,7 @@ impl StudioView {
             looping: false,
             welding: false,
             hot_edge: None,
+            cut: cutting::Cuts::default(),
             last_pick: None,
             before_double: None,
             wheeled: None,
@@ -549,6 +553,7 @@ impl StudioView {
                     this.chosen.keep(m.mesh());
                 }
                 (this.hot, this.hot_edge) = (None, None);
+                this.cut_model_changed();
                 this.reshape();
                 this.remark(cx);
                 this.check_later(cx);
@@ -868,6 +873,7 @@ impl StudioView {
         self.dial = None;
         self.looping = false;
         self.welding = false;
+        self.cut.tool = None;
         self.command.update(cx, |input, cx| input.clear(cx));
         self.remark(cx);
     }
@@ -1013,6 +1019,7 @@ impl StudioView {
         let (Some(lens), Some(model), Some(shape)) = (lens, &self.model, &self.shape) else {
             return over;
         };
+        self.cut_over(view, &lens, &mut over.lines, &mut over.dots);
         if self.hot_view != view {
             return over;
         }
@@ -1031,7 +1038,7 @@ impl StudioView {
             _ => {}
         }
         if let Some((edge, t)) = self.hot_edge.filter(|h| mesh.has_edge(geom::EdgeId(h.0))) {
-            for [a, b] in model.loop_lines(edge, t) {
+            for [a, b] in self.loop_preview(edge, t) {
                 over.lines.extend(lens.project(a).zip(lens.project(b)).map(|(a, b)| [a, b]));
             }
         }
@@ -1052,7 +1059,9 @@ impl StudioView {
             .h_full()
             .relative()
             .overflow_hidden()
-            .when(self.looping || self.welding, |d| d.cursor(gpui::CursorStyle::Crosshair))
+            .when(self.looping || self.welding || self.cut.tool.is_some(), |d| {
+                d.cursor(gpui::CursorStyle::Crosshair)
+            })
             .on_hover(cx.listener(|this, on: &bool, _, cx| {
                 if !on {
                     this.left(cx);

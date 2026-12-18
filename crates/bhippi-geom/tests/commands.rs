@@ -114,6 +114,13 @@ const SAMPLES: &[&str] = &[
     "union",
     "cut_box position=[-0.5, -0.5, -0.5] size=[0.2, 0.2, 0.2]",
     "cut_cylinder position=[-0.25, -0.3, 0] axis=z radius=0.1 depth=3 segments=12",
+    // G4.22 cutting tools.
+    "loop_cuts edge=6 count=2 slide=0.25",
+    "multi_cut stops=[4, 0.5, 6, 0.5, 9, 0.5]",
+    "knife_path points=[0.5, 0, 0, 0.5, 0, 1] view=[0, 1, 0] through=0",
+    "bisect point=[0, 0, 0.5] normal=[0, 0, 1] keep=1 fill=1",
+    "edge_slide edges=[6] amount=0.5 even=0",
+    "vertex_slide vertex=4 toward=5 amount=0.5",
 ];
 
 /// C4: every command has typed parameters, a dry run that changes nothing
