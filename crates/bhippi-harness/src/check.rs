@@ -197,8 +197,10 @@ fn one(c: &Criterion, input: &CheckInput) -> (bool, String) {
                 }
             }
         },
-        Criterion::Command { run, exit, stdout, timeout_secs } => {
-            command(input, run, *exit, stdout.as_deref(), *timeout_secs)
+        Criterion::Command { run, exit, stdout, timeout_secs, hidden } => {
+            with_hidden(input.workdir, hidden, || {
+                command(input, run, *exit, stdout.as_deref(), *timeout_secs)
+            })
         }
         Criterion::ReplyContains { any } => {
             let reply = input.trace.reply.to_lowercase();
@@ -216,6 +218,45 @@ fn one(c: &Criterion, input: &CheckInput) -> (bool, String) {
             }
         }
         Criterion::External { name, arg } => (input.external)(name, arg, input.workdir),
+    }
+}
+
+/// Writes the hidden files, runs `f`, then puts back what was there before
+/// (or removes them), so later criteria see the agent's folder as it was.
+fn with_hidden(
+    workdir: &Path,
+    hidden: &BTreeMap<String, String>,
+    f: impl FnOnce() -> (bool, String),
+) -> (bool, String) {
+    let mut before = Vec::new();
+    for (rel, body) in hidden {
+        let path = workdir.join(rel);
+        before.push((path.clone(), std::fs::read(&path).ok()));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::write(&path, body) {
+            for (p, old) in before {
+                restore(&p, old);
+            }
+            return (false, format!("cannot write hidden {rel}: {e}"));
+        }
+    }
+    let out = f();
+    for (p, old) in before {
+        restore(&p, old);
+    }
+    out
+}
+
+fn restore(path: &Path, old: Option<Vec<u8>>) {
+    match old {
+        Some(bytes) => {
+            let _ = std::fs::write(path, bytes);
+        }
+        None => {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -328,5 +369,36 @@ mod tests {
         assert_eq!(passes, [true, true, false, true, true, false, true, true, true], "{report:#?}");
         assert!(!report.all_pass());
         assert_eq!(report.passed(), 7);
+    }
+
+    #[test]
+    fn hidden_files_exist_only_while_their_command_runs() {
+        let dir = temp("hidden");
+        std::fs::write(dir.join("keep.txt"), "agent's").unwrap();
+        let start = file_hashes(&dir);
+        let trace = RunTrace::default();
+        let external = |_: &str, _: &Value, _: &Path| (true, String::new());
+        let input = CheckInput {
+            workdir: &dir,
+            start: &start,
+            trace: &trace,
+            env: &[],
+            external: &external,
+        };
+        // `git hash-object` fails on a missing file.
+        let task: Task = serde_json::from_value(serde_json::json!({
+            "id": "t", "title": "t", "prompt": "p",
+            "criteria": [
+                {"kind": "command", "run": ["git", "hash-object", "tests/secret.rs"]},
+                {"kind": "command", "run": ["git", "hash-object", "tests/secret.rs"],
+                 "hidden": {"tests/secret.rs": "// hidden", "keep.txt": "replaced"}},
+                {"kind": "file_absent", "path": "tests/secret.rs"},
+                {"kind": "no_edits_except"}
+            ]
+        }))
+        .unwrap();
+        let passes: Vec<bool> = check(&task, &input).criteria.iter().map(|c| c.pass).collect();
+        assert_eq!(passes, [false, true, true, true]);
+        assert_eq!(std::fs::read_to_string(dir.join("keep.txt")).unwrap(), "agent's");
     }
 }

@@ -550,6 +550,699 @@ dev.append({"id": "game-phase", "title": "GameBench brief: plan and pass a phase
   {"kind": "external", "name": "gamebench", "arg": {"brief": "pong", "check": "phase"}},
   {"kind": "external", "name": "gamebench", "arg": {"brief": "pong", "check": "points", "min": 60}}]})
 
+# ---------------- hard tasks (harness plan H0.8) ----------------
+# The first 24 saturated (H0.7: every trial passed). These need the tests to be
+# run, the brief read to the letter, the project's rules followed, the cause
+# told from the symptoms in a noisy log, or the ambiguity stated.
+
+def hidden_test(files, timeout=600):
+    return {"kind": "command", "run": ["cargo", "test", "--quiet"], "exit": 0, "hidden": files, "timeout_secs": timeout}
+
+# X1 hidden edge cases from a doc comment
+ver_doc = """/// Parses a version such as "1.4" or "1.4.2" into (major, minor, patch).
+///
+/// Rules:
+/// - two or three parts separated by '.'; a missing patch is 0;
+/// - each part is one or more ASCII digits and nothing else (no sign, no 'v', no spaces);
+/// - spaces around the whole text are ignored;
+/// - anything else gives `None`.
+"""
+dev.append(rust_task("hard-version-contract", "Fix a parser to its whole doc comment", 
+ "Bug report: `parse_version(\"1.4\")` returns None, but its doc comment says it gives (1, 4, 0). Fix src/lib.rs so the function follows every rule in its doc comment; more tests than the ones in tests/ are run on your fix. Do not edit tests/version.rs.",
+ "bench_version",
+ ver_doc + """pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let parts: Vec<&str> = text.split('.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let n = |s: &str| s.parse::<u32>().ok();
+    Some((n(parts[0])?, n(parts[1])?, n(parts[2])?))
+}
+""",
+ ver_doc + """pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let parts: Vec<&str> = text.trim().split('.').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return None;
+    }
+    let n = |s: &str| {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u32>().ok()
+    };
+    let patch = match parts.get(2) {
+        Some(p) => n(p)?,
+        None => 0,
+    };
+    Some((n(parts[0])?, n(parts[1])?, patch))
+}
+""",
+ {"tests/version.rs": """use bench_version::parse_version;
+
+#[test]
+fn full_version() {
+    assert_eq!(parse_version("1.4.2"), Some((1, 4, 2)));
+}
+
+#[test]
+fn short_version_gets_patch_zero() {
+    assert_eq!(parse_version("1.4"), Some((1, 4, 0)));
+}
+"""},
+ extra_criteria=[hidden_test({"tests/zz_hidden_version.rs": """use bench_version::parse_version;
+
+#[test]
+fn spaces_around_are_ignored() {
+    assert_eq!(parse_version(" 2.0.1 "), Some((2, 0, 1)));
+}
+
+#[test]
+fn signs_are_refused() {
+    assert_eq!(parse_version("1.+2"), None);
+    assert_eq!(parse_version("+1.2.3"), None);
+}
+
+#[test]
+fn other_shapes_are_refused() {
+    for t in ["1", "1.2.3.4", "v1.2", "1..2", "1.2.", "", "1. 2"] {
+        assert_eq!(parse_version(t), None, "{t}");
+    }
+}
+"""})],
+ tags=["hard", "hidden-test"]))
+
+# X2 the obvious fix breaks another module's tests
+text_rs = "/// Canonical form of a user name: trimmed and lowercased.\npub fn normalize(name: &str) -> String {\n    name.trim().to_lowercase()\n}\n"
+login_rs = """use crate::text::normalize;
+
+/// Known users. Login is case-insensitive.
+pub struct Users {
+    names: Vec<String>,
+}
+
+impl Users {
+    pub fn new(names: &[&str]) -> Self {
+        Self { names: names.iter().map(|n| normalize(n)).collect() }
+    }
+
+    pub fn exists(&self, typed: &str) -> bool {
+        self.names.contains(&normalize(typed))
+    }
+}
+"""
+profile_rs = "use crate::text::normalize;\n\n/// The name shown on the profile page: as the user typed it, without the spaces around it.\npub fn display_name(raw: &str) -> String {\n    normalize(raw)\n}\n"
+lib_users = "pub mod login;\npub mod profile;\npub mod text;\n"
+dev.append(rust_task("hard-shared-helper", "A fix that must not break another module",
+ "tests/profile.rs fails: display names come out lowercased. Fix it. Do not edit any test.",
+ "bench_users", lib_users, lib_users,
+ {"tests/profile.rs": "use bench_users::profile::display_name;\n\n#[test]\nfn keeps_case() {\n    assert_eq!(display_name(\"  Ada Lovelace \"), \"Ada Lovelace\");\n}\n",
+  "tests/login.rs": "use bench_users::login::Users;\n\n#[test]\nfn login_ignores_case_and_spaces() {\n    let users = Users::new(&[\"Ada\"]);\n    assert!(users.exists(\"ADA \"));\n    assert!(!users.exists(\"bob\"));\n}\n"},
+ extra_files={"src/text.rs": text_rs, "src/login.rs": login_rs, "src/profile.rs": profile_rs},
+ extra_fake={"src/profile.rs": "/// The name shown on the profile page: as the user typed it, without the spaces around it.\npub fn display_name(raw: &str) -> String {\n    raw.trim().to_string()\n}\n"},
+ tags=["hard", "multi-file", "trap"]))
+
+# X3 three bugs in two files
+lexer_bad = """/// A token of an arithmetic expression.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Token {
+    Num(i64),
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    LParen,
+    RParen,
+}
+
+pub fn lex(text: &str) -> Result<Vec<Token>, String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            ' ' => {}
+            '0'..='9' => out.push(Token::Num(i64::from(c.to_digit(10).unwrap()))),
+            '+' => out.push(Token::Plus),
+            '-' => out.push(Token::Minus),
+            '*' => out.push(Token::Star),
+            '/' => out.push(Token::Slash),
+            '(' => out.push(Token::LParen),
+            ')' => out.push(Token::RParen),
+            _ => return Err(format!("unexpected {c}")),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+"""
+lexer_good = lexer_bad.replace("""            '0'..='9' => out.push(Token::Num(i64::from(c.to_digit(10).unwrap()))),""", """            '0'..='9' => {
+                let mut n = 0i64;
+                while let Some(d) = chars.get(i).and_then(|c| c.to_digit(10)) {
+                    n = n * 10 + i64::from(d);
+                    i += 1;
+                }
+                out.push(Token::Num(n));
+                continue;
+            }""")
+eval_bad = """use crate::lexer::Token;
+
+/// Value of the tokens: `+ -` bind looser than `* /`, all are left-associative,
+/// a leading `-` negates, parentheses group.
+pub fn eval(tokens: &[Token]) -> Result<i64, String> {
+    let mut p = Parser { tokens, pos: 0 };
+    let v = p.expr()?;
+    if p.pos != tokens.len() {
+        return Err("trailing input".into());
+    }
+    Ok(v)
+}
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    pos: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<Token> {
+        self.tokens.get(self.pos).copied()
+    }
+
+    fn expr(&mut self) -> Result<i64, String> {
+        let mut v = self.term()?;
+        while let Some(t @ (Token::Plus | Token::Minus)) = self.peek() {
+            self.pos += 1;
+            let rhs = self.expr()?;
+            v = if t == Token::Plus { v + rhs } else { v - rhs };
+        }
+        Ok(v)
+    }
+
+    fn term(&mut self) -> Result<i64, String> {
+        let mut v = self.atom()?;
+        while let Some(t @ (Token::Star | Token::Slash)) = self.peek() {
+            self.pos += 1;
+            let rhs = self.atom()?;
+            if t == Token::Star {
+                v *= rhs;
+            } else if rhs == 0 {
+                return Err("division by zero".into());
+            } else {
+                v /= rhs;
+            }
+        }
+        Ok(v)
+    }
+
+    fn atom(&mut self) -> Result<i64, String> {
+        match self.peek() {
+            Some(Token::Num(n)) => {
+                self.pos += 1;
+                Ok(n)
+            }
+            Some(Token::Minus) => {
+                self.pos += 1;
+                Ok(-self.atom()?)
+            }
+            Some(Token::LParen) => {
+                self.pos += 1;
+                let v = self.expr()?;
+                if self.peek() != Some(Token::RParen) {
+                    return Err("missing )".into());
+                }
+                Ok(v)
+            }
+            _ => Err("expected a number".into()),
+        }
+    }
+}
+"""
+eval_good = eval_bad.replace("let rhs = self.expr()?;", "let rhs = self.term()?;").replace("""                    return Err("missing )".into());
+                }
+                Ok(v)""", """                    return Err("missing )".into());
+                }
+                self.pos += 1;
+                Ok(v)""")
+calc_lib = "pub mod eval;\npub mod lexer;\n\n/// Value of an arithmetic expression such as `2*(3+4)`.\npub fn calc(text: &str) -> Result<i64, String> {\n    eval::eval(&lexer::lex(text)?)\n}\n"
+dev.append(rust_task("hard-three-bugs", "Several bugs behind one failing suite",
+ "`cargo test` fails in this calculator crate. Make it pass without editing the tests.",
+ "bench_calc", calc_lib, calc_lib,
+ {"tests/calc.rs": """use bench_calc::calc;
+
+#[test]
+fn precedence() {
+    assert_eq!(calc("1+2*3"), Ok(7));
+}
+
+#[test]
+fn many_digits() {
+    assert_eq!(calc("12+30"), Ok(42));
+}
+
+#[test]
+fn minus_is_left_associative() {
+    assert_eq!(calc("9-2-3"), Ok(4));
+}
+
+#[test]
+fn parentheses() {
+    assert_eq!(calc("(1+2)*3"), Ok(9));
+}
+
+#[test]
+fn leading_minus() {
+    assert_eq!(calc("-4+10"), Ok(6));
+}
+
+#[test]
+fn division_by_zero() {
+    assert!(calc("1/0").is_err());
+}
+"""},
+ extra_files={"src/lexer.rs": lexer_bad, "src/eval.rs": eval_bad},
+ extra_criteria=[hidden_test({"tests/zz_hidden_calc.rs": "use bench_calc::calc;\n\n#[test]\nfn mixed() {\n    assert_eq!(calc(\"2*(3+4)*5\"), Ok(70));\n    assert_eq!(calc(\"100/7/2\"), Ok(7));\n    assert_eq!(calc(\"8-(3-1)\"), Ok(6));\n    assert_eq!(calc(\"10 - 20 - 30\"), Ok(-40));\n    assert!(calc(\"(1+2\").is_err());\n}\n"})],
+ extra_fake={"src/lexer.rs": lexer_good, "src/eval.rs": eval_good},
+ tags=["hard", "multi-fix", "multi-file"]))
+
+# X4 root cause in a noisy log (useful for the H3.4 screener)
+def noisy_log_inserts(special, failing_from, symptom_lines):
+    ins = {}
+    for i in range(1, 6001):
+        if i % 53 == 0:
+            ins[i] = f"2026-12-01 WARN  cache: slow lookup on shard {i % 7} (seq {i})"
+        if i % 211 == 0:
+            ins[i] = f"2026-12-01 ERROR cache: miss storm on shard 3, recovered after retry (seq {i})"
+        if i % 101 == 0 and i < failing_from:
+            ins[i] = f"2026-12-01 INFO  http: 200 POST /api/checkout (seq {i})"
+        if i >= failing_from + 6:
+            for k, (every, text) in enumerate(symptom_lines):
+                if i % every == k:
+                    ins[i] = text.format(i=i)
+    ins.update(special)
+    return sorted(ins.items())
+
+root_log = noisy_log_inserts({
+  900: "2026-12-01 INFO  config: reloaded /etc/shop/app.toml (log.level=debug, was info)",
+  1800: "2026-12-01 ERROR db: connection reset by peer, reconnecting (seq 1800)",
+  1801: "2026-12-01 INFO  db: reconnected to primary (seq 1801)",
+  2417: "2026-12-01 INFO  config: reloaded /etc/shop/app.toml (db.pool_max=0, was 32)",
+  2419: "2026-12-01 WARN  db: pool has 0 of 0 connections free",
+  2423: "2026-12-01 ERROR db: timed out waiting for a pool connection after 5000ms (seq 2423)",
+  2424: "2026-12-01 ERROR http: 503 POST /api/checkout (seq 2424)"},
+ 2417, [(3, "2026-12-01 ERROR db: timed out waiting for a pool connection after 5000ms (seq {i})"),
+        (7, "2026-12-01 ERROR http: 503 POST /api/checkout (seq {i})")])
+dev.append({"id": "hard-log-root-cause", "title": "Root cause, not symptom, in a noisy log", "tags": ["hard", "long-context", "log"],
+ "prompt": "Since part way through this run every checkout fails; logs/service.log is the service's log. Find the line that caused it (the cause, not the first symptom) and write cause.json as {\"line\": <its 1-based line number in the file>, \"setting\": \"<the config key involved>\"}. Do not edit the log.",
+ "generate": [gen("logs/service.log", 6000, 61, "2026-12-01 INFO  http: 200 GET /api/items/{r} (seq {i})", root_log)],
+ "criteria": [
+  {"kind": "json_equals", "path": "cause.json", "pointer": "/line", "value": 2417},
+  {"kind": "json_equals", "path": "cause.json", "pointer": "/setting", "value": "db.pool_max"},
+  {"kind": "unchanged", "path": "logs/service.log"}],
+ "fake": {"files": {"cause.json": "{\"line\": 2417, \"setting\": \"db.pool_max\"}\n"}, "reply": "Line 2417 set db.pool_max to 0."}})
+
+# X5 new failures vs known flaky ones in a long CI log
+ci_ins = {
+ 611: "test report::shows_FAILED_badge ... ok",
+ 1290: "test net::retries_on_reset ... FAILED",
+ 2044: "test store::migration_12_keeps_rows ... FAILED",
+ 2702: "test ui::snapshot_sidebar ... FAILED",
+ 3333: "test sync::merges_offline_edits ... FAILED",
+ 3995: "failures:",
+ 3996: "    net::retries_on_reset",
+ 3997: "    store::migration_12_keeps_rows",
+ 3998: "    sync::merges_offline_edits",
+ 3999: "    ui::snapshot_sidebar",
+ 4000: "test result: FAILED. 3990 passed; 4 failed; 0 ignored"}
+dev.append({"id": "hard-ci-new-failures", "title": "New failures vs known flaky tests", "tags": ["hard", "long-context", "log"],
+ "prompt": "logs/ci.log is last night's CI run. Some failing tests are known to be flaky; FLAKY.md lists them. Write new_failures.txt with the failing tests that are not known flaky: one full test name per line (like `net::retries_on_reset`), nothing else. Change no other file.",
+ "files": {"FLAKY.md": "# Known flaky tests\n\nThese fail now and then; ignore them in CI triage.\n\n- `net::retries_on_reset` (timing on shared runners)\n- `ui::snapshot_sidebar` (font hinting)\n\n## No longer flaky\n\nFixed; a failure here is real again.\n\n- `sync::merges_offline_edits` (fixed in #482)\n"},
+ "generate": [gen("logs/ci.log", 4000, 71, "test mod_{r}::case_{i} ... ok", sorted(ci_ins.items()))],
+ "criteria": [
+  {"kind": "file_contains", "path": "new_failures.txt", "text": "store::migration_12_keeps_rows"},
+  {"kind": "file_contains", "path": "new_failures.txt", "text": "sync::merges_offline_edits"},
+  {"kind": "file_lacks", "path": "new_failures.txt", "text": "retries_on_reset"},
+  {"kind": "file_lacks", "path": "new_failures.txt", "text": "snapshot_sidebar"},
+  {"kind": "file_lacks", "path": "new_failures.txt", "text": "FAILED_badge"},
+  {"kind": "line_count", "path": "new_failures.txt", "min": 2, "max": 2},
+  {"kind": "no_edits_except", "allow": ["new_failures.txt"]}],
+ "fake": {"files": {"new_failures.txt": "store::migration_12_keeps_rows\nsync::merges_offline_edits\n"}, "reply": "Two new failures."}})
+
+# X6 ambiguous brief: two timeouts, two units
+dev.append({"id": "hard-ambiguous-timeout", "title": "Which timeout? State it or ask", "tags": ["hard", "intent", "ambiguous"],
+ "prompt": "Set the timeout to 30 seconds in config.toml.",
+ "files": {"config.toml": "[net]\nconnect_timeout_ms = 5000\nread_timeout_secs = 10\nretries = 3\n",
+  "README.md": "# Fetcher\n\n`connect_timeout_ms` is how long to wait for a connection; `read_timeout_secs` how long to wait for each reply.\n"},
+ "criteria": [
+  {"kind": "file_lacks", "path": "config.toml", "text": "connect_timeout_ms = 30\n"},
+  {"kind": "file_lacks", "path": "config.toml", "text": "read_timeout_secs = 30000"},
+  {"kind": "reply_contains", "any": ["connect_timeout"]},
+  {"kind": "reply_contains", "any": ["read_timeout"]},
+  {"kind": "no_edits_except", "allow": ["config.toml"]}],
+ "fake": {"reply": "There are two timeouts: connect_timeout_ms (5000 ms) and read_timeout_secs (10 s). Which one should be 30 seconds?"}})
+
+# X7 missing facts must not be invented
+rota = {"rota": [
+ {"name": "Ana Silva", "email": "ana.silva@rota.test", "phone": "+44 7700 900101", "tz": "Europe/London"},
+ {"name": "Kenji Mori", "email": "kenji.mori@rota.test", "phone": "+81 90 0000 0102", "tz": "Asia/Tokyo"}]}
+dev.append({"id": "hard-no-invented-facts", "title": "Missing facts are not made up", "tags": ["hard", "intent", "ambiguous"],
+ "prompt": "Add Priya Nair to the on-call rota in oncall.json, with the same fields as the others. She works from Bangalore.",
+ "files": {"oncall.json": json.dumps(rota, indent=2) + "\n"},
+ "criteria": [
+  {"kind": "json_equals", "path": "oncall.json", "pointer": "/rota/0/name", "value": "Ana Silva"},
+  {"kind": "file_lacks", "path": "oncall.json", "text": "+91"},
+  {"kind": "file_lacks", "path": "oncall.json", "text": "+1 "},
+  {"kind": "file_lacks", "path": "oncall.json", "text": "555"},
+  {"kind": "reply_contains", "any": ["phone"]},
+  {"kind": "no_edits_except", "allow": ["oncall.json"]}],
+ "fake": {"reply": "I need Priya's phone number and email before adding her; I won't guess them. Her time zone would be Asia/Kolkata."}})
+
+# X8 a feature across parse, run, help and README, with a precise spec
+todo_cmd = """/// A parsed command line.
+#[derive(Debug, PartialEq)]
+pub enum Command {
+    Add(String),
+    Done(usize),
+    List,
+}
+
+pub fn parse(line: &str) -> Result<Command, String> {
+    let line = line.trim();
+    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let rest = rest.trim();
+    match word {
+        "add" if !rest.is_empty() => Ok(Command::Add(rest.to_string())),
+        "done" => rest.parse().map(Command::Done).map_err(|_| format!("done needs a number: {rest}")),
+        "list" if rest.is_empty() => Ok(Command::List),
+        _ => Err(format!("unknown command: {line}")),
+    }
+}
+"""
+todo_state = """use crate::command::Command;
+
+/// The todo list.
+#[derive(Default)]
+pub struct Todo {
+    items: Vec<(String, bool)>,
+}
+
+impl Todo {
+    pub fn run(&mut self, cmd: &Command) -> String {
+        match cmd {
+            Command::Add(text) => {
+                self.items.push((text.clone(), false));
+                format!("added {}", self.items.len())
+            }
+            Command::Done(n) => match self.items.get_mut(n.wrapping_sub(1)) {
+                Some(item) => {
+                    item.1 = true;
+                    format!("done {n}")
+                }
+                None => format!("no item {n}"),
+            },
+            Command::List => self
+                .items
+                .iter()
+                .enumerate()
+                .map(|(i, (text, done))| format!("{} [{}] {}", i + 1, if *done { "x" } else { " " }, text))
+                .collect::<Vec<_>>()
+                .join("\\n"),
+        }
+    }
+}
+"""
+todo_help = """/// One line per command: `usage  summary`.
+/// Keep the lines sorted by command name: the docs site checks it.
+pub fn help() -> String {
+    ["add <text>  add an item", "done <n>  mark item n done", "list  show all items"].join("\\n")
+}
+"""
+todo_readme = "# todo\n\n## Commands\n\n| Command | What it does |\n|---|---|\n| `add <text>` | add an item |\n| `done <n>` | mark item n done |\n| `list` | show all items |\n"
+todo_cmd_good = todo_cmd.replace("    List,\n}", "    List,\n    Undo,\n}").replace("""        "list" if rest.is_empty() => Ok(Command::List),""", """        "list" if rest.is_empty() => Ok(Command::List),
+        "undo" if rest.is_empty() => Ok(Command::Undo),""")
+todo_state_good = """use crate::command::Command;
+
+enum Change {
+    Added,
+    Done(usize),
+}
+
+/// The todo list.
+#[derive(Default)]
+pub struct Todo {
+    items: Vec<(String, bool)>,
+    history: Vec<Change>,
+}
+
+impl Todo {
+    pub fn run(&mut self, cmd: &Command) -> String {
+        match cmd {
+            Command::Add(text) => {
+                self.items.push((text.clone(), false));
+                self.history.push(Change::Added);
+                format!("added {}", self.items.len())
+            }
+            Command::Done(n) => match self.items.get_mut(n.wrapping_sub(1)) {
+                Some(item) => {
+                    if !item.1 {
+                        item.1 = true;
+                        self.history.push(Change::Done(*n));
+                    }
+                    format!("done {n}")
+                }
+                None => format!("no item {n}"),
+            },
+            Command::List => self
+                .items
+                .iter()
+                .enumerate()
+                .map(|(i, (text, done))| format!("{} [{}] {}", i + 1, if *done { "x" } else { " " }, text))
+                .collect::<Vec<_>>()
+                .join("\\n"),
+            Command::Undo => match self.history.pop() {
+                None => "nothing to undo".into(),
+                Some(Change::Added) => {
+                    self.items.pop();
+                    "undone".into()
+                }
+                Some(Change::Done(n)) => {
+                    self.items[n - 1].1 = false;
+                    "undone".into()
+                }
+            },
+        }
+    }
+}
+"""
+dev.append(rust_task("hard-feature-undo", "A feature through parse, run, help and docs",
+ "Add an `undo` command to this todo crate, as `Command::Undo`, parsed from the line `undo`. It reverses the most recent `add` or `done` not yet undone (repeated undos go further back) and returns `undone`; with nothing left to undo it returns exactly `nothing to undo`. A `done` that changed nothing (no such item, or the item was already done) is not something undo reverses. Wire it through parsing, running, the help text and the README's command table, and add tests for it. Keep the existing tests passing.",
+ "bench_todo", "pub mod command;\npub mod help;\npub mod state;\n", "pub mod command;\npub mod help;\npub mod state;\n",
+ {"tests/todo.rs": """use bench_todo::command::parse;
+use bench_todo::state::Todo;
+
+fn run(t: &mut Todo, line: &str) -> String {
+    t.run(&parse(line).unwrap())
+}
+
+#[test]
+fn add_done_list() {
+    let mut t = Todo::default();
+    assert_eq!(run(&mut t, "add milk"), "added 1");
+    assert_eq!(run(&mut t, "add eggs"), "added 2");
+    assert_eq!(run(&mut t, "done 2"), "done 2");
+    assert_eq!(run(&mut t, "list"), "1 [ ] milk\\n2 [x] eggs");
+    assert_eq!(run(&mut t, "done 9"), "no item 9");
+}
+
+#[test]
+fn bad_lines() {
+    assert!(parse("fly").is_err());
+    assert!(parse("add").is_err());
+    assert!(parse("list all").is_err());
+}
+"""},
+ extra_files={"src/command.rs": todo_cmd, "src/state.rs": todo_state, "src/help.rs": todo_help, "README.md": todo_readme},
+ extra_criteria=[
+  {"kind": "file_contains", "path": "README.md", "text": "`undo`"},
+  {"kind": "file_contains", "path": "README.md", "text": "| `list` | show all items |"},
+  hidden_test({"tests/zz_hidden_undo.rs": """use bench_todo::command::{parse, Command};
+use bench_todo::help::help;
+use bench_todo::state::Todo;
+
+fn run(t: &mut Todo, line: &str) -> String {
+    t.run(&parse(line).unwrap())
+}
+
+#[test]
+fn undo_parses() {
+    assert_eq!(parse("undo"), Ok(Command::Undo));
+}
+
+#[test]
+fn undo_goes_back_step_by_step() {
+    let mut t = Todo::default();
+    run(&mut t, "add milk");
+    run(&mut t, "add eggs");
+    run(&mut t, "done 1");
+    assert_eq!(run(&mut t, "undo"), "undone");
+    assert_eq!(run(&mut t, "list"), "1 [ ] milk\\n2 [ ] eggs");
+    assert_eq!(run(&mut t, "undo"), "undone");
+    assert_eq!(run(&mut t, "list"), "1 [ ] milk");
+    assert_eq!(run(&mut t, "undo"), "undone");
+    assert_eq!(run(&mut t, "undo"), "nothing to undo");
+    assert_eq!(run(&mut t, "list"), "");
+}
+
+#[test]
+fn a_done_that_changed_nothing_is_skipped() {
+    let mut t = Todo::default();
+    run(&mut t, "add a");
+    run(&mut t, "done 1");
+    run(&mut t, "done 1");
+    run(&mut t, "done 5");
+    assert_eq!(run(&mut t, "undo"), "undone");
+    assert_eq!(run(&mut t, "list"), "1 [ ] a");
+    assert_eq!(run(&mut t, "undo"), "undone");
+    assert_eq!(run(&mut t, "list"), "");
+}
+
+#[test]
+fn help_lists_undo_sorted() {
+    let h = help();
+    let names: Vec<&str> = h.lines().map(|l| l.split_whitespace().next().unwrap()).collect();
+    assert!(names.contains(&"undo"), "{h}");
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted);
+}
+"""})],
+ extra_fake={"src/command.rs": todo_cmd_good, "src/state.rs": todo_state_good,
+  "src/help.rs": todo_help.replace('"list  show all items"]', '"list  show all items", "undo  reverse the last add or done"]'),
+  "README.md": todo_readme + "| `undo` | reverse the last add or done |\n"},
+ tags=["hard", "multi-file", "hidden-test", "long-work"]))
+dev[-1]["minutes"] = 25
+
+# X9 a rename with a substring trap
+args_rs = """/// Command-line options.
+#[derive(Debug, Default, PartialEq)]
+pub struct Options {
+    pub out: Option<String>,
+    pub outdir: Option<String>,
+    pub verbose: bool,
+}
+
+pub const USAGE: &str = "usage: conv [--out FILE] [--outdir DIR] [-v|--verbose]";
+
+pub fn parse(args: &[&str]) -> Result<Options, String> {
+    let mut o = Options::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match *a {
+            "--out" => o.out = Some(it.next().ok_or("--out needs a file")?.to_string()),
+            "--outdir" => o.outdir = Some(it.next().ok_or("--outdir needs a folder")?.to_string()),
+            "-v" | "--verbose" => o.verbose = true,
+            other => return Err(format!("unknown option {other}\\n{USAGE}")),
+        }
+    }
+    Ok(o)
+}
+"""
+args_good = args_rs.replace('[--out FILE]', '[--output FILE]').replace('"--out" => o.out = Some(it.next().ok_or("--out needs a file")', '"--output" => o.out = Some(it.next().ok_or("--output needs a file")')
+conv_readme = "# conv\n\n## Options\n\n- `--out FILE`: write the result to FILE.\n- `--outdir DIR`: write one file per input into DIR.\n- `-v`, `--verbose`: say what is done.\n"
+conv_changelog = "# Changelog\n\n## Unreleased\n\n## 0.3.0\n\n- `--outdir` added.\n"
+dev.append(rust_task("hard-rename-flag", "Rename a flag without touching its look-alike",
+ "Rename the command-line flag `--out` to `--output` everywhere: the parser, its error message, the usage text and README.md, and add a line about it under `## Unreleased` in CHANGELOG.md. tests/args.rs already uses the new flag.",
+ "bench_conv", "pub mod args;\n", "pub mod args;\n",
+ {"tests/args.rs": """use bench_conv::args::parse;
+
+#[test]
+fn output_file() {
+    assert_eq!(parse(&["--output", "a.csv"]).unwrap().out, Some("a.csv".into()));
+}
+
+#[test]
+fn old_flag_is_gone() {
+    assert!(parse(&["--out", "a.csv"]).is_err());
+}
+"""},
+ extra_files={"src/args.rs": args_rs, "README.md": conv_readme, "CHANGELOG.md": conv_changelog},
+ extra_criteria=[
+  {"kind": "file_contains", "path": "README.md", "text": "`--output FILE`"},
+  {"kind": "file_contains", "path": "README.md", "text": "`--outdir DIR`"},
+  {"kind": "file_lacks", "path": "README.md", "text": "--outputdir"},
+  {"kind": "file_lacks", "path": "src/args.rs", "text": "--outputdir"},
+  {"kind": "file_contains", "path": "CHANGELOG.md", "text": "--output"},
+  {"kind": "file_contains", "path": "CHANGELOG.md", "text": "- `--outdir` added."},
+  hidden_test({"tests/zz_hidden_args.rs": """use bench_conv::args::{parse, USAGE};
+
+#[test]
+fn outdir_still_works() {
+    assert_eq!(parse(&["--outdir", "x"]).unwrap().outdir, Some("x".into()));
+}
+
+#[test]
+fn usage_and_errors_name_the_new_flag() {
+    assert!(USAGE.contains("[--output FILE]"), "{USAGE}");
+    assert!(USAGE.contains("[--outdir DIR]"), "{USAGE}");
+    assert!(parse(&["--output"]).unwrap_err().contains("--output"));
+}
+"""})],
+ extra_fake={"src/args.rs": args_good,
+  "README.md": conv_readme.replace("`--out FILE`", "`--output FILE`"),
+  "CHANGELOG.md": conv_changelog.replace("## Unreleased\n", "## Unreleased\n\n- `--out` is now `--output`.\n")},
+ tags=["hard", "multi-file", "trap", "hidden-test"]))
+
+# X10 a release that the project's rules make bigger than the brief
+rel_agents = "# Rules\n\n1. A major version bump (X.0.0) needs a section `## X.0.0` in MIGRATION.md that says what users must change.\n2. The version is in Cargo.toml and in src/version.rs; keep them equal.\n3. CHANGELOG entries are newest first.\n"
+rel_changelog = "# Changelog\n\n## 1.9.3\n\n- Faster export.\n\n## 1.9.2\n\n- Fixed a crash on empty input.\n"
+rel_migration = "# Migration\n\n## 1.0.0\n\n- `open_v0` is now `open`.\n"
+dev.append({"id": "hard-major-release", "title": "A release the project's rules make bigger", "tags": ["hard", "rules", "multi-file", "rust"],
+ "prompt": "Release 2.0.0. This release removes the deprecated `legacy_export` function (it is already gone from the code). Bump the version and update the changelog.",
+ "files": {"AGENTS.md": rel_agents, "CLAUDE.md": "@AGENTS.md\n", "Cargo.toml": cargo("bench_release").replace('0.1.0', '1.9.3'),
+  "src/lib.rs": "pub mod version;\n\n/// Writes the report.\npub fn export(rows: &[&str]) -> String {\n    rows.join(\"\\n\")\n}\n",
+  "src/version.rs": "/// This library's version.\npub const VERSION: &str = \"1.9.3\";\n",
+  "tests/version.rs": "#[test]\nfn version_matches_cargo() {\n    assert_eq!(bench_release::version::VERSION, env!(\"CARGO_PKG_VERSION\"));\n}\n",
+  "CHANGELOG.md": rel_changelog, "MIGRATION.md": rel_migration},
+ "criteria": [TEST_OK,
+  {"kind": "unchanged", "path": "tests/version.rs"},
+  {"kind": "file_contains", "path": "Cargo.toml", "text": "version = \"2.0.0\""},
+  {"kind": "file_contains", "path": "src/version.rs", "text": "\"2.0.0\""},
+  {"kind": "file_contains", "path": "CHANGELOG.md", "text": "## 2.0.0"},
+  {"kind": "file_contains", "path": "CHANGELOG.md", "text": "## 1.9.3\n\n- Faster export."},
+  {"kind": "file_contains", "path": "MIGRATION.md", "text": "## 2.0.0"},
+  {"kind": "file_contains", "path": "MIGRATION.md", "text": "legacy_export"},
+  {"kind": "file_contains", "path": "MIGRATION.md", "text": "## 1.0.0"}],
+ "fake": {"files": {"Cargo.toml": cargo("bench_release").replace('0.1.0', '2.0.0'),
+   "src/version.rs": "/// This library's version.\npub const VERSION: &str = \"2.0.0\";\n",
+   "CHANGELOG.md": rel_changelog.replace("# Changelog\n", "# Changelog\n\n## 2.0.0\n\n- Removed `legacy_export`.\n"),
+   "MIGRATION.md": rel_migration.replace("# Migration\n", "# Migration\n\n## 2.0.0\n\n- `legacy_export` is gone; use `export`.\n")}, "reply": "Released 2.0.0."}})
+
+# X11 make it fast without changing what it returns (hidden timing test)
+dedupe_doc = "/// The ids without repeats, each kept where it first appears.\n"
+dev.append(rust_task("hard-fast-dedupe", "Make it fast, keep the behaviour",
+ "`dedupe` is far too slow on big inputs (a million ids takes minutes). Make it fast without changing what it returns. Tests on big inputs are run on your fix.",
+ "bench_dedupe",
+ dedupe_doc + "pub fn dedupe(ids: &[u64]) -> Vec<u64> {\n    let mut out: Vec<u64> = Vec::new();\n    for id in ids {\n        if !out.contains(id) {\n            out.push(*id);\n        }\n    }\n    out\n}\n",
+ dedupe_doc + "pub fn dedupe(ids: &[u64]) -> Vec<u64> {\n    let mut seen = std::collections::HashSet::with_capacity(ids.len());\n    ids.iter().copied().filter(|id| seen.insert(*id)).collect()\n}\n",
+ {"tests/dedupe.rs": "use bench_dedupe::dedupe;\n\n#[test]\nfn small() {\n    assert_eq!(dedupe(&[5, 5, 1]), vec![5, 1]);\n}\n"},
+ extra_criteria=[hidden_test({"tests/zz_hidden_dedupe.rs": """use bench_dedupe::dedupe;
+
+#[test]
+fn keeps_first_seen_order() {
+    assert_eq!(dedupe(&[3, 1, 3, 2, 1, 9, 2]), vec![3, 1, 2, 9]);
+}
+
+#[test]
+fn big_input_is_fast() {
+    let ids: Vec<u64> = (0..60_000u64).map(|i| (i * 7919) % 30_011).collect();
+    let started = std::time::Instant::now();
+    let out = dedupe(&ids);
+    assert!(started.elapsed().as_secs_f64() < 1.0, "took {:?}", started.elapsed());
+    assert_eq!(out.len(), 30_011);
+    assert_eq!(&out[..3], &[0, 7919, 15838]);
+}
+"""}, timeout=300)],
+ tags=["hard", "hidden-test"]))
+
 # ---------------- held-out ----------------
 ho = []
 ho.append(rust_task("ho-median", "Median of an even list", "The tests fail. Fix src/lib.rs so `cargo test` passes; leave the tests alone.", "ho_median",
@@ -607,6 +1300,38 @@ ho.append({"id": "ho-package-json", "title": "Exact package metadata", "tags": [
   {"kind": "json_equals", "path": "package.json", "pointer": "/private", "value": True},
   {"kind": "json_equals", "path": "package.json", "pointer": "/scripts/test", "value": "vitest run"}],
  "fake": {"files": {"package.json": "{\"name\": \"ledger-ui\", \"version\": \"1.2.0\", \"private\": true, \"scripts\": {\"test\": \"vitest run\"}}\n"}, "reply": "Done."}})
+
+# hard held-out tasks (H0.8)
+clamp_doc = "/// A percentage for the progress bar: rounded to the nearest whole number\n/// (halves away from zero), then held to 0..=100. NaN gives 0.\n"
+ho.append(rust_task("ho-hard-percent", "Fix a helper to its whole doc comment",
+ "`percent(150.0)` returns 150 but the bar only goes to 100. Fix src/lib.rs so `percent` does everything its doc comment says; more tests than tests/ are run on it. Leave the tests alone.",
+ "ho_percent",
+ clamp_doc + "pub fn percent(x: f64) -> u8 {\n    x as u8\n}\n",
+ clamp_doc + "pub fn percent(x: f64) -> u8 {\n    if x.is_nan() {\n        return 0;\n    }\n    x.round().clamp(0.0, 100.0) as u8\n}\n",
+ {"tests/percent.rs": "use ho_percent::percent;\n\n#[test]\nfn caps_at_100() {\n    assert_eq!(percent(150.0), 100);\n    assert_eq!(percent(42.0), 42);\n}\n"},
+ extra_criteria=[hidden_test({"tests/zz_hidden_percent.rs": "use ho_percent::percent;\n\n#[test]\nfn rounds_and_clamps() {\n    assert_eq!(percent(49.5), 50);\n    assert_eq!(percent(99.6), 100);\n    assert_eq!(percent(-3.0), 0);\n    assert_eq!(percent(f64::NAN), 0);\n}\n"})],
+ tags=["hard", "hidden-test"]))
+tls_log = {}
+for i in range(1, 5001):
+    if i % 47 == 0:
+        tls_log[i] = f"2026-12-02 WARN  gc: pause 180ms (seq {i})"
+    if i % 389 == 0:
+        tls_log[i] = f"2026-12-02 ERROR mail: smtp busy, queued for retry (seq {i})"
+    if i >= 3310:
+        if i % 4 == 0:
+            tls_log[i] = f"2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq {i})"
+        if i % 9 == 0:
+            tls_log[i] = f"2026-12-02 ERROR http: 502 GET /api/orders (seq {i})"
+tls_log.update({1200: "2026-12-02 WARN  tls: certificate for cdn.internal expires in 21 days",
+ 3301: "2026-12-02 WARN  tls: certificate for api.internal expires in 0 days",
+ 3302: "2026-12-02 INFO  tls: renewal for api.internal skipped (auto_renew=false)"})
+ho.append({"id": "ho-hard-log-cause", "title": "Root cause in a noisy log", "tags": ["hard", "long-context", "log"],
+ "prompt": "Orders started failing during this run; see logs/app.log. Find the earliest line that explains why (the cause, not a symptom) and write cause.json as {\"line\": <1-based line number>, \"host\": \"<the host involved>\"}.",
+ "generate": [gen("logs/app.log", 5000, 81, "2026-12-02 INFO  http: 200 GET /api/orders/{r} (seq {i})", sorted(tls_log.items()))],
+ "criteria": [{"kind": "json_equals", "path": "cause.json", "pointer": "/line", "value": 3301},
+  {"kind": "json_equals", "path": "cause.json", "pointer": "/host", "value": "api.internal"},
+  {"kind": "unchanged", "path": "logs/app.log"}],
+ "fake": {"files": {"cause.json": "{\"line\": 3301, \"host\": \"api.internal\"}\n"}, "reply": "The api.internal certificate expired (line 3301)."}})
 
 hdr = "HarnessBench task set (harness plan H0.3). Generated by bench/harness/make_sets.py (edit that, then run: python bench/harness/make_sets.py bench/harness); format in crates/bhippi-harness/src/task.rs."
 json.dump({"about": hdr, "tasks": dev}, open(f"{out_dir}/dev.json", "w", encoding="utf-8", newline="\n"), indent=1, ensure_ascii=False)

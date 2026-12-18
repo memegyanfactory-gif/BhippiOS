@@ -170,8 +170,12 @@ pub enum Criterion {
         value: Value,
     },
     /// A program run in the folder exits with `exit` (and prints `stdout`).
+    /// `hidden` files (hidden tests) are written just before the run and
+    /// removed after it, so the agent never sees them.
     Command {
         run: Vec<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        hidden: BTreeMap<String, String>,
         #[serde(default)]
         exit: i32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,7 +217,13 @@ impl Criterion {
             }
             Self::LineCount { path, min, max } => format!("{path} has {min}..={max} lines"),
             Self::JsonEquals { path, pointer, value } => format!("{path}{pointer} = {value}"),
-            Self::Command { run, exit, .. } => format!("`{}` exits {exit}", run.join(" ")),
+            Self::Command { run, exit, hidden, .. } if hidden.is_empty() => {
+                format!("`{}` exits {exit}", run.join(" "))
+            }
+            Self::Command { run, exit, hidden, .. } => {
+                let names: Vec<&str> = hidden.keys().map(String::as_str).collect();
+                format!("`{}` exits {exit} with hidden {}", run.join(" "), names.join(", "))
+            }
             Self::ReplyContains { any } => format!("reply mentions {}", any.join(" | ")),
             Self::ToolUsed { any } => format!("used tool {}", any.join(" | ")),
             Self::External { name, arg } => format!("{name} {arg}"),
@@ -244,7 +254,11 @@ pub fn parse_set(text: &str) -> Result<Vec<Task>, String> {
         if task.criteria.is_empty() {
             return Err(format!("task {} has no criteria", task.id));
         }
-        for path in task.files.keys().chain(task.generate.iter().map(|g| &g.path)) {
+        let hidden = task.criteria.iter().flat_map(|c| match c {
+            Criterion::Command { hidden, .. } => hidden.keys().collect(),
+            _ => Vec::new(),
+        });
+        for path in task.files.keys().chain(task.generate.iter().map(|g| &g.path)).chain(hidden) {
             if path.contains("..") || Path::new(path).is_absolute() {
                 return Err(format!("task {}: file {path} leaves the scratch folder", task.id));
             }

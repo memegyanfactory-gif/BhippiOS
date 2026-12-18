@@ -59,7 +59,8 @@ fn options<'a>(root: &Path, trials: u32, log: &'a dyn Fn(&str)) -> RunOptions<'a
 fn the_sets_are_sized_and_kept_apart() {
     let dev = set("dev.json");
     let heldout = set("heldout.json");
-    assert!((20..=30).contains(&dev.len()), "about 24 dev tasks, have {}", dev.len());
+    // 24 first tasks plus 11 hard ones (harness plan H0.8).
+    assert!((30..=40).contains(&dev.len()), "about 35 dev tasks, have {}", dev.len());
     assert!(heldout.len() >= 6);
     for t in &heldout {
         assert!(
@@ -68,7 +69,19 @@ fn the_sets_are_sized_and_kept_apart() {
             t.id
         );
     }
-    for tag in ["rust", "landing", "multi-file", "subagent", "long-context", "intent", "game"] {
+    for tag in [
+        "rust",
+        "landing",
+        "multi-file",
+        "subagent",
+        "long-context",
+        "intent",
+        "game",
+        "hard",
+        "hidden-test",
+        "log",
+        "ambiguous",
+    ] {
         assert!(dev.iter().any(|t| t.tags.iter().any(|g| g == tag)), "no dev task tagged {tag}");
     }
 }
@@ -85,8 +98,10 @@ fn every_task_fails_as_it_starts() {
             run::prepare_workdir(&t, &work).unwrap();
             let start = check::file_hashes(&work);
             let trace = RunTrace::default();
-            let env =
-                [("CARGO_TARGET_DIR".to_owned(), cargo_target().to_string_lossy().into_owned())];
+            // Its own target folder: the same scratch crates, unfixed, must not
+            // overwrite the fixed builds of the parallel fake run.
+            let target = cargo_target().join("start");
+            let env = [("CARGO_TARGET_DIR".to_owned(), target.to_string_lossy().into_owned())];
             let report = check::check(
                 &t,
                 &CheckInput {
