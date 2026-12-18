@@ -10,6 +10,7 @@ mod demo;
 mod dictation;
 mod earlier;
 mod file_cards;
+mod harness_card;
 pub use file_cards::file_icon;
 mod image_demo;
 mod image_thumbs;
@@ -234,6 +235,9 @@ pub enum ChatDemo {
     AppsHeadless,
     /// Computer use the user stopped by moving the mouse: the notice.
     ComputerStopped,
+    /// What the harness did by itself (H1): a retry line, a loop line, a
+    /// cut-off card and a running turn gone quiet (smoke `harness-notices`).
+    HarnessNotices,
     /// The same after the user pressed Allow again: the notice settled.
     ComputerAllowed,
     /// An image being made: the "Generating image" card, 38 s in.
@@ -1496,6 +1500,7 @@ impl ChatView {
             ChatDemo::AppsHeadless => events.extend(demo::apps_turn(now)),
             ChatDemo::Permissions => events.extend(demo::permissions_turn(now)),
             ChatDemo::ComputerStopped => events.extend(demo::computer_stopped_turn(now)),
+            ChatDemo::HarnessNotices => events.extend(demo::harness_turns(now)),
             ChatDemo::ImageGenerating => events.extend(demo::image_turn(now, 1)),
             ChatDemo::ImagesGenerating => events.extend(demo::image_turn(now, 4)),
             ChatDemo::ComputerAllowed => {
@@ -3397,6 +3402,10 @@ impl ChatView {
             }
             TranscriptItem::ComputerStopped(stop) => {
                 computer_stopped(stop, ix, &theme, cx).into_any_element()
+            }
+            TranscriptItem::Harness(notice) => {
+                let notice = notice.clone();
+                self.render_harness(&notice, ix, &theme, cx)
             }
         };
         // The find bar's current match is marked.

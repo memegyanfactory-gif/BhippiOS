@@ -13,6 +13,11 @@
 //! |--------------|-------------------------------------------------------------------|
 //! | `[QA pass N` | (at the start) a QA pass: "Fixed: …" on pass 1 unless the text   |
 //! |              | says `clean`, else "No issues found"                              |
+//! | `flaky`      | the first such prompt of a session fails as overloaded (529), |
+//! |              | later ones get the default reply                                  |
+//! | `overloaded` | always fails as overloaded (529)                                  |
+//! | `quietturn`  | sends nothing for 3 seconds, then the default reply               |
+//! | `samecall`   | the same failing Read call three times, then text                 |
 //! | `subagent`   | TodoWrite (one task in progress), an `Agent` subagent call, then  |
 //! |              | TodoWrite with every task done                                    |
 //! | `crash`      | streams one text delta, writes to stderr, exits with code 3       |
@@ -368,6 +373,25 @@ impl Claude {
             };
             let reply = format!("Reviewed the work (pass {pass}).\n\n{verdict}");
             self.stream_text(&format!("msg-{turn}"), 0, &[&reply]);
+            self.result_ok(None);
+        } else if text.contains("flaky")
+            && self.history.iter().filter(|(_, t)| t.contains("flaky")).count() == 1
+        {
+            // Overloaded the first time this session sees it, fine after.
+            self.api_error("overloaded", Some(529), "API Error: 529 Overloaded");
+        } else if text.contains("overloaded") {
+            self.api_error("overloaded", Some(529), "API Error: 529 Overloaded");
+        } else if text.contains("quietturn") {
+            // Says nothing for 3 seconds, then answers.
+            std::thread::sleep(Duration::from_secs(3));
+            self.default_reply(turn);
+        } else if text.contains("samecall") {
+            for n in 0..3 {
+                let id = format!("t-rep-{n}");
+                self.tool_use(turn, &id, "Read", json!({ "file_path": "same.rs" }));
+                self.tool_result(&id, "File does not exist.", true, None);
+            }
+            self.stream_text(&format!("msg-{turn}-end"), 0, &["I could not read it."]);
             self.result_ok(None);
         } else if text.contains("subagent") {
             self.subagent_plan_turn(turn);

@@ -782,11 +782,19 @@ impl Translator {
             out.push(usage);
         }
         let error = map::result_error(msg);
-        let exhausted = error.as_ref().and_then(|_| {
-            let (code, status) = self.api_error.clone().unwrap_or_default();
-            let status = status.or_else(|| msg.get("api_error_status").and_then(Value::as_u64));
-            map::exhausted(code.as_deref(), status, self.rate_limit.as_ref())
-        });
+        let (code, status) = self.api_error.clone().unwrap_or_default();
+        let status = status.or_else(|| msg.get("api_error_status").and_then(Value::as_u64));
+        let exhausted = error
+            .as_ref()
+            .and_then(|_| map::exhausted(code.as_deref(), status, self.rate_limit.as_ref()));
+        // A server-side failure that may pass: said in words the core's
+        // retry recognises (`bhippi_core::robust::is_transient`).
+        let error = match error {
+            Some(e) if exhausted.is_none() && map::transient(code.as_deref(), status) => {
+                Some(map::mark_transient(e))
+            }
+            other => other,
+        };
         self.api_error = None;
         self.context_used = None;
         TurnResult { error, exhausted }

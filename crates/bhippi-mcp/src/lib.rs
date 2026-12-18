@@ -19,6 +19,7 @@ pub mod budget;
 pub mod chats;
 pub mod computer;
 pub mod http;
+pub mod lenient;
 pub mod mobile;
 pub mod rpc;
 mod scripts;

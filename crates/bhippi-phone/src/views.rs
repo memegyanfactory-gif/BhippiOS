@@ -420,6 +420,9 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
                     },
                 },
             ),
+            TranscriptItem::Harness(notice) => {
+                push(format!("x:{ix}"), Item::Note { text: notice.text() })
+            }
             TranscriptItem::Tool(_) | TranscriptItem::Thinking(_) => {}
         }
         ix += 1;

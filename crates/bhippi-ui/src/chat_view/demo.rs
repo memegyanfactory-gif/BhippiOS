@@ -1046,3 +1046,39 @@ pub fn long_draft() -> String {
     text.push_str("That is everything, the last line of the draft.");
     text
 }
+
+/// What the harness did by itself (docs/harness-plan.md H1): a turn that
+/// was retried and looped, one cut off by a crash, and a running turn that
+/// has gone quiet.
+pub fn harness_turns(now: i64) -> Timed {
+    use bhippi_protocol::HarnessNotice as N;
+    let t0 = now - 900_000;
+    let s = 1_000;
+    let notice = |notice: N| AgentEvent::Harness { notice };
+    vec![
+        (user("h-u1", "Fix the failing parser test."), t0),
+        (status(ChatStatus::Running), t0),
+        (
+            notice(N::Retrying {
+                attempt: 1,
+                max: 3,
+                delay_secs: 2,
+                reason: "API Error: 529 Overloaded".into(),
+            }),
+            t0 + 4 * s,
+        ),
+        (
+            notice(N::Loop { detail: "the same call: Read src/parser.rs".into(), count: 3 }),
+            t0 + 30 * s,
+        ),
+        (say("h-a1", "The test now passes: the parser keeps trailing commas."), t0 + 60 * s),
+        (status(ChatStatus::Idle), t0 + 60 * s),
+        (user("h-u2", "Now run the whole test suite."), t0 + 120 * s),
+        (status(ChatStatus::Running), t0 + 120 * s),
+        (notice(N::CutOff { message_id: Some("h-u2".into()) }), t0 + 150 * s),
+        (status(ChatStatus::Idle), t0 + 150 * s),
+        (user("h-u3", "Build the release and upload it."), now - 700_000),
+        (status(ChatStatus::Running), now - 700_000),
+        (notice(N::Stalled { idle_secs: 600 }), now - 60_000),
+    ]
+}

@@ -55,6 +55,8 @@
 //!   › Computer use with Any app and downloads on, their warnings, scrolled
 //!   to Safety), `chat-apps-headless` (a chat that ran Blender headless and
 //!   ImageMagick, made-up output, the Blender run opened),
+//!   `harness-notices` (a chat with the harness's retry and loop lines, a
+//!   cut-off turn's card and a running turn gone quiet; plan H1).
 //!   `computer-stopped` (a chat with "Stopped: you moved the mouse" and
 //!   Allow again), `apps-approval` (the "Saturn wants to run Blender
 //!   headless" card; nobody waits on it), `apps-approval-send` (the card
@@ -269,7 +271,8 @@
 //!   `reply-actions` (the reply's Copy, Retry and time under an
 //!   "Interrupted" turn). In memory only; nothing is rewound.
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
-//!   `settings-providers` (the Providers list), `settings-provider-detail`
+//!   `settings-providers` (the Providers list; `settings-harness`: scrolled
+//!   to its "Keeping turns going" section), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
 //!   `settings-archived`, `settings-privacy`, `settings-feedback`,
 //!   `settings-reset` (the Reset all question; nothing is reset),
@@ -548,6 +551,7 @@ pub fn run(
                     | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
                     | "chat-apps-headless" | "computer-stopped" | "computer-allowed" | "chat-permissions"
+                    | "harness-notices"
                     | "chat-image-generating" | "chat-images-generating"
                     | "composer-long" | "composer-long-split" | "question-long"
                     | "question-long-split" => {
@@ -555,6 +559,7 @@ pub fn run(
                             "chat-apps-headless" => bhippi_ui::ChatDemo::AppsHeadless,
                             "chat-permissions" => bhippi_ui::ChatDemo::Permissions,
                             "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
+                            "harness-notices" => bhippi_ui::ChatDemo::HarnessNotices,
                             "computer-allowed" => bhippi_ui::ChatDemo::ComputerAllowed,
                             "chat-image-generating" => bhippi_ui::ChatDemo::ImageGenerating,
                             "chat-images-generating" => bhippi_ui::ChatDemo::ImagesGenerating,
@@ -617,6 +622,7 @@ pub fn run(
                                 | "chat-apps-headless"
                                 | "chat-permissions"
                                 | "computer-stopped"
+                                | "harness-notices"
                                 | "computer-allowed"
                                 | "chat-image-generating"
                                 | "chat-images-generating"
@@ -1375,6 +1381,11 @@ pub fn run(
                     shell.demo_provider_detail("claude", cx);
                 }
                 "settings-providers" => shell.open_settings(Section::Providers, cx),
+                // Its last section: Keeping turns going (harness plan H1).
+                "settings-harness" => {
+                    shell.open_settings(Section::Providers, cx);
+                    shell.scroll_settings_to_bottom();
+                }
                 "settings-provider-detail" => shell.demo_provider_detail("claude", cx),
                 "settings-secrets" => shell.open_settings(Section::Secrets, cx),
                 "settings-projects" => shell.open_settings(Section::Projects, cx),

@@ -110,20 +110,62 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
 - [ ] H0.7 First baseline numbers for the current harness, written into this file.
 
 ### H1 — Robustness (deterministic code)
-- [ ] H1.1 Retry with backoff on overloaded / 5xx / network errors (per agent), shown in the chat as
+- [x] H1.1 Retry with backoff on overloaded / 5xx / network errors (per agent), shown in the chat as
   a quiet status line, never as a failed turn on the first error.
-- [ ] H1.2 Fallback when every account of an agent is used up: a setting with an ordered list of
+  Evidence: `crates/bhippi-core/src/robust.rs` (`is_transient`, `backoff`: 2 s, 8 s, 32 s, cap 60 s;
+  setting `harness.retry_max`, default 3, "0" off); Claude (`overloaded`/`api_error`/5xx) and Codex
+  (`codexErrorInfo` HTTP ≥ 500) mark such errors "(temporary server error)", ACP and others are
+  matched by words. Tests `robust_fake::an_overloaded_turn_is_retried_and_answers_without_an_error`,
+  `retries_stop_at_the_limit_and_then_show_the_error`, `stop_during_a_retry_wait_ends_the_turn`,
+  `robust::tests::transient_errors_are_told_from_limits_and_sign_in`,
+  `claude::map::tests` (`transient`), `codex::map::tests` (`transient`). Real-server 5xx wording
+  of Codex/ACP: [unverified].
+- [x] H1.2 Fallback when every account of an agent is used up: a setting with an ordered list of
   other agents/models; the turn continues there with the continuation brief. Off by default; asks
   once.
-- [ ] H1.3 Turn watchdog: no events for N minutes while not in a known long tool → probe, then
+  Evidence: setting `harness.fallback_agents` (`agent` or `agent:model`, comma separated; Settings ›
+  Providers › Fallback agent picks one); the chat moves to that agent and the new session gets the
+  earlier-conversation summary; without the setting one `FallbackOffer` notice is shown, once per
+  app. Tests `robust_fake::a_used_up_agent_falls_back_to_the_next_one`,
+  `without_a_fallback_the_chat_says_once_that_it_exists`, `robust::tests::fallback_list_parses_agents_and_models`.
+- [x] H1.3 Turn watchdog: no events for N minutes while not in a known long tool → probe, then
   offer Stop / Resend; a per-turn hard limit setting.
-- [ ] H1.4 Loop detection: the same tool with the same arguments 3 times, or the same error 3
+  Evidence: `harness.watchdog_secs` (default 600) and `harness.turn_limit_secs` (default off), in
+  Settings › Providers; open Bash/MCP/subagent tools pause the silence clock; the probe checks the
+  session's process is still there (gone → the turn fails and is offered again), else a "gone
+  quiet" card with Stop and Resend icon buttons. Tests `robust_fake::a_silent_turn_is_reported_by_the_watchdog`,
+  `a_turn_past_its_limit_is_stopped`, `robust::tests::the_watchdog_waits_out_long_tools_but_not_silence`.
+- [x] H1.4 Loop detection: the same tool with the same arguments 3 times, or the same error 3
   times, adds one short nudge to the next message and is shown to the user.
-- [ ] H1.5 Lenient tool arguments in the Bhippi MCP server: numbers and booleans as strings,
+  Evidence: `robust::LoopGuard` (one notice per turn; temporary errors do not count), `robust::NUDGE`
+  opens the next message. Tests `robust_fake::a_repeated_failing_call_is_a_loop_and_nudges_the_next_message`,
+  `robust::tests::the_third_same_call_or_error_is_a_loop_told_once`.
+- [x] H1.5 Lenient tool arguments in the Bhippi MCP server: numbers and booleans as strings,
   stringified arrays/objects, trailing commas, case-insensitive enums; repaired calls are logged.
   Errors say the exact field and the allowed values.
-- [ ] H1.6 Auth expiry: stop cleanly, one clear card, resume the turn after sign-in.
-- [ ] H1.7 After a crash or restart, turns that were cut off are offered for re-run in one click.
+  Evidence: `crates/bhippi-mcp/src/lenient.rs`, run on every `tools/call` against the tool's own
+  `inputSchema` (`rpc.rs`) and on `game_tool`'s inner arguments; one stderr line per repaired call.
+  Tests `lenient::tests::numbers_and_bools_given_as_strings_are_repaired`,
+  `arrays_and_objects_given_as_json_strings_are_parsed`, `trailing_commas_inside_json_strings_are_tolerated`,
+  `enums_match_case_insensitively_and_get_the_exact_spelling`,
+  `nested_properties_and_array_items_are_repaired_with_their_paths`,
+  `errors_name_the_field_the_expected_type_and_the_allowed_values`,
+  `repairs_are_logged_in_one_line_per_call`, `rpc::tests::stringified_number_and_bool_arguments_work_through_tools_call`,
+  `arguments_that_still_do_not_fit_name_the_field_through_tools_call`, and
+  `bhippi_game::agent::tests::outside_a_game_lists_few_tools_inside_all_and_game_tool_reaches_the_rest`.
+- [x] H1.6 Auth expiry: stop cleanly, one clear card, resume the turn after sign-in.
+  Evidence: a sign-in that ran out (and no other account takes over) shows one "Sign-in needed"
+  card instead of the raw error and the account notice; the turn is kept and goes again when an
+  account of that agent is marked signed in (`Core::signed_in`), or with the card's Resume button.
+  Test `robust_fake::an_expired_sign_in_shows_one_card_and_resumes_after_sign_in`. A real expired
+  claude.ai / Codex sign-in: [unverified].
+- [x] H1.7 After a crash or restart, turns that were cut off are offered for re-run in one click.
+  Evidence: a CLI crash mid-turn and a turn the last run of Bhippi left running get a "Turn cut
+  off" card naming the message; its Run again button sends it again. Tests
+  `robust_fake::a_crashed_turn_is_offered_for_a_rerun`, `a_turn_left_running_by_the_last_run_is_offered_again`.
+- H1 UI: every notice is `AgentEvent::Harness` (`bhippi-protocol/src/harness.rs`), drawn by
+  `bhippi-ui/src/chat_view/harness_card.rs` (quiet lines; cards with icon buttons and tooltips in
+  one pill). Smoke `BHIPPI_SMOKE_SHOW=harness-notices`.
 
 ### H2 — Landing gates (check what was claimed)
 - [ ] H2.1 After a turn that edited files: the files the reply names exist; for Rust projects a

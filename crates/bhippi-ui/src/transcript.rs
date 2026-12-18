@@ -44,6 +44,9 @@ pub enum TranscriptItem {
     /// "Stopped: you moved the mouse": the user took the PC back from this
     /// chat's computer use (with Allow again).
     ComputerStopped(ComputerStop),
+    /// Something the harness did by itself (a retry, a fallback, a silent
+    /// turn, a loop, a sign-in or a crash; docs/harness-plan.md H1).
+    Harness(bhippi_protocol::HarnessNotice),
 }
 
 /// One "Stopped: …" notice.
@@ -1021,6 +1024,9 @@ impl Transcript {
                 None,
                 TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
             )),
+            AgentEvent::Harness { notice } => {
+                Some(self.push(None, TranscriptItem::Harness(notice.clone())))
+            }
             AgentEvent::ComputerStopped { reason } => Some(self.push(
                 None,
                 TranscriptItem::ComputerStopped(ComputerStop {
@@ -1321,7 +1327,8 @@ impl Transcript {
                 | TranscriptItem::Handoff(_)
                 | TranscriptItem::HandoffReport(_)
                 | TranscriptItem::PeerEditing(_)
-                | TranscriptItem::ComputerStopped(_) => continue,
+                | TranscriptItem::ComputerStopped(_)
+                | TranscriptItem::Harness(_) => continue,
             };
             self.index.insert(key, ix);
         }

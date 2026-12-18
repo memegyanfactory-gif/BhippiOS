@@ -520,6 +520,12 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trigger: Option<String>,
     },
+    /// Written by the core: something the harness did by itself to keep
+    /// the turn going (a retry, a fallback, a silent turn, a loop, ...).
+    /// Shown to the user only; the agent never sees it.
+    Harness {
+        notice: crate::HarnessNotice,
+    },
 }
 
 /// One question an agent asks.
@@ -675,6 +681,7 @@ impl AgentEvent {
             Self::ComputerStopped { .. } => "computer-stopped",
             Self::ComputerAllowed => "computer-allowed",
             Self::Compacted { .. } => "compacted",
+            Self::Harness { .. } => "harness",
             Self::CommandsAvailable { .. } => "commands-available",
             Self::ConversationCleared => "conversation-cleared",
         }

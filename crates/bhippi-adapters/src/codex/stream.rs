@@ -880,11 +880,13 @@ impl Translator {
                 .unwrap_or("the turn failed")
                 .to_owned()
         });
-        let exhausted = if failed {
-            let info = error.as_ref().and_then(|e| e.get("codexErrorInfo"));
-            map::exhausted(info, &self.rate_limits())
-        } else {
-            None
+        let info = error.as_ref().and_then(|e| e.get("codexErrorInfo"));
+        let exhausted = if failed { map::exhausted(info, &self.rate_limits()) } else { None };
+        let message = match message {
+            Some(m) if exhausted.is_none() && map::transient(info) => {
+                Some(crate::claude::map::mark_transient(m))
+            }
+            other => other,
         };
         TurnEnd {
             turn_id: turn.get("id").and_then(Value::as_str).map(str::to_owned),

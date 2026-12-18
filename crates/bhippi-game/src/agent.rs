@@ -1446,10 +1446,19 @@ impl ToolSet for GameTools {
                 ));
             };
             return Some(match args.get("arguments") {
-                Some(a) if a.is_object() => {
-                    self.call(caller, inner, a).unwrap_or_else(|| ToolOutput::error("not a game tool"))
+                // The inner arguments are repaired like any tool call's
+                // (harness plan H1.5): numbers as strings, a JSON string, ...
+                Some(a) if a.is_object() || a.is_string() => {
+                    match bhippi_mcp::lenient::prepare(inner, &def["inputSchema"], a.clone()) {
+                        Ok(a) => self
+                            .call(caller, inner, &a)
+                            .unwrap_or_else(|| ToolOutput::error("not a game tool")),
+                        Err(message) => ToolOutput::error(message),
+                    }
                 }
-                _ => ok(json!({ "name": inner, "description": def["description"], "parameters": def["inputSchema"] })),
+                _ => ok(
+                    json!({ "name": inner, "description": def["description"], "parameters": def["inputSchema"] }),
+                ),
             });
         }
         if name == "game_approve" && self.unattended {
@@ -1477,7 +1486,11 @@ impl ToolSet for GameTools {
     /// The full rules in a game's folder; elsewhere one line, so coding
     /// chats are not burdened with game rules.
     fn instructions(&self, caller: &Caller) -> Option<String> {
-        Some(if self.in_game(caller) { GUIDANCE.to_string() } else { crate::guidance::ONE_LINE.to_string() })
+        Some(if self.in_game(caller) {
+            GUIDANCE.to_string()
+        } else {
+            crate::guidance::ONE_LINE.to_string()
+        })
     }
 }
 
@@ -1812,6 +1825,11 @@ mod listing_tests {
             .unwrap();
         let direct = tools.call(&caller, "game_plan_read", &json!({})).unwrap();
         assert_eq!(run.content, direct.content, "the same answer as a direct call");
+        // Inner arguments sent as a JSON string are repaired (plan H1.5).
+        let stringified = tools
+            .call(&caller, "game_tool", &json!({ "name": "game_plan_read", "arguments": "{}" }))
+            .unwrap();
+        assert_eq!(stringified.content, direct.content);
         let unknown = tools.call(&caller, "game_tool", &json!({ "name": "nope" })).unwrap();
         assert!(unknown.is_error);
 

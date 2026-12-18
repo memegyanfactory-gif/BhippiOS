@@ -63,6 +63,7 @@ pub mod checkpoints;
 pub mod commands;
 pub mod delete_chat;
 mod rewind;
+pub mod robust;
 pub use rewind::{ForkError, RewindOutcome, RewindScope};
 mod hub;
 mod lost_tasks;
@@ -188,6 +189,9 @@ enum ChatCommand {
     Retarget(ChatTarget),
     /// The user picked another account for the chat (see [`Core::set_chat_account`]).
     AccountPicked(Account),
+    /// An account of this agent was signed in again: a turn that stopped
+    /// for its sign-in goes on (H1.6).
+    SignedIn(String),
     Close,
 }
 
@@ -323,6 +327,8 @@ struct Inner {
     awareness: std::sync::atomic::AtomicBool,
     /// How long a start waits for a missing CLI ([`MISSING_CLI_WAIT`]).
     missing_cli_wait: Mutex<std::time::Duration>,
+    /// The first retry's wait after a temporary error ([`robust::DEFAULT_RETRY_BASE`]).
+    retry_base: Mutex<std::time::Duration>,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -364,8 +370,11 @@ impl Core {
         }
         // Their chats' logs must not end mid-turn either, or a reopened chat
         // looks busy and its next message waits on a turn that is gone.
-        if let Err(err) = lock(&store).end_stale_turns() {
-            eprintln!("could not end the last run's turns: {err}");
+        let stale = lock(&store).end_stale_turns();
+        match stale {
+            // Each was cut off: offer it again (H1.7).
+            Ok(ended) => robust_cut_off(&mut lock(&store), &ended),
+            Err(err) => eprintln!("could not end the last run's turns: {err}"),
         }
         // So are the background tasks they ran: none may look running.
         if let Err(err) = lost_tasks::end_unended(&mut lock(&store)) {
@@ -404,6 +413,7 @@ impl Core {
             checkpoints: Mutex::new(None),
             live: Mutex::new(peers::LiveChats::default()),
             missing_cli_wait: Mutex::new(MISSING_CLI_WAIT),
+            retry_base: Mutex::new(robust::DEFAULT_RETRY_BASE),
         });
         runtime.spawn(announce_resets(inner.clone()));
         runtime.spawn(deliver_results(inner.clone(), runtime.handle().clone()));
@@ -414,6 +424,12 @@ impl Core {
     /// ([`MISSING_CLI_WAIT`] by default) before the chat shows the error.
     pub fn set_missing_cli_wait(&self, wait: std::time::Duration) {
         *lock(&self.inner.missing_cli_wait) = wait;
+    }
+
+    /// Changes the first retry's wait after a temporary error
+    /// ([`robust::DEFAULT_RETRY_BASE`] by default; later ones grow from it).
+    pub fn set_retry_backoff(&self, base: std::time::Duration) {
+        *lock(&self.inner.retry_base) = base;
     }
 
     /// Where each agent's CLI is right now, by a path lookup alone (no
@@ -953,6 +969,7 @@ impl Core {
         let account = self.account(account_id)?;
         lock(&self.inner.store).set_account_needs_login(account_id, false)?;
         self.inner.accounts_changed(&account.agent_id);
+        self.signed_in(&account.agent_id);
         Ok(())
     }
 
@@ -1159,6 +1176,13 @@ impl Core {
     /// before). A chat in a turn moves over at its next message.
     pub fn retarget(&self, target: ChatTarget) {
         self.command(target.clone(), ChatCommand::Retarget(target));
+    }
+
+    /// Tells every open chat that `agent_id` has a sign-in again.
+    pub fn signed_in(&self, agent_id: &str) {
+        for sender in lock(&self.inner.chats).values() {
+            let _ = sender.try_send(ChatCommand::SignedIn(agent_id.to_owned()));
+        }
     }
 
     fn command_existing(&self, chat_id: &str, command: ChatCommand) {
@@ -2349,6 +2373,11 @@ struct ChatActor {
     /// Background tasks the live session started and has not ended; they
     /// end as unknown when the session goes.
     open_tasks: lost_tasks::OpenTasks,
+    /// Retries, watchdog and loop detection (H1, see [`robust`]).
+    guard: robust::TurnGuard,
+    /// The turn that stopped because its sign-in ran out; it goes on once
+    /// the agent is signed in again (H1.6).
+    sign_in_wait: Option<Pending>,
 }
 
 /// How the first message to a session started ahead of time opens it: as
@@ -2372,6 +2401,8 @@ impl ChatActor {
     }
 
     async fn on_send(&mut self, text: String, files: Vec<PathBuf>, target: ChatTarget) {
+        // The user moved on from a turn that waited for a sign-in.
+        self.sign_in_wait = None;
         let message_id = uuid::Uuid::new_v4().to_string();
         let seq = self.inner.record(
             self.chat_id(),
@@ -2416,6 +2447,8 @@ impl ChatActor {
 
     /// The user pressed Stop before the turn reached the agent.
     fn turn_stopped(&mut self) {
+        self.guard.ended();
+        self.guard.retry_at = None;
         self.in_turn = false;
         self.turn = None;
         self.resuming = false;
@@ -2501,6 +2534,7 @@ impl ChatActor {
         while !self.in_turn
             && self.ticket.is_none()
             && self.waiting_until.is_none()
+            && self.guard.retry_at.is_none()
             && !self.pending.is_empty()
         {
             let request = lock(&self.inner.scheduler).request(&self.target.chat_id, &self.grants);
@@ -2552,6 +2586,8 @@ impl ChatActor {
             message_id: next.message_id,
             tried: Vec::new(),
         });
+        let limits = robust::limits(&lock(&self.inner.store));
+        self.guard.new_turn(limits);
         self.run_turn(None).await;
     }
 
@@ -2584,7 +2620,13 @@ impl ChatActor {
                     match self.inner.route(self.chat_id(), &self.target.agent_id, &turn.tried) {
                         Route::Use(account) => Some(*account),
                         Route::Unmanaged => None,
-                        Route::NoneAvailable(resets_at) => return self.wait_for_account(resets_at),
+                        Route::NoneAvailable(resets_at) => {
+                            // H1.2: another agent may take the turn over.
+                            if self.fall_back().await {
+                                continue;
+                            }
+                            return self.wait_for_account(resets_at);
+                        }
                     }
                 }
             };
@@ -2805,12 +2847,20 @@ impl ChatActor {
                 Some(line) => format!("{text}\n\n{line}"),
                 None => text,
             };
+            // After a loop: one short nudge ahead of the message (H1.4).
+            let text = match self.guard.nudge.take() {
+                Some(nudge) => format!("{nudge}\n\n{text}"),
+                None => text,
+            };
+            // A retry sends the request again under no id: the agent
+            // already has one message with that id.
+            let id = turn.message_id.clone().filter(|_| self.guard.attempt == 0);
             let sent = match &self.session {
                 Some(handle) => {
                     // Lines attached from the editor go into the prompt itself.
                     let (text, files) =
                         bhippi_protocol::editor_context::inline_context(&text, &turn.files);
-                    let input = UserInput { text, files, id: turn.message_id.clone() };
+                    let input = UserInput { text, files, id };
                     lock(&self.inner.control_turns).insert(self.chat_id().to_owned());
                     handle.commands.send(SessionCommand::Send(input)).await.is_ok()
                 }
@@ -2818,6 +2868,7 @@ impl ChatActor {
             };
             if sent {
                 self.in_turn = true;
+                self.guard.sent();
             } else {
                 self.inner.release_control(self.chat_id());
                 self.session = None;
@@ -2969,6 +3020,7 @@ impl ChatActor {
             });
         }
         self.in_turn = false;
+        self.guard.ended();
         self.waiting_until = Some(at);
         self.release();
         self.inner.status(self.chat_id(), ChatStatus::Queued);
@@ -3173,6 +3225,8 @@ impl ChatActor {
     /// Frees the slot and drops what was waiting: a broken agent would only
     /// fail each of them in turn. They stay visible in the chat's history.
     fn turn_failed(&mut self, message: String) {
+        self.guard.ended();
+        self.guard.retry_at = None;
         self.in_turn = false;
         self.turn = None;
         self.drop_pending();
@@ -3182,6 +3236,12 @@ impl ChatActor {
 
     async fn on_interrupt(&mut self) {
         self.stop.handled();
+        // Stop while a failed turn waits to be sent again: it is not.
+        if self.guard.retry_at.is_some() && !self.in_turn {
+            return self.turn_stopped();
+        }
+        // A turn that stopped for its sign-in is not resumed after a Stop.
+        self.sign_in_wait = None;
         // A running turn's later messages stay: they go right after it.
         if !self.in_turn {
             self.drop_pending();
@@ -3225,7 +3285,226 @@ impl ChatActor {
         self.run_turn(Some(Switch { from: account, reason, resets_at: until })).await;
     }
 
+    fn agent_name(&self, agent_id: &str) -> String {
+        self.inner.adapters.get(agent_id).map_or(agent_id, |a| a.display_name()).to_owned()
+    }
+
+    /// Records an error the agent sent (held back by [`Self::on_event`]).
+    fn record_error(&self, message: String) {
+        self.inner.record_from(
+            self.chat_id(),
+            AgentEvent::Error { message, fatal: false },
+            Some((self.session_target.as_ref().unwrap_or(&self.target), self.account.as_ref())),
+        );
+    }
+
+    /// H1.7: the turn of `message_id` was cut off; the chat offers it again.
+    fn cut_off(&self, message_id: Option<String>) {
+        let notice = bhippi_protocol::HarnessNotice::CutOff { message_id };
+        self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+    }
+
+    /// H1.1: the turn just failed with the held error. When that error may
+    /// pass and retries are left, the turn waits (keeping its slot) and is
+    /// sent again after a backoff; the error is not shown.
+    fn retry_after_error(&mut self) -> bool {
+        let Some(held) = &self.guard.held_error else { return false };
+        if !robust::is_transient(held)
+            || self.guard.attempt >= self.guard.limits.retry_max
+            || self.guard.fatal
+            || self.turn.is_none()
+            || self.session.is_none()
+        {
+            return false;
+        }
+        self.guard.attempt += 1;
+        let delay = robust::backoff(*lock(&self.inner.retry_base), self.guard.attempt);
+        let reason = robust::short_reason(held);
+        self.guard.held_error = None;
+        self.in_turn = false;
+        self.guard.ended();
+        self.guard.retry_at = Some(tokio::time::Instant::now() + delay);
+        let notice = bhippi_protocol::HarnessNotice::Retrying {
+            attempt: self.guard.attempt,
+            max: self.guard.limits.retry_max,
+            delay_secs: delay.as_millis().div_ceil(1000) as u64,
+            reason,
+        };
+        self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+        true
+    }
+
+    /// A timer of the guard went off (see [`robust::TurnGuard::next_alarm`]).
+    async fn on_alarm(&mut self, alarm: robust::Alarm) {
+        match alarm {
+            robust::Alarm::Retry => {
+                self.guard.retry_at = None;
+                if self.turn.is_some() {
+                    self.run_turn(None).await;
+                } else {
+                    self.release();
+                    self.pump().await;
+                }
+            }
+            robust::Alarm::Silent => {
+                self.guard.said_silent();
+                if !self.in_turn {
+                    return;
+                }
+                // The probe: is the agent's process still there?
+                if self.session.as_ref().is_none_or(|h| h.commands.is_closed()) {
+                    let message_id = self.turn.as_ref().and_then(|t| t.message_id.clone());
+                    self.inner.release_control(self.chat_id());
+                    self.session = None;
+                    self.lose_open_tasks();
+                    self.turn_failed("The agent stopped unexpectedly.".into());
+                    return self.cut_off(message_id);
+                }
+                let idle_secs = self.guard.silent_for().as_secs();
+                let notice = bhippi_protocol::HarnessNotice::Stalled { idle_secs };
+                self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+            }
+            robust::Alarm::TimeLimit => {
+                self.guard.said_limit();
+                let Some(limit) = self.guard.limits.turn_limit else { return };
+                if !self.in_turn {
+                    return;
+                }
+                let notice =
+                    bhippi_protocol::HarnessNotice::TimeLimit { limit_secs: limit.as_secs() };
+                self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+                if let Some(handle) = &self.session {
+                    self.inner.record(self.chat_id(), AgentEvent::TurnInterrupted);
+                    let _ = handle.commands.send(SessionCommand::Interrupt).await;
+                }
+            }
+        }
+    }
+
+    /// H1.6: the chat's agent has a sign-in again: the turn that stopped
+    /// for it goes on.
+    async fn on_signed_in(&mut self, agent_id: &str) {
+        if self.sign_in_wait.as_ref().is_some_and(|w| w.target.agent_id == agent_id) {
+            if let Some(waiting) = self.sign_in_wait.take() {
+                self.pending.push_front(waiting);
+            }
+            self.pump().await;
+        }
+    }
+
+    /// H1.2: every account of the chat's agent is used up. With a fallback
+    /// list set, the turn moves to its first agent that can run it (the
+    /// chat now uses that agent, and the new session gets a summary of the
+    /// conversation). Without one, says once that the setting exists.
+    async fn fall_back(&mut self) -> bool {
+        let current = self.target.agent_id.clone();
+        let list = robust::fallbacks(&lock(&self.inner.store));
+        if list.is_empty() {
+            let first = {
+                let store = lock(&self.inner.store);
+                let asked =
+                    store.get_setting(robust::FALLBACK_ASKED_SETTING).ok().flatten().is_some();
+                if !asked {
+                    let _ = store.set_setting(robust::FALLBACK_ASKED_SETTING, "1");
+                }
+                !asked
+            };
+            if first {
+                let agent = self.agent_name(&current);
+                let notice = bhippi_protocol::HarnessNotice::FallbackOffer { agent };
+                self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+            }
+            return false;
+        }
+        if !self.guard.fell_from.contains(&current) {
+            self.guard.fell_from.push(current.clone());
+        }
+        for fallback in list {
+            if self.guard.fell_from.contains(&fallback.agent_id)
+                || !self.inner.adapters.contains_key(&fallback.agent_id)
+                || matches!(
+                    self.inner.route(self.chat_id(), &fallback.agent_id, &[]),
+                    Route::NoneAvailable(_)
+                )
+            {
+                continue;
+            }
+            let mut target = self.target.clone();
+            target.agent_id = fallback.agent_id.clone();
+            target.settings.model = fallback.model.clone();
+            let notice = bhippi_protocol::HarnessNotice::FellBack {
+                from: self.agent_name(&current),
+                to: self.agent_name(&target.agent_id),
+            };
+            self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+            if let Err(err) = lock(&self.inner.store).set_chat_settings(
+                self.chat_id(),
+                &target.agent_id,
+                target.settings.model.as_deref(),
+                target.settings.effort.as_deref(),
+                target.settings.mode,
+            ) {
+                eprintln!("could not keep the fallback agent: {err}");
+            }
+            let _ = self.inner.notices.0.try_send(HubNotice::ChatsChanged);
+            self.end_session().await;
+            self.switch_to(&target).await;
+            if let Some(turn) = &mut self.turn {
+                turn.tried.clear();
+            }
+            return true;
+        }
+        false
+    }
+
     async fn on_event(&mut self, event: Option<AgentEvent>) {
+        if let Some(event) = &event {
+            self.guard.touch(event);
+            if self.in_turn
+                && let Some(notice) = self.guard.loops.observe(event)
+            {
+                // H1.4: shown once, and the next message carries a nudge.
+                self.guard.nudge = Some(robust::NUDGE.to_owned());
+                self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+            }
+        }
+        match &event {
+            // H1.1: an error is held until it is known whether the turn
+            // is sent again (then the chat does not show it).
+            Some(AgentEvent::Error { message, fatal: false }) if self.in_turn => {
+                if let Some(earlier) = self.guard.held_error.replace(message.clone()) {
+                    self.record_error(earlier);
+                }
+                return;
+            }
+            Some(AgentEvent::Error { fatal: true, .. }) if self.in_turn => self.guard.fatal = true,
+            Some(AgentEvent::Status { status: ChatStatus::Error })
+                if self.in_turn && self.retry_after_error() =>
+            {
+                return;
+            }
+            Some(AgentEvent::AccountExhausted { reason: ExhaustedReason::AuthExpired, .. })
+                if self.in_turn
+                    && !(self.account.is_some() && self.inner.auto_switch(self.chat_id())) =>
+            {
+                // H1.6: one clear card instead of the error and the notice;
+                // the turn goes on after the sign-in.
+                self.guard.held_error = None;
+                self.guard.sign_in = true;
+                if let Some(account) = self.account.clone() {
+                    self.inner.mark_exhausted(&account, ExhaustedReason::AuthExpired, None);
+                }
+                let agent = self.agent_name(&self.target.agent_id.clone());
+                let account = self.account.as_ref().map(|a| a.label.clone());
+                let notice = bhippi_protocol::HarnessNotice::SignInNeeded { agent, account };
+                self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+                return;
+            }
+            _ => {}
+        }
+        if let Some(earlier) = self.guard.held_error.take() {
+            self.record_error(earlier);
+        }
         match event {
             Some(AgentEvent::Status { status })
                 if self.in_turn
@@ -3235,7 +3514,19 @@ impl ChatActor {
                     ) =>
             {
                 self.in_turn = false;
-                self.turn = None;
+                let ended = self.turn.take();
+                let cut_off = std::mem::take(&mut self.guard.fatal);
+                if status == ChatStatus::Error && std::mem::take(&mut self.guard.sign_in) {
+                    self.sign_in_wait = ended.as_ref().map(|turn| Pending {
+                        text: turn.text.clone(),
+                        files: turn.files.clone(),
+                        target: self.target.clone(),
+                        seq: turn.seq,
+                        message_id: turn.message_id.clone(),
+                        waited: false,
+                    });
+                }
+                self.guard.ended();
                 self.auto_allowed = 0;
                 if status == ChatStatus::Error {
                     self.drop_pending();
@@ -3243,6 +3534,9 @@ impl ChatActor {
                 // Before recording, so whoever sees the turn end also sees the slot free.
                 self.release();
                 self.inner.status(self.chat_id(), status);
+                if cut_off {
+                    self.cut_off(ended.and_then(|t| t.message_id));
+                }
                 self.run_deferred().await;
                 self.pump().await;
             }
@@ -3352,7 +3646,9 @@ impl ChatActor {
                 self.chats_sent = None;
                 self.warm = None;
                 if self.in_turn {
+                    let message_id = self.turn.as_ref().and_then(|t| t.message_id.clone());
                     self.turn_failed("The agent stopped unexpectedly.".into());
+                    self.cut_off(message_id);
                 }
                 // A clean exit between turns: the next message starts a new process.
                 self.pump().await;
@@ -3380,6 +3676,23 @@ impl ChatActor {
         if !lock(&self.inner.chats).contains_key(self.chat_id()) {
             self.inner.record(self.chat_id(), AgentEvent::TurnInterrupted);
             self.inner.status(self.chat_id(), ChatStatus::Idle);
+        }
+    }
+}
+
+/// H1.7: chats whose turn the last run left unfinished get a "cut off"
+/// notice naming the message that started it, so the chat offers it again.
+fn robust_cut_off(store: &mut Store, chats: &[String]) {
+    for chat_id in chats {
+        let message_id = store.list_events(chat_id).ok().and_then(|events| {
+            events.into_iter().rev().find_map(|e| match e {
+                AgentEvent::UserMessage { message_id, .. } => Some(message_id),
+                _ => None,
+            })
+        });
+        let notice = bhippi_protocol::HarnessNotice::CutOff { message_id };
+        if let Err(err) = store.append_event(chat_id, &AgentEvent::Harness { notice }) {
+            eprintln!("could not offer chat {chat_id}'s cut-off turn again: {err}");
         }
     }
 }
@@ -3446,12 +3759,24 @@ async fn run_chat(
         dir_note: Vec::new(),
         warm: None,
         open_tasks: lost_tasks::OpenTasks::default(),
+        guard: robust::TurnGuard::default(),
+        sign_in_wait: None,
     };
 
     loop {
         let wait: accounts::BoxFuture = match actor.waiting_until {
             Some(at) => actor.inner.clock.sleep_until(at),
             None => Box::pin(std::future::pending()),
+        };
+        let next_alarm = actor.guard.next_alarm();
+        let alarm = async move {
+            match next_alarm {
+                Some((at, alarm)) => {
+                    tokio::time::sleep_until(at).await;
+                    alarm
+                }
+                None => std::future::pending().await,
+            }
         };
         tokio::select! {
             // Commands first: a Stop must reach the turn it was pressed on,
@@ -3516,6 +3841,7 @@ async fn run_chat(
                         actor.recheck_wait(None).await;
                     }
                 }
+                Ok(ChatCommand::SignedIn(agent_id)) => actor.on_signed_in(&agent_id).await,
                 Ok(ChatCommand::StopTask(task_id)) => {
                     if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::StopTask(task_id)).await;
@@ -3526,6 +3852,7 @@ async fn run_chat(
             Ok(ticket) = grants_rx.recv() => actor.on_grant(ticket).await,
             event = next_event(&actor.session) => actor.on_event(event).await,
             () = wait => actor.on_wait_over().await,
+            alarm = alarm => actor.on_alarm(alarm).await,
         }
         // `/clear` and the like that waited for a turn which was stopped or
         // failed before it ran: now, or they would hit the next conversation.

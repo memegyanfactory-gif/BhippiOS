@@ -70,6 +70,15 @@ pub trait ToolSet: Send + Sync {
     fn list(&self, caller: &Caller) -> Vec<Value>;
     /// Runs a tool. `None` when there is no tool by that name.
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput>;
+    /// The declared input schema of tool `name` for this caller, used to
+    /// repair and check its arguments ([`crate::lenient`]). By default it is
+    /// looked up in [`ToolSet::list`]; `None` leaves the arguments untouched.
+    fn schema(&self, caller: &Caller, name: &str) -> Option<Value> {
+        self.list(caller)
+            .into_iter()
+            .find(|t| t["name"] == name)
+            .and_then(|mut t| t.get_mut("inputSchema").map(Value::take))
+    }
     /// More server instructions for this caller (e.g. the Orchestrator's role).
     fn instructions(&self, caller: &Caller) -> Option<String> {
         let _ = caller;
@@ -134,7 +143,21 @@ pub fn handle(tools: &dyn ToolSet, caller: &Caller, message: &Value) -> Option<V
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error_response(id, INVALID_PARAMS, "tools/call needs a tool name"));
             };
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let mut args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            if args.is_null() {
+                args = json!({});
+            }
+            // Lenient arguments (H1.5): repair what the schema allows, then
+            // name every field that still does not fit.
+            if let Some(schema) = tools.schema(caller, name) {
+                match crate::lenient::prepare(name, &schema, args) {
+                    Ok(repaired) => args = repaired,
+                    Err(problems) => {
+                        let result = ToolOutput::error(problems).to_json();
+                        return Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+                    }
+                }
+            }
             match tools.call(caller, name, &args) {
                 Some(output) => output.to_json(),
                 None => {
@@ -164,11 +187,40 @@ mod tests {
         fn list(&self, _: &Caller) -> Vec<Value> {
             vec![
                 json!({ "name": "echo", "description": "Echoes", "inputSchema": { "type": "object" } }),
+                tool_def(
+                    "repeat",
+                    "Repeats text",
+                    json!({
+                        "text": { "type": "string" },
+                        "times": { "type": "integer" },
+                        "shout": { "type": "boolean" },
+                        "style": { "type": "string", "enum": ["plain", "Fancy"] }
+                    }),
+                    &["text", "times"],
+                ),
             ]
         }
 
         fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
-            (name == "echo").then(|| ToolOutput::text(format!("{}: {}", caller.name, args["text"])))
+            match name {
+                "echo" => Some(ToolOutput::text(format!("{}: {}", caller.name, args["text"]))),
+                "repeat" => {
+                    // Reads its arguments strictly, as the real tools do.
+                    let Some(times) = args["times"].as_u64() else {
+                        return Some(ToolOutput::error("times must be an integer"));
+                    };
+                    let text = args["text"].as_str().unwrap_or_default();
+                    let mut out = text.repeat(usize::try_from(times).unwrap_or(0));
+                    if args["shout"].as_bool() == Some(true) {
+                        out = out.to_uppercase();
+                    }
+                    if let Some(style) = args["style"].as_str() {
+                        out = format!("{out} ({style})");
+                    }
+                    Some(ToolOutput::text(out))
+                }
+                _ => None,
+            }
         }
     }
 
@@ -214,6 +266,42 @@ mod tests {
             "params": { "name": "nope" } }))
         .unwrap();
         assert_eq!(unknown["error"]["code"], INVALID_PARAMS);
+    }
+
+    #[test]
+    fn stringified_number_and_bool_arguments_work_through_tools_call() {
+        let reply = call(json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": { "name": "repeat",
+                "arguments": { "text": "ab", "times": "3", "shout": "TRUE", "style": " fancy" } } }))
+        .unwrap();
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        assert_eq!(reply["result"]["content"][0]["text"], "ABABAB (Fancy)");
+        // Arguments sent as a JSON string with a trailing comma also work.
+        let reply = call(json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": { "name": "repeat", "arguments": "{\"text\": \"x\", \"times\": 2,}" } }))
+        .unwrap();
+        assert_eq!(reply["result"]["content"][0]["text"], "xx");
+    }
+
+    #[test]
+    fn arguments_that_still_do_not_fit_name_the_field_through_tools_call() {
+        let reply = call(json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            "params": { "name": "repeat",
+                "arguments": { "times": "lots", "style": "bold", "extra": 1 } } }))
+        .unwrap();
+        assert_eq!(reply["result"]["isError"], true);
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("`times`: expected integer, got string \"lots\""), "{text}");
+        assert!(text.contains("`text`: required field is missing"), "{text}");
+        assert!(
+            text.contains("`style`: \"bold\" is not allowed; allowed values: \"plain\", \"Fancy\""),
+            "{text}"
+        );
+        // Schema-less tools are untouched.
+        let echo = call(json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+            "params": { "name": "echo", "arguments": { "text": 5 } } }))
+        .unwrap();
+        assert_eq!(echo["result"]["content"][0]["text"], "Saturn: 5");
     }
 
     #[test]

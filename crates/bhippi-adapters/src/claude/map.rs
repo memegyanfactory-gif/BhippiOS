@@ -394,6 +394,23 @@ pub(crate) fn exhausted(
     }
 }
 
+/// Whether a failed turn's API error may pass by itself: the server was
+/// overloaded or failed (`overloaded`, `api_error`, HTTP 5xx / 529). The
+/// enum values are the verified ones listed at [`exhausted`]; the status
+/// fallback is inferred.
+pub(crate) fn transient(api_error: Option<&str>, status: Option<u64>) -> bool {
+    matches!(api_error, Some("overloaded" | "api_error"))
+        || status.is_some_and(|s| (500..600).contains(&s))
+}
+
+/// The words every adapter adds to an error that may pass by itself.
+pub(crate) const TRANSIENT_MARK: &str = "(temporary server error)";
+
+/// `error` with [`TRANSIENT_MARK`] at its end (once).
+pub(crate) fn mark_transient(error: String) -> String {
+    if error.contains(TRANSIENT_MARK) { error } else { format!("{error} {TRANSIENT_MARK}") }
+}
+
 /// Whether the `account` object of the `initialize` response shows any way to
 /// authenticate. Verified fields: `email, organization, subscriptionType,
 /// tokenSource, apiKeySource, apiProvider`; logged out is observed as
@@ -1007,6 +1024,11 @@ mod tests {
             Some((ExhaustedReason::Quota, None))
         );
         assert_eq!(exhausted(Some("overloaded"), Some(529), None), None);
+        assert!(transient(Some("overloaded"), Some(529)));
+        assert!(transient(None, Some(503)));
+        assert!(!transient(Some("rate_limit"), Some(429)));
+        assert!(!transient(Some("authentication_failed"), None));
+        assert_eq!(mark_transient(mark_transient("x".into())), "x (temporary server error)");
         assert_eq!(exhausted(None, None, Some(&allowed)), None);
         assert_eq!(
             exhausted(None, None, Some(&rejected)),
