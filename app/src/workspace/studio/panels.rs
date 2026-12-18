@@ -645,6 +645,10 @@ impl StudioView {
         if self.looping {
             notes = say(notes, None, "Drag on an edge to cut a loop. Esc ends".into(), theme.text);
         }
+        if self.welding {
+            let text = "Drag a vertex onto the one to weld it to. Esc ends".into();
+            notes = say(notes, Some(Icon::TargetWeld), text, theme.text);
+        }
         if let Some((text, _)) = &self.note {
             notes = say(notes, Some(Icon::AlertTriangle), text.clone(), theme.text_muted);
         }
@@ -1086,7 +1090,8 @@ impl StudioView {
         let a = act(id).expect("a listed tool");
         let ready = self.usable(a);
         let row_id = SharedString::from(format!("row-{id}"));
-        menu_row(row_id, a.icon, a.label, id == "loop" && self.looping, theme)
+        let on = (id == "loop" && self.looping) || (id == "target-weld" && self.welding);
+        menu_row(row_id, a.icon, a.label, on, theme)
             .when(!ready, |r| r.opacity(0.4))
             .tooltip(tooltip(tip(a, ready)))
             .when(!a.key.is_empty(), |r| {

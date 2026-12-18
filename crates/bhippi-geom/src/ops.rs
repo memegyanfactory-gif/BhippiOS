@@ -796,7 +796,7 @@ pub fn merge_by_distance(mesh: &Mesh, distance: f64) -> Result<Mesh, OpError> {
 }
 
 /// Drops repeated neighbouring corners and faces with fewer than three.
-fn tidy_faces(p: &mut Polys) {
+pub(crate) fn tidy_faces(p: &mut Polys) {
     for f in &mut p.faces {
         f.dedup();
         while f.len() > 1 && f.first() == f.last() {
@@ -845,8 +845,10 @@ pub fn dissolve_edges(mesh: &Mesh, edges: &[EdgeId]) -> Result<Mesh, OpError> {
 }
 
 /// Removes the vertices: the faces round each become one face over its
-/// neighbours. A vertex on a border, or with fewer than three neighbours
-/// in a closed fan, is refused.
+/// neighbours. On a border the open fan becomes one face whose new edge
+/// runs between the vertex's two border neighbours (G4.23: no hole). A
+/// vertex alone, or one that would leave fewer than three corners, is
+/// refused.
 pub fn dissolve_vertices(mesh: &Mesh, verts: &[VertexId]) -> Result<Mesh, OpError> {
     need_vertices(mesh, verts)?;
     let (mut p, map) = Polys::from_mesh(mesh);
@@ -857,11 +859,8 @@ pub fn dissolve_vertices(mesh: &Mesh, verts: &[VertexId]) -> Result<Mesh, OpErro
         if !gone.insert(v) {
             continue;
         }
-        if mesh.is_border_vertex(v) || mesh.valence(v) == 0 {
-            return Err(OpError::new(
-                "cannot_dissolve",
-                format!("vertex {v} is on a border or alone"),
-            ));
+        if mesh.valence(v) == 0 {
+            return Err(OpError::new("cannot_dissolve", format!("vertex {v} has no edges")));
         }
         let fan: Vec<FaceId> = mesh.outgoing(v).filter_map(|h| mesh.face(h)).collect();
         if fan.iter().any(|f| dead_faces.contains(&index[f])) {
@@ -880,18 +879,34 @@ pub fn dissolve_vertices(mesh: &Mesh, verts: &[VertexId]) -> Result<Mesh, OpErro
             let path: Vec<u32> = (1..k).map(|s| corners[(at + s) % k]).collect();
             next.insert(path[0], path);
         }
-        let start = *next.keys().min().expect("fan");
+        // On a border the fan is open: from the path nothing leads into.
+        let reached: HashSet<u32> = next.values().map(|path| path[path.len() - 1]).collect();
+        let open = next.keys().filter(|k| !reached.contains(k)).min().copied();
+        let start = open.unwrap_or_else(|| *next.keys().min().expect("fan"));
         let mut out = Vec::new();
         let mut at = start;
         loop {
-            let path = next.get(&at).ok_or_else(|| {
-                OpError::new("cannot_dissolve", format!("faces round vertex {v} do not close"))
-            })?;
+            let Some(path) = next.get(&at) else {
+                if open.is_some() {
+                    out.push(at);
+                    break;
+                }
+                return Err(OpError::new(
+                    "cannot_dissolve",
+                    format!("faces round vertex {v} do not close"),
+                ));
+            };
             out.extend_from_slice(&path[..path.len() - 1]);
             at = *path.last().expect("path");
             if at == start || out.len() > p.points.len() {
                 break;
             }
+        }
+        if out.len() < 3 {
+            return Err(OpError::new(
+                "cannot_dissolve",
+                format!("removing vertex {v} would leave fewer than three corners"),
+            ));
         }
         for &f in &fan {
             dead_faces.insert(index[&f]);
@@ -1122,9 +1137,11 @@ pub fn subdivide(mesh: &Mesh, levels: u32) -> Result<Mesh, OpError> {
     if corners.saturating_mul(4usize.pow(levels - 1)) > MAX_FACES {
         return Err(OpError::new("too_many_faces", "that would make more than 10 million faces"));
     }
-    let mut p = Polys::from_mesh(mesh).0;
+    let (mut p, map) = Polys::from_mesh(mesh);
+    // Creased edges stay sharp (G4.23).
+    let mut creases = crate::edges::crease_map(mesh, &map);
     for _ in 0..levels {
-        p = crate::modifier::catmull_clark(&p);
+        (p, creases) = crate::modifier::catmull_clark_creased(&p, &creases);
     }
     build(&p)
 }

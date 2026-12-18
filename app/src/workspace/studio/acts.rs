@@ -98,6 +98,25 @@ pub(super) const ACTS: &[Act] = &[
     a("chamfer", "Chamfer", Icon::Chamfer, "Ctrl+B", Need::Points(1)),
     a("connect", "Connect", Icon::Connect, "", Need::Points(2)),
     a("delete-vertices", "Delete vertices", Icon::Trash, "Del", Need::Points(1)),
+    // G4.23: edge and vertex tools.
+    a("subdivide-edges", "Subdivide edges", Icon::SubdivideEdge, "", Need::Edges(1)),
+    a("offset-loop", "Offset edge loop", Icon::OffsetLoop, "", Need::Edges(1)),
+    a("connect-edges", "Connect edges", Icon::ConnectEdges, "", Need::Edges(2)),
+    a("edge-split", "Split along edges", Icon::EdgeSplit, "", Need::Edges(1)),
+    a("dissolve-edges", "Dissolve edges", Icon::Dissolve, "", Need::Edges(1)),
+    a("bridge-loops", "Bridge loops", Icon::BridgeLoops, "", Need::Rim(2)),
+    a("grid-fill", "Grid fill", Icon::GridFill, "", Need::Rim(1)),
+    a("spin", "Spin", Icon::Spin, "", Need::Rim(1)),
+    a("screw", "Screw", Icon::Screw, "", Need::Rim(1)),
+    a("mark-sharp", "Mark sharp", Icon::MarkSharp, "", Need::Edges(1)),
+    a("clear-sharp", "Clear sharp", Icon::ClearMark, "", Need::Edges(1)),
+    a("mark-seam", "Mark seam", Icon::MarkSeam, "", Need::Edges(1)),
+    a("clear-seam", "Clear seam", Icon::ClearMark, "", Need::Edges(1)),
+    a("crease", "Crease", Icon::Crease, "", Need::Edges(1)),
+    a("rip", "Rip vertices", Icon::Rip, "", Need::Points(1)),
+    a("dissolve-vertices", "Dissolve vertices", Icon::DissolveVertex, "", Need::Points(1)),
+    a("target-weld", "Target weld (drag onto a vertex)", Icon::TargetWeld, "", Need::Model),
+    a("unsubdivide", "Un-subdivide", Icon::Unsubdivide, "", Need::Model),
     // Whatever is chosen.
     a("delete", "Delete", Icon::Trash, "Del", Need::Some),
     // Choosing.
@@ -144,21 +163,49 @@ pub(super) fn tools_for(mode: Mode) -> &'static [&'static str] {
             "fill-part",
             "",
             "smooth",
+            "unsubdivide",
             "mirror-x",
             "union",
             "",
             "delete",
         ],
-        Mode::Vertex => {
-            &["merge", "merge-near", "connect", "chamfer", "average", "", "delete-vertices"]
-        }
+        Mode::Vertex => &[
+            "merge",
+            "merge-near",
+            "target-weld",
+            "connect",
+            "chamfer",
+            "average",
+            "",
+            "rip",
+            "dissolve-vertices",
+            "",
+            "delete-vertices",
+        ],
         Mode::Edge => &[
             "bevel-edges",
             "loop",
+            "offset-loop",
+            "subdivide-edges",
+            "connect-edges",
+            "",
             "extrude-edges",
             "bridge",
+            "bridge-loops",
             "fill",
+            "grid-fill",
+            "spin",
+            "screw",
+            "",
             "collapse",
+            "dissolve-edges",
+            "edge-split",
+            "",
+            "mark-sharp",
+            "clear-sharp",
+            "mark-seam",
+            "clear-seam",
+            "crease",
             "",
             "to-loop",
             "to-ring",
@@ -406,6 +453,106 @@ pub(super) fn recipe(
             made("Mirror", None, make, After::Nothing)
         }
         "union" => made("Union", None, once("union".into()), After::Nothing),
+        // G4.23: edge and vertex tools.
+        "subdivide-edges" | "connect-edges" => {
+            let n: Number = ("Cuts", "", 1., (1., 10.), 0.02);
+            let name = if id == "connect-edges" { "connect_edges" } else { "subdivide_edges" };
+            let line = format!("{name} edges={e}");
+            let make: Make = Rc::new(move |x| vec![format!("{line} cuts={}", x.round().max(1.))]);
+            let label = if id == "connect-edges" { "Connect edges" } else { "Subdivide edges" };
+            made(label, Some(n), make, After::Nothing)
+        }
+        "offset-loop" => {
+            let line = format!("offset_edge_loop edges={e}");
+            let make: Make = Rc::new(move |x| {
+                vec![format!("{line} fraction={}", (x.clamp(0.01, 0.49) * 1e4).round() / 1e4)]
+            });
+            made("Offset edge loop", Some(part("Amount", 0.25, 0.49)), make, After::Nothing)
+        }
+        "edge-split" => {
+            made("Split along edges", None, once(format!("edge_split edges={e}")), After::Nothing)
+        }
+        "dissolve-edges" => {
+            made("Dissolve edges", None, once(format!("dissolve_edges edges={e}")), After::Nothing)
+        }
+        "bridge-loops" => {
+            next = Mode::Face;
+            let n: Number = ("Segments", "", 1., (1., 16.), 0.02);
+            let line = format!("bridge_loops edges={e}");
+            let make: Make =
+                Rc::new(move |x| vec![format!("{line} segments={} twist=0", x.round().max(1.))]);
+            made("Bridge loops", Some(n), make, After::NewFaces(0))
+        }
+        "grid-fill" => {
+            let first = *c.edges.first().ok_or("Choose an edge on the hole's border")?;
+            let edge = EdgeId(first);
+            let side = [edge.half(0), edge.half(1)].into_iter().find(|h| mesh.is_border_half(*h));
+            let round = side.map_or(0, |h| mesh.loop_from(h).count());
+            if round < 4 || round % 2 == 1 {
+                return Err("Grid fill needs a hole with an even number of edges");
+            }
+            let most = (round / 2 - 1) as f32;
+            let n: Number =
+                ("Span", "", (round as f32 / 4.).floor().clamp(1., most), (1., most), 0.02);
+            let make: Make = Rc::new(move |x| {
+                vec![format!("grid_fill edge={first} span={}", x.round().clamp(1., most))]
+            });
+            next = Mode::Face;
+            made("Grid fill", Some(n), make, After::NewFaces(0))
+        }
+        "spin" | "screw" => {
+            // Round the model's upright axis, through its middle.
+            let mid = modelling([0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.));
+            let round = |v: f32| (v * 1e4).round() / 1e4;
+            let centre = format!("[{}, {}, 0]", round(mid[0]), round(mid[1]));
+            let lines = format!("edges={e} center={centre} axis=[0, 0, 1]");
+            next = Mode::Face;
+            if id == "spin" {
+                let n: Number = ("Angle", "°", 90., (-359., 359.), 0.5);
+                let make: Make = Rc::new(move |x| {
+                    let x = if x.abs() < 1. { 1. } else { x.round() };
+                    let steps = (x.abs() / 360. * 32.).ceil().max(1.);
+                    vec![format!("spin {lines} degrees={x} steps={steps}")]
+                });
+                made("Spin", Some(n), make, After::NewFaces(0))
+            } else {
+                let n: Number = ("Turns", "", 2., (0.25, 16.), 0.01);
+                let height = round(length * 0.5);
+                let make: Make = Rc::new(move |x| {
+                    let x = (x * 100.).round() / 100.;
+                    vec![format!("screw {lines} turns={x} steps=16 height={height}")]
+                });
+                made("Screw", Some(n), make, After::NewFaces(0))
+            }
+        }
+        "mark-sharp" | "clear-sharp" | "mark-seam" | "clear-seam" => {
+            let (name, label) = match id {
+                "mark-sharp" => ("mark_sharp", "Mark sharp"),
+                "clear-sharp" => ("clear_sharp", "Clear sharp"),
+                "mark-seam" => ("mark_seam", "Mark seam"),
+                _ => ("clear_seam", "Clear seam"),
+            };
+            made(label, None, once(format!("{name} edges={e}")), After::Same)
+        }
+        "crease" => {
+            let n: Number = ("Weight", "", 1., (0., 1.), 0.005);
+            let line = format!("crease edges={e}");
+            let make: Make = Rc::new(move |x| {
+                vec![format!("{line} weight={}", (x.clamp(0., 1.) * 1e3).round() / 1e3)]
+            });
+            made("Crease", Some(n), make, After::Same)
+        }
+        "rip" => made("Rip", None, once(format!("rip_vertices vertices={v}")), After::Nothing),
+        "dissolve-vertices" => {
+            let make = once(format!("dissolve_vertices vertices={v}"));
+            made("Dissolve vertices", None, make, After::Nothing)
+        }
+        "unsubdivide" => {
+            let n: Number = ("Levels", "", 1., (1., 4.), 0.02);
+            let make: Make =
+                Rc::new(|x| vec![format!("unsubdivide levels={}", x.round().clamp(1., 4.))]);
+            made("Un-subdivide", Some(n), make, After::Nothing)
+        }
         _ => return Ok(None),
     };
     Ok(Some(Recipe { label, number, make, after, mode: next }))
@@ -561,6 +708,20 @@ impl StudioView {
                 self.hot_edge = None;
                 self.remark(cx);
             }
+            "target-weld" => {
+                self.mode = Mode::Vertex;
+                self.welding = !self.welding;
+                self.looping = false;
+                self.say(
+                    if self.welding {
+                        "Drag a vertex onto the one to weld it to (Esc stops)"
+                    } else {
+                        "Target weld off"
+                    },
+                    cx,
+                );
+                self.remark(cx);
+            }
             solid
                 if act(solid).is_some_and(|a| a.need == Need::Nothing)
                     && bhippi_game::studio::SOLIDS.contains(&solid) =>
@@ -693,6 +854,15 @@ impl StudioView {
         menu
     }
 
+    /// A row that opens to a group of tools.
+    fn group(&self, label: &'static str, icon: Icon, ids: &[&'static str]) -> MarkRow {
+        MarkRow::Sub {
+            label: label.into(),
+            icon,
+            rows: ids.iter().map(|id| self.mark(id)).collect(),
+        }
+    }
+
     fn mirrors(&self) -> MarkRow {
         let rows = ["mirror-x", "mirror-y", "mirror-z"].map(|id| self.mark(id)).to_vec();
         MarkRow::Sub { label: "Mirror".into(), icon: Icon::Mirror, rows }
@@ -738,7 +908,7 @@ impl StudioView {
                         (SE, "reverse"),
                         (W, "smooth"),
                     ],
-                    &["divide", "triangulate", "weld", ""],
+                    &["divide", "triangulate", "weld", "unsubdivide", ""],
                 )
                 .row(self.mirrors())
                 .line()
@@ -752,22 +922,29 @@ impl StudioView {
                     (SW, "delete-vertices"),
                     (NW, "merge-near"),
                     (W, "connect"),
+                    (S, "target-weld"),
+                    (SE, "rip"),
                 ],
-                &[],
+                &["dissolve-vertices"],
             ),
-            (_, "edge") => self.menu_of(
-                "Edges",
-                &[
-                    (N, "collapse"),
-                    (E, "bevel-edges"),
-                    (S, "extrude-edges"),
-                    (SW, "delete-edges"),
-                    (W, "loop"),
-                    (SE, "bridge"),
-                    (NE, "fill"),
-                ],
-                &["to-loop", "to-ring"],
-            ),
+            (_, "edge") => self
+                .menu_of(
+                    "Edges",
+                    &[
+                        (N, "collapse"),
+                        (E, "bevel-edges"),
+                        (S, "extrude-edges"),
+                        (SW, "delete-edges"),
+                        (W, "loop"),
+                        (SE, "bridge"),
+                        (NE, "fill"),
+                        (NW, "dissolve-edges"),
+                    ],
+                    &["to-loop", "to-ring", ""],
+                )
+                .row(self.group("Cut and divide", Icon::SubdivideEdge, &EDGE_CUTS))
+                .row(self.group("Join and fill", Icon::BridgeLoops, &EDGE_JOINS))
+                .row(self.group("Marks", Icon::MarkSharp, &EDGE_MARKS)),
             _ => self
                 .menu_of(
                     "Faces",
@@ -908,6 +1085,11 @@ impl StudioView {
     }
 }
 
+/// G4.23's edge tools as grouped in the Edges marking menu.
+const EDGE_CUTS: [&str; 4] = ["subdivide-edges", "offset-loop", "connect-edges", "edge-split"];
+const EDGE_JOINS: [&str; 4] = ["bridge-loops", "grid-fill", "spin", "screw"];
+const EDGE_MARKS: [&str; 5] = ["mark-sharp", "clear-sharp", "mark-seam", "clear-seam", "crease"];
+
 pub(super) const SHADINGS: [(Shading, Icon, &str, &str); 5] = [
     (Shading::Wire, Icon::Wireframe, "Wireframe", "4"),
     (Shading::Solid, Icon::ShadeSolid, "Solid", "5"),
@@ -987,7 +1169,25 @@ mod tests {
             let tops: Ids = all.iter().copied().filter(up).collect();
             assert_eq!(tops.len(), 2);
             let first = |n: usize| Chosen::one(Kind::Face, all.iter().copied().take(n));
+            if a.id == "unsubdivide" {
+                // Only a subdivided model can be un-subdivided.
+                s.run(false, &["subdivide levels=1".to_string()]).unwrap();
+            }
+            let model = s.model().unwrap().unwrap();
+            let mesh = model.mesh();
+            let face = |f: u32| -> Vec<u32> {
+                mesh.face_halfedges(FaceId(f)).map(|h| h.edge().0).collect()
+            };
             let (mode, chosen) = match a.need {
+                // Two opposite edges of one face, to connect across it.
+                Need::Edges(2) => {
+                    let rim = face(all.first().copied().unwrap());
+                    (Mode::Edge, Chosen::one(Kind::Edge, [rim[0], rim[2]]))
+                }
+                // A cut needs a path that closes: the rim of a face.
+                Need::Edges(_) if a.id == "edge-split" => {
+                    (Mode::Edge, Chosen::one(Kind::Edge, face(all.first().copied().unwrap())))
+                }
                 Need::Nothing | Need::Some => continue,
                 Need::Model => (Mode::Object, first(6)),
                 Need::Faces(2) => (Mode::Face, Chosen::one(Kind::Face, tops)),
@@ -1019,7 +1219,11 @@ mod tests {
             };
             let model = s.model().unwrap().unwrap();
             let Some(r) = recipe(a.id, &model, &chosen, mode).unwrap() else {
-                assert!(["loop", "all", "invert"].contains(&a.id), "{} does nothing", a.id);
+                assert!(
+                    ["loop", "all", "invert", "target-weld"].contains(&a.id),
+                    "{} does nothing",
+                    a.id
+                );
                 continue;
             };
             let lines = (r.make)(r.number.map_or(0., |n| n.2));

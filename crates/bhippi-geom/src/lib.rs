@@ -8,6 +8,7 @@ pub mod boolean;
 pub mod check;
 pub mod command;
 pub mod curve;
+pub mod edges;
 pub mod edit;
 pub mod history;
 pub mod mesh;
@@ -18,7 +19,10 @@ pub mod primitive;
 pub mod rig;
 pub mod text;
 
-pub use command::{COMMANDS, Call, Change, Command, CommandError, Kind, Param, Spec, Value};
+pub use command::{
+    COMMANDS, Call, Change, Command, CommandError, EDGE_COMMANDS, EdgeTool, Kind, Param, Spec,
+    Value,
+};
 pub use history::{History, mesh_hash};
 pub use mesh::{EdgeId, FaceId, HalfEdgeId, KernelError, Mesh, VertexId};
 pub use polys::Polys;
