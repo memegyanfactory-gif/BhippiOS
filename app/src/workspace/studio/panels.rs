@@ -105,6 +105,24 @@ impl StudioView {
                         .child(self.layers(theme, cx)),
                 )
             })
+            .when(!wide && !self.paint && self.stack_floating(), |d| {
+                // Without the side panel the Modifiers panel floats at the
+                // right (G4.26).
+                d.child(
+                    own_presses(
+                        card(theme)
+                            .id("stack-float")
+                            .w(px(256.))
+                            .max_h(px(460.))
+                            .overflow_y_scroll()
+                            .pt(px(SPACE_XS))
+                            .child(self.modifiers_panel(theme, cx)),
+                    )
+                    .absolute()
+                    .right(px(SPACE_SM))
+                    .top(px(SPACE_SM * 2. + BAR)),
+                )
+            })
             .when(self.rig_open && !self.paint, |d| {
                 let top = if wide { SPACE_SM } else { SPACE_SM * 2. + BAR };
                 d.child(
@@ -342,6 +360,13 @@ impl StudioView {
                 .tooltip(tooltip("Skeleton and vertex weights"))
                 .on_click(cx.listener(|this, _, _, cx| this.rig_action("rig-toggle", cx))),
         );
+        if !self.wide() {
+            column = column.child(
+                button("stack-toggle", Icon::Layers, self.stack_floating(), theme)
+                    .tooltip(tooltip("Modifiers"))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_stack_float(cx))),
+            );
+        }
         let clear = self.views[self.active].is_clear();
         column.child(div().w(px(18.)).h(px(1.)).my(px(3.)).bg(theme.border)).child(
             button("through", Icon::SeeThrough, self.goes_through(self.active), theme)

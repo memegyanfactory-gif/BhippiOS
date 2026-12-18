@@ -468,7 +468,9 @@ impl StudioView {
                 .background_spawn(async move {
                     let mut renderer = renderer.lock().unwrap_or_else(|e| e.into_inner());
                     let mut frame = match &result {
-                        Some(r) => model.draw_over(&mut renderer, r, &shape, &camera, &marks, &style),
+                        Some(r) => {
+                            model.draw_over(&mut renderer, r, &shape, &camera, &marks, &style)
+                        }
                         None => model.draw(&mut renderer, &shape, &camera, &marks, &style),
                     };
                     let pixels = std::mem::take(&mut frame.bgra);

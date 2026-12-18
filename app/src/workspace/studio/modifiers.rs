@@ -11,11 +11,11 @@
 //! in lines, and clicks pick the cage.
 
 use bhippi_game::studio::Preview;
+use bhippi_game::studio::geom::Command;
 use bhippi_game::studio::geom::boolean::BoolOp;
 use bhippi_game::studio::geom::modifier::{Layer, Modifier};
 use bhippi_game::studio::geom::ops::Axis;
 use bhippi_game::studio::geom::stack_ops::StackOp;
-use bhippi_game::studio::geom::Command;
 
 use super::*;
 
@@ -42,6 +42,8 @@ pub(super) struct StackUi {
     /// The other models of the project, read when a menu needs them.
     others: Vec<String>,
     joining: bool,
+    /// The panel floats over a narrow editor (no side panel there).
+    floating: bool,
 }
 
 impl Default for StackUi {
@@ -58,6 +60,7 @@ impl Default for StackUi {
             last: None,
             others: Vec::new(),
             joining: false,
+            floating: false,
         }
     }
 }
@@ -66,7 +69,7 @@ impl StackUi {
     /// Another asset, or edits that do not fit any more: only the result
     /// switch stays.
     pub(super) fn reset(&mut self) {
-        *self = Self { show: self.show, ..Self::default() };
+        *self = Self { show: self.show, floating: self.floating, ..Self::default() };
     }
 }
 
@@ -311,10 +314,8 @@ impl StudioView {
     /// The project's other models, read from the folder now.
     fn other_models(&mut self) -> &[String] {
         let own = self.studio.as_ref().map(|s| s.name().to_string());
-        self.stack.others = studio::assets(&self.root)
-            .into_iter()
-            .filter(|n| Some(n) != own.as_ref())
-            .collect();
+        self.stack.others =
+            studio::assets(&self.root).into_iter().filter(|n| Some(n) != own.as_ref()).collect();
         &self.stack.others
     }
 
@@ -455,10 +456,20 @@ impl StudioView {
         }
     }
 
+    pub(super) fn stack_floating(&self) -> bool {
+        self.stack.floating
+    }
+
+    pub(super) fn toggle_stack_float(&mut self, cx: &mut Context<Self>) {
+        self.stack.floating = !self.stack.floating;
+        cx.notify();
+    }
+
     /// The smoke run's look at the panel (`BHIPPI_STUDIO_DEMO=modifiers`):
     /// the first modifier's values open, in Object mode.
     pub(super) fn demo_modifiers(&mut self, cx: &mut Context<Self>) {
         self.stack.open = Some(1);
+        self.stack.floating = true;
         self.set_kind(Mode::Object, cx);
         cx.notify();
     }
@@ -489,7 +500,14 @@ impl StudioView {
                         cx.notify();
                     })),
             )
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_1()
+                    .pl(px(SPACE_XS))
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .when(self.stack.floating, |d| d.child("Modifiers")),
+            )
             .child(
                 button("stack-add", Icon::Plus, self.stack.adding, theme)
                     .size(px(24.))
@@ -563,12 +581,11 @@ impl StudioView {
                     cx.notify();
                 })),
             )
-            .child(
-                icon(glyph(&layer.modifier))
-                    .flex_none()
-                    .size(px(14.))
-                    .text_color(if failing { theme.danger } else { theme.text_muted }),
-            )
+            .child(icon(glyph(&layer.modifier)).flex_none().size(px(14.)).text_color(if failing {
+                theme.danger
+            } else {
+                theme.text_muted
+            }))
             .child(
                 div()
                     .flex_1()
@@ -596,8 +613,12 @@ impl StudioView {
                     .when(at == 0, |b| b.opacity(0.36))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if at > 0 {
-                            this.stack.open = this.stack.open.map(|o| if o == at { at - 1 } else { o });
-                            this.stack_lines(vec![format!("modifier_move from={at} to={}", at - 1)], cx);
+                            this.stack.open =
+                                this.stack.open.map(|o| if o == at { at - 1 } else { o });
+                            this.stack_lines(
+                                vec![format!("modifier_move from={at} to={}", at - 1)],
+                                cx,
+                            );
                         }
                     })),
             )
@@ -606,8 +627,12 @@ impl StudioView {
                     .when(at + 1 == count, |b| b.opacity(0.36))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if at + 1 < count {
-                            this.stack.open = this.stack.open.map(|o| if o == at { at + 1 } else { o });
-                            this.stack_lines(vec![format!("modifier_move from={at} to={}", at + 1)], cx);
+                            this.stack.open =
+                                this.stack.open.map(|o| if o == at { at + 1 } else { o });
+                            this.stack_lines(
+                                vec![format!("modifier_move from={at} to={}", at + 1)],
+                                cx,
+                            );
                         }
                     })),
             )
@@ -620,13 +645,12 @@ impl StudioView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.stack_apply(at, cx))),
             )
-            .child(
-                small(format!("stack-remove-{at}"), Icon::Trash, false, "Remove it")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.stack.open = None;
-                        this.stack_lines(vec![format!("modifier_remove at={at}")], cx);
-                    })),
-            );
+            .child(small(format!("stack-remove-{at}"), Icon::Trash, false, "Remove it").on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.stack.open = None;
+                    this.stack_lines(vec![format!("modifier_remove at={at}")], cx);
+                }),
+            ));
         let mut card = card(theme)
             .p(px(SPACE_XS))
             .flex()
@@ -671,13 +695,14 @@ impl StudioView {
                 if let Modifier::Mirror { axis, .. } | Modifier::Screw { axis, .. } = &mut next {
                     *axis = k;
                 }
-                pills = pills.child(
-                    pill(format!("stack-axis-{at}-{name}"), name, axis == k, theme)
-                        .tooltip(tooltip(format!("Axis {name}")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.stack_word(at, next.clone(), cx)
-                        })),
-                );
+                pills =
+                    pills.child(
+                        pill(format!("stack-axis-{at}-{name}"), name, axis == k, theme)
+                            .tooltip(tooltip(format!("Axis {name}")))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.stack_word(at, next.clone(), cx)
+                            })),
+                    );
             }
             rows = rows.child(value_row(label("Axis"), pills));
         }
@@ -690,12 +715,17 @@ impl StudioView {
             ] {
                 let next = Modifier::Boolean { op: k, object: object.clone() };
                 pills = pills.child(
-                    button(SharedString::from(format!("stack-op-{at}-{k:?}")), glyph, *op == k, theme)
-                        .size(px(22.))
-                        .tooltip(tooltip(tip))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.stack_word(at, next.clone(), cx)
-                        })),
+                    button(
+                        SharedString::from(format!("stack-op-{at}-{k:?}")),
+                        glyph,
+                        *op == k,
+                        theme,
+                    )
+                    .size(px(22.))
+                    .tooltip(tooltip(tip))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.stack_word(at, next.clone(), cx)),
+                    ),
                 );
             }
             rows = rows.child(value_row(label("Operation"), pills));
@@ -726,7 +756,11 @@ impl StudioView {
                 .child(icon(Icon::ChevronRight).size(px(12.)).text_color(theme.text_muted))
                 .tooltip(tooltip("The other model: click for the next one"))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let list = if others.is_empty() { this.other_models().to_vec() } else { others.clone() };
+                    let list = if others.is_empty() {
+                        this.other_models().to_vec()
+                    } else {
+                        others.clone()
+                    };
                     let now = m2.object().unwrap_or_default().to_string();
                     let Some(next) = list
                         .iter()
@@ -737,7 +771,9 @@ impl StudioView {
                         return this.say("There is no other model", cx);
                     };
                     let mut m = m2.clone();
-                    if let Modifier::Boolean { object, .. } | Modifier::Shrinkwrap { object, .. } = &mut m {
+                    if let Modifier::Boolean { object, .. } | Modifier::Shrinkwrap { object, .. } =
+                        &mut m
+                    {
                         *object = next;
                     }
                     this.stack_word(at, m, cx);
@@ -774,9 +810,9 @@ impl StudioView {
                     }),
                 );
             let step = |id: String, glyph, sign: f64, cx: &mut Context<Self>| {
-                button(SharedString::from(id), glyph, false, theme)
-                    .size(px(22.))
-                    .on_click(cx.listener(move |this, _, _, cx| this.stack_step(at, field, sign, cx)))
+                button(SharedString::from(id), glyph, false, theme).size(px(22.)).on_click(
+                    cx.listener(move |this, _, _, cx| this.stack_step(at, field, sign, cx)),
+                )
             };
             rows = rows.child(value_row(
                 label(n.label),
@@ -810,7 +846,8 @@ impl StudioView {
             _ => (self.facts.result_faces, self.facts.stack_problem.clone()),
         };
         let mut out = div().px(px(SPACE_XS)).pt(px(2.)).flex().flex_col().gap(px(SPACE_XS));
-        let working = self.stack.draft.is_some() && (self.stack.working || self.stack.preview.is_none());
+        let working =
+            self.stack.draft.is_some() && (self.stack.working || self.stack.preview.is_none());
         out = out.child(fact(
             "Faces after",
             if working {
@@ -828,7 +865,9 @@ impl StudioView {
                     .gap(px(SPACE_XS))
                     .text_size(px(TEXT_META))
                     .text_color(theme.danger)
-                    .child(icon(Icon::AlertCircle).flex_none().size(px(13.)).text_color(theme.danger))
+                    .child(
+                        icon(Icon::AlertCircle).flex_none().size(px(13.)).text_color(theme.danger),
+                    )
                     .child(div().flex_1().min_w_0().child(p)),
             );
         }
@@ -888,8 +927,14 @@ impl StudioView {
             for name in &self.stack.others {
                 let n = name.clone();
                 list = list.child(
-                    menu_row(SharedString::from(format!("join-{name}")), Icon::Cube, name, false, theme)
-                        .on_click(cx.listener(move |this, _, _, cx| this.join(n.clone(), cx))),
+                    menu_row(
+                        SharedString::from(format!("join-{name}")),
+                        Icon::Cube,
+                        name,
+                        false,
+                        theme,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.join(n.clone(), cx))),
                 );
             }
             group = group.child(list);
