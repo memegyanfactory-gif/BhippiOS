@@ -329,11 +329,10 @@ pub fn child_brief(parent_name: &str, by_agent: bool, brief: &str, branch: Optio
         "# Sub-chat brief from {parent_name}\n\n\
          You are a sub-chat started by {asker}. Work on your own until the brief is done; ask \
          the user only if you are truly blocked. {place}\n\n\
-         End with a short report: **Done** (what you did), **Files** (what you changed), \
-         **Checks** (what you ran and whether it passed), **Left** (anything unfinished or \
-         risky). It is passed back to {parent_name}.\n\n\
+         {report} It is passed back to {parent_name}.\n\n\
          ## Brief\n\n{}",
-        brief.trim()
+        brief.trim(),
+        report = crate::report::instructions(),
     )
 }
 
@@ -345,6 +344,9 @@ pub struct SubChatResult {
     pub ok: bool,
     /// Its latest reply.
     pub reply: Option<String>,
+    /// What code found wrong with its report (harness H3.2): missing
+    /// parts, a commit that does not exist. Empty when in order.
+    pub notes: Vec<String>,
 }
 
 /// The message a parent's agent gets with its sub-chats' results.
@@ -363,6 +365,9 @@ pub fn results_message(results: &[SubChatResult]) -> String {
             None => out.push_str("(no reply)"),
         }
         out.push('\n');
+        if !result.notes.is_empty() {
+            out.push_str(&format!("\nResult check: {}.\n", result.notes.join("; ")));
+        }
     }
     out
 }
@@ -537,9 +542,18 @@ mod tests {
                 name: "Venus".into(),
                 ok: true,
                 reply: Some("Did it.".into()),
+                notes: vec!["report lacks Commit".into()],
             },
-            SubChatResult { id: "2".into(), name: "Mars".into(), ok: false, reply: None },
+            SubChatResult {
+                id: "2".into(),
+                name: "Mars".into(),
+                ok: false,
+                reply: None,
+                notes: Vec::new(),
+            },
         ]);
+        assert!(message.contains("Did it.\n\nResult check: report lacks Commit.\n"));
+        assert!(brief.contains("**Branch**") && brief.contains("**Not done**"));
         assert!(message.starts_with("[Bhippi] Results from your sub-chats"));
         assert!(message.contains("## Venus finished [chat id 1]\n\nDid it."));
         assert!(message.contains("## Mars stopped with an error [chat id 2]\n\n(no reply)"));

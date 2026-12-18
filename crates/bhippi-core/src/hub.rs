@@ -284,6 +284,35 @@ impl ChatHub {
     }
 
     /// Where and how the chat runs: its folder and saved settings.
+    /// Checks merging the sub-chat `child_id`'s worktree branch into the
+    /// folder of `chat_id` (harness H3.3): commits, files and every conflict
+    /// per file, changing nothing; with `apply`, merges when that is clean.
+    /// Runs git; call off the UI thread.
+    pub fn merge_subchat(
+        &self,
+        chat_id: &str,
+        child_id: &str,
+        apply: bool,
+    ) -> Result<bhippi_git::merge::MergeCheck, HubError> {
+        let chat = self.chat(chat_id)?;
+        let child = self.chat(child_id)?;
+        let branch = child.branch.clone().ok_or_else(|| {
+            HubError::Invalid(format!(
+                "{} shares your folder (no branch of its own): nothing to merge",
+                child.planet_name
+            ))
+        })?;
+        let project = self.project(&chat.project_id)?;
+        let cwd = chat_cwd(&self.inner.store, &chat.id, &project)
+            .map_err(|e| HubError::Invalid(e.to_string()))?;
+        let result = if apply {
+            bhippi_git::merge::merge_branch(&cwd, &branch)
+        } else {
+            bhippi_git::merge::check_merge(&cwd, &branch)
+        };
+        result.map_err(|e| HubError::Invalid(e.to_string()))
+    }
+
     fn target_of(&self, chat: &Chat) -> Result<ChatTarget, HubError> {
         if chat.archived {
             return Err(HubError::Invalid(format!("{} is archived", chat.planet_name)));
@@ -871,7 +900,17 @@ impl ChatHub {
                 chat_name: source.planet_name.clone(),
             },
         );
-        self.send(&chat.id, brief)?;
+        // The new chat goes on with the same task and its working notes.
+        let notes = {
+            let store = lock(&self.inner.store);
+            crate::notes::inherit(&store, &chat.id, &source.id);
+            crate::notes::existing(&store, &chat.id)
+        };
+        let brief = match notes {
+            Some(file) => format!("{brief}\n\n{}", crate::notes::line(&file)),
+            None => brief.to_string(),
+        };
+        self.send(&chat.id, &brief)?;
         Ok(HandoffOutcome { handoff, chat })
     }
 

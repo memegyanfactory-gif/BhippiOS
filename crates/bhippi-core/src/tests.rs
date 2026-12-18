@@ -4037,3 +4037,39 @@ fn mid_turn_pick_changes_terminal_and_next_turn_but_not_the_running_account() {
     assert!(h.core.running_account(id).is_none());
     assert_eq!(lock(&h.starts)[0].env, profile_env("A"));
 }
+
+/// Harness H3.2: a sub-chat whose report is half there is asked once for
+/// the rest; its result reaches the parent after the answer, with a note on
+/// what is still missing.
+#[test]
+fn a_half_report_is_asked_for_once_before_the_parent_gets_it() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    let hub = h.core.hub();
+    let parent = h.target.chat_id.clone();
+    let child = hub
+        .spawn_subchat(subchat(&parent, "Do it.\n**Built**: the parser\n**Tests**: none run", true))
+        .unwrap();
+    wait_stored(&h.store, &parent, |events| results_sent(events) == 1 && replied(events));
+    let asks = lock(&received).iter().filter(|t| t.starts_with(report::ASK_TAG)).count();
+    assert_eq!(asks, 1, "asked once");
+    let child_events = lock(&h.store).list_events(&child.id).unwrap();
+    let cards = lock(&h.store)
+        .list_events(&parent)
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, AgentEvent::SubChatReport { .. }))
+        .count();
+    assert_eq!(cards, 1, "one card, after the answer: {child_events:#?}");
+    let events = lock(&h.store).list_events(&parent).unwrap();
+    let delivered = events
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::UserMessage { text, .. } if text.starts_with("[Bhippi]") => Some(text),
+            _ => None,
+        })
+        .unwrap();
+    assert!(delivered.contains("Hello, [Result check]"), "{delivered}");
+    assert!(delivered.contains("Result check: report lacks"), "{delivered}");
+}

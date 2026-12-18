@@ -177,6 +177,12 @@ pub trait ChatOps: Send + Sync {
     ) -> Result<(Vec<ChatInfo>, bool), String>;
     /// The parent's agent has read this sub-chat's latest result.
     fn collect(&self, chat_id: &str);
+    /// Merging the sub-chat `child`'s branch into `me`'s folder: a dry run
+    /// listing conflicts per file, or with `apply` the merge when clean.
+    fn merge(&self, me: &str, child: &str, apply: bool) -> Result<String, String> {
+        let _ = (me, child, apply);
+        Err("Merging is not available here.".into())
+    }
     /// The spending of the tree `chat_id` belongs to against its budget.
     fn tree_budget(&self, chat_id: &str) -> Budget;
     /// Runs a conversation command on a chat (`clear`, `compact`,
@@ -526,8 +532,8 @@ impl ChatTools {
             ));
             tools.push(tool(
                 "subchat_result",
-                "A sub-chat's latest reply.",
-                json!({ "chat": subchat_arg() }),
+                "A sub-chat's latest reply. merge: check (conflicts per file) or apply.",
+                json!({ "chat": subchat_arg(), "merge": { "type": "string", "enum": ["check", "apply"] } }),
                 &["chat"],
             ));
         }
@@ -624,6 +630,16 @@ impl ChatTools {
             },
             "subchat_result" => {
                 let chat = self.ops.own_chat(me, &required(args, "chat", name)?)?;
+                match text_arg(args, "merge").as_deref() {
+                    Some("check") => return self.ops.merge(me, &chat.id, false),
+                    Some("apply") => return self.ops.merge(me, &chat.id, true),
+                    Some(other) => {
+                        return Err(format!(
+                            "merge must be \"check\" or \"apply\", not \"{other}\"."
+                        ));
+                    }
+                    None => {}
+                }
                 let (chat, reply) = self.ops.result(&chat.id)?;
                 if bhippi_core::is_settled(chat.status) {
                     self.ops.collect(&chat.id);
@@ -1520,6 +1536,17 @@ impl ChatOps for CoreChatOps {
                 Err(format!("Unknown command \"{other}\". Use clear, compact, rewind or export."))
             }
         }
+    }
+
+    fn merge(&self, me: &str, child: &str, apply: bool) -> Result<String, String> {
+        let check = self.hub.merge_subchat(me, child, apply).map_err(|e| e.to_string())?;
+        let mut out = check.report();
+        if apply && check.clean() && check.commits > 0 {
+            out.push_str(" Merged.");
+        } else if apply && !check.clean() {
+            out.push_str(" Not merged: resolve the conflicts on its branch first.");
+        }
+        Ok(out)
     }
 
     fn result(&self, chat: &str) -> Result<(ChatInfo, Option<String>), String> {

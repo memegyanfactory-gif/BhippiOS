@@ -44,6 +44,16 @@ pub enum TranscriptItem {
     /// "Stopped: you moved the mouse": the user took the PC back from this
     /// chat's computer use (with Allow again).
     ComputerStopped(ComputerStop),
+    /// What Bhippi checked of a turn's claims by code (harness plan H2): a
+    /// small pass/fail pill that opens into one row per check.
+    Landing(Landing),
+}
+
+/// A turn's landing check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    pub ok: bool,
+    pub checks: Vec<bhippi_protocol::LandingItem>,
 }
 
 /// One "Stopped: …" notice.
@@ -1006,6 +1016,12 @@ impl Transcript {
                     subchat: true,
                 }),
             )),
+            AgentEvent::LandingCheck { ok, checks } => {
+                Some(self.push(
+                    None,
+                    TranscriptItem::Landing(Landing { ok: *ok, checks: checks.clone() }),
+                ))
+            }
             AgentEvent::PeerEditing { chat_id, chat_name, path } => Some(self.push(
                 None,
                 TranscriptItem::PeerEditing(PeerEditing {
@@ -1321,7 +1337,8 @@ impl Transcript {
                 | TranscriptItem::Handoff(_)
                 | TranscriptItem::HandoffReport(_)
                 | TranscriptItem::PeerEditing(_)
-                | TranscriptItem::ComputerStopped(_) => continue,
+                | TranscriptItem::ComputerStopped(_)
+                | TranscriptItem::Landing(_) => continue,
             };
             self.index.insert(key, ix);
         }

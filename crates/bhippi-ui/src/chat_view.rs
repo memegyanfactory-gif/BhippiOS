@@ -13,6 +13,7 @@ mod file_cards;
 pub use file_cards::file_icon;
 mod image_demo;
 mod image_thumbs;
+mod landing;
 mod limits_popover;
 mod media;
 pub mod message_actions;
@@ -225,6 +226,9 @@ pub enum ChatDemo {
     PlanLive,
     /// The QA button's second pass running after a first that fixed something.
     Qa,
+    /// A failed landing check opened, Bhippi's follow-up and the passing
+    /// check after it (smoke `chat-landing`).
+    Landing,
     /// A Codex turn whose commands were asked about: answered once, always
     /// and by Bypass permissions, and one still waiting (smoke
     /// `chat-permissions`).
@@ -1534,6 +1538,7 @@ impl ChatView {
             }
             ChatDemo::PlanLive => events.extend(demo::plan_live_turn(now)),
             ChatDemo::Qa => events.extend(demo::qa_turns(now)),
+            ChatDemo::Landing => events.extend(demo::landing_turns(now)),
             ChatDemo::MessageActions
             | ChatDemo::RewindMenu
             | ChatDemo::RewindConfirm
@@ -1622,6 +1627,21 @@ impl ChatView {
             // Answered the ways a user answers (the third by Bypass).
             self.transcript.resolve_approval("p-1", ApprovalDecision::AllowOnce);
             self.transcript.resolve_approval("p-2", ApprovalDecision::AllowAlways);
+            self.rows.clear();
+            self.item_rows.clear();
+            self.rebuild_rows(0);
+            self.list_state.reset(self.rows.len());
+        }
+        if demo == ChatDemo::Landing {
+            // The failed check opened to its rows.
+            if let Some(ix) = self
+                .transcript
+                .items()
+                .iter()
+                .position(|i| matches!(i, TranscriptItem::Landing(l) if !l.ok))
+            {
+                self.expanded.insert(format!("landing-{ix}"));
+            }
             self.rows.clear();
             self.item_rows.clear();
             self.rebuild_rows(0);
@@ -3149,6 +3169,13 @@ impl ChatView {
             let row = self.column_row(chip, top, last_row);
             return self.appear(ix, 0, row, cx);
         }
+        // Bhippi's follow-up after a failed landing check: a compact chip.
+        if let TranscriptItem::User(message) = item
+            && let Some(chip) = landing::follow_up_chip(&message.text, &theme)
+        {
+            let row = self.column_row(chip, top, last_row);
+            return self.appear(ix, 0, row, cx);
+        }
         // A message another chat sent: who it is from, then what it said.
         if let TranscriptItem::User(message) = item
             && let Some(relayed) = bhippi_protocol::parse_relayed(&message.text)
@@ -3397,6 +3424,10 @@ impl ChatView {
             }
             TranscriptItem::ComputerStopped(stop) => {
                 computer_stopped(stop, ix, &theme, cx).into_any_element()
+            }
+            TranscriptItem::Landing(check) => {
+                let check = check.clone();
+                self.render_landing(&check, ix, &theme, cx)
             }
         };
         // The find bar's current match is marked.

@@ -695,8 +695,17 @@ pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: String, c
         if chat.archived || store.is_hidden_project(&chat.project_id).unwrap_or(true) {
             return;
         }
-        let Ok(events) = store.list_events(&chat_id) else { return };
-        let facts = facts(last_turn(&events));
+        let Ok(timed) = store.list_events_timed(&chat_id) else { return };
+        let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
+        let turn = last_turn(&events);
+        let facts = facts(turn);
+        // A long turn that edited files makes this a long task: it gets
+        // working notes (harness H3.1).
+        let start = events.len() - turn.len();
+        let took_ms = times.last().zip(times.get(start)).map_or(0, |(end, begin)| end - begin);
+        if !facts.edited.is_empty() && took_ms >= crate::notes::LONG_TURN_SECS * 1000 {
+            crate::notes::ensure(&store, &chat_id);
+        }
         let mode = CargoCheck::parse(store.get_setting(CARGO_CHECK_KEY).ok().flatten().as_deref());
         (facts, mode, on(FOLLOW_UP_KEY))
     };
