@@ -45,6 +45,8 @@ pub fn modelling([x, y, z]: V3) -> V3 {
 pub struct Model {
     asset: Arc<Asset>,
     pub geometry: Geometry,
+    /// What the modifier stack makes of it (G4.26), when it has any on.
+    pub result: Option<Arc<Geometry>>,
 }
 
 impl Model {
@@ -64,6 +66,38 @@ impl Model {
     ) -> Frame {
         let set = self.asset.set().map(|s| s.1);
         renderer.draw(&self.geometry, shape, set, camera, marks, style)
+    }
+
+    /// Draws `result` shaded with this model's cage over it as lines. What
+    /// the frame says is at each pixel is the cage's, so the cage is what
+    /// a click picks.
+    pub fn draw_over(
+        &self,
+        renderer: &mut Renderer,
+        result: &Geometry,
+        shape: &Shape,
+        camera: &Camera,
+        marks: &Marks,
+        style: &Style,
+    ) -> Frame {
+        let plain = Style { edges: false, dots: false, ..style.clone() };
+        let under = renderer.draw(result, &result.rest, None, camera, &Marks::default(), &plain);
+        let lines = |back: f32| Style {
+            shading: Shading::Wire,
+            background: [back; 3],
+            grid: None,
+            ..style.clone()
+        };
+        let white = self.draw(renderer, shape, camera, marks, &lines(1.0)).bgra;
+        let mut frame = self.draw(renderer, shape, camera, marks, &lines(0.0));
+        // The lines are drawn over their backdrop: on black they give what
+        // they add, and white minus black is how much of the backdrop
+        // still shows through.
+        for ((out, w), u) in frame.bgra.iter_mut().zip(&white).zip(&under.bgra) {
+            let through = f32::from(w.saturating_sub(*out)) / 255.0;
+            *out = (f32::from(*out) + f32::from(*u) * through).round().min(255.0) as u8;
+        }
+        frame
     }
 
     /// The lines an inserted loop through an edge would add.
@@ -116,6 +150,12 @@ pub struct Facts {
     pub baked: bool,
     /// Why the paint no longer fits ([`Studio::problems`] has the checks).
     pub problems: Vec<String>,
+    /// The modifier stack, top first (G4.26).
+    pub stack: Vec<geom::modifier::Layer>,
+    /// Faces after the stack, when it has any on and works.
+    pub result_faces: Option<usize>,
+    /// Why the stack does not work.
+    pub stack_problem: Option<String>,
 }
 
 /// When the two lists were written and how long they are.
@@ -311,7 +351,8 @@ impl Studio {
             return Ok(Some(m.clone()));
         }
         let geometry = Geometry::new(&asset.mesh, asset.set().map(|s| s.0));
-        let model = Arc::new(Model { asset, geometry });
+        let result = asset.result.as_ref().map(|m| Arc::new(Geometry::new(m, None)));
+        let model = Arc::new(Model { asset, geometry, result });
         *last = Some(model.clone());
         Ok(Some(model))
     }
@@ -346,6 +387,9 @@ impl Studio {
             faces: asset.mesh.face_count(),
             vertices: asset.mesh.vertex_count(),
             size_m: [0, 1, 2].map(|k| if some { hi[k] - lo[k] } else { 0.0 }),
+            stack: asset.history.mesh().modifiers.clone(),
+            result_faces: asset.result.as_ref().map(Mesh::face_count),
+            stack_problem: asset.stack_problem.clone(),
             ..Facts::default()
         };
         if let Some(paint) = &asset.paint {
@@ -365,6 +409,125 @@ impl Studio {
         Ok(facts)
     }
 
+    // ------------------------------------------------ the modifier stack
+
+    /// What a stack that is not written yet makes of the model: for values
+    /// being dragged. `None` when nothing in it is on; an error in words.
+    pub fn preview(&self, layers: &[geom::modifier::Layer]) -> Result<Preview, EngineError> {
+        let Some(asset) = self.asset()? else { return Ok(Preview::default()) };
+        let dir = self.place.path("").parent().map(Path::to_path_buf);
+        let (mesh, problem) =
+            crate::asset_tools::stack_result(dir.as_deref(), asset.history.mesh(), layers);
+        Ok(Preview {
+            faces: mesh.as_ref().map(Mesh::face_count),
+            geometry: mesh.map(|m| Arc::new(Geometry::new(&m, None))),
+            problem,
+        })
+    }
+
+    /// Makes modifier `at` part of the mesh. Boolean and shrinkwrap read
+    /// another model, which a list cannot, so their result is written
+    /// out whole.
+    pub fn apply_modifier(&self, at: usize) -> Result<(), EngineError> {
+        let asset = self.asset()?.ok_or_else(|| self.no_mesh())?;
+        let mesh = asset.history.mesh();
+        let layer = mesh.modifiers.get(at).ok_or_else(|| {
+            EngineError::new("missing_modifier", self.file(false), "There is no such modifier.")
+        })?;
+        if layer.modifier.object().is_none() {
+            return self.run(false, &[format!("modifier_apply at={at}")]);
+        }
+        let dir = self.place.path("").parent().map(Path::to_path_buf);
+        let objects = crate::asset_tools::stack_objects(
+            dir.as_deref(),
+            &[geom::modifier::Layer { modifier: layer.modifier.clone(), on: true }],
+        );
+        let out = layer.modifier.apply(mesh, &objects).map_err(|e| {
+            EngineError::new(e.code, self.file(false), e.message.clone())
+                .fix("Change the modifier's values, or the other model.")
+        })?;
+        let shape = geom::Command::Stack(geom::stack_ops::StackOp::SetShape(
+            geom::stack_ops::Part::of(&out),
+        ));
+        self.run(false, &[shape.to_string(), format!("modifier_remove at={at}")])
+    }
+
+    fn no_mesh(&self) -> EngineError {
+        EngineError::new("no_mesh", self.file(false), "There is no model yet.")
+    }
+
+    /// Moves faces into new model assets: the chosen ones (in view ids,
+    /// which are the list's), or with none chosen every loose part but the
+    /// first. Gives the new assets' names.
+    pub fn separate(&self, faces: &[u32]) -> Result<Vec<String>, EngineError> {
+        let asset = self.asset()?.ok_or_else(|| self.no_mesh())?;
+        let mesh = asset.history.mesh();
+        let all: Vec<geom::FaceId> = mesh.faces().collect();
+        let groups: Vec<Vec<geom::FaceId>> = if faces.is_empty() {
+            loose_parts(mesh).into_iter().skip(1).collect()
+        } else {
+            let chosen: Vec<geom::FaceId> =
+                all.iter().copied().filter(|f| faces.contains(&f.0)).collect();
+            if chosen.is_empty() { Vec::new() } else { vec![chosen] }
+        };
+        if groups.is_empty() {
+            return Err(EngineError::new(
+                "nothing_to_separate",
+                self.file(false),
+                "Choose faces to move out, or have more than one loose part.",
+            ));
+        }
+        let moving: std::collections::HashSet<u32> = groups.iter().flatten().map(|f| f.0).collect();
+        let rest: Vec<geom::FaceId> =
+            all.iter().copied().filter(|f| !moving.contains(&f.0)).collect();
+        if rest.is_empty() {
+            return Err(EngineError::new(
+                "nothing_left",
+                self.file(false),
+                "Separating every face would leave this model empty.",
+            )
+            .fix("Choose fewer faces."));
+        }
+        let mut taken = assets(&self.root);
+        let mut names = Vec::new();
+        for group in &groups {
+            let name = (1..)
+                .map(|i| {
+                    if i == 1 {
+                        format!("{}-part", self.name)
+                    } else {
+                        format!("{}-part-{i}", self.name)
+                    }
+                })
+                .find(|n| !taken.contains(n))
+                .expect("a free name");
+            let part = geom::stack_ops::Part::of_faces(mesh, group);
+            let line = geom::Command::Stack(geom::stack_ops::StackOp::AddPart(part)).to_string();
+            Studio::open(&self.root, &name)?.run(false, &[line])?;
+            taken.push(name.clone());
+            names.push(name);
+        }
+        let kept = geom::stack_ops::Part::of_faces(mesh, &rest);
+        let line = geom::Command::Stack(geom::stack_ops::StackOp::SetShape(kept)).to_string();
+        self.run(false, &[line])?;
+        Ok(names)
+    }
+
+    /// Brings another model asset's mesh (without its stack) into this one.
+    pub fn join(&self, other: &str) -> Result<(), EngineError> {
+        if other == self.name {
+            return Err(EngineError::new("bad_argument", other, "A model cannot join itself."));
+        }
+        let them = Studio::open(&self.root, other)?;
+        let asset =
+            them.asset()?.filter(|a| a.history.mesh().face_count() > 0).ok_or_else(|| {
+                EngineError::new("no_mesh", them.file(false), "That model has no faces.")
+            })?;
+        let part = geom::stack_ops::Part::of(asset.history.mesh());
+        let line = geom::Command::Stack(geom::stack_ops::StackOp::AddPart(part)).to_string();
+        self.run(false, &[line])
+    }
+
     /// Where a new solid a metre wide stands clear of the asset: in the
     /// middle of an empty one, else to its right.
     pub fn free_place(&self) -> Result<f32, EngineError> {
@@ -373,6 +536,48 @@ impl Studio {
         let right = xs.fold(f32::MIN, f32::max);
         Ok(if right == f32::MIN { 0.0 } else { ((right + 0.7) * 100.0).round() / 100.0 })
     }
+}
+
+/// A stack worked out before it is written.
+#[derive(Clone, Default)]
+pub struct Preview {
+    pub geometry: Option<Arc<Geometry>>,
+    pub faces: Option<usize>,
+    pub problem: Option<String>,
+}
+
+/// The faces of each part that touches no other, the first-made first.
+pub fn loose_parts(mesh: &Mesh) -> Vec<Vec<geom::FaceId>> {
+    let faces: Vec<geom::FaceId> = mesh.faces().collect();
+    let mut owner = vec![usize::MAX; mesh.vertex_slots()];
+    let mut parent: Vec<usize> = (0..faces.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for (i, &f) in faces.iter().enumerate() {
+        for v in mesh.face_vertices(f) {
+            match owner[v.index()] {
+                usize::MAX => owner[v.index()] = i,
+                j => {
+                    let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+                    parent[a.max(b)] = a.min(b);
+                }
+            }
+        }
+    }
+    let mut groups: Vec<(usize, Vec<geom::FaceId>)> = Vec::new();
+    for (i, &f) in faces.iter().enumerate() {
+        let r = root(&mut parent, i);
+        match groups.iter_mut().find(|(g, _)| *g == r) {
+            Some((_, list)) => list.push(f),
+            None => groups.push((r, vec![f])),
+        }
+    }
+    groups.into_iter().map(|(_, g)| g).collect()
 }
 
 /// What can be added, by name.
@@ -512,6 +717,102 @@ mod tests {
         s.run(false, &one("cube position=[0, 0, 0.5] size=1")).unwrap();
         assert!(s.run(false, &one("extrude faces=[99] distance=1")).is_err());
         assert_eq!(s.facts().unwrap().model_steps, 1);
+    }
+
+    /// G4.26: the modifier stack is saved with the model, replays after a
+    /// restart, shows its result while the cage stays what a click picks,
+    /// and is applied, separated and joined through the same lists.
+    #[test]
+    fn the_modifier_stack_is_saved_replayed_and_applied() {
+        use geom::modifier::{Layer, Modifier};
+        let d = dir("stack");
+        let s = Studio::open(&d.0, "block").unwrap();
+        s.add("cube").unwrap();
+        s.run(false, &one("modifier_subdivision at=0 levels=2")).unwrap();
+        s.run(false, &one("modifier_bevel at=1 width=0.05")).unwrap();
+        s.run(false, &one("modifier_switch at=1 on=0")).unwrap();
+        let facts = s.facts().unwrap();
+        assert_eq!(facts.faces, 6, "the cage is unchanged");
+        assert_eq!(facts.result_faces, Some(96));
+        assert_eq!(
+            facts.stack,
+            [
+                Layer { modifier: Modifier::Subdivision { levels: 2 }, on: true },
+                Layer { modifier: Modifier::Bevel { width: 0.05 }, on: false },
+            ]
+        );
+        // As after a restart: the list on disk gives the same stack.
+        let list = std::fs::read_to_string(d.0.join("assets/models/block.model.txt")).unwrap();
+        assert!(list.contains("modifier_subdivision at=0 levels=2"), "{list}");
+        let again = Studio::open(&d.0, "block").unwrap();
+        assert_eq!(again.facts().unwrap(), facts);
+        // The game gets the result.
+        let read = bhippi_formats::read(&d.0.join("assets/models/block.glb")).unwrap();
+        let tris: usize = read.meshes.iter().map(|m| m.indices.len() / 3).sum();
+        assert_eq!(tris, 192, "96 quads");
+
+        // Drawn: the result in the picture, the cage's faces under a click.
+        let model = again.model().unwrap().unwrap();
+        let result = model.result.clone().expect("a result");
+        let mut eye = Eye::new(Side::Persp);
+        eye.pitch = 89.0;
+        let size = [96.0, 96.0];
+        eye.frame(model.geometry.lo, model.geometry.hi, size);
+        let (camera, style) = (eye.camera(size), Style::default());
+        let shape = model.geometry.rest.clone();
+        let mut r = Renderer::default();
+        let over = model.draw_over(&mut r, &result, &shape, &camera, &Marks::default(), &style);
+        let cage = model.draw(&mut r, &shape, &camera, &Marks::default(), &style);
+        let top = cage.face_at(48.0, 48.0).expect("the top");
+        assert_eq!(over.face_at(48.0, 48.0), Some(top));
+        assert!(model.mesh().faces().any(|f| f.0 == top));
+        assert_ne!(over.bgra, cage.bgra, "the picture shows the rounded result");
+
+        // A value being dragged: worked out, not written.
+        let draft = [Layer { modifier: Modifier::Subdivision { levels: 1 }, on: true }];
+        assert_eq!(again.preview(&draft).unwrap().faces, Some(24));
+        let bad = [Layer { modifier: Modifier::Decimate { ratio: 0.0 }, on: true }];
+        assert!(again.preview(&bad).unwrap().problem.is_some());
+        assert_eq!(again.facts().unwrap().model_steps, 4);
+
+        // Apply the subdivision: the cage takes it, the bevel stays.
+        again.apply_modifier(0).unwrap();
+        let facts = again.facts().unwrap();
+        assert_eq!((facts.faces, facts.stack.len()), (96, 1));
+        assert_eq!(facts.result_faces, None, "the bevel left is off");
+
+        // A boolean reads another model; applying writes its result whole.
+        let other = Studio::open(&d.0, "other").unwrap();
+        other.run(false, &one("box position=[0.5, 0, 0.5] size=[1, 1, 1]")).unwrap();
+        let s = Studio::open(&d.0, "solid").unwrap();
+        s.run(false, &one("box position=[0, 0, 0.5] size=[1, 1, 1]")).unwrap();
+        s.run(false, &one("modifier_boolean at=0 op=union object=other")).unwrap();
+        let facts = s.facts().unwrap();
+        assert!(facts.stack_problem.is_none(), "{:?}", facts.stack_problem);
+        assert!(facts.result_faces.is_some());
+        s.apply_modifier(0).unwrap();
+        let mesh = s.model().unwrap().unwrap().mesh().clone();
+        assert!((mesh.volume() - 1.5).abs() < 0.01, "{}", mesh.volume());
+        assert!(s.facts().unwrap().stack.is_empty());
+        let list = std::fs::read_to_string(d.0.join("assets/models/solid.model.txt")).unwrap();
+        assert!(list.contains("set_shape"), "{list}");
+
+        // Join brings the other model in; separate takes loose parts out.
+        let s = Studio::open(&d.0, "pair").unwrap();
+        s.run(false, &one("box position=[-2, 0, 0.5] size=[1, 1, 1]")).unwrap();
+        s.join("other").unwrap();
+        assert_eq!(s.facts().unwrap().faces, 12);
+        assert_eq!(s.join("pair").unwrap_err().code, "bad_argument");
+        let names = s.separate(&[]).unwrap();
+        assert_eq!(names, ["pair-part"]);
+        assert_eq!(s.facts().unwrap().faces, 6);
+        assert_eq!(Studio::open(&d.0, "pair-part").unwrap().facts().unwrap().faces, 6);
+        assert_eq!(s.separate(&[]).unwrap_err().code, "nothing_to_separate");
+        // Chosen faces go too, and the rest stays.
+        let top: Vec<u32> =
+            s.model().unwrap().unwrap().mesh().faces().take(1).map(|f| f.0).collect();
+        assert_eq!(s.separate(&top).unwrap(), ["pair-part-2"]);
+        assert_eq!(s.facts().unwrap().faces, 5);
     }
 
     /// Each solid is about a metre, sound, and beside what is there.
