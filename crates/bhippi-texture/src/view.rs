@@ -307,6 +307,19 @@ impl Geometry {
     }
 
     /// The points with drags applied, one after the other.
+    /// The rest shape with every live vertex put where `place` says
+    /// (a posed rig's skin), normals made again.
+    pub fn placed(&self, place: impl Fn(u32, V3) -> V3) -> Arc<Shape> {
+        let mut out = (*self.rest).clone();
+        for &v in &self.vertices {
+            if let Some(p) = out.pos.get_mut(v as usize) {
+                *p = place(v, *p);
+            }
+        }
+        self.smooth(&mut out);
+        Arc::new(out)
+    }
+
     pub fn shape(&self, drags: &[Deform]) -> Arc<Shape> {
         if drags.is_empty() {
             return self.rest.clone();

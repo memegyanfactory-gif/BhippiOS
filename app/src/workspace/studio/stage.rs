@@ -297,12 +297,12 @@ impl StudioView {
         self.rects().into_iter().find(|(_, r)| r.contains(&p))
     }
 
-    fn rect_of(&self, view: usize) -> Option<Bounds<Pixels>> {
+    pub(super) fn rect_of(&self, view: usize) -> Option<Bounds<Pixels>> {
         self.rects().into_iter().find(|(i, _)| *i == view).map(|r| r.1)
     }
 
     /// The camera of a view as it is now, in window pixels.
-    fn camera(&self, view: usize) -> Option<(Camera, Bounds<Pixels>)> {
+    pub(super) fn camera(&self, view: usize) -> Option<(Camera, Bounds<Pixels>)> {
         let rect = self.rect_of(view)?;
         let size = [f32::from(rect.size.width), f32::from(rect.size.height)];
         Some((self.views[view].eye.camera(size), rect))
@@ -542,10 +542,14 @@ impl StudioView {
             let slots = model.geometry.slots();
             if self.rig_open {
                 let mesh = model.mesh();
-                let rig = &mesh.rig;
+                let shown = self.shown_rig().expect("a model");
+                let rig: &geom::rig::Rig = &shown;
                 let up = |[x, y, z]: [f32; 3]| [x, z, -y];
-                for (i, b) in rig.bones().iter().enumerate() {
-                    marks.bones.push(([up(b.head), up(b.tail)], i == self.bone_index));
+                // Bones stand as posed (FK, IK, constraints); at rest when unposed.
+                let posed = rig.posed();
+                for i in 0..rig.bones().len() {
+                    let ends = [up(posed.head[i]), up(posed.tail(rig.bones(), i))];
+                    marks.bones.push((ends, i == self.bone_index));
                 }
                 if mesh.vertices().any(|v| rig.weights(v).is_some_and(|r| !r.is_empty())) {
                     marks.weights = vec![0.; slots[0]];
@@ -605,6 +609,11 @@ impl StudioView {
     /// The points as shown: the mesh's, with the drags that are not
     /// commands yet.
     pub(super) fn reshape(&mut self) {
+        // A rig bends the skin as posed (G5.2).
+        if let Some(posed) = self.posed_shape() {
+            self.shape = Some(posed);
+            return;
+        }
         self.shape = self.model.as_ref().map(|m| {
             let drags: Vec<Deform> =
                 self.settling.iter().flatten().chain(&self.live).cloned().collect();
@@ -707,6 +716,9 @@ impl StudioView {
 
     /// What is dragged, in words, and where the pointer is.
     pub(super) fn drag_text(&self) -> Option<(String, Point<Pixels>)> {
+        if let Some(shown) = self.pose_text() {
+            return Some(shown);
+        }
         let press = self.press.as_ref()?;
         if let (Doing::Loop, Some((_, t))) = (press.doing, self.hot_edge) {
             return Some((format!("{:.0} %", t * 100.), press.now));
@@ -926,6 +938,17 @@ impl StudioView {
             return;
         }
         let m = e.modifiers;
+        if e.button == MouseButton::Right && self.pose_cancel(cx) {
+            return;
+        }
+        if e.button == MouseButton::Left
+            && !m.alt
+            && !m.shift
+            && !m.control
+            && self.pose_press(view, e.position, cx)
+        {
+            return;
+        }
         let doing = match e.button {
             MouseButton::Middle => Doing::Slide,
             MouseButton::Left if m.alt => Doing::Turn,
@@ -1029,6 +1052,12 @@ impl StudioView {
     }
 
     pub(super) fn dragged(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.pose_drag.is_some() {
+            return match e.pressed_button {
+                Some(MouseButton::Left) => self.pose_move(e.position, cx),
+                _ => self.pose_release(cx),
+            };
+        }
         let Some(press) = &mut self.press else { return };
         if e.pressed_button.is_some_and(|b| b != press.button) {
             return;
@@ -1385,6 +1414,9 @@ impl StudioView {
             ("f", false) => self.frame(false, m.shift, cx),
             ("a", false) => self.frame(true, m.shift, cx),
             ("5", false) if m.alt => self.toggle_wire(cx),
+            ("escape", _) if self.pose_drag.is_some() => {
+                self.pose_cancel(cx);
+            }
             ("escape", _) if self.press.is_some() => self.cancel(cx),
             (digit @ ("4" | "5" | "6" | "7" | "8"), false) => {
                 if let Some(s) = SHADINGS.into_iter().find(|s| s.3 == digit) {
