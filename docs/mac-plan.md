@@ -24,6 +24,8 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 ## 1. What works where (keep current)
 
+Open Models uses OpenCode ACP with the shared MCP bridge. CPU and optional hybrid llama.cpp require an installed runtime. Mac launch and Metal acceleration [unverified].
+
 Editor navigation and surface relief use portable Rust. The Windows-only CUDA driver probe is isolated under spikes/render/examples and adds no app dependency. Mac verification is pending.
 
 Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison workflow under tools/coast. macOS rendering is [unverified].
@@ -261,6 +263,8 @@ Measured accuracy goes to §12 and to the engine plan §20.
 ---
 
 ## 10. Windows-only code register (keep current)
+
+Open Models resolves the native executable suffix and falls back to llama-server on PATH. The local Windows runtime DLLs are external to the app.
 
 The CUDA experiment loads nvcuda.dll from System32 only on Windows. The Mac application has no CUDA dependency.
 

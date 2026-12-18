@@ -213,6 +213,8 @@ impl Shell {
             .into_any_element();
         page(Section::Providers, Some(refresh))
             .children(self.page_notice(Section::Providers))
+            .child(self.open_model_catalog(cx))
+            .children(self.render_provider_terminal("open-models", cx))
             .child(section(
                 connections_summary(&states),
                 std::iter::once(note_row(
@@ -225,6 +227,116 @@ impl Shell {
             .child(self.render_account_switching(cx))
             .child(self.render_turn_robustness(cx))
             .into_any_element()
+    }
+
+    fn open_model_catalog(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = vec![note_row(
+            "Requires OpenCode. Start one server, then select Open Models in chat. Stop the server before switching modes. Hybrid uses Vulkan, CPU and memory-mapped files.",
+        )];
+        let root = std::env::home_dir().unwrap_or_default().join(".cache/bhippi");
+        for m in crate::LOCAL_MODELS {
+            let path = root.join("models").join(m.source);
+            let ollama = m.source == "Ollama";
+            let installed = !ollama
+                && path.is_file()
+                && (m.id != "qwen4"
+                    || root
+                        .join("models")
+                        .join(m.source.replace("00001-of", "00002-of"))
+                        .is_file());
+            let repo = match m.id {
+                "qwen4" => "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
+                "qwen36" => "unsloth/Qwen3.6-35B-A3B-GGUF:UD-IQ4_XS",
+                _ => m.source,
+            };
+            let mut controls = div().flex().gap(px(SPACE_SM));
+            for hybrid in [false, true] {
+                if hybrid && ollama {
+                    continue;
+                }
+                let mode = if ollama {
+                    "Pull"
+                } else if hybrid {
+                    "Hybrid"
+                } else {
+                    "CPU"
+                };
+                let exe = root
+                    .join(if hybrid { "llama-vulkan" } else { "llama-cpu" })
+                    .join(format!("llama-server{}", std::env::consts::EXE_SUFFIX));
+                let program = if ollama {
+                    "ollama".into()
+                } else if exe.is_file() {
+                    exe.to_string_lossy().into_owned()
+                } else {
+                    "llama-server".into()
+                };
+                let mut args: Vec<String> = if ollama {
+                    vec!["pull".into(), m.id.into()]
+                } else if installed {
+                    vec!["-m".into(), path.to_string_lossy().into_owned()]
+                } else {
+                    vec!["-hf".into(), repo.into()]
+                };
+                if !ollama {
+                    args.extend(
+                        [
+                            "--host",
+                            "127.0.0.1",
+                            "--port",
+                            &m.port.to_string(),
+                            "-c",
+                            "16384",
+                            "-np",
+                            "1",
+                            "--cache-reuse",
+                            "128",
+                            "-ngl",
+                            if hybrid { "6" } else { "0" },
+                        ]
+                        .map(String::from),
+                    );
+                    if hybrid {
+                        args.extend(["--load-mode", "mmap", "--cpu-moe"].map(String::from));
+                    }
+                }
+                let tip = if ollama {
+                    "Download using the running Ollama service"
+                } else if hybrid {
+                    "Launch llama-server with six GPU layers and CPU experts"
+                } else {
+                    "Launch llama-server on CPU"
+                };
+                controls = controls.child(
+                    icon_button(
+                        format!("local-{}-{mode}", m.id),
+                        if installed { Icon::Play } else { Icon::Download },
+                        mode,
+                    )
+                    .tooltip(kit::tooltip(tip))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run_program_in_provider_terminal(
+                            "open-models",
+                            m.name.into(),
+                            program.clone(),
+                            args.clone(),
+                            vec![],
+                            window,
+                            cx,
+                        );
+                    })),
+                );
+            }
+            let status = if ollama {
+                "Ollama"
+            } else if installed {
+                "Installed"
+            } else {
+                "Hugging Face · download or reuse cache"
+            };
+            rows.push(setting_row(m.name, format!("{status} · localhost:{}", m.port), controls));
+        }
+        section("Open Models", rows)
     }
 
     fn render_provider_row(

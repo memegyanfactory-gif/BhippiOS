@@ -119,7 +119,12 @@ impl Workspace {
         });
         let path = std::env::var_os("PATH").unwrap_or_default();
         let current: Vec<_> = std::env::split_paths(&path).collect();
-        let merged = bhippi_adapters::locate::merge_paths(&current, dirs);
+        // npm and native CLI installers can add commands after Bhippi started.
+        let refreshed = bhippi_adapters::locate::merged_process_path().unwrap_or_default();
+        let merged = bhippi_adapters::locate::merge_paths(
+            &current,
+            std::env::split_paths(&refreshed).filter(|p| p.is_absolute()).chain(dirs),
+        );
         if merged == current {
             return Vec::new();
         }

@@ -225,7 +225,7 @@ pub fn cli_command(agent_id: &str) -> Option<&'static str> {
     Some(match agent_id {
         "claude" => "claude",
         "codex" => "codex",
-        "opencode" => "opencode",
+        "opencode" | "open-models" => "opencode",
         "antigravity" => "agy",
         "grok" => "grok",
         "kimi" => "kimi",

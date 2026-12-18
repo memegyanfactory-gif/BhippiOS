@@ -555,3 +555,12 @@ Still open:
 
 ### Sub-chat reliability (owner, 2026-12-16)
 - [x] Allow descriptive optional roster labels without rejecting a valid brief. Limit concurrent work rather than retaining finished chats in the spawn count. Preserve depth, feature switch, budget and active capacity checks. Reproduce the four idle children case and the custom G3 role through the actual MCP tool. Handoff chats are no longer called sub-chats in chat_status. Verified by `only_unfinished_subchats_occupy_slots`, `descriptive_role_and_four_finished_children_allow_a_new_spawn` and `only_a_sub_chat_is_called_one`; workspace tests, clippy and `--smoke` passed 2026-12-16.
+
+## IMPORTANT — Open Models
+
+v0.1.38 verification: fmt, workspace clippy with warnings denied and offline smoke passed. Workspace tests ran with --no-fail-fast. All five harness_bench tests passed on isolated retry. BLOCKED: bhippi-engine --lib stopped after over 19 minutes without a new result during render tests.
+
+- [x] Refresh PATH for new shells and retry transient OpenCode launch errors. Both installed_opencode_starts_in_terminal and typed_cli_names_in_powershell passed on Windows with the installed CLIs.
+
+- [x] Preserve the Open Models provider and standard ACP tool permissions. Verified local_chat_catalog_is_loopback_only, four ACP model options, settings-providers screenshot with both installed Qwen models and a Qwen4 get_status tool call. CPU sample 3.43 tokens/s.
+- [ ] Benchmark optional hybrid GPU/CPU with SSD-backed mapping and verify fresh Hugging Face and Ollama pulls. BLOCKED: no heavy GPU load on this PC, Ollama absent. Do not assume hybrid speed gains.

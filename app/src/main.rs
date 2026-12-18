@@ -103,9 +103,13 @@ fn adapters() -> (Vec<Arc<dyn AgentAdapter>>, String) {
     let mut adapters: Vec<Arc<dyn AgentAdapter>> =
         vec![Arc::new(ClaudeAdapter::new()), Arc::new(CodexAdapter::new())];
     adapters.extend(
-        builtin_acp_agents()
-            .into_iter()
-            .map(|config| Arc::new(AcpAdapter::new(config)) as Arc<dyn AgentAdapter>),
+        {
+            let mut agents = builtin_acp_agents();
+            agents.push(open_models_agent());
+            agents
+        }
+        .into_iter()
+        .map(|config| Arc::new(AcpAdapter::new(config)) as Arc<dyn AgentAdapter>),
     );
 
     // Until the agent picker exists, new chats use the demo agent when it is present.
@@ -172,6 +176,67 @@ fn quiet_launch_errors() {
         unsafe {
             SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
         }
+    }
+}
+
+struct LocalModel {
+    id: &'static str,
+    name: &'static str,
+    port: u16,
+    source: &'static str,
+}
+
+const LOCAL_MODELS: &[LocalModel] = &[
+    LocalModel {
+        id: "qwen4",
+        name: "Qwen4 35B A3B",
+        port: 8080,
+        source: "qwen4-35b-a3b/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+    },
+    LocalModel {
+        id: "qwen36",
+        name: "Qwen3.6 35B A3B",
+        port: 18081,
+        source: "qwen3.6-35b-a3b/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
+    },
+    LocalModel {
+        id: "coder",
+        name: "Qwen2.5 Coder 1.5B",
+        port: 18082,
+        source: "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF:Q4_K_M",
+    },
+    LocalModel { id: "qwen3:4b", name: "Qwen3 4B", port: 11434, source: "Ollama" },
+];
+
+fn open_models_agent() -> AcpAgentConfig {
+    let mut config = AcpAgentConfig::new("open-models", "Open Models", "opencode", ["acp"]);
+    let mut providers = serde_json::Map::new();
+    for m in LOCAL_MODELS {
+        providers.insert(
+            format!("bhippi-{}", m.port),
+            serde_json::json!({
+                "name":"Open Models", "npm":"@ai-sdk/openai-compatible",
+                "options":{"baseURL":format!("http://127.0.0.1:{}/v1",m.port)},
+                "models":{(m.id):{"name":m.name,"limit":{"context":16384,"output":4096}}}
+            }),
+        );
+    }
+    let settings = serde_json::json!({"provider":providers,"enabled_providers":providers.keys().collect::<Vec<_>>(),"model":"bhippi-8080/qwen4","small_model":"bhippi-8080/qwen4"});
+    config.env.push(("OPENCODE_CONFIG_CONTENT".into(), settings.to_string()));
+    config
+}
+
+#[test]
+fn local_chat_catalog_is_loopback_only() {
+    let agent = open_models_agent();
+    assert_eq!(agent.args, ["acp"]);
+    let settings: serde_json::Value = serde_json::from_str(&agent.env[0].1).unwrap();
+    assert_eq!(settings["model"], "bhippi-8080/qwen4");
+    assert_eq!(settings["enabled_providers"].as_array().unwrap().len(), LOCAL_MODELS.len());
+    for model in LOCAL_MODELS {
+        let provider = &settings["provider"][format!("bhippi-{}", model.port)];
+        assert_eq!(provider["options"]["baseURL"], format!("http://127.0.0.1:{}/v1", model.port));
+        assert_eq!(provider["models"][model.id]["name"], model.name);
     }
 }
 

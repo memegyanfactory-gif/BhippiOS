@@ -564,10 +564,31 @@ fn launch(
         native_pty_system().openpty(size.pty_size()).context("could not open a pseudo console")?;
     let command = options.command();
     let program = command.get_argv().first().cloned().unwrap_or_default();
-    let child = pair
-        .slave
-        .spawn_command(command)
-        .with_context(|| format!("could not start {}", program.to_string_lossy()))?;
+    // npm can be replacing opencode.exe while the Launch button is clicked.
+    // Only retry failed CreateProcess calls. Never run an exited command twice.
+    let started = pair.slave.spawn_command(command);
+    #[cfg(windows)]
+    let mut started = started;
+    #[cfg(windows)]
+    if std::path::Path::new(&program)
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("opencode.exe"))
+    {
+        for delay in [250, 750, 1500, 2500] {
+            let Err(error) = &started else { break };
+            let message = format!("{error:#}");
+            if !["(os error 216)", "(os error 193)", "(os error 32)"]
+                .iter()
+                .any(|code| message.contains(code))
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            started = pair.slave.spawn_command(options.command());
+        }
+    }
+    let child =
+        started.with_context(|| format!("could not start {}", program.to_string_lossy()))?;
     // The pseudo console closes once the master and slave are both gone.
     drop(pair.slave);
     *lock(&shared.process_id) = child.process_id();
@@ -663,6 +684,34 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "requires the installed npm OpenCode CLI"]
+    fn installed_opencode_starts_in_terminal() -> anyhow::Result<()> {
+        let path = PathBuf::from(std::env::var_os("APPDATA").unwrap())
+            .join("npm/node_modules/@opencode/cli/bin/opencode.exe");
+        let terminal = Terminal::spawn(TerminalOptions::program(
+            path.to_string_lossy(),
+            vec!["--version".into()],
+            None,
+            vec![],
+        ))?;
+        assert!(wait_until(&terminal, |t| t.exit_status().is_some()));
+        assert!(terminal.exit_status().unwrap().success());
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "requires both Claude Code and OpenCode"]
+    fn typed_cli_names_in_powershell() -> anyhow::Result<()> {
+        let terminal = Terminal::spawn(TerminalOptions::shell(None, vec![]))?;
+        terminal.write(b"claude --version; if (!$?) {exit 11}; opencode --version; if (!$?) {exit 12}; exit 0\r")?;
+        assert!(wait_until(&terminal, |t| t.exit_status().is_some()));
+        assert_eq!(terminal.exit_status(), Some(ExitStatus { code: Some(0) }));
+        Ok(())
     }
 
     #[test]
