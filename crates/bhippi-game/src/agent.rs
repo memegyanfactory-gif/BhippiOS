@@ -120,6 +120,27 @@ const NAMES: [&str; 45] = [
     "game_visual_round",
 ];
 
+/// The tools listed for chats outside a game's folder: the ones the one-line
+/// guidance names, and what starts a game. The rest (scene editing, tests,
+/// the phase gate, …) are listed once the folder holds a game; every name
+/// still answers when called. Harness plan H4.1: a coding chat should not
+/// pay 45 schemas on every request.
+pub const OUTSIDE_A_GAME: [&str; 13] = [
+    "game_status",
+    "game_project_create",
+    "game_template",
+    "engine_docs",
+    "library_search",
+    "library_fetch",
+    "model_run",
+    "paint_run",
+    "draw_run",
+    "asset_inspect",
+    "asset_render",
+    "picture_check",
+    "picture_compare",
+];
+
 pub(crate) fn ok(v: Value) -> ToolOutput {
     let mut v = v;
     if let Some(o) = v.as_object_mut() {
@@ -1366,8 +1387,17 @@ fn status(root: &Path) -> Value {
     })
 }
 
+impl GameTools {
+    /// Whether the chat's folder holds a game (or a game's plan).
+    fn in_game(&self, caller: &Caller) -> bool {
+        self.root(caller).is_ok_and(|r| {
+            r.join("game.json").is_file() || r.join(crate::plan::PLAN_JSON).is_file()
+        })
+    }
+}
+
 impl ToolSet for GameTools {
-    fn list(&self, _caller: &Caller) -> Vec<Value> {
+    fn list(&self, caller: &Caller) -> Vec<Value> {
         let mut defs = Self::definitions();
         if self.blender.as_ref().is_some_and(bhippi_mcp::AppTools::prefers_blender)
             && let Some(d) = defs.iter_mut().find(|d| d["name"] == "blender_run")
@@ -1388,10 +1418,40 @@ impl ToolSet for GameTools {
                 &[],
             ));
         }
+        if !self.unattended && !self.in_game(caller) {
+            defs.retain(|d| d["name"].as_str().is_some_and(|n| OUTSIDE_A_GAME.contains(&n)));
+            defs.push(tool(
+                "game_tool",
+                "Runs a game tool not listed here (they are listed once the folder holds a game). With only `name`, returns its parameters.",
+                json!({ "name": { "type": "string" }, "arguments": { "type": "object" } }),
+                &["name"],
+            ));
+        }
         defs
     }
 
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
+        if name == "game_tool" {
+            let inner = args.get("name").and_then(Value::as_str).unwrap_or_default();
+            let mut all = Self::definitions();
+            all.extend(crate::graph_tools::definitions());
+            all.extend(crate::asset_tools::definitions());
+            all.extend(crate::draw_tools::definitions());
+            all.extend(crate::library::definitions());
+            let Some(def) = all.into_iter().find(|d| d["name"] == inner) else {
+                let names: Vec<&str> = NAMES.to_vec();
+                return Some(fail(
+                    EngineError::new("unknown_tool", "name", "There is no game tool of this name.")
+                        .fix(format!("Use one of: {}.", names.join(", "))),
+                ));
+            };
+            return Some(match args.get("arguments") {
+                Some(a) if a.is_object() => {
+                    self.call(caller, inner, a).unwrap_or_else(|| ToolOutput::error("not a game tool"))
+                }
+                _ => ok(json!({ "name": inner, "description": def["description"], "parameters": def["inputSchema"] })),
+            });
+        }
         if name == "game_approve" && self.unattended {
             let run = || -> Result<ToolOutput, EngineError> {
                 let root = self.root(caller)?;
@@ -1417,10 +1477,7 @@ impl ToolSet for GameTools {
     /// The full rules in a game's folder; elsewhere one line, so coding
     /// chats are not burdened with game rules.
     fn instructions(&self, caller: &Caller) -> Option<String> {
-        let in_game = self.root(caller).is_ok_and(|r| {
-            r.join("game.json").is_file() || r.join(crate::plan::PLAN_JSON).is_file()
-        });
-        Some(if in_game { GUIDANCE.to_string() } else { crate::guidance::ONE_LINE.to_string() })
+        Some(if self.in_game(caller) { GUIDANCE.to_string() } else { crate::guidance::ONE_LINE.to_string() })
     }
 }
 
@@ -1706,5 +1763,62 @@ mod picture_tool_tests {
         assert_eq!(text(&twice)["error"]["code"], "exists");
         assert_eq!(asked.lock().unwrap().len(), 1);
         std::fs::remove_dir_all(project).ok();
+    }
+}
+
+/// Harness plan H4.1 and H4.2: a chat outside a game gets a short list of
+/// game tools (and pays only their tokens); a game's folder gets them all;
+/// the rest stay reachable through `game_tool` within the same turn.
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+    use bhippi_mcp::budget::tool_tokens;
+
+    /// Most estimated tokens the game tools may add to a chat outside a
+    /// game, on every request for agents without tool search.
+    const OUTSIDE_BUDGET: usize = 1_400;
+
+    #[test]
+    fn outside_a_game_lists_few_tools_inside_all_and_game_tool_reaches_the_rest() {
+        let dir = std::env::temp_dir().join(format!("bhippi-listing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.clone();
+        let tools = GameTools::new(
+            Arc::new(move |_: &str| Some(folder.clone())),
+            Arc::new(|| unreachable!("listing starts no player")),
+        );
+        let caller = Caller { chat_id: Some("c".into()), name: "Agent".into() };
+
+        let outside = tools.list(&caller);
+        let names: Vec<&str> = outside.iter().filter_map(|d| d["name"].as_str()).collect();
+        assert_eq!(names.len(), OUTSIDE_A_GAME.len() + 1, "{names:?}");
+        assert!(names.contains(&"game_tool") && !names.contains(&"game_plan_write"));
+        let outside_tokens = tool_tokens(&outside);
+        println!("outside a game: {} tools, {outside_tokens} tok", names.len());
+        assert!(outside_tokens <= OUTSIDE_BUDGET, "{outside_tokens} > {OUTSIDE_BUDGET}");
+
+        // An unlisted tool: its parameters, then a real call through it.
+        let text = |o: &ToolOutput| -> Value {
+            serde_json::from_str(o.content[0]["text"].as_str().unwrap()).unwrap()
+        };
+        let about = tools.call(&caller, "game_tool", &json!({ "name": "game_plan_read" })).unwrap();
+        assert!(!about.is_error);
+        assert_eq!(text(&about)["name"], "game_plan_read");
+        let run = tools
+            .call(&caller, "game_tool", &json!({ "name": "game_plan_read", "arguments": {} }))
+            .unwrap();
+        let direct = tools.call(&caller, "game_plan_read", &json!({})).unwrap();
+        assert_eq!(run.content, direct.content, "the same answer as a direct call");
+        let unknown = tools.call(&caller, "game_tool", &json!({ "name": "nope" })).unwrap();
+        assert!(unknown.is_error);
+
+        // Once the folder holds a game, every tool is listed.
+        std::fs::write(dir.join("game.json"), "{}").unwrap();
+        let inside = tools.list(&caller);
+        println!("in a game: {} tools, {} tok", inside.len(), tool_tokens(&inside));
+        assert!(inside.len() >= NAMES.len());
+        assert!(!inside.iter().any(|d| d["name"] == "game_tool"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
