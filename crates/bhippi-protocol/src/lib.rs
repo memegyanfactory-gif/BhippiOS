@@ -10,6 +10,7 @@ pub mod editor_context;
 mod events;
 mod limits;
 mod planets;
+pub mod playbook;
 mod records;
 mod relay;
 mod rewind;

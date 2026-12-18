@@ -20,3 +20,4 @@ bhippi-formats.workspace = true
 bhippi-game.workspace = true
 serde_json.workspace = true
 bhippi-engine.workspace = true
+bhippi-harness.workspace = true

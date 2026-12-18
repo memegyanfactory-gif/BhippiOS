@@ -1446,10 +1446,12 @@ impl ToolSet for GameTools {
                 ));
             };
             return Some(match args.get("arguments") {
-                Some(a) if a.is_object() => {
-                    self.call(caller, inner, a).unwrap_or_else(|| ToolOutput::error("not a game tool"))
-                }
-                _ => ok(json!({ "name": inner, "description": def["description"], "parameters": def["inputSchema"] })),
+                Some(a) if a.is_object() => self
+                    .call(caller, inner, a)
+                    .unwrap_or_else(|| ToolOutput::error("not a game tool")),
+                _ => ok(
+                    json!({ "name": inner, "description": def["description"], "parameters": def["inputSchema"] }),
+                ),
             });
         }
         if name == "game_approve" && self.unattended {
@@ -1477,7 +1479,11 @@ impl ToolSet for GameTools {
     /// The full rules in a game's folder; elsewhere one line, so coding
     /// chats are not burdened with game rules.
     fn instructions(&self, caller: &Caller) -> Option<String> {
-        Some(if self.in_game(caller) { GUIDANCE.to_string() } else { crate::guidance::ONE_LINE.to_string() })
+        Some(if self.in_game(caller) {
+            GUIDANCE.to_string()
+        } else {
+            crate::guidance::ONE_LINE.to_string()
+        })
     }
 }
 

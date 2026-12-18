@@ -43,10 +43,14 @@
 //! In every mode, `FAKE_AGENT_LOG=<file>` appends `start <args>` at launch and
 //! `prompt <mode>` for every turn (and, over ACP, `authenticate <id>`).
 //!
+//! With `bench` as the first argument it is a free stand-in for Claude
+//! Code's print mode in HarnessBench (see `bench.rs`).
+//!
 //! With `claude-stream` as the first argument it emulates Claude Code's
 //! stream-JSON mode instead (see `claude.rs`); with `codex-app-server` it
 //! emulates `codex app-server` (see `codex.rs`).
 
+mod bench;
 mod claude;
 mod codex;
 
@@ -68,6 +72,10 @@ fn main() {
     if has("--exit-immediately") {
         eprintln!("fake-agent: refusing to start");
         std::process::exit(2);
+    }
+    if args.first().is_some_and(|a| a == "bench") {
+        bench::run(&args[1..]);
+        return;
     }
     if args.first().is_some_and(|a| a == "claude-stream") {
         claude::run(&args[1..]);
@@ -765,4 +773,9 @@ fn stream_word(ix: usize) -> String {
         160 => format!("\n\n## Step {}\n\n{word} ", ix / 240 + 1),
         _ => format!("{word} "),
     }
+}
+
+/// The working folder, for the bench mode's init line.
+fn bench_cwd() -> String {
+    std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default()
 }

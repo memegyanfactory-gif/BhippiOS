@@ -54,6 +54,7 @@ mod terminal_pane;
 pub mod tree;
 mod usage_data;
 mod usage_pane;
+mod usage_turns;
 mod user_worktrees;
 mod worktree_ui;
 

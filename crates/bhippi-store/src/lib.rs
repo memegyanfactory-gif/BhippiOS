@@ -15,6 +15,10 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 mod memory;
 pub use memory::{Memory, MemoryKind, MemorySource};
+mod turns;
+pub use turns::{
+    LoggedEvent, TurnMetrics, TurnOutcome, TurnTotals, totals_by_agent, turns_from_events,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -173,6 +177,31 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE events ADD COLUMN source_agent TEXT;
      ALTER TABLE events ADD COLUMN source_model TEXT;
      ALTER TABLE events ADD COLUMN source_account TEXT;",
+    // 11: per-turn metrics (harness plan H0.1), derived from the event log.
+    "
+    CREATE TABLE turn_metrics (
+        chat_id          TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        start_seq        INTEGER NOT NULL,
+        end_seq          INTEGER NOT NULL,
+        started_at       INTEGER NOT NULL,
+        ended_at         INTEGER NOT NULL,
+        agent_id         TEXT NOT NULL,
+        model            TEXT,
+        outcome          TEXT NOT NULL,
+        failure          TEXT,
+        wall_ms          INTEGER NOT NULL,
+        first_output_ms  INTEGER,
+        tool_calls       INTEGER NOT NULL,
+        tool_errors      INTEGER NOT NULL,
+        retries          INTEGER NOT NULL,
+        input_tokens     INTEGER NOT NULL,
+        output_tokens    INTEGER NOT NULL,
+        cache_tokens     INTEGER NOT NULL,
+        cost_usd         REAL,
+        PRIMARY KEY (chat_id, start_seq)
+    ) WITHOUT ROWID;
+    CREATE INDEX turn_metrics_by_time ON turn_metrics(ended_at);
+",
 ];
 
 /// Where a sub-chat's latest finished turn stands for its parent's agent.

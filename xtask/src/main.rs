@@ -22,6 +22,12 @@
 //!   `docs/engine/reference/` from the engine itself (G2.25).
 //! - `gamebench [--provider claude|codex|gemini] [--only <id>] [--program <exe>] [--score <folder> --brief <id>]`:
 //!   runs the GameBench briefs with an agent CLI in fresh folders and scores them (G2.26).
+//! - `harness-bench [--agents claude,codex,fake] [--trials N] [--set dev|heldout] [--only ..] [--skip ..]`:
+//!   HarnessBench (harness plan H0.4): runs a harness candidate on the task
+//!   set and writes scores, a report and raw traces (see `harness`).
+//! - `harness-opt eval <name> | new <name> --from <parent> | status | rescore`: the
+//!   harness search's runner (H6.2): scores a proposed candidate against the
+//!   incumbent and keeps the Pareto frontier.
 //! - `tools`: fetches the helper packages Bhippi embeds (the TypeScript 7
 //!   checker) into `target/tools/` and checks their SHA-256 (needs `npm`).
 
@@ -33,6 +39,7 @@ use std::process::{Command, ExitCode};
 use bhippi_updater::verify;
 
 mod codemap;
+mod harness;
 mod icon;
 mod release;
 
@@ -51,9 +58,11 @@ fn main() -> ExitCode {
         Some("hdri") => bake_hdri(&root()),
         Some("tools") => fetch_tools(&root()),
         Some("gamebench") => gamebench(&root(), &args[1..]),
+        Some("harness-bench") => harness::bench(&root(), &args[1..]),
+        Some("harness-opt") => harness::opt(&root(), &args[1..]),
         Some("engine-docs") => engine_docs(&root(), args.iter().any(|a| a == "--check")),
         _ => Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>... | \
-                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check] | tools | engine-docs [--check] | gamebench"
+                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check] | tools | engine-docs [--check] | gamebench | harness-bench | harness-opt"
             .into()),
     };
     match result {
