@@ -1817,6 +1817,16 @@ Added 2026-12-17 at the owner's request: the editor should feel like Maya, look 
 - [ ] **G4.19 Model editor.** Rectangle selection through the model, shading modes, four views, the same manipulators, keys and menus; the view turns only with Alt. Commands work on many vertices, edges or faces.
 - [ ] **G4.20 The viewport on the phone.** Phone mode shows the Game pane's picture live and can look around, play and stop.
 
+Added 2026-12-18 at the owner's request: the model editor must have the modelling tools people expect from Maya and Blender, not only what the kernel happens to offer. Each tool is a command (so agents and `model_run` get it too), an icon button with a tooltip in the matching marking menu and side panel, one undo step, and a known-answer test plus a random-soundness test in `bhippi-geom`.
+
+- [x] **G4.21 The floor grid stays still while editing.** The grid's spacing and reach were worked out from the model's size on every redraw, so an extrude that made the model taller changed the floor's tiling. Now they are fixed when the model is opened or framed whole (A) and kept while editing.
+  Evidence: `app/src/workspace/studio/stage.rs` `grid_step` returns `grid_at`, set in `frame(all)` and cleared when another asset opens; `cargo check -p bhippi` passed. [owner's look still to do]
+- [ ] **G4.22 Cutting tools.** Knife (click points across faces, snapping to vertices and edge middles, Enter cuts, Esc cancels, cut through the whole model as an option), loop cut and slide (hover shows the loop, wheel or a number sets the cuts, drag slides, even spacing), multi-cut (Maya: click edge to edge, Ctrl for a loop), bisect (a plane through the model, keep either side or both, fill the cut), edge slide and vertex slide.
+- [ ] **G4.23 Edge and vertex tools.** Subdivide edges (n cuts), offset edge loop, connect edges, edge split and rip, dissolve edges and vertices (keep the shape, no holes), un-subdivide, target weld, spin and screw, grid fill, bridge edge loops with segments and twist, mark sharp, crease (subdivision reads it) and seam (unwrap reads it).
+- [ ] **G4.24 Moving many points well.** Soft selection / proportional editing (radius by wheel, falloff shapes), live symmetry (X, Y, Z), snapping to vertex, edge, face and grid with a pill that shows it, typed values during a move/turn/scale (Maya's numeric input, Blender's G X 2 Enter), to sphere, shrink/fatten along normals, push/pull, smooth and randomize vertices, set pivot (to selection, to centre, to the floor).
+- [ ] **G4.25 Choosing.** Double click picks an edge loop and Alt+double click a ring, shortest path with Ctrl, select linked (L) under the pointer, select similar (normal, area, length), checker deselect, hide and reveal (H, Alt+H), select by sharp edges. Tab in the scene opens the model also when the keyboard was in another panel (found 2026-12-18: Tab moved focus to the content search instead).
+- [ ] **G4.26 Modifier stack in the editor.** The kernel's stack (mirror, array, solidify, subdivision, bevel, boolean, decimate, triangulate) gets a panel: add, reorder, switch off, change values live, apply. Add wireframe, screw, displace, weld and shrinkwrap. Separate and join parts.
+
 Exit gate: a user changes a HUD label, moves a platform and swaps a mesh without chat or files.
 
 ### 17.6 G5 — Characters and effects

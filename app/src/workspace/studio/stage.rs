@@ -330,6 +330,9 @@ impl StudioView {
     /// Frames what is chosen, or all; in the view in use, or in every view.
     pub(super) fn frame(&mut self, all: bool, every: bool, cx: &mut Context<Self>) {
         let Some(model) = self.model.clone() else { return };
+        if all {
+            self.grid_at = Some(self.grid_for_model());
+        }
         let g = &model.geometry;
         let whole: f32 = (0..3).map(|k| g.hi[k] - g.lo[k]).fold(0., f32::max);
         let (mut lo, mut hi) = (g.lo, g.hi);
@@ -415,9 +418,15 @@ impl StudioView {
         }
     }
 
-    /// Metres between the grid's lines, and how many each way: a round
-    /// length that suits the model.
+    /// Metres between the grid's lines, and how many each way. Fixed while
+    /// editing: an extrude that makes the model taller must not move the
+    /// floor's tiling.
     fn grid_step(&self) -> (f32, i32) {
+        self.grid_at.unwrap_or_else(|| self.grid_for_model())
+    }
+
+    /// A round length that suits the model as it is now, and a reach.
+    fn grid_for_model(&self) -> (f32, i32) {
         let size = self.model.as_ref().map_or(1., |m| {
             let g = &m.geometry;
             (0..3).map(|k| g.lo[k].abs().max(g.hi[k].abs())).fold(0., f32::max)

@@ -160,6 +160,9 @@ pub struct StudioView {
     active: usize,
     quad: bool,
     grid: bool,
+    /// The grid's spacing and reach, kept while the model is edited so
+    /// the floor stays still; set again when the model is framed whole.
+    grid_at: Option<(f32, i32)>,
     /// The whole stage, and the window's scale.
     area: Area,
     /// Pictures no longer shown, still in the window's atlas.
@@ -282,6 +285,7 @@ impl StudioView {
             active: 1,
             quad: false,
             grid: true,
+            grid_at: None,
             area: Rc::new(Cell::new(None)),
             stale: Vec::new(),
             fresh: true,
@@ -348,6 +352,7 @@ impl StudioView {
         self.queue.clear();
         self.waiting_drags = 0;
         self.fresh = true;
+        self.grid_at = None;
         self.forget();
         self.chosen = Chosen::default();
         match Studio::open(&self.root, name) {
