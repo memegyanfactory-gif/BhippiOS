@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/multi-chat.png" alt="Three chats from two projects working side by side, with the Browser panel" width="100%">
+  <img src="docs/screenshots/multi-chat.png" alt="Two chats from two projects working side by side, Background tasks on the right and the Orchestrator bar answering at the top" width="100%">
 </p>
 
-<p align="center"><sub>Pictures in this README are from version 0.1.36, taken with the built-in demo agent and demo projects.</sub></p>
+<p align="center"><sub>Pictures in this README are from the installed version 0.1.36, taken while working on real projects.</sub></p>
 
 ---
 
@@ -96,7 +96,7 @@ Bhippi opens with a splash that draws a new picture on every launch while it fin
 
 <p align="center"><img src="docs/screenshots/splash.png" alt="The launch splash: start-up steps on the left, artwork drawn live on the right" width="80%"></p>
 
-With no project yet, the start screen offers a folder to open, a new project, a sample to try and a six-step tour.
+On a fresh install, with no project yet, the start screen offers a folder to open, a new project, a sample to try and a six-step tour.
 
 <p align="center"><img src="docs/screenshots/first-run.png" alt="The start screen with no project: Open a folder, New project, Try a sample, Just ask, Take the tour" width="100%"></p>
 
@@ -135,34 +135,27 @@ With no project yet, the start screen offers a folder to open, a new project, a 
 
 The side panel lists every project with its chats under it, each with its status dot, so you see at a glance which project is working, which chat needs you and which has finished.
 
-<p align="center"><img src="docs/screenshots/projects-and-chats.png" alt="The side panel with three projects, their chats and status dots, beside three open chats" width="100%"></p>
+<p align="center"><img src="docs/screenshots/projects-and-chats.png" alt="Eight projects in the side panel with their chats, two chats from different projects open side by side, and Background tasks on the right" width="100%"></p>
 
-**Multi-chat** tiles the open and working chats to fit the window. Seven chats from three projects:
+**Multi-chat** tiles the open and working chats to fit the window, whichever projects they belong to. Each pane names its agent, account, project and branch, and shows the account's usage limits.
 
-<p align="center"><img src="docs/screenshots/seven-chats.png" alt="Seven chats from three projects tiled in one window" width="100%"></p>
+**Background tasks** shows what every open chat is running in the background, grouped by project: subagents and long commands, how long each has run, a Stop button for each, and the command with the end of its output when you open one.
 
-**Background tasks** shows what every open chat is running in the background, across projects: subagents, long commands with their output, how long each has run and a Stop button for each.
-
-<p align="center"><img src="docs/screenshots/background-tasks.png" alt="Background tasks from several chats: a running test command with its output, subagents and their files" width="100%"></p>
+<p align="center"><img src="docs/screenshots/background-tasks.png" alt="Background tasks grouped by project: one running command opened to show its status, command line and live output" width="100%"></p>
 
 ### Mission Control
 
 Every chat across every project at a glance, the ones that need you first.
 
-<p align="center"><img src="docs/screenshots/mission-control.png" alt="Mission Control" width="100%"></p>
+<p align="center"><img src="docs/screenshots/mission-control.png" alt="Mission Control beside two open chats: one card per chat with its agent, state and latest line" width="100%"></p>
 
 ### The Orchestrator
 
-Double-tap <kbd>Ctrl</kbd> anywhere, even while Bhippi is minimised, and a slim bar drops from the top edge of the screen, over whatever you are doing. Ask in it, and the short answer appears under it:
+Double-tap <kbd>Ctrl</kbd> anywhere, even while Bhippi is minimised, and a slim bar drops from the top edge of the screen, over whatever you are doing. Ask in it, by typing or by voice, and the short answer appears under it and is read aloud when voice is on:
 
-<p align="center"><img src="docs/screenshots/orchestrator-bar.png" alt="The Orchestrator bar at the top of the screen with a short answer" width="478"></p>
+<p align="center"><img src="docs/screenshots/orchestrator-bar.png" alt="The Orchestrator bar at the top of the screen, speaking its answer about which chats are working" width="478"></p>
 
-Longer answers keep to a few lines with a link to the full one, and the bar opens into a window with the whole conversation:
-
-<p align="center">
-  <img src="docs/screenshots/orchestrator-answer.png" alt="The bar with a longer answer and Show the full answer" width="400">
-  <img src="docs/screenshots/orchestrator-window.png" alt="The Orchestrator opened as a window" width="400">
-</p>
+Longer answers keep to a few lines with a link to the full one, and the bar opens into a window with the whole conversation. The picture at the top of this page shows the bar over the app while two projects work.
 
 It is a lead agent above every project:
 
@@ -193,7 +186,7 @@ Icons in the title bar open panes beside the chat. Two can stack.
 
 Build phone apps without leaving the window.
 
-<p align="center"><img src="docs/screenshots/android-phone.png" alt="The Mobile pane with a running Android emulator (Pixel 8) showing its home screen, beside a chat" width="100%"></p>
+<p align="center"><img src="docs/screenshots/android-phone.png" alt="The Mobile pane with a running Android emulator (Pixel 8) on its home screen, beside two working chats" width="100%"></p>
 
 - **A real Android phone.** The Android emulator runs hidden; its screen is drawn inside the pane and your clicks, keys and scrolls go back to it. Sound plays through your speakers. Each Pixel model has its true screen shape: camera cut-out, rounded corners and status bar exactly as Android reports them.
 - **87 device models** in a searchable picker with favourites: Pixels, Galaxy phones, foldables, tablets, every current iPhone and iPad, and custom sizes.
@@ -212,21 +205,18 @@ Build phone apps without leaving the window.
 
 The **Game** pane holds Bhippi's own engine, written in Rust. You and your agents build a game in the same window as the chat.
 
-<p align="center"><img src="docs/screenshots/game-scene.png" alt="The Game pane showing a running scene with a score and a Jump button, beside a chat" width="100%"></p>
+<p align="center"><img src="docs/screenshots/game-scene.png" alt="The Game pane beside two chats: a game scene with its player selected, the move manipulator and the scene tree" width="100%"></p>
 
 - **Scene editor:** select, move, rotate and scale objects in the view, with a scene tree, an inspector for every field, a content panel and prefabs. A daylight sky and ground are there from the first frame.
-
-  <p align="center"><img src="docs/screenshots/game-daylight.png" alt="An empty game world with the daylight sky and the editor's tools" width="100%"></p>
 
 - **Play** runs the game in the pane; HUD text and buttons are part of the scene.
 - **Model editor:** edit a model by vertex, edge or face with the same manipulators. <kbd>Tab</kbd> on a selected object opens its model, <kbd>Tab</kbd> again switches between Object and Edit mode, and a pill in the corner always says which mode you are in.
 
-  <p align="center"><img src="docs/screenshots/model-editor.png" alt="The model editor in Edit Mode with a face selected and the move manipulator" width="100%"></p>
+  <p align="center"><img src="docs/screenshots/model-editor.png" alt="The model editor in Edit Mode: a cube with one face selected, beside two chats" width="100%"></p>
 
 - **Paint:** texture a model in layers with ready materials, straight on the 3D view.
 
-  <p align="center"><img src="docs/screenshots/paint-editor.png" alt="Paint mode: a cube with a worn painted metal layer over clay, and the layer list" width="100%"></p>
-
+- **Content browser:** levels, models, HUDs and scripts of the project with previews; a double-click opens one.
 - **Tools for agents:** a chat can plan a game, write its scenes and scripts, make models and textures, run it, take pictures of it and run its tests, all through Bhippi's own tools.
 - **Kind to the PC:** long work shows a card with Pause and Stop, and heavy work is held back when the machine is under load.
 
@@ -235,11 +225,6 @@ The engine is under active development; see [docs/game-engine-plan.md](docs/game
 ### Voice
 
 Everything is off until you turn it on.
-
-<p align="center">
-  <img src="docs/screenshots/voice-listening.png" alt="The voice card listening, with live captions of what you say" width="400">
-  <img src="docs/screenshots/voice-speaking.png" alt="The voice card speaking the Orchestrator's reply" width="400">
-</p>
 
 - **Wake word** (your own words; "Chamunda" by default) opens the Orchestrator and starts a voice conversation: you talk, it answers aloud and listens again, until you say the stop phrase.
 - **Speech recognition** is your choice: Deepgram (most accurate, cloud), **local Whisper** (runs on your PC, nothing leaves it) or Windows' built-in recogniser.
