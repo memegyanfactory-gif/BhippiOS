@@ -74,6 +74,23 @@ impl gpui::EventEmitter<KeepLayout> for GamePane {}
 
 /// The project's HUD file.
 const HUD: &str = "ui/hud.ui.json";
+/// Key context of the game's stage: Tab there reaches the stage's own key
+/// handler (see [`bind_stage_keys`]).
+pub(crate) const STAGE_KEYS: &str = "GameStage";
+/// The same while a game runs; `KeepsTab` also keeps Tab from switching chats.
+const STAGE_PLAYING: &str = "GameStage KeepsTab";
+
+/// Tab and Shift+Tab mean nothing to the workspace inside the stage and
+/// the model editor, so they fall through to their key handlers instead of
+/// moving focus. Bound after the focus keys: on a tie the later one wins.
+pub fn bind_stage_keys(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some(STAGE_KEYS)),
+        gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some(STAGE_KEYS)),
+        // The model editor's Tab switches Object and Edit Mode.
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some("Studio")),
+    ]);
+}
 
 /// Where the viewport was last laid out, and the window's scale.
 type Placed = Rc<Cell<Option<(Bounds<Pixels>, f32)>>>;
@@ -2515,8 +2532,12 @@ impl GamePane {
             }))
             .on_drop(cx.listener(|this, _: &FileDrag, _, cx| this.dropped(cx)))
             .track_focus(&self.focus)
-            // A running game gets Tab.
-            .when(self.run == Run::Playing, |d| d.key_context("KeepsTab"))
+            // Tab is the stage's own: a running game gets it, and stopped it
+            // opens the selected object's model (G4.25). Without this the
+            // workspace's Tab bindings (next chat, then the next control)
+            // took it before the stage heard it and focus jumped to the
+            // content search.
+            .key_context(if self.run == Run::Playing { STAGE_PLAYING } else { STAGE_KEYS })
             .absolute()
             .inset_0()
             .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, _, _| {
