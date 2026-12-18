@@ -33,7 +33,11 @@ pub struct CommandError {
 }
 
 impl CommandError {
-    fn new(code: &'static str, location: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(
+        code: &'static str,
+        location: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             code,
             location: location.into(),
@@ -43,7 +47,7 @@ impl CommandError {
         }
     }
 
-    fn fix(mut self, fix: impl Into<String>) -> Self {
+    pub(crate) fn fix(mut self, fix: impl Into<String>) -> Self {
         self.fix = fix.into();
         self
     }
@@ -129,6 +133,10 @@ pub enum Kind {
     /// Pairs one after another: `[a, b, a, b]`.
     Label,
     Pairs,
+    /// One word, such as a name: `garden-chair`.
+    Word,
+    /// Whole numbers: `[4, 4, 3]`.
+    Counts,
 }
 
 impl Kind {
@@ -148,6 +156,8 @@ impl Kind {
             Kind::Points => "positions in one flat list [x, y, z, x, y, z, …]",
             Kind::Label => "a bone name using letters, numbers, dash, dot or underscore",
             Kind::Pairs => "pairs in one flat list [a, b, a, b, …]",
+            Kind::Word => "one word",
+            Kind::Counts => "a list of whole numbers [a, b, …]",
         }
     }
 }
@@ -241,7 +251,7 @@ pub const RIG_COMMANDS: &[Spec] = &[
 ];
 
 pub fn all_commands() -> impl Iterator<Item = &'static Spec> {
-    COMMANDS.iter().chain(RIG_COMMANDS)
+    COMMANDS.iter().chain(RIG_COMMANDS).chain(crate::stack_ops::STACK_COMMANDS)
 }
 
 /// Every command, in the order the docs list them.
@@ -762,75 +772,276 @@ impl Call {
 /// One edit of a mesh.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    AddVertex { position: [f32; 3] },
-    MoveVertex { vertex: VertexId, position: [f32; 3] },
-    RemoveVertex { vertex: VertexId },
-    AddFace { vertices: Vec<VertexId> },
-    RemoveFace { face: FaceId },
-    SplitEdge { edge: EdgeId, position: [f32; 3] },
-    SplitFace { face: FaceId, from: VertexId, to: VertexId },
-    JoinFaces { edge: EdgeId },
+    AddVertex {
+        position: [f32; 3],
+    },
+    MoveVertex {
+        vertex: VertexId,
+        position: [f32; 3],
+    },
+    RemoveVertex {
+        vertex: VertexId,
+    },
+    AddFace {
+        vertices: Vec<VertexId>,
+    },
+    RemoveFace {
+        face: FaceId,
+    },
+    SplitEdge {
+        edge: EdgeId,
+        position: [f32; 3],
+    },
+    SplitFace {
+        face: FaceId,
+        from: VertexId,
+        to: VertexId,
+    },
+    JoinFaces {
+        edge: EdgeId,
+    },
     Flip,
-    Plane { position: [f32; 3], size: f32 },
-    Grid { position: [f32; 3], size: f32, columns: u32, rows: u32 },
-    Cube { position: [f32; 3], size: f32 },
-    Sphere { position: [f32; 3], radius: f32, segments: u32, rings: u32 },
-    Cylinder { position: [f32; 3], radius: f32, depth: f32, segments: u32 },
-    Cone { position: [f32; 3], radius: f32, depth: f32, segments: u32 },
-    Torus { position: [f32; 3], radius: f32, tube: f32, segments: u32, tube_segments: u32 },
-    Extrude { faces: Vec<FaceId>, distance: f32 },
-    Inset { faces: Vec<FaceId>, fraction: f32 },
-    Bevel { edges: Vec<EdgeId>, width: f32 },
-    LoopCut { edge: EdgeId, fraction: f32 },
-    Knife { point: [f32; 3], normal: [f32; 3] },
-    Fill { edge: EdgeId },
-    Bridge { from: EdgeId, to: EdgeId },
-    Merge { vertices: Vec<VertexId> },
-    MergeByDistance { distance: f32 },
-    DissolveEdges { edges: Vec<EdgeId> },
-    DissolveVertices { vertices: Vec<VertexId> },
-    Mirror { axis: Axis, merge: f32 },
-    Box { position: [f32; 3], size: [f32; 3] },
-    Pipe { path: Vec<[f32; 3]>, radius: f32, segments: u32 },
-    Lathe { position: [f32; 3], outline: Vec<[f32; 2]>, segments: u32 },
-    RemoveFaces { faces: Vec<FaceId> },
-    MoveFaces { faces: Vec<FaceId>, by: [f32; 3] },
-    TurnFaces { faces: Vec<FaceId>, axis: Axis, degrees: f32 },
-    ScaleFaces { faces: Vec<FaceId>, factor: [f32; 3] },
-    Bone { index: u32, label: String, parent: u32, head: [f32; 3], tail: [f32; 3] },
-    MirrorBone { index: u32, label: String, parent: u32 },
+    Plane {
+        position: [f32; 3],
+        size: f32,
+    },
+    Grid {
+        position: [f32; 3],
+        size: f32,
+        columns: u32,
+        rows: u32,
+    },
+    Cube {
+        position: [f32; 3],
+        size: f32,
+    },
+    Sphere {
+        position: [f32; 3],
+        radius: f32,
+        segments: u32,
+        rings: u32,
+    },
+    Cylinder {
+        position: [f32; 3],
+        radius: f32,
+        depth: f32,
+        segments: u32,
+    },
+    Cone {
+        position: [f32; 3],
+        radius: f32,
+        depth: f32,
+        segments: u32,
+    },
+    Torus {
+        position: [f32; 3],
+        radius: f32,
+        tube: f32,
+        segments: u32,
+        tube_segments: u32,
+    },
+    Extrude {
+        faces: Vec<FaceId>,
+        distance: f32,
+    },
+    Inset {
+        faces: Vec<FaceId>,
+        fraction: f32,
+    },
+    Bevel {
+        edges: Vec<EdgeId>,
+        width: f32,
+    },
+    LoopCut {
+        edge: EdgeId,
+        fraction: f32,
+    },
+    Knife {
+        point: [f32; 3],
+        normal: [f32; 3],
+    },
+    Fill {
+        edge: EdgeId,
+    },
+    Bridge {
+        from: EdgeId,
+        to: EdgeId,
+    },
+    Merge {
+        vertices: Vec<VertexId>,
+    },
+    MergeByDistance {
+        distance: f32,
+    },
+    DissolveEdges {
+        edges: Vec<EdgeId>,
+    },
+    DissolveVertices {
+        vertices: Vec<VertexId>,
+    },
+    Mirror {
+        axis: Axis,
+        merge: f32,
+    },
+    Box {
+        position: [f32; 3],
+        size: [f32; 3],
+    },
+    Pipe {
+        path: Vec<[f32; 3]>,
+        radius: f32,
+        segments: u32,
+    },
+    Lathe {
+        position: [f32; 3],
+        outline: Vec<[f32; 2]>,
+        segments: u32,
+    },
+    RemoveFaces {
+        faces: Vec<FaceId>,
+    },
+    MoveFaces {
+        faces: Vec<FaceId>,
+        by: [f32; 3],
+    },
+    TurnFaces {
+        faces: Vec<FaceId>,
+        axis: Axis,
+        degrees: f32,
+    },
+    ScaleFaces {
+        faces: Vec<FaceId>,
+        factor: [f32; 3],
+    },
+    Bone {
+        index: u32,
+        label: String,
+        parent: u32,
+        head: [f32; 3],
+        tail: [f32; 3],
+    },
+    MirrorBone {
+        index: u32,
+        label: String,
+        parent: u32,
+    },
     BindWeights {},
-    PaintWeight { vertex: u32, index: u32, delta: f32 },
-    SmoothWeights { vertex: u32 },
-    MirrorWeights { vertex: u32 },
-    WeightPaint { vertices: Vec<VertexId>, index: u32, delta: f32 },
-    WeightSmooth { vertices: Vec<VertexId> },
-    WeightMirror { vertices: Vec<VertexId> },
-    Relief { stone: f32, wave: f32 },
-    MovePoints { vertices: Vec<VertexId>, by: [f32; 3] },
-    TurnPoints { vertices: Vec<VertexId>, center: [f32; 3], axis: [f32; 3], degrees: f32 },
-    ScalePoints { vertices: Vec<VertexId>, center: [f32; 3], factor: [f32; 3] },
-    AveragePoints { vertices: Vec<VertexId>, strength: f32 },
-    MergeNear { vertices: Vec<VertexId>, distance: f32 },
-    CollapseEdges { edges: Vec<EdgeId> },
-    DeleteVertices { vertices: Vec<VertexId> },
-    DeleteEdges { edges: Vec<EdgeId> },
-    DetachFaces { faces: Vec<FaceId> },
-    DuplicateFaces { faces: Vec<FaceId>, by: [f32; 3] },
-    FlipFaces { faces: Vec<FaceId> },
-    ExtrudeEach { faces: Vec<FaceId>, distance: f32 },
-    PokeFaces { faces: Vec<FaceId> },
-    TriangulateFaces { faces: Vec<FaceId> },
-    DivideFaces { faces: Vec<FaceId>, levels: u32 },
-    Connect { vertices: Vec<VertexId> },
-    ChamferVertices { vertices: Vec<VertexId>, fraction: f32 },
-    ExtrudeEdges { edges: Vec<EdgeId>, by: [f32; 3] },
-    FillHoles { edges: Vec<EdgeId> },
-    BridgeEdges { edges: Vec<EdgeId> },
-    Subdivide { levels: u32 },
+    PaintWeight {
+        vertex: u32,
+        index: u32,
+        delta: f32,
+    },
+    SmoothWeights {
+        vertex: u32,
+    },
+    MirrorWeights {
+        vertex: u32,
+    },
+    WeightPaint {
+        vertices: Vec<VertexId>,
+        index: u32,
+        delta: f32,
+    },
+    WeightSmooth {
+        vertices: Vec<VertexId>,
+    },
+    WeightMirror {
+        vertices: Vec<VertexId>,
+    },
+    Relief {
+        stone: f32,
+        wave: f32,
+    },
+    MovePoints {
+        vertices: Vec<VertexId>,
+        by: [f32; 3],
+    },
+    TurnPoints {
+        vertices: Vec<VertexId>,
+        center: [f32; 3],
+        axis: [f32; 3],
+        degrees: f32,
+    },
+    ScalePoints {
+        vertices: Vec<VertexId>,
+        center: [f32; 3],
+        factor: [f32; 3],
+    },
+    AveragePoints {
+        vertices: Vec<VertexId>,
+        strength: f32,
+    },
+    MergeNear {
+        vertices: Vec<VertexId>,
+        distance: f32,
+    },
+    CollapseEdges {
+        edges: Vec<EdgeId>,
+    },
+    DeleteVertices {
+        vertices: Vec<VertexId>,
+    },
+    DeleteEdges {
+        edges: Vec<EdgeId>,
+    },
+    DetachFaces {
+        faces: Vec<FaceId>,
+    },
+    DuplicateFaces {
+        faces: Vec<FaceId>,
+        by: [f32; 3],
+    },
+    FlipFaces {
+        faces: Vec<FaceId>,
+    },
+    ExtrudeEach {
+        faces: Vec<FaceId>,
+        distance: f32,
+    },
+    PokeFaces {
+        faces: Vec<FaceId>,
+    },
+    TriangulateFaces {
+        faces: Vec<FaceId>,
+    },
+    DivideFaces {
+        faces: Vec<FaceId>,
+        levels: u32,
+    },
+    Connect {
+        vertices: Vec<VertexId>,
+    },
+    ChamferVertices {
+        vertices: Vec<VertexId>,
+        fraction: f32,
+    },
+    ExtrudeEdges {
+        edges: Vec<EdgeId>,
+        by: [f32; 3],
+    },
+    FillHoles {
+        edges: Vec<EdgeId>,
+    },
+    BridgeEdges {
+        edges: Vec<EdgeId>,
+    },
+    Subdivide {
+        levels: u32,
+    },
     Union,
-    CutBox { position: [f32; 3], size: [f32; 3] },
-    CutCylinder { position: [f32; 3], axis: Axis, radius: f32, depth: f32, segments: u32 },
+    CutBox {
+        position: [f32; 3],
+        size: [f32; 3],
+    },
+    CutCylinder {
+        position: [f32; 3],
+        axis: Axis,
+        radius: f32,
+        depth: f32,
+        segments: u32,
+    },
+    /// The modifier stack and whole parts (G4.26): `crate::stack_ops`.
+    Stack(crate::stack_ops::StackOp),
 }
 
 /// The arguments of one call, checked against the command's parameters.
@@ -1020,6 +1231,7 @@ impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())?;
         match self {
+            Command::Stack(op) => op.write_args(f),
             Command::AddVertex { position } => {
                 f.write_str(" position=")?;
                 write_point(f, position)
@@ -1423,6 +1635,7 @@ impl Command {
             Command::Union => "union",
             Command::CutBox { .. } => "cut_box",
             Command::CutCylinder { .. } => "cut_cylinder",
+            Command::Stack(op) => op.name(),
         }
     }
 
@@ -1476,6 +1689,9 @@ impl Command {
                 )
                 .fix(format!("Add `{}=…`.", param.name)));
             }
+        }
+        if crate::stack_ops::owns(spec.name) {
+            return crate::stack_ops::StackOp::read(spec, call).map(Command::Stack);
         }
         let a = Args { spec, call };
         Ok(match spec.name {
@@ -1849,8 +2065,26 @@ impl Command {
         })
     }
 
-    /// Runs the command. On an error the mesh is unchanged.
+    /// Runs the command. On an error the mesh is unchanged. The modifier
+    /// stack stays with the mesh through every edit of its shape.
     pub fn apply(&self, mesh: &mut Mesh) -> Result<Change, CommandError> {
+        if let Command::Stack(op) = self {
+            if op.changes_geometry() && !mesh.rig.bones().is_empty() {
+                return Err(CommandError::new(
+                    "rig",
+                    self.name(),
+                    "Edit geometry before the first bone in history.",
+                ));
+            }
+            return op.apply(mesh);
+        }
+        let layers = std::mem::take(&mut mesh.modifiers);
+        let done = self.apply_shape(mesh);
+        mesh.modifiers = layers;
+        done
+    }
+
+    fn apply_shape(&self, mesh: &mut Mesh) -> Result<Change, CommandError> {
         let mut rig = std::mem::take(&mut mesh.rig);
         let result = match self {
             Command::Bone { index, label, parent, head, tail } => Some(rig.set(
@@ -2181,6 +2415,14 @@ mod tests {
                 segments: 24,
             },
         ];
+        // The stack's commands (G4.26), one of each.
+        let all: Vec<Command> = all
+            .into_iter()
+            .chain(crate::stack_ops::STACK_COMMANDS.iter().map(|spec| {
+                let line = crate::stack_ops::sample(spec.name);
+                Command::parse(&line).unwrap_or_else(|e| panic!("{line}: {e}"))
+            }))
+            .collect();
         // One of each: a new command without a test here fails this line.
         assert_eq!(all.len(), all_commands().count());
         for c in all {

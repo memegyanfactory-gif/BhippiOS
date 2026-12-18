@@ -196,6 +196,9 @@ struct Face {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mesh {
     pub rig: crate::rig::Rig,
+    /// The modifier stack (G4.26): not geometry, so not in the text form;
+    /// the `modifier_*` commands set it and the history replays them.
+    pub modifiers: Vec<crate::modifier::Layer>,
     verts: Vec<Vert>,
     halfs: Vec<Half>,
     edge_alive: Vec<bool>,
