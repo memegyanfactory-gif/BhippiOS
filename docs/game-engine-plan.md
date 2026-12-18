@@ -1812,6 +1812,8 @@ Added 2026-12-17 at the owner's request: the editor should feel like Maya, look 
 - [ ] **G4.16 Maya keys and manipulators.** Q W E R, F A, 4 to 8, X V C J held, G, + and -, Alt with the mouse buttons, marquee with Shift and Ctrl. Move, rotate and scale look as in Maya, light up and turn yellow in use.
 - [ ] **G4.17 Drag objects directly.** An object follows the pointer along what the view shows, onto the grid, a vertex or a surface when asked. One undo step; Esc puts it back.
 - [ ] **G4.18 Marking menus.** Shift and the right button create or edit, Ctrl selects, a right tap acts on the object, held Space chooses views. The places round the pointer stay the same.
+- [ ] **G4.18a Selection and modes (owner, 2026-12-18).** Include the latest local engine improvements in 0.1.36. Check the marking menu on selected objects, fix targeting and shortcut conflicts, and provide a reversible Tab switch between Object and Edit with visible mode feedback. Verify selection, unsupported objects, edits and return to scene.
+  Built in 0.1.36: Tab in the scene opens the selected object's model (only with a `.model.txt` source), Tab / F8 and 1 2 3 switch modes in the model editor, a mode pill shows Object Mode or Edit Mode. Evidence so far: `tab_restores_each_component_and_preserves_maya_keys`, `empty_space_only_chooses_during_a_stroke`, screenshot of the `model-block` smoke window showing the Edit Mode pill. Still to verify by hand in the running app: selection, unsupported objects, edits and return to scene.
 - [ ] **G4.19 Model editor.** Rectangle selection through the model, shading modes, four views, the same manipulators, keys and menus; the view turns only with Alt. Commands work on many vertices, edges or faces.
 - [ ] **G4.20 The viewport on the phone.** Phone mode shows the Game pane's picture live and can look around, play and stop.
 
@@ -2363,3 +2365,5 @@ Owner-requested addition to G4. Preserve existing projects, shortcuts, 2D templa
   - BLOCKED: Full-scene GPU timing requires RT0.7 power validation. The standalone CUDA sample does not implement scene traversal. OptiX integration awaits U14 because the published NVIDIA header carries LicenseRef-NvidiaProprietary (https://github.com/NVIDIA/optix-dev/blob/main/include/optix.h). No NVIDIA SDK code is bundled.
 
 - [x] Verified in the running pane-game-daylight smoke window with two wheel notches each way and a right drag from (958,430) to (1040,498). The smoke report recorded zero failures. Flight speed 18 m/s and Shift 54 m/s are code settings, not manual keyboard measurements. Speed up navigation in empty space. Increase fly, pan, turn and wheel sensitivity, add hold-Shift boost and draw once for queued navigation while preserving following edits. Match the new default in fresh Daylight previews.
+
+| 2026-12-18 | Owner requested G4.18a for 0.1.36, including the latest engine changes and quick model editing. |

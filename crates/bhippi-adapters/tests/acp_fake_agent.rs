@@ -1006,3 +1006,48 @@ async fn models_are_cached_until_refreshed() {
     })
     .await;
 }
+
+// Opt in per installed provider. Never print provider responses or credentials.
+macro_rules! live_chat {
+    ($name:ident) => {
+        #[tokio::test]
+        #[ignore = "uses the installed CLI and its signed-in account"]
+        async fn $name() {
+            let config = bhippi_adapters::builtin_acp_agents()
+                .into_iter()
+                .find(|a| a.id == stringify!($name))
+                .unwrap();
+            let adapter = AcpAdapter::new(config);
+            let dir = std::env::temp_dir().join(format!(
+                "bhippi-probe-{}-{}",
+                stringify!($name),
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            timed(async {
+                let handle =
+                    adapter.start(StartOptions::new(dir)).await.unwrap_or_else(|e| match e {
+                        AdapterError::AuthRequired(_) => panic!("sign-in required"),
+                        _ => panic!("startup failed"),
+                    });
+                for word in ["BANANA", "PEAR"] {
+                    let events =
+                        turn(&handle, &format!("Reply only with {word}. Do not use tools.")).await;
+                    assert!(
+                        deltas(&events)
+                            .into_iter()
+                            .map(|(_, s)| s)
+                            .collect::<String>()
+                            .contains(word)
+                    );
+                }
+            })
+            .await;
+        }
+    };
+}
+live_chat!(gemini);
+live_chat!(kimi);
+live_chat!(opencode);
+live_chat!(grok);
+live_chat!(antigravity);

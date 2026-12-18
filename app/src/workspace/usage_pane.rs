@@ -217,7 +217,9 @@ impl Workspace {
                 };
                 (name, format!("{agent} · {kind}"), Some(account))
             }
-            None => ("System sign-in".into(), agent, None),
+            None if group.key.ends_with(":unknown") => ("Unknown account".into(), agent, None),
+            None if group.key.ends_with(":default") => ("System sign-in".into(), agent, None),
+            None => ("Removed account".into(), agent, None),
         }
     }
 

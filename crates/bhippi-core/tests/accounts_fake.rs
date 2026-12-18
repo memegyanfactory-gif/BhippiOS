@@ -256,6 +256,24 @@ fn the_first_message_after_picking_another_account_runs_there() {
     on(&first);
 }
 
+#[test]
+fn manual_pick_does_not_fail_over_on_limit() {
+    let h = Harness::new("pinned");
+    let first = h.signed_in_profile("First", "first@example.test");
+    let second = h.signed_in_profile("Second", "second@example.test");
+    profiles_only(&h);
+    h.core.set_chat_account(&h.chat.chat_id, Some(&first.id)).unwrap();
+    std::fs::write(first.profile_dir.unwrap().join("fake-limit"), "").unwrap();
+    h.core.send_message(h.chat.clone(), "info".into());
+    let events = h.until(|e| {
+        matches!(e, AgentEvent::Status { status: ChatStatus::Error | ChatStatus::Idle })
+    });
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::AccountExhausted { .. })));
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::AccountSwitched { .. })));
+    assert_eq!(h.core.next_account(&h.chat.chat_id, "claude").unwrap().id, first.id);
+    assert!(!second.profile_dir.unwrap().join("fake-sessions").exists());
+}
+
 /// A session its CLI no longer has (deleted, or kept under another sign-in):
 /// the chat starts a new one by itself instead of failing the message.
 #[test]

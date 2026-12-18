@@ -3983,3 +3983,57 @@ fn a_provider_switch_keeps_the_chat_tools_and_the_standing_line() {
     assert!(message.contains("[Bhippi, live: you are "), "{message}");
     assert!(message.contains("call chat_list or app_state first"), "{message}");
 }
+
+#[test]
+fn changed_cli_login_stops_a_pinned_message_before_start() {
+    let h = acc_harness(1);
+    let a = h.add_profile("A");
+    lock(&h.logins).insert(profile_dir("A"), identity("before@example.test"));
+    h.core.check_account(&a.id).recv_blocking().unwrap().unwrap();
+    h.core.set_chat_account(&h.chats[0].chat_id, Some(&a.id)).unwrap();
+    lock(&h.logins).insert(profile_dir("A"), identity("after@example.test"));
+    assert!(
+        h.core.terminal_account(&h.chats[0].chat_id, "claude").recv_blocking().unwrap().is_err()
+    );
+    h.send(0, "do not deliver");
+    h.wait_status(0, ChatStatus::Error);
+    assert!(lock(&h.starts).is_empty());
+    assert!(lock(&h.received).is_empty());
+}
+
+#[test]
+fn mid_turn_pick_changes_terminal_and_next_turn_but_not_the_running_account() {
+    let mut adapter = ScriptedAdapter::new(Script::Hold);
+    adapter.id = "claude";
+    let holds = adapter.holds.clone();
+    let h = harness(adapter);
+    let id = &h.target.chat_id;
+    let add = |label: &str| {
+        lock(&h.store)
+            .add_account(
+                NewAccount {
+                    id: None,
+                    agent_id: "claude".into(),
+                    label: label.into(),
+                    kind: AccountKind::Profile,
+                    profile_dir: Some(PathBuf::from(profile_dir(label))),
+                    needs_login: false,
+                },
+                DEFAULT_ACCOUNT_LABEL,
+            )
+            .unwrap()
+    };
+    let (a, b) = (add("A"), add("B"));
+    h.core.set_chat_account(id, Some(&a.id)).unwrap();
+    h.send("work");
+    holds.wait_held("work");
+    h.core.set_chat_account(id, Some(&b.id)).unwrap();
+    assert_eq!(h.core.running_account(id).unwrap().id, a.id);
+    assert_eq!(h.core.next_account(id, "claude").unwrap().id, b.id);
+    let terminal = h.core.terminal_account(id, "claude").recv_blocking().unwrap().unwrap().unwrap();
+    assert_eq!(account_env(&terminal).unwrap(), profile_env("B"));
+    holds.finish("work");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert!(h.core.running_account(id).is_none());
+    assert_eq!(lock(&h.starts)[0].env, profile_env("A"));
+}

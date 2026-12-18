@@ -165,6 +165,14 @@ impl Inspector {
         self.field("mesh", "/visible").and_then(|f| f.value.as_bool())
     }
 
+    pub(super) fn selected_model(&self, id: StableId) -> Option<&str> {
+        let details = self.details.as_ref()?;
+        if details.id != id || details.widget.is_some() {
+            return None;
+        }
+        self.field("mesh", "/model")?.value.as_str()
+    }
+
     pub(super) fn mesh_name(&self) -> Option<String> {
         let value = |path| self.field("mesh", path).and_then(|f| f.value.as_str());
         value("/model").or_else(|| value("/primitive")).map(shown_name)

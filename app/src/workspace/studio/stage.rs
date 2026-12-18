@@ -20,6 +20,32 @@ use super::super::manip::{self, Change, Held, Lens, Manip, Part, Tool, V2, V3};
 use super::StudioView;
 use super::acts::SHADINGS;
 
+fn selection_key(key: &str, mode: Mode, component: Mode) -> Option<Mode> {
+    match key {
+        "tab" | "f8" => Some(if mode == Mode::Object { component } else { Mode::Object }),
+        "1" | "f9" => Some(Mode::Vertex),
+        "2" | "f10" => Some(Mode::Edge),
+        "3" | "f11" => Some(Mode::Face),
+        _ => None,
+    }
+}
+
+#[test]
+fn tab_restores_each_component_and_preserves_maya_keys() {
+    for (digit, key, mode) in
+        [("1", "f9", Mode::Vertex), ("2", "f10", Mode::Edge), ("3", "f11", Mode::Face)]
+    {
+        for shortcut in [digit, key] {
+            assert_eq!(selection_key(shortcut, Mode::Object, Mode::Face), Some(mode));
+        }
+        for toggle in ["tab", "f8"] {
+            assert_eq!(selection_key(toggle, mode, mode), Some(Mode::Object));
+            assert_eq!(selection_key(toggle, Mode::Object, mode), Some(mode));
+        }
+    }
+    assert_eq!(selection_key("4", Mode::Face, Mode::Face), None);
+}
+
 /// How far the mouse moves before a press is a drag.
 const SLOP: f32 = 4.;
 /// A key let go sooner than this was a tap.
@@ -540,6 +566,12 @@ impl StudioView {
     }
 
     pub(super) fn set_kind(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if self.mode == mode || self.press.is_some() {
+            return;
+        }
+        if mode != Mode::Object {
+            self.component = mode;
+        }
         if self.mode == Mode::Object && mode != Mode::Object {
             // The part's faces were chosen as a whole, not one by one.
             self.chosen.faces.clear();
@@ -1194,17 +1226,13 @@ impl StudioView {
             ("e", _) => self.set_tool(Tool::Rotate, cx),
             ("r", _) => self.set_tool(Tool::Scale, cx),
             ("f7", _) => self.act("mode-multi", cx),
-            ("f8", _) => {
-                // Back to the kind used last.
-                let to = if self.mode == Mode::Object { self.component } else { Mode::Object };
-                if self.mode != Mode::Object {
-                    self.component = self.mode;
+            ("tab" | "f8" | "1" | "2" | "3" | "f9" | "f10" | "f11", false)
+                if !m.shift && !m.alt =>
+            {
+                if let Some(mode) = selection_key(&key, self.mode, self.component) {
+                    self.set_kind(mode, cx);
                 }
-                self.set_kind(to, cx);
             }
-            ("f9", _) => self.act("mode-vertex", cx),
-            ("f10", _) => self.act("mode-edge", cx),
-            ("f11", _) => self.act("mode-face", cx),
             (">", _) => self.act("grow", cx),
             ("<", _) => self.act("shrink", cx),
             (".", _) if m.shift => self.act("grow", cx),

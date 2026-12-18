@@ -2285,7 +2285,7 @@ impl ChatView {
     /// after an interrupt (it goes in right after) as long as the session
     /// lives and the agent has said nothing since.
     fn awaits_reading(&self, ix: usize, message: &crate::transcript::UserMessage) -> bool {
-        if !message.mid_turn || message.read {
+        if !message.mid_turn || message.read || !self.transcript.in_current_turn(ix) {
             return false;
         }
         if self.busy() {

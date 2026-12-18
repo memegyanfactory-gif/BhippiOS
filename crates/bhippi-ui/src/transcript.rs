@@ -365,6 +365,8 @@ pub struct Transcript {
     plan: Vec<PlanItem>,
     index: HashMap<Key, usize>,
     last_user_ix: Option<usize>,
+    // Earlier turns cannot be interrupted by a later turn's Send now.
+    delivery_start: usize,
     plan_ix: Option<usize>,
     /// A "Continued from" link was just added: the next user message is its brief.
     brief_from_next: Option<String>,
@@ -413,6 +415,10 @@ impl Transcript {
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    pub(crate) fn in_current_turn(&self, ix: usize) -> bool {
+        ix >= self.delivery_start
     }
 
     pub fn status(&self) -> ChatStatus {
@@ -922,6 +928,7 @@ impl Transcript {
                 self.status = *status;
                 if !matches!(status, ChatStatus::Running | ChatStatus::Waiting | ChatStatus::Queued)
                 {
+                    self.delivery_start = self.items.len();
                     self.activity = None;
                     self.thinking_tokens = None;
                 }
@@ -1459,6 +1466,21 @@ mod tests {
             })
             .collect();
         assert_eq!(mid, vec![false, true, false]);
+    }
+
+    #[test]
+    fn a_new_turn_cannot_revive_old_send_now_buttons() {
+        let t = Transcript::from_events(&[
+            user("u1", "first"),
+            status(ChatStatus::Running),
+            user("u2", "old follow-up"),
+            status(ChatStatus::Idle),
+            user("u3", "new"),
+            status(ChatStatus::Running),
+            user("u4", "new follow-up"),
+        ]);
+        assert!(!t.in_current_turn(1));
+        assert!(t.in_current_turn(3));
     }
 
     #[test]

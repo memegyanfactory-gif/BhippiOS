@@ -32,8 +32,6 @@ pub const NW: usize = 7;
 
 /// Nearer than this to the press nothing is chosen.
 const DEAD: f32 = 14.;
-/// Farther than this from the middle a click closes the menu.
-const REACH: f32 = 230.;
 /// A press let go sooner than this, unmoved, leaves the menu open.
 const TAP: Duration = Duration::from_millis(350);
 /// Centres of the eight places from the middle: x is the near edge at the
@@ -301,15 +299,14 @@ impl MarkingMenu {
                 Some((hit, options))
             }
             None => {
-                // A stroke counts from the press; a later click from the middle.
-                let from = if shown.held { shown.from } else { shown.middle };
+                // After a tap only actual controls count, never the gaps between them.
+                let from = shown.from;
                 let (dx, dy) = (f32::from(at.x - from.x), f32::from(at.y - from.y));
                 let listed = !shown.menu.list.is_empty()
                     && f32::from(at.y - shown.middle.y) > LIST_TOP - 8.
                     && f32::from(at.x - shown.middle.x).abs() < LIST_W / 2. + 20.;
-                let far = !shown.held && dx.hypot(dy) > REACH;
                 let beside = shown.sub.is_some();
-                if listed || far || beside {
+                if listed || !shown.held || beside {
                     None
                 } else {
                     direction(dx, dy).map(|n| (Hit::Ring(n), false))
@@ -639,6 +636,32 @@ mod tests {
         }
         // A little off is still the same stroke.
         assert_eq!(direction(40., -12.), Some(E));
+    }
+
+    #[test]
+    fn empty_space_only_chooses_during_a_stroke() {
+        let at = point(px(300.), px(300.));
+        let east = point(px(340.), px(300.));
+        let mut menu = MarkingMenu {
+            shown: Some(Shown {
+                menu: MarkMenu::new("").at(E, Mark::new("rotate", "Rotate", Icon::Cube)),
+                from: at,
+                middle: at,
+                pointer: at,
+                within: Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.))),
+                since: Instant::now(),
+                held: true,
+                moved: false,
+                hit: None,
+                sub: None,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(menu.hit(east), Some((Hit::Ring(E), false)));
+        menu.let_go();
+        assert_eq!(menu.hit(east), None);
+        menu.places.borrow_mut().insert(Hit::Ring(E), Bounds::new(east, size(px(70.), px(25.))));
+        assert_eq!(menu.hit(point(px(350.), px(310.))), Some((Hit::Ring(E), false)));
     }
 
     #[test]

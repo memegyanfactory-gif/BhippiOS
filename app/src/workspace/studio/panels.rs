@@ -724,6 +724,36 @@ impl StudioView {
             .flex()
             .items_center()
             .gap(px(SPACE_XS))
+            .when(!self.paint, |d| {
+                let object = self.mode == Mode::Object;
+                let (glyph, label) = if object {
+                    (Icon::WholePart, "Object Mode")
+                } else {
+                    (Icon::PickVertex, "Edit Mode")
+                };
+                d.child(own_presses(
+                    pill(theme)
+                        .id("studio-toggle-mode")
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(icon(glyph).size(px(13.)).text_color(if object {
+                            theme.text
+                        } else {
+                            theme.accent
+                        }))
+                        .child(label)
+                        .tooltip(tooltip("Switch Object / Edit (Tab or F8)"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            window.focus(&this.focus);
+                            let next = if this.mode == Mode::Object {
+                                this.component
+                            } else {
+                                Mode::Object
+                            };
+                            this.set_kind(next, cx);
+                        })),
+                ))
+            })
             .when(!panel, |d| {
                 d.child(own_presses(
                     pill(theme)

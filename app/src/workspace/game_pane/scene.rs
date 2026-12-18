@@ -246,6 +246,9 @@ impl GamePane {
             return false;
         }
         match (e.keystroke.key.as_str(), m.control || m.platform) {
+            ("tab", false) if self.tools.selected.is_some() && !self.dragging() => {
+                self.edit_model(cx)
+            }
             ("d", true) => self.duplicate(cx),
             ("delete" | "backspace", false) => self.delete(cx),
             _ => return false,

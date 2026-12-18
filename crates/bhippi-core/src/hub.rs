@@ -907,7 +907,8 @@ impl ChatHub {
                 .get(&chat.agent_id)
                 .cloned()
                 .ok_or_else(|| format!("no agent named \"{}\" is set up", chat.agent_id))?;
-            let env = crate::chat_env(&lock(&self.inner.store), &*self.inner.secrets, chat_id);
+            let env = crate::chat_env(&lock(&self.inner.store), &*self.inner.secrets, chat_id)
+                .map_err(|e| e.to_string())?;
             Ok((adapter, chat.model, env))
         });
         let (adapter, model, env) = match asked {

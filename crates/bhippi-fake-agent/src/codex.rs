@@ -423,6 +423,12 @@ impl Codex {
             self.message(turn_id, &msg, &["Counting."]);
             self.usage(turn_id, (2580, 2500, 1000, 80), (1330, 1300, 500, 30));
             Outcome::Completed
+        } else if text.contains("stop-race") {
+            self.message(turn_id, &msg, &["Finished"]);
+            if let Ok(request) = self.rx.recv_timeout(Duration::from_secs(5)) {
+                self.error(&request["id"], -32600, "no active turn to interrupt");
+            }
+            Outcome::Completed
         } else if text.contains("slow") {
             self.item(turn_id, false, agent_message(&msg, ""));
             let mut streamed = String::new();

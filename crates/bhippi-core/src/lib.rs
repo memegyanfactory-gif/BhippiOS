@@ -283,6 +283,7 @@ struct Inner {
     chats: Mutex<HashMap<String, Sender<ChatCommand>>>,
     /// Each open chat's Stop signal, made with its entry in `chats`.
     stops: Mutex<HashMap<String, Arc<StopSignal>>>,
+    running_accounts: Mutex<HashMap<String, Account>>,
     scheduler: Mutex<Scheduler>,
     clock: Arc<dyn Clock>,
     secrets: Arc<dyn SecretStore>,
@@ -381,6 +382,7 @@ impl Core {
             updates,
             chats: Mutex::new(HashMap::new()),
             stops: Mutex::new(HashMap::new()),
+            running_accounts: Mutex::new(HashMap::new()),
             scheduler: Mutex::new(Scheduler::new(DEFAULT_MAX_RUNNING)),
             clock: options.clock,
             secrets: options.secrets,
@@ -745,7 +747,7 @@ impl Core {
         {
             store.set_native_session_id(chat_id, None)?;
         }
-        store.set_chat_account(chat_id, account_id)?;
+        store.pin_chat_account(chat_id, account_id)?;
         drop(store);
         self.inner.accounts_changed(&chat.agent_id);
         if let Some(account) = picked {
@@ -764,7 +766,39 @@ impl Core {
         }
     }
 
-    /// The account the chat last ran on (the one its header shows).
+    /// Both terminal launchers must fail closed when a managed login is unavailable.
+    pub fn terminal_account(
+        &self,
+        chat_id: &str,
+        agent: &str,
+    ) -> Receiver<Result<Option<Account>, String>> {
+        let (tx, rx) = async_channel::bounded(1);
+        let route = self.inner.route(chat_id, agent, &[]);
+        let inner = self.inner.clone();
+        self.runtime.spawn(async move {
+            let result = match route {
+                Route::Unmanaged => Ok(None),
+                Route::NoneAvailable(_) => Err("No account is available for this terminal.".into()),
+                Route::Use(a) => {
+                    if let Some(expected) = a.identity.as_ref().filter(|i| i.email.is_some())
+                        && matches!(a.agent_id.as_str(), "claude" | "codex")
+                        && a.kind != AccountKind::ApiKey
+                        && !inner.matches_login(&a, expected).await {
+                        Err("Check the selected sign-in in Settings › Providers before opening the terminal.".into())
+                    } else { Ok(Some(*a)) }
+                }
+            };
+            let _ = tx.send(result).await;
+        });
+        rx
+    }
+
+    /// A picker change during a turn only affects the next message.
+    pub fn running_account(&self, chat_id: &str) -> Option<Account> {
+        lock(&self.inner.running_accounts).get(chat_id).cloned()
+    }
+
+    /// The stored choice, which can differ from the active turn.
     pub fn chat_account(&self, chat_id: &str) -> Option<AccountStatus> {
         let now = self.inner.clock.now_secs();
         let store = lock(&self.inner.store);
@@ -1049,6 +1083,7 @@ impl Core {
             {
                 let store = lock(&inner.store);
                 let _ = store.set_account_identity(&account.id, None);
+                let _ = store.clear_account_limits(&account);
                 // The limit was that sign-in's; the next one may be another.
                 let _ = store.clear_account_exhausted(&account.id);
                 let _ = store.set_account_needs_login(&account.id, true);
@@ -1201,14 +1236,18 @@ pub(crate) fn chat_env(
     store: &Store,
     secrets: &dyn SecretStore,
     chat_id: &str,
-) -> Vec<(String, String)> {
-    store
-        .chat_account_id(chat_id)
-        .ok()
-        .flatten()
-        .and_then(|id| store.account(&id).ok().flatten())
-        .and_then(|a| accounts::account_env_with(&a, secrets).ok())
-        .unwrap_or_default()
+) -> Result<Vec<(String, String)>, AccountError> {
+    let Some(id) = store.chat_account_id(chat_id)? else {
+        if store.chat_account_pinned(chat_id)? {
+            return Err(AccountError::UnknownAccount(chat_id.to_string()));
+        }
+        return Ok(Vec::new());
+    };
+    let account = store.account(&id)?.ok_or(AccountError::UnknownAccount(id))?;
+    if !account.enabled {
+        return Err(AccountError::Disabled(account.id));
+    }
+    accounts::account_env_with(&account, secrets)
 }
 
 /// The brain's context for an Orchestrator turn, when its live session
@@ -1409,6 +1448,15 @@ impl Inner {
     /// Persists the event, applies its side effects, and forwards it to the
     /// UI. Returns the stored sequence number.
     fn record(&self, chat_id: &str, event: AgentEvent) -> Option<i64> {
+        self.record_from(chat_id, event, None)
+    }
+
+    fn record_from(
+        &self,
+        chat_id: &str,
+        event: AgentEvent,
+        source: Option<(&ChatTarget, Option<&Account>)>,
+    ) -> Option<i64> {
         if matches!(
             event,
             AgentEvent::TurnInterrupted
@@ -1452,7 +1500,13 @@ impl Inner {
                     | AgentEvent::ThinkingProgress { .. }
                     | AgentEvent::CommandsAvailable { .. }
             ) {
-                match store.append_event(chat_id, &event) {
+                match store.append_from(
+                    chat_id,
+                    &event,
+                    source.map(|(t, a)| {
+                        (t.agent_id.as_str(), t.settings.model.as_deref(), a.map(|a| a.id.as_str()))
+                    }),
+                ) {
                     Ok(n) => seq = Some(n),
                     Err(err) => eprintln!("could not save event for chat {chat_id}: {err}"),
                 }
@@ -1571,7 +1625,11 @@ impl Inner {
                 return;
             };
             // The chat's own account (its config folder or key), as its turns use.
-            let env = chat_env(&store, &*self.secrets, chat_id);
+            let Ok(env) = chat_env(&store, &*self.secrets, chat_id) else {
+                drop(store);
+                lock(&NAMING).retain(|id| id != chat_id);
+                return;
+            };
             let request = store
                 .events_of_type(chat_id, "user-message")
                 .ok()
@@ -1709,7 +1767,7 @@ impl Inner {
             let memories = store.list_memories().unwrap_or_default();
             let (prompt, ids) =
                 brain::learning_prompt(&user, &brain::reply_for_learning(&reply), &memories);
-            let env = chat_env(&store, &*self.secrets, chat_id);
+            let Ok(env) = chat_env(&store, &*self.secrets, chat_id) else { return };
             (prompt, ids, chat.agent_id, chat.model, env)
         };
         let Some(adapter) = self.adapters.get(&agent_id).cloned() else { return };
@@ -1912,7 +1970,8 @@ impl Inner {
             Some(true) => keep_identity(&store, &account.id, report.identity.as_ref())
                 .and_then(|()| store.set_account_needs_login(&account.id, false)),
             Some(false) => store
-                .set_account_identity(&account.id, None)
+                .clear_account_limits(account)
+                .and_then(|()| store.set_account_identity(&account.id, None))
                 .and_then(|()| store.set_account_needs_login(&account.id, true)),
             None => match &report.identity {
                 Some(identity) => keep_identity(&store, &account.id, Some(identity)),
@@ -1965,6 +2024,19 @@ impl Inner {
         self.accounts_changed(&account.agent_id);
     }
 
+    async fn matches_login(
+        &self,
+        account: &Account,
+        expected: &bhippi_protocol::AccountIdentity,
+    ) -> bool {
+        let Some(adapter) = self.adapters.get(&account.agent_id) else { return false };
+        let Ok(env) = accounts::account_env_with(account, &*self.secrets) else { return false };
+        adapter.account_status(&env).await.is_ok_and(|report| {
+            report.logged_in != Some(false)
+                && report.identity.is_some_and(|now| expected.same_as(&now))
+        })
+    }
+
     /// Asks the account's CLI who it is signed in as now and records it. The
     /// login can change outside Bhippi (`codex login` in a terminal), so what
     /// was stored may name someone else. `None`: the CLI could not tell.
@@ -1993,8 +2065,9 @@ impl Inner {
         self.accounts_changed.notify_one();
     }
 
-    fn auto_switch(&self) -> bool {
-        lock(&self.store).auto_switch().unwrap_or(true)
+    fn auto_switch(&self, chat_id: &str) -> bool {
+        let store = lock(&self.store);
+        !store.chat_account_pinned(chat_id).unwrap_or(true) && store.auto_switch().unwrap_or(false)
     }
 
     /// Which account the chat's next turn runs on. `exclude`: accounts that
@@ -2004,12 +2077,13 @@ impl Inner {
         let mut all = match store.list_accounts(Some(agent_id)) {
             Ok(all) => all,
             Err(err) => {
-                eprintln!("could not read accounts, using the default sign-in: {err}");
-                return Route::Unmanaged;
+                eprintln!("could not read accounts: {err}");
+                return Route::NoneAvailable(None);
             }
         };
+        let pinned = store.chat_account_pinned(chat_id).unwrap_or(true);
         if all.is_empty() {
-            return Route::Unmanaged;
+            return if pinned { Route::NoneAvailable(None) } else { Route::Unmanaged };
         }
         let now = self.clock.now_secs();
         // A cooldown may outlive a provider reset while Bhippi is closed.
@@ -2036,6 +2110,12 @@ impl Inner {
         let strategy = store.switch_strategy().unwrap_or_default();
         let current = store.chat_account_id(chat_id).ok().flatten();
         let current = current.and_then(|id| all.iter().find(|a| a.id == id));
+        if pinned {
+            return match current {
+                Some(a) if a.enabled && !exclude.contains(&a.id) => Route::Use(Box::new(a.clone())),
+                _ => Route::NoneAvailable(None),
+            };
+        }
         let usable: Vec<&Account> =
             all.iter().filter(|a| a.is_usable(now) && !exclude.contains(&a.id)).collect();
 
@@ -2287,6 +2367,7 @@ impl ChatActor {
     }
 
     fn release(&self) {
+        lock(&self.inner.running_accounts).remove(self.chat_id());
         lock(&self.inner.scheduler).release(self.chat_id());
     }
 
@@ -2369,6 +2450,9 @@ impl ChatActor {
         let same_place = target.agent_id == self.target.agent_id && target.cwd == self.target.cwd;
         let steerable = self.in_turn
             && same_place
+            && lock(&self.inner.store)
+                .chat_account_id(self.chat_id())
+                .is_ok_and(|id| id.as_deref() == self.account.as_ref().map(|a| a.id.as_str()))
             && self.pending.is_empty()
             && self.session.is_some()
             && self
@@ -2504,6 +2588,21 @@ impl ChatActor {
                     }
                 }
             };
+            if let Some(a) = &account {
+                // A CLI login can change outside the application.
+                if let Some(expected) = a.identity.as_ref().filter(|i| i.email.is_some())
+                    && matches!(a.agent_id.as_str(), "claude" | "codex")
+                    && a.kind != AccountKind::ApiKey
+                {
+                    let verified = stop.unless_stopped(self.inner.matches_login(a, expected)).await;
+                    let Some(verified) = verified else { return self.turn_stopped() };
+                    if !verified {
+                        self.end_session().await;
+                        return self.turn_failed("Could not verify the selected sign-in. Check the account in Settings › Providers before retrying.".into());
+                    }
+                }
+                lock(&self.inner.running_accounts).insert(self.chat_id().to_owned(), a.clone());
+            }
             let label = account.as_ref().map_or(DEFAULT_ACCOUNT_LABEL, |a| a.label.as_str());
             if let Some(switch) = switched.take() {
                 let event = AgentEvent::AccountSwitched {
@@ -2521,7 +2620,10 @@ impl ChatActor {
 
             // A live session on another account cannot serve this turn.
             let account_id = account.as_ref().map(|a| a.id.as_str());
-            if self.session.is_some() && self.account.as_ref().map(|a| a.id.as_str()) != account_id
+            if self.session.is_some()
+                && (self.account.as_ref().map(|a| a.id.as_str()) != account_id
+                    || self.account.as_ref().and_then(|a| a.identity.as_ref())
+                        != account.as_ref().and_then(|a| a.identity.as_ref()))
             {
                 self.end_session().await;
             }
@@ -2617,13 +2719,14 @@ impl ChatActor {
                         if auth {
                             // The same signal a mid-session sign-out gives.
                             let reason = ExhaustedReason::AuthExpired;
-                            self.inner.record(
+                            self.inner.record_from(
                                 self.chat_id(),
                                 AgentEvent::AccountExhausted { reason, resets_at: None },
+                                Some((&self.target, account.as_ref())),
                             );
                             if let Some(account) = account {
                                 self.inner.mark_exhausted(&account, reason, None);
-                                if self.inner.auto_switch() {
+                                if self.inner.auto_switch(self.chat_id()) {
                                     if let Some(turn) = &mut self.turn {
                                         turn.tried.push(account.id.clone());
                                     }
@@ -3103,7 +3206,7 @@ impl ChatActor {
     async fn on_exhausted(&mut self, reason: ExhaustedReason, resets_at: Option<i64>) {
         let Some(account) = self.account.clone() else { return };
         let until = self.inner.mark_exhausted(&account, reason, resets_at);
-        if !self.in_turn || self.turn.is_none() || !self.inner.auto_switch() {
+        if !self.in_turn || self.turn.is_none() || !self.inner.auto_switch(self.chat_id()) {
             // The agent ends the turn with an error by itself.
             return;
         }
@@ -3204,8 +3307,14 @@ impl ChatActor {
                 self.auto_allowed -= 1;
             }
             Some(AgentEvent::AccountExhausted { reason, resets_at }) => {
-                self.inner
-                    .record(self.chat_id(), AgentEvent::AccountExhausted { reason, resets_at });
+                self.inner.record_from(
+                    self.chat_id(),
+                    AgentEvent::AccountExhausted { reason, resets_at },
+                    Some((
+                        self.session_target.as_ref().unwrap_or(&self.target),
+                        self.account.as_ref(),
+                    )),
+                );
                 self.on_exhausted(reason, resets_at).await;
             }
             Some(AgentEvent::CommandsAvailable { commands }) => {
@@ -3223,7 +3332,14 @@ impl ChatActor {
             Some(event) => {
                 self.watch_context(&event);
                 self.open_tasks.observe(&event);
-                self.inner.record(self.chat_id(), event);
+                self.inner.record_from(
+                    self.chat_id(),
+                    event,
+                    Some((
+                        self.session_target.as_ref().unwrap_or(&self.target),
+                        self.account.as_ref(),
+                    )),
+                );
             }
             None => {
                 // The adapter closed the stream: the CLI process is gone.
@@ -3278,12 +3394,12 @@ fn keep_identity(
     let before = store.account(account_id)?;
     store.set_account_identity(account_id, identity)?;
     if let (Some(before), Some(now)) = (before, identity)
-        && before.exhausted_until.is_some()
         && let Some(was) = &before.identity
         && was.email.is_some()
         && now.email.is_some()
         && !was.same_as(now)
     {
+        store.clear_account_limits(&before)?;
         store.clear_account_exhausted(account_id)?;
         store.set_account_needs_login(account_id, before.needs_login)?;
     }

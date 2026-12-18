@@ -559,3 +559,18 @@ Cause: on Windows one command line holds about 32,000 characters. Claude Code re
   Evidence (2026-12-16): the real CLI (2.1.348) was probed: the hook runs before its length check, in default and bypass mode, and a 40,000-character command is refused without the file. Tests: `a_long_command_moves_into_a_file`, `the_shells_run_the_file_in_place` (real PowerShell and Git Bash, 40,000 characters), `a_command_too_long_for_windows_runs_from_a_file` (with the approval card). Live with the real Claude: `a_long_command_runs_from_a_file` (180 lines, 8,000 characters).
 - [x] **U25.2** Other agents offer no such hook here, so on Windows they are told the limit at the start of a session (`LONG_COMMAND_GUIDANCE`). Evidence: `sessions_are_told_to_plan_unless_the_setting_is_off`. Whether each of them follows it: [unverified].
 - Works in chats started after the update is installed. Claude run by hand in a terminal tab keeps its own behaviour.
+
+## U26 Account isolation
+- [x] Keep explicit account choices across turns and retries. Evidence from 2026-12-18 includes `manual_pick_does_not_fail_over_on_limit`, `changed_cli_login_stops_a_pinned_message_before_start` and `mid_turn_pick_changes_terminal_and_next_turn_but_not_the_running_account`. Older chats need a fresh pick because prior versions stored only the last route.
+- [x] Attribute new usage and limit hits to the originating session. Evidence includes `late_usage_is_charged_to_the_originating_session` and a visual check of the Usage smoke screen. Pre-migration events have unknown accounts.
+- [x] Probe all seven installed CLI paths. Workspace lint passed, 2550 tests passed, 48 ignored. Offline smoke passed. Live adapter and app smoke replies passed for Claude, Codex, OpenCode and Antigravity.
+- [ ] Verify live replies from the remaining sign-ins.
+  BLOCKED: Gemini, Kimi and Grok returned AuthRequired. One Codex profile reported a full usage window. Live retries need authenticated sessions and available usage.
+
+## U27 Codex follow-ups
+- [x] Preserve delivery acknowledgments when a mid-turn message becomes a new turn. Ignore a redundant stop when Codex reports the turn already ended.
+  Evidence (2026-12-18): `refused_steer_is_acknowledged_once_when_the_next_turn_starts`, `redundant_interrupt_before_completion_is_quiet` (fake Codex). With the real Codex: [unverified].
+
+## U28 Chat recovery and Windows 0.1.36
+- [x] Check older chat visibility and transcript recovery, stale follow-up and task states, verify the app and bump the patch version.
+  Evidence (2026-12-18): `opening_history_does_not_consume_the_next_live_event`, `a_new_turn_cannot_revive_old_send_now_buttons`; workspace lint clean, 2556 tests passed, 48 ignored; offline smoke exit 0 reporting version 0.1.36. Archived chats listed under every project (sidebar and project panel): no test, [unverified] by hand.

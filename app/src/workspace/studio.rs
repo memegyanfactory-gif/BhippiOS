@@ -330,6 +330,11 @@ impl StudioView {
         this
     }
 
+    pub(super) fn open_for_edit(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.open(name, cx);
+        self.mode = Mode::Face;
+    }
+
     /// Opens another asset, or a new one.
     pub fn open(&mut self, name: &str, cx: &mut Context<Self>) {
         self.bone_index = 0;

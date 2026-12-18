@@ -523,6 +523,56 @@ async fn full_auto_never_asks() {
 }
 
 #[tokio::test]
+async fn refused_steer_is_acknowledged_once_when_the_next_turn_starts() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("slow"))).await.unwrap();
+        until(&handle, |e| matches!(e, AgentEvent::MessageDelta { .. })).await;
+        handle
+            .commands
+            .send(SessionCommand::Steer {
+                input: UserInput::text("follow up"),
+                message_id: "follow".into(),
+                now: false,
+            })
+            .await
+            .unwrap();
+        let first = until(&handle, is_turn_end).await;
+        let second = until(&handle, is_turn_end).await;
+        assert!(errors(&second).is_empty());
+        assert_eq!(done_texts(&second).len(), 1);
+        assert_eq!(
+            first
+                .iter()
+                .chain(&second)
+                .filter(
+                    |e| matches!(e,AgentEvent::MessageRead {message_id} if message_id=="follow")
+                )
+                .count(),
+            1
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn redundant_interrupt_before_completion_is_quiet() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("stop-race"))).await.unwrap();
+        until(&handle, |e| matches!(e, AgentEvent::MessageDelta { .. })).await;
+        handle.commands.send(SessionCommand::Interrupt).await.unwrap();
+        let events = until(&handle, is_turn_end).await;
+        assert!(errors(&events).is_empty());
+        assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+        assert_eq!(done_texts(&turn(&handle, "next").await).len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn interrupt_mid_turn_then_a_second_turn_works() {
     let adapter = adapter();
     timed(async {

@@ -101,10 +101,10 @@ pub(super) const ACTS: &[Act] = &[
     // Whatever is chosen.
     a("delete", "Delete", Icon::Trash, "Del", Need::Some),
     // Choosing.
-    a("mode-object", "Object", Icon::WholePart, "F8", Need::Nothing),
-    a("mode-vertex", "Vertex", Icon::PickVertex, "F9", Need::Nothing),
-    a("mode-edge", "Edge", Icon::PickEdge, "F10", Need::Nothing),
-    a("mode-face", "Face", Icon::PickFace, "F11", Need::Nothing),
+    a("mode-object", "Object Mode", Icon::WholePart, "Tab / F8", Need::Nothing),
+    a("mode-vertex", "Vertex", Icon::PickVertex, "1 / F9", Need::Nothing),
+    a("mode-edge", "Edge", Icon::PickEdge, "2 / F10", Need::Nothing),
+    a("mode-face", "Face", Icon::PickFace, "3 / F11", Need::Nothing),
     a("mode-multi", "Multi", Icon::PickAny, "F7", Need::Nothing),
     a("all", "Select all", Icon::Marquee, "Ctrl+Shift+A", Need::Model),
     a("none", "Deselect all", Icon::CircleDashed, "Alt+D", Need::Some),
@@ -830,7 +830,7 @@ impl StudioView {
     pub(super) fn mode_menu(&self) -> MarkMenu {
         use marking::{N, NE, S, SE, W};
         let at = |id: &'static str, mode| self.mark(id).checked(self.mode == mode);
-        MarkMenu::new("")
+        MarkMenu::new(if self.mode == Mode::Object { "Object Mode" } else { "Edit Mode" })
             .at(N, at("mode-edge", Mode::Edge))
             .at(NE, at("mode-object", Mode::Object))
             .at(W, at("mode-vertex", Mode::Vertex))

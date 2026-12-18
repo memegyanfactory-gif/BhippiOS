@@ -242,12 +242,10 @@ impl Workspace {
 
     /// The chat's conversation as it is shown: what came before its last
     /// `/clear` is not even read (it can be gigabytes), only offered.
-    pub(super) fn conversation_events(&mut self, chat_id: &str) -> Vec<(AgentEvent, i64)> {
-        self.with_store(|store| {
-            let from = store.conversation_start(chat_id)?;
-            store.list_events_timed_from(chat_id, from)
-        })
-        .unwrap_or_default()
+    pub(super) fn conversation_events(&mut self, chat_id: &str) -> (Vec<(AgentEvent, i64)>, i64) {
+        // Keep the store locked through both reads. Otherwise a new event can
+        // advance loaded_seq without ever reaching the pane.
+        self.with_store(|store| conversation_snapshot(store, chat_id)).unwrap_or_default()
     }
 
     /// "Show earlier messages" was pressed in this chat's view: a page more
@@ -267,8 +265,7 @@ impl Workspace {
 
     /// Loads a chat's view again from the store (after a rewind hid part of it).
     pub(super) fn reload_chat_view(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        let events = self.conversation_events(chat_id);
-        let seq = self.with_store(|store| store.last_event_seq(chat_id)).unwrap_or(0);
+        let (events, seq) = self.conversation_events(chat_id);
         if let Some(pane) = self.panes.iter_mut().find(|p| p.chat_id == chat_id) {
             pane.loaded_seq = seq;
             let timed = events.into_iter().map(|(e, at)| (e, Some(at))).collect();
@@ -277,6 +274,7 @@ impl Workspace {
         if let Some(view) = self.attached.get(chat_id).cloned() {
             let timed = self
                 .conversation_events(chat_id)
+                .0
                 .into_iter()
                 .map(|(e, at)| (e, Some(at)))
                 .collect();
@@ -284,6 +282,16 @@ impl Workspace {
         }
         self.refresh_changes(cx);
     }
+}
+
+type ConversationSnapshot = (Vec<(AgentEvent, i64)>, i64);
+
+fn conversation_snapshot(
+    store: &bhippi_store::Store,
+    chat_id: &str,
+) -> bhippi_store::Result<ConversationSnapshot> {
+    let from = store.conversation_start(chat_id)?;
+    Ok((store.list_events_timed_from(chat_id, from)?, store.last_event_seq(chat_id)?))
 }
 
 /// How many more of the user's messages one press of "Show earlier
@@ -338,6 +346,18 @@ fn change(file: FileDelta) -> CodeChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_history_does_not_consume_the_next_live_event() {
+        let mut store = bhippi_store::Store::open_in_memory().unwrap();
+        let project = store.add_project(r"C:\demo").unwrap();
+        let id = store.create_chat(&project.id, "codex").unwrap().id;
+        store.append_event(&id, &AgentEvent::ConversationCleared).unwrap();
+        let (history, through) = conversation_snapshot(&store, &id).unwrap();
+        assert_eq!(history.len(), 1);
+        store.append_event(&id, &AgentEvent::MessageRead { message_id: "next".into() }).unwrap();
+        assert_eq!(store.events_after(&id, through).unwrap().len(), 1);
+    }
 
     #[test]
     fn each_press_goes_a_page_further_back_until_the_first_message() {

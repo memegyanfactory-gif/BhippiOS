@@ -202,8 +202,18 @@ impl Workspace {
         let model = chat.model.clone().unwrap_or_else(|| "Default model".into());
         let account = self
             .core
-            .chat_account(&chat.id)
-            .map_or_else(|| "System sign-in".to_string(), |a| a.account.shown_name());
+            .running_account(&chat.id)
+            .or_else(|| self.core.next_account(&chat.id, &chat.agent_id))
+            .map_or_else(
+                || {
+                    if self.core.accounts(&chat.agent_id).is_empty() {
+                        "System sign-in".to_string()
+                    } else {
+                        "Unavailable".to_string()
+                    }
+                },
+                |a| a.shown_name(),
+            );
         let mut env = div()
             .flex()
             .flex_col()

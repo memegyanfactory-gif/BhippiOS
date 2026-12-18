@@ -622,7 +622,7 @@ impl GamePane {
         };
         let own = self.own_object().is_some();
         let tool = self.tools.tool;
-        let model = self.inspector.mesh_name().is_some_and(|m| m.ends_with(".glb"));
+        let model = self.editable_model().is_some();
         let seen = self.inspector.mesh_seen() != Some(false);
         let mut menu = MarkMenu::new("")
             .at(
@@ -648,7 +648,7 @@ impl GamePane {
                     .key("R")
                     .checked(tool == Tool::Scale),
             )
-            .at(marking::NW, Mark::new("model", "Edit model", Icon::Cube).enabled(model))
+            .at(marking::NW, Mark::new("model", "Edit model", Icon::Cube).key("Tab").enabled(model))
             .row(Mark::new("own-axes", "Object axes", Icon::AxisLocal).checked(self.own_axes()))
             .row(
                 Mark::new("stand", "Stand on surfaces", Icon::StandOn)
@@ -815,13 +815,26 @@ impl GamePane {
         self.send(Command::SceneFields { id, component: "mesh".into(), changes: vec![change] }, cx);
     }
 
-    /// The model behind the selected object, in Model mode.
-    fn edit_model(&mut self, cx: &mut Context<Self>) {
-        let Some(mesh) = self.inspector.mesh_name() else { return };
-        let name = mesh.rsplit('/').next().unwrap_or(&mesh).trim_end_matches(".glb").to_string();
+    fn editable_model(&self) -> Option<String> {
+        let path = self.inspector.selected_model(self.tools.selected?.id)?;
+        let name = path.strip_prefix("assets/models/")?.strip_suffix(".glb")?;
+        if name.is_empty() || name.contains(['/', '\\']) {
+            return None;
+        }
+        let source = self.game_root()?.join("assets/models").join(format!("{name}.model.txt"));
+        source.is_file().then(|| name.to_owned())
+    }
+
+    /// Never open a blank asset for an imported mesh with the same basename.
+    pub(super) fn edit_model(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.editable_model() else {
+            self.tools.error = Some("Select a model with an editable .model.txt source".into());
+            cx.notify();
+            return;
+        };
         self.open_studio(false, cx);
         if let Some(studio) = &self.studio {
-            studio.update(cx, |s, cx| s.open(&name, cx));
+            studio.update(cx, |s, cx| s.open_for_edit(&name, cx));
         }
     }
 

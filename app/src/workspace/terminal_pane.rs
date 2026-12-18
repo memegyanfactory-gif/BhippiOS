@@ -131,27 +131,90 @@ impl Workspace {
     }
 
     fn launch_terminal_agent(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.prepare_terminal_agent(agent, false, window, cx);
+    }
+
+    fn prepare_terminal_agent(
+        &mut self,
+        agent: &str,
+        resume: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tabs) = self.terminals.clone() else { return };
         let Some(program) = self.agent_cli_program(agent) else { return };
-        let dir = tabs
-            .read(cx)
-            .active_cwd()
-            .map(std::path::Path::to_path_buf)
-            .or_else(|| self.focused_dir());
+        let dir = if resume {
+            self.focused_dir()
+        } else {
+            tabs.read(cx)
+                .active_cwd()
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| self.focused_dir())
+        };
         let project = self
             .projects
             .iter()
             .find(|p| dir.as_deref() == Some(std::path::Path::new(&p.path)))
             .map(|p| p.id.clone());
-        let launch = crate::terminal_launch::launch(&program, compact_args(agent, &[]), false);
         let title = self.agent_name(agent);
-        let result = tabs.update(cx, |tabs, cx| {
-            tabs.new_program(title, launch.program, launch.args, dir, Vec::new(), window, cx)
-        });
-        if let (Ok(id), Some(project)) = (result, project) {
-            self.project_terminals.push((id, project));
-        }
-        cx.notify();
+        let chat_id = self
+            .focused_chat_id()
+            .filter(|id| self.chats.iter().any(|c| &c.id == id && c.agent_id == agent))
+            .unwrap_or_default();
+        let checked = self.core.terminal_account(&chat_id, agent);
+        let agent = agent.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            let account =
+                checked.recv().await.unwrap_or_else(|_| Err("Account check stopped.".into()));
+            let result = account.and_then(|a| {
+                let env = a
+                    .as_ref()
+                    .map(account_env)
+                    .transpose()
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_default();
+                Ok((a, env))
+            });
+            this.update_in(cx, |this, window, cx| {
+                let (account, env) = match result {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        this.error = Some(e.into());
+                        cx.notify();
+                        return;
+                    }
+                };
+                let mut args = Vec::new();
+                if resume {
+                    let store =
+                        this.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if store
+                        .chat_account_id(&chat_id)
+                        .is_ok_and(|id| id.as_ref() == account.as_ref().map(|a| &a.id))
+                    {
+                        args = resume_args(
+                            &agent,
+                            store.native_session_id(&chat_id).ok().flatten().as_deref(),
+                        );
+                    }
+                }
+                args.extend(compact_args(&agent, &env));
+                let launch = crate::terminal_launch::launch(&program, args, false);
+                let tried = launch.command_line();
+                let result = tabs.update(cx, |tabs, cx| {
+                    tabs.new_program(title, launch.program, launch.args, dir, env, window, cx)
+                });
+                if let Err(err) = &result {
+                    crate::diagnostics::log(&format!("terminal: could not start {tried}: {err:#}"));
+                }
+                if !resume && let (Ok(id), Some(project)) = (result, project) {
+                    this.project_terminals.push((id, project));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn terminal_launchers(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -209,38 +272,12 @@ impl Workspace {
         let Some(chat_id) = self.focused_chat_id() else { return };
         let Some((chat, _)) = self.chat_and_project(&chat_id) else { return };
         let agent_id = chat.agent_id.clone();
-        let Some(program) = self.agent_cli_program(&agent_id) else {
+        if self.agent_cli_program(&agent_id).is_none() {
             self.error = Some("This agent has no command-line interface to open.".into());
             cx.notify();
             return;
         };
-        let native = self
-            .store
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .native_session_id(&chat_id)
-            .ok()
-            .flatten();
-        let mut args = resume_args(&agent_id, native.as_deref());
-        let title = self.agent_name(&agent_id);
-        let env = self
-            .core
-            .chat_account(&chat_id)
-            .and_then(|status| account_env(&status.account).ok())
-            .unwrap_or_default();
-        args.extend(compact_args(&agent_id, &env));
-        let dir = self.focused_dir();
-        let Some(tabs) = self.terminals.clone() else { return };
-        let launch = crate::terminal_launch::launch(&program, args, false);
-        let tried = launch.command_line();
-        let result = tabs.update(cx, |tabs, cx| {
-            tabs.new_program(title, launch.program, launch.args, dir, env, window, cx)
-        });
-        if let Err(err) = result {
-            // The failed tab shows the error and the command tried.
-            crate::diagnostics::log(&format!("terminal: could not start {tried}: {err:#}"));
-        }
-        cx.notify();
+        self.prepare_terminal_agent(&agent_id, true, window, cx);
     }
 
     /// The Terminal pane's header button: the agent's CLI in a new tab (the

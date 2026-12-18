@@ -92,11 +92,8 @@ impl Workspace {
             {
                 rows.push(chats);
             }
-            // The project on show also lists the chats that were put away.
-            if inline
-                && selected.as_deref() == Some(project.id.as_str())
-                && let Some(archived) = self.render_archived(&project.id, None, theme, cx)
-            {
+            // Archives remain reachable even for projects with no active chats.
+            if inline && let Some(archived) = self.render_archived(&project.id, None, theme, cx) {
                 rows.push(archived);
             }
             // Its terminals made from its **+** (U15.1).

@@ -167,6 +167,12 @@ const MIGRATIONS: &[&str] = &[
 ",
     // 9: a chat working in the user's own worktree (not made by Bhippi, never deleted by it).
     "ALTER TABLE chats ADD COLUMN worktree_external INTEGER NOT NULL DEFAULT 0;",
+    // 10: distinguish a manual selection from the last automatic route.
+    // Old events have no reliable account identity.
+    "ALTER TABLE chats ADD COLUMN account_pinned INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE events ADD COLUMN source_agent TEXT;
+     ALTER TABLE events ADD COLUMN source_model TEXT;
+     ALTER TABLE events ADD COLUMN source_account TEXT;",
 ];
 
 /// Where a sub-chat's latest finished turn stands for its parent's agent.
@@ -1016,6 +1022,16 @@ impl Store {
 
     /// Appends to the chat's event log and returns the event's sequence number.
     pub fn append_event(&mut self, chat_id: &str, event: &AgentEvent) -> Result<i64> {
+        self.append_from(chat_id, event, None)
+    }
+
+    /// A live session may still report usage after the picker has changed.
+    pub fn append_from(
+        &mut self,
+        chat_id: &str,
+        event: &AgentEvent,
+        source: Option<(&str, Option<&str>, Option<&str>)>,
+    ) -> Result<i64> {
         let payload = serde_json::to_string(event)?;
         let tx = self.conn.transaction()?;
         let seq: i64 = tx.query_row(
@@ -1027,6 +1043,13 @@ impl Store {
             "INSERT INTO events (chat_id, seq, type, payload, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![chat_id, seq, event.type_name(), payload, now_millis()],
         )?;
+        if matches!(event, AgentEvent::Usage { .. } | AgentEvent::AccountExhausted { .. }) {
+            if let Some((agent, model, account)) = source {
+                tx.execute("UPDATE events SET source_agent=?3, source_model=?4, source_account=?5 WHERE chat_id=?1 AND seq=?2",params![chat_id,seq,agent,model,account])?;
+            } else {
+                tx.execute("UPDATE events SET (source_agent, source_model, source_account) = (SELECT agent_id,model,account_id FROM chats WHERE id=?1) WHERE chat_id=?1 AND seq=?2",params![chat_id,seq])?;
+            }
+        }
         tx.commit()?;
         Ok(seq)
     }
@@ -1042,7 +1065,8 @@ impl Store {
         )?;
         {
             let mut insert = tx.prepare(
-                "INSERT INTO events (chat_id, seq, type, payload, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO events (chat_id, seq, type, payload, ts, source_agent, source_model, source_account)
+                 SELECT ?1, ?2, ?3, ?4, ?5, agent_id, model, account_id FROM chats WHERE id=?1",
             )?;
             let ts = now_millis();
             for event in events {
@@ -1323,6 +1347,16 @@ impl Store {
             .and_then(|text| serde_json::from_str(&text).ok()))
     }
 
+    pub fn clear_account_limits(&self, account: &Account) -> Result<()> {
+        for key in bhippi_protocol::limits_keys(
+            &account.agent_id,
+            Some((&account.id, account.kind == AccountKind::Default)),
+        ) {
+            self.delete_setting(&format!("{LIMITS_PREFIX}{key}"))?;
+        }
+        Ok(())
+    }
+
     /// Every kept plan-limits reading, by key.
     pub fn all_usage_limits(&self) -> Result<Vec<(String, LimitsSnapshot)>> {
         let mut stmt =
@@ -1442,7 +1476,7 @@ impl Store {
     /// history of other events costs nothing here.
     pub fn usage_since(&self, since_millis: i64) -> Result<Vec<UsageRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT e.ts, e.chat_id, c.project_id, c.agent_id, c.model, c.account_id, e.payload
+            "SELECT e.ts, e.chat_id, c.project_id, COALESCE(e.source_agent, c.agent_id), CASE WHEN e.source_agent IS NULL THEN c.model ELSE e.source_model END, CASE WHEN e.source_agent IS NULL THEN c.agent_id || ':unknown' ELSE e.source_account END, e.payload
              FROM events e JOIN chats c ON c.id = e.chat_id
              WHERE e.type = 'usage' AND e.ts >= ?1
              ORDER BY e.ts, e.chat_id, e.seq",
@@ -1493,7 +1527,7 @@ impl Store {
     /// Accounts that ran out at or after `since_millis`, oldest first.
     pub fn limit_hits_since(&self, since_millis: i64) -> Result<Vec<LimitHit>> {
         let mut stmt = self.conn.prepare(
-            "SELECT e.ts, c.agent_id, c.account_id
+            "SELECT e.ts, COALESCE(e.source_agent, c.agent_id), CASE WHEN e.source_agent IS NULL THEN c.agent_id || ':unknown' ELSE e.source_account END
              FROM events e JOIN chats c ON c.id = e.chat_id
              WHERE e.type = 'account-exhausted' AND e.ts >= ?1
              ORDER BY e.ts",
@@ -1694,9 +1728,25 @@ impl Store {
         Ok(id.flatten())
     }
 
+    pub fn chat_account_pinned(&self, chat_id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT account_pinned FROM chats WHERE id=?1", [chat_id], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    pub fn pin_chat_account(&self, chat_id: &str, account_id: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET account_id=?1, account_pinned=(?1 IS NOT NULL) WHERE id=?2",
+            params![account_id, chat_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_chat_account(&self, chat_id: &str, account_id: Option<&str>) -> Result<()> {
         self.conn.execute(
-            "UPDATE chats SET account_id = ?1 WHERE id = ?2",
+            "UPDATE chats SET account_id = ?1, account_pinned = 0 WHERE id = ?2 AND (?1 IS NULL OR account_pinned = 0)",
             params![account_id, chat_id],
         )?;
         Ok(())
@@ -2695,6 +2745,33 @@ mod tests {
                 .iter()
                 .any(|l| l.id == by_user.id && l.parent_chat_id.as_ref() == Some(&parent.id))
         );
+    }
+
+    #[test]
+    fn late_usage_is_charged_to_the_originating_session() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let usage = AgentEvent::Usage {
+            input_tokens: Some(300),
+            output_tokens: None,
+            cache_tokens: None,
+            cost_usd: None,
+            context_used: None,
+            context_limit: None,
+        };
+        store.append_event(&chat.id, &usage).unwrap();
+        let hit =
+            AgentEvent::AccountExhausted { reason: ExhaustedReason::UsageLimit, resets_at: None };
+        store.append_event(&chat.id, &hit).unwrap();
+        store.set_chat_account(&chat.id, Some("later")).unwrap();
+        store.append_from(&chat.id, &usage, Some(("codex", None, Some("original")))).unwrap();
+        let reports = store.usage_since(0).unwrap();
+        assert_eq!(reports[1].account_id.as_deref(), Some("original"));
+        assert_eq!(reports[1].agent_id, "codex");
+        assert_eq!(reports[0].account_id, None);
+        assert_eq!(store.limit_hits_since(0).unwrap()[0].account_id, None);
+        store.append_from(&chat.id, &hit, Some(("codex", None, Some("original")))).unwrap();
+        assert_eq!(store.limit_hits_since(0).unwrap()[1].account_id.as_deref(), Some("original"));
     }
 
     #[test]

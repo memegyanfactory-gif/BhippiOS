@@ -141,7 +141,7 @@ struct Turn {
 
 /// Our requests awaiting an answer.
 enum Call {
-    TurnStart,
+    TurnStart(Option<String>),
     /// `turn/steer` with this input; when refused (the turn just ended, or
     /// an app-server without it) the input runs as the next turn instead.
     Steer(UserInput, String),
@@ -178,7 +178,8 @@ pub(crate) struct Session {
     events: async_channel::Sender<AgentEvent>,
     tr: Translator,
     turn: Option<Turn>,
-    queued: VecDeque<UserInput>,
+    // A refused steer still needs its original acknowledgment on acceptance.
+    queued: VecDeque<(UserInput, Option<String>)>,
     approvals: Vec<PendingApproval>,
     calls: HashMap<u64, Call>,
     /// `SetModel` / `SetMode`, sent with the next `turn/start`.
@@ -266,8 +267,11 @@ impl Session {
     fn on_message(&mut self, message: Incoming) {
         match message {
             Incoming::Response { id, result } => match self.calls.remove(&id) {
-                Some(Call::TurnStart) => match result {
+                Some(Call::TurnStart(message_id)) => match result {
                     Ok(response) => {
+                        if let Some(message_id) = message_id {
+                            self.emit(AgentEvent::MessageRead { message_id });
+                        }
                         if let Some(id) = response.pointer("/turn/id").and_then(Value::as_str) {
                             self.turn_started(id);
                         }
@@ -289,16 +293,13 @@ impl Session {
                     if result.is_ok() {
                         self.emit(AgentEvent::MessageRead { message_id });
                     } else {
-                        if self.turn.is_some() {
-                            self.queued.push_back(input);
-                        } else {
-                            self.start_turn(&input);
-                        }
+                        self.send_or_queue(input, Some(message_id));
                     }
                 }
                 Some(Call::Interrupt(turn_id)) => {
                     // Refused because the turn already ended: nothing to report.
                     if let Err(e) = result
+                        && !e.message.trim().eq_ignore_ascii_case("no active turn to interrupt")
                         && self.turn.as_ref().is_some_and(|t| t.id.as_deref() == Some(&turn_id))
                     {
                         self.warn(format!(
@@ -484,11 +485,7 @@ impl Session {
     fn on_command(&mut self, command: SessionCommand) {
         match command {
             SessionCommand::Send(input) => {
-                if self.turn.is_some() {
-                    self.queued.push_back(input);
-                } else {
-                    self.start_turn(&input);
-                }
+                self.send_or_queue(input, None);
             }
             // `turn/steer` adds input to the running turn; the model reads it
             // at its next step. Before the turn's id is known (or while it
@@ -505,9 +502,7 @@ impl Session {
                         let id = self.t.request("turn/steer", params);
                         self.calls.insert(id, Call::Steer(input, message_id));
                     }
-                    Some(None) => self.queued.push_back(input),
-                    None if self.turn.is_some() => self.queued.push_back(input),
-                    None => self.start_turn(&input),
+                    _ => self.send_or_queue(input, Some(message_id)),
                 }
             }
             SessionCommand::Approve { approval_id, decision } => {
@@ -566,16 +561,20 @@ impl Session {
         }
     }
 
-    fn start_turn(&mut self, input: &UserInput) {
+    fn send_or_queue(&mut self, input: UserInput, message_id: Option<String>) {
+        if self.turn.is_some() {
+            self.queued.push_back((input, message_id));
+            return;
+        }
         let params = map::turn_params(
             &self.thread_id,
-            input,
+            &input,
             self.next_model.take().as_deref(),
             self.next_mode.take(),
             self.effort.as_deref(),
         );
         let id = self.t.request("turn/start", params);
-        self.calls.insert(id, Call::TurnStart);
+        self.calls.insert(id, Call::TurnStart(message_id));
         self.turn = Some(Turn { id: None, cancel_deadline: None, interrupt_sent: false });
         self.status(ChatStatus::Running);
     }
@@ -637,8 +636,8 @@ impl Session {
             // Success, an interrupted turn, or an interrupt never confirmed.
             _ => self.status(ChatStatus::Idle),
         }
-        if let Some(next) = self.queued.pop_front() {
-            self.start_turn(&next);
+        if let Some((next, message_id)) = self.queued.pop_front() {
+            self.send_or_queue(next, message_id);
         }
     }
 }

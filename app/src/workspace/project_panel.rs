@@ -149,11 +149,8 @@ impl Workspace {
             .mt(px(SPACE_XS))
             .pb(px(SPACE_LG))
             .overflow_y_scroll();
-        // A search that only finds archived chats lists those, below.
-        let found_archived = query
-            .as_deref()
-            .is_some_and(|q| !self.archived_matches(&project.id, Some(q)).is_empty());
-        if chats.is_empty() && !found_archived {
+        let archive = self.render_archived(&project.id, query.as_deref(), theme, cx);
+        if chats.is_empty() && archive.is_none() {
             let searching = query.is_some();
             let kind = crate::empty_states::chats_empty(searching);
             let detail = query.as_deref().map(crate::empty_states::no_results_detail);
@@ -171,13 +168,13 @@ impl Workspace {
                     cx.notify();
                 }),
             )));
-        } else {
+        } else if !chats.is_empty() {
             body =
                 body.children(self.render_chat_groups(&chats, query.is_some(), theme, window, cx));
         }
         // The project's terminals, under its chats.
         body = body.children(self.render_panel_terminals(&project.id, theme, cx));
-        body = body.children(self.render_archived(&project.id, query.as_deref(), theme, cx));
+        body = body.children(archive);
         // Focus one project off: every other project follows, each under a
         // header row (a click shows it on top) with its chats.
         if !self.focus_project && query.is_none() {
@@ -246,6 +243,7 @@ impl Workspace {
             .flex_none()
             .child(header)
             .when(shown, |d| d.children(self.render_chat_groups(&chats, false, theme, window, cx)))
+            .children(self.render_archived(&project.id, None, theme, cx))
             .into_any_element()
     }
 
@@ -398,7 +396,7 @@ impl Workspace {
         };
         let groups: Vec<(ChatGroup, Vec<TreeRow<'_>>)> = tree::grouped(&rows, |c| self.chat_dot(c))
             .into_iter()
-            .filter(|(group, _)| self.panel_filter.is_none_or(|f| f == *group))
+            .filter(|(group, _)| searching || self.panel_filter.is_none_or(|f| f == *group))
             .collect();
         if groups.is_empty() {
             let label = self.panel_filter.map_or("chats", ChatGroup::label);

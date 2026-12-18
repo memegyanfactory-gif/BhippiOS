@@ -1138,8 +1138,7 @@ impl Workspace {
     /// A new live view for the chat, loaded with its saved history.
     fn new_pane(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Pane {
         // With their times: turns show how long they took, and time dividers.
-        let events = self.conversation_events(chat_id);
-        let loaded_seq = self.with_store(|store| store.last_event_seq(chat_id)).unwrap_or(0);
+        let (events, loaded_seq) = self.conversation_events(chat_id);
         let checkpoints = self.core.checkpoints().is_some();
         let view = cx.new(|cx| {
             let mut view = ChatView::new(window, cx);
@@ -1305,9 +1304,12 @@ impl Workspace {
             let mut agent = self.agent_name(&chat.agent_id);
             // Name the account too once there is more than one to tell apart.
             if self.core.accounts(&chat.agent_id).len() > 1
-                && let Some(account) = self.core.chat_account(&chat.id)
+                && let Some(account) = self
+                    .core
+                    .running_account(&chat.id)
+                    .or_else(|| self.core.chat_account(&chat.id).map(|s| s.account))
             {
-                agent = format!("{agent} · {}", account.account.shown_name());
+                agent = format!("{agent} · {}", account.shown_name());
             }
             let branch = chat.branch.clone().map(SharedString::from);
             let focused = split && ix == self.focused;
@@ -1377,11 +1379,16 @@ impl Workspace {
             )
         });
         let stored = self.core.chat_account(chat_id).filter(|s| s.account.agent_id == agent_id);
-        let account = match stored {
-            Some(s) if running || s.state == bhippi_core::AccountState::Ready => Some(s.account),
-            Some(s) => self.core.next_account(chat_id, agent_id).or(Some(s.account)),
-            None => self.core.next_account(chat_id, agent_id),
-        };
+        let account =
+            self.core.running_account(chat_id).filter(|a| a.agent_id == agent_id).or_else(|| {
+                match stored {
+                    Some(s) if running || s.state == bhippi_core::AccountState::Ready => {
+                        Some(s.account)
+                    }
+                    Some(s) => self.core.next_account(chat_id, agent_id).or(Some(s.account)),
+                    None => self.core.next_account(chat_id, agent_id),
+                }
+            });
         let snapshot = if supported {
             let own_sign_in = account
                 .as_ref()
