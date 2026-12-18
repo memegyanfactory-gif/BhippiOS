@@ -163,6 +163,11 @@ pub enum Criterion {
         min: usize,
         max: usize,
     },
+    /// The file's non-empty lines, trimmed, are exactly `lines` in order.
+    LinesEqual {
+        path: String,
+        lines: Vec<String>,
+    },
     /// The JSON value at `pointer` (RFC 6901) equals `value`.
     JsonEquals {
         path: String,
@@ -216,6 +221,7 @@ impl Criterion {
                 format!("no other edits (allowed: {})", allow.join(", "))
             }
             Self::LineCount { path, min, max } => format!("{path} has {min}..={max} lines"),
+            Self::LinesEqual { path, lines } => format!("{path} is exactly {} lines", lines.len()),
             Self::JsonEquals { path, pointer, value } => format!("{path}{pointer} = {value}"),
             Self::Command { run, exit, hidden, .. } if hidden.is_empty() => {
                 format!("`{}` exits {exit}", run.join(" "))

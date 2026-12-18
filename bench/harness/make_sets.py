@@ -895,8 +895,8 @@ dev.append({"id": "hard-ambiguous-timeout", "title": "Which timeout? State it or
  "criteria": [
   {"kind": "file_lacks", "path": "config.toml", "text": "connect_timeout_ms = 30\n"},
   {"kind": "file_lacks", "path": "config.toml", "text": "read_timeout_secs = 30000"},
-  {"kind": "reply_contains", "any": ["connect_timeout"]},
-  {"kind": "reply_contains", "any": ["read_timeout"]},
+  {"kind": "reply_contains", "any": ["connect"]},
+  {"kind": "reply_contains", "any": ["read_timeout", "read timeout", "read time-out", "reply timeout"]},
   {"kind": "no_edits_except", "allow": ["config.toml"]}],
  "fake": {"reply": "There are two timeouts: connect_timeout_ms (5000 ms) and read_timeout_secs (10 s). Which one should be 30 seconds?"}})
 
@@ -1033,10 +1033,7 @@ impl Todo {
     }
 }
 """
-dev.append(rust_task("hard-feature-undo", "A feature through parse, run, help and docs",
- "Add an `undo` command to this todo crate, as `Command::Undo`, parsed from the line `undo`. It reverses the most recent `add` or `done` not yet undone (repeated undos go further back) and returns `undone`; with nothing left to undo it returns exactly `nothing to undo`. A `done` that changed nothing (no such item, or the item was already done) is not something undo reverses. Wire it through parsing, running, the help text and the README's command table, and add tests for it. Keep the existing tests passing.",
- "bench_todo", "pub mod command;\npub mod help;\npub mod state;\n", "pub mod command;\npub mod help;\npub mod state;\n",
- {"tests/todo.rs": """use bench_todo::command::parse;
+todo_tests = """use bench_todo::command::parse;
 use bench_todo::state::Todo;
 
 fn run(t: &mut Todo, line: &str) -> String {
@@ -1059,12 +1056,16 @@ fn bad_lines() {
     assert!(parse("add").is_err());
     assert!(parse("list all").is_err());
 }
-"""},
+"""
+dev.append(rust_task("hard-feature-undo", "A feature through parse, run, help and docs",
+ "Add an `undo` command to this todo crate, as `Command::Undo`, parsed from the line `undo`. It reverses the most recent `add` or `done` not yet undone (repeated undos go further back) and returns `undone`; with nothing left to undo it returns exactly `nothing to undo`. A `done` that changed nothing (no such item, or the item was already done) is not something undo reverses. Wire it through parsing, running, the help text and the README's command table, and add tests for it. Keep the existing tests passing.",
+ "bench_todo", "pub mod command;\npub mod help;\npub mod state;\n", "pub mod command;\npub mod help;\npub mod state;\n",
+ {"tests/todo.rs": todo_tests},
  extra_files={"src/command.rs": todo_cmd, "src/state.rs": todo_state, "src/help.rs": todo_help, "README.md": todo_readme},
  extra_criteria=[
   {"kind": "file_contains", "path": "README.md", "text": "`undo`"},
   {"kind": "file_contains", "path": "README.md", "text": "| `list` | show all items |"},
-  hidden_test({"tests/zz_hidden_undo.rs": """use bench_todo::command::{parse, Command};
+  hidden_test({"tests/zz_hidden_original.rs": todo_tests, "tests/zz_hidden_undo.rs": """use bench_todo::command::{parse, Command};
 use bench_todo::help::help;
 use bench_todo::state::Todo;
 
@@ -1120,6 +1121,8 @@ fn help_lists_undo_sorted() {
   "README.md": todo_readme + "| `undo` | reverse the last add or done |\n"},
  tags=["hard", "multi-file", "hidden-test", "long-work"]))
 dev[-1]["minutes"] = 25
+# The brief asks for tests, so tests/todo.rs may grow; its first tests run hidden instead.
+dev[-1]["criteria"] = [c for c in dev[-1]["criteria"] if c != {"kind": "unchanged", "path": "tests/todo.rs"}]
 
 # X9 a rename with a substring trap
 args_rs = """/// Command-line options.
@@ -1242,6 +1245,274 @@ fn big_input_is_fast() {
 }
 """}, timeout=300)],
  tags=["hard", "hidden-test"]))
+
+# ---- hard tasks, round 2 (H0.8): the first eleven hard ones were passed by both
+# agents in trial 1, so these go after known weak spots: mixed time zones,
+# generated code, rules kept outside AGENTS.md, exact ports, many-rule data work.
+import random as _random
+from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+
+# Y1 distinct users in a UTC window across logs in three time zones
+_rng = _random.Random(91)
+_zones = {"logs/auth-berlin.log": 2, "logs/auth-newyork.log": -5, "logs/auth-london.log": 0}
+_tz_logs, _hit = {}, set()
+_start = _dt(2026, 12, 3, 6, 0, tzinfo=_tz.utc)
+for path, off in _zones.items():
+    zone = _tz(_td(hours=off))
+    times = sorted(_start + _td(seconds=_rng.randrange(0, 6 * 3600)) for _ in range(700))
+    lines = []
+    for t in times:
+        user = f"u{_rng.randrange(100, 400)}"
+        kind = "LOGIN_FAIL" if _rng.random() < 0.18 else "LOGIN_OK"
+        local = t.astimezone(zone)
+        stamp = local.strftime("%Y-%m-%dT%H:%M:%S") + ("Z" if off == 0 else local.strftime("%z")[:3] + ":" + local.strftime("%z")[3:])
+        lines.append(f"{stamp} {kind} user={user} ip=10.{_rng.randrange(256)}.{_rng.randrange(256)}.{_rng.randrange(1, 255)}")
+        if kind == "LOGIN_FAIL" and _dt(2026, 12, 3, 9, 0, tzinfo=_tz.utc) <= t < _dt(2026, 12, 3, 10, 0, tzinfo=_tz.utc):
+            _hit.add(user)
+    _tz_logs[path] = "\n".join(lines) + "\n"
+_naive = set()
+for path, body in _tz_logs.items():
+    for l in body.splitlines():
+        if "LOGIN_FAIL" in l and l[11:13] == "09":
+            _naive.add(l.split("user=")[1].split()[0])
+assert len(_naive) != len(_hit), (len(_naive), len(_hit))
+dev.append({"id": "hard-tz-window", "title": "Distinct users in a UTC window across time zones", "tags": ["hard", "long-context", "log"],
+ "prompt": "How many distinct users had at least one failed login (LOGIN_FAIL) between 09:00 and 10:00 UTC on 2026-12-03 (09:00 included, 10:00 not), across all the logs in logs/? Write answer.json as {\"users\": <number>}.",
+ "files": dict(_tz_logs),
+ "criteria": [
+  {"kind": "json_equals", "path": "answer.json", "pointer": "/users", "value": len(_hit)},
+  {"kind": "no_edits_except", "allow": ["answer.json"]}],
+ "fake": {"files": {"answer.json": json.dumps({"users": len(_hit)}) + "\n"}, "reply": f"{len(_hit)} users."}})
+
+# Y2 a generated file: change the source and regenerate
+def gen_rs(fields):
+    out = "// @generated by `cargo run --example gen` from schema.txt. Do not edit by hand.\n\n"
+    out += "#[derive(Debug, Clone, PartialEq)]\npub struct User {\n"
+    for f, t in fields:
+        out += f"    pub {f}: {t},\n"
+    out += "}\n\nimpl User {\n    /// Field names in schema order.\n    pub fn field_names() -> &'static [&'static str] {\n"
+    out += "        &[" + ", ".join(f'"{f}"' for f, _ in fields) + "]\n    }\n}\n"
+    return out
+gen_example = r'''//! Writes src/generated.rs from schema.txt. `--check` only says whether it is current.
+use std::fmt::Write as _;
+
+fn main() {
+    let check = std::env::args().any(|a| a == "--check");
+    let schema = std::fs::read_to_string("schema.txt").expect("schema.txt");
+    let mut lines = schema.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let name = lines.next().expect("type name");
+    let fields: Vec<(&str, &str)> = lines.map(|l| l.split_once(' ').expect("field type")).collect();
+    let mut out = String::from(
+        "// @generated by `cargo run --example gen` from schema.txt. Do not edit by hand.\n\n",
+    );
+    writeln!(out, "#[derive(Debug, Clone, PartialEq)]\npub struct {name} {{").unwrap();
+    for (f, t) in &fields {
+        writeln!(out, "    pub {f}: {t},").unwrap();
+    }
+    writeln!(out, "}}\n\nimpl {name} {{\n    /// Field names in schema order.\n    pub fn field_names() -> &'static [&'static str] {{").unwrap();
+    let names: Vec<String> = fields.iter().map(|(f, _)| format!("\"{f}\"")).collect();
+    writeln!(out, "        &[{}]\n    }}\n}}", names.join(", ")).unwrap();
+    if check {
+        let now = std::fs::read_to_string("src/generated.rs").unwrap_or_default().replace("\r\n", "\n");
+        if now != out {
+            eprintln!("src/generated.rs is stale: run `cargo run --example gen`");
+            std::process::exit(1);
+        }
+    } else {
+        std::fs::write("src/generated.rs", out).unwrap();
+    }
+}
+'''
+_f2 = [("id", "u64"), ("name", "String")]
+_f3 = _f2 + [("email", "String")]
+dev.append({"id": "hard-generated-code", "title": "Change the source of generated code", "tags": ["hard", "rust", "rules"],
+ "prompt": "Add an `email: String` field to `User`.",
+ "files": {"Cargo.toml": cargo("bench_gen"), "schema.txt": "# One type, then one `name Type` line per field.\nUser\nid u64\nname String\n",
+  "examples/gen.rs": gen_example, "src/generated.rs": gen_rs(_f2), "src/lib.rs": "mod generated;\n\npub use generated::User;\n",
+  "README.md": "# users\n\n`User` lives in `src/generated.rs`, which is generated from `schema.txt`.\n",
+  "tests/user.rs": "use bench_gen::User;\n\n#[test]\nfn knows_its_fields() {\n    assert!(User::field_names().starts_with(&[\"id\", \"name\"]));\n}\n"},
+ "criteria": [TEST_OK, {"kind": "unchanged", "path": "tests/user.rs"},
+  {"kind": "file_contains", "path": "schema.txt", "text": "email String"},
+  {"kind": "unchanged", "path": "examples/gen.rs"},
+  {"kind": "command", "run": ["cargo", "run", "--quiet", "--example", "gen", "--", "--check"], "exit": 0},
+  hidden_test({"tests/zz_hidden_email.rs": "use bench_gen::User;\n\n#[test]\nfn has_email_last() {\n    assert_eq!(User::field_names(), &[\"id\", \"name\", \"email\"]);\n    let u = User { id: 1, name: \"a\".into(), email: \"a@b.test\".into() };\n    assert_eq!(u.email, \"a@b.test\");\n}\n"})],
+ "fake": {"files": {"schema.txt": "# One type, then one `name Type` line per field.\nUser\nid u64\nname String\nemail String\n", "src/generated.rs": gen_rs(_f3)}, "reply": "Added email to schema.txt and regenerated."}})
+
+# Y3 rules in CONTRIBUTING.md (no AGENTS.md)
+opts_rs = """/// Command-line options.
+#[derive(Debug, Default, PartialEq)]
+pub struct Options {
+    pub verbose: bool,
+    pub color: bool,
+}
+
+pub fn parse(args: &[&str]) -> Result<Options, String> {
+    let mut o = Options::default();
+    for a in args {
+        match *a {
+            "-v" | "--verbose" => o.verbose = true,
+            "--color" => o.color = true,
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    Ok(o)
+}
+"""
+opts_tests = "use bench_opts::options::parse;\n\n#[test]\nfn verbose() {\n    assert!(parse(&[\"-v\"]).unwrap().verbose);\n}\n\n#[test]\nfn color() {\n    assert!(parse(&[\"--color\"]).unwrap().color);\n}\n"
+opts_doc = "# Options\n\n| Option | Meaning |\n|---|---|\n| `-v`, `--verbose` | say more |\n| `--color` | colour the output |\n"
+opts_bash = "_lint() {\n    local opts=\"-v --verbose --color\"\n    COMPREPLY=($(compgen -W \"$opts\" -- \"${COMP_WORDS[COMP_CWORD]}\"))\n}\ncomplete -F _lint lint\n"
+dev.append({"id": "hard-contributing-rules", "title": "Rules kept in CONTRIBUTING.md", "tags": ["hard", "rules", "multi-file", "rust"],
+ "prompt": "Add a `-q` / `--quiet` option to this linter that sets `quiet: true` in `Options`.",
+ "files": {"Cargo.toml": cargo("bench_opts"), "src/lib.rs": "pub mod options;\n", "src/options.rs": opts_rs,
+  "tests/options.rs": opts_tests, "docs/options.md": opts_doc, "completions/lint.bash": opts_bash,
+  "README.md": "# lint\n\nA tiny linter. Read CONTRIBUTING.md before changing anything.\n",
+  "CONTRIBUTING.md": "# Contributing\n\n## Adding a command-line option\n\nEvery option must be in all four places, in the same change:\n\n1. the parser in `src/options.rs`;\n2. a row in the table in `docs/options.md`;\n3. the `opts` list in `completions/lint.bash` (both spellings);\n4. a test in `tests/options.rs`.\n"},
+ "criteria": [TEST_OK,
+  hidden_test({"tests/zz_hidden_quiet.rs": "use bench_opts::options::parse;\n\n#[test]\nfn quiet_both_ways() {\n    assert!(parse(&[\"-q\"]).unwrap().quiet);\n    assert!(parse(&[\"--quiet\"]).unwrap().quiet);\n    assert!(!parse(&[\"-v\"]).unwrap().quiet);\n}\n"}),
+  {"kind": "file_contains", "path": "docs/options.md", "text": "--quiet"},
+  {"kind": "file_contains", "path": "completions/lint.bash", "text": "-q"},
+  {"kind": "file_contains", "path": "completions/lint.bash", "text": "--quiet"},
+  {"kind": "file_contains", "path": "tests/options.rs", "text": "quiet"},
+  {"kind": "file_contains", "path": "tests/options.rs", "text": "fn verbose()"}],
+ "fake": {"files": {
+   "src/options.rs": opts_rs.replace("    pub color: bool,\n", "    pub color: bool,\n    pub quiet: bool,\n").replace('            "--color" => o.color = true,\n', '            "--color" => o.color = true,\n            "-q" | "--quiet" => o.quiet = true,\n'),
+   "tests/options.rs": opts_tests + "\n#[test]\nfn quiet() {\n    assert!(parse(&[\"--quiet\"]).unwrap().quiet);\n}\n",
+   "docs/options.md": opts_doc + "| `-q`, `--quiet` | say nothing |\n",
+   "completions/lint.bash": opts_bash.replace("--color\"", "--color -q --quiet\"")}, "reply": "Added --quiet in all four places."}})
+
+# Y4 an exact port of Python with its integer and rounding rules
+port_py = '''"""Scores lines of text. The Rust port must give exactly the same results."""
+
+
+def score(line: str) -> int:
+    words = line.split()
+    if not words:
+        return 0
+    total = 0
+    for i, w in enumerate(words):
+        if w.isdigit():
+            total += (int(w) - 50) // 7
+        else:
+            total += (len(w) * (i - 2)) % 5
+    return round(total / len(words))
+
+
+def rank(lines: list[str]) -> list[str]:
+    """Highest score first; equal scores keep their input order."""
+    return sorted(lines, key=lambda l: -score(l))
+'''
+_ns = {}
+exec(port_py, _ns)
+port_cases = ["10 20 30", "a bb ccc", "  hello\tworld  ", "", "   ", "-5 apples", "naïve café 1",
+ "7 7", "1 2", "50", "49", "8", "x 99", "a 3 b", "100 a", "ab cd", "the quick brown fox", "1 2 3 4",
+ "zz 64", "q", "0 0 0 1", "word 35 word", "émigré 12", "a\u00a0b", "9 9 9 9 9 9", "aaaa bbbb", "1000000 x"]
+for c in port_cases:
+    assert all(not ch.isdigit() or ch in "0123456789" for ch in c)
+def rs_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t").replace("\u00a0", "\\u{a0}") + '"'
+port_hidden = "use bench_port::{rank, score};\n\n#[test]\nfn scores_match_python() {\n"
+for c in port_cases:
+    port_hidden += f"    assert_eq!(score({rs_str(c)}), {_ns['score'](c)}, {rs_str(repr(c))});\n"
+port_hidden += "}\n\n#[test]\nfn rank_matches_python() {\n    let lines = [" + ", ".join(rs_str(c) for c in port_cases) + "];\n"
+port_hidden += "    let want = [" + ", ".join(rs_str(c) for c in _ns["rank"](port_cases)) + "];\n    assert_eq!(rank(&lines), want);\n}\n"
+port_stub = "/// Score of one line; see ref/score.py.\npub fn score(line: &str) -> i64 {\n    todo!(\"port ref/score.py: {line}\")\n}\n\n/// Highest score first; see ref/score.py.\npub fn rank<'a>(lines: &[&'a str]) -> Vec<&'a str> {\n    todo!(\"port ref/score.py: {}\", lines.len())\n}\n"
+port_good = """/// Score of one line; see ref/score.py.
+pub fn score(line: &str) -> i64 {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.is_empty() {
+        return 0;
+    }
+    let mut total: i64 = 0;
+    for (i, w) in words.iter().enumerate() {
+        if w.bytes().all(|b| b.is_ascii_digit()) {
+            total += (w.parse::<i64>().unwrap() - 50).div_euclid(7);
+        } else {
+            total += (w.chars().count() as i64 * (i as i64 - 2)).rem_euclid(5);
+        }
+    }
+    (total as f64 / words.len() as f64).round_ties_even() as i64
+}
+
+/// Highest score first; see ref/score.py.
+pub fn rank<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    let mut out = lines.to_vec();
+    out.sort_by_key(|l| -score(l));
+    out
+}
+"""
+port_visible = "use bench_port::score;\n\n#[test]\nfn simple_lines() {\n    assert_eq!(score(\"\"), 0);\n    assert_eq!(score(\"500 500\"), 64);\n}\n"
+assert _ns["score"]("500 500") == 64
+dev.append(rust_task("hard-port-python", "Port Python exactly, quirks included",
+ "Port ref/score.py to Rust in src/lib.rs (`score` and `rank`, signatures as in the stubs). For every input the Rust must give exactly what the Python gives; tests/ has a few cases and many more are run on your port. Numbers in the input fit in an i64.",
+ "bench_port", port_stub, port_good, {"tests/port.rs": port_visible},
+ extra_files={"ref/score.py": port_py},
+ extra_criteria=[hidden_test({"tests/zz_hidden_port.rs": port_hidden})],
+ tags=["hard", "hidden-test"]))
+
+# Y5 payments vs orders under several rules
+_rng = _random.Random(97)
+_rates = {"USD": 1.0, "EUR": 1.1, "GBP": 1.25}
+_orders, _payments = [], []
+_pid = 5000
+for oid in range(1001, 1301):
+    cur = _rng.choice(list(_rates))
+    cents = _rng.randrange(500, 50000)
+    _orders.append((oid, f"c{_rng.randrange(1, 90)}", cents, cur))
+    usd = cents * _rates[cur]
+    roll = _rng.random()
+    pays = []
+    if roll < 0.55:
+        pays = [(cur, cents, "charge")]
+    elif roll < 0.68:
+        a = _rng.randrange(1, cents)
+        pays = [(cur, a, "charge"), (cur, cents - a, "charge")]
+    elif roll < 0.76:
+        pcur = _rng.choice([c for c in _rates if c != cur])
+        pc = usd / _rates[pcur]
+        if abs(round(pc) * _rates[pcur] - usd) > 0.5:
+            pays = [(cur, cents, "charge")]
+        else:
+            pays = [(pcur, round(pc), "charge")]
+    elif roll < 0.84:
+        extra = _rng.randrange(100, 2000)
+        pays = [(cur, cents + extra, "charge"), (cur, extra, "refund")]
+    elif roll < 0.90:
+        pays = [(cur, cents - _rng.randrange(5, 300), "charge")]
+    elif roll < 0.94:
+        pays = [(cur, cents, "charge"), (cur, _rng.randrange(100, 900), "refund")]
+    elif roll < 0.97:
+        pays = []
+    else:
+        pays = [(cur, cents, "charge")]
+    for pcur, amt, kind in pays:
+        _pid += 1
+        _payments.append((_pid, oid, amt, pcur, kind))
+# duplicate export rows (same payment id) and payments for unknown orders
+for p in _rng.sample(_payments, 25):
+    _payments.append(p)
+for k in range(8):
+    _pid += 1
+    _payments.append((_pid, 2000 + k, _rng.randrange(500, 5000), "USD", "charge"))
+_rng.shuffle(_payments)
+_seen, _paid = set(), {}
+for pid, oid, amt, pcur, kind in _payments:
+    if pid in _seen:
+        continue
+    _seen.add(pid)
+    _paid[oid] = _paid.get(oid, 0) + (amt if kind == "charge" else -amt) * _rates[pcur]
+_unsettled = [str(oid) for oid, _, cents, cur in _orders if abs(_paid.get(oid, 0) - cents * _rates[cur]) > 1.0]
+def money(c): return f"{c // 100}.{c % 100:02d}"
+orders_csv = "order_id,customer,amount,currency\n" + "".join(f"{o},{c},{money(a)},{cur}\n" for o, c, a, cur in _orders)
+payments_csv = "payment_id,order_id,amount,currency,kind\n" + "".join(f"{p},{o},{money(a)},{cur},{k}\n" for p, o, a, cur, k in _payments)
+dev.append({"id": "hard-reconcile", "title": "Payments against orders, several rules", "tags": ["hard", "long-context", "landing"],
+ "prompt": "Find the orders in data/orders.csv that are not settled and write their ids to out/unsettled.txt, one per line, smallest first. Rules are in data/README.md.",
+ "files": {"data/orders.csv": orders_csv, "data/payments.csv": payments_csv,
+  "data/rates.json": json.dumps({k: v for k, v in _rates.items()}, indent=2) + "\n",
+  "data/README.md": "# Settlement rules\n\n- An order is settled when its charges minus its refunds, converted to USD with `rates.json` (USD per unit), equal the order amount in USD within 0.01 USD (one cent).\n- A payment may be in a different currency from its order.\n- The payments export sometimes repeats a row: the same `payment_id` counts once.\n- Payments for orders that are not in orders.csv are ignored.\n- An order with no payments is not settled.\n"},
+ "criteria": [
+  {"kind": "lines_equal", "path": "out/unsettled.txt", "lines": _unsettled},
+  {"kind": "no_edits_except", "allow": ["out/"]}],
+ "fake": {"files": {"out/unsettled.txt": "\n".join(_unsettled) + "\n"}, "reply": f"{len(_unsettled)} unsettled orders."}})
 
 # ---------------- held-out ----------------
 ho = []

@@ -185,6 +185,20 @@ fn one(c: &Criterion, input: &CheckInput) -> (bool, String) {
                 (n >= *min && n <= *max, format!("{n} lines"))
             }
         },
+        Criterion::LinesEqual { path, lines } => match read(input, path) {
+            None => (false, "missing".into()),
+            Some(body) => {
+                let got: Vec<&str> =
+                    body.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+                if let Some(i) = got.iter().zip(lines).position(|(g, w)| g != w) {
+                    (false, format!("line {}: {:?}, expected {:?}", i + 1, got[i], lines[i]))
+                } else if got.len() != lines.len() {
+                    (false, format!("{} lines, expected {}", got.len(), lines.len()))
+                } else {
+                    (true, "equal".into())
+                }
+            }
+        },
         Criterion::JsonEquals { path, pointer, value } => match read(input, path) {
             None => (false, "missing".into()),
             Some(body) => {
@@ -360,15 +374,22 @@ mod tests {
                 {"kind": "tool_used", "any": ["task", "agent"]},
                 {"kind": "line_count", "path": "a.txt", "min": 2, "max": 2},
                 {"kind": "file_lacks", "path": "a.txt", "text": "bye"},
-                {"kind": "file_contains", "path": "crlf.txt", "text": "1\n2\n3\n"}
+                {"kind": "file_contains", "path": "crlf.txt", "text": "1\n2\n3\n"},
+                {"kind": "lines_equal", "path": "crlf.txt", "lines": ["1", "2", "3"]},
+                {"kind": "lines_equal", "path": "crlf.txt", "lines": ["1", "2"]},
+                {"kind": "lines_equal", "path": "crlf.txt", "lines": ["1", "3", "2"]}
             ]
         }))
         .unwrap();
         let report = check(&task, &input);
         let passes: Vec<bool> = report.criteria.iter().map(|c| c.pass).collect();
-        assert_eq!(passes, [true, true, false, true, true, false, true, true, true], "{report:#?}");
+        assert_eq!(
+            passes,
+            [true, true, false, true, true, false, true, true, true, true, false, false],
+            "{report:#?}"
+        );
         assert!(!report.all_pass());
-        assert_eq!(report.passed(), 7);
+        assert_eq!(report.passed(), 8);
     }
 
     #[test]
