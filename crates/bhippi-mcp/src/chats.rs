@@ -135,6 +135,13 @@ pub trait ChatOps: Send + Sync {
         let _ = chat_id;
         None
     }
+    /// The tool groups the chat turned on through `more_tools`, as saved
+    /// ("apps,computer"); `None` when nothing is saved (H4.1).
+    fn saved_tool_groups(&self, _chat_id: &str) -> Option<String> {
+        None
+    }
+    /// Saves the chat's tool groups so they survive a restart.
+    fn save_tool_groups(&self, _chat_id: &str, _groups: &str) {}
     /// Chats one Orchestrator run may spawn.
     fn max_children(&self) -> usize;
     /// Chats this chat has spawned so far.
@@ -431,6 +438,15 @@ impl ChatTools {
     /// The folder the chat works in.
     pub fn chat_folder(&self, chat: &str) -> Option<PathBuf> {
         self.ops.chat_folder(chat)
+    }
+
+    /// The chat's saved tool groups (see [`ChatOps::saved_tool_groups`]).
+    pub fn saved_tool_groups(&self, chat: &str) -> Option<String> {
+        self.ops.saved_tool_groups(chat)
+    }
+
+    pub fn save_tool_groups(&self, chat: &str, groups: &str) {
+        self.ops.save_tool_groups(chat, groups);
     }
 
     /// A requested agent that is switched off for chats is replaced by the
@@ -1263,7 +1279,10 @@ impl AllTools {
     fn split(&self, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
         let chat = caller.chat_id.as_deref().unwrap_or_default();
         let lead = !chat.is_empty() && self.chats.is_orchestrator(chat);
-        let relevant = |group: &str| lead || self.used.has(chat, group);
+        let relevant = |group: &str| {
+            lead || (!chat.is_empty()
+                && self.used.has(chat, group, || self.chats.saved_tool_groups(chat)))
+        };
         let mut listed = self.chats.list(caller);
         let mut hidden = Vec::new();
         if let Some(browser) = self.browser.as_ref().filter(|_| (self.browser_enabled)()) {
@@ -1285,6 +1304,10 @@ impl AllTools {
         for extra in &self.extra {
             listed.extend(extra.list(caller));
             hidden.extend(extra.unlisted(caller));
+        }
+        // The screener for big files (H3.4) is always one call away.
+        if !chat.is_empty() {
+            hidden.push(crate::screen_file::definition());
         }
         // Also while a group could be switched on mid-session (computer use,
         // app tools, the phone): the session keeps its tool list, so this is
@@ -1318,7 +1341,12 @@ impl AllTools {
                     None => inner.clone(),
                 };
                 if let Some(chat) = caller.chat_id.as_deref() {
-                    self.used.mark(chat, name);
+                    self.used.mark(
+                        chat,
+                        name,
+                        || self.chats.saved_tool_groups(chat),
+                        |groups| self.chats.save_tool_groups(chat, groups),
+                    );
                 }
                 self.call(caller, name, &inner).unwrap_or_else(|| more::unknown(name, &hidden))
             }
@@ -1360,7 +1388,7 @@ impl ToolSet for AllTools {
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
         let output = self.call_unspilled(caller, name, args)?;
         let folder = caller.chat_id.as_deref().and_then(|c| self.chats.chat_folder(c));
-        Some(crate::spill::spill(output, folder.as_deref(), name))
+        Some(crate::spill::spill(output, folder.as_deref(), name, args))
     }
 }
 
@@ -1368,6 +1396,10 @@ impl AllTools {
     fn call_unspilled(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
         if name == crate::more_tools::NAME {
             return Some(self.more_tools(caller, args));
+        }
+        if name == crate::screen_file::NAME {
+            let chat = caller.chat_id.as_deref()?;
+            return Some(crate::screen_file::run(self.chats.chat_folder(chat).as_deref(), args));
         }
         if let Some(output) = self.chats.call(caller, name, args) {
             return Some(output);
@@ -1484,6 +1516,17 @@ impl ChatOps for CoreChatOps {
             let worktree = st.chat_workspace(chat_id).ok().and_then(|w| w.worktree_path);
             Some(worktree.unwrap_or_else(|| PathBuf::from(project.path)))
         })
+    }
+
+    fn saved_tool_groups(&self, chat_id: &str) -> Option<String> {
+        let key = crate::more_tools::setting_key(chat_id);
+        self.hub.with_store(|st| st.get_setting(&key).ok().flatten())
+    }
+
+    fn save_tool_groups(&self, chat_id: &str, groups: &str) {
+        let key = crate::more_tools::setting_key(chat_id);
+        // Best effort: unsaved, the group is listed again after it is next used.
+        let _ = self.hub.with_store(|st| st.set_setting(&key, groups));
     }
 
     fn usage_limits(&self) -> Vec<(String, bhippi_protocol::LimitsSnapshot)> {
@@ -3098,6 +3141,10 @@ mod tests {
         assert!(!about.is_error && text.contains("parameters"), "{text}");
         let unknown = all.call(&user, "more_tools", &json!({ "name": "nope" })).unwrap();
         assert!(unknown.is_error);
+        // The screener (H3.4) is unlisted and one more_tools call away.
+        assert!(!listed.contains(&"screen_file".to_string()));
+        let about = all.call(&user, "more_tools", &json!({ "name": "screen_file" })).unwrap();
+        assert!(!about.is_error, "{:?}", about.content);
         let ran = all
             .call(&user, "more_tools", &json!({ "name": "apps_list", "arguments": {} }))
             .unwrap();
@@ -3106,6 +3153,42 @@ mod tests {
         let listed = names(&user);
         assert!(listed.contains(&"apps_list".to_string()), "turned on: {listed:?}");
         assert!(!listed.iter().any(|n| n.starts_with("computer_")));
+
+        // An app restart: a new server with nothing in memory, over the same
+        // store, still lists the group the chat turned on, and only that one.
+        let restarted = AllTools {
+            chats: ChatTools::new(Arc::new(CoreChatOps::new(
+                s.hub.clone(),
+                s.dir.join("orchestrator"),
+                Arc::new({
+                    let root = s.dir.join("projects");
+                    move || root.clone()
+                }),
+            ))),
+            browser: None,
+            browser_enabled: Arc::new(|| false),
+            computer: Some(crate::ComputerTools::new(
+                Arc::new(IdleComputer),
+                Arc::new(|_: &str| false),
+                Arc::new(|| true),
+                None,
+            )),
+            apps: Some(crate::AppTools::new(Arc::new(IdleApps), None)),
+            mobile: None,
+            extra: Vec::new(),
+            used: Default::default(),
+        };
+        let listed: Vec<String> = restarted
+            .list(&user)
+            .iter()
+            .filter_map(|d| d["name"].as_str().map(String::from))
+            .collect();
+        assert!(listed.contains(&"apps_list".to_string()), "after a restart: {listed:?}");
+        assert!(!listed.iter().any(|n| n.starts_with("computer_")), "{listed:?}");
+        let saved = s
+            .hub
+            .with_store(|st| st.get_setting(&crate::more_tools::setting_key(&chat.id)).unwrap());
+        assert_eq!(saved.as_deref(), Some("apps"));
     }
 
     /// The most tokens a project chat's Bhippi tools (schemas) plus server

@@ -211,6 +211,8 @@ struct Lines {
 }
 
 pub struct Viewer {
+    /// Test runs: one GPU device at a time (see [`crate::gpu_turn`]).
+    _gpu_turn: crate::gpu_turn::GpuTurn,
     device: wgpu::Device,
     queue: wgpu::Queue,
     adapter_name: String,
@@ -302,6 +304,7 @@ struct MaterialUniform {
 impl Viewer {
     /// Opens the GPU (the real one, else Windows' software renderer).
     pub fn new() -> Result<Self, String> {
+        let gpu_turn = crate::gpu_turn::take();
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -590,6 +593,7 @@ impl Viewer {
             cache: None,
         });
         let mut viewer = Self {
+            _gpu_turn: gpu_turn,
             device,
             queue,
             adapter_name,
