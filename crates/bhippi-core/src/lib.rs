@@ -62,6 +62,7 @@ pub mod brief;
 pub mod checkpoints;
 pub mod commands;
 pub mod delete_chat;
+pub mod env_snapshot;
 mod rewind;
 pub use rewind::{ForkError, RewindOutcome, RewindScope};
 mod hub;
@@ -1307,6 +1308,14 @@ fn chats_suffix(
     Some(line)
 }
 
+/// Standing guidance that changed during a session, as the next message's
+/// opening (harness plan H4.3).
+fn guidance_message(guidance: &str) -> String {
+    format!(
+        "<bhippi-instructions>\nUpdated instructions from Bhippi:\n{guidance}\n</bhippi-instructions>"
+    )
+}
+
 /// The latest non-empty finished reply in the chat.
 fn latest_reply(store: &Store, chat_id: &str) -> Option<String> {
     store.events_of_type(chat_id, "message-done").ok().and_then(|events| {
@@ -1848,6 +1857,25 @@ impl Inner {
     fn fail(&self, chat_id: &str, message: String) {
         self.record(chat_id, AgentEvent::Error { message, fatal: true });
         self.status(chat_id, ChatStatus::Error);
+    }
+
+    /// The environment snapshot for a project chat's new session; `None`
+    /// for the Orchestrator and for slash commands (their text is parsed).
+    fn environment_block(&self, target: &ChatTarget, text: &str) -> Option<String> {
+        if text.trim_start().starts_with('/') {
+            return None;
+        }
+        let project_chat = {
+            let store = lock(&self.store);
+            store
+                .chat(&target.chat_id)
+                .ok()
+                .flatten()
+                .is_some_and(|c| !store.is_hidden_project(&c.project_id).unwrap_or(true))
+        };
+        // Claude Code puts the git status in its own context.
+        let git = target.agent_id != "claude";
+        project_chat.then(|| env_snapshot::block(&target.cwd, git)).flatten()
     }
 
     fn extra_guidance(&self, chat_id: &str) -> Option<String> {
@@ -2648,18 +2676,29 @@ impl ChatActor {
                 self.end_session().await;
             }
 
-            // All transports can cache tools at startup. Refresh between turns,
-            // preserving the native thread when available.
-            if self.session.is_some()
-                && self.session_guidance != self.inner.extra_guidance(self.chat_id())
-            {
-                self.end_session().await;
+            // Changed standing guidance (a game appeared, computer use was
+            // switched on) goes into the next message once; the session, its
+            // prompt cache and its thread are kept (harness plan H4.3). Tools
+            // of Bhippi's server that were not listed when the session
+            // started are reached through its `more_tools`, so no restart is
+            // needed; only MCP servers added in Settings wait for the next
+            // session.
+            let mut guidance_note = None;
+            if self.session.is_some() {
+                let now = self.inner.extra_guidance(self.chat_id());
+                if self.session_guidance != now {
+                    guidance_note = now.as_deref().map(guidance_message);
+                    self.session_guidance = now;
+                }
             }
 
             let mut continuation = false;
             // A fresh session (nothing to resume) in a chat with an earlier
             // conversation: its first message carries a summary of it.
             let mut fresh = false;
+            // A new native session (nothing resumed or copied): its first
+            // message opens with the environment snapshot (H4.7).
+            let mut new_session = false;
             // A session started ahead (after a switch of agent): its first
             // message opens it the way a start here would have.
             if self.session.is_some()
@@ -2667,6 +2706,7 @@ impl ChatActor {
             {
                 continuation = warm.continuation;
                 fresh = warm.fresh;
+                new_session = fresh || continuation;
             }
             if self.session.is_none() {
                 self.warm = None;
@@ -2709,6 +2749,7 @@ impl ChatActor {
                 let Some(started) = started else { return self.turn_stopped() };
                 match started {
                     Ok((handle, guidance)) => {
+                        new_session = fresh || continuation;
                         self.session_guidance = guidance;
                         self.session = Some(handle);
                         self.session_target = Some(self.target.clone());
@@ -2803,6 +2844,19 @@ impl ChatActor {
             // Folders added with /add-dir since the agent last heard.
             let text = match commands::dir_note(&mut self.dir_note) {
                 Some(note) => format!("{note}\n\n{text}"),
+                None => text,
+            };
+            let text = match guidance_note {
+                Some(note) => format!("{note}\n\n{text}"),
+                None => text,
+            };
+            // A new session: the project's kind, commands, toolchains and git
+            // state, so the agent need not look them up (H4.7).
+            let text = match new_session
+                .then(|| self.inner.environment_block(&self.target, &turn.text))
+                .flatten()
+            {
+                Some(env) => format!("{env}\n\n{text}"),
                 None => text,
             };
             // The Orchestrator: who it is, how to speak, what it remembers.

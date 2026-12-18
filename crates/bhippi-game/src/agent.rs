@@ -120,6 +120,13 @@ const NAMES: [&str; 45] = [
     "game_visual_round",
 ];
 
+/// The game tools listed for chats outside a game's folder: the one that
+/// starts every game task. The rest (assets, scenes, tests, the phase
+/// gate, …) are listed once the folder holds a game and are reachable
+/// before that through the server's `more_tools`. Harness plan H4.1: a
+/// coding chat should not pay 45 schemas on every request.
+pub const OUTSIDE_A_GAME: [&str; 1] = ["game_status"];
+
 pub(crate) fn ok(v: Value) -> ToolOutput {
     let mut v = v;
     if let Some(o) = v.as_object_mut() {
@@ -480,7 +487,7 @@ impl GameTools {
             ),
             tool(
                 "blender_run",
-                "Only if the user explicitly requested Blender for this task. Run a project Python script on the installed Blender, with CPU rendering and one-time permission. The script must save both outputs relative to the project.",
+                "Only when the user asked for Blender (or prefers it, see guidance). Run a project Python script on the installed Blender, with CPU rendering and one-time permission. The script must save both outputs relative to the project.",
                 json!({"script":s("Project .py path"),"file":s("assets/models/name.glb and matching .blend")}),
                 &["script", "file"],
             ),
@@ -1366,16 +1373,19 @@ fn status(root: &Path) -> Value {
     })
 }
 
-impl ToolSet for GameTools {
-    fn list(&self, _caller: &Caller) -> Vec<Value> {
+impl GameTools {
+    /// Whether the chat's folder holds a game (or a game's plan).
+    fn in_game(&self, caller: &Caller) -> bool {
+        self.root(caller).is_ok_and(|r| {
+            r.join("game.json").is_file() || r.join(crate::plan::PLAN_JSON).is_file()
+        })
+    }
+}
+
+impl GameTools {
+    /// Every tool definition this chat may call.
+    fn all_definitions(&self) -> Vec<Value> {
         let mut defs = Self::definitions();
-        if self.blender.as_ref().is_some_and(bhippi_mcp::AppTools::prefers_blender)
-            && let Some(d) = defs.iter_mut().find(|d| d["name"] == "blender_run")
-        {
-            d["description"] = json!(
-                "The user prefers Blender where it helps (Settings). Run a project Python script on the installed Blender, on the CPU. The script must save both outputs relative to the project."
-            );
-        }
         defs.extend(crate::graph_tools::definitions());
         defs.extend(crate::asset_tools::definitions());
         defs.extend(crate::draw_tools::definitions());
@@ -1389,6 +1399,26 @@ impl ToolSet for GameTools {
             ));
         }
         defs
+    }
+
+    /// Outside a game (and not in the benchmark), whether a tool is listed.
+    fn shown(&self, caller: &Caller) -> impl Fn(&Value) -> bool {
+        let all = self.unattended || self.in_game(caller);
+        move |d: &Value| all || d["name"].as_str().is_some_and(|n| OUTSIDE_A_GAME.contains(&n))
+    }
+}
+
+impl ToolSet for GameTools {
+    /// Tool texts never depend on settings (H4.4): the Blender preference
+    /// goes into the instructions instead.
+    fn list(&self, caller: &Caller) -> Vec<Value> {
+        let shown = self.shown(caller);
+        self.all_definitions().into_iter().filter(|d| shown(d)).collect()
+    }
+
+    fn unlisted(&self, caller: &Caller) -> Vec<Value> {
+        let shown = self.shown(caller);
+        self.all_definitions().into_iter().filter(|d| !shown(d)).collect()
     }
 
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
@@ -1417,10 +1447,15 @@ impl ToolSet for GameTools {
     /// The full rules in a game's folder; elsewhere one line, so coding
     /// chats are not burdened with game rules.
     fn instructions(&self, caller: &Caller) -> Option<String> {
-        let in_game = self.root(caller).is_ok_and(|r| {
-            r.join("game.json").is_file() || r.join(crate::plan::PLAN_JSON).is_file()
-        });
-        Some(if in_game { GUIDANCE.to_string() } else { crate::guidance::ONE_LINE.to_string() })
+        let mut text = if self.in_game(caller) {
+            GUIDANCE.to_string()
+        } else {
+            crate::guidance::ONE_LINE.to_string()
+        };
+        if self.blender.as_ref().is_some_and(bhippi_mcp::AppTools::prefers_blender) {
+            text.push_str(" The user prefers Blender where it helps (Settings): blender_run may be used without being asked.");
+        }
+        Some(text)
     }
 }
 
@@ -1706,5 +1741,108 @@ mod picture_tool_tests {
         assert_eq!(text(&twice)["error"]["code"], "exists");
         assert_eq!(asked.lock().unwrap().len(), 1);
         std::fs::remove_dir_all(project).ok();
+    }
+}
+
+/// Harness plan H4.1: a chat outside a game lists only `game_status` (and
+/// pays only its tokens); a game's folder lists them all; the rest are
+/// reported as unlisted so the server's `more_tools` reaches them.
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+    use bhippi_mcp::budget::tool_tokens;
+
+    /// Most estimated tokens the game tools may add to a chat outside a
+    /// game, on every request for agents without tool search. Trim
+    /// descriptions to lower it, never raise it.
+    const OUTSIDE_BUDGET: usize = 200;
+
+    #[test]
+    fn outside_a_game_lists_game_status_only_inside_all_and_the_rest_stay_callable() {
+        let dir = std::env::temp_dir().join(format!("bhippi-listing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.clone();
+        let tools = GameTools::new(
+            Arc::new(move |_: &str| Some(folder.clone())),
+            Arc::new(|| unreachable!("listing starts no player")),
+        );
+        let caller = Caller { chat_id: Some("c".into()), name: "Agent".into() };
+
+        let outside = tools.list(&caller);
+        let names: Vec<&str> = outside.iter().filter_map(|d| d["name"].as_str()).collect();
+        assert_eq!(names, OUTSIDE_A_GAME.to_vec());
+        let outside_tokens = tool_tokens(&outside);
+        println!("outside a game: {} tools, {outside_tokens} tok", names.len());
+        assert!(outside_tokens <= OUTSIDE_BUDGET, "{outside_tokens} > {OUTSIDE_BUDGET}");
+        let hidden = tools.unlisted(&caller);
+        assert!(hidden.iter().any(|d| d["name"] == "game_plan_read"));
+        assert_eq!(hidden.len() + outside.len(), tools.all_definitions().len());
+
+        // An unlisted tool still answers a direct call (more_tools calls it so).
+        let run = tools.call(&caller, "game_plan_read", &json!({})).unwrap();
+        assert!(!run.content.is_empty());
+
+        // Once the folder holds a game, every tool is listed.
+        std::fs::write(dir.join("game.json"), "{}").unwrap();
+        let inside = tools.list(&caller);
+        println!("in a game: {} tools, {} tok", inside.len(), tool_tokens(&inside));
+        assert!(inside.len() >= NAMES.len());
+        assert!(tools.unlisted(&caller).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Settings Blender preference, read per call.
+    struct Prefers(bool);
+
+    impl bhippi_mcp::AppsOps for Prefers {
+        fn enabled(&self) -> bool {
+            true
+        }
+        fn list(&self) -> Vec<bhippi_computer::apps::AppEntry> {
+            Vec::new()
+        }
+        fn launch(&self, _: &bhippi_computer::apps::AppEntry, _: &[String]) -> Result<u32, String> {
+            Err("idle".into())
+        }
+        fn run(
+            &self,
+            _: &bhippi_computer::apps::RunSpec,
+        ) -> Result<bhippi_computer::apps::RunOutcome, String> {
+            Err("idle".into())
+        }
+        fn runs_dir(&self) -> PathBuf {
+            std::env::temp_dir()
+        }
+        fn runs_freely(&self, _: &str) -> bool {
+            false
+        }
+        fn prefers_blender(&self) -> bool {
+            self.0
+        }
+    }
+
+    /// Harness plan H4.4: tool texts never depend on a setting (the tool
+    /// list stays cache-stable); the Blender preference is said in the
+    /// instructions instead.
+    #[test]
+    fn tool_texts_do_not_change_with_the_blender_setting() {
+        let dir = std::env::temp_dir().join(format!("bhippi-stable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("game.json"), "{}").unwrap();
+        let caller = Caller { chat_id: Some("c".into()), name: "Agent".into() };
+        let tools = |prefers: bool| {
+            let folder = dir.clone();
+            GameTools::new(
+                Arc::new(move |_: &str| Some(folder.clone())),
+                Arc::new(|| unreachable!("listing starts no player")),
+            )
+            .with_blender(bhippi_mcp::AppTools::new(Arc::new(Prefers(prefers)), None))
+        };
+        let (off, on) = (tools(false), tools(true));
+        assert_eq!(off.list(&caller), on.list(&caller));
+        assert!(!off.instructions(&caller).unwrap().contains("prefers Blender"));
+        assert!(on.instructions(&caller).unwrap().contains("prefers Blender"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

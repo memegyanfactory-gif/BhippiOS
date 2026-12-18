@@ -43,6 +43,12 @@ pub enum Target {
 pub trait MobileOps: Send + Sync {
     /// Whether agents may have the tools right now.
     fn enabled(&self) -> bool;
+    /// Whether the chat's project is one the phone tools are for (a phone
+    /// app), so a project chat lists them without asking (H4.1).
+    fn relevant(&self, chat: &str) -> bool {
+        let _ = chat;
+        true
+    }
     /// The device is the user's own phone, with their real accounts and
     /// data: every action asks, whatever was allowed before.
     fn strict(&self) -> bool {
@@ -124,6 +130,11 @@ impl MobileTools {
     /// Whether chats have the tools right now.
     pub fn attached(&self) -> bool {
         self.ops.enabled()
+    }
+
+    /// Whether the chat's project is a phone app.
+    pub fn relevant(&self, chat: &str) -> bool {
+        self.ops.relevant(chat)
     }
 
     pub fn definitions(sees: bool) -> Vec<Value> {

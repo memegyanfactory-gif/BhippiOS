@@ -144,21 +144,44 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   picks the relevant parts before the main agent reads them. Measured on H0 first.
 
 ### H4 — Context and prompt cache
-- [ ] H4.1 Tools by relevance: game tools only in game projects (or after `game_status`), mobile only
+- [x] H4.1 Tools by relevance: game tools only in game projects (or after `game_status`), mobile only
   with the Mobile pane in use, computer/apps only when allowed; one "more tools" entry to turn a
   group on. Target: a plain coding chat under 25 Bhippi tools.
-- [ ] H4.2 The budget test counts every tool a project chat gets, per chat kind, incl. game,
-  mobile, computer and apps.
-- [ ] H4.3 Changed guidance does not end the session: it goes into the next user message once.
-- [ ] H4.4 Stable tool descriptions (no setting-dependent text such as `blender_run`'s); declare
-  `listChanged` truthfully.
-- [ ] H4.5 `--exclude-dynamic-system-prompt-sections` for Claude when the CLI supports it (version
-  check), so the system prompt is shared across projects.
-- [ ] H4.6 Big tool outputs go to a file with a short summary and the path, not into context.
-- [ ] H4.7 Environment snapshot before the first model call of a new session: project kind (Rust,
+  Evidence: `AllTools::split` + `more_tools` (`crates/bhippi-mcp/src/more_tools.rs`); a coding chat
+  with every set on lists **23** tools (was 95), 73 more through `more_tools`
+  (`tool_budget::every_tool_a_chat_gets_fits_the_budget`); computer/apps listed once used
+  (`chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`); phone tools when used or
+  in a phone-app project (`MobileOps::relevant`); game tools all in a game's folder, else
+  `game_status` (`agent::listing_tests::outside_a_game_lists_game_status_only_inside_all_and_the_rest_stay_callable`).
+- [x] H4.2 The budget test counts every tool a project chat gets, per chat kind, incl. game,
+  mobile, computer and apps. Evidence: `crates/bhippi-game/tests/tool_budget.rs` (coding chat ≤ 24
+  tools and ≤ 2,300 est. tokens; now 23 / 2,218; prints sub-chat, game, phone-app and Orchestrator).
+- [x] H4.3 Changed guidance does not end the session: it goes into the next user message once.
+  Evidence: `tests::changed_guidance_goes_into_the_next_message_once`,
+  `tests::acp_keeps_its_session_when_computer_tools_come_and_go` (one start). Restart still
+  needed only for MCP servers added in Settings › MCP servers (next session); Bhippi's own tools
+  switched on mid-session are reached through `more_tools`.
+- [x] H4.4 Stable tool descriptions (no setting-dependent text such as `blender_run`'s); declare
+  `listChanged` truthfully. Evidence: `agent::listing_tests::tool_texts_do_not_change_with_the_blender_setting`;
+  `listChanged: false` kept and documented in `rpc.rs` (no notifications are ever sent).
+- [x] H4.5 `--exclude-dynamic-system-prompt-sections` for Claude when the CLI supports it (version
+  check), so the system prompt is shared across projects. Evidence: flag seen in `claude --help`
+  of 2.1.352; passed for 2.1.332+ only
+  (`claude::tests::dynamic_sections_leave_the_system_prompt_only_on_new_enough_clis`).
+- [x] H4.6 Big tool outputs go to a file with a short summary and the path, not into context.
+  Evidence: `crates/bhippi-mcp/src/spill.rs` (text over 16,000 chars → `.bhippi/tool-output/` in
+  the chat's folder, git-ignored, head + path), `spill::tests::long_text_goes_to_a_file_short_text_and_pictures_stay`.
+  Covers Bhippi's own tools; the CLIs' built-in tools are theirs.
+- [x] H4.7 Environment snapshot before the first model call of a new session: project kind (Rust,
   game, mobile, web), build and test commands, toolchains found, git branch and dirty files, what is
   open in Bhippi; short, cached per project, refreshed only when it changes.
-- [ ] H4.8 Measure the real tokens per request again (as in `token-audit.md`) and update that file.
+  Evidence: `crates/bhippi-core/src/env_snapshot.rs` (cached per folder by build-file times; git
+  read per new session and left out for Claude, whose CLI adds it; "what is open" is the existing
+  awareness line of the same message), `env_snapshot::tests::*`,
+  `tests::a_new_session_opens_with_the_environment_snapshot`.
+- [x] H4.8 Measure the real tokens per request again (as in `token-audit.md`) and update that file.
+  Evidence: `docs/token-audit.md` "Harness plan H4": Claude Code 2.1.352, Haiku: tool search on
+  +2,176 → +1,098 (−50%); schemas upfront +16,559 → +3,800 (−77%); $0.036.
 
 ### H5 — Per-model tuning (only what the bench proves)
 - [ ] H5.1 Per-agent guidance files (Claude, Codex, Gemini, others) behind the same interface;

@@ -1215,6 +1215,15 @@ impl MobileOps for Mobile {
             && prefs::get(store, prefs::MOBILE_AGENT_TOOLS_KEY).as_deref() != Some("off")
     }
 
+    /// A project chat lists the phone tools when its folder holds a phone
+    /// app (harness plan H4.1); other chats reach them through more_tools.
+    fn relevant(&self, chat: &str) -> bool {
+        let store = self.lock().store.clone();
+        chat_dir(&store, chat)
+            .and_then(|dir| bhippi_mobile::project_in(&dir))
+            .is_some_and(|p| p.is_phone_app())
+    }
+
     fn strict(&self) -> bool {
         self.lock().real_phone()
     }

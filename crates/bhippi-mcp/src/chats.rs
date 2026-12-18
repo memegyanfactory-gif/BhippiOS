@@ -130,6 +130,11 @@ pub struct ContinueInfo {
 /// What the chat tools need. `chat` arguments are a chat id or a planet name.
 pub trait ChatOps: Send + Sync {
     fn is_orchestrator(&self, chat_id: &str) -> bool;
+    /// The folder the chat works in (its worktree or its project's folder).
+    fn chat_folder(&self, chat_id: &str) -> Option<PathBuf> {
+        let _ = chat_id;
+        None
+    }
     /// Chats one Orchestrator run may spawn.
     fn max_children(&self) -> usize;
     /// Chats this chat has spawned so far.
@@ -412,6 +417,16 @@ fn chat_arg() -> Value {
 }
 
 impl ChatTools {
+    /// Whether the chat is the Bhippi Orchestrator.
+    pub fn is_orchestrator(&self, chat: &str) -> bool {
+        self.ops.is_orchestrator(chat)
+    }
+
+    /// The folder the chat works in.
+    pub fn chat_folder(&self, chat: &str) -> Option<PathBuf> {
+        self.ops.chat_folder(chat)
+    }
+
     /// A requested agent that is switched off for chats is replaced by the
     /// fallback agent; the note says so (`None` when nothing changed).
     fn screen_agent(&self, agent: Option<String>) -> (Option<String>, Option<String>) {
@@ -1196,6 +1211,8 @@ pub struct AllTools {
     pub mobile: Option<crate::MobileTools>,
     /// More tool sets every chat gets (the game engine's tools).
     pub extra: Vec<Arc<dyn ToolSet>>,
+    /// The groups each chat has used through `more_tools` (H4.1).
+    pub used: crate::more_tools::UsedGroups,
 }
 
 impl AllTools {
@@ -1220,25 +1237,77 @@ impl AllTools {
     }
 }
 
-impl ToolSet for AllTools {
-    fn list(&self, caller: &Caller) -> Vec<Value> {
-        let mut tools = self.chats.list(caller);
+impl AllTools {
+    /// The tools listed for the caller and the ones it may use but are left
+    /// out as not relevant now (harness plan H4.1). The Orchestrator gets
+    /// everything it may use. A project chat gets computer use and the app
+    /// tools once it has used them, and the phone tools once it has used
+    /// them or its project is a phone app; the game tools decide for
+    /// themselves (all of them in a game's folder).
+    fn split(&self, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
+        let chat = caller.chat_id.as_deref().unwrap_or_default();
+        let lead = !chat.is_empty() && self.chats.is_orchestrator(chat);
+        let relevant = |group: &str| lead || self.used.has(chat, group);
+        let mut listed = self.chats.list(caller);
+        let mut hidden = Vec::new();
         if let Some(browser) = self.browser.as_ref().filter(|_| (self.browser_enabled)()) {
-            tools.extend(browser.list(caller));
+            listed.extend(browser.list(caller));
         }
+        let mut place = |defs: Vec<Value>, show: bool| match show {
+            true => listed.extend(defs),
+            false => hidden.extend(defs),
+        };
         if let Some(computer) = &self.computer {
-            tools.extend(computer.list(caller));
+            place(computer.list(caller), relevant("computer"));
         }
         if let Some(apps) = &self.apps {
-            tools.extend(apps.list(caller));
+            place(apps.list(caller), relevant("apps"));
         }
         if let Some(mobile) = &self.mobile {
-            tools.extend(mobile.list(caller));
+            place(mobile.list(caller), relevant("mobile") || mobile.relevant(chat));
         }
         for extra in &self.extra {
-            tools.extend(extra.list(caller));
+            listed.extend(extra.list(caller));
+            hidden.extend(extra.unlisted(caller));
         }
-        tools
+        // Also while a group could be switched on mid-session (computer use,
+        // app tools, the phone): the session keeps its tool list, so this is
+        // how it reaches them (H4.3).
+        let switchable = self.computer.is_some() || self.apps.is_some() || self.mobile.is_some();
+        if !chat.is_empty() && (!hidden.is_empty() || switchable) {
+            listed.push(crate::more_tools::definition());
+        }
+        (listed, hidden)
+    }
+
+    /// `more_tools`: an unlisted tool's parameters, or a call to it.
+    fn more_tools(&self, caller: &Caller, args: &Value) -> ToolOutput {
+        use crate::more_tools as more;
+        let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
+        if name == more::NAME {
+            return ToolOutput::error("Give the name of another tool.");
+        }
+        let (listed, hidden) = self.split(caller);
+        let def = hidden.iter().chain(&listed).find(|d| d["name"] == name);
+        match args.get("arguments").filter(|a| a.is_object()) {
+            Some(inner) => {
+                if let Some(chat) = caller.chat_id.as_deref() {
+                    self.used.mark(chat, name);
+                }
+                self.call(caller, name, inner).unwrap_or_else(|| more::unknown(name, &hidden))
+            }
+            None => def.map_or_else(|| more::unknown(name, &hidden), more::describe),
+        }
+    }
+}
+
+impl ToolSet for AllTools {
+    fn list(&self, caller: &Caller) -> Vec<Value> {
+        self.split(caller).0
+    }
+
+    fn unlisted(&self, caller: &Caller) -> Vec<Value> {
+        self.split(caller).1
     }
 
     fn instructions(&self, caller: &Caller) -> Option<String> {
@@ -1250,11 +1319,30 @@ impl ToolSet for AllTools {
         ]
         .into_iter()
         .flatten()
+        .chain(
+            self.list(caller)
+                .iter()
+                .any(|t| t["name"] == crate::more_tools::NAME)
+                .then(|| crate::more_tools::RULE.to_string()),
+        )
         .collect();
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
+    /// Answers longer than [`crate::spill::LIMIT`] go to a file in the
+    /// chat's folder; the agent gets the head and the path (H4.6).
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
+        let output = self.call_unspilled(caller, name, args)?;
+        let folder = caller.chat_id.as_deref().and_then(|c| self.chats.chat_folder(c));
+        Some(crate::spill::spill(output, folder.as_deref(), name))
+    }
+}
+
+impl AllTools {
+    fn call_unspilled(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
+        if name == crate::more_tools::NAME {
+            return Some(self.more_tools(caller, args));
+        }
         if let Some(output) = self.chats.call(caller, name, args) {
             return Some(output);
         }
@@ -1363,6 +1451,15 @@ impl CoreChatOps {
 }
 
 impl ChatOps for CoreChatOps {
+    fn chat_folder(&self, chat_id: &str) -> Option<PathBuf> {
+        self.hub.with_store(|st| {
+            let chat = st.chat(chat_id).ok()??;
+            let project = st.project(&chat.project_id).ok()??;
+            let worktree = st.chat_workspace(chat_id).ok().and_then(|w| w.worktree_path);
+            Some(worktree.unwrap_or_else(|| PathBuf::from(project.path)))
+        })
+    }
+
     fn usage_limits(&self) -> Vec<(String, bhippi_protocol::LimitsSnapshot)> {
         let readings = self.hub.with_store(|s| s.all_usage_limits()).unwrap_or_default();
         readings
@@ -2908,6 +3005,65 @@ mod tests {
         }
     }
 
+    /// Harness plan H4.1: a project chat with computer use and app tools
+    /// allowed lists neither until it uses them; `more_tools` describes and
+    /// runs them, and the group is listed from then on. The Orchestrator
+    /// lists everything it may use.
+    #[test]
+    fn unused_groups_are_unlisted_until_more_tools_runs_one() {
+        let s = setup();
+        let lead_id = s.lead.chat_id.clone().unwrap();
+        let ops = Arc::new(CoreChatOps::new(
+            s.hub.clone(),
+            s.dir.join("orchestrator"),
+            Arc::new({
+                let root = s.dir.join("projects");
+                move || root.clone()
+            }),
+        ));
+        let all = AllTools {
+            chats: ChatTools::new(ops),
+            browser: None,
+            browser_enabled: Arc::new(|| false),
+            computer: Some(crate::ComputerTools::new(
+                Arc::new(IdleComputer),
+                Arc::new(move |chat: &str| chat == lead_id),
+                Arc::new(|| true),
+                None,
+            )),
+            apps: Some(crate::AppTools::new(Arc::new(IdleApps), None)),
+            mobile: None,
+            extra: Vec::new(),
+            used: Default::default(),
+        };
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
+        let chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
+        let user = Caller { chat_id: Some(chat.id.clone()), name: chat.planet_name };
+        let names = |c: &Caller| -> Vec<String> {
+            all.list(c).iter().filter_map(|d| d["name"].as_str().map(String::from)).collect()
+        };
+        let listed = names(&user);
+        assert!(listed.contains(&"more_tools".to_string()), "{listed:?}");
+        assert!(!listed.iter().any(|n| n.starts_with("computer_") || n == "apps_list"));
+        assert!(crate::rpc::server_instructions(&all, &user).contains("more_tools"));
+        let lead = names(&s.lead);
+        assert!(lead.contains(&"computer_ui".to_string()) && lead.contains(&"apps_list".into()));
+
+        let about = all.call(&user, "more_tools", &json!({ "name": "apps_list" })).unwrap();
+        let text = about.content[0]["text"].as_str().unwrap();
+        assert!(!about.is_error && text.contains("parameters"), "{text}");
+        let unknown = all.call(&user, "more_tools", &json!({ "name": "nope" })).unwrap();
+        assert!(unknown.is_error);
+        let ran = all
+            .call(&user, "more_tools", &json!({ "name": "apps_list", "arguments": {} }))
+            .unwrap();
+        let direct = all.call(&user, "apps_list", &json!({})).unwrap();
+        assert_eq!(ran.content, direct.content, "the same answer as a direct call");
+        let listed = names(&user);
+        assert!(listed.contains(&"apps_list".to_string()), "turned on: {listed:?}");
+        assert!(!listed.iter().any(|n| n.starts_with("computer_")));
+    }
+
     /// The most tokens a project chat's Bhippi tools (schemas) plus server
     /// instructions may take, with sub-chats and the browser on (the
     /// defaults). Raise it only on purpose: every request pays it.
@@ -2944,6 +3100,7 @@ mod tests {
             apps: Some(crate::AppTools::new(Arc::new(IdleApps), None)),
             mobile: None,
             extra: Vec::new(),
+            used: Default::default(),
         };
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let user_chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
