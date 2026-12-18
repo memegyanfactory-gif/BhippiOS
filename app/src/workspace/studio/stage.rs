@@ -110,6 +110,8 @@ enum Doing {
     Tweak,
     Box,
     Loop,
+    /// Target weld: the vertex taken; let go over the one to weld it to.
+    Weld(u32),
 }
 
 pub(super) struct Press {
@@ -548,6 +550,19 @@ impl StudioView {
                 });
                 out
             };
+            // Sharp, seam and crease marks show while editing (G4.23).
+            let mesh = model.mesh();
+            if self.mode != Mode::Object && !mesh.marks.is_empty() {
+                use bhippi_game::studio::{TAG_CREASE, TAG_SEAM, TAG_SHARP};
+                marks.tags = vec![0; slots[1]];
+                for (e, m) in mesh.marks.iter() {
+                    if let Some(t) = marks.tags.get_mut(e.index()) {
+                        *t = u8::from(m.sharp) * TAG_SHARP
+                            | u8::from(m.seam) * TAG_SEAM
+                            | u8::from(m.crease > 0.0) * TAG_CREASE;
+                    }
+                }
+            }
             let chosen = self.chosen.in_mode(self.mode);
             marks.vertices = list(slots[0], &chosen.vertices);
             if self.mode == Mode::Object {
@@ -591,6 +606,7 @@ impl StudioView {
         }
         self.mode = mode;
         self.looping = false;
+        self.welding &= mode == Mode::Vertex;
         self.hot = None;
         self.hot_edge = None;
         self.remark(cx);
@@ -607,9 +623,16 @@ impl StudioView {
         self.tool("Edge loop", Some(number), make, After::NewEdges, cx);
     }
 
+    /// Target weld: `from` moves onto `to` and they become one.
+    pub(super) fn weld(&mut self, from: u32, to: u32, cx: &mut Context<Self>) {
+        let make = std::rc::Rc::new(move |_: f32| vec![format!("target_weld from={from} to={to}")]);
+        self.tool("Target weld", None, make, After::Nothing, cx);
+    }
+
     pub(super) fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.manip_tool = tool;
         self.looping = false;
+        self.welding = false;
         self.hot = None;
         self.hot_edge = None;
         cx.notify();
@@ -618,7 +641,7 @@ impl StudioView {
     /// The manipulator at what is chosen; while it is dragged, where the
     /// drag has taken it.
     pub(super) fn manip(&self) -> Option<Manip> {
-        if self.paint || self.looping || self.manip_tool == Tool::Select {
+        if self.paint || self.looping || self.welding || self.manip_tool == Tool::Select {
             return None;
         }
         let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
@@ -867,6 +890,10 @@ impl StudioView {
                 return;
             }
             MouseButton::Left if self.paint => return cx.notify(),
+            MouseButton::Left if self.welding => match self.under(view, e.position) {
+                Some((Kind::Vertex, id)) => Doing::Weld(id),
+                _ => return,
+            },
             MouseButton::Left if self.looping => match self.loop_at(view, e.position, None) {
                 Some(found) => {
                     self.hot_edge = Some(found);
@@ -996,6 +1023,11 @@ impl StudioView {
             Doing::Loop => {
                 let held = self.hot_edge.map(|h| h.0);
                 self.hot_edge = self.loop_at(view, e.position, held);
+            }
+            Doing::Weld(from) => {
+                // The vertex it would be welded to lights up.
+                self.hot = self.under(view, e.position).filter(|u| *u != (Kind::Vertex, from));
+                self.hot_view = view;
             }
             Doing::Box => {}
         }
@@ -1133,6 +1165,13 @@ impl StudioView {
                     self.cut_loop(edge, t, cx);
                 }
             }
+            Doing::Weld(from) => {
+                self.hot = None;
+                match self.under(view, p) {
+                    Some((Kind::Vertex, to)) if to != from => self.weld(from, to, cx),
+                    _ => self.say("Let go over another vertex to weld onto it", cx),
+                }
+            }
             Doing::Box if press.moved => {
                 let from = point(press.from.x.min(p.x), press.from.y.min(p.y));
                 let rect =
@@ -1219,6 +1258,10 @@ impl StudioView {
             }
             _ if self.paint => return false,
             ("escape", _) if self.looping => self.set_tool(self.manip_tool, cx),
+            ("escape", _) if self.welding => {
+                self.welding = false;
+                cx.notify();
+            }
             ("escape", _) => self.act("none", cx),
             ("a", true) if m.shift => self.act("all", cx),
             ("i", true) if m.shift => self.act("invert", cx),

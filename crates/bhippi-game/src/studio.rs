@@ -23,7 +23,8 @@ pub mod select;
 pub use bhippi_geom as geom;
 pub use bhippi_texture::pick::{self, Kind};
 pub use bhippi_texture::view::{
-    Camera, Deform, Frame, Geometry, Ink, Marks, Renderer, Shading, Shape, Style,
+    Camera, Deform, Frame, Geometry, Ink, Marks, Renderer, Shading, Shape, Style, TAG_CREASE,
+    TAG_SEAM, TAG_SHARP,
 };
 pub use eye::{Eye, Side};
 pub use select::{Chosen, How, Ids, Mode};

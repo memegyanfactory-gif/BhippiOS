@@ -247,7 +247,7 @@ impl Modifier {
         mesh: &Mesh,
         objects: &HashMap<String, Mesh>,
     ) -> Result<Mesh, ModifierError> {
-        let (p, _) = Polys::from_mesh(mesh);
+        let (p, map) = Polys::from_mesh(mesh);
         let built = |p: &Polys| p.to_mesh().map_err(|e| err("result_not_manifold", e.to_string()));
         match self {
             Modifier::Mirror { axis, merge } => built(&mirror_polys(&p, *axis, *merge)),
@@ -274,9 +274,11 @@ impl Modifier {
                 if *levels > 6 {
                     return Err(err("bad_value", "levels must be 0 to 6"));
                 }
+                // Creased edges stay sharp (G4.23).
+                let mut creases = crate::edges::crease_map(mesh, &map);
                 let mut q = p;
                 for _ in 0..*levels {
-                    q = catmull_clark(&q);
+                    (q, creases) = catmull_clark_creased(&q, &creases);
                 }
                 built(&q)
             }
@@ -402,6 +404,19 @@ fn solidify(mesh: &Mesh, p: &Polys, thickness: f64) -> Result<Polys, ModifierErr
 /// One level of Catmull–Clark: every face becomes quads; border edges and
 /// corners follow the usual crease rules, so open meshes keep their edge.
 pub fn catmull_clark(p: &Polys) -> Polys {
+    catmull_clark_creased(p, &HashMap::new()).0
+}
+
+/// Catmull–Clark that keeps creased edges (G4.23): `creases` gives the
+/// sharpness of edges by point pair, smaller index first (infinite for a
+/// fully sharp edge, see [`crate::edges::sharpness`]). A sharpness of 1 or
+/// more keeps the edge sharp at this level; below 1 it blends between
+/// smooth and sharp. Returns the next level's creases, each one level
+/// softer. With no creases the result is plain [`catmull_clark`].
+pub fn catmull_clark_creased(
+    p: &Polys,
+    creases: &HashMap<(u32, u32), f64>,
+) -> (Polys, HashMap<(u32, u32), f64>) {
     let np = p.points.len();
     let mut out = Polys::new();
     // Face points.
@@ -421,7 +436,13 @@ pub fn catmull_clark(p: &Polys) -> Polys {
         let fs = &edge_faces[&k];
         let mid = scale(add(p.p(k.0), p.p(k.1)), 0.5);
         let q = if fs.len() == 2 {
-            scale(add(add(p.p(k.0), p.p(k.1)), add(face_pt[fs[0]], face_pt[fs[1]])), 0.25)
+            let smooth =
+                scale(add(add(p.p(k.0), p.p(k.1)), add(face_pt[fs[0]], face_pt[fs[1]])), 0.25);
+            match creases.get(&k) {
+                Some(&c) if c >= 1.0 => mid,
+                Some(&c) if c > 0.0 => add(scale(smooth, 1.0 - c), scale(mid, c)),
+                _ => smooth,
+            }
         } else {
             mid
         };
@@ -464,7 +485,24 @@ pub fn catmull_clark(p: &Polys) -> Polys {
                     .fold([0.0; 3], |a, k| add(a, scale(add(p.p(k.0), p.p(k.1)), 0.5))),
                 1.0 / v_edges[i].len() as f64,
             );
-            scale(add(add(f_avg, scale(e_avg, 2.0)), scale(pos, n - 3.0)), 1.0 / n)
+            let smooth = scale(add(add(f_avg, scale(e_avg, 2.0)), scale(pos, n - 3.0)), 1.0 / n);
+            let sharp: Vec<((u32, u32), f64)> = v_edges[i]
+                .iter()
+                .filter_map(|k| creases.get(k).filter(|c| **c > 0.0).map(|c| (*k, *c)))
+                .collect();
+            if sharp.len() < 2 {
+                smooth
+            } else {
+                // Two creased edges: the crease rule; more: a corner.
+                let hard = if sharp.len() == 2 {
+                    let other = |k: (u32, u32)| p.p(if k.0 as usize == i { k.1 } else { k.0 });
+                    add(scale(pos, 0.75), scale(add(other(sharp[0].0), other(sharp[1].0)), 0.125))
+                } else {
+                    pos
+                };
+                let c = sharp.iter().map(|s| s.1).sum::<f64>() / sharp.len() as f64;
+                if c >= 1.0 { hard } else { add(scale(smooth, 1.0 - c), scale(hard, c)) }
+            }
         };
         out.add_point(q);
     }
@@ -482,7 +520,16 @@ pub fn catmull_clark(p: &Polys) -> Polys {
             out.faces.push(vec![cur, e_out, c, e_in]);
         }
     }
-    out
+    let mut next = HashMap::new();
+    for (k, c) in creases {
+        let Some(&m) = e_index.get(k) else { continue };
+        let softer = if c.is_infinite() { *c } else { c - 1.0 };
+        if softer > 0.0 {
+            next.insert((k.0.min(m), k.0.max(m)), softer);
+            next.insert((k.1.min(m), k.1.max(m)), softer);
+        }
+    }
+    (out, next)
 }
 
 // ----- triangulate -----

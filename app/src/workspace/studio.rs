@@ -181,6 +181,8 @@ pub struct StudioView {
     hot_view: usize,
     /// Inserting an edge loop, and where it would go.
     looping: bool,
+    /// Target weld (G4.23): a vertex dragged onto another is welded to it.
+    welding: bool,
     hot_edge: Option<LoopAt>,
     last_pick: Option<(Kind, u32)>,
     before_double: Option<(Kind, u32)>,
@@ -298,6 +300,7 @@ impl StudioView {
             hot_part: None,
             hot_view: 1,
             looping: false,
+            welding: false,
             hot_edge: None,
             last_pick: None,
             before_double: None,
@@ -435,7 +438,8 @@ impl StudioView {
     }
 
     /// Something to look at: `create`, `edit`, `mode`, `convert` and `view`
-    /// open the menus; anything else is a tool's name.
+    /// open the menus; `edges` marks a seam and opens the Edges menu;
+    /// anything else is a tool's name.
     fn demo_state(&mut self, what: &str, cx: &mut Context<Self>) {
         let Some((area, _)) = self.area.get() else { return };
         let menu = match what {
@@ -444,6 +448,17 @@ impl StudioView {
                 return self.rig_action("rig-toggle", cx);
             }
             "" => return,
+            "edges" => {
+                // G4.23: the top's rim marked as a seam, the Edges menu open.
+                let Some(model) = self.model.clone() else { return };
+                let rim: Vec<u32> =
+                    model.mesh().face_halfedges(geom::FaceId(2)).map(|h| h.edge().0).collect();
+                self.mode = Mode::Edge;
+                self.chosen = Chosen::one(Kind::Edge, rim);
+                self.remark(cx);
+                self.act("mark-seam", cx);
+                self.shift_menu()
+            }
             "create" => {
                 self.put(Chosen::default());
                 self.remark(cx);
@@ -852,6 +867,7 @@ impl StudioView {
         self.error = None;
         self.dial = None;
         self.looping = false;
+        self.welding = false;
         self.command.update(cx, |input, cx| input.clear(cx));
         self.remark(cx);
     }
@@ -1036,7 +1052,7 @@ impl StudioView {
             .h_full()
             .relative()
             .overflow_hidden()
-            .when(self.looping, |d| d.cursor(gpui::CursorStyle::Crosshair))
+            .when(self.looping || self.welding, |d| d.cursor(gpui::CursorStyle::Crosshair))
             .on_hover(cx.listener(|this, on: &bool, _, cx| {
                 if !on {
                     this.left(cx);
