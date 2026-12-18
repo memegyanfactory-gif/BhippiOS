@@ -133,6 +133,62 @@ messages; ACP guidance goes once per new session; nothing time- or id-dependent 
 text, so Claude's prompt cache prefix stays stable across turns (Claude Code also snapshots the
 system prompt per conversation, `--system-prompt-snapshot`, on by default).
 
+## Harness plan H4 (2026-12-18): tools by relevance, re-measured
+
+By December a project chat got **95 Bhippi tools** (game 45, computer use 13, the phone 13, apps 3,
+browser 9, chats 12): ~9,130 est. tokens of schemas, ~9,680 with instructions, on every request for
+agents that load schemas upfront. H4 changed that:
+
+- **Tools by relevance** (`AllTools::split`, `crates/bhippi-mcp/src/chats.rs`;
+  `crates/bhippi-mcp/src/more_tools.rs`): a project chat lists the chat tools, the browser tools
+  (while allowed), `game_status` and one `more_tools` entry. Game tools are all listed in a game's
+  folder (`game.json` or a plan); computer use and the app tools once the chat has used them through
+  `more_tools` (from its next session on); the phone tools once used or when the project is a phone
+  app (`MobileOps::relevant`). The Orchestrator lists everything it may use. Every tool stays
+  callable: `more_tools {name}` returns a tool's parameters, `more_tools {name, arguments}` runs it.
+- **Stable texts** (H4.4): no tool description depends on a setting (`blender_run`'s Blender
+  preference moved into the game instructions); `listChanged: false` is truthful (the server sends
+  no list-changed notifications; a tool switched on mid-session is reached through `more_tools`).
+- **Changed guidance keeps the session** (H4.3): it opens the next user message once
+  (`<bhippi-instructions>`), instead of ending the session and its prompt cache.
+- `--exclude-dynamic-system-prompt-sections` for Claude Code 2.1.332+ (H4.5), the environment
+  snapshot in a new session's first message (H4.7), and big tool answers in a file (H4.6).
+
+Estimate (`cargo test -p bhippi-game --test tool_budget -- --nocapture`, every tool set on):
+
+| Chat kind | Listed | Via `more_tools` | Schemas | Instructions | Total |
+|---|---|---|---|---|---|
+| Coding chat, before H4 (every tool listed) | 95 | — | 9,130 | 549 | **9,679** |
+| Coding chat / sub-chat, after | 23 | 73 | 1,669 | 549 | **2,218** (−77%) |
+| Phone-app chat | 36 | 60 | 2,638 | 549 | 3,187 |
+| Game chat (game folder) | 67 | 29 | 6,856 | 549 | 7,405 |
+| Orchestrator | 56 | 44 | 4,130 | 773 | 4,903 |
+
+Real tokens (Claude Code 2.1.352, Haiku, `claude -p "Reply with just OK." --model haiku
+--output-format json --no-session-persistence --strict-mcp-config --setting-sources project` in an
+empty folder, with `tools/token-audit/stub_mcp.py` serving the dumps of
+`BHIPPI_DUMP_TOOLS=<dir> cargo test -p bhippi-game --test tool_budget`; six runs, $0.036 in all).
+Input = `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`; each run minus the
+same run with an empty MCP config:
+
+| Run | Baseline (no MCP) | Before H4 (95 tools) | After H4 (23 tools) | Change |
+|---|---|---|---|---|
+| Tool search on (Bhippi's default for Claude) | 26,287 | +2,176 | +1,098 | **−50%** |
+| Schemas upfront (`ENABLE_TOOL_SEARCH=false`, Codex/ACP-style) | 45,307 | +16,559 | +3,800 | **−77%** |
+
+The baselines are much larger than in November (4,220) because Claude Code 2.1.352 itself now
+defers many built-in tools and adds `ToolSearch` whatever the MCP servers; with tool search off it
+loads all of them upfront. So the November "+1.1k for ToolSearch" is now in the baseline, and the
++1,098 above is Bhippi's own part (names + server instructions).
+
+The coding chat's server instructions (549 est.) still carry the computer-use safety rules while
+computer use is allowed for chats, even when its tools are unlisted: they apply to calls through
+`more_tools` too, so they were kept on purpose.
+
+Guards: `tool_budget::every_tool_a_chat_gets_fits_the_budget` (coding chat ≤ 24 tools and ≤ 2,300
+est. tokens with every set on), `chats::tests::token_budget_per_chat_kind` (chat, browser,
+computer and app tools, ≤ 1,900), `agent::listing_tests` (game tools outside a game ≤ 200).
+
 ## How new tools should be shaped (for the `peers` and app-launch / computer-use helpers)
 
 - Build them with `rpc::tool_def`; one short sentence of description (≤ ~15 words), parameters
@@ -145,13 +201,14 @@ system prompt per conversation, `--system-prompt-snapshot`, on by default).
   setting), sharing `computer::RULES`.
 - The `peers` tool in project chats counts against `PROJECT_CHAT_BUDGET`; if it cannot fit, trim
   elsewhere rather than raising the budget.
+- A new tool set lists only what a plain chat needs and reports the rest through
+  `ToolSet::unlisted`, so `more_tools` reaches it (H4.1); its descriptions never depend on a
+  setting (H4.4).
 
 ## Not done (options)
 
-- `--exclude-dynamic-system-prompt-sections` (moves cwd/git status from Claude's system prompt
-  into the first user message, so the system prompt prefix is shared across chats in different
-  projects): same total tokens, better cache sharing, but needs a CLI version check first (older
-  CLIs reject unknown flags).
+- ~~`--exclude-dynamic-system-prompt-sections`~~: done in H4.5 (passed when `claude --version`
+  is 2.1.332 or newer).
 - `--strict-mcp-config` would drop the user's own MCP servers from `~/.claude.json`; that is the
   user's choice, not Bhippi overhead, so it is not passed.
 - Codex: per-server `enabled_tools` / `disabled_tools` exist, and newer Codex versions defer MCP

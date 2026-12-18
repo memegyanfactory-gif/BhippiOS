@@ -20,8 +20,10 @@ pub mod chats;
 pub mod computer;
 pub mod http;
 pub mod mobile;
+pub mod more_tools;
 pub mod rpc;
 mod scripts;
+pub mod spill;
 pub mod team;
 pub mod tools;
 

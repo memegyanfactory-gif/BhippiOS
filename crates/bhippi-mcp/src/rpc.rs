@@ -75,6 +75,13 @@ pub trait ToolSet: Send + Sync {
         let _ = caller;
         None
     }
+    /// Tools this set answers for the caller but leaves out of [`list`](Self::list)
+    /// because they are not relevant to it now; they are reached through
+    /// `more_tools` (harness plan H4.1).
+    fn unlisted(&self, caller: &Caller) -> Vec<Value> {
+        let _ = caller;
+        Vec::new()
+    }
 }
 
 pub const PARSE_ERROR: i64 = -32700;
@@ -119,6 +126,11 @@ pub fn handle(tools: &dyn ToolSet, caller: &Caller, message: &Value) -> Option<V
                 PROTOCOL_VERSIONS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOL_VERSIONS[0]);
             json!({
                 "protocolVersion": version,
+                // Truthful (harness plan H4.4): this server never sends
+                // `notifications/tools/list_changed` (no SSE stream in
+                // `http.rs`). A client reads the list once per session; a
+                // tool that is switched on later is reached through
+                // `more_tools`, and the next session lists it.
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": {
                     "name": crate::SERVER_NAME,

@@ -54,6 +54,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | Tray icon, notifications | Works | Not built (menu-bar item, notification center) |
 | Updater, installer | Works | Not built (.app bundle, DMG) |
 | First run: start screen, animated folder, intro tour (UI fixes U9) | Works | Not built (plain GPUI drawing, no Windows code; the sample project goes to the Projects folder, whose default `D:\Projects` is Windows-only) |
+| Harness H4 (2026-12-18): tools listed by relevance with `more_tools`, guidance kept in the session, Claude's dynamic prompt sections moved out, big tool answers in a file, environment snapshot | Tests passed (fake agents, stub MCP measurement) | [unverified] Pure Rust in `bhippi-mcp`, `bhippi-core`, `bhippi-game`; the snapshot's PATH lookup checks `.exe/.cmd/.bat` on Windows and plain names elsewhere |
 | Chat awareness (UI fixes U12): every chat's read-only `chat_list`, `chat_status`, `chat_result`, `app_state`; names in any case with did-you-mean; the standing "what is open" line | Works (fake agents and tests) | Not built (pure Rust in `bhippi-core` and `bhippi-mcp`, no Windows code) |
 | Sidebar: two states, Full and Rail (UI fixes U10); any number of chat panels in balanced rows (U11); every panel movable, layout saved, New terminal in a project (U15) | Works | Not built (plain GPUI drawing, no Windows code) |
 | Owner's fixes U18 (2026-12-11): project icon picker on the icon, Multi-chat any number of chats fitted to the screen and scrolling past it, composer pinned to the pane's bottom, Markdown Preview · Code in the Files editor, editor soft wrap by default, Game pane template grid | Works | Not built (plain GPUI drawing, no Windows code) |
@@ -260,6 +261,8 @@ Beacon Reach uses Rust, WGSL and a separate Blender comparison script. It adds n
 
 The Game editor uses the GPUI folder picker and portable Rust file operations. No new Windows API is required.
 
+Harness H4 adds no Windows API; `env_snapshot::on_path` only differs in the executable endings it tries.
+
 G5.1 rig operations, GLB binding and the weight overlay use portable Rust. The rig panel uses GPUI. They add no Windows APIs.
 
 Eevee Plus uses wgpu and WGSL for the shadow atlas. Only the standalone Blender
@@ -322,6 +325,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | Date | Change |
 |---|---|
 | 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |
+| 2026-12-18 | Harness H4: context and prompt cache (tools by relevance, `more_tools`, environment snapshot); no new Windows-only code |
 | 2026-12-10 | First Mac plan |
 | 2026-12-10 | First run (UI fixes U9): start screen, drawn folder, intro tour; no new Windows-only code |
 | 2026-12-11 | Chat awareness (UI fixes U12): read-only chat tools for every chat, name lookup, standing line; no new Windows-only code |

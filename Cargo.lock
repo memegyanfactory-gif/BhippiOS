@@ -949,7 +949,10 @@ name = "bhippi-game"
 version = "0.1.36"
 dependencies = [
  "base64 0.22.1",
+ "bhippi-adapters",
+ "bhippi-browser",
  "bhippi-computer",
+ "bhippi-core",
  "bhippi-draw",
  "bhippi-engine",
  "bhippi-formats",
@@ -957,6 +960,8 @@ dependencies = [
  "bhippi-governor",
  "bhippi-graph",
  "bhippi-mcp",
+ "bhippi-protocol",
+ "bhippi-store",
  "bhippi-texture",
  "flate2",
  "image",

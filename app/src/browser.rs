@@ -274,6 +274,7 @@ fn start_mcp(
                 }),
             ) as Arc<dyn bhippi_mcp::ToolSet>
         }],
+        used: Default::default(),
     });
     // New sessions are told which of these tools they have, so an agent
     // never sends the user to another app for computer use.

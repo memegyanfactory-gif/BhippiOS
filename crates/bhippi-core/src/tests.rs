@@ -372,8 +372,12 @@ struct Harness {
 }
 
 fn harness(adapter: ScriptedAdapter) -> Harness {
+    harness_in(adapter, r"D:\Projects\demo-app")
+}
+
+fn harness_in(adapter: ScriptedAdapter, folder: &str) -> Harness {
     let mut store = Store::open_in_memory().unwrap();
-    let project = store.add_project(r"D:\Projects\demo-app").unwrap();
+    let project = store.add_project(folder).unwrap();
     let agent = adapter.id;
     let chat = store.create_chat(&project.id, agent).unwrap();
     let store: SharedStore = Arc::new(Mutex::new(store));
@@ -502,7 +506,7 @@ fn desktop_permission_ends_on_interrupt_before_cli_acknowledges() {
 }
 
 #[test]
-fn acp_refreshes_computer_tools_and_releases_on_completion() {
+fn acp_keeps_its_session_when_computer_tools_come_and_go() {
     let mut adapter = ScriptedAdapter::new(Script::Reply);
     adapter.id = "gemini";
     let h = harness(adapter);
@@ -517,13 +521,17 @@ fn acp_refreshes_computer_tools_and_releases_on_completion() {
         h.collect_until(is_status(ChatStatus::Idle));
         assert!(!active(&h.target.chat_id));
     }
-    assert_eq!(lock(&h.starts).len(), 3);
+    // Harness plan H4.3: one session throughout.
+    assert_eq!(lock(&h.starts).len(), 1);
 }
 
+/// Harness plan H4.3: changed guidance does not end the session; it opens
+/// the next message once, and the session keeps its thread and cache.
 #[test]
-fn codex_refreshes_changed_tools_between_turns() {
+fn changed_guidance_goes_into_the_next_message_once() {
     let mut adapter = ScriptedAdapter::new(Script::Reply);
     adapter.id = "codex";
+    let received = adapter.received.clone();
     let h = harness(adapter);
     let send = || {
         h.send("hello");
@@ -533,14 +541,38 @@ fn codex_refreshes_changed_tools_between_turns() {
     h.core.set_guidance_provider(Some(Arc::new(|_| Some("computer_screenshot".into()))));
     send();
     send();
-    assert_eq!(lock(&h.starts).len(), 2);
     h.core.set_guidance_provider(None);
     send();
-    let starts = lock(&h.starts);
-    assert_eq!(starts.len(), 3);
-    assert_eq!(starts[1].resume_id.as_deref(), Some("native-1"));
-    assert!(starts[1].instructions.as_deref().unwrap().contains("computer_screenshot"));
-    assert_eq!(starts[2].instructions, starts[0].instructions);
+    assert_eq!(lock(&h.starts).len(), 1, "the session is kept");
+    let received = lock(&received).clone();
+    assert_eq!(received.len(), 4);
+    assert_eq!(received[0], "hello");
+    assert!(received[1].contains("computer_screenshot") && received[1].ends_with("hello"));
+    assert_eq!(received[2], "hello", "said once");
+    assert_eq!(received[3], "hello", "nothing to say when it went away");
+}
+
+/// Harness plan H4.7: a new session's first message opens with the
+/// environment snapshot; later messages of the same session do not.
+#[test]
+fn a_new_session_opens_with_the_environment_snapshot() {
+    let dir =
+        std::env::temp_dir().join(format!("bhippi-env-chat-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+    let mut adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.id = "codex";
+    let received = adapter.received.clone();
+    let h = harness_in(adapter, &dir.to_string_lossy());
+    for _ in 0..2 {
+        h.send("hello");
+        h.collect_until(is_status(ChatStatus::Idle));
+    }
+    let received = lock(&received).clone();
+    assert!(received[0].starts_with("<bhippi-environment>"), "{}", received[0]);
+    assert!(received[0].contains("Project: Rust") && received[0].ends_with("hello"));
+    assert_eq!(received[1], "hello");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

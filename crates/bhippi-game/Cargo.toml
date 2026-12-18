@@ -36,6 +36,12 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # A stand-in for Blender in the tests of blender_run (G3.26).
 bhippi-computer.workspace = true
 tempfile = "3"
+# The token budget over every tool a chat gets (harness plan H4.2).
+bhippi-core.workspace = true
+bhippi-store.workspace = true
+bhippi-browser.workspace = true
+bhippi-protocol.workspace = true
+bhippi-adapters.workspace = true
 
 [build-dependencies]
 sha2 = "0.10"

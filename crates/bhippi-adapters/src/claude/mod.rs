@@ -40,6 +40,7 @@ mod stream;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -60,6 +61,13 @@ pub const CLAUDE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 /// Claude Code's switch for deferring MCP tool schemas behind tool search.
 const TOOL_SEARCH_ENV: &str = "ENABLE_TOOL_SEARCH";
+/// Moves cwd, environment, memory paths and git status from Claude Code's
+/// system prompt into the first user message, so the system prompt is the
+/// same in every project and its cache is shared (harness plan H4.5).
+const EXCLUDE_DYNAMIC_FLAG: &str = "--exclude-dynamic-system-prompt-sections";
+/// The oldest version whose `--help` was seen to list it (2.1.332, also
+/// 2.1.352); older CLIs reject unknown flags, so they never get it.
+const EXCLUDE_DYNAMIC_SINCE: (u32, u32, u32) = (2, 1, 332);
 
 /// [`AgentAdapter`] for Claude Code. Cheap to keep: nothing runs until `start`.
 #[derive(Debug, Clone)]
@@ -67,6 +75,8 @@ pub struct ClaudeAdapter {
     command: String,
     leading_args: Vec<String>,
     startup_timeout: Duration,
+    /// `claude --version`, asked once (at detection or the first start).
+    version: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for ClaudeAdapter {
@@ -92,7 +102,32 @@ impl ClaudeAdapter {
             command: command.into(),
             leading_args: args.into_iter().map(Into::into).collect(),
             startup_timeout: CLAUDE_STARTUP_TIMEOUT,
+            version: Arc::default(),
         }
+    }
+
+    /// Records the CLI's version (what `claude --version` printed).
+    pub fn set_version(&self, version: Option<String>) {
+        *self.version.lock().unwrap_or_else(PoisonError::into_inner) = version;
+    }
+
+    /// Whether the CLI takes [`EXCLUDE_DYNAMIC_FLAG`] (its version is known
+    /// and new enough).
+    fn excludes_dynamic(&self) -> bool {
+        let version = self.version.lock().unwrap_or_else(PoisonError::into_inner);
+        version.as_deref().is_some_and(|v| version_at_least(v, EXCLUDE_DYNAMIC_SINCE))
+    }
+
+    /// Asks the CLI its version once, for the flags only newer CLIs take.
+    async fn learn_version(&self, launch: &Launch) {
+        if self.version.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
+            return;
+        }
+        let mut args = self.leading_args.clone();
+        args.push("--version".to_owned());
+        let version = process::first_output_line(launch, &args, VERSION_TIMEOUT).await;
+        // Unknown counts as old, and is not asked again on every start.
+        self.set_version(Some(version.unwrap_or_default()));
     }
 
     /// Overrides [`CLAUDE_STARTUP_TIMEOUT`].
@@ -174,6 +209,9 @@ impl ClaudeAdapter {
         if let Some(text) = opts.instructions.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
             args.extend(["--append-system-prompt".to_owned(), text.to_owned()]);
         }
+        if self.excludes_dynamic() {
+            args.push(EXCLUDE_DYNAMIC_FLAG.to_owned());
+        }
         args
     }
 
@@ -182,6 +220,18 @@ impl ClaudeAdapter {
     fn program(&self) -> Option<Launch> {
         let found = locate::resolve("claude", &self.command, &locate::claude_install_dirs())?;
         Some(locate::launch_for(native_executable(found)))
+    }
+}
+
+/// Whether `version` ("2.1.352 (Claude Code)") is at least `min`.
+fn version_at_least(version: &str, min: (u32, u32, u32)) -> bool {
+    let first = version.split_whitespace().next().unwrap_or_default();
+    let mut parts = first.split('.').map(|p| {
+        p.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u32>().ok()
+    });
+    match (parts.next().flatten(), parts.next().flatten(), parts.next().flatten()) {
+        (Some(a), Some(b), Some(c)) => (a, b, c) >= min,
+        _ => false,
     }
 }
 
@@ -266,6 +316,7 @@ impl AgentAdapter for ClaudeAdapter {
         let mut args = self.leading_args.clone();
         args.push("--version".to_owned());
         let version = process::first_output_line(&launch, &args, VERSION_TIMEOUT).await;
+        self.set_version(version.clone());
         let path = launch.shown();
         let env_token = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
             .iter()
@@ -276,6 +327,9 @@ impl AgentAdapter for ClaudeAdapter {
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
         let session_id = opts.resume_id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        if let Some(launch) = self.program() {
+            self.learn_version(&launch).await;
+        }
         let args = self.arguments(&opts, &session_id);
         let (mut transport, response) =
             self.launch(&opts.cwd, &opts.env, args, self.startup_timeout).await?;
@@ -564,6 +618,26 @@ mod tests {
         // Allowing it does not turn it on: the mode stays what was chosen.
         let at = args.iter().position(|a| a == "--permission-mode").expect("mode");
         assert_ne!(args[at + 1], "bypassPermissions");
+    }
+
+    /// Harness plan H4.5: the flag only for a CLI known to take it.
+    #[test]
+    fn dynamic_sections_leave_the_system_prompt_only_on_new_enough_clis() {
+        assert!(version_at_least("2.1.352 (Claude Code)", EXCLUDE_DYNAMIC_SINCE));
+        assert!(version_at_least("2.1.332", EXCLUDE_DYNAMIC_SINCE));
+        assert!(version_at_least("3.0.0", EXCLUDE_DYNAMIC_SINCE));
+        assert!(!version_at_least("2.1.331-fake", EXCLUDE_DYNAMIC_SINCE));
+        assert!(!version_at_least("2.0.99", EXCLUDE_DYNAMIC_SINCE));
+        assert!(!version_at_least("garbage", EXCLUDE_DYNAMIC_SINCE));
+        let has = |a: &ClaudeAdapter| {
+            a.arguments(&StartOptions::new("."), "s").iter().any(|x| x == EXCLUDE_DYNAMIC_FLAG)
+        };
+        let adapter = ClaudeAdapter::new();
+        assert!(!has(&adapter), "unknown version: not sent");
+        adapter.set_version(Some("2.1.331".into()));
+        assert!(!has(&adapter));
+        adapter.set_version(Some("2.1.352 (Claude Code)".into()));
+        assert!(has(&adapter));
     }
 
     #[test]

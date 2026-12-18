@@ -85,6 +85,7 @@ fn setup(agent: &str, model: Option<String>) -> (Live, Vec<String>) {
         apps: None,
         mobile: None,
         extra: Vec::new(),
+        used: Default::default(),
     });
     let server = Arc::new(McpServer::start(tools, Arc::new(|_: &str| None)).unwrap());
     let provided = server.clone();
