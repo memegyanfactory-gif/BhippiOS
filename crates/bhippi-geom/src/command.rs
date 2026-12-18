@@ -12,6 +12,7 @@
 
 use std::fmt;
 
+use crate::cut::{self, Keep, Stop};
 use crate::edit;
 use crate::mesh::{EdgeId, FaceId, KernelError, Mesh, VertexId};
 use crate::ops::{self, Axis, OpError};
@@ -251,7 +252,7 @@ pub const RIG_COMMANDS: &[Spec] = &[
 ];
 
 pub fn all_commands() -> impl Iterator<Item = &'static Spec> {
-    COMMANDS.iter().chain(RIG_COMMANDS).chain(crate::stack_ops::STACK_COMMANDS)
+    COMMANDS.iter().chain(RIG_COMMANDS).chain(EDGE_COMMANDS).chain(crate::stack_ops::STACK_COMMANDS)
 }
 
 /// Every command, in the order the docs list them.
@@ -689,6 +690,62 @@ pub const COMMANDS: &[Spec] = &[
             p("segments", Kind::Count, "Faces round it, at least 3"),
         ],
     },
+    // ----- G4.22 cutting tools -----
+    Spec {
+        name: "loop_cuts",
+        about: "Cuts evenly spaced loops across the ring of quads through an edge, slid together.",
+        params: &[
+            p("edge", Kind::Edge, "An edge the ring crosses"),
+            p("count", Kind::Count, "How many loops, 1 to 64"),
+            p("slide", Kind::Number, "Moves them all towards one side, above -1 and below 1"),
+        ],
+    },
+    Spec {
+        name: "multi_cut",
+        about: "Cuts a path from place to place; each next place shares a face with the one before.",
+        params: &[p(
+            "stops",
+            Kind::Pairs,
+            "Each place as an edge id and how far along it, 0 to 1 (0 and 1 are its vertices)",
+        )],
+    },
+    Spec {
+        name: "knife_path",
+        about: "Knife: cuts along lines between points on the model, seen along a view direction.",
+        params: &[
+            p("points", Kind::Points, "Two or more points on the model, in order"),
+            p("view", Kind::Point, "The direction the view looks along"),
+            p("through", Kind::Count, "1 cuts through the whole model, 0 only the surface seen"),
+        ],
+    },
+    Spec {
+        name: "bisect",
+        about: "Cuts the model along a plane, keeps both sides or one, and can fill the cut.",
+        params: &[
+            p("point", Kind::Point, "A point on the plane"),
+            p("normal", Kind::Point, "The plane's normal"),
+            p("keep", Kind::Count, "0 both sides, 1 the side the normal points to, 2 the other"),
+            p("fill", Kind::Count, "1 closes the cut of the side kept, 0 leaves it open"),
+        ],
+    },
+    Spec {
+        name: "edge_slide",
+        about: "Slides edges across their faces along the edges beside them. Ids stay.",
+        params: &[
+            p("edges", Kind::Edges, "The edges to slide"),
+            p("amount", Kind::Number, "-1 to 1: how far towards one side or the other"),
+            p("even", Kind::Count, "1 moves every point the same distance, 0 the same share"),
+        ],
+    },
+    Spec {
+        name: "vertex_slide",
+        about: "Slides a vertex along one of its edges. Ids stay.",
+        params: &[
+            p("vertex", Kind::Vertex, "The vertex to slide"),
+            p("toward", Kind::Vertex, "The neighbour it slides towards"),
+            p("amount", Kind::Number, "How far along the edge, 0 to 1"),
+        ],
+    },
 ];
 
 /// The command with this name.
@@ -1042,6 +1099,38 @@ pub enum Command {
     },
     /// The modifier stack and whole parts (G4.26): `crate::stack_ops`.
     Stack(crate::stack_ops::StackOp),
+    /// The edge and vertex tools of G4.23 (see [`EDGE_COMMANDS`]).
+    Edge(EdgeTool),
+    // ----- G4.22 cutting tools -----
+    LoopCuts {
+        edge: EdgeId,
+        count: u32,
+        slide: f32,
+    },
+    MultiCut {
+        stops: Vec<[f32; 2]>,
+    },
+    KnifePath {
+        points: Vec<[f32; 3]>,
+        view: [f32; 3],
+        through: u32,
+    },
+    Bisect {
+        point: [f32; 3],
+        normal: [f32; 3],
+        keep: u32,
+        fill: u32,
+    },
+    EdgeSlide {
+        edges: Vec<EdgeId>,
+        amount: f32,
+        even: u32,
+    },
+    VertexSlide {
+        vertex: VertexId,
+        toward: VertexId,
+        amount: f32,
+    },
 }
 
 /// The arguments of one call, checked against the command's parameters.
@@ -1223,6 +1312,37 @@ fn write_ids<T: fmt::Display>(f: &mut fmt::Formatter<'_>, ids: &[T]) -> fmt::Res
         write!(f, "{v}")?;
     }
     f.write_str("]")
+}
+
+// ----- G4.22 cutting tools: helpers -----
+
+/// A switch given as a whole number: 0 or 1.
+fn flag(name: &str, n: u32) -> Result<bool, OpError> {
+    match n {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(OpError::new("bad_value", format!("{name} is 0 or 1"))),
+    }
+}
+
+/// `multi_cut`'s places: an edge id and how far along it.
+fn multi_stops(mesh: &Mesh, stops: &[[f32; 2]]) -> Result<Vec<Stop>, OpError> {
+    stops
+        .iter()
+        .map(|[e, t]| {
+            if e.fract() != 0.0 || *e < 0.0 || *e > u32::MAX as f32 {
+                return Err(OpError::new("bad_value", format!("`{e}` is not an edge id")));
+            }
+            let e = EdgeId(*e as u32);
+            if !mesh.has_edge(e) {
+                return Err(OpError::new("missing_edge", format!("there is no edge {e}")));
+            }
+            if !(0.0..=1.0).contains(t) {
+                return Err(OpError::new("bad_value", "a place on an edge is 0 to 1 along it"));
+            }
+            Ok(Stop::on_edge(mesh, e, f64::from(*t)))
+        })
+        .collect()
 }
 
 /// The canonical text: reading it back gives the same command, and writing
@@ -1507,6 +1627,37 @@ impl fmt::Display for Command {
                 let axis = axis.name();
                 write!(f, " axis={axis} radius={radius} depth={depth} segments={segments}")
             }
+            Command::Edge(tool) => tool.write_params(f),
+            // ----- G4.22 cutting tools -----
+            Command::LoopCuts { edge, count, slide } => {
+                write!(f, " edge={edge} count={count} slide={slide}")
+            }
+            Command::MultiCut { stops } => {
+                f.write_str(" stops=")?;
+                write_groups(f, stops)
+            }
+            Command::KnifePath { points, view, through } => {
+                f.write_str(" points=")?;
+                write_groups(f, points)?;
+                f.write_str(" view=")?;
+                write_point(f, view)?;
+                write!(f, " through={through}")
+            }
+            Command::Bisect { point, normal, keep, fill } => {
+                f.write_str(" point=")?;
+                write_point(f, point)?;
+                f.write_str(" normal=")?;
+                write_point(f, normal)?;
+                write!(f, " keep={keep} fill={fill}")
+            }
+            Command::EdgeSlide { edges, amount, even } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)?;
+                write!(f, " amount={amount} even={even}")
+            }
+            Command::VertexSlide { vertex, toward, amount } => {
+                write!(f, " vertex={vertex} toward={toward} amount={amount}")
+            }
         }
     }
 }
@@ -1636,6 +1787,14 @@ impl Command {
             Command::CutBox { .. } => "cut_box",
             Command::CutCylinder { .. } => "cut_cylinder",
             Command::Stack(op) => op.name(),
+            Command::Edge(tool) => tool.name(),
+            // ----- G4.22 cutting tools -----
+            Command::LoopCuts { .. } => "loop_cuts",
+            Command::MultiCut { .. } => "multi_cut",
+            Command::KnifePath { .. } => "knife_path",
+            Command::Bisect { .. } => "bisect",
+            Command::EdgeSlide { .. } => "edge_slide",
+            Command::VertexSlide { .. } => "vertex_slide",
         }
     }
 
@@ -1911,6 +2070,37 @@ impl Command {
                 depth: a.number("depth")?,
                 segments: a.count("segments")?,
             },
+            name if EDGE_COMMANDS.iter().any(|s| s.name == name) => {
+                Command::Edge(EdgeTool::read(&a)?)
+            }
+            // ----- G4.22 cutting tools -----
+            "loop_cuts" => Command::LoopCuts {
+                edge: EdgeId(a.id("edge", Kind::Edge)?),
+                count: a.count("count")?,
+                slide: a.number("slide")?,
+            },
+            "multi_cut" => Command::MultiCut { stops: a.groups("stops", Kind::Pairs)? },
+            "knife_path" => Command::KnifePath {
+                points: a.groups("points", Kind::Points)?,
+                view: a.point("view")?,
+                through: a.count("through")?,
+            },
+            "bisect" => Command::Bisect {
+                point: a.point("point")?,
+                normal: a.point("normal")?,
+                keep: a.count("keep")?,
+                fill: a.count("fill")?,
+            },
+            "edge_slide" => Command::EdgeSlide {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+                amount: a.number("amount")?,
+                even: a.count("even")?,
+            },
+            "vertex_slide" => Command::VertexSlide {
+                vertex: VertexId(a.id("vertex", Kind::Vertex)?),
+                toward: VertexId(a.id("toward", Kind::Vertex)?),
+                amount: a.number("amount")?,
+            },
             other => unreachable!("command `{other}` is listed but not built"),
         })
     }
@@ -2061,6 +2251,27 @@ impl Command {
                 ops::cylinder_part(*position, *axis, *radius, *depth, *segments)
                     .and_then(|tool| ops::cut(mesh, &tool))
             }
+            Command::Edge(tool) => return tool.model(mesh),
+            // ----- G4.22 cutting tools -----
+            Command::LoopCuts { edge, count, slide } => {
+                cut::loop_cuts(mesh, *edge, *count, f(*slide))
+            }
+            Command::MultiCut { stops } => {
+                multi_stops(mesh, stops).and_then(|stops| cut::cut_path(mesh, &stops))
+            }
+            Command::KnifePath { points, view, through } => {
+                flag("through", *through).and_then(|through| {
+                    let points: Vec<_> = points.iter().map(|p| p.map(f64::from)).collect();
+                    cut::knife_path(mesh, &points, view.map(f64::from), through)
+                })
+            }
+            Command::Bisect { point, normal, keep, fill } => {
+                let keep = Keep::from_number(*keep)
+                    .ok_or_else(|| OpError::new("bad_value", "keep is 0, 1 or 2"));
+                keep.and_then(|keep| Ok((keep, flag("fill", *fill)?))).and_then(|(keep, fill)| {
+                    cut::bisect(mesh, point.map(f64::from), normal.map(f64::from), keep, fill)
+                })
+            }
             _ => return None,
         })
     }
@@ -2136,12 +2347,29 @@ impl Command {
                 "Edit geometry before the first bone in history.",
             ));
         }
+        if let Command::Edge(tool) = self
+            && let Some(marked) = tool.mark(mesh)
+        {
+            marked.map_err(|e| {
+                CommandError::new(e.code, self.name(), e.message)
+                    .fix("List edges the mesh has; a crease weight is 0 to 1.")
+            })?;
+            let n = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
+            return Ok(Change {
+                vertices: (n.0, n.0),
+                edges: (n.1, n.1),
+                faces: (n.2, n.2),
+                ..Change::default()
+            });
+        }
         if let Some(result) = self.model(mesh) {
             let before = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
-            let out = result.map_err(|e| {
+            let mut out = result.map_err(|e| {
                 CommandError::new(e.code, self.name(), e.message)
                     .fix("Check the selection and values; the docs list what each operation needs.")
             })?;
+            // Marks go along to the rebuilt mesh (G4.23).
+            crate::edges::carry_marks(mesh, &mut out);
             *mesh = out;
             return Ok(Change {
                 vertices: (before.0, mesh.vertex_count()),
@@ -2183,6 +2411,14 @@ impl Command {
             )),
             Command::AveragePoints { vertices, strength } => {
                 Some(edit::average_points(mesh, vertices, f64::from(*strength)))
+            }
+            // ----- G4.22 cutting tools -----
+            Command::EdgeSlide { edges, amount, even } => Some(
+                flag("even", *even)
+                    .and_then(|even| cut::edge_slide(mesh, edges, f64::from(*amount), even)),
+            ),
+            Command::VertexSlide { vertex, toward, amount } => {
+                Some(cut::vertex_slide(mesh, *vertex, *toward, f64::from(*amount)))
             }
             _ => None,
         };
@@ -2236,7 +2472,14 @@ impl Command {
                     None => faces.iter().try_for_each(|f| mesh.remove_face(*f)),
                 }
             }
-            Command::SplitEdge { edge, position } => mesh.split_edge(*edge, *position).map(|_| ()),
+            Command::SplitEdge { edge, position } => {
+                let mark = mesh.marks.get(*edge);
+                mesh.split_edge(*edge, *position).map(|_| {
+                    // Both halves of a marked edge stay marked.
+                    let piece = EdgeId(mesh.edge_slots() as u32 - 1);
+                    mesh.marks.set(piece, mark);
+                })
+            }
             Command::SplitFace { face, from, to } => mesh.split_face(*face, *from, *to).map(|_| ()),
             Command::JoinFaces { edge } => mesh.join_faces(*edge).map(|_| ()),
             Command::Flip => {
@@ -2266,6 +2509,7 @@ impl Command {
             _ => Ok(()),
         };
         done.map_err(|e| self.refused(e))?;
+        crate::edges::prune_marks(mesh);
         let after = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
         // Ids are never reused, so what is new sits past the old slots.
         change.new_vertices = (slots.0..mesh.vertex_slots()).map(|i| VertexId(i as u32)).collect();
@@ -2284,6 +2528,380 @@ impl Command {
     /// changing the mesh. (Runs on a copy: the cost of copying the mesh.)
     pub fn dry_run(&self, mesh: &Mesh) -> Result<Change, CommandError> {
         self.apply(&mut mesh.clone())
+    }
+}
+
+// ----- G4.23: edge and vertex tools -----
+//
+// Kept in one block (and one [`Command::Edge`] variant) so other tool sets
+// can be added beside it without touching these lines. The operations are
+// in [`crate::edges`].
+
+/// The edge and vertex tools: subdivide, connect, offset, split, rip,
+/// un-subdivide, target weld, spin, screw, grid fill, bridge loops, and the
+/// sharp, seam and crease marks.
+pub const EDGE_COMMANDS: &[Spec] = &[
+    Spec {
+        name: "subdivide_edges",
+        about: "Cuts each edge into even pieces; four-sided faces with two opposite edges cut are cut across.",
+        params: &[
+            p("edges", Kind::Edges, "The edges to cut"),
+            p("cuts", Kind::Count, "New points on each edge, 1 to 100"),
+        ],
+    },
+    Spec {
+        name: "offset_edge_loop",
+        about: "Adds a loop on each side of the chosen edges, part of the way along the edges across them.",
+        params: &[
+            p("edges", Kind::Edges, "The loop's edges"),
+            p("fraction", Kind::Number, "How far along the crossing edges, above 0 and below 0.5"),
+        ],
+    },
+    Spec {
+        name: "connect_edges",
+        about: "Puts points on the edges and joins them across each face that has two of them.",
+        params: &[
+            p("edges", Kind::Edges, "Two or more edges of the same faces"),
+            p("cuts", Kind::Count, "New lines across each face, 1 to 100"),
+        ],
+    },
+    Spec {
+        name: "edge_split",
+        about: "Cuts the surface open along the edges, where their ends meet a border or each other.",
+        params: &[p("edges", Kind::Edges, "A path of edges to cut along")],
+    },
+    Spec {
+        name: "rip_vertices",
+        about: "Tears the faces apart at each vertex: every face round it gets its own copy.",
+        params: &[p("vertices", Kind::Vertices, "The vertices to tear")],
+    },
+    Spec {
+        name: "unsubdivide",
+        about: "Undoes subdivision of four-sided faces; the original corners keep their places.",
+        params: &[p("levels", Kind::Count, "How often, 1 to 4")],
+    },
+    Spec {
+        name: "target_weld",
+        about: "Moves one vertex onto another and makes them one; the target keeps its place.",
+        params: &[
+            p("from", Kind::Vertex, "The vertex that moves"),
+            p("to", Kind::Vertex, "The vertex it is welded to"),
+        ],
+    },
+    Spec {
+        name: "spin",
+        about: "Sweeps border edges round an axis, leaving a band of faces; less than a full turn.",
+        params: &[
+            p("edges", Kind::Edges, "Border edges to sweep"),
+            p("center", Kind::Point, "A point on the axis"),
+            p("axis", Kind::Point, "The axis's direction"),
+            p("degrees", Kind::Number, "How far round, above -360 and below 360, not 0"),
+            p("steps", Kind::Count, "Bands of faces, 1 to 4096"),
+        ],
+    },
+    Spec {
+        name: "screw",
+        about: "Sweeps border edges round an axis while rising along it, like a thread.",
+        params: &[
+            p("edges", Kind::Edges, "Border edges to sweep"),
+            p("center", Kind::Point, "A point on the axis"),
+            p("axis", Kind::Point, "The axis's direction"),
+            p("turns", Kind::Number, "How many turns, above 0 and at most 64"),
+            p("steps", Kind::Count, "Steps a turn, 3 to 256"),
+            p("height", Kind::Number, "How far it rises each turn"),
+        ],
+    },
+    Spec {
+        name: "grid_fill",
+        about: "Fills a hole with a grid of four-sided faces; the border needs an even number of edges.",
+        params: &[
+            p("edge", Kind::Edge, "An edge on the hole's border, where the first side starts"),
+            p("span", Kind::Count, "Edges along the first side, 1 to half the border less 1"),
+        ],
+    },
+    Spec {
+        name: "bridge_loops",
+        about: "Joins two rows or loops of border edges with a band, several faces long, optionally twisted.",
+        params: &[
+            p("edges", Kind::Edges, "The edges of both rows, as many in each"),
+            p("segments", Kind::Count, "Faces across the band, 1 to 64"),
+            p("twist", Kind::Count, "Steps to turn a closed loop's pairing by; 0 for rows"),
+        ],
+    },
+    Spec {
+        name: "mark_sharp",
+        about: "Marks edges sharp (a hard edge for shading).",
+        params: &[p("edges", Kind::Edges, "The edges to mark")],
+    },
+    Spec {
+        name: "clear_sharp",
+        about: "Takes the sharp mark off edges.",
+        params: &[p("edges", Kind::Edges, "The edges to clear")],
+    },
+    Spec {
+        name: "mark_seam",
+        about: "Marks edges as UV seams: unwrapping cuts the charts there.",
+        params: &[p("edges", Kind::Edges, "The edges to mark")],
+    },
+    Spec {
+        name: "clear_seam",
+        about: "Takes the seam mark off edges.",
+        params: &[p("edges", Kind::Edges, "The edges to clear")],
+    },
+    Spec {
+        name: "crease",
+        about: "Sets how sharp subdivision keeps edges: 0 smooth, 1 fully sharp.",
+        params: &[
+            p("edges", Kind::Edges, "The edges to crease"),
+            p("weight", Kind::Number, "0 to 1"),
+        ],
+    },
+];
+
+/// One of the [`EDGE_COMMANDS`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum EdgeTool {
+    SubdivideEdges {
+        edges: Vec<EdgeId>,
+        cuts: u32,
+    },
+    OffsetEdgeLoop {
+        edges: Vec<EdgeId>,
+        fraction: f32,
+    },
+    ConnectEdges {
+        edges: Vec<EdgeId>,
+        cuts: u32,
+    },
+    EdgeSplit {
+        edges: Vec<EdgeId>,
+    },
+    RipVertices {
+        vertices: Vec<VertexId>,
+    },
+    Unsubdivide {
+        levels: u32,
+    },
+    TargetWeld {
+        from: VertexId,
+        to: VertexId,
+    },
+    Spin {
+        edges: Vec<EdgeId>,
+        center: [f32; 3],
+        axis: [f32; 3],
+        degrees: f32,
+        steps: u32,
+    },
+    Screw {
+        edges: Vec<EdgeId>,
+        center: [f32; 3],
+        axis: [f32; 3],
+        turns: f32,
+        steps: u32,
+        height: f32,
+    },
+    GridFill {
+        edge: EdgeId,
+        span: u32,
+    },
+    BridgeLoops {
+        edges: Vec<EdgeId>,
+        segments: u32,
+        twist: u32,
+    },
+    MarkSharp {
+        edges: Vec<EdgeId>,
+    },
+    ClearSharp {
+        edges: Vec<EdgeId>,
+    },
+    MarkSeam {
+        edges: Vec<EdgeId>,
+    },
+    ClearSeam {
+        edges: Vec<EdgeId>,
+    },
+    Crease {
+        edges: Vec<EdgeId>,
+        weight: f32,
+    },
+}
+
+impl EdgeTool {
+    pub fn name(&self) -> &'static str {
+        match self {
+            EdgeTool::SubdivideEdges { .. } => "subdivide_edges",
+            EdgeTool::OffsetEdgeLoop { .. } => "offset_edge_loop",
+            EdgeTool::ConnectEdges { .. } => "connect_edges",
+            EdgeTool::EdgeSplit { .. } => "edge_split",
+            EdgeTool::RipVertices { .. } => "rip_vertices",
+            EdgeTool::Unsubdivide { .. } => "unsubdivide",
+            EdgeTool::TargetWeld { .. } => "target_weld",
+            EdgeTool::Spin { .. } => "spin",
+            EdgeTool::Screw { .. } => "screw",
+            EdgeTool::GridFill { .. } => "grid_fill",
+            EdgeTool::BridgeLoops { .. } => "bridge_loops",
+            EdgeTool::MarkSharp { .. } => "mark_sharp",
+            EdgeTool::ClearSharp { .. } => "clear_sharp",
+            EdgeTool::MarkSeam { .. } => "mark_seam",
+            EdgeTool::ClearSeam { .. } => "clear_seam",
+            EdgeTool::Crease { .. } => "crease",
+        }
+    }
+
+    fn read(a: &Args<'_>) -> Result<Self, CommandError> {
+        let edges = || -> Result<Vec<EdgeId>, CommandError> {
+            Ok(a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect())
+        };
+        Ok(match a.spec.name {
+            "subdivide_edges" => {
+                EdgeTool::SubdivideEdges { edges: edges()?, cuts: a.count("cuts")? }
+            }
+            "offset_edge_loop" => {
+                EdgeTool::OffsetEdgeLoop { edges: edges()?, fraction: a.number("fraction")? }
+            }
+            "connect_edges" => EdgeTool::ConnectEdges { edges: edges()?, cuts: a.count("cuts")? },
+            "edge_split" => EdgeTool::EdgeSplit { edges: edges()? },
+            "rip_vertices" => EdgeTool::RipVertices { vertices: a.vertices("vertices")? },
+            "unsubdivide" => EdgeTool::Unsubdivide { levels: a.count("levels")? },
+            "target_weld" => EdgeTool::TargetWeld {
+                from: VertexId(a.id("from", Kind::Vertex)?),
+                to: VertexId(a.id("to", Kind::Vertex)?),
+            },
+            "spin" => EdgeTool::Spin {
+                edges: edges()?,
+                center: a.point("center")?,
+                axis: a.point("axis")?,
+                degrees: a.number("degrees")?,
+                steps: a.count("steps")?,
+            },
+            "screw" => EdgeTool::Screw {
+                edges: edges()?,
+                center: a.point("center")?,
+                axis: a.point("axis")?,
+                turns: a.number("turns")?,
+                steps: a.count("steps")?,
+                height: a.number("height")?,
+            },
+            "grid_fill" => EdgeTool::GridFill {
+                edge: EdgeId(a.id("edge", Kind::Edge)?),
+                span: a.count("span")?,
+            },
+            "bridge_loops" => EdgeTool::BridgeLoops {
+                edges: edges()?,
+                segments: a.count("segments")?,
+                twist: a.count("twist")?,
+            },
+            "mark_sharp" => EdgeTool::MarkSharp { edges: edges()? },
+            "clear_sharp" => EdgeTool::ClearSharp { edges: edges()? },
+            "mark_seam" => EdgeTool::MarkSeam { edges: edges()? },
+            "clear_seam" => EdgeTool::ClearSeam { edges: edges()? },
+            "crease" => EdgeTool::Crease { edges: edges()?, weight: a.number("weight")? },
+            other => unreachable!("edge command `{other}` is listed but not built"),
+        })
+    }
+
+    fn write_params(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let edges = |f: &mut fmt::Formatter<'_>, edges: &[EdgeId]| {
+            f.write_str(" edges=")?;
+            write_ids(f, edges)
+        };
+        match self {
+            EdgeTool::SubdivideEdges { edges: e, cuts }
+            | EdgeTool::ConnectEdges { edges: e, cuts } => {
+                edges(f, e)?;
+                write!(f, " cuts={cuts}")
+            }
+            EdgeTool::OffsetEdgeLoop { edges: e, fraction } => {
+                edges(f, e)?;
+                write!(f, " fraction={fraction}")
+            }
+            EdgeTool::EdgeSplit { edges: e }
+            | EdgeTool::MarkSharp { edges: e }
+            | EdgeTool::ClearSharp { edges: e }
+            | EdgeTool::MarkSeam { edges: e }
+            | EdgeTool::ClearSeam { edges: e } => edges(f, e),
+            EdgeTool::RipVertices { vertices } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)
+            }
+            EdgeTool::Unsubdivide { levels } => write!(f, " levels={levels}"),
+            EdgeTool::TargetWeld { from, to } => write!(f, " from={from} to={to}"),
+            EdgeTool::Spin { edges: e, center, axis, degrees, steps } => {
+                edges(f, e)?;
+                f.write_str(" center=")?;
+                write_point(f, center)?;
+                f.write_str(" axis=")?;
+                write_point(f, axis)?;
+                write!(f, " degrees={degrees} steps={steps}")
+            }
+            EdgeTool::Screw { edges: e, center, axis, turns, steps, height } => {
+                edges(f, e)?;
+                f.write_str(" center=")?;
+                write_point(f, center)?;
+                f.write_str(" axis=")?;
+                write_point(f, axis)?;
+                write!(f, " turns={turns} steps={steps} height={height}")
+            }
+            EdgeTool::GridFill { edge, span } => write!(f, " edge={edge} span={span}"),
+            EdgeTool::BridgeLoops { edges: e, segments, twist } => {
+                edges(f, e)?;
+                write!(f, " segments={segments} twist={twist}")
+            }
+            EdgeTool::Crease { edges: e, weight } => {
+                edges(f, e)?;
+                write!(f, " weight={weight}")
+            }
+        }
+    }
+
+    /// The marking tools change marks only: ids stay. `None` for the others.
+    fn mark(&self, mesh: &mut Mesh) -> Option<Result<(), OpError>> {
+        use crate::edges::set_marks;
+        Some(match self {
+            EdgeTool::MarkSharp { edges } => set_marks(mesh, edges, |m| m.sharp = true),
+            EdgeTool::ClearSharp { edges } => set_marks(mesh, edges, |m| m.sharp = false),
+            EdgeTool::MarkSeam { edges } => set_marks(mesh, edges, |m| m.seam = true),
+            EdgeTool::ClearSeam { edges } => set_marks(mesh, edges, |m| m.seam = false),
+            EdgeTool::Crease { edges, weight } => {
+                if !(0.0..=1.0).contains(weight) {
+                    return Some(Err(OpError::new("bad_value", "weight must be 0 to 1")));
+                }
+                let w = *weight;
+                set_marks(mesh, edges, |m| m.crease = w)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The tools that rebuild the mesh. `None` for the marking tools.
+    fn model(&self, mesh: &Mesh) -> Option<Result<Mesh, OpError>> {
+        use crate::edges;
+        let f = |v: f32| f64::from(v);
+        let p = |v: &[f32; 3]| v.map(f64::from);
+        Some(match self {
+            EdgeTool::SubdivideEdges { edges: e, cuts } => edges::subdivide_edges(mesh, e, *cuts),
+            EdgeTool::OffsetEdgeLoop { edges: e, fraction } => {
+                edges::offset_edge_loop(mesh, e, f(*fraction))
+            }
+            EdgeTool::ConnectEdges { edges: e, cuts } => edges::connect_edges(mesh, e, *cuts),
+            EdgeTool::EdgeSplit { edges: e } => edges::edge_split(mesh, e),
+            EdgeTool::RipVertices { vertices } => edges::rip_vertices(mesh, vertices),
+            EdgeTool::Unsubdivide { levels } => edges::unsubdivide(mesh, *levels),
+            EdgeTool::TargetWeld { from, to } => edges::target_weld(mesh, *from, *to),
+            EdgeTool::Spin { edges: e, center, axis, degrees, steps } => {
+                edges::spin(mesh, e, p(center), p(axis), f(*degrees), *steps)
+            }
+            EdgeTool::Screw { edges: e, center, axis, turns, steps, height } => {
+                edges::screw(mesh, e, p(center), p(axis), f(*turns), *steps, f(*height))
+            }
+            EdgeTool::GridFill { edge, span } => edges::grid_fill(mesh, *edge, *span),
+            EdgeTool::BridgeLoops { edges: e, segments, twist } => {
+                edges::bridge_loops(mesh, e, *segments, *twist)
+            }
+            _ => return None,
+        })
     }
 }
 
@@ -2414,6 +3032,51 @@ mod tests {
                 depth: 2.0,
                 segments: 24,
             },
+            // G4.23.
+            Command::Edge(EdgeTool::SubdivideEdges { edges: vec![EdgeId(1)], cuts: 3 }),
+            Command::Edge(EdgeTool::OffsetEdgeLoop { edges: vec![EdgeId(1)], fraction: 0.25 }),
+            Command::Edge(EdgeTool::ConnectEdges { edges: vec![EdgeId(1), EdgeId(5)], cuts: 2 }),
+            Command::Edge(EdgeTool::EdgeSplit { edges: vec![EdgeId(1), EdgeId(5)] }),
+            Command::Edge(EdgeTool::RipVertices { vertices: vec![VertexId(3)] }),
+            Command::Edge(EdgeTool::Unsubdivide { levels: 1 }),
+            Command::Edge(EdgeTool::TargetWeld { from: VertexId(1), to: VertexId(2) }),
+            Command::Edge(EdgeTool::Spin {
+                edges: vec![EdgeId(1)],
+                center: [0.0, 0.5, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                degrees: -90.0,
+                steps: 8,
+            }),
+            Command::Edge(EdgeTool::Screw {
+                edges: vec![EdgeId(1)],
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                turns: 1.5,
+                steps: 12,
+                height: 0.25,
+            }),
+            Command::Edge(EdgeTool::GridFill { edge: EdgeId(4), span: 2 }),
+            Command::Edge(EdgeTool::BridgeLoops {
+                edges: vec![EdgeId(1), EdgeId(5)],
+                segments: 3,
+                twist: 1,
+            }),
+            Command::Edge(EdgeTool::MarkSharp { edges: vec![EdgeId(1)] }),
+            Command::Edge(EdgeTool::ClearSharp { edges: vec![EdgeId(1)] }),
+            Command::Edge(EdgeTool::MarkSeam { edges: vec![EdgeId(1)] }),
+            Command::Edge(EdgeTool::ClearSeam { edges: vec![EdgeId(1)] }),
+            Command::Edge(EdgeTool::Crease { edges: vec![EdgeId(1)], weight: 0.5 }),
+            // ----- G4.22 cutting tools -----
+            Command::LoopCuts { edge: EdgeId(6), count: 3, slide: -0.25 },
+            Command::MultiCut { stops: vec![[3.0, 0.5], [7.0, 0.0]] },
+            Command::KnifePath {
+                points: vec![[0.0, 0.5, 0.0], [1.0, 0.5, 0.0]],
+                view: [0.0, 0.0, 1.0],
+                through: 1,
+            },
+            Command::Bisect { point: [0.0; 3], normal: [0.0, 0.0, 1.0], keep: 2, fill: 1 },
+            Command::EdgeSlide { edges: vec![EdgeId(1), EdgeId(5)], amount: -0.5, even: 1 },
+            Command::VertexSlide { vertex: VertexId(1), toward: VertexId(2), amount: 0.25 },
         ];
         // The stack's commands (G4.26), one of each.
         let all: Vec<Command> = all

@@ -91,7 +91,7 @@ pub use accounts::{
     account_support, continuation_message, duplicate_of, sign_in_browser_dir,
 };
 pub use scheduler::DEFAULT_MAX_RUNNING;
-use scheduler::{Request, Scheduler};
+use scheduler::{Priority, Request, Scheduler};
 pub use worktree::{
     AttachOutcome, BRANCH_PREFIX_KEY, ChatWorktree, DEFAULT_BRANCH_PREFIX, OtherWorktree,
     RemoveOutcome, WorktreeCheck, WorktreeError, WorktreeState, attach_worktree,
@@ -2503,7 +2503,9 @@ impl ChatActor {
             && self.waiting_until.is_none()
             && !self.pending.is_empty()
         {
-            let request = lock(&self.inner.scheduler).request(&self.target.chat_id, &self.grants);
+            let priority = self.priority();
+            let request =
+                lock(&self.inner.scheduler).request(&self.target.chat_id, priority, &self.grants);
             match request {
                 Request::Granted => self.start_turn().await,
                 Request::Queued(ticket) => {
@@ -2511,6 +2513,24 @@ impl ChatActor {
                     self.inner.status(self.chat_id(), ChatStatus::Queued);
                 }
             }
+        }
+    }
+
+    /// How urgently this chat's turn should run (see [`Priority`]).
+    fn priority(&self) -> Priority {
+        let store = lock(&self.inner.store);
+        let Ok(Some(chat)) = store.chat(&self.target.chat_id) else { return Priority::User };
+        if store.is_hidden_project(&chat.project_id).unwrap_or(false) {
+            Priority::Lead
+        } else if matches!(
+            chat.origin,
+            bhippi_protocol::ChatOrigin::User
+                | bhippi_protocol::ChatOrigin::Handoff
+                | bhippi_protocol::ChatOrigin::SubChatUser
+        ) {
+            Priority::User
+        } else {
+            Priority::Background
         }
     }
 

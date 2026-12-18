@@ -199,6 +199,10 @@ pub struct Mesh {
     /// The modifier stack (G4.26): not geometry, so not in the text form;
     /// the `modifier_*` commands set it and the history replays them.
     pub modifiers: Vec<crate::modifier::Layer>,
+    /// Sharp, seam and crease marks on edges (G4.23). Kept by the edits
+    /// here that keep ids; [`crate::edges::carry_marks`] moves them onto a
+    /// rebuilt mesh.
+    pub marks: crate::edges::Marks,
     verts: Vec<Vert>,
     halfs: Vec<Half>,
     edge_alive: Vec<bool>,
@@ -1029,6 +1033,32 @@ impl Mesh {
             }
             out.push('\n');
         }
+        // Marked edges, sorted by their ends' numbers so the text does not
+        // hang on edge ids.
+        let mut marked: Vec<(u32, u32, crate::edges::Mark)> = self
+            .marks
+            .iter()
+            .filter(|(e, _)| self.has_edge(*e))
+            .map(|(e, m)| {
+                let (a, b) = self.edge_vertices(e);
+                let (a, b) = (number[a.index()], number[b.index()]);
+                (a.min(b), a.max(b), m)
+            })
+            .collect();
+        marked.sort_by_key(|x| (x.0, x.1));
+        for (a, b, m) in marked {
+            let _ = write!(out, "e {a} {b}");
+            if m.sharp {
+                out.push_str(" sharp");
+            }
+            if m.seam {
+                out.push_str(" seam");
+            }
+            if m.crease > 0.0 {
+                let _ = write!(out, " crease={}", m.crease);
+            }
+            out.push('\n');
+        }
         out
     }
 
@@ -1067,7 +1097,40 @@ impl Mesh {
                         .map_err(|_| bad(n, "a face lists vertex numbers"))?;
                     m.add_face(&corners).map_err(|e| bad(n, &e.to_string()))?;
                 }
-                _ => return Err(bad(n, "a line starts with `v` or `f`")),
+                Some("e") => {
+                    let mut ends = [VertexId(0); 2];
+                    for end in &mut ends {
+                        *end = words
+                            .next()
+                            .and_then(|w| w.parse().ok())
+                            .map(VertexId)
+                            .ok_or_else(|| bad(n, "an edge mark needs two vertex numbers"))?;
+                    }
+                    let h = m
+                        .find_halfedge(ends[0], ends[1])
+                        .ok_or_else(|| bad(n, "the marked edge is not in the mesh"))?;
+                    let mut mark = crate::edges::Mark::default();
+                    for w in words {
+                        match w {
+                            "sharp" => mark.sharp = true,
+                            "seam" => mark.seam = true,
+                            _ => {
+                                match w.strip_prefix("crease=").and_then(|x| x.parse::<f32>().ok())
+                                {
+                                    Some(c) if (0.0..=1.0).contains(&c) => mark.crease = c,
+                                    _ => {
+                                        return Err(bad(
+                                            n,
+                                            "an edge mark is sharp, seam or crease=0..1",
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    m.marks.set(h.edge(), mark);
+                }
+                _ => return Err(bad(n, "a line starts with `v`, `f` or `e`")),
             }
         }
         Ok(m)

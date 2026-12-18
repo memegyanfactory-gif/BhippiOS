@@ -1,11 +1,27 @@
-//! Caps how many chat turns run at once and queues the rest, first come first served.
+//! Caps how many chat turns run at once and queues the rest. The Orchestrator,
+//! which the user talks to directly, never waits; chats the user started go
+//! ahead of sub-chats an agent started; otherwise first come, first served.
 
 use std::collections::{HashSet, VecDeque};
 
 use async_channel::Sender;
 
-/// How many turns may run at once unless the user changes it.
-pub const DEFAULT_MAX_RUNNING: usize = 6;
+/// How many turns may run at once unless the user changes it. A turn mostly
+/// waits on the network, so this is not what loads the machine; raised from
+/// 6 (owner, 2026-12-18: chats sat "waiting for a free slot" behind helpers).
+pub const DEFAULT_MAX_RUNNING: usize = 10;
+
+/// Who is asking for a slot, most urgent first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Priority {
+    /// The Orchestrator: the user is waiting on it, so it runs at once, even
+    /// above the cap (owner, 2026-12-18: it sat queued behind helper chats).
+    Lead,
+    /// A chat the user started or handed off: queued ahead of sub-chats.
+    User,
+    /// A sub-chat or a chat the Orchestrator started.
+    Background,
+}
 
 /// What [`Scheduler::request`] decided.
 #[derive(Debug, PartialEq, Eq)]
@@ -18,6 +34,7 @@ pub(crate) enum Request {
 
 struct Waiter {
     chat_id: String,
+    priority: Priority,
     ticket: u64,
     grants: Sender<u64>,
 }
@@ -56,24 +73,36 @@ impl Scheduler {
 
     /// Takes a free slot now, or joins the back of the queue. A chat already
     /// waiting keeps its place and gets a fresh ticket only if it was not queued.
-    pub(crate) fn request(&mut self, chat_id: &str, grants: &Sender<u64>) -> Request {
+    pub(crate) fn request(
+        &mut self,
+        chat_id: &str,
+        priority: Priority,
+        grants: &Sender<u64>,
+    ) -> Request {
         if self.holders.contains(chat_id) {
+            return Request::Granted;
+        }
+        if priority == Priority::Lead {
+            self.dequeue(chat_id);
+            self.holders.insert(chat_id.to_string());
             return Request::Granted;
         }
         if let Some(waiter) = self.queue.iter().find(|w| w.chat_id == chat_id) {
             return Request::Queued(waiter.ticket);
         }
-        if self.queue.is_empty() && self.holders.len() < self.max {
+        let ahead = self.queue.iter().any(|w| w.priority <= priority);
+        if !ahead && self.holders.len() < self.max {
             self.holders.insert(chat_id.to_string());
             return Request::Granted;
         }
         let ticket = self.next_ticket;
         self.next_ticket += 1;
-        self.queue.push_back(Waiter {
-            chat_id: chat_id.to_string(),
-            ticket,
-            grants: grants.clone(),
-        });
+        // Behind every waiter at least as urgent, ahead of the rest.
+        let at = self.queue.iter().position(|w| w.priority > priority).unwrap_or(self.queue.len());
+        self.queue.insert(
+            at,
+            Waiter { chat_id: chat_id.to_string(), priority, ticket, grants: grants.clone() },
+        );
         Request::Queued(ticket)
     }
 
@@ -117,10 +146,11 @@ mod tests {
         let (a, _a_rx) = async_channel::unbounded();
         let (b, b_rx) = async_channel::unbounded();
         let (c, c_rx) = async_channel::unbounded();
-        assert_eq!(s.request("a", &a), Request::Granted);
-        let Request::Queued(tb) = s.request("b", &b) else { panic!() };
-        let Request::Queued(tc) = s.request("c", &c) else { panic!() };
-        assert_eq!(s.request("b", &b), Request::Queued(tb));
+        let bg = Priority::Background;
+        assert_eq!(s.request("a", bg, &a), Request::Granted);
+        let Request::Queued(tb) = s.request("b", bg, &b) else { panic!() };
+        let Request::Queued(tc) = s.request("c", bg, &c) else { panic!() };
+        assert_eq!(s.request("b", bg, &b), Request::Queued(tb));
         assert_eq!(s.queued(), 2);
 
         drop(b_rx);
@@ -130,5 +160,38 @@ mod tests {
 
         s.set_max(0);
         assert_eq!(s.max(), 1);
+    }
+
+    /// Owner, 2026-12-18: with every slot taken by helper sub-chats, the
+    /// Orchestrator's message sat queued. It now runs at once, and the user's
+    /// own chats go ahead of queued sub-chats.
+    #[test]
+    fn the_lead_never_waits_and_user_chats_go_before_sub_chats() {
+        let mut s = Scheduler::new(2);
+        let ch = || async_channel::unbounded::<u64>();
+        let ((h1, _r1), (h2, _r2)) = (ch(), ch());
+        let ((sub, sub_rx), (user, user_rx), (user2, user2_rx), (lead, _rl)) =
+            (ch(), ch(), ch(), ch());
+        assert_eq!(s.request("h1", Priority::Background, &h1), Request::Granted);
+        assert_eq!(s.request("h2", Priority::Background, &h2), Request::Granted);
+        let Request::Queued(t_sub) = s.request("sub", Priority::Background, &sub) else { panic!() };
+        let Request::Queued(t_user) = s.request("user", Priority::User, &user) else { panic!() };
+        let Request::Queued(t_user2) = s.request("user2", Priority::User, &user2) else { panic!() };
+
+        // Over the cap, at once.
+        assert_eq!(s.request("lead", Priority::Lead, &lead), Request::Granted);
+        assert_eq!((s.running(), s.queued()), (3, 3));
+        // Freed slots go to the user's chats first, in their order.
+        s.release("lead");
+        assert!(user_rx.try_recv().is_err(), "still at the cap of 2");
+        s.release("h1");
+        assert_eq!(user_rx.try_recv(), Ok(t_user));
+        s.release("h2");
+        assert_eq!(user2_rx.try_recv(), Ok(t_user2));
+        assert!(sub_rx.try_recv().is_err());
+        s.release("user");
+        assert_eq!(sub_rx.try_recv(), Ok(t_sub));
+        // A user chat does not jump a running one, only the queue.
+        assert_eq!(s.request("late", Priority::User, &ch().0), Request::Queued(4));
     }
 }

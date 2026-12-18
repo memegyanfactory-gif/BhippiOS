@@ -31,7 +31,8 @@ use crate::surface::{area_vector, face_points, triangulate};
 pub struct UnwrapOptions {
     /// Largest angle in degrees between a face and its chart's direction.
     pub angle_limit: f32,
-    /// Edges the user marked as seams: charts never cross them.
+    /// Edges the user marked as seams: charts never cross them. Seams
+    /// marked on the mesh ([`bhippi_geom::Mesh::marks`]) are added to these.
     pub seams: Vec<EdgeId>,
     /// Texture size the padding and density refer to (square).
     pub resolution: u32,
@@ -265,6 +266,12 @@ pub fn unwrap(mesh: &Mesh, options: &UnwrapOptions) -> Result<UvMap, UvError> {
             return Err(UvError::UnknownEdge(e));
         }
         is_seam[e.index()] = true;
+    }
+    // Seams marked on the mesh itself (G4.23) count as well.
+    for e in mesh.marks.seams() {
+        if mesh.has_edge(e) {
+            is_seam[e.index()] = true;
+        }
     }
     let mut normal = vec![[0.0; 3]; slots];
     let mut order: Vec<(FaceId, f32)> = Vec::new();
