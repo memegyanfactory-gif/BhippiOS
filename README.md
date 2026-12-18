@@ -18,8 +18,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/chat-and-phone.png" alt="A Claude Code chat beside a running Android phone" width="100%">
+  <img src="docs/screenshots/multi-chat.png" alt="Three chats from two projects working side by side, with the Browser panel" width="100%">
 </p>
+
+<p align="center"><sub>Pictures in this README are from version 0.1.36, taken with the built-in demo agent and demo projects.</sub></p>
 
 ---
 
@@ -29,12 +31,15 @@
 - [Highlights](#highlights)
 - [Install](#install)
 - [A tour](#a-tour)
+  - [First launch](#first-launch)
   - [Chats and agents](#chats-and-agents)
   - [Projects, worktrees and sub-chats](#projects-worktrees-and-sub-chats)
+  - [Many chats, many projects](#many-chats-many-projects)
   - [Mission Control](#mission-control)
   - [The Orchestrator](#the-orchestrator)
   - [Side panes](#side-panes)
   - [Mobile: a phone beside your chat](#mobile-a-phone-beside-your-chat)
+  - [Game engine and creation tools](#game-engine-and-creation-tools)
   - [Voice](#voice)
   - [Phone mode](#phone-mode)
   - [Computer use and other apps](#computer-use-and-other-apps)
@@ -67,14 +72,15 @@ Around the chats are the tools you need while they work: a diff viewer, a code e
 | **Safe parallel work** | Each chat gets its own git worktree and a branch named for the work. Chats can see what their peers are doing. |
 | **Code checkpoints** | Every message snapshots the folder. Rewind the conversation, the code, or both, with a preview of exactly what changes. |
 | **A phone in the app** | A real Android phone with its true screen shape, 87 device models, Run for six project types, and thirteen tools so agents can tap, type and read the screen. |
+| **A game engine in the app** | Bhippi's own engine in the Game pane: a scene editor, a model editor, texture painting, and tools so agents can build, run and test a game. |
 | **Voice** | Wake word, voice conversations with the Orchestrator, spoken replies, dictation into any app. Speech recognition can run fully on your PC. |
 | **Use it from your phone** | A small web app on your Wi-Fi: chats, approvals, the Orchestrator by voice, and a trackpad and keyboard for the PC. |
 | **Computer use** | Agents can see the screen and use mouse and keyboard, off by default, with five ways to stop them instantly. |
-| **Native and fast** | No Electron. GPU-drawn UI with GPUI, a signed installer of about 22 MB, signed self-updates with roll-back. |
+| **Native and fast** | No Electron. GPU-drawn UI with GPUI, a signed installer of about 65 MB, signed self-updates with roll-back. |
 
 ## Install
 
-1. Download `BhippiOS-Setup-<version>.exe` from the [Releases](../../releases) page. A portable zip is published beside it.
+1. Download `BhippiOS-Setup-<version>.exe` from the [latest release](../../releases/latest) (currently **0.1.36**). A portable zip is published beside it, and every file has a `.sha256` and a signature.
 2. Run it. It installs for your user only (no administrator rights) into `%LOCALAPPDATA%\Programs\Bhippi OS` and adds a Start menu shortcut.
 3. Install and sign in to at least one agent CLI (for example Claude Code or Codex). **Settings › Providers** shows each one's state with Install, Sign in and Update buttons.
 
@@ -83,6 +89,16 @@ Your chats, settings and logs live in `%APPDATA%\BhippiOS`. Set `BHIPPI_DATA_DIR
 **Requirements:** Windows 10 or 11 (64-bit). WebView2 for the Browser pane (it ships with Windows 11). The Android phone needs hardware virtualisation and about 12 GB of disk for Android's tools.
 
 ## A tour
+
+### First launch
+
+Bhippi opens with a splash that draws a new picture on every launch while it finds your agents and prepares the panels.
+
+<p align="center"><img src="docs/screenshots/splash.png" alt="The launch splash: start-up steps on the left, artwork drawn live on the right" width="80%"></p>
+
+With no project yet, the start screen offers a folder to open, a new project, a sample to try and a six-step tour.
+
+<p align="center"><img src="docs/screenshots/first-run.png" alt="The start screen with no project: Open a folder, New project, Try a sample, Just ask, Take the tour" width="100%"></p>
 
 ### Chats and agents
 
@@ -115,6 +131,20 @@ Your chats, settings and logs live in `%APPDATA%\BhippiOS`. Set `BHIPPI_DATA_DIR
 - **Status dots** mean the same everywhere: breathing grey while working, amber when it needs you, green when finished and unseen, red when failed.
 - **Project avatars** (50 built in, or upload your own), a collapsible sidebar, and a command palette (<kbd>Ctrl</kbd>+<kbd>K</kbd>) over chats, projects, actions and settings.
 
+### Many chats, many projects
+
+The side panel lists every project with its chats under it, each with its status dot, so you see at a glance which project is working, which chat needs you and which has finished.
+
+<p align="center"><img src="docs/screenshots/projects-and-chats.png" alt="The side panel with three projects, their chats and status dots, beside three open chats" width="100%"></p>
+
+**Multi-chat** tiles the open and working chats to fit the window. Seven chats from three projects:
+
+<p align="center"><img src="docs/screenshots/seven-chats.png" alt="Seven chats from three projects tiled in one window" width="100%"></p>
+
+**Background tasks** shows what every open chat is running in the background, across projects: subagents, long commands with their output, how long each has run and a Stop button for each.
+
+<p align="center"><img src="docs/screenshots/background-tasks.png" alt="Background tasks from several chats: a running test command with its output, subagents and their files" width="100%"></p>
+
 ### Mission Control
 
 Every chat across every project at a glance, the ones that need you first.
@@ -123,7 +153,18 @@ Every chat across every project at a glance, the ones that need you first.
 
 ### The Orchestrator
 
-Double-tap <kbd>Ctrl</kbd> anywhere, even while Bhippi is minimised, and a small bubble opens on top of whatever you are doing. It is a lead agent above every project:
+Double-tap <kbd>Ctrl</kbd> anywhere, even while Bhippi is minimised, and a slim bar drops from the top edge of the screen, over whatever you are doing. Ask in it, and the short answer appears under it:
+
+<p align="center"><img src="docs/screenshots/orchestrator-bar.png" alt="The Orchestrator bar at the top of the screen with a short answer" width="478"></p>
+
+Longer answers keep to a few lines with a link to the full one, and the bar opens into a window with the whole conversation:
+
+<p align="center">
+  <img src="docs/screenshots/orchestrator-answer.png" alt="The bar with a longer answer and Show the full answer" width="400">
+  <img src="docs/screenshots/orchestrator-window.png" alt="The Orchestrator opened as a window" width="400">
+</p>
+
+It is a lead agent above every project:
 
 - creates and opens projects, starts chats on any agent, sends them work and collects results;
 - plans before it delegates: one chat per independent part, a cheaper model for simple parts, self-contained briefs with a definition of done;
@@ -152,6 +193,8 @@ Icons in the title bar open panes beside the chat. Two can stack.
 
 Build phone apps without leaving the window.
 
+<p align="center"><img src="docs/screenshots/android-phone.png" alt="The Mobile pane with a running Android emulator (Pixel 8) showing its home screen, beside a chat" width="100%"></p>
+
 - **A real Android phone.** The Android emulator runs hidden; its screen is drawn inside the pane and your clicks, keys and scrolls go back to it. Sound plays through your speakers. Each Pixel model has its true screen shape: camera cut-out, rounded corners and status bar exactly as Android reports them.
 - **87 device models** in a searchable picker with favourites: Pixels, Galaxy phones, foldables, tablets, every current iPhone and iPad, and custom sizes.
 
@@ -165,9 +208,38 @@ Build phone apps without leaving the window.
 - **Controls:** Back, Home, Recent apps, Screenshot, Screen record (MP4 or GIF, saved where you choose), rotate, fold, zoom, lock, volume, notifications, quick settings, dark mode, and a power button that shuts the phone down completely.
 - **Thirteen tools for agents:** read the screen as text, tap by reference or by the words on screen, wait for text, swipe, type, press keys, install and run apps, read logs, change settings. One chat uses the phone at a time; the pane shows who, and you can take over with one click.
 
+### Game engine and creation tools
+
+The **Game** pane holds Bhippi's own engine, written in Rust. You and your agents build a game in the same window as the chat.
+
+<p align="center"><img src="docs/screenshots/game-scene.png" alt="The Game pane showing a running scene with a score and a Jump button, beside a chat" width="100%"></p>
+
+- **Scene editor:** select, move, rotate and scale objects in the view, with a scene tree, an inspector for every field, a content panel and prefabs. A daylight sky and ground are there from the first frame.
+
+  <p align="center"><img src="docs/screenshots/game-daylight.png" alt="An empty game world with the daylight sky and the editor's tools" width="100%"></p>
+
+- **Play** runs the game in the pane; HUD text and buttons are part of the scene.
+- **Model editor:** edit a model by vertex, edge or face with the same manipulators. <kbd>Tab</kbd> on a selected object opens its model, <kbd>Tab</kbd> again switches between Object and Edit mode, and a pill in the corner always says which mode you are in.
+
+  <p align="center"><img src="docs/screenshots/model-editor.png" alt="The model editor in Edit Mode with a face selected and the move manipulator" width="100%"></p>
+
+- **Paint:** texture a model in layers with ready materials, straight on the 3D view.
+
+  <p align="center"><img src="docs/screenshots/paint-editor.png" alt="Paint mode: a cube with a worn painted metal layer over clay, and the layer list" width="100%"></p>
+
+- **Tools for agents:** a chat can plan a game, write its scenes and scripts, make models and textures, run it, take pictures of it and run its tests, all through Bhippi's own tools.
+- **Kind to the PC:** long work shows a card with Pause and Stop, and heavy work is held back when the machine is under load.
+
+The engine is under active development; see [docs/game-engine-plan.md](docs/game-engine-plan.md) for what is done and what is next.
+
 ### Voice
 
 Everything is off until you turn it on.
+
+<p align="center">
+  <img src="docs/screenshots/voice-listening.png" alt="The voice card listening, with live captions of what you say" width="400">
+  <img src="docs/screenshots/voice-speaking.png" alt="The voice card speaking the Orchestrator's reply" width="400">
+</p>
 
 - **Wake word** (your own words; "Chamunda" by default) opens the Orchestrator and starts a voice conversation: you talk, it answers aloud and listens again, until you say the stop phrase.
 - **Speech recognition** is your choice: Deepgram (most accurate, cloud), **local Whisper** (runs on your PC, nothing leaves it) or Windows' built-in recogniser.
@@ -260,6 +332,7 @@ Open with <kbd>Ctrl</kbd>+<kbd>,</kbd>. Every page is searchable.
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Find in chat |
 | <kbd>Ctrl</kbd>+<kbd>M</kbd> | Composer microphone |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> | Dictate into any app |
+| <kbd>Tab</kbd> (Game pane) | Open the selected object's model; switch Object / Edit mode |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quit |
 
 Most can be changed in **Settings › Shortcuts**.
@@ -275,7 +348,7 @@ Most can be changed in **Settings › Shortcuts**.
 
 ## How it is built
 
-100% Rust, one workspace, about twenty crates:
+100% Rust, one workspace, about thirty crates:
 
 | Crate | Role |
 |---|---|
@@ -286,6 +359,8 @@ Most can be changed in **Settings › Shortcuts**.
 | `bhippi-ui` | Shared components, icons, chat view, pickers. |
 | `bhippi-editor` · `bhippi-terminal` · `bhippi-browser` | The editor, terminals and WebView2 browser. |
 | `bhippi-mobile` | Device catalogue, Android emulator over gRPC, USB phones, toolchain setup, project runs, recording. |
+| `bhippi-engine` · `bhippi-game` · `bhippi-player` | The game engine, game projects and their checks, and the player that runs a game. |
+| `bhippi-geom` · `bhippi-texture` · `bhippi-draw` · `bhippi-graph` · `bhippi-formats` | Modelling, texturing, 2D drawing, node graphs and 3D file formats. |
 | `bhippi-voice` · `bhippi-phone` · `bhippi-computer` · `bhippi-pets` | Voice, phone mode, computer use, pets. |
 | `bhippi-git` · `bhippi-github` | Git, worktrees, checkpoints, pull requests. |
 | `bhippi-store` · `bhippi-services` · `bhippi-protocol` | Database, background services, shared types. |
