@@ -308,6 +308,57 @@ pub enum Icon {
     WholePart,
     /// A choice that reaches what is behind.
     SeeThrough,
+    /// An edge with new points along it.
+    SubdivideEdge,
+    /// A loop with a new one on each side.
+    OffsetLoop,
+    /// Two edges of a face joined across it.
+    ConnectEdges,
+    /// A surface cut open along an edge.
+    EdgeSplit,
+    /// A corner torn into two.
+    Rip,
+    /// An edge between faces fading away.
+    Dissolve,
+    /// A point between faces fading away.
+    DissolveVertex,
+    /// A divided face made one again.
+    Unsubdivide,
+    /// A point moved onto another.
+    TargetWeld,
+    /// A line swept round an axis.
+    Spin,
+    /// A line swept round an axis while rising.
+    Screw,
+    /// A hole filled with a grid.
+    GridFill,
+    /// Two loops joined by a band.
+    BridgeLoops,
+    /// An edge marked hard.
+    MarkSharp,
+    /// An edge marked as a seam, with stitches.
+    MarkSeam,
+    /// A smooth curve held sharp at an edge.
+    Crease,
+    /// An edge's mark taken off.
+    ClearMark,
+    // G4.22 cutting tools.
+    /// A blade drawing a cut across a face.
+    Knife,
+    /// A path cut from edge to edge across faces.
+    MultiCut,
+    /// A solid cut through by a plane.
+    Bisect,
+    /// An edge between two rails, moved along them.
+    EdgeSlide,
+    /// A point moved along one edge.
+    VertexSlide,
+    /// A cut solid with its upper half kept.
+    KeepFront,
+    /// A cut solid with its lower half kept.
+    KeepBack,
+    /// A cut closed with a face.
+    FillCut,
     // G4.24 / G4.25
     /// Two dots joined by the shortest way.
     PickPath,
@@ -322,7 +373,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 209] = [
+    pub const ALL: [Self; 234] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -527,6 +578,31 @@ impl Icon {
         Self::Perimeter,
         Self::WholePart,
         Self::SeeThrough,
+        Self::SubdivideEdge,
+        Self::OffsetLoop,
+        Self::ConnectEdges,
+        Self::EdgeSplit,
+        Self::Rip,
+        Self::Dissolve,
+        Self::DissolveVertex,
+        Self::Unsubdivide,
+        Self::TargetWeld,
+        Self::Spin,
+        Self::Screw,
+        Self::GridFill,
+        Self::BridgeLoops,
+        Self::MarkSharp,
+        Self::MarkSeam,
+        Self::Crease,
+        Self::ClearMark,
+        Self::Knife,
+        Self::MultiCut,
+        Self::Bisect,
+        Self::EdgeSlide,
+        Self::VertexSlide,
+        Self::KeepFront,
+        Self::KeepBack,
+        Self::FillCut,
         Self::PickPath,
         Self::PickSimilar,
         Self::SharpEdge,
@@ -564,6 +640,31 @@ impl Icon {
             Self::Perimeter => "perimeter",
             Self::WholePart => "whole-part",
             Self::SeeThrough => "see-through",
+            Self::SubdivideEdge => "subdivide-edge",
+            Self::OffsetLoop => "offset-loop",
+            Self::ConnectEdges => "connect-edges",
+            Self::EdgeSplit => "edge-split",
+            Self::Rip => "rip",
+            Self::Dissolve => "dissolve",
+            Self::DissolveVertex => "dissolve-vertex",
+            Self::Unsubdivide => "unsubdivide",
+            Self::TargetWeld => "target-weld",
+            Self::Spin => "spin",
+            Self::Screw => "screw",
+            Self::GridFill => "grid-fill",
+            Self::BridgeLoops => "bridge-loops",
+            Self::MarkSharp => "mark-sharp",
+            Self::MarkSeam => "mark-seam",
+            Self::Crease => "crease",
+            Self::ClearMark => "clear-mark",
+            Self::Knife => "knife",
+            Self::MultiCut => "multi-cut",
+            Self::Bisect => "bisect",
+            Self::EdgeSlide => "edge-slide",
+            Self::VertexSlide => "vertex-slide",
+            Self::KeepFront => "keep-front",
+            Self::KeepBack => "keep-back",
+            Self::FillCut => "fill-cut",
             Self::PickPath => "pick-path",
             Self::PickSimilar => "pick-similar",
             Self::SharpEdge => "sharp-edge",
@@ -850,6 +951,81 @@ impl Icon {
             }
             Self::SeeThrough => {
                 r##"<rect x="3" y="3" width="11" height="11" rx="1" stroke-dasharray="3 2.4"/><rect x="10" y="10" width="11" height="11" rx="1"/>"##
+            }
+            Self::SubdivideEdge => {
+                r##"<path d="M3 12h18"/><path d="M3 9v6M21 9v6"/><circle cx="9" cy="12" r="1.7" fill="#000" stroke="none"/><circle cx="15" cy="12" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::OffsetLoop => {
+                r##"<path d="M3 12h18" stroke-width="2.6"/><path d="M3 6.5h18M3 17.5h18" stroke-dasharray="3 2.4"/>"##
+            }
+            Self::ConnectEdges => {
+                r##"<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16" stroke-width="2.4"/><circle cx="4.5" cy="12" r="1.7" fill="#000" stroke="none"/><circle cx="19.5" cy="12" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::EdgeSplit => {
+                r##"<path d="M10 4H4v16h6"/><path d="M14 4h6v16h-6"/><path d="M10 4v16M14 4v16" stroke-width="2.4"/>"##
+            }
+            Self::Rip => {
+                r##"<path d="M4 4l6.5 8L4 20"/><path d="M20 4l-6.5 8 6.5 8"/><circle cx="10.5" cy="12" r="1.7" fill="#000" stroke="none"/><circle cx="13.5" cy="12" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::Dissolve => {
+                r##"<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M12 4v16" stroke-dasharray="2.2 2.6"/>"##
+            }
+            Self::DissolveVertex => {
+                r##"<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M12 4v5M12 15v5M4 12h5M15 12h5" stroke-dasharray="2 2"/><circle cx="12" cy="12" r="2.2"/>"##
+            }
+            Self::Unsubdivide => {
+                r##"<rect x="3" y="3" width="18" height="18" rx="1" stroke-width="2.4"/><path d="M12 3v18M3 12h18" opacity=".35"/><path d="M8 8l3 3M16 8l-3 3M8 16l3-3M16 16l-3-3"/>"##
+            }
+            Self::TargetWeld => {
+                r##"<circle cx="5" cy="19" r="1.7" fill="#000" stroke="none"/><circle cx="18" cy="6" r="2.6"/><path d="M6.5 17.5 15.5 8.5"/><path d="M10 8h5.5v5.5"/>"##
+            }
+            Self::Spin => {
+                r##"<path d="M20 12a8 8 0 1 1-8-8"/><path d="m11 1.5 2.5 2.5-2.5 2.5"/><path d="M12 9v6" stroke-width="2.4"/><circle cx="12" cy="12" r="1" fill="#000" stroke="none"/>"##
+            }
+            Self::Screw => {
+                r##"<path d="M12 2v20" opacity=".4"/><path d="M5 5.5 19 3M5 10.5l14-2.5M5 15.5 19 13M5 20.5 19 18" stroke-width="2"/>"##
+            }
+            Self::GridFill => {
+                r##"<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8Z" stroke-width="2.2"/><path d="M12 3v18M3 12h18M7.5 3.5v17M16.5 3.5v17" opacity=".45"/>"##
+            }
+            Self::BridgeLoops => {
+                r##"<ellipse cx="5.5" cy="12" rx="2.5" ry="7.5" stroke-width="2.4"/><ellipse cx="18.5" cy="12" rx="2.5" ry="7.5" stroke-width="2.4"/><path d="M5.5 4.5h13M5.5 19.5h13M8 12h8" opacity=".55"/>"##
+            }
+            Self::MarkSharp => {
+                r##"<path d="M3 18 12 6l9 12" stroke-width="2.6"/><path d="M8 20h8" opacity=".45"/>"##
+            }
+            Self::MarkSeam => {
+                r##"<rect x="4" y="4" width="16" height="16" rx="1" opacity=".5"/><path d="M12 4v16" stroke-width="2.4"/><path d="M9.5 8h5M9.5 12h5M9.5 16h5"/>"##
+            }
+            Self::Crease => {
+                r##"<path d="M3 17c4 0 5-7 9-7s5 7 9 7" opacity=".45"/><path d="M3 17 12 7l9 10" stroke-width="2.4"/>"##
+            }
+            Self::ClearMark => {
+                r##"<path d="M4 18 15 5" stroke-width="2.4" opacity=".45"/><path d="m14 14 6 6M20 14l-6 6"/>"##
+            }
+            Self::Knife => {
+                r##"<path d="M4 20 15.5 8.5l3-3a1.4 1.4 0 0 1 2 2l-3 3L8 20Z"/><path d="M3 15h4" opacity=".5"/><path d="M14 21h7" stroke-dasharray="2 2"/>"##
+            }
+            Self::MultiCut => {
+                r##"<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9 12 15 21 11" stroke-width="2.4"/><circle cx="12" cy="15" r="1.7" fill="#000" stroke="none"/>"##
+            }
+            Self::Bisect => {
+                r##"<rect x="6" y="6" width="12" height="12" rx="1"/><path d="M2 14 22 10" stroke-width="2.4"/>"##
+            }
+            Self::EdgeSlide => {
+                r##"<path d="M4 4v16"/><path d="M20 4v16"/><path d="M4 4h16" opacity=".5"/><path d="M4 20h16" opacity=".5"/><path d="M9 4v16" stroke-width="2.6"/><path d="m13 12 4 0M15 10l2 2-2 2"/>"##
+            }
+            Self::VertexSlide => {
+                r##"<path d="M3 19 21 5"/><circle cx="8" cy="15" r="2.2" fill="#000"/><path d="M13 14.5l4-3M15.8 15l1.2-3.5-3.5-.4"/>"##
+            }
+            Self::KeepFront => {
+                r##"<rect x="5" y="4" width="14" height="8" rx="1"/><path d="M5 15h14M5 18h14" stroke-dasharray="2 2" opacity=".5"/><path d="M2 12h20" stroke-width="2.4"/>"##
+            }
+            Self::KeepBack => {
+                r##"<path d="M5 6h14M5 9h14" stroke-dasharray="2 2" opacity=".5"/><rect x="5" y="12" width="14" height="8" rx="1"/><path d="M2 12h20" stroke-width="2.4"/>"##
+            }
+            Self::FillCut => {
+                r##"<path d="M5 20V8a7 4 0 0 1 14 0v12"/><ellipse cx="12" cy="8" rx="7" ry="3" fill="#000" stroke="none" opacity=".35"/><ellipse cx="12" cy="8" rx="7" ry="3"/>"##
             }
             Self::Plus => r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#,
             Self::Search => r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#,

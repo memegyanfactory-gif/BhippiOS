@@ -25,7 +25,8 @@ pub mod select;
 pub use bhippi_geom as geom;
 pub use bhippi_texture::pick::{self, Kind};
 pub use bhippi_texture::view::{
-    Camera, Deform, Frame, Geometry, Ink, Marks, Renderer, Shading, Shape, Style,
+    Camera, Deform, Frame, Geometry, Ink, Marks, Renderer, Shading, Shape, Style, TAG_CREASE,
+    TAG_SEAM, TAG_SHARP,
 };
 pub use eye::{Eye, Side};
 pub use select::{Chosen, How, Ids, Mode};
@@ -71,6 +72,23 @@ impl Model {
     /// The lines an inserted loop through an edge would add.
     pub fn loop_lines(&self, edge: u32, fraction: f32) -> Vec<[V3; 2]> {
         let lines = ops::loop_lines(self.mesh(), bhippi_geom::EdgeId(edge), f64::from(fraction));
+        lines.into_iter().map(|l| l.map(|p| p.map(|c| c as f32))).collect()
+    }
+
+    // ----- G4.22 cutting tools: what a cut would add, in the view's space -----
+
+    /// The lines `count` loops through an edge would add, slid by `slide`.
+    pub fn loop_cuts_lines(&self, edge: u32, count: u32, slide: f32) -> Vec<[V3; 2]> {
+        let edge = bhippi_geom::EdgeId(edge);
+        let lines = bhippi_geom::cut::loop_cuts_lines(self.mesh(), edge, count, f64::from(slide));
+        lines.into_iter().map(|l| l.map(|p| p.map(|c| c as f32))).collect()
+    }
+
+    /// The lines a knife along `points`, seen along `view`, would add.
+    pub fn knife_lines(&self, points: &[V3], view: V3, through: bool) -> Vec<[V3; 2]> {
+        let points: Vec<_> = points.iter().map(|p| p.map(f64::from)).collect();
+        let view = view.map(f64::from);
+        let lines = bhippi_geom::cut::knife_lines(self.mesh(), &points, view, through);
         lines.into_iter().map(|l| l.map(|p| p.map(|c| c as f32))).collect()
     }
 }

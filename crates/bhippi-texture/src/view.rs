@@ -358,6 +358,29 @@ pub struct Marks {
     pub hidden_vertices: Vec<bool>,
     pub hidden_edges: Vec<bool>,
     pub hidden_faces: Vec<bool>,
+    /// Edge marks by edge slot (G4.23): [`TAG_SHARP`], [`TAG_SEAM`] and
+    /// [`TAG_CREASE`] bits. Empty when marks are not shown.
+    pub tags: Vec<u8>,
+}
+
+/// An edge marked sharp: drawn cyan.
+pub const TAG_SHARP: u8 = 1;
+/// A UV seam: drawn red.
+pub const TAG_SEAM: u8 = 2;
+/// A crease: drawn magenta.
+pub const TAG_CREASE: u8 = 4;
+
+/// The colour a marked edge is drawn in; a seam shows over sharp over crease.
+pub fn tag_ink(tag: u8) -> Option<Ink> {
+    if tag & TAG_SEAM != 0 {
+        Some([0.96, 0.27, 0.22, 1.0])
+    } else if tag & TAG_SHARP != 0 {
+        Some([0.25, 0.86, 1.0, 1.0])
+    } else if tag & TAG_CREASE != 0 {
+        Some([0.93, 0.36, 0.86, 1.0])
+    } else {
+        None
+    }
 }
 
 fn on(list: &[bool], id: u32) -> bool {
@@ -715,7 +738,8 @@ impl Renderer {
         let mut top = Vec::new();
         for e in &g.edges {
             let chosen = on(&marks.edges, e.id);
-            if !(edges || chosen) || on(&marks.hidden_edges, e.id) {
+            let tag = marks.tags.get(e.id as usize).copied().and_then(tag_ink);
+            if !(edges || chosen || tag.is_some()) || on(&marks.hidden_edges, e.id) {
                 continue;
             }
             let ends = (self.seen[e.a as usize], self.seen[e.b as usize]);
@@ -731,6 +755,8 @@ impl Renderer {
             let stroke = |ink: Ink, width: f32| Stroke { a, b, ink, width, behind: through };
             if chosen {
                 top.push(stroke(style.edge_on, 1.8 * px));
+            } else if let Some(ink) = tag {
+                top.push(stroke(ink, 2.0 * px));
             } else {
                 self.strokes.push(stroke(style.edge, if e.border { 1.5 } else { 1.0 } * px));
             }
