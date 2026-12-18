@@ -359,6 +359,26 @@ pub enum Icon {
     KeepBack,
     /// A cut closed with a face.
     FillCut,
+    /// Copies of a block in a row: the array modifier.
+    ModArray,
+    /// A sheet given thickness: the solidify modifier.
+    ModSolidify,
+    /// A face turned into a frame of bars.
+    ModWireframe,
+    /// A profile turning round an axis: the screw modifier.
+    ModScrew,
+    /// A surface pushed into bumps: the displace modifier.
+    ModDisplace,
+    /// Two points drawn into one: the weld modifier.
+    ModWeld,
+    /// A round shape pulled onto a block: the shrinkwrap modifier.
+    ModShrinkwrap,
+    /// A triangle with fewer lines: the decimate modifier.
+    ModDecimate,
+    /// One block split off another: separate parts.
+    Separate,
+    /// Two blocks brought into one: join another model.
+    JoinParts,
     // G4.24 / G4.25
     /// Two dots joined by the shortest way.
     PickPath,
@@ -373,7 +393,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 234] = [
+    pub const ALL: [Self; 244] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -603,6 +623,16 @@ impl Icon {
         Self::KeepFront,
         Self::KeepBack,
         Self::FillCut,
+        Self::ModArray,
+        Self::ModSolidify,
+        Self::ModWireframe,
+        Self::ModScrew,
+        Self::ModDisplace,
+        Self::ModWeld,
+        Self::ModShrinkwrap,
+        Self::ModDecimate,
+        Self::Separate,
+        Self::JoinParts,
         Self::PickPath,
         Self::PickSimilar,
         Self::SharpEdge,
@@ -665,6 +695,16 @@ impl Icon {
             Self::KeepFront => "keep-front",
             Self::KeepBack => "keep-back",
             Self::FillCut => "fill-cut",
+            Self::ModArray => "array",
+            Self::ModSolidify => "solidify",
+            Self::ModWireframe => "wireframe-modifier",
+            Self::ModScrew => "screw-modifier",
+            Self::ModDisplace => "displace",
+            Self::ModWeld => "weld",
+            Self::ModShrinkwrap => "shrinkwrap",
+            Self::ModDecimate => "decimate",
+            Self::Separate => "separate",
+            Self::JoinParts => "join-parts",
             Self::PickPath => "pick-path",
             Self::PickSimilar => "pick-similar",
             Self::SharpEdge => "sharp-edge",
@@ -1026,6 +1066,36 @@ impl Icon {
             }
             Self::FillCut => {
                 r##"<path d="M5 20V8a7 4 0 0 1 14 0v12"/><ellipse cx="12" cy="8" rx="7" ry="3" fill="#000" stroke="none" opacity=".35"/><ellipse cx="12" cy="8" rx="7" ry="3"/>"##
+            }
+            Self::ModArray => {
+                r##"<rect x="2" y="8" width="6" height="8" rx="1"/><rect x="9" y="8" width="6" height="8" rx="1"/><rect x="16" y="8" width="6" height="8" rx="1" stroke-dasharray="2 2"/>"##
+            }
+            Self::ModSolidify => {
+                r##"<path d="M3 10 9 5h12l-6 5Z"/><path d="M3 10v5h12v-5"/><path d="M15 15l6-5V5"/>"##
+            }
+            Self::ModWireframe => {
+                r##"<rect x="3" y="3" width="18" height="18" rx="1"/><rect x="8" y="8" width="8" height="8" rx=".5"/><path d="m3 3 5 5M21 3l-5 5M3 21l5-5M21 21l-5-5"/>"##
+            }
+            Self::ModScrew => {
+                r##"<path d="M12 2v20" stroke-dasharray="2 2"/><path d="M6 5c0-2 12-2 12 0s-12 2-12 4.5 12 2 12 4.5-12 2-12 4.5 12 2 12 0"/>"##
+            }
+            Self::ModDisplace => {
+                r##"<path d="M2 18c2.5-6 4.5-6 7 0s4.5 6 7 0 3.5-5 6-2"/><path d="M9 11V4M16 13V7"/><path d="m7 6 2-2 2 2M14 9l2-2 2 2"/>"##
+            }
+            Self::ModWeld => {
+                r##"<circle cx="4.5" cy="12" r="2"/><circle cx="19.5" cy="12" r="2"/><path d="M7.5 12h2.5M14 12h2.5"/><path d="m8.5 9.5 2.5 2.5-2.5 2.5M15.5 9.5 13 12l2.5 2.5"/>"##
+            }
+            Self::ModShrinkwrap => {
+                r##"<rect x="7" y="7" width="10" height="10" rx="1"/><circle cx="12" cy="12" r="10" stroke-dasharray="2.5 2.5"/><path d="m5 5 2 2M19 5l-2 2M5 19l2-2M19 19l-2-2"/>"##
+            }
+            Self::ModDecimate => {
+                r##"<path d="M3 20 12 4l9 16Z"/><path d="M7.5 12h9M12 20l-4.5-8M12 20l4.5-8" stroke-dasharray="2 2"/>"##
+            }
+            Self::Separate => {
+                r##"<path d="M3 9h8v11H3Z"/><path d="M14 3h7v7h-7Z"/><path d="m11 9 3-3" stroke-dasharray="2 2"/>"##
+            }
+            Self::JoinParts => {
+                r##"<path d="M3 3h7v7H3Z"/><path d="M14 14h7v7h-7Z"/><path d="M10 6.5h4.5V14"/><path d="m12.5 12 2 2 2-2"/>"##
             }
             Self::Plus => r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#,
             Self::Search => r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#,

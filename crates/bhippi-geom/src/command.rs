@@ -35,7 +35,11 @@ pub struct CommandError {
 }
 
 impl CommandError {
-    fn new(code: &'static str, location: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(
+        code: &'static str,
+        location: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             code,
             location: location.into(),
@@ -45,7 +49,7 @@ impl CommandError {
         }
     }
 
-    fn fix(mut self, fix: impl Into<String>) -> Self {
+    pub(crate) fn fix(mut self, fix: impl Into<String>) -> Self {
         self.fix = fix.into();
         self
     }
@@ -131,6 +135,10 @@ pub enum Kind {
     /// Pairs one after another: `[a, b, a, b]`.
     Label,
     Pairs,
+    /// One word, such as a name: `garden-chair`.
+    Word,
+    /// Whole numbers: `[4, 4, 3]`.
+    Counts,
     /// How a soft edit fades: `smooth`, `sphere`, `linear`, `sharp` or `constant`.
     Falloff,
     /// A mirror plane for live symmetry: `none`, `x`, `y` or `z`.
@@ -154,6 +162,8 @@ impl Kind {
             Kind::Points => "positions in one flat list [x, y, z, x, y, z, …]",
             Kind::Label => "a bone name using letters, numbers, dash, dot or underscore",
             Kind::Pairs => "pairs in one flat list [a, b, a, b, …]",
+            Kind::Word => "one word",
+            Kind::Counts => "a list of whole numbers [a, b, …]",
             Kind::Falloff => "a falloff: smooth, sphere, linear, sharp or constant",
             Kind::Symmetry => "a mirror plane: none, x, y or z",
         }
@@ -249,7 +259,7 @@ pub const RIG_COMMANDS: &[Spec] = &[
 ];
 
 pub fn all_commands() -> impl Iterator<Item = &'static Spec> {
-    COMMANDS.iter().chain(RIG_COMMANDS).chain(EDGE_COMMANDS)
+    COMMANDS.iter().chain(RIG_COMMANDS).chain(EDGE_COMMANDS).chain(crate::stack_ops::STACK_COMMANDS)
 }
 
 /// Every command, in the order the docs list them.
@@ -1215,6 +1225,8 @@ pub enum Command {
         depth: f32,
         segments: u32,
     },
+    /// The modifier stack and whole parts (G4.26): `crate::stack_ops`.
+    Stack(crate::stack_ops::StackOp),
     /// The edge and vertex tools of G4.23 (see [`EDGE_COMMANDS`]).
     Edge(EdgeTool),
     // ----- G4.22 cutting tools -----
@@ -1517,6 +1529,7 @@ impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())?;
         match self {
+            Command::Stack(op) => op.write_args(f),
             Command::AddVertex { position } => {
                 f.write_str(" position=")?;
                 write_point(f, position)
@@ -2006,6 +2019,7 @@ impl Command {
             Command::Union => "union",
             Command::CutBox { .. } => "cut_box",
             Command::CutCylinder { .. } => "cut_cylinder",
+            Command::Stack(op) => op.name(),
             Command::Edge(tool) => tool.name(),
             // ----- G4.22 cutting tools -----
             Command::LoopCuts { .. } => "loop_cuts",
@@ -2067,6 +2081,9 @@ impl Command {
                 )
                 .fix(format!("Add `{}=…`.", param.name)));
             }
+        }
+        if crate::stack_ops::owns(spec.name) {
+            return crate::stack_ops::StackOp::read(spec, call).map(Command::Stack);
         }
         let a = Args { spec, call };
         Ok(match spec.name {
@@ -2533,8 +2550,26 @@ impl Command {
         })
     }
 
-    /// Runs the command. On an error the mesh is unchanged.
+    /// Runs the command. On an error the mesh is unchanged. The modifier
+    /// stack stays with the mesh through every edit of its shape.
     pub fn apply(&self, mesh: &mut Mesh) -> Result<Change, CommandError> {
+        if let Command::Stack(op) = self {
+            if op.changes_geometry() && !mesh.rig.bones().is_empty() {
+                return Err(CommandError::new(
+                    "rig",
+                    self.name(),
+                    "Edit geometry before the first bone in history.",
+                ));
+            }
+            return op.apply(mesh);
+        }
+        let layers = std::mem::take(&mut mesh.modifiers);
+        let done = self.apply_shape(mesh);
+        mesh.modifiers = layers;
+        done
+    }
+
+    fn apply_shape(&self, mesh: &mut Mesh) -> Result<Change, CommandError> {
         let mut rig = std::mem::take(&mut mesh.rig);
         let result = match self {
             Command::Bone { index, label, parent, head, tail } => Some(rig.set(
@@ -3382,6 +3417,14 @@ mod tests {
             Command::EdgeSlide { edges: vec![EdgeId(1), EdgeId(5)], amount: -0.5, even: 1 },
             Command::VertexSlide { vertex: VertexId(1), toward: VertexId(2), amount: 0.25 },
         ];
+        // The stack's commands (G4.26), one of each.
+        let all: Vec<Command> = all
+            .into_iter()
+            .chain(crate::stack_ops::STACK_COMMANDS.iter().map(|spec| {
+                let line = crate::stack_ops::sample(spec.name);
+                Command::parse(&line).unwrap_or_else(|e| panic!("{line}: {e}"))
+            }))
+            .collect();
         // One of each: a new command without a test here fails this line.
         assert_eq!(all.len(), all_commands().count());
         for c in all {

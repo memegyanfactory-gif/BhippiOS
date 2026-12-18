@@ -98,7 +98,8 @@
 //!   `pane-game-inspector` (the cube's fields; `-mesh` with the mesh list
 //!   open, `-error` with a refused value).
 //!   Model and Paint modes (engine plan G3.13): `model-block`, `paint-clay`.
-//!   For skeletons and weight colours set `BHIPPI_STUDIO_DEMO=rig` with `model-block`.
+//!   For skeletons and weight colours set `BHIPPI_STUDIO_DEMO=rig` with `model-block`;
+//!   for the modifier stack (G4.26) `BHIPPI_STUDIO_DEMO=modifiers`.
 //!   Draw editor (engine plan G3.21): `draw-sprite`, `draw-tiles`,
 //!   `draw-ground`, `draw-shape`, `draw-damaged` (`-window` as above).
 //!   First run (U9.7): `first-run` (no project: the start screen and the

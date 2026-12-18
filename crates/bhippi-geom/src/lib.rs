@@ -19,6 +19,7 @@ pub mod polys;
 pub mod primitive;
 pub mod rig;
 pub mod soft;
+pub mod stack_ops;
 pub mod text;
 
 pub use command::{

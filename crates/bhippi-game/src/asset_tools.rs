@@ -179,6 +179,53 @@ pub(crate) struct Asset {
     pub(crate) paint: Option<Paint>,
     /// Why the paint list no longer fits the mesh.
     pub(crate) problem: Option<EngineError>,
+    /// The mesh after its switched-on modifiers (G4.26), Y up; `None`
+    /// without any, or when the stack could not be worked out.
+    pub(crate) result: Option<Mesh>,
+    /// Why the stack could not be worked out.
+    pub(crate) stack_problem: Option<String>,
+}
+
+/// The meshes of the other models a stack reads (boolean, shrinkwrap),
+/// Z up, by name: each with its own stack, but not the models that stack
+/// reads in turn, so two models that read each other still open.
+pub(crate) fn stack_objects(
+    dir: Option<&Path>,
+    layers: &[bhippi_geom::modifier::Layer],
+) -> std::collections::HashMap<String, Mesh> {
+    let mut out = std::collections::HashMap::new();
+    let Some(dir) = dir else { return out };
+    for name in layers.iter().filter(|l| l.on).filter_map(|l| l.modifier.object()) {
+        if out.contains_key(name) || crate::studio::file_name(name).as_deref() != Some(name) {
+            continue;
+        }
+        let read = |suffix: &str| std::fs::read_to_string(dir.join(format!("{name}{suffix}")));
+        let Ok(text) = read(MODEL) else { continue };
+        let base = read(BASE).ok().and_then(|b| Mesh::from_text(&b).ok()).unwrap_or_default();
+        let Ok(history) = History::from_text(base, &text) else { continue };
+        let mesh = history.mesh();
+        let none = std::collections::HashMap::new();
+        let shaped = bhippi_geom::modifier::evaluate_layers(mesh, &mesh.modifiers, &none);
+        out.insert(name.to_string(), shaped.unwrap_or_else(|_| mesh.clone()));
+    }
+    out
+}
+
+/// The stack's result for a Z-up mesh, Y up, or why there is none.
+pub(crate) fn stack_result(
+    dir: Option<&Path>,
+    mesh: &Mesh,
+    layers: &[bhippi_geom::modifier::Layer],
+) -> (Option<Mesh>, Option<String>) {
+    if !layers.iter().any(|l| l.on) || mesh.face_count() == 0 {
+        return (None, None);
+    }
+    let objects = stack_objects(dir, layers);
+    match bhippi_geom::modifier::evaluate_layers(mesh, layers, &objects) {
+        Ok(m) if m.face_count() > 0 => (Some(upright(&m)), None),
+        Ok(_) => (None, Some("The modifiers leave no faces.".into())),
+        Err(e) => (None, Some(e.to_string())),
+    }
 }
 
 pub(crate) struct Paint {
@@ -244,7 +291,20 @@ impl Asset {
                 Err(e) => (None, Some(named(&place.shown(PAINT), e))),
             },
         };
-        Self { text, base, history, mesh, paint, problem }
+        let layers = &history.mesh().modifiers;
+        let (result, stack_problem) = stack_result(place.base.parent(), history.mesh(), layers);
+        Self { text, base, history, mesh, paint, problem, result, stack_problem }
+    }
+
+    /// What the game gets: the stack's result, or the mesh.
+    pub(crate) fn shown(&self) -> &Mesh {
+        self.result.as_ref().unwrap_or(&self.mesh)
+    }
+
+    /// The paint, while it fits what is shown: a stack that changes the
+    /// faces shows the shape in clay until it is applied.
+    fn shown_set(&self) -> Option<(&UvMap, &TextureSet)> {
+        if self.result.is_some() { None } else { self.set() }
     }
 
     pub(crate) fn set(&self) -> Option<(&UvMap, &TextureSet)> {
@@ -255,14 +315,15 @@ impl Asset {
     fn glb(&self, name: &str) -> Result<Vec<u8>, String> {
         let mut out = GlbAsset { name: name.into(), ..GlbAsset::default() };
         let rig = &self.mesh.rig;
+        let shape = self.shown();
         let mut binding = bhippi_formats::glb::Binding::default();
         for b in rig.bones() {
             let [x, y, z] = b.head;
             binding.bones.push((b.name.clone(), b.parent, [x, z, -y]));
         }
-        let painted = self.set();
+        let painted = self.shown_set();
         let mut seen = std::collections::HashMap::new();
-        for t in surface(&self.mesh, painted.map(|p| p.0), SMOOTH) {
+        for t in surface(shape, painted.map(|p| p.0), SMOOTH) {
             for k in 0..3 {
                 let key = (
                     rig.weights(t.vertices[k]).map(|_| t.vertices[k]),
@@ -310,10 +371,10 @@ impl Asset {
     /// One picture a view, side by side, all at one scale.
     fn picture(&self, views: &[Shot], size: u32, shades: [f32; 2]) -> RgbaImage {
         let plain;
-        let (uv, set) = match self.set() {
+        let (uv, set) = match self.shown_set() {
             Some(p) => p,
             None => {
-                plain = plain_clay(&self.mesh);
+                plain = plain_clay(self.shown());
                 (&plain.0, &plain.1)
             }
         };
@@ -327,7 +388,7 @@ impl Asset {
                 distance,
                 background: [shade; 3],
             };
-            let p = preview(&self.mesh, uv, set, &o);
+            let p = preview(self.shown(), uv, set, &o);
             Ok::<_, std::convert::Infallible>(RgbaImage::from_fn(size, size, |x, y| {
                 let c = p.get(x, y);
                 Rgba([to8(c[0]), to8(c[1]), to8(c[2]), 255])
@@ -540,6 +601,35 @@ fn mesh_facts(mesh: &Mesh) -> Value {
         "vertices": mesh.vertex_count(), "edges": mesh.edge_count(), "faces": mesh.face_count(),
         "triangles": triangles, "parts": mesh.shell_count(), "closed": mesh.is_closed(),
     })
+}
+
+/// The modifier stack, for agents: each modifier with its place, and the
+/// result's numbers (Z up, as modelled).
+fn stack_report(report: &mut Value, asset: &Asset) {
+    let layers = &asset.history.mesh().modifiers;
+    if layers.is_empty() {
+        return;
+    }
+    report["modifiers"] = json!(
+        layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| json!({ "at": i, "modifier": l.modifier.to_string(), "on": l.on }))
+            .collect::<Vec<_>>()
+    );
+    if let Some(r) = &asset.result {
+        // Y up back to Z up: only the numbers' axes change.
+        let mut z_up = r.clone();
+        for v in r.vertices() {
+            if let Some([x, y, z]) = r.position(v) {
+                let _ = z_up.set_position(v, [x, 0.0 - z, y]);
+            }
+        }
+        report["result"] = mesh_facts(&z_up);
+    }
+    if let Some(p) = &asset.stack_problem {
+        report["modifier_problem"] = json!(p);
+    }
 }
 
 fn problems(found: &[Finding]) -> Value {
@@ -786,6 +876,7 @@ impl AssetTools {
         if let Some(p) = &asset.problem {
             report["paint_problem"] = p.to_json()["error"].clone();
         }
+        stack_report(&mut report, &asset);
         let mut out = ok(report);
         self.add_picture(&mut out, place, &asset, !flag(args, NO_PICTURE))?;
         Ok(out)
@@ -848,6 +939,8 @@ impl AssetTools {
             mesh: asset.mesh.clone(),
             paint: Some(paint),
             problem: None,
+            result: asset.result.clone(),
+            stack_problem: asset.stack_problem.clone(),
         };
         let next = if dry { Arc::new(next) } else { self.save(place, PAINT, next)? };
         let Some(paint) = &next.paint else {
@@ -943,6 +1036,7 @@ impl AssetTools {
         if let Some(which) = faces {
             report["faces"] = face_list(asset.history.mesh(), which)?;
         }
+        stack_report(&mut report, &asset);
         if let Some(p) = &asset.problem {
             report["paint_problem"] = p.to_json()["error"].clone();
         }
@@ -1208,6 +1302,37 @@ bind_weights";
         "layer_add_fill name=edges base_color=[0.75, 0.6, 0.42] roughness=0.4",
         "mask_generator layer=edges kind=edge_wear",
     ];
+
+    /// G4.26: an agent keeps a modifier stack with model_run lines and
+    /// sees it, and its result, in every answer.
+    #[test]
+    fn an_agent_sees_the_modifier_stack_and_its_result() {
+        let d = Dir::new("stack");
+        let t = AssetTools::default();
+        let model = "assets/models/ring.model.txt";
+        let run = |args: Value| said(&t.call(&d.0, "model_run", &args).unwrap());
+        let lines = [
+            "box position=[0.5, 0, 0.5] size=[0.2, 0.01, 0.2]",
+            "remove_faces faces=[0, 1, 3, 4, 5]",
+            "modifier_screw at=0 axis=z degrees=360 steps=24 height=0",
+        ];
+        let r = run(json!({ "file": model, "commands": lines, NO_PICTURE: true }));
+        assert_eq!(r["modifiers"][0]["modifier"], "screw axis=z degrees=360 steps=24 height=0");
+        assert_eq!(r["modifiers"][0]["on"], true);
+        assert_eq!(r["mesh"]["faces"], 1, "the cage is the profile");
+        assert_eq!(r["result"]["faces"], 96, "{r}");
+        assert_eq!(r["result"]["closed"], true, "{r}");
+        let off = run(
+            json!({ "file": model, "commands": ["modifier_switch at=0 on=0"], NO_PICTURE: true }),
+        );
+        assert!(off.get("result").is_none(), "{off}");
+        let bad = t.call(
+            &d.0,
+            "model_run",
+            &json!({ "file": model, "commands": ["modifier_bevel at=5 width=0.1"] }),
+        );
+        assert_eq!(bad.unwrap_err().code, "missing_modifier");
+    }
 
     /// C17, the way an agent works: block out, look, fix, paint, inspect,
     /// turn around; every answer has numbers and a captioned picture.

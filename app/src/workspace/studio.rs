@@ -8,6 +8,7 @@
 
 mod acts;
 mod cutting;
+mod modifiers;
 mod panels;
 mod points;
 mod stage;
@@ -136,6 +137,8 @@ pub struct StudioView {
     bone_name: Entity<TextInput>,
     joint_start: Option<[f32; 3]>,
     renderer: Arc<Mutex<Renderer>>,
+    /// The Modifiers panel (G4.26).
+    stack: modifiers::StackUi,
 
     chosen: Chosen,
     mode: Mode,
@@ -279,6 +282,7 @@ impl StudioView {
             bone_name: line_input("Bone name", cx),
             joint_start: None,
             renderer: Arc::default(),
+            stack: modifiers::StackUi::default(),
             chosen: Chosen::default(),
             mode: Mode::Object,
             component: Mode::Face,
@@ -383,6 +387,7 @@ impl StudioView {
         self.past.clear();
         self.future.clear();
         self.dial = None;
+        self.stack.reset();
     }
 
     /// The lists on disk are these now: an agent's edit is shown, and what
@@ -430,6 +435,18 @@ impl StudioView {
                         ],
                     )?;
                 }
+                let stacked = std::env::var("BHIPPI_STUDIO_DEMO").as_deref() == Ok("modifiers");
+                if !paint && stacked && s.facts()?.stack.is_empty() {
+                    s.run(
+                        false,
+                        &[
+                            "modifier_bevel at=0 width=0.06".into(),
+                            "modifier_subdivision at=1 levels=2".into(),
+                            "modifier_array at=2 count=2 offset=[1.4, 0, 0] merge=0".into(),
+                            "modifier_switch at=2 on=0".into(),
+                        ],
+                    )?;
+                }
                 Ok(())
             },
             move |this, done, cx| {
@@ -460,6 +477,7 @@ impl StudioView {
                 self.bone_index = 1;
                 return self.rig_action("rig-toggle", cx);
             }
+            "modifiers" => return self.demo_modifiers(cx),
             "" => return,
             "edges" => {
                 // G4.23: the top's rim marked as a seam, the Edges menu open.
@@ -1230,6 +1248,7 @@ fn follow(me: &Entity<StudioView>, window: &mut Window) {
         if phase == gpui::DispatchPhase::Capture {
             view.update(cx, |this, cx| {
                 this.pointer = e.position;
+                this.stack_follow(e, cx);
                 let dial = this.dial.as_ref().and_then(|d| Some((d.held?, d.fine)));
                 if let Some(((from, value), fine)) = dial {
                     if e.pressed_button.is_none() {
@@ -1247,6 +1266,7 @@ fn follow(me: &Entity<StudioView>, window: &mut Window) {
         if phase == gpui::DispatchPhase::Capture {
             view.update(cx, |this, cx| {
                 this.drop_dial(cx);
+                this.stack_let_go(cx);
                 if this.press.as_ref().is_some_and(|p| p.button == e.button) {
                     this.released(e.position, cx);
                     this.go_on(cx);

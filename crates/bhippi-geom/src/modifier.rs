@@ -1,6 +1,6 @@
-//! The modifier stack (task G3.5, acceptance C10): mirror, array,
+//! The modifier stack (task G3.5, acceptance C10; G4.26): mirror, array,
 //! solidify, subdivision (Catmull–Clark, our own), bevel, boolean,
-//! decimate and triangulate. A stack is evaluated top to bottom on a copy:
+//! decimate, triangulate, wireframe, screw, displace, weld and shrinkwrap. A stack is evaluated top to bottom on a copy:
 //! the base mesh is never changed. Saved as text, one modifier per line,
 //! so reordering two modifiers changes only the order of their lines.
 
@@ -12,6 +12,10 @@ use crate::boolean::{BoolOp, boolean};
 use crate::mesh::Mesh;
 use crate::ops::{self, Axis, mirror_polys, remove_face_pairs};
 use crate::polys::{self, Polys, V3, add, cross, dot, length, normalize, scale, sub};
+
+#[path = "modifier_extra.rs"]
+mod extra;
+pub use extra::noise;
 
 /// One modifier and its settings.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +49,35 @@ pub enum Modifier {
         ratio: f64,
     },
     Triangulate,
+    /// Every face becomes a frame of bars `thickness` wide and deep.
+    Wireframe {
+        thickness: f64,
+    },
+    /// Sweeps the open profile round `axis` (through the origin) by
+    /// `degrees` in `steps`, rising `height` over the whole sweep.
+    Screw {
+        axis: Axis,
+        degrees: f64,
+        steps: u32,
+        height: f64,
+    },
+    /// Moves each point along its normal by up to `strength`, by a smooth
+    /// noise whose bumps are about `size` across.
+    Displace {
+        strength: f64,
+        size: f64,
+        seed: u32,
+    },
+    /// Merges points closer than `distance`.
+    Weld {
+        distance: f64,
+    },
+    /// Moves each point onto the nearest place of another object's
+    /// surface, then `offset` out along that surface's normal.
+    Shrinkwrap {
+        object: String,
+        offset: f64,
+    },
 }
 
 /// Why the stack could not be evaluated or read.
@@ -89,6 +122,11 @@ const MODIFIERS: &[(&str, &[&str])] = &[
     ("boolean", &["op", "object"]),
     ("decimate", &["ratio"]),
     ("triangulate", &[]),
+    ("wireframe", &["thickness"]),
+    ("screw", &["axis", "degrees", "steps", "height"]),
+    ("displace", &["strength", "size", "seed"]),
+    ("weld", &["distance"]),
+    ("shrinkwrap", &["object", "offset"]),
 ];
 
 /// An object name as one word: spaces and the characters the text form uses
@@ -148,6 +186,19 @@ impl fmt::Display for Modifier {
             }
             Modifier::Decimate { ratio } => write!(f, "decimate ratio={ratio}"),
             Modifier::Triangulate => f.write_str("triangulate"),
+            Modifier::Wireframe { thickness } => write!(f, "wireframe thickness={thickness}"),
+            Modifier::Screw { axis, degrees, steps, height } => write!(
+                f,
+                "screw axis={} degrees={degrees} steps={steps} height={height}",
+                axis.name()
+            ),
+            Modifier::Displace { strength, size, seed } => {
+                write!(f, "displace strength={strength} size={size} seed={seed}")
+            }
+            Modifier::Weld { distance } => write!(f, "weld distance={distance}"),
+            Modifier::Shrinkwrap { object, offset } => {
+                write!(f, "shrinkwrap object={} offset={offset}", write_name(object))
+            }
         }
     }
 }
@@ -237,6 +288,29 @@ impl Modifier {
             },
             "decimate" => Modifier::Decimate { ratio: num("ratio")? },
             "triangulate" => Modifier::Triangulate,
+            "wireframe" => Modifier::Wireframe { thickness: num("thickness")? },
+            "screw" => Modifier::Screw {
+                axis: Axis::parse(&word("axis")?)
+                    .ok_or_else(|| err("wrong_type", "axis is x, y or z"))?,
+                degrees: num("degrees")?,
+                steps: word("steps")?
+                    .parse()
+                    .map_err(|_| err("wrong_type", "steps is a whole number"))?,
+                height: num("height")?,
+            },
+            "displace" => Modifier::Displace {
+                strength: num("strength")?,
+                size: num("size")?,
+                seed: word("seed")?
+                    .parse()
+                    .map_err(|_| err("wrong_type", "seed is a whole number"))?,
+            },
+            "weld" => Modifier::Weld { distance: num("distance")? },
+            "shrinkwrap" => Modifier::Shrinkwrap {
+                object: read_name(&word("object")?)
+                    .ok_or_else(|| err("wrong_type", "object is a name"))?,
+                offset: num("offset")?,
+            },
             other => unreachable!("modifier `{other}` is listed but not read"),
         })
     }
@@ -303,8 +377,146 @@ impl Modifier {
                 built(&decimate(&triangulate(&p), *ratio))
             }
             Modifier::Triangulate => built(&triangulate(&p)),
+            Modifier::Wireframe { thickness } => {
+                let ring = extra::frames(&p, *thickness)?;
+                let ring_mesh = built(&ring)?;
+                let (rp, _) = Polys::from_mesh(&ring_mesh);
+                // Where bars meet square on, their inner skin has no area:
+                // its points fall together and it goes.
+                let mut q = solidify(&ring_mesh, &rp, *thickness)?;
+                q.weld(thickness * 1e-6);
+                remove_face_pairs(&mut q);
+                q.drop_unused();
+                built(&q)
+            }
+            Modifier::Screw { axis, degrees, steps, height } => {
+                built(&extra::screw(&p, *axis, *degrees, *steps, *height)?)
+            }
+            Modifier::Displace { strength, size, seed } => {
+                built(&extra::displace(&p, *strength, *size, *seed)?)
+            }
+            Modifier::Weld { distance } => {
+                if !(distance.is_finite() && *distance >= 0.0) {
+                    return Err(err("bad_value", "distance must be 0 or more"));
+                }
+                let mut q = p;
+                q.weld(*distance);
+                remove_face_pairs(&mut q);
+                q.drop_unused();
+                built(&q)
+            }
+            Modifier::Shrinkwrap { object, offset } => {
+                let Some(target) = objects.get(object) else {
+                    let close = close_names(object, objects.keys().map(String::as_str));
+                    return Err(err(
+                        "unknown_object",
+                        format!("there is no object `{object}`{close}"),
+                    ));
+                };
+                built(&extra::shrinkwrap(&p, target, *offset)?)
+            }
         }
     }
+
+    /// The name it is written with, as in the text form.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Modifier::Mirror { .. } => "mirror",
+            Modifier::Array { .. } => "array",
+            Modifier::Solidify { .. } => "solidify",
+            Modifier::Subdivision { .. } => "subdivision",
+            Modifier::Bevel { .. } => "bevel",
+            Modifier::Boolean { .. } => "boolean",
+            Modifier::Decimate { .. } => "decimate",
+            Modifier::Triangulate => "triangulate",
+            Modifier::Wireframe { .. } => "wireframe",
+            Modifier::Screw { .. } => "screw",
+            Modifier::Displace { .. } => "displace",
+            Modifier::Weld { .. } => "weld",
+            Modifier::Shrinkwrap { .. } => "shrinkwrap",
+        }
+    }
+
+    /// The values' ranges, without a mesh: what [`Modifier::apply`] would
+    /// refuse whatever the shape.
+    pub fn check(&self) -> Result<(), ModifierError> {
+        let bad = |ok: bool, why: &str| if ok { Ok(()) } else { Err(err("bad_value", why)) };
+        match self {
+            Modifier::Mirror { merge, .. } => bad(*merge >= 0.0, "merge must be 0 or more"),
+            Modifier::Array { count, merge, .. } => {
+                bad((1..=10_000).contains(count), "count must be 1 to 10000")?;
+                bad(*merge >= 0.0, "merge must be 0 or more")
+            }
+            Modifier::Solidify { thickness } => {
+                bad(*thickness != 0.0, "thickness must be a number other than 0")
+            }
+            Modifier::Subdivision { levels } => bad(*levels <= 6, "levels must be 0 to 6"),
+            Modifier::Bevel { width } => bad(*width > 0.0, "width must be above 0"),
+            Modifier::Boolean { object, .. } | Modifier::Shrinkwrap { object, .. } => {
+                bad(!object.is_empty(), "object needs a name")
+            }
+            Modifier::Decimate { ratio } => {
+                bad(*ratio > 0.0 && *ratio <= 1.0, "ratio must be above 0 and at most 1")
+            }
+            Modifier::Triangulate => Ok(()),
+            Modifier::Wireframe { thickness } => bad(*thickness > 0.0, "thickness must be above 0"),
+            Modifier::Screw { degrees, steps, height, .. } => {
+                bad(
+                    *degrees != 0.0 && degrees.abs() <= 3600.0,
+                    "degrees must be other than 0 and at most 3600 either way",
+                )?;
+                bad((1..=1024).contains(steps), "steps must be 1 to 1024")?;
+                bad(
+                    degrees.abs() <= 360.0 + 1e-9 || *height != 0.0,
+                    "more than one turn needs a height, or it runs into itself",
+                )
+            }
+            Modifier::Displace { size, .. } => bad(*size > 0.0, "size must be above 0"),
+            Modifier::Weld { distance } => bad(*distance >= 0.0, "distance must be 0 or more"),
+        }
+    }
+
+    /// The other object it reads, for boolean and shrinkwrap.
+    pub fn object(&self) -> Option<&str> {
+        match self {
+            Modifier::Boolean { object, .. } | Modifier::Shrinkwrap { object, .. } => Some(object),
+            _ => None,
+        }
+    }
+
+    /// Every modifier's name, in the order a menu lists them.
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        MODIFIERS.iter().map(|(n, _)| *n)
+    }
+}
+
+/// One modifier of a model's stack and whether it is switched on (G4.26).
+/// The model keeps these on its mesh ([`Mesh::modifiers`]); the
+/// `modifier_*` commands change them, so they are saved and replayed with
+/// the rest of the list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub modifier: Modifier,
+    pub on: bool,
+}
+
+/// The result of the switched-on layers in turn on a copy of `base`. An
+/// error names the layer's place in the whole list (switched-off ones
+/// counted). The result carries no layers of its own.
+pub fn evaluate_layers(
+    base: &Mesh,
+    layers: &[Layer],
+    objects: &HashMap<String, Mesh>,
+) -> Result<Mesh, ModifierError> {
+    let mut m = base.clone();
+    m.modifiers.clear();
+    for (i, layer) in layers.iter().enumerate().filter(|(_, l)| l.on) {
+        m = layer.modifier.apply(&m, objects).map_err(|mut e| {
+            e.index = Some(i);
+            e
+        })?;
+    }
+    Ok(m)
 }
 
 /// A list of modifiers, applied in order.

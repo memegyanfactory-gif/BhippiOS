@@ -472,12 +472,19 @@ impl StudioView {
         let camera = pane.eye.camera(size.map(|v| v as f32));
         let style = self.style(pane, quick, model.geometry.edges.len(), scale);
         let (marks, renderer) = (self.marks.clone(), self.renderer.clone());
+        // With modifiers on: their result, with the cage over it (G4.26).
+        let result = self.result_shown();
         cx.spawn(async move |this, cx| {
             let begun = Instant::now();
             let (frame, picture) = cx
                 .background_spawn(async move {
                     let mut renderer = renderer.lock().unwrap_or_else(|e| e.into_inner());
-                    let mut frame = model.draw(&mut renderer, &shape, &camera, &marks, &style);
+                    let mut frame = match &result {
+                        Some(r) => {
+                            model.draw_over(&mut renderer, r, &shape, &camera, &marks, &style)
+                        }
+                        None => model.draw(&mut renderer, &shape, &camera, &marks, &style),
+                    };
                     let pixels = std::mem::take(&mut frame.bgra);
                     let image = image::RgbaImage::from_raw(frame.width, frame.height, pixels)
                         .expect("four bytes a pixel");

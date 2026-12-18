@@ -160,6 +160,12 @@ Work in this order, looking at the picture after each call:
    that catch light. Get ids from asset_inspect { faces: \"+z\" }.
 5. Check with asset_render { turnaround: true } and picture_compare against the reference.
 
+Modifier stack (non-destructive, like Blender's): modifier_<name> at=<n> … adds a modifier at the
+stack's end (at = its length) or changes the one at n; modifier_switch, modifier_move, modifier_remove
+and modifier_apply arrange it. The commands' mesh stays the editable cage; the .glb, the pictures and
+`result` in the answer show what the stack makes. Example: modifier_subdivision at=0 levels=2.
+add_part brings whole points and faces in at once (join); set_shape replaces the whole mesh.
+
 Ids: adding a part, moving, turning and scaling keep every id, and new_faces names the new part.
 Commands that rebuild the mesh (extrude, bevel, cuts, union, mirror, …) renumber: look again before
 using ids. keep_steps: n goes back to step n.

@@ -196,6 +196,9 @@ struct Face {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mesh {
     pub rig: crate::rig::Rig,
+    /// The modifier stack (G4.26): not geometry, so not in the text form;
+    /// the `modifier_*` commands set it and the history replays them.
+    pub modifiers: Vec<crate::modifier::Layer>,
     /// Sharp, seam and crease marks on edges (G4.23). Kept by the edits
     /// here that keep ids; [`crate::edges::carry_marks`] moves them onto a
     /// rebuilt mesh.
