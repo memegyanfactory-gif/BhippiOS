@@ -395,6 +395,7 @@ impl Claude {
                 self.tool_result(&id, "File does not exist.", true, None);
             }
             self.stream_text(&format!("msg-{turn}-end"), 0, &["I could not read it."]);
+            self.result_ok(None);
         } else if text.trim_start().starts_with("[Landing check]") {
             self.stream_text(&format!("msg-{turn}"), 0, &["Fixed: the evidence is now written."]);
             self.result_ok(None);
