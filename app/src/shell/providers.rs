@@ -223,6 +223,7 @@ impl Shell {
                 .chain(rows),
             ))
             .child(self.render_account_switching(cx))
+            .child(self.render_turn_robustness(cx))
             .into_any_element()
     }
 

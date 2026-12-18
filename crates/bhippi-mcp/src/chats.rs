@@ -1289,12 +1289,22 @@ impl AllTools {
         }
         let (listed, hidden) = self.split(caller);
         let def = hidden.iter().chain(&listed).find(|d| d["name"] == name);
-        match args.get("arguments").filter(|a| a.is_object()) {
+        match args.get("arguments").filter(|a| a.is_object() || a.is_string()) {
             Some(inner) => {
+                // Inner arguments are repaired like any direct call's (H1.5).
+                let inner = match def {
+                    Some(d) => {
+                        match crate::lenient::prepare(name, &d["inputSchema"], inner.clone()) {
+                            Ok(repaired) => repaired,
+                            Err(problems) => return ToolOutput::error(problems),
+                        }
+                    }
+                    None => inner.clone(),
+                };
                 if let Some(chat) = caller.chat_id.as_deref() {
                     self.used.mark(chat, name);
                 }
-                self.call(caller, name, inner).unwrap_or_else(|| more::unknown(name, &hidden))
+                self.call(caller, name, &inner).unwrap_or_else(|| more::unknown(name, &hidden))
             }
             None => def.map_or_else(|| more::unknown(name, &hidden), more::describe),
         }

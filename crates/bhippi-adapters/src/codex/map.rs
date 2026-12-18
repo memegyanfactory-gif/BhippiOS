@@ -677,6 +677,15 @@ pub(crate) fn exhausted(
     Some((reason, limits.resets_at()))
 }
 
+/// Whether a failed turn's `codexErrorInfo` says the server failed in a way
+/// that may pass: an HTTP status of 500 or more (the object shape is the
+/// verified one at [`exhausted`]; treating 5xx as passing is inferred).
+pub(crate) fn transient(info: Option<&Value>) -> bool {
+    info.and_then(Value::as_object)
+        .and_then(|o| o.values().find_map(|v| v.get("httpStatusCode").and_then(Value::as_u64)))
+        .is_some_and(|s| (500..600).contains(&s))
+}
+
 /// Whether an error text is about signing in (startup failures carry no
 /// `codexErrorInfo`). Inferred from the verified `account/rateLimits/read`
 /// refusal "codex account authentication required to read rate limits".
@@ -1038,6 +1047,9 @@ mod tests {
             None
         );
         assert_eq!(exhausted(Some(&json!("contextWindowExceeded")), &limits), None);
+        assert!(transient(Some(&json!({ "httpConnectionFailed": { "httpStatusCode": 503 } }))));
+        assert!(!transient(Some(&json!({ "httpConnectionFailed": { "httpStatusCode": 401 } }))));
+        assert!(!transient(Some(&json!("usageLimitExceeded"))));
         assert_eq!(exhausted(None, &limits), None);
 
         // Milliseconds are taken as such (inferred safety net).

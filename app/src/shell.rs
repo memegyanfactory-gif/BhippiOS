@@ -25,6 +25,7 @@ mod phone_host;
 mod providers;
 pub mod settings;
 mod settings_extra;
+mod settings_harness;
 mod settings_memory;
 mod settings_pages;
 mod settings_pet;

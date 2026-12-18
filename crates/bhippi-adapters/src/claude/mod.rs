@@ -34,7 +34,7 @@
 //!   `Task` tool call is.
 
 mod long_command;
-mod map;
+pub(crate) mod map;
 mod session;
 mod stream;
 

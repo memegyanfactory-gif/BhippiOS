@@ -30,6 +30,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 
 | Area | Windows | macOS |
 |---|---|---|
+| Harness H1 (retry, fallback, watchdog, loops, lenient MCP arguments, sign-in card, cut-off turns) | Core fake-agent tests passed 2026-12-18; chat cards seen in the `harness-notices` smoke screen | [unverified] Portable Rust and tokio timers only; run `cargo test -p bhippi-core --test robust_fake` on a Mac |
 | G4.1 Game pane selection, outlines and F framing | Renderer, player and coordinate tests passed. Smoke window inspected 2026-12-16 | [unverified] Check Metal R32Uint picking, Retina scaling and frame delivery |
 | G4.2 Game pane move, rotate and scale | Parent transforms, cancellation, save conflicts and shortcuts checked 2026-12-16 | [unverified] Check dragging, keyboard focus and scene replacement |
 | G4.3 transform history | Windows host tests and Game pane buttons and shortcuts checked 2026-12-16 | [unverified] Check Command+Z and Command+Shift+Z with viewport and text focus |
@@ -266,6 +267,7 @@ The Game editor uses the GPUI folder picker and portable Rust file operations. N
 
 G4.22 cutting tools are pure Rust (`bhippi-geom::cut`) and GPUI drawing. They add no Windows APIs.
 Harness H4 adds no Windows API; `env_snapshot::on_path` only differs in the executable endings it tries.
+Harness robustness (H1, 2026-12-18) is portable Rust (tokio timers, the store, JSON); no new Windows-only code.
 
 G5.1 rig operations, GLB binding and the weight overlay use portable Rust. The rig panel uses GPUI. They add no Windows APIs.
 
@@ -328,6 +330,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-18 | Harness H1: retries, fallback agent, turn watchdog, loop nudge, lenient MCP arguments, sign-in card, cut-off turns offered again; no new Windows-only code |
 | 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |
 | 2026-12-18 | Harness H4: context and prompt cache (tools by relevance, `more_tools`, environment snapshot); no new Windows-only code |
 | 2026-12-10 | First Mac plan |
