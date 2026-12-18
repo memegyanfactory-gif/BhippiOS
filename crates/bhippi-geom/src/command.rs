@@ -18,6 +18,7 @@ use crate::mesh::{EdgeId, FaceId, KernelError, Mesh, VertexId};
 use crate::ops::{self, Axis, OpError};
 use crate::polys::Polys;
 use crate::primitive::Primitive;
+use crate::soft;
 
 /// Why a command was refused (the shape of plan §6.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +131,10 @@ pub enum Kind {
     /// Pairs one after another: `[a, b, a, b]`.
     Label,
     Pairs,
+    /// How a soft edit fades: `smooth`, `sphere`, `linear`, `sharp` or `constant`.
+    Falloff,
+    /// A mirror plane for live symmetry: `none`, `x`, `y` or `z`.
+    Symmetry,
 }
 
 impl Kind {
@@ -149,6 +154,8 @@ impl Kind {
             Kind::Points => "positions in one flat list [x, y, z, x, y, z, …]",
             Kind::Label => "a bone name using letters, numbers, dash, dot or underscore",
             Kind::Pairs => "pairs in one flat list [a, b, a, b, …]",
+            Kind::Falloff => "a falloff: smooth, sphere, linear, sharp or constant",
+            Kind::Symmetry => "a mirror plane: none, x, y or z",
         }
     }
 }
@@ -541,6 +548,86 @@ pub const COMMANDS: &[Spec] = &[
             p("strength", Kind::Number, "How far, above 0 to 1"),
         ],
     },
+    // ----- G4.24: moving many points well (soft selection, symmetry, point tools) -----
+    Spec {
+        name: "soft_move_points",
+        about: "Moves vertices; points within the radius follow, fading by the falloff; with symmetry the mirror side moves mirrored. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to move"),
+            p("by", Kind::Point, "How far along x, y and z"),
+            p("radius", Kind::Number, "How far the move reaches past them, 0 for none"),
+            p("falloff", Kind::Falloff, "How it fades"),
+            p("symmetry", Kind::Symmetry, "The mirror plane, or none"),
+        ],
+    },
+    Spec {
+        name: "soft_turn_points",
+        about: "Turns vertices round a line, with soft selection and symmetry. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to turn"),
+            p("center", Kind::Point, "A point on the line"),
+            p("axis", Kind::Point, "The way the line runs"),
+            p("degrees", Kind::Number, "How far, counter-clockwise seen from the axis' tip"),
+            p("radius", Kind::Number, "How far the turn reaches past them, 0 for none"),
+            p("falloff", Kind::Falloff, "How it fades"),
+            p("symmetry", Kind::Symmetry, "The mirror plane, or none"),
+        ],
+    },
+    Spec {
+        name: "soft_scale_points",
+        about: "Scales vertices from a point, with soft selection and symmetry. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to scale"),
+            p("center", Kind::Point, "The point that stays"),
+            p("factor", Kind::Point, "Times this along x, y and z"),
+            p("radius", Kind::Number, "How far the scale reaches past them, 0 for none"),
+            p("falloff", Kind::Falloff, "How it fades"),
+            p("symmetry", Kind::Symmetry, "The mirror plane, or none"),
+        ],
+    },
+    Spec {
+        name: "sphere_points",
+        about: "Rounds vertices onto a ball round their middle (To Sphere). Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to round"),
+            p("strength", Kind::Number, "How far, 0 to 1"),
+        ],
+    },
+    Spec {
+        name: "push_points",
+        about: "Moves each vertex along its own normal: out (fatten) or in (shrink). Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to push"),
+            p("distance", Kind::Number, "How far; negative shrinks"),
+        ],
+    },
+    Spec {
+        name: "pull_points",
+        about: "Moves each vertex straight away from the choice's middle, or towards it (push/pull). Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to move"),
+            p("distance", Kind::Number, "How far; negative pulls in"),
+        ],
+    },
+    Spec {
+        name: "smooth_points",
+        about: "Evens vertices out several times over. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to smooth"),
+            p("strength", Kind::Number, "How far each time, 0 to 1"),
+            p("repeat", Kind::Count, "How often, 1 to 100"),
+        ],
+    },
+    Spec {
+        name: "randomize_points",
+        about: "Shakes vertices by up to an amount along each axis; the same seed shakes the same way. Ids stay.",
+        params: &[
+            p("vertices", Kind::Vertices, "The vertices to shake"),
+            p("amount", Kind::Number, "At most this far, 0 or more"),
+            p("seed", Kind::Count, "Any whole number"),
+        ],
+    },
+    // ----- end G4.24 -----
     Spec {
         name: "merge_near",
         about: "Merges those of the vertices that are close together.",
@@ -1018,6 +1105,47 @@ pub enum Command {
         vertices: Vec<VertexId>,
         strength: f32,
     },
+    // G4.24
+    SoftMovePoints {
+        vertices: Vec<VertexId>,
+        by: [f32; 3],
+        soft: SoftArgs,
+    },
+    SoftTurnPoints {
+        vertices: Vec<VertexId>,
+        center: [f32; 3],
+        axis: [f32; 3],
+        degrees: f32,
+        soft: SoftArgs,
+    },
+    SoftScalePoints {
+        vertices: Vec<VertexId>,
+        center: [f32; 3],
+        factor: [f32; 3],
+        soft: SoftArgs,
+    },
+    SpherePoints {
+        vertices: Vec<VertexId>,
+        strength: f32,
+    },
+    PushPoints {
+        vertices: Vec<VertexId>,
+        distance: f32,
+    },
+    PullPoints {
+        vertices: Vec<VertexId>,
+        distance: f32,
+    },
+    SmoothPoints {
+        vertices: Vec<VertexId>,
+        strength: f32,
+        repeat: u32,
+    },
+    RandomizePoints {
+        vertices: Vec<VertexId>,
+        amount: f32,
+        seed: u32,
+    },
     MergeNear {
         vertices: Vec<VertexId>,
         distance: f32,
@@ -1119,6 +1247,33 @@ pub enum Command {
         toward: VertexId,
         amount: f32,
     },
+}
+
+/// The soft part of a soft point command (G4.24): radius, falloff and
+/// mirror plane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SoftArgs {
+    pub radius: f32,
+    pub falloff: soft::Falloff,
+    pub symmetry: Option<Axis>,
+}
+
+impl SoftArgs {
+    pub fn soft(&self) -> soft::Soft {
+        soft::Soft { radius: f64::from(self.radius), falloff: self.falloff, mirror: self.symmetry }
+    }
+}
+
+impl fmt::Display for SoftArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            " radius={} falloff={} symmetry={}",
+            self.radius,
+            self.falloff.name(),
+            soft::symmetry_name(self.symmetry)
+        )
+    }
 }
 
 /// The arguments of one call, checked against the command's parameters.
@@ -1271,6 +1426,29 @@ impl Args<'_> {
                 Err(self.wrong_type(param, Kind::Axis, &format!("[{}]", items.join(", "))))
             }
         }
+    }
+
+    fn word(&self, param: &str, kind: Kind) -> Result<&str, CommandError> {
+        match self.value(param) {
+            Value::Word(w) => Ok(w),
+            Value::List(items) => {
+                Err(self.wrong_type(param, kind, &format!("[{}]", items.join(", "))))
+            }
+        }
+    }
+
+    fn soft(&self) -> Result<SoftArgs, CommandError> {
+        let radius = self.number("radius")?;
+        if radius < 0.0 {
+            return Err(self.out_of_range("radius", &radius.to_string()));
+        }
+        let w = self.word("falloff", Kind::Falloff)?;
+        let falloff =
+            soft::Falloff::parse(w).ok_or_else(|| self.wrong_type("falloff", Kind::Falloff, w))?;
+        let w = self.word("symmetry", Kind::Symmetry)?;
+        let symmetry = soft::parse_symmetry(w)
+            .ok_or_else(|| self.wrong_type("symmetry", Kind::Symmetry, w))?;
+        Ok(SoftArgs { radius, falloff, symmetry })
     }
 
     fn vertices(&self, param: &str) -> Result<Vec<VertexId>, CommandError> {
@@ -1533,6 +1711,53 @@ impl fmt::Display for Command {
                 write_ids(f, vertices)?;
                 write!(f, " strength={strength}")
             }
+            // G4.24
+            Command::SoftMovePoints { vertices, by, soft } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                f.write_str(" by=")?;
+                write_point(f, by)?;
+                write!(f, "{soft}")
+            }
+            Command::SoftTurnPoints { vertices, center, axis, degrees, soft } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                f.write_str(" center=")?;
+                write_point(f, center)?;
+                f.write_str(" axis=")?;
+                write_point(f, axis)?;
+                write!(f, " degrees={degrees}{soft}")
+            }
+            Command::SoftScalePoints { vertices, center, factor, soft } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                f.write_str(" center=")?;
+                write_point(f, center)?;
+                f.write_str(" factor=")?;
+                write_point(f, factor)?;
+                write!(f, "{soft}")
+            }
+            Command::SpherePoints { vertices, strength } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                write!(f, " strength={strength}")
+            }
+            Command::PushPoints { vertices, distance }
+            | Command::PullPoints { vertices, distance } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                write!(f, " distance={distance}")
+            }
+            Command::SmoothPoints { vertices, strength, repeat } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                write!(f, " strength={strength} repeat={repeat}")
+            }
+            Command::RandomizePoints { vertices, amount, seed } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)?;
+                write!(f, " amount={amount} seed={seed}")
+            }
             Command::MergeNear { vertices, distance } => {
                 f.write_str(" vertices=")?;
                 write_ids(f, vertices)?;
@@ -1752,6 +1977,14 @@ impl Command {
             Command::TurnPoints { .. } => "turn_points",
             Command::ScalePoints { .. } => "scale_points",
             Command::AveragePoints { .. } => "average_points",
+            Command::SoftMovePoints { .. } => "soft_move_points",
+            Command::SoftTurnPoints { .. } => "soft_turn_points",
+            Command::SoftScalePoints { .. } => "soft_scale_points",
+            Command::SpherePoints { .. } => "sphere_points",
+            Command::PushPoints { .. } => "push_points",
+            Command::PullPoints { .. } => "pull_points",
+            Command::SmoothPoints { .. } => "smooth_points",
+            Command::RandomizePoints { .. } => "randomize_points",
             Command::MergeNear { .. } => "merge_near",
             Command::CollapseEdges { .. } => "collapse_edges",
             Command::DeleteVertices { .. } => "delete_vertices",
@@ -1991,6 +2224,47 @@ impl Command {
             "average_points" => Command::AveragePoints {
                 vertices: a.vertices("vertices")?,
                 strength: a.number("strength")?,
+            },
+            // G4.24
+            "soft_move_points" => Command::SoftMovePoints {
+                vertices: a.vertices("vertices")?,
+                by: a.point("by")?,
+                soft: a.soft()?,
+            },
+            "soft_turn_points" => Command::SoftTurnPoints {
+                vertices: a.vertices("vertices")?,
+                center: a.point("center")?,
+                axis: a.point("axis")?,
+                degrees: a.number("degrees")?,
+                soft: a.soft()?,
+            },
+            "soft_scale_points" => Command::SoftScalePoints {
+                vertices: a.vertices("vertices")?,
+                center: a.point("center")?,
+                factor: a.point("factor")?,
+                soft: a.soft()?,
+            },
+            "sphere_points" => Command::SpherePoints {
+                vertices: a.vertices("vertices")?,
+                strength: a.number("strength")?,
+            },
+            "push_points" => Command::PushPoints {
+                vertices: a.vertices("vertices")?,
+                distance: a.number("distance")?,
+            },
+            "pull_points" => Command::PullPoints {
+                vertices: a.vertices("vertices")?,
+                distance: a.number("distance")?,
+            },
+            "smooth_points" => Command::SmoothPoints {
+                vertices: a.vertices("vertices")?,
+                strength: a.number("strength")?,
+                repeat: a.count("repeat")?,
+            },
+            "randomize_points" => Command::RandomizePoints {
+                vertices: a.vertices("vertices")?,
+                amount: a.number("amount")?,
+                seed: a.count("seed")?,
             },
             "merge_near" => Command::MergeNear {
                 vertices: a.vertices("vertices")?,
@@ -2376,6 +2650,40 @@ impl Command {
             )),
             Command::AveragePoints { vertices, strength } => {
                 Some(edit::average_points(mesh, vertices, f64::from(*strength)))
+            }
+            // G4.24
+            Command::SoftMovePoints { vertices, by, soft: s } => {
+                let by = by.map(f64::from);
+                Some(soft::soft_place(mesh, vertices, &s.soft(), |q| crate::polys::add(q, by)))
+            }
+            Command::SoftTurnPoints { vertices, center, axis, degrees, soft: s } => {
+                let (c, k, d) = (center.map(f64::from), axis.map(f64::from), f64::from(*degrees));
+                if crate::polys::length(k) < 1e-9 {
+                    Some(Err(OpError::new("bad_value", "the axis must not be zero")))
+                } else {
+                    Some(soft::soft_place(mesh, vertices, &s.soft(), |q| edit::turned(q, c, k, d)))
+                }
+            }
+            Command::SoftScalePoints { vertices, center, factor, soft: s } => {
+                let (c, f) = (center.map(f64::from), factor.map(f64::from));
+                Some(soft::soft_place(mesh, vertices, &s.soft(), |q| {
+                    [0, 1, 2].map(|k| c[k] + (q[k] - c[k]) * f[k])
+                }))
+            }
+            Command::SpherePoints { vertices, strength } => {
+                Some(soft::to_sphere(mesh, vertices, f64::from(*strength)))
+            }
+            Command::PushPoints { vertices, distance } => {
+                Some(soft::push_points(mesh, vertices, f64::from(*distance)))
+            }
+            Command::PullPoints { vertices, distance } => {
+                Some(soft::pull_points(mesh, vertices, f64::from(*distance)))
+            }
+            Command::SmoothPoints { vertices, strength, repeat } => {
+                Some(soft::smooth_points(mesh, vertices, f64::from(*strength), *repeat))
+            }
+            Command::RandomizePoints { vertices, amount, seed } => {
+                Some(soft::randomize_points(mesh, vertices, f64::from(*amount), *seed))
             }
             // ----- G4.22 cutting tools -----
             Command::EdgeSlide { edges, amount, even } => Some(
@@ -2971,6 +3279,37 @@ mod tests {
                 factor: [0.5, -1.0, 0.25],
             },
             Command::AveragePoints { vertices: vec![VertexId(1), VertexId(4)], strength: 0.2 },
+            Command::SoftMovePoints {
+                vertices: vec![VertexId(1)],
+                by: [0.0, 0.5, -1.0],
+                soft: SoftArgs {
+                    radius: 0.75,
+                    falloff: soft::Falloff::Sharp,
+                    symmetry: Some(Axis::X),
+                },
+            },
+            Command::SoftTurnPoints {
+                vertices: vec![VertexId(2)],
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                degrees: 30.0,
+                soft: SoftArgs { radius: 0.0, falloff: soft::Falloff::Smooth, symmetry: None },
+            },
+            Command::SoftScalePoints {
+                vertices: vec![VertexId(3)],
+                center: [0.0; 3],
+                factor: [2.0, 1.0, 1.0],
+                soft: SoftArgs {
+                    radius: 1.5,
+                    falloff: soft::Falloff::Constant,
+                    symmetry: Some(Axis::Z),
+                },
+            },
+            Command::SpherePoints { vertices: vec![VertexId(1), VertexId(4)], strength: 0.5 },
+            Command::PushPoints { vertices: vec![VertexId(1)], distance: -0.1 },
+            Command::PullPoints { vertices: vec![VertexId(1), VertexId(2)], distance: 0.3 },
+            Command::SmoothPoints { vertices: vec![VertexId(1)], strength: 0.5, repeat: 3 },
+            Command::RandomizePoints { vertices: vec![VertexId(1)], amount: 0.05, seed: 9 },
             Command::MergeNear { vertices: vec![VertexId(1), VertexId(4)], distance: 0.2 },
             Command::CollapseEdges { edges: vec![EdgeId(1), EdgeId(5)] },
             Command::DeleteVertices { vertices: vec![VertexId(1), VertexId(4)] },

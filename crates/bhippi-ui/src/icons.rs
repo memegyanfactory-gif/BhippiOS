@@ -359,10 +359,21 @@ pub enum Icon {
     KeepBack,
     /// A cut closed with a face.
     FillCut,
+    // G4.24 / G4.25
+    /// Two dots joined by the shortest way.
+    PickPath,
+    /// Two faces alike, an equals sign between.
+    PickSimilar,
+    /// A folded edge with a hard crease.
+    SharpEdge,
+    /// Arrows pointing out from a middle and back.
+    PushPull,
+    /// A dot with rings fading round it: soft selection.
+    SoftPick,
 }
 
 impl Icon {
-    pub const ALL: [Self; 229] = [
+    pub const ALL: [Self; 234] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -592,6 +603,11 @@ impl Icon {
         Self::KeepFront,
         Self::KeepBack,
         Self::FillCut,
+        Self::PickPath,
+        Self::PickSimilar,
+        Self::SharpEdge,
+        Self::PushPull,
+        Self::SoftPick,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -649,6 +665,11 @@ impl Icon {
             Self::KeepFront => "keep-front",
             Self::KeepBack => "keep-back",
             Self::FillCut => "fill-cut",
+            Self::PickPath => "pick-path",
+            Self::PickSimilar => "pick-similar",
+            Self::SharpEdge => "sharp-edge",
+            Self::PushPull => "push-pull",
+            Self::SoftPick => "soft-pick",
             Self::Plus => "plus",
             Self::Search => "search",
             Self::ChevronDown => "chevron-down",
@@ -912,6 +933,21 @@ impl Icon {
             }
             Self::WholePart => {
                 r##"<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z" fill="#000" fill-opacity=".3"/><path d="m4 7.5 8 4.5 8-4.5"/><path d="M12 12v9"/>"##
+            }
+            Self::PickPath => {
+                r##"<path d="M5 18c4 0 3-6 7-6s3-6 7-6" stroke-dasharray="2.5 2.5"/><circle cx="5" cy="18" r="2.2" fill="#000" stroke-width="2.4"/><circle cx="19" cy="6" r="2.2" fill="#000" stroke-width="2.4"/>"##
+            }
+            Self::PickSimilar => {
+                r##"<rect x="2.5" y="6" width="7" height="12" rx="1" stroke-width="2.4"/><rect x="14.5" y="6" width="7" height="12" rx="1" opacity=".6"/><path d="M11 10.5h2M11 13.5h2"/>"##
+            }
+            Self::SharpEdge => {
+                r##"<path d="M3 18 12 6l9 12" opacity=".5"/><path d="M12 6v12" opacity=".5"/><path d="M8.5 10.7 12 6l3.5 4.7" stroke-width="2.6"/>"##
+            }
+            Self::PushPull => {
+                r##"<circle cx="12" cy="12" r="2.2" fill="#000"/><path d="M12 8V3m0 0-2.5 2.5M12 3l2.5 2.5M12 16v5m0 0-2.5-2.5M12 21l2.5-2.5M8 12H3m0 0 2.5-2.5M3 12l2.5 2.5M16 12h5m0 0-2.5-2.5M21 12l-2.5 2.5"/>"##
+            }
+            Self::SoftPick => {
+                r##"<circle cx="12" cy="12" r="9" opacity=".3" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="12" r="5.5" opacity=".6"/><circle cx="12" cy="12" r="2.2" fill="#000" stroke-width="2.4"/>"##
             }
             Self::SeeThrough => {
                 r##"<rect x="3" y="3" width="11" height="11" rx="1" stroke-dasharray="3 2.4"/><rect x="10" y="10" width="11" height="11" rx="1"/>"##

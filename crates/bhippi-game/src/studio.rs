@@ -17,7 +17,9 @@ use serde_json::json;
 
 use crate::asset_tools::{Asset, AssetTools, MODEL, NO_PICTURE, PAINT, Place, steps};
 
+pub mod choose;
 pub mod eye;
+pub mod moving;
 pub mod select;
 
 pub use bhippi_geom as geom;
@@ -575,6 +577,7 @@ mod tests {
                 (row[k], row[3]) = (1.0, by[k]);
                 row
             }),
+            weights: None,
         };
         let shown = model.geometry.shape(&[drag]);
         let line = format!("move_points vertices={} by={:?}", listed(&points), modelling(by));

@@ -9,6 +9,7 @@
 mod acts;
 mod cutting;
 mod panels;
+mod points;
 mod stage;
 
 use std::cell::Cell;
@@ -125,8 +126,10 @@ pub struct StudioView {
     model: Option<Arc<Model>>,
     /// The model's points with the drags that are not commands yet.
     shape: Option<Arc<Shape>>,
-    live: Option<Deform>,
-    settling: VecDeque<Deform>,
+    /// The drag going on: one drag, or with soft selection and symmetry
+    /// up to three (direct, mirrored, on the plane).
+    live: Vec<Deform>,
+    settling: VecDeque<Vec<Deform>>,
     marks: Arc<Marks>,
     rig_open: bool,
     bone_index: usize,
@@ -208,6 +211,8 @@ pub struct StudioView {
     new_name: Entity<TextInput>,
     focus: FocusHandle,
     focused: bool,
+    /// Soft selection, symmetry, snapping, pivot and hiding (G4.24/25).
+    points: points::Points,
 }
 
 impl EventEmitter<StudioClosed> for StudioView {}
@@ -224,7 +229,9 @@ fn line_input(hint: &'static str, cx: &mut Context<StudioView>) -> Entity<TextIn
 /// These keep every id, so what is chosen stays so.
 fn keeps(line: &str) -> bool {
     let name = line.split_whitespace().next().unwrap_or("");
-    ["move_", "turn_", "scale_", "average_"].iter().any(|k| name.starts_with(k))
+    let name = name.strip_prefix("soft_").unwrap_or(name);
+    let point_tools = ["sphere_", "push_", "pull_", "smooth_", "randomize_"];
+    ["move_", "turn_", "scale_", "average_"].iter().chain(&point_tools).any(|k| name.starts_with(k))
         && (name.ends_with("_points") || name.ends_with("_faces"))
 }
 
@@ -264,7 +271,7 @@ impl StudioView {
             note: None,
             model: None,
             shape: None,
-            live: None,
+            live: Vec::new(),
             settling: VecDeque::new(),
             marks: Arc::default(),
             rig_open: false,
@@ -322,6 +329,7 @@ impl StudioView {
             new_name,
             focus: cx.focus_handle(),
             focused: false,
+            points: points::Points::default(),
         };
         this.open(&first, cx);
         cx.spawn(async move |this, cx| {
@@ -354,8 +362,9 @@ impl StudioView {
         self.menu = None;
         self.error = None;
         self.press = None;
-        self.live = None;
+        self.live.clear();
         self.settling.clear();
+        self.points.hidden = Default::default();
         self.queue.clear();
         self.waiting_drags = 0;
         self.fresh = true;
@@ -552,6 +561,7 @@ impl StudioView {
                 if let Some(m) = &this.model {
                     this.chosen.keep(m.mesh());
                 }
+                this.keep_hidden();
                 (this.hot, this.hot_edge) = (None, None);
                 this.cut_model_changed();
                 this.reshape();
@@ -1432,6 +1442,11 @@ mod tests {
     #[test]
     fn typed_moves_keep_what_is_chosen() {
         assert!(keeps("move_points vertices=[1] by=[0, 0, 1]"));
+        assert!(keeps(
+            "soft_move_points vertices=[1] by=[0, 0, 1] radius=1 falloff=smooth symmetry=x"
+        ));
+        assert!(keeps("sphere_points vertices=[1] strength=1"));
+        assert!(keeps("randomize_points vertices=[1] amount=0.1 seed=1"));
         assert!(keeps("turn_faces faces=[1]"));
         assert!(!keeps("merge vertices=[1, 2]"));
         assert!(!keeps("extrude faces=[1] distance=1"));
