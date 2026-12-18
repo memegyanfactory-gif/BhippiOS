@@ -304,13 +304,17 @@ fn knife_chords(
     for w in points.windows(2) {
         let (a, b) = (w[0], w[1]);
         let d = sub(b, a);
-        let long = length(d);
+        // How far along the line is measured as the view sees it (across
+        // the picture), so a face running away from the eye past the line's
+        // end is not counted as within it.
+        let seen = sub(d, scale(view, dot(d, view)));
+        let long = length(seen);
         let n = normalize(cross(d, view));
         if long <= eps || length(n) == 0.0 {
             single.push(BTreeMap::new());
             continue;
         }
-        let along = scale(d, 1.0 / long);
+        let along = scale(seen, 1.0 / long);
         let side = |q: V3| dot(sub(q, a), n);
         let within = |q: V3| (-near..=long + near).contains(&dot(sub(q, a), along));
         // Where the line crosses each edge, within its length.

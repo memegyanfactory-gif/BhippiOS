@@ -450,3 +450,20 @@ proptest! {
         }
     }
 }
+
+/// Found on screen (2026-12-18): seen from a corner, a line from the
+/// front's left edge to the corner edge also cut the side face running
+/// away from the eye, as its far edge lies just as far along the line in
+/// space. Along the line is measured across the picture now.
+#[test]
+fn the_knife_stops_where_the_line_ends_on_screen() {
+    let m = cube();
+    // Looking at the front and the +x side at once.
+    let view = [-0.6, 1.0, -0.4];
+    let line = [[-1., -1., 0.], [1., -1., 0.]];
+    let r = cut::knife_path(&m, &line, view, false).unwrap();
+    sound(&r);
+    // Only the front is split; the +x side gains a corner, no cut.
+    assert_eq!(counts(&r), (10, 15, 7));
+    assert_eq!(cut::knife_lines(&m, &line, view, false).len(), 1);
+}

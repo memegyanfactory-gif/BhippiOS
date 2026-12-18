@@ -582,10 +582,10 @@ impl StudioView {
         let (label, hint) = match &self.cut.tool {
             Some(Cutter::Knife(p)) => ("Knife", knife_hint(p.len())),
             Some(Cutter::Multi(s)) => ("Multi-cut", multi_hint(s.len())),
-            Some(Cutter::Bisect(None)) => ("Bisect", "Click where the plane's line starts"),
-            Some(Cutter::Bisect(Some(_))) => ("Bisect", "Click where it ends · Esc gives up"),
-            Some(Cutter::VertexSlide(_)) => ("Vertex slide", "Point along an edge, click to place"),
-            None if self.looping => ("Edge loop", "Wheel or 1–9: loops · drag slides"),
+            Some(Cutter::Bisect(None)) => ("Bisect", "Click the line's start"),
+            Some(Cutter::Bisect(Some(_))) => ("Bisect", "Click the line's end"),
+            Some(Cutter::VertexSlide(_)) => ("Vertex slide", "Point along an edge, click"),
+            None if self.looping => ("Edge loop", "Wheel: loops · drag slides"),
             None => return None,
         };
         let muted = theme.text_muted;
@@ -597,7 +597,9 @@ impl StudioView {
             .gap(px(SPACE_XS))
             .text_size(px(TEXT_UI))
             .child(label)
-            .child(div().text_size(px(TEXT_META)).text_color(muted).child(hint));
+            .child(
+                div().min_w_0().truncate().text_size(px(TEXT_META)).text_color(muted).child(hint),
+            );
         match &self.cut.tool {
             Some(Cutter::Knife(_)) => {
                 card = card.child(divider(theme)).child(
@@ -671,15 +673,15 @@ fn knife_hint(points: usize) -> &'static str {
     match points {
         0 => "Click on the model to start",
         1 => "Click the next point",
-        _ => "Enter cuts · Backspace takes back · Esc gives up",
+        _ => "Enter cuts · Esc stops",
     }
 }
 
 fn multi_hint(stops: usize) -> &'static str {
     match stops {
-        0 => "Click an edge · Ctrl+click puts in a loop",
+        0 => "Click an edge · Ctrl: loop",
         1 => "Click the next edge",
-        _ => "Enter or the last edge again cuts · Esc gives up",
+        _ => "Enter cuts · Esc stops",
     }
 }
 
