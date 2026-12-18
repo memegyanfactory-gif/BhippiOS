@@ -557,9 +557,9 @@ impl StudioView {
                 marks.tags = vec![0; slots[1]];
                 for (e, m) in mesh.marks.iter() {
                     if let Some(t) = marks.tags.get_mut(e.index()) {
-                        *t = u8::from(m.sharp) * TAG_SHARP
-                            | u8::from(m.seam) * TAG_SEAM
-                            | u8::from(m.crease > 0.0) * TAG_CREASE;
+                        *t = (u8::from(m.sharp) * TAG_SHARP)
+                            | (u8::from(m.seam) * TAG_SEAM)
+                            | (u8::from(m.crease > 0.0) * TAG_CREASE);
                     }
                 }
             }
