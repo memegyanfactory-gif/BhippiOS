@@ -11,6 +11,7 @@ mod events;
 mod harness;
 mod limits;
 mod planets;
+pub mod playbook;
 mod records;
 mod relay;
 mod rewind;

@@ -1997,6 +1997,12 @@ impl Inner {
         if let Some(extra) = extra.as_deref() {
             guidance.push(extra);
         }
+        // The agent's own playbook (harness plan H5.1), empty until the
+        // bench proves a change for that agent.
+        let playbook = bhippi_protocol::playbook::playbook(&target.agent_id);
+        if !playbook.is_empty() {
+            guidance.push(&playbook);
+        }
         opts.instructions = (!guidance.is_empty()).then(|| guidance.join("\n\n"));
         let mut started = adapter.start(opts.clone()).await;
         // Adapters resolve their CLI afresh on every start, so a CLI that is

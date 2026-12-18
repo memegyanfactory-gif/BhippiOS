@@ -94,20 +94,73 @@ context (H4), then model-specific tuning only where the bench proves it (H5), th
 loop (H6). Each item gets evidence (test name, numbers or a screenshot) when ticked.
 
 ### H0 — Measure before changing (HarnessBench)
-- [ ] H0.1 Per-turn metrics in the store: success/failure reason, wall time, time to first token,
+- [x] H0.1 Per-turn metrics in the store: success/failure reason, wall time, time to first token,
   tool calls, tool errors, retries, tokens in/out/cached, cost, cache hit rate; per agent and model.
-- [ ] H0.2 A Harness panel in Settings (or `/usage`): label/value cards per agent, last 7 days.
-- [ ] H0.3 HarnessBench task set: ~24 dev tasks from real Bhippi work (fix a Rust bug, UI change
+  Evidence (2026-12-18): `bhippi-store` migration 11 `turn_metrics`, derived from the event log by
+  `Store::refresh_turn_metrics` (incremental, idempotent) and read by `turn_metrics_since`;
+  `totals_by_agent` sums per agent and model. Tests `turns::tests::a_turn_counts_tools_tokens_and_time`,
+  `errors_interrupts_and_limits_are_told_apart`, `refresh_stores_each_finished_turn_once` pass.
+  Limits: "first output" is the first *stored* step (thinking, tool start, message), an upper bound
+  on time to first token because streaming deltas are not stored; retries count account switches
+  and resumes until H1.1 adds retry events.
+- [x] H0.2 A Harness panel in Settings (or `/usage`): label/value cards per agent, last 7 days.
+  Evidence: Usage panel › **Turns** section (`app/src/workspace/usage_turns.rs`): one card per agent
+  and model, eight icon + label/value pairs with tooltips saying how each is measured, follows the
+  provider tab; screenshot `docs/screenshots/usage-turns.png` (smoke `BHIPPI_SMOKE_SHOW=usage`, demo
+  turns), looked at; test `usage_turns::tests::every_card_shows_eight_labelled_values`.
+- [x] H0.3 HarnessBench task set: ~24 dev tasks from real Bhippi work (fix a Rust bug, UI change
   with screenshot, game phase, mobile run, browser task, computer task, sub-chat split, long
   refactor), each with a deterministic checker; a separate held-out set the optimiser never reads.
-- [ ] H0.4 `cargo xtask harness-bench --agents claude,codex,gemini --trials 3`: scores.json and a
+  Evidence: `bench/harness/dev.json` (24 tasks: 7 Rust fixes in scratch crates, 4 file landing, 3
+  multi-file, 1 sub-agent split, 3 long-context, 3 intent, 2 environment, 1 GameBench phase) and
+  `bench/harness/heldout.json` (8), made by `bench/harness/make_sets.py`; criteria in
+  `crates/bhippi-harness/src/task.rs`. Tests `every_task_fails_as_it_starts` (no task passes before
+  the work) and `the_sets_are_sized_and_kept_apart`.
+  Not covered: UI change with screenshot, mobile, browser and computer tasks need the app's own MCP
+  server, which only runs inside Bhippi; the headless bench gives agents only their CLI tools and
+  the game tools (`bhippi.exe --game-mcp`). BLOCKED: needs a headless Bhippi MCP server.
+- [x] H0.4 `cargo xtask harness-bench --agents claude,codex,gemini --trials 3`: scores.json and a
   report; score = criteria rate + 0.5 × all-pass − cost term; noise measured from repeated runs.
-- [ ] H0.5 A free mode on the fake agent (`bhippi-fake-agent`) for CI so the bench machinery is
+  Evidence: `cargo xtask harness-bench --agents claude,codex[,fake] --trials N [--only/--skip id|tag]
+  [--set dev|heldout] [--spend-cap] [--daily-cap] [--estimate]` writes
+  `target/harness-runs/<candidate>/scores.json` and `REPORT.md`. Points per trial
+  `100 × (criteria rate + 0.5 × all-pass) / 1.5 − 10 × USD`; noise = standard deviation of the
+  per-round means (`score::tests::noise_comes_from_repeated_rounds`). Agents: claude, codex, fake
+  (gemini not wired: not installed here). Codex reports no cost: it is estimated from its tokens at
+  GPT-5 list prices `[unverified]` for its current model, marked "est.".
+- [x] H0.5 A free mode on the fake agent (`bhippi-fake-agent`) for CI so the bench machinery is
   tested without spending tokens.
-- [ ] H0.6 Raw traces per bench run in a folder tree (`target/harness-runs/<candidate>/<task>/<trial>/`):
+  Evidence: `bhippi-fake-agent bench` writes Claude's stream-JSON and applies each task's scripted
+  `fake` solution; `crates/bhippi-fake-agent/tests/harness_bench.rs` (5 tests) runs every dev and
+  held-out task but the game through the real runner, checks traces, resume, the account-limit stop
+  and the optimiser's margin; all pass (27 s).
+- [x] H0.6 Raw traces per bench run in a folder tree (`target/harness-runs/<candidate>/<task>/<trial>/`):
   the exact prompts and system text sent, every tool call and result, the reply, the score and the
   checker's output, plus the candidate's config. Exported from the event store, greppable.
-- [ ] H0.7 First baseline numbers for the current harness, written into this file.
+  Evidence: `target/harness-runs/<candidate>/<task>/<agent>-t<trial>/` holds `prompt.txt`,
+  `system.txt`, `command.json`, `candidate.json`, `agent.jsonl` (raw CLI output), `trace.jsonl`
+  (every tool call and result with times), `reply.md`, `checker.json`, `score.json` and `work/`.
+  Taken from the CLIs' own JSON output (headless runs have no event store); checked in
+  `the_fake_agent_runs_the_whole_bench_for_free`.
+- [x] H0.7 First baseline numbers for the current harness, written into this file.
+  Evidence (2026-12-18): `cargo xtask harness-bench --agents claude,codex --trials 3` on the dev set,
+  candidate `baseline` (Claude on `sonnet` = claude-sonnet-5-5, Codex on its default model);
+  `target/harness-runs/baseline/REPORT.md` and `scores.json`. 71 of 72 trials per agent: the run
+  stopped at Claude's game-phase trial 3 on the account's 5-hour limit (accounts not switched), so
+  game-phase has 2 trials each.
+
+  | Agent | Score | Noise | Criteria | All-pass | Cost/trial | Total | Time/trial | First output (median) | Tool errors |
+  |---|---|---|---|---|---|---|---|---|---|
+  | claude | 99.2 | ±0.1 | 100% | 100% | $0.081 | $5.76 | 12 s | 2.0 s | 7 / 260 |
+  | codex | 99.8 | ±0.0 | 100% | 100% | $0.017 (est.) | $1.21 | 29 s | 5.8 s | 23 / 294 |
+
+  Costliest Claude tasks: long-spec-facts $0.27, game-phase $0.31, subagent-split $0.19 a trial
+  (others $0.05–0.08). Codex is about 2.4× slower in wall time but about 5× cheaper (estimated).
+  Total spend so far, incl. sizing runs: $7.20 (Claude $5.87, Codex $1.33 est.).
+  **Finding: the dev set is saturated.** Every trial of both agents passes every criterion, so the
+  score only measures cost; H5/H6 cannot show a gain in quality on it. Before any H6 search the dev
+  set needs harder tasks (longer multi-step work, traps that need tests to be run, ambiguous briefs)
+  so the baseline lands well below 100%.
 
 ### H1 — Robustness (deterministic code)
 - [x] H1.1 Retry with backoff on overloaded / 5xx / network errors (per agent), shown in the chat as
@@ -267,23 +320,49 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   +2,176 → +1,098 (−50%); schemas upfront +16,559 → +3,800 (−77%); $0.036.
 
 ### H5 — Per-model tuning (only what the bench proves)
-- [ ] H5.1 Per-agent guidance files (Claude, Codex, Gemini, others) behind the same interface;
+- [x] H5.1 Per-agent guidance files (Claude, Codex, Gemini, others) behind the same interface;
   start identical.
+  Evidence: `crates/bhippi-protocol/playbooks/{claude,codex,gemini,other}.md` read through
+  `bhippi_protocol::playbook::playbook(agent)` (HTML comments stripped); the core adds a non-empty
+  playbook after the standing guidance; a candidate can override one (`agents.<id>.playbook`). All
+  empty and identical (`playbook::tests::every_agent_has_a_playbook_and_they_start_identical`).
 - [ ] H5.2 One playbook change at a time per agent, kept only if it beats the incumbent on H0 by
   more than the noise; results logged here.
 
 ### H6 — The harness improves itself (later, with the owner's OK on spend)
-- [ ] H6.0 The harness as a config the optimiser may change: tool groups and texts, guidance per
+- [x] H6.0 The harness as a config the optimiser may change: tool groups and texts, guidance per
   agent, gates on/off, retry and watchdog values, snapshot contents; code mechanisms behind
   switches. Interface validation before any run.
-- [ ] H6.1 Proposer chat (Meta-Harness style): a skill that says where candidates live and what may
+  Evidence: `bhippi_harness::candidate::Candidate` (`bench/harness/candidates/baseline.json`):
+  model, effort and playbook per agent, guidance switches (plan, intent, long command, playbook),
+  `extra_guidance`, `env_snapshot` (a code mechanism: project kind, commands, git state and files
+  before the first message), time and budget limits, Claude's allowed tools, game tools on/off.
+  Unknown fields are refused and `validate()` runs before any trial
+  (`candidate::tests::bad_candidates_are_refused_before_running`). Gates, retry and watchdog values
+  join the config when H1/H2 land.
+- [x] H6.1 Proposer chat (Meta-Harness style): a skill that says where candidates live and what may
   change; it reads the raw traces of H0.6 with grep/cat (not summaries), copies a frontier
   candidate, makes one additive change, writes `pending_eval.json` (hypothesis, change, tasks it should fix, tasks it may
   break).
-- [ ] H6.2 Runner outside the proposer: dev set × 3 trials, keep a Pareto frontier of score against
+  Evidence: `.claude/skills/harness-proposer/SKILL.md`; `cargo xtask harness-opt new <name> --from
+  <parent>` copies a candidate; `PendingEval` is validated (dev ids only). Not yet run by a real
+  proposer chat (no search started).
+- [x] H6.2 Runner outside the proposer: dev set × 3 trials, keep a Pareto frontier of score against
   cost and context, promote above the margin, recompute the incumbent under the
   current formula, refuse any candidate that touched the held-out set, resumable after limits.
-- [ ] H6.3 Spend cap per iteration and per day, shown before each run.
+  Evidence: `cargo xtask harness-opt eval <name>` (dev × 3 trials by default) → `optimise::decide`
+  re-scores the incumbent from its stored trials under the current formula on the shared tasks,
+  promotes only above the 1-point margin, keeps `target/harness-runs/frontier.json` (Pareto of
+  score vs cost; context not yet a separate axis), `rescore` re-scores everything;
+  `check_heldout_untouched` refuses candidates naming a held-out task; trials with a `score.json`
+  are reused and an account limit stops the run without saving that trial. Tests
+  `promotion_needs_the_margin_and_the_frontier_tracks_cost`, `held_out_mentions_are_refused`,
+  `the_runner_decides_with_a_margin_on_fake_runs`, `an_account_limit_stops_the_run_and_resumes_later`.
+- [x] H6.3 Spend cap per iteration and per day, shown before each run.
+  Evidence: `--spend-cap` (default $5 for `harness-opt`, $10 for `harness-bench`) and `--daily-cap`
+  (default $20 / $30, summed from `target/harness-runs/spend.jsonl`) stop a run before a trial that
+  would pass them; the estimate (stored trials free, others from earlier costs) is printed first, and
+  `harness-opt eval` refuses to spend without `--yes`. Claude also gets `--max-budget-usd` per trial.
 
 ## 4. Costs and limits
 

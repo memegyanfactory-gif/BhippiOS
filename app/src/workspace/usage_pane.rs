@@ -13,7 +13,7 @@ use bhippi_ui::kit::Ellipsis as _;
 use std::collections::{HashMap, HashSet};
 
 use bhippi_protocol::{Account, AccountKind, ChatStatus, LimitsSnapshot};
-use bhippi_store::{LimitHit, UsageRow};
+use bhippi_store::{LimitHit, TurnMetrics, TurnOutcome, UsageRow};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Segment};
 use bhippi_ui::theme::{
@@ -46,6 +46,8 @@ pub(super) struct UsageState {
     accounts: Vec<Account>,
     /// The latest plan-limits reading of each account, by limits key.
     limits: HashMap<String, LimitsSnapshot>,
+    /// Finished turns of the last [`super::usage_turns::TURN_DAYS`] days.
+    turns: Vec<TurnMetrics>,
     loaded: bool,
 }
 
@@ -63,6 +65,7 @@ impl Default for UsageState {
             hits: Vec::new(),
             accounts: Vec::new(),
             limits: HashMap::new(),
+            turns: Vec::new(),
             loaded: false,
         }
     }
@@ -111,9 +114,14 @@ impl Workspace {
                 s.limit_hits_since(since)?,
                 s.list_accounts(None)?,
                 s.all_usage_limits()?,
+                {
+                    s.refresh_turn_metrics()?;
+                    s.turn_metrics_since(now_ms() - super::usage_turns::TURN_DAYS * ud::DAY_MS)?
+                },
             ))
         });
-        if let Some((mut rows, hits, accounts, limits)) = read {
+        if let Some((mut rows, hits, accounts, limits, turns)) = read {
+            self.usage.turns = turns;
             self.usage.limits = limits.into_iter().collect();
             // A chat that never chose an account ran on its agent's own sign-in.
             for row in &mut rows {
@@ -159,6 +167,7 @@ impl Workspace {
         }
         rows.sort_by_key(|r| r.ts);
         self.usage.rows = rows;
+        self.usage.turns = demo_turns(now);
         cx.notify();
     }
 
@@ -303,6 +312,7 @@ impl Workspace {
         }
         body = body
             .child(self.stat_cards(&shown, theme))
+            .child(super::usage_turns::render(&self.usage.turns, self.usage.tab.as_deref(), theme))
             .child(self.provider_chips(&all, &colors, theme, cx))
             .child(self.plan_limits(&shown, theme, cx))
             .child(self.activity(&shown, &colors, theme, cx))
@@ -1273,8 +1283,41 @@ fn mini_stat(value: String, caption: String, theme: &Theme) -> impl IntoElement 
         .child(div().text_size(px(TEXT_CAPS)).text_color(theme.text_muted).child(caption))
 }
 
+/// Made-up turns for the smoke run's `usage` screen (two agents).
+fn demo_turns(now: i64) -> Vec<TurnMetrics> {
+    (0..23)
+        .map(|i: i64| {
+            let claude = i % 3 != 0;
+            TurnMetrics {
+                chat_id: "demo".into(),
+                start_seq: i * 10,
+                end_seq: i * 10 + 9,
+                started_at: now - i * 3_600_000,
+                ended_at: now - i * 3_600_000 + 40_000 + i * 7_000,
+                agent_id: if claude { "claude".into() } else { "codex".into() },
+                model: claude.then(|| "claude-opus-5-5".into()),
+                outcome: match i % 9 {
+                    4 => TurnOutcome::Error,
+                    7 => TurnOutcome::Interrupted,
+                    _ => TurnOutcome::Ok,
+                },
+                failure: None,
+                wall_ms: 40_000 + i * 7_000,
+                first_output_ms: Some(900 + i * 60),
+                tool_calls: 6 + (i % 5) as u32,
+                tool_errors: u32::from(i % 4 == 0),
+                retries: u32::from(i == 5),
+                input_tokens: 20_000,
+                output_tokens: 3_000,
+                cache_tokens: 140_000,
+                cost_usd: claude.then_some(0.21),
+            }
+        })
+        .collect()
+}
+
 /// A provider's logo on its small tile.
-fn logo_tile(logo: &'static bhippi_ui::logos::Logo) -> AnyElement {
+pub(super) fn logo_tile(logo: &'static bhippi_ui::logos::Logo) -> AnyElement {
     div()
         .flex()
         .flex_none()

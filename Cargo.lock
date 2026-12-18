@@ -915,6 +915,7 @@ dependencies = [
 name = "bhippi-fake-agent"
 version = "0.1.36"
 dependencies = [
+ "bhippi-harness",
  "serde_json",
 ]
 
@@ -1016,6 +1017,15 @@ dependencies = [
  "bhippi-geom",
  "bhippi-governor",
  "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bhippi-harness"
+version = "0.1.36"
+dependencies = [
+ "bhippi-protocol",
  "serde",
  "serde_json",
 ]
@@ -11768,6 +11778,7 @@ dependencies = [
  "bhippi-engine",
  "bhippi-formats",
  "bhippi-game",
+ "bhippi-harness",
  "bhippi-installer",
  "bhippi-updater",
  "getrandom 0.3.4",

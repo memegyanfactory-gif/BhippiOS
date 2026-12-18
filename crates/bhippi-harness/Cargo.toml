@@ -1,0 +1,12 @@
+[package]
+name = "bhippi-harness"
+description = "HarnessBench (harness plan H0, H5, H6): fixed agent tasks with deterministic checkers, headless runs of Claude Code, Codex or the fake agent in scratch folders, raw traces, scores, candidates and the optimiser's runner. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true

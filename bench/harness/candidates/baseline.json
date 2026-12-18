@@ -1,0 +1,7 @@
+{
+  "name": "baseline",
+  "notes": "Bhippi's harness as shipped (2026-12-18): plan, intent and long-command guidance as the app sends them, playbooks empty, Claude on sonnet, Codex on its default model.",
+  "agents": {
+    "claude": { "model": "sonnet" }
+  }
+}
