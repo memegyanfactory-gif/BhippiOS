@@ -417,11 +417,14 @@ impl Asset {
             binding.bones.push((b.name.clone(), b.parent, [x, z, -y]));
         }
         let painted = self.shown_set();
+        let shapes = &rig.setup().shapes;
+        binding.morphs = shapes.iter().map(|s| (s.name.clone(), s.value, Vec::new())).collect();
         let mut seen = std::collections::HashMap::new();
         for t in surface(shape, painted.map(|p| p.0), SMOOTH) {
             for k in 0..3 {
+                let v = t.vertices[k];
                 let key = (
-                    rig.weights(t.vertices[k]).map(|_| t.vertices[k]),
+                    (rig.weights(v).is_some() || !shapes.is_empty()).then_some(v),
                     t.pos[k].map(f32::to_bits),
                     t.normal[k].map(f32::to_bits),
                     t.uv[k].map(f32::to_bits),
@@ -438,6 +441,11 @@ impl Asset {
                         }
                         binding.joints.push(joints);
                         binding.weights.push(weights);
+                    }
+                    for (m, s) in binding.morphs.iter_mut().zip(shapes) {
+                        // Shape keys are kept Z up, as the mesh is written.
+                        let [x, y, z] = s.delta(v.0).unwrap_or_default();
+                        m.2.push([x, z, -y]);
                     }
                     out.positions.push(t.pos[k]);
                     out.normals.push(t.normal[k]);
@@ -1336,6 +1344,34 @@ bind_weights";
         for w in &skin.weights {
             assert!((w.iter().sum::<f32>() - 1.).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn shape_keys_and_ik_rig_export_as_morph_targets() {
+        let dir = Dir::new("shape-keys");
+        let path = dir.0.join("keys.glb");
+        let commands = "bhippi-commands 1
+box position=[0,0,1] size=[1,1,2]
+shape_key label=stretch value=0.25
+shape_key_move label=stretch vertices=[4,5,6,7] by=[0,0,0.5]
+bone index=0 label=base parent=0 head=[0,0,0] tail=[0,0,1]
+bone index=1 label=tip parent=1 head=[0,0,1] tail=[0,0,2]
+bind_weights
+ik_chain index=0 label=reach tip=1 length=2 target=[0.5,0,1.5] pole=[1,0,1]";
+        let data = glb_of("keys", commands.into(), String::new(), String::new()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        let model = bhippi_formats::read(&path).unwrap();
+        assert_eq!(model.morph_channels.len(), 1);
+        assert_eq!(model.morph_channels[0].name, "stretch");
+        assert!((model.morph_channels[0].weight - 0.25).abs() < 1e-6);
+        let shape = &model.meshes[0].morphs[0].shapes[0];
+        // The four named corners (each copy per face), moved up (Y up) by 0.5.
+        let moved: Vec<_> = shape.positions.iter().filter(|p| **p != [0.; 3]).collect();
+        assert!(moved.len() >= 4);
+        for p in moved {
+            assert!((p[1] - 0.5).abs() < 1e-6 && p[0] == 0. && p[2] == 0., "{p:?}");
+        }
+        assert_eq!(model.meshes[0].skin.as_ref().unwrap().bones.len(), 2);
     }
 
     #[test]

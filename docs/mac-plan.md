@@ -53,6 +53,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | G4.22 cutting tools (knife, loop cuts, multi-cut, bisect, slides) | Kernel and studio tests passed; knife cut driven by mouse in the smoke window 2026-12-18 | [unverified] Pure Rust kernel and GPUI; check K, Enter, Esc and Ctrl+click focus on Mac |
 | G4.24/G4.25 model editor: soft selection, symmetry, snapping, typed values, point tools, choosing tools, hide (2026-12-18) | Kernel, studio and app tests passed; portable Rust, no platform code | [unverified] Check B + wheel, Alt+double click (Option), Ctrl+click (Command on Mac?) and Tab in the Game stage |
 | G5.1 skeletons and weights | CPU geometry, GLB export, Model editor rig controls and weight colours | [unverified] Check joint placement, selection strokes, replay and export on Mac |
+| G5.2 pose, IK/FK, constraints, shape keys, humanoid rig | CPU solver in `bhippi-geom` (`rig_pose`, `rig_ops`), model_run commands, morph targets in GLB, Pose group in the rig panel; tests passed on Windows | [unverified] Run `cargo test -p bhippi-geom rig_` and the shape-key GLB test on Mac |
 | Eevee Plus contact shadows | Sun cascades and tiled spotlight shadows checked on Windows | [unverified] Check depth-array reads and comparisons on Metal |
 | Bhippi Renderer glass, sized lights and traced glass shadows; Eevee Plus screen reflections and glass (2026-12-17) | Tests and comparison renders looked at on Windows | [unverified] Check the screen passes on Metal; the CPU renderer is portable Rust |
 | G4.11 following changes on disk, G5.5a animated characters | Engine, player and Khronos sample tests passed. Fox seen walking in the smoke window 2026-12-16 | [unverified] Check the bone storage buffer and 16-bit joint attributes on Metal |
@@ -295,7 +296,7 @@ The stack trace that carries paint and edge marks (`bhippi-geom::carry`) and the
 Harness H4 adds no Windows API; `env_snapshot::on_path` only differs in the executable endings it tries.
 Harness robustness (H1, 2026-12-18) is portable Rust (tokio timers, the store, JSON); no new Windows-only code.
 
-G5.1 rig operations, GLB binding and the weight overlay use portable Rust. The rig panel uses GPUI. They add no Windows APIs.
+G5.1 rig operations, GLB binding and the weight overlay use portable Rust. The rig panel uses GPUI. They add no Windows APIs. G5.2's pose solver, pose commands and morph-target export are portable Rust too.
 
 Eevee Plus uses wgpu and WGSL for the shadow atlas. Only the standalone Blender
 comparison used a Windows software Vulkan driver, outside the app.

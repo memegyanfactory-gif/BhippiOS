@@ -147,6 +147,16 @@ weight_paint vertices=[0,1] index=0 delta=0.25
 weight_smooth vertices=[0,1]
 weight_mirror vertices=[0,1]
 Mirror from the selected side to the opposite X vertices. Bone endpoints must reflect exactly. Vertex positions allow floating-point rounding.
+A humanoid in one line: humanoid joints=[14 points: hips, spine, chest, neck, head, head_end, then the left (+X) shoulder, elbow, wrist, hand_end, hip, knee, ankle, toe] makes 19 bones (Hips, Spine, Chest, Neck, Head, Shoulder/UpperArm/LowerArm/Hand/UpperLeg/LowerLeg/Foot .L and .R) and IK chains ArmIK.L/.R and LegIK.L/.R; then bind_weights.
+Pose and drive it (bones by index from 0; chains by index; constraints and shape keys by label):
+pose_bone index=1 rotation=[0,0,30]
+ik_chain index=0 label=arm tip=2 length=2 target=[0.6,0,1.2] pole=[0.4,0.3,1.4]
+ik_target index=0 target=[0.5,0.1,1.1]
+ik_switch index=0 ik=0
+copy_rotation label=c bone=3 from=1 / copy_location label=c bone=3 from=1 / look_at label=aim bone=4 to=2
+limit_rotation label=elbow bone=2 min=[-10,0,-150] max=[10,0,0] / remove_constraint label=aim
+shape_key label=smile value=0.5 then shape_key_move label=smile vertices=[0,1] by=[0,0,0.01]
+ik_switch keeps every joint where it is (FK takes the solved rotations; IK takes the tip's place as target). Constraints run after IK, each after those that move its bone or what it reads; a loop is refused by name. Shape keys and bones lock the faces, and shape keys export as glTF morph targets.
 
 Units are metres. While modelling Z is up, the ground is z = 0 and the front faces -Y. (The .glb is Y up.)
 

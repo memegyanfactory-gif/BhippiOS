@@ -390,10 +390,16 @@ pub enum Icon {
     PushPull,
     /// A dot with rings fading round it: soft selection.
     SoftPick,
+    /// A standing figure: the humanoid rig (G5.2).
+    Humanoid,
+    /// Two bones reaching for a target: an IK chain.
+    IkChain,
+    /// A crosshair: where an IK chain reaches.
+    Target,
 }
 
 impl Icon {
-    pub const ALL: [Self; 244] = [
+    pub const ALL: [Self; 247] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -638,6 +644,9 @@ impl Icon {
         Self::SharpEdge,
         Self::PushPull,
         Self::SoftPick,
+        Self::Humanoid,
+        Self::IkChain,
+        Self::Target,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -710,6 +719,9 @@ impl Icon {
             Self::SharpEdge => "sharp-edge",
             Self::PushPull => "push-pull",
             Self::SoftPick => "soft-pick",
+            Self::Humanoid => "humanoid",
+            Self::IkChain => "ik-chain",
+            Self::Target => "target",
             Self::Plus => "plus",
             Self::Search => "search",
             Self::ChevronDown => "chevron-down",
@@ -985,6 +997,15 @@ impl Icon {
             }
             Self::PushPull => {
                 r##"<circle cx="12" cy="12" r="2.2" fill="#000"/><path d="M12 8V3m0 0-2.5 2.5M12 3l2.5 2.5M12 16v5m0 0-2.5-2.5M12 21l2.5-2.5M8 12H3m0 0 2.5-2.5M3 12l2.5 2.5M16 12h5m0 0-2.5-2.5M21 12l-2.5 2.5"/>"##
+            }
+            Self::Humanoid => {
+                r#"<circle cx="12" cy="4.5" r="2"/><path d="M12 7v7"/><path d="M6 9.5 12 8.5l6 1"/><path d="m9 21 3-7 3 7"/>"#
+            }
+            Self::IkChain => {
+                r#"<circle cx="5" cy="19" r="1.6"/><circle cx="10" cy="8" r="1.6"/><path d="m5.7 17.5 3.6-8"/><path d="m11.4 8.9 5.4 5.2"/><circle cx="18.5" cy="15.5" r="3"/><path d="M18.5 11v1.5M18.5 18.5V20M14 15.5h1.5M21.5 15.5H23"/>"#
+            }
+            Self::Target => {
+                r#"<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>"#
             }
             Self::SoftPick => {
                 r##"<circle cx="12" cy="12" r="9" opacity=".3" stroke-dasharray="2.5 2.5"/><circle cx="12" cy="12" r="5.5" opacity=".6"/><circle cx="12" cy="12" r="2.2" fill="#000" stroke-width="2.4"/>"##

@@ -68,6 +68,9 @@ pub struct Binding {
     pub bones: Vec<(String, Option<usize>, [f32; 3])>,
     pub joints: Vec<[u16; 4]>,
     pub weights: Vec<[f32; 4]>,
+    /// Shape keys as morph targets: name, default weight and one offset
+    /// per vertex (written whether or not there are bones).
+    pub morphs: Vec<(String, f32, Vec<[f32; 3]>)>,
 }
 pub fn write(asset: &GlbAsset) -> Result<Vec<u8>, String> {
     write_bound(asset, &Binding::default())
@@ -208,6 +211,33 @@ pub fn write_bound(asset: &GlbAsset, skin: &Binding) -> Result<Vec<u8>, String> 
     root["meshes"] = json!([{ "name": asset.name, "primitives": [{
         "attributes": attributes, "indices": index_accessor, "material": 0,
     }] }]);
+    if !skin.morphs.is_empty() {
+        let mut targets = Vec::new();
+        for (_, weight, offsets) in &skin.morphs {
+            if offsets.len() != n
+                || !weight.is_finite()
+                || offsets.iter().flatten().any(|x| !x.is_finite())
+            {
+                return Err("Invalid shape key".into());
+            }
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for p in offsets {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            targets.push(json!({ "POSITION": accessors.len() }));
+            accessors.push(json!({
+                "bufferView": bin.floats(offsets), "componentType": 5126, "count": n,
+                "type": "VEC3", "min": lo, "max": hi,
+            }));
+        }
+        root["meshes"][0]["primitives"][0]["targets"] = json!(targets);
+        root["meshes"][0]["weights"] = json!(skin.morphs.iter().map(|m| m.1).collect::<Vec<_>>());
+        root["meshes"][0]["extras"] =
+            json!({ "targetNames": skin.morphs.iter().map(|m| m.0.clone()).collect::<Vec<_>>() });
+    }
     root["accessors"] = json!(accessors);
     root["bufferViews"] = json!(bin.views);
     root["buffers"] = json!([{ "byteLength": bin.bytes.len() }]);

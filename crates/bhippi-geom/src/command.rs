@@ -259,7 +259,12 @@ pub const RIG_COMMANDS: &[Spec] = &[
 ];
 
 pub fn all_commands() -> impl Iterator<Item = &'static Spec> {
-    COMMANDS.iter().chain(RIG_COMMANDS).chain(EDGE_COMMANDS).chain(crate::stack_ops::STACK_COMMANDS)
+    COMMANDS
+        .iter()
+        .chain(RIG_COMMANDS)
+        .chain(EDGE_COMMANDS)
+        .chain(crate::stack_ops::STACK_COMMANDS)
+        .chain(crate::rig_ops::POSE_COMMANDS)
 }
 
 /// Every command, in the order the docs list them.
@@ -1227,6 +1232,8 @@ pub enum Command {
     },
     /// The modifier stack and whole parts (G4.26): `crate::stack_ops`.
     Stack(crate::stack_ops::StackOp),
+    /// Pose, IK, constraints, shape keys and the humanoid rig (G5.2): `crate::rig_ops`.
+    Rig(crate::rig_ops::RigOp),
     /// The edge and vertex tools of G4.23 (see [`EDGE_COMMANDS`]).
     Edge(EdgeTool),
     // ----- G4.22 cutting tools -----
@@ -1289,9 +1296,9 @@ impl fmt::Display for SoftArgs {
 }
 
 /// The arguments of one call, checked against the command's parameters.
-struct Args<'a> {
-    spec: &'static Spec,
-    call: &'a Call,
+pub(crate) struct Args<'a> {
+    pub(crate) spec: &'static Spec,
+    pub(crate) call: &'a Call,
 }
 
 impl Args<'_> {
@@ -1304,7 +1311,7 @@ impl Args<'_> {
         &self.call.args.iter().find(|(k, _)| k == param).expect("checked parameter").1
     }
 
-    fn wrong_type(&self, param: &str, kind: Kind, got: &str) -> CommandError {
+    pub(crate) fn wrong_type(&self, param: &str, kind: Kind, got: &str) -> CommandError {
         CommandError::new(
             "wrong_type",
             self.at(param),
@@ -1328,7 +1335,7 @@ impl Args<'_> {
         }
     }
 
-    fn out_of_range(&self, param: &str, got: &str) -> CommandError {
+    pub(crate) fn out_of_range(&self, param: &str, got: &str) -> CommandError {
         CommandError::new(
             "out_of_range",
             self.at(param),
@@ -1346,7 +1353,7 @@ impl Args<'_> {
         }
     }
 
-    fn point(&self, param: &str) -> Result<[f32; 3], CommandError> {
+    pub(crate) fn point(&self, param: &str) -> Result<[f32; 3], CommandError> {
         let items = match self.value(param) {
             Value::List(items) if items.len() == 3 => items,
             Value::List(items) => {
@@ -1370,7 +1377,7 @@ impl Args<'_> {
     }
 
     /// A flat list of numbers in groups of `N`.
-    fn groups<const N: usize>(
+    pub(crate) fn groups<const N: usize>(
         &self,
         param: &str,
         kind: Kind,
@@ -1396,7 +1403,7 @@ impl Args<'_> {
         Ok(out)
     }
 
-    fn number(&self, param: &str) -> Result<f32, CommandError> {
+    pub(crate) fn number(&self, param: &str) -> Result<f32, CommandError> {
         match self.value(param) {
             Value::Word(w) => {
                 let n = w.parse::<f32>().map_err(|_| self.wrong_type(param, Kind::Number, w))?;
@@ -1408,7 +1415,7 @@ impl Args<'_> {
         }
     }
 
-    fn count(&self, param: &str) -> Result<u32, CommandError> {
+    pub(crate) fn count(&self, param: &str) -> Result<u32, CommandError> {
         self.id(param, Kind::Count)
     }
 
@@ -1419,7 +1426,7 @@ impl Args<'_> {
         }
     }
 
-    fn label(&self) -> Result<String, CommandError> {
+    pub(crate) fn label(&self) -> Result<String, CommandError> {
         match self.value("label") {
             Value::Word(s)
                 if !s.is_empty()
@@ -1440,7 +1447,7 @@ impl Args<'_> {
         }
     }
 
-    fn word(&self, param: &str, kind: Kind) -> Result<&str, CommandError> {
+    pub(crate) fn word(&self, param: &str, kind: Kind) -> Result<&str, CommandError> {
         match self.value(param) {
             Value::Word(w) => Ok(w),
             Value::List(items) => {
@@ -1463,7 +1470,7 @@ impl Args<'_> {
         Ok(SoftArgs { radius, falloff, symmetry })
     }
 
-    fn vertices(&self, param: &str) -> Result<Vec<VertexId>, CommandError> {
+    pub(crate) fn vertices(&self, param: &str) -> Result<Vec<VertexId>, CommandError> {
         match self.value(param) {
             Value::List(items) => {
                 items.iter().map(|w| self.id_word(param, Kind::Vertices, w).map(VertexId)).collect()
@@ -1473,15 +1480,18 @@ impl Args<'_> {
     }
 }
 
-fn write_point(f: &mut fmt::Formatter<'_>, p: &[f32; 3]) -> fmt::Result {
+pub(crate) fn write_point(f: &mut fmt::Formatter<'_>, p: &[f32; 3]) -> fmt::Result {
     write!(f, "[{}, {}, {}]", p[0], p[1], p[2])
 }
 
-fn write_groups<const N: usize>(f: &mut fmt::Formatter<'_>, list: &[[f32; N]]) -> fmt::Result {
+pub(crate) fn write_groups<const N: usize>(
+    f: &mut fmt::Formatter<'_>,
+    list: &[[f32; N]],
+) -> fmt::Result {
     write_ids(f, list.as_flattened())
 }
 
-fn write_ids<T: fmt::Display>(f: &mut fmt::Formatter<'_>, ids: &[T]) -> fmt::Result {
+pub(crate) fn write_ids<T: fmt::Display>(f: &mut fmt::Formatter<'_>, ids: &[T]) -> fmt::Result {
     f.write_str("[")?;
     for (i, v) in ids.iter().enumerate() {
         if i > 0 {
@@ -1530,6 +1540,7 @@ impl fmt::Display for Command {
         f.write_str(self.name())?;
         match self {
             Command::Stack(op) => op.write_args(f),
+            Command::Rig(op) => op.write_args(f),
             Command::AddVertex { position } => {
                 f.write_str(" position=")?;
                 write_point(f, position)
@@ -2020,6 +2031,7 @@ impl Command {
             Command::CutBox { .. } => "cut_box",
             Command::CutCylinder { .. } => "cut_cylinder",
             Command::Stack(op) => op.name(),
+            Command::Rig(op) => op.name(),
             Command::Edge(tool) => tool.name(),
             // ----- G4.22 cutting tools -----
             Command::LoopCuts { .. } => "loop_cuts",
@@ -2084,6 +2096,9 @@ impl Command {
         }
         if crate::stack_ops::owns(spec.name) {
             return crate::stack_ops::StackOp::read(spec, call).map(Command::Stack);
+        }
+        if crate::rig_ops::owns(spec.name) {
+            return crate::rig_ops::RigOp::read(spec, call).map(Command::Rig);
         }
         let a = Args { spec, call };
         Ok(match spec.name {
@@ -2553,8 +2568,11 @@ impl Command {
     /// Runs the command. On an error the mesh is unchanged. The modifier
     /// stack stays with the mesh through every edit of its shape.
     pub fn apply(&self, mesh: &mut Mesh) -> Result<Change, CommandError> {
+        if let Command::Rig(op) = self {
+            return op.apply(mesh);
+        }
         if let Command::Stack(op) = self {
-            if op.changes_geometry() && !mesh.rig.bones().is_empty() {
+            if op.changes_geometry() && mesh.rig.locks_geometry() {
                 return Err(CommandError::new(
                     "rig",
                     self.name(),
@@ -2614,11 +2632,11 @@ impl Command {
                 ..Change::default()
             });
         }
-        if !mesh.rig.bones().is_empty() {
+        if mesh.rig.locks_geometry() {
             return Err(CommandError::new(
                 "rig",
                 self.name(),
-                "Edit geometry before the first bone in history.",
+                "Edit geometry before the first bone or shape key in history.",
             ));
         }
         if let Command::Edge(tool) = self
@@ -3422,6 +3440,10 @@ mod tests {
             .into_iter()
             .chain(crate::stack_ops::STACK_COMMANDS.iter().map(|spec| {
                 let line = crate::stack_ops::sample(spec.name);
+                Command::parse(&line).unwrap_or_else(|e| panic!("{line}: {e}"))
+            }))
+            .chain(crate::rig_ops::POSE_COMMANDS.iter().map(|spec| {
+                let line = crate::rig_ops::sample(spec.name);
                 Command::parse(&line).unwrap_or_else(|e| panic!("{line}: {e}"))
             }))
             .collect();

@@ -20,6 +20,8 @@ pub struct Bone {
 pub struct Rig {
     bones: Vec<Bone>,
     weights: Vec<Weights>,
+    /// Pose, IK chains, constraints and shape keys (G5.2).
+    pub(crate) setup: crate::rig_pose::Setup,
 }
 
 fn sub(a: Point, b: Point) -> Point {
@@ -59,6 +61,30 @@ impl Rig {
     pub fn bones(&self) -> &[Bone] {
         &self.bones
     }
+    /// Pose, IK chains, constraints and shape keys.
+    pub fn setup(&self) -> &crate::rig_pose::Setup {
+        &self.setup
+    }
+    /// Bones and shape keys name vertices, so the faces stay as they are.
+    pub fn locks_geometry(&self) -> bool {
+        !self.bones.is_empty() || !self.setup.shapes.is_empty()
+    }
+    /// The solved pose of every bone.
+    pub fn posed(&self) -> crate::rig_pose::Posed {
+        self.setup.solve(&self.bones)
+    }
+    /// Where a vertex is drawn: shape keys mixed in, then bent by its
+    /// bones (linear blend). Unbound vertices only take the shape keys.
+    pub fn deform(&self, posed: &crate::rig_pose::Posed, v: VertexId, p: Point) -> Point {
+        let p = self.setup.shaped(v.0, p);
+        match self.weights(v).filter(|r| !r.is_empty()) {
+            Some(row) => row.iter().fold([0.; 3], |s, &(i, w)| {
+                let q = posed.place(&self.bones, i, p);
+                std::array::from_fn(|k| s[k] + q[k] * w)
+            }),
+            None => p,
+        }
+    }
     pub fn weights(&self, v: VertexId) -> Option<&[(usize, f32)]> {
         self.weights.get(v.index()).map(Vec::as_slice)
     }
@@ -88,6 +114,77 @@ impl Rig {
             }
             self.bones[i] = b;
         }
+        Ok(())
+    }
+    /// A copy whose pose, chains, constraints and shape keys are `setup`
+    /// (the editor's preview while a bone is dragged).
+    pub fn with_setup(&self, setup: crate::rig_pose::Setup) -> Rig {
+        Rig { bones: self.bones.clone(), weights: self.weights.clone(), setup }
+    }
+    /// Takes bone `i` out. Its children hang from its parent; its weights
+    /// go to its parent (or to the others on the vertex); chains through it
+    /// and constraints on or reading it go too; later bones move down one.
+    pub fn remove_bone(&mut self, i: usize) -> Result<(), &'static str> {
+        if i >= self.bones.len() {
+            return Err("There is no such bone");
+        }
+        let up = self.bones[i].parent;
+        let shift = |j: usize| if j > i { j - 1 } else { j };
+        // Chains running through the bone go, judged on the old numbers.
+        let through: Vec<bool> = self
+            .setup
+            .chains
+            .iter()
+            .map(|c| {
+                crate::rig_pose::chain_bones(&self.bones, c.tip, c.length)
+                    .map_or(true, |list| list.contains(&i))
+            })
+            .collect();
+        self.bones.remove(i);
+        for b in &mut self.bones {
+            b.parent = match b.parent {
+                Some(p) if p == i => up.map(shift),
+                Some(p) => Some(shift(p)),
+                None => None,
+            };
+        }
+        for row in &mut self.weights {
+            if row.is_empty() {
+                continue;
+            }
+            let mut next: Weights = Vec::new();
+            for &(b, w) in row.iter() {
+                match (b == i, up) {
+                    (true, Some(p)) => add(&mut next, shift(p), w),
+                    (true, None) => {}
+                    (false, _) => add(&mut next, shift(b), w),
+                }
+            }
+            *row = normalize(next);
+        }
+        let s = &mut self.setup;
+        if i < s.local.len() {
+            s.local.remove(i);
+        }
+        let mut k = 0;
+        s.chains.retain_mut(|c| {
+            let keep = !through[k];
+            k += 1;
+            c.tip = shift(c.tip);
+            keep
+        });
+        s.constraints.retain_mut(|c| {
+            if c.bone == i || c.source() == Some(i) {
+                return false;
+            }
+            c.bone = shift(c.bone);
+            use crate::rig_pose::Rule;
+            match &mut c.rule {
+                Rule::CopyRotation(x) | Rule::CopyLocation(x) | Rule::LookAt(x) => *x = shift(*x),
+                Rule::LimitRotation { .. } => {}
+            }
+            true
+        });
         Ok(())
     }
     pub fn mirror_bone(
