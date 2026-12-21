@@ -904,6 +904,14 @@ impl Workspace {
         };
         let (split_id, archive_id, handoff_id, worktree_id, sub_id) =
             (chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone());
+        let delete_id = chat.id.clone();
+        // For good, with its history and files; the dialog asks first.
+        let delete = item(format!("delete-chat-{}", chat.id), Icon::Trash, "Delete…").on_click(
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_delete_chat(&delete_id, cx);
+            }),
+        );
         let archived = chat.archived;
         let remove_worktree = super::worktree_ui::can_remove_worktree(chat).then(|| {
             item(format!("remove-worktree-{}", chat.id), Icon::Trash, "Remove worktree…").on_click(
@@ -922,7 +930,7 @@ impl Workspace {
                         cx.notify();
                     }))
                     // An archived chat (listed under "Archived") only
-                    // offers removing its worktree.
+                    // offers removing its worktree and deleting it.
                     .when(!archived, |menu| {
                         menu.child(
                             item(format!("split-{}", chat.id), Icon::Columns, "Open beside")
@@ -958,7 +966,10 @@ impl Workspace {
                                 })),
                         )
                     })
-                    .children(remove_worktree),
+                    .when(!archived || remove_worktree.is_some(), |menu| {
+                        menu.children(remove_worktree).child(kit::menu_separator(theme))
+                    })
+                    .child(delete),
             ),
         )
         .with_priority(2)

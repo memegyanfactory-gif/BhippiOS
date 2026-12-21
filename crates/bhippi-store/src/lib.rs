@@ -922,15 +922,23 @@ impl Store {
         self.chat(id)?.ok_or_else(|| StoreError::UnknownChat(id.to_string()))
     }
 
-    /// Deletes a chat for good: its row and its whole event log. Sub-chats
-    /// stay (their parent link is cleared), handoffs lose the link.
+    /// Deletes a chat for good: its row, its whole event log, its turn
+    /// numbers and the settings kept under its id (`<name>:<chat id>`).
+    /// Sub-chats stay (their parent link is cleared), handoffs lose the link.
     pub fn delete_chat(&mut self, id: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM events WHERE chat_id = ?1", [id])?;
+        tx.execute("DELETE FROM turn_metrics WHERE chat_id = ?1", [id])?;
         let changed = tx.execute("DELETE FROM chats WHERE id = ?1", [id])?;
         if changed == 0 {
             return Err(StoreError::UnknownChat(id.to_string()));
         }
+        // Chat ids are random, so a key that ends with one is that chat's.
+        tx.execute(
+            "DELETE FROM settings
+             WHERE length(key) > length(?1) AND substr(key, -length(?1)) = ?1",
+            [id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -2304,7 +2312,17 @@ mod tests {
             .append_event(&parent.id, &AgentEvent::Status { status: ChatStatus::Running })
             .unwrap();
         store.archive_chat(&parent.id).unwrap();
+        // Settings kept under the chat's id go with it; the rest stay.
+        store.set_setting(&format!("chat-dirs:{}", parent.id), "D:/x").unwrap();
+        store.set_setting(&format!("tools.used:{}", parent.id), "apps").unwrap();
+        store.set_setting(&format!("tools.used:{}", child.id), "apps").unwrap();
+        store.set_setting("theme", "dark").unwrap();
         store.delete_chat(&parent.id).unwrap();
+        for gone in ["chat-dirs:", "tools.used:"] {
+            assert_eq!(store.get_setting(&format!("{gone}{}", parent.id)).unwrap(), None);
+        }
+        assert!(store.get_setting(&format!("tools.used:{}", child.id)).unwrap().is_some());
+        assert_eq!(store.get_setting("theme").unwrap().as_deref(), Some("dark"));
         assert!(store.chat(&parent.id).unwrap().is_none());
         assert!(store.archived_chats().unwrap().is_empty());
         assert!(store.list_events(&parent.id).unwrap().is_empty());

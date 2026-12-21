@@ -59,7 +59,7 @@ impl Workspace {
     }
 
     /// A chat, archived or not.
-    fn any_chat(&self, chat_id: &str) -> Option<&Chat> {
+    pub(super) fn any_chat(&self, chat_id: &str) -> Option<&Chat> {
         self.chats.iter().chain(self.archived.iter()).find(|c| c.id == chat_id)
     }
 
@@ -255,7 +255,9 @@ impl Workspace {
                 .gap_2()
                 .text_size(px(TEXT_META))
                 .text_color(theme.text_muted)
-                .child(icon(glyph).size(px(13.)).mt(px(2.)).flex_none())
+                .child(
+                    icon(glyph).size(px(13.)).mt(px(2.)).flex_none().text_color(theme.text_muted),
+                )
                 .child(div().flex_1().min_w_0().child(text))
                 .into_any_element()
         };
@@ -555,7 +557,6 @@ impl Workspace {
         let menu_open = self.chat_menu.as_deref() == Some(chat.id.as_str());
         let menu_id = chat.id.clone();
         let (open_id, restore_id) = (chat.id.clone(), chat.id.clone());
-        let has_worktree = can_remove_worktree(chat);
         let hover = theme.bg_hover;
         let restore = bhippi_ui::kit::icon_button_sm(
             format!("archived-restore-{}", chat.id),
@@ -599,36 +600,32 @@ impl Workspace {
                     .child(b)
             }))
             .child(restore)
-            // Its worktree can be removed while it stays archived.
-            .when(has_worktree, |row| {
-                row.child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(
-                            bhippi_ui::kit::icon_button_sm(
-                                format!("archived-more-{id}"),
-                                Icon::Ellipsis,
-                                theme,
-                            )
-                            .size(px(24.))
-                            .when(!menu_open, |b| b.invisible().group_hover(group, |s| s.visible()))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.chat_menu =
-                                        if this.chat_menu.as_deref() == Some(menu_id.as_str()) {
-                                            None
-                                        } else {
-                                            Some(menu_id.clone())
-                                        };
-                                    cx.notify();
-                                },
-                            )),
+            // Deleting for good, and removing its worktree while it stays archived.
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        bhippi_ui::kit::icon_button_sm(
+                            format!("archived-more-{id}"),
+                            Icon::Ellipsis,
+                            theme,
                         )
-                        .when(menu_open, |more| more.child(self.render_chat_menu(chat, theme, cx))),
-                )
-            })
+                        .size(px(24.))
+                        .when(!menu_open, |b| b.invisible().group_hover(group, |s| s.visible()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.chat_menu = if this.chat_menu.as_deref() == Some(menu_id.as_str())
+                            {
+                                None
+                            } else {
+                                Some(menu_id.clone())
+                            };
+                            cx.notify();
+                        })),
+                    )
+                    .when(menu_open, |more| more.child(self.render_chat_menu(chat, theme, cx))),
+            )
             .into_any_element()
     }
 }

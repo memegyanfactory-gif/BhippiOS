@@ -45,6 +45,18 @@ pub fn inherit(store: &Store, to: &str, from: &str) {
     }
 }
 
+/// Whether a chat other than `chat_id` still works on `task` (the chat that
+/// started it, or one a hand-off gave it to), so its notes are still read.
+/// True when the store cannot say.
+pub(crate) fn read_by_others(store: &Store, task: &str, chat_id: &str) -> bool {
+    let starter = task != chat_id && !matches!(store.chat(task), Ok(None));
+    let own_key = format!("{TASK_PREFIX}{chat_id}");
+    let handed = store
+        .settings_starting(TASK_PREFIX)
+        .map_or(true, |kept| kept.iter().any(|(key, of)| of == task && *key != own_key));
+    starter || handed
+}
+
 /// Where a task's notes live in `project`.
 pub fn path(project: &Path, task: &str) -> PathBuf {
     let safe: String =

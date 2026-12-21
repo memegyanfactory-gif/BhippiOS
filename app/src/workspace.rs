@@ -6,6 +6,7 @@ pub mod agents;
 mod aurora;
 mod avatar_ui;
 mod changes;
+mod delete_chat_ui;
 mod diff_model;
 mod diff_pane;
 mod diff_search;
@@ -493,6 +494,8 @@ pub struct Workspace {
     hover_fx: bhippi_ui::hover::HoverFade,
     /// The "Remove worktree?" question, while open.
     remove_worktree: Option<worktree_ui::RemoveWorktree>,
+    /// The open "Delete chat?" question.
+    delete_chat: Option<delete_chat_ui::DeleteChatAsk>,
     /// The user's own worktrees per project ("Work in feature/x").
     user_worktrees: user_worktrees::UserWorktrees,
     /// Chat worktree folders deleted or moved outside Bhippi, and the question.
@@ -698,6 +701,7 @@ impl Workspace {
             confirm_bypass: None,
             hover_fx: bhippi_ui::hover::HoverFade::default(),
             remove_worktree: None,
+            delete_chat: None,
             user_worktrees: Default::default(),
             missing: Default::default(),
             archived: Vec::new(),
@@ -2835,6 +2839,7 @@ impl Render for Workspace {
             .children(self.render_handoff(&theme, window, cx))
             .children(self.render_bypass_confirm(&theme, cx))
             .children(self.render_remove_worktree(&theme, cx))
+            .children(self.render_delete_chat(&theme, cx))
             .children(self.render_missing_worktree(&theme, cx))
             .children(self.render_subchat_dialog(&theme, cx))
             .children(self.render_image_viewer())

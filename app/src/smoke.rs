@@ -173,6 +173,9 @@
 //!   `pane-dev-server`: the Terminal pane after a shell printed a localhost
 //!   URL (an `echo`, no server runs); `remove-worktree`: "Remove worktree?"
 //!   for Mercury, as if it had uncommitted changes (nothing is removed).
+//!   `delete-chat`: "Delete Mercury for good?" from the side panel
+//!   (`delete-chat-unsaved`: with uncommitted work in its folder; nothing is
+//!   deleted).
 //!   Worktrees (2026-11-29): `remove-worktree-stale` (the same question for
 //!   a folder that is no longer a valid worktree, Discard ticked, its branch
 //!   checked out elsewhere; nothing is removed), `missing-worktree` (Recreate
@@ -846,6 +849,12 @@ pub fn run(
                         if let Some(id) = &mercury {
                             workspace.show_alone_with_tab(id, "session", window, cx);
                             workspace.demo_remove_worktree(id, true, cx);
+                        }
+                    }
+                    "delete-chat" | "delete-chat-unsaved" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "session", window, cx);
+                            workspace.demo_delete_chat(id, show == "delete-chat-unsaved", cx);
                         }
                     }
                     "remove-worktree-stale" => {
