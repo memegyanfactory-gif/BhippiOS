@@ -73,6 +73,104 @@ pub struct Link {
     pub url: String,
 }
 
+/// File types named without a folder (`Cargo.toml`, `notes.md`). A bare
+/// `a.b` is often code (`cx.notify`), so only these count on their own.
+const FILE_EXTENSIONS: &[&str] = &[
+    "rs", "toml", "lock", "md", "mdx", "txt", "json", "jsonl", "yaml", "yml", "ini", "cfg", "conf",
+    "env", "log", "csv", "tsv", "xml", "html", "htm", "css", "scss", "js", "mjs", "cjs", "ts",
+    "tsx", "jsx", "vue", "svelte", "py", "ipynb", "rb", "go", "java", "kt", "swift", "c", "h",
+    "cc", "cpp", "hpp", "cs", "php", "lua", "dart", "zig", "sql", "sh", "bash", "ps1", "psm1",
+    "bat", "cmd", "wgsl", "glsl", "hlsl", "svg", "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp",
+    "mp4", "mov", "webm", "mkv", "wav", "mp3", "ogg", "flac", "pdf", "zip", "glb", "gltf", "obj",
+    "fbx", "stl", "proto", "gradle", "plist", "rst", "tex", "patch", "diff", "exe", "dll", "bak",
+];
+
+/// Files commonly named without an extension.
+const BARE_FILES: &[&str] = &[
+    "Makefile",
+    "Dockerfile",
+    "LICENSE",
+    "README",
+    "CHANGELOG",
+    "Justfile",
+    "Procfile",
+    ".gitignore",
+    ".gitattributes",
+    ".editorconfig",
+    ".env",
+];
+
+/// Whether inline code is just a path to a file or folder: `onuri/corpus.py`,
+/// `src\main.rs:14`, `notes.md#L9`, `crates/ui/`. Not code (`a::b`,
+/// `cx.notify()`), commands (`/help`, `--release`), versions or URLs.
+pub(crate) fn is_code_path(code: &str) -> bool {
+    let s = code.trim();
+    if s.is_empty()
+        || s.len() > 260
+        || s != code
+        || s.starts_with(['-', '#', '@', '$', '~'])
+        || s.contains("::")
+        || s.contains("://")
+        || s.chars().any(|c| c.is_whitespace() || "()[]{}<>=;,\"'`|*?!&^%+".contains(c))
+    {
+        return false;
+    }
+    // Drop a trailing `:line[:col]` or `#L12…`.
+    let mut path = s;
+    if let Some((file, frag)) = path.rsplit_once("#L")
+        && !frag.is_empty()
+        && frag.chars().all(|c| c.is_ascii_digit() || matches!(c, 'L' | 'C' | '-' | ':'))
+    {
+        path = file;
+    }
+    while let Some((file, tail)) = path.rsplit_once(':')
+        && !tail.is_empty()
+        && tail.chars().all(|c| c.is_ascii_digit())
+    {
+        path = file;
+    }
+    if path.contains([':', '#']) {
+        return false;
+    }
+    // `/Users/me/a.rs` is a path, `/help` a command: a rooted path needs a folder.
+    let rooted = path.strip_prefix('/');
+    let path = rooted.unwrap_or(path);
+    let folder = path.ends_with(['/', '\\']);
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let parts: Vec<&str> = trimmed.split(['/', '\\']).collect();
+    let nested = parts.len() > 1;
+    if rooted.is_some() && !nested {
+        return false;
+    }
+    let valid_part = |p: &&str| {
+        !p.is_empty()
+            && (*p == "." || *p == ".." || p.chars().any(|c| c.is_alphanumeric()))
+            && p.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'))
+    };
+    if !parts.iter().all(valid_part) {
+        return false;
+    }
+    let name = parts.last().copied().unwrap_or_default();
+    if BARE_FILES.contains(&name) {
+        return true;
+    }
+    if folder {
+        // `crates/ui/` or `docs/`: a trailing separator marks a folder.
+        return true;
+    }
+    let Some((base, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let ext_ok = !ext.is_empty()
+        && ext.len() <= 10
+        && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        && ext.chars().any(|c| c.is_ascii_alphabetic());
+    if !ext_ok || base.is_empty() && !nested {
+        return false;
+    }
+    nested || FILE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+}
+
 impl RichText {
     pub fn plain(text: impl Into<String>) -> Self {
         let mut rich = Self::default();
@@ -119,6 +217,19 @@ impl RichText {
             }
             found.push(Link { range: start..end, url: url.into() });
         }
+        // Inline code that is a whole project path (`src/main.rs:14`,
+        // `docs/PLAN.md`, `Cargo.toml`): agents name files this way.
+        for span in self.spans.iter().filter(|s| s.style.code && !s.style.link) {
+            let r = span.range.clone();
+            let taken = |l: &Link| l.range.start < r.end && l.range.end > r.start;
+            if found.iter().any(taken) || self.links.iter().any(taken) {
+                continue;
+            }
+            if is_code_path(&self.text[r.clone()]) {
+                found.push(Link { range: r.clone(), url: self.text[r].to_string() });
+            }
+        }
+        found.sort_by_key(|l| l.range.start);
         if found.is_empty() {
             return;
         }
@@ -841,6 +952,70 @@ mod tests {
         let t = paragraph_text(&blocks[0]);
         assert_eq!(t.links[0].url, r"C:\My Folder\clip.mov");
         assert_eq!(t.links[1].url, "https://example.org/x?q=1&v=2");
+    }
+
+    #[test]
+    fn inline_code_project_paths_become_file_links() {
+        let blocks = parse(
+            "`onuri/corpus_v3.py`, plus new `onuri/romanize.py` and `tests/test_romanize.py`; \
+             a dated entry in `docs/onuri/DECISIONS.md`, `Cargo.toml`, `src/main.rs:14`, \
+             `notes.md#L9`, `crates/bhippi-ui/` but not `cx.notify()` or `0.1.39`.",
+        );
+        let t = paragraph_text(&blocks[0]);
+        assert_eq!(
+            t.links.iter().map(|l| l.url.as_str()).collect::<Vec<_>>(),
+            [
+                "onuri/corpus_v3.py",
+                "onuri/romanize.py",
+                "tests/test_romanize.py",
+                "docs/onuri/DECISIONS.md",
+                "Cargo.toml",
+                "src/main.rs:14",
+                "notes.md#L9",
+                "crates/bhippi-ui/",
+            ]
+        );
+        for link in &t.links {
+            assert_eq!(&t.text[link.range.clone()], link.url);
+        }
+        check_spans(&blocks[0]);
+    }
+
+    #[test]
+    fn code_that_is_not_a_path_stays_plain() {
+        use super::is_code_path;
+        for path in [
+            "a/b.rs",
+            r"src\lib.rs",
+            "README.md",
+            ".github/workflows/ci.yml",
+            "../x/y.ts:3:7",
+            "/Users/me/app/main.swift",
+            "Makefile",
+            "docs/",
+            "results/phase2/corpus-plan.md",
+        ] {
+            assert!(is_code_path(path), "{path}");
+        }
+        for code in [
+            "cx.notify()",
+            "std::path::Path",
+            "/help",
+            "--release",
+            "0.1.39",
+            "v0.1.39",
+            "self.links",
+            "example.com",
+            "a = b/c.d",
+            "@types/node",
+            "km/h",
+            "https://x.org/a.md",
+            "$HOME/x.rs",
+            "and/or",
+            "",
+        ] {
+            assert!(!is_code_path(code), "{code}");
+        }
     }
 
     #[test]
