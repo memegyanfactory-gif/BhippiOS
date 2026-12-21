@@ -6,7 +6,8 @@
 //! every chat but the Orchestrator; and the Orchestrator's tools that change
 //! things (`project_list`, `project_create`, `project_open`,
 //! `project_continue`, `chat_spawn`, `chat_send`, `chat_command`,
-//! `app_navigate`, `usage_limits`) for its own chat only. Spawning and sending stop when the
+//! `app_navigate`, `app_action`, `usage_limits`) for its own chat only; deleting a
+//! chat through `app_action` asks the user with a Yes/No card first. Spawning and sending stop when the
 //! tree's (or run's) cost budget is reached.
 //!
 //! [`ChatTools`] parses arguments, applies the guard rails and words the
@@ -29,6 +30,15 @@ use bhippi_protocol::{Chat, ChatOrigin, ChatStatus, PermissionMode};
 use serde_json::{Value, json};
 
 use crate::rpc::{Caller, ToolOutput, ToolSet};
+
+/// An `app_action` call: the action and what it names.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AppActionArgs {
+    pub action: String,
+    pub chat: Option<String>,
+    pub project: Option<String>,
+    pub value: Option<String>,
+}
 
 /// A project, as the tools describe it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +216,11 @@ pub trait ChatOps: Send + Sync {
         let _ = (chat, command, args);
         Err("Chat commands are not available here.".into())
     }
+    /// Does an `app_action` (already checked and, when risky, approved).
+    fn app_action(&self, action: &AppActionArgs) -> Result<String, String> {
+        let _ = action;
+        Err("App actions are not available here.".into())
+    }
     /// Agents switched off for chats (Settings › Providers › Use in chats).
     fn agents_off(&self) -> Vec<String> {
         Vec::new()
@@ -344,6 +359,9 @@ pub fn peer_lines(me: &str, peers: &[PeerInfo], others: usize, page: usize) -> S
 pub struct ChatTools {
     ops: Arc<dyn ChatOps>,
     teams: crate::team::Teams,
+    /// The Yes/No cards for what cannot be undone (`app_action`'s
+    /// `delete_chat`); without them such actions are refused.
+    approvals: Option<Arc<crate::approvals::Approvals>>,
 }
 
 pub(crate) const TEAM_ROLES: [&str; 12] = [
@@ -371,7 +389,8 @@ const SUBCHAT_TOOLS: [&str; 6] = [
 ];
 
 /// Tools that change things: the Orchestrator's only.
-const ORCHESTRATION: [&str; 9] = [
+const ORCHESTRATION: [&str; 10] = [
+    "app_action",
     "usage_limits",
     "project_list",
     "project_create",
@@ -467,7 +486,63 @@ impl ChatTools {
         (fallback, Some(note))
     }
     pub fn new(ops: Arc<dyn ChatOps>) -> Self {
-        Self { ops, teams: crate::team::Teams::default() }
+        Self { ops, teams: crate::team::Teams::default(), approvals: None }
+    }
+
+    /// Lets risky `app_action`s ask the user with a Yes/No card.
+    pub fn with_approvals(mut self, approvals: Arc<crate::approvals::Approvals>) -> Self {
+        self.approvals = Some(approvals);
+        self
+    }
+
+    /// `app_action`: checks the action, asks the user Yes/No before one that
+    /// cannot be undone, then has it done.
+    fn app_action(&self, caller: &Caller, args: &Value) -> Result<String, String> {
+        use bhippi_core::app_actions::{ACTIONS, is_risky};
+        let action = required(args, "action", "app_action")?;
+        if !ACTIONS.iter().any(|(a, _)| *a == action) {
+            let names: Vec<&str> = ACTIONS.iter().map(|(a, _)| *a).collect();
+            return Err(format!("There is no action \"{action}\". Actions: {}.", names.join(", ")));
+        }
+        let call = AppActionArgs {
+            action: action.clone(),
+            chat: text_arg(args, "chat"),
+            project: text_arg(args, "project"),
+            value: text_arg(args, "value"),
+        };
+        if is_risky(&action) {
+            let name = call.chat.as_deref().ok_or_else(|| format!("{action} needs `chat`."))?;
+            let chat = self.ops.chat(name)?;
+            if matches!(chat.status, ChatStatus::Running | ChatStatus::Queued) {
+                return Err(format!("{} is working; stop it first (stop_chat).", chat.name));
+            }
+            let Some(approvals) = &self.approvals else {
+                return Err(
+                    "Deleting a chat needs the user's Yes, and no card can be shown here; \
+                    ask them to delete it from the chat's menu."
+                        .into(),
+                );
+            };
+            let me = caller.chat_id.as_deref().unwrap_or_default();
+            let title = format!("{} wants to delete the chat {}", caller.name, chat.name);
+            let detail = format!(
+                "{} in {}: its messages, its own folder and saved state go for good. \
+                 Its git branch and commits stay.",
+                chat.name, chat.project
+            );
+            let yes = approvals.ask(
+                me,
+                &caller.name,
+                crate::approvals::DELETE_CHAT,
+                &title,
+                &detail,
+                crate::approvals::ASK_TIMEOUT,
+            );
+            if !yes {
+                return Ok(format!("The user said no; {} was not deleted.", chat.name));
+            }
+        }
+        self.ops.app_action(&call)
     }
 
     fn peers_tool() -> Value {
@@ -902,6 +977,32 @@ impl ChatTools {
                 &["chat", "command"],
             ),
             tool(
+                "app_action",
+                &format!(
+                    "Do something in the Bhippi app for the user. Actions: {}. Panes: {}.",
+                    bhippi_core::app_actions::ACTIONS
+                        .iter()
+                        .map(|(a, needs)| if needs.is_empty() {
+                            (*a).to_string()
+                        } else {
+                            format!("{a} ({needs})")
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    bhippi_core::app_actions::PANES.join(", ")
+                ),
+                json!({
+                    "action": {
+                        "type": "string",
+                        "enum": bhippi_core::app_actions::ACTIONS.iter().map(|(a, _)| *a).collect::<Vec<_>>(),
+                    },
+                    "chat": chat_arg(),
+                    "project": { "type": "string", "description": "Project name." },
+                    "value": { "type": "string", "description": "New title, pane, file path or address." },
+                }),
+                &["action"],
+            ),
+            tool(
                 "usage_limits",
                 "The user's plan usage limits per agent account (5-hour, weekly…): percent used and when each resets.",
                 json!({}),
@@ -1045,6 +1146,7 @@ impl ChatTools {
             return Err(format!("{name} is only available to the Bhippi Orchestrator."));
         }
         match name {
+            "app_action" => self.app_action(caller, args),
             "project_list" => {
                 let projects = self.ops.projects();
                 if projects.is_empty() {
@@ -1683,6 +1785,100 @@ impl ChatOps for CoreChatOps {
         Ok(self.info(&self.find_chat(chat)?))
     }
 
+    fn app_action(&self, call: &AppActionArgs) -> Result<String, String> {
+        use bhippi_core::app_actions::{AppAction, PANES, pane};
+        let act = call.action.as_str();
+        let show = |action| self.hub.notify(HubNotice::AppAction(action));
+        let value = || call.value.as_deref().ok_or_else(|| format!("{act} needs `value`."));
+        let chat = || -> Result<Chat, String> {
+            let name = call.chat.as_deref().ok_or_else(|| format!("{act} needs `chat`."))?;
+            let chat = self.find_chat(name)?;
+            if self.orchestrator_project_id().is_some_and(|id| id == chat.project_id) {
+                return Err("That is the Orchestrator's own chat.".into());
+            }
+            Ok(chat)
+        };
+        match act {
+            "new_chat" => {
+                let name = call.project.as_deref().ok_or("new_chat needs `project`.")?;
+                let project = self.find_project(name)?;
+                show(AppAction::NewChat(project.id));
+                Ok(format!("A new chat is open in {}.", project.name))
+            }
+            "stop_chat" => {
+                let chat = chat()?;
+                self.hub.interrupt(&chat.id);
+                Ok(format!("Stopped {}.", chat.planet_name))
+            }
+            "rename_chat" => {
+                let chat = chat()?;
+                let title = value()?;
+                self.hub
+                    .with_store(|s| s.rename_chat(&chat.id, title))
+                    .map_err(|e| e.to_string())?;
+                self.hub.notify(HubNotice::ChatsChanged);
+                Ok(format!("{} is now called \"{title}\".", chat.planet_name))
+            }
+            "archive_chat" => {
+                let chat = chat()?;
+                if chat.archived {
+                    return Ok(format!("{} is already archived.", chat.planet_name));
+                }
+                show(AppAction::ArchiveChat(chat.id));
+                Ok(format!(
+                    "Archived {} (Settings › Archived chats brings it back).",
+                    chat.planet_name
+                ))
+            }
+            "restore_chat" => {
+                let chat = chat()?;
+                if !chat.archived {
+                    return Ok(format!("{} is not archived.", chat.planet_name));
+                }
+                show(AppAction::RestoreChat(chat.id));
+                Ok(format!("{} is back in its project.", chat.planet_name))
+            }
+            "delete_chat" => {
+                let chat = chat()?;
+                show(AppAction::DeleteChat(chat.id));
+                Ok(format!("Deleting {} and what it stored.", chat.planet_name))
+            }
+            "open_file" => {
+                let path = value()?;
+                show(AppAction::OpenFile(path.to_string()));
+                Ok(format!("Showing {path} in the file view."))
+            }
+            "toggle_pane" => {
+                let name = value()?;
+                let found = pane(name).ok_or_else(|| {
+                    format!("There is no pane \"{name}\". Panes: {}.", PANES.join(", "))
+                })?;
+                show(AppAction::TogglePane(found));
+                Ok(format!("Toggled the {found} pane."))
+            }
+            "toggle_sidebar" => {
+                show(AppAction::ToggleSidebar);
+                Ok("Toggled the sidebar.".into())
+            }
+            "switch_theme" => {
+                show(AppAction::SwitchTheme);
+                Ok("Switched between light and dark.".into())
+            }
+            "reset_layout" => {
+                show(AppAction::ResetLayout);
+                Ok("The panels are back to the default layout.".into())
+            }
+            "open_browser" => {
+                show(AppAction::OpenBrowser(call.value.clone()));
+                Ok(match &call.value {
+                    Some(url) => format!("Opening {url} in the Browser pane."),
+                    None => "Showing the Browser pane.".into(),
+                })
+            }
+            other => Err(format!("There is no action \"{other}\".")),
+        }
+    }
+
     fn command(&self, chat: &str, command: &str, args: Option<&str>) -> Result<String, String> {
         use bhippi_protocol::ChatAction;
         let chat = self.find_chat(chat)?;
@@ -2077,9 +2273,10 @@ mod tests {
             names(&listed)[..4],
             ["handoff_create", "subchat_wait", "subchat_list", "project_list"]
         );
-        assert_eq!(listed.len(), 16);
+        assert_eq!(listed.len(), 17);
         assert!(!names(&listed).contains(&"subchat_spawn"));
         for name in [
+            "app_action",
             "project_continue",
             "app_state",
             "usage_limits",
@@ -2515,6 +2712,88 @@ mod tests {
         s.store.lock().unwrap().set_chat_status(&lead, ChatStatus::Running).unwrap();
         let (_, text) = call(&s.tools, &s.lead, "app_state", json!({}));
         assert_eq!(text.matches("\n- ").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn app_action_does_what_the_palette_does_and_asks_before_deleting() {
+        use bhippi_core::app_actions::AppAction;
+        let s = setup();
+        let notices = s._core.notices();
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].clone();
+        let venus = s.store.lock().unwrap().create_chat(&project.id, "echo").unwrap();
+        let drain =
+            || -> Vec<HubNotice> { std::iter::from_fn(|| notices.try_recv().ok()).collect() };
+        let act = |tools: &ChatTools, args: Value| call(tools, &s.lead, "app_action", args);
+        // Safe actions happen at once and reach the UI.
+        for (args, said, notice) in [
+            (
+                json!({"action": "toggle_pane", "value": "Changes"}),
+                "Toggled the diff pane.",
+                AppAction::TogglePane("diff"),
+            ),
+            (
+                json!({"action": "switch_theme"}),
+                "Switched between light and dark.",
+                AppAction::SwitchTheme,
+            ),
+            (
+                json!({"action": "new_chat", "project": "shop"}),
+                "A new chat is open in Shop.",
+                AppAction::NewChat(project.id.clone()),
+            ),
+            (
+                json!({"action": "open_file", "value": "src/main.rs"}),
+                "Showing src/main.rs in the file view.",
+                AppAction::OpenFile("src/main.rs".into()),
+            ),
+        ] {
+            let (error, text) = act(&s.tools, args.clone());
+            assert!(!error && text == said, "{args}: {text}");
+            assert!(drain().contains(&HubNotice::AppAction(notice)), "{args}");
+        }
+        // Renaming is done by the core.
+        let (error, text) = act(
+            &s.tools,
+            json!({"action": "rename_chat", "chat": venus.planet_name, "value": "Fix export"}),
+        );
+        assert!(!error, "{text}");
+        assert_eq!(s.hub.chat(&venus.id).unwrap().title.as_deref(), Some("Fix export"));
+        // Wrong names say what exists.
+        let (error, text) = act(&s.tools, json!({"action": "toggle_pane", "value": "kitchen"}));
+        assert!(error && text.contains("Panes: session"), "{text}");
+        let (error, text) = act(&s.tools, json!({"action": "fly"}));
+        assert!(error && text.contains("Actions: new_chat"), "{text}");
+        // Deleting needs a card; with none it is refused.
+        let delete = json!({"action": "delete_chat", "chat": venus.planet_name});
+        let (error, text) = act(&s.tools, delete.clone());
+        assert!(error && text.contains("needs the user's Yes"), "{text}");
+        // With cards: No keeps the chat, Yes deletes it.
+        let approvals = Arc::new(crate::approvals::Approvals::new());
+        let tools = Arc::new(ChatTools::new(s.tools.ops.clone()).with_approvals(approvals.clone()));
+        for (answer, deleted) in [
+            (crate::approvals::ApprovalAnswer::Deny, false),
+            (crate::approvals::ApprovalAnswer::Once, true),
+        ] {
+            drain();
+            let (asking, lead, args) = (tools.clone(), s.lead.clone(), delete.clone());
+            let waiting = std::thread::spawn(move || call(&asking, &lead, "app_action", args));
+            let card = loop {
+                if let Some(card) = approvals.pending().first().cloned() {
+                    break card;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(card.kind, crate::approvals::DELETE_CHAT);
+            assert!(card.title.contains(&venus.planet_name), "{}", card.title);
+            approvals.answer(card.id, answer);
+            let (error, text) = waiting.join().unwrap();
+            assert!(!error, "{text}");
+            let notice = HubNotice::AppAction(AppAction::DeleteChat(venus.id.clone()));
+            assert_eq!(drain().contains(&notice), deleted, "{text}");
+            if !deleted {
+                assert!(text.contains("said no"), "{text}");
+            }
+        }
     }
 
     #[test]

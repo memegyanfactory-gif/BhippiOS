@@ -360,7 +360,7 @@ impl Workspace {
 
     /// Shows the Browser pane with `url` in a new tab (the user's own tab, so
     /// no site prompt).
-    pub(super) fn open_in_browser(
+    pub(crate) fn open_in_browser(
         &mut self,
         url: &str,
         window: &mut Window,

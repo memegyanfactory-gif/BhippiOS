@@ -189,6 +189,23 @@ pub enum PaneTab {
 }
 
 impl PaneTab {
+    /// The pane called `name` in [`bhippi_core::app_actions::PANES`].
+    pub fn from_action_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "session" => Self::Session,
+            "tasks" => Self::Tasks,
+            "diff" => Self::Diff,
+            "files" => Self::Files,
+            "terminal" => Self::Terminal,
+            "browser" => Self::Browser,
+            "usage" => Self::Usage,
+            "mission control" => Self::Mission,
+            "mobile" => Self::Mobile,
+            "game" => Self::Game,
+            _ => return None,
+        })
+    }
+
     pub const ALL: [Self; 10] = [
         Self::Session,
         Self::Tasks,
@@ -292,6 +309,8 @@ pub enum WorkspaceEvent {
     NewProject,
     /// The start screen asked for a sample project or the intro tour.
     Start(start::StartAction),
+    /// Light ↔ dark (the Orchestrator's `app_action`).
+    SwitchTheme,
     /// Show the plain projects window, Mission Control or a settings page
     /// (the Orchestrator's `app_navigate`, the sidebar's Bhippi OS menu).
     /// Projects and chats are opened here first, then arrive as `ShowProject`.
@@ -808,6 +827,7 @@ impl Workspace {
                 self.open_project(&project_id, window, cx);
                 cx.emit(WorkspaceEvent::ShowProject(project_id));
             }
+            HubNotice::AppAction(action) => self.run_app_action(action, window, cx),
             HubNotice::Navigate(target) => {
                 use bhippi_core::app_nav::NavTarget;
                 self.reload(window, cx);
@@ -1787,6 +1807,52 @@ impl Workspace {
     /// True while a chat's worktree is still being created.
     pub fn is_preparing(&self, chat_id: &str) -> bool {
         self.preparing.contains_key(chat_id)
+    }
+
+    /// The Orchestrator's `app_action` (deleting was already approved by
+    /// the user on a Yes/No card).
+    fn run_app_action(
+        &mut self,
+        action: bhippi_core::app_actions::AppAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use bhippi_core::app_actions::AppAction as A;
+        self.reload(window, cx);
+        match action {
+            A::NewChat(project_id) => {
+                self.open_project(&project_id, window, cx);
+                self.create_chat(&project_id, self.click_mode(false), window, cx);
+                cx.emit(WorkspaceEvent::ShowProject(project_id));
+            }
+            A::ArchiveChat(id) => self.archive_chat(&id, window, cx),
+            A::RestoreChat(id) => {
+                self.restore_chat(&id, false, window, cx);
+            }
+            A::DeleteChat(id) => {
+                // Work never committed in its folder is not thrown away: the
+                // usual dialog opens so the user can choose.
+                let work = self.delete_chat_forever(&id, false, window, cx);
+                cx.spawn(async move |this, cx| {
+                    if work.await.is_err() {
+                        let _ = this.update(cx, |this, cx| this.open_delete_chat(&id, cx));
+                    }
+                })
+                .detach();
+            }
+            A::OpenFile(path) => self.open_file(&path, window, cx),
+            A::TogglePane(name) => {
+                if let Some(tab) = PaneTab::from_action_name(name) {
+                    self.toggle_panel(tab, window, cx);
+                }
+            }
+            A::ToggleSidebar => self.toggle_sidebar(cx),
+            A::ResetLayout => self.reset_layout(window, cx),
+            A::OpenBrowser(Some(url)) => self.open_in_browser(&url, window, cx),
+            A::OpenBrowser(None) => self.show_panel(PaneTab::Browser, window, cx),
+            A::SwitchTheme => cx.emit(WorkspaceEvent::SwitchTheme),
+        }
+        cx.notify();
     }
 
     pub fn archive_chat(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) {

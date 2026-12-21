@@ -90,6 +90,9 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | Harness H2 landing gates and H3 sub-chat tools (2026-12-18): checks after a turn (files named, plan boxes with evidence, claimed screenshots and test runs, optional `cargo check`), one follow-up, the pass/fail pill; working notes, fixed sub-chat reports, merge check, plain-search screener | Core and fake-agent tests passed on Windows | Not built (pure Rust in `bhippi-core`, `bhippi-git`, `bhippi-mcp`, `bhippi-ui`); battery reading for `cargo check` comes from `bhippi-governor` [unverified on Mac] |
 | Reference pictures (`reference_image`, G3.39) and Poly Haven assets (`library_fetch`, G3.38), 2026-12-16 | Tool tested with a stand-in provider (Codex is the only maker); five assets fetched live | Not tried: no Windows code of their own; needs the Codex CLI to be found on the Mac [unverified] |
 | HarnessBench (`bhippi-harness`, `cargo xtask harness-bench`/`harness-opt`, harness plan H0/H5.1/H6, 2026-12-18): per-turn metrics (Usage › Turns), dev and held-out task sets, raw traces, scores, optimiser runner; free mode on the fake agent | Works: fake-agent tests; real baseline with Claude Code 2.1.352 and Codex 0.178.0; harder dev set, hidden-test checks and `--recheck` (H0.8, 2026-12-19) | Not tried: finding the CLIs assumes npm's Windows layout (`claude.cmd`, native `claude.exe`, `node …/codex.js`); `BHIPPI_BENCH_CLAUDE`/`BHIPPI_BENCH_CODEX` override it [unverified on Mac] |
+| Phone chat rendered with the desktop markdown parser, tasks card like the desktop (phone plan §15, 2026-12-21) | Windows: browser runs at 390×844, side-by-side screenshot | Pure Rust + web page: should work on Mac unchanged [unverified] |
+| Orchestrator `app_action` with a Yes/No card before deleting a chat (orchestrator plan OS7, 2026-12-21) | Windows: unit tests, smoke screen `approval-delete-chat` | Shared UI and core code: should work on Mac [unverified] |
+| Voice cleanup: echo cancellation, noise suppression, voice-only barge-in, 0.8 s turns (`bhippi-voice/src/dsp`, 2026-12-21) | Windows: unit tests and synthetic clips (`voice_clips` example) | DSP is plain Rust; the speaker reference comes from the cpal callback, so it should work on Mac [unverified] |
 
 ---
 
@@ -369,6 +372,8 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | `xtask`, `scripts/publish.ps1`, `.github/workflows/*` | packaging, CI | not started |
 
 ---
+
+- 2026-12-21: no new Windows-only code. The voice cleanup (`dsp/`) and the phone markdown renderer are portable; `voice_clips` uses Windows speech synthesis when present and falls back to a synthetic voice elsewhere.
 
 ## 11. Change log
 

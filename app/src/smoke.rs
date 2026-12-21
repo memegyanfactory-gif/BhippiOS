@@ -244,7 +244,7 @@
 //!   `chat-activity` (a running turn: replies between finished activity
 //!   lines and the live line on a running command), `chat-steps` (the
 //!   turn finished and opened: step rows, one command opened to its input
-//!   and output), `chat-tasks` (a running turn with its task list card),
+//!   and output), `chat-tasks` (a running turn with its task list card), `chat-rich` (every kind of markdown and live tasks; the phone demo shows the same turns),
 //!   `chat-landing` (harness H2: a failed landing check opened, the one
 //!   follow-up chip and the passing check after it),
 //!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
@@ -552,7 +552,7 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "chat-landing" | "message-actions" | "rewind-menu"
+                    | "chat-tasks" | "chat-rich" | "plan-card" | "chat-plan-live" | "chat-qa" | "chat-landing" | "message-actions" | "rewind-menu"
                     | "rewind-confirm" | "edit-message" | "reply-actions"
                     | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
@@ -595,6 +595,7 @@ pub fn run(
                             "chat-activity" => bhippi_ui::ChatDemo::Activity,
                             "chat-steps" => bhippi_ui::ChatDemo::Steps,
                             "chat-tasks" => bhippi_ui::ChatDemo::Tasks,
+                            "chat-rich" => bhippi_ui::ChatDemo::Rich,
                             "plan-card" => bhippi_ui::ChatDemo::PlanCard,
                             "chat-plan-live" => bhippi_ui::ChatDemo::PlanLive,
                             "chat-qa" => bhippi_ui::ChatDemo::Qa,
@@ -613,6 +614,7 @@ pub fn run(
                                 | "chat-activity"
                                 | "chat-steps"
                                 | "chat-tasks"
+                                | "chat-rich"
                                 | "plan-card"
                                 | "chat-plan-live"
                                 | "chat-qa"
@@ -1338,6 +1340,8 @@ pub fn run(
                 "apps-approval" => shell.demo_approval_card(cx),
                 // The card for sending: Deny and Allow once only.
                 "apps-approval-send" => shell.demo_send_card(cx),
+                // The Orchestrator's Yes/No before it deletes a chat.
+                "approval-delete-chat" => shell.demo_delete_chat_card(cx),
                 // A game's visual round (engine plan G3.24).
                 "visual-round" => {
                     let folder = data_dir.clone();

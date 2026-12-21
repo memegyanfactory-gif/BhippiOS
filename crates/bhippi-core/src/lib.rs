@@ -55,6 +55,7 @@ pub const PLAN_TASKS_SETTING: &str = "chats.plan_tasks";
 pub fn plan_tasks_on(store: &bhippi_store::Store) -> bool {
     store.get_setting(PLAN_TASKS_SETTING).ok().flatten().is_none_or(|v| v != "off")
 }
+pub mod app_actions;
 pub mod app_nav;
 pub mod awareness;
 pub mod brain;

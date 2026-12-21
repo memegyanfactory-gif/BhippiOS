@@ -14,7 +14,7 @@ pub const ASK_TIMEOUT: Duration = Duration::from_secs(300);
 /// Kinds asked about every time: an "Always for this chat" answer counts
 /// as "Allow once" for them (deleting, sending, paying, installing).
 pub fn asks_every_time(kind: &str) -> bool {
-    matches!(kind, "delete" | "send" | "pay" | "install" | "blender")
+    matches!(kind, "delete" | "delete_chat" | "send" | "pay" | "install" | "blender")
 }
 
 /// A card waiting for the user.
@@ -34,6 +34,9 @@ pub struct ApprovalPrompt {
     /// Pictures to look at, with their labels (a game's visual round).
     pub pictures: Vec<(String, std::path::PathBuf)>,
 }
+
+/// The kind of the Yes/No card before the Orchestrator deletes a chat.
+pub const DELETE_CHAT: &str = "delete_chat";
 
 /// The kind of a card that asks for an opinion, not for leave.
 pub const VISUAL_ROUND: &str = "visual_round";

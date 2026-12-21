@@ -35,6 +35,8 @@ pub enum HubNotice {
     /// Show this (`app_navigate`, `project_continue`). Projects and chats
     /// are given by id.
     Navigate(NavTarget),
+    /// Do this in the app window (the Orchestrator's `app_action`).
+    AppAction(crate::app_actions::AppAction),
     /// A session could not start because this agent's CLI was not found:
     /// detect agents again.
     AgentMissing(String),

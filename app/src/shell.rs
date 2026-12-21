@@ -214,6 +214,9 @@ impl Shell {
                     WorkspaceEvent::ShowProject(_) => this.show_workspace(cx),
                     WorkspaceEvent::Navigate(target) => this.navigate(target.clone(), cx),
                     WorkspaceEvent::NewProject => this.start_new_project(window, cx),
+                    WorkspaceEvent::SwitchTheme => {
+                        this.run_palette_action(palette::PaletteAction::SwitchTheme, window, cx);
+                    }
                     WorkspaceEvent::Start(action) => match action {
                         crate::workspace::start::StartAction::TrySample => {
                             this.try_sample(window, cx);

@@ -157,7 +157,7 @@ fn start_mcp(
         .with_vision(Arc::new(move |chat: &str| sees_hub.chat_has_vision(chat)))
     };
     let tools = Arc::new(AllTools {
-        chats: ChatTools::new(ops),
+        chats: ChatTools::new(ops).with_approvals(approvals.clone()),
         browser: host.map(|host| {
             let hub = core.hub();
             BrowserTools::new(Arc::new(host)).with_bypass(Arc::new(move |chat| {
