@@ -478,6 +478,16 @@ impl ClaudeAdapter {
         {
             cmd.env(TOOL_SEARCH_ENV, "true");
         }
+        // Compaction size from the chat's own config folder (an account's).
+        match crate::auto_compact::claude_chat_env(env) {
+            crate::auto_compact::ClaudeCompact::Set(name, value) => {
+                cmd.env(name, value);
+            }
+            crate::auto_compact::ClaudeCompact::Remove(name) => {
+                cmd.env_remove(name);
+            }
+            crate::auto_compact::ClaudeCompact::Leave => {}
+        }
         cmd.envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(&cwd)
             .stdin(Stdio::piped())

@@ -12,4 +12,6 @@ bhippi-engine.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# Tests: one GPU device at a time (bhippi-engine src/gpu_turn.rs).
+bhippi-engine = { workspace = true, features = ["gpu-test-turns"] }
 bhippi-game.workspace = true

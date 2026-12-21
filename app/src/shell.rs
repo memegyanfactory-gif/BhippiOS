@@ -214,6 +214,10 @@ impl Shell {
                     WorkspaceEvent::ShowProject(_) => this.show_workspace(cx),
                     WorkspaceEvent::Navigate(target) => this.navigate(target.clone(), cx),
                     WorkspaceEvent::NewProject => this.start_new_project(window, cx),
+                    WorkspaceEvent::SwitchTheme => {
+                        this.run_palette_action(palette::PaletteAction::SwitchTheme, window, cx);
+                    }
+                    WorkspaceEvent::SettingChanged(_) => this.reapply_settings(window, cx),
                     WorkspaceEvent::Start(action) => match action {
                         crate::workspace::start::StartAction::TrySample => {
                             this.try_sample(window, cx);
@@ -530,6 +534,7 @@ impl Shell {
             || workspace.is_handoff_open()
             || workspace.is_bypass_confirm_open()
             || workspace.is_remove_worktree_open()
+            || workspace.is_delete_chat_open()
             || workspace.is_missing_worktree_open()
             || workspace.is_subchat_open()
             || workspace.is_avatar_picker_open()

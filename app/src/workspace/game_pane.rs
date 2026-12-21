@@ -2722,7 +2722,11 @@ impl GamePane {
                             != Some((bounds.size, window.scale_factor()));
                         area.set(Some((bounds, window.scale_factor())));
                         if changed {
-                            window.refresh();
+                            // `refresh` does nothing while drawing, so the new
+                            // size is looked at on the next frame; without it a
+                            // layout change by a key (F11, a fold) left the
+                            // picture at its old size until the pointer moved.
+                            window.on_next_frame(|window, _| window.refresh());
                         }
                         let Some(picture) = picture else {
                             return;
@@ -2754,9 +2758,6 @@ impl GamePane {
                                 false,
                             );
                         });
-                        if changed {
-                            window.refresh();
-                        }
                     },
                 )
                 .size_full(),

@@ -448,6 +448,11 @@ impl Agent {
             );
         } else if let Some((words, every)) = stream_request(&text) {
             self.stream_turn(id, &session, turn, words, every);
+        } else if text.contains("filelinks") {
+            // Files named as agents name them: inline code the chat links.
+            let reply = "Changed `README.md`, `src/main.rs:3` and `notes.txt`; see `src/` too.";
+            self.chunk(&session, reply);
+            self.end_turn(id, "end_turn");
         } else if text.contains("info") {
             let process_cwd =
                 std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();

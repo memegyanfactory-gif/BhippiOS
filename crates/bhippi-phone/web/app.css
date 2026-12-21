@@ -138,6 +138,12 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .orch .meta { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .empty .title { color: var(--text); font-weight: 600; font-size: 16px; margin-bottom: 6px; }
+.empty .state-icon { width: 44px; height: 44px; margin: 0 auto 14px; border-radius: 14px; background: var(--active); border: 1px solid var(--edge); display: grid; place-items: center; color: var(--warn); }
+.empty .state-icon svg { width: 22px; height: 22px; }
+.empty .btns { justify-content: center; margin-top: 18px; }
+.load-failed { padding-top: 96px; }
+.empty .btn { gap: 6px; }
+.empty .btn svg { width: 18px; height: 18px; }
 
 /* ---------- chat */
 .chat { display: flex; flex-direction: column; height: 100%; }
@@ -158,16 +164,46 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .chat-search input:focus-visible { outline:none }
 .files { font-size: 12px; color: var(--muted); margin-top: 4px; text-align: right; overflow-wrap: anywhere; }
 .msg-ai { margin: 10px 0; word-wrap: break-word; }
-.md p { margin: 0 0 10px; }
-.md p:last-child { margin-bottom: 0; }
-.md h4 { margin: 14px 0 6px; font-size: 15px; }
-.md ul, .md ol { margin: 4px 0 10px; padding-left: 22px; }
-.md li { margin: 2px 0; }
-.md code { font: 13px var(--mono); background: var(--code); overflow-wrap: anywhere; padding: 1px 5px; border-radius: 5px; }
-.md pre { background: var(--code); border: 1px solid var(--code-edge); border-radius: var(--radius-sm); padding: 10px 12px; overflow-x: auto; margin: 6px 0 10px; }
-.md pre code { background: none; padding: 0; font-size: 12.5px; line-height: 1.5; }
-.md blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 2px solid var(--green); color: var(--text); font-weight: 500; }
-.md a { color: var(--link); text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent); }
+/* Markdown as the desktop draws it (bhippi-ui markdown/render.rs): 12 px
+   between blocks, 4 px between list items, a 22 px marker column. */
+.md, .md blockquote { display: flex; flex-direction: column; gap: 12px; }
+.md p, .md h1, .md h2, .md h3, .md h4, .md ul, .md blockquote, .md hr, .md .code, .md .table { margin: 0; }
+.md h1, .md h2, .md h3, .md h4 { font-weight: 600; line-height: 1.3; }
+.md h1 { font-size: 1.4em; padding-top: 6px; }
+.md h2 { font-size: 1.22em; padding-top: 4px; }
+.md h3 { font-size: 1.08em; padding-top: 2px; }
+.md h4 { font-size: 1em; }
+.md .md-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.md .md-list > li { display: flex; align-items: flex-start; }
+.md .mark { flex: none; width: 22px; padding-right: 8px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md .item { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.md .task { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-top: 4px; border-radius: 4px; border: 1px solid var(--faint); font-size: 10px; line-height: 14px; vertical-align: top; }
+.md .task.done { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.md code { font: 0.9em var(--mono); background: var(--code); overflow-wrap: anywhere; padding: 1px 4px; border-radius: 4px; }
+.md s { text-decoration-thickness: 1px; }
+.md a, .md .link { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, var(--link) 50%, transparent); text-underline-offset: 2px; }
+.md .link code, .md a code { color: var(--link); background: none; padding: 0; }
+.md .code { background: var(--code); border: 1px solid var(--code-edge); border-radius: 8px; overflow: hidden; }
+.md .code-head { display: flex; align-items: center; padding: 4px 6px 0 14px; font-size: 12px; line-height: 1.4; color: var(--faint); }
+.md .code-head span { flex: 1; }
+.md .copy { padding: 6px 8px; margin: -2px 0; border-radius: 6px; color: var(--faint); font-size: 12px; min-height: 32px; }
+.md .copy:active, .md .copy.done { color: var(--text); background: var(--hover); }
+.md pre { margin: 0; padding: 2px 14px 12px; overflow-x: auto; overscroll-behavior-x: contain; }
+.md pre code { background: none; padding: 0; font-size: 12.5px; line-height: 1.5; white-space: pre; overflow-wrap: normal; }
+.md blockquote { padding-left: 14px; border-left: 3px solid var(--edge); color: var(--muted); }
+.md hr { border: 0; height: 1px; background: var(--edge); margin-block: 4px; }
+.md .table { border: 1px solid var(--edge); border-radius: 8px; overflow-x: auto; overscroll-behavior-x: contain; max-width: 100%; width: max-content; }
+.md table { border-collapse: collapse; font-size: 0.93em; }
+.md th, .md td { padding: 6px 10px; text-align: left; vertical-align: top; max-width: 420px; }
+.md th { background: var(--code); font-weight: 600; }
+.md td { border-top: 1px solid var(--edge); }
+.md th + th, .md td + td { border-left: 1px solid var(--edge); }
+.md .c { text-align: center; }
+.md .r { text-align: right; }
+/* New blocks of a streaming reply come in softly, as on the desktop. */
+.md .fresh { animation: fresh .18s ease-out; }
+@keyframes fresh { from { opacity: 0; transform: translateY(2px); } }
+@media (prefers-reduced-motion: reduce) { .md .fresh { animation: none; } }
 
 .steps { margin: 6px 0; }
 .steps-head { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13.5px; min-height: 44px; margin: -6px 0; width: 100%; text-align: left; }
@@ -202,13 +238,38 @@ a.btn { color: var(--text); }
 .chip { min-height: 44px; padding: 7px 14px; text-align: left; border-radius: 999px; background: var(--active); font-size: 13.5px; border: 1px solid transparent; }
 .chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .chip small { display: block; color: var(--muted); font-size: 12px; }
-.plan-list { list-style: none; padding: 0; margin: 8px 0; }
-.plan-list li { display: flex; gap: 8px; padding: 3px 0; font-size: 14px; color: var(--muted); }
-.plan-list li.completed { text-decoration: line-through; color: var(--faint); }
-.plan-list li.in_progress { color: var(--text); font-weight: 520; }
-.check { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--faint); flex: none; margin-top: 3px; }
-li.completed .check { background: var(--green); border-color: var(--green); }
-li.in_progress .check { border-color: var(--text); }
+/* The task card as on the desktop (plan_card.rs): a 2 px progress bar, a
+   15 px mark per task, the task in progress in medium weight. */
+.tasks { margin: 10px 0; padding: 10px 14px 12px; border-radius: 10px; }
+.tasks-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; text-align: left; font-size: 13.5px; }
+.tasks-head > svg:first-child { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.tasks-title { font-weight: 600; flex: 1; }
+.tasks-head .fine { color: var(--faint); font-size: 12.5px; }
+.tasks-head .chev-s { width: 14px; height: 14px; color: var(--faint); transform: rotate(90deg); transition: transform .15s; flex: none; }
+.tasks.folded .tasks-head .chev-s { transform: none; }
+.tasks .bar { height: 2px; border-radius: 2px; background: var(--edge); overflow: hidden; margin: 6px 0 10px; }
+.tasks .bar i { display: block; height: 100%; border-radius: 2px; background: var(--muted); transition: width .45s cubic-bezier(.2,.7,.2,1), background-color .3s; }
+.tasks .bar i.full { background: var(--green); }
+.tasks.folded .task-list { display: none; }
+.tasks.folded .bar { margin-bottom: 2px; }
+.task-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.task-list li { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.task-list li.new { animation: task-in .22s ease-out; }
+.task-list li.completed { color: var(--faint); }
+.task-list li.in_progress { color: var(--text); font-weight: 520; }
+.task-list .mark { flex: none; width: 15px; height: 15px; margin-top: 3px; display: grid; place-items: center; }
+.task-list .mark.todo svg { width: 15px; height: 15px; color: var(--faint); stroke-width: 1.4; }
+.task-list .mark.done { border-radius: 50%; background: var(--faint); }
+.task-list .mark.done svg { width: 10px; height: 10px; color: var(--bg); stroke-width: 3; }
+.task-list .mark.done.pop { animation: task-pop .5s ease-out; }
+.task-list .mark.spin { border-radius: 50%; border: 1.6px solid color-mix(in srgb, var(--text) 25%, transparent); border-top-color: var(--text); box-sizing: border-box; }
+.task-list .mark.spin.on { animation: spin .9s linear infinite; }
+@keyframes task-pop { 0% { transform: scale(.4); background: var(--green); } 60% { transform: scale(1.15); background: var(--green); } 100% { transform: scale(1); } }
+@keyframes task-in { from { opacity: 0; transform: translateX(-10px); } }
+@media (prefers-reduced-motion: reduce) { .task-list li, .task-list .mark { animation: none !important; } }
+.steps-head .file { color: var(--text); font-weight: 500; }
+.steps-head .add { color: var(--add); }
+.steps-head .del { color: var(--del); }
 .err { margin: 10px 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--red-soft); color: var(--red); font-size: 13.5px; white-space: pre-wrap; }
 .note { text-align: center; font-size: 12.5px; color: var(--faint); margin: 12px 0; }
 .more { display: block; margin: 4px auto 10px; color: var(--muted); font-size: 13px; padding: 6px 12px; }

@@ -5,6 +5,7 @@
 //! layers build on these. No UI and no GPU.
 
 pub mod boolean;
+pub mod carry;
 pub mod check;
 pub mod command;
 pub mod curve;
@@ -18,6 +19,8 @@ pub mod ops;
 pub mod polys;
 pub mod primitive;
 pub mod rig;
+pub mod rig_ops;
+pub mod rig_pose;
 pub mod soft;
 pub mod stack_ops;
 pub mod text;

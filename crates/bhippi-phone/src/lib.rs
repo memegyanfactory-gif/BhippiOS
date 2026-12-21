@@ -26,6 +26,7 @@ pub mod http;
 pub mod input;
 pub mod lan;
 pub mod live;
+pub mod markdown;
 pub mod net;
 pub mod pairing;
 pub mod picker;

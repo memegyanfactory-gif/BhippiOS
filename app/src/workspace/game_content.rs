@@ -703,9 +703,20 @@ impl ContentPanel {
             "right" if m.alt => self.travel(false, cx),
             "up" if m.alt => self.up(cx),
             "backspace" => self.travel(true, cx),
-            "left" if self.list => self.up(cx),
+            // With no file chosen the keys act on the folder, as in a tree.
+            "left" | "right" if self.list || self.chosen.is_empty() => {
+                let left = key == "left";
+                let at = self.folder().to_string();
+                let open = self.open.contains(&at);
+                match fold_key(left, open, self.has_folders(&at), at.is_empty()) {
+                    Fold::Close => self.fold(&at, Some(false), cx),
+                    Fold::Open => self.fold(&at, Some(true), cx),
+                    Fold::Up => self.up(cx),
+                    Fold::Nothing if !self.list => self.step(if left { -1 } else { 1 }, m, cx),
+                    Fold::Nothing => {}
+                }
+            }
             "left" => self.step(-1, m, cx),
-            "right" if self.list => {}
             "right" => self.step(1, m, cx),
             "up" => self.step(-row, m, cx),
             "down" => self.step(row, m, cx),
@@ -872,6 +883,27 @@ fn key(root: &std::path::Path) -> String {
 }
 
 /// The folder a folder lies in ("" at the top).
+/// What Left or Right does to the folder looked into.
+#[derive(Debug, PartialEq)]
+enum Fold {
+    Close,
+    Open,
+    Up,
+    Nothing,
+}
+
+/// Left closes an open folder, then goes to the one above; Right opens a
+/// closed one. The top (All content) neither closes nor has an above.
+fn fold_key(left: bool, open: bool, has_folders: bool, top: bool) -> Fold {
+    match (left, top) {
+        (_, true) => Fold::Nothing,
+        (true, _) if open && has_folders => Fold::Close,
+        (true, _) => Fold::Up,
+        (false, _) if has_folders && !open => Fold::Open,
+        (false, _) => Fold::Nothing,
+    }
+}
+
 fn above(folder: &str) -> &str {
     folder.rsplit_once('/').map_or("", |(up, _)| up)
 }
@@ -1045,6 +1077,21 @@ mod tests {
         assert_eq!(pass(&[Kind::Model].into(), "assets/models", ""), ["land.glb", "crate.glb"]);
         assert_eq!(pass(&[Kind::Model].into(), "", "crate"), ["crate.glb"]);
         assert_eq!(pass(&all, "", "level"), ["main.scene.json"]);
+    }
+
+    #[test]
+    fn left_and_right_fold_the_folder_tree() {
+        // Left: an open folder closes, a closed or empty one goes up.
+        assert_eq!(fold_key(true, true, true, false), Fold::Close);
+        assert_eq!(fold_key(true, false, true, false), Fold::Up);
+        assert_eq!(fold_key(true, true, false, false), Fold::Up);
+        // Right: a closed folder with folders opens, else nothing.
+        assert_eq!(fold_key(false, false, true, false), Fold::Open);
+        assert_eq!(fold_key(false, true, true, false), Fold::Nothing);
+        assert_eq!(fold_key(false, false, false, false), Fold::Nothing);
+        // All content stays as it is.
+        assert_eq!(fold_key(true, true, true, true), Fold::Nothing);
+        assert_eq!(fold_key(false, false, true, true), Fold::Nothing);
     }
 
     #[test]

@@ -21,7 +21,7 @@ use bhippi_protocol::{
 use serde_json::{Value, json};
 
 use crate::input::{self, InputState};
-use crate::live::{FIRST_ROWS, LiveChat};
+use crate::live::{FIRST_ROWS, FIRST_TURNS, LiveChat, MORE_TURNS};
 use crate::picker::{self, Pick};
 use crate::server::Shared;
 use crate::viewport::{ViewInput, Watch as Viewing};
@@ -243,7 +243,7 @@ impl Link {
         {
             if live.is_stale() {
                 let (tap, partial) = shared.taps_of(&live.id);
-                if let Some(log) = shared.host.log(&live.id) {
+                if let Some(log) = shared.host.log(&live.id, live.turns()) {
                     live.reload(log, partial, tap);
                 }
             } else if w.head_stale
@@ -322,8 +322,8 @@ impl Link {
         let w = &mut *watch;
         if w.live.as_ref().is_none_or(|l| l.id != id || l.is_stale()) {
             let (tap, partial) = shared.taps_of(id);
-            let Some(log) = shared.host.log(id) else { return false };
-            w.live = Some(LiveChat::new(id, log, partial, tap, FIRST_ROWS));
+            let Some(log) = shared.host.log(id, FIRST_TURNS) else { return false };
+            w.live = Some(LiveChat::new(id, log, partial, tap, FIRST_ROWS, FIRST_TURNS));
         } else if let Some(live) = &mut w.live
             && let Some(head) = shared.host.head(id)
         {
@@ -346,6 +346,23 @@ impl Link {
                 self.send(patch);
             }
         }
+    }
+
+    /// Shows earlier rows, reading further back in the store when the
+    /// rows read so far are all on screen.
+    fn older(&self, id: &str, shared: &Shared) {
+        let mut watch = self.watch();
+        let Some(live) = watch.live.as_mut().filter(|l| l.id == id) else { return };
+        if live.needs_earlier() {
+            live.read_further(MORE_TURNS);
+            let (tap, partial) = shared.taps_of(id);
+            if let Some(log) = shared.host.log(id, live.turns()) {
+                live.reload(log, partial, tap);
+            }
+        }
+        live.older();
+        let patch = live.patch().unwrap_or_else(|| live.head_patch());
+        self.send(patch);
     }
 
     fn speak_after(&self, chat: &str, wav: bool) {
@@ -485,12 +502,16 @@ impl Session {
             "project" => {
                 let list = List::Project(str_field(msg, "id").to_string());
                 if !self.link.show_list(list, &self.shared) {
-                    self.error("That project is gone.");
+                    let id = str_field(msg, "id");
+                    self.reply(
+                        json!({"t":"error","msg":"That project is gone.","of":"project","id":id}),
+                    );
                 }
             }
             "chat" => {
-                if !self.link.show_chat(str_field(msg, "id"), &self.shared) {
-                    self.error("That chat is gone.");
+                let id = str_field(msg, "id");
+                if !self.link.show_chat(id, &self.shared) {
+                    self.reply(json!({"t":"error","msg":"That chat is gone.","of":"chat","id":id}));
                 }
             }
             // A screen without a list or chat (the trackpad, the viewport).
@@ -510,7 +531,7 @@ impl Session {
                     self.shared.nudge();
                 }
             }
-            "older" => self.link.change_chat(str_field(msg, "chat"), LiveChat::older),
+            "older" => self.link.older(str_field(msg, "chat"), &self.shared),
             "unfold" => {
                 let on = msg.get("on").and_then(Value::as_bool).unwrap_or(true);
                 let key = str_field(msg, "key");

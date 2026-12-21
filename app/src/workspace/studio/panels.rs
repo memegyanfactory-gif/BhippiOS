@@ -15,7 +15,7 @@ pub(super) const SIDE: Span = Span { least: 200., most: 420., usual: 248. };
 const SIDE_EDGE: Edge = Edge("edge-studio");
 const BAR: f32 = 40.;
 /// Below the picture's last line: the facts and the views' names.
-const LOW: f32 = 38.;
+pub(super) const LOW: f32 = 38.;
 
 impl StudioView {
     fn wide(&self) -> bool {
@@ -386,17 +386,57 @@ impl StudioView {
     }
 
     fn rig_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let bones = self.model.as_ref().map_or(&[][..], |m| m.mesh().rig.bones());
+        let rig = self.model.as_ref().map(|m| &m.mesh().rig);
+        let bones = rig.map_or(&[][..], |r| r.bones());
+        let setup = rig.map(|r| r.setup());
+        // The IK chain ending at the chosen bone, if any.
+        let chain = setup.and_then(|s| s.chains.iter().find(|c| c.tip == self.bone_index));
+        let pressed = |id: &str| match id {
+            "rig-start" => self.joint_start.is_some(),
+            "rig-ik" => chain.is_some_and(|c| c.ik),
+            _ => false,
+        };
         let btn = |id: &'static str, glyph, tip: &'static str| {
-            button(id, glyph, id == "rig-start" && self.joint_start.is_some(), theme)
+            button(id, glyph, pressed(id), theme)
                 .tooltip(tooltip(tip))
                 .on_click(cx.listener(move |this, _, _, cx| this.rig_action(id, cx)))
         };
+        let fact = |name: &'static str, value: usize| {
+            div()
+                .flex_1()
+                .flex()
+                .justify_between()
+                .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(name))
+                .child(
+                    div().text_size(px(TEXT_META)).text_color(theme.text).child(value.to_string()),
+                )
+        };
+        let counts =
+            setup.map_or([0; 3], |s| [s.chains.len(), s.constraints.len(), s.shapes.len()]);
         let label = |text: &'static str| {
             div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(text)
         };
         let name = bones.get(self.bone_index).map_or("New skeleton", |b| b.name.as_str());
-        card(theme)
+        let tab = self.rig_tab;
+        let tabs = [
+            (Icon::Bone, "Skeleton: add, move, name, mirror and remove bones"),
+            (Icon::Bucket, "Vertex weights: bind and paint"),
+            (Icon::IkChain, "Pose: drag bones in the view, IK, constraints"),
+            (Icon::Layers, "Shape keys"),
+        ];
+        let mut bar = row().gap(px(2.));
+        for (k, (glyph, tip)) in tabs.into_iter().enumerate() {
+            bar = bar.child(
+                button(("rig-tab", k), glyph, tab == k, theme).tooltip(tooltip(tip)).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.rig_tab = k;
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        let rule = || div().h(px(1.)).bg(theme.border);
+        let mut panel = card(theme)
             .w(px(202.))
             .flex()
             .flex_col()
@@ -404,7 +444,11 @@ impl StudioView {
             .p(px(SPACE_SM))
             .child(
                 row()
-                    .child(btn("rig-prev", Icon::ChevronLeft, "Previous bone"))
+                    .child(btn(
+                        "rig-prev",
+                        Icon::ChevronLeft,
+                        "Previous bone (or click a bone in the view)",
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -416,84 +460,326 @@ impl StudioView {
                     )
                     .child(btn("rig-next", Icon::ChevronRight, "Next bone")),
             )
-            .child(
+            .child(bar)
+            .child(rule());
+        panel = match tab {
+            0 => panel
+                .child(
+                    row()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(TEXT_UI))
+                                .child(self.bone_name.clone()),
+                        )
+                        .child(btn("rig-name", Icon::Pencil, "Rename the selected bone")),
+                )
+                .child(label(if self.joint_start.is_some() {
+                    "Select the end, then press +"
+                } else if bones.is_empty() {
+                    "Select a start point, or build a humanoid"
+                } else {
+                    "Joints go to the selection's center"
+                }))
+                .child(
+                    row()
+                        .child(btn(
+                            "rig-start",
+                            Icon::PickVertex,
+                            "Set start at selection center · click again to clear",
+                        ))
+                        .child(btn(
+                            "rig-add",
+                            Icon::Plus,
+                            "Add bone to selection center from start or current tip · clears weights",
+                        ))
+                        .child(btn(
+                            "rig-head",
+                            Icon::ArrowDown,
+                            "Move bone start to selection center · clears weights",
+                        ))
+                        .child(btn(
+                            "rig-tail",
+                            Icon::ArrowUp,
+                            "Move bone tip to selection center · clears weights",
+                        ))
+                        .child(btn("rig-reflect", Icon::Mirror, "Mirror bone across X · clears weights"))
+                        .child(btn(
+                            "rig-remove",
+                            Icon::Trash,
+                            "Remove this bone · children move to its parent, weights too",
+                        )),
+                )
+                .child(row().child(btn(
+                    "rig-humanoid",
+                    Icon::Humanoid,
+                    "Humanoid rig sized to the model, with arm and leg IK · needs no bones yet",
+                )).child(label("Humanoid rig"))),
+            1 => panel
+                .child(
+                    row()
+                        .child(btn(
+                            "rig-bind",
+                            Icon::SnapMagnet,
+                            "Bind automatic weights · replaces painted weights",
+                        ))
+                        .child(btn(
+                            "rig-paint",
+                            Icon::Bucket,
+                            "Add 25% influence to selected vertices, then normalize",
+                        ))
+                        .child(btn(
+                            "rig-erase",
+                            Icon::Eraser,
+                            "Subtract 25% influence from selected vertices, then normalize",
+                        ))
+                        .child(btn("rig-smooth", Icon::Smooth, "Smooth selected weights"))
+                        .child(btn("rig-mirror", Icon::Mirror, "Copy selected weights across X")),
+                )
+                .child(
+                    row()
+                        .child(label("0"))
+                        .children([0x2143c5, 0x467dc4, 0x83db80, 0xd98f46, 0xf63a20].map(
+                            |color| div().flex_1().h(px(5.)).rounded_sm().bg(gpui::rgb(color)),
+                        ))
+                        .child(label("1")),
+                )
+                .child(label("Colours show the chosen bone's weight")),
+            2 => panel
+                .child(label("Drag a bone to turn it; IK bones move the target"))
+                .child(
+                    row()
+                        .child(btn(
+                            "rig-ik",
+                            Icon::IkChain,
+                            if chain.is_some() {
+                                "Switch this chain between IK and FK without a jump"
+                            } else {
+                                "Add an IK chain ending at this bone (two bones if it has a parent)"
+                            },
+                        ))
+                        .child(btn(
+                            "rig-target",
+                            Icon::Target,
+                            "Move the IK target to the selection center",
+                        ))
+                        .child(btn("rig-turn", Icon::RotateObject, "Turn the bone 15° about X (FK)"))
+                        .child(btn("rig-rest", Icon::Rewind, "Put the bone back at rest"))
+                        .child(btn("rig-unchain", Icon::Trash, "Remove this bone's IK chain (keeps the pose)")),
+                )
+                .child(rule())
+                .children(self.rig_lists(2, theme, cx)),
+            _ => panel.children(self.rig_lists(3, theme, cx)),
+        };
+        panel.child(rule()).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    row()
+                        .gap(px(SPACE_MD))
+                        .child(fact("Bones", bones.len()))
+                        .child(div().w(px(1.)).h(px(10.)).bg(theme.border))
+                        .child(fact("IK chains", counts[0])),
+                )
+                .child(
+                    row()
+                        .gap(px(SPACE_MD))
+                        .child(fact("Constraints", counts[1]))
+                        .child(div().w(px(1.)).h(px(10.)).bg(theme.border))
+                        .child(fact("Shape keys", counts[2])),
+                ),
+        )
+    }
+
+    /// The constraints on the chosen bone and the model's shape keys, each
+    /// with what can be done to it (G5.2).
+    fn rig_lists(&self, tab: usize, theme: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(rig) = self.model.as_ref().map(|m| &m.mesh().rig) else { return Vec::new() };
+        let bones = rig.bones();
+
+        let label = |text: &'static str| {
+            div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(text)
+        };
+        let name_of = |i: usize| bones.get(i).map_or("?".to_string(), |b| b.name.clone());
+        let line = |text: String, muted: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .gap(px(SPACE_XS))
+                .child(div().truncate().text_size(px(TEXT_META)).text_color(theme.text).child(text))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .child(muted),
+                )
+        };
+        let mut out = Vec::new();
+        if tab == 2 && !bones.is_empty() {
+            let act = |id: &'static str, glyph, tip: &'static str| {
+                button(id, glyph, false, theme)
+                    .tooltip(tooltip(tip))
+                    .on_click(cx.listener(move |this, _, _, cx| this.rig_list_action(id, None, cx)))
+            };
+            let mut group = div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_XS))
+                .child(label("Constraints on this bone"))
+                .child(
+                    row()
+                        .child(act("con-prev", Icon::ChevronLeft, "Previous source bone"))
+                        .child(line("from".into(), name_of(self.bone_source)))
+                        .child(act("con-next", Icon::ChevronRight, "Next source bone")),
+                )
+                .child(
+                    row()
+                        .child(act("con-rotation", Icon::Copy, "Copy the source bone's rotation"))
+                        .child(act(
+                            "con-location",
+                            Icon::StandOn,
+                            "Stand on the source bone's head",
+                        ))
+                        .child(act("con-look", Icon::Eye, "Point at the source bone's head"))
+                        .child(act(
+                            "con-limit",
+                            Icon::Lock,
+                            "Limit its own rotation to ±45° on each axis",
+                        )),
+                );
+            for (k, c) in rig.setup().constraints.iter().enumerate() {
+                if c.bone != self.bone_index {
+                    continue;
+                }
+                let detail = match c.source() {
+                    Some(src) => format!("{} · {}", c.kind().replace('_', " "), name_of(src)),
+                    None => c.kind().replace('_', " "),
+                };
+                group = group.child(
+                    row().child(line(c.name.clone(), detail)).child(
+                        button(("con-remove", k), Icon::Trash, false, theme)
+                            .tooltip(tooltip("Remove this constraint"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.rig_list_action("con-remove", Some(k), cx)
+                            })),
+                    ),
+                );
+            }
+            out.push(group);
+        }
+        if tab != 3 {
+            return out;
+        }
+        let mut keys = div().flex().flex_col().gap(px(SPACE_XS)).child(
+            row().child(div().flex_1().child(label("Choose a key, then move vertices"))).child(
+                button("key-add", Icon::Plus, false, theme)
+                    .tooltip(tooltip("Add a shape key; choose it to sculpt by moving vertices"))
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.rig_list_action("key-add", None, cx)),
+                    ),
+            ),
+        );
+        for (k, key) in rig.setup().shapes.iter().enumerate() {
+            let editing = self.shape_edit.as_deref() == Some(key.name.as_str());
+            let small = |id: &'static str, glyph, on: bool, tip: &'static str| {
+                button((id, k), glyph, on, theme).tooltip(tooltip(tip)).on_click(
+                    cx.listener(move |this, _, _, cx| this.rig_list_action(id, Some(k), cx)),
+                )
+            };
+            keys = keys.child(
                 row()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(TEXT_UI))
-                            .child(self.bone_name.clone()),
-                    )
-                    .child(btn("rig-name", Icon::Pencil, "Rename the selected bone")),
-            )
-            .child(label(if self.joint_start.is_some() {
-                "Select end, then press +"
-            } else if bones.is_empty() {
-                "Select a start point"
-            } else {
-                "Skeleton"
-            }))
-            .child(
-                row()
-                    .child(btn(
-                        "rig-start",
-                        Icon::PickVertex,
-                        "Set start at selection center · click again to clear",
+                    .child(small(
+                        "key-sculpt",
+                        Icon::Pencil,
+                        editing,
+                        "Sculpt this key: vertex moves go into it",
                     ))
-                    .child(btn(
-                        "rig-add",
-                        Icon::Plus,
-                        "Add bone to selection center from start or current tip · clears weights",
-                    ))
-                    .child(btn(
-                        "rig-head",
-                        Icon::ArrowDown,
-                        "Move bone start to selection center · clears weights",
-                    ))
-                    .child(btn(
-                        "rig-tail",
-                        Icon::ArrowUp,
-                        "Move bone tip to selection center · clears weights",
-                    ))
-                    .child(btn(
-                        "rig-reflect",
-                        Icon::Mirror,
-                        "Mirror bone across X · clears weights",
-                    )),
-            )
-            .child(div().h(px(1.)).bg(theme.border))
-            .child(label("Vertex weights"))
-            .child(
-                row()
-                    .child(btn(
-                        "rig-bind",
-                        Icon::SnapMagnet,
-                        "Bind automatic weights · replaces painted weights",
-                    ))
-                    .child(btn(
-                        "rig-paint",
-                        Icon::Bucket,
-                        "Add 25% influence to selected vertices, then normalize",
-                    ))
-                    .child(btn(
-                        "rig-erase",
-                        Icon::Eraser,
-                        "Subtract 25% influence from selected vertices, then normalize",
-                    ))
-                    .child(btn("rig-smooth", Icon::Smooth, "Smooth selected weights"))
-                    .child(btn("rig-mirror", Icon::Mirror, "Copy selected weights across X")),
-            )
-            .child(
-                row()
-                    .child(label("0"))
-                    .children(
-                        [0x2143c5, 0x467dc4, 0x83db80, 0xd98f46, 0xf63a20].map(|color| {
-                            div().flex_1().h(px(5.)).rounded_sm().bg(gpui::rgb(color))
-                        }),
-                    )
-                    .child(label("1")),
-            )
+                    .child(line(key.name.clone(), format!("{:.1}", key.value)))
+                    .child(small("key-less", Icon::ChevronLeft, false, "Less of it (−0.1)"))
+                    .child(small("key-more", Icon::ChevronRight, false, "More of it (+0.1)"))
+                    .child(small("key-remove", Icon::Trash, false, "Remove this shape key")),
+            );
+        }
+        out.push(keys);
+        out
+    }
+
+    /// The constraint and shape-key buttons.
+    fn rig_list_action(&mut self, id: &str, at: Option<usize>, cx: &mut Context<Self>) {
+        if self.editing {
+            return self.say("Waiting for the previous edit", cx);
+        }
+        let Some(rig) = self.model.as_ref().map(|m| m.mesh().rig.clone()) else { return };
+        let bones = rig.bones();
+        let setup = rig.setup();
+        let n = bones.len();
+        let i = self.bone_index;
+        let fresh = |stem: &str, taken: &dyn Fn(&str) -> bool| {
+            (1..).map(|k| format!("{stem}_{k}")).find(|c| !taken(c)).unwrap()
+        };
+        let con = |stem: &str| fresh(stem, &|c| setup.constraints.iter().any(|x| x.name == c));
+        let line = match id {
+            "con-prev" | "con-next" if n > 0 => {
+                self.bone_source =
+                    (self.bone_source + if id == "con-prev" { n - 1 } else { 1 }) % n;
+                return cx.notify();
+            }
+            "con-rotation" | "con-location" | "con-look" if self.bone_source == i => {
+                return self.say("Choose another bone as the source", cx);
+            }
+            "con-rotation" => {
+                format!("copy_rotation label={} bone={i} from={}", con("CopyRot"), self.bone_source)
+            }
+            "con-location" => {
+                format!("copy_location label={} bone={i} from={}", con("CopyLoc"), self.bone_source)
+            }
+            "con-look" => {
+                format!("look_at label={} bone={i} to={}", con("LookAt"), self.bone_source)
+            }
+            "con-limit" => format!(
+                "limit_rotation label={} bone={i} min=[-45, -45, -45] max=[45, 45, 45]",
+                con("Limit")
+            ),
+            "con-remove" => {
+                let Some(c) = at.and_then(|k| setup.constraints.get(k)) else { return };
+                format!("remove_constraint label={}", c.name)
+            }
+            "key-add" => {
+                let name = fresh("Key", &|c| setup.shapes.iter().any(|x| x.name == c));
+                self.shape_edit = Some(name.clone());
+                format!("shape_key label={name} value=1")
+            }
+            "key-sculpt" => {
+                let Some(key) = at.and_then(|k| setup.shapes.get(k)) else { return };
+                let on = self.shape_edit.as_deref() != Some(key.name.as_str());
+                self.shape_edit = on.then(|| key.name.clone());
+                if on {
+                    self.set_tool(Tool::Move, cx);
+                    self.say("Move vertices to sculpt the key; choose it again to stop", cx);
+                }
+                return cx.notify();
+            }
+            "key-less" | "key-more" => {
+                let Some(key) = at.and_then(|k| setup.shapes.get(k)) else { return };
+                let step = if id == "key-less" { -0.1 } else { 0.1 };
+                let value = ((key.value + step) * 10.).round() / 10.;
+                format!("shape_key label={} value={}", key.name, value.clamp(-10., 10.))
+            }
+            "key-remove" => {
+                let Some(key) = at.and_then(|k| setup.shapes.get(k)) else { return };
+                if self.shape_edit.as_deref() == Some(key.name.as_str()) {
+                    self.shape_edit = None;
+                }
+                format!("remove_shape_key label={}", key.name)
+            }
+            _ => return,
+        };
+        self.run_pose_lines(vec![line], cx);
     }
 
     pub(super) fn rig_action(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -509,6 +795,25 @@ impl StudioView {
         }
         if self.editing {
             return self.say("Waiting for the previous edit", cx);
+        }
+        if let Some(lines) = self.pose_lines(id, self.pivot.map(studio::modelling), cx) {
+            if lines.is_empty() {
+                return;
+            }
+            let chosen = self.chosen.clone();
+            let before = self.facts.model_steps;
+            let mode = self.mode;
+            self.dial = None;
+            return self.job(
+                move |s| s.model_edit(0, &lines, &chosen, After::Same),
+                move |this, done, _| {
+                    let Some(chosen) = done else { return };
+                    let steps = this.facts.model_steps.saturating_sub(before);
+                    this.past.push(Past { steps, chosen, mode });
+                    this.future.clear();
+                },
+                cx,
+            );
         }
         let Some(model) = &self.model else { return self.say("Add a mesh first", cx) };
         let mesh = model.mesh();
@@ -633,6 +938,118 @@ impl StudioView {
             },
             cx,
         );
+    }
+
+    /// The pose group's lines (G5.2): None when `id` is not one of its
+    /// buttons, empty when it refused (and said why).
+    fn pose_lines(
+        &mut self,
+        id: &str,
+        point: Option<[f32; 3]>,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<String>> {
+        use bhippi_game::studio::geom::rig_pose::{IDENTITY, from_euler, mul, to_euler};
+        if !matches!(
+            id,
+            "rig-humanoid"
+                | "rig-ik"
+                | "rig-target"
+                | "rig-turn"
+                | "rig-rest"
+                | "rig-remove"
+                | "rig-unchain"
+        ) {
+            return None;
+        }
+        let mesh = self.model.as_ref()?.mesh().clone();
+        let rig = &mesh.rig;
+        let bones = rig.bones();
+        let refuse = |this: &mut Self, why: &'static str, cx: &mut Context<Self>| {
+            this.say(why, cx);
+            Some(Vec::new())
+        };
+        if id == "rig-humanoid" {
+            if !bones.is_empty() {
+                return refuse(self, "The humanoid rig needs a model without bones", cx);
+            }
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for v in mesh.vertices() {
+                let p = mesh.position(v).unwrap_or_default();
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            let h = hi[2] - lo[2];
+            if h.is_nan() || h <= 1e-4 {
+                return refuse(self, "Add a body first", cx);
+            }
+            let joints = humanoid_joints(lo[2], h, hi[0].max(-lo[0]), (lo[1] + hi[1]) / 2.);
+            let flat: Vec<String> = joints.iter().flatten().map(|x| x.to_string()).collect();
+            return Some(vec![format!("humanoid joints=[{}]", flat.join(", "))]);
+        }
+        let i = self.bone_index;
+        let Some(b) = bones.get(i) else { return refuse(self, "Add a bone first", cx) };
+        let setup = rig.setup();
+        let chain = setup.chains.iter().position(|c| c.tip == i);
+        Some(match id {
+            "rig-ik" => match chain {
+                Some(k) => {
+                    vec![format!("ik_switch index={k} ik={}", u8::from(!setup.chains[k].ik))]
+                }
+                None => {
+                    let length = if b.parent.is_some() { 2 } else { 1 };
+                    let root = b.parent.map_or(b.head, |p| bones[p].head);
+                    let span = |a: [f32; 3], c: [f32; 3]| {
+                        (0..3).map(|k| (a[k] - c[k]).powi(2)).sum::<f32>().sqrt()
+                    };
+                    let reach = span(root, b.head) + span(b.head, b.tail);
+                    // Bend the way the joint already bends; straight bends back (+Y).
+                    let axis = std::array::from_fn::<f32, 3, _>(|k| b.tail[k] - root[k]);
+                    let rel = std::array::from_fn::<f32, 3, _>(|k| b.head[k] - root[k]);
+                    let along = (0..3).map(|k| rel[k] * axis[k]).sum::<f32>()
+                        / (0..3).map(|k| axis[k] * axis[k]).sum::<f32>().max(1e-12);
+                    let side: [f32; 3] = std::array::from_fn(|k| rel[k] - axis[k] * along);
+                    let l = span(side, [0.; 3]);
+                    let dir = if l > 1e-5 { side.map(|x| x / l) } else { [0., 1., 0.] };
+                    let pole: [f32; 3] = std::array::from_fn(|k| b.head[k] + dir[k] * reach);
+                    let n = setup.chains.len();
+                    vec![format!(
+                        "ik_chain index={n} label=IK_{} tip={i} length={length} target={:?} pole={pole:?}",
+                        b.name, b.tail
+                    )]
+                }
+            },
+            "rig-target" => {
+                let Some(k) = chain else {
+                    return refuse(self, "Add an IK chain to this bone first", cx);
+                };
+                let Some(p) = point else {
+                    return refuse(self, "Select vertices for the target", cx);
+                };
+                vec![format!("ik_target index={k} target={p:?}")]
+            }
+            "rig-turn" => {
+                let now = setup.local.get(i).copied().unwrap_or(IDENTITY);
+                let turned = mul(from_euler([15., 0., 0.]), now);
+                let e = to_euler(turned).map(|x| (x * 1e3).round() / 1e3);
+                vec![format!("pose_bone index={i} rotation={e:?}")]
+            }
+            "rig-unchain" => {
+                let Some(k) = chain else {
+                    return refuse(self, "This bone ends no IK chain", cx);
+                };
+                vec![format!("remove_ik_chain index={k}")]
+            }
+            "rig-remove" => {
+                let n = bones.len();
+                if self.bone_index + 1 >= n {
+                    self.bone_index = n.saturating_sub(2);
+                }
+                vec![format!("remove_bone index={i}")]
+            }
+            _ => vec![format!("pose_bone index={i} rotation=[0.0, 0.0, 0.0]")],
+        })
     }
 
     fn adder(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
@@ -947,6 +1364,42 @@ impl StudioView {
             .child(turn("dial-less", Icon::ChevronLeft, "Less", -step, cx))
             .child(value)
             .child(turn("dial-more", Icon::ChevronRight, "More", step, cx))
+            .when_some(d.second.clone(), |r, second| {
+                // The tool's second whole number, stepped by its arrows.
+                let step2 = |id, glyph, tip: &'static str, by: f32, cx: &mut Context<Self>| {
+                    button(id, glyph, false, theme).size(px(26.)).tooltip(tooltip(tip)).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let now = this.dial.as_ref().and_then(|d| d.second.as_ref());
+                            if let Some(v) = now.map(|s| s.value.get()) {
+                                this.turn_second(v + by, cx);
+                            }
+                        }),
+                    )
+                };
+                let shown = div()
+                    .h(px(26.))
+                    .min_w(px(36.))
+                    .px(px(SPACE_SM))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(RADIUS_SM))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.bg)
+                    .text_size(px(TEXT_UI))
+                    .child(format!("{:.0}", second.value.get()));
+                r.child(divider(theme))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child(second.name),
+                    )
+                    .child(step2("dial2-less", Icon::ChevronLeft, "Turn back one step", -1., cx))
+                    .child(shown)
+                    .child(step2("dial2-more", Icon::ChevronRight, "Turn on one step", 1., cx))
+            })
             .child(
                 button("dial-close", Icon::Close, false, theme)
                     .size(px(26.))
@@ -1169,4 +1622,35 @@ impl StudioView {
 
 fn row() -> Div {
     div().flex().items_center().gap(px(2.))
+}
+
+/// The humanoid rig's 14 joints for a body standing on `floor`, `h` tall,
+/// reaching `half` to each side of X = 0 and centred on `depth` (Y). Arms
+/// out to the side when the body is wide (a T pose), else hanging down.
+fn humanoid_joints(floor: f32, h: f32, half: f32, depth: f32) -> [[f32; 3]; 14] {
+    let at = |x: f32, y: f32, z: f32| [x * h, depth + y * h, floor + z * h];
+    let mut j = [
+        at(0., 0., 0.53),
+        at(0., 0., 0.62),
+        at(0., 0., 0.74),
+        at(0., 0., 0.84),
+        at(0., 0., 0.88),
+        at(0., 0., 1.0),
+        at(0.1, 0., 0.82),
+        at(0.13, 0.01, 0.63),
+        at(0.15, 0., 0.47),
+        at(0.16, 0., 0.4),
+        at(0.06, 0., 0.5),
+        at(0.06, -0.01, 0.28),
+        at(0.06, 0., 0.04),
+        at(0.06, -0.08, 0.),
+    ];
+    if half > 0.35 * h {
+        let (s, end) = (0.1 * h, 0.95 * half);
+        for (k, f) in [(7, 0.5), (8, 0.85), (9, 1.)] {
+            j[k] =
+                [s + (end - s) * f, depth + if k == 7 { 0.01 * h } else { 0. }, floor + 0.82 * h];
+        }
+    }
+    j
 }

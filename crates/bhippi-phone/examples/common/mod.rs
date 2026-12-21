@@ -603,3 +603,20 @@ pub fn core(
 ) -> std::io::Result<(Core, async_channel::Receiver<bhippi_core::CoreUpdate>)> {
     Core::new(store.clone(), adapters())
 }
+
+/// The desktop's rich demo chat (every kind of markdown, then live tasks),
+/// for putting the phone and the desktop side by side.
+pub fn fill_rich(store: &SharedStore, root: &std::path::Path) -> std::io::Result<String> {
+    let mut s = store.lock().unwrap();
+    let err = |e: bhippi_store::StoreError| std::io::Error::other(e.to_string());
+    let project = s.add_project(&root.join("Rendering").to_string_lossy()).map_err(err)?;
+    let chat = s.create_chat(&project.id, "claude").map_err(err)?;
+    s.rename_chat(&chat.id, "Export drops the last row").map_err(err)?;
+    let events: Vec<AgentEvent> = bhippi_ui::chat_view::rich_turns(bhippi_protocol::now_ms())
+        .into_iter()
+        .map(|(event, _)| event)
+        .collect();
+    s.append_events(&chat.id, &events).map_err(err)?;
+    s.set_chat_status(&chat.id, ChatStatus::Running).map_err(err)?;
+    Ok(chat.id)
+}

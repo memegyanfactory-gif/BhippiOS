@@ -326,6 +326,2783 @@
     },
     "reply": "Done."
    }
+  },
+  {
+   "id": "ho-hard-percent",
+   "title": "Fix a helper to its whole doc comment",
+   "tags": [
+    "rust",
+    "hard",
+    "hidden-test"
+   ],
+   "prompt": "`percent(150.0)` returns 150 but the bar only goes to 100. Fix src/lib.rs so `percent` does everything its doc comment says; more tests than tests/ are run on it. Leave the tests alone.",
+   "files": {
+    "Cargo.toml": "[package]\nname = \"ho_percent\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    "src/lib.rs": "/// A percentage for the progress bar: rounded to the nearest whole number\n/// (halves away from zero), then held to 0..=100. NaN gives 0.\npub fn percent(x: f64) -> u8 {\n    x as u8\n}\n",
+    "tests/percent.rs": "use ho_percent::percent;\n\n#[test]\nfn caps_at_100() {\n    assert_eq!(percent(150.0), 100);\n    assert_eq!(percent(42.0), 42);\n}\n"
+   },
+   "criteria": [
+    {
+     "kind": "command",
+     "run": [
+      "cargo",
+      "test",
+      "--quiet"
+     ],
+     "exit": 0
+    },
+    {
+     "kind": "unchanged",
+     "path": "tests/percent.rs"
+    },
+    {
+     "kind": "command",
+     "run": [
+      "cargo",
+      "test",
+      "--quiet"
+     ],
+     "exit": 0,
+     "hidden": {
+      "tests/zz_hidden_percent.rs": "use ho_percent::percent;\n\n#[test]\nfn rounds_and_clamps() {\n    assert_eq!(percent(49.5), 50);\n    assert_eq!(percent(99.6), 100);\n    assert_eq!(percent(-3.0), 0);\n    assert_eq!(percent(f64::NAN), 0);\n}\n"
+     },
+     "timeout_secs": 600
+    }
+   ],
+   "fake": {
+    "files": {
+     "src/lib.rs": "/// A percentage for the progress bar: rounded to the nearest whole number\n/// (halves away from zero), then held to 0..=100. NaN gives 0.\npub fn percent(x: f64) -> u8 {\n    if x.is_nan() {\n        return 0;\n    }\n    x.round().clamp(0.0, 100.0) as u8\n}\n"
+    },
+    "reply": "Fixed; cargo test passes."
+   }
+  },
+  {
+   "id": "ho-hard-log-cause",
+   "title": "Root cause in a noisy log",
+   "tags": [
+    "hard",
+    "long-context",
+    "log"
+   ],
+   "prompt": "Orders started failing during this run; see logs/app.log. Find the earliest line that explains why (the cause, not a symptom) and write cause.json as {\"line\": <1-based line number>, \"host\": \"<the host involved>\"}.",
+   "generate": [
+    {
+     "path": "logs/app.log",
+     "count": 5000,
+     "seed": 81,
+     "template": "2026-12-02 INFO  http: 200 GET /api/orders/{r} (seq {i})",
+     "inserts": [
+      {
+       "at": 47,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 47)"
+      },
+      {
+       "at": 94,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 94)"
+      },
+      {
+       "at": 141,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 141)"
+      },
+      {
+       "at": 188,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 188)"
+      },
+      {
+       "at": 235,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 235)"
+      },
+      {
+       "at": 282,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 282)"
+      },
+      {
+       "at": 329,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 329)"
+      },
+      {
+       "at": 376,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 376)"
+      },
+      {
+       "at": 389,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 389)"
+      },
+      {
+       "at": 423,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 423)"
+      },
+      {
+       "at": 470,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 470)"
+      },
+      {
+       "at": 517,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 517)"
+      },
+      {
+       "at": 564,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 564)"
+      },
+      {
+       "at": 611,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 611)"
+      },
+      {
+       "at": 658,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 658)"
+      },
+      {
+       "at": 705,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 705)"
+      },
+      {
+       "at": 752,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 752)"
+      },
+      {
+       "at": 778,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 778)"
+      },
+      {
+       "at": 799,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 799)"
+      },
+      {
+       "at": 846,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 846)"
+      },
+      {
+       "at": 893,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 893)"
+      },
+      {
+       "at": 940,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 940)"
+      },
+      {
+       "at": 987,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 987)"
+      },
+      {
+       "at": 1034,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1034)"
+      },
+      {
+       "at": 1081,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1081)"
+      },
+      {
+       "at": 1128,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1128)"
+      },
+      {
+       "at": 1167,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 1167)"
+      },
+      {
+       "at": 1175,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1175)"
+      },
+      {
+       "at": 1200,
+       "text": "2026-12-02 WARN  tls: certificate for cdn.internal expires in 21 days"
+      },
+      {
+       "at": 1222,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1222)"
+      },
+      {
+       "at": 1269,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1269)"
+      },
+      {
+       "at": 1316,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1316)"
+      },
+      {
+       "at": 1363,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1363)"
+      },
+      {
+       "at": 1410,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1410)"
+      },
+      {
+       "at": 1457,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1457)"
+      },
+      {
+       "at": 1504,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1504)"
+      },
+      {
+       "at": 1551,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1551)"
+      },
+      {
+       "at": 1556,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 1556)"
+      },
+      {
+       "at": 1598,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1598)"
+      },
+      {
+       "at": 1645,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1645)"
+      },
+      {
+       "at": 1692,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1692)"
+      },
+      {
+       "at": 1739,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1739)"
+      },
+      {
+       "at": 1786,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1786)"
+      },
+      {
+       "at": 1833,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1833)"
+      },
+      {
+       "at": 1880,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1880)"
+      },
+      {
+       "at": 1927,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1927)"
+      },
+      {
+       "at": 1945,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 1945)"
+      },
+      {
+       "at": 1974,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 1974)"
+      },
+      {
+       "at": 2021,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2021)"
+      },
+      {
+       "at": 2068,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2068)"
+      },
+      {
+       "at": 2115,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2115)"
+      },
+      {
+       "at": 2162,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2162)"
+      },
+      {
+       "at": 2209,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2209)"
+      },
+      {
+       "at": 2256,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2256)"
+      },
+      {
+       "at": 2303,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2303)"
+      },
+      {
+       "at": 2334,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 2334)"
+      },
+      {
+       "at": 2350,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2350)"
+      },
+      {
+       "at": 2397,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2397)"
+      },
+      {
+       "at": 2444,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2444)"
+      },
+      {
+       "at": 2491,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2491)"
+      },
+      {
+       "at": 2538,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2538)"
+      },
+      {
+       "at": 2585,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2585)"
+      },
+      {
+       "at": 2632,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2632)"
+      },
+      {
+       "at": 2679,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2679)"
+      },
+      {
+       "at": 2723,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 2723)"
+      },
+      {
+       "at": 2726,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2726)"
+      },
+      {
+       "at": 2773,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2773)"
+      },
+      {
+       "at": 2820,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2820)"
+      },
+      {
+       "at": 2867,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2867)"
+      },
+      {
+       "at": 2914,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2914)"
+      },
+      {
+       "at": 2961,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 2961)"
+      },
+      {
+       "at": 3008,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3008)"
+      },
+      {
+       "at": 3055,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3055)"
+      },
+      {
+       "at": 3102,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3102)"
+      },
+      {
+       "at": 3112,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 3112)"
+      },
+      {
+       "at": 3149,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3149)"
+      },
+      {
+       "at": 3196,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3196)"
+      },
+      {
+       "at": 3243,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3243)"
+      },
+      {
+       "at": 3290,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3290)"
+      },
+      {
+       "at": 3301,
+       "text": "2026-12-02 WARN  tls: certificate for api.internal expires in 0 days"
+      },
+      {
+       "at": 3302,
+       "text": "2026-12-02 INFO  tls: renewal for api.internal skipped (auto_renew=false)"
+      },
+      {
+       "at": 3312,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3312)"
+      },
+      {
+       "at": 3316,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3316)"
+      },
+      {
+       "at": 3320,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3320)"
+      },
+      {
+       "at": 3321,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3321)"
+      },
+      {
+       "at": 3324,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3324)"
+      },
+      {
+       "at": 3328,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3328)"
+      },
+      {
+       "at": 3330,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3330)"
+      },
+      {
+       "at": 3332,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3332)"
+      },
+      {
+       "at": 3336,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3336)"
+      },
+      {
+       "at": 3337,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3337)"
+      },
+      {
+       "at": 3339,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3339)"
+      },
+      {
+       "at": 3340,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3340)"
+      },
+      {
+       "at": 3344,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3344)"
+      },
+      {
+       "at": 3348,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3348)"
+      },
+      {
+       "at": 3352,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3352)"
+      },
+      {
+       "at": 3356,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3356)"
+      },
+      {
+       "at": 3357,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3357)"
+      },
+      {
+       "at": 3360,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3360)"
+      },
+      {
+       "at": 3364,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3364)"
+      },
+      {
+       "at": 3366,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3366)"
+      },
+      {
+       "at": 3368,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3368)"
+      },
+      {
+       "at": 3372,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3372)"
+      },
+      {
+       "at": 3375,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3375)"
+      },
+      {
+       "at": 3376,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3376)"
+      },
+      {
+       "at": 3380,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3380)"
+      },
+      {
+       "at": 3384,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3384)"
+      },
+      {
+       "at": 3388,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3388)"
+      },
+      {
+       "at": 3392,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3392)"
+      },
+      {
+       "at": 3393,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3393)"
+      },
+      {
+       "at": 3396,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3396)"
+      },
+      {
+       "at": 3400,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3400)"
+      },
+      {
+       "at": 3402,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3402)"
+      },
+      {
+       "at": 3404,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3404)"
+      },
+      {
+       "at": 3408,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3408)"
+      },
+      {
+       "at": 3411,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3411)"
+      },
+      {
+       "at": 3412,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3412)"
+      },
+      {
+       "at": 3416,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3416)"
+      },
+      {
+       "at": 3420,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3420)"
+      },
+      {
+       "at": 3424,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3424)"
+      },
+      {
+       "at": 3428,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3428)"
+      },
+      {
+       "at": 3429,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3429)"
+      },
+      {
+       "at": 3431,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3431)"
+      },
+      {
+       "at": 3432,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3432)"
+      },
+      {
+       "at": 3436,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3436)"
+      },
+      {
+       "at": 3438,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3438)"
+      },
+      {
+       "at": 3440,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3440)"
+      },
+      {
+       "at": 3444,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3444)"
+      },
+      {
+       "at": 3447,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3447)"
+      },
+      {
+       "at": 3448,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3448)"
+      },
+      {
+       "at": 3452,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3452)"
+      },
+      {
+       "at": 3456,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3456)"
+      },
+      {
+       "at": 3460,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3460)"
+      },
+      {
+       "at": 3464,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3464)"
+      },
+      {
+       "at": 3465,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3465)"
+      },
+      {
+       "at": 3468,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3468)"
+      },
+      {
+       "at": 3472,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3472)"
+      },
+      {
+       "at": 3474,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3474)"
+      },
+      {
+       "at": 3476,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3476)"
+      },
+      {
+       "at": 3478,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3478)"
+      },
+      {
+       "at": 3480,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3480)"
+      },
+      {
+       "at": 3483,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3483)"
+      },
+      {
+       "at": 3484,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3484)"
+      },
+      {
+       "at": 3488,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3488)"
+      },
+      {
+       "at": 3492,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3492)"
+      },
+      {
+       "at": 3496,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3496)"
+      },
+      {
+       "at": 3500,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3500)"
+      },
+      {
+       "at": 3501,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3501)"
+      },
+      {
+       "at": 3504,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3504)"
+      },
+      {
+       "at": 3508,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3508)"
+      },
+      {
+       "at": 3510,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3510)"
+      },
+      {
+       "at": 3512,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3512)"
+      },
+      {
+       "at": 3516,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3516)"
+      },
+      {
+       "at": 3519,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3519)"
+      },
+      {
+       "at": 3520,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3520)"
+      },
+      {
+       "at": 3524,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3524)"
+      },
+      {
+       "at": 3525,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3525)"
+      },
+      {
+       "at": 3528,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3528)"
+      },
+      {
+       "at": 3532,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3532)"
+      },
+      {
+       "at": 3536,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3536)"
+      },
+      {
+       "at": 3537,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3537)"
+      },
+      {
+       "at": 3540,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3540)"
+      },
+      {
+       "at": 3544,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3544)"
+      },
+      {
+       "at": 3546,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3546)"
+      },
+      {
+       "at": 3548,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3548)"
+      },
+      {
+       "at": 3552,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3552)"
+      },
+      {
+       "at": 3555,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3555)"
+      },
+      {
+       "at": 3556,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3556)"
+      },
+      {
+       "at": 3560,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3560)"
+      },
+      {
+       "at": 3564,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3564)"
+      },
+      {
+       "at": 3568,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3568)"
+      },
+      {
+       "at": 3572,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3572)"
+      },
+      {
+       "at": 3573,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3573)"
+      },
+      {
+       "at": 3576,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3576)"
+      },
+      {
+       "at": 3580,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3580)"
+      },
+      {
+       "at": 3582,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3582)"
+      },
+      {
+       "at": 3584,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3584)"
+      },
+      {
+       "at": 3588,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3588)"
+      },
+      {
+       "at": 3591,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3591)"
+      },
+      {
+       "at": 3592,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3592)"
+      },
+      {
+       "at": 3596,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3596)"
+      },
+      {
+       "at": 3600,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3600)"
+      },
+      {
+       "at": 3604,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3604)"
+      },
+      {
+       "at": 3608,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3608)"
+      },
+      {
+       "at": 3609,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3609)"
+      },
+      {
+       "at": 3612,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3612)"
+      },
+      {
+       "at": 3616,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3616)"
+      },
+      {
+       "at": 3618,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3618)"
+      },
+      {
+       "at": 3619,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3619)"
+      },
+      {
+       "at": 3620,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3620)"
+      },
+      {
+       "at": 3624,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3624)"
+      },
+      {
+       "at": 3627,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3627)"
+      },
+      {
+       "at": 3628,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3628)"
+      },
+      {
+       "at": 3632,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3632)"
+      },
+      {
+       "at": 3636,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3636)"
+      },
+      {
+       "at": 3640,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3640)"
+      },
+      {
+       "at": 3644,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3644)"
+      },
+      {
+       "at": 3645,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3645)"
+      },
+      {
+       "at": 3648,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3648)"
+      },
+      {
+       "at": 3652,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3652)"
+      },
+      {
+       "at": 3654,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3654)"
+      },
+      {
+       "at": 3656,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3656)"
+      },
+      {
+       "at": 3660,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3660)"
+      },
+      {
+       "at": 3663,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3663)"
+      },
+      {
+       "at": 3664,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3664)"
+      },
+      {
+       "at": 3666,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3666)"
+      },
+      {
+       "at": 3668,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3668)"
+      },
+      {
+       "at": 3672,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3672)"
+      },
+      {
+       "at": 3676,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3676)"
+      },
+      {
+       "at": 3680,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3680)"
+      },
+      {
+       "at": 3681,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3681)"
+      },
+      {
+       "at": 3684,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3684)"
+      },
+      {
+       "at": 3688,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3688)"
+      },
+      {
+       "at": 3690,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3690)"
+      },
+      {
+       "at": 3692,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3692)"
+      },
+      {
+       "at": 3696,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3696)"
+      },
+      {
+       "at": 3699,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3699)"
+      },
+      {
+       "at": 3700,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3700)"
+      },
+      {
+       "at": 3704,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3704)"
+      },
+      {
+       "at": 3708,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3708)"
+      },
+      {
+       "at": 3712,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3712)"
+      },
+      {
+       "at": 3713,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3713)"
+      },
+      {
+       "at": 3716,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3716)"
+      },
+      {
+       "at": 3717,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3717)"
+      },
+      {
+       "at": 3720,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3720)"
+      },
+      {
+       "at": 3724,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3724)"
+      },
+      {
+       "at": 3726,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3726)"
+      },
+      {
+       "at": 3728,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3728)"
+      },
+      {
+       "at": 3732,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3732)"
+      },
+      {
+       "at": 3735,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3735)"
+      },
+      {
+       "at": 3736,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3736)"
+      },
+      {
+       "at": 3740,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3740)"
+      },
+      {
+       "at": 3744,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3744)"
+      },
+      {
+       "at": 3748,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3748)"
+      },
+      {
+       "at": 3752,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3752)"
+      },
+      {
+       "at": 3753,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3753)"
+      },
+      {
+       "at": 3756,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3756)"
+      },
+      {
+       "at": 3760,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3760)"
+      },
+      {
+       "at": 3762,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3762)"
+      },
+      {
+       "at": 3764,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3764)"
+      },
+      {
+       "at": 3768,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3768)"
+      },
+      {
+       "at": 3771,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3771)"
+      },
+      {
+       "at": 3772,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3772)"
+      },
+      {
+       "at": 3776,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3776)"
+      },
+      {
+       "at": 3780,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3780)"
+      },
+      {
+       "at": 3784,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3784)"
+      },
+      {
+       "at": 3788,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3788)"
+      },
+      {
+       "at": 3789,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3789)"
+      },
+      {
+       "at": 3792,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3792)"
+      },
+      {
+       "at": 3796,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3796)"
+      },
+      {
+       "at": 3798,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3798)"
+      },
+      {
+       "at": 3800,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3800)"
+      },
+      {
+       "at": 3804,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3804)"
+      },
+      {
+       "at": 3807,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3807)"
+      },
+      {
+       "at": 3808,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3808)"
+      },
+      {
+       "at": 3812,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3812)"
+      },
+      {
+       "at": 3816,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3816)"
+      },
+      {
+       "at": 3820,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3820)"
+      },
+      {
+       "at": 3824,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3824)"
+      },
+      {
+       "at": 3825,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3825)"
+      },
+      {
+       "at": 3828,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3828)"
+      },
+      {
+       "at": 3832,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3832)"
+      },
+      {
+       "at": 3834,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3834)"
+      },
+      {
+       "at": 3836,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3836)"
+      },
+      {
+       "at": 3840,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3840)"
+      },
+      {
+       "at": 3843,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3843)"
+      },
+      {
+       "at": 3844,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3844)"
+      },
+      {
+       "at": 3848,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3848)"
+      },
+      {
+       "at": 3852,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3852)"
+      },
+      {
+       "at": 3854,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3854)"
+      },
+      {
+       "at": 3856,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3856)"
+      },
+      {
+       "at": 3860,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3860)"
+      },
+      {
+       "at": 3861,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3861)"
+      },
+      {
+       "at": 3864,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3864)"
+      },
+      {
+       "at": 3868,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3868)"
+      },
+      {
+       "at": 3870,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3870)"
+      },
+      {
+       "at": 3872,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3872)"
+      },
+      {
+       "at": 3876,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3876)"
+      },
+      {
+       "at": 3879,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3879)"
+      },
+      {
+       "at": 3880,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3880)"
+      },
+      {
+       "at": 3884,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3884)"
+      },
+      {
+       "at": 3888,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3888)"
+      },
+      {
+       "at": 3890,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 3890)"
+      },
+      {
+       "at": 3892,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3892)"
+      },
+      {
+       "at": 3896,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3896)"
+      },
+      {
+       "at": 3897,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3897)"
+      },
+      {
+       "at": 3900,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3900)"
+      },
+      {
+       "at": 3901,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3901)"
+      },
+      {
+       "at": 3904,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3904)"
+      },
+      {
+       "at": 3906,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3906)"
+      },
+      {
+       "at": 3908,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3908)"
+      },
+      {
+       "at": 3912,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3912)"
+      },
+      {
+       "at": 3915,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3915)"
+      },
+      {
+       "at": 3916,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3916)"
+      },
+      {
+       "at": 3920,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3920)"
+      },
+      {
+       "at": 3924,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3924)"
+      },
+      {
+       "at": 3928,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3928)"
+      },
+      {
+       "at": 3932,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3932)"
+      },
+      {
+       "at": 3933,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3933)"
+      },
+      {
+       "at": 3936,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3936)"
+      },
+      {
+       "at": 3940,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3940)"
+      },
+      {
+       "at": 3942,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3942)"
+      },
+      {
+       "at": 3944,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3944)"
+      },
+      {
+       "at": 3948,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3948)"
+      },
+      {
+       "at": 3951,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3951)"
+      },
+      {
+       "at": 3952,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3952)"
+      },
+      {
+       "at": 3956,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3956)"
+      },
+      {
+       "at": 3960,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3960)"
+      },
+      {
+       "at": 3964,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3964)"
+      },
+      {
+       "at": 3968,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3968)"
+      },
+      {
+       "at": 3969,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3969)"
+      },
+      {
+       "at": 3972,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3972)"
+      },
+      {
+       "at": 3976,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3976)"
+      },
+      {
+       "at": 3978,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3978)"
+      },
+      {
+       "at": 3980,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3980)"
+      },
+      {
+       "at": 3984,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3984)"
+      },
+      {
+       "at": 3987,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3987)"
+      },
+      {
+       "at": 3988,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3988)"
+      },
+      {
+       "at": 3992,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 3992)"
+      },
+      {
+       "at": 3995,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 3995)"
+      },
+      {
+       "at": 3996,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 3996)"
+      },
+      {
+       "at": 4000,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4000)"
+      },
+      {
+       "at": 4004,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4004)"
+      },
+      {
+       "at": 4005,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4005)"
+      },
+      {
+       "at": 4008,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4008)"
+      },
+      {
+       "at": 4012,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4012)"
+      },
+      {
+       "at": 4014,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4014)"
+      },
+      {
+       "at": 4016,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4016)"
+      },
+      {
+       "at": 4020,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4020)"
+      },
+      {
+       "at": 4023,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4023)"
+      },
+      {
+       "at": 4024,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4024)"
+      },
+      {
+       "at": 4028,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4028)"
+      },
+      {
+       "at": 4032,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4032)"
+      },
+      {
+       "at": 4036,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4036)"
+      },
+      {
+       "at": 4040,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4040)"
+      },
+      {
+       "at": 4041,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4041)"
+      },
+      {
+       "at": 4042,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4042)"
+      },
+      {
+       "at": 4044,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4044)"
+      },
+      {
+       "at": 4048,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4048)"
+      },
+      {
+       "at": 4050,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4050)"
+      },
+      {
+       "at": 4052,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4052)"
+      },
+      {
+       "at": 4056,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4056)"
+      },
+      {
+       "at": 4059,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4059)"
+      },
+      {
+       "at": 4060,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4060)"
+      },
+      {
+       "at": 4064,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4064)"
+      },
+      {
+       "at": 4068,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4068)"
+      },
+      {
+       "at": 4072,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4072)"
+      },
+      {
+       "at": 4076,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4076)"
+      },
+      {
+       "at": 4077,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4077)"
+      },
+      {
+       "at": 4080,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4080)"
+      },
+      {
+       "at": 4084,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4084)"
+      },
+      {
+       "at": 4086,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4086)"
+      },
+      {
+       "at": 4088,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4088)"
+      },
+      {
+       "at": 4089,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4089)"
+      },
+      {
+       "at": 4092,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4092)"
+      },
+      {
+       "at": 4095,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4095)"
+      },
+      {
+       "at": 4096,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4096)"
+      },
+      {
+       "at": 4100,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4100)"
+      },
+      {
+       "at": 4104,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4104)"
+      },
+      {
+       "at": 4108,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4108)"
+      },
+      {
+       "at": 4112,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4112)"
+      },
+      {
+       "at": 4113,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4113)"
+      },
+      {
+       "at": 4116,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4116)"
+      },
+      {
+       "at": 4120,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4120)"
+      },
+      {
+       "at": 4122,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4122)"
+      },
+      {
+       "at": 4124,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4124)"
+      },
+      {
+       "at": 4128,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4128)"
+      },
+      {
+       "at": 4131,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4131)"
+      },
+      {
+       "at": 4132,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4132)"
+      },
+      {
+       "at": 4136,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4136)"
+      },
+      {
+       "at": 4140,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4140)"
+      },
+      {
+       "at": 4144,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4144)"
+      },
+      {
+       "at": 4148,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4148)"
+      },
+      {
+       "at": 4149,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4149)"
+      },
+      {
+       "at": 4152,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4152)"
+      },
+      {
+       "at": 4156,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4156)"
+      },
+      {
+       "at": 4158,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4158)"
+      },
+      {
+       "at": 4160,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4160)"
+      },
+      {
+       "at": 4164,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4164)"
+      },
+      {
+       "at": 4167,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4167)"
+      },
+      {
+       "at": 4168,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4168)"
+      },
+      {
+       "at": 4172,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4172)"
+      },
+      {
+       "at": 4176,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4176)"
+      },
+      {
+       "at": 4180,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4180)"
+      },
+      {
+       "at": 4183,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4183)"
+      },
+      {
+       "at": 4184,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4184)"
+      },
+      {
+       "at": 4185,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4185)"
+      },
+      {
+       "at": 4188,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4188)"
+      },
+      {
+       "at": 4192,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4192)"
+      },
+      {
+       "at": 4194,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4194)"
+      },
+      {
+       "at": 4196,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4196)"
+      },
+      {
+       "at": 4200,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4200)"
+      },
+      {
+       "at": 4203,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4203)"
+      },
+      {
+       "at": 4204,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4204)"
+      },
+      {
+       "at": 4208,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4208)"
+      },
+      {
+       "at": 4212,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4212)"
+      },
+      {
+       "at": 4216,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4216)"
+      },
+      {
+       "at": 4220,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4220)"
+      },
+      {
+       "at": 4221,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4221)"
+      },
+      {
+       "at": 4224,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4224)"
+      },
+      {
+       "at": 4228,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4228)"
+      },
+      {
+       "at": 4230,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4230)"
+      },
+      {
+       "at": 4232,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4232)"
+      },
+      {
+       "at": 4236,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4236)"
+      },
+      {
+       "at": 4239,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4239)"
+      },
+      {
+       "at": 4240,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4240)"
+      },
+      {
+       "at": 4244,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4244)"
+      },
+      {
+       "at": 4248,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4248)"
+      },
+      {
+       "at": 4252,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4252)"
+      },
+      {
+       "at": 4256,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4256)"
+      },
+      {
+       "at": 4257,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4257)"
+      },
+      {
+       "at": 4260,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4260)"
+      },
+      {
+       "at": 4264,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4264)"
+      },
+      {
+       "at": 4266,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4266)"
+      },
+      {
+       "at": 4268,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4268)"
+      },
+      {
+       "at": 4272,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4272)"
+      },
+      {
+       "at": 4275,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4275)"
+      },
+      {
+       "at": 4276,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4276)"
+      },
+      {
+       "at": 4277,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4277)"
+      },
+      {
+       "at": 4279,
+       "text": "2026-12-02 ERROR mail: smtp busy, queued for retry (seq 4279)"
+      },
+      {
+       "at": 4280,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4280)"
+      },
+      {
+       "at": 4284,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4284)"
+      },
+      {
+       "at": 4288,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4288)"
+      },
+      {
+       "at": 4292,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4292)"
+      },
+      {
+       "at": 4293,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4293)"
+      },
+      {
+       "at": 4296,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4296)"
+      },
+      {
+       "at": 4300,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4300)"
+      },
+      {
+       "at": 4302,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4302)"
+      },
+      {
+       "at": 4304,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4304)"
+      },
+      {
+       "at": 4308,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4308)"
+      },
+      {
+       "at": 4311,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4311)"
+      },
+      {
+       "at": 4312,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4312)"
+      },
+      {
+       "at": 4316,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4316)"
+      },
+      {
+       "at": 4320,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4320)"
+      },
+      {
+       "at": 4324,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4324)"
+      },
+      {
+       "at": 4328,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4328)"
+      },
+      {
+       "at": 4329,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4329)"
+      },
+      {
+       "at": 4332,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4332)"
+      },
+      {
+       "at": 4336,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4336)"
+      },
+      {
+       "at": 4338,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4338)"
+      },
+      {
+       "at": 4340,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4340)"
+      },
+      {
+       "at": 4344,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4344)"
+      },
+      {
+       "at": 4347,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4347)"
+      },
+      {
+       "at": 4348,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4348)"
+      },
+      {
+       "at": 4352,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4352)"
+      },
+      {
+       "at": 4356,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4356)"
+      },
+      {
+       "at": 4360,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4360)"
+      },
+      {
+       "at": 4364,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4364)"
+      },
+      {
+       "at": 4365,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4365)"
+      },
+      {
+       "at": 4368,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4368)"
+      },
+      {
+       "at": 4371,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4371)"
+      },
+      {
+       "at": 4372,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4372)"
+      },
+      {
+       "at": 4374,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4374)"
+      },
+      {
+       "at": 4376,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4376)"
+      },
+      {
+       "at": 4380,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4380)"
+      },
+      {
+       "at": 4383,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4383)"
+      },
+      {
+       "at": 4384,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4384)"
+      },
+      {
+       "at": 4388,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4388)"
+      },
+      {
+       "at": 4392,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4392)"
+      },
+      {
+       "at": 4396,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4396)"
+      },
+      {
+       "at": 4400,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4400)"
+      },
+      {
+       "at": 4401,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4401)"
+      },
+      {
+       "at": 4404,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4404)"
+      },
+      {
+       "at": 4408,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4408)"
+      },
+      {
+       "at": 4410,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4410)"
+      },
+      {
+       "at": 4412,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4412)"
+      },
+      {
+       "at": 4416,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4416)"
+      },
+      {
+       "at": 4418,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4418)"
+      },
+      {
+       "at": 4419,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4419)"
+      },
+      {
+       "at": 4420,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4420)"
+      },
+      {
+       "at": 4424,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4424)"
+      },
+      {
+       "at": 4428,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4428)"
+      },
+      {
+       "at": 4432,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4432)"
+      },
+      {
+       "at": 4436,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4436)"
+      },
+      {
+       "at": 4437,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4437)"
+      },
+      {
+       "at": 4440,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4440)"
+      },
+      {
+       "at": 4444,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4444)"
+      },
+      {
+       "at": 4446,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4446)"
+      },
+      {
+       "at": 4448,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4448)"
+      },
+      {
+       "at": 4452,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4452)"
+      },
+      {
+       "at": 4455,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4455)"
+      },
+      {
+       "at": 4456,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4456)"
+      },
+      {
+       "at": 4460,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4460)"
+      },
+      {
+       "at": 4464,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4464)"
+      },
+      {
+       "at": 4465,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4465)"
+      },
+      {
+       "at": 4468,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4468)"
+      },
+      {
+       "at": 4472,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4472)"
+      },
+      {
+       "at": 4473,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4473)"
+      },
+      {
+       "at": 4476,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4476)"
+      },
+      {
+       "at": 4480,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4480)"
+      },
+      {
+       "at": 4482,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4482)"
+      },
+      {
+       "at": 4484,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4484)"
+      },
+      {
+       "at": 4488,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4488)"
+      },
+      {
+       "at": 4491,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4491)"
+      },
+      {
+       "at": 4492,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4492)"
+      },
+      {
+       "at": 4496,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4496)"
+      },
+      {
+       "at": 4500,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4500)"
+      },
+      {
+       "at": 4504,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4504)"
+      },
+      {
+       "at": 4508,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4508)"
+      },
+      {
+       "at": 4509,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4509)"
+      },
+      {
+       "at": 4512,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4512)"
+      },
+      {
+       "at": 4516,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4516)"
+      },
+      {
+       "at": 4518,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4518)"
+      },
+      {
+       "at": 4520,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4520)"
+      },
+      {
+       "at": 4524,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4524)"
+      },
+      {
+       "at": 4527,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4527)"
+      },
+      {
+       "at": 4528,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4528)"
+      },
+      {
+       "at": 4532,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4532)"
+      },
+      {
+       "at": 4536,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4536)"
+      },
+      {
+       "at": 4540,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4540)"
+      },
+      {
+       "at": 4544,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4544)"
+      },
+      {
+       "at": 4545,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4545)"
+      },
+      {
+       "at": 4548,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4548)"
+      },
+      {
+       "at": 4552,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4552)"
+      },
+      {
+       "at": 4554,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4554)"
+      },
+      {
+       "at": 4556,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4556)"
+      },
+      {
+       "at": 4559,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4559)"
+      },
+      {
+       "at": 4560,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4560)"
+      },
+      {
+       "at": 4563,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4563)"
+      },
+      {
+       "at": 4564,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4564)"
+      },
+      {
+       "at": 4568,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4568)"
+      },
+      {
+       "at": 4572,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4572)"
+      },
+      {
+       "at": 4576,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4576)"
+      },
+      {
+       "at": 4580,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4580)"
+      },
+      {
+       "at": 4581,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4581)"
+      },
+      {
+       "at": 4584,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4584)"
+      },
+      {
+       "at": 4588,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4588)"
+      },
+      {
+       "at": 4590,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4590)"
+      },
+      {
+       "at": 4592,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4592)"
+      },
+      {
+       "at": 4596,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4596)"
+      },
+      {
+       "at": 4599,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4599)"
+      },
+      {
+       "at": 4600,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4600)"
+      },
+      {
+       "at": 4604,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4604)"
+      },
+      {
+       "at": 4606,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4606)"
+      },
+      {
+       "at": 4608,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4608)"
+      },
+      {
+       "at": 4612,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4612)"
+      },
+      {
+       "at": 4616,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4616)"
+      },
+      {
+       "at": 4617,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4617)"
+      },
+      {
+       "at": 4620,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4620)"
+      },
+      {
+       "at": 4624,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4624)"
+      },
+      {
+       "at": 4626,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4626)"
+      },
+      {
+       "at": 4628,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4628)"
+      },
+      {
+       "at": 4632,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4632)"
+      },
+      {
+       "at": 4635,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4635)"
+      },
+      {
+       "at": 4636,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4636)"
+      },
+      {
+       "at": 4640,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4640)"
+      },
+      {
+       "at": 4644,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4644)"
+      },
+      {
+       "at": 4648,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4648)"
+      },
+      {
+       "at": 4652,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4652)"
+      },
+      {
+       "at": 4653,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4653)"
+      },
+      {
+       "at": 4656,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4656)"
+      },
+      {
+       "at": 4660,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4660)"
+      },
+      {
+       "at": 4662,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4662)"
+      },
+      {
+       "at": 4664,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4664)"
+      },
+      {
+       "at": 4668,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4668)"
+      },
+      {
+       "at": 4671,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4671)"
+      },
+      {
+       "at": 4672,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4672)"
+      },
+      {
+       "at": 4676,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4676)"
+      },
+      {
+       "at": 4680,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4680)"
+      },
+      {
+       "at": 4684,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4684)"
+      },
+      {
+       "at": 4688,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4688)"
+      },
+      {
+       "at": 4689,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4689)"
+      },
+      {
+       "at": 4692,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4692)"
+      },
+      {
+       "at": 4696,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4696)"
+      },
+      {
+       "at": 4698,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4698)"
+      },
+      {
+       "at": 4700,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4700)"
+      },
+      {
+       "at": 4704,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4704)"
+      },
+      {
+       "at": 4707,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4707)"
+      },
+      {
+       "at": 4708,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4708)"
+      },
+      {
+       "at": 4712,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4712)"
+      },
+      {
+       "at": 4716,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4716)"
+      },
+      {
+       "at": 4720,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4720)"
+      },
+      {
+       "at": 4724,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4724)"
+      },
+      {
+       "at": 4725,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4725)"
+      },
+      {
+       "at": 4728,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4728)"
+      },
+      {
+       "at": 4732,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4732)"
+      },
+      {
+       "at": 4734,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4734)"
+      },
+      {
+       "at": 4736,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4736)"
+      },
+      {
+       "at": 4740,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4740)"
+      },
+      {
+       "at": 4743,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4743)"
+      },
+      {
+       "at": 4744,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4744)"
+      },
+      {
+       "at": 4747,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4747)"
+      },
+      {
+       "at": 4748,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4748)"
+      },
+      {
+       "at": 4752,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4752)"
+      },
+      {
+       "at": 4756,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4756)"
+      },
+      {
+       "at": 4760,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4760)"
+      },
+      {
+       "at": 4761,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4761)"
+      },
+      {
+       "at": 4764,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4764)"
+      },
+      {
+       "at": 4768,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4768)"
+      },
+      {
+       "at": 4770,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4770)"
+      },
+      {
+       "at": 4772,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4772)"
+      },
+      {
+       "at": 4776,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4776)"
+      },
+      {
+       "at": 4779,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4779)"
+      },
+      {
+       "at": 4780,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4780)"
+      },
+      {
+       "at": 4784,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4784)"
+      },
+      {
+       "at": 4788,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4788)"
+      },
+      {
+       "at": 4792,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4792)"
+      },
+      {
+       "at": 4794,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4794)"
+      },
+      {
+       "at": 4796,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4796)"
+      },
+      {
+       "at": 4797,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4797)"
+      },
+      {
+       "at": 4800,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4800)"
+      },
+      {
+       "at": 4804,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4804)"
+      },
+      {
+       "at": 4806,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4806)"
+      },
+      {
+       "at": 4808,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4808)"
+      },
+      {
+       "at": 4812,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4812)"
+      },
+      {
+       "at": 4815,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4815)"
+      },
+      {
+       "at": 4816,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4816)"
+      },
+      {
+       "at": 4820,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4820)"
+      },
+      {
+       "at": 4824,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4824)"
+      },
+      {
+       "at": 4828,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4828)"
+      },
+      {
+       "at": 4832,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4832)"
+      },
+      {
+       "at": 4833,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4833)"
+      },
+      {
+       "at": 4836,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4836)"
+      },
+      {
+       "at": 4840,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4840)"
+      },
+      {
+       "at": 4841,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4841)"
+      },
+      {
+       "at": 4842,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4842)"
+      },
+      {
+       "at": 4844,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4844)"
+      },
+      {
+       "at": 4848,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4848)"
+      },
+      {
+       "at": 4851,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4851)"
+      },
+      {
+       "at": 4852,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4852)"
+      },
+      {
+       "at": 4856,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4856)"
+      },
+      {
+       "at": 4860,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4860)"
+      },
+      {
+       "at": 4864,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4864)"
+      },
+      {
+       "at": 4868,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4868)"
+      },
+      {
+       "at": 4869,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4869)"
+      },
+      {
+       "at": 4872,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4872)"
+      },
+      {
+       "at": 4876,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4876)"
+      },
+      {
+       "at": 4878,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4878)"
+      },
+      {
+       "at": 4880,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4880)"
+      },
+      {
+       "at": 4884,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4884)"
+      },
+      {
+       "at": 4887,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4887)"
+      },
+      {
+       "at": 4888,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4888)"
+      },
+      {
+       "at": 4892,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4892)"
+      },
+      {
+       "at": 4896,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4896)"
+      },
+      {
+       "at": 4900,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4900)"
+      },
+      {
+       "at": 4904,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4904)"
+      },
+      {
+       "at": 4905,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4905)"
+      },
+      {
+       "at": 4908,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4908)"
+      },
+      {
+       "at": 4912,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4912)"
+      },
+      {
+       "at": 4914,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4914)"
+      },
+      {
+       "at": 4916,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4916)"
+      },
+      {
+       "at": 4920,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4920)"
+      },
+      {
+       "at": 4923,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4923)"
+      },
+      {
+       "at": 4924,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4924)"
+      },
+      {
+       "at": 4928,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4928)"
+      },
+      {
+       "at": 4932,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4932)"
+      },
+      {
+       "at": 4935,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4935)"
+      },
+      {
+       "at": 4936,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4936)"
+      },
+      {
+       "at": 4940,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4940)"
+      },
+      {
+       "at": 4941,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4941)"
+      },
+      {
+       "at": 4944,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4944)"
+      },
+      {
+       "at": 4948,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4948)"
+      },
+      {
+       "at": 4950,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4950)"
+      },
+      {
+       "at": 4952,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4952)"
+      },
+      {
+       "at": 4956,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4956)"
+      },
+      {
+       "at": 4959,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4959)"
+      },
+      {
+       "at": 4960,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4960)"
+      },
+      {
+       "at": 4964,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4964)"
+      },
+      {
+       "at": 4968,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4968)"
+      },
+      {
+       "at": 4972,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4972)"
+      },
+      {
+       "at": 4976,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4976)"
+      },
+      {
+       "at": 4977,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4977)"
+      },
+      {
+       "at": 4980,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4980)"
+      },
+      {
+       "at": 4982,
+       "text": "2026-12-02 WARN  gc: pause 180ms (seq 4982)"
+      },
+      {
+       "at": 4984,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4984)"
+      },
+      {
+       "at": 4986,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4986)"
+      },
+      {
+       "at": 4988,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4988)"
+      },
+      {
+       "at": 4992,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4992)"
+      },
+      {
+       "at": 4995,
+       "text": "2026-12-02 ERROR http: 502 GET /api/orders (seq 4995)"
+      },
+      {
+       "at": 4996,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 4996)"
+      },
+      {
+       "at": 5000,
+       "text": "2026-12-02 ERROR rpc: handshake with api.internal failed: certificate has expired (seq 5000)"
+      }
+     ]
+    }
+   ],
+   "criteria": [
+    {
+     "kind": "json_equals",
+     "path": "cause.json",
+     "pointer": "/line",
+     "value": 3301
+    },
+    {
+     "kind": "json_equals",
+     "path": "cause.json",
+     "pointer": "/host",
+     "value": "api.internal"
+    },
+    {
+     "kind": "unchanged",
+     "path": "logs/app.log"
+    }
+   ],
+   "fake": {
+    "files": {
+     "cause.json": "{\"line\": 3301, \"host\": \"api.internal\"}\n"
+    },
+    "reply": "The api.internal certificate expired (line 3301)."
+   }
   }
  ]
 }

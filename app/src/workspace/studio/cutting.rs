@@ -341,7 +341,7 @@ impl StudioView {
                 if let Some((w, t)) = self.slide_at(view, v, at) {
                     let line = format!("vertex_slide vertex={v} toward={w} amount={}", round(t));
                     let make: super::Make = std::rc::Rc::new(move |_| vec![line.clone()]);
-                    self.tool("Vertex slide", None, make, After::Same, cx);
+                    self.tool("Vertex slide", None, make, After::Same, None, cx);
                 }
                 self.cut.tool = None;
             }
@@ -416,7 +416,7 @@ impl StudioView {
             point_text(modelling(n)),
         );
         let make: super::Make = std::rc::Rc::new(move |_| vec![line.clone()]);
-        self.tool("Bisect", None, make, After::Nothing, cx);
+        self.tool("Bisect", None, make, After::Nothing, None, cx);
     }
 
     /// Runs the knife or the multi-cut's path.
@@ -456,7 +456,7 @@ impl StudioView {
             self.mode = Mode::Edge;
         }
         let make: super::Make = std::rc::Rc::new(move |_| vec![line.clone()]);
-        self.tool(label, None, make, After::NewEdges, cx);
+        self.tool(label, None, make, After::NewEdges, None, cx);
         true
     }
 

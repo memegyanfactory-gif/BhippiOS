@@ -274,6 +274,8 @@ impl Shell {
         }
         if self.new_project.is_some() {
             self.close_new_project(cx);
+        } else if self.workspace.read(cx).is_delete_chat_open() {
+            self.workspace.update(cx, |w, cx| w.close_delete_chat(cx));
         } else if self.workspace.read(cx).is_remove_worktree_open() {
             self.workspace.update(cx, |w, cx| w.close_remove_worktree(cx));
         } else if self.workspace.read(cx).is_missing_worktree_open() {
@@ -354,6 +356,7 @@ impl Shell {
                 Vec::new()
             },
             orchestrator_open: self.orchestrator.open || self.orchestrator.docked,
+            phone: Some(self.phone_summary()),
         };
         workspace.hub().set_app_view(&view);
     }

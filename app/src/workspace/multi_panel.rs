@@ -228,6 +228,18 @@ impl Workspace {
                     this.archive_chat(&archive_id, window, cx);
                     cx.notify();
                 }));
+        // Also on hover: deletes the chat for good; a dialog asks first.
+        let delete_id = chat.id.clone();
+        let delete = kit::icon_button_sm(format!("multi-delete-{}", chat.id), Icon::Trash, theme)
+            .invisible()
+            .group_hover(group.clone(), |s| s.visible())
+            .tooltip(kit::tooltip(
+                "Delete: the chat, its history and its files, for good (asks first)",
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_delete_chat(&delete_id, cx);
+            }));
         let card = div()
             .id(group.clone())
             .group(group)
@@ -265,7 +277,8 @@ impl Workspace {
                 c.child(icon(Icon::Square).size(px(ICON_XS)).text_color(theme.text_faint))
             })
             .when(dot != Dot::Idle, |c| c.child(kit::status_dot(dot, theme, window, cx)))
-            .child(archive);
+            .child(archive)
+            .child(delete);
         div()
             .relative()
             .flex()

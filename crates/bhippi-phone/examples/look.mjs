@@ -2,6 +2,9 @@
 // the demo server. Needs Node 22 and Chrome or Edge.
 //   node look.mjs perf  <demo.exe>            times opening and streaming a long chat
 //   node look.mjs shots <demo.exe> <folder>   pictures of every screen
+//   node look.mjs compare <demo.exe> <folder>  the rich demo chat, top to bottom
+//   node look.mjs reliable <demo.exe> <folder> opens chats many times, loses
+//                                              replies, takes the PC away
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -142,9 +145,22 @@ try {
   if (mode === "shots") mkdirSync(folder, { recursive: true });
   await open();
   if (mode === "send-poll") await cdp("Page.addScriptToEvaluateOnNewDocument", {source:'window.WebSocket = class { constructor(){throw Error("test HTTP fallback")} }'});
+  if (mode === "reliable") {
+    const { SOCKETS } = await import("./reliable.mjs");
+    await cdp("Page.addScriptToEvaluateOnNewDocument", { source: SOCKETS });
+  }
   if (mode === "send") await cdp("Page.addScriptToEvaluateOnNewDocument", {source:'window.WebSocket=class extends WebSocket { constructor(...args){super(...args);window.demoSocket=this} }'});
   await pair();
   if (mode === "perf") await perf();
+  else if (mode === "compare") {
+    mkdirSync(folder, { recursive: true });
+    const { compare } = await import("./compare.mjs");
+    await compare({ js, shot, there, until, sleep, said });
+  } else if (mode === "reliable") {
+    mkdirSync(folder, { recursive: true });
+    const { reliable } = await import("./reliable.mjs");
+    await reliable({ js, tap, shot, there, until, sleep, cdp, said });
+  }
   else if(mode.startsWith("send")) {
     mkdirSync(folder,{recursive:true});
     await shot(mode+"-list");

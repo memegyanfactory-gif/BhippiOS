@@ -226,3 +226,48 @@ computer and app tools, ≤ 1,900), `agent::listing_tests` (game tools outside a
 - Codex MCP config (`enabled_tools`, `disabled_tools`): https://developers.openai.com/codex/mcp ;
   Codex tool search by default (third-party, unverified):
   https://codex.danielvaughan.com/2026/06/25/codex-cli-mcp-tool-search-default-livemcpbench-retrieval-bottleneck-scalable-discovery/
+
+## Compaction size (2026-12-21)
+
+The owner asked to cut token use by about half. What Bhippi adds to each request (tools, guidance)
+is about 1.1k tokens with tool search on, so it was not where the tokens went.
+
+Measured from the app's own `turn_metrics` table (read-only), last 7 days:
+
+| Agent | Turns | Context tokens read (cache) | Output | Tool calls |
+|---|---|---|---|---|
+| Claude | 276 | 1,153.5M | 5.6M | 8,412 |
+| Codex | 20 | 105.6M | 0.4M | 1,212 |
+
+Each tool call is a request that reads the whole conversation again: about 30 a turn, so a turn
+read 4.2M tokens on average. Requests by context size: under 100k 3,015 (172M tokens),
+100–200k 4,452 (650M), 200–400k 1,173 (298M), over 400k 48 (36M); 133k on average.
+
+Why so large: Bhippi's 400k limit never reached Claude chats. It was set on Bhippi's own
+environment only when `~/.claude/settings.json` named no window, and that file names 1,000,000
+for Opus and most models ("auto" for Fable). Chats use an account's `CLAUDE_CONFIG_DIR`, which
+has no settings file, so they had no limit.
+
+Simulated on the same turns (context grows from a 30k base and is reset at the compaction point;
+a rough model from per-turn averages that leaves out the cost of each summary):
+
+| Compacts near | Context tokens | Fewer |
+|---|---|---|
+| no limit (now) | 1,156M | — |
+| 400k | 1,139M | 1.01× |
+| 200k | 932M | 1.24× |
+| 150k | 714M | 1.62× |
+| 120k | 619M | 1.87× |
+| 105k | 511M | 2.26× |
+
+Chosen: a 120,000 window (`AUTO_COMPACT_TOKENS`). Claude Code takes at least 100,000 and compacts
+a little below the window, so chats compact near 105k: about 2.2× fewer context tokens. Codex
+gets the same number as its compaction point. Cost: long tasks are summarised more often; the
+working notes (harness H3.1) keep their facts. A user can still choose a size per model with
+`/autocompact` in a chat, which Bhippi then leaves alone.
+
+The model also matters: in the same week Fable 5.2 cost about $7.2 per million context tokens
+read and Opus about $2.1 (from `cost_usd`), so the same work on Opus costs about a third.
+
+To check after the release: run `D:/bt/tools/tok.py`-style totals on the next 7 days and compare
+the average context per request (133k before) [unverified].

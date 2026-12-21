@@ -138,20 +138,21 @@ fn the_host_shows_projects_chats_and_runs_messages() {
     s.host.send(&parent, "hello phone").unwrap();
     wait_until("the echo", || s.host.last_reply(&parent).as_deref() == Some("Echo: hello phone"));
     wait_until("idle", || s.host.status(&parent) == Some(ChatStatus::Idle));
-    let log = s.host.log(&parent).unwrap();
-    let chat = crate::live::LiveChat::new(&parent, log, None, 0, 50).whole();
+    let log = s.host.log(&parent, 15).unwrap();
+    let chat = crate::live::LiveChat::new(&parent, log, None, 0, 50, 15).whole();
     assert_eq!(chat["chat"]["project"], "Shop");
     assert_eq!(chat["chat"]["agent"], "Echo");
     let items = chat["chat"]["items"].as_array().unwrap();
-    let texts: Vec<&str> = items.iter().filter_map(|i| i["text"].as_str()).collect();
-    assert_eq!(texts, vec!["hello phone", "Echo: hello phone"]);
+    let texts: Vec<&str> =
+        items.iter().filter_map(|i| i["text"].as_str().or(i["blocks"][0].as_str())).collect();
+    assert_eq!(texts, vec!["hello phone", "<p>Echo: hello phone</p>"]);
     assert!(s.host.send(&parent, "   ").is_err());
-    assert!(s.host.log("nope").is_none());
+    assert!(s.host.log("nope", 15).is_none());
 
     // The Orchestrator's run is made once, then reused.
     let orch = s.host.orchestrator().unwrap();
     assert_eq!(s.host.orchestrator().unwrap(), orch);
-    assert!(s.host.log(&orch).unwrap().orchestrator);
+    assert!(s.host.log(&orch, 15).unwrap().orchestrator);
     s.host.send(&orch, "status?").unwrap();
     // The core puts the Orchestrator's context before the first message.
     wait_until("the Orchestrator's reply", || {
@@ -454,8 +455,8 @@ fn a_phone_hears_only_what_its_screen_shows() {
     assert!(!patch.to_string().contains("not for this screen"));
     tell(&chat, "two");
     let patch = expect(&mut ws, "the next piece", |v| v["t"] == "patch");
-    assert_eq!(patch["ops"][0]["o"], "add");
-    assert_eq!(patch["ops"][0]["text"], "two");
+    assert_eq!(patch["ops"][0]["o"], "blocks");
+    assert_eq!(patch["ops"][0]["blocks"][0], "<p>one two</p>");
 
     // Another phone opening it in the middle has the whole text so far.
     let mut second = open_ws(&server.ca_der(), server.port());
@@ -463,7 +464,7 @@ fn a_phone_hears_only_what_its_screen_shows() {
     send(&mut second, json!({"t":"hello","token":token,"view":"chat","have":[names]}));
     send(&mut second, json!({"t":"chat","id":chat}));
     let whole = expect(&mut second, "chat", |v| v["t"] == "chat");
-    assert_eq!(whole["chat"]["items"][0]["text"], "one two");
+    assert_eq!(whole["chat"]["items"][0]["blocks"][0], "<p>one two</p>");
     send(&mut second, json!({"t":"home"}));
     expect(&mut second, "home", |v| {
         assert_ne!(v["t"], "avatars", "it has them");
@@ -483,7 +484,60 @@ fn a_phone_hears_only_what_its_screen_shows() {
     });
     send(&mut ws, json!({"t":"hidden","on":false}));
     let patch = expect(&mut ws, "what it missed", |v| v["t"] == "patch");
-    assert_eq!(patch["ops"][0]["text"], " three");
+    assert_eq!(patch["ops"][0]["blocks"][0], "<p>one two three</p>");
+    server.stop();
+}
+
+#[test]
+fn a_long_chat_opens_with_its_newest_turns_and_reads_back_on_scroll() {
+    let s = setup();
+    let chat = new_chat(&s, None);
+    let events: Vec<AgentEvent> = (0..200)
+        .flat_map(|n| {
+            [
+                AgentEvent::UserMessage {
+                    message_id: format!("u{n}"),
+                    text: format!("question {n}"),
+                    files: vec![],
+                },
+                AgentEvent::MessageDone {
+                    message_id: format!("a{n}"),
+                    text: format!("answer {n}"),
+                },
+            ]
+        })
+        .collect();
+    s.store.lock().unwrap().append_events(&chat, &events).unwrap();
+
+    // Only the newest turns are read from the store.
+    let log = s.host.log(&chat, crate::live::FIRST_TURNS).unwrap();
+    assert!(log.earlier);
+    let users = log.events.iter().filter(|e| matches!(e, AgentEvent::UserMessage { .. })).count();
+    assert_eq!(users, crate::live::FIRST_TURNS);
+
+    let (server, _events, _taps) = serve(&s, s.host.clone(), Arc::new(Recorder::default()), true);
+    let token = paired(&server);
+    let mut ws = open_ws(&server.ca_der(), server.port());
+    send(&mut ws, json!({"t":"hello","token":token}));
+    send(&mut ws, json!({"t":"chat","id":chat}));
+    let whole = expect(&mut ws, "chat", |v| v["t"] == "chat");
+    assert_eq!(whole["chat"]["more"], true);
+    let text = whole.to_string();
+    assert!(text.contains("question 199") && !text.contains("question 150"));
+
+    // Scrolling up brings the rest, a page at a time, down to the first.
+    let mut pages = 0;
+    loop {
+        send(&mut ws, json!({"t":"older","chat":chat}));
+        let patch = expect(&mut ws, "earlier rows", |v| v["t"] == "patch");
+        pages += 1;
+        if patch.to_string().contains("\"question 0\"") {
+            assert_eq!(patch["head"]["more"], false);
+            break;
+        }
+        assert!(pages < 30, "never reached the first turn");
+    }
+    assert!(pages > 3, "it came in pages: {pages}");
     server.stop();
 }
 

@@ -299,3 +299,66 @@ the paired LAN web app, independent of the Mobile development pane. No external 
   paired iPhone Safari and Android Chrome on LAN. Check one visible turn per accepted send
   on both screens, no lost drafts, no cross-chat delivery, and no stuck thinking state.
   Record browser simulations separately from device evidence. Keep credentials out of reports.
+
+## 14. Chats that never open, and speed (2026-12-21)
+
+Owner report: on the phone a chat sometimes keeps loading for ever. Causes found:
+the PC read a chat's **whole** history on every first open (219,180 events in the
+biggest chat, 4.6 s, holding the store), so the phone's 6 s ping check could close
+the socket and ask again from the start; and the phone had no retry or end state for
+a screen whose answer never came (a lost reply, a deleted chat, the PC away).
+
+- [x] P14.1 The PC reads only the newest turns. `PhoneHost::log(id, turns)` starts at
+  `Store::earlier_start` (15 user messages, then 25 more per page); `ChatLog.earlier`
+  says more is stored; scrolling up reads further before a page runs out.
+  Evidence: `a_long_chat_opens_with_its_newest_turns_and_reads_back_on_scroll`; cold open
+  of real chats (copy of the owner's database, `measure` example with
+  `BHIPPI_MEASURE_DB`): 666 events 15 → 5 ms, 9.8k 175 → 87 ms, 27k 308 → 76 ms,
+  63k 1,094 → 151 ms, 219k 4,629 → 7 ms; the same rows and bytes reach the phone.
+- [x] P14.2 No endless spinner. Home, project, chat, Talk and the model picker ask again
+  every 4 s and after 12 s show "This is taking too long" or "Can't reach your PC" with
+  Try again; a deleted chat or project shows "This chat is gone" with a way back (the PC
+  now says which one in its error). The viewport asks for its picture again.
+  Evidence: `node look.mjs reliable` (examples/reliable.mjs), old code (b39d90a) against new:
+  lost reply never → 4.0 s; gone chat spinner → gone state; PC away spinner → told at
+  12.0 s, Try again 28 ms. Screenshots looked at: phone-chat-gone, phone-cannot-reach.
+- [x] P14.3 Reconnect. A socket that does not open in 7 s is dropped and tried again; slow
+  failures no longer switch the phone to long polling for good; back in front the phone
+  asks for a pong within 3.5 s; `online` and `pageshow` retry at once; a long poll gives up
+  after 35 s. Evidence: reliable run, dead socket after sleep 6.0 s → 3.5 s.
+- [x] P14.4 Opening many times in a row. Evidence: reliable run 4 times, 40 of 40 chat
+  opens each (cold median 7–10 ms, again 6–8 ms), app open median 55–59 ms; `send`,
+  `send-poll`, `perf` and `shots` modes pass on the new build.
+- [ ] P14.5 The same on a real phone. BLOCKED: the Android emulator does not start on this
+  PC ("x86_64 emulation currently requires hardware acceleration", the emulator hypervisor
+  driver is not installed) and no phone is connected over adb. Browser runs above are
+  simulations at 390×844, not device evidence. A real slow network is not tested either
+  (Chrome's throttle does not slow WebSocket traffic).
+
+## 15. The phone chat looks like the desktop's (2026-12-21)
+
+Owner report: inside a chat on the phone lists look broken and tasks look bad. Before
+(`D:/bt/cmp/before`, demo chat "Export drops the last row"): numbered lists restarted at 1
+and nesting was flat; checklists showed `[x]`; tables, `~~` and `---` stayed raw text; code
+had no language or Copy; quotes were bold; the tasks card had square boxes and no bar; the
+running command showed twice.
+
+- [x] P15.1 One markdown reader. The PC renders replies to HTML with the desktop's own
+  parser (`bhippi_ui::markdown`, `crates/bhippi-phone/src/markdown.rs`), one element per
+  block: lists keep their numbers and nesting (•/◦/▪), task boxes, tables with alignment,
+  code with its language and Copy, quotes, rules, file links. Only http(s)/mailto become
+  links; text is escaped. A streaming reply resends only the blocks that changed (`blocks`
+  op). Evidence: `lists_keep_their_numbers_nesting_and_task_boxes`,
+  `tables_code_quotes_and_rules_are_real_elements`, `text_is_escaped_and_only_web_links_link`,
+  `a_streaming_reply_writes_again_only_what_changed`; streaming test in `live.rs`.
+- [x] P15.2 The tasks card is the desktop's: "2 of 4 done", a 2 px bar that animates,
+  dashed ring / spinner / check that pops green, the running task's "-ing" label in bold,
+  new tasks slide in, the head folds it. Steps use the desktop summary (file names bold,
+  +/− in green and red); a running tool shows once, on the live line.
+- [x] P15.3 Side by side. Evidence: `docs/screenshots/phone-desktop-parity.png` (desktop
+  `BHIPPI_SMOKE_SHOW=chat-rich`, phone `node look.mjs compare`), looked at: lists, table,
+  code, quote and tasks card match. Browser runs on the new build: reliable 80 of 80 opens
+  (open median 10 ms, app 57 ms), perf long chat 258 ms with 0 freezes, send and send-poll
+  pass.
+- [ ] P15.4 On a real phone. BLOCKED: same as P14.5 (no emulator driver, no phone).
+- [ ] P15.5 The live line's elapsed time ("54s" on the desktop) is not on the phone yet.

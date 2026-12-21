@@ -11,6 +11,7 @@ mod cutting;
 mod modifiers;
 mod panels;
 mod points;
+mod posing;
 mod stage;
 
 use std::cell::Cell;
@@ -41,7 +42,7 @@ use gpui::{
 
 use super::game_pane::{button, card, divider, fact, menu_row, own_presses};
 use super::manip::{self, Held, Lens, Manip, Part, Tool, V2};
-use acts::{ADD, Dial, Make, Number, SHADINGS, act, tip, tools_for};
+use acts::{ADD, Dial, Make, Number, SHADINGS, Second, act, tip, tools_for};
 use stage::{Holds, LoopAt, Pane, Press};
 
 /// The asset opened first in a project that has none.
@@ -104,7 +105,7 @@ struct Future {
 /// What one edit has to leave behind when it is done.
 enum Trace {
     /// A new edit.
-    New(Option<Dial>),
+    New(Option<Box<Dial>>),
     /// One that had been taken back.
     Redo,
 }
@@ -136,6 +137,14 @@ pub struct StudioView {
     bone_index: usize,
     bone_name: Entity<TextInput>,
     joint_start: Option<[f32; 3]>,
+    /// A bone or IK ring held by the mouse (G5.2).
+    pose_drag: Option<posing::PoseDrag>,
+    /// The shape key that vertex drags sculpt, while one is chosen.
+    shape_edit: Option<String>,
+    /// The other bone a new constraint copies or looks at.
+    bone_source: usize,
+    /// The rig panel's page: skeleton, weights, pose, shape keys.
+    rig_tab: usize,
     renderer: Arc<Mutex<Renderer>>,
     /// The Modifiers panel (G4.26).
     stack: modifiers::StackUi,
@@ -281,6 +290,10 @@ impl StudioView {
             bone_index: 0,
             bone_name: line_input("Bone name", cx),
             joint_start: None,
+            pose_drag: None,
+            shape_edit: None,
+            bone_source: 0,
+            rig_tab: 0,
             renderer: Arc::default(),
             stack: modifiers::StackUi::default(),
             chosen: Chosen::default(),
@@ -432,6 +445,9 @@ impl StudioView {
                             "bone index=0 label=Base parent=0 head=[0,0,0] tail=[0,0,0.5]".into(),
                             "bone index=1 label=Spine parent=1 head=[0,0,0.5] tail=[0,0,1]".into(),
                             "bind_weights".into(),
+                            "ik_chain index=0 label=IK_Spine tip=1 length=2 target=[0,0,1] pole=[0,1,0.5]"
+                                .into(),
+                            "shape_key label=Lean value=0".into(),
                         ],
                     )?;
                 }
@@ -475,6 +491,12 @@ impl StudioView {
         let menu = match what {
             "rig" => {
                 self.bone_index = 1;
+                // The page shown: BHIPPI_STUDIO_RIG_TAB=0..3 (skeleton, weights, pose, keys).
+                self.rig_tab = std::env::var("BHIPPI_STUDIO_RIG_TAB")
+                    .ok()
+                    .and_then(|t| t.parse().ok())
+                    .unwrap_or(2usize)
+                    .min(3);
                 return self.rig_action("rig-toggle", cx);
             }
             "modifiers" => return self.demo_modifiers(cx),
@@ -618,7 +640,7 @@ impl StudioView {
                 match trace {
                     Trace::New(dial) => {
                         this.future.clear();
-                        this.dial = dial;
+                        this.dial = dial.map(|d| *d);
                     }
                     Trace::Redo => this.dial = None,
                 }
@@ -638,6 +660,7 @@ impl StudioView {
         number: Option<Number>,
         make: Make,
         after: After,
+        second: Option<Second>,
         cx: &mut Context<Self>,
     ) {
         let before = (self.chosen.clone(), self.mode_before.take().unwrap_or(self.mode));
@@ -645,7 +668,7 @@ impl StudioView {
         if self.editing {
             return self.later(move |this, cx| {
                 this.mode_before = Some(before.1);
-                this.tool(label, number, make, after, cx);
+                this.tool(label, number, make, after, second, cx);
             });
         }
         let value = number.map_or(0., |n| n.2);
@@ -663,9 +686,15 @@ impl StudioView {
             after,
             held: None,
             wanted: None,
+            second,
         });
         self.dial = None;
-        self.edit(move |s| s.model_edit(0, &lines, &chosen, after), Trace::New(dial), before, cx);
+        self.edit(
+            move |s| s.model_edit(0, &lines, &chosen, after),
+            Trace::New(dial.map(Box::new)),
+            before,
+            cx,
+        );
     }
 
     /// The last tool again, with the number its dial has now.
@@ -696,6 +725,18 @@ impl StudioView {
 
     /// A drag's command. Its points are shown moved already.
     fn moved_points(&mut self, line: String, cx: &mut Context<Self>) {
+        // Sculpting a shape key (G5.2): a move goes into the key.
+        let line = match (&self.shape_edit, line.strip_prefix("move_points ")) {
+            (Some(key), Some(rest)) => format!("shape_key_move label={key} {rest}"),
+            (Some(_), None) => {
+                self.settling.pop_back();
+                self.reshape();
+                self.redraw_all(cx);
+                return self
+                    .say("Only moving (W, without soft selection) goes into a shape key", cx);
+            }
+            (None, _) => line,
+        };
         let settles = self.settling.len();
         let run = move |this: &mut Self, cx: &mut Context<Self>| {
             let before = this.facts.model_steps;
@@ -1136,6 +1177,7 @@ impl StudioView {
         if self.model.is_some() {
             for (i, rect) in self.rects() {
                 stage = stage.children(self.view_label(i, rect, origin, theme, cx));
+                stage = stage.children(self.pose_rings(i, rect, origin, theme));
             }
         }
         if let Some(b) = self.marquee() {
@@ -1267,6 +1309,9 @@ fn follow(me: &Entity<StudioView>, window: &mut Window) {
             view.update(cx, |this, cx| {
                 this.drop_dial(cx);
                 this.stack_let_go(cx);
+                if e.button == MouseButton::Left && this.pose_drag.is_some() {
+                    this.pose_release(cx);
+                }
                 if this.press.as_ref().is_some_and(|p| p.button == e.button) {
                     this.released(e.position, cx);
                     this.go_on(cx);

@@ -19,6 +19,7 @@ const viewport = {
 
   render(v) {
     this.has = false;
+    this.waitedFrom = 0;
     this.full = this.turned = false;
     v.innerHTML = `<div class="vp">
       <div class="stage"><canvas aria-label="The game's picture"></canvas><div class="vp-note"></div></div>
@@ -62,6 +63,9 @@ const viewport = {
   },
 
   leave() {
+    clearTimeout(this.reask);
+    this.reask = null;
+    this.waitedFrom = 0;
     this.fill(false);
     this.sizes.disconnect();
     this.page = this.canvas = this.next = null;
@@ -104,7 +108,19 @@ const viewport = {
     let html = "";
     if (run === "none") html = `${ICON.cube}<div class="title">No game is open</div><div>${esc((s && s.message) || "Open a game project in Bhippi's Game pane to watch it here.")}</div><button class="btn primary" data-a="open">Open on the PC</button>`;
     else if (run === "failed") html = `${ICON.warn}<div class="title">The game stopped working</div><div>${esc(s.message || "")}</div>`;
-    else if (!this.has) html = `<div class="spinner"></div><div>${run === "starting" ? "Starting the viewport…" : "Waiting for the picture…"}</div>`;
+    else if (!this.has) {
+      // No picture yet: asked for again now and then, and after a while the
+      // note says what may be wrong instead of only spinning.
+      this.waitedFrom = this.waitedFrom || performance.now();
+      const long = performance.now() - this.waitedFrom > GIVE_UP_MS;
+      html = `<div class="spinner"></div><div>${run === "starting" ? "Starting the viewport…" : long ? "Still no picture. Is the Game pane open on the PC?" : "Waiting for the picture…"}</div>`;
+      if (!this.reask) this.reask = setTimeout(() => {
+        this.reask = null;
+        if (!this.page || this.has) return;
+        if (S.connected && !document.hidden) net.send(this.ask());
+        this.draw();
+      }, ASK_AGAIN_MS);
+    } else this.waitedFrom = 0;
     if (note.html !== html) note.innerHTML = note.html = html;
     note.hidden = !html;
     const blocked = !S.input.allowed ? S.input.reason || "Control is off" : "";

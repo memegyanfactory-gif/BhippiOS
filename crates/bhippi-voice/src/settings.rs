@@ -39,7 +39,10 @@ pub const MAX_SILENCE_MS: u32 = 3000;
 /// A conversation turn ends after this pause (longer when the words so far
 /// sound unfinished; see `conversation::Endpointer`).
 pub const DEFAULT_TURN_PAUSE_MS: u32 = crate::conversation::DEFAULT_GAP_MS;
-pub const MIN_TURN_PAUSE_MS: u32 = 1000;
+pub const MIN_TURN_PAUSE_MS: u32 = 500;
+/// The default before 2026-12-21: saved as is by older versions, so it
+/// reads as the new default (nobody chose it on purpose more than the rest).
+const OLD_DEFAULT_TURN_PAUSE_MS: u32 = 1_600;
 pub const MAX_TURN_PAUSE_MS: u32 = 2500;
 /// A conversation stops listening when nobody speaks for this long.
 pub const DEFAULT_NO_SPEECH_S: u32 = crate::conversation::DEFAULT_IDLE_CAP_MS / 1000;
@@ -263,11 +266,16 @@ impl VoiceSettings {
             aura_voice: get(AURA_VOICE)
                 .filter(|v| AURA_VOICES.iter().any(|(id, _)| id == v))
                 .unwrap_or(defaults.aura_voice),
-            turn_pause_ms: get(TURN_PAUSE_MS)
-                .and_then(|v| v.parse().ok())
-                .map_or(defaults.turn_pause_ms, |v: u32| {
-                    v.clamp(MIN_TURN_PAUSE_MS, MAX_TURN_PAUSE_MS)
-                }),
+            turn_pause_ms: get(TURN_PAUSE_MS).and_then(|v| v.parse().ok()).map_or(
+                defaults.turn_pause_ms,
+                |v: u32| {
+                    if v == OLD_DEFAULT_TURN_PAUSE_MS {
+                        defaults.turn_pause_ms
+                    } else {
+                        v.clamp(MIN_TURN_PAUSE_MS, MAX_TURN_PAUSE_MS)
+                    }
+                },
+            ),
             no_speech_s: get(NO_SPEECH_S)
                 .and_then(|v| v.parse().ok())
                 .map_or(defaults.no_speech_s, |v: u32| v.clamp(MIN_NO_SPEECH_S, MAX_NO_SPEECH_S)),
@@ -348,9 +356,18 @@ mod tests {
         assert!(!settings.speak_replies && !settings.listen_on_open);
         assert!(!settings.dictation_shortcut && !settings.always_listening());
         assert_eq!(settings.engine, Engine::Automatic);
-        // A patient conversation: 1.6 s pauses, 12 s without speech.
+        // A quick conversation: 0.8 s pauses (more after unfinished words),
+        // 12 s without speech.
         let endpoint = settings.endpoint();
-        assert_eq!((endpoint.gap_ms, endpoint.idle_cap_ms), (1_600, 12_000));
+        assert_eq!((endpoint.gap_ms, endpoint.idle_cap_ms), (800, 12_000));
+        assert_eq!(endpoint.unfinished_gap_ms, 1_700);
+        // The old default saved by earlier versions reads as the new one;
+        // any other choice stays.
+        store.set_setting(TURN_PAUSE_MS, "1600").unwrap();
+        assert_eq!(VoiceSettings::load(&store).turn_pause_ms, 800);
+        store.set_setting(TURN_PAUSE_MS, "1900").unwrap();
+        assert_eq!(VoiceSettings::load(&store).turn_pause_ms, 1_900);
+        store.set_setting(TURN_PAUSE_MS, "").unwrap();
         assert!(settings.chime_in);
         // Sound cues are on, at 60%.
         assert!(settings.sound_effects);

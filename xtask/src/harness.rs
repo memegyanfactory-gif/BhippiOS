@@ -6,7 +6,7 @@
 //! ```text
 //! cargo xtask harness-bench [--agents claude,codex,fake] [--trials N] [--set dev|heldout]
 //!     [--only id|tag,...] [--skip id|tag,...] [--candidate <name or candidate.json>]
-//!     [--spend-cap USD] [--daily-cap USD] [--estimate] [--program bhippi.exe]
+//!     [--spend-cap USD] [--daily-cap USD] [--estimate] [--recheck] [--program bhippi.exe]
 //! cargo xtask harness-opt eval <name> [--agents ...] [--trials N] [--spend-cap USD] [--daily-cap USD] [--yes]
 //! cargo xtask harness-opt new <name> --from <parent>
 //! cargo xtask harness-opt status | rescore
@@ -123,6 +123,49 @@ fn gamebench_check(program: Option<PathBuf>) -> impl Fn(&str, &Value, &Path) -> 
     }
 }
 
+/// `harness-bench --recheck`: stored trials of the chosen tasks checked again
+/// with the current criteria (after a checker fix); no agent runs, no spend.
+fn recheck(
+    root: &Path,
+    dir: &Path,
+    candidate: &str,
+    chosen: &[&Task],
+    agents: &[&str],
+    trials: u32,
+    args: &[String],
+) -> Result {
+    let external = gamebench_check(crate::bench_program(args).ok());
+    let scratch = std::env::temp_dir().join("bhippi-harness");
+    let target = root.join("target").join("harness-cargo");
+    let (mut seen, mut changed) = (0, 0);
+    for task in chosen {
+        for agent in agents {
+            for trial in 1..=trials {
+                let trial_dir = run::trial_dir(dir, candidate, &task.id, agent, trial);
+                let before = std::fs::read_to_string(trial_dir.join("checker.json")).ok();
+                let Some(r) = run::recheck_trial(task, &trial_dir, &scratch, &target, &external)?
+                else {
+                    continue;
+                };
+                seen += 1;
+                let after = std::fs::read_to_string(trial_dir.join("checker.json")).ok();
+                if before != after {
+                    changed += 1;
+                }
+                println!(
+                    "{} · {agent} · trial {trial}: {}/{} criteria{}",
+                    task.id,
+                    r.criteria_passed,
+                    r.criteria_total,
+                    if r.all_pass { " (all pass)" } else { "" }
+                );
+            }
+        }
+    }
+    println!("re-checked {seen} stored trials, {changed} with a different result");
+    Ok(())
+}
+
 /// `cargo xtask harness-bench`.
 pub fn bench(root: &Path, args: &[String]) -> Result {
     let set = match value(args, "--set").as_deref() {
@@ -142,6 +185,9 @@ pub fn bench(root: &Path, args: &[String]) -> Result {
     let dir = runs_dir(root, set);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let ids: Vec<&str> = agents.iter().map(AgentSpec::id).collect();
+    if args.iter().any(|a| a == "--recheck") {
+        return recheck(root, &dir, &candidate.name, &chosen, &ids, trials, args);
+    }
     let estimate = optimise::estimate(&dir, &candidate.name, &chosen, &ids, trials);
     println!(
         "HarnessBench: {} · {} tasks × {} trials × {} → {} trials, estimated ${estimate:.2} for trials not yet stored (from earlier trials; $0.25 per unseen task)",

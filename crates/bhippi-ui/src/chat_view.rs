@@ -49,6 +49,9 @@ use gpui::{
 pub use self::attach::paste_dir;
 pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_image};
 pub use self::composer_height::{COMPOSER_MAX_LINES, COMPOSER_MAX_SHARE, composer_lines};
+/// The rich demo chat (every kind of markdown, live tasks), also shown by the
+/// phone's demo so the two can be compared.
+pub use self::demo::{RICH_REPLY, rich_turns};
 pub use self::dictation::LISTENING;
 pub use self::message_actions::{ActionsDemo, CodeChange, CodeEffect, RewindChoice, RewindReport};
 pub use self::picker::provider_mark;
@@ -216,6 +219,9 @@ pub enum ChatDemo {
     Steps,
     /// A running turn with its task list card.
     Tasks,
+    /// Every kind of markdown, then a running turn with live tasks (the
+    /// same turns as the phone's demo).
+    Rich,
     /// Claude finished planning and asks to go ahead: the plan card.
     PlanCard,
     /// A long reply with tables streaming in about 30 pieces a second
@@ -1540,6 +1546,7 @@ impl ChatView {
                 events.extend(earlier);
                 events.extend(demo::tasks_turn(now));
             }
+            ChatDemo::Rich => events.extend(demo::rich_turns(now)),
             ChatDemo::PlanCard => {
                 events.extend(earlier);
                 events.extend(demo::plan_turn(now));

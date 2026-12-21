@@ -1216,6 +1216,35 @@ impl Shell {
 
     /// Reset all: forgets the settings, then applies the defaults to what is
     /// running (theme, terminal, shortcuts, Orchestrator, voice, browser…).
+    /// Applies the saved settings that take effect live (looks, terminal,
+    /// Orchestrator, voice, updates, pet, tray).
+    fn apply_saved_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::prefs::apply_ui(&self.store, cx);
+        self.apply_terminal_prefs(cx);
+        self.sync_orchestrator_settings();
+        self.sync_ctrl_hook(window, cx);
+        self.apply_voice_settings();
+        self.load_update_settings();
+        self.reload_pet_settings();
+        self.apply_tray_settings();
+    }
+
+    /// The Orchestrator saved a setting (`app_action` set_setting): apply
+    /// it as the Settings page would. Settings read when a feature starts
+    /// (the phone server, computer use) take effect when it next starts.
+    pub(super) fn reapply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_saved_settings(window, cx);
+        self.load_settings();
+        let running = self.setting("max_running").and_then(|v| v.parse().ok());
+        if let Some(n) = running {
+            self.workspace.update(cx, |w, _| w.core().set_max_running(n));
+        }
+        if let Some(web) = &self.web {
+            web.host.set_downloads_dir(crate::prefs::downloads_dir(&self.store));
+        }
+        cx.notify();
+    }
+
     fn reset_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.confirm = None;
         let text = match reset_settings(&self.store) {
@@ -1227,15 +1256,8 @@ impl Shell {
             ),
             Err(err) => format!("Could not reset: {err}"),
         };
-        crate::prefs::apply_ui(&self.store, cx);
-        self.apply_terminal_prefs(cx);
+        self.apply_saved_settings(window, cx);
         cx.defer(|cx| crate::shortcuts::apply(cx, &crate::shortcuts::Overrides::default()));
-        self.sync_orchestrator_settings();
-        self.sync_ctrl_hook(window, cx);
-        self.apply_voice_settings();
-        self.load_update_settings();
-        self.reload_pet_settings();
-        self.apply_tray_settings();
         self.projects_root = PathBuf::from(super::DEFAULT_PROJECTS_ROOT);
         self.workspace.update(cx, |w, cx| {
             w.core().set_max_running(bhippi_core::DEFAULT_MAX_RUNNING);
@@ -2147,6 +2169,20 @@ mod tests {
         "agent.codex.default_effort",
         "permissions.allow.p1",
     ];
+
+    #[test]
+    fn the_orchestrator_knows_every_setting_as_allowed_or_not() {
+        use bhippi_core::app_actions::{NOT_FOR_AGENTS, SETTINGS};
+        for key in ROWS.iter().filter_map(|r| r.key) {
+            assert!(
+                SETTINGS.contains(&key) ^ NOT_FOR_AGENTS.contains(&key),
+                "{key}: put it in exactly one of app_actions::SETTINGS or NOT_FOR_AGENTS"
+            );
+        }
+        for key in SETTINGS.iter().chain(&NOT_FOR_AGENTS) {
+            assert!(ROWS.iter().any(|r| r.key == Some(key)), "{key} has no row");
+        }
+    }
 
     #[test]
     fn every_stored_setting_has_a_row() {

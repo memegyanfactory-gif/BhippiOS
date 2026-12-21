@@ -185,6 +185,9 @@ pub struct AppView {
     pub terminals: Vec<TerminalInfo>,
     /// The Orchestrator bubble is open.
     pub orchestrator_open: bool,
+    /// Phone mode in a few words ("off", "on at https://…; 1 phone
+    /// connected"); `None` before the UI said.
+    pub phone: Option<String>,
 }
 
 impl AppView {
@@ -218,6 +221,9 @@ impl AppView {
             "Orchestrator bubble: {}",
             if self.orchestrator_open { "open" } else { "closed" }
         ));
+        if let Some(phone) = &self.phone {
+            lines.push(format!("Phone mode: {phone}"));
+        }
         lines.join("\n")
     }
 }
@@ -306,6 +312,7 @@ mod tests {
             panes: vec!["Venus".into(), "Mars".into()],
             side_panes: vec!["Diff".into()],
             orchestrator_open: true,
+            phone: None,
             ..Default::default()
         };
         assert_eq!(

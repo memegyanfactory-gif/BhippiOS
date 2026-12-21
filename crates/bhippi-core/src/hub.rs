@@ -35,6 +35,8 @@ pub enum HubNotice {
     /// Show this (`app_navigate`, `project_continue`). Projects and chats
     /// are given by id.
     Navigate(NavTarget),
+    /// Do this in the app window (the Orchestrator's `app_action`).
+    AppAction(crate::app_actions::AppAction),
     /// A session could not start because this agent's CLI was not found:
     /// detect agents again.
     AgentMissing(String),
@@ -310,7 +312,16 @@ impl ChatHub {
         } else {
             bhippi_git::merge::check_merge(&cwd, &branch)
         };
-        result.map_err(|e| HubError::Invalid(e.to_string()))
+        let check = result.map_err(|e| HubError::Invalid(e.to_string()))?;
+        if apply && check.clean() {
+            // The work is in: its build output (often tens of GB) goes.
+            if let Ok(child_cwd) = chat_cwd(&self.inner.store, &child.id, &project)
+                && !bhippi_git::same_path(&child_cwd, &cwd)
+            {
+                drop_build_output(&child_cwd);
+            }
+        }
+        Ok(check)
     }
 
     fn target_of(&self, chat: &Chat) -> Result<ChatTarget, HubError> {
@@ -991,5 +1002,44 @@ impl ChatHub {
     /// Where per-chat worktrees go (set by the app; tests may leave it unset).
     pub fn worktrees_root(&self) -> Option<PathBuf> {
         lock(&self.inner.worktrees_root).clone()
+    }
+}
+
+/// Deletes a merged worktree's cargo build folder in the background. Only a
+/// folder cargo made (it holds `CACHEDIR.TAG`) is touched.
+pub fn drop_build_output(worktree: &std::path::Path) -> bool {
+    let target = worktree.join("target");
+    if !target.join("CACHEDIR.TAG").is_file() {
+        return false;
+    }
+    std::thread::spawn(move || {
+        if let Err(e) = bhippi_git::remove_dir_robust(&target) {
+            eprintln!("could not delete {}: {e}", target.display());
+        }
+    });
+    true
+}
+
+#[cfg(test)]
+mod build_output_tests {
+    use super::drop_build_output;
+
+    #[test]
+    fn only_a_cargo_build_folder_is_deleted() {
+        let root = std::env::temp_dir().join(format!("bhippi-drop-{}", std::process::id()));
+        let target = root.join("target");
+        std::fs::create_dir_all(target.join("debug")).unwrap();
+        // A folder named target that cargo did not make stays.
+        assert!(!drop_build_output(&root));
+        assert!(target.is_dir());
+        std::fs::write(target.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55")
+            .unwrap();
+        assert!(drop_build_output(&root));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while target.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!target.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

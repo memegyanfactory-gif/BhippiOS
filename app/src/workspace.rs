@@ -6,6 +6,7 @@ pub mod agents;
 mod aurora;
 mod avatar_ui;
 mod changes;
+mod delete_chat_ui;
 mod diff_model;
 mod diff_pane;
 mod diff_search;
@@ -188,6 +189,23 @@ pub enum PaneTab {
 }
 
 impl PaneTab {
+    /// The pane called `name` in [`bhippi_core::app_actions::PANES`].
+    pub fn from_action_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "session" => Self::Session,
+            "tasks" => Self::Tasks,
+            "diff" => Self::Diff,
+            "files" => Self::Files,
+            "terminal" => Self::Terminal,
+            "browser" => Self::Browser,
+            "usage" => Self::Usage,
+            "mission control" => Self::Mission,
+            "mobile" => Self::Mobile,
+            "game" => Self::Game,
+            _ => return None,
+        })
+    }
+
     pub const ALL: [Self; 10] = [
         Self::Session,
         Self::Tasks,
@@ -291,6 +309,10 @@ pub enum WorkspaceEvent {
     NewProject,
     /// The start screen asked for a sample project or the intro tour.
     Start(start::StartAction),
+    /// Light ↔ dark (the Orchestrator's `app_action`).
+    SwitchTheme,
+    /// The Orchestrator saved this setting: apply it now.
+    SettingChanged(String),
     /// Show the plain projects window, Mission Control or a settings page
     /// (the Orchestrator's `app_navigate`, the sidebar's Bhippi OS menu).
     /// Projects and chats are opened here first, then arrive as `ShowProject`.
@@ -493,6 +515,8 @@ pub struct Workspace {
     hover_fx: bhippi_ui::hover::HoverFade,
     /// The "Remove worktree?" question, while open.
     remove_worktree: Option<worktree_ui::RemoveWorktree>,
+    /// The open "Delete chat?" question.
+    delete_chat: Option<delete_chat_ui::DeleteChatAsk>,
     /// The user's own worktrees per project ("Work in feature/x").
     user_worktrees: user_worktrees::UserWorktrees,
     /// Chat worktree folders deleted or moved outside Bhippi, and the question.
@@ -698,6 +722,7 @@ impl Workspace {
             confirm_bypass: None,
             hover_fx: bhippi_ui::hover::HoverFade::default(),
             remove_worktree: None,
+            delete_chat: None,
             user_worktrees: Default::default(),
             missing: Default::default(),
             archived: Vec::new(),
@@ -804,6 +829,7 @@ impl Workspace {
                 self.open_project(&project_id, window, cx);
                 cx.emit(WorkspaceEvent::ShowProject(project_id));
             }
+            HubNotice::AppAction(action) => self.run_app_action(action, window, cx),
             HubNotice::Navigate(target) => {
                 use bhippi_core::app_nav::NavTarget;
                 self.reload(window, cx);
@@ -1785,6 +1811,62 @@ impl Workspace {
         self.preparing.contains_key(chat_id)
     }
 
+    /// The Orchestrator's `app_action` (deleting was already approved by
+    /// the user on a Yes/No card).
+    fn run_app_action(
+        &mut self,
+        action: bhippi_core::app_actions::AppAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use bhippi_core::app_actions::AppAction as A;
+        self.reload(window, cx);
+        match action {
+            A::NewChat(project_id) => {
+                self.open_project(&project_id, window, cx);
+                self.create_chat(&project_id, self.click_mode(false), window, cx);
+                cx.emit(WorkspaceEvent::ShowProject(project_id));
+            }
+            A::ArchiveChat(id) => self.archive_chat(&id, window, cx),
+            A::RestoreChat(id) => {
+                self.restore_chat(&id, false, window, cx);
+            }
+            A::DeleteChats(ids) => {
+                // One at a time. Work never committed in a chat's folder is
+                // not thrown away: the usual dialog opens for that chat so
+                // the user can choose.
+                for id in ids {
+                    let work = self.delete_chat_forever(&id, false, window, cx);
+                    cx.spawn(async move |this, cx| {
+                        if work.await.is_err() {
+                            let _ = this.update(cx, |this, cx| this.open_delete_chat(&id, cx));
+                        }
+                    })
+                    .detach();
+                }
+            }
+            A::ChatSettings { chat, agent, model, effort, mode } => {
+                let (model, effort) = (model.map(Some), effort.map(Some));
+                self.choose(&chat, agent.as_deref(), model, effort, mode, None, cx);
+            }
+            A::RemoveProject(id) => self.remove_project(&id, window, cx),
+            A::DeleteProject(id) => self.delete_project_forever(&id, window, cx),
+            A::SettingChanged(key) => cx.emit(WorkspaceEvent::SettingChanged(key)),
+            A::OpenFile(path) => self.open_file(&path, window, cx),
+            A::TogglePane(name) => {
+                if let Some(tab) = PaneTab::from_action_name(name) {
+                    self.toggle_panel(tab, window, cx);
+                }
+            }
+            A::ToggleSidebar => self.toggle_sidebar(cx),
+            A::ResetLayout => self.reset_layout(window, cx),
+            A::OpenBrowser(Some(url)) => self.open_in_browser(&url, window, cx),
+            A::OpenBrowser(None) => self.show_panel(PaneTab::Browser, window, cx),
+            A::SwitchTheme => cx.emit(WorkspaceEvent::SwitchTheme),
+        }
+        cx.notify();
+    }
+
     pub fn archive_chat(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.core.close_chat(chat_id);
         self.with_store(|store| store.archive_chat(chat_id));
@@ -1879,6 +1961,57 @@ impl Workspace {
             }
             result
         })
+    }
+
+    /// Deletes a project and every chat in it (archived ones too) for good,
+    /// with what the chats left on disk; the project's own folder stays.
+    /// A chat with work never committed in its folder is kept, and so is the
+    /// project then, with a message saying so.
+    pub fn delete_project_forever(
+        &mut self,
+        project_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chats: Vec<String> = self
+            .with_store(|store| {
+                let mut chats = store.chats_in_project(project_id)?;
+                let archived = store.archived_chats()?;
+                chats.extend(archived.into_iter().filter(|c| c.project_id == project_id));
+                Ok::<_, bhippi_store::StoreError>(chats)
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        let work: Vec<_> =
+            chats.iter().map(|id| self.delete_chat_forever(id, false, window, cx)).collect();
+        let project = project_id.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut kept = 0;
+            for task in work {
+                if task.await.is_err() {
+                    kept += 1;
+                }
+            }
+            this.update_in(cx, |this, window, cx| {
+                if kept == 0 {
+                    this.with_store(|store| store.remove_project(&project));
+                } else {
+                    this.error = Some(
+                        format!(
+                            "The project was kept: {kept} of its chats have work that was never \
+                             committed. Delete those chats from their menu first."
+                        )
+                        .into(),
+                    );
+                }
+                this.reload(window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Takes a project off the list. Nothing is deleted: adding its folder
@@ -2844,6 +2977,7 @@ impl Render for Workspace {
             .children(self.render_handoff(&theme, window, cx))
             .children(self.render_bypass_confirm(&theme, cx))
             .children(self.render_remove_worktree(&theme, cx))
+            .children(self.render_delete_chat(&theme, cx))
             .children(self.render_missing_worktree(&theme, cx))
             .children(self.render_subchat_dialog(&theme, cx))
             .children(self.render_image_viewer())

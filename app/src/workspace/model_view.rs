@@ -1137,7 +1137,8 @@ impl Render for ModelView {
                             );
                         }
                         if first {
-                            window.refresh();
+                            // `refresh` does nothing while drawing: ask on the next frame.
+                            window.on_next_frame(|window, _| window.refresh());
                         }
                     },
                 )

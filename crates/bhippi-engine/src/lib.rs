@@ -8,6 +8,7 @@ pub mod audio;
 pub mod control;
 pub mod files;
 pub mod frames;
+pub mod gpu_turn;
 pub mod hud;
 pub mod input;
 pub mod inspect;

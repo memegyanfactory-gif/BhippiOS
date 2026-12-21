@@ -24,6 +24,15 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 ## 1. What works where (keep current)
 
+2026-12-21 merge and audit: the screener in tool-output spill with `screen_file`, the harder
+HarnessBench tasks, the model editor follow-ups (G4.27) and rig posing (G5.1, G5.2) are merged;
+inline-code file names are chat links, clicked live on Windows; Left and Right fold the Content
+browser's folder tree; the Game pane's picture takes its new size after a layout change by a key
+(F11). All 2,771 workspace tests pass on Windows. None of it was run on macOS [unverified].
+Delete chat from the side panel (ui-fixes U29) uses no platform API; not run on macOS [unverified].
+Compaction at 120k per chat (ui-fixes U24.5) reads the account folder the same way on macOS; not run there [unverified].
+Phone mode chat reliability (phone-mode-plan §14: newest-turns loading, retry and end states, reconnect) is Rust plus the web app, no platform API; tested on Windows and in headless Chrome only, not on macOS or a real phone [unverified].
+
 2026-12-21 chat reliability follow-up: Windows unit tests cover peer and child messaging,
 provider handoff context, late error retrieval and file link parsing. Live click checks
 and macOS behavior remain [unverified]. See the failure log in `docs/harness-plan.md`.
@@ -49,11 +58,13 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | G4.4 inspector | Engine, host and pane tests passed. Typing, mesh swap and undo checked in the smoke window 2026-12-16 | [unverified] Check text fields, Escape and focus changes |
 | G4.5 to G4.10 scene tree, HUD editing, placing, Ask and prefabs | Player and pane tests passed. Every tool driven in the smoke window 2026-12-16 | [unverified] Check Command+D, Delete, dragging from Files and Library, and Retina HUD handles |
 | Game editor refresh | GPUI folder picker, Daylight scene and toolbar | [unverified] Check the folder dialog, pop-out and Metal daylight rendering on Mac |
+| Model editor follow-ups (2026-12-18): sharp edges split shading, paint carried through the modifier stack, bridge-loops twist, marking-menu list placement | Kernel (`carry.rs`), texture, game and UI tests passed on Windows | [unverified] Portable Rust and GPUI; check the Edges menu list beside the ring on a small Mac window |
 | G4.26 modifier stack in the Model editor (2026-12-18) | Kernel, command and studio tests passed; panel built | [unverified] Check the Modifiers panel's value dragging and the cage-over-result drawing on Retina |
 | G4.23 edge and vertex tools and edge marks | Kernel, command, texture and editor tests passed 2026-12-18; Edges menu and seam display looked at in the smoke window | [unverified] Portable Rust; check the target weld drag and the marking menu groups with a trackpad |
 | G4.22 cutting tools (knife, loop cuts, multi-cut, bisect, slides) | Kernel and studio tests passed; knife cut driven by mouse in the smoke window 2026-12-18 | [unverified] Pure Rust kernel and GPUI; check K, Enter, Esc and Ctrl+click focus on Mac |
 | G4.24/G4.25 model editor: soft selection, symmetry, snapping, typed values, point tools, choosing tools, hide (2026-12-18) | Kernel, studio and app tests passed; portable Rust, no platform code | [unverified] Check B + wheel, Alt+double click (Option), Ctrl+click (Command on Mac?) and Tab in the Game stage |
 | G5.1 skeletons and weights | CPU geometry, GLB export, Model editor rig controls and weight colours | [unverified] Check joint placement, selection strokes, replay and export on Mac |
+| G5.2 pose, IK/FK, constraints, shape keys, humanoid rig | CPU solver in `bhippi-geom` (`rig_pose`, `rig_ops`), model_run commands, morph targets in GLB, Pose group in the rig panel; tests passed on Windows | [unverified] Run `cargo test -p bhippi-geom rig_` and the shape-key GLB test on Mac |
 | Eevee Plus contact shadows | Sun cascades and tiled spotlight shadows checked on Windows | [unverified] Check depth-array reads and comparisons on Metal |
 | Bhippi Renderer glass, sized lights and traced glass shadows; Eevee Plus screen reflections and glass (2026-12-17) | Tests and comparison renders looked at on Windows | [unverified] Check the screen passes on Metal; the CPU renderer is portable Rust |
 | G4.11 following changes on disk, G5.5a animated characters | Engine, player and Khronos sample tests passed. Fox seen walking in the smoke window 2026-12-16 | [unverified] Check the bone storage buffer and 16-bit joint attributes on Metal |
@@ -80,7 +91,11 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | Blender bridge (`blender_run`, G3.26, 2026-12-16) | Asks on a card for every run, CPU only (unit test with a stand-in for Blender); held to the load limit on Windows | Not tried: finding Blender, and stopping a run that takes too long, are Windows-only today [unverified on Mac] |
 | Harness H2 landing gates and H3 sub-chat tools (2026-12-18): checks after a turn (files named, plan boxes with evidence, claimed screenshots and test runs, optional `cargo check`), one follow-up, the pass/fail pill; working notes, fixed sub-chat reports, merge check, plain-search screener | Core and fake-agent tests passed on Windows | Not built (pure Rust in `bhippi-core`, `bhippi-git`, `bhippi-mcp`, `bhippi-ui`); battery reading for `cargo check` comes from `bhippi-governor` [unverified on Mac] |
 | Reference pictures (`reference_image`, G3.39) and Poly Haven assets (`library_fetch`, G3.38), 2026-12-16 | Tool tested with a stand-in provider (Codex is the only maker); five assets fetched live | Not tried: no Windows code of their own; needs the Codex CLI to be found on the Mac [unverified] |
-| HarnessBench (`bhippi-harness`, `cargo xtask harness-bench`/`harness-opt`, harness plan H0/H5.1/H6, 2026-12-18): per-turn metrics (Usage › Turns), dev and held-out task sets, raw traces, scores, optimiser runner; free mode on the fake agent | Works: fake-agent tests; real baseline with Claude Code 2.1.352 and Codex 0.178.0 | Not tried: finding the CLIs assumes npm's Windows layout (`claude.cmd`, native `claude.exe`, `node …/codex.js`); `BHIPPI_BENCH_CLAUDE`/`BHIPPI_BENCH_CODEX` override it [unverified on Mac] |
+| HarnessBench (`bhippi-harness`, `cargo xtask harness-bench`/`harness-opt`, harness plan H0/H5.1/H6, 2026-12-18): per-turn metrics (Usage › Turns), dev and held-out task sets, raw traces, scores, optimiser runner; free mode on the fake agent | Works: fake-agent tests; real baseline with Claude Code 2.1.352 and Codex 0.178.0; harder dev set, hidden-test checks and `--recheck` (H0.8, 2026-12-19) | Not tried: finding the CLIs assumes npm's Windows layout (`claude.cmd`, native `claude.exe`, `node …/codex.js`); `BHIPPI_BENCH_CLAUDE`/`BHIPPI_BENCH_CODEX` override it [unverified on Mac] |
+| Phone chat rendered with the desktop markdown parser, tasks card like the desktop (phone plan §15, 2026-12-21) | Windows: browser runs at 390×844, side-by-side screenshot | Pure Rust + web page: should work on Mac unchanged [unverified] |
+| Orchestrator `app_action` with a Yes/No card before deleting a chat (orchestrator plan OS7, 2026-12-21) | Windows: unit tests, smoke screen `approval-delete-chat` | Shared UI and core code: should work on Mac [unverified] |
+| Orchestrator `app_action` round 2: projects, settings, the Archived list, per-chat agent/model/mode, Mission Control, phone status and pairing (orchestrator plan OS8, 2026-12-21) | Windows: unit tests, smoke screen `approval-delete-archived` | Shared UI and core code: should work on Mac unchanged [unverified] |
+| Voice cleanup: echo cancellation, noise suppression, voice-only barge-in, 0.8 s turns (`bhippi-voice/src/dsp`, 2026-12-21) | Windows: unit tests and synthetic clips (`voice_clips` example) | DSP is plain Rust; the speaker reference comes from the cpal callback, so it should work on Mac [unverified] |
 
 ---
 
@@ -276,6 +291,11 @@ Measured accuracy goes to §12 and to the engine plan §20.
 
 2026-12-21 live chat widgets: no platform code. `examples/widget_look.mjs` looks for Chrome or Edge at Windows and macOS paths.
 2026-12-21 smart pet: `keep_on_top` and the toast logo (`IconUri`) are Windows code behind `cfg(windows)`; speech, ledges, petting and `Bond` are portable.
+2026-12-21 phone reliability: no new platform APIs (crates/bhippi-phone and its web app only).
+
+2026-12-21 merge and audit: no new platform APIs. Opening a folder link starts `explorer.exe`
+on Windows and `open` on macOS (`crates/bhippi-ui/src/chat_view.rs`); the macOS branch is
+[unverified].
 
 2026-12-21: the chat changes add no platform APIs. HarnessBench uses short per-workspace
 Cargo target suffixes to limit Windows path length. Test drive, UNC, relative and file URL
@@ -295,10 +315,11 @@ The Game editor uses the GPUI folder picker and portable Rust file operations. N
 
 The modifier stack (G4.26: `bhippi-geom` modifiers and `stack_ops`, the Modifiers panel) is portable Rust and GPUI. It adds no Windows APIs.
 G4.22 cutting tools are pure Rust (`bhippi-geom::cut`) and GPUI drawing. They add no Windows APIs.
+The stack trace that carries paint and edge marks (`bhippi-geom::carry`) and the marking menu's list placement are portable Rust and GPUI; no Windows APIs.
 Harness H4 adds no Windows API; `env_snapshot::on_path` only differs in the executable endings it tries.
 Harness robustness (H1, 2026-12-18) is portable Rust (tokio timers, the store, JSON); no new Windows-only code.
 
-G5.1 rig operations, GLB binding and the weight overlay use portable Rust. The rig panel uses GPUI. They add no Windows APIs.
+G5.1 rig operations, GLB binding and the weight overlay use portable Rust. The rig panel uses GPUI. They add no Windows APIs. G5.2's pose solver, pose commands and morph-target export are portable Rust too.
 
 Eevee Plus uses wgpu and WGSL for the shadow atlas. Only the standalone Blender
 comparison used a Windows software Vulkan driver, outside the app.
@@ -357,16 +378,20 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 ---
 
+- 2026-12-21: no new Windows-only code. The voice cleanup (`dsp/`) and the phone markdown renderer are portable; `voice_clips` uses Windows speech synthesis when present and falls back to a synthetic voice elsewhere.
+
 ## 11. Change log
 
 | Date | Change |
 |---|---|
 | 2026-12-21 | Live chat widgets (timer, table, checklist) on desktop and phone; no new Windows-only code |
 | 2026-12-21 | Smart pet (speech, ledges, petting, learning, layout re-sync) and Windows toast logo; Windows-only parts behind `cfg(windows)` |
+| 2026-12-18 | Model editor follow-ups: sharp-edge shading, paint through the modifier stack, bridge twist, marking list beside the ring; no new Windows-only code |
 | 2026-12-18 | Harness H1: retries, fallback agent, turn watchdog, loop nudge, lenient MCP arguments, sign-in card, cut-off turns offered again; no new Windows-only code |
 | 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |
 | 2026-12-18 | Harness H4: context and prompt cache (tools by relevance, `more_tools`, environment snapshot); no new Windows-only code |
 | 2026-12-18 | Harness H2 landing gates and H3 sub-chat results, notes, merge check: no new Windows-only code beyond `cfg(windows)` process flags |
+| 2026-12-19 | HarnessBench H0.8: 18 hard dev tasks, hidden test files and `lines_equal` in checks, `harness-bench --recheck`; no new Windows-only code (the hidden-file test uses `git hash-object`) |
 | 2026-12-10 | First Mac plan |
 | 2026-12-10 | First run (UI fixes U9): start screen, drawn folder, intro tour; no new Windows-only code |
 | 2026-12-11 | Chat awareness (UI fixes U12): read-only chat tools for every chat, name lookup, standing line; no new Windows-only code |

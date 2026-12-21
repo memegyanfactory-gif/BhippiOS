@@ -18,6 +18,7 @@ use bhippi_engine::viewer::{View, Viewer};
 use bhippi_engine::world::EngineError;
 use bhippi_formats::Model;
 use bhippi_formats::glb::{GlbAsset, GlbMaps};
+use bhippi_geom::carry::Trace;
 use bhippi_geom::check::{Budget, Finding};
 use bhippi_geom::{Command, CommandError, FaceId, History, Mesh};
 use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
@@ -184,6 +185,11 @@ pub(crate) struct Asset {
     pub(crate) result: Option<Mesh>,
     /// Why the stack could not be worked out.
     pub(crate) stack_problem: Option<String>,
+    /// Where the result's faces came from on the cage, or the first
+    /// modifier that rebuilds faces so the paint cannot follow.
+    trace: Option<Result<Trace, &'static str>>,
+    /// The paint's UVs carried onto the result's faces.
+    carried: Option<UvMap>,
 }
 
 /// The meshes of the other models a stack reads (boolean, shrinkwrap),
@@ -217,15 +223,61 @@ pub(crate) fn stack_result(
     mesh: &Mesh,
     layers: &[bhippi_geom::modifier::Layer],
 ) -> (Option<Mesh>, Option<String>) {
+    let (m, problem, _) = stack_traced(dir, mesh, layers, false);
+    (m, problem)
+}
+
+type Traced = Option<Result<Trace, &'static str>>;
+
+/// [`stack_result`], with the trace of the result's faces onto the mesh's
+/// when `trace` (for paint to follow).
+fn stack_traced(
+    dir: Option<&Path>,
+    mesh: &Mesh,
+    layers: &[bhippi_geom::modifier::Layer],
+    trace: bool,
+) -> (Option<Mesh>, Option<String>, Traced) {
     if !layers.iter().any(|l| l.on) || mesh.face_count() == 0 {
-        return (None, None);
+        return (None, None, None);
     }
     let objects = stack_objects(dir, layers);
-    match bhippi_geom::modifier::evaluate_layers(mesh, layers, &objects) {
-        Ok(m) if m.face_count() > 0 => (Some(upright(&m)), None),
-        Ok(_) => (None, Some("The modifiers leave no faces.".into())),
-        Err(e) => (None, Some(e.to_string())),
+    let found = match trace {
+        true => {
+            bhippi_geom::carry::evaluate_traced(mesh, layers, &objects).map(|(m, t)| (m, Some(t)))
+        }
+        false => bhippi_geom::modifier::evaluate_layers(mesh, layers, &objects).map(|m| (m, None)),
+    };
+    match found {
+        Ok((m, t)) if m.face_count() > 0 => (Some(upright(&m)), None, t),
+        Ok(_) => (None, Some("The modifiers leave no faces.".into()), None),
+        Err(e) => (None, Some(e.to_string()), None),
     }
+}
+
+/// The cage's UVs on the result's faces: each corner where its weights put
+/// it on the face it came from. Faces the paint leaves out stay out.
+pub(crate) fn carry_uv(uv: &UvMap, trace: &Trace, result: &Mesh) -> UvMap {
+    let slots = result.face_slots();
+    let mut out = UvMap {
+        corners: vec![None; slots],
+        chart_of: vec![u32::MAX; slots],
+        chart_count: uv.chart_count,
+        texel_density: uv.texel_density,
+        resolution: uv.resolution,
+    };
+    for (f, t) in result.faces().zip(trace) {
+        let o = t.origin as usize;
+        let Some(Some(from)) = uv.corners.get(o) else { continue };
+        let corner = |w: &bhippi_geom::carry::Weights| {
+            w.iter().fold([0.0f32; 2], |a, &(k, x)| {
+                let c = from.get(k as usize).copied().unwrap_or_default();
+                [a[0] + c[0] * x, a[1] + c[1] * x]
+            })
+        };
+        out.corners[f.index()] = Some(t.corners.iter().map(corner).collect());
+        out.chart_of[f.index()] = uv.chart_of.get(o).copied().unwrap_or(u32::MAX);
+    }
+    out
 }
 
 pub(crate) struct Paint {
@@ -292,8 +344,47 @@ impl Asset {
             },
         };
         let layers = &history.mesh().modifiers;
-        let (result, stack_problem) = stack_result(place.base.parent(), history.mesh(), layers);
-        Self { text, base, history, mesh, paint, problem, result, stack_problem }
+        let painted = paint.as_ref().is_some_and(|p| p.set.is_some());
+        let (result, stack_problem, trace) =
+            stack_traced(place.base.parent(), history.mesh(), layers, painted);
+        let mut out = Self {
+            text,
+            base,
+            history,
+            mesh,
+            paint,
+            problem,
+            result,
+            stack_problem,
+            trace,
+            carried: None,
+        };
+        out.carry_paint();
+        out
+    }
+
+    /// Puts the paint's UVs on the result, where its trace allows.
+    fn carry_paint(&mut self) {
+        self.carried = match (&self.result, &self.trace, self.set()) {
+            (Some(r), Some(Ok(t)), Some((uv, _))) => Some(carry_uv(uv, t, r)),
+            _ => None,
+        };
+    }
+
+    /// Why the paint shows on the cage only, in words; `None` when it
+    /// follows the stack's result (or there is no paint or no stack).
+    pub(crate) fn paint_note(&self) -> Option<String> {
+        if self.result.is_none() || self.set().is_none() || self.carried.is_some() {
+            return None;
+        }
+        let who = match &self.trace {
+            Some(Err(name)) => format!("The {name} modifier rebuilds the faces"),
+            _ => "The stack could not be traced".to_string(),
+        };
+        Some(format!(
+            "{who}, so the paint cannot follow it: the result and its .glb are plain clay \
+             until the stack is applied."
+        ))
     }
 
     /// What the game gets: the stack's result, or the mesh.
@@ -301,10 +392,14 @@ impl Asset {
         self.result.as_ref().unwrap_or(&self.mesh)
     }
 
-    /// The paint, while it fits what is shown: a stack that changes the
-    /// faces shows the shape in clay until it is applied.
-    fn shown_set(&self) -> Option<(&UvMap, &TextureSet)> {
-        if self.result.is_some() { None } else { self.set() }
+    /// The paint, on what is shown: carried onto the stack's result when
+    /// every modifier keeps faces' identity; otherwise the result is clay
+    /// until the stack is applied ([`Asset::paint_note`] says why).
+    pub(crate) fn shown_set(&self) -> Option<(&UvMap, &TextureSet)> {
+        match &self.result {
+            None => self.set(),
+            Some(_) => Some((self.carried.as_ref()?, self.set()?.1)),
+        }
     }
 
     pub(crate) fn set(&self) -> Option<(&UvMap, &TextureSet)> {
@@ -322,11 +417,14 @@ impl Asset {
             binding.bones.push((b.name.clone(), b.parent, [x, z, -y]));
         }
         let painted = self.shown_set();
+        let shapes = &rig.setup().shapes;
+        binding.morphs = shapes.iter().map(|s| (s.name.clone(), s.value, Vec::new())).collect();
         let mut seen = std::collections::HashMap::new();
         for t in surface(shape, painted.map(|p| p.0), SMOOTH) {
             for k in 0..3 {
+                let v = t.vertices[k];
                 let key = (
-                    rig.weights(t.vertices[k]).map(|_| t.vertices[k]),
+                    (rig.weights(v).is_some() || !shapes.is_empty()).then_some(v),
                     t.pos[k].map(f32::to_bits),
                     t.normal[k].map(f32::to_bits),
                     t.uv[k].map(f32::to_bits),
@@ -343,6 +441,11 @@ impl Asset {
                         }
                         binding.joints.push(joints);
                         binding.weights.push(weights);
+                    }
+                    for (m, s) in binding.morphs.iter_mut().zip(shapes) {
+                        // Shape keys are kept Z up, as the mesh is written.
+                        let [x, y, z] = s.delta(v.0).unwrap_or_default();
+                        m.2.push([x, z, -y]);
                     }
                     out.positions.push(t.pos[k]);
                     out.normals.push(t.normal[k]);
@@ -629,6 +732,9 @@ fn stack_report(report: &mut Value, asset: &Asset) {
     }
     if let Some(p) = &asset.stack_problem {
         report["modifier_problem"] = json!(p);
+    }
+    if let Some(n) = asset.paint_note() {
+        report["paint_note"] = json!(n);
     }
 }
 
@@ -941,7 +1047,19 @@ impl AssetTools {
             problem: None,
             result: asset.result.clone(),
             stack_problem: asset.stack_problem.clone(),
+            trace: asset.trace.clone(),
+            carried: None,
         };
+        let mut next = next;
+        if next.trace.is_none()
+            && next.result.is_some()
+            && next.paint.as_ref().is_some_and(|p| p.set.is_some())
+        {
+            // Painted for the first time with a stack on: work out the trace.
+            let layers = &next.history.mesh().modifiers;
+            next.trace = stack_traced(place.base.parent(), next.history.mesh(), layers, true).2;
+        }
+        next.carry_paint();
         let next = if dry { Arc::new(next) } else { self.save(place, PAINT, next)? };
         let Some(paint) = &next.paint else {
             return Err(failed(&shown, "the paint was lost"));
@@ -1229,6 +1347,34 @@ bind_weights";
     }
 
     #[test]
+    fn shape_keys_and_ik_rig_export_as_morph_targets() {
+        let dir = Dir::new("shape-keys");
+        let path = dir.0.join("keys.glb");
+        let commands = "bhippi-commands 1
+box position=[0,0,1] size=[1,1,2]
+shape_key label=stretch value=0.25
+shape_key_move label=stretch vertices=[4,5,6,7] by=[0,0,0.5]
+bone index=0 label=base parent=0 head=[0,0,0] tail=[0,0,1]
+bone index=1 label=tip parent=1 head=[0,0,1] tail=[0,0,2]
+bind_weights
+ik_chain index=0 label=reach tip=1 length=2 target=[0.5,0,1.5] pole=[1,0,1]";
+        let data = glb_of("keys", commands.into(), String::new(), String::new()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        let model = bhippi_formats::read(&path).unwrap();
+        assert_eq!(model.morph_channels.len(), 1);
+        assert_eq!(model.morph_channels[0].name, "stretch");
+        assert!((model.morph_channels[0].weight - 0.25).abs() < 1e-6);
+        let shape = &model.meshes[0].morphs[0].shapes[0];
+        // The four named corners (each copy per face), moved up (Y up) by 0.5.
+        let moved: Vec<_> = shape.positions.iter().filter(|p| **p != [0.; 3]).collect();
+        assert!(moved.len() >= 4);
+        for p in moved {
+            assert!((p[1] - 0.5).abs() < 1e-6 && p[0] == 0. && p[2] == 0., "{p:?}");
+        }
+        assert_eq!(model.meshes[0].skin.as_ref().unwrap().bones.len(), 2);
+    }
+
+    #[test]
     fn heat_binding_covers_both_base_humans() {
         let commands = "bhippi-commands 1
 bone index=0 label=torso parent=0 head=[0,0,0.85] tail=[0,0,1.45]
@@ -1332,6 +1478,44 @@ bind_weights";
             &json!({ "file": model, "commands": ["modifier_bevel at=5 width=0.1"] }),
         );
         assert_eq!(bad.unwrap_err().code, "missing_modifier");
+    }
+
+    /// G4.26 follow-up: paint follows a stack that keeps faces' identity
+    /// into the .glb and the pictures; one that rebuilds faces leaves the
+    /// result in clay and the answer says why.
+    #[test]
+    fn paint_follows_the_stack_where_faces_keep_their_identity() {
+        let d = Dir::new("painted-stack");
+        let t = AssetTools::default();
+        let (model, paint) = ("assets/models/stool.model.txt", "assets/models/stool.paint.txt");
+        let glb = d.0.join("assets/models/stool.glb");
+        let run = |tool: &str, args: Value| t.call(&d.0, tool, &args).unwrap();
+        run("model_run", json!({ "file": model, "commands": stool(), NO_PICTURE: true }));
+        run("paint_run", json!({ "file": paint, "commands": WOOD, "resolution": 64 }));
+        let faces = |file: &bhippi_formats::Model| -> usize {
+            file.meshes.iter().map(|m| m.indices.len() / 3).sum()
+        };
+        let plain = bhippi_formats::read(&glb).unwrap();
+        assert!(plain.is_textured());
+        let before = faces(&plain);
+
+        let lines = ["modifier_subdivision at=0 levels=1"];
+        let smooth = run("model_run", json!({ "file": model, "commands": lines }));
+        let s = said(&smooth);
+        assert!(s.get("paint_note").is_none(), "{s}");
+        let file = bhippi_formats::read(&glb).unwrap();
+        assert!(file.is_textured(), "the paint follows the subdivision");
+        assert!(faces(&file) > before * 3, "{} {before}", faces(&file));
+        let brown = picture(&smooth);
+        let mean = |i: &RgbaImage, c: usize| i.pixels().map(|p| u64::from(p[c])).sum::<u64>();
+        assert!(mean(&brown, 0) > mean(&brown, 2), "the picture is painted too");
+
+        let lines = ["modifier_decimate at=1 ratio=0.5"];
+        let r =
+            said(&run("model_run", json!({ "file": model, "commands": lines, NO_PICTURE: true })));
+        let note = r["paint_note"].as_str().unwrap_or_default();
+        assert!(note.contains("decimate") && note.contains("clay"), "{r}");
+        assert!(!bhippi_formats::read(&glb).unwrap().is_textured(), "clay until applied");
     }
 
     /// C17, the way an agent works: block out, look, fix, paint, inspect,

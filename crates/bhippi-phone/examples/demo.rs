@@ -24,6 +24,7 @@ fn main() -> std::io::Result<()> {
     // After the core starts: it marks chats from a previous run idle.
     fill(&store, &root)?;
     let (_, long) = common::fill_long(&store, &root)?;
+    let rich = common::fill_rich(&store, &root)?;
     // An Orchestrator run with one exchange.
     let host = Arc::new(
         CoreHost::new(hub.clone(), root.join("orchestrator"), "DESKTOP-BHIPPI".into())
@@ -56,6 +57,7 @@ fn main() -> std::io::Result<()> {
     common::forward(updates, tap);
     println!("PAIR {}", server.pairing_url().unwrap_or_default());
     println!("LONG {long}");
+    println!("RICH {rich}");
     let server = Arc::new(server);
     let themes = server.clone();
     // "stream" on the input plays one working turn in the long chat;

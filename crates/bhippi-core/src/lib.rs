@@ -55,6 +55,7 @@ pub const PLAN_TASKS_SETTING: &str = "chats.plan_tasks";
 pub fn plan_tasks_on(store: &bhippi_store::Store) -> bool {
     store.get_setting(PLAN_TASKS_SETTING).ok().flatten().is_none_or(|v| v != "off")
 }
+pub mod app_actions;
 pub mod app_nav;
 pub mod awareness;
 pub mod brain;
@@ -2691,6 +2692,8 @@ impl ChatActor {
     async fn run_turn(&mut self, mut switched: Option<Switch>) {
         // The CLI refused to resume the chat's session once already.
         let mut resume_refused = false;
+        // The session was found gone when the message was handed over once already.
+        let mut restarted = false;
         let stop = self.stop.clone();
         loop {
             let Some(turn) = &self.turn else {
@@ -2999,9 +3002,17 @@ impl ChatActor {
             } else {
                 self.inner.release_control(self.chat_id());
                 self.session = None;
+                self.session_target = None;
                 self.lose_open_tasks();
                 self.brain_sent = None;
                 self.chats_sent = None;
+                self.warm = None;
+                // The CLI exited between turns just as this message came,
+                // before its exit reached us: the message was not taken, so
+                // start the agent again (resuming its session), once.
+                if !std::mem::replace(&mut restarted, true) {
+                    continue;
+                }
                 self.turn_failed("The agent stopped before it could take the message.".into());
             }
             return;

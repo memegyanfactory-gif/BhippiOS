@@ -63,7 +63,9 @@
 //!   `computer-stopped` (a chat with "Stopped: you moved the mouse" and
 //!   Allow again), `apps-approval` (the "Saturn wants to run Blender
 //!   headless" card; nobody waits on it), `apps-approval-send` (the card
-//!   for sending, without "Always"). Nothing is launched or run.
+//!   for sending, without "Always"), `approval-delete-chat` and
+//!   `approval-delete-archived` (the Orchestrator's Yes/No cards before it
+//!   deletes one chat or several archived ones). Nothing is launched or run.
 //!   `settings-updates`: Settings › Updates as the run left it (with
 //!   `BHIPPI_OFFLINE`, offline mode); `settings-updates-ready`: a made-up
 //!   downloaded update and the title bar badge (no network, no token read).
@@ -176,6 +178,9 @@
 //!   `pane-dev-server`: the Terminal pane after a shell printed a localhost
 //!   URL (an `echo`, no server runs); `remove-worktree`: "Remove worktree?"
 //!   for Mercury, as if it had uncommitted changes (nothing is removed).
+//!   `delete-chat`: "Delete Mercury for good?" from the side panel
+//!   (`delete-chat-unsaved`: with uncommitted work in its folder; nothing is
+//!   deleted).
 //!   Worktrees (2026-11-29): `remove-worktree-stale` (the same question for
 //!   a folder that is no longer a valid worktree, Discard ticked, its branch
 //!   checked out elsewhere; nothing is removed), `missing-worktree` (Recreate
@@ -244,7 +249,7 @@
 //!   `chat-activity` (a running turn: replies between finished activity
 //!   lines and the live line on a running command), `chat-steps` (the
 //!   turn finished and opened: step rows, one command opened to its input
-//!   and output), `chat-tasks` (a running turn with its task list card),
+//!   and output), `chat-tasks` (a running turn with its task list card), `chat-rich` (every kind of markdown and live tasks; the phone demo shows the same turns),
 //!   `chat-landing` (harness H2: a failed landing check opened, the one
 //!   follow-up chip and the passing check after it),
 //!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
@@ -552,7 +557,7 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "chat-landing" | "message-actions" | "rewind-menu"
+                    | "chat-tasks" | "chat-rich" | "plan-card" | "chat-plan-live" | "chat-qa" | "chat-landing" | "message-actions" | "rewind-menu"
                     | "rewind-confirm" | "edit-message" | "reply-actions"
                     | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
@@ -598,6 +603,7 @@ pub fn run(
                             "chat-activity" => bhippi_ui::ChatDemo::Activity,
                             "chat-steps" => bhippi_ui::ChatDemo::Steps,
                             "chat-tasks" => bhippi_ui::ChatDemo::Tasks,
+                            "chat-rich" => bhippi_ui::ChatDemo::Rich,
                             "plan-card" => bhippi_ui::ChatDemo::PlanCard,
                             "chat-plan-live" => bhippi_ui::ChatDemo::PlanLive,
                             "chat-qa" => bhippi_ui::ChatDemo::Qa,
@@ -616,6 +622,7 @@ pub fn run(
                                 | "chat-activity"
                                 | "chat-steps"
                                 | "chat-tasks"
+                                | "chat-rich"
                                 | "plan-card"
                                 | "chat-plan-live"
                                 | "chat-qa"
@@ -854,6 +861,12 @@ pub fn run(
                         if let Some(id) = &mercury {
                             workspace.show_alone_with_tab(id, "session", window, cx);
                             workspace.demo_remove_worktree(id, true, cx);
+                        }
+                    }
+                    "delete-chat" | "delete-chat-unsaved" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "session", window, cx);
+                            workspace.demo_delete_chat(id, show == "delete-chat-unsaved", cx);
                         }
                     }
                     "remove-worktree-stale" => {
@@ -1337,6 +1350,10 @@ pub fn run(
                 "apps-approval" => shell.demo_approval_card(cx),
                 // The card for sending: Deny and Allow once only.
                 "apps-approval-send" => shell.demo_send_card(cx),
+                // The Orchestrator's Yes/No before it deletes a chat.
+                "approval-delete-chat" => shell.demo_delete_chat_card(cx),
+                // One Yes/No naming every archived chat it would delete.
+                "approval-delete-archived" => shell.demo_delete_archived_card(cx),
                 // A game's visual round (engine plan G3.24).
                 "visual-round" => {
                     let folder = data_dir.clone();

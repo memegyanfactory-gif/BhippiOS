@@ -21,7 +21,7 @@ pub const RULE: &str = "Call unlisted tools via more_tools(name, arguments). Nam
 pub fn definition() -> Value {
     tool_def(
         NAME,
-        "Run unlisted tools including video_frames. Name alone shows parameters.",
+        "Runs a Bhippi tool not in your list (computer_*, mobile_*, app and game tools, screen_file, video_frames). With only `name`, returns its parameters.",
         json!({ "name": { "type": "string" }, "arguments": { "type": "object" } }),
         &["name"],
     )
@@ -45,28 +45,54 @@ pub fn group(tool: &str) -> Option<&'static str> {
     }
 }
 
-/// The groups each chat has used (kept while the app runs).
+/// Every group [`group`] can name.
+const GROUPS: [&str; 3] = ["computer", "mobile", "apps"];
+
+/// The settings key a chat's used groups are saved under.
+pub fn setting_key(chat: &str) -> String {
+    format!("tools.used:{chat}")
+}
+
+/// A saved list of groups ("computer,apps") back as known group names.
+pub fn parse_saved(value: &str) -> HashSet<&'static str> {
+    value.split(',').filter_map(|g| GROUPS.iter().copied().find(|k| *k == g.trim())).collect()
+}
+
+/// The groups each chat has used. Kept in memory and, through the chat
+/// ops, saved per chat so a restart does not forget them: a chat's saved
+/// groups are read once, the first time it is asked about.
 #[derive(Default)]
 pub struct UsedGroups(Mutex<HashMap<String, HashSet<&'static str>>>);
 
 impl UsedGroups {
-    pub fn mark(&self, chat: &str, tool: &str) {
-        if let Some(g) = group(tool) {
-            self.0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(chat.to_string())
-                .or_default()
-                .insert(g);
+    /// Marks the tool's group used; `save` gets the chat's groups when
+    /// that added one ("apps,computer", sorted).
+    pub fn mark(
+        &self,
+        chat: &str,
+        tool: &str,
+        load: impl FnOnce() -> Option<String>,
+        save: impl FnOnce(&str),
+    ) {
+        let Some(g) = group(tool) else { return };
+        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let groups = map
+            .entry(chat.to_string())
+            .or_insert_with(|| load().map(|v| parse_saved(&v)).unwrap_or_default());
+        if groups.insert(g) {
+            let mut names: Vec<&str> = groups.iter().copied().collect();
+            names.sort_unstable();
+            save(&names.join(","));
         }
     }
 
-    pub fn has(&self, chat: &str, group: &str) -> bool {
+    pub fn has(&self, chat: &str, group: &str, load: impl FnOnce() -> Option<String>) -> bool {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(chat)
-            .is_some_and(|g| g.contains(group))
+            .entry(chat.to_string())
+            .or_insert_with(|| load().map(|v| parse_saved(&v)).unwrap_or_default())
+            .contains(group)
     }
 }
 
@@ -89,4 +115,30 @@ pub fn unknown(name: &str, hidden: &[Value]) -> ToolOutput {
         "There is no Bhippi tool named \"{name}\" for this chat. Unlisted tools: {}.",
         if names.is_empty() { "none".to_string() } else { names.join(", ") }
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn used_groups_are_read_once_and_saved_when_one_is_added() {
+        let used = UsedGroups::default();
+        let loads = RefCell::new(0);
+        let saves = RefCell::new(Vec::<String>::new());
+        let load = || {
+            *loads.borrow_mut() += 1;
+            Some("computer, nonsense".to_string())
+        };
+        assert!(used.has("c1", "computer", load));
+        assert!(!used.has("c1", "apps", load));
+        used.mark("c1", "apps_list", load, |g| saves.borrow_mut().push(g.into()));
+        used.mark("c1", "app_launch", load, |g| saves.borrow_mut().push(g.into()));
+        used.mark("c1", "peers", load, |g| saves.borrow_mut().push(g.into()));
+        assert_eq!(*loads.borrow(), 1, "the saved groups are read once per chat");
+        assert_eq!(*saves.borrow(), ["apps,computer"], "saved only when a group is new");
+        assert!(used.has("c1", "apps", load));
+        assert_eq!(parse_saved(""), HashSet::new());
+    }
 }

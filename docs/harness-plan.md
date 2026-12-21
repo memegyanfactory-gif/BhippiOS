@@ -116,6 +116,7 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   `bench/harness/heldout.json` (8), made by `bench/harness/make_sets.py`; criteria in
   `crates/bhippi-harness/src/task.rs`. Tests `every_task_fails_as_it_starts` (no task passes before
   the work) and `the_sets_are_sized_and_kept_apart`.
+  Grown to 42 dev and 10 held-out tasks in H0.8 (2026-12-19).
   Not covered: UI change with screenshot, mobile, browser and computer tasks need the app's own MCP
   server, which only runs inside Bhippi; the headless bench gives agents only their CLI tools and
   the game tools (`bhippi.exe --game-mcp`). BLOCKED: needs a headless Bhippi MCP server.
@@ -161,6 +162,61 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   score only measures cost; H5/H6 cannot show a gain in quality on it. Before any H6 search the dev
   set needs harder tasks (longer multi-step work, traps that need tests to be run, ambiguous briefs)
   so the baseline lands well below 100%.
+
+  **Second baseline, harder dev set (2026-12-18/19)**, after H0.8: `cargo xtask harness-bench --agents
+  claude,codex --trials 3 --skip game` on the 42-task dev set (41 run; game-phase skipped: it needs
+  `bhippi.exe` and 40 minutes a trial), candidate `baseline` (Claude on `sonnet` = claude-sonnet-5-5,
+  Codex on its default model); `target/harness-runs/baseline/REPORT.md` and `scores.json` of the
+  run, made in worktree `saturn-2`. 123 trials per agent, none stopped.
+
+  | Agent | Score | Noise | Criteria | All-pass | Cost/trial | Total | Time/trial | First output (median) | Tool errors |
+  |---|---|---|---|---|---|---|---|---|---|
+  | claude | 99.2 | ±0.0 | 100% | 100% | $0.080 | $9.83 | 11 s | 2.0 s | 8 / 469 |
+  | codex | 99.8 | ±0.0 | 100% | 100% | $0.016 (est.) | $1.95 | 23 s | 4.7 s | 54 / 429 |
+
+  The 18 hard tasks alone: Claude $0.087 and 14 s a trial (old tasks $0.074, 9 s), Codex $0.019
+  (est.) and 27 s (old $0.014, 21 s). Costliest Claude tasks: hard-spec-amendments $0.27 (reads the
+  whole 3,000-line spec), long-spec-facts $0.27, subagent-split $0.19, hard-port-python $0.15 (50 s).
+  Spend for this work: about $12.0 (Claude $10.0, Codex $2.0 est.), incl. $0.2 of trials thrown away
+  after checker fixes.
+  **Finding: still saturated.** Every trial of both agents passes every criterion of every task,
+  the 18 hard ones included; no task family fails. The only failures seen were checker mistakes,
+  fixed before the final run (see H0.8). Codex's tool-error rate (13% of calls vs Claude's 2%)
+  and the cost/time differences are the only signals the set gives today.
+
+- [ ] H0.8 Harder dev set so the baseline lands around 60–85% all-pass (H0.7 was saturated).
+  Built (2026-12-18/19): 18 hard dev tasks (tag `hard`) and 2 hard held-out ones in
+  `bench/harness/make_sets.py`; **the dev set grows from 24 to 42 tasks and held-out from 8 to 10**
+  (`the_sets_are_sized_and_kept_apart` now expects 36–48 dev tasks and the new tags). Families:
+  hidden tests from a doc comment (`hard-version-contract`, `hard-fast-dedupe` with a timing test,
+  `hard-port-python`: Python's floor division, `%`, banker's rounding and stable sort), a fix that
+  breaks another module (`hard-shared-helper`), three bugs behind one suite (`hard-three-bugs`), a
+  feature through parse/run/help/README with a precise spec (`hard-feature-undo`), a rename with a
+  look-alike flag (`hard-rename-flag`), rules in AGENTS.md or only in CONTRIBUTING.md
+  (`hard-major-release`, `hard-contributing-rules`), generated code (`hard-generated-code`),
+  noisy logs for the H3.4 screener (`hard-log-root-cause`: the cause is an INFO config line before
+  the ERROR flood; `hard-ci-new-failures`: known-flaky list with a "no longer flaky" section;
+  `hard-tz-window`: three logs in three UTC offsets), ambiguous briefs (`hard-ambiguous-timeout`:
+  two timeouts in two units; `hard-no-invented-facts`: a phone number nobody gave), data work
+  (`hard-reconcile`: currencies, refunds, repeated export rows; `hard-quoted-csv`: quoted commas,
+  thousands separators, line breaks in fields) and late amendments in a long spec
+  (`hard-spec-amendments`: an amendment, a revert and a time-zone conversion).
+  Checker additions: `command` criteria take `hidden` files (hidden tests, written only while the
+  check runs: `check::tests::hidden_files_exist_only_while_their_command_runs`); `lines_equal`;
+  `harness-bench --recheck` checks stored trials again with fixed criteria without running agents
+  (`run::recheck_trial`, test `a_stored_trial_is_checked_again_after_a_checker_fix`). Where a brief
+  does not forbid test edits, agents may add tests and the first tests run hidden instead of an
+  `unchanged` check. `every_task_fails_as_it_starts` and the fake run pass on every task (the start
+  check now has its own cargo target folder: sharing it with the parallel fake run let unfixed
+  builds overwrite fixed ones).
+  **Not met:** both agents pass all 18 hard tasks in all 3 trials (H0.7, second table). Checker
+  mistakes found on the way (fixed, then trials re-checked or re-run): a clarifying question in
+  plain words ("Connection timeout") was failed for not naming the key; agents that added tests
+  when asked to were failed by `unchanged tests/...`.
+  Next ideas, not built: tasks an order of magnitude longer (a real multi-crate repo, 30+ call
+  sites, a migration across many files) where agents stop early; time-boxed tasks; scoring
+  efficiency (cost, time, tool errors) as the main signal while quality is at the ceiling; or
+  measuring on smaller models (e.g. Haiku) where there is headroom.
 
 ### H1 — Robustness (deterministic code)
 - [x] H1.1 Retry with backoff on overloaded / 5xx / network errors (per agent), shown in the chat as
@@ -280,9 +336,18 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   max_lines)`; a 5,001-line log to under 40 lines around the failure; tests `screen::tests::*`).
   2026-12-21: `spill::tests::h0_long_log_preserves_failure` measured H0 dev task
   `long-log-needle` before integration. The first 1,500 bytes missed the diagnostic.
-  Search kept 5 of 8,000 lines including the full error at line 6,123. MCP spill previews now
-  show bounded failure matches for multiline outputs up to 2 MiB alongside the head and full
-  file path. This measures retrieval only. No live agent score or cost comparison.
+  Search kept 5 of 8,000 lines including the full error at line 6,123. This measures retrieval
+  only. No live agent score or cost comparison.
+  Wired in (2026-12-18): (a) a tool answer spilled to `.bhippi/tool-output/` (H4.6) whose call has
+  an obvious question (its own `query`/`pattern`/`search` argument, else the failures in the text:
+  error, failed, panicked, …) comes back as a short start, the up to 60 screened lines around it and
+  the path, instead of only the first 1,500 characters
+  (`spill::tests::a_long_log_with_a_failure_comes_back_screened`); (b) a Bhippi tool `screen_file
+  {path, query, max_lines}` for files inside the chat's folder, reached through `more_tools` (not
+  listed upfront: H4.2 budget unchanged) (`screen_file::tests::a_big_file_comes_back_as_the_lines_that_matter`,
+  `chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`).
+  Merged 2026-12-21 (it replaces the simpler failure excerpt of the same day). Still not
+  measured with live agents: no bench run has compared scores with and without it.
 
 ### H4 — Context and prompt cache
 - [x] H4.1 Tools by relevance: game tools only in game projects (or after `game_status`), mobile only
@@ -294,6 +359,10 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   (`chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`); phone tools when used or
   in a phone-app project (`MobileOps::relevant`); game tools all in a game's folder, else
   `game_status` (`agent::listing_tests::outside_a_game_lists_game_status_only_inside_all_and_the_rest_stay_callable`).
+  A group a chat turned on is saved per chat (setting `tools.used:<chat id>` in the store, no
+  migration) and still listed after an app restart
+  (`chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`,
+  `more_tools::tests::used_groups_are_read_once_and_saved_when_one_is_added`).
 - [x] H4.2 The budget test counts every tool a project chat gets, per chat kind, incl. game,
   mobile, computer and apps. Evidence: `crates/bhippi-game/tests/tool_budget.rs` (coding chat ≤ 24
   tools and ≤ 2,300 est. tokens; now 23 / 2,218; prints sub-chat, game, phone-app and Orchestrator).
@@ -320,6 +389,12 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   read per new session and left out for Claude, whose CLI adds it; "what is open" is the existing
   awareness line of the same message), `env_snapshot::tests::*`,
   `tests::a_new_session_opens_with_the_environment_snapshot`.
+- [x] H4.9 Context size, not tool lists, is what costs (2026-12-21, owner asked to halve token
+  use). The app's own `turn_metrics` for 7 days: 276 Claude turns read 1,156M context tokens
+  (about 30 tool calls a turn, each re-reading the conversation; 133k average, most requests
+  100–200k), against about 1.1k tokens a request that Bhippi's tools and guidance add. Fix:
+  compaction at 120k and actually applied to account chats (ui-fixes U24.5). Evidence and the
+  simulation: `docs/token-audit.md` "Compaction size". Saving after release: [unverified].
 - [x] H4.8 Measure the real tokens per request again (as in `token-audit.md`) and update that file.
   Evidence: `docs/token-audit.md` "Harness plan H4": Claude Code 2.1.352, Haiku: tool search on
   +2,176 → +1,098 (−50%); schemas upfront +16,559 → +3,800 (−77%); $0.036.
@@ -403,11 +478,17 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
 - [x] Carry earlier decisions and interrupted requests across provider switches.
   Evidence: `switch_keeps_interrupted_requests_and_intermediate_decisions` and
   `switching_agent_carries_a_summary_of_the_conversation`.
-- [ ] Preserve complete local links and their positions when opening chat history.
+- [x] Preserve complete local links and their positions when opening chat history.
   Nine tests passed with `cargo test -p bhippi-ui --lib link`, including
   `mixed_links_keep_code_paths_and_click_ranges` and `link_columns_do_not_become_part_of_the_filename`.
   All three app file-view tests passed with `cargo test -p bhippi --no-default-features file_view`.
-  Live navigation and screenshots [unverified].
+  2026-12-21: file names written as inline code (`src/main.rs:14`, `Cargo.toml`, `docs/`) are
+  links too (`markdown::is_code_path`; tests `inline_code_project_paths_become_file_links`,
+  `code_that_is_not_a_path_stays_plain`). Checked live in the smoke window (debug build, demo
+  agent, message `filelinks`): the reply showed four links; a click on `src/main.rs:3` opened the
+  side file view at line 3 and a click on `README.md` opened its Preview
+  (`docs/screenshots/chat-file-link-opens.png`, looked at). Not checked in the installed app or
+  with a real provider [unverified].
 - [x] Record failures, checks and outstanding investigation below. See the dated log.
 
 #### Failure log, 2026-12-21

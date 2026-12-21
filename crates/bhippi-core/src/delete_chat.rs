@@ -1,6 +1,6 @@
 //! Deleting a chat for good, with what it left on disk: its worktree folder
-//! (build files included), its code checkpoints, its agent's session files
-//! and the images pasted into it.
+//! (build files included), its code checkpoints, its agent's session files,
+//! the images pasted into it and its working notes.
 //!
 //! What stays: the chat's git branch (its commits), the user's own worktrees,
 //! a folder or image another chat still uses, and every attached file that
@@ -110,7 +110,8 @@ pub fn delete_chat_and_files(
     discard: bool,
 ) -> Result<DeletedChat, DeleteChatError> {
     let mut done = DeletedChat::default();
-    let files = own_files(store, places, chat_id)?;
+    let mut files = own_files(store, places, chat_id)?;
+    files.extend(own_notes(store, chat_id, project));
     if let Some(path) = own_folder(store, chat_id, project) {
         let bytes = size(&path);
         remove_folder(store, chat_id, project, &path, discard)?;
@@ -181,6 +182,15 @@ fn remove_folder(
         discard = true;
         std::thread::sleep(WAIT);
     }
+}
+
+/// The working notes of the chat's task, when no other chat (the one that
+/// started the task, or one a hand-off gave it to) still reads them.
+fn own_notes(store: &SharedStore, chat_id: &str, project: &Project) -> Option<PathBuf> {
+    let store = lock(store);
+    let task = crate::notes::task_of(&store, chat_id);
+    let path = crate::notes::path(Path::new(&project.path), &task);
+    (!crate::notes::read_by_others(&store, &task, chat_id) && path.is_file()).then_some(path)
 }
 
 /// The chat's session files and pasted images that no other chat needs.
@@ -331,6 +341,40 @@ mod tests {
         fn folder(&self, chat: &Chat) -> ChatFolder {
             chat_folder(&self.store, &chat.id, &self.project)
         }
+    }
+
+    #[test]
+    fn notes_go_with_the_chat_unless_another_chat_reads_them() {
+        let s = setup();
+        let repo = PathBuf::from(&s.project.path);
+        let notes = |chat: &Chat| {
+            let path = crate::notes::path(&repo, &chat.id);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "# notes").unwrap();
+            path
+        };
+        // Its own notes go.
+        let alone = s.chat();
+        let file = notes(&alone);
+        s.delete(&alone, false).unwrap();
+        assert!(!file.exists());
+        // A chat it handed off to still reads them: they stay until the
+        // task's last chat is deleted.
+        let (first, next) = (s.chat(), s.chat());
+        let file = notes(&first);
+        crate::notes::inherit(&lock(&s.store), &next.id, &first.id);
+        s.delete(&first, false).unwrap();
+        assert!(file.exists());
+        s.delete(&next, false).unwrap();
+        assert!(!file.exists());
+        // The other way round: the later chat goes first, the starter still reads.
+        let (first, next) = (s.chat(), s.chat());
+        let file = notes(&first);
+        crate::notes::inherit(&lock(&s.store), &next.id, &first.id);
+        s.delete(&next, false).unwrap();
+        assert!(file.exists());
+        s.delete(&first, false).unwrap();
+        assert!(!file.exists());
     }
 
     #[test]

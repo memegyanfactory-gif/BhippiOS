@@ -50,11 +50,12 @@ function itemHtml(it, view) {
         it.files.length ? `<div class="files">${esc(it.files.join(", "))}</div>` : ""
       }</div>`;
     case "assistant":
-      return '<div class="msg-ai md"></div>';
+      // Blocks of HTML from the desktop's own markdown parser (on the PC).
+      return `<div class="msg-ai md">${(it.blocks || []).join("")}</div>`;
     case "steps":
       return `<div class="steps${it.steps ? " open" : ""}"><button class="steps-head" aria-expanded="${!!it.steps}">${ICON.chevS}${
         it.running ? '<span class="dot running"></span>' : ""
-      }<span>${esc(it.summary || "Worked")}${it.failed ? ` <span class="del">· ${it.failed} failed</span>` : ""}</span></button>${
+      }<span>${it.line || esc(it.summary || "Worked")}</span></button>${
         it.steps ? `<div class="steps-list">${it.steps.map((s) => stepLine(s, view)).join("")}</div>` : ""
       }</div>`;
     case "approval":
@@ -72,14 +73,29 @@ function itemHtml(it, view) {
         : state(it.state)), pending);
     }
     case "plan_review":
-      return ask(`data-plan="${esc(it.id)}"`, "Plan ready", `<div class="md">${md(it.plan)}</div>` + (pending
+      return ask(`data-plan="${esc(it.id)}"`, "Plan ready", `<div class="md">${(it.plan || []).join("")}</div>` + (pending
         ? `<div class="field"><input placeholder="What to change (optional)" data-feedback></div>
            <div class="btns"><button class="btn primary" data-choice="approve" data-mode="auto">Go ahead</button><button class="btn" data-choice="approve" data-mode="ask">Ask before edits</button><button class="btn" data-choice="keep">Keep planning</button></div>`
         : state(it.state)), pending);
     case "plan": {
+      // The desktop's task card (bhippi-ui plan_card.rs): header with
+      // "2 of 4 done", a thin progress bar, a mark per task.
+      const total = it.entries.length;
       const done = it.entries.filter((e) => e.status === "completed").length;
-      return `<div class="card ask"><div class="ask-title">Tasks<span class="fine">${done} of ${it.entries.length}</span></div><ul class="plan-list">${it.entries
-        .map((e) => `<li class="${e.status}"><span class="check"></span><span>${esc(e.text)}</span></li>`).join("")}</ul></div>`;
+      const fill = total ? done / total : 0;
+      const spinning = view.chat && view.chat.status === "running";
+      const popped = view.popped || new Set();
+      const added = view.added || new Set();
+      const mark = (e) =>
+        e.status === "completed"
+          ? `<span class="mark done${popped.has(e.text) ? " pop" : ""}">${ICON.check}</span>`
+          : e.status === "in_progress"
+            ? `<span class="mark spin${spinning ? " on" : ""}" role="img" aria-label="In progress"></span>`
+            : `<span class="mark todo" role="img" aria-label="To do">${ICON.dashed}</span>`;
+      return `<div class="card tasks${view.tasksFolded ? " folded" : ""}">
+        <button class="tasks-head" aria-expanded="${!view.tasksFolded}">${ICON.tasks}<span class="tasks-title">Tasks</span><span class="fine">${esc(it.done || `${done} of ${total} done`)}</span>${ICON.chevS}</button>
+        <div class="bar"><i class="${fill >= 1 ? "full" : ""}" data-fill="${(fill * 100).toFixed(1)}"></i></div>
+        <ul class="task-list">${it.entries.map((e) => `<li class="${e.status}${added.has(e.text) ? " new" : ""}">${mark(e)}<span>${esc(e.text)}</span></li>`).join("")}</ul></div>`;
     }
     case "widget":
       return widgetHtml(it, view);
@@ -90,46 +106,6 @@ function itemHtml(it, view) {
   }
 }
 
-/// A reply's text as it grows: the paragraphs that are complete stay as they
-/// are, only the last one is drawn again.
-class Prose {
-  constructor(el) {
-    this.el = el;
-    this.text = "";
-    this.reset();
-  }
-
-  reset() {
-    this.settled = 0;
-    this.nodes = 0;
-    this.el.replaceChildren();
-  }
-
-  set(text) {
-    if (!text.startsWith(this.text)) this.reset();
-    this.text = text;
-    // The last empty line outside a code block.
-    let cut = this.settled;
-    let code = false;
-    let at = this.settled;
-    while (at < text.length) {
-      const end = text.indexOf("\n", at);
-      if (end < 0) break;
-      const line = text.slice(at, end);
-      if (line.startsWith("```")) code = !code;
-      else if (!code && !line.trim() && text[end + 1] !== ">") cut = end + 1;
-      at = end + 1;
-    }
-    while (this.el.childNodes.length > this.nodes) this.el.lastChild.remove();
-    if (cut > this.settled) {
-      this.el.insertAdjacentHTML("beforeend", md(text.slice(this.settled, cut)));
-      this.settled = cut;
-      this.nodes = this.el.childNodes.length;
-    }
-    this.el.insertAdjacentHTML("beforeend", md(text.slice(cut)));
-  }
-}
-
 class ChatView {
   constructor(id, box) {
     this.id = id;
@@ -137,7 +113,6 @@ class ChatView {
     this.chat = null;
     this.rows = [];
     this.outputs = new Map();
-    this.texts = new Set();
     this.waiting = outbox.get(id) || [];
     this.stick = true;
     this.asked = false;
@@ -152,10 +127,6 @@ class ChatView {
     });
     box.addEventListener("scroll", () => this.scrolled(), { passive: true });
     box.addEventListener("click", (e) => this.tapped(e));
-    this.drawTexts = onFrame(() => this.drawn(() => {
-      for (const row of this.texts) row.prose.set(row.item.text);
-      this.texts.clear();
-    }));
     // The keyboard and the composer change the room there is.
     this.sizes = new ResizeObserver(() => this.stick && this.toEnd());
     this.sizes.observe(box);
@@ -171,8 +142,10 @@ class ChatView {
     this.stick = left < 60;
     this.jump.hidden = left < 400;
     $("#top").classList.toggle("scrolled", scrollTop > 4);
-    if (scrollTop < 500 && this.chat && this.chat.more && !this.asked) {
-      this.asked = true;
+    // Asked and nothing came (a lost message): ask again after a while.
+    const asked = this.asked && performance.now() - this.asked < 3000;
+    if (scrollTop < 500 && this.chat && this.chat.more && !asked) {
+      this.asked = performance.now();
       net.send({ t: "older", chat: this.id });
     }
   }
@@ -191,10 +164,8 @@ class ChatView {
     const el = fragment(itemHtml(item, this));
     const row = { key, item, el };
     el.row = row;
-    if (item.k === "assistant") {
-      row.prose = new Prose(el);
-      row.prose.set(item.text);
-    }
+    // Inline styles are refused by the page's policy: widths are set here.
+    for (const bar of el.querySelectorAll("[data-fill]")) bar.style.width = `${bar.dataset.fill}%`;
     return row;
   }
 
@@ -258,23 +229,41 @@ class ChatView {
     const byKey = (key) => this.rows.findIndex((r) => r.key === key);
     this.drawn(() => {
       for (const op of m.ops || []) {
-        if (op.o === "add") {
+        if (op.o === "blocks") {
+          // A streaming reply: the blocks from `from` on are new; the ones
+          // before it stay as they are on screen.
           const row = this.rows[byKey(op.key)];
           if (!row) continue;
-          row.item.text += op.text;
+          const had = row.item.blocks.length;
+          row.item.blocks.splice(op.from, Infinity, ...op.blocks);
           row.item.done = op.done;
-          this.texts.add(row);
-          this.drawTexts();
+          const kids = row.el.children;
+          while (kids.length > op.from) kids[kids.length - 1].remove();
+          op.blocks.forEach((html, i) => {
+            const el = fragment(html);
+            if (op.from + i >= had) el.classList.add("fresh");
+            row.el.append(el);
+          });
         } else if (op.o === "set") {
           const ix = byKey(op.key);
           if (ix < 0) continue;
           const old = this.rows[ix];
-          if (old.prose && op.item.k === "assistant") {
-            old.item = op.item;
-            old.prose.set(op.item.text);
-            continue;
+          if (op.item.k === "plan" && old.item.k === "plan") {
+            // Tasks just finished pop in, and the bar slides from where it was.
+            const was = new Set(old.item.entries.filter((e) => e.status === "completed").map((e) => e.text));
+            this.popped = new Set(op.item.entries.filter((e) => e.status === "completed" && !was.has(e.text)).map((e) => e.text));
+            const known = new Set(old.item.entries.map((e) => e.text));
+            this.added = new Set(op.item.entries.filter((e) => !known.has(e.text)).map((e) => e.text));
           }
           this.rows[ix] = this.row(op.key, op.item);
+          this.popped = this.added = null;
+          const bar = old.el.querySelector(".bar i");
+          const next = this.rows[ix].el.querySelector(".bar i");
+          if (bar && next && bar.style.width !== next.style.width) {
+            const to = next.style.width;
+            next.style.width = bar.style.width;
+            requestAnimationFrame(() => requestAnimationFrame(() => (next.style.width = to)));
+          }
           old.el.replaceWith(this.rows[ix].el);
         } else if (op.o === "cut") {
           const items = op.items.map(({ key, ...item }) => this.row(key, item));
@@ -295,7 +284,8 @@ class ChatView {
       this.settle();
       this.empty();
     });
-    if (m.head || (m.ops || []).some((o) => o.o === "cut" && !o.at)) this.asked = false;
+    // Any answer may be the one to the ask for earlier rows.
+    this.asked = false;
   }
 
   /// A message of this phone, shown until Bhippi has it in the chat.
@@ -345,6 +335,22 @@ class ChatView {
     const on = (sel) => e.target.closest(sel);
     const sent = (card) => (card.querySelector(".btns").innerHTML = '<span class="state">Sent</span>');
     let b;
+    if ((b = on(".tasks-head"))) {
+      this.tasksFolded = !this.tasksFolded;
+      for (const card of this.list.querySelectorAll(".tasks")) {
+        card.classList.toggle("folded", this.tasksFolded);
+        card.querySelector(".tasks-head").setAttribute("aria-expanded", !this.tasksFolded);
+      }
+      return;
+    }
+    if ((b = on(".code .copy"))) {
+      copyText(b.closest(".code").querySelector("code").textContent).then((ok) => {
+        b.textContent = ok ? "Copied" : "Could not copy";
+        b.classList.toggle("done", ok);
+        setTimeout(() => ((b.textContent = "Copy"), b.classList.remove("done")), 1400);
+      });
+      return;
+    }
     if ((b = on(".steps-head"))) {
       const row = b.parentElement.row;
       const open = !row.item.steps;
@@ -490,7 +496,26 @@ function renderChat() {
     picker.head(chat);
   };
   if (known) view.show({ ...known, items: known.items });
-  else view.list.innerHTML = loading;
+  else {
+    view.list.innerHTML = loading;
+    stillWaiting(`chat:${id}`, view.list, () => view.chat, () => net.send({ t: "chat", id }));
+  }
   picker.pill();
 }
 
+
+/// Puts `text` on the phone's clipboard; false when the browser refuses.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = Object.assign(document.createElement("textarea"), { value: text });
+    area.style.cssText = "position:fixed;opacity:0";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
