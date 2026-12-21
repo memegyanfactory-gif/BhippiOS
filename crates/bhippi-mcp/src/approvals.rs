@@ -14,7 +14,10 @@ pub const ASK_TIMEOUT: Duration = Duration::from_secs(300);
 /// Kinds asked about every time: an "Always for this chat" answer counts
 /// as "Allow once" for them (deleting, sending, paying, installing).
 pub fn asks_every_time(kind: &str) -> bool {
-    matches!(kind, "delete" | "delete_chat" | "send" | "pay" | "install" | "blender")
+    matches!(
+        kind,
+        "delete" | "delete_chat" | "change_setting" | "send" | "pay" | "install" | "blender"
+    )
 }
 
 /// A card waiting for the user.
@@ -35,8 +38,21 @@ pub struct ApprovalPrompt {
     pub pictures: Vec<(String, std::path::PathBuf)>,
 }
 
-/// The kind of the Yes/No card before the Orchestrator deletes a chat.
+/// The kind of the Yes/No card before the Orchestrator deletes chats or a
+/// project.
 pub const DELETE_CHAT: &str = "delete_chat";
+/// The kind of the Yes/No card before the Orchestrator changes a setting
+/// that gives agents or phones more reach (or a chat's mode to full auto).
+pub const CHANGE_SETTING: &str = "change_setting";
+
+/// The buttons of a plain Yes/No card (no, yes), for the kinds that are one.
+pub fn yes_no(kind: &str) -> Option<(&'static str, &'static str)> {
+    match kind {
+        DELETE_CHAT => Some(("No", "Yes, delete")),
+        CHANGE_SETTING => Some(("No", "Yes, change it")),
+        _ => None,
+    }
+}
 
 /// The kind of a card that asks for an opinion, not for leave.
 pub const VISUAL_ROUND: &str = "visual_round";

@@ -60,7 +60,9 @@
 //!   `computer-stopped` (a chat with "Stopped: you moved the mouse" and
 //!   Allow again), `apps-approval` (the "Saturn wants to run Blender
 //!   headless" card; nobody waits on it), `apps-approval-send` (the card
-//!   for sending, without "Always"). Nothing is launched or run.
+//!   for sending, without "Always"), `approval-delete-chat` and
+//!   `approval-delete-archived` (the Orchestrator's Yes/No cards before it
+//!   deletes one chat or several archived ones). Nothing is launched or run.
 //!   `settings-updates`: Settings › Updates as the run left it (with
 //!   `BHIPPI_OFFLINE`, offline mode); `settings-updates-ready`: a made-up
 //!   downloaded update and the title bar badge (no network, no token read).
@@ -1342,6 +1344,8 @@ pub fn run(
                 "apps-approval-send" => shell.demo_send_card(cx),
                 // The Orchestrator's Yes/No before it deletes a chat.
                 "approval-delete-chat" => shell.demo_delete_chat_card(cx),
+                // One Yes/No naming every archived chat it would delete.
+                "approval-delete-archived" => shell.demo_delete_archived_card(cx),
                 // A game's visual round (engine plan G3.24).
                 "visual-round" => {
                     let folder = data_dir.clone();

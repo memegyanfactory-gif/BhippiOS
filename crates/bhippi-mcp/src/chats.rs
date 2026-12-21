@@ -38,6 +38,23 @@ pub struct AppActionArgs {
     pub chat: Option<String>,
     pub project: Option<String>,
     pub value: Option<String>,
+    /// `set_setting`'s new value.
+    pub setting: Option<String>,
+    /// `set_chat`'s choices.
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
+    /// Chats already resolved (and approved) by the tool: `delete_archived`.
+    pub ids: Vec<String>,
+}
+
+/// An archived chat, as `list_archived` tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchivedInfo {
+    pub id: String,
+    pub name: String,
+    pub project: String,
 }
 
 /// A project, as the tools describe it.
@@ -220,6 +237,15 @@ pub trait ChatOps: Send + Sync {
     fn app_action(&self, action: &AppActionArgs) -> Result<String, String> {
         let _ = action;
         Err("App actions are not available here.".into())
+    }
+    /// Archived chats, oldest first.
+    fn archived(&self) -> Vec<ArchivedInfo> {
+        Vec::new()
+    }
+    /// A stored setting.
+    fn setting(&self, key: &str) -> Option<String> {
+        let _ = key;
+        None
     }
     /// Agents switched off for chats (Settings › Providers › Use in chats).
     fn agents_off(&self) -> Vec<String> {
@@ -496,51 +522,231 @@ impl ChatTools {
     }
 
     /// `app_action`: checks the action, asks the user Yes/No before one that
-    /// cannot be undone, then has it done.
+    /// cannot be undone or gives agents more reach, then has it done.
     fn app_action(&self, caller: &Caller, args: &Value) -> Result<String, String> {
-        use bhippi_core::app_actions::{ACTIONS, is_risky};
+        use crate::approvals::{CHANGE_SETTING, DELETE_CHAT};
+        use bhippi_core::app_actions::{
+            ACTIONS, NOT_FOR_AGENTS, SETTINGS, risky_setting, same_kind,
+        };
         let action = required(args, "action", "app_action")?;
         if !ACTIONS.iter().any(|(a, _)| *a == action) {
             let names: Vec<&str> = ACTIONS.iter().map(|(a, _)| *a).collect();
             return Err(format!("There is no action \"{action}\". Actions: {}.", names.join(", ")));
         }
-        let call = AppActionArgs {
+        let mut call = AppActionArgs {
             action: action.clone(),
             chat: text_arg(args, "chat"),
             project: text_arg(args, "project"),
             value: text_arg(args, "value"),
+            setting: args.get("setting").and_then(Value::as_str).map(|v| v.trim().to_string()),
+            agent: text_arg(args, "agent"),
+            model: text_arg(args, "model"),
+            effort: text_arg(args, "effort"),
+            mode: text_arg(args, "mode"),
+            ids: Vec::new(),
         };
-        if is_risky(&action) {
-            let name = call.chat.as_deref().ok_or_else(|| format!("{action} needs `chat`."))?;
-            let chat = self.ops.chat(name)?;
-            if matches!(chat.status, ChatStatus::Running | ChatStatus::Queued) {
-                return Err(format!("{} is working; stop it first (stop_chat).", chat.name));
-            }
+        // One Yes/No card; `Ok(false)` when the user said no.
+        let ask = |kind: &str, title: String, detail: String| -> Result<bool, String> {
             let Some(approvals) = &self.approvals else {
-                return Err(
-                    "Deleting a chat needs the user's Yes, and no card can be shown here; \
-                    ask them to delete it from the chat's menu."
-                        .into(),
-                );
+                return Err("This needs the user's Yes, and no card can be shown here; ask them \
+                    to do it in the app."
+                    .into());
             };
             let me = caller.chat_id.as_deref().unwrap_or_default();
-            let title = format!("{} wants to delete the chat {}", caller.name, chat.name);
-            let detail = format!(
-                "{} in {}: its messages, its own folder and saved state go for good. \
-                 Its git branch and commits stay.",
-                chat.name, chat.project
-            );
-            let yes = approvals.ask(
+            Ok(approvals.ask(
                 me,
                 &caller.name,
-                crate::approvals::DELETE_CHAT,
+                kind,
                 &title,
                 &detail,
                 crate::approvals::ASK_TIMEOUT,
-            );
-            if !yes {
-                return Ok(format!("The user said no; {} was not deleted.", chat.name));
+            ))
+        };
+        let no = |what: &str| Ok(format!("The user said no; {what}."));
+        match action.as_str() {
+            "delete_chat" => {
+                let name = call.chat.as_deref().ok_or("delete_chat needs `chat`.")?;
+                let chat = self.ops.chat(name)?;
+                if matches!(chat.status, ChatStatus::Running | ChatStatus::Queued) {
+                    return Err(format!("{} is working; stop it first (stop_chat).", chat.name));
+                }
+                let title = format!("{} wants to delete the chat {}", caller.name, chat.name);
+                let detail = format!(
+                    "{} in {}: its messages, its own folder and saved state go for good. \
+                     Its git branch and commits stay.",
+                    chat.name, chat.project
+                );
+                if !ask(DELETE_CHAT, title, detail)? {
+                    return no(&format!("{} was not deleted", chat.name));
+                }
             }
+            "list_archived" => {
+                let archived = self.ops.archived();
+                if archived.is_empty() {
+                    return Ok("No archived chats.".into());
+                }
+                let lines: Vec<String> =
+                    archived.iter().map(|a| format!("- {} ({})", a.name, a.project)).collect();
+                return Ok(format!("{} archived chats:\n{}", archived.len(), lines.join("\n")));
+            }
+            "delete_archived" => {
+                let wanted = call
+                    .value
+                    .as_deref()
+                    .ok_or("delete_archived needs `value`: all, or chat names.")?;
+                let archived = self.ops.archived();
+                let chosen: Vec<&ArchivedInfo> = if wanted.eq_ignore_ascii_case("all") {
+                    archived.iter().collect()
+                } else {
+                    let mut chosen = Vec::new();
+                    for name in wanted.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                        let found = archived
+                            .iter()
+                            .find(|a| a.name.eq_ignore_ascii_case(name) || a.id == name);
+                        chosen.push(
+                            found.ok_or_else(|| format!("No archived chat is called {name}."))?,
+                        );
+                    }
+                    chosen
+                };
+                if chosen.is_empty() {
+                    return Ok("No archived chats to delete.".into());
+                }
+                let names: Vec<String> =
+                    chosen.iter().map(|a| format!("{} ({})", a.name, a.project)).collect();
+                let title = format!(
+                    "{} wants to delete {} archived chat{}",
+                    caller.name,
+                    chosen.len(),
+                    if chosen.len() == 1 { "" } else { "s" }
+                );
+                let detail = format!(
+                    "{}. Their messages, own folders and saved state go for good; git branches stay.",
+                    names.join(", ")
+                );
+                if !ask(DELETE_CHAT, title, detail)? {
+                    return no("nothing was deleted");
+                }
+                call.ids = chosen.iter().map(|a| a.id.clone()).collect();
+            }
+            "delete_project" => {
+                let name = call.project.as_deref().ok_or("delete_project needs `project`.")?;
+                let project = self
+                    .ops
+                    .projects()
+                    .into_iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(name))
+                    .ok_or_else(|| format!("No project is called {name}."))?;
+                let title = format!("{} wants to delete the project {}", caller.name, project.name);
+                let detail = format!(
+                    "{} and its {} chat{} go for good, with their history and own folders. \
+                     The project folder {} and its files stay on disk.",
+                    project.name,
+                    project.chats,
+                    if project.chats == 1 { "" } else { "s" },
+                    project.path
+                );
+                if !ask(DELETE_CHAT, title, detail)? {
+                    return no(&format!("{} was not deleted", project.name));
+                }
+            }
+            "list_settings" => {
+                let lines: Vec<String> = SETTINGS
+                    .iter()
+                    .map(|k| {
+                        format!(
+                            "{k} = {}",
+                            self.ops.setting(k).unwrap_or_else(|| "(default)".into())
+                        )
+                    })
+                    .collect();
+                return Ok(lines.join("\n"));
+            }
+            "get_setting" => {
+                let key = call.value.as_deref().ok_or("get_setting needs `value` = the key.")?;
+                if !SETTINGS.contains(&key) {
+                    return Err(format!(
+                        "{key} is not a setting the Orchestrator may read; see list_settings."
+                    ));
+                }
+                return Ok(format!(
+                    "{key} = {}",
+                    self.ops.setting(key).unwrap_or_else(|| "(default)".into())
+                ));
+            }
+            "set_setting" => {
+                let key = call.value.clone().ok_or("set_setting needs `value` = the key.")?;
+                let value =
+                    call.setting.clone().ok_or("set_setting needs `setting` = the new value.")?;
+                if NOT_FOR_AGENTS.contains(&key.as_str()) {
+                    return Err(format!(
+                        "{key} is changed only by the user in Settings (it decides what agents may do, \
+                         a sign-in, or updates)."
+                    ));
+                }
+                if !SETTINGS.contains(&key.as_str()) {
+                    return Err(format!("There is no setting {key}; see list_settings."));
+                }
+                let current = self.ops.setting(&key);
+                if !same_kind(current.as_deref(), &value) {
+                    return Err(format!(
+                        "{key} is now {:?}; {value:?} is not the same kind of value.",
+                        current.unwrap_or_default()
+                    ));
+                }
+                if risky_setting(&key, &value) {
+                    let title = format!("{} wants to change a setting", caller.name);
+                    let detail = format!(
+                        "{key}: {} → {value}. This lets agents or phones do more, or changes where \
+                         things are kept.",
+                        current.unwrap_or_else(|| "default".into())
+                    );
+                    if !ask(CHANGE_SETTING, title, detail)? {
+                        return no(&format!("{key} was not changed"));
+                    }
+                }
+            }
+            "set_chat" => {
+                let name = call.chat.as_deref().ok_or("set_chat needs `chat`.")?;
+                if call.agent.is_none()
+                    && call.model.is_none()
+                    && call.effort.is_none()
+                    && call.mode.is_none()
+                {
+                    return Err("set_chat needs agent, model, effort or mode.".into());
+                }
+                if let Some(mode) = &call.mode {
+                    let known =
+                        bhippi_protocol::PermissionMode::ALL.iter().any(|m| m.as_str() == mode);
+                    if !known {
+                        return Err(format!(
+                            "There is no mode {mode}: ask, auto, auto-edit, plan or full-auto."
+                        ));
+                    }
+                    if mode == "full-auto" {
+                        if self.ops.setting(bhippi_core::BYPASS_ALLOWED_SETTING).as_deref()
+                            != Some("on")
+                        {
+                            return Err(
+                                "Full auto is off in Settings › Permissions (Allow Bypass \
+                                permissions); only the user can turn it on."
+                                    .into(),
+                            );
+                        }
+                        let chat = self.ops.chat(name)?;
+                        let title =
+                            format!("{} wants {} to run in full auto", caller.name, chat.name);
+                        let detail = format!(
+                            "{} in {} would run commands and edit files without asking you.",
+                            chat.name, chat.project
+                        );
+                        if !ask(CHANGE_SETTING, title, detail)? {
+                            return no(&format!("{} keeps its mode", chat.name));
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
         self.ops.app_action(&call)
     }
@@ -998,7 +1204,12 @@ impl ChatTools {
                     },
                     "chat": chat_arg(),
                     "project": { "type": "string", "description": "Project name." },
-                    "value": { "type": "string", "description": "New title, pane, file path or address." },
+                    "value": { "type": "string", "description": "New title, pane, file path, address, setting key, page or chat names." },
+                    "setting": { "type": "string", "description": "set_setting: the new value." },
+                    "agent": { "type": "string" },
+                    "model": { "type": "string" },
+                    "effort": { "type": "string" },
+                    "mode": { "type": "string", "enum": ["ask", "auto", "auto-edit", "plan", "full-auto"] },
                 }),
                 &["action"],
             ),
@@ -1840,9 +2051,122 @@ impl ChatOps for CoreChatOps {
             }
             "delete_chat" => {
                 let chat = chat()?;
-                show(AppAction::DeleteChat(chat.id));
+                show(AppAction::DeleteChats(vec![chat.id]));
                 Ok(format!("Deleting {} and what it stored.", chat.planet_name))
             }
+            "delete_archived" => {
+                if call.ids.is_empty() {
+                    return Ok("No archived chats to delete.".into());
+                }
+                let n = call.ids.len();
+                show(AppAction::DeleteChats(call.ids.clone()));
+                Ok(format!(
+                    "Deleting {n} archived chat{} and what they stored.",
+                    if n == 1 { "" } else { "s" }
+                ))
+            }
+            "set_chat" => {
+                let chat = chat()?;
+                if let Some(agent) = &call.agent {
+                    self.check_agent(agent)?;
+                }
+                let mode = call.mode.as_deref().map(PermissionMode::parse);
+                show(AppAction::ChatSettings {
+                    chat: chat.id,
+                    agent: call.agent.clone(),
+                    model: call.model.clone(),
+                    effort: call.effort.clone(),
+                    mode,
+                });
+                let mut set = Vec::new();
+                for (what, v) in [
+                    ("agent", &call.agent),
+                    ("model", &call.model),
+                    ("effort", &call.effort),
+                    ("mode", &call.mode),
+                ] {
+                    if let Some(v) = v {
+                        set.push(format!("{what} {v}"));
+                    }
+                }
+                Ok(format!(
+                    "{} now uses {} from its next message.",
+                    chat.planet_name,
+                    set.join(", ")
+                ))
+            }
+            "create_project" => {
+                let name = call
+                    .project
+                    .as_deref()
+                    .or(call.value.as_deref())
+                    .ok_or("create_project needs `project`.")?;
+                let project = self.create_project(name)?;
+                Ok(format!("Made the project {} at {}.", project.name, project.path))
+            }
+            "open_project" => {
+                let name = call.project.as_deref().ok_or("open_project needs `project`.")?;
+                let project = self.open_project(name)?;
+                Ok(format!("Showing {}.", project.name))
+            }
+            "remove_project" | "delete_project" => {
+                let name =
+                    call.project.as_deref().ok_or_else(|| format!("{act} needs `project`."))?;
+                let project = self.find_project(name)?;
+                if self.orchestrator_project_id().is_some_and(|id| id == project.id) {
+                    return Err("That is the Orchestrator's own project.".into());
+                }
+                if act == "remove_project" {
+                    show(AppAction::RemoveProject(project.id));
+                    Ok(format!(
+                        "{} is off the projects list; adding its folder again brings its chats back.",
+                        project.name
+                    ))
+                } else {
+                    show(AppAction::DeleteProject(project.id));
+                    Ok(format!(
+                        "Deleting {} and its chats; its folder on disk stays.",
+                        project.name
+                    ))
+                }
+            }
+            "set_setting" => {
+                let key = value()?;
+                let new = call.setting.as_deref().ok_or("set_setting needs `setting`.")?;
+                self.hub.with_store(|s| s.set_setting(key, new)).map_err(|e| e.to_string())?;
+                show(AppAction::SettingChanged(key.to_string()));
+                Ok(format!("{key} is now {new}."))
+            }
+            "mission_control" => {
+                self.hub
+                    .notify(HubNotice::Navigate(bhippi_core::app_nav::NavTarget::MissionControl));
+                Ok("Showing Mission Control.".into())
+            }
+            "show_settings" => {
+                let page = match call.value.as_deref() {
+                    Some(name) => Some(
+                        bhippi_core::app_nav::settings_section(name)
+                            .ok_or_else(|| format!("There is no Settings page \"{name}\"."))?
+                            .to_string(),
+                    ),
+                    None => None,
+                };
+                let said = page.clone().unwrap_or_else(|| "Settings".into());
+                self.hub
+                    .notify(HubNotice::Navigate(bhippi_core::app_nav::NavTarget::Settings(page)));
+                Ok(format!("Showing {said}."))
+            }
+            "show_phone_pairing" => {
+                self.hub.notify(HubNotice::Navigate(bhippi_core::app_nav::NavTarget::Settings(
+                    Some("Phone".into()),
+                )));
+                Ok("Showing Settings › Phone, with its pairing code and QR for the user to scan."
+                    .into())
+            }
+            "phone_status" => Ok(match self.app_view().phone {
+                Some(phone) => format!("Phone mode: {phone}."),
+                None => "The app window is not open, so phone mode is unknown.".into(),
+            }),
             "open_file" => {
                 let path = value()?;
                 show(AppAction::OpenFile(path.to_string()));
@@ -1978,6 +2302,31 @@ impl ChatOps for CoreChatOps {
 
     fn app_view(&self) -> AppView {
         self.hub.app_view()
+    }
+
+    fn archived(&self) -> Vec<ArchivedInfo> {
+        let hidden = self.orchestrator_project_id();
+        let chats = self.hub.with_store(|s| s.archived_chats()).unwrap_or_default();
+        let projects = self.hub.with_store(|s| s.list_projects()).unwrap_or_default();
+        let mut out: Vec<ArchivedInfo> = chats
+            .into_iter()
+            .filter(|c| hidden.as_deref() != Some(c.project_id.as_str()))
+            .map(|c| ArchivedInfo {
+                project: projects
+                    .iter()
+                    .find(|p| p.id == c.project_id)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default(),
+                id: c.id,
+                name: c.planet_name,
+            })
+            .collect();
+        out.reverse();
+        out
+    }
+
+    fn setting(&self, key: &str) -> Option<String> {
+        self.hub.with_store(|s| s.get_setting(key)).ok().flatten()
     }
 
     fn active_chats(&self) -> Vec<ChatInfo> {
@@ -2788,12 +3137,170 @@ mod tests {
             approvals.answer(card.id, answer);
             let (error, text) = waiting.join().unwrap();
             assert!(!error, "{text}");
-            let notice = HubNotice::AppAction(AppAction::DeleteChat(venus.id.clone()));
+            let notice = HubNotice::AppAction(AppAction::DeleteChats(vec![venus.id.clone()]));
             assert_eq!(drain().contains(&notice), deleted, "{text}");
             if !deleted {
                 assert!(text.contains("said no"), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn app_action_covers_projects_settings_archived_and_chat_switching() {
+        use bhippi_core::app_actions::AppAction;
+        let s = setup();
+        let notices = s._core.notices();
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].clone();
+        let (venus, mars, earth) = {
+            let mut store = s.store.lock().unwrap();
+            let a = store.create_chat(&project.id, "echo").unwrap();
+            let b = store.create_chat(&project.id, "echo").unwrap();
+            let c = store.create_chat(&project.id, "echo").unwrap();
+            store.archive_chat(&a.id).unwrap();
+            store.archive_chat(&b.id).unwrap();
+            (a, b, c)
+        };
+        let drain =
+            || -> Vec<HubNotice> { std::iter::from_fn(|| notices.try_recv().ok()).collect() };
+        let approvals = Arc::new(crate::approvals::Approvals::new());
+        let tools = Arc::new(ChatTools::new(s.tools.ops.clone()).with_approvals(approvals.clone()));
+        // Runs the call, answers the card it shows (if any) and gives the card.
+        let with_card = |args: Value, answer: crate::approvals::ApprovalAnswer| {
+            let (asking, lead) = (tools.clone(), s.lead.clone());
+            let waiting = std::thread::spawn(move || call(&asking, &lead, "app_action", args));
+            let card = loop {
+                if let Some(card) = approvals.pending().first().cloned() {
+                    break card;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            approvals.answer(card.id, answer);
+            (waiting.join().unwrap(), card)
+        };
+        let act = |args: Value| call(&tools, &s.lead, "app_action", args);
+        use crate::approvals::ApprovalAnswer::{Deny, Once};
+
+        // The Archived list, and one card naming every chat to delete.
+        let (error, text) = act(json!({"action": "list_archived"}));
+        assert!(!error && text.contains("2 archived chats"), "{text}");
+        assert!(text.contains(&venus.planet_name) && text.contains(&mars.planet_name), "{text}");
+        assert!(!text.contains(&earth.planet_name), "{text}");
+        drain();
+        let ((error, text), card) =
+            with_card(json!({"action": "delete_archived", "value": "all"}), Once);
+        assert!(!error, "{text}");
+        assert_eq!(card.kind, crate::approvals::DELETE_CHAT);
+        assert!(card.title.contains("2 archived chats"), "{}", card.title);
+        assert!(
+            card.detail.contains(&venus.planet_name) && card.detail.contains(&mars.planet_name),
+            "{}",
+            card.detail
+        );
+        let seen = drain();
+        assert!(
+            seen.iter().any(|n| matches!(n, HubNotice::AppAction(AppAction::DeleteChats(ids))
+                if ids.len() == 2 && ids.contains(&venus.id) && ids.contains(&mars.id))),
+            "{seen:?}"
+        );
+        let (error, text) = act(json!({"action": "delete_archived", "value": "Pluto"}));
+        assert!(error && text.contains("No archived chat is called Pluto"), "{text}");
+
+        // Projects: made and shown at once; deleting asks, and No keeps it.
+        let (error, text) = act(json!({"action": "create_project", "project": "Garden"}));
+        assert!(!error && text.contains("Made the project Garden"), "{text}");
+        let ((error, text), card) =
+            with_card(json!({"action": "delete_project", "project": "Shop"}), Deny);
+        assert!(!error && text.contains("said no"), "{text}");
+        assert!(
+            card.title.contains("Shop") && card.detail.contains("stay on disk"),
+            "{}",
+            card.detail
+        );
+        assert!(
+            !drain().iter().any(|n| matches!(n, HubNotice::AppAction(AppAction::DeleteProject(_))))
+        );
+        let ((error, text), _) =
+            with_card(json!({"action": "delete_project", "project": "Shop"}), Once);
+        assert!(!error, "{text}");
+        assert!(
+            drain().contains(&HubNotice::AppAction(AppAction::DeleteProject(project.id.clone())))
+        );
+        let (error, _) = act(json!({"action": "remove_project", "project": "Shop"}));
+        assert!(!error);
+        assert!(
+            drain().contains(&HubNotice::AppAction(AppAction::RemoveProject(project.id.clone())))
+        );
+
+        // Settings: a safe one is saved at once, one giving more reach asks,
+        // and the ones only the user may change are refused.
+        let (error, text) =
+            act(json!({"action": "set_setting", "value": "ui.theme", "setting": "light"}));
+        assert!(!error, "{text}");
+        assert_eq!(
+            s.hub.with_store(|st| st.get_setting("ui.theme")).unwrap().as_deref(),
+            Some("light")
+        );
+        assert!(
+            drain().contains(&HubNotice::AppAction(AppAction::SettingChanged("ui.theme".into())))
+        );
+        let (error, text) = act(json!({"action": "get_setting", "value": "ui.theme"}));
+        assert!(!error && text == "ui.theme = light", "{text}");
+        let ((error, text), card) = with_card(
+            json!({"action": "set_setting", "value": "computer.enabled", "setting": "on"}),
+            Deny,
+        );
+        assert!(!error && text.contains("said no"), "{text}");
+        assert_eq!(card.kind, crate::approvals::CHANGE_SETTING);
+        assert_eq!(s.hub.with_store(|st| st.get_setting("computer.enabled")).unwrap(), None);
+        let (error, text) =
+            act(json!({"action": "set_setting", "value": "default_mode", "setting": "full-auto"}));
+        assert!(error && text.contains("only by the user"), "{text}");
+        let (error, text) = act(json!({"action": "set_setting", "value": "nope", "setting": "1"}));
+        assert!(error && text.contains("no setting nope"), "{text}");
+        let (error, text) = act(json!({"action": "list_settings"}));
+        assert!(
+            !error && text.contains("ui.theme = light") && !text.contains("default_mode"),
+            "{text}"
+        );
+
+        // A chat's agent, model and mode; full auto stays the user's call.
+        let (error, text) = act(
+            json!({"action": "set_chat", "chat": earth.planet_name, "model": "fast", "mode": "plan"}),
+        );
+        assert!(!error, "{text}");
+        assert!(drain().contains(&HubNotice::AppAction(AppAction::ChatSettings {
+            chat: earth.id.clone(),
+            agent: None,
+            model: Some("fast".into()),
+            effort: None,
+            mode: Some(PermissionMode::Plan),
+        })));
+        let (error, text) =
+            act(json!({"action": "set_chat", "chat": earth.planet_name, "agent": "nobody"}));
+        assert!(error && text.contains("no agent"), "{text}");
+        let full = json!({"action": "set_chat", "chat": earth.planet_name, "mode": "full-auto"});
+        let (error, text) = act(full.clone());
+        assert!(error && text.contains("only the user can turn it on"), "{text}");
+        s.hub.with_store(|st| st.set_setting(bhippi_core::BYPASS_ALLOWED_SETTING, "on")).unwrap();
+        let ((error, text), card) = with_card(full, Deny);
+        assert!(!error && text.contains("keeps its mode"), "{text}");
+        assert!(card.title.contains("full auto"), "{}", card.title);
+
+        // Mission Control, the phone page and its status.
+        drain();
+        let (error, _) = act(json!({"action": "mission_control"}));
+        assert!(!error);
+        let (error, text) = act(json!({"action": "show_phone_pairing"}));
+        assert!(!error && text.contains("QR"), "{text}");
+        let seen = drain();
+        assert!(seen.contains(&HubNotice::Navigate(NavTarget::MissionControl)), "{seen:?}");
+        assert!(seen.contains(&HubNotice::Navigate(NavTarget::Settings(Some("Phone".into())))));
+        s.hub.set_app_view(&AppView {
+            phone: Some("on at http://pc:7777; 1 phone connected".into()),
+            ..Default::default()
+        });
+        let (error, text) = act(json!({"action": "phone_status"}));
+        assert!(!error && text.contains("1 phone connected"), "{text}");
     }
 
     #[test]

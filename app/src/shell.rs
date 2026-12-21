@@ -217,6 +217,7 @@ impl Shell {
                     WorkspaceEvent::SwitchTheme => {
                         this.run_palette_action(palette::PaletteAction::SwitchTheme, window, cx);
                     }
+                    WorkspaceEvent::SettingChanged(_) => this.reapply_settings(window, cx),
                     WorkspaceEvent::Start(action) => match action {
                         crate::workspace::start::StartAction::TrySample => {
                             this.try_sample(window, cx);

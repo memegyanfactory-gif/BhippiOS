@@ -311,6 +311,8 @@ pub enum WorkspaceEvent {
     Start(start::StartAction),
     /// Light ↔ dark (the Orchestrator's `app_action`).
     SwitchTheme,
+    /// The Orchestrator saved this setting: apply it now.
+    SettingChanged(String),
     /// Show the plain projects window, Mission Control or a settings page
     /// (the Orchestrator's `app_navigate`, the sidebar's Bhippi OS menu).
     /// Projects and chats are opened here first, then arrive as `ShowProject`.
@@ -1829,17 +1831,27 @@ impl Workspace {
             A::RestoreChat(id) => {
                 self.restore_chat(&id, false, window, cx);
             }
-            A::DeleteChat(id) => {
-                // Work never committed in its folder is not thrown away: the
-                // usual dialog opens so the user can choose.
-                let work = self.delete_chat_forever(&id, false, window, cx);
-                cx.spawn(async move |this, cx| {
-                    if work.await.is_err() {
-                        let _ = this.update(cx, |this, cx| this.open_delete_chat(&id, cx));
-                    }
-                })
-                .detach();
+            A::DeleteChats(ids) => {
+                // One at a time. Work never committed in a chat's folder is
+                // not thrown away: the usual dialog opens for that chat so
+                // the user can choose.
+                for id in ids {
+                    let work = self.delete_chat_forever(&id, false, window, cx);
+                    cx.spawn(async move |this, cx| {
+                        if work.await.is_err() {
+                            let _ = this.update(cx, |this, cx| this.open_delete_chat(&id, cx));
+                        }
+                    })
+                    .detach();
+                }
             }
+            A::ChatSettings { chat, agent, model, effort, mode } => {
+                let (model, effort) = (model.map(Some), effort.map(Some));
+                self.choose(&chat, agent.as_deref(), model, effort, mode, None, cx);
+            }
+            A::RemoveProject(id) => self.remove_project(&id, window, cx),
+            A::DeleteProject(id) => self.delete_project_forever(&id, window, cx),
+            A::SettingChanged(key) => cx.emit(WorkspaceEvent::SettingChanged(key)),
             A::OpenFile(path) => self.open_file(&path, window, cx),
             A::TogglePane(name) => {
                 if let Some(tab) = PaneTab::from_action_name(name) {
@@ -1949,6 +1961,57 @@ impl Workspace {
             }
             result
         })
+    }
+
+    /// Deletes a project and every chat in it (archived ones too) for good,
+    /// with what the chats left on disk; the project's own folder stays.
+    /// A chat with work never committed in its folder is kept, and so is the
+    /// project then, with a message saying so.
+    pub fn delete_project_forever(
+        &mut self,
+        project_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chats: Vec<String> = self
+            .with_store(|store| {
+                let mut chats = store.chats_in_project(project_id)?;
+                let archived = store.archived_chats()?;
+                chats.extend(archived.into_iter().filter(|c| c.project_id == project_id));
+                Ok::<_, bhippi_store::StoreError>(chats)
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        let work: Vec<_> =
+            chats.iter().map(|id| self.delete_chat_forever(id, false, window, cx)).collect();
+        let project = project_id.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut kept = 0;
+            for task in work {
+                if task.await.is_err() {
+                    kept += 1;
+                }
+            }
+            this.update_in(cx, |this, window, cx| {
+                if kept == 0 {
+                    this.with_store(|store| store.remove_project(&project));
+                } else {
+                    this.error = Some(
+                        format!(
+                            "The project was kept: {kept} of its chats have work that was never \
+                             committed. Delete those chats from their menu first."
+                        )
+                        .into(),
+                    );
+                }
+                this.reload(window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Takes a project off the list. Nothing is deleted: adding its folder

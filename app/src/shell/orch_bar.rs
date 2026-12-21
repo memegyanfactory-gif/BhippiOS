@@ -477,9 +477,8 @@ impl Shell {
             .text_size(px(13.))
             .text_color(theme.text_muted)
             .child(prompt.detail);
-        let yes_no = prompt.kind == bhippi_mcp::approvals::DELETE_CHAT;
         let (deny_label, allow_label) =
-            if yes_no { ("No", "Yes, delete") } else { ("Deny", "Allow once") };
+            bhippi_mcp::approvals::yes_no(&prompt.kind).unwrap_or(("Deny", "Allow once"));
         let deny = kit::outline_button("orch-deny", None, deny_label, theme).on_click(
             cx.listener(move |this, _, _, cx| this.answer_approval(id, ApprovalAnswer::Deny, cx)),
         );

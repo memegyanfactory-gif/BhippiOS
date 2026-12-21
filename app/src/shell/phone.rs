@@ -178,6 +178,19 @@ impl Shell {
         cx.notify();
     }
 
+    /// Phone mode in a few words, for the Orchestrator's `app_state`.
+    pub(super) fn phone_summary(&self) -> String {
+        let Some(server) = &self.phone.server else { return "off".into() };
+        let at = server.url().map(|u| format!(" at {u}")).unwrap_or_default();
+        let n = self.phone.connections.len();
+        let pending = self.phone.pending.len();
+        let mut line = format!("on{at}; {n} phone{} connected", if n == 1 { "" } else { "s" });
+        if pending > 0 {
+            line.push_str(&format!("; {pending} waiting for Allow"));
+        }
+        line
+    }
+
     /// The QR code for the current pairing code (made again when it changed).
     fn refresh_phone_qr(&mut self) {
         let Some(url) = self.phone.server.as_ref().and_then(PhoneServer::pairing_url) else {

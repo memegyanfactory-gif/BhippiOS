@@ -315,6 +315,26 @@ impl Shell {
         cx.notify();
     }
 
+    /// The Orchestrator asking once before it deletes several archived
+    /// chats, naming each (smoke screen).
+    pub fn demo_delete_archived_card(&mut self, cx: &mut Context<Self>) {
+        if let Some(approvals) = &self.computer.approvals {
+            approvals.demo(ApprovalPrompt {
+                id: 9_003,
+                chat_id: self.orchestrator_chat().unwrap_or("demo").into(),
+                chat_name: "Orchestrator".into(),
+                kind: bhippi_mcp::approvals::DELETE_CHAT.into(),
+                title: "Orchestrator wants to delete 3 archived chats".into(),
+                detail: "Mars (Demo Project), Venus (Demo Project), Io (Shop). Their messages, \
+                    own folders and saved state go for good; git branches stay."
+                    .into(),
+                pictures: Vec::new(),
+            });
+            self.computer.pending = approvals.pending();
+        }
+        cx.notify();
+    }
+
     pub fn demo_send_card(&mut self, cx: &mut Context<Self>) {
         if let Some(approvals) = &self.computer.approvals {
             approvals.demo(ApprovalPrompt {
@@ -346,17 +366,17 @@ impl Shell {
             "download" => ("Computer use would download a file.", Icon::AlertTriangle),
             "delete" => ("Computer use would delete something.", Icon::AlertTriangle),
             bhippi_mcp::approvals::DELETE_CHAT => ("This cannot be undone.", Icon::Trash),
+            bhippi_mcp::approvals::CHANGE_SETTING => {
+                ("Agents could do more after this.", Icon::AlertTriangle)
+            }
             "send" => ("Computer use would send or post something.", Icon::AlertTriangle),
             "pay" => ("Computer use would pay for or buy something.", Icon::AlertTriangle),
             "install" => ("Computer use would install or remove software.", Icon::AlertTriangle),
             _ => ("Computer use would start a program.", Icon::AlertTriangle),
         };
-        // Deleting a chat is a plain Yes/No question.
-        let (deny_label, allow_label) = if prompt.kind == bhippi_mcp::approvals::DELETE_CHAT {
-            ("No", "Yes, delete")
-        } else {
-            ("Deny", "Allow once")
-        };
+        // Deleting chats and changing settings are plain Yes/No questions.
+        let (deny_label, allow_label) =
+            bhippi_mcp::approvals::yes_no(&prompt.kind).unwrap_or(("Deny", "Allow once"));
         let card = div()
             .id("approval-card")
             .occlude()

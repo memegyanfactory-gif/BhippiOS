@@ -356,6 +356,7 @@ impl Shell {
                 Vec::new()
             },
             orchestrator_open: self.orchestrator.open || self.orchestrator.docked,
+            phone: Some(self.phone_summary()),
         };
         workspace.hub().set_app_view(&view);
     }
