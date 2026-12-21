@@ -389,6 +389,12 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   read per new session and left out for Claude, whose CLI adds it; "what is open" is the existing
   awareness line of the same message), `env_snapshot::tests::*`,
   `tests::a_new_session_opens_with_the_environment_snapshot`.
+- [x] H4.9 Context size, not tool lists, is what costs (2026-12-21, owner asked to halve token
+  use). The app's own `turn_metrics` for 7 days: 276 Claude turns read 1,156M context tokens
+  (about 30 tool calls a turn, each re-reading the conversation; 133k average, most requests
+  100–200k), against about 1.1k tokens a request that Bhippi's tools and guidance add. Fix:
+  compaction at 120k and actually applied to account chats (ui-fixes U24.5). Evidence and the
+  simulation: `docs/token-audit.md` "Compaction size". Saving after release: [unverified].
 - [x] H4.8 Measure the real tokens per request again (as in `token-audit.md`) and update that file.
   Evidence: `docs/token-audit.md` "Harness plan H4": Claude Code 2.1.352, Haiku: tool search on
   +2,176 → +1,098 (−50%); schemas upfront +16,559 → +3,800 (−77%); $0.036.

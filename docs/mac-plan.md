@@ -30,6 +30,7 @@ inline-code file names are chat links, clicked live on Windows; Left and Right f
 browser's folder tree; the Game pane's picture takes its new size after a layout change by a key
 (F11). All 2,771 workspace tests pass on Windows. None of it was run on macOS [unverified].
 Delete chat from the side panel (ui-fixes U29) uses no platform API; not run on macOS [unverified].
+Compaction at 120k per chat (ui-fixes U24.5) reads the account folder the same way on macOS; not run there [unverified].
 
 2026-12-21 chat reliability follow-up: Windows unit tests cover peer and child messaging,
 provider handoff context, late error retrieval and file link parsing. Live click checks

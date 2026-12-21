@@ -3934,23 +3934,24 @@ fn compact_without_an_agent_command_hands_over_a_summary() {
 }
 
 #[test]
-fn a_turn_past_400k_tokens_compacts_the_chat_once() {
+fn a_turn_past_the_limit_compacts_the_chat_once() {
     let h = harness(ScriptedAdapter::new(Script::Reply));
     let compacted = |h: &Harness| {
         h.stored_events().iter().filter(|e| matches!(e, AgentEvent::Compacted { .. })).count()
     };
-    h.send("fill 399999");
+    let limit = bhippi_protocol::AUTO_COMPACT_TOKENS;
+    h.send(&format!("fill {}", limit - 1));
     h.collect_until(is_status(ChatStatus::Idle));
-    h.send("fill 400000");
+    h.send(&format!("fill {limit}"));
     let seen = h.collect_until(|e| matches!(e, AgentEvent::Compacted { .. }));
     assert!(seen.iter().any(is_status(ChatStatus::Idle)), "compacted mid-turn: {seen:?}");
     // Still over: not again, until it was below in between.
-    h.send("fill 500000");
+    h.send(&format!("fill {}", limit + 100_000));
     h.collect_until(is_status(ChatStatus::Idle));
     h.send("fill 1000");
     h.collect_until(is_status(ChatStatus::Idle));
     assert_eq!(compacted(&h), 1);
-    h.send("fill 450000");
+    h.send(&format!("fill {}", limit + 50_000));
     h.collect_until(|e| matches!(e, AgentEvent::Compacted { .. }));
     assert_eq!(compacted(&h), 2);
 }

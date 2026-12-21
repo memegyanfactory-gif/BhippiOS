@@ -134,9 +134,13 @@ pub fn reports_usage_limits(agent_id: &str) -> bool {
 }
 
 /// A conversation that reaches this many tokens of context is compacted by
-/// itself (owner, 2026-12): quality and cost both suffer past it, even on
-/// models with room for a million.
-pub const AUTO_COMPACT_TOKENS: u64 = 400_000;
+/// itself: quality and cost both suffer past it, even on models with room
+/// for a million. Was 400,000 (owner, 2026-12); 120,000 since 2026-12-21,
+/// when the owner asked to halve token use: every tool call re-reads the
+/// whole conversation, and a week of real turns read about 2.2 times fewer
+/// tokens at this size (`docs/token-audit.md`, "Compaction size").
+/// Claude Code takes at least 100,000 and compacts a little below it.
+pub const AUTO_COMPACT_TOKENS: u64 = 120_000;
 
 /// A model's context window when its CLI does not report one, from the
 /// agent and model names (the providers' published sizes). Lets the usage

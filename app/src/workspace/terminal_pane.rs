@@ -10,7 +10,7 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 use super::Workspace;
 use super::agents::{cli_command, resume_args};
 
-/// What makes `agent`'s CLI compact at 400k tokens in a terminal (Claude Code
+/// What makes `agent`'s CLI compact at the limit in a terminal (Claude Code
 /// hears it from the environment).
 fn compact_args(agent: &str, env: &[(String, String)]) -> Vec<String> {
     match agent {

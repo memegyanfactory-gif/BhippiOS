@@ -766,9 +766,10 @@ async fn start_options_reach_the_server() {
         assert!(text.contains("sandbox=workspace-write\n"), "{text}");
         assert!(text.contains("resume=\n"), "{text}");
         assert!(text.contains("mcp=bhippi:http://127.0.0.1:1234/mcp:1\n"), "{text}");
-        // A chat compacts itself at 400k tokens (ui-fixes-plan U24.4).
-        let args = "args=app-server -c model_auto_compact_token_limit=400000\n";
-        assert!(text.contains(args), "{text}");
+        // A chat compacts itself at the limit (ui-fixes-plan U24.4; 120k since U24.5).
+        let limit = bhippi_protocol::AUTO_COMPACT_TOKENS;
+        let args = format!("args=app-server -c model_auto_compact_token_limit={limit}\n");
+        assert!(text.contains(&args), "{text}");
         assert!(text.contains("prompt=info\n\nAttached files:\n- "), "{text}");
         assert!(text.ends_with("Cargo.toml"), "{text}");
     })
