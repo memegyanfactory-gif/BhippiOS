@@ -60,10 +60,17 @@ export async function reliable({ js, tap, shot, there, until, sleep, cdp, said }
   console.log(`open the app: median ${median(opens)} ms, worst ${worst(opens)} ms (${opens.length} times)`);
 
   // Every chat of the first project, then all of them again many times.
-  await tap("[data-project]");
-  await there("[data-chat]");
-  const chats = await js(`[...document.querySelectorAll("[data-chat]")].map((e) => e.dataset.chat)`);
-  const ids = [said.LONG, ...chats.slice(0, 7)];
+  // Chats from every project, the long one first.
+  const projects = await js(`[...document.querySelectorAll("[data-project]")].map((e) => e.dataset.project)`);
+  const ids = [said.LONG];
+  for (const project of projects) {
+    await js(`location.hash = "#/project/${project}"`);
+    await there("[data-chat]");
+    for (const id of await js(`[...document.querySelectorAll("[data-chat]")].map((e) => e.dataset.chat)`))
+      if (!ids.includes(id) && ids.length < 8) ids.push(id);
+  }
+  await js(`location.hash = "#/"`);
+  await there("[data-project]");
   const cold = [];
   const warm = [];
   let fails = 0;

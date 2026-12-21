@@ -138,15 +138,23 @@ pub enum Item {
         text: String,
         files: Vec<String>,
     },
+    /// A reply. Its text stays on the PC: the phone gets `blocks`, the
+    /// markdown as HTML from the desktop's parser (see [`crate::markdown`]),
+    /// filled in by [`crate::live::LiveChat`].
     Assistant {
         id: String,
+        #[serde(skip)]
         text: String,
+        blocks: Vec<String>,
         done: bool,
     },
     /// A run of steps: the desktop's summary line and, once unfolded on
     /// the phone, each step's label.
     Steps {
         summary: String,
+        /// The same line as HTML, styled as the desktop draws it: file names
+        /// stand out, added lines green, removed and failed red.
+        line: String,
         running: bool,
         failed: usize,
         count: usize,
@@ -167,11 +175,15 @@ pub enum Item {
     },
     PlanReview {
         id: String,
-        plan: String,
+        /// The plan as HTML blocks (see [`crate::markdown`]).
+        plan: Vec<String>,
         state: String,
     },
+    /// The task card: rows as the desktop words them (the task, or what
+    /// is being done while in progress) and "2 of 4 done".
     Plan {
         entries: Vec<PlanEntry>,
+        done: String,
     },
     Error {
         text: String,
@@ -221,6 +233,31 @@ fn decision_name(d: ApprovalDecision) -> &'static str {
     }
 }
 
+/// A run of steps' line as HTML, from the desktop's own spans.
+fn summary_html(summary: &activity::ToolSummary) -> String {
+    let (text, ranges) = summary.layout();
+    let mut out = String::new();
+    let mut at = 0;
+    for (range, span) in ranges {
+        out.push_str(&crate::markdown::escaped(&text[at..range.start]));
+        let class = match span {
+            activity::Span::Text(_) => "",
+            activity::Span::File(_) => "file",
+            activity::Span::Added(_) => "add",
+            activity::Span::Removed(_) | activity::Span::Failed(_) => "del",
+        };
+        let piece = crate::markdown::escaped(&text[range.clone()]);
+        if class.is_empty() {
+            out.push_str(&piece);
+        } else {
+            out.push_str(&format!("<span class=\"{class}\">{piece}</span>"));
+        }
+        at = range.end;
+    }
+    out.push_str(&crate::markdown::escaped(&text[at..]));
+    out
+}
+
 /// The phone's rows from transcript item `from` on, each with the name it
 /// keeps. `open`: the runs of steps whose steps are wanted.
 pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Vec<(String, Item)> {
@@ -229,7 +266,7 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
     let mut ix = from;
     while ix < all.len() {
         if let Some(group) = activity::group_at(all, ix) {
-            let tools: Vec<_> = all[group.start..group.end]
+            let mut tools: Vec<_> = all[group.start..group.end]
                 .iter()
                 .filter_map(|item| match item {
                     TranscriptItem::Tool(tool) if !bhippi_ui::steps::is_task_list_update(tool) => {
@@ -238,12 +275,19 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
                     _ => None,
                 })
                 .collect();
+            // The tool working at the very end is the live line under the
+            // chat (as on the desktop), not a row of its own.
+            if group.end == all.len() && tools.last().is_some_and(|t| t.state == ToolState::Running)
+            {
+                tools.pop();
+            }
             if !tools.is_empty() {
                 let summary = activity::summarize(tools.iter().copied());
                 let key = format!("s:{}", tools[0].tool_call_id);
                 let steps = open.contains(&key).then(|| tools.iter().map(|t| step(t)).collect());
                 let item = Item::Steps {
                     summary: summary.text(),
+                    line: summary_html(&summary),
                     running: summary.running,
                     failed: summary.failed,
                     count: tools.len(),
@@ -269,6 +313,7 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
                 Item::Assistant {
                     id: m.message_id.clone(),
                     text: clip(&bhippi_protocol::spoken::display_text(&m.text), MAX_TEXT),
+                    blocks: Vec::new(),
                     done: m.done,
                 },
             ),
@@ -325,7 +370,7 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
                 format!("r:{}", p.approval_id),
                 Item::PlanReview {
                     id: p.approval_id.clone(),
-                    plan: clip(&p.plan, MAX_TEXT),
+                    plan: crate::markdown::blocks(&clip(&p.plan, MAX_TEXT)),
                     state: match &p.state {
                         PlanReviewState::Pending => "pending".into(),
                         PlanReviewState::Decided(PlanDecision::Approve { .. }) => "approved".into(),
@@ -339,10 +384,11 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
             TranscriptItem::Plan(entries) => push(
                 format!("x:{ix}"),
                 Item::Plan {
+                    done: bhippi_ui::chat_view::plan_card::done_label(entries),
                     entries: entries
                         .iter()
                         .map(|e| PlanEntry {
-                            text: e.content.clone(),
+                            text: bhippi_ui::chat_view::plan_card::row_label(e),
                             status: match e.status {
                                 PlanItemStatus::Pending => "pending",
                                 PlanItemStatus::InProgress => "in_progress",

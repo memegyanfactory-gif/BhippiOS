@@ -143,8 +143,9 @@ fn the_host_shows_projects_chats_and_runs_messages() {
     assert_eq!(chat["chat"]["project"], "Shop");
     assert_eq!(chat["chat"]["agent"], "Echo");
     let items = chat["chat"]["items"].as_array().unwrap();
-    let texts: Vec<&str> = items.iter().filter_map(|i| i["text"].as_str()).collect();
-    assert_eq!(texts, vec!["hello phone", "Echo: hello phone"]);
+    let texts: Vec<&str> =
+        items.iter().filter_map(|i| i["text"].as_str().or(i["blocks"][0].as_str())).collect();
+    assert_eq!(texts, vec!["hello phone", "<p>Echo: hello phone</p>"]);
     assert!(s.host.send(&parent, "   ").is_err());
     assert!(s.host.log("nope", 15).is_none());
 
@@ -454,8 +455,8 @@ fn a_phone_hears_only_what_its_screen_shows() {
     assert!(!patch.to_string().contains("not for this screen"));
     tell(&chat, "two");
     let patch = expect(&mut ws, "the next piece", |v| v["t"] == "patch");
-    assert_eq!(patch["ops"][0]["o"], "add");
-    assert_eq!(patch["ops"][0]["text"], "two");
+    assert_eq!(patch["ops"][0]["o"], "blocks");
+    assert_eq!(patch["ops"][0]["blocks"][0], "<p>one two</p>");
 
     // Another phone opening it in the middle has the whole text so far.
     let mut second = open_ws(&server.ca_der(), server.port());
@@ -463,7 +464,7 @@ fn a_phone_hears_only_what_its_screen_shows() {
     send(&mut second, json!({"t":"hello","token":token,"view":"chat","have":[names]}));
     send(&mut second, json!({"t":"chat","id":chat}));
     let whole = expect(&mut second, "chat", |v| v["t"] == "chat");
-    assert_eq!(whole["chat"]["items"][0]["text"], "one two");
+    assert_eq!(whole["chat"]["items"][0]["blocks"][0], "<p>one two</p>");
     send(&mut second, json!({"t":"home"}));
     expect(&mut second, "home", |v| {
         assert_ne!(v["t"], "avatars", "it has them");
@@ -483,7 +484,7 @@ fn a_phone_hears_only_what_its_screen_shows() {
     });
     send(&mut ws, json!({"t":"hidden","on":false}));
     let patch = expect(&mut ws, "what it missed", |v| v["t"] == "patch");
-    assert_eq!(patch["ops"][0]["text"], " three");
+    assert_eq!(patch["ops"][0]["blocks"][0], "<p>one two three</p>");
     server.stop();
 }
 

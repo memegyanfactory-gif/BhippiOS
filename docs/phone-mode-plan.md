@@ -334,3 +334,31 @@ a screen whose answer never came (a lost reply, a deleted chat, the PC away).
   driver is not installed) and no phone is connected over adb. Browser runs above are
   simulations at 390×844, not device evidence. A real slow network is not tested either
   (Chrome's throttle does not slow WebSocket traffic).
+
+## 15. The phone chat looks like the desktop's (2026-12-21)
+
+Owner report: inside a chat on the phone lists look broken and tasks look bad. Before
+(`D:/bt/cmp/before`, demo chat "Export drops the last row"): numbered lists restarted at 1
+and nesting was flat; checklists showed `[x]`; tables, `~~` and `---` stayed raw text; code
+had no language or Copy; quotes were bold; the tasks card had square boxes and no bar; the
+running command showed twice.
+
+- [x] P15.1 One markdown reader. The PC renders replies to HTML with the desktop's own
+  parser (`bhippi_ui::markdown`, `crates/bhippi-phone/src/markdown.rs`), one element per
+  block: lists keep their numbers and nesting (•/◦/▪), task boxes, tables with alignment,
+  code with its language and Copy, quotes, rules, file links. Only http(s)/mailto become
+  links; text is escaped. A streaming reply resends only the blocks that changed (`blocks`
+  op). Evidence: `lists_keep_their_numbers_nesting_and_task_boxes`,
+  `tables_code_quotes_and_rules_are_real_elements`, `text_is_escaped_and_only_web_links_link`,
+  `a_streaming_reply_writes_again_only_what_changed`; streaming test in `live.rs`.
+- [x] P15.2 The tasks card is the desktop's: "2 of 4 done", a 2 px bar that animates,
+  dashed ring / spinner / check that pops green, the running task's "-ing" label in bold,
+  new tasks slide in, the head folds it. Steps use the desktop summary (file names bold,
+  +/− in green and red); a running tool shows once, on the live line.
+- [x] P15.3 Side by side. Evidence: `docs/screenshots/phone-desktop-parity.png` (desktop
+  `BHIPPI_SMOKE_SHOW=chat-rich`, phone `node look.mjs compare`), looked at: lists, table,
+  code, quote and tasks card match. Browser runs on the new build: reliable 80 of 80 opens
+  (open median 10 ms, app 57 ms), perf long chat 258 ms with 0 freezes, send and send-poll
+  pass.
+- [ ] P15.4 On a real phone. BLOCKED: same as P14.5 (no emulator driver, no phone).
+- [ ] P15.5 The live line's elapsed time ("54s" on the desktop) is not on the phone yet.

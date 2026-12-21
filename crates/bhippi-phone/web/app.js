@@ -58,6 +58,8 @@ const ICON = {
   left: '<svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
   star: '<svg class="star" viewBox="0 0 24 24"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>',
   check: '<svg class="tick" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  tasks: '<svg viewBox="0 0 24 24"><path d="M3 6l1.6 1.6L7.5 4.6M3 13l1.6 1.6 2.9-3M11 6h10M11 13h10M11 20h10"/></svg>',
+  dashed: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" stroke-dasharray="2.5 2.5"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>',
   drop: '<svg class="chev-d" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
@@ -71,70 +73,6 @@ const ICON = {
   right: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
 };
 
-
-// A small, safe markdown: escaped first, then code, quotes, lists, links.
-function md(src) {
-  const blocks = [];
-  let text = String(src ?? "").replace(/\r\n/g, "\n");
-  text = text.replace(/```[^\n]*\n([\s\S]*?)(```|$)/g, (_, code) => {
-    blocks.push(`<pre><code>${esc(code.replace(/\n$/, ""))}</code></pre>`);
-    return `\u0000${blocks.length - 1}\u0000`;
-  });
-  const inline = (s) =>
-    esc(s)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  const out = [];
-  let list = null;
-  let para = [];
-  const flushPara = () => {
-    if (para.length) out.push(`<p>${para.map(inline).join("<br>")}</p>`);
-    para = [];
-  };
-  const flushList = () => {
-    if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`);
-    list = null;
-  };
-  for (const line of text.split("\n")) {
-    const block = line.match(/^\u0000(\d+)\u0000$/);
-    const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
-    const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
-    const heading = line.match(/^#{1,6}\s+(.*)$/);
-    const quote = line.match(/^>\s?(.*)$/);
-    if (block) {
-      flushPara();
-      flushList();
-      out.push(blocks[+block[1]]);
-    } else if (bullet || numbered) {
-      flushPara();
-      const tag = bullet ? "ul" : "ol";
-      if (!list || list.tag !== tag) {
-        flushList();
-        list = { tag, items: [] };
-      }
-      list.items.push((bullet || numbered)[1]);
-    } else if (heading) {
-      flushPara();
-      flushList();
-      out.push(`<h4>${inline(heading[1])}</h4>`);
-    } else if (quote) {
-      flushPara();
-      flushList();
-      out.push(`<blockquote>${inline(quote[1])}</blockquote>`);
-    } else if (!line.trim()) {
-      flushPara();
-      flushList();
-    } else {
-      flushList();
-      para.push(line);
-    }
-  }
-  flushPara();
-  flushList();
-  return out.join("").replace(/<\/blockquote><blockquote>/g, "<br>");
-}
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
 const agoText = (ms) => {

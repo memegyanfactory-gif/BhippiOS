@@ -1173,3 +1173,121 @@ pub fn harness_turns(now: i64) -> Timed {
         (notice(N::Stalled { idle_secs: 600 }), now - 60_000),
     ]
 }
+
+/// A reply with every kind of markdown a chat shows: headings, nested and
+/// loose lists, a task list, a table, code, a quote and links. The phone's
+/// demo shows the same turn, so the two can be put side by side.
+pub const RICH_REPLY: &str = "## What changed
+
+The export now keeps **every row** when a filter is on. The fix is in \
+`src/export.rs:42`, and the old *page first, filter after* order is ~~kept~~ gone.
+
+1. Read the export path
+2. Found the cut happening before the filter
+
+3. Moved `cut_page` after `filter`
+   - the count now comes from the filtered rows
+   - a new test covers an odd number of rows
+     - with 1, 3 and 399 rows
+4. Ran the export tests
+
+### Checklist
+
+- [x] Fix the order in `export.rs`
+- [x] Add the odd-rows test
+- [ ] Profile the double file read
+
+| File | Change | Lines |
+|:-----|:------:|------:|
+| `src/export.rs` | reorder | +6 −4 |
+| `tests/export.rs` | new test | +31 |
+| `README.md` | note | +2 |
+
+```rust
+let rows = filter(rows, &query);
+let page = cut_page(&rows, 399, PAGE);
+assert_eq!(page.len(), expected);
+```
+
+> Reading the file once and keeping the header would save about a third of the time.
+
+---
+
+Details are on [the export page](https://example.com/export).";
+
+/// A finished turn with [`RICH_REPLY`], then a running one whose task list is
+/// half done while a test runs.
+pub fn rich_turns(now: i64) -> Timed {
+    let t0 = now - 6 * 60_000;
+    let s = 1_000;
+    let todo = |content: &str, doing: &str, status| PlanItem {
+        content: content.into(),
+        status,
+        active_form: Some(doing.into()),
+    };
+    let items = vec![
+        todo(
+            "Find where rows are dropped",
+            "Finding where rows are dropped",
+            PlanItemStatus::Completed,
+        ),
+        todo(
+            "Move the cut after the filter",
+            "Moving the cut after the filter",
+            PlanItemStatus::Completed,
+        ),
+        todo("Run the export tests", "Running the export tests", PlanItemStatus::InProgress),
+        todo("Write the summary", "Writing the summary", PlanItemStatus::Pending),
+    ];
+    let todos = todos_json(&items);
+    vec![
+        (user("r-u1", "Why does the export drop the last row when the filter is on?"), t0),
+        (status(ChatStatus::Running), t0),
+        (
+            tool(
+                "r-g1",
+                ToolKind::Search,
+                "Grep cut_page",
+                json!({ "pattern": "cut_page", "path": "src" }),
+            ),
+            t0 + 2 * s,
+        ),
+        (end("r-g1", true, "src/export.rs:40: let page = cut_page(&rows, n, PAGE);"), t0 + 3 * s),
+        (
+            tool(
+                "r-r1",
+                ToolKind::Read,
+                "Read src/export.rs",
+                json!({ "file_path": "src/export.rs" }),
+            ),
+            t0 + 4 * s,
+        ),
+        (end("r-r1", true, "fn export(rows: &[Row]) { … }"), t0 + 5 * s),
+        (
+            tool(
+                "r-e1",
+                ToolKind::Edit,
+                "Edit src/export.rs",
+                json!({ "file_path": "src/export.rs", "old_string": "a", "new_string": "b" }),
+            ),
+            t0 + 8 * s,
+        ),
+        (end("r-e1", true, ""), t0 + 9 * s),
+        (say("r-a1", RICH_REPLY), t0 + 20 * s),
+        (status(ChatStatus::Done), t0 + 20 * s),
+        (user("r-u2", "Good. Now run the tests and sum it up."), now - 40 * s),
+        (status(ChatStatus::Running), now - 40 * s),
+        (tool("r-todo", ToolKind::Other, "Update the plan", todos), now - 38 * s),
+        (AgentEvent::PlanUpdate { items }, now - 38 * s),
+        (end("r-todo", true, "Todos have been modified successfully"), now - 38 * s),
+        (
+            tool(
+                "r-b1",
+                ToolKind::Bash,
+                "cargo test export",
+                json!({ "command": "cargo test export", "description": "Run the export tests" }),
+            ),
+            now - 30 * s,
+        ),
+    ]
+}
