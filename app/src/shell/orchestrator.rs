@@ -429,14 +429,35 @@ impl Shell {
         self.show_full_chat(self.orchestrator.expanded, window, cx);
     }
 
-    /// Sends a message to the current run, as if typed in the bubble.
-    pub fn send_to_orchestrator(&mut self, text: &str, cx: &mut Context<Self>) {
-        let Some(chat_id) = self.orchestrator.chat_id.clone() else { return };
+    pub(super) fn active_orchestrator_run(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
         let hub = self.workspace.read(cx).hub();
-        if let Err(err) = hub.send(&chat_id, text) {
-            self.orchestrator.notice = Some(err.to_string().into());
+        if let Some(id) = &self.orchestrator.chat_id
+            && hub.chat(id).is_ok_and(|chat| !chat.archived)
+        {
+            return Ok(id.clone());
         }
+        self.ensure_orchestrator_run(false, cx)?;
+        self.orchestrator
+            .chat_id
+            .clone()
+            .ok_or_else(|| "Could not open an Orchestrator run.".into())
+    }
+
+    /// The bar redirects a running turn when the provider supports it.
+    pub fn send_to_orchestrator(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let result = self.active_orchestrator_run(cx).and_then(|id| {
+            self.workspace
+                .read(cx)
+                .hub()
+                .submit(&id, text, Vec::new(), Some(true))
+                .map_err(|e| e.to_string())
+        });
+        self.orchestrator.notice = result.err().map(Into::into);
         cx.notify();
+        self.orchestrator.notice.is_none()
     }
 
     /// Hides the bubble; the run goes on. Its window goes once it has drawn back.
@@ -648,7 +669,7 @@ impl Shell {
     }
 
     /// The run's chat view, made in `window` (the bubble's or the app's).
-    fn make_orchestrator_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn make_orchestrator_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat_id) = self.orchestrator.chat_id.clone() else { return };
         let hub = self.workspace.read(cx).hub();
         // What came before the last `/clear` is only offered, not read.
@@ -788,8 +809,9 @@ impl Shell {
         chat_id: &str,
         command: bhippi_protocol::BhippiCommand,
         args: &str,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         use bhippi_protocol::{BhippiCommand, ChatAction};
         let hub = self.workspace.read(cx).hub();
         let instructions = Some(args.trim().to_string()).filter(|a| !a.is_empty());
@@ -801,14 +823,26 @@ impl Shell {
             BhippiCommand::Export => hub
                 .export_chat(chat_id)
                 .map(|path| Some(format!("Saved the conversation to {}", path.display()))),
-            _ => Ok(None),
+            BhippiCommand::Usage => {
+                self.in_main_window(window, cx, |w, window, cx| w.open_usage(None, window, cx));
+                Ok(None)
+            }
+            BhippiCommand::Help => {
+                Ok(Some("Run commands: /clear, /compact, /export, /usage, /help.".to_string()))
+            }
+            _ => Err(bhippi_core::HubError::Invalid(format!(
+                "/{} is available in project chats. Use /help for run commands.",
+                command.name()
+            ))),
         };
+        let success = result.is_ok();
         match result {
             Ok(Some(message)) => self.orchestrator.notice = Some(message.into()),
-            Ok(None) => {}
+            Ok(None) => self.orchestrator.notice = None,
             Err(err) => self.orchestrator.notice = Some(err.to_string().into()),
         }
         cx.notify();
+        success
     }
 
     fn on_orchestrator_event(
@@ -820,12 +854,25 @@ impl Shell {
     ) {
         let hub = self.workspace.read(cx).hub();
         match event {
-            // The bubble's composer has no attach button: files never come from it.
             ChatViewEvent::Send(text)
             | ChatViewEvent::SendFiles { text, .. }
             | ChatViewEvent::SendNow { text, .. } => {
-                if let Err(err) = hub.send(chat_id, text) {
+                let (files, steer) = match event {
+                    ChatViewEvent::SendNow { files, now, .. } => (files.clone(), Some(*now)),
+                    ChatViewEvent::SendFiles { files, .. } => (files.clone(), None),
+                    _ => (Vec::new(), None),
+                };
+                self.orchestrator.notice = None;
+                if let Err(err) = hub.submit(chat_id, text, files.clone(), steer) {
                     self.orchestrator.notice = Some(err.to_string().into());
+                    if let Some(view) = &self.orchestrator.view {
+                        view.update(cx, |view, cx| {
+                            if view.draft(cx).text.is_empty() {
+                                view.set_draft(bhippi_ui::dictation::Draft::new(text, text.len()), cx);
+                                view.add_attachments(files, cx);
+                            }
+                        });
+                    }
                 }
             }
             ChatViewEvent::Approve { approval_id, decision } => {
@@ -907,7 +954,7 @@ impl Shell {
                 // A chat the run started: shown in the app window.
                 let other = other.clone();
                 self.in_main_window(window, cx, move |w, window, cx| {
-                    w.open_chat(&other, crate::workspace::OpenMode::Replace, window, cx)
+                    w.open_linked_chat(&other, window, cx)
                 });
             }
             // A subagent row (or a "N subagents" row's entry): its steps in
@@ -972,7 +1019,7 @@ impl Shell {
             // window. Its compact view has no title menu, home or panels.
             // `/clear`, `/compact`, `/export` on the Orchestrator's own chat.
             ChatViewEvent::Command { command, args } => {
-                self.run_orchestrator_command(chat_id, *command, args, cx);
+                self.run_orchestrator_command(chat_id, *command, args, window, cx);
             }
             ChatViewEvent::Close
             | ChatViewEvent::Activated

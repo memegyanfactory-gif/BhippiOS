@@ -1214,15 +1214,26 @@ pub(crate) fn dispatch(
 ) {
     lock(&inner.live).set_cwd(&target.chat_id, &target.cwd);
     let mut chats = lock(&inner.chats);
-    let sender = chats.entry(target.chat_id.clone()).or_insert_with(|| {
-        let (tx, rx) = async_channel::unbounded();
-        let stop = Arc::new(StopSignal::default());
-        lock(&inner.stops).insert(target.chat_id.clone(), stop.clone());
-        runtime.spawn(run_chat(inner.clone(), target, rx, stop));
-        tx
-    });
-    // Unbounded and owned by the map, so this only fails if the actor panicked.
-    let _ = sender.try_send(command);
+    // A worker can exit while its sender is still registered. Only retry
+    // the command returned by the closed channel, never an accepted one.
+    let command = match chats.get(&target.chat_id) {
+        Some(sender) => match sender.try_send(command) {
+            Ok(()) => return,
+            Err(error) => {
+                // A queued ticket targets the old worker's grant channel.
+                // Let the replacement request its own slot.
+                lock(&inner.scheduler).forget(&target.chat_id);
+                error.into_inner()
+            }
+        },
+        None => command,
+    };
+    let (tx, rx) = async_channel::unbounded();
+    tx.try_send(command).expect("new unbounded channel with a live receiver");
+    let stop = Arc::new(StopSignal::default());
+    lock(&inner.stops).insert(target.chat_id.clone(), stop.clone());
+    chats.insert(target.chat_id.clone(), tx);
+    runtime.spawn(run_chat(inner.clone(), target, rx, stop));
 }
 
 /// A poisoned lock only means another thread panicked mid-call; the data

@@ -127,8 +127,8 @@ impl Shell {
             input.set_max_lines(1, cx);
             input
         });
-        cx.subscribe_in(&input, window, |this, _, event, _, cx| match event {
-            TextInputEvent::Submit(_) => this.send_bar(cx),
+        cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            TextInputEvent::Submit(_) => this.send_bar(window, cx),
             TextInputEvent::Changed => cx.notify(),
             TextInputEvent::PasteImage { .. } => {}
         })
@@ -137,21 +137,32 @@ impl Shell {
     }
 
     /// Sends what the bar holds. While a turn runs it redirects it.
-    fn send_bar(&mut self, cx: &mut Context<Self>) {
+    fn send_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(input) = self.orchestrator.bar_input.clone() else { return };
         let text = input.read(cx).text().trim().to_string();
         if text.is_empty() {
             return;
         }
-        input.update(cx, |input, cx| input.clear(cx));
         self.orchestrator.notice = None;
         let command = bhippi_protocol::parse_slash(&text)
             .and_then(|(name, args)| Some((BhippiCommand::parse(name)?, args.to_string())));
-        match (command, self.orchestrator.chat_id.clone()) {
-            (Some((command, args)), Some(chat)) => {
-                self.run_orchestrator_command(&chat, command, &args, cx);
+        let accepted = if let Some((command, args)) = command {
+            match self.active_orchestrator_run(cx) {
+                Ok(chat) => self.run_orchestrator_command(&chat, command, &args, window, cx),
+                Err(why) => {
+                    self.orchestrator.notice = Some(why.into());
+                    cx.notify();
+                    false
+                }
             }
-            _ => self.send_to_orchestrator(&text, cx),
+        } else {
+            self.send_to_orchestrator(&text, cx)
+        };
+        if accepted {
+            input.update(cx, |input, cx| input.clear(cx));
+            if self.orchestrator.view.is_none() {
+                self.make_orchestrator_view(window, cx);
+            }
         }
     }
 
@@ -335,9 +346,9 @@ impl Shell {
             )
             .tooltip(kit::tooltip(if stop { "Stop" } else { "Send" }))
             .when(ready, |b| b.cursor_pointer().hover(|s| s.opacity(0.85)))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 if !stop {
-                    return this.send_bar(cx);
+                    return this.send_bar(window, cx);
                 }
                 if let Some(id) = this.orchestrator.chat_id.clone() {
                     this.workspace.update(cx, |w, _| w.core().interrupt(&id));

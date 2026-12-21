@@ -1,0 +1,11 @@
+{
+  "name": "codex-paths",
+  "parent": "baseline",
+  "notes": "Test whether resolving uncertain paths reduces failed tool calls.",
+  "agents": {
+    "claude": { "model": "sonnet" },
+    "codex": {
+      "playbook": "When a file's location is uncertain, find it with a file listing or repository search before opening it."
+    }
+  }
+}

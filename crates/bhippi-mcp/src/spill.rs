@@ -1,7 +1,7 @@
 //! Big tool outputs stay out of the agent's context (harness plan H4.6):
 //! a text answer longer than [`LIMIT`] is saved to a file in the chat's
 //! folder (`.bhippi/tool-output/`, ignored by git) and the agent gets its
-//! beginning, its size and the path to read or search the rest.
+//! beginning, possible failure lines, its size and the path to the rest.
 
 use std::path::{Path, PathBuf};
 
@@ -59,8 +59,17 @@ fn summary(text: &str, file: &Path) -> String {
     while !text.is_char_boundary(cut) {
         cut -= 1;
     }
+    // Bound search work on huge dumps. Keep the head and file pointer even
+    // if a single diagnostic line exceeds the excerpt budget.
+    let mut excerpt = String::new();
+    if text.len() <= 2 * 1024 * 1024 && text.contains('\n') {
+        let hits = bhippi_core::screen::screen(text, "error", 12);
+        if hits.kept_lines > 0 && hits.text.len() <= HEAD {
+            excerpt = format!("Possible failures (numbered lines):\n{}", hits.text);
+        }
+    }
     format!(
-        "{}\n…\n[Bhippi: the full output ({} characters, {} lines) is in {}. Read or search that \
+        "{}\n…\n{excerpt}[Bhippi: the full output ({} bytes, {} lines) is in {}. Read or search that \
          file for the rest.]",
         &text[..cut],
         text.len(),
@@ -90,6 +99,31 @@ fn prune(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn h0_long_log_preserves_failure() {
+        let tasks =
+            bhippi_harness::task::parse_set(include_str!("../../../bench/harness/dev.json"))
+                .unwrap();
+        let task = tasks.iter().find(|t| t.id == "long-log-needle").unwrap();
+        let log = task.generate[0].render();
+        let hit = &task.generate[0].inserts[0].text;
+        assert!(!log[..HEAD].contains(hit));
+        let result = bhippi_core::screen::screen(&log, "error", 12);
+        assert!(result.text.contains(hit));
+        assert!(result.kept_lines <= 12);
+        let preview = summary(&log, Path::new("service.log"));
+        assert!(preview.contains(&format!("6123: {hit}")));
+        assert!(preview.len() < 2 * HEAD + 300);
+    }
+
+    #[test]
+    fn oversized_diagnostic_keeps_the_file_pointer() {
+        let log = format!("{}\nERROR {}", "ok\n".repeat(6000), "界".repeat(3000));
+        let preview = summary(&log, Path::new("full.log"));
+        assert!(preview.contains("full.log"));
+        assert!(preview.len() < HEAD + 300);
+    }
 
     #[test]
     fn long_text_goes_to_a_file_short_text_and_pictures_stay() {

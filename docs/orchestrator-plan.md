@@ -20,6 +20,15 @@ Double-tap Ctrl opened a 400 × 440 chat panel at the bottom: header, agent, cha
 
 ## Tasks
 
+- [x] **OS1 delivery follow-up, 2026-12-21.** The bar resolves a missing run before
+  sending and clears input only on acceptance. The expanded composer preserves files
+  and the steering flag. A rejected message to a disconnected worker starts a replacement
+  with a fresh queue ticket. Evidence: `hub_recovers_a_disconnected_chat_actor`,
+  `orchestrator_submission_preserves_files_and_immediate_steering`, both bar tests,
+  and offline `orchestrator-answer` smoke exit 0. Inspected the screenshot with question
+  and answer visible. The smoke verified helper launch, result, navigation and budget
+  refusal. Real provider steering and interactive command errors [unverified].
+
 - [x] **OS1 The bar.** Opening shows one slim bar: the orb (its colour and breathing say ready, working, needs you, listening), a text field with the keyboard ready, the microphone, and Send, which is Stop while a turn runs and nothing is typed. Sending while it works redirects it. Done 2026-12-15: `app/src/shell/orch_bar.rs`; smoke screens `orchestrator-bar` and `orchestrator-working` inspected. Redirecting uses the same send as the chat's own composer; it was not tried here with a real agent.
 - [x] **OS2 The answer card.** Under the bar, only while there is something to say: what it is doing now in a few words, then the answer's short line. "Show the full answer" when there is more. It can be closed; opening the bar later starts clean. Done 2026-12-15: tests `the_card_tells_the_newest_exchange_only`, `long_answers_are_short_on_the_card_and_whole_in_the_chat`; smoke screens `orchestrator-answer`, `orchestrator-working` inspected.
 - [x] **OS3 The full chat is one click away.** The chat button swaps the card for today's panel (history, model picker, tool rows). A question, plan or permission from the agent opens it by itself, as its buttons live there. Done 2026-12-15: smoke screen `orchestrator` inspected. The opening by itself is built but was not seen on screen.

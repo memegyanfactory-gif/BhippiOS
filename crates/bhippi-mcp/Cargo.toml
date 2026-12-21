@@ -14,9 +14,11 @@ uuid.workspace = true
 bhippi-core.workspace = true
 bhippi-computer.workspace = true
 base64 = "0.22"
+tempfile = "3"
 async-channel.workspace = true
 
 [dev-dependencies]
+bhippi-harness.workspace = true
 bhippi-adapters.workspace = true
 bhippi-store.workspace = true
 async-trait.workspace = true

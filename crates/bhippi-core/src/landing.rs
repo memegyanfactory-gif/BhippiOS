@@ -67,6 +67,8 @@ pub struct TurnFacts {
     pub edits: Vec<(String, Vec<String>, Vec<String>)>,
     /// Every tool call's title and input, lower case (subagents' included).
     pub tools: Vec<String>,
+    /// A status answer repeated a test result supported by the previous work.
+    pub earlier_tests: bool,
 }
 
 impl TurnFacts {
@@ -485,6 +487,114 @@ fn claims(reply: &str) -> (bool, bool) {
     (shot, tests)
 }
 
+const TEST_TOOLS: &[&str] = &["test", "nextest", "pytest", "jest", "vitest"];
+
+fn status_recap(turn: &TurnFacts) -> bool {
+    if !turn.tools.is_empty() || !turn.edited.is_empty() || !turn.deleted.is_empty() {
+        return false;
+    }
+    let request = turn.request.trim().trim_end_matches(['?', '.', '!']).trim().to_lowercase();
+    let reply = turn.reply.to_lowercase();
+    matches!(
+        request.as_str(),
+        "is it done"
+            | "is this done"
+            | "are you done"
+            | "done"
+            | "status"
+            | "status update"
+            | "what's the status"
+            | "is it finished"
+            | "are we done"
+    ) && claims(&reply).1
+        && ![
+            "reran",
+            "re-ran",
+            "rerun",
+            "ran ",
+            "i've run",
+            "i have run",
+            "i run ",
+            "executed",
+            "again",
+            "just ",
+            "this turn",
+            "fresh",
+            "new run",
+            "now pass",
+        ]
+        .iter()
+        .any(|s| reply.contains(s))
+}
+
+// Allow adjectives between the count and "tests", as in "383 supporting tests".
+fn test_counts(reply: &str) -> Vec<u64> {
+    let mut counts = Vec::new();
+    for line in reply.lines().filter(|line| claims(line).1) {
+        let mut number = None;
+        for word in line.split_whitespace() {
+            let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+            if word.eq_ignore_ascii_case("tests") || word.eq_ignore_ascii_case("test") {
+                if let Some(n) = number.take() {
+                    counts.push(n);
+                }
+            } else if let Ok(n) = word.parse::<u64>() {
+                number = Some(n);
+            }
+        }
+    }
+    counts
+}
+
+fn landing_facts(events: &[AgentEvent]) -> TurnFacts {
+    let mut current = facts(last_turn(events));
+    if !status_recap(&current) {
+        return current;
+    }
+    let Some(end) = events.iter().rposition(|e| matches!(e, AgentEvent::UserMessage { .. })) else {
+        return current;
+    };
+    let counts = test_counts(&current.reply);
+    // Unnumbered claims have no result identifier to match. Only carry
+    // them over when the prior reply contains the same claim verbatim.
+    let matches_result = |reply: &str| {
+        if counts.is_empty() {
+            reply.lines().any(|line| line.trim().eq_ignore_ascii_case(current.reply.trim()))
+        } else {
+            test_counts(reply) == counts
+        }
+    };
+    let mut previous = &events[..end];
+    while let Some(start) =
+        previous.iter().rposition(|e| matches!(e, AgentEvent::UserMessage { .. }))
+    {
+        let turn = &previous[start..];
+        if turn.iter().any(|e| {
+            matches!(
+                e,
+                AgentEvent::ConversationCleared
+                    | AgentEvent::ConversationRewound { error: None, .. }
+                    | AgentEvent::TurnInterrupted
+                    | AgentEvent::Status { status: ChatStatus::Error }
+            )
+        }) {
+            break;
+        }
+        let prior = facts(turn);
+        if !claims(&prior.reply).1 || !matches_result(&prior.reply) {
+            break;
+        }
+        if status_recap(&prior) {
+            previous = &previous[..start];
+            continue;
+        }
+        current.earlier_tests =
+            prior.tools.iter().any(|t| TEST_TOOLS.iter().any(|w| t.contains(w)));
+        break;
+    }
+    current
+}
+
 /// **Claims**: a screenshot or test run the reply claims shows in the
 /// turn's tool calls. `None` when the reply claims neither.
 pub fn check_claims(facts: &TurnFacts) -> Option<LandingItem> {
@@ -497,7 +607,7 @@ pub fn check_claims(facts: &TurnFacts) -> Option<LandingItem> {
     if shot && !any(&["screenshot", "picture_check", "capture", ".png"]) {
         missing.push("a screenshot");
     }
-    if tests && !any(&["test", "nextest", "pytest", "jest", "vitest"]) {
+    if tests && !facts.earlier_tests && !any(TEST_TOOLS) {
         missing.push("a test run");
     }
     Some(if missing.is_empty() {
@@ -505,7 +615,9 @@ pub fn check_claims(facts: &TurnFacts) -> Option<LandingItem> {
         if shot {
             found.push("screenshot");
         }
-        if tests {
+        if tests && facts.earlier_tests {
+            found.push("earlier test run");
+        } else if tests {
             found.push("test run");
         }
         LandingItem {
@@ -698,7 +810,7 @@ pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: String, c
         let Ok(timed) = store.list_events_timed(&chat_id) else { return };
         let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
         let turn = last_turn(&events);
-        let facts = facts(turn);
+        let facts = landing_facts(&events);
         // A long turn that edited files makes this a long task: it gets
         // working notes (harness H3.1).
         let start = events.len() - turn.len();
@@ -862,6 +974,67 @@ mod tests {
         let facts = facts(&turn);
         assert_eq!(facts.edited, vec!["docs/plan.md".to_string()]);
         assert!(!check_plan(&facts).unwrap().ok);
+    }
+
+    #[test]
+    fn status_recap_can_repeat_a_supported_test_count() {
+        let events = vec![
+            user("fix the Orchestrator"),
+            tool("t", ToolKind::Bash, "cargo test -p bhippi-core", "{}"),
+            done(
+                "Verification: 383 tests passed, and the offline smoke test reported zero failures.",
+            ),
+            status(ChatStatus::Idle),
+            user("is it done"),
+            done(
+                "Yes, the fixes are implemented and tested locally. All 383 Orchestrator-related and supporting tests passed, and the offline smoke test reported zero failures.",
+            ),
+            status(ChatStatus::Idle),
+        ];
+        let summary = landing_facts(&events);
+        assert!(check_claims(&summary).unwrap().ok);
+        assert!(summary.tools.is_empty() && summary.earlier_tests);
+    }
+
+    #[test]
+    fn recaps_do_not_excuse_new_or_unbacked_claims() {
+        let history = vec![
+            user("fix it"),
+            tool("t", ToolKind::Bash, "cargo test", "{}"),
+            done("383 tests passed."),
+            status(ChatStatus::Idle),
+        ];
+        let check = |prefix: &[AgentEvent], request: &str, reply: &str| {
+            let mut events = prefix.to_vec();
+            events.extend([user(request), done(reply), status(ChatStatus::Idle)]);
+            check_claims(&landing_facts(&events)).unwrap()
+        };
+        let reply = "383 tests passed.";
+        assert!(!check(&history, "rerun tests", reply).ok);
+        assert!(!check(&history, "is it done?", "384 tests passed.").ok);
+        assert!(!check(&history, "is it done?", "I reran all 383 tests and they passed.").ok);
+        assert!(!check(&history, "is it done?", "383 tests passed. I took a screenshot.").ok);
+        let mut no_run = history.clone();
+        no_run.remove(1);
+        assert!(!check(&no_run, "status", reply).ok);
+        for boundary in [
+            AgentEvent::ConversationCleared,
+            AgentEvent::TurnInterrupted,
+            AgentEvent::ConversationRewound { message_id: "u".into(), error: None },
+        ] {
+            let mut events = history.clone();
+            events.push(boundary);
+            assert!(!check(&events, "status", reply).ok);
+        }
+        let mut repeated = history;
+        repeated.extend([user("status"), done(reply), status(ChatStatus::Idle)]);
+        assert!(check(&repeated, "Is it done?", reply).ok);
+        repeated.extend([
+            user("make another change"),
+            done("changed it"),
+            status(ChatStatus::Idle),
+        ]);
+        assert!(!check(&repeated, "status", reply).ok);
     }
 
     #[test]

@@ -2758,6 +2758,54 @@ fn replied(events: &[AgentEvent]) -> bool {
 }
 
 #[test]
+fn orchestrator_submission_preserves_files_and_immediate_steering() {
+    let mut adapter = ScriptedAdapter::new(Script::AskFirst);
+    adapter.steer = true;
+    let controls = adapter.controls.clone();
+    let files = adapter.files.clone();
+    let h = harness(adapter);
+    let hub = h.core.hub();
+    let id = &h.target.chat_id;
+    let clip = std::path::PathBuf::from("clip.mp4");
+    hub.submit(id, "inspect", vec![clip.clone()], Some(true)).unwrap();
+    h.collect_until(is_status(ChatStatus::Waiting));
+    assert_eq!(lock(&files)[0], vec![clip.clone()]);
+    hub.submit(id, "redirect", vec![clip.clone()], Some(true)).unwrap();
+    wait_until("immediate steer with the video", || {
+        lock(&controls).iter().any(|c| {
+            matches!(c, SessionCommand::Steer { input, now: true, .. }
+            if input.text == "redirect" && input.files == std::slice::from_ref(&clip))
+        })
+    });
+    h.core.interrupt(id);
+}
+
+#[test]
+fn hub_recovers_a_disconnected_chat_actor() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    let id = &h.target.chat_id;
+    let (tx, rx) = async_channel::unbounded();
+    drop(rx);
+    lock(&h.core.inner.chats).insert(id.clone(), tx);
+    h.core.set_max_running(1);
+    let (grants, old_rx) = async_channel::unbounded();
+    {
+        let mut scheduler = lock(&h.core.inner.scheduler);
+        scheduler.request("busy", crate::scheduler::Priority::User, &grants);
+        scheduler.request(id, crate::scheduler::Priority::Background, &grants);
+        assert_eq!(scheduler.queued(), 1);
+    }
+    drop(old_rx);
+    let hub = h.core.hub();
+    hub.send(id, "recover").unwrap();
+    assert!(!lock(&h.core.inner.chats)[id].is_closed());
+    wait_until("replacement worker to queue", || h.core.queued_chats() == 1);
+    lock(&h.core.inner.scheduler).release("busy");
+    wait_stored(&h.store, id, replied);
+    assert_eq!(hub.last_reply(id).unwrap().as_deref(), Some("Hello, recover"));
+}
+
+#[test]
 fn the_hub_creates_chats_sends_and_reads_replies() {
     let h = harness(ScriptedAdapter::new(Script::Reply));
     let hub = h.core.hub();

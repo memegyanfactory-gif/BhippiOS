@@ -15,14 +15,13 @@ use crate::rpc::{ToolOutput, tool_def};
 pub const NAME: &str = "more_tools";
 
 /// The one line of server instructions while anything is unlisted.
-pub const RULE: &str = "Tools named in guidance but missing from your list run through \
-more_tools (name, arguments); with only name it returns the parameters.";
+pub const RULE: &str = "Call unlisted tools via more_tools(name, arguments). Name alone gives parameters. Use video_frames for videos.";
 
 /// The `more_tools` definition. Its text never changes (H4.4).
 pub fn definition() -> Value {
     tool_def(
         NAME,
-        "Runs a Bhippi tool not in your list (computer_*, mobile_*, app and game tools). With only `name`, returns its parameters.",
+        "Run unlisted tools including video_frames. Name alone shows parameters.",
         json!({ "name": { "type": "string" }, "arguments": { "type": "object" } }),
         &["name"],
     )
@@ -31,7 +30,9 @@ pub fn definition() -> Value {
 /// The group a tool belongs to, for the groups that are listed only once
 /// a chat has used them.
 pub fn group(tool: &str) -> Option<&'static str> {
-    if tool.starts_with("computer_") {
+    if tool == "video_frames" {
+        Some("video")
+    } else if tool.starts_with("computer_") {
         Some("computer")
     } else if tool.starts_with("mobile_") {
         Some("mobile")

@@ -251,6 +251,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn h5_trials_change_only_the_target_playbook() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/harness/candidates");
+        let base = Candidate::load(&dir.join("baseline.json")).unwrap();
+        for (agent, name) in [("claude", "claude-search"), ("codex", "codex-paths")] {
+            let trial = Candidate::load(&dir.join(format!("{name}.json"))).unwrap();
+            assert_eq!(trial.parent.as_deref(), Some(base.name.as_str()));
+            assert_eq!(trial.name, name);
+            let mut expected = base.clone();
+            expected.name.clone_from(&trial.name);
+            expected.parent.clone_from(&trial.parent);
+            expected.notes.clone_from(&trial.notes);
+            expected.agents.entry(agent.into()).or_default().playbook = trial.agent(agent).playbook;
+            assert_eq!(trial, expected);
+            for id in AGENTS {
+                assert_eq!(trial.system_text(id) != base.system_text(id), id == agent);
+            }
+        }
+    }
+
+    #[test]
     fn the_baseline_is_valid_and_mirrors_the_app() {
         let base = Candidate::baseline();
         base.validate().unwrap();

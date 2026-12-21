@@ -1052,9 +1052,11 @@ dependencies = [
  "bhippi-browser",
  "bhippi-computer",
  "bhippi-core",
+ "bhippi-harness",
  "bhippi-protocol",
  "bhippi-store",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
 ]

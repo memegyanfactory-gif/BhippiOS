@@ -335,6 +335,18 @@ impl ChatHub {
     /// Sends a message to a chat's agent in the chat's own folder, with its
     /// saved settings, starting the agent when needed.
     pub fn send(&self, chat_id: &str, text: &str) -> Result<(), HubError> {
+        self.submit(chat_id, text, Vec::new(), None)
+    }
+
+    /// A queued message, or a steer with the composer's urgency flag.
+    /// The actor queues a steer when the provider cannot steer mid-turn.
+    pub fn submit(
+        &self,
+        chat_id: &str,
+        text: &str,
+        files: Vec<PathBuf>,
+        steer: Option<bool>,
+    ) -> Result<(), HubError> {
         let chat = self.chat(chat_id)?;
         let target = self.target_of(&chat)?;
         // The chat's actor marks it running a moment later; until then it
@@ -342,13 +354,16 @@ impl ChatHub {
         // take the old idle for "finished". Mark it queued now (the actor
         // moves it on to Running, Queued or Error itself).
         if is_settled(chat.status) {
-            let _ = lock(&self.inner.store).set_chat_status(&chat.id, ChatStatus::Queued);
+            lock(&self.inner.store).set_chat_status(&chat.id, ChatStatus::Queued)?;
         }
         crate::dispatch(
             &self.inner,
             &self.runtime,
             target.clone(),
-            ChatCommand::Send(text.to_string(), Vec::new(), target),
+            match steer {
+                Some(now) => ChatCommand::Steer(text.to_string(), files, target, now),
+                None => ChatCommand::Send(text.to_string(), files, target),
+            },
         );
         Ok(())
     }

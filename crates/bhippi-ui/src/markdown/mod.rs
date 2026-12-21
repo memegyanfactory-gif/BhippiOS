@@ -102,7 +102,9 @@ impl RichText {
                 url = &url[..url.len() - 1];
             }
             let start = m.start() + m.as_str().find(url).unwrap_or_default();
-            if url.as_bytes().get(1) == Some(&b':')
+            if (url.as_bytes().get(1) == Some(&b':')
+                || ["./", "../", ".\\", "..\\", "\\\\"].iter().any(|p| url.starts_with(p))
+                || url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")))
                 && let Some(span) =
                     self.spans.iter().find(|s| s.style.code && s.range.start == start)
             {
@@ -839,6 +841,20 @@ mod tests {
         let t = paragraph_text(&blocks[0]);
         assert_eq!(t.links[0].url, r"C:\My Folder\clip.mov");
         assert_eq!(t.links[1].url, "https://example.org/x?q=1&v=2");
+    }
+
+    #[test]
+    fn mixed_links_keep_code_paths_and_click_ranges() {
+        let blocks = parse(
+            "See `./My Files/demo.rs#L9C2`, [site](https://example.org) and `file:///C:/More Files/a.md`.",
+        );
+        let t = paragraph_text(&blocks[0]);
+        assert_eq!(
+            t.links.iter().map(|l| l.url.as_str()).collect::<Vec<_>>(),
+            ["./My Files/demo.rs#L9C2", "https://example.org", "file:///C:/More Files/a.md"]
+        );
+        assert_eq!(&t.text[t.links[1].range.clone()], "site");
+        check_spans(&blocks[0]);
     }
 
     #[test]

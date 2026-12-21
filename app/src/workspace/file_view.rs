@@ -232,6 +232,15 @@ impl DiffCache {
 }
 
 impl FileView {
+    fn follow_line(&mut self, cx: &mut Context<Workspace>) {
+        if let Content::Text { editor, .. } = &self.content
+            && let Some(line) = bhippi_ui::file_cards::path_line(&self.card.path)
+        {
+            self.mode = Mode::Source;
+            editor.update(cx, |editor, cx| editor.go_to(line.saturating_sub(1), 0, cx));
+        }
+    }
+
     fn new(card: FileCard, dir: Option<PathBuf>) -> Self {
         let abs = resolve_path(&card.path, dir.as_deref());
         let shown = display_path(&abs, dir.as_deref());
@@ -401,6 +410,8 @@ impl Workspace {
             }
             if !dirty {
                 self.load_file_view(ix, cx);
+            } else {
+                view.follow_line(cx);
             }
         } else {
             // Room for the new one: drop the oldest views without unsaved edits.
@@ -529,6 +540,7 @@ impl Workspace {
                 };
                 let view = &mut this.file_views.views[ix];
                 view.content = content;
+                view.follow_line(cx);
                 if let Some((diff, from_git)) = diff {
                     view.set_diff(diff, from_git);
                 }

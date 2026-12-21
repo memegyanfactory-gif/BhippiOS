@@ -240,6 +240,7 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   `a_box_with_evidence_on_its_next_line_passes`, `codex_patches_count_as_edits`; end to end
   `tests/landing_fake.rs::a_failed_gate_asks_the_agent_once` (fake Claude ticks a box bare: Plan fails).
 - [x] H2.3 Claims of screenshots or test runs are checked against the tool calls of the turn.
+  A status-only recap can refer to the preceding supported test result as documented below.
   Evidence (2026-12-18): `landing::check_claims` (subagents' tool calls count, denied claims do not);
   tests `landing::tests::claims_are_checked_against_tool_calls`, `denied_claims_are_not_claims`;
   `landing_fake.rs` (reply says "All tests pass" with no test run: Claims fails).
@@ -273,11 +274,15 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   `merge::tests::conflicts_are_listed_before_anything_is_merged` (real repo: conflict in `a.txt`
   reported, nothing merged; clean merge goes in), `merge_tree_output_becomes_conflicts_per_file`,
   `bhippi-mcp` `chats::tests` (merge on a shared-folder sub-chat refused).
-- [ ] H3.4 Screener for large inputs (logs, big repos, many files): a cheap model or plain search
+- [x] H3.4 Screener for large inputs (logs, big repos, many files): a cheap model or plain search
   picks the relevant parts before the main agent reads them. Measured on H0 first.
   Plain-search version built (2026-12-18): `crates/bhippi-core/src/screen.rs` (`screen(text, query,
   max_lines)`; a 5,001-line log to under 40 lines around the failure; tests `screen::tests::*`).
-  Not wired to any tool and not measured: waits for H0.
+  2026-12-21: `spill::tests::h0_long_log_preserves_failure` measured H0 dev task
+  `long-log-needle` before integration. The first 1,500 bytes missed the diagnostic.
+  Search kept 5 of 8,000 lines including the full error at line 6,123. MCP spill previews now
+  show bounded failure matches for multiline outputs up to 2 MiB alongside the head and full
+  file path. This measures retrieval only. No live agent score or cost comparison.
 
 ### H4 — Context and prompt cache
 - [x] H4.1 Tools by relevance: game tools only in game projects (or after `game_status`), mobile only
@@ -328,6 +333,11 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   empty and identical (`playbook::tests::every_agent_has_a_playbook_and_they_start_identical`).
 - [ ] H5.2 One playbook change at a time per agent, kept only if it beats the incumbent on H0 by
   more than the noise; results logged here.
+  2026-12-21: `h5_trials_change_only_the_target_playbook` passed for
+  `bench/harness/candidates/claude-search.json` and `codex-paths.json`. Each changes only
+  the intended agent's playbook relative to baseline. Neither is shipped.
+  BLOCKED: owner requested free local checks only. Scripted replies cannot measure guidance
+  quality. The historical baseline also passed every criterion on this dev set.
 
 ### H6 — The harness improves itself (later, with the owner's OK on spend)
 - [x] H6.0 The harness as a config the optimiser may change: tool groups and texts, guidance per
@@ -363,6 +373,68 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   (default $20 / $30, summed from `target/harness-runs/spend.jsonl`) stop a run before a trial that
   would pass them; the estimate (stored trials free, others from earlier costs) is printed first, and
   `harness-opt eval` refuses to spend without `--yes`. Claude also gets `--max-budget-usd` per trial.
+
+### Chat reliability follow-up (2026-12-21)
+
+- [x] Prevent false test-run warnings on status recaps backed by the preceding work.
+  Evidence: `status_recap_can_repeat_a_supported_test_count` reproduced the 383-test
+  recap failure before the fix and passed afterwards. `recaps_do_not_excuse_new_or_unbacked_claims`
+  covers reruns, count mismatches, unsupported results, screenshots and history boundaries.
+- [x] Orchestrator delivery: recover closed actors, initialize a missing run, preserve failed
+  drafts and attachments, and honor immediate steering without changing queued chat relays.
+  Evidence: 295 core tests including the recovery and steering cases below, 86 MCP tests,
+  both bar tests and Windows offline `orchestrator-answer` smoke exit 0. Screenshot inspected.
+- [x] Give vision providers a local video_frames MCP tool for contiguous frames, seeking
+  and sampling. Restrict reads to the project or visible user attachments and test with FFmpeg.
+  Evidence: `reads_consecutive_sampled_and_attached_video_frames` compared frames 1, 4 and 7
+  to individual frames from an eight-frame batch, and a one-second seek to frame 5 of a 5 fps
+  clip. `rejects_outside_files_and_excessive_batches` and
+  `video_tool_reaches_only_this_chats_attachments` passed. All 86 MCP tests passed.
+  For example, call `more_tools` with
+  `{"name":"video_frames","arguments":{"path":"clip.mp4","seconds":3,"count":8,"step":1}}`.
+  For the next batch, keep the same seek and add `"start_frame":8`. Offsets start at zero
+  relative to the seek. The default longest edge is 768 pixels, configurable from 128 to 1280.
+  The tool returns images only. Live model interpretation [unverified].
+- [x] Isolate Cargo artifacts between scratch workspaces so checks cannot use another task's build.
+  Evidence: `cargo test -p bhippi-fake-agent --test harness_bench -- --test-threads=3`
+  passed all five tests. The new trace records a separate Cargo target under the configured root.
+- [x] Route messages between existing chats and sub-chats independently of management rights.
+  Evidence: `peers_and_children_can_message_without_management_rights`.
+- [x] Carry earlier decisions and interrupted requests across provider switches.
+  Evidence: `switch_keeps_interrupted_requests_and_intermediate_decisions` and
+  `switching_agent_carries_a_summary_of_the_conversation`.
+- [ ] Preserve complete local links and their positions when opening chat history.
+  Nine tests passed with `cargo test -p bhippi-ui --lib link`, including
+  `mixed_links_keep_code_paths_and_click_ranges` and `link_columns_do_not_become_part_of_the_filename`.
+  All three app file-view tests passed with `cargo test -p bhippi --no-default-features file_view`.
+  Live navigation and screenshots [unverified].
+- [x] Record failures, checks and outstanding investigation below. See the dated log.
+
+#### Failure log, 2026-12-21
+
+Local verification: 293 core, 86 MCP and 19 harness unit tests passed. Both serial and
+three-thread runs of the five fake-agent bench tests passed after isolation. The offline
+demo smoke run (Windows, `--no-default-features`) returned four replies, zero failures and
+exit code 0. Real provider sessions and interactive link clicks were outside these checks.
+
+| Symptom | Finding and change | Verification or remaining work |
+|---|---|---|
+| “Is it done” triggered a false test-run warning | The landing gate checked only the latest message's turn. Status-only replies can now cite a matching result from the preceding work when its test call is present. The gate labels this as earlier evidence. | 297 core tests passed. This is a tool-call check, not independent verification of test totals. |
+| Orchestrator send appeared successful but no work started | A disconnected actor stayed registered and dispatch ignored the failed send. Replace it only on rejection and discard its stale queue ticket. | `hub_recovers_a_disconnected_chat_actor` failed before the fix. It now passes even when the only slot is initially busy. |
+| Orchestrator bar lost a request when no run existed | The field cleared before delivery. Resolve the current run or open one, keep the draft on rejection and show the error. | Offline smoke and bar checks below. Failed-start interaction [unverified]. |
+| Redirect or video attachment ignored | The Orchestrator used text-only queued sends for all composer events. Preserve files and steering flags. | `orchestrator_submission_preserves_files_and_immediate_steering` passed with a scripted adapter. |
+| Slash commands appeared to do nothing | The command handler returned success for unhandled commands. Added /help, /usage and an explanation for project-only commands. | Compiled. Interactive commands [unverified]. |
+| Tool guidance exceeded the project budget | The first version used 1,910 of 1,900 tokens. Shortened discovery and routing guidance. | `token_budget_per_chat_kind` passed without raising the limit. |
+| Long log hid a late error | The head missed line 6,123. Added a bounded diagnostic excerpt. | H3.4 above. |
+| Peer, sibling or child could not contact another chat | Sending used the descendant-only management lookup. `subchat_send` now uses the regular chat resolver and the stored sender name. | Tested peer, child-to-parent and peer-to-child delivery. Management and spending restrictions remain. Use IDs for ambiguous names. |
+| Switching provider lost the task | History was discarded without a completed reply. The old summary kept only the final reply. | The new prefix includes up to six recent messages, clipped long messages, earlier decisions, goal, tasks and files. Cleared and rewound history stays excluded. |
+| Link with spaces opened a partial path | Only drive paths used the full inline code span. Relative, UNC and file URLs now use it too. | Check mixed web and file links in the UI. |
+| Source reference opened at the top or looked for a nonexistent file | Column fragments remained in the filename and the viewer discarded the parsed line. | Added fragment parsing and line navigation. Verify clicking in an existing dirty editor. |
+| Chat link silently did nothing | The workspace ignored IDs absent from the current list. Refresh on a miss, restore linked archived chats on click, report unavailable IDs. | Check a live handoff and archived chat from both windows. |
+| Free benchmark, rust-off-by-one | The checker failed `none_for_zero` and `takes_the_last_two` despite the correct slice in the saved solution. | Isolated rerun passed. Suspected shared Cargo artifacts, now isolated by scratch path. |
+| Free benchmark, rust-parse-duration | The checker failed `hours_and_minutes` and `minutes_and_seconds` and returned 21,600 for 5,400 seconds despite the corrected source. | Same parallel run and shared Cargo target. The isolated rerun passed. |
+| Provider could not view a video | Adapters passed non-image attachments as paths. The MCP server now exposes `video_frames` through `more_tools`, and lists it directly after use. | Requires FFmpeg and a client that passes MCP image blocks to a vision model. No audio or remote URLs. |
+| Build in progress missed the new dependency | A Cargo process started before the manifest change reported E0433 on `tempfile`. A concurrent formatter also reported Windows error 1224 on chats.rs. | Retried formatting after the compiler released the file and restarted the build with the current lockfile. |
 
 ## 4. Costs and limits
 

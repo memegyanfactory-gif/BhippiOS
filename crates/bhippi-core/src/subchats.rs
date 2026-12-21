@@ -390,8 +390,8 @@ pub fn guide(settings: &SubChatSettings) -> String {
         "Sub-chats: subchat_spawn runs independent tasks in parallel ({children} open at once, \
          {depth} deep, shared budget); finished chats free their slots. Split only sizeable parts; \
          do small work yourself. Give goal, files, limits and checks; worktree for parallel \
-         edits, cheaper models for simple work. Wait with subchat_wait (minutes), follow up with \
-         subchat_send, then summarize.",
+         edits, cheaper models for simple work. Wait with subchat_wait (minutes), then summarize. \
+         Message any chat via subchat_send. IDs via chat_list, replies via chat_result.",
         children = settings.max_children,
         depth = settings.max_depth,
     )

@@ -135,6 +135,9 @@ pub trait ChatOps: Send + Sync {
         let _ = chat_id;
         None
     }
+    fn video_attachments(&self, _chat_id: &str) -> Vec<PathBuf> {
+        Vec::new()
+    }
     /// Chats one Orchestrator run may spawn.
     fn max_children(&self) -> usize;
     /// Chats this chat has spawned so far.
@@ -522,8 +525,8 @@ impl ChatTools {
             ));
             tools.push(tool(
                 "subchat_send",
-                "Send a follow-up to your sub-chat (queued if busy).",
-                json!({ "chat": subchat_arg(), "text": { "type": "string" } }),
+                "Message any chat or sub-chat by ID or name. Queued if busy.",
+                json!({ "chat": chat_arg(), "text": { "type": "string" } }),
                 &["chat", "text"],
             ));
         }
@@ -625,7 +628,10 @@ impl ChatTools {
                 ))
             }
             "subchat_send" => {
-                let chat = self.ops.own_chat(me, &required(args, "chat", name)?)?;
+                let chat = self.ops.chat(&required(args, "chat", name)?)?;
+                if chat.id == me {
+                    return Err("Choose another chat from chat_list.".into());
+                }
                 let budget = self.ops.tree_budget(me);
                 if let Some(refusal) = budget.refusal(name) {
                     return Err(refusal);
@@ -633,7 +639,7 @@ impl ChatTools {
                 // Named as the sender: the receiving chat shows who it is from.
                 let text = bhippi_protocol::relay_message(
                     me,
-                    &caller.name,
+                    &self.ops.chat(me)?.name,
                     &required(args, "text", name)?,
                 );
                 let chat = self.ops.send(&chat.id, &text)?;
@@ -1273,6 +1279,9 @@ impl AllTools {
             true => listed.extend(defs),
             false => hidden.extend(defs),
         };
+        if !chat.is_empty() {
+            place(vec![crate::video::definition()], relevant("video"));
+        }
         if let Some(computer) = &self.computer {
             place(computer.list(caller), relevant("computer"));
         }
@@ -1368,6 +1377,14 @@ impl AllTools {
     fn call_unspilled(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
         if name == crate::more_tools::NAME {
             return Some(self.more_tools(caller, args));
+        }
+        if name == "video_frames" {
+            let chat = caller.chat_id.as_deref()?;
+            let folder = self.chats.chat_folder(chat)?;
+            return Some(
+                crate::video::frames(&folder, args, || self.chats.ops.video_attachments(chat))
+                    .unwrap_or_else(ToolOutput::error),
+            );
         }
         if let Some(output) = self.chats.call(caller, name, args) {
             return Some(output);
@@ -1477,6 +1494,19 @@ impl CoreChatOps {
 }
 
 impl ChatOps for CoreChatOps {
+    fn video_attachments(&self, chat_id: &str) -> Vec<PathBuf> {
+        let events = self.hub.with_store(|st| st.list_events(chat_id).unwrap_or_default());
+        bhippi_protocol::since_last_clear(bhippi_protocol::visible_events(events))
+            .into_iter()
+            .filter_map(|event| match event {
+                bhippi_protocol::AgentEvent::UserMessage { files, .. } => Some(files),
+                _ => None,
+            })
+            .flatten()
+            .map(PathBuf::from)
+            .collect()
+    }
+
     fn chat_folder(&self, chat_id: &str) -> Option<PathBuf> {
         self.hub.with_store(|st| {
             let chat = st.chat(chat_id).ok()??;
@@ -2595,6 +2625,77 @@ mod tests {
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
         Caller { chat_id: Some(chat.id), name: chat.planet_name }
+    }
+
+    #[test]
+    fn video_tool_reaches_only_this_chats_attachments() {
+        let s = setup();
+        std::fs::create_dir_all(s.dir.join("Shop")).unwrap();
+        let a = user_chat(&s);
+        let b = user_chat(&s);
+        let id = a.chat_id.as_deref().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        s.store
+            .lock()
+            .unwrap()
+            .append_event(
+                id,
+                &bhippi_protocol::AgentEvent::UserMessage {
+                    message_id: "v".into(),
+                    text: "inspect".into(),
+                    files: vec![outside.path().display().to_string()],
+                },
+            )
+            .unwrap();
+        let all = AllTools {
+            chats: ChatTools::new(s.tools.ops.clone()),
+            browser: None,
+            browser_enabled: Arc::new(|| false),
+            computer: None,
+            apps: None,
+            mobile: None,
+            extra: vec![],
+            used: Default::default(),
+        };
+        assert_eq!(all.chats.ops.video_attachments(id), vec![outside.path().to_owned()]);
+        let schema = all.call(&a, "more_tools", &json!({"name":"video_frames"})).unwrap();
+        assert!(schema.content[0]["text"].as_str().unwrap().contains("start_frame"));
+        let blocked = all
+            .call(
+                &b,
+                "more_tools",
+                &json!({"name":"video_frames","arguments":{"path":outside.path()}}),
+            )
+            .unwrap();
+        assert!(
+            blocked.is_error && blocked.content[0]["text"].as_str().unwrap().contains("attach"),
+            "{:?}",
+            blocked.content
+        );
+        assert!(names(&all.list(&b)).contains(&"video_frames"));
+        assert!(!names(&all.list(&a)).contains(&"video_frames"));
+    }
+
+    #[test]
+    fn peers_and_children_can_message_without_management_rights() {
+        let s = setup();
+        let a = user_chat(&s);
+        let b = user_chat(&s);
+        let send = |from: &Caller, to: &Caller| {
+            let (error, text) =
+                call(&s.tools, from, "subchat_send", json!({"chat":to.chat_id,"text":"hello"}));
+            assert!(!error, "{text}");
+        };
+        send(&a, &b);
+        assert!(
+            s.tools.ops.own_chat(a.chat_id.as_ref().unwrap(), b.chat_id.as_ref().unwrap()).is_err()
+        );
+        let (error, text) = call(&s.tools, &a, "subchat_spawn", json!({"brief":"check"}));
+        assert!(!error, "{text}");
+        let child = s.tools.ops.subchats(a.chat_id.as_ref().unwrap()).remove(0).chat;
+        let child = Caller { chat_id: Some(child.id), name: child.name };
+        send(&child, &a);
+        send(&b, &child);
     }
 
     /// Plan U12.1/U12.9: three chats open in one project and one in

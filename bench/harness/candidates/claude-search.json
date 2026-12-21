@@ -1,0 +1,11 @@
+{
+  "name": "claude-search",
+  "parent": "baseline",
+  "notes": "Test whether targeted reads lower context use on long inputs.",
+  "agents": {
+    "claude": {
+      "model": "sonnet",
+      "playbook": "For a specific fact in a long file, use Grep first and read the surrounding lines of each relevant match before answering."
+    }
+  }
+}

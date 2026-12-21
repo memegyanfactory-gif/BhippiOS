@@ -1174,6 +1174,27 @@ impl Workspace {
         if ctrl || self.dock.multi { OpenMode::Split } else { OpenMode::Replace }
     }
 
+    /// Follow a handoff, report or sender link, including archived chats.
+    pub(crate) fn open_linked_chat(
+        &mut self,
+        chat_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A handoff or relay can arrive before the sidebar sees the new chat.
+        if !self.chats.iter().any(|chat| chat.id == chat_id) {
+            self.reload(window, cx);
+        }
+        if self.chats.iter().any(|chat| chat.id == chat_id) {
+            self.open_chat(chat_id, OpenMode::Replace, window, cx);
+        } else if self.archived.iter().any(|chat| chat.id == chat_id) {
+            self.restore_chat(chat_id, true, window, cx);
+        } else {
+            self.error = Some("The linked chat is no longer available.".into());
+            cx.notify();
+        }
+    }
+
     /// Shows a chat. If it is already on screen its pane is focused.
     pub fn open_chat(
         &mut self,
@@ -2001,7 +2022,7 @@ impl Workspace {
                 self.core.decide_plan(chat_id, approval_id.clone(), decision.clone());
             }
             ChatViewEvent::OpenChat { chat_id: other } => {
-                self.open_chat(other, OpenMode::Replace, window, cx);
+                self.open_linked_chat(other, window, cx);
             }
             ChatViewEvent::OpenTask { task_id } => {
                 self.open_task(chat_id, task_id, window, cx);

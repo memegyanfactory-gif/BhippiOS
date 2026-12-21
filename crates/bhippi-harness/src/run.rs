@@ -36,7 +36,7 @@ pub struct RunOptions<'a> {
     pub scratch_dir: PathBuf,
     pub trials: u32,
     pub agents: Vec<AgentSpec>,
-    /// Shared by every Rust task, so crates build once.
+    /// Root for the scratch workspaces' separate Cargo build directories.
     pub cargo_target: PathBuf,
     /// `bhippi.exe` for `--game-mcp`, when tasks need the game tools.
     pub bhippi_program: Option<PathBuf>,
@@ -301,11 +301,17 @@ fn run_trial(
     std::fs::write(dir.join("prompt.txt"), &prompt).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("system.txt"), &system).map_err(|e| e.to_string())?;
     write_json(&dir.join("candidate.json"), candidate)?;
-    let _ = std::fs::create_dir_all(&opts.cargo_target);
-    let mut cmd =
-        agent.command(candidate, &system, &mcp, &workdir, std::slice::from_ref(&opts.cargo_target));
+    // Scratch crates reuse package and test names. Sharing a target directory
+    // can run another workspace's test executable when timestamps overlap.
+    // Keep the suffix short for Windows paths.
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut key = DefaultHasher::new();
+    workdir.hash(&mut key);
+    let target = opts.cargo_target.join(format!("{:016x}", key.finish()));
+    std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    let mut cmd = agent.command(candidate, &system, &mcp, &workdir, std::slice::from_ref(&target));
     let mut env: Vec<(String, String)> =
-        vec![("CARGO_TARGET_DIR".into(), opts.cargo_target.to_string_lossy().into_owned())];
+        vec![("CARGO_TARGET_DIR".into(), target.to_string_lossy().into_owned())];
     if let (AgentSpec::Fake { .. }, Some(fake)) = (agent, &task.fake) {
         let path = dir.join("fake-solution.json");
         write_json(&path, fake)?;

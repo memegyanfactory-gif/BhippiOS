@@ -165,16 +165,43 @@ pub fn build_brief(input: &BriefInput<'_>) -> String {
 /// The first message of a fresh session in a chat that already has a
 /// conversation the new session cannot resume (the chat was switched to
 /// another agent, e.g. because its own is not available): a short summary of
-/// the earlier conversation, then `request`. `None` when nothing earlier was
-/// answered, so there is nothing to carry over.
+/// the earlier conversation, then `request`. Interrupted requests count too.
 pub fn earlier_conversation_message(history: &[AgentEvent], request: &str) -> Option<String> {
     let answered = history
         .iter()
         .any(|e| matches!(e, AgentEvent::MessageDone { text, .. } if !text.trim().is_empty()));
-    if !answered {
+    if !answered && !history.iter().any(|e| matches!(e, AgentEvent::UserMessage { text, .. } if !text.trim().is_empty() && text != request)) {
         return None;
     }
     let mut parts = brief_parts(history, &[]);
+    // Preserve the order of recent exchanges, including intermediate decisions
+    // and the ends of long requests. The caller filters clears and rewinds.
+    let mut recent = Vec::new();
+    for event in history.iter().rev() {
+        let (role, text) = match event {
+            AgentEvent::UserMessage { text, .. } => ("User", text),
+            AgentEvent::MessageDone { text, .. } => ("Assistant", text),
+            _ => continue,
+        };
+        if text.trim().is_empty() || (recent.is_empty() && role == "User" && text == request) {
+            continue;
+        }
+        let mut excerpt: String = text.chars().take(1200).collect();
+        if excerpt.len() < text.len() {
+            let tail = text.char_indices().rev().nth(399).map_or(0, |(i, _)| i);
+            if tail > excerpt.len() {
+                excerpt.push_str(" … ");
+                excerpt.push_str(&text[tail..]);
+            } else {
+                excerpt.clone_from(text);
+            }
+        }
+        recent.push(format!("{role}: {}", quote(&excerpt)));
+        if recent.len() == 6 {
+            break;
+        }
+    }
+    recent.reverse();
     // Keep unbounded plan text and long absolute paths out of the switch prefix.
     // The user's new request is always appended intact.
     parts.open_tasks.truncate(8);
@@ -183,16 +210,6 @@ pub fn earlier_conversation_message(history: &[AgentEvent], request: &str) -> Op
     }
     parts.files.truncate(12);
     parts.files.retain(|path| path.chars().count() <= 180);
-    if let Some(last) = parts.recent_requests.last()
-        && *last == clip(&one_paragraph(request), MAX_REQUEST)
-        && history.iter().rev().find_map(|event| match event {
-            AgentEvent::UserMessage { text, .. } => Some(text == request),
-            AgentEvent::MessageDone { .. } => Some(false),
-            _ => None,
-        }) == Some(true)
-    {
-        parts.recent_requests.pop();
-    }
     let mut out = String::from(
         "[Continuing an earlier conversation]\n\
          This chat started in an earlier session (possibly with another agent) that cannot be \
@@ -202,12 +219,17 @@ pub fn earlier_conversation_message(history: &[AgentEvent], request: &str) -> Op
     if let Some(goal) = &parts.goal {
         section(&mut out, "Goal", goal);
     }
-    if !parts.recent_requests.is_empty() {
-        section(&mut out, "Latest requests", &bullets(&parts.recent_requests));
+    let recent = recent.join("\n\n");
+    let earlier: Vec<_> = parts
+        .decisions
+        .iter()
+        .filter(|decision| !recent.contains(decision.as_str()))
+        .map(|decision| clip(decision, 240))
+        .collect();
+    if !earlier.is_empty() {
+        section(&mut out, "Earlier decisions", &bullets(&earlier));
     }
-    if let Some(reply) = &parts.last_reply {
-        section(&mut out, "Where it stands (the last reply)", &quote(reply));
-    }
+    section(&mut out, "Recent conversation (context only)", &recent);
     if !parts.open_tasks.is_empty() {
         section(&mut out, "Open tasks", &bullets(&parts.open_tasks));
     }
@@ -430,6 +452,23 @@ mod tests {
 
     fn reply(text: &str) -> AgentEvent {
         AgentEvent::MessageDone { message_id: "m".into(), text: text.into() }
+    }
+
+    #[test]
+    fn switch_keeps_interrupted_requests_and_intermediate_decisions() {
+        let long = format!("{} keep the final constraint", "界".repeat(3000));
+        let prefix = earlier_conversation_message(&[user(&long)], "continue").unwrap();
+        assert!(prefix.contains("keep the final constraint"));
+        let history = [user("build"), reply("use SQLite"), user("ok"), reply("done")];
+        let prefix = earlier_conversation_message(&history, "continue").unwrap();
+        assert!(prefix.contains("use SQLite"));
+        assert!(prefix.ends_with("continue"));
+        let mut history =
+            vec![user("build"), reply("I decided to use rusqlite instead of diesel.")];
+        for _ in 0..4 {
+            history.extend([user("check"), reply("ok")]);
+        }
+        assert!(earlier_conversation_message(&history, "more").unwrap().contains("rusqlite"));
     }
 
     fn transcript() -> Vec<AgentEvent> {

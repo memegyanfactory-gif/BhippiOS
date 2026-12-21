@@ -450,7 +450,8 @@ fn clean_path(path: &str) -> (String, Option<usize>) {
     // Codex links may end in #L12 or #L12-L18. Parse before decoding literal %23.
     let mut line = None;
     if let Some((file, fragment)) = p.rsplit_once("#L")
-        && let Some(start) = fragment.split("-L").next()
+        && let Some(start) = fragment.split(['-', 'C', ':']).next()
+        && fragment.chars().all(|c| c.is_ascii_digit() || matches!(c, 'L' | 'C' | '-' | ':'))
         && let Ok(n) = start.parse::<usize>()
         && n > 0
         && !file.is_empty()
@@ -621,6 +622,13 @@ mod tests {
     fn codex_file_links_preserve_line_and_decode_spaces() {
         assert_eq!(clean_path("a%20note.md#L12-L18"), ("a note.md".into(), Some(12)));
         assert_eq!(clean_path("notes.md#L9"), ("notes.md".into(), Some(9)));
+    }
+
+    #[test]
+    fn link_columns_do_not_become_part_of_the_filename() {
+        assert_eq!(clean_path("a%23b.rs#L12C4-L15C2"), ("a#b.rs".into(), Some(12)));
+        assert_eq!(clean_path("file:///tmp/demo.rs#L9:2").1, Some(9));
+        assert_eq!(clean_path("a#Logo.svg").0, "a#Logo.svg");
     }
 
     #[test]
