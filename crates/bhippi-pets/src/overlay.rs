@@ -40,8 +40,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CS_DBLCLKS, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, GWLP_HWNDPARENT, GetClientRect, GetCursorPos,
-    GetSystemMetrics, HWND_NOTOPMOST, HWND_TOPMOST, IDC_HAND, IsIconic, IsWindow, IsWindowVisible,
-    LoadCursorW, MA_NOACTIVATE, MF_SEPARATOR, MF_STRING, MSG, MWMO_INPUTAVAILABLE,
+    GetSystemMetrics, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_HAND, IsIconic, IsWindow,
+    IsWindowVisible, LoadCursorW, MA_NOACTIVATE, MF_SEPARATOR, MF_STRING, MSG, MWMO_INPUTAVAILABLE,
     MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
     QS_ALLINPUT, RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
     SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -74,6 +74,8 @@ enum Cmd {
     Settings(PetSettings),
     Scene(AppScene),
     Typing,
+    Say(String, f32),
+    Bond(crate::Bond),
     Quit,
 }
 
@@ -123,6 +125,14 @@ impl Overlay {
     /// The user typed in Bhippi.
     pub fn typing(&self) {
         self.send(Cmd::Typing);
+    }
+    /// What it learned about the user before (docs/pets-plan.md LP3).
+    pub fn set_bond(&self, bond: crate::Bond) {
+        self.send(Cmd::Bond(bond));
+    }
+    /// The pet says `text` in a bubble for `secs` (docs/pets-plan.md SP2).
+    pub fn say(&self, text: impl Into<String>, secs: f32) {
+        self.send(Cmd::Say(text.into(), secs));
     }
     /// What the pet's menu asked for.
     pub fn events(&self) -> async_channel::Receiver<PetEvent> {
@@ -439,12 +449,22 @@ fn run(
                 }
             }
             if rt.quit || !unsafe { IsWindow(Some(rt.app)) }.as_bool() {
+                if let Some(bond) = rt.engine.take_bond() {
+                    let _ = rt.events.try_send(PetEvent::Bond(bond));
+                }
                 return None;
             }
             let now = Instant::now();
             if now.duration_since(last_pause_check) > Duration::from_millis(1000) {
                 last_pause_check = now;
                 rt.paused = rt.should_pause();
+                if !rt.paused {
+                    rt.keep_on_top();
+                }
+                // What it learned, for the app to save (at most once a second).
+                if let Some(bond) = rt.engine.take_bond() {
+                    let _ = rt.events.try_send(PetEvent::Bond(bond));
+                }
             }
             if rt.paused {
                 rt.pet_layer.show(false);
@@ -533,6 +553,8 @@ impl Runtime {
                 self.scene = scene;
             }
             Cmd::Typing => self.engine.react(Reaction::Typing),
+            Cmd::Say(text, secs) => self.engine.say(&text, secs),
+            Cmd::Bond(bond) => self.engine.set_bond(bond),
             Cmd::Quit => self.quit = true,
         }
     }
@@ -568,6 +590,34 @@ impl Runtime {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    /// Claims the top again once a second: other topmost windows (the
+    /// Orchestrator bubble, other apps' always-on-top windows) and Bhippi's
+    /// own windows raised later otherwise end up over the pet. Roaming the
+    /// screen it stays above everything; inside Bhippi it stays above
+    /// Bhippi's windows while Bhippi is in front, and is left alone (behind
+    /// other apps, with Bhippi) otherwise.
+    fn keep_on_top(&mut self) {
+        let after = match self.settings.roam {
+            Roam::Screen => HWND_TOPMOST,
+            Roam::App if bhippi_in_front() => HWND_TOP,
+            Roam::App => return,
+        };
+        for window in [self.pet_layer.window, self.fx_layer.window] {
+            // SAFETY: our own windows, z-order only; never activates them.
+            unsafe {
+                let _ = SetWindowPos(
+                    window,
+                    Some(after),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
             }
         }
     }
@@ -816,6 +866,7 @@ unsafe extern "system" fn proc(
                     rt.engine.release();
                 } else if rt.press.at.is_some() {
                     rt.engine.react(Reaction::Click);
+                    let _ = rt.events.try_send(PetEvent::Clicked);
                 }
                 rt.press = Press::default();
             });
@@ -849,5 +900,21 @@ pub fn chat_state(status: &str) -> ChatState {
         "error" => ChatState::Error,
         "done" => ChatState::Done,
         _ => ChatState::Idle,
+    }
+}
+
+/// Whether the window in front is one of Bhippi's (this process's).
+fn bhippi_in_front() -> bool {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    // SAFETY: plain queries.
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.is_invalid() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(front, Some(&mut pid));
+        pid == GetCurrentProcessId()
     }
 }

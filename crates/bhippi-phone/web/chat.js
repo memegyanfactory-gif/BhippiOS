@@ -81,6 +81,8 @@ function itemHtml(it, view) {
       return `<div class="card ask"><div class="ask-title">Tasks<span class="fine">${done} of ${it.entries.length}</span></div><ul class="plan-list">${it.entries
         .map((e) => `<li class="${e.status}"><span class="check"></span><span>${esc(e.text)}</span></li>`).join("")}</ul></div>`;
     }
+    case "widget":
+      return widgetHtml(it, view);
     case "error":
       return `<div class="err">${esc(it.text)}</div>`;
     default:

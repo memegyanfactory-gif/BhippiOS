@@ -203,6 +203,11 @@ pub trait ChatOps: Send + Sync {
     fn agents_off(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// Runs a live widget tool (`crate::widget_tools`) for `chat`.
+    fn widget(&self, _chat: &str, _tool: &str, _args: &Value) -> Result<String, String> {
+        Err("Widgets are not available here.".into())
+    }
     /// The agent a new chat uses instead of one that is switched off: the
     /// user's default agent when it is on, else the first that is.
     fn fallback_agent(&self) -> Option<String> {
@@ -1149,6 +1154,14 @@ impl ChatTools {
 }
 
 impl ToolSet for ChatTools {
+    /// Live widgets: reached through `more_tools` until a chat uses one.
+    fn unlisted(&self, caller: &Caller) -> Vec<Value> {
+        match caller.chat_id {
+            Some(_) => crate::widget_tools::defs(),
+            None => Vec::new(),
+        }
+    }
+
     fn list(&self, caller: &Caller) -> Vec<Value> {
         let Some(chat) = caller.chat_id.as_deref() else { return Vec::new() };
         let mut tools = vec![Self::handoff_tool()];
@@ -1179,6 +1192,11 @@ impl ToolSet for ChatTools {
 
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
         let result = match name {
+            widget if crate::widget_tools::NAMES.contains(&widget) => caller
+                .chat_id
+                .as_deref()
+                .ok_or_else(|| "Open a chat first.".to_string())
+                .and_then(|chat| self.ops.widget(chat, widget, args)),
             "handoff_create" => self.handoff(caller, args),
             "peers" => match caller.chat_id.as_deref() {
                 Some(me) if !self.ops.is_orchestrator(me) => {
@@ -1272,6 +1290,7 @@ impl AllTools {
         let relevant = |group: &str| lead || self.used.has(chat, group);
         let mut listed = self.chats.list(caller);
         let mut hidden = Vec::new();
+        let widgets = self.chats.unlisted(caller);
         if let Some(browser) = self.browser.as_ref().filter(|_| (self.browser_enabled)()) {
             listed.extend(browser.list(caller));
         }
@@ -1281,6 +1300,7 @@ impl AllTools {
         };
         if !chat.is_empty() {
             place(vec![crate::video::definition()], relevant("video"));
+            place(widgets, relevant("widgets"));
         }
         if let Some(computer) = &self.computer {
             place(computer.list(caller), relevant("computer"));
@@ -1551,6 +1571,10 @@ impl ChatOps for CoreChatOps {
 
     fn agents_off(&self) -> Vec<String> {
         self.hub.with_store(|s| bhippi_core::providers::off(s))
+    }
+
+    fn widget(&self, chat: &str, tool: &str, args: &Value) -> Result<String, String> {
+        crate::widget_tools::call(&self.hub, chat, tool, args)
     }
 
     fn fallback_agent(&self) -> Option<String> {
@@ -2256,6 +2280,75 @@ mod tests {
         assert!(error && text.contains("Agents: echo"), "{text}");
         let (error, text) = call(&s.tools, &s.lead, "chat_spawn", json!({ "project": "Shop" }));
         assert!(error && text.contains("needs `brief`"), "{text}");
+    }
+
+    #[test]
+    fn chat_timer_is_scoped_to_the_caller_and_pauses_on_request() {
+        let setup = setup();
+        let caller = user_chat(&setup);
+        let (error, text) = call(&setup.tools, &caller, "chat_timer", json!({"action":"stop"}));
+        assert!(error && text.contains("no widget"), "{text}");
+        let (error, text) =
+            call(&setup.tools, &caller, "chat_timer", json!({"action":"start","title":"Swim"}));
+        assert!(!error, "{text}");
+        let started: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            (started["revision"].as_i64(), started["running"].as_bool()),
+            (Some(2), Some(true))
+        );
+        // "Pause my timer" from a later message.
+        let (error, text) = call(&setup.tools, &caller, "chat_timer", json!({"action":"stop"}));
+        assert!(!error, "{text}");
+        let paused: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            (paused["revision"].as_i64(), paused["running"].as_bool()),
+            (Some(3), Some(false))
+        );
+        // Another chat cannot see it.
+        let (error, _) = call(&setup.tools, &setup.lead, "chat_timer", json!({"action":"read"}));
+        assert!(error);
+        // Every change went into the chat's log for the cards to draw.
+        let chat = caller.chat_id.clone().unwrap();
+        let events = setup.store.lock().unwrap().list_events(&chat).unwrap();
+        let revisions: Vec<i64> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Widget { revision, .. } => Some(*revision),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(revisions, [1, 2, 3]);
+    }
+
+    #[test]
+    fn chat_table_and_checklist_edit_by_stable_ids() {
+        let setup = setup();
+        let caller = user_chat(&setup);
+        let args = json!({"action":"create","title":"Laps","columns":["Lap","Seconds"],
+            "rows":[["1","45"],["2","40"],["3",50]]});
+        let (error, text) = call(&setup.tools, &caller, "chat_table", args);
+        assert!(!error, "{text}");
+        let sort = json!({"action":"sort","column":1});
+        let (_, text) = call(&setup.tools, &caller, "chat_table", sort);
+        let table: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(table["rows"][0]["row"], 2);
+        assert_eq!(table["rows"][2]["cells"][1], "50");
+        let edit = json!({"action":"edit_cell","row":2,"column":1,"value":"55"});
+        let (_, text) = call(&setup.tools, &caller, "chat_table", edit);
+        let table: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(table["rows"][2]["row"], 2, "an edit keeps the sort");
+        let (error, _) =
+            call(&setup.tools, &caller, "chat_table", json!({"action":"create","columns":["a"]}));
+        assert!(error, "the id is taken");
+
+        let list = json!({"action":"create","items":["Towel","Goggles"]});
+        assert!(!call(&setup.tools, &caller, "chat_checklist", list).0);
+        let (_, text) =
+            call(&setup.tools, &caller, "chat_checklist", json!({"action":"check","item":2}));
+        let list: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(list["done"], "1 of 2");
+        let (error, _) = call(&setup.tools, &caller, "chat_checklist", json!({"action":"dance"}));
+        assert!(error);
     }
 
     #[test]

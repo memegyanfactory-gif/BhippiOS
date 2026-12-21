@@ -50,6 +50,19 @@ pub enum TranscriptItem {
     /// What Bhippi checked of a turn's claims by code (harness plan H2): a
     /// small pass/fail pill that opens into one row per check.
     Landing(Landing),
+    /// A live widget (docs/chat-widgets-plan.md): a timer, table or
+    /// checklist, placed where it was made and updated in place.
+    Widget(WidgetCard),
+}
+
+/// A live widget's newest state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetCard {
+    pub id: String,
+    pub revision: i64,
+    pub widget: bhippi_protocol::widgets::Widget,
+    /// Host time of this state (ms since the Unix epoch).
+    pub at_ms: u64,
 }
 
 /// A turn's landing check.
@@ -365,6 +378,7 @@ enum Key {
     PlanReview(String),
     /// A subagent group, by its first task's id.
     Subagents(String),
+    Widget(String),
 }
 
 /// The folded state of one chat.
@@ -1019,6 +1033,27 @@ impl Transcript {
                     subchat: true,
                 }),
             )),
+            AgentEvent::Widget { widget_id, revision, widget, at_ms } => {
+                let card = WidgetCard {
+                    id: widget_id.clone(),
+                    revision: *revision,
+                    widget: widget.clone(),
+                    at_ms: *at_ms,
+                };
+                let key = Key::Widget(widget_id.clone());
+                match self.find(&key) {
+                    Some(ix) => match self.items.get_mut(ix) {
+                        // An older state arriving late changes nothing.
+                        Some(TranscriptItem::Widget(old)) if old.revision > *revision => None,
+                        Some(item) => {
+                            *item = TranscriptItem::Widget(card);
+                            Some(ix)
+                        }
+                        None => None,
+                    },
+                    None => Some(self.push(Some(key), TranscriptItem::Widget(card))),
+                }
+            }
             AgentEvent::LandingCheck { ok, checks } => {
                 Some(self.push(
                     None,
@@ -1333,6 +1368,7 @@ impl Transcript {
                 TranscriptItem::Question(card) => Key::Question(card.question_id.clone()),
                 TranscriptItem::PlanReview(review) => Key::PlanReview(review.approval_id.clone()),
                 TranscriptItem::Subagents(group) => Key::Subagents(group.task_ids[0].clone()),
+                TranscriptItem::Widget(card) => Key::Widget(card.id.clone()),
                 TranscriptItem::Plan(_) => {
                     self.plan_ix = Some(ix);
                     continue;
@@ -1384,6 +1420,45 @@ mod tests {
     fn thinking(id: &str, text: &str) -> AgentEvent {
         AgentEvent::ThinkingDelta { message_id: id.into(), text: text.into() }
     }
+    #[test]
+    fn a_widget_card_stays_where_it_was_made_and_updates_in_place() {
+        use bhippi_protocol::widgets::{Widget, WidgetCommand};
+        let at = |revision: i64, widget: &Widget| AgentEvent::Widget {
+            widget_id: "timer".into(),
+            revision,
+            widget: widget.clone(),
+            at_ms: 0,
+        };
+        let mut timer = Widget::timer("Swim");
+        let created = timer.clone();
+        timer.apply(&WidgetCommand::Start, 10).unwrap();
+        let mut t = Transcript::default();
+        t.apply(&AgentEvent::UserMessage {
+            message_id: "u1".into(),
+            text: "start a timer".into(),
+            files: vec![],
+        });
+        t.apply(&at(1, &created));
+        t.apply(&AgentEvent::UserMessage {
+            message_id: "u2".into(),
+            text: "pause my timer".into(),
+            files: vec![],
+        });
+        t.apply(&at(2, &timer));
+        // A late, older state changes nothing.
+        t.apply(&at(1, &created));
+        let cards: Vec<(usize, i64)> = t
+            .items()
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, item)| match item {
+                TranscriptItem::Widget(card) => Some((ix, card.revision)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards, [(1, 2)], "one card, where it was made, newest state");
+    }
+
     fn tool_start(id: &str, title: &str) -> AgentEvent {
         AgentEvent::ToolStart {
             tool_call_id: id.into(),

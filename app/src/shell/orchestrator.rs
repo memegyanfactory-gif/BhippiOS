@@ -1032,6 +1032,14 @@ impl Shell {
             | ChatViewEvent::Fork { .. }
             | ChatViewEvent::UndoRestore { .. }
             | ChatViewEvent::Request(_) => {}
+            ChatViewEvent::Widget { widget_id, revision, command } => {
+                if let (Err(why), Some(view)) = (
+                    hub.widget_command(chat_id, widget_id, command, Some(*revision)),
+                    &self.orchestrator.view,
+                ) {
+                    view.update(cx, |view, cx| view.set_widget_error(widget_id, why, cx));
+                }
+            }
         }
         cx.notify();
     }

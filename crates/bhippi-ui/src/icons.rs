@@ -158,6 +158,10 @@ pub enum Icon {
     VolumeUp,
     /// Sound off (a muted player).
     VolumeOff,
+    /// Record a lap (a chat timer card).
+    Flag,
+    /// A stopwatch (a chat timer card).
+    Timer,
     /// Turn the device off or on.
     Power,
     /// Record the screen: a dot in a ring.
@@ -393,7 +397,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 244] = [
+    pub const ALL: [Self; 246] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -507,6 +511,8 @@ impl Icon {
         Self::VolumeDown,
         Self::VolumeUp,
         Self::VolumeOff,
+        Self::Flag,
+        Self::Timer,
         Self::Power,
         Self::Grid,
         Self::Record,
@@ -824,6 +830,8 @@ impl Icon {
             Self::VolumeDown => "volume-down",
             Self::VolumeUp => "volume-up",
             Self::VolumeOff => "volume-off",
+            Self::Flag => "flag",
+            Self::Timer => "timer",
             Self::Power => "power",
             Self::Record => "record",
             Self::FitScreen => "fit-screen",
@@ -1357,6 +1365,10 @@ impl Icon {
             }
             Self::VolumeOff => {
                 r#"<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m16 9.5 5 5"/><path d="m21 9.5-5 5"/>"#
+            }
+            Self::Flag => r#"<path d="M5 21V4"/><path d="M5 4.5h11l-2.5 4 2.5 4H5"/>"#,
+            Self::Timer => {
+                r#"<circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V10"/><path d="M10 2.5h4"/><path d="m18.5 7 1.5-1.5"/>"#
             }
             Self::VolumeDown => {
                 r#"<path d="M5.5 9.5v5H9l4.5 4v-13L9 9.5z"/><path d="M17 9a4.2 4.2 0 0 1 0 6"/>"#

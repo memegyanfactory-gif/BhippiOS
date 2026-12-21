@@ -574,3 +574,5 @@ Cause: on Windows one command line holds about 32,000 characters. Claude Code re
 ## U28 Chat recovery and Windows 0.1.36
 - [x] Check older chat visibility and transcript recovery, stale follow-up and task states, verify the app and bump the patch version.
   Evidence (2026-12-18): `opening_history_does_not_consume_the_next_live_event`, `a_new_turn_cannot_revive_old_send_now_buttons`; workspace lint clean, 2556 tests passed, 48 ignored; offline smoke exit 0 reporting version 0.1.36. Archived chats listed under every project (sidebar and project panel): no test, [unverified] by hand.
+
+- [x] Windows toasts show Bhippi's logo (BOSS, 2026-12-21): the toast app id is registered with `IconUri` pointing at the PNG logo written into the data folder (`app/src/notify.rs`). Smoke `"toastLogo"` reads `IconUri` back and the file exists (smoke exit 0, `"failures":[]`); how the toast looks on screen is [unverified].

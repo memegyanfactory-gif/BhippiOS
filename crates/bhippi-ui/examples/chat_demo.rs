@@ -697,6 +697,9 @@ fn subscribe(
                 eprintln!("check provider again: {agent_id}");
             }
             ChatViewEvent::OpenChat { chat_id } => eprintln!("open chat: {chat_id}"),
+            ChatViewEvent::Widget { widget_id, revision, command } => {
+                eprintln!("widget {widget_id} at {revision}: {command:?}");
+            }
             ChatViewEvent::OpenTask { task_id } => eprintln!("open task: {task_id}"),
             ChatViewEvent::RevealFile(path) => eprintln!("show in folder: {path}"),
             ChatViewEvent::Notice(why) => eprintln!("notice: {why}"),

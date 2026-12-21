@@ -223,6 +223,7 @@ impl Shell {
                         }
                     },
                     WorkspaceEvent::Notify { kind, title, body, on_screen, chat_id } => {
+                        this.pet_heard(*kind, title, body);
                         this.notify(*kind, title, body, *on_screen, Some(chat_id.clone()));
                     }
                     WorkspaceEvent::ChatRequest(request) => {
@@ -593,6 +594,8 @@ impl Render for Shell {
                 .bottom_0()
                 .opacity(shown)
                 .child(self.render_settings(window, cx))
+                // The pet walks on Settings while it is open.
+                .child(crate::pets::track(crate::pets::SETTINGS_KEY))
         });
         self.place_browser(now, cx);
         // The sidebar's version button shows the same update note as Settings.
@@ -694,6 +697,22 @@ impl Render for Shell {
             .children(phone_request)
             .children(tour)
             .when(perf, |root| root.child(crate::perf::probe()))
+            // Painted last: when a panel or message moved this frame, one
+            // more frame tells the pet the final layout.
+            .when(self.pet.is_running(), |root| {
+                root.child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        |_, _, window, _| {
+                            if crate::pets::layout_moved(&bhippi_ui::pet_marks::painted()) {
+                                window.refresh();
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
             .into_any_element()
     }
 }

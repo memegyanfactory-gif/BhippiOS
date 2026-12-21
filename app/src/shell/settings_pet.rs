@@ -38,6 +38,15 @@ pub struct PetState {
     /// A PNG strip picked for import, with its frame count.
     pending_strip: Option<(PathBuf, u32)>,
     notice: Option<String>,
+    /// When a click last made it sum up the chats (once a minute at most).
+    summed_up: Option<std::time::Instant>,
+}
+
+impl PetState {
+    /// The overlay is up (layout changes are worth telling it).
+    pub fn is_running(&self) -> bool {
+        self.overlay.is_some()
+    }
 }
 
 fn chat_state(status: bhippi_protocol::ChatStatus) -> ChatState {
@@ -57,6 +66,7 @@ impl Shell {
     /// where the panels are and what the chats are doing.
     pub(super) fn sync_pet(&mut self, cx: &mut Context<Self>) {
         pets::begin_frame();
+        bhippi_ui::pet_marks::begin_frame();
         if !self.pet.loaded {
             self.pet.loaded = true;
             let (show, settings) = pets::load(&self.store);
@@ -86,12 +96,23 @@ impl Shell {
         }
         let workspace = self.workspace.read(cx);
         let mut panels = Vec::new();
-        if !self.settings_open && !workspace.is_overview() {
+        if self.settings_open {
+            // Settings covers the workspace: it walks on Settings instead.
+            if let Some(rect) = pets::rect(pets::SETTINGS_KEY) {
+                let key = pets::SETTINGS_KEY.to_string();
+                panels.push(Panel { key, rect, chat: None, focused: true });
+            }
+        } else if !workspace.is_overview() {
             let (open, focused) = workspace.open_chats();
             for id in open {
                 let key = pets::chat_key(&id);
                 if let Some(rect) = pets::rect(&key) {
                     let focused = focused.as_deref() == Some(id.as_str());
+                    // Its messages, cards and composer: ledges (pets plan SP4).
+                    if let Some(view) = workspace.chat_view(&id) {
+                        let owner = view.entity_id().as_u64();
+                        panels.extend(pets::ledges(&id, rect, bhippi_ui::pet_marks::marks(owner)));
+                    }
                     panels.push(Panel { key, rect, chat: Some(id), focused });
                 }
             }
@@ -126,6 +147,7 @@ impl Shell {
         pets::clear_starting(&self.store);
         match started {
             Ok(overlay) => {
+                overlay.set_bond(pets::load_bond(&self.store));
                 let events = overlay.events();
                 self.pet._events = Some(cx.spawn(async move |this, cx| {
                     while let Ok(event) = events.recv().await {
@@ -153,6 +175,36 @@ impl Shell {
                 cx.notify();
             }
             PetEvent::OpenSettings => self.open_settings(Section::Pet, cx),
+            // A click: it says what is going on, like the Orchestrator would.
+            PetEvent::Bond(bond) => pets::save_bond(&self.store, &bond),
+            PetEvent::Clicked => {
+                // Other clicks are petting; the words come once a minute.
+                let now = std::time::Instant::now();
+                if self.pet.summed_up.is_some_and(|t| now.duration_since(t).as_secs() < 60) {
+                    return;
+                }
+                self.pet.summed_up = Some(now);
+                let workspace = self.workspace.read(cx);
+                let chats: Vec<(String, bhippi_protocol::ChatStatus)> = workspace
+                    .chats()
+                    .iter()
+                    .filter(|c| !c.archived)
+                    .map(|c| (c.display_name().to_string(), c.status))
+                    .collect();
+                if let Some(overlay) = &self.pet.overlay {
+                    overlay.say(pets::summary(&chats), 5.);
+                }
+            }
+        }
+    }
+
+    /// A chat finished, needs the user or an update is ready: the pet says
+    /// so in words (pets plan SP3), whether or not a toast shows.
+    pub(super) fn pet_heard(&self, kind: crate::notify::NotifyKind, title: &str, body: &str) {
+        if let Some(overlay) = &self.pet.overlay
+            && self.pet.settings.reacts
+        {
+            overlay.say(pets::news_line(kind, title, body), 6.);
         }
     }
 

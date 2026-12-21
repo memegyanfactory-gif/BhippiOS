@@ -28,6 +28,7 @@ pub mod spill;
 pub mod team;
 pub mod tools;
 mod video;
+pub mod widget_tools;
 
 pub use approvals::{ApprovalAnswer, ApprovalPrompt, Approvals};
 pub use apps::{AppTools, AppsOps, SystemApps};

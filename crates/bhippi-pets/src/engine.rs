@@ -269,6 +269,23 @@ struct Live {
     walker: Option<String>,
 }
 
+/// Words in a bubble over the pet (SP2).
+#[derive(Debug, Clone)]
+struct Speech {
+    img: crate::sprite::Image,
+    age: f32,
+    ttl: f32,
+}
+
+/// How long a speech bubble takes to fade out.
+const SPEECH_FADE: f32 = 0.3;
+
+/// Panels the app marks as things in a chat to stand on (messages, the
+/// composer, widget cards): `ledge:<chat>:<what>`.
+pub const LEDGE_PREFIX: &str = "ledge:";
+/// How often an idle pet tours the ledges instead of its usual choice.
+const LEDGE_TOUR_CHANCE: f32 = 0.3;
+
 #[derive(Debug, Clone)]
 struct Bubble {
     glyph: Glyph,
@@ -349,6 +366,7 @@ pub struct Engine {
     walls: Vec<Wall>,
     effects: Vec<Live>,
     bubbles: Vec<Bubble>,
+    speech: Option<Speech>,
     cracks: Vec<Crack>,
     ghosts: VecDeque<Ghost>,
     ghost_t: f32,
@@ -380,6 +398,21 @@ pub struct Engine {
     thrown: bool,
     /// The landing animation the current jump ends with.
     air_land: Option<String>,
+    /// A message ledge it is jumping onto: it passes through what lies above.
+    drop_to: Option<String>,
+    /// What it has learned about the user, and whether that changed.
+    bond: crate::bond::Bond,
+    bond_dirty: bool,
+    /// Times of the current streak of quick clicks.
+    clicks: VecDeque<f64>,
+    /// The petting reaction played last, and when.
+    last_pet_move: Option<(usize, f64)>,
+    /// When the last finished task was celebrated (until a pat).
+    last_done_at: Option<f64>,
+    /// The next pat is for a finished task.
+    pat_for_task: bool,
+    /// When the user last touched it (for affection fading).
+    last_touch: f64,
     /// Something changed that needs drawing.
     dirty: bool,
     placed: bool,
@@ -421,6 +454,7 @@ impl Engine {
             walls: Vec::new(),
             effects: Vec::new(),
             bubbles: Vec::new(),
+            speech: None,
             cracks: Vec::new(),
             ghosts: VecDeque::new(),
             ghost_t: 0.,
@@ -445,6 +479,14 @@ impl Engine {
             arc_rotate: false,
             thrown: false,
             air_land: None,
+            drop_to: None,
+            bond: crate::bond::Bond::default(),
+            bond_dirty: false,
+            clicks: VecDeque::new(),
+            last_pet_move: None,
+            last_done_at: None,
+            pat_for_task: false,
+            last_touch: 0.,
             dirty: true,
             placed: false,
             pet,
@@ -595,6 +637,21 @@ impl Engine {
                 return;
             }
         }
+        match r {
+            Reaction::Click => {
+                self.note_click();
+                // Busy in the air: a heart right away, the rest on landing.
+                if self.mid_move() {
+                    self.bubble(Glyph::Heart);
+                }
+                // One petting reaction waits at a time; the streak counts on.
+                if self.queue.contains(&Reaction::Click) {
+                    return;
+                }
+            }
+            Reaction::DoubleClick => self.note_play(),
+            _ => {}
+        }
         if self.queue.len() < 6 {
             self.queue.push_back(r);
         }
@@ -605,6 +662,7 @@ impl Engine {
     /// The pointer pressed on the pet at `at` and moved: pick it up there.
     /// It hangs from that point and swings.
     pub fn grab(&mut self, at: Vec2) {
+        self.note_play();
         // Where it was pressed, in the sprite as it is drawn now.
         let (x, _) = self.placement();
         let (u, v) = x.invert(at.x, at.y);
@@ -616,6 +674,7 @@ impl Engine {
         self.spin_omega = 0.;
         self.arc_rotate = false;
         self.air_land = None;
+        self.drop_to = None;
         self.thrown = false;
         self.set_state(State::Dragged);
         let (_, strip) = self.pet.strip(&self.player.name);
@@ -766,6 +825,11 @@ impl Engine {
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
+    /// The surface it stands on, if any.
+    pub fn ground(&self) -> Option<&str> {
+        self.body.ground.as_deref()
+    }
+
     pub fn is_placed(&self) -> bool {
         self.placed
     }
@@ -932,6 +996,7 @@ impl Engine {
             || matches!(self.state, State::Wall { mode, .. } if mode != WallMode::Cling)
             || !self.effects.is_empty()
             || !self.bubbles.is_empty()
+            || self.speech.as_ref().is_some_and(|sp| sp.age >= sp.ttl - SPEECH_FADE)
             || !self.cracks.is_empty()
             || !self.ghosts.is_empty()
             || self.shake.is_some()
@@ -957,6 +1022,9 @@ impl Engine {
         if let Some(until) = until {
             next = next.min(((until - self.time) as f32).max(0.001));
         }
+        if let Some(sp) = &self.speech {
+            next = next.min((sp.ttl - SPEECH_FADE - sp.age).max(0.001));
+        }
         next.clamp(0.001, 5.)
     }
 
@@ -973,6 +1041,7 @@ impl Engine {
         if !self.placed {
             return;
         }
+        self.fade_bond();
         self.take_reactions();
         self.update_state(dt);
         self.watchdog();
@@ -1019,6 +1088,7 @@ impl Engine {
         if self.time - self.state_since > limit {
             self.plan.clear();
             self.air_land = None;
+            self.drop_to = None;
             self.body.ground = None;
             self.body.vel = Vec2::default();
             self.reset_pose();
@@ -1056,6 +1126,7 @@ impl Engine {
                 let v = self.body.vel;
                 self.body.vel = Vec2::new(-v.x * 0.3, v.y.max(0.));
                 self.air_land = None;
+                self.drop_to = None;
                 self.set_state(State::Air { anim: None });
             }
             State::Flight { .. } | State::Fly { .. } if dy > 0. => {
@@ -1099,8 +1170,9 @@ impl Engine {
         self.arc_rotate = false;
     }
 
-    fn take_reactions(&mut self) {
-        if matches!(
+    /// In the middle of something that must finish first (in the air, held).
+    fn mid_move(&self) -> bool {
+        matches!(
             self.state,
             State::Dragged
                 | State::Air { .. }
@@ -1113,7 +1185,11 @@ impl Engine {
                 | State::Swing { .. }
                 | State::Flight { .. }
                 | State::Zip { .. }
-        ) {
+        )
+    }
+
+    fn take_reactions(&mut self) {
+        if self.mid_move() {
             return;
         }
         let Some(r) = self.queue.pop_front() else { return };
@@ -1149,16 +1225,7 @@ impl Engine {
                 self.plan.push_back(Step::Bubble(Glyph::Arrow));
                 self.plan.push_back(Step::Perform { anim: "alert".into(), loops: 2 });
             }
-            Reaction::Done(_) => {
-                self.plan.push_back(Step::Bubble(Glyph::Heart));
-                if let Some(anim) = self.reaction_anim("done") {
-                    self.plan.push_back(Step::Perform { anim, loops: 2 });
-                } else if self.rng.chance(0.4) && !self.pet.manifest.signature.is_empty() {
-                    self.plan.push_back(Step::Signature);
-                } else {
-                    self.plan.push_back(Step::Perform { anim: "happy".into(), loops: 2 });
-                }
-            }
+            Reaction::Done(_) => self.celebrate(),
             Reaction::Failed(_) => match self.reaction_anim("failed") {
                 // Its own way (a chest-pounding roar).
                 Some(anim) => {
@@ -1182,13 +1249,8 @@ impl Engine {
                 if matches!(self.state, State::Sleep { .. }) {
                     self.plan.push_back(Step::Bubble(Glyph::Exclaim));
                     self.plan.push_back(Step::Perform { anim: "alert".into(), loops: 1 });
-                } else if self.rng.chance(0.5) {
-                    self.plan.push_back(Step::Bubble(Glyph::Heart));
-                    self.plan.push_back(Step::Hop);
-                    self.plan.push_back(Step::Perform { anim: "happy".into(), loops: 1 });
                 } else {
-                    self.plan.push_back(Step::Bubble(Glyph::Exclaim));
-                    self.plan.push_back(Step::Perform { anim: "alert".into(), loops: 1 });
+                    self.petted();
                 }
             }
             Reaction::DoubleClick => {
@@ -1273,6 +1335,9 @@ impl Engine {
                     let Some(s) = surface::find(&self.surfaces, &key).cloned() else { continue };
                     let to = Vec2::new(s.clamp(x, self.width() * 0.5), s.y);
                     self.jump_to(to);
+                    if key.starts_with(LEDGE_PREFIX) {
+                        self.drop_to = Some(key);
+                    }
                     return;
                 }
                 Step::Fly { key, x } => {
@@ -1419,6 +1484,9 @@ impl Engine {
             can_explore: self.surfaces.len() > 1,
             user_idle_min: self.user_idle / 60.,
         };
+        if self.ledge_tour() || self.fond_moment() {
+            return;
+        }
         let t = self.traits;
         match behaviour::decide(&t, &ctx, &mut self.rng) {
             Choice::Idle => {
@@ -1470,6 +1538,30 @@ impl Engine {
         }
     }
 
+    /// Now and then, hops down the focused chat's messages, one ledge to the
+    /// next (SP4/SP5). True when it set off.
+    fn ledge_tour(&mut self) -> bool {
+        let mut ledges: Vec<Surface> = self
+            .surfaces
+            .iter()
+            .filter(|s| s.key.starts_with(LEDGE_PREFIX) && s.width() > self.width() * 1.5)
+            .cloned()
+            .collect();
+        if ledges.len() < 2 || !self.rng.chance(self.tour_chance()) {
+            return false;
+        }
+        ledges.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let start = (self.rng.next_u64() as usize) % ledges.len();
+        let count = 2 + (self.rng.next_u64() % 2) as usize;
+        for s in ledges.iter().cycle().skip(start).take(count.min(ledges.len())) {
+            let x = self.rng.range((s.x0, s.x1));
+            self.plan.push_back(Step::Jump { key: s.key.clone(), x });
+            self.plan.push_back(Step::Idle { secs: self.rng.range((0.4, 1.2)) });
+        }
+        self.next_step();
+        true
+    }
+
     /// A signature animation or one of its scripted moves.
     fn show_off(&mut self) {
         let moves = self.move_names();
@@ -1500,6 +1592,7 @@ impl Engine {
             self.facing_right = panel.rect.center().0 >= self.body.pos.x;
             self.plan.push_back(Step::Bubble(Glyph::Exclaim));
             self.plan.push_back(Step::Hop);
+            self.plan.push_back(Step::Bubble(Glyph::Arrow));
             self.plan.push_back(Step::Idle { secs });
             self.next_step_no_decide();
             return Some(());
@@ -1521,8 +1614,10 @@ impl Engine {
             }
             2 => self.perform("happy", 1),
             _ => {
+                // Think: sits by it with "…" over its head.
                 let secs = self.rng.range((2., 4.));
                 self.facing_right = panel.rect.center().0 >= self.body.pos.x;
+                self.bubble(Glyph::Dots);
                 self.set_state(State::Sit { until: self.time + secs as f64 });
             }
         }
@@ -2366,7 +2461,17 @@ impl Engine {
 
     fn update_air(&mut self, dt: f32, anim: Option<String>, walls: (f32, f32)) {
         let s = self.s;
-        let result = self.body.step_air(dt, s, &self.surfaces, walls, true);
+        // Dropping onto a message ledge: only that ledge catches it.
+        let target = self
+            .drop_to
+            .as_ref()
+            .and_then(|k| surface::find(&self.surfaces, k))
+            .filter(|t| t.spans(self.body.pos.x))
+            .cloned();
+        let result = match &target {
+            Some(t) => self.body.step_air(dt, s, std::slice::from_ref(t), walls, true),
+            None => self.body.step_air(dt, s, &self.surfaces, walls, true),
+        };
         self.dirty = true;
         if anim.is_none() {
             let want = if self.body.vel.y < 0. { "jump" } else { "fall" };
@@ -2398,6 +2503,7 @@ impl Engine {
                 self.arc_rotate = false;
                 self.thrown = false;
                 self.air_land = None;
+                self.drop_to = None;
                 self.land_with(kind, anim);
             }
             AirResult::Bounced { surface, speed } => {
@@ -2410,6 +2516,7 @@ impl Engine {
                     self.arc_rotate = false;
                     self.thrown = false;
                     self.air_land = None;
+                    self.drop_to = None;
                     self.land_with(kind, anim);
                 } else {
                     self.bubble_at(Glyph::Dust, self.body.pos);
@@ -2874,6 +2981,34 @@ impl Engine {
 
     // ------------------------------------------------------------ effects
 
+    /// Says `text` in a bubble over the pet for `secs` (SP2). A new line
+    /// replaces the one showing. Empty text clears it.
+    pub fn say(&mut self, text: &str, secs: f32) {
+        let px = (self.s * 4.3).clamp(12., 26.);
+        self.speech = crate::speech::bubble(text, px, (self.s / 1.5).max(1.)).map(|img| Speech {
+            img,
+            age: 0.,
+            ttl: secs.clamp(1.5, 12.),
+        });
+        self.dirty = true;
+    }
+
+    /// What it is saying, as the bubble's size (for tests and the overlay).
+    pub fn speaking(&self) -> Option<(u32, u32)> {
+        self.speech.as_ref().map(|sp| (sp.img.w, sp.img.h))
+    }
+
+    /// Where the speech bubble goes: over the pet's head, inside its area.
+    fn speech_rect(&self) -> Option<Rect> {
+        let sp = self.speech.as_ref()?;
+        let (left, top, w, _) = self.sprite_box();
+        let (bw, bh) = (sp.img.w as f32, sp.img.h as f32);
+        let r = Rect::new(left + w / 2. - bw / 2., top - bh - self.s, bw, bh);
+        let area = self.area();
+        let (dx, dy) = r.shift_into(&area);
+        Some(r.translate(dx.round(), dy.round()))
+    }
+
     fn bubble(&mut self, glyph: Glyph) {
         let (left, top, w, _) = self.sprite_box();
         let x = if self.facing_right { left + w * 0.75 } else { left + w * 0.25 };
@@ -2885,7 +3020,8 @@ impl Engine {
         let (vel, ttl) = match glyph {
             Glyph::Z => (Vec2::new(6. * s, -10. * s), 2.2),
             Glyph::Heart | Glyph::Sparkle => (Vec2::new(0., -14. * s), 1.2),
-            Glyph::Exclaim | Glyph::Arrow => (Vec2::new(0., -4. * s), 1.1),
+            Glyph::Exclaim | Glyph::Arrow | Glyph::Check => (Vec2::new(0., -4. * s), 1.3),
+            Glyph::Dots => (Vec2::new(0., -2. * s), 1.6),
             Glyph::Sweat => (Vec2::new(2. * s, 8. * s), 1.0),
             Glyph::Dust => (Vec2::new(self.rng.range((-6., 6.)) * s, -5. * s), 0.45),
         };
@@ -3228,6 +3364,15 @@ impl Engine {
         }
         let bubbles = self.bubbles.len();
         self.bubbles.retain(|b| b.age < b.ttl);
+        if let Some(sp) = &mut self.speech {
+            sp.age += dt;
+            if sp.age >= sp.ttl - SPEECH_FADE {
+                self.dirty = true;
+            }
+            if sp.age >= sp.ttl {
+                self.speech = None;
+            }
+        }
         for c in &mut self.cracks {
             c.age += dt;
         }
@@ -3310,6 +3455,9 @@ impl Engine {
         }
         for b in &self.bubbles {
             add(Rect::new(b.pos.x - 8. * s, b.pos.y - 8. * s, 16. * s, 16. * s));
+        }
+        if let Some(r) = self.speech_rect() {
+            add(r);
         }
         for c in &self.cracks {
             let r = c.radius + 4.;
@@ -3465,19 +3613,37 @@ impl Engine {
                 }
             }
         }
+        let said = self.speech.as_ref().and(self.speech_rect());
         for b in &self.bubbles {
             let img = b.glyph.image();
             let pop = (b.age / 0.12).min(1.);
             let fade = ((b.ttl - b.age) / 0.3).clamp(0., 1.);
             let scale = (s * (0.6 + 0.4 * pop)).max(1.).round();
-            canvas.blit(
-                &img,
-                b.pos.x - img.w as f32 * scale / 2.,
-                b.pos.y - img.h as f32 * scale,
-                scale,
-                false,
-                fade,
-            );
+            let (x, y) = (b.pos.x - img.w as f32 * scale / 2., b.pos.y - img.h as f32 * scale);
+            // Words win: a glyph under the speech bubble is not drawn.
+            let glyph = Rect::new(x, y, img.w as f32 * scale, img.h as f32 * scale);
+            if said.is_some_and(|r| r.intersect(&glyph).is_some()) {
+                continue;
+            }
+            canvas.blit(&img, x, y, scale, false, fade);
+        }
+        if let (Some(sp), Some(r)) = (&self.speech, self.speech_rect()) {
+            let pop = 0.85 + 0.15 * (sp.age / 0.12).min(1.);
+            let fade = ((sp.ttl - sp.age) / SPEECH_FADE).clamp(0., 1.);
+            let (w, h) = (sp.img.w as f32, sp.img.h as f32);
+            if pop >= 1. {
+                canvas.blit(&sp.img, r.x, r.y, 1., false, fade);
+            } else {
+                // Grows out of its tail.
+                canvas.blit(
+                    &sp.img,
+                    r.x + w * (1. - pop) / 2.,
+                    r.y + h * (1. - pop),
+                    pop,
+                    false,
+                    fade,
+                );
+            }
         }
     }
 }
@@ -3524,6 +3690,9 @@ fn main_color(img: &crate::sprite::Image) -> Option<u32> {
     }
     counts.into_iter().max_by_key(|(c, n)| (*n, *c)).map(|(c, _)| c)
 }
+
+mod petting;
+pub use petting::PET_MOVE_NAMES;
 
 #[cfg(test)]
 mod tests;

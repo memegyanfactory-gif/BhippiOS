@@ -39,6 +39,7 @@
 
 pub mod anim;
 pub mod behaviour;
+pub mod bond;
 pub mod carry;
 pub mod engine;
 pub mod library;
@@ -48,10 +49,12 @@ pub mod moves;
 pub mod overlay;
 pub mod physics;
 pub mod render;
+pub mod speech;
 pub mod sprite;
 pub mod surface;
 
-pub use engine::{ChatState, Engine, Reaction, Tuning};
+pub use bond::Bond;
+pub use engine::{ChatState, Engine, LEDGE_PREFIX, PET_MOVE_NAMES, Reaction, Tuning};
 pub use library::PetInfo;
 pub use manifest::{Manifest, Personality};
 pub use sprite::{Image, Pet};
@@ -110,12 +113,16 @@ pub fn pixel_scale(dpi_scale: f32, size_pct: u32) -> f32 {
 }
 
 /// What the app hears from the pet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PetEvent {
     /// "Hide pet" from its menu.
     Hide,
     /// "Change pet…" or "Settings…" from its menu.
     OpenSettings,
+    /// A click on the pet: the app may answer with what is going on.
+    Clicked,
+    /// What it learned about the user changed: the app saves it.
+    Bond(Bond),
 }
 
 #[cfg(test)]

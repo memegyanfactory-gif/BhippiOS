@@ -40,6 +40,8 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 
 | Area | Windows | macOS |
 |---|---|---|
+| Live chat widgets: timer, table, checklist (docs/chat-widgets-plan.md, 2026-12-21) | Protocol, store, core and MCP tests, smoke `widgets_check`, desktop smoke screens and a phone-sized headless Chrome check passed | [unverified] Portable Rust, GPUI and the phone web app; check the timer's redraw and card clicks on Mac |
+| Smart pet: speech bubbles, message ledges, petting, learning (docs/pets-plan.md, 2026-12-21) | Pet engine tests (86), app pet tests, `pet_shots` frames | [unverified] The engine, speech and learning are portable Rust; keep-on-top and the overlay are Windows-only (the Mac overlay is not built) |
 | Harness H1 (retry, fallback, watchdog, loops, lenient MCP arguments, sign-in card, cut-off turns) | Core fake-agent tests passed 2026-12-18; chat cards seen in the `harness-notices` smoke screen | [unverified] Portable Rust and tokio timers only; run `cargo test -p bhippi-core --test robust_fake` on a Mac |
 | G4.1 Game pane selection, outlines and F framing | Renderer, player and coordinate tests passed. Smoke window inspected 2026-12-16 | [unverified] Check Metal R32Uint picking, Retina scaling and frame delivery |
 | G4.2 Game pane move, rotate and scale | Parent transforms, cancellation, save conflicts and shortcuts checked 2026-12-16 | [unverified] Check dragging, keyboard focus and scene replacement |
@@ -272,6 +274,9 @@ Measured accuracy goes to §12 and to the engine plan §20.
 
 ## 10. Windows-only code register (keep current)
 
+2026-12-21 live chat widgets: no platform code. `examples/widget_look.mjs` looks for Chrome or Edge at Windows and macOS paths.
+2026-12-21 smart pet: `keep_on_top` and the toast logo (`IconUri`) are Windows code behind `cfg(windows)`; speech, ledges, petting and `Bond` are portable.
+
 2026-12-21: the chat changes add no platform APIs. HarnessBench uses short per-workspace
 Cargo target suffixes to limit Windows path length. Test drive, UNC, relative and file URL
 handling separately on macOS [unverified].
@@ -356,6 +361,8 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-21 | Live chat widgets (timer, table, checklist) on desktop and phone; no new Windows-only code |
+| 2026-12-21 | Smart pet (speech, ledges, petting, learning, layout re-sync) and Windows toast logo; Windows-only parts behind `cfg(windows)` |
 | 2026-12-18 | Harness H1: retries, fallback agent, turn watchdog, loop nudge, lenient MCP arguments, sign-in card, cut-off turns offered again; no new Windows-only code |
 | 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |
 | 2026-12-18 | Harness H4: context and prompt cache (tools by relevance, `more_tools`, environment snapshot); no new Windows-only code |

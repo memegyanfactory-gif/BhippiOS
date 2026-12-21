@@ -27,6 +27,7 @@ pub mod queue;
 pub mod status_line;
 mod steps_view;
 pub mod turns;
+mod widget_card;
 
 use crate::kit::Ellipsis as _;
 use std::cell::Cell;
@@ -242,6 +243,11 @@ pub enum ChatDemo {
     /// What the harness did by itself (H1): a retry line, a loop line, a
     /// cut-off card and a running turn gone quiet (smoke `harness-notices`).
     HarnessNotices,
+    /// Live widget cards: a running swim timer with laps, a sorted table
+    /// and a checklist (smoke `chat-widgets`).
+    Widgets,
+    /// Only the swim timer turn (smoke `chat-widget-timer`).
+    WidgetTimer,
     /// The same after the user pressed Allow again: the notice settled.
     ComputerAllowed,
     /// An image being made: the "Generating image" card, 38 s in.
@@ -331,6 +337,14 @@ pub enum ChatViewEvent {
     /// the notice goes when the host finds it and sends new providers.
     CheckProviderAgain {
         agent_id: String,
+    },
+    /// A live widget card's button or edit (docs/chat-widgets-plan.md):
+    /// the host applies `command` if the widget is still at `revision`,
+    /// or calls [`ChatView::set_widget_error`].
+    Widget {
+        widget_id: String,
+        revision: i64,
+        command: bhippi_protocol::widgets::WidgetCommand,
     },
     /// A handoff card was clicked: show the other chat.
     OpenChat {
@@ -608,6 +622,12 @@ pub struct ChatView {
     /// The title's rename box while renaming.
     rename: Option<Entity<TextInput>>,
     rename_subscription: Option<Subscription>,
+    /// Live widget cards: why the host refused a card's last change.
+    widget_errors: HashMap<String, String>,
+    /// The next redraw of running timers on screen.
+    widget_tick: Option<Task<()>>,
+    /// A table cell or "add" box being typed into.
+    widget_edit: Option<widget_card::WidgetEdit>,
     /// Which placeholder the composer shows (busy or not), to change it only
     /// when that flips.
     placeholder_busy: Option<(bool, bool)>,
@@ -781,6 +801,9 @@ impl ChatView {
             attach_menu_open: false,
             rename: None,
             rename_subscription: None,
+            widget_errors: HashMap::new(),
+            widget_tick: None,
+            widget_edit: None,
             placeholder_busy: None,
             can_steer: false,
             steer_demo: false,
@@ -1505,6 +1528,8 @@ impl ChatView {
             ChatDemo::Permissions => events.extend(demo::permissions_turn(now)),
             ChatDemo::ComputerStopped => events.extend(demo::computer_stopped_turn(now)),
             ChatDemo::HarnessNotices => events.extend(demo::harness_turns(now)),
+            ChatDemo::Widgets => events.extend(demo::widget_turns(now, false)),
+            ChatDemo::WidgetTimer => events.extend(demo::widget_turns(now, true)),
             ChatDemo::ImageGenerating => events.extend(demo::image_turn(now, 1)),
             ChatDemo::ImagesGenerating => events.extend(demo::image_turn(now, 4)),
             ChatDemo::ComputerAllowed => {
@@ -3438,6 +3463,10 @@ impl ChatView {
                 let check = check.clone();
                 self.render_landing(&check, ix, &theme, cx)
             }
+            TranscriptItem::Widget(card) => {
+                let card = card.clone();
+                self.render_widget(&card, ix, &theme, window, cx)
+            }
         };
         // The find bar's current match is marked.
         let content = if self.find_current() == Some(ix) && block.unwrap_or(0) == 0 {
@@ -3447,6 +3476,26 @@ impl ChatView {
                 .border_color(theme.focus_ring)
                 .p(px(4.))
                 .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
+        // Messages and cards are ledges the pet may stand on (pets plan SP4).
+        let ledge = block.unwrap_or(0) == 0
+            && matches!(
+                self.transcript.items().get(ix),
+                Some(
+                    TranscriptItem::User(_)
+                        | TranscriptItem::Assistant(_)
+                        | TranscriptItem::Widget(_)
+                )
+            );
+        let content = if ledge {
+            div()
+                .relative()
+                .w_full()
+                .child(content)
+                .child(crate::pet_marks::mark(cx.entity_id().as_u64(), format!("row{ix}")))
                 .into_any_element()
         } else {
             content

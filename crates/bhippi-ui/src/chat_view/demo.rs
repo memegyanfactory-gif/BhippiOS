@@ -1173,3 +1173,56 @@ pub fn harness_turns(now: i64) -> Timed {
         (notice(N::Stalled { idle_secs: 600 }), now - 60_000),
     ]
 }
+
+/// Smoke `chat-widgets`: "I'm going swimming, start a timer" with a running
+/// timer and three laps, then a sorted lap table and a packing checklist
+/// (docs/chat-widgets-plan.md).
+pub fn widget_turns(now: i64, timer_only: bool) -> Timed {
+    use bhippi_protocol::widgets::{Widget, WidgetCommand as C};
+    let t0 = now - 120_000;
+    let at = |ms: i64| (now + ms) as u64;
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let event = |id: &str, revision: i64, widget: &Widget| AgentEvent::Widget {
+        widget_id: id.into(),
+        revision,
+        widget: widget.clone(),
+        at_ms: now as u64,
+    };
+    let mut timer = Widget::timer("Swim");
+    timer.apply(&C::Start, at(-95_000)).ok();
+    for lap in [-55_000, -10_000] {
+        timer.apply(&C::Lap, at(lap)).ok();
+    }
+    let mut table = Widget::table(
+        "Lap times",
+        &s(&["Lap", "Seconds", "Note"]),
+        &[s(&["1", "40", ""]), s(&["2", "45", ""]), s(&["3", "50", "Stopped for a break"])],
+    )
+    .expect("demo table");
+    table.apply(&C::Sort { column: 1, descending: true }, 0).ok();
+    let mut list =
+        Widget::checklist("Pool bag", &s(&["Towel", "Goggles", "Swim cap", "Water bottle"]))
+            .expect("demo checklist");
+    list.apply(&C::SetDone { item: 1, done: true }, 0).ok();
+    list.apply(&C::SetDone { item: 2, done: true }, 0).ok();
+    let mut turns = vec![
+        (user("w-u1", "I'm going swimming, start a timer."), t0),
+        (status(ChatStatus::Running), t0),
+        (event("timer", 4, &timer), t0 + 1_000),
+        (say("w-a1", "Your swim timer is running. Tap Lap at each wall."), t0 + 2_000),
+        (status(ChatStatus::Idle), t0 + 2_000),
+        (
+            user("w-u2", "Put my laps in a table and give me a packing list for next time."),
+            t0 + 60_000,
+        ),
+        (status(ChatStatus::Running), t0 + 60_000),
+        (event("laps", 2, &table), t0 + 61_000),
+        (event("checklist", 3, &list), t0 + 62_000),
+        (say("w-a2", "Click a column to sort, a cell to edit, an item to tick it."), t0 + 63_000),
+        (status(ChatStatus::Idle), t0 + 63_000),
+    ];
+    if timer_only {
+        turns.truncate(5);
+    }
+    turns
+}

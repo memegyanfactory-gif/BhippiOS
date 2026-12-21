@@ -59,6 +59,7 @@ pub mod app_nav;
 pub mod awareness;
 pub mod brain;
 pub mod brief;
+pub mod chat_widgets;
 pub mod checkpoints;
 pub mod commands;
 pub mod delete_chat;

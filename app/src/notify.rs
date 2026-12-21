@@ -140,7 +140,40 @@ fn register_app_id() -> Result<(), String> {
     if key.get_string("DisplayName").is_err() {
         key.set_string("DisplayName", "Bhippi OS").map_err(|e| e.message().to_string())?;
     }
+    // Without `IconUri` Windows shows a blank square instead of Bhippi's
+    // logo: the logo is written next to the app's data and named there.
+    if let Some(icon) = toast_icon() {
+        let icon = icon.to_string_lossy().to_string();
+        if key.get_string("IconUri").ok().as_deref() != Some(icon.as_str()) {
+            key.set_string("IconUri", &icon).map_err(|e| e.message().to_string())?;
+        }
+    }
     Ok(())
+}
+
+/// Registers the toast id and returns the logo file Windows was given and
+/// whether it is there (for the smoke check).
+#[cfg(windows)]
+pub fn toast_logo() -> Result<(String, bool), String> {
+    register_app_id()?;
+    let key = windows_registry::CURRENT_USER
+        .open(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))
+        .map_err(|e| e.message().to_string())?;
+    let icon = key.get_string("IconUri").map_err(|e| e.message().to_string())?;
+    let there = std::path::Path::new(&icon).is_file();
+    Ok((icon, there))
+}
+
+/// Bhippi's logo as a file toasts can show (written once per version).
+#[cfg(windows)]
+fn toast_icon() -> Option<std::path::PathBuf> {
+    const LOGO: &[u8] = include_bytes!("../../crates/bhippi-ui/assets/brand/app/app-icon-128.png");
+    let path = crate::diagnostics::data_dir()?.join("bhippi-logo.png");
+    if std::fs::read(&path).ok().as_deref() != Some(LOGO) {
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        std::fs::write(&path, LOGO).ok()?;
+    }
+    Some(path)
 }
 
 #[cfg(not(windows))]

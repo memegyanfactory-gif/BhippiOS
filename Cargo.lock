@@ -1087,6 +1087,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "swash",
  "windows 0.62.2",
 ]
 
