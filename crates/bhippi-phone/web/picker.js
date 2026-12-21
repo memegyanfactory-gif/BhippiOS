@@ -84,6 +84,33 @@ const picker = {
     this.later = setTimeout(() => chatView && this.ask(chatView.id), 1500);
   },
 
+  /// The sheet is open without models yet: asked again a few times, then
+  /// it says so with a way to try again.
+  waitFor(id, since = performance.now()) {
+    const list = this.body && this.body.querySelector(".models");
+    if (!list) return;
+    if (!list.querySelector(".spinner, .load-failed")) list.innerHTML = loading;
+    clearTimeout(this.waiting);
+    this.waiting = setTimeout(() => {
+      if (!this.body || this.id !== id || this.of(id)) return;
+      if (performance.now() - since < GIVE_UP_MS) {
+        this.ask(id);
+        return this.waitFor(id, since);
+      }
+      list.innerHTML = loadFailed(
+        "No models yet",
+        S.connected ? "Bhippi didn't send them in time." : "It comes as soon as the PC answers.",
+        '<button class="btn primary" data-retry>' + ICON.loop + "<span>Try again</span></button>",
+      );
+      list.querySelector("[data-retry]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        list.innerHTML = loading;
+        this.ask(id);
+        this.waitFor(id);
+      });
+    }, ASK_AGAIN_MS);
+  },
+
   /// The choice did not work: what Bhippi has is shown again.
   failed(id) {
     if (this.of(id) && !this.retried) {
@@ -185,7 +212,7 @@ const picker = {
     const p = this.of(this.id);
     const at = (sel) => this.body.querySelector(sel);
     if (!p) {
-      at(".models").innerHTML = loading;
+      this.waitFor(this.id);
       return;
     }
     if (this.tab === null) {

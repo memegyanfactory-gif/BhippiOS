@@ -299,3 +299,38 @@ the paired LAN web app, independent of the Mobile development pane. No external 
   paired iPhone Safari and Android Chrome on LAN. Check one visible turn per accepted send
   on both screens, no lost drafts, no cross-chat delivery, and no stuck thinking state.
   Record browser simulations separately from device evidence. Keep credentials out of reports.
+
+## 14. Chats that never open, and speed (2026-12-21)
+
+Owner report: on the phone a chat sometimes keeps loading for ever. Causes found:
+the PC read a chat's **whole** history on every first open (219,180 events in the
+biggest chat, 4.6 s, holding the store), so the phone's 6 s ping check could close
+the socket and ask again from the start; and the phone had no retry or end state for
+a screen whose answer never came (a lost reply, a deleted chat, the PC away).
+
+- [x] P14.1 The PC reads only the newest turns. `PhoneHost::log(id, turns)` starts at
+  `Store::earlier_start` (15 user messages, then 25 more per page); `ChatLog.earlier`
+  says more is stored; scrolling up reads further before a page runs out.
+  Evidence: `a_long_chat_opens_with_its_newest_turns_and_reads_back_on_scroll`; cold open
+  of real chats (copy of the owner's database, `measure` example with
+  `BHIPPI_MEASURE_DB`): 666 events 15 → 5 ms, 9.8k 175 → 87 ms, 27k 308 → 76 ms,
+  63k 1,094 → 151 ms, 219k 4,629 → 7 ms; the same rows and bytes reach the phone.
+- [x] P14.2 No endless spinner. Home, project, chat, Talk and the model picker ask again
+  every 4 s and after 12 s show "This is taking too long" or "Can't reach your PC" with
+  Try again; a deleted chat or project shows "This chat is gone" with a way back (the PC
+  now says which one in its error). The viewport asks for its picture again.
+  Evidence: `node look.mjs reliable` (examples/reliable.mjs), old code (b39d90a) against new:
+  lost reply never → 4.0 s; gone chat spinner → gone state; PC away spinner → told at
+  12.0 s, Try again 28 ms. Screenshots looked at: phone-chat-gone, phone-cannot-reach.
+- [x] P14.3 Reconnect. A socket that does not open in 7 s is dropped and tried again; slow
+  failures no longer switch the phone to long polling for good; back in front the phone
+  asks for a pong within 3.5 s; `online` and `pageshow` retry at once; a long poll gives up
+  after 35 s. Evidence: reliable run, dead socket after sleep 6.0 s → 3.5 s.
+- [x] P14.4 Opening many times in a row. Evidence: reliable run 4 times, 40 of 40 chat
+  opens each (cold median 7–10 ms, again 6–8 ms), app open median 55–59 ms; `send`,
+  `send-poll`, `perf` and `shots` modes pass on the new build.
+- [ ] P14.5 The same on a real phone. BLOCKED: the Android emulator does not start on this
+  PC ("x86_64 emulation currently requires hardware acceleration", the emulator hypervisor
+  driver is not installed) and no phone is connected over adb. Browser runs above are
+  simulations at 390×844, not device evidence. A real slow network is not tested either
+  (Chrome's throttle does not slow WebSocket traffic).

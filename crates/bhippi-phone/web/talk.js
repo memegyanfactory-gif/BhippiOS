@@ -28,7 +28,11 @@ function renderTalk() {
     toast(prefs.handsFree ? "Hands-free: listens again after each reply" : "Tap to talk each time");
   });
   if (S.orchId) openTalkChat(S.orchId);
-  else v.querySelector(".transcript").innerHTML = loading;
+  else {
+    const box = v.querySelector(".transcript");
+    box.innerHTML = loading;
+    stillWaiting("talk", box, () => S.orchId, () => net.send({ t: "orch_open" }));
+  }
   renderCaptions();
 }
 
@@ -47,7 +51,11 @@ function openTalkChat(id) {
   };
   const known = S.chats.get(id);
   if (known) chatView.show({ ...known, items: known.items });
-  else chatView.list.innerHTML = loading;
+  else {
+    const view = chatView;
+    view.list.innerHTML = loading;
+    stillWaiting(`talk:${id}`, view.list, () => view.chat, () => net.send({ t: "orch_open" }));
+  }
   picker.pill();
 }
 

@@ -1,4 +1,5 @@
-//! The chat a phone has open. Its log is read once; after that every event
+//! The chat a phone has open. Its newest turns are read once (older ones
+//! when the phone scrolls up to them); after that every event
 //! of the core is folded in here, and the phone is told only what changed
 //! on its screen since the last time: pieces of text, single rows, or rows
 //! put in and taken out. Nothing is read or sent again as a whole.
@@ -18,6 +19,12 @@ use crate::views::{self, Head, Item};
 /// Rows a chat opens with (a few screens), and each "earlier" adds.
 pub const FIRST_ROWS: usize = 40;
 pub const MORE_ROWS: usize = 60;
+/// Messages of the user whose turns are read from the store when a chat
+/// opens, and how many more each time the phone scrolls past them. Reading
+/// a whole long chat took seconds (219,000 events, 4.6 s) and held the
+/// store all that time.
+pub const FIRST_TURNS: usize = 15;
+pub const MORE_TURNS: usize = 25;
 /// Longest output of one step, sent when the user opens it.
 const MAX_OUTPUT: usize = 24_000;
 
@@ -98,6 +105,8 @@ pub struct LiveChat {
     tap: u64,
     /// The first transcript item the phone shows.
     start: usize,
+    /// The user's messages read from the store (see [`FIRST_TURNS`]).
+    turns: usize,
     sent: Vec<Row>,
     sent_head: Option<Head>,
     /// Step groups the user unfolded.
@@ -116,6 +125,7 @@ impl LiveChat {
         partial: Option<(String, String)>,
         tap: u64,
         rows: usize,
+        turns: usize,
     ) -> Self {
         let mut transcript = Transcript::from_events(&std::mem::take(&mut log.events));
         if let Some((message_id, text)) = partial {
@@ -128,6 +138,7 @@ impl LiveChat {
             transcript,
             tap,
             start,
+            turns,
             sent: Vec::new(),
             sent_head: None,
             open: HashSet::new(),
@@ -139,11 +150,27 @@ impl LiveChat {
     /// Reads it again keeping what the user sees and unfolded.
     pub fn reload(&mut self, log: ChatLog, partial: Option<(String, String)>, tap: u64) {
         let shown = self.sent.len().max(FIRST_ROWS);
-        let mut fresh = Self::new(&self.id, log, partial, tap, shown);
+        let mut fresh = Self::new(&self.id, log, partial, tap, shown, self.turns);
         std::mem::swap(&mut fresh.sent, &mut self.sent);
         fresh.sent_head = self.sent_head.take();
         std::mem::swap(&mut fresh.open, &mut self.open);
         *self = fresh;
+    }
+
+    /// How many of the user's messages to read when it is read again.
+    pub fn turns(&self) -> usize {
+        self.turns
+    }
+
+    /// Showing a page of earlier rows needs more of the store read first:
+    /// what was read would run out before a whole page.
+    pub fn needs_earlier(&self) -> bool {
+        self.log.earlier && start_of(self.transcript.items(), self.start, MORE_ROWS) == 0
+    }
+
+    /// Reads it again with `more` messages of the user further back.
+    pub fn read_further(&mut self, more: usize) {
+        self.turns += more;
     }
 
     pub fn is_stale(&self) -> bool {
@@ -156,7 +183,7 @@ impl LiveChat {
 
     /// Its name, agent, model or status may be another now.
     pub fn touch(&mut self, head: ChatLog) {
-        self.log = ChatLog { seq: self.log.seq, ..head };
+        self.log = ChatLog { seq: self.log.seq, earlier: self.log.earlier, ..head };
         self.changed = true;
     }
 
@@ -226,7 +253,7 @@ impl LiveChat {
             status: views::status_name(chat.status),
             thinking: live.as_ref().is_some_and(|l| matches!(l.kind, turns::LiveKind::Thinking)),
             activity: live.map(|l| one_line(&l.text, 140)),
-            more: self.start > 0,
+            more: self.start > 0 || self.log.earlier,
             orchestrator: log.orchestrator,
         }
     }
@@ -261,6 +288,13 @@ impl LiveChat {
             msg["head"] = json!(head);
         }
         Some(msg)
+    }
+
+    /// Its head as a patch, sent when the phone asked and nothing changed,
+    /// so it knows its ask was heard.
+    pub fn head_patch(&mut self) -> Value {
+        let head = self.sent_head.insert(self.head());
+        json!({"t":"patch","chat":self.id,"head":head})
     }
 
     /// Shows earlier rows.
@@ -356,6 +390,7 @@ mod tests {
             orchestrator: false,
             events,
             seq,
+            earlier: false,
         }
     }
 
@@ -379,7 +414,7 @@ mod tests {
     #[test]
     fn streamed_text_goes_out_as_pieces_and_once() {
         let mut live =
-            LiveChat::new("c", log(vec![user(1)], 1), Some(("m".into(), "One".into())), 5, 40);
+            LiveChat::new("c", log(vec![user(1)], 1), Some(("m".into(), "One".into())), 5, 40, 15);
         let whole = live.whole();
         assert_eq!(whole["chat"]["items"][1]["text"], "One");
         let delta = |text: &str| {
@@ -416,7 +451,7 @@ mod tests {
             start("t1"),
             AgentEvent::ToolEnd { tool_call_id: "t1".into(), ok: true, output: Some(secret) },
         ];
-        let mut live = LiveChat::new("c", log(events, 3), None, 0, 40);
+        let mut live = LiveChat::new("c", log(events, 3), None, 0, 40, 15);
         let whole = live.whole();
         assert!(!whole.to_string().contains("line of output"));
         let row = &whole["chat"]["items"][1];
@@ -433,7 +468,7 @@ mod tests {
 
     #[test]
     fn a_lost_update_or_a_rewind_reads_the_log_again() {
-        let mut live = LiveChat::new("c", log(vec![user(1)], 1), None, 0, 40);
+        let mut live = LiveChat::new("c", log(vec![user(1)], 1), None, 0, 40, 15);
         live.whole();
         live.on_update(&update(user(2), Some(2)), 1);
         assert!(!live.is_stale());
@@ -453,7 +488,7 @@ mod tests {
         for n in 0..100 {
             events.extend([user(n), start(&format!("t{n}"))]);
         }
-        let mut live = LiveChat::new("c", log(events, 200), None, 0, 40);
+        let mut live = LiveChat::new("c", log(events, 200), None, 0, 40, 15);
         let whole = live.whole();
         let items = whole["chat"]["items"].as_array().unwrap();
         assert_eq!(items.len(), 40);

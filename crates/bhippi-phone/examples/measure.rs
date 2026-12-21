@@ -1,6 +1,10 @@
 //! What the phone app costs on the wire and in time, measured by a client
 //! that does what the web app does, against a server on 127.0.0.1 with a
 //! 400-turn chat: `cargo run --release -p bhippi-phone --example measure`.
+//!
+//! With `BHIPPI_MEASURE_DB=<a copy of bhippi.db>` and
+//! `BHIPPI_MEASURE_CHATS=<id,id,..>` it times opening those real chats
+//! instead (open the copy, never the live file: the store migrates it).
 
 mod common;
 
@@ -126,6 +130,9 @@ fn ms(t: Instant) -> f64 {
 }
 
 fn main() -> io::Result<()> {
+    if let Ok(db) = std::env::var("BHIPPI_MEASURE_DB") {
+        return real_chats(std::path::Path::new(&db));
+    }
     let root = std::env::temp_dir().join(format!("bhippi-phone-measure-{}", std::process::id()));
     std::fs::create_dir_all(&root)?;
     let store: SharedStore =
@@ -294,6 +301,78 @@ fn main() -> io::Result<()> {
         down() - from,
         UP.load(Ordering::Relaxed) - up,
     );
+    server.stop();
+    let _ = std::fs::remove_dir_all(&root);
+    std::process::exit(0);
+}
+
+/// Times opening real chats of a copy of the app's database, each five
+/// times, the first as cold as the server is.
+fn real_chats(db: &std::path::Path) -> io::Result<()> {
+    let root = std::env::temp_dir().join(format!("bhippi-phone-real-{}", std::process::id()));
+    std::fs::create_dir_all(&root)?;
+    let store: SharedStore = Arc::new(Mutex::new(Store::open(db).map_err(io::Error::other)?));
+    let (core, updates) = common::core(&store)?;
+    let hub = core.hub();
+    let host = Arc::new(CoreHost::new(hub.clone(), root.join("orchestrator"), "PC".into()));
+    let devices = Devices::new(store.clone());
+    let (_, token) = devices.add("Measure", "127.0.0.1");
+    let (server, _events, tap) = PhoneServer::start(
+        PhoneOptions {
+            dir: root.join("phone"),
+            pc_name: "PC".into(),
+            port: 0,
+            bind: Bind::Loopback,
+            input_enabled: false,
+        },
+        host,
+        Arc::new(common::NoVoice),
+        Arc::new(common::NoInput),
+        devices,
+    )?;
+    common::forward(updates, tap);
+    let port = server.port();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CertificateDer::from(server.ca_der())).map_err(io::Error::other)?;
+    let config = Arc::new(
+        rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
+    );
+    let t = Instant::now();
+    let stream = connect(&config, port);
+    stream.sock.0.set_read_timeout(Some(Duration::from_secs(300)))?;
+    use tungstenite::client::IntoClientRequest;
+    let request = format!("wss://127.0.0.1:{port}/ws").into_client_request().unwrap();
+    let (mut ws, _) = tungstenite::client(request, stream).unwrap();
+    send(&mut ws, json!({"t":"hello","token":token,"v":2,"z":true}));
+    let home = until(&mut ws, "home");
+    println!("connect to projects    {:>9.1} ms ({} bytes of JSON)", ms(t), home.to_string().len());
+    let chats = std::env::var("BHIPPI_MEASURE_CHATS").unwrap_or_default();
+    for id in chats.split(',').filter(|s| !s.is_empty()) {
+        let mut times = Vec::new();
+        let mut size = 0;
+        for _ in 0..5 {
+            // Another screen in between, so the chat is asked for afresh.
+            send(&mut ws, json!({"t":"home"}));
+            until(&mut ws, "home");
+            let (from, at) = (down(), Instant::now());
+            send(&mut ws, json!({"t":"chat","id":id}));
+            let m = until(&mut ws, "chat");
+            times.push(ms(at));
+            size = down() - from;
+            let rows = m["chat"]["items"].as_array().map_or(0, Vec::len);
+            if times.len() == 1 {
+                println!("open {:.8}: first {:>9.1} ms, {size} bytes, {rows} rows", id, ms(at));
+            }
+        }
+        let (mid, worst) = (median(times.clone()).0, times.iter().cloned().fold(0., f64::max));
+        println!("open {:.8}: median {mid:>8.1} ms, worst {worst:>8.1} ms, {size} bytes", id);
+    }
     server.stop();
     let _ = std::fs::remove_dir_all(&root);
     std::process::exit(0);

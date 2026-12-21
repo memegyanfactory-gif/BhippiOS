@@ -30,6 +30,9 @@ pub struct ChatLog {
     pub events: Vec<AgentEvent>,
     /// The newest stored event's number.
     pub seq: i64,
+    /// The chat has older events than `events` begin with (only the newest
+    /// turns are read: a long chat has hundreds of thousands of events).
+    pub earlier: bool,
 }
 
 /// What only the app's window knows: the model picker's providers, their
@@ -50,8 +53,9 @@ pub trait PhoneApp: Send + Sync {
 pub trait PhoneHost: Send + Sync {
     fn home(&self) -> Home;
     fn project(&self, id: &str) -> Option<ProjectView>;
-    /// The whole log of a chat.
-    fn log(&self, id: &str) -> Option<ChatLog>;
+    /// The chat with its newest `turns` messages of the user and what came
+    /// after them.
+    fn log(&self, id: &str, turns: usize) -> Option<ChatLog>;
     /// The same without the events, which is quick.
     fn head(&self, id: &str) -> Option<ChatLog>;
     /// Chats working and waiting for the user, in all projects.
@@ -179,7 +183,7 @@ impl CoreHost {
             self.hub.project(&chat.project_id).ok()?.name
         };
         let agent = self.hub.agent_name(&chat.agent_id);
-        Some(ChatLog { chat, project, agent, orchestrator, events, seq })
+        Some(ChatLog { chat, project, agent, orchestrator, events, seq, earlier: false })
     }
 
     /// The projects the app lists (not the Orchestrator's own).
@@ -271,17 +275,22 @@ impl PhoneHost for CoreHost {
         })
     }
 
-    fn log(&self, id: &str) -> Option<ChatLog> {
+    fn log(&self, id: &str, turns: usize) -> Option<ChatLog> {
         let chat = self.hub.chat(id).ok()?;
-        let (events, seq) = self.hub.with_store(|s| {
+        let (events, seq, earlier) = self.hub.with_store(|s| {
+            let (from, earlier) =
+                s.earlier_start(id, i64::MAX, turns).ok().flatten().unwrap_or((0, false));
             // Together, so the number is the last of these events.
             (
-                s.list_events_timed_from(id, 0).unwrap_or_default(),
+                s.list_events_timed_from(id, from).unwrap_or_default(),
                 s.last_event_seq(id).unwrap_or_default(),
+                earlier,
             )
         });
         let events = events.into_iter().map(|(event, _)| event).collect::<Vec<_>>();
-        self.described(chat, bhippi_protocol::visible_events(events), seq)
+        let mut log = self.described(chat, bhippi_protocol::visible_events(events), seq)?;
+        log.earlier = earlier;
+        Some(log)
     }
 
     fn head(&self, id: &str) -> Option<ChatLog> {

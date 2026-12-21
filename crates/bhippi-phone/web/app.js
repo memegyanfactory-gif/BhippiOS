@@ -247,17 +247,35 @@ const net = {
   timer: null,
   polling: false,
   watchdog: null,
-  probe() {
+  /// Asks the PC for a pong; none within `ms` and the socket is dead (a PC
+  /// that slept, a phone that changed networks) and is made again.
+  probe(ms = 6000) {
     const ws=this.ws;
-    if (this.mode !== "ws" || !S.connected || document.hidden || !ws || ws.readyState !== 1 || this.watchdog) return;
+    if (this.mode !== "ws" || !S.connected || document.hidden || !ws || ws.readyState !== 1) return;
+    if (this.watchdog) {
+      if (ms >= 6000) return;
+      clearTimeout(this.watchdog);
+    }
     this.watchdog=setTimeout(()=>{
       this.watchdog=null;
       if (this.ws!==ws || document.hidden || !S.token) return;
       setConnected(false);
       ws.close();
       this.openWs();
-    },6000);
+    },ms);
     this.send({t:"ping"});
+  },
+
+  /// Tries again right away (back in front, the network came back, Try again).
+  now() {
+    if (!S.token) return;
+    this.retry = 0;
+    if (this.mode === "poll") {
+      if (this.pollWait) this.pollWait();
+      return;
+    }
+    if (!this.ws) return this.openWs();
+    if (this.ws.readyState === 1) return this.probe(2500);
   },
   /// Packed messages are unpacked one after the other, so order is kept.
   chain: null,
@@ -283,7 +301,17 @@ const net = {
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     let opened = false;
+    let late = false;
+    const started = performance.now();
+    // A PC that is asleep or gone never answers: give up and try again,
+    // rather than wait the minutes a browser may.
+    const giveUp = setTimeout(() => {
+      if (this.ws !== ws || ws.readyState !== 0) return;
+      late = true;
+      ws.close();
+    }, 7000);
     ws.onopen = () => {
+      clearTimeout(giveUp);
       opened = true;
       this.opened = true;
       this.wsFails = 0;
@@ -299,12 +327,15 @@ const net = {
       this.take(e.data);
     };
     ws.onclose = () => {
+      clearTimeout(giveUp);
       if (this.ws !== ws) return;
       this.ws = null;
       clearTimeout(this.watchdog);
       this.watchdog=null;
       setConnected(false);
-      if (!opened) return this.failWs();
+      // Only a quick refusal is the certificate kind (see `failWs`); a
+      // timeout or a slow failure is the network, and is tried again.
+      if (!opened && !late && performance.now() - started < 3000) return this.failWs();
       this.later(() => this.openWs());
     };
     ws.onerror = () => {};
@@ -340,17 +371,26 @@ const net = {
   },
 
   async sync(msgs) {
-    const res = await fetch("/api/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${S.token}` },
-      body: JSON.stringify({ sid: this.sid, msgs, ...(this.sid ? {} : this.hello()) }),
-    });
-    if (res.status === 401) {
-      forget("This phone is no longer paired with the PC.");
-      throw new Error("unpaired");
+    // The PC holds a poll 20 s; past 35 s the answer is not coming.
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 35000);
+    let body;
+    try {
+      const res = await fetch("/api/sync", {
+        signal: stop.signal,
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${S.token}` },
+        body: JSON.stringify({ sid: this.sid, msgs, ...(this.sid ? {} : this.hello()) }),
+      });
+      if (res.status === 401) {
+        forget("This phone is no longer paired with the PC.");
+        throw new Error("unpaired");
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      body = await res.json();
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const body = await res.json();
     this.sid = body.sid;
     setConnected(true);
     for (const e of body.events || []) handle(e);
@@ -366,7 +406,11 @@ const net = {
       } catch {
         this.sid = null;
         setConnected(false);
-        await new Promise((r) => setTimeout(r, Math.min(8000, 800 * 2 ** this.retry++)));
+        await new Promise((r) => {
+          const t = setTimeout(done, Math.min(8000, 800 * 2 ** this.retry++));
+          function done() { clearTimeout(t); net.pollWait = null; r(); }
+          this.pollWait = done;
+        });
       }
     }
     this.polling = false;
@@ -551,6 +595,12 @@ function onMessage(m) {
       delivery(m.chat,m.request,"accepted");
       break;
     case "error":
+      if ((m.of === "chat" || m.of === "project") && S.route.name === m.of && S.route.id === m.id) {
+        if (m.of === "chat") S.chats.delete(m.id);
+        else S.projects.delete(m.id);
+        showGone(m.of);
+        break;
+      }
       toast(m.msg, 3600);
       if (m.of === "send") delivery(m.chat,m.request,"rejected");
       if (m.of === "picker") picker.failed(m.chat);
@@ -693,10 +743,71 @@ function avatar(p) {
 
 const loading = '<div class="empty"><div class="spinner"></div></div>';
 
+/// A screen waiting for the PC asks again now and then and, if nothing
+/// comes, says so with a way to try again: never a spinner for good.
+const ASK_AGAIN_MS = 4000;
+const GIVE_UP_MS = 12000;
+const waiting = { key: null, timer: null };
+
+function stillWaiting(key, el, ready, ask) {
+  if (waiting.key === key && el.isConnected && el.querySelector(".spinner, .load-failed")) return;
+  clearTimeout(waiting.timer);
+  waiting.key = key;
+  const since = performance.now();
+  const tick = () => {
+    if (waiting.key !== key || !el.isConnected || ready()) return;
+    if (performance.now() - since < GIVE_UP_MS) {
+      if (S.connected) ask();
+      waiting.timer = setTimeout(tick, ASK_AGAIN_MS);
+      return;
+    }
+    el.innerHTML = loadFailed(
+      S.connected ? "This is taking too long" : "Can't reach your PC",
+      S.connected ? "Bhippi didn't send it in time." : "It comes as soon as the PC answers.",
+      '<button class="btn primary" data-retry>' + ICON.loop + "<span>Try again</span></button>",
+    );
+    el.querySelector("[data-retry]").addEventListener("click", () => {
+      el.innerHTML = loading;
+      waiting.key = null;
+      stillWaiting(key, el, ready, ask);
+      if (S.connected) ask();
+      else net.now();
+    });
+  };
+  waiting.timer = setTimeout(tick, ASK_AGAIN_MS);
+}
+
+function stopWaiting() {
+  clearTimeout(waiting.timer);
+  waiting.key = null;
+}
+
+function loadFailed(title, text, buttons) {
+  return `<div class="empty load-failed" role="alert"><div class="state-icon">${ICON.warn}</div><div class="title">${title}</div>${text}<div class="btns">${buttons}</div></div>`;
+}
+
+/// The chat or project on screen is gone on the PC.
+function showGone(what) {
+  stopWaiting();
+  const el = what === "chat" && chatView ? chatView.list : $("#view");
+  el.innerHTML = loadFailed(
+    what === "chat" ? "This chat is gone" : "This project is gone",
+    "It was deleted or archived on the PC.",
+    `<button class="btn primary" data-home>${ICON.left}<span>All projects</span></button>`,
+  );
+  el.querySelector("[data-home]").addEventListener("click", () => go({ name: "home" }));
+  // Nothing can be sent to a chat that is not there.
+  const composer = $("#view .composer");
+  if (what === "chat" && composer) composer.hidden = true;
+}
+
 function renderHome() {
   const h = S.home;
   const v = $("#view");
-  if (!h) return void (v.innerHTML = loading);
+  if (!h) {
+    if (!v.querySelector(".spinner, .load-failed")) v.innerHTML = loading;
+    return stillWaiting("home", v, () => S.home, () => net.send({ t: "home" }));
+  }
   let page = v.querySelector(".home");
   if (!page) {
     v.innerHTML = `<div class="page home">
@@ -747,7 +858,11 @@ function renderProject() {
   const p = S.projects.get(S.route.id);
   const v = $("#view");
   renderHeader();
-  if (!p) return void (v.innerHTML = loading);
+  if (!p) {
+    const id = S.route.id;
+    if (!v.querySelector(".spinner, .load-failed")) v.innerHTML = loading;
+    return stillWaiting(`project:${id}`, v, () => S.projects.has(id), () => net.send({ t: "project", id }));
+  }
   let page = v.querySelector(".project");
   if (!page) {
     v.innerHTML = `<div class="page project"><label class="chat-search">${ICON.search}<input type="search" placeholder="Search chats" aria-label="Search chats"></label><div class="list"></div>

@@ -142,15 +142,29 @@ document.addEventListener("visibilitychange", () => {
     net.send({ t: "hidden", on: true });
     return;
   }
+  back();
+});
+
+/// Back in front (or out of the browser's page cache): a socket that lived
+/// through the PC sleeping or the phone changing networks may be dead
+/// without knowing it, so a pong is asked for at once and soon.
+function back() {
   wakeLock(AWAKE.has(S.route.name));
   if (net.mode === "ws" && !net.ws) {
     net.retry = 0;
     return net.openWs();
   }
   net.send({ t: "hidden", on: false });
-  net.probe();
+  if (net.mode === "poll") net.now();
+  else net.probe(3500);
   askScreen();
+}
+
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted && S.token && !document.hidden) back();
 });
+// The network came back: do not wait out the back-off.
+window.addEventListener("online", () => net.now());
 
 let started = false;
 function start() {

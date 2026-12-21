@@ -138,6 +138,12 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .orch .meta { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .empty .title { color: var(--text); font-weight: 600; font-size: 16px; margin-bottom: 6px; }
+.empty .state-icon { width: 44px; height: 44px; margin: 0 auto 14px; border-radius: 14px; background: var(--active); border: 1px solid var(--edge); display: grid; place-items: center; color: var(--warn); }
+.empty .state-icon svg { width: 22px; height: 22px; }
+.empty .btns { justify-content: center; margin-top: 18px; }
+.load-failed { padding-top: 96px; }
+.empty .btn { gap: 6px; }
+.empty .btn svg { width: 18px; height: 18px; }
 
 /* ---------- chat */
 .chat { display: flex; flex-direction: column; height: 100%; }

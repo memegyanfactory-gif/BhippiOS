@@ -31,6 +31,7 @@ browser's folder tree; the Game pane's picture takes its new size after a layout
 (F11). All 2,771 workspace tests pass on Windows. None of it was run on macOS [unverified].
 Delete chat from the side panel (ui-fixes U29) uses no platform API; not run on macOS [unverified].
 Compaction at 120k per chat (ui-fixes U24.5) reads the account folder the same way on macOS; not run there [unverified].
+Phone mode chat reliability (phone-mode-plan §14: newest-turns loading, retry and end states, reconnect) is Rust plus the web app, no platform API; tested on Windows and in headless Chrome only, not on macOS or a real phone [unverified].
 
 2026-12-21 chat reliability follow-up: Windows unit tests cover peer and child messaging,
 provider handoff context, late error retrieval and file link parsing. Live click checks
@@ -281,6 +282,8 @@ Measured accuracy goes to §12 and to the engine plan §20.
 ---
 
 ## 10. Windows-only code register (keep current)
+
+2026-12-21 phone reliability: no new platform APIs (crates/bhippi-phone and its web app only).
 
 2026-12-21 merge and audit: no new platform APIs. Opening a folder link starts `explorer.exe`
 on Windows and `open` on macOS (`crates/bhippi-ui/src/chat_view.rs`); the macOS branch is

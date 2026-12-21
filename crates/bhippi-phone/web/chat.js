@@ -169,8 +169,10 @@ class ChatView {
     this.stick = left < 60;
     this.jump.hidden = left < 400;
     $("#top").classList.toggle("scrolled", scrollTop > 4);
-    if (scrollTop < 500 && this.chat && this.chat.more && !this.asked) {
-      this.asked = true;
+    // Asked and nothing came (a lost message): ask again after a while.
+    const asked = this.asked && performance.now() - this.asked < 3000;
+    if (scrollTop < 500 && this.chat && this.chat.more && !asked) {
+      this.asked = performance.now();
       net.send({ t: "older", chat: this.id });
     }
   }
@@ -293,7 +295,8 @@ class ChatView {
       this.settle();
       this.empty();
     });
-    if (m.head || (m.ops || []).some((o) => o.o === "cut" && !o.at)) this.asked = false;
+    // Any answer may be the one to the ask for earlier rows.
+    this.asked = false;
   }
 
   /// A message of this phone, shown until Bhippi has it in the chat.
@@ -488,7 +491,10 @@ function renderChat() {
     picker.head(chat);
   };
   if (known) view.show({ ...known, items: known.items });
-  else view.list.innerHTML = loading;
+  else {
+    view.list.innerHTML = loading;
+    stillWaiting(`chat:${id}`, view.list, () => view.chat, () => net.send({ t: "chat", id }));
+  }
   picker.pill();
 }
 
