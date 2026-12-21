@@ -59,7 +59,8 @@ fn options<'a>(root: &Path, trials: u32, log: &'a dyn Fn(&str)) -> RunOptions<'a
 fn the_sets_are_sized_and_kept_apart() {
     let dev = set("dev.json");
     let heldout = set("heldout.json");
-    assert!((20..=30).contains(&dev.len()), "about 24 dev tasks, have {}", dev.len());
+    // 24 first tasks plus 18 hard ones (harness plan H0.8).
+    assert!((36..=48).contains(&dev.len()), "about 42 dev tasks, have {}", dev.len());
     assert!(heldout.len() >= 6);
     for t in &heldout {
         assert!(
@@ -68,7 +69,19 @@ fn the_sets_are_sized_and_kept_apart() {
             t.id
         );
     }
-    for tag in ["rust", "landing", "multi-file", "subagent", "long-context", "intent", "game"] {
+    for tag in [
+        "rust",
+        "landing",
+        "multi-file",
+        "subagent",
+        "long-context",
+        "intent",
+        "game",
+        "hard",
+        "hidden-test",
+        "log",
+        "ambiguous",
+    ] {
         assert!(dev.iter().any(|t| t.tags.iter().any(|g| g == tag)), "no dev task tagged {tag}");
     }
 }
@@ -85,8 +98,10 @@ fn every_task_fails_as_it_starts() {
             run::prepare_workdir(&t, &work).unwrap();
             let start = check::file_hashes(&work);
             let trace = RunTrace::default();
-            let env =
-                [("CARGO_TARGET_DIR".to_owned(), cargo_target().to_string_lossy().into_owned())];
+            // Its own target folder: the same scratch crates, unfixed, must not
+            // overwrite the fixed builds of the parallel fake run.
+            let target = cargo_target().join("start");
+            let env = [("CARGO_TARGET_DIR".to_owned(), target.to_string_lossy().into_owned())];
             let report = check::check(
                 &t,
                 &CheckInput {
@@ -199,4 +214,33 @@ fn the_runner_decides_with_a_margin_on_fake_runs() {
     );
     assert!(!d.promoted, "{d:?}");
     assert_eq!(frontier.incumbent.as_deref(), Some("baseline"));
+}
+
+#[test]
+fn a_stored_trial_is_checked_again_after_a_checker_fix() {
+    let root = temp("recheck");
+    let dev = set("dev.json");
+    let task = dev.iter().find(|t| t.id == "land-json-config").unwrap();
+    let log = |_: &str| {};
+    let out = run::run_bench(&Candidate::baseline(), &[task], &options(&root, 1, &log)).unwrap();
+    assert!(out.records[0].all_pass);
+    let dir = run::trial_dir(&root.join("runs"), "baseline", &task.id, "fake", 1);
+    // A stricter checker: the stored work no longer passes, and the stored score says so.
+    let mut stricter = task.clone();
+    stricter.criteria.push(
+        serde_json::from_value(serde_json::json!({"kind": "file_exists", "path": "nope.txt"}))
+            .unwrap(),
+    );
+    let scratch = root.join("scratch");
+    let r = run::recheck_trial(&stricter, &dir, &scratch, &cargo_target(), &no_external)
+        .unwrap()
+        .unwrap();
+    assert!(!r.all_pass);
+    assert_eq!(
+        (r.criteria_passed, r.criteria_total),
+        (task.criteria.len(), task.criteria.len() + 1)
+    );
+    assert!(!run::load_records(&root.join("runs"), "baseline")[0].all_pass);
+    let back = run::recheck_trial(task, &dir, &scratch, &cargo_target(), &no_external).unwrap();
+    assert!(back.unwrap().all_pass);
 }

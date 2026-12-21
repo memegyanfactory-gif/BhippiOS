@@ -78,7 +78,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | Blender bridge (`blender_run`, G3.26, 2026-12-16) | Asks on a card for every run, CPU only (unit test with a stand-in for Blender); held to the load limit on Windows | Not tried: finding Blender, and stopping a run that takes too long, are Windows-only today [unverified on Mac] |
 | Harness H2 landing gates and H3 sub-chat tools (2026-12-18): checks after a turn (files named, plan boxes with evidence, claimed screenshots and test runs, optional `cargo check`), one follow-up, the pass/fail pill; working notes, fixed sub-chat reports, merge check, plain-search screener | Core and fake-agent tests passed on Windows | Not built (pure Rust in `bhippi-core`, `bhippi-git`, `bhippi-mcp`, `bhippi-ui`); battery reading for `cargo check` comes from `bhippi-governor` [unverified on Mac] |
 | Reference pictures (`reference_image`, G3.39) and Poly Haven assets (`library_fetch`, G3.38), 2026-12-16 | Tool tested with a stand-in provider (Codex is the only maker); five assets fetched live | Not tried: no Windows code of their own; needs the Codex CLI to be found on the Mac [unverified] |
-| HarnessBench (`bhippi-harness`, `cargo xtask harness-bench`/`harness-opt`, harness plan H0/H5.1/H6, 2026-12-18): per-turn metrics (Usage › Turns), dev and held-out task sets, raw traces, scores, optimiser runner; free mode on the fake agent | Works: fake-agent tests; real baseline with Claude Code 2.1.352 and Codex 0.178.0 | Not tried: finding the CLIs assumes npm's Windows layout (`claude.cmd`, native `claude.exe`, `node …/codex.js`); `BHIPPI_BENCH_CLAUDE`/`BHIPPI_BENCH_CODEX` override it [unverified on Mac] |
+| HarnessBench (`bhippi-harness`, `cargo xtask harness-bench`/`harness-opt`, harness plan H0/H5.1/H6, 2026-12-18): per-turn metrics (Usage › Turns), dev and held-out task sets, raw traces, scores, optimiser runner; free mode on the fake agent | Works: fake-agent tests; real baseline with Claude Code 2.1.352 and Codex 0.178.0; harder dev set, hidden-test checks and `--recheck` (H0.8, 2026-12-19) | Not tried: finding the CLIs assumes npm's Windows layout (`claude.cmd`, native `claude.exe`, `node …/codex.js`); `BHIPPI_BENCH_CLAUDE`/`BHIPPI_BENCH_CODEX` override it [unverified on Mac] |
 
 ---
 
@@ -360,6 +360,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |
 | 2026-12-18 | Harness H4: context and prompt cache (tools by relevance, `more_tools`, environment snapshot); no new Windows-only code |
 | 2026-12-18 | Harness H2 landing gates and H3 sub-chat results, notes, merge check: no new Windows-only code beyond `cfg(windows)` process flags |
+| 2026-12-19 | HarnessBench H0.8: 18 hard dev tasks, hidden test files and `lines_equal` in checks, `harness-bench --recheck`; no new Windows-only code (the hidden-file test uses `git hash-object`) |
 | 2026-12-10 | First Mac plan |
 | 2026-12-10 | First run (UI fixes U9): start screen, drawn folder, intro tour; no new Windows-only code |
 | 2026-12-11 | Chat awareness (UI fixes U12): read-only chat tools for every chat, name lookup, standing line; no new Windows-only code |

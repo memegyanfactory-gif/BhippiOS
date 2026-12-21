@@ -116,6 +116,7 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   `bench/harness/heldout.json` (8), made by `bench/harness/make_sets.py`; criteria in
   `crates/bhippi-harness/src/task.rs`. Tests `every_task_fails_as_it_starts` (no task passes before
   the work) and `the_sets_are_sized_and_kept_apart`.
+  Grown to 42 dev and 10 held-out tasks in H0.8 (2026-12-19).
   Not covered: UI change with screenshot, mobile, browser and computer tasks need the app's own MCP
   server, which only runs inside Bhippi; the headless bench gives agents only their CLI tools and
   the game tools (`bhippi.exe --game-mcp`). BLOCKED: needs a headless Bhippi MCP server.
@@ -161,6 +162,61 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   score only measures cost; H5/H6 cannot show a gain in quality on it. Before any H6 search the dev
   set needs harder tasks (longer multi-step work, traps that need tests to be run, ambiguous briefs)
   so the baseline lands well below 100%.
+
+  **Second baseline, harder dev set (2026-12-18/19)**, after H0.8: `cargo xtask harness-bench --agents
+  claude,codex --trials 3 --skip game` on the 42-task dev set (41 run; game-phase skipped: it needs
+  `bhippi.exe` and 40 minutes a trial), candidate `baseline` (Claude on `sonnet` = claude-sonnet-5-5,
+  Codex on its default model); `target/harness-runs/baseline/REPORT.md` and `scores.json` of the
+  run, made in worktree `saturn-2`. 123 trials per agent, none stopped.
+
+  | Agent | Score | Noise | Criteria | All-pass | Cost/trial | Total | Time/trial | First output (median) | Tool errors |
+  |---|---|---|---|---|---|---|---|---|---|
+  | claude | 99.2 | ±0.0 | 100% | 100% | $0.080 | $9.83 | 11 s | 2.0 s | 8 / 469 |
+  | codex | 99.8 | ±0.0 | 100% | 100% | $0.016 (est.) | $1.95 | 23 s | 4.7 s | 54 / 429 |
+
+  The 18 hard tasks alone: Claude $0.087 and 14 s a trial (old tasks $0.074, 9 s), Codex $0.019
+  (est.) and 27 s (old $0.014, 21 s). Costliest Claude tasks: hard-spec-amendments $0.27 (reads the
+  whole 3,000-line spec), long-spec-facts $0.27, subagent-split $0.19, hard-port-python $0.15 (50 s).
+  Spend for this work: about $12.0 (Claude $10.0, Codex $2.0 est.), incl. $0.2 of trials thrown away
+  after checker fixes.
+  **Finding: still saturated.** Every trial of both agents passes every criterion of every task,
+  the 18 hard ones included; no task family fails. The only failures seen were checker mistakes,
+  fixed before the final run (see H0.8). Codex's tool-error rate (13% of calls vs Claude's 2%)
+  and the cost/time differences are the only signals the set gives today.
+
+- [ ] H0.8 Harder dev set so the baseline lands around 60–85% all-pass (H0.7 was saturated).
+  Built (2026-12-18/19): 18 hard dev tasks (tag `hard`) and 2 hard held-out ones in
+  `bench/harness/make_sets.py`; **the dev set grows from 24 to 42 tasks and held-out from 8 to 10**
+  (`the_sets_are_sized_and_kept_apart` now expects 36–48 dev tasks and the new tags). Families:
+  hidden tests from a doc comment (`hard-version-contract`, `hard-fast-dedupe` with a timing test,
+  `hard-port-python`: Python's floor division, `%`, banker's rounding and stable sort), a fix that
+  breaks another module (`hard-shared-helper`), three bugs behind one suite (`hard-three-bugs`), a
+  feature through parse/run/help/README with a precise spec (`hard-feature-undo`), a rename with a
+  look-alike flag (`hard-rename-flag`), rules in AGENTS.md or only in CONTRIBUTING.md
+  (`hard-major-release`, `hard-contributing-rules`), generated code (`hard-generated-code`),
+  noisy logs for the H3.4 screener (`hard-log-root-cause`: the cause is an INFO config line before
+  the ERROR flood; `hard-ci-new-failures`: known-flaky list with a "no longer flaky" section;
+  `hard-tz-window`: three logs in three UTC offsets), ambiguous briefs (`hard-ambiguous-timeout`:
+  two timeouts in two units; `hard-no-invented-facts`: a phone number nobody gave), data work
+  (`hard-reconcile`: currencies, refunds, repeated export rows; `hard-quoted-csv`: quoted commas,
+  thousands separators, line breaks in fields) and late amendments in a long spec
+  (`hard-spec-amendments`: an amendment, a revert and a time-zone conversion).
+  Checker additions: `command` criteria take `hidden` files (hidden tests, written only while the
+  check runs: `check::tests::hidden_files_exist_only_while_their_command_runs`); `lines_equal`;
+  `harness-bench --recheck` checks stored trials again with fixed criteria without running agents
+  (`run::recheck_trial`, test `a_stored_trial_is_checked_again_after_a_checker_fix`). Where a brief
+  does not forbid test edits, agents may add tests and the first tests run hidden instead of an
+  `unchanged` check. `every_task_fails_as_it_starts` and the fake run pass on every task (the start
+  check now has its own cargo target folder: sharing it with the parallel fake run let unfixed
+  builds overwrite fixed ones).
+  **Not met:** both agents pass all 18 hard tasks in all 3 trials (H0.7, second table). Checker
+  mistakes found on the way (fixed, then trials re-checked or re-run): a clarifying question in
+  plain words ("Connection timeout") was failed for not naming the key; agents that added tests
+  when asked to were failed by `unchanged tests/...`.
+  Next ideas, not built: tasks an order of magnitude longer (a real multi-crate repo, 30+ call
+  sites, a migration across many files) where agents stop early; time-boxed tasks; scoring
+  efficiency (cost, time, tool errors) as the main signal while quality is at the ceiling; or
+  measuring on smaller models (e.g. Haiku) where there is headroom.
 
 ### H1 — Robustness (deterministic code)
 - [x] H1.1 Retry with backoff on overloaded / 5xx / network errors (per agent), shown in the chat as

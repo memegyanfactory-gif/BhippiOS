@@ -467,6 +467,46 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// Checks a stored trial again with the task's current criteria, without
+/// running the agent: after a checker fix, a trial is judged on what the
+/// agent really did (its `work/` copy and raw output) instead of being paid
+/// for twice. Rewrites `checker.json` and the pass fields of `score.json`;
+/// `None` when the trial has no stored result.
+pub fn recheck_trial(
+    task: &Task,
+    dir: &Path,
+    scratch_dir: &Path,
+    cargo_target: &Path,
+    external: External,
+) -> Result<Option<TrialRecord>, String> {
+    let Some(mut record) = read_record(dir) else { return Ok(None) };
+    let start_dir = scratch_dir.join("recheck-start");
+    prepare_workdir(task, &start_dir)?;
+    let start = check::file_hashes(&start_dir);
+    let work = scratch_dir.join("recheck-work");
+    if work.exists() {
+        std::fs::remove_dir_all(&work).map_err(|e| e.to_string())?;
+    }
+    copy_tree(&dir.join("work"), &work);
+    let raw = std::fs::read_to_string(dir.join("agent.jsonl")).unwrap_or_default();
+    let lines: Vec<Line> = raw.lines().map(|text| Line { at_ms: 0, text: text.into() }).collect();
+    let trace = match record.agent.as_str() {
+        "codex" => trace::parse_codex(&lines),
+        _ => trace::parse_claude(&lines),
+    };
+    let env = [("CARGO_TARGET_DIR".to_owned(), cargo_target.to_string_lossy().into_owned())];
+    let report = check::check(
+        task,
+        &CheckInput { workdir: &work, start: &start, trace: &trace, env: &env, external },
+    );
+    write_json(&dir.join("checker.json"), &report)?;
+    record.criteria_passed = report.passed();
+    record.criteria_total = report.criteria.len();
+    record.all_pass = report.all_pass();
+    write_json(&dir.join("score.json"), &record)?;
+    Ok(Some(record))
+}
+
 /// Reads every stored trial of a candidate (any agent, any task).
 pub fn load_records(runs_dir: &Path, candidate: &str) -> Vec<TrialRecord> {
     let mut out = Vec::new();
