@@ -269,6 +269,9 @@ struct Worker {
     speaker: Option<Speaker>,
     /// The speaker's recent loudest level (what the mic may hear back).
     envelope: Envelope,
+    /// Echo cancellation and noise suppression on every mic frame (off
+    /// with `BHIPPI_VOICE_RAW=1`, to compare).
+    cleanup: Option<crate::dsp::Cleanup>,
     /// The reply being spoken in the conversation.
     reply: Option<ReplyState>,
     /// Frames heard (the speaker's level goes to the bubble every other one).
@@ -304,6 +307,8 @@ impl Worker {
             gate: FrameGate::new(FRAME_BACKLOG),
             speaker: None,
             envelope: Envelope::new(ECHO_SPAN_MS),
+            cleanup: (std::env::var_os("BHIPPI_VOICE_RAW").is_none())
+                .then(crate::dsp::Cleanup::default),
             reply: None,
             frames: 0,
             cue_gate: CueGate::default(),
@@ -491,6 +496,12 @@ impl Worker {
             let level = ((db + 60.) / 50.).clamp(0., 1.);
             self.emit(VoiceEvent::Bubble(VoiceUpdate::SpeakerLevel(level)));
         }
+        // What the speaker played meanwhile is the echo canceller's
+        // reference (drained even when not cleaning, so it stays current).
+        let played = self.speaker.as_ref().map(|s| s.take_played(frame.len()));
+        let cleaned =
+            self.cleanup.as_mut().map(|c| c.process(frame, played.as_deref().unwrap_or(&[])));
+        let frame = cleaned.as_deref().unwrap_or(frame);
         match (self.mic.is_some(), self.engine.as_deref_mut()) {
             (true, Some(engine)) => self.pipeline.push_frame(frame, playback, muted, engine),
             _ => Vec::new(),

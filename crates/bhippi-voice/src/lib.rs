@@ -29,6 +29,7 @@ pub mod conversation;
 pub mod deepgram;
 pub mod deepgram_live;
 pub mod dictation;
+pub mod dsp;
 pub mod headset;
 pub mod hotkey;
 pub mod model;

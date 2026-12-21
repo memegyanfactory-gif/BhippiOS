@@ -158,8 +158,10 @@ pub struct EndpointConfig {
     pub max_turn_ms: u32,
 }
 
-pub const DEFAULT_GAP_MS: u32 = 1_600;
-pub const DEFAULT_UNFINISHED_GAP_MS: u32 = 2_500;
+/// A finished sentence ends the turn after 0.8 s (owner, 2026-12-21: a
+/// realtime feel; it was 1.6 s). Unfinished words still get 0.9 s more.
+pub const DEFAULT_GAP_MS: u32 = 800;
+pub const DEFAULT_UNFINISHED_GAP_MS: u32 = DEFAULT_GAP_MS + 900;
 pub const DEFAULT_IDLE_CAP_MS: u32 = 12_000;
 pub const MAX_TURN_MS: u32 = 90_000;
 
@@ -369,6 +371,10 @@ pub struct EchoConfig {
     pub floor_min_db: f32,
     /// Quiet frames allowed inside a run of speech.
     pub max_gap_frames: u32,
+    /// Of the run, this much must be a voice (pitched, see
+    /// [`crate::dsp::voicing`]): a door, a cough or typing is loud but not
+    /// voiced, and does not interrupt.
+    pub min_voiced_ms: u32,
 }
 
 impl Default for EchoConfig {
@@ -380,6 +386,7 @@ impl Default for EchoConfig {
             echo_headroom_db: 6.,
             floor_min_db: -50.,
             max_gap_frames: 2,
+            min_voiced_ms: 120,
         }
     }
 }
@@ -397,6 +404,7 @@ pub struct EchoGuard {
     /// starts high (assume a loud echo) and settles to the room's.
     coupling_db: f32,
     run_ms: u32,
+    voiced_ms: u32,
     gap: u32,
 }
 
@@ -410,7 +418,7 @@ impl EchoGuard {
     pub const START_COUPLING_DB: f32 = -3.;
 
     pub fn new(config: EchoConfig) -> Self {
-        Self { config, coupling_db: Self::START_COUPLING_DB, run_ms: 0, gap: 0 }
+        Self { config, coupling_db: Self::START_COUPLING_DB, run_ms: 0, voiced_ms: 0, gap: 0 }
     }
 
     pub fn coupling_db(&self) -> f32 {
@@ -420,6 +428,7 @@ impl EchoGuard {
     /// Forgets the run in progress (the learned echo level stays).
     pub fn reset(&mut self) {
         self.run_ms = 0;
+        self.voiced_ms = 0;
         self.gap = 0;
     }
 
@@ -451,16 +460,21 @@ impl EchoGuard {
     }
 
     /// One frame while a reply plays (or Bhippi is thinking): `true` once
-    /// the user has spoken long enough to interrupt.
+    /// the user has spoken long enough to interrupt. `voiced`: the frame
+    /// has a voice's pitch.
     pub fn frame(
         &mut self,
         mic_db: f32,
         floor_db: f32,
         playback_db: Option<f32>,
         path: EchoPath,
+        voiced: bool,
     ) -> bool {
         if self.is_speech(mic_db, floor_db, playback_db, path) {
             self.run_ms += FRAME_MS;
+            if voiced {
+                self.voiced_ms += FRAME_MS;
+            }
             self.gap = 0;
         } else if self.run_ms > 0 {
             self.gap += 1;
@@ -468,7 +482,7 @@ impl EchoGuard {
                 self.reset();
             }
         }
-        self.run_ms >= self.config.min_speech_ms
+        self.run_ms >= self.config.min_speech_ms && self.voiced_ms >= self.config.min_voiced_ms
     }
 }
 
@@ -810,9 +824,9 @@ mod tests {
         assert_eq!(run(&mut e, true, 3_000), None, "speech never ends a turn");
         e.set_text("Open the browser.");
         // A thinking pause shorter than the gap keeps the turn.
-        assert_eq!(run(&mut e, false, 1_200), None);
+        assert_eq!(run(&mut e, false, DEFAULT_GAP_MS - 400), None);
         assert_eq!(run(&mut e, true, 400), None);
-        assert_eq!(run(&mut e, false, 1_580), None);
+        assert_eq!(run(&mut e, false, DEFAULT_GAP_MS - 20), None);
         assert_eq!(e.frame(false), Some(Endpoint::EndOfTurn));
         assert_eq!(e.silence_ms(), DEFAULT_GAP_MS);
     }
@@ -837,7 +851,7 @@ mod tests {
         run(&mut e, true, 1_000);
         e.set_text("I want a page with a header and");
         assert_eq!(e.gap_ms(), DEFAULT_UNFINISHED_GAP_MS);
-        assert_eq!(run(&mut e, false, 2_000), None, "1.6 s is not enough here");
+        assert_eq!(run(&mut e, false, 1_200), None, "0.8 s is not enough here");
         assert_eq!(run(&mut e, false, 500), Some(Endpoint::EndOfTurn));
         // The settings move both gaps.
         let c = EndpointConfig::new(1_200, 20);
@@ -904,7 +918,18 @@ mod tests {
         path: EchoPath,
         ms: u32,
     ) -> Option<u32> {
-        (1..=ms / FRAME_MS).find(|_| g.frame(mic_db, -60., play, path)).map(|n| n * FRAME_MS)
+        (1..=ms / FRAME_MS).find(|_| g.frame(mic_db, -60., play, path, true)).map(|n| n * FRAME_MS)
+    }
+
+    #[test]
+    fn loud_sounds_that_are_not_a_voice_never_interrupt() {
+        // A door, typing or a cough: loud for a whole second, never voiced.
+        let mut g = EchoGuard::default();
+        assert!(!(0..50).any(|_| g.frame(-20., -60., None, EchoPath::Safe, false)));
+        // Speech is not voiced in every frame (consonants): half is enough.
+        let mut g = EchoGuard::default();
+        let at = (0..50).position(|i| g.frame(-25., -60., None, EchoPath::Safe, i % 2 == 0));
+        assert_eq!(at, Some(12), "250 ms with 120 ms of it voiced");
     }
 
     #[test]

@@ -121,6 +121,10 @@ pub enum SpeakerEvent {
 pub const SILENT_DB: f32 = -120.;
 /// The level assumed while `PlaySound` plays (it reports none).
 const FALLBACK_DB: f32 = -20.;
+/// The reference audio kept for the echo canceller (one second).
+const PLAYED_KEEP: usize = 16_000;
+/// The reference's sample rate.
+const PLAYED_RATE: f64 = 16_000.;
 /// How often the speaker thread looks at a playing sound.
 const TICK: Duration = Duration::from_millis(15);
 
@@ -136,6 +140,10 @@ struct Shared {
     busy: AtomicBool,
     /// The output device in use (headphones or speakers).
     output: Mutex<Option<String>>,
+    /// What was played, 16 kHz mono, oldest first: the echo canceller's
+    /// reference. Sound cues are not in it (the mic is not listened to
+    /// while they play).
+    played: Mutex<VecDeque<f32>>,
 }
 
 impl Shared {
@@ -146,6 +154,7 @@ impl Shared {
             fade_ms: AtomicU32::new(0),
             busy: AtomicBool::new(false),
             output: Mutex::new(None),
+            played: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -248,6 +257,20 @@ impl Speaker {
     /// Something is queued or playing.
     pub fn is_busy(&self) -> bool {
         self.shared.busy.load(Ordering::Acquire)
+    }
+
+    /// The next `n` samples of what was played (16 kHz mono), silence
+    /// where nothing was. Older audio beyond a second is dropped.
+    pub fn take_played(&self, n: usize) -> Vec<f32> {
+        let mut ring = self.shared.played.lock().unwrap_or_else(PoisonError::into_inner);
+        if ring.len() > PLAYED_KEEP {
+            let extra = ring.len() - PLAYED_KEEP;
+            ring.drain(..extra);
+        }
+        let take = n.min(ring.len());
+        let mut out: Vec<f32> = ring.drain(..take).collect();
+        out.resize(n, 0.);
+        out
     }
 
     /// The output device the last sound played on.
@@ -582,6 +605,11 @@ struct Voiced {
     ended: Arc<AtomicBool>,
     /// A sound cue: plays to its end and publishes no level.
     cue: bool,
+    /// Turning device-rate samples into the 16 kHz reference: the
+    /// position in the current output sample, the sum and count so far.
+    down: (f64, f32, u32),
+    /// This callback's reference samples (kept to avoid allocating).
+    scratch: Vec<f32>,
 }
 
 impl Voiced {
@@ -592,7 +620,17 @@ impl Voiced {
         generation: u64,
         ended: Arc<AtomicBool>,
     ) -> Self {
-        Self { playback, rate, shared, generation, fade: None, ended, cue: false }
+        Self {
+            playback,
+            rate,
+            shared,
+            generation,
+            fade: None,
+            ended,
+            cue: false,
+            down: (0., 0., 0),
+            scratch: Vec::with_capacity(4_096),
+        }
     }
 
     fn fill<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T) {
@@ -624,6 +662,33 @@ impl Voiced {
                 }
             };
             frame.iter_mut().for_each(|s| *s = convert(value));
+            if !self.cue {
+                let (pos, sum, count) = &mut self.down;
+                *sum += value;
+                *count += 1;
+                *pos += PLAYED_RATE / f64::from(self.rate.max(1));
+                if *pos >= 1. {
+                    // Slower devices than 16 kHz repeat the sample.
+                    let average = *sum / *count as f32;
+                    while *pos >= 1. {
+                        *pos -= 1.;
+                        self.scratch.push(average);
+                    }
+                    (*sum, *count) = (0., 0);
+                }
+            }
+        }
+        if !self.scratch.is_empty() {
+            // Never wait in the audio callback: a busy reader skips a turn.
+            if let Ok(mut ring) = self.shared.played.try_lock() {
+                ring.extend(self.scratch.drain(..));
+                if ring.len() > 2 * PLAYED_KEEP {
+                    let extra = ring.len() - PLAYED_KEEP;
+                    ring.drain(..extra);
+                }
+            } else if self.scratch.len() > 4_096 {
+                self.scratch.clear();
+            }
         }
         if !self.cue && !self.ended.load(Ordering::Relaxed) {
             let db = if count == 0 {
@@ -778,6 +843,20 @@ mod tests {
         voiced.fill(&mut stereo, |s| s);
         assert_eq!(stereo, [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0., 0.]);
         assert!(ended.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn what_is_played_is_kept_at_16_khz_for_the_echo_canceller() {
+        let decoded = crate::wav::Decoded { samples: vec![0.25; 4_800], rate: 48_000, channels: 1 };
+        let shared = Arc::new(Shared::new());
+        let ended = Arc::new(AtomicBool::new(false));
+        let mut voiced =
+            Voiced::new(Playback::new(&decoded, 48_000, 2), 48_000, shared.clone(), 0, ended);
+        let mut out = vec![0f32; 960 * 2];
+        voiced.fill(&mut out, |s| s);
+        let ring = shared.played.lock().unwrap();
+        assert_eq!(ring.len(), 320, "20 ms at 48 kHz is 320 samples at 16 kHz");
+        assert!(ring.iter().all(|s| (s - 0.25).abs() < 1e-6));
     }
 
     #[test]

@@ -615,7 +615,9 @@ impl Pipeline {
     ) -> Vec<Output> {
         let Some(conv) = &mut self.conversation else { return Vec::new() };
         let db = db_from_rms(rms(frame));
-        if !conv.echo.frame(db, conv.vad.noise_floor_db(), playback.level_db, playback.path) {
+        let voiced = crate::dsp::is_voiced(frame);
+        if !conv.echo.frame(db, conv.vad.noise_floor_db(), playback.level_db, playback.path, voiced)
+        {
             return Vec::new();
         }
         let replay = conv.preroll.take_last(BARGE_REPLAY_MS);
@@ -1227,8 +1229,8 @@ mod tests {
                 ("Make the header blue and".to_string(), String::new()),
             ]
         );
-        // "… and": 1.6 s of quiet is not enough; 2.5 s is.
-        assert_eq!(sent(&speak(&mut p, &mut stt, 2000, 0, 0)), None);
+        // "… and": 0.8 s of quiet is not enough; 1.7 s is.
+        assert_eq!(sent(&speak(&mut p, &mut stt, 1200, 0, 0)), None);
         let out = speak(&mut p, &mut stt, 520, 0, 0);
         assert_eq!(sent(&out).as_deref(), Some("Make the header blue and bold."));
     }
