@@ -1313,7 +1313,8 @@ impl Render for ImageView {
                         let moved =
                             before.is_none_or(|(b, sf)| b.size != bounds.size || sf != scale);
                         if moved && (before.is_none() || refit) {
-                            window.refresh();
+                            // `refresh` does nothing while drawing: ask on the next frame.
+                            window.on_next_frame(|window, _| window.refresh());
                         }
                         let (Some(picture), Some((x, y, w, h))) = (shown, geometry) else { return };
                         let at = Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(w), px(h)));

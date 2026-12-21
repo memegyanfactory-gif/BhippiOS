@@ -105,7 +105,7 @@ struct Future {
 /// What one edit has to leave behind when it is done.
 enum Trace {
     /// A new edit.
-    New(Option<Dial>),
+    New(Option<Box<Dial>>),
     /// One that had been taken back.
     Redo,
 }
@@ -640,7 +640,7 @@ impl StudioView {
                 match trace {
                     Trace::New(dial) => {
                         this.future.clear();
-                        this.dial = dial;
+                        this.dial = dial.map(|d| *d);
                     }
                     Trace::Redo => this.dial = None,
                 }
@@ -689,7 +689,12 @@ impl StudioView {
             second,
         });
         self.dial = None;
-        self.edit(move |s| s.model_edit(0, &lines, &chosen, after), Trace::New(dial), before, cx);
+        self.edit(
+            move |s| s.model_edit(0, &lines, &chosen, after),
+            Trace::New(dial.map(Box::new)),
+            before,
+            cx,
+        );
     }
 
     /// The last tool again, with the number its dial has now.

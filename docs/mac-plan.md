@@ -24,6 +24,12 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 ## 1. What works where (keep current)
 
+2026-12-21 merge and audit: the screener in tool-output spill with `screen_file`, the harder
+HarnessBench tasks, the model editor follow-ups (G4.27) and rig posing (G5.1, G5.2) are merged;
+inline-code file names are chat links, clicked live on Windows; Left and Right fold the Content
+browser's folder tree; the Game pane's picture takes its new size after a layout change by a key
+(F11). All 2,771 workspace tests pass on Windows. None of it was run on macOS [unverified].
+
 2026-12-21 chat reliability follow-up: Windows unit tests cover peer and child messaging,
 provider handoff context, late error retrieval and file link parsing. Live click checks
 and macOS behavior remain [unverified]. See the failure log in `docs/harness-plan.md`.
@@ -273,6 +279,10 @@ Measured accuracy goes to §12 and to the engine plan §20.
 ---
 
 ## 10. Windows-only code register (keep current)
+
+2026-12-21 merge and audit: no new platform APIs. Opening a folder link starts `explorer.exe`
+on Windows and `open` on macOS (`crates/bhippi-ui/src/chat_view.rs`); the macOS branch is
+[unverified].
 
 2026-12-21: the chat changes add no platform APIs. HarnessBench uses short per-workspace
 Cargo target suffixes to limit Windows path length. Test drive, UNC, relative and file URL

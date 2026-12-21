@@ -472,11 +472,17 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
 - [x] Carry earlier decisions and interrupted requests across provider switches.
   Evidence: `switch_keeps_interrupted_requests_and_intermediate_decisions` and
   `switching_agent_carries_a_summary_of_the_conversation`.
-- [ ] Preserve complete local links and their positions when opening chat history.
+- [x] Preserve complete local links and their positions when opening chat history.
   Nine tests passed with `cargo test -p bhippi-ui --lib link`, including
   `mixed_links_keep_code_paths_and_click_ranges` and `link_columns_do_not_become_part_of_the_filename`.
   All three app file-view tests passed with `cargo test -p bhippi --no-default-features file_view`.
-  Live navigation and screenshots [unverified].
+  2026-12-21: file names written as inline code (`src/main.rs:14`, `Cargo.toml`, `docs/`) are
+  links too (`markdown::is_code_path`; tests `inline_code_project_paths_become_file_links`,
+  `code_that_is_not_a_path_stays_plain`). Checked live in the smoke window (debug build, demo
+  agent, message `filelinks`): the reply showed four links; a click on `src/main.rs:3` opened the
+  side file view at line 3 and a click on `README.md` opened its Preview
+  (`docs/screenshots/chat-file-link-opens.png`, looked at). Not checked in the installed app or
+  with a real provider [unverified].
 - [x] Record failures, checks and outstanding investigation below. See the dated log.
 
 #### Failure log, 2026-12-21
