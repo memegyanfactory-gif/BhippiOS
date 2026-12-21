@@ -366,6 +366,8 @@ struct MeshPipelines {
 
 pub struct GameRenderer {
     pub selection: Option<Selection>,
+    /// Test runs: one GPU device at a time (see [`crate::gpu_turn`]).
+    _gpu_turn: crate::gpu_turn::GpuTurn,
     still: MeshPipelines,
     skinned: MeshPipelines,
     /// Every moving part's bone matrices, one after the other.
@@ -538,6 +540,7 @@ fn round_up(n: u64, to: u64) -> u64 {
 impl GameRenderer {
     /// A renderer for the project at `project` (files are relative to it).
     pub fn new(project: &Path) -> Result<Self, String> {
+        let gpu_turn = crate::gpu_turn::take();
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -1010,6 +1013,7 @@ impl GameRenderer {
         let quad_views = make_dynamic("game quad views", &dynamic_layout_vertex, 64, 2);
 
         let mut r = Self {
+            _gpu_turn: gpu_turn,
             white: Self::texture_group(&device, &queue, &tex_layout, &linear, 1, 1, &[255; 4]),
             dot: {
                 // A soft round dot for particles.

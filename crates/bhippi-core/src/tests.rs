@@ -19,6 +19,10 @@ enum Script {
     DieMidTurn,
     /// Finishes one turn normally, then closes the stream.
     ReplyThenExit,
+    /// Finishes one turn normally, then stops taking messages while its
+    /// stream has not closed yet: a CLI exiting just as the next message
+    /// arrives, before Bhippi has seen the exit.
+    ReplyThenExitUnseen,
     /// Holds each turn open until the test calls [`Holds::finish`] (or
     /// [`Holds::crash`]) with the message's text. Messages starting with "ask"
     /// behave like [`Script::AskFirst`] instead.
@@ -295,7 +299,7 @@ impl AgentAdapter for ScriptedAdapter {
                             .send(AgentEvent::MessageDone { message_id: "m".into(), text })
                             .await;
                     }
-                    Script::Reply | Script::ReplyThenExit => {
+                    Script::Reply | Script::ReplyThenExit | Script::ReplyThenExitUnseen => {
                         // "fill N" reports N tokens of context in use.
                         let filled = input.text.strip_prefix("fill ");
                         if let Some(used) = filled.and_then(|n| n.parse().ok()) {
@@ -354,6 +358,12 @@ impl AgentAdapter for ScriptedAdapter {
                 }
                 let _ = events.send(status(ChatStatus::Idle)).await;
                 if script == Script::ReplyThenExit {
+                    return;
+                }
+                if script == Script::ReplyThenExitUnseen {
+                    drop(commands);
+                    // The stream stays open: the exit is never seen.
+                    std::future::pending::<()>().await;
                     return;
                 }
             }
@@ -889,6 +899,25 @@ fn after_the_agent_exits_the_next_message_resumes_its_session() {
     assert_eq!(starts[0].resume_id, None);
     assert_eq!(starts[1].resume_id.as_deref(), Some("native-1"));
     assert_eq!(starts[1].cwd, PathBuf::from(r"D:\Projects\demo-app"));
+}
+
+/// The race behind the flaky test above, made certain: the CLI exits as
+/// the next message arrives, before its exit reaches the chat. The message
+/// starts the session again (resumed) instead of failing the turn.
+#[test]
+fn a_message_that_meets_an_exiting_agent_starts_it_again() {
+    let h = harness(ScriptedAdapter::new(Script::ReplyThenExitUnseen));
+    h.send("one");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("two");
+    let seen = h.collect_until(
+        |e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "Hello, two"),
+    );
+
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Error { .. })), "{seen:?}");
+    let starts = lock(&h.starts);
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1].resume_id.as_deref(), Some("native-1"));
 }
 
 /// The task-ended events in a list: (task id, status, summary).

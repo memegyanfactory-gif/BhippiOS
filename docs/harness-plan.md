@@ -280,9 +280,18 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   max_lines)`; a 5,001-line log to under 40 lines around the failure; tests `screen::tests::*`).
   2026-12-21: `spill::tests::h0_long_log_preserves_failure` measured H0 dev task
   `long-log-needle` before integration. The first 1,500 bytes missed the diagnostic.
-  Search kept 5 of 8,000 lines including the full error at line 6,123. MCP spill previews now
-  show bounded failure matches for multiline outputs up to 2 MiB alongside the head and full
-  file path. This measures retrieval only. No live agent score or cost comparison.
+  Search kept 5 of 8,000 lines including the full error at line 6,123. This measures retrieval
+  only. No live agent score or cost comparison.
+  Wired in (2026-12-18): (a) a tool answer spilled to `.bhippi/tool-output/` (H4.6) whose call has
+  an obvious question (its own `query`/`pattern`/`search` argument, else the failures in the text:
+  error, failed, panicked, …) comes back as a short start, the up to 60 screened lines around it and
+  the path, instead of only the first 1,500 characters
+  (`spill::tests::a_long_log_with_a_failure_comes_back_screened`); (b) a Bhippi tool `screen_file
+  {path, query, max_lines}` for files inside the chat's folder, reached through `more_tools` (not
+  listed upfront: H4.2 budget unchanged) (`screen_file::tests::a_big_file_comes_back_as_the_lines_that_matter`,
+  `chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`).
+  Merged 2026-12-21 (it replaces the simpler failure excerpt of the same day). Still not
+  measured with live agents: no bench run has compared scores with and without it.
 
 ### H4 — Context and prompt cache
 - [x] H4.1 Tools by relevance: game tools only in game projects (or after `game_status`), mobile only
@@ -294,6 +303,10 @@ loop (H6). Each item gets evidence (test name, numbers or a screenshot) when tic
   (`chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`); phone tools when used or
   in a phone-app project (`MobileOps::relevant`); game tools all in a game's folder, else
   `game_status` (`agent::listing_tests::outside_a_game_lists_game_status_only_inside_all_and_the_rest_stay_callable`).
+  A group a chat turned on is saved per chat (setting `tools.used:<chat id>` in the store, no
+  migration) and still listed after an app restart
+  (`chats::tests::unused_groups_are_unlisted_until_more_tools_runs_one`,
+  `more_tools::tests::used_groups_are_read_once_and_saved_when_one_is_added`).
 - [x] H4.2 The budget test counts every tool a project chat gets, per chat kind, incl. game,
   mobile, computer and apps. Evidence: `crates/bhippi-game/tests/tool_budget.rs` (coding chat ≤ 24
   tools and ≤ 2,300 est. tokens; now 23 / 2,218; prints sub-chat, game, phone-app and Orchestrator).

@@ -48,7 +48,13 @@ half = { version = "2.7", features = ["bytemuck"] }
 # Frame transport: shared memory (G2.5).
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Memory"] }
 
+[features]
+# Test builds: one GPU device per process at a time (src/gpu_turn.rs).
+gpu-test-turns = []
+
 [dev-dependencies]
+# This crate's own integration tests take GPU turns too.
+bhippi-engine = { path = ".", features = ["gpu-test-turns"] }
 # Golden images: perceptual comparison (G1.15).
 image-compare = "0.5"
 # Checks the generated file schemas (G2.2), MIT; no HTTP or TLS.
