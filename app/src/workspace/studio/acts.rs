@@ -10,7 +10,7 @@ use bhippi_game::studio::{
 };
 use bhippi_ui::icons::Icon;
 use bhippi_ui::marking::{self, Mark, MarkMenu, MarkRow};
-use gpui::{Context, Pixels, Point};
+use gpui::{Context, Pixels, Point, px};
 
 use super::super::manip::{self, Tool};
 use super::StudioView;
@@ -314,9 +314,20 @@ pub(super) struct Dial {
     pub held: Option<(Pixels, f32)>,
     /// Asked for while the last value was still being made.
     pub wanted: Option<f32>,
+    /// A second whole number some tools have (bridge loops' twist).
+    pub second: Option<Second>,
 }
 
 pub(super) type Make = Rc<dyn Fn(f32) -> Vec<String>>;
+
+/// A tool's second whole number. Its `make` reads `value`, so changing it
+/// and running the dial again makes the tool with both numbers.
+#[derive(Clone)]
+pub(super) struct Second {
+    pub name: &'static str,
+    pub value: Rc<std::cell::Cell<f32>>,
+    pub range: (f32, f32),
+}
 
 /// A tool's number: what it is called, its unit, first value, limits, and
 /// the change a pixel makes.
@@ -338,6 +349,7 @@ pub(super) struct Recipe {
     pub make: Make,
     pub after: After,
     pub mode: Mode,
+    pub second: Option<Second>,
 }
 
 /// The commands of a tool for what is chosen; `None` for one that is no
@@ -361,6 +373,7 @@ pub(super) fn recipe(
     };
     let made = |label, number, make, after| (label, number, make, after);
     let mut next = mode;
+    let mut second = None;
     let (label, number, make, after) = match id {
         "extrude" => {
             let make = with(format!("extrude faces={f}"), "distance");
@@ -566,8 +579,20 @@ pub(super) fn recipe(
             next = Mode::Face;
             let n: Number = ("Segments", "", 1., (1., 16.), 0.02);
             let line = format!("bridge_loops edges={e}");
-            let make: Make =
-                Rc::new(move |x| vec![format!("{line} segments={} twist=0", x.round().max(1.))]);
+            // Two closed loops can be turned against each other: a twist
+            // of 0 to one less than a loop's edges.
+            let twist = Rc::new(std::cell::Cell::new(0f32));
+            if let Some(n) = closed_loops(mesh, &c.edges) {
+                let most = (n / 2).saturating_sub(1) as f32;
+                if most >= 1. {
+                    second =
+                        Some(Second { name: "Twist", value: twist.clone(), range: (0., most) });
+                }
+            }
+            let make: Make = Rc::new(move |x| {
+                let t = twist.get().round().max(0.);
+                vec![format!("{line} segments={} twist={t}", x.round().max(1.))]
+            });
             made("Bridge loops", Some(n), make, After::NewFaces(0))
         }
         "grid-fill" => {
@@ -652,7 +677,19 @@ pub(super) fn recipe(
         }
         _ => return Ok(None),
     };
-    Ok(Some(Recipe { label, number, make, after, mode: next }))
+    Ok(Some(Recipe { label, number, make, after, mode: next, second }))
+}
+
+/// How many edges are chosen when every chosen edge's ends meet exactly
+/// two chosen edges (the edges make closed loops); `None` otherwise.
+fn closed_loops(mesh: &Mesh, edges: &std::collections::BTreeSet<u32>) -> Option<usize> {
+    let mut ends: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    for &e in edges {
+        let (a, b) = mesh.edge_vertices(EdgeId(e));
+        *ends.entry(a.0).or_default() += 1;
+        *ends.entry(b.0).or_default() += 1;
+    }
+    (!edges.is_empty() && ends.values().all(|&n| n == 2)).then_some(edges.len())
 }
 
 /// How far apart the two nearest chosen vertices are.
@@ -791,7 +828,7 @@ impl StudioView {
                         self.manip_tool = Tool::Move;
                     }
                     self.mode = r.mode;
-                    return self.tool(r.label, r.number, r.make, r.after, cx);
+                    return self.tool(r.label, r.number, r.make, r.after, r.second, cx);
                 }
                 Ok(None) => {}
             }
@@ -1255,7 +1292,10 @@ impl StudioView {
         tapped: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some((area, _)) = self.area.get() else { return };
+        let Some((mut area, _)) = self.area.get() else { return };
+        // Above the bottom row of pills (mode, views), so no row of the
+        // menu sits under them (found 2026-12-18 at 1500×900).
+        area.size.height = (area.size.height - px(super::panels::LOW)).max(px(0.));
         self.menu = None;
         self.marking.update(cx, |m, cx| {
             m.open(menu, at, area, cx);
@@ -1339,7 +1379,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("bhippi-studio-acts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let mut ran = 0;
+        let (mut ran, mut twisted) = (0, 0);
         for a in ACTS {
             let s = Studio::open(&root, a.id).unwrap();
             // Two open boxes: their tops are holes.
@@ -1433,9 +1473,20 @@ mod tests {
                 s.model_edit(1, &other, &chosen, r.after).unwrap();
                 assert_eq!(s.facts().unwrap().model_steps, steps, "{}", a.id);
             }
+            if let Some(second) = &r.second {
+                // Its second number (bridge loops' twist), turned all the way.
+                second.value.set(second.range.1);
+                let lines = (r.make)(r.number.map_or(0., |n| n.2));
+                let t = format!("twist={}", second.range.1);
+                assert!(lines.iter().any(|l| l.contains(&t)), "{}: {lines:?}", a.id);
+                s.model_edit(1, &lines, &chosen, r.after)
+                    .unwrap_or_else(|e| panic!("{}: {lines:?}: {}", a.id, e.message));
+                twisted += 1;
+            }
             ran += 1;
         }
         assert!(ran > 25, "{ran}");
+        assert_eq!(twisted, 1, "bridge loops has a twist on two closed loops");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -648,19 +648,19 @@ impl StudioView {
                 let x = (x * 1e4).round() / 1e4;
                 vec![format!("loop_cuts edge={edge} count={loops} slide={x}")]
             });
-            return self.tool("Edge loops", Some(number), make, After::NewEdges, cx);
+            return self.tool("Edge loops", Some(number), make, After::NewEdges, None, cx);
         }
         let number = ("Place", "", fraction, (0.01, 0.99), 0.004);
         let make = std::rc::Rc::new(move |x: f32| {
             vec![format!("loop_cut edge={edge} fraction={}", (x * 1e4).round() / 1e4)]
         });
-        self.tool("Edge loop", Some(number), make, After::NewEdges, cx);
+        self.tool("Edge loop", Some(number), make, After::NewEdges, None, cx);
     }
 
     /// Target weld: `from` moves onto `to` and they become one.
     pub(super) fn weld(&mut self, from: u32, to: u32, cx: &mut Context<Self>) {
         let make = std::rc::Rc::new(move |_: f32| vec![format!("target_weld from={from} to={to}")]);
-        self.tool("Target weld", None, make, After::Nothing, cx);
+        self.tool("Target weld", None, make, After::Nothing, None, cx);
     }
 
     pub(super) fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
@@ -1113,7 +1113,7 @@ impl StudioView {
             std::rc::Rc::new(move |_| vec![line.clone()])
         };
         let after = if self.mode == Mode::Object { After::NewFaces(0) } else { After::Faces };
-        self.tool("Extrude", None, make, after, cx);
+        self.tool("Extrude", None, make, after, None, cx);
     }
 
     /// Moves what is held to where the pointer is.
@@ -1372,6 +1372,13 @@ impl StudioView {
                 return true;
             }
         }
+        // Esc closes an open marking menu and nothing else (found by hand
+        // 2026-12-19: it cleared the choice and left the menu up).
+        if key == "escape" && self.marking.read(cx).is_open() {
+            self.marking.update(cx, |m, cx| m.close(cx));
+            cx.notify();
+            return true;
+        }
         if self.press.is_none() && self.cut_key(&key, m, cx) {
             return true;
         }
@@ -1566,6 +1573,23 @@ impl StudioView {
         cx.notify();
         if self.editing {
             d.wanted = Some(value);
+        } else {
+            self.run_dial(cx);
+        }
+    }
+
+    /// Another value for the tool's second number (bridge loops' twist).
+    pub(super) fn turn_second(&mut self, value: f32, cx: &mut Context<Self>) {
+        let Some(d) = &mut self.dial else { return };
+        let Some(second) = &d.second else { return };
+        let value = value.round().clamp(second.range.0, second.range.1);
+        if value == second.value.get() {
+            return;
+        }
+        second.value.set(value);
+        cx.notify();
+        if self.editing {
+            d.wanted = Some(d.value);
         } else {
             self.run_dial(cx);
         }

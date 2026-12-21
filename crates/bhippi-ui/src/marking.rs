@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     Bounds, Context, DispatchPhase, EventEmitter, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, SharedString, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px,
+    anchored, canvas, deferred, div, point, prelude::*, px, size,
 };
 
 use crate::icons::{Icon, icon};
@@ -194,6 +194,8 @@ struct Shown {
     hit: Option<(Hit, bool)>,
     /// The list row whose own list is out.
     sub: Option<usize>,
+    /// Where the list's card is.
+    list: Bounds<Pixels>,
 }
 
 /// The eight places by direction; `None` in the dead middle.
@@ -216,22 +218,71 @@ fn list_height(menu: &MarkMenu) -> f32 {
 }
 
 /// Where the middle goes so that all of the menu is inside, if it fits.
+#[cfg(test)]
 fn middle_for(menu: &MarkMenu, at: Point<Pixels>, within: Bounds<Pixels>) -> Point<Pixels> {
+    place_for(menu, at, within).0
+}
+
+/// Where the middle goes and where the list's card goes, all inside
+/// `within`. The list hangs under the ring when there is room; else it
+/// stands beside the ring (right, then left), its top level with the
+/// ring's; with room nowhere it goes under the ring and scrolls.
+fn place_for(
+    menu: &MarkMenu,
+    at: Point<Pixels>,
+    within: Bounds<Pixels>,
+) -> (Point<Pixels>, Bounds<Pixels>) {
     let list = list_height(menu);
-    let below = if list > 0. { LIST_TOP + list } else { 84. + PILL_H };
     let side =
         |has: [usize; 3]| if has.iter().any(|n| menu.ring[*n].is_some()) { ROOM } else { 0. };
-    let left = side([SW, W, NW]).max(LIST_W / 2.);
-    let right = side([NE, E, SE]).max(LIST_W / 2.);
+    let (ring_left, ring_right) = (side([SW, W, NW]), side([NE, E, SE]));
     let keep = |v: Pixels, low: f32, high: f32, from: Pixels, size: Pixels| {
         let (a, b) = (from + px(low), from + size - px(high));
         if a > b { (a + b) / 2. } else { v.clamp(a, b) }
     };
-    let x = keep(at.x, left, right, within.origin.x, within.size.width);
+    let (top_y, bottom_y) = (within.origin.y, within.origin.y + within.size.height);
+    let (left_x, right_x) = (within.origin.x, within.origin.x + within.size.width);
     let top = 84. + PILL_H / 2. + 6.;
-    let (a, b) = (within.origin.y + px(top), within.origin.y + within.size.height - px(below + 6.));
-    // The ring matters more than the end of the list.
-    point(x, if a > b { a } else { at.y.clamp(a, b) })
+    let ring_below = 84. + PILL_H / 2. + 6.;
+    let y_between = |below: f32| {
+        let (a, b) = (top_y + px(top), bottom_y - px(below));
+        // The ring matters more than the end of the list.
+        if a > b { a } else { at.y.clamp(a, b) }
+    };
+    let under = |x: Pixels, y: Pixels, height: f32| {
+        Bounds::new(point(x - px(LIST_W / 2.), y + px(LIST_TOP)), size(px(LIST_W), px(height)))
+    };
+    let fits_under = list == 0. || f32::from(within.size.height) >= top + LIST_TOP + list + 6.;
+    if fits_under {
+        let x = keep(
+            at.x,
+            ring_left.max(LIST_W / 2.),
+            ring_right.max(LIST_W / 2.),
+            left_x,
+            within.size.width,
+        );
+        let below = if list > 0. { LIST_TOP + list + 6. } else { ring_below };
+        let y = y_between(below);
+        return (point(x, y), under(x, y, list));
+    }
+    // Beside the ring: the middle keeps its own room, the list goes on.
+    let x = keep(at.x, ring_left, ring_right, left_x, within.size.width);
+    let y = y_between(ring_below);
+    let height = list.min(f32::from(within.size.height) - 12.);
+    let list_top = (y - px(84. + PILL_H / 2.)).clamp(top_y + px(6.), bottom_y - px(height + 6.));
+    let gap = 8.;
+    let right = x + px(ring_right.max(LIST_W / 2.) + gap);
+    if right + px(LIST_W + 6.) <= right_x {
+        return (point(x, y), Bounds::new(point(right, list_top), size(px(LIST_W), px(height))));
+    }
+    let left = x - px(ring_left.max(LIST_W / 2.) + gap + LIST_W);
+    if left >= left_x + px(6.) {
+        return (point(x, y), Bounds::new(point(left, list_top), size(px(LIST_W), px(height))));
+    }
+    // No room anywhere: under the ring, as much as fits, scrolled.
+    let x = keep(at.x, LIST_W / 2., LIST_W / 2., left_x, within.size.width);
+    let room = f32::from(bottom_y - y) - LIST_TOP - 6.;
+    (point(x, y), under(x, y, room.max(ROW_H * 3. + 2. * PAD).min(list)))
 }
 
 #[derive(Default)]
@@ -261,8 +312,10 @@ impl MarkingMenu {
         cx: &mut Context<Self>,
     ) {
         self.places.borrow_mut().clear();
+        let (middle, list) = place_for(&menu, at, within);
         self.shown = Some(Shown {
-            middle: middle_for(&menu, at, within),
+            middle,
+            list,
             menu,
             from: at,
             pointer: at,
@@ -291,7 +344,14 @@ impl MarkingMenu {
 
     fn hit(&self, at: Point<Pixels>) -> Option<(Hit, bool)> {
         let shown = self.shown.as_ref()?;
-        let on = self.places.borrow().iter().find(|(_, b)| b.contains(&at)).map(|(h, b)| (*h, *b));
+        // Rows scrolled out of the list's card do not count.
+        let seen = |h: &Hit| !matches!(h, Hit::Row(_)) || shown.list.contains(&at);
+        let on = self
+            .places
+            .borrow()
+            .iter()
+            .find(|(h, b)| b.contains(&at) && seen(h))
+            .map(|(h, b)| (*h, *b));
         let hit = match on {
             Some((hit, b)) => {
                 let options = shown.menu.mark(hit).is_some_and(|m| m.options)
@@ -302,9 +362,11 @@ impl MarkingMenu {
                 // After a tap only actual controls count, never the gaps between them.
                 let from = shown.from;
                 let (dx, dy) = (f32::from(at.x - from.x), f32::from(at.y - from.y));
-                let listed = !shown.menu.list.is_empty()
-                    && f32::from(at.y - shown.middle.y) > LIST_TOP - 8.
-                    && f32::from(at.x - shown.middle.x).abs() < LIST_W / 2. + 20.;
+                let near = Bounds::new(
+                    shown.list.origin - point(px(20.), px(8.)),
+                    shown.list.size + size(px(40.), px(16.)),
+                );
+                let listed = !shown.menu.list.is_empty() && near.contains(&at);
                 let beside = shown.sub.is_some();
                 if listed || !shown.held || beside {
                     None
@@ -559,9 +621,12 @@ impl Render for MarkingMenu {
         }
 
         if !shown.menu.list.is_empty() {
-            let mut card = Self::card(&theme).left(px(x - LIST_W / 2.)).top(px(y + LIST_TOP));
+            let (list_x, list_y) = (f32::from(shown.list.origin.x), f32::from(shown.list.origin.y));
+            let list_h = f32::from(shown.list.size.height);
+            let scrolls = list_h + 0.5 < list_height(&shown.menu);
+            let mut card = Self::card(&theme).left(px(list_x)).top(px(list_y));
             let mut sub_top = 0.;
-            let mut at = y + LIST_TOP + PAD;
+            let mut at = list_y + PAD;
             for (n, row) in shown.menu.list.iter().enumerate() {
                 if shown.sub == Some(n) {
                     sub_top = at;
@@ -590,15 +655,35 @@ impl Render for MarkingMenu {
                     }
                 });
             }
-            all = all.child(card);
+            all = all.child(if scrolls {
+                // Rows past the bottom scroll into view.
+                div()
+                    .id("marking-list")
+                    .absolute()
+                    .left(px(list_x))
+                    .top(px(list_y))
+                    .h(px(list_h))
+                    .w(px(LIST_W))
+                    .overflow_y_scroll()
+                    .child(card.left_0().top_0().relative())
+                    .into_any_element()
+            } else {
+                card.into_any_element()
+            });
             if let Some(n) = shown.sub
                 && let Some(MarkRow::Sub { rows, .. }) = shown.menu.list.get(n)
             {
                 let height = rows.len() as f32 * ROW_H + 2. * PAD;
                 let end = f32::from(shown.within.origin.y + shown.within.size.height) - 6.;
-                let right = x + LIST_W / 2. + LIST_W
+                let right = list_x + 2. * LIST_W
                     < f32::from(shown.within.origin.x + shown.within.size.width);
-                let left = if right { x + LIST_W / 2. - 2. } else { x - 1.5 * LIST_W + 2. };
+                let left = if right { list_x + LIST_W - 2. } else { list_x - LIST_W + 2. };
+                // Never out of the view: over the list's edge if need be.
+                let (lo, hi) = (
+                    f32::from(shown.within.origin.x) + 6.,
+                    f32::from(shown.within.origin.x + shown.within.size.width) - LIST_W - 6.,
+                );
+                let left = if lo <= hi { left.clamp(lo, hi) } else { lo };
                 let mut card =
                     Self::card(&theme).left(px(left)).top(px((sub_top - PAD).min(end - height)));
                 for (k, m) in rows.iter().enumerate() {
@@ -620,8 +705,6 @@ impl Render for MarkingMenu {
 
 #[cfg(test)]
 mod tests {
-    use gpui::size;
-
     use super::*;
 
     #[test]
@@ -654,6 +737,7 @@ mod tests {
                 moved: false,
                 hit: None,
                 sub: None,
+                list: Bounds::default(),
             }),
             ..Default::default()
         };
@@ -678,5 +762,40 @@ mod tests {
         let tiny = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(150.)));
         let at = middle_for(&menu, point(px(0.), px(0.)), tiny);
         assert!(f32::from(at.y) >= 84.);
+    }
+
+    /// Found 2026-12-18: in a 1500×900 window the Edges menu's last rows
+    /// ran under the editor's bottom bar. A list too long to hang under
+    /// the ring stands beside it, inside; with no room there it scrolls.
+    #[test]
+    fn a_long_list_stands_beside_the_ring_or_scrolls() {
+        let mark = || Mark::new("a", "A", Icon::Cube);
+        let mut menu = MarkMenu::new("").at(E, mark()).at(W, mark()).at(S, mark());
+        for _ in 0..14 {
+            menu = menu.row(mark());
+        }
+        let list = list_height(&menu);
+        let pane = Bounds::new(point(px(300.), px(80.)), size(px(1000.), px(560.)));
+        let inside = |b: Bounds<Pixels>| {
+            b.origin.x >= pane.origin.x
+                && b.origin.y >= pane.origin.y
+                && b.origin.x + b.size.width <= pane.origin.x + pane.size.width
+                && b.origin.y + b.size.height <= pane.origin.y + pane.size.height
+        };
+        for at in [point(px(700.), px(500.)), point(px(1250.), px(600.)), point(px(320.), px(100.))]
+        {
+            let (middle, card) = place_for(&menu, at, pane);
+            assert!(inside(card), "{at:?}: {card:?}");
+            assert_eq!(f32::from(card.size.height), list, "all of it shows");
+            // Clear of the ring's sides.
+            let off = f32::from((card.origin.x + card.size.width / 2. - middle.x).abs());
+            assert!(off >= ROOM, "{at:?}: {off}");
+        }
+        // Too narrow for a side: under the ring, cut to fit, scrolling.
+        let narrow = Bounds::new(point(px(0.), px(0.)), size(px(500.), px(500.)));
+        let (middle, card) = place_for(&menu, point(px(250.), px(250.)), narrow);
+        assert!(f32::from(card.size.height) < list);
+        assert!(card.origin.y + card.size.height <= px(500.));
+        assert_eq!(card.origin.y, middle.y + px(LIST_TOP));
     }
 }

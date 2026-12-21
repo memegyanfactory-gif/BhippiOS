@@ -871,6 +871,21 @@ impl StudioView {
                     .child(div().flex_1().min_w_0().child(p)),
             );
         }
+        // Paint that cannot follow the stack (a modifier rebuilds faces).
+        if let Some(note) = self.facts.paint_note.clone().filter(|_| self.stack.draft.is_none()) {
+            out = out.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(SPACE_XS))
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .child(
+                        icon(Icon::Palette).flex_none().size(px(13.)).text_color(theme.text_muted),
+                    )
+                    .child(div().flex_1().min_w_0().child(note)),
+            );
+        }
         out
     }
 

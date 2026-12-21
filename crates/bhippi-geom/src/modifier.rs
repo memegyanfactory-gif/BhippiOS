@@ -9,8 +9,9 @@ use std::collections::{BTreeSet, BinaryHeap, HashMap};
 use std::fmt;
 
 use crate::boolean::{BoolOp, boolean};
+use crate::carry::{self, Trace};
 use crate::mesh::Mesh;
-use crate::ops::{self, Axis, mirror_polys, remove_face_pairs};
+use crate::ops::{self, Axis, remove_face_pairs, remove_face_pairs_traced};
 use crate::polys::{self, Polys, V3, add, cross, dot, length, normalize, scale, sub};
 
 #[path = "modifier_extra.rs"]
@@ -321,29 +322,52 @@ impl Modifier {
         mesh: &Mesh,
         objects: &HashMap<String, Mesh>,
     ) -> Result<Mesh, ModifierError> {
+        self.run(mesh, objects, false).map(|r| r.0)
+    }
+
+    /// The result and, when `trace` is asked for and this modifier keeps
+    /// faces' identity, where each result face came from (see
+    /// [`crate::carry`]): result faces in order onto `mesh`'s in order.
+    pub(crate) fn run(
+        &self,
+        mesh: &Mesh,
+        objects: &HashMap<String, Mesh>,
+        trace: bool,
+    ) -> Result<(Mesh, Option<Trace>), ModifierError> {
         let (p, map) = Polys::from_mesh(mesh);
         let built = |p: &Polys| p.to_mesh().map_err(|e| err("result_not_manifold", e.to_string()));
+        let mut t = trace.then(|| carry::identity(&p));
+        let with = |m: Mesh, t: Option<Trace>| Ok((m, t));
         match self {
-            Modifier::Mirror { axis, merge } => built(&mirror_polys(&p, *axis, *merge)),
+            Modifier::Mirror { axis, merge } => {
+                let q = ops::mirror_traced(&p, *axis, *merge, t.as_mut());
+                with(built(&q)?, t)
+            }
             Modifier::Array { count, offset, merge } => {
                 if *count == 0 || *count > 10_000 {
                     return Err(err("bad_value", "count must be 1 to 10000"));
                 }
                 let mut out = Polys::new();
+                let one = t.take();
                 for i in 0..*count {
                     let mut c = p.clone();
                     let d = scale(*offset, f64::from(i));
                     c.map_points(|q| add(q, d));
                     out.append(&c);
+                    if let Some(o) = &one {
+                        t.get_or_insert_with(Vec::new).extend(o.iter().cloned());
+                    }
                 }
                 if *merge > 0.0 {
-                    out.weld(*merge);
-                    remove_face_pairs(&mut out);
+                    out.weld_traced(*merge, t.as_mut());
+                    remove_face_pairs_traced(&mut out, t.as_mut());
                     out.drop_unused();
                 }
-                built(&out)
+                with(built(&out)?, t)
             }
-            Modifier::Solidify { thickness } => built(&solidify(mesh, &p, *thickness)?),
+            Modifier::Solidify { thickness } => {
+                with(built(&solidify(mesh, &p, *thickness, t.as_mut())?)?, t)
+            }
             Modifier::Subdivision { levels } => {
                 if *levels > 6 {
                     return Err(err("bad_value", "levels must be 0 to 6"));
@@ -352,13 +376,18 @@ impl Modifier {
                 let mut creases = crate::edges::crease_map(mesh, &map);
                 let mut q = p;
                 for _ in 0..*levels {
+                    if let Some(tr) = &mut t {
+                        *tr = carry::compose(tr, &carry::catmull_clark_step(&q));
+                    }
                     (q, creases) = catmull_clark_creased(&q, &creases);
                 }
-                built(&q)
+                with(built(&q)?, t)
             }
             Modifier::Bevel { width } => {
                 let all: Vec<_> = mesh.edges().collect();
-                ops::bevel_edges(mesh, &all, *width).map_err(|e| err(e.code, e.message))
+                let m = ops::bevel_edges(mesh, &all, *width).map_err(|e| err(e.code, e.message))?;
+                let t = t.and_then(|_| carry::nearest_faces(&p, &Polys::from_mesh(&m).0));
+                with(m, t)
             }
             Modifier::Boolean { op, object } => {
                 let Some(other) = objects.get(object) else {
@@ -368,42 +397,46 @@ impl Modifier {
                         format!("there is no object `{object}`{close}"),
                     ));
                 };
-                boolean(mesh, other, *op).map_err(|e| err(e.code, e.message))
+                with(boolean(mesh, other, *op).map_err(|e| err(e.code, e.message))?, None)
             }
             Modifier::Decimate { ratio } => {
                 if !(*ratio > 0.0 && *ratio <= 1.0) {
                     return Err(err("bad_value", "ratio must be above 0 and at most 1"));
                 }
-                built(&decimate(&triangulate(&p), *ratio))
+                with(built(&decimate(&triangulate(&p), *ratio))?, None)
             }
-            Modifier::Triangulate => built(&triangulate(&p)),
+            Modifier::Triangulate => {
+                let t = t.map(|_| carry::triangulate_step(&p));
+                with(built(&triangulate(&p))?, t)
+            }
             Modifier::Wireframe { thickness } => {
                 let ring = extra::frames(&p, *thickness)?;
                 let ring_mesh = built(&ring)?;
                 let (rp, _) = Polys::from_mesh(&ring_mesh);
                 // Where bars meet square on, their inner skin has no area:
                 // its points fall together and it goes.
-                let mut q = solidify(&ring_mesh, &rp, *thickness)?;
+                let mut q = solidify(&ring_mesh, &rp, *thickness, None)?;
                 q.weld(thickness * 1e-6);
                 remove_face_pairs(&mut q);
                 q.drop_unused();
-                built(&q)
+                with(built(&q)?, None)
             }
             Modifier::Screw { axis, degrees, steps, height } => {
-                built(&extra::screw(&p, *axis, *degrees, *steps, *height)?)
+                with(built(&extra::screw(&p, *axis, *degrees, *steps, *height)?)?, None)
             }
+            // These move points only: every face stays itself.
             Modifier::Displace { strength, size, seed } => {
-                built(&extra::displace(&p, *strength, *size, *seed)?)
+                with(built(&extra::displace(&p, *strength, *size, *seed)?)?, t)
             }
             Modifier::Weld { distance } => {
                 if !(distance.is_finite() && *distance >= 0.0) {
                     return Err(err("bad_value", "distance must be 0 or more"));
                 }
                 let mut q = p;
-                q.weld(*distance);
-                remove_face_pairs(&mut q);
+                q.weld_traced(*distance, t.as_mut());
+                remove_face_pairs_traced(&mut q, t.as_mut());
                 q.drop_unused();
-                built(&q)
+                with(built(&q)?, t)
             }
             Modifier::Shrinkwrap { object, offset } => {
                 let Some(target) = objects.get(object) else {
@@ -413,12 +446,11 @@ impl Modifier {
                         format!("there is no object `{object}`{close}"),
                     ));
                 };
-                built(&extra::shrinkwrap(&p, target, *offset)?)
+                with(built(&extra::shrinkwrap(&p, target, *offset)?)?, t)
             }
         }
     }
 
-    /// The name it is written with, as in the text form.
     pub fn name(&self) -> &'static str {
         match self {
             Modifier::Mirror { .. } => "mirror",
@@ -508,6 +540,10 @@ pub fn evaluate_layers(
     layers: &[Layer],
     objects: &HashMap<String, Mesh>,
 ) -> Result<Mesh, ModifierError> {
+    if !base.marks.is_empty() {
+        // Marks go along (sharp edges shade the result too).
+        return carry::evaluate_traced(base, layers, objects).map(|r| r.0);
+    }
     let mut m = base.clone();
     m.modifiers.clear();
     for (i, layer) in layers.iter().enumerate().filter(|(_, l)| l.on) {
@@ -564,7 +600,12 @@ impl Stack {
 /// A second skin `thickness` inside the first (outside when below 0),
 /// joined along the borders. At a corner the point moves further than the
 /// thickness, so the walls on each side are that thick.
-fn solidify(mesh: &Mesh, p: &Polys, thickness: f64) -> Result<Polys, ModifierError> {
+fn solidify(
+    mesh: &Mesh,
+    p: &Polys,
+    thickness: f64,
+    mut tr: Option<&mut Trace>,
+) -> Result<Polys, ModifierError> {
     if !(thickness.is_finite() && thickness != 0.0) {
         return Err(err("bad_value", "thickness must be a number other than 0"));
     }
@@ -596,17 +637,35 @@ fn solidify(mesh: &Mesh, p: &Polys, thickness: f64) -> Result<Polys, ModifierErr
     for f in &p.faces {
         out.faces.push(f.iter().rev().map(|i| i + n).collect());
     }
+    if let Some(t) = tr.as_deref_mut() {
+        let inner: Vec<_> = t.iter().map(carry::FaceTr::reversed).collect();
+        t.extend(inner);
+    }
     // Rims along the borders.
     let (_, map) = Polys::from_mesh(mesh);
+    let dense: HashMap<u32, u32> = mesh.faces().enumerate().map(|(i, f)| (f.0, i as u32)).collect();
     for e in mesh.edges().filter(|&e| mesh.is_border_edge(e)) {
         let h =
             [e.half(0), e.half(1)].into_iter().find(|&h| mesh.is_border_half(h)).expect("border");
         let (a, b) = (map[mesh.from(h).index()], map[mesh.to(h).index()]);
         // The border half runs a → b with no face; the rim quad uses it.
         out.faces.push(vec![a, b, b + n, a + n]);
+        // The rim lies on the face across: a thin strip along its edge.
+        if let Some(t) = tr.as_deref_mut() {
+            let face = mesh.face(h.twin()).map_or(0, |f| dense[&f.0]);
+            let at = |q: u32| p.faces[face as usize].iter().position(|&x| x == q).unwrap_or(0);
+            let (ka, kb) = (at(a) as u32, at(b) as u32);
+            t.push(carry::FaceTr {
+                origin: face,
+                corners: vec![vec![(ka, 1.0)], vec![(kb, 1.0)], vec![(kb, 1.0)], vec![(ka, 1.0)]],
+            });
+        }
     }
     if thickness < 0.0 {
         out.flip();
+        if let Some(t) = tr {
+            t.iter_mut().for_each(|f| f.corners.reverse());
+        }
     }
     Ok(out)
 }

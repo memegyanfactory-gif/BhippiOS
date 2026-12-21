@@ -84,7 +84,8 @@ impl Model {
         style: &Style,
     ) -> Frame {
         let plain = Style { edges: false, dots: false, ..style.clone() };
-        let under = renderer.draw(result, &result.rest, None, camera, &Marks::default(), &plain);
+        let set = self.asset.set().map(|s| s.1).filter(|_| result.painted());
+        let under = renderer.draw(result, &result.rest, set, camera, &Marks::default(), &plain);
         let lines = |back: f32| Style {
             shading: Shading::Wire,
             background: [back; 3],
@@ -176,6 +177,8 @@ pub struct Facts {
     pub result_faces: Option<usize>,
     /// Why the stack does not work.
     pub stack_problem: Option<String>,
+    /// Why the paint shows on the cage only while the stack is on.
+    pub paint_note: Option<String>,
 }
 
 /// When the two lists were written and how long they are.
@@ -371,7 +374,9 @@ impl Studio {
             return Ok(Some(m.clone()));
         }
         let geometry = Geometry::new(&asset.mesh, asset.set().map(|s| s.0));
-        let result = asset.result.as_ref().map(|m| Arc::new(Geometry::new(m, None)));
+        // The paint follows the result where the stack keeps faces' identity.
+        let carried = asset.shown_set().map(|s| s.0);
+        let result = asset.result.as_ref().map(|m| Arc::new(Geometry::new(m, carried)));
         let model = Arc::new(Model { asset, geometry, result });
         *last = Some(model.clone());
         Ok(Some(model))
@@ -410,6 +415,7 @@ impl Studio {
             stack: asset.history.mesh().modifiers.clone(),
             result_faces: asset.result.as_ref().map(Mesh::face_count),
             stack_problem: asset.stack_problem.clone(),
+            paint_note: asset.paint_note(),
             ..Facts::default()
         };
         if let Some(paint) = &asset.paint {

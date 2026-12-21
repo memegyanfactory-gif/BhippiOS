@@ -41,7 +41,7 @@ use gpui::{
 
 use super::game_pane::{button, card, divider, fact, menu_row, own_presses};
 use super::manip::{self, Held, Lens, Manip, Part, Tool, V2};
-use acts::{ADD, Dial, Make, Number, SHADINGS, act, tip, tools_for};
+use acts::{ADD, Dial, Make, Number, SHADINGS, Second, act, tip, tools_for};
 use stage::{Holds, LoopAt, Pane, Press};
 
 /// The asset opened first in a project that has none.
@@ -638,6 +638,7 @@ impl StudioView {
         number: Option<Number>,
         make: Make,
         after: After,
+        second: Option<Second>,
         cx: &mut Context<Self>,
     ) {
         let before = (self.chosen.clone(), self.mode_before.take().unwrap_or(self.mode));
@@ -645,7 +646,7 @@ impl StudioView {
         if self.editing {
             return self.later(move |this, cx| {
                 this.mode_before = Some(before.1);
-                this.tool(label, number, make, after, cx);
+                this.tool(label, number, make, after, second, cx);
             });
         }
         let value = number.map_or(0., |n| n.2);
@@ -663,6 +664,7 @@ impl StudioView {
             after,
             held: None,
             wanted: None,
+            second,
         });
         self.dial = None;
         self.edit(move |s| s.model_edit(0, &lines, &chosen, after), Trace::New(dial), before, cx);

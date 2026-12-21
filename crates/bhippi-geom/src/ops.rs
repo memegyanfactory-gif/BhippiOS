@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::boolean::{BoolOp, boolean};
+use crate::carry::{FaceTr, Trace};
 use crate::curve;
 use crate::mesh::{EdgeId, FaceId, HalfEdgeId, KernelError, Mesh, VertexId};
 use crate::polys::{Polys, V3, add, cross, dot, length, lerp, normalize, scale, sub};
@@ -797,36 +798,70 @@ pub fn merge_by_distance(mesh: &Mesh, distance: f64) -> Result<Mesh, OpError> {
 
 /// Drops repeated neighbouring corners and faces with fewer than three.
 pub(crate) fn tidy_faces(p: &mut Polys) {
-    for f in &mut p.faces {
-        f.dedup();
-        while f.len() > 1 && f.first() == f.last() {
-            f.pop();
+    tidy_traced(p, None);
+}
+
+/// [`tidy_faces`], keeping a trace of where each face came from in step.
+pub(crate) fn tidy_traced(p: &mut Polys, mut tr: Option<&mut Trace>) {
+    for (i, f) in p.faces.iter_mut().enumerate() {
+        let mut idx: Vec<usize> = Vec::with_capacity(f.len());
+        for j in 0..f.len() {
+            if idx.last().is_none_or(|&l| f[l] != f[j]) {
+                idx.push(j);
+            }
+        }
+        while idx.len() > 1 && f[idx[0]] == f[*idx.last().expect("not empty")] {
+            idx.pop();
+        }
+        if idx.len() != f.len() {
+            *f = idx.iter().map(|&j| f[j]).collect();
+            if let Some(t) = tr.as_deref_mut() {
+                let c = &mut t[i].corners;
+                *c = idx.iter().map(|&j| c[j].clone()).collect();
+            }
         }
     }
-    p.faces.retain(|f| f.len() >= 3);
+    let keep: Vec<bool> = p.faces.iter().map(|f| f.len() >= 3).collect();
+    retain_faces(p, tr, &keep);
+}
+
+/// Keeps the faces whose flag is set, and their traces.
+pub(crate) fn retain_faces(p: &mut Polys, tr: Option<&mut Trace>, keep: &[bool]) {
+    let mut i = 0;
+    p.faces.retain(|_| {
+        i += 1;
+        keep[i - 1]
+    });
+    if let Some(t) = tr {
+        let mut i = 0;
+        t.retain(|_| {
+            i += 1;
+            keep[i - 1]
+        });
+    }
 }
 
 /// Removes pairs of faces over the same corners facing opposite ways (two
 /// copies of one face pressed together, as merging or mirroring makes).
 pub(crate) fn remove_face_pairs(p: &mut Polys) {
+    remove_face_pairs_traced(p, None);
+}
+
+pub(crate) fn remove_face_pairs_traced(p: &mut Polys, tr: Option<&mut Trace>) {
     let mut by_set: HashMap<Vec<u32>, Vec<usize>> = HashMap::new();
     for (i, f) in p.faces.iter().enumerate() {
         let mut k = f.clone();
         k.sort();
         by_set.entry(k).or_default().push(i);
     }
-    let mut drop = vec![false; p.faces.len()];
+    let mut keep = vec![true; p.faces.len()];
     for list in by_set.values() {
         if list.len() == 2 {
-            drop[list[0]] = true;
-            drop[list[1]] = true;
+            keep[list[0]] = false;
+            keep[list[1]] = false;
         }
     }
-    let mut i = 0;
-    p.faces.retain(|_| {
-        i += 1;
-        !drop[i - 1]
-    });
+    retain_faces(p, tr, &keep);
 }
 
 /// Removes the edges, joining the faces on each side into one.
@@ -953,6 +988,21 @@ impl Axis {
 /// `merge` of the plane are snapped onto it and welded, and faces lying
 /// on the plane twice go.
 pub(crate) fn mirror_polys(p: &Polys, axis: Axis, merge: f64) -> Polys {
+    mirror_traced(p, axis, merge, None)
+}
+
+/// [`mirror_polys`]; `tr` comes in as the trace of `p` and leaves as the
+/// trace of the result.
+pub(crate) fn mirror_traced(
+    p: &Polys,
+    axis: Axis,
+    merge: f64,
+    mut tr: Option<&mut Trace>,
+) -> Polys {
+    if let Some(t) = tr.as_deref_mut() {
+        let copies: Vec<_> = t.iter().map(FaceTr::reversed).collect();
+        t.extend(copies);
+    }
     let k = axis.index();
     let mut a = p.clone();
     for q in &mut a.points {
@@ -982,8 +1032,8 @@ pub(crate) fn mirror_polys(p: &Polys, axis: Axis, merge: f64) -> Polys {
                 *i = map[*i as usize];
             }
         }
-        tidy_faces(&mut a);
-        remove_face_pairs(&mut a);
+        tidy_traced(&mut a, tr.as_deref_mut());
+        remove_face_pairs_traced(&mut a, tr);
         a.drop_unused();
     }
     a
