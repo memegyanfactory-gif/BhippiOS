@@ -2,7 +2,7 @@
 
 Written 2026-12-22 for v0.1.42 planning. Suggestions only: no app code was changed. The owner picks a direction before any UI work starts.
 
-**Open [`index.html`](index.html) first.** It shows three directions on three screens, with a slider that compares each one with the app today. The same pictures are in [`img/`](img/).
+**Open [`index.html`](index.html) first.** It shows three directions on six screens (1, 2, 6 and 12 chats, Home, and a chat with tools), with a slider that compares each one with the app today. The same pictures are in [`img/`](img/).
 
 Goal, in the owner's words: "very nice and very home-like", dark, "something new", "not cluttered, clean", "very relaxing to use".
 
@@ -54,6 +54,23 @@ They can be mixed. My favourite mix is Hearth with Moss's "Waiting for you" grou
 
 Kept in all three: green `#3BE47A` only for live work, the Branch B logo, icon buttons with tooltips, grouped surfaces, original artwork. The dusk scene is a small drawing on Home, not a wallpaper.
 
+## With 6 chats, 12 chats and several panels
+
+Added after the owner asked how many chats would look. Today every chat keeps its own full message box, so the boxes take more room than the conversations. With 16 chats open, seven fit and the rest scroll ([today-12-chats](img/today-12-chats.png)). Nothing marks the chat that is waiting for an answer.
+
+| | 6 chats | 12 chats | Chat with tools |
+|---|---|---|---|
+| **Hearth** | Even grid, three by two. The chat you are in is bright and has the message box | Even grid, four by three, with one message box along the bottom | Browser, Changes and Terminal as separate soft panels, all visible |
+| **Lantern** | One large chat and five cards | One large chat and eleven small cards; click one to swap | One tool at a time, with tabs |
+| **Moss** | A list by state, up to two chats open | The same page with a longer list | Changes or Browser on top, Terminal below |
+
+Pictures: `img/<direction>-six.png`, `-twelve.png` and `-tools.png`.
+
+- **To watch many agents at once, Hearth is best.** It is the only one that shows the words of all 12.
+- **To stay calm with many agents, Moss is best.** It puts the ones waiting for you first, and barely changes between 6 and 12.
+- In all three, amber means "needs you" and green means working. In Hearth, and in Lantern with 6 chats, short questions can be answered without opening the chat.
+- The 12-chat grid is drawn for a 1600 by 960 window. In a smaller window it should drop to three columns and scroll, rather than shrink the text.
+
 ## Details that apply to any direction
 
 **Colour.** All three palettes were checked against the same pairs as the app's own contrast test (`theme.rs`), and pass. Reading text is slightly softer than today and small text slightly clearer:
@@ -87,11 +104,11 @@ Small is a change in one or two places, medium touches one area and its tests, l
 | 1 | Warm evening palette, as a new theme beside Dark | Small | Colours live in one file and the app already has a theme picker. Some panels, mainly the editor, have colours of their own to tune after |
 | 2 | Red only when you must act | Small | Recovered failures go quiet; Stop becomes a calm button |
 | 3 | One-line chat header; usage hidden until it matters | Small | Usage stays in the Usage panel and behind "…". This changes ui-fixes U5.3, where the owner asked for the composer's ring to be always shown |
-| 4 | Fold the top bar into three pinned tools and "All tools" | Medium | See [hearth-tools](img/hearth-tools.png). Shortcuts stay |
+| 4 | Fold the top bar into three pinned tools and "All tools" | Medium | See [hearth-all-tools](img/hearth-all-tools.png). Shortcuts stay |
 | 5 | Quieter composer, eight controls to five | Small to medium | Commands and QA move into "+"; typing `/` still works |
 | 6 | One line per stretch of agent work | Medium | Opens to today's full steps |
 | 7 | A Home that greets you | Medium | Needs the final drawing |
-| 8 | Dim the chats you are not in | Medium | Text stays above the 4.5 contrast limit |
+| 8 | Calmer many-chat view | Medium to large | One message box, other chats dimmed (text stays above the 4.5 contrast limit), "Needs you" easy to spot |
 | 9 | Calmer sidebar | Medium | Full names, resting chats folded |
 | 10 | Fewer rows in Settings | Medium | Glass rows only with Glass; device menus instead of button stacks |
 | 11 | Lantern's layout or Moss's sidebar | Large | Only if that direction is chosen |
@@ -100,6 +117,6 @@ Items 1 to 3 together would make a good first step for v0.1.42. The doubled Sess
 
 ## How this was checked
 
-- "Today" pictures in `img/` were captured on 2026-12-22 from an existing v0.1.40 test build with demo data; folder paths are painted out. Nothing was built, because another build was running. Pictures in `docs/screenshots/` come from v0.1.19 to v0.1.39, so small details there may have changed since.
+- "Today" pictures in `img/` were captured on 2026-12-22 from an existing v0.1.40 test build with demo data; folder paths are painted out. Nothing was built, because another build was running. The 6 and 12 chat "today" pictures show 7 and 16 chats, the numbers the test mode offers. Pictures in `docs/screenshots/` come from v0.1.19 to v0.1.39, so small details there may have changed since.
 - The mockups are web drawings, not the app. The lamp glow is a round gradient; GPUI 0.2.2 only has straight ones, so the app would need a small still picture or a soft shadow for it. How it looks in the real app is `[unverified]`.
-- The mockups do not cover the editor, diff, terminal, browser, usage or Settings in the new colours.
+- The mockups show Changes, Terminal and Browser only as simple panels. The editor, Usage and Settings are not redrawn.
