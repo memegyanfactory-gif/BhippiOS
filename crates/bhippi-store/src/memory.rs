@@ -284,7 +284,7 @@ mod tests {
     fn an_older_database_gets_the_memories_table() {
         // A database from before the brain (migrations 0..=7) upgrades.
         let conn = rusqlite::Connection::open_in_memory().unwrap();
-        let mut store = Store { conn };
+        let mut store = Store { conn, reports: std::collections::HashMap::new() };
         for (index, sql) in crate::MIGRATIONS[..8].iter().enumerate() {
             let tx = store.conn.transaction().unwrap();
             tx.execute_batch(sql).unwrap();

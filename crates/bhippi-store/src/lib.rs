@@ -1,6 +1,7 @@
 //! SQLite persistence. One [`Store`] owns the connection; the core runtime is
 //! its only writer.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -285,6 +286,26 @@ const VISIBLE_PROJECT: &str = "project_id IN (SELECT id FROM projects WHERE hidd
 
 pub struct Store {
     conn: Connection,
+    /// Where each running tool's newest report is stored, so the next one
+    /// can replace it (see [`Store::append_from`]).
+    reports: HashMap<ReportKey, i64>,
+}
+
+/// A tool's reports: the chat, the task it runs in (if any) and its call.
+type ReportKey = (String, Option<String>, String);
+
+/// The task and tool call `event` is about, and whether it is that tool's
+/// last word. `None`: not a tool's report or end.
+fn tool_report(event: &AgentEvent) -> Option<(Option<&str>, &str, bool)> {
+    match event {
+        AgentEvent::ToolUpdate { tool_call_id, .. } => Some((None, tool_call_id, false)),
+        AgentEvent::ToolEnd { tool_call_id, .. } => Some((None, tool_call_id, true)),
+        AgentEvent::TaskEvent { task_id, event, .. } => {
+            let (_, call, ended) = tool_report(event)?;
+            Some((Some(task_id), call, ended))
+        }
+        _ => None,
+    }
 }
 
 impl Store {
@@ -299,7 +320,7 @@ impl Store {
     fn init(conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        let mut store = Self { conn };
+        let mut store = Self { conn, reports: HashMap::new() };
         store.migrate()?;
         Ok(store)
     }
@@ -1063,6 +1084,9 @@ impl Store {
     }
 
     /// A live session may still report usage after the picker has changed.
+    ///
+    /// A running tool reports its whole output so far again and again. Only
+    /// its newest report is kept: all of them were 3.1 GB of a 4.2 GB database.
     pub fn append_from(
         &mut self,
         chat_id: &str,
@@ -1087,7 +1111,22 @@ impl Store {
                 tx.execute("UPDATE events SET (source_agent, source_model, source_account) = (SELECT agent_id,model,account_id FROM chats WHERE id=?1) WHERE chat_id=?1 AND seq=?2",params![chat_id,seq])?;
             }
         }
+        let report = tool_report(event).map(|(task, call, ended)| {
+            ((chat_id.to_owned(), task.map(str::to_owned), call.to_owned()), ended)
+        });
+        // The last report outlives the tool's end, which may carry no output.
+        if let Some((key, false)) = &report
+            && let Some(old) = self.reports.get(key)
+        {
+            tx.prepare_cached("DELETE FROM events WHERE chat_id = ?1 AND seq = ?2 AND type = ?3")?
+                .execute(params![chat_id, old, event.type_name()])?;
+        }
         tx.commit()?;
+        match report {
+            Some((key, true)) => drop(self.reports.remove(&key)),
+            Some((key, false)) => drop(self.reports.insert(key, seq)),
+            None => {}
+        }
         Ok(seq)
     }
 
@@ -2135,6 +2174,41 @@ mod tests {
         want.extend([end, report(1)]);
         assert_eq!(shown, want);
         assert_eq!(store.list_events(&chat).unwrap().len(), log.len(), "all of it stays stored");
+    }
+
+    #[test]
+    fn a_running_tool_keeps_only_its_newest_report() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap().id;
+        let report = |call: &str, output: &str| AgentEvent::ToolUpdate {
+            tool_call_id: call.into(),
+            output: output.into(),
+        };
+        let in_task = |event| AgentEvent::TaskEvent {
+            task_id: "k".into(),
+            event: Box::new(event),
+            at_ms: None,
+        };
+        let end = AgentEvent::ToolEnd { tool_call_id: "a".into(), ok: true, output: None };
+        // Two tools side by side, and one of a task with the same call id.
+        for event in [
+            report("a", "1"),
+            report("b", "1"),
+            in_task(report("a", "t1")),
+            report("a", "12"),
+            in_task(report("a", "t12")),
+            report("b", "12"),
+        ] {
+            store.append_event(&chat, &event).unwrap();
+        }
+        let last = store.append_event(&chat, &end).unwrap();
+        assert_eq!(last, 7, "numbers are never given out twice");
+        let kept = [report("a", "12"), in_task(report("a", "t12")), report("b", "12"), end];
+        assert_eq!(store.list_events(&chat).unwrap(), kept);
+        assert_eq!(store.events_after(&chat, 5).unwrap(), kept[2..]);
+        // A call id used again after its end is a new report.
+        store.append_event(&chat, &report("a", "new")).unwrap();
+        assert_eq!(store.list_events(&chat).unwrap().len(), 5);
     }
 
     #[test]
