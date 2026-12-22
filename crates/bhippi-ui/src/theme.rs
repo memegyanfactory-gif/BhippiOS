@@ -447,6 +447,11 @@ pub struct UiPrefs {
     /// Run the QA passes by themselves after a big task (one that edited
     /// files and took more than two minutes).
     pub auto_qa: bool,
+    /// Typing fields that opt in mark misspelt words with a red wavy line.
+    pub spell_check: bool,
+    /// Fix a misspelt word as soon as the next space or stop is typed, when
+    /// the system's autocorrect list knows it ("teh" → "the").
+    pub autocorrect: bool,
 }
 
 impl UiPrefs {
@@ -468,11 +473,31 @@ impl Default for UiPrefs {
             accent: Accent::default(),
             qa_passes: Self::QA_PASSES,
             auto_qa: false,
+            spell_check: true,
+            autocorrect: true,
         }
     }
 }
 
 impl Global for UiPrefs {}
+
+/// Saves a changed [`UiPrefs`] (set by the app, which owns the settings
+/// store); views that change a preference themselves (the composer's
+/// right-click menu) call [`save_ui_prefs`].
+pub struct UiPrefsSaver(pub std::rc::Rc<SavePrefs>);
+
+/// Stores the prefs on disk (set by the app).
+pub type SavePrefs = dyn Fn(UiPrefs, &mut App);
+
+impl Global for UiPrefsSaver {}
+
+/// Applies `prefs` and keeps them for the next start.
+pub fn save_ui_prefs(prefs: UiPrefs, cx: &mut App) {
+    set_ui_prefs(prefs, cx);
+    if let Some(saver) = cx.try_global::<UiPrefsSaver>().map(|s| s.0.clone()) {
+        saver(prefs, cx);
+    }
+}
 
 /// Sets the UI preferences and redraws every window.
 pub fn set_ui_prefs(prefs: UiPrefs, cx: &mut App) {

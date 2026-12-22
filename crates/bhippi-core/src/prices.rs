@@ -29,6 +29,8 @@ const MODELS: &[(&str, Price)] = &[
     ("mythos-5-2", price(8., 40., 0.2)),
     ("fable", price(10., 50., 1.)),
     ("mythos", price(10., 50., 1.)),
+    // [unverified] 5.6 prices: the 5.5 ones until Anthropic's table is checked.
+    ("opus-5-6", price(4., 20., 0.2)),
     ("opus-5-5", price(4., 20., 0.2)),
     ("opus-5", price(5., 25., 0.5)),
     ("opus-4-8", price(5., 25., 0.5)),
@@ -38,6 +40,7 @@ const MODELS: &[(&str, Price)] = &[
     ("opus-4", price(15., 75., 1.5)),
     // The bare alias is the current Opus.
     ("opus", price(4., 20., 0.2)),
+    ("sonnet-5-6", price(2., 10., 0.1)), // [unverified], as opus-5-6
     ("sonnet-5-5", price(2., 10., 0.1)),
     ("sonnet-5", price(2., 10., 0.2)),
     ("sonnet", price(3., 15., 0.3)),
@@ -97,6 +100,8 @@ mod tests {
     #[test]
     fn models_are_priced_by_their_most_specific_name() {
         assert_eq!(price_for("claude", Some("claude-opus-5-5")), price(4., 20., 0.2));
+        assert_eq!(price_for("claude", Some("claude-opus-5-6")), price(4., 20., 0.2));
+        assert_eq!(price_for("claude", Some("claude-sonnet-5-6")), price(2., 10., 0.1));
         assert_eq!(price_for("claude", Some("claude-opus-4-1")), price(15., 75., 1.5));
         assert_eq!(price_for("claude", Some("Claude Sonnet 4.6")), price(3., 15., 0.3));
         assert_eq!(price_for("claude", Some("claude-haiku-5-5")), price(0.1, 0.5, 0.01));

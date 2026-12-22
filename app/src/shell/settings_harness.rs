@@ -17,8 +17,15 @@ impl Shell {
         let turn_limit = secs(limits.turn_limit);
         // The fallback: one agent (the setting takes a list; the first that
         // can run the turn is used).
-        let fallback = self.setting(robust::FALLBACK_SETTING).unwrap_or_default();
-        let first = robust::parse_fallbacks(&fallback).into_iter().next().map(|f| f.agent_id);
+        // Unset or "auto": every other agent that is on (the default).
+        let fallback = self.setting(robust::FALLBACK_SETTING);
+        let fallback = fallback.as_deref().map(str::trim);
+        let auto = fallback.is_none_or(|v| v.eq_ignore_ascii_case(robust::FALLBACK_AUTO));
+        let off =
+            fallback.is_some_and(|v| v.is_empty() || v.eq_ignore_ascii_case(robust::FALLBACK_OFF));
+        let first = fallback
+            .and_then(|v| robust::parse_fallbacks(v).into_iter().next())
+            .map(|f| f.agent_id);
         let agents: Vec<(String, String)> = self
             .workspace
             .read(cx)
@@ -27,11 +34,19 @@ impl Shell {
             .filter(|a| a.install.is_some())
             .map(|a| (a.id.clone(), a.display_name.clone()))
             .collect();
-        let picked = first.as_ref().and_then(|id| agents.iter().position(|(a, _)| a == id));
-        let picked = picked.map_or(0, |ix| ix + 1);
-        let options: Vec<(usize, String)> = std::iter::once((0, "Off".to_string()))
-            .chain(agents.iter().enumerate().map(|(ix, (_, name))| (ix + 1, name.clone())))
-            .collect();
+        let picked = if auto {
+            0
+        } else if off {
+            1
+        } else {
+            let named = first.as_ref().and_then(|id| agents.iter().position(|(a, _)| a == id));
+            named.map_or(0, |ix| ix + 2)
+        };
+        let options: Vec<(usize, String)> =
+            [(0, "Any other provider".to_string()), (1, "Off".to_string())]
+                .into_iter()
+                .chain(agents.iter().enumerate().map(|(ix, (_, name))| (ix + 2, name.clone())))
+                .collect();
         section(
             "Keeping turns going",
             [
@@ -101,11 +116,13 @@ impl Shell {
                 setting_block(
                     "Fallback agent",
                     "When every account of a chat's agent is used up, the turn continues on \
-                     this agent with a summary of the conversation. Off by default.",
+                     another provider with the conversation so far, so the chat never stops. \
+                     By default any other provider that is on is tried.",
                     choices("harness-fallback", options, picked, cx, move |this, ix, cx| {
                         let value = match ix {
-                            0 => String::new(),
-                            n => agents.get(n - 1).map(|(id, _)| id.clone()).unwrap_or_default(),
+                            0 => robust::FALLBACK_AUTO.to_string(),
+                            1 => robust::FALLBACK_OFF.to_string(),
+                            n => agents.get(n - 2).map(|(id, _)| id.clone()).unwrap_or_default(),
                         };
                         this.save_setting(robust::FALLBACK_SETTING, &value);
                         cx.notify();

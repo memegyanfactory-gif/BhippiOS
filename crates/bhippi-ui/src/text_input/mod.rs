@@ -152,6 +152,14 @@ pub struct TextInput {
     image_paste: bool,
     /// Small text, for the dense fields of an inspector.
     compact: bool,
+    /// Marks misspelt words and fixes them as you type (see
+    /// [`crate::spell`]), when the person's settings allow it.
+    spell_check: bool,
+    /// The misspelt words in `checked`, the text they were found in.
+    mistakes: Vec<crate::spell::Mistake>,
+    checked: String,
+    /// The right-click menu: where it opens and the text offset it is for.
+    menu: Option<(Point<Pixels>, usize)>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -187,6 +195,10 @@ impl TextInput {
             masked: false,
             image_paste: false,
             compact: false,
+            spell_check: false,
+            mistakes: Vec::new(),
+            checked: String::new(),
+            menu: None,
         }
     }
 
@@ -251,6 +263,83 @@ impl TextInput {
         // Not `Changed`: the host would replace what is left of the suggestion.
         cx.notify();
         true
+    }
+
+    /// See the field: on for prose inputs (the chat composer).
+    pub fn set_spell_check(&mut self, on: bool) {
+        self.spell_check = on;
+    }
+
+    /// Whether marks are shown now: the input asks for them, the person's
+    /// settings allow them and the text is plain prose being typed.
+    fn spelling_on(&self, cx: &App) -> bool {
+        self.spell_check
+            && !self.masked
+            && !self.disabled
+            && self.marked_range.is_none()
+            && crate::theme::ui_prefs(cx).spell_check
+    }
+
+    /// Re-checks the text when it changed since the last check. Cheap when
+    /// it did not (one string compare), so it can run on every draw.
+    fn refresh_mistakes(&mut self, cx: &App) {
+        if !self.spelling_on(cx) {
+            self.mistakes.clear();
+            self.checked.clear();
+            return;
+        }
+        if self.checked != self.content {
+            self.mistakes = crate::spell::check(&self.content);
+            self.checked.clone_from(&self.content);
+        }
+    }
+
+    /// The mistakes to underline: not the word the caret is still typing.
+    fn shown_mistakes(&self) -> impl Iterator<Item = &crate::spell::Mistake> {
+        let caret = self.selected_range.is_empty().then_some(self.selected_range.end);
+        let fresh = self.checked == self.content;
+        self.mistakes.iter().filter(move |m| {
+            fresh && caret.is_none_or(|c| !(m.range.start <= c && c <= m.range.end))
+        })
+    }
+
+    /// Autocorrect: after a space or stop is typed right behind a word the
+    /// system knows a fix for, swap the word for the fix.
+    fn autocorrect_before(&mut self, at: usize, cx: &mut Context<Self>) {
+        if !self.spelling_on(cx) || !crate::theme::ui_prefs(cx).autocorrect || at == 0 {
+            return;
+        }
+        let Some(range) = crate::spell::word_at(&self.content, at - 1) else { return };
+        if range.end != at - 1 {
+            return;
+        }
+        let word = &self.content[range.clone()];
+        let Some(fix) = crate::spell::check(word).into_iter().find_map(|m| m.replace) else {
+            return;
+        };
+        if fix.is_empty() || fix == word {
+            return;
+        }
+        let grow = fix.len() as isize - word.len() as isize;
+        self.content.replace_range(range, &fix);
+        let shift = |i: usize| (i as isize + grow).max(0) as usize;
+        self.selected_range = shift(self.selected_range.start)..shift(self.selected_range.end);
+        self.ghost = None;
+    }
+
+    /// Puts `fix` in place of the word at `range` (a spelling choice).
+    fn replace_word(
+        &mut self,
+        range: Range<usize>,
+        fix: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if range.end > self.content.len() {
+            return;
+        }
+        self.selected_range = range;
+        self.replace_text_in_range(None, fix, window, cx);
     }
 
     /// See the field: on for a composer that attaches pasted images.
@@ -745,6 +834,177 @@ impl TextInput {
         }
     }
 
+    /// Right-click: the edit menu, with spelling fixes for a marked word.
+    fn on_right_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle);
+        let offset = self.index_for_mouse_position(event.position);
+        // Like Word: a click outside the selection moves the caret there.
+        if !(self.selected_range.start <= offset && offset <= self.selected_range.end) {
+            self.move_to(offset, cx);
+        }
+        self.menu = Some((event.position, offset));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn render_menu(
+        &self,
+        theme: &crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        use crate::icons::Icon;
+        use crate::kit;
+        let (at, offset) = self.menu?;
+        type Act = Box<dyn Fn(&mut TextInput, &mut Window, &mut Context<TextInput>)>;
+        type Row = (String, Option<Icon>, String, &'static str, Act);
+        let mut rows: Vec<Option<Row>> = Vec::new();
+        let prefs = crate::theme::ui_prefs(cx);
+        // Spelling first, as in Word.
+        if self.spelling_on(cx)
+            && let Some(m) = crate::spell::mistake_at(&self.mistakes, offset).cloned()
+            && self.checked == self.content
+        {
+            let word = self.content[m.range.clone()].to_string();
+            let fixes = crate::spell::suggest(&word, 5);
+            if fixes.is_empty() {
+                rows.push(Some((
+                    "none".into(),
+                    None,
+                    "No spelling suggestions".into(),
+                    "",
+                    Box::new(|_, _, _| {}),
+                )));
+            }
+            for (n, fix) in fixes.into_iter().enumerate() {
+                let range = m.range.clone();
+                let label = fix.clone();
+                rows.push(Some((
+                    format!("fix-{n}"),
+                    Some(Icon::Check),
+                    label,
+                    "",
+                    Box::new(move |t, window, cx| t.replace_word(range.clone(), &fix, window, cx)),
+                )));
+            }
+            rows.push(Some((
+                "learn".into(),
+                Some(Icon::Plus),
+                format!("Add \"{word}\" to dictionary"),
+                "",
+                Box::new(move |t, _, _| {
+                    crate::spell::add_to_dictionary(&word);
+                    t.checked.clear();
+                }),
+            )));
+            rows.push(None);
+        }
+        let has_sel = !self.selected_range.is_empty() && !self.masked;
+        if !self.disabled && has_sel {
+            rows.push(Some((
+                "cut".into(),
+                Some(Icon::Scissors),
+                "Cut".into(),
+                "Ctrl+X",
+                Box::new(|t, w, cx| t.cut(&Cut, w, cx)),
+            )));
+        }
+        if has_sel {
+            rows.push(Some((
+                "copy".into(),
+                Some(Icon::Copy),
+                "Copy".into(),
+                "Ctrl+C",
+                Box::new(|t, w, cx| t.copy(&Copy, w, cx)),
+            )));
+        }
+        if !self.disabled {
+            rows.push(Some((
+                "paste".into(),
+                Some(Icon::Clipboard),
+                "Paste".into(),
+                "Ctrl+V",
+                Box::new(|t, w, cx| t.paste(&Paste, w, cx)),
+            )));
+        }
+        if !self.content.is_empty() {
+            rows.push(Some((
+                "all".into(),
+                None,
+                "Select all".into(),
+                "Ctrl+A",
+                Box::new(|t, w, cx| t.select_all(&SelectAll, w, cx)),
+            )));
+        }
+        let mut menu = kit::popover("text-input-menu", theme).min_w(px(200.));
+        let mut last_sep = true;
+        for row in rows {
+            match row {
+                None if !last_sep => {
+                    menu = menu.child(kit::menu_separator(theme));
+                    last_sep = true;
+                }
+                None => {}
+                Some((id, glyph, label, keys, act)) => {
+                    last_sep = false;
+                    let keys = (!keys.is_empty()).then(|| SharedString::from(keys));
+                    menu = menu.child(
+                        kit::menu_row(
+                            format!("text-input-menu-{id}"),
+                            glyph,
+                            label,
+                            keys,
+                            false,
+                            theme,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.menu = None;
+                                act(this, window, cx);
+                                cx.notify();
+                            },
+                        )),
+                    );
+                }
+            }
+        }
+        if self.spell_check && !self.masked {
+            if !last_sep {
+                menu = menu.child(kit::menu_separator(theme));
+            }
+            for (id, label, on) in [
+                ("spell", "Check spelling", prefs.spell_check),
+                ("autocorrect", "Autocorrect", prefs.autocorrect),
+            ] {
+                menu = menu.child(
+                    kit::menu_row(format!("text-input-menu-{id}"), None, label, None, on, theme)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            let mut p = crate::theme::ui_prefs(cx);
+                            if id == "spell" {
+                                p.spell_check = !p.spell_check;
+                            } else {
+                                p.autocorrect = !p.autocorrect;
+                            }
+                            crate::theme::save_ui_prefs(p, cx);
+                            this.checked.clear();
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        let menu = menu.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.menu = None;
+            cx.notify();
+        }));
+        let place = gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu);
+        Some(gpui::deferred(place).with_priority(2).into_any_element())
+    }
+
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.is_selecting = false;
     }
@@ -844,10 +1104,14 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
         let new_text = movement::normalize_newlines(new_text);
+        let typed_one = range.is_empty() && new_text.chars().count() == 1;
         let inserted = self.replace(range, &new_text);
         self.selected_range = inserted.end..inserted.end;
         self.selection_reversed = false;
         self.marked_range = None;
+        if typed_one && new_text.chars().all(|c| c.is_whitespace() || ".,;:!?)".contains(c)) {
+            self.autocorrect_before(inserted.end, cx);
+        }
         self.goal_x = None;
         self.scroll_to_cursor = true;
         cx.emit(TextInputEvent::Changed);
@@ -926,6 +1190,8 @@ impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
         self.sync_blink(window, cx);
+        self.refresh_mistakes(cx);
+        let menu = self.render_menu(&theme, cx);
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
@@ -965,10 +1231,12 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::insert_newline))
             .on_action(cx.listener(Self::show_character_palette))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
             .child(TextElement::new(cx.entity(), &theme, self.disabled))
+            .children(menu)
     }
 }

@@ -7,7 +7,8 @@ mod error;
 mod http;
 
 pub use cli_updates::{
-    CLI_SOURCES, CliSource, UpdateStatus, check_update, cli_source, compare_versions,
-    latest_npm_version, parse_version, update_with_npm,
+    CLI_SOURCES, CliSource, UpdateStatus, check_update, clear_moved_aside, cli_source,
+    compare_versions, latest_npm_version, move_programs_aside, parse_version, put_back,
+    update_with_npm,
 };
 pub use error::ServiceError;

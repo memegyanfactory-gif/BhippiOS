@@ -328,11 +328,11 @@ fn a_used_up_agent_falls_back_to_the_next_one() {
     assert_eq!(chat.agent_id, "codex");
 }
 
-/// H1.2: fallback is off by default; the first time it would have helped
+/// H1.2: with the fallback turned off, the first time it would have helped
 /// the chat says once that it exists.
 #[test]
 fn without_a_fallback_the_chat_says_once_that_it_exists() {
-    let h = Harness::new("offer", &[]);
+    let h = Harness::new("offer", &[(robust::FALLBACK_SETTING, robust::FALLBACK_OFF)]);
     used_up_claude(&h);
     h.core.send_message(h.chat.clone(), "hello".into());
     let events = h.until(|e| matches!(e, AgentEvent::NoAccountAvailable { .. }));
@@ -342,6 +342,22 @@ fn without_a_fallback_the_chat_says_once_that_it_exists() {
     h.core.send_message(h.chat.clone(), "hello".into());
     let events = h.until(|e| matches!(e, AgentEvent::NoAccountAvailable { .. }));
     assert!(notices(&events).is_empty(), "only once: {events:#?}");
+}
+
+/// H1.2 (owner, 2026-12-22): with nothing set, a used-up agent moves to
+/// another agent that is on by itself, so the chat never just stops.
+#[test]
+fn by_default_a_used_up_agent_moves_to_another_provider() {
+    let h = Harness::new("auto-fallback", &[]);
+    used_up_claude(&h);
+    let events = h.send("hello there");
+    assert!(
+        notices(&events).iter().any(|n| matches!(n, HarnessNotice::FellBack { .. })),
+        "{events:#?}"
+    );
+    assert!(!replies(&events).is_empty());
+    let chat = h.store.lock().unwrap().chat(&h.chat.chat_id).unwrap().unwrap();
+    assert_ne!(chat.agent_id, "claude");
 }
 
 /// Claude's only usable account is out of its limit (resets in an hour).

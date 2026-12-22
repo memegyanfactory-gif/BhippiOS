@@ -186,9 +186,9 @@ pub fn earlier_conversation_message(history: &[AgentEvent], request: &str) -> Op
         if text.trim().is_empty() || (recent.is_empty() && role == "User" && text == request) {
             continue;
         }
-        let mut excerpt: String = text.chars().take(1200).collect();
+        let mut excerpt: String = text.chars().take(4000).collect();
         if excerpt.len() < text.len() {
-            let tail = text.char_indices().rev().nth(399).map_or(0, |(i, _)| i);
+            let tail = text.char_indices().rev().nth(1499).map_or(0, |(i, _)| i);
             if tail > excerpt.len() {
                 excerpt.push_str(" … ");
                 excerpt.push_str(&text[tail..]);
@@ -197,7 +197,7 @@ pub fn earlier_conversation_message(history: &[AgentEvent], request: &str) -> Op
             }
         }
         recent.push(format!("{role}: {}", quote(&excerpt)));
-        if recent.len() == 6 {
+        if recent.len() == 16 {
             break;
         }
     }

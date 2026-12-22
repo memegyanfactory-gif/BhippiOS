@@ -86,6 +86,8 @@ fn parse_launch() -> Result<Launch> {
     };
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("could not create {}", data_dir.display()))?;
+    // Pasted and returned images outlive the temp folder's clean-ups.
+    bhippi_protocol::set_media_root(&data_dir);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let background = !smoke && instance::is_background(&args);
     Ok(Launch { data_dir, smoke, perf, background })

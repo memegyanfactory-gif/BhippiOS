@@ -197,8 +197,13 @@ type PrintedKey = (String, Option<PathBuf>, u64);
 thread_local! {
     /// Image paths a finished command printed, by call id and output
     /// length (asking the disk once, not on every frame).
-    static PRINTED: RefCell<HashMap<PrintedKey, Vec<PathBuf>>> = RefCell::new(HashMap::new());
+    static PRINTED: RefCell<HashMap<PrintedKey, (Vec<PathBuf>, std::time::Instant)>> =
+        RefCell::new(HashMap::new());
 }
+
+/// How long "none of those files exist" is trusted: a command can print a
+/// path a moment before its file is written.
+const RECHECK_MISSING: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The existing image files a command's output names.
 fn printed_images(tool: &ToolCall, dir: Option<&Path>) -> Vec<PathBuf> {
@@ -206,7 +211,13 @@ fn printed_images(tool: &ToolCall, dir: Option<&Path>) -> Vec<PathBuf> {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     tool.output.hash(&mut hash);
     let key = (tool.tool_call_id.clone(), dir.map(Path::to_path_buf), hash.finish());
-    if let Some(hit) = PRINTED.with(|c| c.borrow().get(&key).cloned()) {
+    let hit = PRINTED.with(|c| {
+        c.borrow()
+            .get(&key)
+            .filter(|(found, at)| !found.is_empty() || at.elapsed() < RECHECK_MISSING)
+            .map(|(found, _)| found.clone())
+    });
+    if let Some(hit) = hit {
         return hit;
     }
     let found: Vec<PathBuf> = image_paths_in(&tool.output)
@@ -220,7 +231,7 @@ fn printed_images(tool: &ToolCall, dir: Option<&Path>) -> Vec<PathBuf> {
         if c.len() > 2_000 {
             c.clear();
         }
-        c.insert(key, found.clone());
+        c.insert(key, (found.clone(), std::time::Instant::now()));
     });
     found
 }

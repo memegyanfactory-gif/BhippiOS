@@ -14,7 +14,7 @@ const MAX_BASE64: usize = 40 * 1024 * 1024;
 
 /// Where returned images are kept.
 pub fn image_dir() -> PathBuf {
-    std::env::temp_dir().join("bhippi-images")
+    bhippi_protocol::media_dir("images")
 }
 
 /// The output text for an image content block: `[image: <path>]` once

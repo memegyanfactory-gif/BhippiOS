@@ -105,6 +105,8 @@ pub struct SubChatArgs {
     pub effort: Option<String>,
     pub mode: Option<PermissionMode>,
     pub workspace: SubChatWorkspace,
+    /// The account (label or id) of the agent to run on; `None`: rotation.
+    pub account: Option<String>,
 }
 
 /// A sub-chat in `subchat_list`: how deep under the caller, and the chat.
@@ -275,6 +277,73 @@ pub trait ChatOps: Send + Sync {
     fn usage_limits(&self) -> Vec<(String, bhippi_protocol::LimitsSnapshot)> {
         Vec::new()
     }
+    /// Every agent chats may use with its accounts and models, for
+    /// subchat_spawn with agent "?" (`me`: the caller, to mark what it runs on).
+    fn agent_options(&self, me: &str) -> Vec<AgentOption> {
+        let _ = me;
+        Vec::new()
+    }
+}
+
+/// The setting holding the model ids an agent's CLI listed last (a JSON
+/// list), written by the app when it reads the models: `models.known.<agent>`.
+pub const KNOWN_MODELS_PREFIX: &str = "models.known.";
+
+/// One agent in `agent_options`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AgentOption {
+    pub id: String,
+    pub name: String,
+    /// Model ids the agent's CLI listed last; empty when not read yet.
+    pub models: Vec<String>,
+    pub accounts: Vec<AccountOption>,
+    /// The caller runs on this agent.
+    pub current: bool,
+}
+
+/// One account of an agent in `agent_options`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AccountOption {
+    pub label: String,
+    /// "ready", "off", "needs sign-in", "used up for 2h 5m".
+    pub state: String,
+    /// The most-used limit window, as "5-hour limit 42%".
+    pub limit: Option<String>,
+    /// The caller runs on this account.
+    pub current: bool,
+}
+
+/// `agent_options`' answer: one compact block per agent.
+pub fn option_lines(options: &[AgentOption]) -> String {
+    if options.is_empty() {
+        return "No agents are available for chats.".into();
+    }
+    let mut out = String::new();
+    for agent in options {
+        let me = if agent.current { " (yours)" } else { "" };
+        out.push_str(&format!("{} [agent {}]{me}\n", agent.name, agent.id));
+        if agent.models.is_empty() {
+            out.push_str("  models: not listed yet (omit model for the default)\n");
+        } else {
+            out.push_str(&format!("  models: {}\n", agent.models.join(", ")));
+        }
+        if agent.accounts.is_empty() {
+            out.push_str("  accounts: own sign-in only\n");
+        }
+        for account in &agent.accounts {
+            let me = if account.current { ", yours" } else { "" };
+            let limit = account.limit.as_deref().map(|l| format!(", {l}")).unwrap_or_default();
+            out.push_str(&format!(
+                "  account \"{}\": {}{limit}{me}\n",
+                account.label, account.state
+            ));
+        }
+    }
+    out.push_str(
+        "Pass agent, model and account to subchat_spawn; prefer a ready account with the most \
+         limit left.",
+    );
+    out
 }
 
 /// `usage_limits`' answer: one block per account, each window with how much
@@ -807,16 +876,17 @@ impl ChatTools {
         if spawn {
             tools.push(tool(
                 "subchat_spawn",
-                "Start a parallel sub-chat in this project on one independent part; it reports \
-                 back. Returns its id.",
+                "Start a parallel sub-chat on one independent part; it reports back. Returns its \
+                 id.",
                 json!({
                     "role": { "type": "string", "description": "Optional roster label. Unknown labels use Code.", "examples":TEAM_ROLES },
                     "brief": { "type": "string", "description": "Standalone brief: goal, context, constraints, how to verify." },
-                    "agent": { "type": "string", "description": "Default: yours." },
+                    "agent": { "type": "string", "description": "Default: yours. ? lists agents, models, accounts, limits." },
                     "model": { "type": "string", "description": "Default: yours." },
-                    "effort": { "type": "string", "description": "low, medium, high… Default: yours." },
+                    "effort": { "type": "string", "description": "Default: yours." },
                     "mode": { "type": "string", "description": "auto, ask, accept-edits or plan. Default: yours." },
                     "workspace": { "type": "string", "enum": ["shared", "worktree"], "description": "worktree for parallel code edits." },
+                    "account": { "type": "string", "description": "Default: rotation." },
                 }),
                 &["brief"],
             ));
@@ -866,6 +936,9 @@ impl ChatTools {
             format!("{name} works only from a chat (its MCP path names the chat).")
         })?;
         match name {
+            "subchat_spawn" if text_arg(args, "agent").as_deref() == Some("?") => {
+                Ok(option_lines(&self.ops.agent_options(me)))
+            }
             "subchat_spawn" => {
                 if self.ops.is_orchestrator(me) {
                     return Err("The Orchestrator starts chats in projects with chat_spawn.".into());
@@ -901,6 +974,7 @@ impl ChatTools {
                     effort: text_arg(args, "effort"),
                     mode,
                     workspace,
+                    account: if note.is_some() { None } else { text_arg(args, "account") },
                 };
                 let chat = self.ops.spawn_subchat(me, spawn)?;
                 if let Some(label) = role {
@@ -1826,6 +1900,39 @@ impl CoreChatOps {
         ProjectInfo { name: project.name.clone(), path: project.path.clone(), chats }
     }
 
+    /// The id of `agent`'s account named `asked` (label, shown name or id,
+    /// any case); `None` for its own sign-in ("default"); else which exist.
+    fn resolve_account(&self, agent: &str, asked: &str) -> Result<Option<String>, String> {
+        let asked = asked.trim();
+        if ["default", "own sign-in", "own"].iter().any(|d| d.eq_ignore_ascii_case(asked)) {
+            return Ok(None);
+        }
+        let accounts =
+            self.hub.with_store(|s| s.list_accounts(Some(agent))).map_err(|e| e.to_string())?;
+        let found = accounts.iter().find(|a| {
+            a.id == asked
+                || a.label.eq_ignore_ascii_case(asked)
+                || a.shown_name().eq_ignore_ascii_case(asked)
+        });
+        match found {
+            Some(a) if !a.enabled => Err(format!("Account \"{asked}\" is switched off.")),
+            Some(a) => Ok(Some(a.id.clone())),
+            None if accounts.is_empty() => Err(format!(
+                "{} has no added accounts; omit account to use its own sign-in.",
+                self.hub.agent_name(agent)
+            )),
+            None => Err(format!(
+                "{} has no account \"{asked}\". Accounts: {}.",
+                self.hub.agent_name(agent),
+                accounts
+                    .iter()
+                    .map(|a| format!("\"{}\"", a.shown_name()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+
     fn check_agent(&self, agent: &str) -> Result<(), String> {
         if self.hub.has_agent(agent) {
             Ok(())
@@ -1870,6 +1977,83 @@ impl ChatOps for CoreChatOps {
         let key = crate::more_tools::setting_key(chat_id);
         // Best effort: unsaved, the group is listed again after it is next used.
         let _ = self.hub.with_store(|st| st.set_setting(&key, groups));
+    }
+
+    fn agent_options(&self, me: &str) -> Vec<AgentOption> {
+        let now = bhippi_protocol::now_ms() / 1000;
+        let off = self.agents_off();
+        let mine = self.find_chat(me).ok();
+        let my_account = self.hub.with_store(|s| s.chat_account_id(me).ok().flatten());
+        let limits: std::collections::HashMap<String, bhippi_protocol::LimitsSnapshot> =
+            self.hub.with_store(|s| s.all_usage_limits()).unwrap_or_default().into_iter().collect();
+        let limit_text = |key: &str| {
+            limits
+                .get(key)
+                .and_then(|snap| snap.most_used(now))
+                .map(|w| format!("{} {}% used", w.label, w.shown_pct(now)))
+        };
+        self.hub
+            .agent_ids()
+            .into_iter()
+            .filter(|id| !off.contains(id))
+            .map(|id| {
+                let models = self
+                    .hub
+                    .with_store(|s| {
+                        s.get_setting(&format!("{KNOWN_MODELS_PREFIX}{id}")).ok().flatten()
+                    })
+                    .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+                    .unwrap_or_default();
+                let accounts = self
+                    .hub
+                    .with_store(|s| s.list_accounts(Some(&id)))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|a| {
+                        let state = if !a.enabled {
+                            "off".to_string()
+                        } else if a.needs_login {
+                            "needs sign-in".to_string()
+                        } else {
+                            match a.exhausted_until {
+                                Some(until) if until > now => {
+                                    let mins = (until - now) / 60;
+                                    format!("used up for {}h {}m", mins / 60, mins % 60)
+                                }
+                                _ => "ready".to_string(),
+                            }
+                        };
+                        AccountOption {
+                            label: a.shown_name(),
+                            state,
+                            limit: limit_text(&a.id),
+                            current: my_account.as_deref() == Some(a.id.as_str()),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let own = format!("{id}:default");
+                let mut accounts = accounts;
+                if let Some(limit) = limit_text(&own) {
+                    let current = accounts.is_empty() || my_account.is_none();
+                    accounts.insert(
+                        0,
+                        AccountOption {
+                            label: "own sign-in".into(),
+                            state: "ready".into(),
+                            limit: Some(limit),
+                            current: current && mine.as_ref().is_some_and(|c| c.agent_id == id),
+                        },
+                    );
+                }
+                AgentOption {
+                    name: self.hub.agent_name(&id),
+                    current: mine.as_ref().is_some_and(|c| c.agent_id == id),
+                    models,
+                    accounts,
+                    id,
+                }
+            })
+            .collect()
     }
 
     fn usage_limits(&self) -> Vec<(String, bhippi_protocol::LimitsSnapshot)> {
@@ -2396,9 +2580,20 @@ impl ChatOps for CoreChatOps {
         if let Some(agent) = &args.agent {
             self.check_agent(agent)?;
         }
+        let account_id = match args.account.as_deref() {
+            Some(asked) => {
+                let agent = match &args.agent {
+                    Some(agent) => agent.clone(),
+                    None => self.find_chat(parent_chat_id)?.agent_id,
+                };
+                self.resolve_account(&agent, asked)?
+            }
+            None => None,
+        };
         let chat = self
             .hub
             .spawn_subchat(SubChatRequest {
+                account_id,
                 parent_chat_id: parent_chat_id.to_string(),
                 brief: args.brief,
                 agent_id: args.agent,
@@ -3454,6 +3649,79 @@ mod tests {
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
         Caller { chat_id: Some(chat.id), name: chat.planet_name }
+    }
+
+    #[test]
+    fn option_lines_list_models_accounts_and_limits() {
+        assert_eq!(option_lines(&[]), "No agents are available for chats.");
+        let text = option_lines(&[AgentOption {
+            id: "claude".into(),
+            name: "Claude".into(),
+            models: vec!["opus".into(), "sonnet".into()],
+            accounts: vec![
+                AccountOption {
+                    label: "Work".into(),
+                    state: "ready".into(),
+                    limit: Some("5h 40% used".into()),
+                    current: true,
+                },
+                AccountOption { label: "Home".into(), state: "ready".into(), ..Default::default() },
+            ],
+            current: true,
+        }]);
+        assert!(text.contains("Claude [agent claude] (yours)"), "{text}");
+        assert!(text.contains("models: opus, sonnet"), "{text}");
+        assert!(text.contains("account \"Work\": ready, 5h 40% used, yours"), "{text}");
+        assert!(text.contains("account \"Home\": ready"), "{text}");
+    }
+
+    #[test]
+    fn subchat_spawn_starts_on_the_asked_account() {
+        let s = setup();
+        let me = user_chat(&s);
+        let me_id = me.chat_id.clone().unwrap();
+        s.store.lock().unwrap().set_chat_status(&me_id, ChatStatus::Running).unwrap();
+        // No accounts yet: asking for one says so, and agent "?" says so too.
+        let (error, text) =
+            call(&s.tools, &me, "subchat_spawn", json!({ "brief": "y", "account": "Work" }));
+        assert!(error && text.contains("no added accounts"), "{text}");
+        let (error, text) = call(&s.tools, &me, "subchat_spawn", json!({ "agent": "?" }));
+        assert!(
+            !error && text.contains("[agent echo]") && text.contains("own sign-in only"),
+            "{text}"
+        );
+
+        let work = s
+            .store
+            .lock()
+            .unwrap()
+            .add_account(
+                bhippi_store::NewAccount {
+                    id: None,
+                    agent_id: "echo".into(),
+                    label: "Work".into(),
+                    kind: bhippi_store::AccountKind::Profile,
+                    profile_dir: None,
+                    needs_login: false,
+                },
+                "Account",
+            )
+            .unwrap();
+        let (error, text) =
+            call(&s.tools, &me, "subchat_spawn", json!({ "brief": "y", "account": "Nope" }));
+        assert!(error && text.contains("\"Work\""), "{text}");
+        let (error, text) = call(&s.tools, &me, "subchat_spawn", json!({ "agent": "?" }));
+        assert!(!error && text.contains("account \"Work\": ready"), "{text}");
+
+        let (error, text) =
+            call(&s.tools, &me, "subchat_spawn", json!({ "brief": "y", "account": "work" }));
+        assert!(!error, "{text}");
+        let chats = s.store.lock().unwrap().list_chats().unwrap();
+        let sub = chats.iter().find(|c| c.parent_chat_id.as_deref() == Some(&me_id)).unwrap();
+        let store = s.store.lock().unwrap();
+        assert_eq!(store.chat_account_id(&sub.id).unwrap().as_deref(), Some(work.id.as_str()));
+        // Not pinned: when Work runs out mid-task the sub-chat moves on.
+        assert!(!store.chat_account_pinned(&sub.id).unwrap());
     }
 
     #[test]

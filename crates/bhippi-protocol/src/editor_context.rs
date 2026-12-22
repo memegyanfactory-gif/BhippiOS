@@ -14,7 +14,7 @@ const COMMENT_SUFFIX: &str = ".note.md";
 
 /// Where the attached lines are kept until they are sent.
 pub fn context_dir() -> PathBuf {
-    std::env::temp_dir().join("bhippi-context")
+    crate::media_dir("context")
 }
 
 /// Lines of a file, and the user's comment on them when it is one.

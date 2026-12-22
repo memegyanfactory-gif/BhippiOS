@@ -336,6 +336,12 @@ impl Claude {
             .unwrap_or_default();
         let uuid = message["uuid"].as_str().unwrap_or_default().to_owned();
         self.history.push((uuid, text.clone()));
+        // The keywords below are read from the person's own message only, not
+        // from a carried-over summary of earlier replies Bhippi put before it.
+        let full = text.clone();
+        let text = full
+            .rsplit_once("The user's message:\n\n")
+            .map_or_else(|| full.clone(), |(_, ask)| ask.to_string());
         if self.args.contains("--replay-user-messages") && message["uuid"].is_string() {
             let mut echo = message.clone();
             echo["isReplay"] = Value::Bool(true);
@@ -561,7 +567,7 @@ impl Claude {
                 self.flags.mcp.join(","),
                 self.args,
                 images.join(","),
-                text
+                full
             );
             self.stream_text(&format!("msg-{turn}"), 0, &[&reply]);
             self.result_ok(None);

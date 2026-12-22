@@ -693,6 +693,7 @@ impl ChatView {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Reply…", cx);
             input.set_image_paste(true);
+            input.set_spell_check(true);
             input
         });
         let search = cx.new(|cx| {

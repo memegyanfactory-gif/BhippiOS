@@ -419,6 +419,81 @@ pub(crate) fn session_home(account: Option<&Account>) -> Option<&Path> {
     account.filter(|a| a.kind == AccountKind::Profile).and_then(|a| a.profile_dir.as_deref())
 }
 
+/// The folder an agent keeps its sessions in for `home` (an account's
+/// profile folder), or for its default sign-in when `home` is `None`.
+fn session_root(agent_id: &str, home: Option<&Path>) -> Option<std::path::PathBuf> {
+    let (var, dot, sub) = match agent_id {
+        "claude" => ("CLAUDE_CONFIG_DIR", ".claude", "projects"),
+        "codex" => ("CODEX_HOME", ".codex", "sessions"),
+        _ => return None,
+    };
+    let base = match home {
+        Some(home) => home.to_path_buf(),
+        None => match std::env::var_os(var).filter(|v| !v.is_empty()) {
+            Some(dir) => dir.into(),
+            None => std::path::PathBuf::from(
+                std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?,
+            )
+            .join(dot),
+        },
+    };
+    Some(base.join(sub))
+}
+
+/// The session files of `session_id` under `root` (a few folders deep),
+/// as paths relative to `root`.
+fn session_files(root: &Path, session_id: &str) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &Path, rel: &Path, id: &str, depth: usize, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let rel = rel.join(&name);
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                if depth > 0 {
+                    walk(&entry.path(), &rel, id, depth - 1, out);
+                }
+            } else if name.to_string_lossy().contains(id)
+                && name.to_string_lossy().ends_with(".jsonl")
+            {
+                out.push(rel);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if !session_id.trim().is_empty() {
+        walk(root, Path::new(""), session_id, 4, &mut out);
+    }
+    out
+}
+
+/// Copies a native session from the sign-in it ran under (`from`) to the
+/// one the chat moves to (`to`), so the new account resumes it with the
+/// whole conversation instead of a summary. Claude and Codex keep sessions
+/// as plain files per config folder. `true` when the session was copied.
+pub(crate) fn carry_session(
+    agent_id: &str,
+    from: Option<&Path>,
+    to: Option<&Path>,
+    session_id: &str,
+) -> bool {
+    let (Some(from), Some(to)) = (session_root(agent_id, from), session_root(agent_id, to)) else {
+        return false;
+    };
+    if from == to {
+        return true;
+    }
+    let files = session_files(&from, session_id);
+    if files.is_empty() {
+        return false;
+    }
+    files.iter().all(|rel| {
+        let dest = to.join(rel);
+        dest.parent().is_none_or(|p| std::fs::create_dir_all(p).is_ok())
+            && std::fs::copy(from.join(rel), &dest).is_ok()
+    })
+}
+
 /// What the UI shows for an account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountState {
@@ -482,11 +557,13 @@ pub(crate) fn pick<'a>(
     }
 }
 
-/// Exchanges kept in a continuation message, newest last.
-const CONTINUATION_TURNS: usize = 6;
-const CONTINUATION_USER_CHARS: usize = 1_200;
-const CONTINUATION_REPLY_CHARS: usize = 1_600;
-const CONTINUATION_TOTAL_CHARS: usize = 5_000;
+/// Exchanges kept in a continuation message, newest last. Large enough that
+/// a chat moved to another account keeps the thread of the work (owner,
+/// 2026-12-22: "it doesnt keep all the context"); about 15k tokens at most.
+const CONTINUATION_TURNS: usize = 24;
+const CONTINUATION_USER_CHARS: usize = 6_000;
+const CONTINUATION_REPLY_CHARS: usize = 8_000;
+const CONTINUATION_TOTAL_CHARS: usize = 60_000;
 
 /// The message a session on a different account starts with: the recent
 /// conversation (each user message with the agent's final reply), clearly
@@ -806,5 +883,21 @@ mod unit_tests {
         let msg = continuation_message(&many, "next");
         assert!(msg.contains("q99") && !msg.contains("q10\n"));
         assert!(msg.contains("earlier exchanges left out"));
+    }
+
+    #[test]
+    fn a_session_is_carried_to_another_accounts_folder() {
+        let base = std::env::temp_dir().join(format!("bhippi-carry-{}", std::process::id()));
+        let (a, b) = (base.join("a"), base.join("b"));
+        let dir = a.join("projects").join("C--work");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("abc-123.jsonl"), "{}\n").unwrap();
+        std::fs::write(dir.join("other.jsonl"), "{}\n").unwrap();
+        assert!(carry_session("claude", Some(&a), Some(&b), "abc-123"));
+        assert!(b.join("projects").join("C--work").join("abc-123.jsonl").is_file());
+        assert!(!b.join("projects").join("C--work").join("other.jsonl").exists());
+        assert!(!carry_session("claude", Some(&a), Some(&b), "missing"));
+        assert!(!carry_session("gemini", Some(&a), Some(&b), "abc-123"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

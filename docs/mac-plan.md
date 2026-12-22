@@ -287,6 +287,10 @@ Measured accuracy goes to §12 and to the engine plan §20.
 
 ## 10. Windows-only code register (keep current)
 
+2026-12-22 CLI updates: `update_with_npm` (`crates/bhippi-services/src/cli_updates.rs`) moves the
+package's `.exe`/`.dll`/`.node` aside before npm runs, on Windows only (a running program cannot
+be replaced there). macOS runs plain `npm install -g` [unverified].
+
 2026-12-21 phone reliability: no new platform APIs (crates/bhippi-phone and its web app only).
 
 2026-12-21 merge and audit: no new platform APIs. Opening a folder link starts `explorer.exe`
@@ -380,6 +384,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-22 | Provider Update works under working Claude chats (Windows move-aside), newer CLIs install by themselves hourly; no Mac-only code |
 | 2026-12-18 | Model editor follow-ups: sharp-edge shading, paint through the modifier stack, bridge twist, marking list beside the ring; no new Windows-only code |
 | 2026-12-18 | Harness H1: retries, fallback agent, turn watchdog, loop nudge, lenient MCP arguments, sign-in card, cut-off turns offered again; no new Windows-only code |
 | 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |

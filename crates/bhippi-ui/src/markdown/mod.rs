@@ -7,6 +7,7 @@
 
 mod page;
 pub(crate) mod render;
+pub mod select;
 
 use std::ops::Range;
 

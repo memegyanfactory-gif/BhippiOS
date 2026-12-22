@@ -235,6 +235,7 @@ fn start_mcp(
                                 effort: None,
                                 mode: Some(bhippi_protocol::PermissionMode::Plan),
                                 workspace: Default::default(),
+                                account: None,
                             },
                         )
                         .map(|c| c.id)
@@ -267,6 +268,7 @@ fn start_mcp(
                                 effort: None,
                                 mode: None,
                                 workspace: Default::default(),
+                                account: None,
                             },
                         )
                         .map(|c| c.id)

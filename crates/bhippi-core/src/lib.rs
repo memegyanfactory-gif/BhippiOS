@@ -2275,6 +2275,33 @@ impl Inner {
         previous_home == Some(accounts::session_home(account).map(Path::to_path_buf))
     }
 
+    /// Copies the chat's native session from the account it last ran on to
+    /// `account`, so the new account resumes it natively (the whole
+    /// conversation, not a summary). `true` when it was copied.
+    fn carry_session(&self, chat_id: &str, agent_id: &str, account: Option<&Account>) -> bool {
+        let (session, from) = {
+            let store = lock(&self.store);
+            let Some(session) = store.native_session_id(chat_id).ok().flatten() else {
+                return false;
+            };
+            let from = match store.chat_account_id(chat_id).ok().flatten() {
+                None => None,
+                Some(id) => match store.account(&id).ok().flatten() {
+                    Some(a) if a.agent_id != agent_id => return false,
+                    Some(a) => accounts::session_home(Some(&a)).map(Path::to_path_buf),
+                    None => return false,
+                },
+            };
+            (session, from)
+        };
+        let to = accounts::session_home(account);
+        let carried = accounts::carry_session(agent_id, from.as_deref(), to, &session);
+        if carried {
+            eprintln!("carried the chat's session to the new account: {chat_id}");
+        }
+        carried
+    }
+
     /// A session started on `account`: the chat now runs on it.
     fn ran_on(&self, chat_id: &str, account: &Account) {
         let store = lock(&self.store);
@@ -2801,8 +2828,15 @@ impl ChatActor {
             if self.session.is_none() {
                 self.warm = None;
                 self.inner.status(self.chat_id(), ChatStatus::Running);
-                if !self.inner.can_resume_on(self.chat_id(), account.as_ref()) {
-                    // The native session lives under another account's profile.
+                if !self.inner.can_resume_on(self.chat_id(), account.as_ref())
+                    && !self.inner.carry_session(
+                        self.chat_id(),
+                        &self.target.agent_id,
+                        account.as_ref(),
+                    )
+                {
+                    // The native session lives under another account's
+                    // profile and could not be copied to this one.
                     let store = lock(&self.inner.store);
                     continuation = store.native_session_id(self.chat_id()).ok().flatten().is_some();
                     let _ = store.set_native_session_id(self.chat_id(), None);
@@ -3535,7 +3569,12 @@ impl ChatActor {
     /// conversation). Without one, says once that the setting exists.
     async fn fall_back(&mut self) -> bool {
         let current = self.target.agent_id.clone();
-        let list = robust::fallbacks(&lock(&self.inner.store));
+        let list = {
+            let store = lock(&self.inner.store);
+            let mut agents: Vec<String> = self.inner.adapters.keys().cloned().collect();
+            agents.sort();
+            robust::fallbacks(&store, &current, &agents, &providers::off(&store))
+        };
         if list.is_empty() {
             let first = {
                 let store = lock(&self.inner.store);

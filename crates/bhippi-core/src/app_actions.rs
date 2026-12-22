@@ -115,11 +115,13 @@ pub fn is_risky(action: &str) -> bool {
 /// Settings the Orchestrator may read and change, as Settings stores them.
 /// A test in the app checks every stored setting is here or in
 /// [`NOT_FOR_AGENTS`].
-pub const SETTINGS: [&str; 74] = [
+pub const SETTINGS: [&str; 76] = [
     "ui.theme",
     "ui.chat_text_size",
     "ui.accent",
     "ui.send_key",
+    "ui.spell_check",
+    "ui.autocorrect",
     "tray.minimize",
     "tray.close",
     "projects_root",

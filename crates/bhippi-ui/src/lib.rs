@@ -47,6 +47,7 @@ pub mod render_stats;
 pub mod save_as;
 pub mod scrollbar;
 pub mod slash;
+pub mod spell;
 pub mod status;
 pub mod steps;
 pub mod suggest;

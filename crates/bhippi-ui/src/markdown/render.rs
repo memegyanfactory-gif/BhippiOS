@@ -569,17 +569,36 @@ impl Ctx<'_> {
         (longest.max(word), line)
     }
 
-    /// Styled text; links are clickable and open in the browser.
+    /// Styled text; links are clickable and open in the browser. The text
+    /// can be selected and copied with the mouse (see [`super::select`]).
     fn rich(&self, id: &str, text: &RichText) -> AnyElement {
-        let runs = self.runs(text);
+        let text_id = SharedString::from(format!("{id}-text"));
+        let mut runs = self.runs(text);
+        if let Some(range) = super::select::range_of(&text_id, &text.text) {
+            runs = highlight(runs, range, self.theme().selection.into());
+        }
         let styled = StyledText::new(text.text.clone()).with_runs(runs);
+        let layout = styled.layout().clone();
+        let content = SharedString::from(text.text.clone());
+        let listen_layout = layout.clone();
+        let listen_id = text_id.clone();
+        let listener = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                super::select::listen(listen_id, content, listen_layout, bounds, window);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let wrap = div().relative().min_w_0().cursor_text();
         if text.links.is_empty() {
-            return styled.into_any_element();
+            return wrap.child(styled).child(listener).into_any_element();
         }
         let ranges = text.links.iter().map(|link| link.range.clone()).collect();
         let urls: Vec<String> = text.links.iter().map(|link| link.url.clone()).collect();
         let local = self.style.on_local_link.clone();
-        let layout = styled.layout().clone();
         let context = local.clone();
         let files: Vec<_> = text
             .links
@@ -587,8 +606,12 @@ impl Ctx<'_> {
             .filter(|link| is_local_link(&link.url))
             .map(|link| (link.range.clone(), link.url.clone()))
             .collect();
-        let interactive = InteractiveText::new(SharedString::from(format!("{id}-text")), styled)
-            .on_click(ranges, move |ix, _, cx: &mut App| {
+        let interactive =
+            InteractiveText::new(text_id, styled).on_click(ranges, move |ix, _, cx: &mut App| {
+                // A drag that selected text is not a click on the link.
+                if super::select::selected_text().is_some() {
+                    return;
+                }
                 let Some(url) = urls.get(ix) else { return };
                 if is_openable(url) {
                     cx.open_url(url);
@@ -599,21 +622,19 @@ impl Ctx<'_> {
                     }
                 }
             });
+        let wrap = wrap.child(interactive).child(listener);
         let Some(context) = context.filter(|_| !files.is_empty()) else {
-            return interactive.into_any_element();
+            return wrap.into_any_element();
         };
-        div()
-            .min_w_0()
-            .child(interactive)
-            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                if let Ok(index) = layout.index_for_position(event.position)
-                    && let Some((_, url)) = files.iter().find(|(range, _)| range.contains(&index))
-                {
-                    cx.stop_propagation();
-                    context(url.clone(), Some(event.position), cx);
-                }
-            })
-            .into_any_element()
+        wrap.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+            if let Ok(index) = layout.index_for_position(event.position)
+                && let Some((_, url)) = files.iter().find(|(range, _)| range.contains(&index))
+            {
+                cx.stop_propagation();
+                context(url.clone(), Some(event.position), cx);
+            }
+        })
+        .into_any_element()
     }
 
     fn runs(&self, text: &RichText) -> Vec<TextRun> {
@@ -644,6 +665,30 @@ impl Ctx<'_> {
             })
             .collect()
     }
+}
+
+/// `runs` with the selected `range` drawn on a `color` background.
+fn highlight(runs: Vec<TextRun>, range: Range<usize>, color: Hsla) -> Vec<TextRun> {
+    let mut out = Vec::with_capacity(runs.len() + 2);
+    let mut at = 0;
+    for run in runs {
+        let (start, end) = (at, at + run.len);
+        at = end;
+        // The parts of this run before, inside and after the selection.
+        let cuts = [start, range.start.clamp(start, end), range.end.clamp(start, end), end];
+        for (i, pair) in cuts.windows(2).enumerate() {
+            let len = pair[1] - pair[0];
+            if len == 0 {
+                continue;
+            }
+            let mut part = TextRun { len, ..run.clone() };
+            if i == 1 {
+                part.background_color = Some(color);
+            }
+            out.push(part);
+        }
+    }
+    out
 }
 
 /// The widest a column grows for its longest line; longer cells wrap.

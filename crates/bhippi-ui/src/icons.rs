@@ -199,6 +199,10 @@ pub enum Icon {
     Undo,
     /// Redo: an arrow turning forward.
     Redo,
+    /// Scissors: cut the chosen text.
+    Scissors,
+    /// A clipboard: paste.
+    Clipboard,
     /// Boxes in even columns: arrange nodes.
     Arrange,
     /// Scattered dots: points on a surface.
@@ -399,7 +403,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 247] = [
+    pub const ALL: [Self; 249] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -539,6 +543,8 @@ impl Icon {
         Self::Nodes,
         Self::Undo,
         Self::Redo,
+        Self::Scissors,
+        Self::Clipboard,
         Self::Arrange,
         Self::Scatter,
         Self::Eraser,
@@ -861,6 +867,8 @@ impl Icon {
             Self::Nodes => "nodes",
             Self::Undo => "undo",
             Self::Redo => "redo",
+            Self::Scissors => "scissors",
+            Self::Clipboard => "clipboard",
             Self::Arrange => "arrange",
             Self::Scatter => "scatter",
             Self::Eraser => "eraser",
@@ -1458,6 +1466,12 @@ impl Icon {
             Self::Undo => r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>"#,
             Self::Redo => {
                 r#"<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>"#
+            }
+            Self::Scissors => {
+                r#"<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9"/><path d="M14.5 14.5 20 20"/><path d="M8.1 8.1 12 12"/>"#
+            }
+            Self::Clipboard => {
+                r#"<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>"#
             }
             Self::Arrange => {
                 r#"<rect x="3" y="4" width="7" height="5" rx="1"/><rect x="3" y="15" width="7" height="5" rx="1"/><rect x="14" y="4" width="7" height="5" rx="1"/><rect x="14" y="15" width="7" height="5" rx="1"/>"#

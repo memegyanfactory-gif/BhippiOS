@@ -28,6 +28,10 @@ pub const PLAN_TASKS_KEY: &str = bhippi_core::PLAN_TASKS_SETTING;
 pub const QA_PASSES_KEY: &str = "chats.qa_passes";
 /// Settings › Projects › "Run QA passes automatically after big tasks": "on" or "off" (default).
 pub const AUTO_QA_KEY: &str = "chats.auto_qa";
+/// Settings › General › Spelling: "on" (the default) or "off".
+pub const SPELL_CHECK_KEY: &str = "ui.spell_check";
+/// Settings › General › Autocorrect: "on" (the default) or "off".
+pub const AUTOCORRECT_KEY: &str = "ui.autocorrect";
 pub const BYPASS_ALLOWED_KEY: &str = bhippi_core::BYPASS_ALLOWED_SETTING;
 pub const TERMINAL_SHELL_KEY: &str = "terminal.shell";
 pub const TERMINAL_FONT_KEY: &str = "terminal.font_size";
@@ -337,6 +341,8 @@ pub fn ui_prefs_from(store: &SharedStore) -> UiPrefs {
         accent: Accent::parse(get(store, ACCENT_KEY).as_deref()),
         qa_passes: qa_passes(get(store, QA_PASSES_KEY).as_deref()),
         auto_qa: get(store, AUTO_QA_KEY).as_deref() == Some("on"),
+        spell_check: get(store, SPELL_CHECK_KEY).as_deref() != Some("off"),
+        autocorrect: get(store, AUTOCORRECT_KEY).as_deref() != Some("off"),
     }
 }
 
@@ -349,6 +355,13 @@ pub fn qa_passes(value: Option<&str>) -> u8 {
 
 /// Applies the theme and UI preferences to every window.
 pub fn apply_ui(store: &SharedStore, cx: &mut gpui::App) {
+    // The composer's menu changes spelling choices itself; keep them.
+    let saver = store.clone();
+    cx.set_global(bhippi_ui::theme::UiPrefsSaver(std::rc::Rc::new(move |p: UiPrefs, _| {
+        let on = |b: bool| if b { "on" } else { "off" };
+        let _ = set(&saver, SPELL_CHECK_KEY, on(p.spell_check));
+        let _ = set(&saver, AUTOCORRECT_KEY, on(p.autocorrect));
+    })));
     let pref = theme_pref(store);
     let mut theme = pref.theme();
     let mut file = None;

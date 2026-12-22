@@ -213,6 +213,8 @@ pub(super) struct TextElement {
     ghost_color: Hsla,
     selection_color: Hsla,
     cursor_color: Hsla,
+    /// The wavy line under misspelt words.
+    misspelt_color: Hsla,
 }
 
 impl TextElement {
@@ -224,6 +226,7 @@ impl TextElement {
             ghost_color: theme.text_muted.into(),
             selection_color: theme.selection.into(),
             cursor_color: theme.accent.into(),
+            misspelt_color: theme.danger.into(),
         }
     }
 
@@ -282,6 +285,33 @@ impl TextElement {
                     .into_iter()
                     .filter(|run| run.len > 0)
                     .collect()
+                }
+                // Misspelt words: a red wavy line.
+                _ if !is_placeholder && !masked => {
+                    let mut runs = Vec::new();
+                    let mut at = 0;
+                    for m in input.shown_mistakes() {
+                        if m.range.start < at || m.range.end > text.len() {
+                            continue;
+                        }
+                        if m.range.start > at {
+                            runs.push(TextRun { len: m.range.start - at, ..base.clone() });
+                        }
+                        runs.push(TextRun {
+                            len: m.range.end - m.range.start,
+                            underline: Some(UnderlineStyle {
+                                color: Some(self.misspelt_color),
+                                thickness: px(1.),
+                                wavy: true,
+                            }),
+                            ..base.clone()
+                        });
+                        at = m.range.end;
+                    }
+                    if at < text.len() || runs.is_empty() {
+                        runs.push(TextRun { len: text.len() - at, ..base });
+                    }
+                    runs
                 }
                 _ => vec![base],
             },
@@ -357,6 +387,7 @@ impl Element for TextElement {
             ghost_color: self.ghost_color,
             selection_color: self.selection_color,
             cursor_color: self.cursor_color,
+            misspelt_color: self.misspelt_color,
         };
         let layout_id =
             window.request_measured_layout(style, move |known, available, window, cx| {

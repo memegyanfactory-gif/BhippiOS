@@ -20,7 +20,7 @@ pub const MAX_ATTACHMENTS: usize = 20;
 
 /// Where pasted images are saved before they are sent.
 pub fn paste_dir() -> PathBuf {
-    std::env::temp_dir().join("bhippi-attachments")
+    bhippi_protocol::media_dir("attachments")
 }
 
 /// The file extension for a pasted image, when agents take that format.

@@ -2344,6 +2344,8 @@ fn a_chat_waiting_for_an_account_goes_on_with_another_provider() {
         needs_login: false,
     };
     store.add_account(new, DEFAULT_ACCOUNT_LABEL).unwrap();
+    // Moving on by itself is off, so the chat waits for the person's pick.
+    store.set_setting(crate::robust::FALLBACK_SETTING, crate::robust::FALLBACK_OFF).unwrap();
     let store: SharedStore = Arc::new(Mutex::new(store));
     let (core, updates) =
         Core::new(store.clone(), vec![Arc::new(claude), Arc::new(other)]).unwrap();

@@ -321,6 +321,8 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::General, "Chat text size", "ui.chat_text_size"),
         keyed(S::General, "Accent", "ui.accent"),
         keyed(S::General, "Send with", "ui.send_key"),
+        keyed(S::General, "Spelling", "ui.spell_check"),
+        keyed(S::General, "Autocorrect", "ui.autocorrect"),
         row(S::General, "Launch at sign-in"),
         keyed(S::General, "Minimize to the notification area", "tray.minimize"),
         keyed(S::General, "Keep running when closed", "tray.close"),
@@ -1445,6 +1447,42 @@ impl Shell {
                         ),
                     ),
                     setting_row(
+                        "Spelling",
+                        "Mark misspelt words in the chat box with a red wavy line. Right-click \
+                         one for fixes.",
+                        choices(
+                            "spell-check",
+                            [(true, "On".to_string()), (false, "Off".to_string())],
+                            ui.spell_check,
+                            cx,
+                            |this, on, cx| {
+                                this.save_setting(
+                                    crate::prefs::SPELL_CHECK_KEY,
+                                    if on { "on" } else { "off" },
+                                );
+                                crate::prefs::apply_ui(&this.store, cx);
+                            },
+                        ),
+                    ),
+                    setting_row(
+                        "Autocorrect",
+                        "Fix a common misspelling (teh → the) as soon as you type the next \
+                         space.",
+                        choices(
+                            "autocorrect",
+                            [(true, "On".to_string()), (false, "Off".to_string())],
+                            ui.autocorrect,
+                            cx,
+                            |this, on, cx| {
+                                this.save_setting(
+                                    crate::prefs::AUTOCORRECT_KEY,
+                                    if on { "on" } else { "off" },
+                                );
+                                crate::prefs::apply_ui(&this.store, cx);
+                            },
+                        ),
+                    ),
+                    setting_row(
                         "Launch animation",
                         "The card Bhippi opens with when it starts, drawn while the app loads behind it.",
                         choices(
@@ -2089,6 +2127,8 @@ mod tests {
         crate::prefs::PLAN_TASKS_KEY,
         crate::prefs::QA_PASSES_KEY,
         crate::prefs::AUTO_QA_KEY,
+        crate::prefs::SPELL_CHECK_KEY,
+        crate::prefs::AUTOCORRECT_KEY,
         crate::prefs::BYPASS_ALLOWED_KEY,
         crate::prefs::TERMINAL_SHELL_KEY,
         crate::prefs::TERMINAL_FONT_KEY,

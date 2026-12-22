@@ -6,10 +6,12 @@
 //!   backoff ([`backoff`]), up to [`RETRY_MAX_SETTING`] times. Each retry is a
 //!   quiet [`HarnessNotice::Retrying`] line; the error itself is shown only
 //!   when the retries are used up.
-//! - **Fallback** (H1.2): when every account of the chat's agent is used up
-//!   and [`FALLBACK_SETTING`] names other agents, the turn continues on the
-//!   first one that can run it, with a summary of the conversation. Off by
-//!   default; the first time it would have helped, one notice says it exists.
+//! - **Fallback** (H1.2): when every account of the chat's agent is used up,
+//!   the turn continues on the first other agent that can run it, with a
+//!   summary of the conversation. By default every other agent that is on
+//!   is tried (owner, 2026-12-22: a chat must never just stop at a limit);
+//!   [`FALLBACK_SETTING`] can name a list instead, or `off`. When it is off,
+//!   the first time it would have helped one notice says it exists.
 //! - **Watchdog** (H1.3): no event for [`WATCHDOG_SETTING`] seconds while no
 //!   known long tool runs → the session is probed (is its process still
 //!   there?), then the chat shows [`HarnessNotice::Stalled`] with Stop and
@@ -34,7 +36,9 @@ pub const WATCHDOG_SETTING: &str = "harness.watchdog_secs";
 /// The longest a turn may run, in seconds ("0" or unset: no limit).
 pub const TURN_LIMIT_SETTING: &str = "harness.turn_limit_secs";
 /// Agents to continue on when every account of a chat's agent is used up,
-/// in order, comma separated; each `agent` or `agent:model`. Empty: off.
+/// in order, comma separated; each `agent` or `agent:model`. Unset or
+/// [`FALLBACK_AUTO`]: every other agent that is on. Empty or [`FALLBACK_OFF`]:
+/// off.
 pub const FALLBACK_SETTING: &str = "harness.fallback_agents";
 /// Set once the "a fallback exists" notice was shown.
 pub const FALLBACK_ASKED_SETTING: &str = "harness.fallback_asked";
@@ -106,14 +110,44 @@ pub fn parse_fallbacks(raw: &str) -> Vec<Fallback> {
         .collect()
 }
 
-/// The fallback list the settings name (empty: fallback is off).
-pub fn fallbacks(store: &Store) -> Vec<Fallback> {
-    store
-        .get_setting(FALLBACK_SETTING)
-        .ok()
-        .flatten()
-        .map(|v| parse_fallbacks(&v))
-        .unwrap_or_default()
+/// [`FALLBACK_SETTING`] value: try every other agent that is on.
+pub const FALLBACK_AUTO: &str = "auto";
+/// [`FALLBACK_SETTING`] value: never move a chat to another agent.
+pub const FALLBACK_OFF: &str = "off";
+
+/// The agents preferred first when the fallback is automatic.
+const AUTO_ORDER: &[&str] = &["claude", "codex", "gemini"];
+
+/// The fallback list for a chat on `current`: what [`FALLBACK_SETTING`]
+/// names, or, when it is unset or `auto`, every agent of `agents` that is not
+/// `current` and not in `off` (Claude, Codex and Gemini first). Empty: off.
+pub fn fallbacks(store: &Store, current: &str, agents: &[String], off: &[String]) -> Vec<Fallback> {
+    let raw = store.get_setting(FALLBACK_SETTING).ok().flatten();
+    resolve_fallbacks(raw.as_deref(), current, agents, off)
+}
+
+/// [`fallbacks`] without the store.
+pub fn resolve_fallbacks(
+    raw: Option<&str>,
+    current: &str,
+    agents: &[String],
+    off: &[String],
+) -> Vec<Fallback> {
+    let usable = |id: &str| id != current && !off.iter().any(|o| o == id);
+    match raw.map(str::trim) {
+        Some(v) if v.is_empty() || v.eq_ignore_ascii_case(FALLBACK_OFF) => Vec::new(),
+        Some(v) if !v.eq_ignore_ascii_case(FALLBACK_AUTO) => {
+            parse_fallbacks(v).into_iter().filter(|f| f.agent_id != current).collect()
+        }
+        _ => {
+            let mut ids: Vec<&String> = agents.iter().filter(|a| usable(a)).collect();
+            ids.sort_by_key(|id| {
+                (AUTO_ORDER.iter().position(|p| p == id).unwrap_or(AUTO_ORDER.len()), id.as_str())
+            });
+            ids.dedup();
+            ids.into_iter().map(|id| Fallback { agent_id: id.clone(), model: None }).collect()
+        }
+    }
 }
 
 /// Whether an error a turn ended with may pass by itself if the turn is
@@ -387,6 +421,24 @@ mod tests {
             ]
         );
         assert!(parse_fallbacks("").is_empty());
+    }
+
+    #[test]
+    fn fallback_is_automatic_unless_turned_off() {
+        let agents: Vec<String> =
+            ["opencode", "gemini", "claude", "codex"].iter().map(|s| s.to_string()).collect();
+        let ids = |raw: Option<&str>, off: &[&str]| {
+            let off: Vec<String> = off.iter().map(|s| s.to_string()).collect();
+            resolve_fallbacks(raw, "claude", &agents, &off)
+                .into_iter()
+                .map(|f| f.agent_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None, &[]), ["codex", "gemini", "opencode"]);
+        assert_eq!(ids(Some("auto"), &["gemini"]), ["codex", "opencode"]);
+        assert!(ids(Some(""), &[]).is_empty());
+        assert!(ids(Some("off"), &[]).is_empty());
+        assert_eq!(ids(Some("gemini, claude"), &[]), ["gemini"]);
     }
 
     #[test]

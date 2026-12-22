@@ -86,6 +86,11 @@ pub struct SubChatRequest {
     pub workspace: SubChatWorkspace,
     /// Started by the parent's agent (its results go back to it), not the user.
     pub by_agent: bool,
+    /// The account (id) of the chat's agent to start on; `None` lets the
+    /// account rotation choose. The user's pick is pinned; an agent's pick
+    /// is only where it starts, so the chat still moves on when that
+    /// account runs out mid-task.
+    pub account_id: Option<String>,
 }
 
 /// What [`ChatHub::wait_for`] saw.
@@ -696,6 +701,14 @@ impl ChatHub {
         let branch = (request.workspace == SubChatWorkspace::Worktree)
             .then(|| chat.branch.clone())
             .flatten();
+        if let Some(account) = request.account_id.as_deref() {
+            let store = lock(&self.inner.store);
+            let _ = if request.by_agent {
+                store.set_chat_account(&chat.id, Some(account))
+            } else {
+                store.pin_chat_account(&chat.id, Some(account))
+            };
+        }
         let text = child_brief(&parent.planet_name, request.by_agent, brief, branch.as_deref());
         self.send(&chat.id, &text)?;
         Ok(chat)

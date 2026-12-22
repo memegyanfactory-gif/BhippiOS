@@ -312,6 +312,7 @@ fn pump(ops: &dyn ChatOps, me: &str, run: &mut Run) {
                         effort: None,
                         mode: None,
                         workspace: SubChatWorkspace::Shared,
+                        account: None,
                     },
                 )
                 .map(|chat| {

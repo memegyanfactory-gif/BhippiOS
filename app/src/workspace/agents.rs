@@ -1,6 +1,7 @@
 //! What the app knows about each agent beyond detection: its models and
 //! whether a newer CLI is out. Filled in the background after detection and
-//! refreshed every few hours; updating a CLI is only ever started by the user.
+//! refreshed every hour. A newer CLI is installed by itself (see
+//! [`auto_update_allowed`]); the user can also start it from Settings.
 
 use std::time::Duration;
 
@@ -187,7 +188,7 @@ pub fn detection_summary(agents: &[bhippi_core::AgentInfo]) -> String {
 }
 
 /// How often installed CLIs are checked for a newer version.
-pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// Per-agent knowledge that arrives after detection.
 #[derive(Debug, Clone, Default)]
@@ -195,8 +196,26 @@ pub struct AgentExtras {
     /// `None` until the CLI has answered.
     pub models: Option<Result<Vec<ModelInfo>, String>>,
     pub update: Option<UpdateStatus>,
-    /// An update the user started is running.
+    /// An update is running.
     pub updating: bool,
+    /// A version installing by itself failed for: not tried again by itself
+    /// (the user can still press Update).
+    pub auto_failed: Option<String>,
+}
+
+/// Whether a newer CLI (`latest`) is installed by itself now. Not while an
+/// update runs, not a version that already failed, and for a CLI that is
+/// not one native program not while its chats work (it would break them;
+/// the next check tries again).
+pub fn auto_update_allowed(
+    extras: &AgentExtras,
+    latest: &str,
+    one_program: bool,
+    working: usize,
+) -> bool {
+    !extras.updating
+        && extras.auto_failed.as_deref() != Some(latest)
+        && (one_program || working == 0)
 }
 
 impl AgentExtras {
@@ -326,6 +345,14 @@ impl Workspace {
         result: Result<Vec<ModelInfo>, String>,
         cx: &mut Context<Self>,
     ) {
+        // Kept for sub-chats' agent_options, which cannot ask the CLI.
+        if let Ok(models) = &result {
+            let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+            if let Ok(json) = serde_json::to_string(&ids) {
+                let key = format!("{}{id}", bhippi_mcp::chats::KNOWN_MODELS_PREFIX);
+                let _ = self.with_store(|s| s.set_setting(&key, &json));
+            }
+        }
         self.extras.entry(id).or_default().models = Some(result);
         // A list that failed because the program was missing (mid-update):
         // looked for again until it is back.
@@ -437,7 +464,20 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let status = task.await;
             this.update(cx, |this, cx| {
-                this.extras.entry(id).or_default().update = Some(status);
+                let latest = match &status {
+                    UpdateStatus::Available { latest } => Some(latest.clone()),
+                    _ => None,
+                };
+                this.extras.entry(id.clone()).or_default().update = Some(status);
+                if let Some(latest) = latest {
+                    let one_program = cli_source(&id).is_some_and(|s| s.runs_as_one_program);
+                    let working = this.working_chats(&id);
+                    let extras = this.extras.get(&id).cloned().unwrap_or_default();
+                    if auto_update_allowed(&extras, &latest, one_program, working) {
+                        crate::diagnostics::log(&format!("installing {id} {latest} by itself"));
+                        this.start_cli_update(&id, true, cx);
+                    }
+                }
                 this.push_composer_state(cx);
                 cx.notify();
             })
@@ -503,42 +543,67 @@ impl Workspace {
         resolve_cli_program(agent_id, chosen.as_deref(), detected.as_deref())
     }
 
-    /// Updates a CLI through npm in the background, then detects agents again.
-    fn update_agent_cli(&mut self, agent_id: &str, cx: &mut Context<Self>) {
-        let id = agent_id.to_string();
-        // npm cannot replace a program that is running: updating under a
-        // working chat leaves the CLI half-installed (and every chat on it
-        // broken). So it waits for the turns to end, and the idle sessions
-        // are closed first (each resumes with its chat's next message).
-        let mine: Vec<&bhippi_protocol::Chat> =
-            self.chats.iter().filter(|c| c.agent_id == id).collect();
-        let working = mine
+    /// How many of an agent's chats are working (running, queued or waiting).
+    fn working_chats(&self, agent_id: &str) -> usize {
+        self.chats
             .iter()
             .filter(|c| {
-                matches!(
-                    c.status,
-                    bhippi_protocol::ChatStatus::Running
-                        | bhippi_protocol::ChatStatus::Queued
-                        | bhippi_protocol::ChatStatus::Waiting
-                )
+                c.agent_id == agent_id
+                    && matches!(
+                        c.status,
+                        bhippi_protocol::ChatStatus::Running
+                            | bhippi_protocol::ChatStatus::Queued
+                            | bhippi_protocol::ChatStatus::Waiting
+                    )
             })
-            .count();
-        if working > 0 {
-            let name = self.agent_name(&id);
-            self.error = Some(update_blocked_message(&name, working).into());
-            cx.notify();
+            .count()
+    }
+
+    /// Updates a CLI the user asked to update.
+    fn update_agent_cli(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        self.start_cli_update(agent_id, false, cx);
+    }
+
+    /// Updates a CLI through npm in the background, then detects agents
+    /// again and reloads its models (a new CLI often brings new ones).
+    /// `auto`: started by itself, so a failure is remembered (not retried in
+    /// a loop) and shown quietly.
+    fn start_cli_update(&mut self, agent_id: &str, auto: bool, cx: &mut Context<Self>) {
+        let id = agent_id.to_string();
+        if self.extras.get(&id).is_some_and(|e| e.updating) {
             return;
         }
-        for chat in mine {
-            self.core.close_chat(&chat.id);
+        let one_program = cli_source(&id).is_some_and(|s| s.runs_as_one_program);
+        // A CLI that is one native program is moved aside and keeps running
+        // (see `update_with_npm`), so its chats go on untouched and new
+        // sessions start the new version. Any other CLI reads its files as
+        // it runs: updating under a working chat would break it, so that
+        // waits for the turns to end and the idle sessions are closed first
+        // (each resumes with its chat's next message).
+        let mut grace = Duration::ZERO;
+        if !one_program {
+            let working = self.working_chats(&id);
+            if working > 0 {
+                if !auto {
+                    let name = self.agent_name(&id);
+                    self.error = Some(update_blocked_message(&name, working).into());
+                    cx.notify();
+                }
+                return;
+            }
+            for chat in self.chats.iter().filter(|c| c.agent_id == id) {
+                self.core.close_chat(&chat.id);
+            }
+            grace = SESSIONS_EXIT_GRACE;
         }
         self.extras.entry(id.clone()).or_default().updating = true;
         self.push_composer_state(cx);
+        cx.notify();
         let task = cx.background_spawn({
             let id = id.clone();
             async move {
                 // The closed sessions' programs need a moment to exit.
-                std::thread::sleep(SESSIONS_EXIT_GRACE);
+                std::thread::sleep(grace);
                 update_with_npm(&id)
             }
         });
@@ -549,10 +614,19 @@ impl Workspace {
                 extras.updating = false;
                 match result {
                     Ok(()) => {
+                        crate::diagnostics::log(&format!("{id} updated"));
                         extras.update = None;
+                        extras.auto_failed = None;
                         this.redetect_agents(cx);
+                        this.refresh_agent_models(&id, cx);
                     }
                     Err(message) => {
+                        crate::diagnostics::log(&format!(
+                            "updating {id} failed (auto: {auto}): {message}"
+                        ));
+                        if auto {
+                            extras.auto_failed = extras.update_available().map(str::to_string);
+                        }
                         this.error = Some(format!("Updating {id} failed: {message}").into());
                     }
                 }
@@ -582,6 +656,19 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
+
+    #[test]
+    fn a_newer_cli_installs_by_itself_only_when_safe() {
+        let idle = AgentExtras::default();
+        assert!(auto_update_allowed(&idle, "2.1.354", true, 3), "native: chats keep going");
+        assert!(auto_update_allowed(&idle, "2.1.354", false, 0));
+        assert!(!auto_update_allowed(&idle, "2.1.354", false, 1), "would break a working chat");
+        let busy = AgentExtras { updating: true, ..AgentExtras::default() };
+        assert!(!auto_update_allowed(&busy, "2.1.354", true, 0));
+        let failed = AgentExtras { auto_failed: Some("2.1.354".into()), ..AgentExtras::default() };
+        assert!(!auto_update_allowed(&failed, "2.1.354", true, 0), "not retried in a loop");
+        assert!(auto_update_allowed(&failed, "2.1.355", true, 0), "a newer one is tried");
+    }
 
     #[test]
     fn a_cli_missing_for_a_moment_stays_installed() {
