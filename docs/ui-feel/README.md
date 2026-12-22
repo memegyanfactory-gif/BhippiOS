@@ -2,7 +2,7 @@
 
 Written 2026-12-22 for v0.1.42 planning. Suggestions only: no app code was changed. The owner picks a direction before any UI work starts.
 
-**Open [`index.html`](index.html) first.** It shows three directions on six screens (1, 2, 6 and 12 chats, Home, and a chat with tools), with a slider that compares each one with the app today. The same pictures are in [`img/`](img/).
+**Open [`index.html`](index.html) first.** It opens on the owner's mix, a small working prototype, and also shows three directions on six screens (1, 2, 6 and 12 chats, Home, and a chat with tools), with a slider that compares each one with the app today. The same pictures are in [`img/`](img/).
 
 Goal, in the owner's words: "very nice and very home-like", dark, "something new", "not cluttered, clean", "very relaxing to use".
 
@@ -10,7 +10,26 @@ Goal, in the owner's words: "very nice and very home-like", dark, "something new
 
 - The app is tidy, but it shows almost everything it can do, all the time. A single chat has about 60 things to press on screen ([today-chat](img/today-chat.png)). The Hearth mockup of the same chat has 26.
 - The greys have no warmth at all, by design (`docs/design-reference.md`: "no warm tint"). Pure grey with bright blue and red reads as a machine.
-- **Recommendation: Hearth.** Everything stays where it is, the colours turn warm, and the buttons step back until wanted. Its first step is small and can ship alone.
+- **Recommendation: the owner's mix** (next section). It started from Hearth, my first pick, and replaces it.
+
+## The owner's mix
+
+What the owner asked for on 2026-12-22 after seeing the three directions: Lantern's floating side bar, Hearth's 12-chat grid, chat counts and a tree per project, proper chat actions, provider and account switching, the Orchestrator speaking, and **today's blackish gray instead of warm brown**.
+
+| Part | What it does in the mockup | Picture |
+|---|---|---|
+| Floating bar | One icon per project with its number of chats. Green is working, amber needs you | [mix-twelve](img/mix-twelve.png) |
+| Project tree | Click a project: its chats on a git line, helpers branching off. It floats, or stays open when pinned | [mix-tree](img/mix-tree.png), [mix-tree-pinned](img/mix-tree-pinned.png) |
+| Chat actions | Stop, rename, keep on top, switch provider, new sub-chat, hand off, archive, remove worktree, delete | [mix-chat-menu](img/mix-chat-menu.png) |
+| Archive and delete | Archive can be undone, and archived chats sit at the foot of the tree. Delete asks first and warns about changes that were never committed | [mix-archived](img/mix-archived.png), [mix-delete](img/mix-delete.png) |
+| Providers | Claude Code, Codex, Antigravity, Gemini CLI, OpenCode, Kimi Code, Grok Build and Open Models in one list, with accounts, limits, models and effort | [mix-providers](img/mix-providers.png), [mix-switch-provider](img/mix-switch-provider.png) |
+| Orchestrator | Drops from the top: ready, listening, thinking, speaking, working, needs you. The orb uses the same motion as `app/src/shell/orb.rs`; words light up as they are said, and so does the chat being named | [speaking](img/mix-orchestrator-speaking.png), [listening](img/mix-orchestrator-listening.png), [working](img/mix-orchestrator-working.png), [asking](img/mix-orchestrator-asking.png), [ready](img/mix-orchestrator-ready.png) |
+
+New compared with the app: the bar and tree layout, "Keep on top", "Stop" and "Rename" in the chat menu, answering a question on the tile, the provider logo on each tile, and a chat lighting up when it is named. The rest exists today and gets a new look.
+
+Made up in the mockup: account names, plans, limits, chats and spoken words. Provider names come from the code. Model names are examples, not a current list. There is no real sound, and sign-in, settings and icon pages are not drawn.
+
+In the real app the Orchestrator hangs from the top of the screen, not of the window. In the mockup it covers the top of the grid while open.
 
 ## What feels cluttered, cold or tiring today
 
@@ -41,7 +60,7 @@ Worth keeping: the pixel project icons (the warmest thing in the app), the logo,
 
 **Moss: a quiet garden that tells you only what matters.** Green-grey, no boxes or lines. The sidebar lists what is waiting, working, finished and resting, instead of projects. Medium to large.
 
-They can be mixed. My favourite mix is Hearth with Moss's "Waiting for you" group at the top of the sidebar.
+They can be mixed; the owner's mix above takes its bar from Lantern and its grid from Hearth.
 
 | Departure from Nexa or an earlier rule | Hearth | Lantern | Moss |
 |---|---|---|---|
@@ -89,7 +108,7 @@ Hearth: page `#221E1B`, sidebar `#1B1815`, raised `#2C2723`, selected `#39322C`,
 
 **Shown only when needed.** Usage appears near a limit (I suggest from 70%). Branch, account and context sit behind the chat's "…" button. Version shows only when an update is ready.
 
-**Motion.** One slow breath (4 seconds) on the live dot, and nothing else moving at rest. Panels keep their 200 ms. The warm splash can fade into the same dark brown as Hearth's page.
+**Motion.** One slow breath (4 seconds) on the live dot, and nothing else moving at rest. Panels keep their 200 ms. The splash should fade into the page colour of the direction that is chosen; for the mix that is today's gray.
 
 **Home touches.** A greeting that follows the clock, your last three chats in plain words, and a scene that could change with the time of day. The pet could later be the cat on the sill.
 
@@ -101,7 +120,7 @@ Small is a change in one or two places, medium touches one area and its tests, l
 
 | | Change | Size | Notes |
 |---|---|---|---|
-| 1 | Warm evening palette, as a new theme beside Dark | Small | Colours live in one file and the app already has a theme picker. Some panels, mainly the editor, have colours of their own to tune after |
+| 1 | Warm evening palette, as an extra theme beside Dark (optional: the owner prefers today's gray) | Small | Colours live in one file and the app already has a theme picker. Some panels, mainly the editor, have colours of their own to tune after |
 | 2 | Red only when you must act | Small | Recovered failures go quiet; Stop becomes a calm button |
 | 3 | One-line chat header; usage hidden until it matters | Small | Usage stays in the Usage panel and behind "…". This changes ui-fixes U5.3, where the owner asked for the composer's ring to be always shown |
 | 4 | Fold the top bar into three pinned tools and "All tools" | Medium | See [hearth-all-tools](img/hearth-all-tools.png). Shortcuts stay |
@@ -109,11 +128,11 @@ Small is a change in one or two places, medium touches one area and its tests, l
 | 6 | One line per stretch of agent work | Medium | Opens to today's full steps |
 | 7 | A Home that greets you | Medium | Needs the final drawing |
 | 8 | Calmer many-chat view | Medium to large | One message box, other chats dimmed (text stays above the 4.5 contrast limit), "Needs you" easy to spot |
-| 9 | Calmer sidebar | Medium | Full names, resting chats folded |
+| 9 | Floating project bar with a tree | Medium to large | Chat counts on every project; click for the tree, pin it to keep it open |
 | 10 | Fewer rows in Settings | Medium | Glass rows only with Glass; device menus instead of button stacks |
-| 11 | Lantern's layout or Moss's sidebar | Large | Only if that direction is chosen |
+| 11 | Lantern's single page or Moss's news list | Large | Only if that direction is chosen |
 
-Items 1 to 3 together would make a good first step for v0.1.42. The doubled Session cards are a separate small fix.
+Items 2 and 3 together would make a good small first step, then 9 and 8 for the mix. The doubled Session cards are a separate small fix.
 
 ## How this was checked
 
