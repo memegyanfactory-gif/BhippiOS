@@ -17,6 +17,8 @@ mod records;
 mod relay;
 mod rewind;
 pub mod spoken;
+pub mod stopwatch;
+pub mod widgets;
 
 pub use adapter::*;
 pub use commands::*;

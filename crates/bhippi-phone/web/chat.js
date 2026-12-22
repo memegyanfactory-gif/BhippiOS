@@ -97,6 +97,8 @@ function itemHtml(it, view) {
         <div class="bar"><i class="${fill >= 1 ? "full" : ""}" data-fill="${(fill * 100).toFixed(1)}"></i></div>
         <ul class="task-list">${it.entries.map((e) => `<li class="${e.status}${added.has(e.text) ? " new" : ""}">${mark(e)}<span>${esc(e.text)}</span></li>`).join("")}</ul></div>`;
     }
+    case "widget":
+      return widgetHtml(it, view);
     case "error":
       return `<div class="err">${esc(it.text)}</div>`;
     default:

@@ -27,6 +27,7 @@ const JS: &str = "text/javascript; charset=utf-8";
 const APP: &str = concat!(
     include_str!("../web/app.js"),
     include_str!("../web/chat.js"),
+    include_str!("../web/widgets.js"),
     include_str!("../web/picker.js"),
     include_str!("../web/viewport.js"),
     include_str!("../web/talk.js"),
@@ -51,6 +52,7 @@ fn files() -> &'static Files {
             ("/index.html", HTML, include_bytes!("../web/index.html")),
             ("/app.js", JS, APP.as_bytes()),
             ("/app.css", "text/css; charset=utf-8", include_bytes!("../web/app.css")),
+            ("/widgets.css", "text/css; charset=utf-8", include_bytes!("../web/widgets.css")),
             ("/sw.js", JS, include_bytes!("../web/sw.js")),
             ("/pcm-worklet.js", JS, include_bytes!("../web/pcm-worklet.js")),
             (
@@ -137,7 +139,7 @@ mod tests {
         let html = String::from_utf8(get("/").unwrap().body.clone()).unwrap();
         let v = version();
         assert!(!html.contains("__VERSION__"));
-        for path in ["/app.js", "/app.css"] {
+        for path in ["/app.js", "/app.css", "/widgets.css"] {
             assert!(html.contains(&format!("{path}?v={v}")), "index.html links {path}");
         }
         for path in ["/manifest.webmanifest", "/icon-192.png"] {

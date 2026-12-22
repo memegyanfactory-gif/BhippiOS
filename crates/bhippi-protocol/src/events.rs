@@ -533,6 +533,17 @@ pub enum AgentEvent {
         ok: bool,
         checks: Vec<LandingItem>,
     },
+    /// Written by the core when a live widget is created or changed
+    /// (docs/chat-widgets-plan.md). The first one for an id places its card
+    /// in the transcript; later ones update that card in place.
+    Widget {
+        widget_id: String,
+        revision: i64,
+        widget: crate::widgets::Widget,
+        /// Host time of this snapshot, in ms since the Unix epoch, so a
+        /// client can count a running timer on from it.
+        at_ms: u64,
+    },
 }
 
 /// One check of a [`AgentEvent::LandingCheck`].
@@ -726,6 +737,7 @@ impl AgentEvent {
             Self::CommandsAvailable { .. } => "commands-available",
             Self::ConversationCleared => "conversation-cleared",
             Self::LandingCheck { .. } => "landing-check",
+            Self::Widget { .. } => "widget",
         }
     }
 }

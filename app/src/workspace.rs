@@ -2248,6 +2248,14 @@ impl Workspace {
                 self.run_chat_command(chat_id, *command, args, window, cx);
             }
             ChatViewEvent::ShowEarlier => self.show_earlier(chat_id, cx),
+            // A live widget card's button: applied once, for every client.
+            ChatViewEvent::Widget { widget_id, revision, command } => {
+                let result =
+                    self.hub().widget_command(chat_id, widget_id, command, Some(*revision));
+                if let (Err(why), Some(view)) = (result, self.chat_view(chat_id).cloned()) {
+                    view.update(cx, |view, cx| view.set_widget_error(widget_id, why, cx));
+                }
+            }
             // Rewind, edit, retry, fork and their previews: `message_actions`.
             ChatViewEvent::Rewind { .. }
             | ChatViewEvent::PreviewCode { .. }
@@ -2868,6 +2876,7 @@ pub fn parse_open_chats(saved: &str) -> (Vec<String>, Option<String>) {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         bhippi_ui::render_stats::count("workspace");
+        crate::pets::workspace_drawn();
         // A new error notice leaves by itself after a few seconds.
         if let Some((generation, stay)) = self.error_timer.track(self.error.as_ref()) {
             cx.spawn(async move |this, cx| {

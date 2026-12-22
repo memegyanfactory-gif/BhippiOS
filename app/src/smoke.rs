@@ -57,6 +57,9 @@
 //!   ImageMagick, made-up output, the Blender run opened),
 //!   `harness-notices` (a chat with the harness's retry and loop lines, a
 //!   cut-off turn's card and a running turn gone quiet; plan H1).
+//!   `chat-widgets` (live widget cards: a running swim timer with laps, a
+//!   sorted lap table and a checklist; docs/chat-widgets-plan.md),
+//!   `chat-widget-timer` (only the running swim timer turn).
 //!   `computer-stopped` (a chat with "Stopped: you moved the mouse" and
 //!   Allow again), `apps-approval` (the "Saturn wants to run Blender
 //!   headless" card; nobody waits on it), `apps-approval-send` (the card
@@ -560,6 +563,7 @@ pub fn run(
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
                     | "chat-apps-headless" | "computer-stopped" | "computer-allowed" | "chat-permissions"
                     | "harness-notices"
+                    | "chat-widgets" | "chat-widget-timer"
                     | "chat-image-generating" | "chat-images-generating"
                     | "composer-long" | "composer-long-split" | "question-long"
                     | "question-long-split" => {
@@ -568,6 +572,8 @@ pub fn run(
                             "chat-permissions" => bhippi_ui::ChatDemo::Permissions,
                             "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
                             "harness-notices" => bhippi_ui::ChatDemo::HarnessNotices,
+                            "chat-widgets" => bhippi_ui::ChatDemo::Widgets,
+                            "chat-widget-timer" => bhippi_ui::ChatDemo::WidgetTimer,
                             "computer-allowed" => bhippi_ui::ChatDemo::ComputerAllowed,
                             "chat-image-generating" => bhippi_ui::ChatDemo::ImageGenerating,
                             "chat-images-generating" => bhippi_ui::ChatDemo::ImagesGenerating,
@@ -635,6 +641,8 @@ pub fn run(
                                 | "chat-permissions"
                                 | "computer-stopped"
                                 | "harness-notices"
+                                | "chat-widgets"
+                                | "chat-widget-timer"
                                 | "computer-allowed"
                                 | "chat-image-generating"
                                 | "chat-images-generating"
@@ -2038,8 +2046,29 @@ async fn check(
         failures.push(format!("switching: {err}"));
     }
 
+    // Live widgets: the AI's tool starts a timer in a chat on screen, its
+    // card's Pause goes through the workspace, and both land in the store
+    // and the card (docs/chat-widgets-plan.md).
+    let widgets = widgets_check(window, cx).await;
+    if let Err(err) = &widgets {
+        failures.push(format!("widgets: {err}"));
+    }
+
+    // Toasts show Bhippi's logo: the id names a logo file that exists.
+    #[cfg(windows)]
+    let toast_logo = match crate::notify::toast_logo() {
+        Ok((icon, true)) if icon.ends_with(".png") => serde_json::json!(icon),
+        other => {
+            failures.push(format!("toast logo: {other:?}"));
+            serde_json::json!(format!("{other:?}"))
+        }
+    };
+    #[cfg(not(windows))]
+    let toast_logo = serde_json::Value::Null;
     let ok = failures.is_empty();
     let report = serde_json::json!({
+        "toastLogo": toast_logo,
+        "widgets": widgets.as_ref().map_or_else(|e| serde_json::json!(e), Clone::clone),
         "editorKeys": editor_keys.is_ok(),
         "switching": switching.is_ok(),
         "updates": updates,
@@ -2102,6 +2131,59 @@ fn send_pointer(_: WindowHandle<Shell>, _: gpui::Point<gpui::Pixels>, _: &mut As
 /// Tab and Shift+Tab with the message box focused go round the chats on
 /// screen; Ctrl+Space with the pointer over a panel gives it the window,
 /// whichever panel has the keyboard, and again brings the others back.
+async fn widgets_check(
+    window: WindowHandle<Shell>,
+    cx: &mut AsyncApp,
+) -> Result<serde_json::Value, String> {
+    use bhippi_protocol::widgets::{Widget, WidgetCommand};
+    let (hub, chat) =
+        ws(window, cx, |w, _, _| (w.hub(), w.open_chats().1)).map_err(|e| e.to_string())?;
+    let chat = chat.ok_or("no chat on screen")?;
+    // What `chat_timer start` does.
+    hub.widget_create(&chat, "smoke-timer", Widget::timer("Smoke"))?;
+    let started = hub.widget_command(&chat, "smoke-timer", &WidgetCommand::Start, None)?;
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    // The card's Pause, as a click emits it.
+    let revision = started["revision"].as_i64().unwrap_or(0);
+    ws(window, cx, |w, _, cx| {
+        if let Some(view) = w.chat_view(&chat).cloned() {
+            view.update(cx, |_, cx| {
+                cx.emit(bhippi_ui::ChatViewEvent::Widget {
+                    widget_id: "smoke-timer".into(),
+                    revision,
+                    command: WidgetCommand::Stop,
+                })
+            });
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let saved = hub.widget_read(&chat, "smoke-timer")?;
+    if saved["running"] != false || saved["revision"] != revision + 1 {
+        return Err(format!("Pause did not reach the store: {saved}"));
+    }
+    // A stale press (the old revision) is refused, not applied twice.
+    if hub.widget_command(&chat, "smoke-timer", &WidgetCommand::Start, Some(revision)).is_ok() {
+        return Err("a stale press was applied".into());
+    }
+    let shown = ws(window, cx, |w, _, cx| {
+        w.chat_view(&chat).map(|view| {
+            view.read(cx).transcript().items().iter().find_map(|item| match item {
+                bhippi_ui::transcript::TranscriptItem::Widget(card) if card.id == "smoke-timer" => {
+                    Some(card.revision)
+                }
+                _ => None,
+            })
+        })
+    })
+    .map_err(|e| e.to_string())?
+    .flatten();
+    if shown != Some(revision + 1) {
+        return Err(format!("the card shows revision {shown:?}, not {}", revision + 1));
+    }
+    Ok(serde_json::json!({ "revision": revision + 1, "paused": true, "card": true }))
+}
+
 async fn switching_check(window: WindowHandle<Shell>, cx: &mut AsyncApp) -> Result<(), String> {
     let look =
         |cx: &mut AsyncApp| ws(window, cx, |w, _, _| w.smoke_panels()).map_err(|e| e.to_string());

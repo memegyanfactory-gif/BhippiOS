@@ -49,6 +49,8 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 
 | Area | Windows | macOS |
 |---|---|---|
+| Live chat widgets: timer, table, checklist (docs/chat-widgets-plan.md, 2026-12-21) | Protocol, store, core and MCP tests, smoke `widgets_check`, desktop smoke screens and a phone-sized headless Chrome check passed | [unverified] Portable Rust, GPUI and the phone web app; check the timer's redraw and card clicks on Mac |
+| Smart pet: speech bubbles, message ledges, petting, learning (docs/pets-plan.md, 2026-12-21) | Pet engine tests (86), app pet tests, `pet_shots` frames | [unverified] The engine, speech and learning are portable Rust; keep-on-top and the overlay are Windows-only (the Mac overlay is not built) |
 | Harness H1 (retry, fallback, watchdog, loops, lenient MCP arguments, sign-in card, cut-off turns) | Core fake-agent tests passed 2026-12-18; chat cards seen in the `harness-notices` smoke screen | [unverified] Portable Rust and tokio timers only; run `cargo test -p bhippi-core --test robust_fake` on a Mac |
 | G4.1 Game pane selection, outlines and F framing | Renderer, player and coordinate tests passed. Smoke window inspected 2026-12-16 | [unverified] Check Metal R32Uint picking, Retina scaling and frame delivery |
 | G4.2 Game pane move, rotate and scale | Parent transforms, cancellation, save conflicts and shortcuts checked 2026-12-16 | [unverified] Check dragging, keyboard focus and scene replacement |
@@ -291,6 +293,8 @@ Measured accuracy goes to §12 and to the engine plan §20.
 package's `.exe`/`.dll`/`.node` aside before npm runs, on Windows only (a running program cannot
 be replaced there). macOS runs plain `npm install -g` [unverified].
 
+2026-12-21 live chat widgets: no platform code. `examples/widget_look.mjs` looks for Chrome or Edge at Windows and macOS paths.
+2026-12-21 smart pet: `keep_on_top` and the toast logo (`IconUri`) are Windows code behind `cfg(windows)`; speech, ledges, petting and `Bond` are portable.
 2026-12-21 phone reliability: no new platform APIs (crates/bhippi-phone and its web app only).
 
 2026-12-21 merge and audit: no new platform APIs. Opening a folder link starts `explorer.exe`
@@ -385,6 +389,8 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | Date | Change |
 |---|---|
 | 2026-12-22 | Provider Update works under working Claude chats (Windows move-aside), newer CLIs install by themselves hourly; no Mac-only code |
+| 2026-12-21 | Live chat widgets (timer, table, checklist) on desktop and phone; no new Windows-only code |
+| 2026-12-21 | Smart pet (speech, ledges, petting, learning, layout re-sync) and Windows toast logo; Windows-only parts behind `cfg(windows)` |
 | 2026-12-18 | Model editor follow-ups: sharp-edge shading, paint through the modifier stack, bridge twist, marking list beside the ring; no new Windows-only code |
 | 2026-12-18 | Harness H1: retries, fallback agent, turn watchdog, loop nudge, lenient MCP arguments, sign-in card, cut-off turns offered again; no new Windows-only code |
 | 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |

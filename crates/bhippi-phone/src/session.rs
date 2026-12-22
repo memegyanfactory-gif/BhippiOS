@@ -606,6 +606,21 @@ impl Session {
                 };
                 host.decide_plan(str_field(msg, "chat"), str_field(msg, "id"), decision);
             }
+            "widget" => {
+                let chat = str_field(msg, "chat");
+                let command = msg.get("command").cloned().map(serde_json::from_value);
+                let revision = msg.get("revision").and_then(Value::as_i64).unwrap_or(0);
+                let result = match command {
+                    Some(Ok(command)) => {
+                        host.widget(chat, str_field(msg, "id"), revision, &command)
+                    }
+                    _ => Err("That widget action is not known.".into()),
+                };
+                if let Err(why) = result {
+                    self.reply(json!({"t":"error","of":"widget","msg":why,"chat":chat,
+                        "id":str_field(msg, "id")}));
+                }
+            }
             "orch_open" => match host.orchestrator() {
                 Ok(id) => {
                     self.reply(json!({"t":"orch_chat","id":id}));

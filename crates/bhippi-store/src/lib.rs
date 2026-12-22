@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use bhippi_protocol::LimitsSnapshot;
 pub use bhippi_protocol::WorkspaceMode;
+use bhippi_protocol::widgets::Widget;
 pub use bhippi_protocol::{Account, AccountIdentity, AccountKind, SwitchStrategy};
 use bhippi_protocol::{
     AgentEvent, Chat, ChatStatus, ExhaustedReason, PermissionMode, Project, next_planet_name,
@@ -203,6 +204,17 @@ const MIGRATIONS: &[&str] = &[
     ) WITHOUT ROWID;
     CREATE INDEX turn_metrics_by_time ON turn_metrics(ended_at);
 ",
+    // Live chat widgets (docs/chat-widgets-plan.md): one versioned record
+    // per chat and widget id, a `bhippi_protocol::widgets::Widget` as JSON.
+    "CREATE TABLE chat_widgets (
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+        widget_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        state_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (chat_id, widget_id)
+    ) WITHOUT ROWID;",
 ];
 
 /// Where a sub-chat's latest finished turn stands for its parent's agent.
@@ -309,6 +321,68 @@ fn tool_report(event: &AgentEvent) -> Option<(Option<&str>, &str, bool)> {
 }
 
 impl Store {
+    /// The live widgets of `chat` (docs/chat-widgets-plan.md), oldest
+    /// first, with their revisions.
+    pub fn widgets(&self, chat: &str) -> Result<Vec<(String, i64, Widget)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT widget_id, revision, state_json FROM chat_widgets
+             WHERE chat_id=?1 ORDER BY created_at, widget_id",
+        )?;
+        let rows = stmt.query_map(params![chat], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, revision, json) = row?;
+            // A record this build cannot read is skipped, not fatal.
+            if let Ok(widget) = serde_json::from_str(&json) {
+                out.push((id, revision, widget));
+            }
+        }
+        Ok(out)
+    }
+
+    /// One widget of `chat` and its revision.
+    pub fn widget(&self, chat: &str, widget: &str) -> Result<Option<(i64, Widget)>> {
+        let row: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT revision, state_json FROM chat_widgets WHERE chat_id=?1 AND widget_id=?2",
+                params![chat, widget],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(revision, json)| Ok((revision, serde_json::from_str(&json)?))).transpose()
+    }
+
+    /// Saves `state` if the widget is still at `expected_revision` (0 to
+    /// create it); false when another change came first. The new revision
+    /// is `expected_revision + 1`.
+    pub fn save_widget(
+        &self,
+        chat: &str,
+        widget: &str,
+        expected_revision: i64,
+        state: &Widget,
+    ) -> Result<bool> {
+        let json = serde_json::to_string(state)?;
+        let changed = if expected_revision == 0 {
+            self.conn.execute(
+                "INSERT INTO chat_widgets (chat_id, widget_id, kind, revision, state_json, created_at)
+                 VALUES (?1, ?2, ?3, 1, ?4, ?5)
+                 ON CONFLICT(chat_id, widget_id) DO NOTHING",
+                params![chat, widget, state.kind(), json, now_millis()],
+            )?
+        } else {
+            self.conn.execute(
+                "UPDATE chat_widgets SET revision=revision+1, state_json=?3
+                 WHERE chat_id=?1 AND widget_id=?2 AND revision=?4",
+                params![chat, widget, json, expected_revision],
+            )?
+        };
+        Ok(changed == 1)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(Connection::open(path)?)
     }
@@ -2731,6 +2805,26 @@ mod tests {
         assert_eq!((chat.origin, chat.parent_chat_id.as_deref()), (ChatOrigin::User, None));
         assert_eq!(store.list_projects().unwrap().len(), 1);
         assert!(store.handoffs_for_chat("c").unwrap().is_empty());
+    }
+
+    #[test]
+    fn widget_edits_are_scoped_and_reject_stale_revisions() {
+        use bhippi_protocol::widgets::WidgetCommand;
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let mut timer = Widget::timer("Swim");
+        assert!(store.save_widget(&chat.id, "swim", 0, &timer).unwrap());
+        assert!(!store.save_widget(&chat.id, "swim", 0, &timer).unwrap(), "duplicate create");
+        timer.apply(&WidgetCommand::Start, 100).unwrap();
+        assert!(store.save_widget(&chat.id, "swim", 1, &timer).unwrap());
+        assert!(!store.save_widget(&chat.id, "swim", 1, &timer).unwrap(), "stale revision");
+        assert_eq!(store.widget(&chat.id, "swim").unwrap(), Some((2, timer.clone())));
+        assert!(store.widget("another", "swim").unwrap().is_none());
+        let list = store.widgets(&chat.id).unwrap();
+        assert_eq!(list, vec![("swim".to_string(), 2, timer)]);
+        // Deleting the chat deletes its widgets.
+        store.delete_chat(&chat.id).unwrap();
+        assert!(store.widgets(&chat.id).unwrap().is_empty());
     }
 
     #[test]

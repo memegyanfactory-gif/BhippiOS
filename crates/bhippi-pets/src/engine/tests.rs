@@ -842,3 +842,166 @@ fn every_shipped_pet_stays_inside_the_work_areas() {
         }
     }
 }
+
+#[test]
+fn it_says_things_in_a_bubble_inside_the_screen_then_stops() {
+    let mut e = engine();
+    e.say("Mars is done: fixed the login redirect and added a test.", 2.);
+    let (w, h) = e.speaking().expect("a bubble");
+    assert!(w > 50 && h > 15, "{w}×{h}");
+    let fx = e.fx_box().expect("the bubble is in the effects box");
+    assert!(fx.w >= w as f32 && fx.h >= h as f32, "{fx:?}");
+    assert_inside(&e);
+    // A still pet with a bubble does not redraw 30 times a second.
+    // The bubble alone never makes a still pet redraw sooner.
+    e.plan.clear();
+    e.set_state(State::Idle { until: e.time + 100. });
+    let speech = e.speech.take();
+    let still = e.next_change();
+    e.speech = speech;
+    assert!(e.next_change() >= still.min(1.6), "{} < {still}", e.next_change());
+    run(&mut e, 2.2);
+    assert!(e.speaking().is_none());
+    e.say("", 2.);
+    assert!(e.speaking().is_none(), "empty text says nothing");
+}
+
+#[test]
+fn a_finished_chat_gets_a_check_and_a_celebration() {
+    let mut e = engine();
+    e.set_chats(&[("a".into(), ChatState::Running)]);
+    e.queue.clear();
+    run(&mut e, 0.2);
+    e.plan.clear();
+    e.set_state(State::Idle { until: e.time + 100. });
+    e.set_chats(&[("a".into(), ChatState::Idle)]);
+    e.tick(0.01);
+    assert!(e.bubbles.iter().any(|b| b.glyph == Glyph::Check), "a check mark first");
+    let (_, seen) = run_until(&mut e, 3., |e| e.bubbles.iter().any(|b| b.glyph == Glyph::Sparkle));
+    assert!(seen.contains("air"), "it hops: {seen:?}");
+}
+
+#[test]
+fn idle_pets_tour_the_chat_messages() {
+    let mut panels = layout().panels;
+    for (i, y) in [250., 400., 550.].into_iter().enumerate() {
+        panels.push(panel(&format!("ledge:a:row{i}"), Rect::new(40., y, 400., 80.)));
+    }
+    let mut e = engine();
+    e.set_layout(Layout { panels, ..layout() });
+    let mut stood = std::collections::BTreeSet::new();
+    for _ in 0..(90. * 60.) as u32 {
+        e.tick(1. / 60.);
+        assert_inside(&e);
+        if let Some(g) = &e.body.ground
+            && g.starts_with(LEDGE_PREFIX)
+        {
+            stood.insert(g.clone());
+        }
+    }
+    assert!(stood.len() >= 2, "it hopped between messages: {stood:?}");
+}
+
+/// Settles it: nothing planned or queued, idle for a long while.
+fn settle(e: &mut Engine) {
+    run(e, 3.);
+    e.queue.clear();
+    e.plan.clear();
+    e.set_state(State::Idle { until: e.time + 1000. });
+}
+
+#[test]
+fn petting_varies_and_never_repeats_itself() {
+    let mut e = engine();
+    let mut seen = Vec::new();
+    for _ in 0..30 {
+        settle(&mut e);
+        e.react(Reaction::Click);
+        e.tick(0.01);
+        assert_inside(&e);
+        seen.push(e.last_pet_move().expect("a petting reaction"));
+        run(&mut e, 2.);
+    }
+    for pair in seen.windows(2) {
+        assert_ne!(pair[0], pair[1], "{seen:?}");
+    }
+    let kinds: std::collections::BTreeSet<_> = seen.iter().collect();
+    assert!(kinds.len() >= 8, "only {kinds:?}");
+    assert_eq!(e.bond().pats, 30);
+    assert!(e.take_bond().is_some());
+    assert!(e.take_bond().is_none(), "only changes are sent");
+}
+
+#[test]
+fn quick_pats_make_it_overjoyed_then_dizzy() {
+    let mut e = engine();
+    settle(&mut e);
+    for _ in 0..3 {
+        e.react(Reaction::Click);
+        e.time += 0.3;
+    }
+    // One reaction waits; the streak of three makes it overjoyed.
+    assert_eq!(e.queue.iter().filter(|r| **r == Reaction::Click).count(), 1);
+    e.tick(0.01);
+    assert!(e.bubbles.iter().any(|b| b.glyph == Glyph::Sparkle));
+    let (_, seen) = run_until(&mut e, 4., |_| false);
+    assert!(seen.contains("air"), "it flips: {seen:?}");
+    settle(&mut e);
+    for _ in 0..7 {
+        e.react(Reaction::Click);
+        e.time += 0.3;
+    }
+    e.tick(0.01);
+    assert!(e.bubbles.iter().any(|b| b.glyph == Glyph::Sweat), "dizzy");
+}
+
+#[test]
+fn it_learns_whether_tasks_earn_a_pat() {
+    let mut e = engine();
+    e.set_chats(&[("a".into(), ChatState::Running)]);
+    for round in 0..4 {
+        settle(&mut e);
+        e.set_chats(&[("a".into(), ChatState::Idle)]);
+        e.tick(0.01);
+        run(&mut e, 2.);
+        // The user pats it for the task: a proud check.
+        e.react(Reaction::Click);
+        run_until(&mut e, 3., |e| e.bubbles.iter().any(|b| b.glyph == Glyph::Check));
+        assert!(e.bubbles.iter().any(|b| b.glyph == Glyph::Check), "round {round}");
+        e.set_chats(&[("a".into(), ChatState::Running)]);
+    }
+    assert_eq!(e.bond().pats_after_done, 4);
+    assert!(e.bond().expects_pat());
+    // Now it waits for the pat after celebrating: it sits and looks up.
+    settle(&mut e);
+    e.set_chats(&[("a".into(), ChatState::Idle)]);
+    let (sat, _) = run_until(&mut e, 12., |e| e.state_name() == "sit");
+    assert!(sat, "it waits for a pat");
+
+    // A user who never pats after tasks gets a short celebration.
+    let mut e = engine();
+    e.set_bond(crate::Bond { dones: 6, ..Default::default() });
+    e.set_chats(&[("a".into(), ChatState::Running)]);
+    settle(&mut e);
+    e.set_chats(&[("a".into(), ChatState::Idle)]);
+    let (sparkled, _) =
+        run_until(&mut e, 3., |e| e.bubbles.iter().any(|b| b.glyph == Glyph::Sparkle));
+    assert!(!sparkled, "short celebration");
+    assert_eq!(e.bond().dones, 7);
+}
+
+#[test]
+fn a_reaction_clicked_again_is_liked_more() {
+    let mut e = engine();
+    settle(&mut e);
+    e.react(Reaction::Click);
+    e.tick(0.01);
+    let first = e.last_pet_move.expect("a move").0;
+    e.time += 2.;
+    e.react(Reaction::Click);
+    assert!(e.bond().liked[first] > 1.2, "{:?}", e.bond().liked);
+    // Playing counts too.
+    e.grab(e.body.pos);
+    e.release();
+    assert_eq!(e.bond().plays, 1);
+}

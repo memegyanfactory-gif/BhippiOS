@@ -191,6 +191,16 @@ pub enum Item {
     Note {
         text: String,
     },
+    /// A live widget card (docs/chat-widgets-plan.md). A running timer
+    /// counts on from `base_ms` at host time `at_ms`; taps send `widget`.
+    Widget {
+        id: String,
+        revision: i64,
+        widget: bhippi_protocol::widgets::Widget,
+        base_ms: u64,
+        at_ms: u64,
+        running: bool,
+    },
 }
 
 /// What a chat's screen says around its rows.
@@ -482,6 +492,25 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
                     format!("Check failed. {}", failed.join(" · "))
                 };
                 push(format!("x:{ix}"), Item::Note { text });
+            }
+            TranscriptItem::Widget(card) => {
+                let (base_ms, running) = match &card.widget {
+                    bhippi_protocol::widgets::Widget::Timer(t) => {
+                        (t.watch.elapsed_ms(card.at_ms), t.watch.running())
+                    }
+                    _ => (0, false),
+                };
+                push(
+                    format!("w:{}", card.id),
+                    Item::Widget {
+                        id: card.id.clone(),
+                        revision: card.revision,
+                        widget: card.widget.clone(),
+                        base_ms,
+                        at_ms: card.at_ms,
+                        running,
+                    },
+                );
             }
             TranscriptItem::Tool(_) | TranscriptItem::Thinking(_) => {}
         }

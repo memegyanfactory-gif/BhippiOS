@@ -801,10 +801,12 @@ impl ChatView {
             .children(queue)
             .child(
                 div()
+                    .relative()
                     .flex_none()
                     .w_full()
                     .max_w(px(COLUMN_WIDTH))
-                    .child(self.render_composer_box(theme, window, cx)),
+                    .child(self.render_composer_box(theme, window, cx))
+                    .child(crate::pet_marks::mark(cx.entity_id().as_u64(), "composer")),
             )
     }
 

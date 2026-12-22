@@ -542,6 +542,7 @@ function onMessage(m) {
       toast(m.msg, 3600);
       if (m.of === "send") delivery(m.chat,m.request,"rejected");
       if (m.of === "picker") picker.failed(m.chat);
+      if (m.of === "widget") widgetError(m);
       break;
     case "bye":
       if (m.forget) forget(m.reason);

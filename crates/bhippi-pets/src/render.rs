@@ -227,6 +227,10 @@ pub enum Glyph {
     Dust,
     Sparkle,
     Arrow,
+    /// Thinking: three dots.
+    Dots,
+    /// A task done: a check mark.
+    Check,
 }
 
 const OUTLINE: u32 = 0xFF19_1A24;
@@ -267,6 +271,10 @@ impl Glyph {
             Self::Dust => grid(&[".kk.", "kggk", "kggk", ".kk."]),
             Self::Sparkle => grid(&["..k..", ".kyk.", "kyyyk", ".kyk.", "..k.."]),
             Self::Arrow => grid(&["..k..", ".kyk.", "kyyyk", "kkykk", "..k..", "..k.."]),
+            Self::Dots => grid(&["kkk.kkk.kkk", "kwk.kwk.kwk", "kkk.kkk.kkk"]),
+            Self::Check => {
+                grid(&["......kk", ".....kgk", "kk..kgk.", "kgkkgk..", ".kggk...", "..kk...."])
+            }
         }
     }
 }

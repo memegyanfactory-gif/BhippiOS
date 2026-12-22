@@ -72,6 +72,17 @@ pub trait PhoneHost: Send + Sync {
     fn approve(&self, chat: &str, id: &str, decision: ApprovalDecision);
     fn answer(&self, chat: &str, id: &str, answers: Option<Vec<QuestionAnswer>>);
     fn decide_plan(&self, chat: &str, id: &str, decision: PlanDecision);
+    /// A tap on a live widget card: applies `command` if the widget is
+    /// still at `revision` (docs/chat-widgets-plan.md).
+    fn widget(
+        &self,
+        _chat: &str,
+        _id: &str,
+        _revision: i64,
+        _command: &bhippi_protocol::widgets::WidgetCommand,
+    ) -> Result<(), String> {
+        Err("Widgets are not available here.".into())
+    }
     /// The Orchestrator's current run (made like the bubble makes it).
     fn orchestrator(&self) -> Result<String, String>;
     fn status(&self, chat: &str) -> Option<ChatStatus>;
@@ -358,6 +369,16 @@ impl PhoneHost for CoreHost {
 
     fn decide_plan(&self, chat: &str, id: &str, decision: PlanDecision) {
         self.hub.decide_plan(chat, id.to_string(), decision);
+    }
+
+    fn widget(
+        &self,
+        chat: &str,
+        id: &str,
+        revision: i64,
+        command: &bhippi_protocol::widgets::WidgetCommand,
+    ) -> Result<(), String> {
+        self.hub.widget_command(chat, id, command, Some(revision)).map(drop)
     }
 
     fn orchestrator(&self) -> Result<String, String> {

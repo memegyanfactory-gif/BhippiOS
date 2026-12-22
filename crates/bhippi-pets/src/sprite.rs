@@ -28,6 +28,13 @@ impl Image {
         Ok(Self { w, h, px })
     }
 
+    /// Sets pixel (`x`, `y`) (premultiplied ARGB); outside does nothing.
+    pub fn set(&mut self, x: u32, y: u32, c: u32) {
+        if x < self.w && y < self.h {
+            self.px[(y * self.w + x) as usize] = c;
+        }
+    }
+
     pub fn get(&self, x: i32, y: i32) -> u32 {
         if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
             return 0;
