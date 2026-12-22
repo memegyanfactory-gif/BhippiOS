@@ -22,10 +22,16 @@ What the owner asked for on 2026-12-22 after seeing the three directions: Lanter
 | Project tree | Click a project: its chats on a git line, helpers branching off. It floats, or stays open when pinned | [mix-tree](img/mix-tree.png), [mix-tree-pinned](img/mix-tree-pinned.png) |
 | Chat actions | Stop, rename, keep on top, switch provider, new sub-chat, hand off, archive, remove worktree, delete | [mix-chat-menu](img/mix-chat-menu.png) |
 | Archive and delete | Archive can be undone, and archived chats sit at the foot of the tree. Delete asks first and warns about changes that were never committed | [mix-archived](img/mix-archived.png), [mix-delete](img/mix-delete.png) |
-| Providers | Claude Code, Codex, Antigravity, Gemini CLI, OpenCode, Kimi Code, Grok Build and Open Models in one list, with accounts, limits, models and effort | [mix-providers](img/mix-providers.png), [mix-switch-provider](img/mix-switch-provider.png) |
+| Providers | Claude Code, Codex, Antigravity, Gemini CLI, OpenCode, Kimi Code, Grok Build and Open Models in one compact panel. A circle shows what is left for each provider, account and model (amber at 20% or less). Picking a model switches at once | [mix-providers](img/mix-providers.png), [mix-switch-provider](img/mix-switch-provider.png), [mix-local-models](img/mix-local-models.png) |
+| Add account | On every provider: a name, then sign in or an API key where the provider takes one. Open Models adds another PC instead | [mix-add-account](img/mix-add-account.png) |
 | Orchestrator | Drops from the top: ready, listening, thinking, speaking, working, needs you. The orb uses the same motion as `app/src/shell/orb.rs`; words light up as they are said, and so does the chat being named | [speaking](img/mix-orchestrator-speaking.png), [listening](img/mix-orchestrator-listening.png), [working](img/mix-orchestrator-working.png), [asking](img/mix-orchestrator-asking.png), [ready](img/mix-orchestrator-ready.png) |
 
 New compared with the app: the bar and tree layout, "Keep on top", "Stop" and "Rename" in the chat menu, answering a question on the tile, the provider logo on each tile, and a chat lighting up when it is named. The rest exists today and gets a new look.
+
+**What the app can and cannot back up today** (read from `accounts.rs` and `limits.rs`):
+
+- Adding accounts works for Claude Code, Codex, Gemini CLI, Kimi Code and Grok Build (Grok by API key only; Gemini, Kimi and Grok are from their documentation, not tried live). Antigravity and OpenCode only support their own single sign-in, and Open Models only runs on this PC, so "Add account" there is new work and may depend on those tools.
+- The app has limits only when a provider reports them. Claude can report a separate weekly limit for some models; other models would show their account's circle. A provider that reports nothing shows no circle.
 
 Made up in the mockup: account names, plans, limits, chats and spoken words. Provider names come from the code. Model names are examples, not a current list. There is no real sound, and sign-in, settings and icon pages are not drawn.
 
