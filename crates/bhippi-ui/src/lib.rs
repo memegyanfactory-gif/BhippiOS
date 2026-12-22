@@ -69,6 +69,7 @@ pub use transcript::{Transcript, TranscriptItem};
 
 /// Registers the key bindings for every component in this crate.
 pub fn init(cx: &mut gpui::App) {
+    markdown::select::init(cx);
     bind_keys(cx, chat_view::STOP_KEY, chat_view::DICTATE_KEY);
 }
 

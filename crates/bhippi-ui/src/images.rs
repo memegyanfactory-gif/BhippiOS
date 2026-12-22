@@ -74,6 +74,8 @@ pub fn tool_images(
     }
     let mut found: Vec<PathBuf> = Vec::new();
     let add = |found: &mut Vec<PathBuf>, path: PathBuf| {
+        // An image from a since-deleted worktree shows its kept copy.
+        let path = bhippi_protocol::existing_or_kept(path);
         let key = path_key(&path.to_string_lossy());
         if !found.iter().any(|p| path_key(&p.to_string_lossy()) == key) {
             found.push(path);

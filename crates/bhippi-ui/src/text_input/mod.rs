@@ -526,6 +526,8 @@ impl TextInput {
             self.selection_reversed = !self.selection_reversed;
             self.selected_range = self.selected_range.end..self.selected_range.start;
         }
+        // Text selected here wins over text selected in a transcript.
+        crate::markdown::select::clear();
         self.after_move(cx);
     }
 
@@ -663,6 +665,7 @@ impl TextInput {
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
+        crate::markdown::select::clear();
         cx.notify();
     }
 
@@ -885,7 +888,7 @@ impl TextInput {
                 let label = fix.clone();
                 rows.push(Some((
                     format!("fix-{n}"),
-                    Some(Icon::Check),
+                    Some(Icon::Pencil),
                     label,
                     "",
                     Box::new(move |t, window, cx| t.replace_word(range.clone(), &fix, window, cx)),
@@ -934,7 +937,7 @@ impl TextInput {
         if !self.content.is_empty() {
             rows.push(Some((
                 "all".into(),
-                None,
+                Some(Icon::Marquee),
                 "Select all".into(),
                 "Ctrl+A",
                 Box::new(|t, w, cx| t.select_all(&SelectAll, w, cx)),

@@ -554,6 +554,11 @@ pub fn remove_chat_worktree(
             }
         }
     }
+    // The transcript may show images from this folder: keep copies so the
+    // previews still work once it is gone.
+    if path.exists() {
+        bhippi_protocol::keep_worktree_images(&path);
+    }
     bhippi_git::force_remove_worktree(&repo, &path)?;
     lock(store).clear_chat_worktree(chat_id)?;
     Ok(RemoveOutcome::default())

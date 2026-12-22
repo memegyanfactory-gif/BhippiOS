@@ -611,6 +611,7 @@ fn local(p: &Path) -> bool {
 pub(super) struct Gallery(Vec<(PathBuf, String)>);
 impl Gallery {
     fn add(&mut self, p: PathBuf, hint: String) {
+        let p = if local(&p) { bhippi_protocol::existing_or_kept(p) } else { p };
         if local(&p)
             && (video(&p) || bhippi_protocol::is_picture_path(&p))
             && !self.0.iter().any(|(a, _)| a == &p)

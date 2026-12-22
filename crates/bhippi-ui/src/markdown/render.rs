@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, Bounds, ClipboardItem, DispatchPhase, Div, Font, FontStyle, FontWeight, Hsla,
     InteractiveText, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextRun,
-    TextSystem, UnderlineStyle, canvas, div, fill, point, prelude::*, px, relative, size,
+    TextSystem, UnderlineStyle, Window, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::page::Piece;
@@ -58,7 +58,7 @@ pub fn render_markdown<'a>(
     blocks: impl IntoIterator<Item = &'a Block>,
     style: &MarkdownStyle,
 ) -> Div {
-    let ctx = Ctx { style, color: style.theme.text.into(), weight: style.font.weight };
+    let ctx = Ctx { root: id, style, color: style.theme.text.into(), weight: style.font.weight };
     container(style).gap(px(BLOCK_GAP)).children(
         blocks.into_iter().enumerate().map(|(ix, block)| ctx.block(&format!("{id}-{ix}"), block)),
     )
@@ -74,7 +74,7 @@ pub const BLOCK_GAP: f32 = 12.;
 /// [`render_markdown`] (callers add the [`BLOCK_GAP`] above it). Long
 /// messages are shown block by block so only the visible blocks are laid out.
 pub fn render_markdown_block(id: &str, ix: usize, block: &Block, style: &MarkdownStyle) -> Div {
-    let ctx = Ctx { style, color: style.theme.text.into(), weight: style.font.weight };
+    let ctx = Ctx { root: id, style, color: style.theme.text.into(), weight: style.font.weight };
     container(style).child(ctx.block(&format!("{id}-{ix}"), block))
 }
 
@@ -86,7 +86,7 @@ pub(super) fn render_piece(
     blocks: &[Block],
     style: &MarkdownStyle,
 ) -> Div {
-    let ctx = Ctx { style, color: style.theme.text.into(), weight: style.font.weight };
+    let ctx = Ctx { root: id, style, color: style.theme.text.into(), weight: style.font.weight };
     let ix = piece.block();
     let Some(block) = blocks.get(ix) else { return div() };
     let id = format!("{id}-{ix}");
@@ -108,7 +108,8 @@ pub(super) fn render_piece(
 }
 
 pub(crate) fn rich_line(id: &str, text: &RichText, style: &MarkdownStyle) -> AnyElement {
-    Ctx { style, color: style.theme.text.into(), weight: style.font.weight }.rich(id, text)
+    Ctx { root: id, style, color: style.theme.text.into(), weight: style.font.weight }
+        .rich(id, text)
 }
 
 fn container(style: &MarkdownStyle) -> Div {
@@ -125,6 +126,8 @@ fn container(style: &MarkdownStyle) -> Div {
 
 #[derive(Clone, Copy)]
 struct Ctx<'a> {
+    /// The id of the message; a selection can span its pieces.
+    root: &'a str,
     style: &'a MarkdownStyle,
     color: Hsla,
     weight: FontWeight,
@@ -574,7 +577,7 @@ impl Ctx<'_> {
     fn rich(&self, id: &str, text: &RichText) -> AnyElement {
         let text_id = SharedString::from(format!("{id}-text"));
         let mut runs = self.runs(text);
-        if let Some(range) = super::select::range_of(&text_id, &text.text) {
+        if let Some(range) = super::select::range_of(self.root, &text_id, &text.text) {
             runs = highlight(runs, range, self.theme().selection.into());
         }
         let styled = StyledText::new(text.text.clone()).with_runs(runs);
@@ -582,10 +585,11 @@ impl Ctx<'_> {
         let content = SharedString::from(text.text.clone());
         let listen_layout = layout.clone();
         let listen_id = text_id.clone();
+        let root = SharedString::from(self.root.to_string());
         let listener = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                super::select::listen(listen_id, content, listen_layout, bounds, window);
+                super::select::listen(root, listen_id, content, listen_layout, bounds, window);
             },
         )
         .absolute()
@@ -593,19 +597,43 @@ impl Ctx<'_> {
         .left_0()
         .size_full();
         let wrap = div().relative().min_w_0().cursor_text();
-        if text.links.is_empty() {
-            return wrap.child(styled).child(listener).into_any_element();
-        }
-        let ranges = text.links.iter().map(|link| link.range.clone()).collect();
-        let urls: Vec<String> = text.links.iter().map(|link| link.url.clone()).collect();
-        let local = self.style.on_local_link.clone();
-        let context = local.clone();
+        let menu = self.text_menu(&text_id);
+        let menu_root = SharedString::from(self.root.to_string());
+        let menu_text = content_for_menu(text);
+        let menu_id = text_id.clone();
+        let menu_layout = layout.clone();
+        let on_local = self.style.on_local_link.clone();
         let files: Vec<_> = text
             .links
             .iter()
             .filter(|link| is_local_link(&link.url))
             .map(|link| (link.range.clone(), link.url.clone()))
             .collect();
+        // A right-click on a file link opens the file menu; elsewhere it
+        // opens Copy / Select all for the chat text.
+        let on_right = move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+            let ix = match menu_layout.index_for_position(event.position) {
+                Ok(ix) | Err(ix) => ix,
+            };
+            if let Some(open) = &on_local
+                && let Ok(exact) = menu_layout.index_for_position(event.position)
+                && let Some((_, url)) = files.iter().find(|(range, _)| range.contains(&exact))
+            {
+                cx.stop_propagation();
+                open(url.clone(), Some(event.position), cx);
+                return;
+            }
+            cx.stop_propagation();
+            super::select::open_menu(&menu_root, &menu_id, &menu_text, ix, event.position);
+            window.refresh();
+        };
+        let wrap = wrap.on_mouse_down(MouseButton::Right, on_right).children(menu);
+        if text.links.is_empty() {
+            return wrap.child(styled).child(listener).into_any_element();
+        }
+        let ranges = text.links.iter().map(|link| link.range.clone()).collect();
+        let urls: Vec<String> = text.links.iter().map(|link| link.url.clone()).collect();
+        let local = self.style.on_local_link.clone();
         let interactive =
             InteractiveText::new(text_id, styled).on_click(ranges, move |ix, _, cx: &mut App| {
                 // A drag that selected text is not a click on the link.
@@ -622,19 +650,55 @@ impl Ctx<'_> {
                     }
                 }
             });
-        let wrap = wrap.child(interactive).child(listener);
-        let Some(context) = context.filter(|_| !files.is_empty()) else {
-            return wrap.into_any_element();
-        };
-        wrap.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-            if let Ok(index) = layout.index_for_position(event.position)
-                && let Some((_, url)) = files.iter().find(|(range, _)| range.contains(&index))
-            {
-                cx.stop_propagation();
-                context(url.clone(), Some(event.position), cx);
-            }
-        })
-        .into_any_element()
+        wrap.child(interactive).child(listener).into_any_element()
+    }
+
+    /// The Copy / Select all menu of the text piece `id`, when it is open.
+    fn text_menu(&self, id: &SharedString) -> Option<AnyElement> {
+        let at = super::select::menu_at(id)?;
+        let theme = self.theme();
+        let root = self.root.to_string();
+        let menu = crate::kit::popover("markdown-text-menu", theme)
+            .min_w(px(180.))
+            .child(
+                crate::kit::menu_row(
+                    "markdown-text-menu-copy",
+                    Some(crate::icons::Icon::Copy),
+                    "Copy",
+                    Some(copy_keys()),
+                    false,
+                    theme,
+                )
+                .on_click(|_, window, cx| {
+                    super::select::copy(cx);
+                    super::select::close_menu();
+                    window.refresh();
+                }),
+            )
+            .child(
+                crate::kit::menu_row(
+                    "markdown-text-menu-all",
+                    Some(crate::icons::Icon::Marquee),
+                    "Select all",
+                    None,
+                    false,
+                    theme,
+                )
+                .on_click(move |_, window, _| {
+                    super::select::select_all(&root);
+                    super::select::close_menu();
+                    window.refresh();
+                }),
+            )
+            // A press on the menu must not reach the text under it: that
+            // would drop the selection before Copy runs.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(|_, window, _| {
+                super::select::close_menu();
+                window.refresh();
+            });
+        let place = gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu);
+        Some(gpui::deferred(place).with_priority(2).into_any_element())
     }
 
     fn runs(&self, text: &RichText) -> Vec<TextRun> {
@@ -971,6 +1035,16 @@ fn task_box(checked: bool, theme: &Theme) -> impl IntoElement {
         .when(checked, |b| b.bg(theme.accent).border_color(theme.accent).text_color(theme.bg))
         .when(!checked, |b| b.border_color(theme.text_faint))
         .when(checked, |b| b.child("✓"))
+}
+
+/// The text of a piece, shared cheaply with its handlers.
+fn content_for_menu(text: &RichText) -> SharedString {
+    SharedString::from(text.text.clone())
+}
+
+/// The copy shortcut as this platform writes it.
+fn copy_keys() -> SharedString {
+    if cfg!(target_os = "macos") { "Cmd+C".into() } else { "Ctrl+C".into() }
 }
 
 #[cfg(test)]
