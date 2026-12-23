@@ -21,32 +21,6 @@ pub struct FrameStat {
     pub sys_ms: f32,
 }
 
-/// The finale's clock. Frames are drawn once per composition (the overlay
-/// waits on the compositor), so each frame shows the moment it will be on
-/// screen: the elapsed time snapped to the refresh grid. A frame that
-/// wakes a little early or late still shows its own refresh's moment, a
-/// frame that misses a refresh shows the later one (motion never slows
-/// down with a late frame), and time never runs backwards.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FrameClock {
-    interval: f32,
-    last: u32,
-}
-
-impl FrameClock {
-    /// A clock for a display refreshing every `interval` seconds.
-    pub fn new(interval: f32) -> Self {
-        Self { interval: interval.clamp(1. / 500., 1. / 20.), last: 0 }
-    }
-
-    /// The time to draw for a frame made `elapsed` seconds in.
-    pub fn tick(&mut self, elapsed: f32) -> f32 {
-        let n = (elapsed.max(0.) / self.interval).round() as u32;
-        self.last = self.last.max(n);
-        self.last as f32 * self.interval
-    }
-}
-
 /// The finale's frame rate is the display's divided by this, so frames
 /// come at a steady cadence at or under ~90 fps (143 Hz: every second
 /// refresh, 71.5 fps; 60 Hz: every refresh). A steady rate looks smoother
@@ -133,22 +107,6 @@ impl FrameLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_frame_clock_snaps_to_refreshes_and_never_slows() {
-        let i = 1. / 144.;
-        let mut clock = FrameClock::new(i);
-        assert_eq!(clock.tick(0.), 0.);
-        // A little late or early: still that refresh's moment.
-        assert!((clock.tick(i * 1.2) - i).abs() < 1e-6);
-        assert!((clock.tick(i * 1.9) - 2. * i).abs() < 1e-6);
-        // A missed refresh: the motion jumps to where it should be.
-        assert!((clock.tick(i * 5.1) - 5. * i).abs() < 1e-6);
-        // Never backwards.
-        assert!((clock.tick(i * 4.) - 5. * i).abs() < 1e-6);
-        // Silly refresh rates are clamped.
-        assert!((FrameClock::new(0.).tick(1.) - 1.).abs() < 1e-3);
-    }
 
     #[test]
     fn high_refresh_displays_get_a_steady_divided_rate() {

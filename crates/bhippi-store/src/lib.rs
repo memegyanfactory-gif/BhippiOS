@@ -387,6 +387,14 @@ impl Store {
         Self::init(Connection::open(path)?)
     }
 
+    /// The database at `path` for reading only, on a connection of its own:
+    /// a long read through it keeps nobody waiting for the shared store. The
+    /// file must exist and be up to date ([`Self::open`] has run).
+    pub fn open_to_read(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(Self { conn, reports: HashMap::new() })
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -2110,6 +2118,24 @@ mod tests {
         let names: Vec<_> =
             store.list_chats().unwrap().into_iter().map(|c| c.planet_name).collect();
         assert_eq!(names, ["Mercury", "Sun"]);
+    }
+
+    #[test]
+    fn a_reader_of_its_own_reads_while_the_store_is_in_use_and_never_writes() {
+        let dir = std::env::temp_dir().join(format!("bhippi-store-reader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bhippi.db");
+        let _ = std::fs::remove_file(&path);
+        assert!(Store::open_to_read(&path).is_err(), "it makes no file");
+        let store = Store::open(&path).unwrap();
+        store.set_setting("k", "before").unwrap();
+        let reader = Store::open_to_read(&path).unwrap();
+        assert_eq!(reader.get_setting("k").unwrap().as_deref(), Some("before"));
+        assert!(reader.set_setting("k", "changed").is_err());
+        store.set_setting("k", "after").unwrap();
+        assert_eq!(reader.get_setting("k").unwrap().as_deref(), Some("after"));
+        drop((store, reader));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
