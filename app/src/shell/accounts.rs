@@ -613,6 +613,25 @@ impl Shell {
         card.child(footer).into_any_element()
     }
 
+    /// The model picker's "Account": this agent's page in Settings ›
+    /// Providers with the form for another account open (a separate
+    /// sign-in where the CLI has one, else an API key).
+    pub(super) fn add_account_from_picker(
+        &mut self,
+        agent_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_provider_page(agent_id, cx);
+        let support = bhippi_core::accounts::account_support(agent_id);
+        let kind = [AccountKind::Profile, AccountKind::ApiKey]
+            .into_iter()
+            .find(|kind| support.supports(*kind));
+        if let Some(kind) = kind {
+            self.start_new_account(agent_id, kind, window, cx);
+        }
+    }
+
     fn start_new_account(
         &mut self,
         agent_id: &str,

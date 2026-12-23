@@ -239,6 +239,12 @@ impl MessageActions {
     fn copied(&self, key: &str) -> bool {
         self.copied.as_ref().is_some_and(|(k, at)| k == key && at.elapsed() < COPIED_FOR)
     }
+
+    /// When the chat last did something (Unix ms): the newest message sent
+    /// or turn ended.
+    pub(super) fn last_at(&self) -> Option<i64> {
+        self.sent_at.values().chain(self.ended_at.values()).copied().max()
+    }
 }
 
 /// "just now", "2 minutes ago", "3 hours ago", "yesterday", "4 days ago",

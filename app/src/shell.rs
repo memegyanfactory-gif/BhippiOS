@@ -236,6 +236,9 @@ impl Shell {
                     WorkspaceEvent::OpenProviderPage(agent_id) => {
                         this.open_provider_page(agent_id, cx);
                     }
+                    WorkspaceEvent::AddAccount(agent_id) => {
+                        this.add_account_from_picker(agent_id, window, cx);
+                    }
                     WorkspaceEvent::Dictate(view) => this.dictate_into(view.clone(), cx),
                     WorkspaceEvent::StopDictation { cancel } => this.stop_dictating(*cancel),
                     WorkspaceEvent::AllowComputer(chat_id) => this.allow_computer(chat_id, cx),
@@ -538,6 +541,7 @@ impl Shell {
             || workspace.is_missing_worktree_open()
             || workspace.is_subchat_open()
             || workspace.is_avatar_picker_open()
+            || workspace.is_tree_floating()
             // The full-screen image viewer goes over every panel.
             || workspace.is_image_viewer_open()
             || self.palette.open

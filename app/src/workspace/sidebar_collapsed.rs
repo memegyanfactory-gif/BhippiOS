@@ -36,9 +36,9 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
 use bhippi_ui::status::{self, Dot};
 use bhippi_ui::theme::{
-    ICON, ICON_BUTTON, RADIUS, RADIUS_SM, RAIL_TILE, SIDEBAR_BOTTOM_H, SIDEBAR_NAV_W,
-    SIDEBAR_PANEL_W, SIDEBAR_RAIL_W, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_CAPS,
-    TEXT_META, TEXT_UI, Theme,
+    ICON, ICON_BUTTON, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_SURFACE, RAIL_TILE, SIDEBAR_BOTTOM_H,
+    SIDEBAR_NAV_W, SIDEBAR_PANEL_W, SIDEBAR_RAIL_W, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM,
+    SPACE_XS, TEXT_CAPS, TEXT_META, TEXT_UI, Theme,
 };
 use gpui::{
     AnyElement, Bounds, Context, Corner, FontWeight, Pixels, SharedString, Window, anchored,
@@ -49,6 +49,8 @@ use super::Workspace;
 use super::avatar_ui::PopAt;
 use super::tree::ChatGroup;
 
+/// The floating bar's width: a tile and the space round it.
+const BAR_W: f32 = RAIL_TILE + 2. * SPACE_SM;
 /// How long the widths take to change.
 const ANIMATION: Duration = Duration::from_millis(180);
 /// Settings key: the sidebar's state ("full" or "rail"; the old
@@ -299,13 +301,15 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shows a project in the panel (bringing the panel back if it was
-    /// hidden) without changing the chat on screen: for its menus. A click
+    /// Shows a project in the panel (with the bar, as its tree beside the
+    /// bar) without changing the chat on screen: for its menus. A click
     /// on its tile or row is [`Self::pick_project`].
     pub(super) fn select_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
         self.show_in_panel(project_id, cx);
         if !self.sidebar_mode.panel_shown() {
-            self.set_sidebar_mode(SidebarMode::Full, cx);
+            // The bar stays the bar: the project's tree opens beside it.
+            self.rail_tree = Some(project_id.to_string());
+            self.rail_tree_closed = None;
         }
         cx.notify();
     }
@@ -465,6 +469,22 @@ impl Workspace {
             )
         });
         let stacked = nav < 0.5 && panel < 0.5;
+        // The bar's tree, pinned: a column beside the bar, as tall as the
+        // working surface.
+        let docked = (nav == 0. && panel == 0. && self.tree_pinned())
+            .then(|| self.tree_project_id())
+            .flatten()
+            .and_then(|id| self.projects.iter().find(|p| p.id == id).cloned());
+        let docked_w =
+            if docked.is_some() { super::bar::TREE_W + super::bar::TREE_GAP } else { 0. };
+        let tree_column = docked.map(|project| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom(px(bhippi_ui::theme::SURFACE_GAP))
+                .left(px(SIDEBAR_RAIL_W))
+                .child(self.render_tree_card(&project, true, theme, window, cx))
+        });
 
         div()
             .id("sidebar")
@@ -472,7 +492,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(width_at(nav, panel)))
+            .w(px(width_at(nav, panel) + docked_w))
             .h_full()
             .overflow_hidden()
             // On the window's base: the working surface's own hairline
@@ -481,6 +501,7 @@ impl Workspace {
             .child(div().flex().flex_1().min_h_0().child(nav_column).children(panel_column))
             .child(self.render_bottom_bar(stacked, panel > 0.5, theme, cx))
             .when(panel > 0., |d| d.child(self.render_connector(panel, theme, cx)))
+            .children(tree_column)
     }
 
     /// Whether a chat of the panel's project is working.
@@ -587,8 +608,10 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// The icon rail: Bhippi's mark (the app menu), Search, Mission Control,
-    /// New chat, Add project, then one tile per project.
+    /// The floating bar (the rail): Bhippi's mark (the app menu) in the
+    /// corner, then a raised pill with Search, Mission Control and New chat,
+    /// one tile per project with its number of chats, Add project and
+    /// Settings. A click on a project opens its tree (`bar.rs`).
     fn render_rail(
         &self,
         probes: bool,
@@ -602,6 +625,7 @@ impl Workspace {
         let overview_on = self.is_overview();
         let add_open = self.add_menu_open;
         let mission_keys = crate::shortcuts::display_for(cx, crate::shortcuts::MISSION_CONTROL);
+        let pill_bg = theme.bg_raised;
 
         let logo = div()
             .relative()
@@ -613,13 +637,6 @@ impl Workspace {
                     .child(gpui::img(crate::shell::art::mark_for(theme)).flex_none().size(px(22.))),
             )
             .when(self.app_menu_open, |d| d.child(self.render_app_menu(theme, cx)));
-        let show_panel = (!self.sidebar_mode.panel_shown()).then(|| {
-            rail_button("rail-show-panel", Icon::ChevronsRight, false, theme)
-                .tooltip(kit::tooltip("Expand sidebar"))
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.set_sidebar_mode(SidebarMode::Full, cx)),
-                )
-        });
         let search = rail_button("rail-search", Icon::Search, self.search.is_some(), theme)
             .tooltip(kit::tooltip("Search chats"))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -637,7 +654,7 @@ impl Workspace {
                 .size(px(7.))
                 .rounded_full()
                 .border_1()
-                .border_color(theme.bg_sidebar)
+                .border_color(pill_bg)
                 .bg(if waiting { theme.warn } else { theme.accent_green })
         });
         let overview = rail_button("rail-overview", Icon::Grid, overview_on, theme)
@@ -650,6 +667,7 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)));
         let add = div()
             .relative()
+            .flex_none()
             .child(
                 rail_button("rail-add-project", Icon::Plus, add_open, theme)
                     .when(!add_open, |b| b.tooltip(kit::tooltip("Add project")))
@@ -662,9 +680,9 @@ impl Workspace {
                     })),
             )
             .when(add_open, |add| {
-                // Beside the button, over the panel.
+                // Beside the button, over the chats.
                 add.child(deferred(
-                    div().absolute().top(px(-SPACE_XS)).left(px(RAIL_TILE + SPACE_MD)).child(
+                    div().absolute().top(px(-SPACE_XS)).left(px(RAIL_TILE + SPACE_LG)).child(
                         div()
                             .id("rail-add-menu")
                             .occlude()
@@ -678,39 +696,30 @@ impl Workspace {
                     ),
                 ))
             });
+        let settings = rail_button("rail-settings", Icon::Settings, false, theme)
+            .tooltip(kit::tooltip("Settings"))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(super::WorkspaceEvent::Navigate(NavTarget::Settings(Some(
+                    "General".into(),
+                ))));
+            }));
+        let divider = || div().flex_none().w(px(20.)).h(px(1.)).my(px(SPACE_XS)).bg(theme.border);
 
-        let actions = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .gap(px(SPACE_XS))
-            .pt(px(SPACE_MD))
-            .child(logo)
-            .children(show_panel)
-            .child(search)
-            .child(overview)
-            .child(new_chat)
-            .child(div().flex_none().w(px(24.)).h(px(1.)).my(px(SPACE_MD)).bg(theme.border))
-            .child(add);
-
-        let selected = if self.sidebar_mode.panel_shown() {
-            self.panel_project_id()
-        } else {
-            self.focused_project_id().or_else(|| self.panel_project_id())
-        };
+        // Lit: the project whose tree shows, else the one the chat in focus
+        // belongs to.
+        let tree = self.tree_project_id();
+        let floating = !self.tree_pinned();
+        let selected = tree.clone().or_else(|| self.focused_project_id());
         let mut projects = div()
             .id("rail-projects")
             .relative()
             .flex()
             .flex_col()
-            .flex_1()
             .min_h_0()
             .w_full()
             .items_center()
             .gap(px(SPACE_XS))
-            .pt(px(SPACE_XS))
-            .pb(px(SPACE_LG))
+            .py(px(SPACE_2XS))
             .overflow_y_scroll()
             .track_scroll(&self.rail_scroll)
             .when(probes, |d| d.child(anchor_probe(&self.connector, Anchor::List)));
@@ -718,9 +727,15 @@ impl Workspace {
             let id = project.id.clone();
             let menu_id = project.id.clone();
             let is_selected = selected.as_deref() == Some(project.id.as_str());
+            let tree_open = floating && tree.as_deref() == Some(project.id.as_str());
             let avatar = self.project_avatar(&project.id);
-            let (count, dot) = self.project_attention(&project.id);
+            let count = self.project_count(&project.id);
             let hover = theme.bg_hover;
+            let tip = match count.chats {
+                0 => project.name.clone(),
+                1 => format!("{} · 1 chat", project.name),
+                n => format!("{} · {n} chats", project.name),
+            };
             let tile = div()
                 .id(SharedString::from(format!("rail-{}", project.id)))
                 .relative()
@@ -729,45 +744,87 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .size(px(RAIL_TILE))
-                .rounded(px(RADIUS))
+                .rounded(px(RADIUS_LG))
                 .border_1()
                 .cursor_pointer()
-                .when(is_selected, |t| {
-                    t.bg(theme.bg_active)
-                        .border_color(theme.window_border)
-                        .child(kit::selection_marker(RAIL_TILE, theme))
-                })
+                .when(is_selected, |t| t.bg(theme.bg_active).border_color(theme.window_border))
                 .when(!is_selected, |t| {
                     t.border_color(gpui::transparent_black()).hover(move |s| s.bg(hover))
                 })
-                .tooltip(kit::tooltip(project.name.clone()))
-                .child(avatars::avatar(&avatar, RAIL_TILE - 8.))
-                .children(attention_badge(count, dot, theme))
+                // The Orchestrator is on one of this project's chats.
+                .when(self.names_project(&project.id), |t| {
+                    t.border_color(super::named::named_border(theme))
+                })
+                .when(!tree_open, |t| t.tooltip(kit::tooltip(tip)))
+                .child(avatars::avatar(&avatar, RAIL_TILE - 10.))
+                .children(self.count_badge(
+                    &project.id,
+                    if is_selected { theme.bg_active } else { pill_bg },
+                    theme,
+                ))
                 .when(is_selected && probes, |t| {
                     t.child(anchor_probe(&self.connector, Anchor::Tile))
                 })
                 // The ⋯ menu (right-click) and the icon picker it opens show
-                // beside the tile, since the rail has no panel.
+                // beside the tile.
                 .when(self.project_menu_shown(&project.id, PopAt::Rail, cx), |t| {
                     t.child(self.render_project_menu(project, theme, cx))
                 })
                 .when(self.avatar_picker_shown(&project.id, PopAt::Rail), |t| {
                     t.child(self.render_icon_picker(project, RAIL_TILE + SPACE_SM, theme, cx))
                 })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick_project(&id, window, cx);
+                // The project's tree, floating beside the bar.
+                .when(tree_open, |t| {
+                    t.child(
+                        div()
+                            .absolute()
+                            .top(px(-SPACE_LG))
+                            .left(px(RAIL_TILE + SPACE_SM + super::bar::TREE_GAP))
+                            .child(
+                                deferred(
+                                    anchored().snap_to_window_with_margin(px(SPACE_LG)).child(
+                                        self.render_tree_card(project, false, theme, window, cx),
+                                    ),
+                                )
+                                .with_priority(1),
+                            ),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_rail_tree(&id, cx);
                 }))
                 .on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.select_project(&menu_id, cx);
+                        this.show_in_panel(&menu_id, cx);
                         this.toggle_project_menu(&menu_id, cx);
                     }),
                 );
             projects = projects.child(focus::tab_stop(tile, theme.focus_ring));
         }
-        let _ = window;
+
+        let pill = div()
+            .id("project-bar")
+            .flex()
+            .flex_col()
+            .items_center()
+            .min_h_0()
+            .w(px(BAR_W))
+            .py(px(SPACE_SM))
+            .gap(px(SPACE_2XS))
+            .rounded(px(RADIUS_SURFACE + 2.))
+            .bg(pill_bg)
+            .border_1()
+            .border_color(theme.border)
+            .child(search)
+            .child(overview)
+            .child(new_chat)
+            .child(divider())
+            .child(projects)
+            .when(!self.projects.is_empty(), |p| p.child(divider()))
+            .child(add)
+            .child(settings);
 
         div()
             .id("sidebar-collapsed")
@@ -776,8 +833,10 @@ impl Workspace {
             .items_center()
             .w(px(SIDEBAR_RAIL_W))
             .h_full()
-            .child(actions)
-            .child(projects)
+            .child(div().flex_none().pt(px(SPACE_MD)).child(logo))
+            .child(div().flex_1().min_h(px(SPACE_MD)))
+            .child(pill)
+            .child(div().flex_1().min_h(px(SPACE_MD)))
     }
 
     /// The bottom bar: one row under the nav column and panel, or (rail
@@ -912,8 +971,8 @@ impl Workspace {
                 .w(px(SIDEBAR_RAIL_W))
                 .py(px(SPACE_MD))
                 .gap(px(SPACE_XS))
+                // Settings is in the bar itself.
                 .child(machine)
-                .child(settings)
                 .child(version)
         } else {
             bar.h(px(SIDEBAR_BOTTOM_H))

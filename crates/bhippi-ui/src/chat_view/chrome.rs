@@ -192,7 +192,7 @@ impl ChatView {
                         .size(px(ICON_XS))
                         .text_color(theme.text_faint),
                 )
-                .tooltip(tooltip("Rename or start a new chat"))
+                .tooltip(tooltip("Chat menu: rename, switch provider, archive…"))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -316,12 +316,58 @@ impl ChatView {
     }
 
     fn render_title_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use super::ChatMenuAction;
+        let host = |id: &'static str, glyph: Icon, label: &'static str, action: ChatMenuAction| {
+            menu_row(id, Some(glyph), label, None, false, theme).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.title_menu_open = false;
+                    cx.emit(ChatViewEvent::Menu(action));
+                    cx.notify();
+                },
+            ))
+        };
+        let stop = self.busy().then(|| {
+            menu_row("title-stop", Some(Icon::Stop), "Stop", None, false, theme).on_click(
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.title_menu_open = false;
+                    cx.emit(ChatViewEvent::Interrupt);
+                    cx.notify();
+                }),
+            )
+        });
+        let pin = menu_row(
+            "title-pin",
+            Some(Icon::ArrowUp),
+            "Keep on top",
+            self.pinned.then(|| gpui::SharedString::from("On")),
+            self.pinned,
+            theme,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.title_menu_open = false;
+            cx.emit(ChatViewEvent::Menu(ChatMenuAction::TogglePin));
+            cx.notify();
+        }));
+        // The model picker lives in the composer: a read-only view has none.
+        let switch = (!self.read_only).then(|| {
+            menu_row("title-switch", Some(Icon::Switch), "Switch provider…", None, false, theme)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.title_menu_open = false;
+                    this.open_model_picker(window, cx);
+                    cx.notify();
+                }))
+        });
         let menu = popover("chat-title-menu", theme)
             .w(px(200.))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.title_menu_open = false;
                 cx.notify();
             }))
+            .children(stop)
             .child(
                 menu_row("title-rename", Some(Icon::Pencil), "Rename", None, false, theme)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -338,7 +384,12 @@ impl ChatView {
                         cx.notify();
                     }),
                 ),
-            );
+            )
+            .child(pin)
+            .children(switch)
+            .child(crate::kit::menu_separator(theme))
+            .child(host("title-archive", Icon::Archive, "Archive", ChatMenuAction::Archive))
+            .child(host("title-delete", Icon::Trash, "Delete…", ChatMenuAction::Delete));
         div()
             .absolute()
             .left_0()

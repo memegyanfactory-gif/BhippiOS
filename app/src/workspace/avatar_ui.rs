@@ -46,6 +46,8 @@ pub enum PopAt {
     Row,
     /// Beside the project's tile in the icon rail.
     Rail,
+    /// In the header of the project's tree beside the bar (`bar.rs`).
+    Tree,
 }
 
 /// Where a popover shows when the sidebar is in this state: the panel's
@@ -157,10 +159,20 @@ impl Workspace {
         pop_at(full, full && !self.multi_inline(cx))
     }
 
+    /// Where `project_id`'s popovers show: in its tree when that is open
+    /// beside the bar, else where [`Self::popover_at`] says.
+    pub(super) fn popover_for(&self, project_id: &str, cx: &gpui::App) -> PopAt {
+        if self.tree_project_id().as_deref() == Some(project_id) {
+            PopAt::Tree
+        } else {
+            self.popover_at(cx)
+        }
+    }
+
     /// Opens the picker beside the project's icon that is on screen
     /// (showing the project in the panel first).
     pub fn open_avatar_picker(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        let at = self.popover_at(cx);
+        let at = self.popover_for(project_id, cx);
         self.open_avatar_picker_at(project_id, at, cx);
     }
 
@@ -210,7 +222,7 @@ impl Workspace {
 
     /// The ⋯ menu is open for `project_id` and shows at `at` now.
     pub(super) fn project_menu_shown(&self, project_id: &str, at: PopAt, cx: &gpui::App) -> bool {
-        self.project_menu.as_deref() == Some(project_id) && self.popover_at(cx) == at
+        self.project_menu.as_deref() == Some(project_id) && self.popover_for(project_id, cx) == at
     }
 
     /// "Upload image…": asks for a picture, crops and saves it, and uses it.

@@ -129,6 +129,13 @@
 //!   `multi-many-resized` (the same after dragging a column and a row
 //!   divider), `multi-16` (sixteen chats tiled to the screen) and
 //!   `multi-scroll` (24 chats: past what fits, rows that scroll),
+//!   The owner's mix (docs/ui-mix-plan.md): `mix-bar` (the floating project
+//!   bar), `mix-tree` (the first project's tree floating beside it) and
+//!   `mix-tree-pinned` (that tree docked beside the bar), `mix-six` and
+//!   `mix-twelve` (six and twelve chats as calm tiles beside the bar),
+//!   `mix-picker` (the model picker), `mix-more` (the title bar's "More
+//!   tools" menu), `mix-archived` (the "Archived … Undo" note), `mix-named` (the chat
+//!   the Orchestrator is on, outlined),
 //!   `chat-permissions` (a Codex turn's permission cards: answered once,
 //!   always, by Bypass, and one waiting). UI fixes U15: `new-menu` (a project's + menu: New chat, New
 //!   terminal), `new-terminal` (a terminal made in the first project, in
@@ -516,6 +523,102 @@ pub fn run(
                     // the labelled sidebar with Multi-chat's inline lists, and
                     // `sidebar-mode-toggled` the rail reached by one toggle
                     // from Full (two toggles come back to Full).
+                    // The owner's mix (docs/ui-mix-plan.md M1): the floating
+                    // bar alone, with the first project's tree floating, and
+                    // with that tree pinned beside the bar.
+                    "mix-bar" | "mix-tree" | "mix-tree-pinned" => {
+                        workspace.demo_layout("layout-multi", window, cx);
+                        workspace.demo_status_dots(cx);
+                        workspace.demo_tree(
+                            (show.as_str() != "mix-bar").then_some(0),
+                            show.as_str() == "mix-tree-pinned",
+                            cx,
+                        );
+                    }
+                    // M5: the model picker on a chat of an agent with
+                    // several accounts (the demo agent has one: the
+                    // rows show for real providers).
+                    "mix-picker" => {
+                        workspace.demo_layout("layout-multi", window, cx);
+                        workspace.demo_tree(None, false, cx);
+                        let focused = workspace.open_chats().1;
+                        if let Some(view) = focused.and_then(|id| workspace.chat_view(&id).cloned())
+                        {
+                            // Made-up accounts and limit readings on the
+                            // chat's own agent (in memory only).
+                            let mut tiles = workspace.provider_options();
+                            let own = workspace
+                                .open_chats()
+                                .1
+                                .and_then(|id| workspace.hub().chat(&id).ok())
+                                .map(|chat| chat.agent_id);
+                            let agent = tiles
+                                .iter()
+                                .position(|t| Some(t.id.as_ref()) == own.as_deref());
+                            if let Some(ix) = agent {
+                                let base = tiles.remove(ix);
+                                let window = |label: &str, used: f64| bhippi_protocol::LimitWindow {
+                                    kind: String::new(),
+                                    label: label.into(),
+                                    used_pct: used,
+                                    resets_at: None,
+                                };
+                                let account = |n: usize, label: &str, used: [f64; 3]| {
+                                    let mut tile = base.clone();
+                                    tile.account = Some(bhippi_ui::ProviderAccount {
+                                        id: format!("demo-{n}").into(),
+                                        label: label.to_string().into(),
+                                        badge: n.to_string().into(),
+                                    });
+                                    tile.usage = Some(bhippi_ui::TileUsage(
+                                        bhippi_protocol::LimitsSnapshot {
+                                            agent_id: base.id.to_string(),
+                                            plan: None,
+                                            windows: vec![
+                                                window("5-hour limit", used[0]),
+                                                window("Weekly · all models", used[1]),
+                                                window("Weekly · Large", used[2]),
+                                            ],
+                                            updated_at_ms: bhippi_protocol::now_ms(),
+                                        },
+                                    ));
+                                    tile
+                                };
+                                let made = [
+                                    account(1, "Personal · a•••@example.com", [38., 46., 20.]),
+                                    account(2, "Work · w•••@example.com", [12., 84., 91.]),
+                                ];
+                                let adders = vec![base.id.clone()];
+                                for (offset, tile) in made.into_iter().enumerate() {
+                                    tiles.insert(ix + offset, tile);
+                                }
+                                view.update(cx, |v, cx| {
+                                    v.set_providers(tiles, cx);
+                                    v.set_account_adders(adders, cx);
+                                });
+                            }
+                            view.update(cx, |v, cx| v.open_model_picker(window, cx));
+                        }
+                    }
+                    // M6: the chat the Orchestrator is on, outlined.
+                    "mix-named" => {
+                        workspace.demo_many_panes(6, false, window, cx);
+                        workspace.demo_tree(None, false, cx);
+                        workspace.demo_named(cx);
+                    }
+                    // M4.2: the note after an archive, with Undo.
+                    "mix-archived" => {
+                        workspace.demo_layout("layout-multi", window, cx);
+                        workspace.demo_tree(None, false, cx);
+                        workspace.demo_archive_note(cx);
+                    }
+                    // M2: six and twelve chats as calm tiles beside the bar.
+                    "mix-six" | "mix-twelve" => {
+                        let count = if show.as_str() == "mix-six" { 6 } else { 12 };
+                        workspace.demo_many_panes(count, false, window, cx);
+                        workspace.demo_status_dots(cx);
+                        workspace.demo_tree(None, false, cx);
+                    }
                     "sidebar-collapsed" => workspace.demo_sidebar_collapsed(true, cx),
                     "sidebar-expanded" => {
                         workspace.demo_sidebar_collapsed(false, cx);
@@ -1207,6 +1310,8 @@ pub fn run(
                 // The top bar with the Terminal panel lit and its appearance
                 // menu open; the shared components' gallery.
                 "topbar" => shell.demo_topbar(window, cx),
+                // The owner's mix M3: the title bar's "More tools" menu open.
+                "mix-more" => shell.demo_more_tools(cx),
                 "primitives" => shell.demo_primitives(cx),
                 // The first-run welcome screen, forced (nothing is saved).
                 "welcome" => shell.demo_welcome(cx),

@@ -341,7 +341,7 @@ pub const POPOVER_PAD: f32 = SPACE_SM;
 // full nav column's rows at x 12–184, 36 px tall on a 40 px pitch).
 
 /// Width of the icon rail (the nav column with its labels hidden).
-pub const SIDEBAR_RAIL_W: f32 = 52.;
+pub const SIDEBAR_RAIL_W: f32 = 64.;
 /// Width of the nav column with labels.
 pub const SIDEBAR_NAV_W: f32 = 196.;
 /// Width of the project panel, with the connector's gutter on its left and
@@ -515,6 +515,13 @@ pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0., 1.);
     let lerp = |x: f32, y: f32| x + (y - x) * t;
     Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) }
+}
+
+/// The fill of a chat tile that is not in focus (several chats side by
+/// side, docs/ui-mix-plan.md M2): a step back from the surface, towards
+/// the window's base, so the tile in focus reads as lit.
+pub fn tile_rest(theme: &Theme) -> Rgba {
+    mix(theme.bg_sidebar, theme.bg, 0.45)
 }
 
 /// `colour` at `alpha` opacity (soft tints behind notices, diff lines).
