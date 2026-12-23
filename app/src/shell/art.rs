@@ -62,12 +62,6 @@ pub fn app_icon_large() -> ImageSource {
     source(APP_ICON_LARGE)
 }
 
-/// The Bhippi mark (Branch B, no tile), up to 24 px, light: for the
-/// Orchestrator's pill, which is dark in both themes.
-pub fn mark() -> ImageSource {
-    source(MARK)
-}
-
 /// The mark up to 24 px in `theme`'s version (a dark letter on light).
 pub fn mark_for(theme: &bhippi_ui::theme::Theme) -> ImageSource {
     source(if theme.is_dark() { MARK } else { MARK_LIGHT })

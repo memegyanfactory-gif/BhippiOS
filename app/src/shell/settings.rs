@@ -1484,7 +1484,7 @@ impl Shell {
                     ),
                     setting_row(
                         "Launch animation",
-                        "The card Bhippi opens with when it starts, drawn while the app loads behind it.",
+                        "The living light Bhippi opens with, and what it is loading. The app never waits for it.",
                         choices(
                             "launch-animation",
                             [(true, "On".to_string()), (false, "Off".to_string())],
@@ -1495,6 +1495,7 @@ impl Shell {
                                     crate::prefs::LAUNCH_ANIMATION_KEY,
                                     if on { "on" } else { "off" },
                                 );
+                                this.remember_splash();
                             },
                         ),
                     ),

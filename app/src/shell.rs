@@ -384,6 +384,18 @@ impl Shell {
         if let Some(bounds) = &self.bounds {
             window_state::save(&self.store, bounds);
         }
+        self.remember_splash();
+    }
+
+    /// What the next start's splash must know before the database is open.
+    fn remember_splash(&self) {
+        if let Some(dir) = crate::diagnostics::data_dir() {
+            crate::splash::remember(
+                &dir,
+                crate::prefs::launch_animation(&self.store),
+                Some(self.hwnd),
+            );
+        }
     }
 
     /// The window moved, was resized, maximised or restored.

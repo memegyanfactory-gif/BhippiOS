@@ -320,8 +320,8 @@
 //!   reply with a table of long inline-code file names, chat alone) and
 //!   `chat-wide-table-split` (the same in a narrow split pane).
 //!   `splash`: the launch splash over the app window (cloaked meanwhile),
-//!   with the start-up steps a cold launch reports, then its finale onto
-//!   the app (about 5 s in all).
+//!   with a start-up played to it, then the app comes out (about 2 s in
+//!   all); `splash-slow`: one step takes 6 s, so it is explained.
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
@@ -1340,12 +1340,12 @@ pub fn run(
                     shell.demo_tour(n.saturating_sub(1), window, cx);
                 }
                 // The launch splash over the app window, then its finale onto it.
-                "splash" => {
+                "splash" | "splash-slow" => {
                     let (agents, projects) = shell.workspace().read_with(cx, |w, _| {
                         (crate::splash::boot::agents_line(w.agents()), w.projects().len())
                     });
                     let hwnd = crate::browser::window_hwnd(window);
-                    crate::splash::demo(window.window_handle(), hwnd, agents, projects, cx);
+                    crate::splash::demo(hwnd, agents, projects, show == "splash-slow", cx);
                 }
                 "organize" => shell.demo_organize(cx),
                 "new-project" => shell.start_new_project(window, cx),

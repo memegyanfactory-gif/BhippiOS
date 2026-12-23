@@ -42,6 +42,7 @@ use gpui::{
 };
 
 use crate::shell::Shell;
+use crate::splash::steps::StepId;
 use crate::workspace::{DEMO_AGENT, Workspace};
 
 /// `--smoke`: boot against a throwaway data folder, hold a real conversation
@@ -243,6 +244,7 @@ fn local_chat_catalog_is_loopback_only() {
 }
 
 fn main() -> Result<()> {
+    splash::boot::start_clock();
     if let Some(result) = run_mcp_bridge() {
         return result;
     }
@@ -342,21 +344,39 @@ fn main() -> Result<()> {
     if !launch.smoke {
         diagnostics::log(&format!("Bhippi OS {} started", env!("CARGO_PKG_VERSION")));
     }
+    // The launch splash comes up now, on a thread and with a window of its
+    // own: everything below is start-up work it tells about. Never for the
+    // smoke and benchmark runs (the smoke's `splash` shows it).
+    let splash =
+        if launch.smoke || launch.background { None } else { splash::open(&launch.data_dir) };
     let startup = update_startup(launch.smoke);
-    let store =
-        Store::open(&launch.data_dir.join("bhippi.db")).context("could not open the database")?;
+    splash::boot::begin(StepId::Data);
+    let store = match Store::open(&launch.data_dir.join("bhippi.db")) {
+        Ok(store) => store,
+        Err(err) => {
+            // Said on the splash: a release build has no console to say it on.
+            diagnostics::log(&format!("could not open the database: {err}"));
+            splash::boot::fail(StepId::Data, &err.to_string());
+            if let Some(splash) = splash {
+                splash.show_failure();
+            }
+            return Err(err).context("could not open the database");
+        }
+    };
+    splash::boot::done(StepId::Data, "");
     let store: SharedStore = Arc::new(Mutex::new(store));
+    // Settings › General › Launch animation: normally known before the
+    // database is open; the first start after an update asks here.
+    let splash = splash.filter(|_| {
+        let on = prefs::launch_animation(&store);
+        if !on {
+            splash::boot::end();
+        }
+        on
+    });
     prefs::load_engine_prefs(&store);
-    // The composer's typing suggestions learn how the user words prompts
-    // from what was sent before (read off the UI thread; nothing leaves the PC).
-    if !launch.smoke {
-        let store = store.clone();
-        std::thread::spawn(move || {
-            let texts = store.lock().ok().and_then(|s| s.recent_user_texts(3000).ok());
-            bhippi_ui::suggest::seed(texts.unwrap_or_default());
-        });
-    }
 
+    splash::boot::begin(StepId::Sessions);
     let (adapters, default_agent) = adapters();
     let (core, updates) =
         Core::new(store.clone(), adapters).context("could not start the session runtime")?;
@@ -364,8 +384,10 @@ fn main() -> Result<()> {
     core.set_checkpoints_root(Some(launch.data_dir.join("checkpoints")));
     // Every project chat's message says who it is and what is open (U12.5).
     core.set_chat_awareness(true);
+    splash::boot::done(StepId::Sessions, "");
 
     let (smoke_run, smoke_dir) = (launch.smoke, launch.data_dir.clone());
+    splash::boot::begin(StepId::Window);
     Application::new().with_assets(shell::art::AppAssets).run(move |cx: &mut App| {
         bhippi_ui::init(cx);
         workspace::init(cx);
@@ -403,20 +425,6 @@ fn main() -> Result<()> {
             shell::window_state::initial(&store, cx)
         };
 
-        // A cold start shows the launch splash first (Settings › General ›
-        // Launch animation); the window is made hidden behind it. Never in
-        // the smoke and benchmark runs (the smoke's `splash` shows it).
-        let splash = if !launch.smoke && !launch.background && prefs::launch_animation(&store) {
-            match splash::open(splash_area(&bounds, display_id, cx), display_id, cx) {
-                Ok(splash) => Some(splash),
-                Err(err) => {
-                    diagnostics::log(&format!("the launch splash could not open: {err:#}"));
-                    None
-                }
-            }
-        } else {
-            None
-        };
         let options = WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
@@ -440,18 +448,9 @@ fn main() -> Result<()> {
             forwarded,
             startup,
             options,
-            behind_splash: splash.is_some(),
+            splash,
         };
-        match splash {
-            // The card first, then the window behind it.
-            Some(splash) => cx
-                .spawn(async move |cx| {
-                    splash.drawn(cx).await;
-                    let _ = cx.update(|cx| open_main(start, cx));
-                })
-                .detach(),
-            None => open_main(start, cx),
-        }
+        open_main(start, cx);
     });
     // However the app ended, no icon is left behind.
     tray::remove();
@@ -475,24 +474,8 @@ struct MainStart {
     startup: bhippi_updater::StartupState,
     options: WindowOptions,
     /// The launch splash is up: the window is made hidden and cloaked, and
-    /// the splash shows it when it opens.
-    behind_splash: bool,
-}
-
-/// Where the launch splash centres its card: the app window's place, or
-/// its display when it opens maximised.
-fn splash_area(
-    bounds: &WindowBounds,
-    display: Option<gpui::DisplayId>,
-    cx: &App,
-) -> Bounds<gpui::Pixels> {
-    match bounds {
-        WindowBounds::Windowed(b) => *b,
-        WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => display
-            .and_then(|id| cx.find_display(id))
-            .or_else(|| cx.primary_display())
-            .map_or(*b, |d| d.bounds()),
-    }
+    /// the splash lets it out when it is drawn.
+    splash: Option<splash::Splash>,
 }
 
 /// Opens the app window and everything that hangs off it.
@@ -507,21 +490,24 @@ fn open_main(start: MainStart, cx: &mut App) {
         forwarded,
         startup,
         options,
-        behind_splash,
+        splash,
     } = start;
+    let behind_splash = splash.is_some();
     let smoke_run = launch.smoke;
     let background = launch.background;
     let smoke_store = store.clone();
     let smoke_agent = default_agent.clone();
     let shell_store = store.clone();
     let data_dir = launch.data_dir.clone();
-    splash::boot::say("Opening your data…");
+    let splash_dir = data_dir.clone();
+    let splash_store = store.clone();
     let opened = cx.open_window(options, |window, cx| {
         let hwnd = browser::window_hwnd(window);
         if behind_splash {
             // Drawn, but kept off screen until the splash opens onto it.
             splash::cloak(hwnd, true);
         }
+        splash::boot::done(StepId::Window, "");
         // `project_create` from the Orchestrator uses the Projects folder setting.
         let root_store = store.clone();
         let projects_root = Arc::new(move || shell::projects_root(&root_store));
@@ -530,7 +516,7 @@ fn open_main(start: MainStart, cx: &mut App) {
         // Approval cards for headless app runs and computer use's downloads.
         let approvals = Arc::new(bhippi_mcp::Approvals::new());
         // The browser's tabs are child windows of this window.
-        splash::boot::say("Starting the MCP server");
+        splash::boot::begin(StepId::Server);
         let (web, mcp) = browser::start(
             &data_dir,
             hwnd,
@@ -540,16 +526,19 @@ fn open_main(start: MainStart, cx: &mut App) {
             Some(computer.clone()),
             approvals.clone(),
         );
+        splash::boot::done(StepId::Server, if mcp.is_some() { "" } else { "not available" });
+        splash::boot::begin(StepId::Projects);
         let projects = store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .list_projects()
             .map_or(0, |p| p.len());
-        splash::boot::say(format!("Loading projects ({projects})"));
+        // Asked for in `Workspace::new`; the answer comes when it comes.
+        splash::boot::begin(StepId::Agents);
         let workspace =
             cx.new(|cx| Workspace::new(store, core, updates, default_agent, &data_dir, window, cx));
-        splash::boot::say("Finding agents…");
-        splash::boot::say("Preparing panels");
+        splash::boot::done(StepId::Projects, &format!("{projects} loaded"));
+        splash::boot::begin(StepId::Panels);
         cx.new(|cx| {
             let mut shell = Shell::new(shell_store, workspace, web, !smoke_run, window, cx);
             shell.set_mcp(mcp);
@@ -577,13 +566,22 @@ fn open_main(start: MainStart, cx: &mut App) {
         Ok(window) => window,
         Err(err) => {
             eprintln!("could not open the window: {err:#}");
-            cx.quit();
+            diagnostics::log(&format!("could not open the window: {err:#}"));
+            splash::boot::fail(StepId::Window, &err.to_string());
+            let said = cx.background_spawn(async move {
+                if let Some(splash) = splash {
+                    splash.show_failure();
+                }
+            });
+            cx.spawn(async move |cx| {
+                said.await;
+                let _ = cx.update(|cx| cx.quit());
+            })
+            .detach();
             return;
         }
     };
-    if behind_splash {
-        show_behind_splash(window, cx);
-    }
+    when_drawn(window, behind_splash, !smoke_run, splash_store, splash_dir, cx);
 
     // A chat link this launch was started with (a notification clicked
     // while Bhippi was closed), then the ones later launches forward.
@@ -624,47 +622,85 @@ fn open_main(start: MainStart, cx: &mut App) {
     }
 }
 
-/// Shows the (cloaked) app window so it lays out and draws, then hands it
-/// to the splash once it has drawn. If no splash takes it, or the splash
-/// never shows it, it is shown here.
-fn show_behind_splash(window: gpui::WindowHandle<Shell>, cx: &mut App) {
-    let any = window.into();
+/// Waits for the app window's first drawn frames, then hands it (still
+/// cloaked) to the splash, which lets it out. If there is no splash, or it
+/// does not let the window out in time, that is done here.
+fn when_drawn(
+    window: gpui::WindowHandle<Shell>,
+    behind_splash: bool,
+    learn: bool,
+    store: SharedStore,
+    data_dir: PathBuf,
+    cx: &mut App,
+) {
     let mut hwnd = 0;
     let (drawn_tx, drawn) = async_channel::bounded::<()>(1);
     let _ = window.update(cx, |_, window, _| {
         hwnd = browser::window_hwnd(window);
-        // Places and shows it (still cloaked), and gives it the focus.
-        window.activate_window();
+        if behind_splash {
+            // Places and shows it (still cloaked), and gives it the focus.
+            window.activate_window();
+        }
         window.on_next_frame(move |window, _| {
             window.on_next_frame(move |_, _| {
                 let _ = drawn_tx.try_send(());
             });
         });
     });
-    let show_here = move |cx: &mut AsyncApp| {
-        splash::cloak(hwnd, false);
-        let _ = window.update(cx, |_, window, _| window.activate_window());
-    };
     cx.spawn(async move |cx| {
         // Its first frames, or three seconds, whichever comes first.
-        for _ in 0..150 {
-            if drawn.try_recv().is_ok() {
-                break;
+        within(&drawn, 3000, cx).await;
+        splash::boot::done(StepId::Panels, "");
+        let out = splash::boot::app_ready(hwnd);
+        if behind_splash {
+            // The splash takes a moment (its last strokes); far longer means
+            // it is stuck, and the app must not wait for it.
+            let let_out = match &out {
+                Some(out) => within(out, 4000, cx).await,
+                None => false,
+            };
+            if !let_out {
+                splash::boot::end();
+                splash::cloak(hwnd, false);
+                splash::boot::shown();
             }
-            cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            let _ = window.update(cx, |_, window, _| window.activate_window());
         }
-        if !splash::boot::app_ready(any, hwnd) {
-            show_here(cx);
-            return;
-        }
-        // A watchdog: the splash opens long before this.
-        cx.background_executor().timer(std::time::Duration::from_secs(35)).await;
-        if !splash::boot::was_shown() {
-            splash::boot::end();
-            show_here(cx);
-        }
+        // One line on how the start went, and what the next splash must
+        // know before the database is open. Files: off the UI thread.
+        cx.background_spawn(async move {
+            diagnostics::log(&splash::boot::summary());
+            splash::remember(&data_dir, prefs::launch_animation(&store), Some(hwnd));
+            if learn {
+                learn_wording(&data_dir);
+            }
+        })
+        .detach();
     })
     .detach();
+}
+
+/// The composer's typing suggestions learn how the user words prompts from
+/// what was sent before (off the UI thread; nothing leaves the PC). Only once
+/// the app is on screen, and on a connection of its own: these are thousands
+/// of reads all over the database, 2 s from a cold SSD and a minute from a
+/// cold hard disk. They used to hold the shared store meanwhile, and the
+/// start waited for them.
+fn learn_wording(data_dir: &std::path::Path) {
+    let texts = Store::open_to_read(&data_dir.join("bhippi.db"))
+        .and_then(|store| store.recent_user_texts(3000));
+    bhippi_ui::suggest::seed(texts.unwrap_or_default());
+}
+
+/// Whether `heard` got its word within `ms` milliseconds.
+async fn within(heard: &async_channel::Receiver<()>, ms: u64, cx: &AsyncApp) -> bool {
+    use futures_lite::FutureExt as _;
+    let word = async { heard.recv().await.is_ok() };
+    let late = async {
+        cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
+        false
+    };
+    word.or(late).await
 }
 
 #[cfg(test)]

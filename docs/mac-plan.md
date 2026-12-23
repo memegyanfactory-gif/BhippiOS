@@ -24,6 +24,9 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 ## 1. What works where (keep current)
 
+2026-12-23 launch splash (U32): on Windows the splash is a window and thread of its own, up before the
+start-up's work. On macOS there is none yet: the app opens without a splash [unverified on a Mac].
+
 2026-12-21 merge and audit: the screener in tool-output spill with `screen_file`, the harder
 HarnessBench tasks, the model editor follow-ups (G4.27) and rig posing (G5.1, G5.2) are merged;
 inline-code file names are chat links, clicked live on Windows; Left and Right fold the Content
@@ -345,7 +348,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | `app/src/workspace/terminal_pane.rs`, `file_view.rs` | Uses existing CLI resolution and file reveal helpers | Check executable discovery and Finder reveal [unverified] |
 | `app/src/instance.rs` | mutex, named pipe | not started |
 | `app/src/notify.rs` | WinRT toasts | not started |
-| `app/src/shell.rs`, `app/src/splash/overlay.rs`, `app/src/splash/win.rs` | HWND, DWM | not started |
+| `app/src/shell.rs`, `app/src/splash/window.rs`, `app/src/splash/win.rs` | HWND, DWM, layered window | not started. The splash has its own native window on its own thread (U32). Elsewhere `splash::open` returns nothing and the app opens without one [unverified on a Mac]. The picture, words and timing (`card.rs`, `entity.rs`, `glow.rs`, `team.rs`, `steps.rs`, `timeline.rs`) are plain Rust; the fonts in `text.rs` are read from the system's folder (Bahnschrift on Windows, the system font on a Mac [unverified]) |
 | `app/src/shell/bubble.rs` | topmost window | not started |
 | `app/src/shell/global_ctrl.rs` | keyboard hook | not started |
 | `app/src/shell/settings_pages.rs`, `app/src/terminal_launch.rs`, `app/src/browser.rs`, `app/src/private_browser.rs`, `app/src/main.rs` | Windows paths/launch | not started |
@@ -388,6 +391,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-23 | Launch splash "The Entity" and a start-up that no longer waits for the typing suggestions; the window part (`splash/window.rs`, `splash/win.rs`) is behind `cfg(windows)`, the drawing and the start-up order are portable |
 | 2026-12-22 | Provider Update works under working Claude chats (Windows move-aside), newer CLIs install by themselves hourly; no Mac-only code |
 | 2026-12-21 | Live chat widgets (timer, table, checklist) on desktop and phone; no new Windows-only code |
 | 2026-12-21 | Smart pet (speech, ledges, petting, learning, layout re-sync) and Windows toast logo; Windows-only parts behind `cfg(windows)` |
