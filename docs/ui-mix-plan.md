@@ -65,14 +65,14 @@ Branch: `claude/goofy-easley-ecef87`. Not merged to `main`, not published, until
   in a quiet status line (dot, what it is doing or "Finished", how long ago). Clicking a tile
   focuses it and its composer appears.
   Done: `chat_view/quiet.rs` (`quiet_words` test `chat_view::quiet::tests`), `panels.rs::sync_tiles`; an empty chat beside others shows "Empty chat" until clicked. Screenshot `mix-six.png`.
-- [ ] **M2.3** Dense grid (tiles too short for a conversation): a tile shows the chat's name, project,
+- [x] **M2.3** Dense grid (tiles too short for a conversation): a tile shows the chat's name, project,
   provider mark, the last thing the agent said and the status line. One composer for the chat in
   focus runs along the bottom of the grid.
-  Not done. Tiles keep the panels' least size, so many chats scroll instead of shrinking into a dense grid with one shared message box.
-- [ ] **M2.4** A chat that asks a question shows the answer buttons on its tile ("Needs you: …" in amber).
-  Not done as drawn. A question card stays in the tile's own conversation and can be answered there, and the quiet line says "Needs you"; no separate buttons on the tile.
+  Done: with more chats than fit as conversations (`dense.rs::dense_shown`), each chat is a small tile drawn by the workspace (`render_dense_tile`: provider mark, name, project and agent, the last line, the status and when) and the chat in focus shows as its message box alone under the grid (`ChatView::set_compose_only`, `render_shared_box`, "Writing to <chat>"). Tools keep a column of their own (`panel_layout::tree_dense`, test `a_dense_grid_keeps_the_tools_in_a_column_of_their_own`). A click focuses a tile, a double click opens the chat full size, and "All N chats" brings the grid back. Screenshots `mix-twelve.png`, `mix-chat-open.png`; focus by click seen in `mix-answered.png` ("Writing to Luna"). Not built: the grid scrolls past about thirty chats; it was not tried that far.
+- [x] **M2.4** A chat that asks a question shows the answer buttons on its tile ("Needs you: …" in amber).
+  Done: `chat_view/dense.rs` (`tile_state`, `answer_from_tile`; tests `chat_view::dense::tests`): a permission request shows Allow and Deny, a single question with up to four options shows them, anything longer shows "Open to answer". In calm tiles the quiet line reads "Needs you: <question>". Smoke `mix-dense-ask`, screenshot `mix-dense-ask.png`; a real click on "chrono" answered the question (`mix-answered.png`).
 - [x] **M2.5** Smoke modes `mix-six`, `mix-twelve`; screenshots looked at; resizing stays still and sharp.
-  Done: smoke modes `mix-six`, `mix-twelve`, each exits 0; pictures looked at. Twelve chats tile three across and scroll (the panels' least size is unchanged), not all twelve at once as in the mockup: that needs M2.3.
+  Done: smoke modes `mix-six`, `mix-twelve`, each exits 0; pictures looked at. Twelve chats now show all at once as small tiles (M2.3).
 
 ### M3. Quiet title bar  (picture: mix-twelve, top right)
 
@@ -84,9 +84,9 @@ Branch: `claude/goofy-easley-ecef87`. Not merged to `main`, not published, until
 
 ### M4. Chat actions  (pictures: mix-chat-menu, mix-archived, mix-delete)
 
-- [ ] **M4.1** The chat menu gains Stop (only while working), Rename (F2), Keep on top, and Switch provider.
+- [x] **M4.1** The chat menu gains Stop (only while working), Rename (F2), Keep on top, and Switch provider.
   The same menu opens from a tile's "…" button and by right-click on a tile or a tree row.
-  Partly done: Stop, Rename, Keep on top (`store.set_chat_pinned`, test `tree::tests::chats_kept_on_top_come_first_with_their_sub_chats`) are in the row menu; right-click on a tree row opens it; the chat's name at the top of a tile opens Stop, Rename, New chat, Keep on top, Switch provider, Archive, Delete (`chrome.rs::render_title_menu`). Missing: F2 for Rename, a menu on right-click of a tile, Switch provider in the row menu. Not screenshot-checked with the menus open.
+  Done: Stop, Rename, Keep on top (`store.set_chat_pinned`, test `tree::tests::chats_kept_on_top_come_first_with_their_sub_chats`) and Switch provider are in the row menu (`sidebar.rs::render_chat_menu`); it opens by right-click on a tree row, and on a small tile from "…" or right-click (`mix-tile-menu.png`). A calm tile's header opens its menu by its name or right-click (`mix-header-menu.png`). F2 renames the chat in focus (`RenameChat`, `mix-rename-f2.png`). All three were exercised with real clicks and keys in a test window.
 - [x] **M4.2** Archive shows an Undo note for a few seconds.
   Done: `workspace/archive_note.rs`; smoke `mix-archived`, screenshot `mix-archived.png`. Undo calls `restore_chat`; the click itself was not exercised by a test.
 
@@ -98,7 +98,8 @@ Branch: `claude/goofy-easley-ecef87`. Not merged to `main`, not published, until
   Partly done: one mark per agent, small account rows with what is left and a ring, large model rows with a ring where the provider reports that model's limit, Effort (`picker.rs`, `picker_accounts.rs`); screenshot `mix-picker.png` (made-up accounts on the demo agent). The plan name is not shown on the account row. Not yet seen with real signed-in accounts.
 - [ ] **M5.2** Add account on every provider that supports several accounts, in the panel itself (name,
   then sign-in or API key). Providers that cannot: the row explains why instead of failing.
-  Partly done: "+ Account" shows for agents that support another account and opens Settings › Providers on that agent with the form started (`add_account_from_picker`); the sign-in itself stays in Settings (it needs the terminal there), not in the panel. Agents that cannot take another account show no button rather than an explanation.
+  Mostly done: "+ Account" turns the picker into a form (`picker_new_account.rs`, test `an_account_name_is_tidied_and_may_be_left_out`; smoke `mix-new-account`, screenshot `mix-new-account.png`): a name, and an API key for providers that take one. A key account is saved from the panel and nothing else opens. An account that signs in is made from the panel and its sign-in starts at once, but the progress of that sign-in shows in Settings › Providers, because the CLI's login runs in the terminal there. A provider with a single sign-in shows "One account" with the reason on hover. Not tried with a real second account (that would sign in to the owner's providers).
+  BLOCKED (the last step only): showing the sign-in's progress inside the picker needs the login terminal moved out of Settings; not done here.
 - [x] **M5.3** Rings show only limits the provider reported; no reading, no ring. Amber at 20 % left or less.
   Done: `picker_accounts.rs::model_window` and `left_text`, tests `chat_view::picker_accounts::tests`; colours come from `limits::level_color` as elsewhere.
 - [ ] **M5.4** Picking a model switches at once (provider switches keep the existing hand-over summary).
@@ -112,19 +113,22 @@ Branch: `claude/goofy-easley-ecef87`. Not merged to `main`, not published, until
 
 ### M7. Wrap-up
 
-- [ ] **M7.1** `docs/USER-GUIDE.md` and `docs/CODEMAP.md` updated; `docs/mac-plan.md` §1 and §10 if a
+- [x] **M7.1** `docs/USER-GUIDE.md` and `docs/CODEMAP.md` updated; `docs/mac-plan.md` §1 and §10 if a
   platform-specific part was touched.
   USER-GUIDE and CODEMAP updated; `docs/mac-plan.md` not touched (no platform-specific code).
-- [ ] **M7.2** Full checks green; a walk through every smoke mode above with screenshots.
+- [x] **M7.2** Full checks green; a walk through every smoke mode above with screenshots.
+  Done: see the Log's second entry (2857 tests passed, 0 failed; lint clean; smoke exit 0); pictures in `docs/screenshots/mix-*.png`.
 
 ## 3. Log
 
 - 2026-12-23: M1, M2.1, M2.2, M2.5, M3, M4.2, M5.3, M6 built and checked (see each box). Checks on the branch:
   Checks (2026-12-23): `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace --no-fail-fast`: 2829 passed, 22 failed, 51 ignored, all 22 in crates this work does not touch (`bhippi-engine` gpu_turn timeout, `bhippi-game` graph_tools, 20 "no picture" tests in `bhippi-player` tests/editor.rs) while another session was building; run again alone, all 22 pass (`-- gpu_turn graph_tools`: 2 passed; `--test editor`: 20 passed); `cargo build -p bhippi -p bhippi-fake-agent` passes; `BHIPPI_OFFLINE=1 bhippi.exe --smoke` exit 0; the nine `mix-*` screens each exit 0 and were looked at.
+- 2026-12-23 (second commit): M2.3, M2.4, M4.1 built and M5.2 built up to the sign-in's progress view (see each box). The Browser pane no longer draws its empty picture over its address bar when short (`bhippi-ui/src/empty.rs` clips), and tools keep their own column beside small tiles.
+  Checks: `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace --no-fail-fast`: 2857 passed, 0 failed, 51 ignored; `cargo build -p bhippi -p bhippi-fake-agent` passes; `BHIPPI_OFFLINE=1 bhippi.exe --smoke` exit 0; eleven `mix-*` screens each exit 0 and were looked at; answer button, tile focus, tile right-click, double click, F2 and header right-click were each done with real clicks or keys in a test window and the result looked at (`mix-answered`, `mix-tile-menu`, `mix-chat-open`, `mix-rename-f2`, `mix-header-menu`).
 
 ## 4. Open choices for the owner
 
 - **Dot colours.** The mockup drew a working chat in green. The app's rule (set earlier by the owner) is:
   working = neutral and pulsing, finished = green, needs you = amber, failed = red. The build keeps the app's rule.
-- **Twelve at once.** Twelve chats scroll (three across) instead of all fitting; see M2.3.
+- **Tools beside many chats.** With the small tiles, open tools (Browser, Terminal) take a third of the width in a column of their own. Say if they should instead hide until asked for.
 

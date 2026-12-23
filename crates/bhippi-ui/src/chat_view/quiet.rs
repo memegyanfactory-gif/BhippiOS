@@ -121,6 +121,11 @@ impl ChatView {
             return row.h(px(SPACE_MD));
         }
         let (dot, words) = quiet_words(self.transcript.status(), self.transcript.is_empty());
+        // What it waits for, so the question can be read without opening it.
+        let asks = (dot == Dot::Waiting)
+            .then(|| self.tile_state().ask)
+            .flatten()
+            .map(|ask| format!("Needs you: {}", ask.words));
         let color = dot.color(theme);
         let when = self
             .actions
@@ -139,13 +144,14 @@ impl ChatView {
                 })
                 .child(
                     div()
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .when(dot == Dot::Waiting, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .text_color(match dot {
                             Dot::Waiting | Dot::Failed => color.unwrap_or(theme.text_muted),
                             _ => theme.text_muted,
                         })
-                        .child(words),
+                        .child(asks.unwrap_or_else(|| words.to_string())),
                 )
                 .child(div().flex_1())
                 .children(

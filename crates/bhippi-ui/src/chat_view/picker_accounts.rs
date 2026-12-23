@@ -7,9 +7,9 @@
 //! Opus") carries a ring. Nothing is drawn for a limit nobody reported.
 
 use bhippi_protocol::{LimitWindow, LimitsSnapshot};
-use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, svg};
+use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, svg};
 
-use super::{ChatView, ChatViewEvent};
+use super::ChatView;
 use crate::composer::ProviderOption;
 use crate::icons::{Icon, icon};
 use crate::kit::tooltip;
@@ -71,28 +71,32 @@ pub fn usage_ring(window: &LimitWindow, now: i64, size: f32, theme: &Theme) -> D
 }
 
 impl ChatView {
-    /// The agents that can take another account (the picker offers "Add
-    /// account" for them).
-    pub fn set_account_adders(&mut self, agents: Vec<SharedString>, cx: &mut Context<Self>) {
-        if self.account_adders != agents {
-            self.account_adders = agents;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn can_add_account(&self, agent_id: &str) -> bool {
-        self.account_adders.iter().any(|id| id.as_ref() == agent_id)
-    }
-
-    /// "Add account" beside the picker's header.
+    /// "Account" beside the picker's header: opens the form for another
+    /// account. A provider that keeps one sign-in says so instead.
     pub(super) fn add_account_button(
         &self,
         provider: &ProviderOption,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let agent_id = provider.id.clone();
+        let (agent_id, name) = (provider.id.clone(), provider.name.clone());
         let hover = theme.bg_hover;
+        if self.account_add(&provider.id).is_none() {
+            return div()
+                .id("picker-one-account")
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .py(px(4.))
+                .tooltip(tooltip(format!(
+                    "{} keeps a single sign-in, so a second account cannot be added here",
+                    provider.name
+                )))
+                .child(icon(Icon::Shield).size(px(12.)).text_color(theme.text_faint))
+                .child("One account");
+        }
         div()
             .id("picker-add-account")
             .flex()
@@ -108,8 +112,8 @@ impl ChatView {
             .child(icon(Icon::Plus).size(px(12.)).text_color(theme.text_muted))
             .child("Account")
             .on_click(cx.listener(move |this, _, window, cx| {
-                cx.emit(ChatViewEvent::AddAccount { agent_id: agent_id.to_string() });
-                this.close_popups(window, cx);
+                cx.stop_propagation();
+                this.open_new_account(agent_id.clone(), name.clone(), window, cx);
             }))
     }
 

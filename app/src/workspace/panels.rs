@@ -88,6 +88,9 @@ pub(super) struct Panels {
     /// A panel to bring into view on the next frame (one just opened or
     /// focused while the panels scroll).
     pub reveal: Option<PanelKey>,
+    /// Height of the shared message box under the dense grid as last laid
+    /// out (0 while it is not shown).
+    pub shared_box_h: Rc<Cell<f32>>,
 }
 
 impl Panels {
@@ -122,6 +125,7 @@ impl Default for Panels {
             right_forced: Cell::new(false),
             scroll_y: Rc::new(Cell::new(0.)),
             reveal: None,
+            shared_box_h: Rc::new(Cell::new(0.)),
         }
     }
 }
@@ -201,6 +205,19 @@ impl Workspace {
         }
         let n = self.panel_keys().len();
         let (w, h) = self.panels.surface_size();
+        // More than fit as conversations: small tiles, as many as fit.
+        // The tools keep a column of their own beside the grid.
+        if self.dense_shown() {
+            let chats = self.panes.len();
+            let w = if n > chats { w * (1. - pl::DENSE_TOOLS_SHARE) } else { w };
+            return pl::fit_grid_min(
+                chats,
+                w,
+                h,
+                super::dense::DENSE_MIN_W,
+                super::dense::DENSE_MIN_H,
+            );
+        }
         let fit = pl::fit_grid(n, w, h)?;
         // Up to three panels keep their own arrangements unless even they
         // do not fit; the user's own docking is kept while all fit.
@@ -225,7 +242,13 @@ impl Workspace {
         }
         // Past what fits on the surface: rows to scroll; else the chats as
         // the user docked them (`dock.rs`), else tiled by count.
-        let fitted = self.panel_fit().and_then(|f| pl::tree_rows(&f.rows));
+        let fitted = self.panel_fit().and_then(|f| {
+            if self.dense_shown() {
+                pl::tree_dense(&f.rows, keys.len().saturating_sub(self.panes.len()))
+            } else {
+                pl::tree_rows(&f.rows)
+            }
+        });
         let docked = if full_focus || fitted.is_some() { None } else { self.dock_node(&keys) };
         let Some(node) = fitted
             .or(docked)
@@ -1018,6 +1041,11 @@ impl Workspace {
                 .into_any_element()
         } else {
             match &frame.key {
+                // The dense grid: the chat as a small tile; its message box
+                // is the shared one under the grid.
+                PanelKey::Chat(uid) if self.dense_shown() => {
+                    self.render_dense_tile(*uid, focused, theme, window, cx)
+                }
                 PanelKey::Chat(uid) => match self.panes.iter().find(|p| p.uid == *uid) {
                     // Each chat view is cached: it is laid out again only when
                     // it changed itself.
@@ -1142,6 +1170,7 @@ impl Workspace {
     /// every tile but the one in focus steps back (docs/ui-mix-plan.md M2).
     pub(super) fn sync_tiles(&mut self, cx: &mut Context<Self>) {
         let tiles = self.tiles_shown();
+        let dense = self.dense_shown();
         let several = self.panes.len() > 1;
         let lit = self.focused_panel();
         for (ix, pane) in self.panes.iter().enumerate() {
@@ -1150,8 +1179,9 @@ impl Workspace {
             let pinned = self.chats.iter().any(|c| c.id == pane.chat_id && c.pinned);
             pane.view.update(cx, |view, cx| {
                 view.set_pinned(pinned, cx);
-                view.set_quiet(quiet, cx);
-                view.set_dimmed(dimmed, cx);
+                view.set_quiet(quiet && !dense, cx);
+                view.set_dimmed(dimmed && !dense, cx);
+                view.set_compose_only(dense && ix == self.focused, cx);
             });
         }
     }

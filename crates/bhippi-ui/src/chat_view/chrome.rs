@@ -265,6 +265,18 @@ impl ChatView {
                     cx.new(|_| ghost)
                 })
             })
+            // Right-click anywhere on the header: the chat's menu.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    if this.rename.is_none() {
+                        cx.stop_propagation();
+                        this.title_menu_open = true;
+                        this.attach_menu_open = false;
+                        cx.notify();
+                    }
+                }),
+            )
             .relative()
             .flex()
             .flex_none()

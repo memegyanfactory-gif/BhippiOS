@@ -967,6 +967,18 @@ impl Workspace {
             }
             cx.notify();
         }));
+        // Switch provider: the chat comes forward with its model picker open.
+        let switch_id = chat.id.clone();
+        let switch = item(format!("switch-chat-{}", chat.id), Icon::Switch, "Switch provider…")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.chat_menu = None;
+                this.open_chat(&switch_id, this.click_mode(false), window, cx);
+                if let Some(view) = this.chat_view(&switch_id).cloned() {
+                    view.update(cx, |view, cx| view.open_model_picker(window, cx));
+                }
+                cx.notify();
+            }));
         let remove_worktree = super::worktree_ui::can_remove_worktree(chat).then(|| {
             item(format!("remove-worktree-{}", chat.id), Icon::Trash, "Remove worktree…").on_click(
                 cx.listener(move |this, _, _, cx| {
@@ -989,6 +1001,7 @@ impl Workspace {
                         menu.children(stop)
                             .child(rename)
                             .child(pin)
+                            .child(switch)
                             .child(kit::menu_separator(theme))
                             .child(
                                 item(format!("split-{}", chat.id), Icon::Columns, "Open beside")

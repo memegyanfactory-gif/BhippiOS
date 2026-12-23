@@ -66,6 +66,7 @@ pub(super) enum Popup {
 impl ChatView {
     /// Opens the model picker with the search box focused.
     pub fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_account = None;
         if self.picker.chip().is_none() {
             return;
         }
@@ -133,6 +134,7 @@ impl ChatView {
 
     pub(super) fn close_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker_open || self.mode_menu_open || self.limits_open {
+            self.new_account = None;
             self.picker_open = false;
             self.mode_menu_open = false;
             self.limits_open = false;
@@ -460,6 +462,10 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        // "+ Account": the form takes the picker's place.
+        if let Some(form) = self.render_new_account(width, theme, cx) {
+            return form;
+        }
         let tab = self.picker.tab();
         let provider = self.picker.providers().get(tab).cloned();
         let searching = !self.picker.query().trim().is_empty();
@@ -517,7 +523,7 @@ impl ChatView {
             .children(
                 provider
                     .as_ref()
-                    .filter(|p| !searching && !favorites_mode && self.can_add_account(&p.id))
+                    .filter(|p| !searching && !favorites_mode && p.status.is_ready())
                     .map(|p| self.add_account_button(p, theme, cx)),
             )
             .child(

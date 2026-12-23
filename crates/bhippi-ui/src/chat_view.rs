@@ -7,6 +7,7 @@ mod chrome;
 mod composer_height;
 mod composer_menu;
 mod demo;
+pub mod dense;
 mod dictation;
 mod earlier;
 mod file_cards;
@@ -20,6 +21,7 @@ mod media;
 pub mod message_actions;
 mod picker;
 pub mod picker_accounts;
+pub mod picker_new_account;
 pub mod plan_card;
 pub mod plan_review;
 pub mod qa;
@@ -102,6 +104,7 @@ actions!(
         SendNowMessage,
         ToggleDictation,
         FindInChat,
+        RenameChat,
         PreviousTurn,
         NextTurn,
         EditLastMessage,
@@ -133,6 +136,7 @@ pub fn bind_keys(cx: &mut App, stop: &str, dictate: &str) {
         KeyBinding::new(stop, Stop, Some(KEY_CONTEXT)),
         KeyBinding::new(dictate, ToggleDictation, Some(COMPOSER_CONTEXT)),
         KeyBinding::new("ctrl-f", FindInChat, Some(KEY_CONTEXT)),
+        KeyBinding::new("f2", RenameChat, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-up", PreviousTurn, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-down", NextTurn, Some(KEY_CONTEXT)),
     ]);
@@ -349,9 +353,13 @@ pub enum ChatViewEvent {
     },
     /// The header menu's actions on the chat itself (the host does them).
     Menu(ChatMenuAction),
-    /// Add another account to this provider (the picker's "Account").
+    /// Add another account to this provider (the picker's "New account"
+    /// form): its name if one was typed, and its API key for a provider
+    /// that takes one (`None`: the provider's own sign-in follows).
     AddAccount {
         agent_id: String,
+        label: Option<String>,
+        key: Option<String>,
     },
     /// Install, sign in to, or update this provider.
     OpenProviderSetup {
@@ -678,7 +686,14 @@ pub struct ChatView {
     search: Entity<TextInput>,
     picker_scroll: ScrollHandle,
     /// Agents that can take another account (`picker_accounts.rs`).
-    account_adders: Vec<SharedString>,
+    account_adders: Vec<(SharedString, picker_new_account::AccountAdd)>,
+    /// The picker's "New account" form while it is open.
+    new_account: Option<picker_new_account::NewAccountForm>,
+    /// Enter was pressed in that form: add the account at the next draw.
+    submit_requested: bool,
+    /// The host draws this chat as a small tile and shows only its message
+    /// box (`dense.rs`).
+    compose_only: bool,
     mode_focus: FocusHandle,
     /// The popover the current mouse-down closed from outside, if any.
     dismissed: Option<(picker::Popup, gpui::Point<gpui::Pixels>)>,
@@ -851,6 +866,9 @@ impl ChatView {
             search,
             picker_scroll: ScrollHandle::new(),
             account_adders: Vec::new(),
+            new_account: None,
+            submit_requested: false,
+            compose_only: false,
             mode_focus: cx.focus_handle(),
             dismissed: None,
             mic: None,
@@ -2198,6 +2216,14 @@ impl ChatView {
         }
     }
 
+    /// F2: the chat's name in the header, ready to type over.
+    fn rename_chat(&mut self, _: &RenameChat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || !self.show_header {
+            return cx.propagate();
+        }
+        self.begin_rename(window, cx);
+    }
+
     fn find_in_chat(&mut self, _: &FindInChat, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_home() {
             cx.propagate();
@@ -2840,6 +2866,10 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::render_stats::count("chat_view");
         let theme = active_theme(window, cx);
+        self.settle_new_account(window, cx);
+        if self.compose_only {
+            return self.render_compose_only(&theme, window, cx);
+        }
         self.fit_composer(cx);
         self.transcript_w = f32::from(self.list_state.viewport_bounds().size.width);
         if self.user_scrolled.take() {
@@ -2921,6 +2951,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::queue_message))
             .on_action(cx.listener(Self::send_now_message))
             .on_action(cx.listener(Self::find_in_chat))
+            .on_action(cx.listener(Self::rename_chat))
             .on_action(cx.listener(Self::previous_turn))
             .on_action(cx.listener(Self::next_turn))
             .on_action(cx.listener(Self::edit_last_message))
@@ -2957,6 +2988,7 @@ impl Render for ChatView {
             .children(self.render_rewind_confirm(&theme, cx))
             .children(self.file_link_menu(&theme, cx))
             .children(self.cinema_view(window, cx))
+            .into_any_element()
     }
 }
 

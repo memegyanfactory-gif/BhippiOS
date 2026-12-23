@@ -132,7 +132,10 @@
 //!   The owner's mix (docs/ui-mix-plan.md): `mix-bar` (the floating project
 //!   bar), `mix-tree` (the first project's tree floating beside it) and
 //!   `mix-tree-pinned` (that tree docked beside the bar), `mix-six` and
-//!   `mix-twelve` (six and twelve chats as calm tiles beside the bar),
+//!   `mix-twelve` (six chats as calm tiles, twelve as the dense grid of
+//!   small tiles over one message box), `mix-dense-ask` (that grid with two
+//!   chats asking: answer buttons on their tiles), `mix-new-account` (the
+//!   model picker's "New account" form),
 //!   `mix-picker` (the model picker), `mix-more` (the title bar's "More
 //!   tools" menu), `mix-archived` (the "Archived … Undo" note), `mix-named` (the chat
 //!   the Orchestrator is on, outlined),
@@ -588,7 +591,10 @@ pub fn run(
                                     account(1, "Personal · a•••@example.com", [38., 46., 20.]),
                                     account(2, "Work · w•••@example.com", [12., 84., 91.]),
                                 ];
-                                let adders = vec![base.id.clone()];
+                                let adders = vec![(
+                                    base.id.clone(),
+                                    bhippi_ui::chat_view::picker_new_account::AccountAdd::SignIn,
+                                )];
                                 for (offset, tile) in made.into_iter().enumerate() {
                                     tiles.insert(ix + offset, tile);
                                 }
@@ -613,11 +619,23 @@ pub fn run(
                         workspace.demo_archive_note(cx);
                     }
                     // M2: six and twelve chats as calm tiles beside the bar.
-                    "mix-six" | "mix-twelve" => {
+                    "mix-six" | "mix-twelve" | "mix-dense-ask" => {
                         let count = if show.as_str() == "mix-six" { 6 } else { 12 };
                         workspace.demo_many_panes(count, false, window, cx);
                         workspace.demo_status_dots(cx);
                         workspace.demo_tree(None, false, cx);
+                        if count == 12 {
+                            workspace.demo_dense(show.as_str() == "mix-dense-ask", cx);
+                        }
+                    }
+                    "mix-new-account" => {
+                        workspace.demo_layout("layout-multi", window, cx);
+                        workspace.demo_tree(None, false, cx);
+                        let focused = workspace.open_chats().1;
+                        if let Some(view) = focused.and_then(|id| workspace.chat_view(&id).cloned())
+                        {
+                            view.update(cx, |view, cx| view.demo_new_account(window, cx));
+                        }
                     }
                     "sidebar-collapsed" => workspace.demo_sidebar_collapsed(true, cx),
                     "sidebar-expanded" => {

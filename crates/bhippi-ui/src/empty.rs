@@ -50,6 +50,10 @@ pub fn empty_view(
         .justify_center()
         .gap_2()
         .p_6()
+        // In a pane too short for it, it is cut at the pane's edge and
+        // never drawn over the toolbar above.
+        .min_h_0()
+        .overflow_hidden()
         .child(visual)
         .child(
             div()

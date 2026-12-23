@@ -613,23 +613,49 @@ impl Shell {
         card.child(footer).into_any_element()
     }
 
-    /// The model picker's "Account": this agent's page in Settings ›
-    /// Providers with the form for another account open (a separate
-    /// sign-in where the CLI has one, else an API key).
+    /// The model picker's "New account" form was filled in. With a key the
+    /// account is saved and nothing else opens. Without one it is a separate
+    /// sign-in of the CLI's own: the account is made and its sign-in starts,
+    /// with this agent's page in Settings › Providers showing how it goes
+    /// (the CLI's login runs in the terminal there).
     pub(super) fn add_account_from_picker(
         &mut self,
         agent_id: &str,
+        label: Option<&str>,
+        key: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_provider_page(agent_id, cx);
-        let support = bhippi_core::accounts::account_support(agent_id);
-        let kind = [AccountKind::Profile, AccountKind::ApiKey]
-            .into_iter()
-            .find(|kind| support.supports(*kind));
-        if let Some(kind) = kind {
-            self.start_new_account(agent_id, kind, window, cx);
+        let label = label.map(str::to_string).unwrap_or_else(|| {
+            let n = self.workspace.read(cx).core().accounts(agent_id).len().max(1) + 1;
+            format!("Account {n}")
+        });
+        let made = match key {
+            Some(key) => self
+                .workspace
+                .read(cx)
+                .core()
+                .add_api_key_account(agent_id, &label, key)
+                .map(|_| None),
+            None => {
+                let root = crate::workspace::accounts_ui::profiles_root();
+                self.workspace
+                    .read(cx)
+                    .core()
+                    .create_profile_account(agent_id, &label, &root)
+                    .map(|account| Some(account.id))
+            }
+        };
+        match made {
+            Ok(Some(account_id)) => {
+                self.open_provider_page(agent_id, cx);
+                self.sign_in_account_here(&account_id, window, cx);
+            }
+            // A key account is ready as it is: the pickers list it now.
+            Ok(None) => self.workspace.update(cx, |w, cx| w.push_composer_state(cx)),
+            Err(err) => self.error = Some(format!("Could not add the account: {err}").into()),
         }
+        cx.notify();
     }
 
     fn start_new_account(
