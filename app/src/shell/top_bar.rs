@@ -1,10 +1,15 @@
-//! The top bar: groups of icon buttons over the window's base.
+//! The top bar: a few icon buttons over the window's base (the owner's mix,
+//! docs/ui-mix-plan.md M3).
 //!
 //! - left: sidebar · back · forward · appearance ▾ · layout ▾
-//! - right, in three groups parted by hairlines: the indicators (phone,
-//!   mic, update); the panel toggles, lit while open (Settings · Usage ·
-//!   Editor · Tasks · Browser); then Organize · Mission Control · Terminal ·
-//!   Files · Git · Session (the right card column), and the window buttons.
+//! - right: the indicators (phone, mic, update); what the chats are doing
+//!   ("2 need you · 5 working", only while true; a click opens Mission
+//!   Control); then one raised pill with the tools used every day
+//!   (Background tasks · Git changes · Terminal · Mission Control ·
+//!   Organize) and "More tools" (Settings, Usage, Editor, Browser, Mobile,
+//!   Game, Session, the project folder). A tool from that menu also shows
+//!   in the pill while it is open, so it can be closed there. Then the
+//!   window buttons.
 //!
 //! Empty parts of the bar move the window (double-click maximises); every
 //! button takes the mouse from that drag area.
@@ -14,8 +19,8 @@ use std::time::{Duration, Instant};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Segment};
 use bhippi_ui::theme::{
-    GROUP_GAP, ICON_BUTTON, ICON_BUTTON_GAP, ICON_SM, ORGANIZE_W, SPACE_MD, SPACE_SM, Theme,
-    UiPrefs, WINDOW_BUTTON_W,
+    GROUP_GAP, ICON_BUTTON, ICON_BUTTON_GAP, ICON_SM, ORGANIZE_W, RADIUS, RADIUS_LG, SPACE_2XS,
+    SPACE_LG, SPACE_MD, SPACE_SM, TEXT_META, Theme, UiPrefs, WINDOW_BUTTON_W,
 };
 use gpui::{
     AnyElement, Context, Rgba, SharedString, Window, WindowControlArea, deferred, div, prelude::*,
@@ -35,10 +40,23 @@ pub(crate) enum BarMenu {
     Layout,
     /// The panels' layout and saved panel sets.
     Organize,
+    /// The tools that are not in the pill.
+    More,
 }
 
 /// Width of the top bar's menus.
 pub(super) const MENU_W: f32 = 260.;
+/// Width of "More tools".
+const MORE_W: f32 = 232.;
+
+/// The panels behind "More tools": the button's id, icon, panel and name.
+const MORE_PANELS: [(&str, Icon, PaneTab, &str); 5] = [
+    ("bar-usage", Icon::Gauge, PaneTab::Usage, "Usage"),
+    ("bar-editor", Icon::Code, PaneTab::Files, "Editor"),
+    ("bar-browser", Icon::Globe, PaneTab::Browser, "Browser"),
+    ("bar-mobile", Icon::Devices, PaneTab::Mobile, "Mobile"),
+    ("bar-game", Icon::Gamepad, PaneTab::Game, "Game"),
+];
 
 impl Shell {
     /// Opens a top-bar menu, or closes it when it is the one open. A click
@@ -64,6 +82,12 @@ impl Shell {
     pub fn demo_topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace.update(cx, |w, cx| w.show_panel(PaneTab::Terminal, window, cx));
         self.bar_menu = Some(BarMenu::Appearance);
+        cx.notify();
+    }
+
+    /// The smoke run's `mix-more` screen: "More tools" open.
+    pub fn demo_more_tools(&mut self, cx: &mut Context<Self>) {
+        self.bar_menu = Some(BarMenu::More);
         cx.notify();
     }
 
@@ -134,6 +158,7 @@ impl Shell {
         let shown: Vec<PaneTab> =
             PaneTab::ALL.into_iter().filter(|t| workspace.is_panel_open(*t)).collect();
         let project_folder = workspace.focused_project_path();
+        let (need, working) = workspace.attention_counts();
         let right_lit = workspace.right_column_visible() && !self.settings_open;
         let settings_open = self.settings_open;
         let lit = move |tab: PaneTab| shown.contains(&tab) && !settings_open;
@@ -191,34 +216,68 @@ impl Shell {
             .child(self.render_menu_button(BarMenu::Appearance, theme, window, cx))
             .child(self.render_menu_button(BarMenu::Layout, theme, window, cx));
 
-        let tools = group()
-            .child(
-                kit::toggle_button("bar-settings", Icon::Settings, self.settings_open, theme)
-                    .occlude()
-                    .tooltip(kit::tooltip("Settings"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.settings_open {
-                            this.close_settings(cx);
-                        } else {
-                            let section = this.settings.section;
-                            this.open_settings(section, cx);
-                        }
-                    })),
-            )
-            .child(panel("bar-usage", Icon::Gauge, PaneTab::Usage, "Usage", cx))
-            .child(panel("bar-editor", Icon::Code, PaneTab::Files, "Editor", cx))
-            .child(panel("bar-tasks", Icon::ListTodo, PaneTab::Tasks, "Background tasks", cx))
-            .child(panel("bar-browser", Icon::Globe, PaneTab::Browser, "Browser", cx))
-            .child(panel("bar-mobile", Icon::Devices, PaneTab::Mobile, "Mobile", cx))
-            .child(panel("bar-game", Icon::Gamepad, PaneTab::Game, "Game", cx));
-
-        let has_folder = project_folder.is_some();
         let indicators = group()
             .children(self.render_phone_indicator(theme, cx))
             .children(self.render_mic_indicator(theme, cx))
             .children(self.render_update_badge(theme, cx));
-        let right = group()
-            .child(self.render_menu_button(BarMenu::Organize, theme, window, cx))
+
+        // What the chats are doing, in words: only while something is.
+        let count = |n: usize, one: &'static str, many: &'static str, color: Rgba| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .child(div().flex_none().size(px(6.)).rounded_full().bg(color))
+                .child(
+                    div()
+                        .text_color(theme.text)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(n.to_string()),
+                )
+                .child(div().text_color(theme.text_muted).child(if n == 1 { one } else { many }))
+        };
+        let hover = theme.bg_hover;
+        let status = (need + working > 0).then(|| {
+            div()
+                .id("bar-status")
+                .occlude()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(SPACE_LG))
+                .h(px(ICON_BUTTON))
+                .px(px(SPACE_MD))
+                .rounded(px(RADIUS))
+                .text_size(px(TEXT_META))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tooltip(kit::tooltip(format!("Open Mission Control ({mission_keys})")))
+                .when(need > 0, |d| d.child(count(need, "needs you", "need you", theme.warn)))
+                .when(working > 0, |d| {
+                    d.child(count(working, "working", "working", theme.text_muted))
+                })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.workspace.read(cx).is_panel_open(PaneTab::Mission) {
+                        this.toggle_panel(PaneTab::Mission, window, cx);
+                    }
+                }))
+        });
+
+        // The tools of every day, then whichever of the others is open.
+        let mut pill = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SPACE_2XS))
+            .p(px(3.))
+            .rounded(px(RADIUS_LG + 1.))
+            .bg(theme.bg_raised)
+            .border_1()
+            .border_color(theme.border)
+            .child(panel("bar-tasks", Icon::ListTodo, PaneTab::Tasks, "Background tasks", cx))
+            .child(panel("bar-git", Icon::Branch, PaneTab::Diff, "Git changes", cx))
+            .child(panel("bar-terminal", Icon::Terminal, PaneTab::Terminal, "Terminal", cx))
             .child(
                 kit::toggle_button("bar-mission", Icon::Grid, lit(PaneTab::Mission), theme)
                     .occlude()
@@ -226,41 +285,44 @@ impl Shell {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_panel(PaneTab::Mission, window, cx);
                     })),
-            )
-            .child(panel("bar-terminal", Icon::Terminal, PaneTab::Terminal, "Terminal", cx))
-            .child(nav("bar-files", Icon::Folder, has_folder, "Open the project folder").on_click(
-                move |_, _, _| {
-                    if let Some(folder) = &project_folder {
-                        crate::diagnostics::reveal(folder);
-                    }
-                },
-            ))
-            .child(panel("bar-git", Icon::Branch, PaneTab::Diff, "Git changes", cx))
-            // The right card column beside the chat (not a tiled panel).
-            .child(
-                kit::toggle_button("bar-session", Icon::PanelRight, right_lit, theme)
+            );
+        for (id, glyph, tab, hint) in MORE_PANELS {
+            if lit(tab) {
+                pill = pill.child(panel(id, glyph, tab, hint, cx));
+            }
+        }
+        if self.settings_open {
+            pill = pill.child(
+                kit::toggle_button("bar-settings", Icon::Settings, true, theme)
                     .occlude()
-                    .tooltip(kit::tooltip("Session"))
+                    .tooltip(kit::tooltip("Close Settings"))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            );
+        }
+        if right_lit {
+            pill = pill.child(
+                kit::toggle_button("bar-session", Icon::PanelRight, true, theme)
+                    .occlude()
+                    .tooltip(kit::tooltip("Hide the Session panel"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        // Shown behind Settings: brought forward instead.
-                        let shown = this.workspace.read(cx).right_column_visible();
-                        if !(this.settings_open && shown) {
-                            this.workspace.update(cx, |w, cx| w.toggle_right_column(cx));
-                        }
-                        this.show_workspace(cx);
+                        this.workspace.update(cx, |w, cx| w.toggle_right_column(cx));
                     })),
             );
+        }
+        let pill = pill
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(1.))
+                    .h(px(ICON_BUTTON - SPACE_LG))
+                    .mx(px(3.))
+                    .bg(theme.border),
+            )
+            .child(self.render_menu_button(BarMenu::Organize, theme, window, cx))
+            .child(self.render_menu_button(BarMenu::More, theme, window, cx));
+        let _ = (project_folder, nav("bar-nav-unused", Icon::Folder, false, ""));
 
         let maximize_glyph = if window.is_maximized() { Icon::Restore } else { Icon::Maximize };
-        // A hairline with even space round it, between the right-hand groups.
-        let divider = || {
-            div()
-                .flex_none()
-                .w(px(1.))
-                .h(px(ICON_BUTTON - SPACE_MD))
-                .mx(px(SPACE_MD))
-                .bg(theme.border)
-        };
         div()
             .id("title-bar")
             .relative()
@@ -277,10 +339,9 @@ impl Shell {
             // The indicators come and go at the far left of the right side,
             // so the buttons after them never move.
             .child(indicators)
-            .child(div().w(px(GROUP_GAP)))
-            .child(tools)
-            .child(divider())
-            .child(right)
+            .children(status)
+            .child(div().w(px(SPACE_MD)))
+            .child(pill)
             .child(div().w(px(SPACE_MD)))
             .child(
                 window_control("win-min", Icon::Minimize, false, theme)
@@ -310,8 +371,9 @@ impl Shell {
             BarMenu::Appearance => ("bar-appearance", Icon::Palette, "Appearance"),
             BarMenu::Layout => ("bar-layout", Icon::Layout, "Layout"),
             BarMenu::Organize => ("bar-organize", Icon::Tiles, "Organize panels"),
+            BarMenu::More => ("bar-more", Icon::Ellipsis, "More tools"),
         };
-        let button = if menu == BarMenu::Organize {
+        let button = if matches!(menu, BarMenu::Organize | BarMenu::More) {
             kit::icon_button(id, glyph, open, theme)
         } else {
             kit::dropdown_button(id, glyph, open, theme)
@@ -329,8 +391,15 @@ impl Shell {
                     BarMenu::Appearance => self.render_appearance_menu(theme, cx),
                     BarMenu::Layout => self.render_layout_menu(theme, window, cx),
                     BarMenu::Organize => self.render_organize(theme, cx),
+                    BarMenu::More => self.render_more_tools(theme, cx),
                 };
-                let organize = menu == BarMenu::Organize;
+                // The two in the pill at the right open leftwards.
+                let organize = matches!(menu, BarMenu::Organize | BarMenu::More);
+                let width = match menu {
+                    BarMenu::Organize => ORGANIZE_W,
+                    BarMenu::More => MORE_W,
+                    _ => MENU_W,
+                };
                 d.child(deferred(
                     div()
                         .absolute()
@@ -339,7 +408,7 @@ impl Shell {
                         .when(!organize, |d| d.left_0())
                         .child(
                             kit::popover(format!("{id}-menu"), theme)
-                                .w(px(if organize { ORGANIZE_W } else { MENU_W }))
+                                .w(px(width))
                                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                                     this.close_bar_menu(cx);
                                 }))
@@ -347,6 +416,85 @@ impl Shell {
                         ),
                 ))
             })
+            .into_any_element()
+    }
+
+    /// "More tools": the panels that are not in the pill (a tick marks the
+    /// open ones), Settings, the Session column and the project's folder.
+    fn render_more_tools(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let workspace = self.workspace.read(cx);
+        let settings_open = self.settings_open;
+        let folder = workspace.focused_project_path();
+        let session = workspace.right_column_visible() && !settings_open;
+        let tick = |on: bool| on.then(|| SharedString::from("Open"));
+        let mut rows = div().flex().flex_col().gap(px(SPACE_2XS));
+        for (id, glyph, tab, label) in MORE_PANELS {
+            let open = workspace.is_panel_open(tab) && !settings_open;
+            rows = rows.child(
+                kit::menu_row(format!("more-{id}"), Some(glyph), label, tick(open), open, theme)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_bar_menu(cx);
+                        this.toggle_panel(tab, window, cx);
+                    })),
+            );
+        }
+        rows.child(kit::menu_separator(theme))
+            .child(
+                kit::menu_row(
+                    "more-session",
+                    Some(Icon::PanelRight),
+                    "Session",
+                    tick(session),
+                    session,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_bar_menu(cx);
+                    // Shown behind Settings: brought forward instead.
+                    let shown = this.workspace.read(cx).right_column_visible();
+                    if !(this.settings_open && shown) {
+                        this.workspace.update(cx, |w, cx| w.toggle_right_column(cx));
+                    }
+                    this.show_workspace(cx);
+                })),
+            )
+            .child(
+                kit::menu_row(
+                    "more-folder",
+                    Some(Icon::Folder),
+                    "Open the project folder",
+                    None,
+                    false,
+                    theme,
+                )
+                .when(folder.is_none(), |row| row.opacity(0.4))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_bar_menu(cx);
+                    if let Some(folder) = &folder {
+                        crate::diagnostics::reveal(folder);
+                    }
+                })),
+            )
+            .child(kit::menu_separator(theme))
+            .child(
+                kit::menu_row(
+                    "more-settings",
+                    Some(Icon::Settings),
+                    "Settings",
+                    tick(settings_open),
+                    settings_open,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.close_bar_menu(cx);
+                    if this.settings_open {
+                        this.close_settings(cx);
+                    } else {
+                        let section = this.settings.section;
+                        this.open_settings(section, cx);
+                    }
+                })),
+            )
             .into_any_element()
     }
 

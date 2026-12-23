@@ -284,6 +284,8 @@ impl Shell {
             self.workspace.update(cx, |w, cx| w.close_subchat(cx));
         } else if self.workspace.read(cx).is_avatar_picker_open() {
             self.workspace.update(cx, |w, cx| w.close_avatar_picker(cx));
+        } else if self.workspace.update(cx, |w, cx| w.dismiss_rail_tree(cx)) {
+            // The floating project tree closed.
         } else if self.workspace.read(cx).is_bypass_confirm_open() {
             self.workspace.update(cx, |w, cx| w.close_bypass_confirm(cx));
         } else if self.settings_open {
@@ -929,6 +931,30 @@ impl Shell {
             ChatViewEvent::CheckProviderAgain { agent_id } => {
                 let agent = agent_id.clone();
                 self.workspace.update(cx, |w, cx| w.check_agent_again(&agent, cx));
+            }
+            // The Orchestrator's chat is not in a project's list: nothing
+            // to keep on top, archive or delete from its header.
+            ChatViewEvent::Menu(_) => {}
+            ChatViewEvent::AddAccount { agent_id, label, key } => {
+                // A sign-in shows in Settings, in the app window: bring it up.
+                let (agent, label, key) = (agent_id.clone(), label.clone(), key.clone());
+                let (shell, main) = (cx.entity(), self.main_window);
+                cx.defer(move |cx| {
+                    main.update(cx, |_, window, cx| {
+                        super::restore_window(crate::browser::window_hwnd(window));
+                        window.activate_window();
+                        shell.update(cx, |shell, cx| {
+                            shell.add_account_from_picker(
+                                &agent,
+                                label.as_deref(),
+                                key.as_deref(),
+                                window,
+                                cx,
+                            )
+                        });
+                    })
+                    .ok();
+                });
             }
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 // Sign-in (or why it is not working) is on the agent's

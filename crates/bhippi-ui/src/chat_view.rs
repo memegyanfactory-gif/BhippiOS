@@ -7,6 +7,7 @@ mod chrome;
 mod composer_height;
 mod composer_menu;
 mod demo;
+pub mod dense;
 mod dictation;
 mod earlier;
 mod file_cards;
@@ -19,11 +20,14 @@ mod limits_popover;
 mod media;
 pub mod message_actions;
 mod picker;
+pub mod picker_accounts;
+pub mod picker_new_account;
 pub mod plan_card;
 pub mod plan_review;
 pub mod qa;
 pub mod question;
 pub mod queue;
+pub mod quiet;
 pub mod status_line;
 mod steps_view;
 pub mod turns;
@@ -100,6 +104,7 @@ actions!(
         SendNowMessage,
         ToggleDictation,
         FindInChat,
+        RenameChat,
         PreviousTurn,
         NextTurn,
         EditLastMessage,
@@ -131,6 +136,7 @@ pub fn bind_keys(cx: &mut App, stop: &str, dictate: &str) {
         KeyBinding::new(stop, Stop, Some(KEY_CONTEXT)),
         KeyBinding::new(dictate, ToggleDictation, Some(COMPOSER_CONTEXT)),
         KeyBinding::new("ctrl-f", FindInChat, Some(KEY_CONTEXT)),
+        KeyBinding::new("f2", RenameChat, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-up", PreviousTurn, Some(KEY_CONTEXT)),
         KeyBinding::new("alt-down", NextTurn, Some(KEY_CONTEXT)),
     ]);
@@ -276,6 +282,16 @@ pub enum ChatDemo {
     MentionPicker,
 }
 
+/// What the header's menu asks the host to do with the chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatMenuAction {
+    /// Keep on top, or stop keeping it there.
+    TogglePin,
+    Archive,
+    /// Ask first, then delete for good.
+    Delete,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatViewEvent {
     /// The user sent a message. The view does not add it to the transcript:
@@ -334,6 +350,16 @@ pub enum ChatViewEvent {
     ToggleFavoriteModel {
         agent_id: String,
         model_id: String,
+    },
+    /// The header menu's actions on the chat itself (the host does them).
+    Menu(ChatMenuAction),
+    /// Add another account to this provider (the picker's "New account"
+    /// form): its name if one was typed, and its API key for a provider
+    /// that takes one (`None`: the provider's own sign-in follows).
+    AddAccount {
+        agent_id: String,
+        label: Option<String>,
+        key: Option<String>,
     },
     /// Install, sign in to, or update this provider.
     OpenProviderSetup {
@@ -518,6 +544,12 @@ pub struct ChatView {
     closable: bool,
     /// Marks the view as the focused pane with an accent line.
     highlighted: bool,
+    /// Another chat beside this one has the focus (`quiet.rs`).
+    quiet: bool,
+    /// A tile out of focus: its background is a step darker (`quiet.rs`).
+    dimmed: bool,
+    /// "Keep on top" is on for this chat (the header menu's tick).
+    pinned: bool,
     /// Dragging the header carries this chat (a host that docks panes sets it).
     header_drag: Option<crate::dock_drag::ChatDrag>,
     /// The header row (title, project, branch). Hosts whose title bar
@@ -653,6 +685,15 @@ pub struct ChatView {
     /// The picker's search box.
     search: Entity<TextInput>,
     picker_scroll: ScrollHandle,
+    /// Agents that can take another account (`picker_accounts.rs`).
+    account_adders: Vec<(SharedString, picker_new_account::AccountAdd)>,
+    /// The picker's "New account" form while it is open.
+    new_account: Option<picker_new_account::NewAccountForm>,
+    /// Enter was pressed in that form: add the account at the next draw.
+    submit_requested: bool,
+    /// The host draws this chat as a small tile and shows only its message
+    /// box (`dense.rs`).
+    compose_only: bool,
     mode_focus: FocusHandle,
     /// The popover the current mouse-down closed from outside, if any.
     dismissed: Option<(picker::Popup, gpui::Point<gpui::Pixels>)>,
@@ -758,6 +799,9 @@ impl ChatView {
             branch: None,
             closable: false,
             highlighted: false,
+            quiet: false,
+            dimmed: false,
+            pinned: false,
             header_drag: None,
             show_header: true,
             spoken_captions: false,
@@ -821,6 +865,10 @@ impl ChatView {
             mode_highlight: 0,
             search,
             picker_scroll: ScrollHandle::new(),
+            account_adders: Vec::new(),
+            new_account: None,
+            submit_requested: false,
+            compose_only: false,
             mode_focus: cx.focus_handle(),
             dismissed: None,
             mic: None,
@@ -2168,6 +2216,14 @@ impl ChatView {
         }
     }
 
+    /// F2: the chat's name in the header, ready to type over.
+    fn rename_chat(&mut self, _: &RenameChat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || !self.show_header {
+            return cx.propagate();
+        }
+        self.begin_rename(window, cx);
+    }
+
     fn find_in_chat(&mut self, _: &FindInChat, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_home() {
             cx.propagate();
@@ -2297,6 +2353,14 @@ impl ChatView {
     }
 
     /// Swaps the title for a box to type a new name in.
+    /// Puts the chat's name in the header into edit mode (the host's
+    /// "Rename" in a chat menu).
+    pub fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_header && self.rename.is_none() {
+            self.start_rename(window, cx);
+        }
+    }
+
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.title_menu_open = false;
         let current = self.chat_name.to_string();
@@ -2802,6 +2866,10 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::render_stats::count("chat_view");
         let theme = active_theme(window, cx);
+        self.settle_new_account(window, cx);
+        if self.compose_only {
+            return self.render_compose_only(&theme, window, cx);
+        }
         self.fit_composer(cx);
         self.transcript_w = f32::from(self.list_state.viewport_bounds().size.width);
         if self.user_scrolled.take() {
@@ -2827,10 +2895,14 @@ impl Render for ChatView {
             }
         };
         let home = self.is_home();
+        // Beside the chat in focus: the composer is put away.
+        let quiet = !self.read_only && self.composer_hidden(cx);
 
         let body =
             if self.transcript.is_empty() && self.compact {
                 self.render_compact_empty(&theme)
+            } else if home && quiet {
+                self.render_quiet_home(&theme)
             } else if home {
                 self.render_home(&theme, window, cx)
             } else {
@@ -2855,7 +2927,7 @@ impl Render for ChatView {
                     // Lines scrolled up under the header fade out instead of
                     // ending in a hard cut right under the project line.
                     .when(self.show_header, |t| {
-                        let bg: Hsla = theme.bg.into();
+                        let bg: Hsla = self.surface(&theme).into();
                         t.child(div().absolute().top_0().left_0().right_0().h(px(TOP_FADE)).bg(
                             gpui::linear_gradient(
                                 180.,
@@ -2879,6 +2951,7 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::queue_message))
             .on_action(cx.listener(Self::send_now_message))
             .on_action(cx.listener(Self::find_in_chat))
+            .on_action(cx.listener(Self::rename_chat))
             .on_action(cx.listener(Self::previous_turn))
             .on_action(cx.listener(Self::next_turn))
             .on_action(cx.listener(Self::edit_last_message))
@@ -2894,7 +2967,7 @@ impl Render for ChatView {
             .flex_col()
             .size_full()
             .min_w_0()
-            .bg(theme.bg)
+            .bg(self.surface(&theme))
             .rounded_tl(top_left)
             .rounded_tr(top_right)
             .rounded_bl(bottom_left)
@@ -2906,12 +2979,16 @@ impl Render for ChatView {
             .child(self.measure_pane(cx))
             .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
             .child(self.render_middle(home, status_shown, body, &theme, window, cx))
-            .when(!self.read_only && !home, |view| {
+            .when(!self.read_only && !home && !quiet, |view| {
                 view.child(self.render_composer(&theme, window, cx))
+            })
+            .when(quiet, |view| {
+                view.child(self.render_quiet_line(status_shown, &theme, window, cx))
             })
             .children(self.render_rewind_confirm(&theme, cx))
             .children(self.file_link_menu(&theme, cx))
             .children(self.cinema_view(window, cx))
+            .into_any_element()
     }
 }
 

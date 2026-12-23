@@ -3,10 +3,13 @@
 
 pub mod accounts_ui;
 pub mod agents;
+pub mod archive_note;
 mod aurora;
 mod avatar_ui;
+pub mod bar;
 mod changes;
 mod delete_chat_ui;
+mod dense;
 mod diff_model;
 mod diff_pane;
 mod diff_search;
@@ -28,6 +31,7 @@ mod message_actions;
 mod mobile_pane;
 mod model_view;
 mod multi_panel;
+mod named;
 mod node_editor;
 mod overview;
 pub(crate) mod panel_layout;
@@ -323,6 +327,9 @@ pub enum WorkspaceEvent {
     /// Show Settings › Providers › this agent (sign-in, or why it is not
     /// working), asked from a composer's provider panel.
     OpenProviderPage(String),
+    /// Add an account to this agent (the picker's form): its name if one
+    /// was typed, and its API key for an agent that takes one.
+    AddAccount { agent_id: String, label: Option<String>, key: Option<String> },
     /// A chat composer's mic: dictate into it (the shell owns the voice).
     Dictate(Entity<ChatView>),
     /// Dictation into a composer was stopped there (Enter, Esc, the mic).
@@ -499,6 +506,8 @@ pub struct Workspace {
     search: Option<Entity<TextInput>>,
     /// The chat whose "⋯" menu is open.
     chat_menu: Option<String>,
+    /// Whether the chats were last told they are dense tiles (`dense.rs`).
+    dense_synced: bool,
     /// The "Hand off…" dialog, while open.
     handoff: Option<handoff::HandoffDialog>,
     /// Views outside the panes that follow a chat (the Orchestrator bubble).
@@ -543,6 +552,18 @@ pub struct Workspace {
     nav_scroll: gpui::ScrollHandle,
     /// The rail's project tiles.
     rail_scroll: gpui::ScrollHandle,
+    /// The project whose tree shows beside the bar (`bar.rs`).
+    rail_tree: Option<String>,
+    /// The tree a click outside just closed, and when.
+    rail_tree_closed: Option<(String, std::time::Instant)>,
+    /// The tree stays open as a column beside the bar.
+    tree_pinned: bool,
+    /// The tree's chats.
+    tree_scroll: gpui::ScrollHandle,
+    /// "Archived … · Undo", for a few seconds after an archive.
+    archive_note: Option<archive_note::ArchiveNote>,
+    /// The chat the Orchestrator is on right now (`named.rs`).
+    named: Option<String>,
     /// The project whose ⋯ menu is open.
     project_menu: Option<String>,
     /// The icon picker, for this project.
@@ -714,6 +735,7 @@ impl Workspace {
             update_note: None,
             search: None,
             chat_menu: None,
+            dense_synced: false,
             handoff: None,
             attached: HashMap::new(),
             orchestrator_dir: crate::browser::orchestrator_dir(data_dir),
@@ -735,6 +757,12 @@ impl Workspace {
             add_menu_closed_at: None,
             nav_scroll: gpui::ScrollHandle::new(),
             rail_scroll: gpui::ScrollHandle::new(),
+            rail_tree: None,
+            rail_tree_closed: None,
+            tree_pinned: false,
+            tree_scroll: gpui::ScrollHandle::new(),
+            archive_note: None,
+            named: None,
             project_menu: None,
             avatar_picker: None,
             avatar_picker_closed_at: None,
@@ -747,6 +775,7 @@ impl Workspace {
             phone_taps: Vec::new(),
         };
         this.load_sidebar_prefs();
+        this.load_bar_prefs();
         this.load_layout_mode();
         this.load_right_cards();
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
@@ -1233,10 +1262,15 @@ impl Workspace {
             return;
         }
         self.unseen.remove(chat_id);
+        // A floating tree has done its job once a chat is picked from it.
+        self.close_rail_tree(cx);
         if let Some(project) =
             self.chats.iter().find(|c| c.id == chat_id).map(|c| c.project_id.clone())
         {
             self.show_in_panel(&project, cx);
+            if self.tree_pinned {
+                self.rail_tree = Some(project);
+            }
         }
         if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id) {
             self.focus_pane(ix, window, cx);
@@ -1337,7 +1371,16 @@ impl Workspace {
             // bottom-right corner: in the right column when it shows, else
             // over this pane, whose composer then keeps clear of it.
             let under_float = br && rect.is_some_and(|r| r.corners()[2]);
-            let r = |on: bool| px(if on { surface_inner_radius() } else { 0. });
+            let tiles = self.tiles_shown();
+            let r = |on: bool| {
+                px(if tiles {
+                    panels::TILE_RADIUS - 1.
+                } else if on {
+                    surface_inner_radius()
+                } else {
+                    0.
+                })
+            };
             pane.view.update(cx, |view, cx| {
                 // The chat's name, project and agent sit in its own header
                 // (the top bar holds only icons).
@@ -1377,6 +1420,26 @@ impl Workspace {
     /// current choice. Called whenever either changes.
     pub(crate) fn push_composer_state(&mut self, cx: &mut Context<Self>) {
         let providers = self.provider_options();
+        // Agents that can take another account: the picker offers "Account".
+        use bhippi_protocol::AccountKind;
+        use bhippi_ui::chat_view::picker_new_account::AccountAdd;
+        let adders: Vec<(SharedString, AccountAdd)> = self
+            .agents
+            .iter()
+            .filter(|a| a.install.is_some())
+            .filter_map(|a| {
+                // A separate sign-in where the CLI has one, else an API key.
+                let support = bhippi_core::accounts::account_support(&a.id);
+                let how = if support.supports(AccountKind::Profile) {
+                    AccountAdd::SignIn
+                } else if support.supports(AccountKind::ApiKey) {
+                    AccountAdd::ApiKey
+                } else {
+                    return None;
+                };
+                Some((SharedString::from(a.id.clone()), how))
+            })
+            .collect();
         // Agents switched off in Settings › Providers are not offered, except
         // to a chat that already uses one.
         let off = crate::prefs::providers_off(&self.store);
@@ -1403,6 +1466,7 @@ impl Workspace {
                 // A chat that has started stays with its agent; models can still change.
                 let started = !view.transcript().is_empty();
                 view.set_providers(providers, cx);
+                view.set_account_adders(adders.clone(), cx);
                 view.set_choice(choice, cx);
                 view.set_chat_started(started, cx);
                 view.set_favorite_models(favorites.clone(), cx);
@@ -1868,6 +1932,7 @@ impl Workspace {
     }
 
     pub fn archive_chat(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_archived(chat_id, cx);
         self.core.close_chat(chat_id);
         self.with_store(|store| store.archive_chat(chat_id));
         self.activity.remove(chat_id);
@@ -2206,28 +2271,33 @@ impl Workspace {
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 self.open_provider_setup(agent_id, cx);
             }
+            ChatViewEvent::Menu(action) => {
+                use bhippi_ui::chat_view::ChatMenuAction;
+                match action {
+                    ChatMenuAction::TogglePin => {
+                        let pinned = self.chats.iter().any(|c| c.id == chat_id && c.pinned);
+                        let id = chat_id.to_string();
+                        if self.with_store(|store| store.set_chat_pinned(&id, !pinned)).is_some() {
+                            self.reload(window, cx);
+                        }
+                    }
+                    ChatMenuAction::Archive => self.archive_chat(chat_id, window, cx),
+                    ChatMenuAction::Delete => self.open_delete_chat(chat_id, cx),
+                }
+            }
+            ChatViewEvent::AddAccount { agent_id, label, key } => {
+                cx.emit(WorkspaceEvent::AddAccount {
+                    agent_id: agent_id.clone(),
+                    label: label.clone(),
+                    key: key.clone(),
+                });
+            }
             ChatViewEvent::CheckProviderAgain { agent_id } => {
                 self.check_agent_again(agent_id, cx);
             }
             // A click inside a chat moves the focus only: the layout, the
             // tool panels and the sidebar's project stay as they are.
-            ChatViewEvent::Activated => {
-                self.panels.focus = None;
-                if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id)
-                    && ix != self.focused
-                {
-                    if self.panel_project.is_none() {
-                        self.panel_project = self.panel_project_id();
-                    }
-                    self.focused = ix;
-                    self.note_visit();
-                    self.refresh_pane_headers(cx);
-                    // The Files and Diff panes follow the chat now in front.
-                    self.refresh_changes(cx);
-                }
-                // A click into a pane: the project panel shows its project.
-                self.panel_follows_focus(cx);
-            }
+            ChatViewEvent::Activated => self.activate_pane(chat_id, cx),
             // The composer's mic dictates into it; the shell has the voice.
             ChatViewEvent::Mic => {
                 if let Some(view) = self.chat_view(chat_id).cloned() {
@@ -2323,6 +2393,10 @@ impl Workspace {
                 | AgentEvent::ThinkingDelta { .. }
                 | AgentEvent::ToolUpdate { .. }
         );
+        if self.observe_named(&update.chat_id, &update.event) {
+            self.sync_tiles(cx);
+            changed = true;
+        }
         if let AgentEvent::Status { status } = &update.event
             && let Some(chat) = self.chats.iter_mut().find(|c| c.id == update.chat_id)
         {
@@ -2911,11 +2985,23 @@ impl Render for Workspace {
             let open = self.core.is_open(&pane.chat_id);
             pane.view.update(cx, |view, cx| view.set_session_open(open, cx));
         }
+        self.sync_tiles(cx);
         self.note_background_work(cx);
         self.sync_session_view(cx);
         self.sync_panels(now, window, cx);
         self.ensure_connector_tick(cx);
         self.update_right_squeeze();
+
+        // The dense grid came or went (the window resized, a chat opened):
+        // the chats learn whether they are tiles or full views.
+        let dense = self.dense_shown();
+        if dense != self.dense_synced {
+            self.dense_synced = dense;
+            if !dense {
+                self.panels.shared_box_h.set(0.);
+            }
+            self.sync_tiles(cx);
+        }
 
         // The one inset working surface: the chats and tool panels tiled,
         // inside a hairline with a rounded top-left corner, flush with the
@@ -2929,12 +3015,28 @@ impl Render for Workspace {
             .ml(px(SURFACE_GAP))
             .mr(px(SURFACE_GAP))
             .mb(px(SURFACE_GAP))
-            .rounded(px(RADIUS_SURFACE))
-            .bg(theme.bg)
-            .border_1()
-            .border_color(theme.border)
-            .child(self.render_panel_surface(&theme, window, cx))
+            // One panel: the framed surface. Several: each is a tile of its
+            // own on the window's base (`panels.rs`).
+            .when(!self.tiles_shown(), |d| {
+                d.rounded(px(RADIUS_SURFACE)).bg(theme.bg).border_1().border_color(theme.border)
+            })
+            .child(if dense {
+                // Small tiles over the one message box for the chat in focus.
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(self.render_panel_surface(&theme, window, cx))
+                    .child(self.render_shared_box(&theme))
+                    .into_any_element()
+            } else {
+                self.render_panel_surface(&theme, window, cx)
+            })
             .children(self.render_file_view(&theme, window, cx))
+            .children(self.render_archive_note(&theme, cx))
+            .children(self.render_back_to_chats(&theme, cx))
             .children(if self.filled().is_some() {
                 None
             } else {

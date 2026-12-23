@@ -12,6 +12,7 @@ Read `docs/HANDOFF.md` first. It has the project summary, the owner's rules and 
 | `docs/mac-plan.md` | Anything on macOS: building Bhippi on a Mac, iOS apps, the iOS Simulator, signing, the engine on Mac, the load limit on Mac |
 | `docs/ui-fixes-plan.md` | App polish and bug fixes listed by the owner |
 | `docs/mobile-dev-plan.md` | The Mobile pane |
+| `docs/ui-mix-plan.md` | The owner's mix: floating project bar, calm chat tiles, provider picker (design in `docs/ui-feel/`) |
 | `PLAN.md` | The app overall |
 
 Plans use checkboxes. `- [ ]` is not done; `- [x]` is done and has evidence (a test name, command output or screenshot) written after it. Tick boxes as you finish work, in the same commit.

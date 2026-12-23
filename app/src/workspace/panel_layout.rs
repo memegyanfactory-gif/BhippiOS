@@ -293,9 +293,15 @@ impl Fit {
 
 /// How many panels fit on a surface of `w`×`h` px at their minimum size
 /// (`FIT_MIN_W`×`FIT_MIN_H`): at least one column and one row.
+#[cfg(test)]
 pub fn fit_limit(w: f32, h: f32) -> (usize, usize) {
-    let cols = ((w / FIT_MIN_W).floor() as usize).max(1);
-    let rows = ((h / FIT_MIN_H).floor() as usize).max(1);
+    fit_limit_min(w, h, FIT_MIN_W, FIT_MIN_H)
+}
+
+/// [`fit_limit`] for panels that may get as small as `min_w`×`min_h`.
+pub fn fit_limit_min(w: f32, h: f32, min_w: f32, min_h: f32) -> (usize, usize) {
+    let cols = ((w / min_w).floor() as usize).max(1);
+    let rows = ((h / min_h).floor() as usize).max(1);
     (cols, rows)
 }
 
@@ -314,10 +320,16 @@ fn spread(n: usize, rows: usize) -> Vec<usize> {
 /// that, as many columns as fit, full rows, the panels kept at a usable
 /// height, and the surface scrolls.
 pub fn fit_grid(n: usize, w: f32, h: f32) -> Option<Fit> {
+    fit_grid_min(n, w, h, FIT_MIN_W, FIT_MIN_H)
+}
+
+/// [`fit_grid`] for panels that may get as small as `min_w`×`min_h` (the
+/// dense grid's small tiles).
+pub fn fit_grid_min(n: usize, w: f32, h: f32, min_w: f32, min_h: f32) -> Option<Fit> {
     if n == 0 || w < 1. || h < 1. {
         return None;
     }
-    let (max_cols, max_rows) = fit_limit(w, h);
+    let (max_cols, max_rows) = fit_limit_min(w, h, min_w, min_h);
     if n > max_cols * max_rows {
         let mut rows = vec![max_cols; n / max_cols];
         if !n.is_multiple_of(max_cols) {
@@ -335,7 +347,7 @@ pub fn fit_grid(n: usize, w: f32, h: f32) -> Option<Fit> {
     // minimum size.
     let room = |cols: usize| {
         let rows = n.div_ceil(cols);
-        (w / cols as f32 / FIT_MIN_W).min(h / rows as f32 / FIT_MIN_H)
+        (w / cols as f32 / min_w).min(h / rows as f32 / min_h)
     };
     let cols = (1..=max_cols)
         .filter(|c| n.div_ceil(*c) <= max_rows)
@@ -353,6 +365,31 @@ pub fn tree_rows(rows: &[usize]) -> Option<Node> {
     }
     let mut b = Builder { next: 0 };
     Some(b.rows_sized(0, rows))
+}
+
+/// The share of the surface's width the tools take beside a dense grid of
+/// chats (the tools keep a usable size while the chats shrink to tiles).
+pub const DENSE_TOOLS_SHARE: f32 = 0.34;
+
+/// The tree for a dense grid: the chats (panels `0..`) in `rows` on the
+/// left, and the `tools` panels after them stacked in a column of their
+/// own on the right.
+pub fn tree_dense(rows: &[usize], tools: usize) -> Option<Node> {
+    let chats: usize = rows.iter().sum();
+    if chats == 0 {
+        return None;
+    }
+    let mut b = Builder { next: 0 };
+    let grid = b.rows_sized(0, rows);
+    if tools == 0 {
+        return Some(grid);
+    }
+    let column = b.split(Axis::Column, (chats..chats + tools).map(Node::Leaf).collect());
+    Some(b.split_weighted(
+        Axis::Row,
+        vec![grid, column],
+        vec![1. - DENSE_TOOLS_SHARE, DENSE_TOOLS_SHARE],
+    ))
 }
 
 /// The tree for `n` panels: auto-fit (`auto`) by count, else `arrangement`.
@@ -758,6 +795,24 @@ mod tests {
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn a_dense_grid_keeps_the_tools_in_a_column_of_their_own() {
+        // Four chats in two rows, a Browser and a Terminal beside them.
+        let node = tree_dense(&[2, 2], 2).unwrap();
+        let rects = layout(&node, 6, &Sizes::new()).0;
+        let grid_w = 1. - DENSE_TOOLS_SHARE;
+        assert!(same(&rects[..1], &[r(0., 0., grid_w / 2., 0.5)]));
+        assert!(same(&rects[3..4], &[r(grid_w / 2., 0.5, grid_w / 2., 0.5)]));
+        assert!(same(
+            &rects[4..],
+            &[r(grid_w, 0., DENSE_TOOLS_SHARE, 0.5), r(grid_w, 0.5, DENSE_TOOLS_SHARE, 0.5)]
+        ));
+        // No tools: the chats take the whole surface.
+        let rects = layout(&tree_dense(&[2, 2], 0).unwrap(), 4, &Sizes::new()).0;
+        assert!(same(&rects[1..2], &[r(0.5, 0., 0.5, 0.5)]));
+        assert_eq!(tree_dense(&[], 1), None);
     }
 
     fn same(a: &[Rect], b: &[Rect]) -> bool {

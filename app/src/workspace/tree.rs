@@ -60,6 +60,8 @@ pub fn tree_rows<'a>(chats: &[&'a Chat]) -> Vec<TreeRow<'a>> {
         }
         rows[ix].descendants = rows.len() - ix - 1;
     }
+    // "Keep on top": pinned chats first, each group in its own order.
+    roots.sort_by_key(|c| !c.pinned);
     for root in roots {
         walk(root, 0, &children, &mut seen, &mut rows);
     }
@@ -261,6 +263,15 @@ mod tests {
 
     fn shape(rows: &[TreeRow<'_>]) -> Vec<(String, usize, usize, usize)> {
         rows.iter().map(|r| (r.chat.id.clone(), r.depth, r.children, r.descendants)).collect()
+    }
+
+    #[test]
+    fn chats_kept_on_top_come_first_with_their_sub_chats() {
+        let mut chats = sample();
+        chats.iter_mut().find(|c| c.id == "moon").unwrap().pinned = true;
+        let refs: Vec<&Chat> = chats.iter().collect();
+        let order: Vec<String> = tree_rows(&refs).iter().map(|r| r.chat.id.clone()).collect();
+        assert_eq!(order, ["moon", "sun", "earth", "venus", "mars", "pluto", "ceres"]);
     }
 
     #[test]

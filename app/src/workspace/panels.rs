@@ -88,6 +88,9 @@ pub(super) struct Panels {
     /// A panel to bring into view on the next frame (one just opened or
     /// focused while the panels scroll).
     pub reveal: Option<PanelKey>,
+    /// Height of the shared message box under the dense grid as last laid
+    /// out (0 while it is not shown).
+    pub shared_box_h: Rc<Cell<f32>>,
 }
 
 impl Panels {
@@ -122,6 +125,7 @@ impl Default for Panels {
             right_forced: Cell::new(false),
             scroll_y: Rc::new(Cell::new(0.)),
             reveal: None,
+            shared_box_h: Rc::new(Cell::new(0.)),
         }
     }
 }
@@ -201,6 +205,19 @@ impl Workspace {
         }
         let n = self.panel_keys().len();
         let (w, h) = self.panels.surface_size();
+        // More than fit as conversations: small tiles, as many as fit.
+        // The tools keep a column of their own beside the grid.
+        if self.dense_shown() {
+            let chats = self.panes.len();
+            let w = if n > chats { w * (1. - pl::DENSE_TOOLS_SHARE) } else { w };
+            return pl::fit_grid_min(
+                chats,
+                w,
+                h,
+                super::dense::DENSE_MIN_W,
+                super::dense::DENSE_MIN_H,
+            );
+        }
         let fit = pl::fit_grid(n, w, h)?;
         // Up to three panels keep their own arrangements unless even they
         // do not fit; the user's own docking is kept while all fit.
@@ -225,7 +242,13 @@ impl Workspace {
         }
         // Past what fits on the surface: rows to scroll; else the chats as
         // the user docked them (`dock.rs`), else tiled by count.
-        let fitted = self.panel_fit().and_then(|f| pl::tree_rows(&f.rows));
+        let fitted = self.panel_fit().and_then(|f| {
+            if self.dense_shown() {
+                pl::tree_dense(&f.rows, keys.len().saturating_sub(self.panes.len()))
+            } else {
+                pl::tree_rows(&f.rows)
+            }
+        });
         let docked = if full_focus || fitted.is_some() { None } else { self.dock_node(&keys) };
         let Some(node) = fitted
             .or(docked)
@@ -476,13 +499,13 @@ impl Workspace {
     /// "Reset layout" (the command palette and the app menu, UI fixes
     /// U15.6): the clean default. The tools close, the chats on screen stay
     /// and tile by count with even dividers, the right card column shows,
-    /// the sidebar is Full; the project's saved layout becomes that.
+    /// the sidebar is the bar; the project's saved layout becomes that.
     pub fn reset_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dock.tree = None;
         self.panels.focus = None;
         self.panels.right_forced.set(false);
         self.apply_saved(SavedPanels::default(), window, cx);
-        self.set_sidebar_mode(super::SidebarMode::Full, cx);
+        self.set_sidebar_mode(super::SidebarMode::Rail, cx);
         self.save_panels();
         cx.notify();
     }
@@ -888,7 +911,7 @@ impl Workspace {
 
         for frame in &frames {
             let is_focused = !split || focused.as_ref() == Some(&frame.key);
-            root = root.child(self.render_panel_frame(frame, is_focused, theme, window, cx));
+            root = root.child(self.render_panel_frame(frame, is_focused, split, theme, window, cx));
         }
         if !animating {
             let (_, dividers) = self.target_layout();
@@ -995,6 +1018,7 @@ impl Workspace {
         &mut self,
         frame: &Frame<PanelKey>,
         focused: bool,
+        tiles: bool,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1017,6 +1041,11 @@ impl Workspace {
                 .into_any_element()
         } else {
             match &frame.key {
+                // The dense grid: the chat as a small tile; its message box
+                // is the shared one under the grid.
+                PanelKey::Chat(uid) if self.dense_shown() => {
+                    self.render_dense_tile(*uid, focused, theme, window, cx)
+                }
                 PanelKey::Chat(uid) => match self.panes.iter().find(|p| p.uid == *uid) {
                     // Each chat view is cached: it is laid out again only when
                     // it changed itself.
@@ -1044,14 +1073,80 @@ impl Workspace {
             .map(crate::pets::track);
         let key = frame.key.clone();
         let is_tool = matches!(key, PanelKey::Tool(_));
-        div()
+        let place = div()
             .absolute()
             .left(relative(r.x))
             .top(relative(r.y))
             .w(relative(r.w))
             .h(relative(r.h))
+            .opacity(frame.opacity);
+        let inner = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(relative(sx))
+            .h(relative(sy))
+            .flex()
+            .flex_col()
+            .child(content);
+        if tiles {
+            // Several panels: each is a tile of its own (the owner's mix,
+            // docs/ui-mix-plan.md M2), half a gap from every neighbour and
+            // flush with the surface's edges. The one in focus is lit.
+            // The chat the Orchestrator is on right now is outlined.
+            let named = match &key {
+                PanelKey::Chat(uid) => {
+                    self.panes.iter().any(|p| p.uid == *uid && self.is_named(&p.chat_id))
+                }
+                PanelKey::Tool(_) => false,
+            };
+            let half = px(TILE_GAP / 2.);
+            let edge = |on: bool| if on { half } else { px(0.) };
+            let fill = if is_tool {
+                theme.panel
+            } else if focused {
+                theme.bg
+            } else {
+                bhippi_ui::theme::tile_rest(theme)
+            };
+            return place
+                .flex()
+                .pl(edge(t.x > EPS))
+                .pt(edge(t.y > EPS))
+                .pr(edge(t.right() < 1. - EPS))
+                .pb(edge(t.bottom() < 1. - EPS))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .rounded(px(TILE_RADIUS))
+                        .bg(fill)
+                        .border_1()
+                        .border_color(if named {
+                            super::named::named_border(theme)
+                        } else if focused {
+                            theme.window_border
+                        } else {
+                            fill
+                        })
+                        .when(is_tool && !frame.leaving, |d| {
+                            d.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.set_panel_focus(key.clone(), cx)
+                                }),
+                            )
+                        })
+                        .child(inner)
+                        .children(track),
+                )
+                .into_any_element();
+        }
+        place
             .overflow_hidden()
-            .opacity(frame.opacity)
             .bg(if is_tool { theme.panel } else { theme.bg })
             .when(t.x > EPS, |d| d.border_l_1())
             .when(t.y > EPS, |d| d.border_t_1())
@@ -1066,19 +1161,35 @@ impl Workspace {
                     cx.listener(move |this, _, _, cx| this.set_panel_focus(key.clone(), cx)),
                 )
             })
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w(relative(sx))
-                    .h(relative(sy))
-                    .flex()
-                    .flex_col()
-                    .child(content),
-            )
+            .child(inner)
             .children(track)
             .into_any_element()
+    }
+
+    /// Beside other chats only the one in focus keeps its composer, and
+    /// every tile but the one in focus steps back (docs/ui-mix-plan.md M2).
+    pub(super) fn sync_tiles(&mut self, cx: &mut Context<Self>) {
+        let tiles = self.tiles_shown();
+        let dense = self.dense_shown();
+        let several = self.panes.len() > 1;
+        let lit = self.focused_panel();
+        for (ix, pane) in self.panes.iter().enumerate() {
+            let quiet = several && ix != self.focused;
+            let dimmed = tiles && lit != Some(PanelKey::Chat(pane.uid));
+            let pinned = self.chats.iter().any(|c| c.id == pane.chat_id && c.pinned);
+            pane.view.update(cx, |view, cx| {
+                view.set_pinned(pinned, cx);
+                view.set_quiet(quiet && !dense, cx);
+                view.set_dimmed(dimmed && !dense, cx);
+                view.set_compose_only(dense && ix == self.focused, cx);
+            });
+        }
+    }
+
+    /// Several panels are on screen: they show as separate tiles and the
+    /// working surface itself has no frame.
+    pub(super) fn tiles_shown(&self) -> bool {
+        self.panel_count() > 1
     }
 
     /// A tool's icon and title.
@@ -1459,6 +1570,11 @@ impl Workspace {
         )
     }
 }
+
+/// Space between two tiles.
+pub(super) const TILE_GAP: f32 = 10.;
+/// A tile's corner radius.
+pub(super) const TILE_RADIUS: f32 = bhippi_ui::theme::RADIUS_SURFACE;
 
 /// The least room a panel keeps while dividers are dragged: a chat or most
 /// tools the theme's minimum, the browser and the phone more so their

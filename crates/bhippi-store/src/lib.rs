@@ -979,6 +979,13 @@ impl Store {
     }
 
     /// Archiving frees the chat's planet name for reuse.
+    /// "Keep on top": a pinned chat is listed first in its project and is
+    /// never archived by itself.
+    pub fn set_chat_pinned(&self, id: &str, pinned: bool) -> Result<()> {
+        self.conn.execute("UPDATE chats SET pinned = ?1 WHERE id = ?2", params![pinned, id])?;
+        Ok(())
+    }
+
     pub fn archive_chat(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE chats SET archived = 1, updated_at = ?1 WHERE id = ?2",

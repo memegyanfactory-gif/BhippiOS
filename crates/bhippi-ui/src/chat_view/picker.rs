@@ -66,6 +66,7 @@ pub(super) enum Popup {
 impl ChatView {
     /// Opens the model picker with the search box focused.
     pub fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_account = None;
         if self.picker.chip().is_none() {
             return;
         }
@@ -133,6 +134,7 @@ impl ChatView {
 
     pub(super) fn close_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker_open || self.mode_menu_open || self.limits_open {
+            self.new_account = None;
             self.picker_open = false;
             self.mode_menu_open = false;
             self.limits_open = false;
@@ -148,7 +150,7 @@ impl ChatView {
         cx.notify();
     }
 
-    fn apply_picker_action(
+    pub(super) fn apply_picker_action(
         &mut self,
         action: PickerAction,
         window: &mut Window,
@@ -460,6 +462,10 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        // "+ Account": the form takes the picker's place.
+        if let Some(form) = self.render_new_account(width, theme, cx) {
+            return form;
+        }
         let tab = self.picker.tab();
         let provider = self.picker.providers().get(tab).cloned();
         let searching = !self.picker.query().trim().is_empty();
@@ -484,8 +490,14 @@ impl ChatView {
                     .providers()
                     .iter()
                     .enumerate()
-                    // Only what is installed (see `PickerState::tab_shown`).
-                    .filter(|(ix, _)| self.picker.tab_shown(*ix))
+                    // Only what is installed (see `PickerState::tab_shown`),
+                    // and one mark per agent: its accounts are rows beside
+                    // the models (`picker_accounts.rs`).
+                    .filter(|(ix, provider)| {
+                        self.picker.tab_shown(*ix)
+                            && self.picker.providers().iter().position(|p| p.id == provider.id)
+                                == Some(*ix)
+                    })
                     .map(|(ix, provider)| self.rail_tile(ix, provider, theme, cx)),
             );
 
@@ -508,6 +520,12 @@ impl ChatView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_faint)
             .child(div().flex_1().min_w_0().truncate().child(header_text))
+            .children(
+                provider
+                    .as_ref()
+                    .filter(|p| !searching && !favorites_mode && p.status.is_ready())
+                    .map(|p| self.add_account_button(p, theme, cx)),
+            )
             .child(
                 div()
                     .id("picker-favorites-across-providers")
@@ -597,6 +615,11 @@ impl ChatView {
                     .child(div().flex_1().min_w_0().child(self.search.clone())),
             )
             .child(header)
+            .children(
+                (!searching && !favorites_mode)
+                    .then(|| self.render_account_rows(theme, cx))
+                    .flatten(),
+            )
             .child(div().flex().flex_1().min_h_0().child(list_body).when(
                 !efforts.is_empty(),
                 |body| {
@@ -648,12 +671,23 @@ impl ChatView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let selected = ix == self.picker.tab();
+        // The agent's mark stands for all its accounts: it is lit while
+        // any of them is open, and shows that one's usage.
+        let tab = self.picker.tab();
+        let open = self.picker.providers().get(tab).filter(|p| p.id == provider.id);
+        let selected = open.is_some();
+        // A click goes to the chat's own account of this agent, else the first.
+        let target = self
+            .picker
+            .current_provider()
+            .filter(|current| self.picker.providers()[*current].id == provider.id)
+            .unwrap_or(ix);
+        let accounts = self.picker.providers().iter().filter(|p| p.id == provider.id).count();
+        let provider = open.unwrap_or(provider);
         let enabled = self.picker.tab_enabled(ix);
         let rail_focused = self.picker.focus() == PickerFocus::Rail;
-        // An account tile names its account: "Claude Code · Work · w•••@x.com".
         let name = match &provider.account {
-            Some(account) => format!("{} · {}", provider.name, account.label),
+            Some(_) => format!("{} · {accounts} accounts", provider.name),
             None => provider.name.to_string(),
         };
         let hint = if !enabled {
@@ -729,31 +763,12 @@ impl ChatView {
                         .bg(theme.accent),
                 )
             })
-            .when_some(provider.account.as_ref(), |tile, account| {
-                // Which account: a small numbered badge at the bottom right.
-                tile.child(
-                    div()
-                        .absolute()
-                        .bottom(px(1.))
-                        .right(px(1.))
-                        .min_w(px(14.))
-                        .h(px(14.))
-                        .px(px(3.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.bg_sidebar)
-                        .bg(theme.bg_active)
-                        .text_size(px(9.))
-                        .text_color(theme.text)
-                        .child(account.badge.clone()),
-                )
-            })
             .tooltip(tooltip(hint))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if this.picker.select_tab(ix) {
+                if selected {
+                    return;
+                }
+                if this.picker.select_tab(target) {
                     this.search.update(cx, |search, cx| search.clear(cx));
                     this.picker.set_query("");
                 }
@@ -809,6 +824,13 @@ impl ChatView {
                 (format!("Use “{query}”"), format!("Custom model id for {}", provider.name))
             }
         };
+        // The model's own limit, when its provider reports one.
+        let now = bhippi_protocol::now_ms() / 1000;
+        let own_limit = provider
+            .usage
+            .as_ref()
+            .filter(|_| matches!(row.kind, RowKind::Model(_)))
+            .and_then(|usage| super::picker_accounts::model_window(&usage.0, &name));
         let is_default = model.is_some_and(|model| model.is_default);
         let has_efforts = model.is_some_and(|model| !model.reasoning_efforts.is_empty());
         let highlighted = ix == self.picker.highlight() && row.enabled;
@@ -899,6 +921,13 @@ impl ChatView {
                     ),
             )
             .children(star)
+            .children(own_limit.map(|window| {
+                div()
+                    .id(("model-ring", ix))
+                    .flex_none()
+                    .tooltip(tooltip(crate::limits::ring_hint(window, now)))
+                    .child(super::picker_accounts::usage_ring(window, now, 20., theme))
+            }))
             .when(has_efforts, |r| {
                 r.child(icon(Icon::ChevronRight).size(px(14.)).text_color(theme.text_faint))
             })

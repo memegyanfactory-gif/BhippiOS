@@ -377,7 +377,7 @@ impl Workspace {
 
     /// The project's chats by state (or as one list), each block on its
     /// guide line.
-    fn render_chat_groups(
+    pub(super) fn render_chat_groups(
         &self,
         chats: &[&Chat],
         searching: bool,

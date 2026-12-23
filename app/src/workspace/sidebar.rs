@@ -716,6 +716,7 @@ impl Workspace {
         let group: SharedString = format!("chat-{}", chat.id).into();
         let id_for_select = chat.id.clone();
         let id_for_menu = chat.id.clone();
+        let id_for_context = chat.id.clone();
         let id_for_fold = chat.id.clone();
         let dot = self.chat_dot(chat);
         let in_tree = row.depth > 0 || row.children > 0;
@@ -851,6 +852,15 @@ impl Workspace {
             }))
             // Click shows the chat; Ctrl+click (or Multi-chat) opens it
             // beside the others.
+            // Right-click: the chat's menu.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.chat_menu = Some(id_for_context.clone());
+                    cx.notify();
+                }),
+            )
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 let mode = this.click_mode(event.modifiers().control);
                 this.chat_menu = None;
@@ -913,6 +923,62 @@ impl Workspace {
             }),
         );
         let archived = chat.archived;
+        // Stop: only while the chat works or waits for an answer.
+        let (stop_id, rename_id) = (chat.id.clone(), chat.id.clone());
+        let stop =
+            matches!(chat.status, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting)
+                .then(|| {
+                    item(format!("stop-chat-{}", chat.id), Icon::Stop, "Stop").on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.chat_menu = None;
+                            this.core.interrupt(&stop_id);
+                            cx.notify();
+                        }),
+                    )
+                });
+        // Rename: the chat comes forward with its name ready to type over.
+        let rename = item(format!("rename-chat-{}", chat.id), Icon::Pencil, "Rename").on_click(
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.chat_menu = None;
+                this.open_chat(&rename_id, this.click_mode(false), window, cx);
+                if let Some(view) = this.chat_view(&rename_id).cloned() {
+                    view.update(cx, |view, cx| view.begin_rename(window, cx));
+                }
+                cx.notify();
+            }),
+        );
+        // Keep on top: first in its project, and never archived by itself.
+        let (pin_id, pinned) = (chat.id.clone(), chat.pinned);
+        let pin = kit::menu_row(
+            format!("pin-chat-{}", chat.id),
+            Some(Icon::ArrowUp),
+            "Keep on top",
+            pinned.then(|| SharedString::from("On")),
+            pinned,
+            theme,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.chat_menu = None;
+            if this.with_store(|store| store.set_chat_pinned(&pin_id, !pinned)).is_some() {
+                this.reload(window, cx);
+            }
+            cx.notify();
+        }));
+        // Switch provider: the chat comes forward with its model picker open.
+        let switch_id = chat.id.clone();
+        let switch = item(format!("switch-chat-{}", chat.id), Icon::Switch, "Switch provider…")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.chat_menu = None;
+                this.open_chat(&switch_id, this.click_mode(false), window, cx);
+                if let Some(view) = this.chat_view(&switch_id).cloned() {
+                    view.update(cx, |view, cx| view.open_model_picker(window, cx));
+                }
+                cx.notify();
+            }));
         let remove_worktree = super::worktree_ui::can_remove_worktree(chat).then(|| {
             item(format!("remove-worktree-{}", chat.id), Icon::Trash, "Remove worktree…").on_click(
                 cx.listener(move |this, _, _, cx| {
@@ -932,39 +998,44 @@ impl Workspace {
                     // An archived chat (listed under "Archived") only
                     // offers removing its worktree and deleting it.
                     .when(!archived, |menu| {
-                        menu.child(
-                            item(format!("split-{}", chat.id), Icon::Columns, "Open beside")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.chat_menu = None;
-                                    this.open_chat(&split_id, OpenMode::Split, window, cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            item(format!("subchat-{}", chat.id), Icon::Branch, "New sub-chat…")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_subchat(&sub_id, "", window, cx);
-                                })),
-                        )
-                        .child(
-                            item(format!("handoff-{}", chat.id), Icon::Switch, "Hand off…")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_handoff(&handoff_id, window, cx);
-                                })),
-                        )
-                        .child(
-                            item(format!("archive-{}", chat.id), Icon::Archive, "Archive")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    // The row's own click handler must not also open the chat being archived.
-                                    cx.stop_propagation();
-                                    this.chat_menu = None;
-                                    this.archive_chat(&archive_id, window, cx);
-                                    cx.notify();
-                                })),
-                        )
+                        menu.children(stop)
+                            .child(rename)
+                            .child(pin)
+                            .child(switch)
+                            .child(kit::menu_separator(theme))
+                            .child(
+                                item(format!("split-{}", chat.id), Icon::Columns, "Open beside")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.chat_menu = None;
+                                        this.open_chat(&split_id, OpenMode::Split, window, cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                item(format!("subchat-{}", chat.id), Icon::Branch, "New sub-chat…")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_subchat(&sub_id, "", window, cx);
+                                    })),
+                            )
+                            .child(
+                                item(format!("handoff-{}", chat.id), Icon::Switch, "Hand off…")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_handoff(&handoff_id, window, cx);
+                                    })),
+                            )
+                            .child(
+                                item(format!("archive-{}", chat.id), Icon::Archive, "Archive")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        // The row's own click handler must not also open the chat being archived.
+                                        cx.stop_propagation();
+                                        this.chat_menu = None;
+                                        this.archive_chat(&archive_id, window, cx);
+                                        cx.notify();
+                                    })),
+                            )
                     })
                     .when(!archived || remove_worktree.is_some(), |menu| {
                         menu.children(remove_worktree).child(kit::menu_separator(theme))
