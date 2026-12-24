@@ -739,7 +739,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 
 [[package]]
 name = "bhippi"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-adapters"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "async-trait",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-browser"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "raw-window-handle",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-computer"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "bhippi-governor",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-core"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "async-trait",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-draw"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-geom",
  "png 0.18.1",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-editor"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-ui",
  "gpui",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-engine"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-engine",
  "bhippi-formats",
@@ -916,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-fake-agent"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-harness",
  "serde_json",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-formats"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "avif-rust",
  "base64 0.22.1",
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-game"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "base64 0.22.1",
  "bhippi-adapters",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-geom"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "manifold-rust",
  "proptest",
@@ -990,14 +990,14 @@ dependencies = [
 
 [[package]]
 name = "bhippi-git"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "bhippi-github"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -1008,14 +1008,14 @@ dependencies = [
 
 [[package]]
 name = "bhippi-governor"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "bhippi-graph"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-geom",
  "bhippi-governor",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-harness"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-protocol",
  "serde",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-installer"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "embed-resource",
  "tempfile",
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-mcp"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "async-trait",
@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-mobile"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "image",
  "prost",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-pets"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "image",
@@ -1096,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-phone"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "async-trait",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-player"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-engine",
  "bhippi-game",
@@ -1134,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-protocol"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "async-trait",
@@ -1145,7 +1145,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-services"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "serde",
  "serde_json",
@@ -1155,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-store"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-protocol",
  "rusqlite",
@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-terminal"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1178,7 +1178,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-texture"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bevy_mikktspace",
  "bhippi-formats",
@@ -1192,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-ui"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "bhippi-formats",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-updater"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "bhippi-voice"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "async-channel 2.5.0",
  "bhippi-store",
@@ -11780,7 +11780,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "bhippi-engine",
  "bhippi-formats",
