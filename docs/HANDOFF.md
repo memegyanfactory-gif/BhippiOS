@@ -12,17 +12,14 @@ Written 2026-11-27, updated 2026-12-26. Read this first, then `PLAN.md` (§11 st
 
 ## START HERE: state on 2026-12-26, 03:40
 
-Branch `feat/engine-g4-providers`, one commit (`dc0b764`) ahead of `main` (v0.1.42), **not pushed**.
-On top of it about 115 changed files are **not committed**, plus new ones: `app/src/smoke_press.rs`,
-`crates/bhippi-character/{data/skins.bin,src/photo.rs}`, `crates/bhippi-protocol/src/{effort,hands}.rs`,
-`crates/bhippi-ui/src/outside.rs`, `tools/library/skins.py`, `tools/press/`, `vendor/`. All of it is wanted:
-never reset, stash or clean this folder.
+Everything is committed and pushed to `main` (`6ce1f3d`, by the owner's word) before the full tests had a result:
+that result is the first thing to read. Branch `feat/engine-g4-providers` is at the same commit.
 
 **Do not publish or install until the owner says yes** ("when everything is done wait for my approval for
 installing"). The owner's app has "install on quit" on, so publishing alone could install it. Committing and pushing
 the branch is fine. Installed today: v0.1.42, which still has the crashes below.
 
-### What the uncommitted work is
+### What is new since v0.1.42
 
 | Part | State |
 |---|---|
@@ -52,7 +49,7 @@ written; no result yet.
 2. Read the button run: crashes, hangs, slow and dead buttons. Mend them, press those screens again. Look again at
    `nav-project` (3.3 s once on `panes`, 0.04 s before).
 3. Tick U33.3, U34, U35 (not U35.8, that is the owner's), U36 and G3.47 a to i in the plans, each only with evidence.
-4. `cargo xtask codemap`, fmt, clippy, tests, smoke. Commit everything, push the branch.
+4. `cargo xtask codemap`, fmt, clippy, tests, smoke. Commit the mends and push.
 5. Tell the owner what is in it and **ask before** merging to `main`, publishing and installing. Then: back up
    `%APPDATA%\BhippiOS\bhippi.db`, check no chat is working, publish, install, confirm the version.
 6. After the install: delete `D:\BhippiBuild\press`. Ask before touching `bhippi.db.before-cleanup` (4.2 GB on C).
