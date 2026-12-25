@@ -5,7 +5,7 @@ use bhippi_ui::kit::{self, tooltip};
 use bhippi_ui::theme::{RADIUS_SM, SPACE_MD, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme};
 use gpui::{
     AnyElement, ClickEvent, DragMoveEvent, MouseButton, MouseDownEvent, ObjectFit, Render,
-    SharedString, Stateful, anchored, canvas, deferred, div, img, uniform_list,
+    SharedString, Stateful, anchored, canvas, div, img, uniform_list,
 };
 
 use super::super::game_pane::{FileDrag, button, can_place};
@@ -830,7 +830,7 @@ impl ContentPanel {
             };
         }
         let place = anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu);
-        Some(deferred(place).with_priority(2).into_any_element())
+        Some(bhippi_ui::layer(place).with_priority(2).into_any_element())
     }
 
     /// One line at the foot: what was done, how much there is, or the chosen

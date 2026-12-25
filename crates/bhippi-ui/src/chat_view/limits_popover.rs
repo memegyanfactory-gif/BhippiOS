@@ -9,7 +9,7 @@
 use bhippi_protocol::{RingValue, now_ms};
 use gpui::{
     AnyElement, Context, Corner, Div, FontWeight, MouseButton, SharedString, Stateful, Window,
-    anchored, deferred, div, point, prelude::*, px, svg,
+    anchored, div, point, prelude::*, px, svg,
 };
 
 use super::picker::{LIMITS_CONTEXT, Popup};
@@ -123,7 +123,7 @@ impl ChatView {
             .w(px(0.))
             .h(px(0.))
             .child(
-                deferred(
+                crate::layer(
                     anchored()
                         .anchor(Corner::BottomRight)
                         .offset(point(px(0.), px(-10.)))

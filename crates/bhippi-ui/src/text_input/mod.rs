@@ -309,10 +309,7 @@ impl TextInput {
         if !self.spelling_on(cx) || !crate::theme::ui_prefs(cx).autocorrect || at == 0 {
             return;
         }
-        let Some(range) = crate::spell::word_at(&self.content, at - 1) else { return };
-        if range.end != at - 1 {
-            return;
-        }
+        let Some(range) = crate::spell::word_before_last(&self.content[..at]) else { return };
         let word = &self.content[range.clone()];
         let Some(fix) = crate::spell::check(word).into_iter().find_map(|m| m.replace) else {
             return;
@@ -1005,7 +1002,7 @@ impl TextInput {
             cx.notify();
         }));
         let place = gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu);
-        Some(gpui::deferred(place).with_priority(2).into_any_element())
+        Some(crate::layer(place).with_priority(2).into_any_element())
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {

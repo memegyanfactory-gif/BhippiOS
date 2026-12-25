@@ -41,7 +41,7 @@ pub fn task_of(store: &Store, chat_id: &str) -> String {
 pub fn inherit(store: &Store, to: &str, from: &str) {
     let task = task_of(store, from);
     if let Err(err) = store.set_setting(&format!("{TASK_PREFIX}{to}"), &task) {
-        eprintln!("could not keep the notes of {to}: {err}");
+        log_line!("could not keep the notes of {to}: {err}");
     }
 }
 

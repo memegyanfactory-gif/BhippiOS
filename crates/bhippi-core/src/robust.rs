@@ -280,6 +280,9 @@ pub struct TurnGuard {
     pub fatal: bool,
     /// The turn's sign-in ran out and no other account takes it over.
     pub sign_in: bool,
+    /// The user stopped the turn (or its time limit did): it is not sent
+    /// again, whatever it ends with.
+    pub stopped: bool,
     /// Agents this turn already fell back from.
     pub fell_from: Vec<String>,
     pub loops: LoopGuard,

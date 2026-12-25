@@ -406,9 +406,11 @@ impl Workspace {
             this.error = Some(message.into());
             cx.notify();
         };
-        let slot = self.browser.runs.len() % 8;
-        let dir = self.data_dir.join("editor-runs").join(slot.to_string());
-        let log = dir.join("output.log");
+        // The first folder no running task writes to.
+        let runs = self.data_dir.join("editor-runs");
+        let log_in = |slot: usize| runs.join(slot.to_string()).join("output.log");
+        let slot = free_slot(&self.browser.runs, log_in);
+        let (dir, log) = (runs.join(slot.to_string()), log_in(slot));
         let wrapper = bhippi_editor::tasks::wrapper(&task.command, &dir, &log);
         let written = std::fs::create_dir_all(&dir).and_then(|()| {
             let _ = std::fs::remove_file(&log);
@@ -1131,6 +1133,12 @@ pub(super) struct AgentOnFile {
 /// A file row's agents as two-letter markers (a flat green gradient while
 /// editing, a green outline while reading), at most two and "+n"; a folder
 /// holding them gets one hollow green dot. The names show on hover.
+/// The first folder of task output that no running task writes to.
+fn free_slot<T>(runs: &[(T, PathBuf)], log_in: impl Fn(usize) -> PathBuf) -> usize {
+    // One more folder than runs, so one of them is free.
+    (0..runs.len()).find(|n| runs.iter().all(|(_, l)| *l != log_in(*n))).unwrap_or(runs.len())
+}
+
 fn agent_markers(ix: usize, is_dir: bool, agents: &[&AgentOnFile]) -> Option<AnyElement> {
     if agents.is_empty() {
         return None;
@@ -1216,4 +1224,19 @@ fn walk(dir: &Path) -> Result<Vec<String>, String> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_task_never_takes_a_running_ones_output() {
+        let log = |n: usize| PathBuf::from(format!("{n}/output.log"));
+        assert_eq!(free_slot::<u8>(&[], log), 0);
+        assert_eq!(free_slot(&[(1, log(0))], log), 1);
+        // The first ended while the second still runs.
+        assert_eq!(free_slot(&[(2, log(1))], log), 0);
+        assert_eq!(free_slot(&[(2, log(1)), (3, log(0))], log), 2);
+    }
 }

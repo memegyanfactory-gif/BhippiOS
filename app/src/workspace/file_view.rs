@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use bhippi_editor::disk::{OnDisk, stamp};
 use bhippi_editor::textfile::{self, Encoding, LineEnding};
 use bhippi_editor::{CodeEditor, EditorEvent, Lang, MoreMenu, Snippet};
 use bhippi_ui::file_cards::{FileAction, FileCard, FileKind, display_path, path_key, resolve_path};
@@ -119,6 +120,8 @@ enum Content {
         blocks: std::rc::Rc<Vec<Block>>,
         line_ending: LineEnding,
         encoding: Encoding,
+        /// The file as loaded or saved, and whether it changed since.
+        disk: OnDisk,
         lines: usize,
         _subscription: Subscription,
     },
@@ -296,6 +299,17 @@ impl FileView {
     fn is_dirty(&self, cx: &gpui::App) -> bool {
         matches!(&self.content, Content::Text { editor, .. } if editor.read(cx).is_dirty())
     }
+
+    /// The file changed on disk under unsaved edits: the bar asks what to do.
+    fn has_conflict(&self) -> bool {
+        matches!(&self.content, Content::Text { disk, .. } if disk.conflict)
+    }
+
+    /// Whether the file is still as it was loaded; asks when it is not.
+    fn check_disk(&mut self) -> bool {
+        let Content::Text { disk, .. } = &mut self.content else { return true };
+        disk.unchanged(&self.abs)
+    }
 }
 
 /// The side view's state on the workspace.
@@ -459,6 +473,7 @@ impl Workspace {
         let file = abs.clone();
         let task = cx.background_spawn(async move {
             let abs = file;
+            let disk = stamp(&abs);
             let read = if !abs.exists() {
                 Err(None)
             } else if image || graph || drawing {
@@ -489,10 +504,10 @@ impl Workspace {
             } else {
                 None
             };
-            (read, diff)
+            (read, disk, diff)
         });
         cx.spawn(async move |this, cx| {
-            let (read, diff) = task.await;
+            let (read, disk, diff) = task.await;
             this.update(cx, |this, cx| {
                 let Some(ix) = this.file_views.views.iter().position(|v| v.key() == key) else {
                     return;
@@ -500,9 +515,10 @@ impl Workspace {
                 if this.file_views.views[ix].generation != generation {
                     return;
                 }
-                // Typing started while it was read: keep the edits (a later
-                // change on disk asks nothing; the edits win until saved).
+                // Typing started while it was read: keep the edits, and ask
+                // which text to go on with when the file changed.
                 if this.file_views.views[ix].is_dirty(cx) {
+                    this.file_views.views[ix].check_disk();
                     if let Some((diff, from_git)) = diff {
                         this.file_views.views[ix].set_diff(diff, from_git);
                     }
@@ -536,7 +552,7 @@ impl Workspace {
                         let path = abs.clone();
                         Content::Picture(cx.new(|cx| super::image_view::ImageView::new(path, cx)))
                     }
-                    Ok(Some(decoded)) => this.text_content(&abs, decoded, cx),
+                    Ok(Some(decoded)) => this.text_content(&abs, decoded, OnDisk::new(disk), cx),
                 };
                 let view = &mut this.file_views.views[ix];
                 view.content = content;
@@ -555,6 +571,7 @@ impl Workspace {
         &mut self,
         abs: &Path,
         decoded: textfile::Decoded,
+        disk: OnDisk,
         cx: &mut Context<Self>,
     ) -> Content {
         let path = abs.to_string_lossy().to_string();
@@ -574,7 +591,10 @@ impl Workspace {
                     let ix = this.file_views.views.iter().position(
                         |v| matches!(&v.content, Content::Text { editor: e, .. } if *e == editor),
                     );
-                    if let Some(ix) = ix {
+                    // A conflict waits for its answer.
+                    if let Some(ix) = ix
+                        && !this.file_views.views[ix].has_conflict()
+                    {
                         this.save_file_view_at(ix, cx);
                     }
                 }
@@ -590,13 +610,14 @@ impl Workspace {
             blocks,
             line_ending: decoded.line_ending,
             encoding: decoded.encoding,
+            disk,
             lines: decoded.text.lines().count(),
             _subscription: subscription,
         }
     }
 
-    /// The agent changed a file again: an open view of it reloads (unless
-    /// it has unsaved edits).
+    /// The agent changed a file again: an open view of it reloads, or with
+    /// unsaved edits asks which text to go on with.
     pub(super) fn file_changed_on_disk(
         &mut self,
         chat_id: &str,
@@ -608,11 +629,82 @@ impl Workspace {
         }
         let dir = self.chat_folder(chat_id).or_else(|| Some(self.orchestrator_dir.clone()));
         let key = path_key(&resolve_path(path, dir.as_deref()).to_string_lossy());
-        if let Some(ix) = self.file_views.views.iter().position(|v| v.key() == key)
-            && !self.file_views.views[ix].is_dirty(cx)
-        {
+        let Some(ix) = self.file_views.views.iter().position(|v| v.key() == key) else { return };
+        if self.file_views.views[ix].is_dirty(cx) {
+            self.file_views.views[ix].check_disk();
+            cx.notify();
+        } else {
             self.load_file_view(ix, cx);
         }
+    }
+
+    /// The "Changed on disk" bar's answer.
+    fn resolve_file_conflict(&mut self, reload: bool, cx: &mut Context<Self>) {
+        let ix = self.file_views.active;
+        let Some(view) = self.file_views.views.get_mut(ix) else { return };
+        let markdown = view.card.kind() == FileKind::Markdown;
+        let Content::Text { editor, blocks, line_ending, encoding, disk, lines, .. } =
+            &mut view.content
+        else {
+            return;
+        };
+        if !reload {
+            disk.keep_mine();
+            cx.notify();
+            return;
+        }
+        let now = stamp(&view.abs);
+        let read = std::fs::read(&view.abs)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| textfile::decode(&bytes));
+        match read {
+            Ok(decoded) => {
+                *line_ending = decoded.line_ending;
+                *encoding = decoded.encoding;
+                *disk = OnDisk::new(now);
+                *lines = decoded.text.lines().count();
+                if markdown {
+                    *blocks = Rc::new(markdown::parse(&decoded.text));
+                }
+                // One undo step, so Ctrl+Z brings the unsaved text back.
+                editor.update(cx, |e, cx| e.reload(&decoded.text, cx));
+                self.file_views.confirm_close = false;
+                self.reload_diff(ix, cx);
+            }
+            Err(message) => {
+                self.error =
+                    Some(format!("Could not reload {}: {message}", view.abs.display()).into());
+            }
+        }
+        cx.notify();
+    }
+
+    /// The names of the files with unsaved changes, in the Files panel and
+    /// the side view (asked about on quitting).
+    pub fn unsaved_files(&self, cx: &gpui::App) -> Vec<String> {
+        let panel = self.browser.editor.as_ref().map(|e| e.read(cx).unsaved(cx));
+        let side = self.file_views.views.iter().filter(|v| v.is_dirty(cx)).map(FileView::name);
+        panel.into_iter().flatten().chain(side).collect()
+    }
+
+    /// Saves them all; true when nothing is left unsaved. A file that
+    /// changed on disk meanwhile is not written over.
+    pub fn save_unsaved_files(&mut self, cx: &mut Context<Self>) -> gpui::Task<bool> {
+        for ix in 0..self.file_views.views.len() {
+            if self.file_views.views[ix].is_dirty(cx) {
+                self.save_file_view_at(ix, cx);
+            }
+        }
+        let panel = self.browser.editor.clone();
+        let panel = panel.map(|e| e.update(cx, |e, cx| e.save_before_quit(cx)));
+        cx.spawn(async move |this, cx| {
+            if let Some(panel) = panel
+                && !panel.await
+            {
+                return false;
+            }
+            this.update(cx, |this, cx| this.unsaved_files(cx).is_empty()).unwrap_or(false)
+        })
     }
 
     /// Ctrl+S in the side view: writes the editor's text back the way the
@@ -625,21 +717,34 @@ impl Workspace {
         self.save_file_view_at(self.file_views.active, cx)
     }
 
-    /// Writes view `ix`'s editor text back the way the file was.
+    /// Writes view `ix`'s editor text back the way the file was, unless
+    /// something else changed the file since (the bar then asks).
     fn save_file_view_at(&mut self, ix: usize, cx: &mut Context<Self>) -> bool {
-        let Some(view) = self.file_views.views.get(ix) else { return false };
+        let Some(view) = self.file_views.views.get_mut(ix) else { return false };
+        let clean = !view.is_dirty(cx);
+        if clean && matches!(&view.content, Content::Text { disk, .. } if disk.is_newer(&view.abs))
+        {
+            // Nothing of the user's to save: show the newer file.
+            self.load_file_view(ix, cx);
+            return false;
+        }
+        if !view.check_disk() {
+            cx.notify();
+            return false;
+        }
         let Content::Text { editor, line_ending, encoding, .. } = &view.content else {
             return false;
         };
         let text = editor.read(cx).buffer.text();
         let bytes = textfile::encode(&text, *line_ending, *encoding);
-        match std::fs::write(&view.abs, bytes) {
+        match bhippi_formats::save::write_file(&view.abs, &bytes) {
             Ok(()) => {
                 editor.update(cx, |e, cx| e.mark_saved(cx));
                 let markdown = view.card.kind() == FileKind::Markdown;
                 if let Some(view) = self.file_views.views.get_mut(ix)
-                    && let Content::Text { blocks, lines, .. } = &mut view.content
+                    && let Content::Text { blocks, lines, disk, .. } = &mut view.content
                 {
+                    *disk = OnDisk::new(stamp(&view.abs));
                     if markdown {
                         *blocks = std::rc::Rc::new(markdown::parse(&text));
                     }
@@ -1054,6 +1159,33 @@ impl Workspace {
             .px(px(PANEL_HEADER_PAD))
             .border_b_1()
             .border_color(theme.border);
+        if view.has_conflict() {
+            return bar
+                .bg(theme.warn_soft)
+                .text_size(px(TEXT_UI))
+                .child(
+                    icon(Icon::AlertTriangle).flex_none().size(px(ICON_SM)).text_color(theme.warn),
+                )
+                .child(div().flex_1().min_w_0().ellipsis().child(format!(
+                    "{} changed on disk, and you have unsaved changes.",
+                    view.name()
+                )))
+                .child(
+                    kit::outline_button("file-view-reload", None, "Reload", theme)
+                        .tooltip(kit::tooltip("Show the file as it is on disk"))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.resolve_file_conflict(true, cx)),
+                        ),
+                )
+                .child(
+                    kit::outline_button("file-view-keep", None, "Keep mine", theme)
+                        .tooltip(kit::tooltip("Keep your text; saving writes over the file"))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.resolve_file_conflict(false, cx)),
+                        ),
+                )
+                .into_any_element();
+        }
         if self.file_views.confirm_close {
             return bar
                 .bg(theme.warn_soft)

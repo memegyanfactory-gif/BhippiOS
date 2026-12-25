@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::Ellipsis as _;
@@ -16,10 +16,11 @@ use bhippi_ui::theme::{
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+    ScrollHandle, SharedString, Subscription, Task as Pending, Window, div, prelude::*, px,
 };
 
 use crate::buffer::Snippet;
+use crate::disk::{OnDisk, Stamp, stamp};
 use crate::find::{self, FindOptions, SearchResults};
 use crate::keys::*;
 use crate::lang::Lang;
@@ -56,14 +57,6 @@ pub enum PanelEvent {
     AttachContext { path: PathBuf, snippet: Snippet },
     /// "Add comment" on lines of `path` (absolute).
     Comment { path: PathBuf, snippet: Snippet, comment: String },
-}
-
-/// When a file was last written and how big it was, to notice changes.
-type Stamp = (SystemTime, u64);
-
-fn stamp(path: &Path) -> Option<Stamp> {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
 }
 
 enum TabState {
@@ -113,10 +106,8 @@ struct Tab {
     state: TabState,
     line_ending: LineEnding,
     encoding: Encoding,
-    /// The file on disk as last loaded or saved.
-    disk: Option<Stamp>,
-    /// Changed on disk while it had unsaved changes: ask Reload / Keep mine.
-    conflict: bool,
+    /// The file on disk as last loaded or saved, and whether it changed since.
+    disk: OnDisk,
     /// A Markdown file shown rendered (Preview) instead of as code.
     preview: bool,
     /// The rendered Markdown for the text version it was parsed from.
@@ -348,8 +339,34 @@ impl EditorPanel {
         }
     }
 
-    pub fn any_dirty(&self, cx: &App) -> bool {
-        self.tabs.iter().any(|t| tab_dirty(t, cx))
+    /// The names of the files with unsaved changes (asked about on quitting).
+    pub fn unsaved(&self, cx: &App) -> Vec<String> {
+        self.tabs.iter().filter(|t| tab_dirty(t, cx)).map(|t| self.tab_name(t)).collect()
+    }
+
+    /// Saves every file with unsaved changes before quitting; new ones ask
+    /// where to go, one after another. True when nothing is left unsaved.
+    pub fn save_before_quit(&mut self, cx: &mut Context<Self>) -> Pending<bool> {
+        self.save_all(cx);
+        let new: Vec<u64> =
+            self.tabs.iter().filter(|t| t.untitled && tab_dirty(t, cx)).map(|t| t.id).collect();
+        cx.spawn(async move |this, cx| {
+            for id in new {
+                let asked = this.update(cx, |this, cx| {
+                    let (dir, name) = this.suggested_path(id)?;
+                    Some(cx.prompt_for_new_path(&dir, name.as_deref()))
+                });
+                let Ok(Some(answer)) = asked else { continue };
+                let Ok(Ok(Some(path))) = answer.await else { return false };
+                let saved = this.update(cx, |this, cx| {
+                    this.tab_index(id).is_some_and(|ix| this.write(ix, Some(path), cx))
+                });
+                if !saved.unwrap_or(false) {
+                    return false;
+                }
+            }
+            this.update(cx, |this, cx| this.unsaved(cx).is_empty()).unwrap_or(false)
+        })
     }
 
     fn relative(&self, abs: &Path) -> Option<String> {
@@ -381,8 +398,7 @@ impl EditorPanel {
             state,
             line_ending: LineEnding::native(),
             encoding: Encoding::Utf8,
-            disk: None,
-            conflict: false,
+            disk: OnDisk::default(),
             // Markdown opens rendered; a new file starts as code to write in.
             preview: !untitled && is_markdown(&abs_for_preview),
             preview_blocks: None,
@@ -459,7 +475,7 @@ impl EditorPanel {
                 EditorEvent::AutoSave => {
                     if let Some(ix) = tab
                         && !this.tabs[ix].untitled
-                        && !this.tabs[ix].conflict
+                        && !this.tabs[ix].disk.conflict
                     {
                         this.write(ix, None, cx);
                     }
@@ -494,7 +510,7 @@ impl EditorPanel {
                 }
                 tab.line_ending = decoded.line_ending;
                 tab.encoding = decoded.encoding;
-                tab.disk = disk;
+                tab.disk = OnDisk::new(disk);
                 tab.state = TabState::Open(editor);
                 tab._subscription = Some(subscription);
                 self.apply_marks(ix, cx);
@@ -599,15 +615,26 @@ impl EditorPanel {
         }
     }
 
-    /// Writes tab `ix` to `to` (a new name) or its own path. True when written.
+    /// Writes tab `ix` to `to` (a new name) or its own path. True when
+    /// written; its own file is left alone when something else changed it
+    /// (the "Changed on disk" bar asks what to do).
     fn write(&mut self, ix: usize, to: Option<PathBuf>, cx: &mut Context<Self>) -> bool {
-        let Some(tab) = self.tabs.get(ix) else { return false };
+        let Some(tab) = self.tabs.get_mut(ix) else { return false };
         let TabState::Open(editor) = &tab.state else { return false };
         let editor = editor.clone();
+        if to.is_none() && !editor.read(cx).is_dirty() && tab.disk.is_newer(&tab.abs) {
+            // Nothing of the user's to save: the disk check loads it again.
+            return false;
+        }
+        if to.is_none() && !tab.disk.unchanged(&tab.abs) {
+            self.notice = Some(changed_notice(&self.tab_name(&self.tabs[ix])));
+            cx.notify();
+            return false;
+        }
         let path = to.clone().unwrap_or_else(|| tab.abs.clone());
         let text = editor.read(cx).buffer.text();
         let bytes = textfile::encode(&text, tab.line_ending, tab.encoding);
-        if let Err(err) = std::fs::write(&path, bytes) {
+        if let Err(err) = bhippi_formats::save::write_file(&path, &bytes) {
             self.notice = Some(format!("Could not save {}: {err}", path.display()));
             cx.notify();
             return false;
@@ -616,8 +643,7 @@ impl EditorPanel {
         let tab = &mut self.tabs[ix];
         tab.abs = path.clone();
         tab.untitled = false;
-        tab.conflict = false;
-        tab.disk = stamp(&path);
+        tab.disk = OnDisk::new(stamp(&path));
         editor.update(cx, |e, cx| {
             if renamed {
                 e.set_lang(Lang::from_path(&path.to_string_lossy()), cx);
@@ -634,15 +660,8 @@ impl EditorPanel {
 
     /// Ctrl+Shift+S: asks for a path (the system dialog), then writes there.
     pub fn save_as(&mut self, ix: usize, then_close: bool, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(ix) else { return };
-        let id = tab.id;
-        let dir = tab
-            .abs
-            .parent()
-            .map(Path::to_path_buf)
-            .or_else(|| self.root.clone())
-            .unwrap_or_else(std::env::temp_dir);
-        let name = tab.abs.file_name().map(|n| n.to_string_lossy().to_string());
+        let Some(id) = self.tabs.get(ix).map(|t| t.id) else { return };
+        let Some((dir, name)) = self.suggested_path(id) else { return };
         let answer = cx.prompt_for_new_path(&dir, name.as_deref());
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = answer.await else { return };
@@ -657,6 +676,19 @@ impl EditorPanel {
             .ok();
         })
         .detach();
+    }
+
+    /// The folder and name the system's save dialog starts with for tab `id`.
+    fn suggested_path(&self, id: u64) -> Option<(PathBuf, Option<String>)> {
+        let tab = self.tabs.get(self.tab_index(id)?)?;
+        let dir = tab
+            .abs
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| self.root.clone())
+            .unwrap_or_else(std::env::temp_dir);
+        let name = tab.abs.file_name().map(|n| n.to_string_lossy().to_string());
+        Some((dir, name))
     }
 
     /// F2: renames the shown file on disk (a new file is saved under the name).
@@ -688,7 +720,7 @@ impl EditorPanel {
             Ok(()) => {
                 let tab = &mut self.tabs[ix];
                 tab.abs = to.clone();
-                tab.disk = stamp(&to);
+                tab.disk.stamp = stamp(&to);
                 if let TabState::Open(editor) = &tab.state {
                     let lang = Lang::from_path(&to.to_string_lossy());
                     editor.update(cx, |e, cx| e.set_lang(lang, cx));
@@ -716,7 +748,7 @@ impl EditorPanel {
         self.tabs
             .iter()
             .filter(|t| !t.untitled && matches!(t.state, TabState::Open(_)))
-            .map(|t| (t.id, t.abs.clone(), t.disk))
+            .map(|t| (t.id, t.abs.clone(), t.disk.stamp))
             .collect()
     }
 
@@ -727,15 +759,15 @@ impl EditorPanel {
             let Some(ix) = self.tab_index(change.id) else { continue };
             let dirty = tab_dirty(&self.tabs[ix], cx);
             let tab = &mut self.tabs[ix];
-            tab.disk = change.stamp;
+            tab.disk.stamp = change.stamp;
             let Ok(decoded) = change.text else { continue };
             let TabState::Open(editor) = &tab.state else { continue };
             if dirty {
-                tab.conflict = true;
+                tab.disk.conflict = true;
             } else {
                 tab.line_ending = decoded.line_ending;
                 tab.encoding = decoded.encoding;
-                tab.conflict = false;
+                tab.disk.conflict = false;
                 editor.update(cx, |e, cx| e.reload(&decoded.text, cx));
             }
         }
@@ -746,7 +778,8 @@ impl EditorPanel {
     fn resolve_conflict(&mut self, reload: bool, cx: &mut Context<Self>) {
         let ix = self.active;
         let Some(tab) = self.tabs.get_mut(ix) else { return };
-        tab.conflict = false;
+        tab.disk.keep_mine();
+        self.notice = None;
         if reload {
             let TabState::Open(editor) = &tab.state else { return };
             let editor = editor.clone();
@@ -754,11 +787,14 @@ impl EditorPanel {
                 Ok(decoded) => {
                     tab.line_ending = decoded.line_ending;
                     tab.encoding = decoded.encoding;
-                    tab.disk = stamp(&tab.abs);
+                    tab.disk.stamp = stamp(&tab.abs);
                     // One undo step, so Ctrl+Z brings the unsaved text back.
                     editor.update(cx, |e, cx| e.reload(&decoded.text, cx));
                 }
-                Err(message) => self.notice = Some(format!("Could not reload: {message}")),
+                Err(message) => {
+                    tab.disk.conflict = true;
+                    self.notice = Some(format!("Could not reload: {message}"));
+                }
             }
         }
         self.focus_editor = true;
@@ -768,7 +804,7 @@ impl EditorPanel {
     /// For tests and demos: marks the shown file as changed on disk.
     pub fn demo_conflict(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.conflict = true;
+            tab.disk.conflict = true;
             cx.notify();
         }
     }
@@ -1203,20 +1239,24 @@ impl EditorPanel {
 
     pub fn run_task(&mut self, task: Task, cx: &mut Context<Self>) {
         let Some(cwd) = self.root.clone() else { return };
+        self.notice = None;
         self.save_all(cx);
         self.run = Some(RunState::Running(task.label.clone()));
-        self.notice = None;
         cx.emit(PanelEvent::RunTask { task, cwd });
         cx.notify();
     }
 
     /// Saves every changed file that has a name (new files are left alone).
+    /// What could not be saved is said, also when a later file was.
     fn save_all(&mut self, cx: &mut Context<Self>) {
+        let mut failed = None;
         for ix in 0..self.tabs.len() {
-            if !self.tabs[ix].untitled && tab_dirty(&self.tabs[ix], cx) {
-                self.write(ix, None, cx);
+            if !self.tabs[ix].untitled && tab_dirty(&self.tabs[ix], cx) && !self.write(ix, None, cx)
+            {
+                failed = self.notice.take();
             }
         }
+        self.notice = failed.or(self.notice.take());
     }
 
     /// The run's output (as captured) and whether it succeeded: fills the
@@ -2149,7 +2189,7 @@ impl EditorPanel {
                 cx,
             ));
         }
-        if tab.conflict {
+        if tab.disk.conflict {
             return Some(self.render_question(
                 "conflict-bar",
                 Icon::AlertTriangle,
@@ -2537,6 +2577,11 @@ type Answer =
 pub fn problem_summary(errors: usize, warnings: usize) -> String {
     let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
     format!("{} · {}", plural(errors, "error"), plural(warnings, "warning"))
+}
+
+/// Why a save left the file alone.
+fn changed_notice(name: &str) -> String {
+    format!("{name} changed on disk, so it was not saved. Choose Reload or Keep mine in its tab.")
 }
 
 /// The close prompt's answers.

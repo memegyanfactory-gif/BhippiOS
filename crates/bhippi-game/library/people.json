@@ -1,0 +1,482 @@
+{
+  "format": "bhippi-pack",
+  "version": 1,
+  "name": "People",
+  "licence": "CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/",
+  "source": "MakeHuman https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data",
+  "items": [
+    {
+      "id": "student",
+      "name": "Student",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "female",
+        "woman",
+        "long-straight",
+        "casual",
+        "young"
+      ],
+      "files": [
+        "student.character.json"
+      ],
+      "thumbnail": "student.png",
+      "triangles": 386814,
+      "size_m": [
+        1.017,
+        1.667,
+        0.419
+      ]
+    },
+    {
+      "id": "runner",
+      "name": "Runner",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "female",
+        "woman",
+        "ponytail",
+        "sport",
+        "athletic",
+        "fit"
+      ],
+      "files": [
+        "runner.character.json"
+      ],
+      "thumbnail": "runner.png",
+      "triangles": 283926,
+      "size_m": [
+        1.011,
+        1.67,
+        0.509
+      ]
+    },
+    {
+      "id": "office-worker",
+      "name": "Office worker",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "male",
+        "man",
+        "side-part",
+        "work",
+        "smart"
+      ],
+      "files": [
+        "office-worker.character.json"
+      ],
+      "thumbnail": "office-worker.png",
+      "triangles": 183218,
+      "size_m": [
+        1.145,
+        1.801,
+        0.494
+      ]
+    },
+    {
+      "id": "builder",
+      "name": "Builder",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "male",
+        "man",
+        "crop",
+        "work",
+        "strong",
+        "craftsman"
+      ],
+      "files": [
+        "builder.character.json"
+      ],
+      "thumbnail": "builder.png",
+      "triangles": 225754,
+      "size_m": [
+        1.153,
+        1.794,
+        0.494
+      ]
+    },
+    {
+      "id": "grandmother",
+      "name": "Grandmother",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "female",
+        "woman",
+        "bun",
+        "old",
+        "elder",
+        "senior"
+      ],
+      "files": [
+        "grandmother.character.json"
+      ],
+      "thumbnail": "grandmother.png",
+      "triangles": 283446,
+      "size_m": [
+        0.983,
+        1.59,
+        0.454
+      ]
+    },
+    {
+      "id": "grandfather",
+      "name": "Grandfather",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "male",
+        "man",
+        "buzz",
+        "old",
+        "elder",
+        "senior"
+      ],
+      "files": [
+        "grandfather.character.json"
+      ],
+      "thumbnail": "grandfather.png",
+      "triangles": 243426,
+      "size_m": [
+        1.119,
+        1.789,
+        0.485
+      ]
+    },
+    {
+      "id": "barber",
+      "name": "Barber",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "male",
+        "man",
+        "quiff",
+        "stylish",
+        "hipster"
+      ],
+      "files": [
+        "barber.character.json"
+      ],
+      "thumbnail": "barber.png",
+      "triangles": 254418,
+      "size_m": [
+        1.149,
+        1.818,
+        0.496
+      ]
+    },
+    {
+      "id": "dancer",
+      "name": "Dancer",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "female",
+        "woman",
+        "afro",
+        "stylish",
+        "slim"
+      ],
+      "files": [
+        "dancer.character.json"
+      ],
+      "thumbnail": "dancer.png",
+      "triangles": 293734,
+      "size_m": [
+        1.004,
+        1.781,
+        0.463
+      ]
+    },
+    {
+      "id": "teacher",
+      "name": "Teacher",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "female",
+        "woman",
+        "bob",
+        "work",
+        "smart"
+      ],
+      "files": [
+        "teacher.character.json"
+      ],
+      "thumbnail": "teacher.png",
+      "triangles": 226734,
+      "size_m": [
+        1.013,
+        1.673,
+        0.439
+      ]
+    },
+    {
+      "id": "boxer",
+      "name": "Boxer",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "male",
+        "man",
+        "buzz",
+        "sport",
+        "athletic",
+        "strong",
+        "fighter"
+      ],
+      "files": [
+        "boxer.character.json"
+      ],
+      "thumbnail": "boxer.png",
+      "triangles": 153154,
+      "size_m": [
+        1.222,
+        1.866,
+        0.521
+      ]
+    },
+    {
+      "id": "punk",
+      "name": "Punk",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "female",
+        "woman",
+        "mohawk",
+        "rebel",
+        "music"
+      ],
+      "files": [
+        "punk.character.json"
+      ],
+      "thumbnail": "punk.png",
+      "triangles": 146466,
+      "size_m": [
+        1.013,
+        1.767,
+        0.441
+      ]
+    },
+    {
+      "id": "guitarist",
+      "name": "Guitarist",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "male",
+        "man",
+        "long-wavy",
+        "music",
+        "long",
+        "hair"
+      ],
+      "files": [
+        "guitarist.character.json"
+      ],
+      "thumbnail": "guitarist.png",
+      "triangles": 343846,
+      "size_m": [
+        1.155,
+        1.798,
+        0.514
+      ]
+    },
+    {
+      "id": "redhead",
+      "name": "Redhead",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "female",
+        "woman",
+        "curly",
+        "casual",
+        "freckles"
+      ],
+      "files": [
+        "redhead.character.json"
+      ],
+      "thumbnail": "redhead.png",
+      "triangles": 365222,
+      "size_m": [
+        1.023,
+        1.691,
+        0.428
+      ]
+    },
+    {
+      "id": "fisherman",
+      "name": "Fisherman",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "male",
+        "man",
+        "slick-back",
+        "work",
+        "outdoors"
+      ],
+      "files": [
+        "fisherman.character.json"
+      ],
+      "thumbnail": "fisherman.png",
+      "triangles": 162094,
+      "size_m": [
+        1.114,
+        1.8,
+        0.481
+      ]
+    },
+    {
+      "id": "swimmer",
+      "name": "Swimmer",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "male",
+        "man",
+        "spiky",
+        "sport",
+        "athletic",
+        "tall"
+      ],
+      "files": [
+        "swimmer.character.json"
+      ],
+      "thumbnail": "swimmer.png",
+      "triangles": 104342,
+      "size_m": [
+        1.245,
+        2.003,
+        0.518
+      ]
+    },
+    {
+      "id": "shopkeeper",
+      "name": "Shopkeeper",
+      "kind": "model",
+      "category": "characters/people",
+      "style": "realistic",
+      "tags": [
+        "character",
+        "human",
+        "person",
+        "rigged",
+        "animated",
+        "female",
+        "woman",
+        "braid",
+        "work",
+        "friendly",
+        "heavy"
+      ],
+      "files": [
+        "shopkeeper.character.json"
+      ],
+      "thumbnail": "shopkeeper.png",
+      "triangles": 355058,
+      "size_m": [
+        0.97,
+        1.613,
+        0.432
+      ]
+    }
+  ]
+}

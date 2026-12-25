@@ -48,10 +48,10 @@ use std::time::{Duration, Instant};
 use bhippi_core::SharedStore;
 use bhippi_core::app_nav::NavTarget;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{FONT_UI, RADIUS, TEXT_UI, active_theme};
+use bhippi_ui::theme::{FONT_UI, RADIUS, TEXT_UI, Theme, active_theme};
 use gpui::{
-    AnyWindowHandle, Context, Entity, SharedString, Subscription, Window, WindowBounds, div,
-    prelude::*, px,
+    AnyElement, AnyWindowHandle, Context, Entity, FocusHandle, SharedString, Subscription, Window,
+    WindowBounds, div, prelude::*, px,
 };
 
 use self::motion::Presence;
@@ -134,6 +134,38 @@ pub(crate) mod glass {
     }
 }
 
+/// What quitting leads to, once unsaved files are dealt with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitTo {
+    Close,
+    /// Swap in the downloaded update and restart into it.
+    Update,
+}
+
+/// The question before quitting with unsaved files.
+struct QuitAsk {
+    to: QuitTo,
+    files: Vec<String>,
+    /// Save was chosen and is on its way (it may ask where new files go).
+    saving: bool,
+    /// Save could not save these.
+    failed: bool,
+    /// Keys go here meanwhile, not into the text behind it.
+    focus: FocusHandle,
+    /// What had the focus before, for Cancel.
+    back: Option<FocusHandle>,
+}
+
+/// "a.rs", "a.rs and b.rs", "a.rs, b.rs and 3 more".
+fn file_list(files: &[String]) -> String {
+    match files {
+        [] => String::new(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+    }
+}
+
 pub struct Shell {
     store: SharedStore,
     workspace: Entity<Workspace>,
@@ -191,6 +223,8 @@ pub struct Shell {
     welcome: bool,
     /// The intro tour, while it is open.
     tour: Option<tour::TourState>,
+    /// Quitting waits for Save, Discard or Cancel.
+    quit_ask: Option<QuitAsk>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -251,6 +285,7 @@ impl Shell {
                 }
             }),
             Self::watch_double_ctrl(cx),
+            Self::watch_quit_escape(cx),
             // Typing makes the pet sit and watch.
             cx.observe_keystrokes(|this, _, _, _| this.pet_saw_typing()),
             // Maximised or restored: the corners follow; remembered for next time.
@@ -279,7 +314,7 @@ impl Shell {
             .detach();
         }
         let shell = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
+        window.on_window_should_close(cx, move |window, cx| {
             if remember_window {
                 shell.update(cx, |this, _| this.save_places()).ok();
             }
@@ -290,7 +325,10 @@ impl Shell {
                 shell.update(cx, |this, _| this.hidden_to_tray()).ok();
                 return false;
             }
-            true
+            // Closing quits (`open_main`): unsaved files are asked about first.
+            shell
+                .update(cx, |this, cx| !this.ask_before_quit(QuitTo::Close, window, cx))
+                .unwrap_or(true)
         });
         // Settings › Updates › Install updates when Bhippi quits.
         cx.on_app_quit(|this, _| {
@@ -335,6 +373,7 @@ impl Shell {
             gallery: false,
             welcome: false,
             tour: None,
+            quit_ask: None,
             _subscriptions: subscriptions,
         };
         if remember_window {
@@ -476,9 +515,10 @@ impl Shell {
         match activation {
             crate::instance::Activation::Stay => return,
             // `bhippi.exe --quit` (the installer): really quit, as Ctrl+Q
-            // does (the icon is removed as the app quits).
+            // does (the icon is removed as the app quits). With unsaved files
+            // it asks; the installer says Bhippi is still open and can retry.
             crate::instance::Activation::Quit => {
-                cx.quit();
+                self.request_quit(QuitTo::Close, window, cx);
                 return;
             }
             crate::instance::Activation::SignInUrl { account_id, url } => {
@@ -498,6 +538,174 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// Quits (or updates), after asking about files with unsaved changes.
+    pub fn request_quit(&mut self, to: QuitTo, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ask_before_quit(to, window, cx) {
+            self.finish_quit(to, cx);
+        }
+    }
+
+    /// Opens the Save / Discard / Cancel question when files have unsaved
+    /// changes. False: there are none, nothing to ask.
+    fn ask_before_quit(&mut self, to: QuitTo, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let files = self.workspace.read(cx).unsaved_files(cx);
+        if files.is_empty() {
+            return false;
+        }
+        // The window may be hidden or minimised: the question must be seen.
+        self.bring_back(window);
+        // Asked again while it is open (the installer, Ctrl+Q twice).
+        if self.quit_ask.is_none() {
+            let (focus, back) = (cx.focus_handle(), window.focused(cx));
+            window.focus(&focus);
+            self.quit_ask = Some(QuitAsk { to, files, saving: false, failed: false, focus, back });
+        }
+        cx.notify();
+        true
+    }
+
+    fn finish_quit(&mut self, to: QuitTo, cx: &mut Context<Self>) {
+        self.quit_ask = None;
+        cx.notify();
+        match to {
+            QuitTo::Close => cx.quit(),
+            QuitTo::Update => self.update_and_restart(cx),
+        }
+    }
+
+    fn cancel_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(back) = self.quit_ask.take().and_then(|ask| ask.back) {
+            window.focus(&back);
+        }
+        cx.notify();
+    }
+
+    /// Esc is the question's Cancel. (An interceptor: the shell's own one
+    /// takes Esc before a focused element would get it.)
+    fn watch_quit_escape(cx: &mut Context<Self>) -> Subscription {
+        let shell = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+                return;
+            }
+            shell
+                .update(cx, |this, cx| {
+                    if this.quit_ask.is_some() && window.window_handle() == this.main_window {
+                        this.cancel_quit(window, cx);
+                        cx.stop_propagation();
+                    }
+                })
+                .ok();
+        })
+    }
+
+    /// The question's Save: quits when everything was saved, else says what
+    /// was not.
+    fn save_and_quit(&mut self, cx: &mut Context<Self>) {
+        let Some(ask) = self.quit_ask.as_mut().filter(|a| !a.saving) else { return };
+        ask.saving = true;
+        let to = ask.to;
+        cx.notify();
+        let saving = self.workspace.update(cx, |w, cx| w.save_unsaved_files(cx));
+        cx.spawn(async move |this, cx| {
+            let saved = saving.await;
+            this.update(cx, |this, cx| {
+                let files = this.workspace.read(cx).unsaved_files(cx);
+                // Cancelled while it saved: stay open.
+                let Some(ask) = this.quit_ask.as_mut() else { return };
+                if saved {
+                    return this.finish_quit(to, cx);
+                }
+                ask.saving = false;
+                ask.failed = true;
+                ask.files = files;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The question before quitting with unsaved files.
+    fn render_quit_ask(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use bhippi_ui::dialog::{self, ButtonKind};
+        let ask = self.quit_ask.as_ref()?;
+        let title = match ask.to {
+            QuitTo::Close => "Save your changes before quitting?",
+            QuitTo::Update => "Save your changes before updating?",
+        };
+        let verb = if ask.files.len() == 1 { "has" } else { "have" };
+        let failed = ask.failed.then(|| {
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .text_color(theme.danger)
+                .child(icon(Icon::AlertCircle).size(px(14.)).mt(px(2.)).flex_none())
+                .child(div().flex_1().min_w_0().child(
+                    "Not everything was saved: a file changed on disk or could not be written, \
+                     or a new file was given no name. Cancel to look at it.",
+                ))
+        });
+        Some(
+            dialog::backdrop()
+                .occlude()
+                .track_focus(&ask.focus)
+                .child(
+                    dialog::card("quit-ask", 440., theme)
+                        .child(dialog::icon_title(Icon::AlertCircle, title, theme))
+                        .child(dialog::body(
+                            format!("{} {verb} unsaved changes.", file_list(&ask.files)),
+                            theme,
+                        ))
+                        .children(failed)
+                        .child(
+                            dialog::buttons()
+                                .child(
+                                    dialog::button(
+                                        "quit-cancel",
+                                        "Cancel",
+                                        ButtonKind::Secondary,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| this.cancel_quit(window, cx),
+                                    )),
+                                )
+                                .child(
+                                    dialog::button(
+                                        "quit-discard",
+                                        "Discard",
+                                        ButtonKind::Danger,
+                                        theme,
+                                    )
+                                    .when(ask.saving, |b| b.opacity(0.45).cursor_default())
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            if let Some(ask) =
+                                                this.quit_ask.as_ref().filter(|a| !a.saving)
+                                            {
+                                                this.finish_quit(ask.to, cx);
+                                            }
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    dialog::button(
+                                        "quit-save",
+                                        if ask.saving { "Saving…" } else { "Save" },
+                                        ButtonKind::Primary,
+                                        theme,
+                                    )
+                                    .when(ask.saving, |b| b.opacity(0.45).cursor_default())
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_and_quit(cx))),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Closes what covers the workspace (Settings), so a project or chat
@@ -567,6 +775,7 @@ impl Shell {
             // The top bar's menus open over the panels.
             || self.bar_menu.is_some()
             || self.welcome
+            || self.quit_ask.is_some()
             || self.is_tour_open();
         let allowed = !covered && workspace.is_panel_visible(PaneTab::Browser);
         // The page's bottom corners follow the surface's where the Browser
@@ -646,6 +855,7 @@ impl Render for Shell {
                 })
                 .child(self.render_welcome(&theme, cx))
                 .children(self.render_error(cx))
+                .children(self.render_quit_ask(&theme, cx))
                 .into_any_element();
         }
         let phone_request = self.render_phone_request(cx);
@@ -657,6 +867,7 @@ impl Render for Shell {
         let orchestrator = self.render_docked_orchestrator(window, cx);
         let palette = self.render_palette(window, cx);
         let tour = self.render_tour(&theme, window, cx);
+        let quit_ask = self.render_quit_ask(&theme, cx);
 
         div()
             .relative()
@@ -723,6 +934,7 @@ impl Render for Shell {
             .children(approval_card)
             .children(phone_request)
             .children(tour)
+            .children(quit_ask)
             .when(perf, |root| root.child(crate::perf::probe()))
             // Painted last: when a panel or message moved this frame, one
             // more frame tells the pet the final layout.
@@ -845,4 +1057,17 @@ fn restore_window(hwnd: isize) {
     }
     #[cfg(not(windows))]
     let _ = hwnd;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_list;
+
+    #[test]
+    fn unsaved_files_are_named_and_counted() {
+        let files = ["a.rs", "b.rs", "c.rs", "d.rs"].map(String::from);
+        assert_eq!(file_list(&files[..1]), "a.rs");
+        assert_eq!(file_list(&files[..2]), "a.rs and b.rs");
+        assert_eq!(file_list(&files), "a.rs, b.rs and 2 more");
+    }
 }

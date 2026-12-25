@@ -110,6 +110,13 @@ pub(crate) fn command(program: &Path) -> Command {
     cmd
 }
 
+/// The title of an approval whose whole command is not known: marked as
+/// shortened, so no allow rule takes it for the command.
+pub(crate) fn unknown_command(title: &str) -> String {
+    let title = title.trim_end();
+    if title.ends_with('…') { title.to_owned() } else { format!("{title}…") }
+}
+
 /// Waits up to `grace` for the child to exit on its own (its stdin should
 /// already be closed), then kills it and, on Windows, everything it started.
 pub(crate) async fn terminate(child: &mut Child, grace: Duration) {

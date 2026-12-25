@@ -72,7 +72,8 @@ pub const IMAGE_MAKERS: [&str; 1] = ["codex"];
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 45] = [
+const NAMES: [&str; 46] = [
+    "character_make",
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -511,8 +512,8 @@ impl GameTools {
             ),
             tool(
                 "scene_set_component",
-                "Sets (or with null removes) one component of an entity, found by name or id. Checked before it is written.",
-                json!({ "file": s("The scene file"), "entity": s("Name or id"), "component": s("Component name"), "value": { "description": "The component's JSON, or null to remove it" } }),
+                "Sets (or, without `value`, removes) one component of an entity, found by name or id. Checked before it is written.",
+                json!({ "file": s("The scene file"), "entity": s("Name or id"), "component": s("Component name"), "value": { "type": "object", "description": "The component's fields; leave out to remove it" } }),
                 &["file", "entity", "component"],
             ),
             tool(
@@ -756,6 +757,9 @@ impl GameTools {
         }
         if matches!(name, "model_run" | "paint_run" | "asset_inspect" | "asset_render") {
             return self.assets.call(&root, name, args);
+        }
+        if name == "character_make" {
+            return crate::character_tools::call(&root, args);
         }
         if name == "draw_run" {
             return self.drawings.call(&root, args);
@@ -1389,6 +1393,7 @@ impl GameTools {
         defs.extend(crate::graph_tools::definitions());
         defs.extend(crate::asset_tools::definitions());
         defs.extend(crate::draw_tools::definitions());
+        defs.extend(crate::character_tools::definitions());
         defs.extend(crate::library::definitions());
         if self.unattended {
             defs.push(tool(
@@ -1790,6 +1795,69 @@ mod listing_tests {
         assert!(inside.len() >= NAMES.len());
         assert!(tools.unlisted(&caller).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a schema holds that some provider refuses or guesses at: Gemini
+    /// and OpenAI-style models want one plain type everywhere, the items of
+    /// every list, and no unions or references.
+    fn unportable(at: &str, schema: &Value, out: &mut Vec<String>) {
+        if !schema["type"].is_string() {
+            out.push(format!("{at}: no single type"));
+        }
+        for k in ["anyOf", "oneOf", "allOf", "not", "$ref", "const", "patternProperties"] {
+            if schema.get(k).is_some() {
+                out.push(format!("{at}: {k}"));
+            }
+        }
+        if schema["type"] == "array" {
+            match schema.get("items") {
+                Some(items) => unportable(&format!("{at}[]"), items, out),
+                None => out.push(format!("{at}: a list without items")),
+            }
+        }
+        for (name, part) in schema["properties"].as_object().into_iter().flatten() {
+            unportable(&format!("{at}.{name}"), part, out);
+        }
+        for need in schema["required"].as_array().into_iter().flatten() {
+            if schema["properties"].get(need.as_str().unwrap_or_default()).is_none() {
+                out.push(format!("{at}: requires unknown {need}"));
+            }
+        }
+    }
+
+    /// Every provider's agent can call every engine tool, not only Claude's.
+    #[test]
+    fn every_tool_suits_every_provider() {
+        let tools = GameTools::new(
+            Arc::new(|_: &str| None),
+            Arc::new(|| unreachable!("listing starts no player")),
+        );
+        let mut bad = Vec::new();
+        for d in tools.all_definitions() {
+            let name = d["name"].as_str().unwrap();
+            // Gemini allows 63 characters with its `mcp_bhippi_` in front.
+            let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+            if name.len() > 50 || !name.chars().all(plain) {
+                bad.push(format!("{name}: name"));
+            }
+            unportable(name, &d["inputSchema"], &mut bad);
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// `scene_set_component` says its value is an object: true of them all.
+    #[test]
+    fn every_component_is_an_object() {
+        let mut generator = schemars::SchemaGenerator::default();
+        let all = bhippi_engine::registry().component_schemas(&mut generator);
+        let defs = generator.definitions().clone();
+        for (name, schema) in all {
+            let target = schema["$ref"]
+                .as_str()
+                .and_then(|r| defs.get(r.rsplit('/').next().unwrap()))
+                .unwrap_or(&schema);
+            assert!(target["type"] == "object", "{name}: {target}");
+        }
     }
 
     /// Settings Blender preference, read per call.

@@ -16,6 +16,7 @@ use bhippi_engine::files::kinds::{
     Amendment, AmendmentState, Blocker, ContentItem, PlanFile, PlanSize, Status,
 };
 use bhippi_engine::world::EngineError;
+use bhippi_formats::save::write_file;
 
 pub const PLAN_JSON: &str = "plan.json";
 pub const PLAN_MD: &str = "PLAN.md";
@@ -99,9 +100,9 @@ impl Ledger {
     pub fn save(&self) -> Result<(), EngineError> {
         let json = serde_json::to_string_pretty(&self.plan)
             .map_err(|e| err("bad_plan", PLAN_JSON, e.to_string()))?;
-        std::fs::write(self.root.join(PLAN_JSON), json + "\n")
+        write_file(&self.root.join(PLAN_JSON), (json + "\n").as_bytes())
             .map_err(|e| err("write_failed", PLAN_JSON, e.to_string()))?;
-        std::fs::write(self.root.join(PLAN_MD), render(&self.plan))
+        write_file(&self.root.join(PLAN_MD), render(&self.plan).as_bytes())
             .map_err(|e| err("write_failed", PLAN_MD, e.to_string()))
     }
 
@@ -264,7 +265,7 @@ impl Ledger {
             }
             let json = serde_json::to_string_pretty(&merged)
                 .map_err(|e| err("bad_plan", PLAN_JSON, e.to_string()))?;
-            std::fs::write(&path, json)
+            write_file(&path, json.as_bytes())
                 .map_err(|e| err("write_failed", ".bhippi/plan.pending.json", e.to_string()))?;
         } else {
             let amendments = std::mem::take(&mut self.plan.amendments);

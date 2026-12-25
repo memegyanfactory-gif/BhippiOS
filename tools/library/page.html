@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bhippi library: review</title>
+<style>
+:root{--bg:#141515;--panel:#1b1c1c;--raise:#232424;--line:#303232;--text:#e6e8e7;--dim:#969b99;--go:#8fe36a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif;display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+button,select,input,textarea{font:inherit;color:inherit;background:var(--raise);border:1px solid var(--line);border-radius:7px}
+button{cursor:pointer}:focus-visible{outline:2px solid var(--go);outline-offset:1px}
+nav{position:sticky;top:0;height:100vh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 10px}
+h1{font-size:16px;margin:0 8px 14px}nav button{display:flex;justify-content:space-between;width:100%;background:none;border-color:transparent;padding:6px 8px;text-align:left}
+nav button:hover{background:var(--raise)}nav button[aria-pressed=true]{background:var(--raise);border-color:var(--line)}nav span,.dim{color:var(--dim)}
+nav .sub{padding-left:22px;font-size:13px}
+main{padding:0 22px 60px;min-width:0}.bar{position:sticky;top:0;z-index:2;background:var(--bg);padding:16px 0 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar input{flex:1 1 220px;padding:8px 11px}.bar select,.bar button{padding:8px 11px}.bar .send{background:var(--go);color:#122008;border-color:var(--go);font-weight:600}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+article{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;content-visibility:auto;contain-intrinsic-size:210px 400px}
+article.noted{border-color:var(--go)}.pic{aspect-ratio:1;text-align:center;font-size:12px;background:#2b2c2c;display:grid;place-items:center;color:var(--dim)}.pic img{width:100%;height:100%;object-fit:contain;display:block}
+.in{padding:10px 12px 12px;display:flex;flex-direction:column;gap:7px;flex:1}h2{font-size:14px;margin:0;overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;margin:0;font-size:12px}dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+textarea{width:100%;min-height:54px;resize:vertical;padding:7px 9px;font-size:13px;margin-top:auto}
+#copied{position:fixed;inset:auto 0 0 0;background:var(--panel);border-top:1px solid var(--line);padding:14px 22px;display:none}#copied textarea{min-height:130px}
+@media(max-width:760px){body{grid-template-columns:1fr}nav{position:static;height:auto;max-height:190px;border-right:0;border-bottom:1px solid var(--line)}}
+</style></head><body>
+<nav aria-label="Categories"><h1>Bhippi library</h1><div id="shelves"></div></nav>
+<main><div class="bar">
+<input id="q" type="search" placeholder="Search names and tags" aria-label="Search">
+<select id="style" aria-label="Style"><option value="">Every style</option><option value="realistic">Realistic</option><option value="stylized">Stylised</option><option value="low_poly">Low poly</option><option value="flat2d">2D</option><option value="pixel">Pixel</option></select>
+<select id="from" aria-label="Where from"><option value="">All sources</option><option value="in">Built in</option><option value="on">Downloads when added</option></select>
+<button id="mine" aria-pressed="false">Only with notes</button><button class="send" id="send">Copy my notes</button></div>
+<p class="dim" id="count"></p>
+<details style="margin:0 0 14px"><summary>Notes about the whole library</summary><textarea id="general" placeholder="What is missing, what should look different"></textarea></details>
+<div id="grid"></div></main>
+<div id="copied"><p id="said" style="margin:0 0 8px"></p><textarea id="out" readonly aria-label="Your notes"></textarea><button id="close" style="padding:6px 12px;margin-top:8px">Close</button></div>
+<script>
+const items=/*ITEMS*/[],$=i=>document.getElementById(i),KEY='bhippi-library-notes';
+let notes={},shelf='',mine=false;try{notes=JSON.parse(localStorage.getItem(KEY))||{}}catch{}
+const keep=()=>{try{localStorage.setItem(KEY,JSON.stringify(notes))}catch{}};
+const word=s=>s.replace(/-/g,' ').replace(/^./,c=>c.toUpperCase());
+const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+const key=i=>i.w+'/'+i.id;
+function card(i){const pic=el('div',{className:'pic'});
+ if(i.p){const m=el('img',{loading:'lazy',alt:i.n,src:i.p});m.onerror=()=>pic.replaceChildren(i.o?'Open this page in your web browser to see the picture':'No picture');pic.append(m)}else pic.append('No picture');
+ const dl=el('dl');const f=(a,b)=>dl.append(el('dt',{},a),el('dd',{},b));
+ f('Category',i.c.split('/').map(word).join(' / '));f('Style',{realistic:'Realistic',stylized:'Stylised',low_poly:'Low poly',flat2d:'2D',pixel:'Pixel'}[i.s]);
+ if(i.t)f('Triangles',i.t.toLocaleString());if(i.z)f('Size',i.z.map(v=>v.toFixed(2)).join(' × ')+' m');f('From',i.w);
+ const a=el('article',{},pic),t=el('textarea',{placeholder:'Your note',value:notes[key(i)]||''});t.setAttribute('aria-label','Note on '+i.n);
+ a.classList.toggle('noted',!!t.value);t.oninput=()=>{t.value.trim()?notes[key(i)]=t.value:delete notes[key(i)];a.classList.toggle('noted',!!t.value.trim());keep()};
+ a.append(el('div',{className:'in'},el('h2',{},i.n),dl,t));return a}
+function shelves(){const n={},s={};for(const i of items){const[a,b]=i.c.split('/');n[a]=(n[a]||0)+1;if(b){s[a]??={};s[a][b]=(s[a][b]||0)+1}}
+ const b=(v,l,c,sub)=>{const e=el('button',{className:sub?'sub':''},l,el('span',{},String(c)));e.setAttribute('aria-pressed',shelf===v);e.onclick=()=>{shelf=v;shelves();show();scrollTo(0,0)};return e};
+ const out=[b('','Everything',items.length)];for(const a of Object.keys(n).sort()){out.push(b(a,word(a),n[a]));if(shelf.split('/')[0]===a)for(const c of Object.keys(s[a]||{}).sort())out.push(b(a+'/'+c,word(c),s[a][c],true))}$('shelves').replaceChildren(...out)}
+function show(){const q=$('q').value.toLowerCase().split(/\s+/).filter(Boolean),s=$('style').value,w=$('from').value;
+ const f=items.filter(i=>(!shelf||(i.c+'/').startsWith(shelf+'/'))&&(!s||i.s===s)&&(!w||(w==='on')===i.o)&&(!mine||notes[key(i)])&&q.every(x=>(i.n+' '+i.c+' '+i.g.join(' ')).toLowerCase().includes(x)));
+ $('count').textContent=f.length?f.length+(f.length===1?' item':' items'):'Nothing fits. Try another word, category or style.';$('grid').replaceChildren(...f.map(card))}
+$('q').oninput=$('style').onchange=$('from').onchange=show;$('mine').onclick=e=>{mine=!mine;e.target.setAttribute('aria-pressed',mine);show()};
+$('general').value=notes['*']||'';$('general').oninput=e=>{e.target.value.trim()?notes['*']=e.target.value:delete notes['*'];keep()};
+$('send').onclick=async()=>{const n=Object.entries(notes);const t='Library notes\n'+n.map(([k,v])=>`- ${k==='*'?'Whole library':k}: ${v.trim()}`).join('\n');
+ $('out').value=n.length?t:'';$('copied').style.display='block';let ok=false;if(n.length)try{await navigator.clipboard.writeText(t);ok=true}catch{}
+ $('said').textContent=!n.length?'No notes yet. Write one under an item first.':ok?'Copied. Paste it in the chat.':'Select this text, copy it and paste it in the chat.';if(n.length&&!ok)$('out').select()};
+$('close').onclick=()=>$('copied').style.display='none';shelves();show();
+</script></body></html>

@@ -166,7 +166,7 @@ impl crate::Inner {
         if let Ok(json) = serde_json::to_string(&commands)
             && let Err(err) = lock(&self.store).set_setting(&agent_commands_key(agent_id), &json)
         {
-            eprintln!("could not save {agent_id}'s commands: {err}");
+            log_line!("could not save {agent_id}'s commands: {err}");
         }
         let event = AgentEvent::CommandsAvailable { commands };
         let _ = self.updates.try_send(crate::CoreUpdate {

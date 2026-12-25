@@ -24,7 +24,7 @@ use super::map::{self, ModelSwitch, PermissionChoice};
 use super::wire::{self, AUTH_REQUIRED, Incoming, METHOD_NOT_FOUND, RpcError};
 use crate::process::{self, StderrTail};
 
-/// How long a cancelled turn may take to confirm before we stop waiting.
+/// How long a cancelled turn may take to confirm before the agent is killed.
 const CANCEL_GRACE: Duration = Duration::from_secs(10);
 /// How long the agent gets to exit after its stdin closes before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(1);
@@ -256,6 +256,13 @@ fn describe(method: &str, error: CallError, timeout: Duration) -> HandshakeError
     }
 }
 
+/// A session that cannot be resumed is an error, worded as Claude Code words
+/// it: the core then starts a new one that is told the conversation so far.
+/// Starting an empty one here would lose it without a word.
+fn not_resumed(why: &str) -> String {
+    format!("No conversation found to resume: {why}")
+}
+
 pub(crate) async fn handshake(
     t: &mut Transport,
     opts: &StartOptions,
@@ -335,15 +342,13 @@ pub(crate) async fn handshake(
                             ..Setup::from_response(resume_id.clone(), &result, warnings)
                         });
                     }
-                    Err(CallError::Rpc(e)) if !is_auth_error(&e) => warnings.push(format!(
-                        "could not resume session {resume_id} ({e}); started a new one"
-                    )),
+                    Err(CallError::Rpc(e)) if !is_auth_error(&e) => {
+                        return Err(not_resumed(&e.to_string()).into());
+                    }
                     Err(e) => return Err(describe(method, e, timeout)),
                 }
             }
-            None => warnings.push(format!(
-                "the agent cannot resume sessions; started a new one instead of {resume_id}"
-            )),
+            None => return Err(not_resumed("the agent cannot resume sessions").into()),
         }
     }
 
@@ -371,7 +376,7 @@ enum Call {
 
 enum TurnEnd {
     Answered(Result<Value, RpcError>),
-    /// Cancelled, and the agent never confirmed within the grace period.
+    /// Cancelled, and killed: it never confirmed within the grace period.
     Abandoned,
 }
 
@@ -458,6 +463,18 @@ impl Turn {
 struct ToolInfo {
     kind: ToolKind,
     title: String,
+    /// What a shell command's call runs, from its input.
+    command: Option<String>,
+}
+
+/// The shell command in a tool call's `rawInput`.
+fn raw_command(input: Option<&Value>) -> Option<String> {
+    let command = match input?.get("command")? {
+        Value::String(s) => s.trim().to_owned(),
+        Value::Array(parts) => parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+        _ => return None,
+    };
+    (!command.trim().is_empty()).then_some(command)
 }
 
 struct PendingApproval {
@@ -604,7 +621,18 @@ impl Session {
                     Ok(SessionCommand::Dispose) | Err(_) => break,
                     Ok(command) => self.on_command(command),
                 },
-                () = sleep_until(cancel_deadline) => self.finish_turn(TurnEnd::Abandoned),
+                () = sleep_until(cancel_deadline) => {
+                    // It does not stop, so it is made to: an idle chat must
+                    // have nothing running behind it. The core resumes the
+                    // session with the next message and sends again what the
+                    // agent had not read.
+                    self.commands.close();
+                    self.t.shutdown().await;
+                    self.steers.clear();
+                    self.queued.clear();
+                    self.finish_turn(TurnEnd::Abandoned);
+                    break;
+                }
             }
         }
         self.commands.close();
@@ -750,6 +778,7 @@ impl Session {
             let info = ToolInfo {
                 kind: map::tool_kind_titled(kind, title),
                 title: title.unwrap_or("Tool").to_owned(),
+                command: raw_command(update.get("rawInput")),
             };
             if !open {
                 self.emit(AgentEvent::ToolStart {
@@ -774,6 +803,9 @@ impl Session {
                 }
                 if let Some(title) = title {
                     info.title = title.to_owned();
+                }
+                if let Some(command) = raw_command(update.get("rawInput")) {
+                    info.command = Some(command);
                 }
             }
         }
@@ -810,17 +842,7 @@ impl Session {
 
     /// A shell command started: it shows in Background tasks while it runs.
     fn start_command_task(&mut self, id: &str, title: &str, input: Option<&Value>) {
-        let command = input
-            .and_then(|i| i.get("command"))
-            .and_then(|c| match c {
-                Value::String(s) => Some(s.clone()),
-                Value::Array(parts) => {
-                    Some(parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
-                }
-                _ => None,
-            })
-            .filter(|c| !c.trim().is_empty())
-            .unwrap_or_else(|| title.to_owned());
+        let command = raw_command(input).unwrap_or_else(|| title.to_owned());
         let started = bhippi_protocol::now_ms();
         self.command_tasks.insert(id.to_owned(), started);
         self.emit(AgentEvent::TaskStarted {
@@ -852,6 +874,12 @@ impl Session {
     }
 
     fn on_permission(&mut self, rpc_id: Value, params: &Value) {
+        // Stopped, or no turn at all: nothing is allowed any more, whatever
+        // the mode says.
+        if self.turn.as_ref().is_none_or(|t| t.cancel_deadline.is_some()) {
+            self.t.reply(&rpc_id, map::cancelled_outcome());
+            return;
+        }
         let tool_call = params.get("toolCall").unwrap_or(&Value::Null);
         let tool_call_id = tool_call.get("toolCallId").and_then(Value::as_str).map(str::to_owned);
         let known = tool_call_id.as_ref().and_then(|id| self.tools.get(id));
@@ -865,6 +893,15 @@ impl Session {
             .map(str::to_owned)
             .or_else(|| known.map(|t| t.title.clone()))
             .unwrap_or_else(|| "Permission requested".to_owned());
+        // A command is shown (and matched with the user's allow rules) as
+        // what will run; the agent's title may be shortened or a description.
+        let title = if kind == ToolKind::Bash {
+            raw_command(tool_call.get("rawInput"))
+                .or_else(|| known.and_then(|t| t.command.clone()))
+                .unwrap_or_else(|| process::unknown_command(&title))
+        } else {
+            title
+        };
         let detail = tool_call
             .get("content")
             .and_then(map::tool_content_text)

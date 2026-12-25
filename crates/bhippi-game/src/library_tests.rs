@@ -156,7 +156,7 @@ fn search_ranks_by_name_then_tag() {
     let barrels = ids("barrel", None);
     assert_eq!(barrels[0], "barrel", "the name counts more than the tag: {barrels:?}");
     assert!(barrels.contains(&"oil-drum".to_string()));
-    assert_eq!(ids("wood medieval", None), ["barrel"]);
+    assert_eq!(ids("wood medieval", None), ["barrel", "gothic-coffee-table"]);
     assert!(ids("wood", Some(ItemKind::Material)).iter().all(|i| i.ends_with("wood")));
     assert!(ids("spaceship", None).is_empty());
     assert_eq!(ids("", None).len(), library.items().count());
@@ -484,4 +484,90 @@ fn placing_twice_imports_once_and_never_replaces_an_edited_copy() {
     assert_eq!(written.last().unwrap().1.as_deref(), Some(before.as_str()));
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own");
     assert_eq!(add_to_place(&d.0, &library, "starter/nothing").unwrap_err().code, "unknown_item");
+}
+
+/// G3.40, G3.41: everything built in has a shelf and a style, and the search
+/// narrows by both.
+#[test]
+fn items_are_found_by_category_and_style() {
+    let d = Dir::new("shelves");
+    let library = Library::open(None, None);
+    for (p, i) in library.items() {
+        assert!(!i.category.is_empty() && i.style.is_some(), "{}", full_id(p, i));
+        assert!(i.category.split('/').all(good_id), "{}: {}", full_id(p, i), i.category);
+        assert!(good_id(&i.id), "{}", i.id);
+        assert_eq!(i.files.is_empty(), i.online.is_some(), "{}", full_id(p, i));
+    }
+    let scans = library.packs.iter().find(|p| p.id == "polyhaven").unwrap();
+    assert!(scans.pack.items.len() > 400 && scans.pack.licence.starts_with("CC0"));
+    let run = |args: Value| said(&call(None, &d.0, "library_search", &args).unwrap());
+    let all = run(json!({}));
+    assert!(all["categories"]["nature"].as_u64().unwrap() > 20, "{all}");
+    let chairs = run(json!({ "category": "chairs" }));
+    assert!(chairs["found"].as_u64().unwrap() > 10);
+    for i in chairs["items"].as_array().unwrap() {
+        assert!(i["category"].as_str().unwrap().ends_with("/chairs"), "{i}");
+    }
+    let made = run(json!({ "category": "furniture/seating", "style": "stylized" }));
+    assert_eq!(made["found"], 3, "{made}");
+    let wrong = call(None, &d.0, "library_search", &json!({ "style": "realistc" })).unwrap_err();
+    assert_eq!(wrong.did_you_mean, ["realistic"]);
+    // Looking first downloads nothing.
+    let look = json!({ "item": "polyhaven/armchair-01", "dry_run": true });
+    let look = said(&call(None, &d.0, "library_add", &look).unwrap());
+    assert_eq!(look["downloads_from"], "https://polyhaven.com/a/ArmChair_01");
+    assert!(!d.0.join(".bhippi").exists());
+}
+
+/// G3.41, against the real site: one download serves both ways of adding.
+#[test]
+#[ignore = "downloads from polyhaven.com"]
+fn a_catalogue_model_is_downloaded_when_added() {
+    let d = Dir::new("online");
+    let id = "polyhaven/armchair-01";
+    let out = said(
+        &call(None, &d.0, "library_add", &json!({ "item": id, "name": "old-chair" })).unwrap(),
+    );
+    let file = out["files"][0].as_str().unwrap();
+    assert!(file.starts_with("assets/models/old-chair."), "{out}");
+    let library = Library::open(None, Some(&d.0));
+    let (_, item) = library.find(id).unwrap();
+    let check = check_asset(
+        &d.0.join(file),
+        file,
+        &Expect { open: true, shared_uvs: true, ..Expect::default() },
+    )
+    .unwrap();
+    let size = check.facts["size_m"]["y_up"].as_f64().unwrap() as f32;
+    assert!((size - item.size_m.unwrap()[1]).abs() < 0.03, "{size} {:?}", item.size_m);
+    let (first, written) = add_to_place(&d.0, &library, id).unwrap();
+    assert!(d.0.join(&first).is_file() && !written.is_empty());
+    assert!(add_to_place(&d.0, &library, id).unwrap().1.is_empty(), "used again");
+    let credits = std::fs::read_to_string(d.0.join("docs/credits.md")).unwrap();
+    assert!(credits.contains("https://polyhaven.com/a/ArmChair_01"), "{credits}");
+}
+
+/// G3.42: a ready person is settings only; adding it makes the model, which
+/// `character_make` can go on changing.
+#[test]
+fn a_ready_person_is_made_when_added() {
+    let d = Dir::new("people");
+    let pack = crate::library_built_in::people();
+    assert!(pack.pack.items.len() >= 16, "people.json opens");
+    for item in &pack.pack.items {
+        let settings: bhippi_character::Settings =
+            serde_json::from_str(&text(&pack, &item.files[0])).unwrap();
+        settings.check().unwrap_or_else(|w| panic!("{}: {w:?}", item.id));
+        let picture = image::load_from_memory(&pack.thumbnail(item).unwrap()).unwrap();
+        assert_eq!(picture.width(), THUMBNAIL, "{}", item.id);
+    }
+    let item = pack.pack.items.iter().find(|i| i.id == "swimmer").unwrap();
+    let files = add(&d.0, &pack, item, "sam").unwrap();
+    assert_eq!(files, ["assets/models/sam.glb", "assets/models/sam.character.json"]);
+    let model = bhippi_formats::read(&d.0.join(&files[0])).unwrap();
+    assert_eq!(model.stats.triangles as u64, item.triangles.unwrap());
+    assert!(model.clips.iter().any(|c| c.name == "walk"));
+    assert_eq!(add(&d.0, &pack, item, "sam").unwrap_err().code, "file_exists");
+    let change = json!({ "file": files[1], "hair": "bald", "dry_run": true });
+    assert!(crate::character_tools::call(&d.0, &change).is_ok());
 }

@@ -554,6 +554,8 @@ pub struct Workspace {
     rail_scroll: gpui::ScrollHandle,
     /// The project whose tree shows beside the bar (`bar.rs`).
     rail_tree: Option<String>,
+    /// Where that project's tile is in the window, as last drawn.
+    tree_tile: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
     /// The tree a click outside just closed, and when.
     rail_tree_closed: Option<(String, std::time::Instant)>,
     /// The tree stays open as a column beside the bar.
@@ -758,6 +760,7 @@ impl Workspace {
             nav_scroll: gpui::ScrollHandle::new(),
             rail_scroll: gpui::ScrollHandle::new(),
             rail_tree: None,
+            tree_tile: std::rc::Rc::default(),
             rail_tree_closed: None,
             tree_pinned: false,
             tree_scroll: gpui::ScrollHandle::new(),
@@ -1288,12 +1291,7 @@ impl Workspace {
             // The new chat takes the replaced one's panel (no re-layout).
             pane.uid = self.panes[self.focused].uid;
             let old = std::mem::replace(&mut self.panes[self.focused], pane);
-            // What was typed and attached there waits for the chat to come back.
-            let view = old.view.read(cx);
-            let (draft, files) = (view.draft(cx), view.attachments().to_vec());
-            if !draft.text.trim().is_empty() || !files.is_empty() {
-                self.drafts.insert(old.chat_id, (draft, files));
-            }
+            self.keep_draft(old, cx);
         }
         if let Some((draft, files)) = self.drafts.remove(chat_id) {
             self.panes[self.focused].view.update(cx, |view, cx| {
@@ -1343,12 +1341,23 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What was typed and attached in a pane that goes waits for its chat to
+    /// come back.
+    fn keep_draft(&mut self, pane: Pane, cx: &gpui::App) {
+        let view = pane.view.read(cx);
+        let (draft, files) = (view.draft(cx), view.attachments().to_vec());
+        if !draft.text.trim().is_empty() || !files.is_empty() {
+            self.drafts.insert(pane.chat_id, (draft, files));
+        }
+    }
+
     pub fn close_pane(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         // The last pane stays: an empty chat area has nothing to offer.
         if self.panes.len() <= 1 || ix >= self.panes.len() {
             return;
         }
-        self.panes.remove(ix);
+        let closed = self.panes.remove(ix);
+        self.keep_draft(closed, cx);
         if self.focused >= ix && self.focused > 0 {
             self.focused -= 1;
         }
@@ -1821,15 +1830,17 @@ impl Workspace {
         let others =
             self.chats.iter().filter(|c| c.project_id == project.id && c.id != chat.id).count();
         let mode = crate::prefs::workspace_mode(&self.store);
-        let is_repo = bhippi_git::is_repo(std::path::Path::new(&project.path));
-        if !crate::prefs::should_isolate(mode, others, is_repo) {
+        if !crate::prefs::should_isolate(mode, others, true) {
             return;
         }
         self.preparing.insert(chat.id.clone(), Vec::new());
         let (store, root, chat) = (self.store.clone(), self.worktrees_root.clone(), chat.clone());
         let chat_id = chat.id.clone();
-        let task =
-            cx.background_spawn(async move { prepare_worktree(&store, &chat, &project, &root) });
+        let task = cx.background_spawn(async move {
+            // Not a git project: the chat works in the folder itself.
+            bhippi_git::is_repo(std::path::Path::new(&project.path))
+                .then(|| prepare_worktree(&store, &chat, &project, &root))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.on_worktree_ready(&chat_id, result, cx)).ok();
@@ -1840,18 +1851,19 @@ impl Workspace {
     fn on_worktree_ready(
         &mut self,
         chat_id: &str,
-        result: Result<ChatWorktree, WorktreeError>,
+        result: Option<Result<ChatWorktree, WorktreeError>>,
         cx: &mut Context<Self>,
     ) {
         match result {
-            Ok(worktree) => {
+            None => {}
+            Some(Ok(worktree)) => {
                 self.cwds.insert(chat_id.to_string(), worktree.cwd);
                 if let Some(chats) = self.with_store(|store| store.list_chats()) {
                     self.chats = chats;
                 }
                 self.refresh_pane_headers(cx);
             }
-            Err(err) => {
+            Some(Err(err)) => {
                 // The chat still works, in the shared project folder.
                 self.error = Some(
                     format!("This chat shares the project folder (no separate worktree): {err}")
@@ -2638,7 +2650,7 @@ impl Workspace {
 
     /// The smoke run's approval card: a made-up request shown in the focused
     /// chat's view only (no agent is waiting on it).
-    pub fn demo_approval(&mut self, cx: &mut Context<Self>) {
+    pub fn demo_approval(&mut self, command: &str, cx: &mut Context<Self>) {
         let Some(view) = self.focused_chat_id().and_then(|id| self.chat_view(&id).cloned()) else {
             return;
         };
@@ -2648,7 +2660,7 @@ impl Workspace {
                     approval_id: "demo-approval".into(),
                     tool_call_id: None,
                     kind: bhippi_protocol::ToolKind::Bash,
-                    title: "Run cargo test --workspace".into(),
+                    title: command.into(),
                     detail: Some("in the Mercury worktree".into()),
                 },
                 cx,
@@ -2658,7 +2670,7 @@ impl Workspace {
 
     /// The smoke run's approval card answered by a made-up allow rule.
     pub fn demo_approval_rule(&mut self, cx: &mut Context<Self>) {
-        self.demo_approval(cx);
+        self.demo_approval("Run cargo test --workspace", cx);
         let Some(view) = self.focused_chat_id().and_then(|id| self.chat_view(&id).cloned()) else {
             return;
         };
@@ -2765,20 +2777,46 @@ impl Workspace {
     }
 
     /// Fills in Mission Control's "last line" for chats that have not reported
-    /// anything since the app started.
-    pub(super) fn load_activity(&mut self) {
+    /// anything since the app started. Read off the UI thread: with many
+    /// chats it takes a while.
+    pub(super) fn load_activity(&mut self, cx: &mut Context<Self>) {
         let missing: Vec<String> = self
             .chats
             .iter()
             .filter(|c| !self.activity.contains_key(&c.id))
             .map(|c| c.id.clone())
             .collect();
-        for chat_id in missing {
-            let events =
-                self.with_store(|store| store.recent_events(&chat_id, 200)).unwrap_or_default();
-            let last_line = events.iter().rev().find_map(activity_line);
-            self.activity.insert(chat_id, Activity { last_line });
+        if missing.is_empty() {
+            return;
         }
+        let store = self.store.clone();
+        let read = cx.background_spawn(async move {
+            let line = |chat_id: String| {
+                // Let go of between chats, so that nothing else waits long.
+                let events = store
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .recent_events(&chat_id, 200)
+                    .unwrap_or_default();
+                let last_line = events.iter().rev().find_map(activity_line);
+                (chat_id, last_line)
+            };
+            missing.into_iter().map(line).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let lines = read.await;
+            this.update(cx, |this, cx| {
+                for (chat_id, last_line) in lines {
+                    // Something newer may have come in meanwhile.
+                    if this.chats.iter().any(|c| c.id == chat_id) {
+                        this.activity.entry(chat_id).or_insert(Activity { last_line });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn prompt_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3075,6 +3113,9 @@ impl Render for Workspace {
                 d.child(div().absolute().size_0().track_focus(&self.filled_focus))
             })
             .child(surface)
+            .when(self.filled().is_none(), |d| {
+                d.children(self.render_floating_tree(&theme, window, cx))
+            })
             .children(self.render_error(&theme, cx))
             .children(self.render_handoff(&theme, window, cx))
             .children(self.render_bypass_confirm(&theme, cx))

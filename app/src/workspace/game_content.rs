@@ -561,6 +561,16 @@ impl ContentPanel {
         cx.notify();
     }
 
+    /// For the smoke run's scripted hands.
+    pub fn smoke_facts(&self) -> serde_json::Value {
+        let shown: Vec<_> = (0..self.shown.len()).filter_map(|n| self.path_at(n)).collect();
+        serde_json::json!({
+            "folder": self.folder(), "shown": shown, "chosen": self.chosen,
+            "naming": self.edit.is_some(), "menu": self.menu.is_some(),
+            "notice": self.notice.as_ref().map(|n| n.text.clone()),
+        })
+    }
+
     /// Puts the panel's sizes and open folders into the layout.
     pub fn keep_in(&self, layout: &mut Layout) {
         (layout.tree, layout.tree_open) = (self.tree, self.tree_open);

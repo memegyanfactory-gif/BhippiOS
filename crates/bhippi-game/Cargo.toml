@@ -12,6 +12,7 @@ bhippi-governor.workspace = true
 # Node graphs: graph_run, graph_inspect (G3.31).
 bhippi-graph.workspace = true
 # Modelling, texturing and the asset gate (G3.14, G3.15).
+bhippi-character.workspace = true
 bhippi-formats.workspace = true
 bhippi-geom.workspace = true
 # 2D art: draw_run (G3.22).
@@ -31,13 +32,14 @@ kira = { version = "0.12", default-features = false, features = ["cpal"] }
 symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "wav", "mp3", "flac", "pcm"] }
 # Unpacks the embedded TypeScript checker (G2.9).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# A finished character is read back from here before it is kept.
+tempfile = "3"
 
 [dev-dependencies]
 # Tests: one GPU device at a time (bhippi-engine src/gpu_turn.rs).
 bhippi-engine = { workspace = true, features = ["gpu-test-turns"] }
 # A stand-in for Blender in the tests of blender_run (G3.26).
 bhippi-computer.workspace = true
-tempfile = "3"
 # The token budget over every tool a chat gets (harness plan H4.2).
 bhippi-core.workspace = true
 bhippi-store.workspace = true

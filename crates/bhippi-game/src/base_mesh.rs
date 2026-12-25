@@ -240,6 +240,9 @@ mod tests {
                 id: id.clone(),
                 name: format!("Base human {gender}"),
                 kind: ItemKind::Model,
+                category: "characters/bodies".into(),
+                style: Some(crate::library::Style::Realistic),
+                online: None,
                 tags: [
                     "human",
                     "character",

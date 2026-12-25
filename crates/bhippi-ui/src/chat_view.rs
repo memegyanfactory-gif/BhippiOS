@@ -1041,7 +1041,7 @@ impl ChatView {
                 .absolute()
                 .size_0()
                 .child(
-                    gpui::deferred(
+                    crate::layer(
                         gpui::anchored()
                             .position(*position)
                             .snap_to_window_with_margin(px(8.))
@@ -4002,15 +4002,24 @@ fn approval_card(
     if let Some(file) = file {
         card = card.child(file);
     } else if !command.is_empty() {
-        let (shown, elided) = tail_lines(&command, 12);
-        card = card.child(mono_block(shown, &mono, theme)).when(elided > 0, |card| {
-            card.child(
+        // All of it can be read before it is allowed, from its first line.
+        let lines = command.lines().count();
+        card = card
+            .child(
                 div()
-                    .text_size(px(TEXT_META))
-                    .text_color(theme.text_faint)
-                    .child(format!("{elided} more lines not shown")),
+                    .id(SharedString::from(format!("approval-text-{}", approval.approval_id)))
+                    .max_h(px(260.))
+                    .overflow_y_scroll()
+                    .child(mono_block(&command, &mono, theme)),
             )
-        });
+            .when(lines > 12, |card| {
+                card.child(
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_faint)
+                        .child(format!("{lines} lines, scroll to read them all")),
+                )
+            });
     }
     let choices = [
         ("deny", "Deny", ApprovalDecision::Deny),
@@ -4633,18 +4642,6 @@ fn demo_attachments() -> Vec<PathBuf> {
     vec![shot, PathBuf::from("C:\\Projects\\demo\\logs\\failed-run.log")]
 }
 
-/// The last `max` lines of `text`, and how many lines were dropped.
-fn tail_lines(text: &str, max: usize) -> (&str, usize) {
-    let text = text.trim_end_matches('\n');
-    let total = text.lines().count();
-    if total <= max {
-        return (text, 0);
-    }
-    let skip = total - max;
-    let start = text.match_indices('\n').nth(skip - 1).map_or(0, |(ix, _)| ix + 1);
-    (&text[start..], skip)
-}
-
 pub(crate) fn compact_number(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
@@ -4697,13 +4694,6 @@ mod tests {
         let (text, action) = provider_notice(&provider(broken)).unwrap();
         assert_eq!(text, "Codex isn't working: session/new timed out");
         assert_eq!(action, "Settings");
-    }
-
-    #[test]
-    fn tail_lines_keeps_the_end() {
-        assert_eq!(tail_lines("a\nb\nc\n", 5), ("a\nb\nc", 0));
-        assert_eq!(tail_lines("a\nb\nc\nd", 2), ("c\nd", 2));
-        assert_eq!(tail_lines("", 2), ("", 0));
     }
 
     #[test]

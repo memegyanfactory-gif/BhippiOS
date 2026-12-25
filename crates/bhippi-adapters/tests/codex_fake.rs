@@ -969,3 +969,35 @@ async fn reasoning_effort_is_sent_with_every_turn() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn stop_keeps_a_message_sent_before_the_turn_was_known() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let steer = SessionCommand::Steer {
+            input: UserInput::text("info please"),
+            message_id: "m-2".into(),
+            now: false,
+        };
+        // All at once: the turn has no id yet.
+        for command in
+            [SessionCommand::Send(UserInput::text("slow")), steer, SessionCommand::Interrupt]
+        {
+            handle.commands.send(command).await.expect("send");
+        }
+        until(
+            &handle,
+            |e| matches!(e, AgentEvent::MessageRead { message_id } if message_id == "m-2"),
+        )
+        .await;
+        let events = until(&handle, is_turn_end).await;
+        assert_eq!(events.last(), Some(&AgentEvent::Status { status: ChatStatus::Idle }));
+        assert!(
+            events.iter().any(|e| matches!(e, AgentEvent::MessageDone { text, .. }
+                if text.contains("info please"))),
+            "{events:?}"
+        );
+    })
+    .await;
+}

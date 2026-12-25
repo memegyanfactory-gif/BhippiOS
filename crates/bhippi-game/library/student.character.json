@@ -1,0 +1,18 @@
+{
+  "gender": "female",
+  "age": 20,
+  "features": [
+   0,
+   1,
+   0
+  ],
+  "skin": "light",
+  "face": 31,
+  "hair": "long-straight",
+  "hair_color": "black",
+  "clothes": [
+   "t-shirt #d9c9b0",
+   "skirt #39465e",
+   "shoes"
+  ]
+}

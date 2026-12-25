@@ -1,0 +1,21 @@
+{
+  "gender": "female",
+  "age": 52,
+  "features": [
+   0,
+   1,
+   0
+  ],
+  "skin": "olive",
+  "face": 38,
+  "hair": "braid",
+  "hair_color": "black",
+  "weight": 0.85,
+  "height_m": 1.6,
+  "expression": "smile",
+  "clothes": [
+   "t-shirt #b55a4a",
+   "trousers #3b3a40",
+   "shoes"
+  ]
+}

@@ -378,6 +378,10 @@ Ready props and materials for any project. Three sources are searched together: 
 (kept on this PC for every project) and project (.bhippi/library in the project).
 
 - library_search { query: \"wood chair\" }: size, triangles, licence and pictures. Every word must fit.
+  An empty search lists the categories. Narrow with category (nature, furniture/seating, chairs) and
+  style (realistic, stylized, low_poly, flat2d, pixel); keep one scene to one style.
+- Items with download: true are detailed CC0 models of Poly Haven. library_add downloads them with their
+  credit (needs the internet); look with dry_run: true first. They have no command list to edit.
 - library_add { item: \"starter/chair\", name: \"kitchen-chair\" }: copies it into assets/ and writes its
   licence in docs/credits.md. Items with a .model.txt are recipes: change them with model_run and
   paint_run (keep_steps goes back to an earlier step), as if you had made them.
@@ -428,7 +432,7 @@ lines of <name>.model.txt, so read that file before you run more commands on the
 const INDEX: &str = "\
 engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing (2D art with draw_run), library (ready assets and packs), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing (2D art with draw_run), library (ready assets and packs), characters (people with hair, faces, clothes and movement), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -565,6 +569,8 @@ pub fn topic(name: &str) -> String {
             out
         }
         "library" => LIBRARY.to_string(),
+        "characters" | "character" => crate::character_tools::guide(),
+        "character-shapes" => crate::character_tools::shapes_guide(),
         "drawing" | "draw" => {
             let mut out = DRAWING.to_string();
             for c in bhippi_draw::COMMANDS {
@@ -612,6 +618,8 @@ pub fn topic(name: &str) -> String {
                 "modelling",
                 "texturing",
                 "library",
+                "characters",
+                "character-shapes",
                 "drawing",
             ]);
             known.extend(bhippi_graph::specs().iter().map(|s| s.kind));

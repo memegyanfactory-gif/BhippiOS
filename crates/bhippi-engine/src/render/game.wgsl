@@ -42,6 +42,7 @@ struct Object {
     material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
     emissive: vec4<f32>, // rgb glow, w enables the optional ground grid
     skin: vec4<u32>,        // x where its bones start in the palette, y its number in the ID picture, zw for glass (screen.wgsl)
+    soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -451,6 +452,15 @@ fn shade(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f32>, albedo: 
     return (diffuse + ggx(n, v, l, rough, f0)) * radiance * nl;
 }
 
+// What light inside a soft surface adds to `shade`: it goes on past the edge
+// of the lit side and of a shadow, red the farthest.
+fn bleed(n: vec3<f32>, l: vec3<f32>, radiance: vec3<f32>, albedo: vec3<f32>, soft: vec3<f32>, shadow: f32) -> vec3<f32> {
+    let facing = dot(n, l);
+    let round = max((facing + soft) / (1.0 + soft), vec3<f32>(0.0));
+    let open = max(pow(vec3<f32>(shadow), 1.0 / (1.0 + soft * 2.0)), soft * (1.0 - smoothstep(0.0, 0.35, facing)));
+    return albedo / PI * radiance * max(round * open - max(facing, 0.0) * shadow, vec3<f32>(0.0));
+}
+
 // The surface's normal with a tangent-space normal map on it. The mesh has
 // no tangents: they come from how the UVs run across the picture.
 fn bumped(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, texel: vec3<f32>, strength: f32) -> vec3<f32> {
@@ -541,6 +551,8 @@ struct Place {
     rough: f32,
     occlusion: f32,
     glow: vec3<f32>,
+    soft: vec3<f32>,
+    reached: vec3<f32>,     // the occlusion as soft surfaces have it
     on: Facing,
 }
 
@@ -564,6 +576,8 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     }
     let mr = textureSample(metal_rough_tex, base_sampler, in.uv);
     s.occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
+    s.soft = object.soft.rgb;
+    s.reached = pow(vec3<f32>(s.occlusion), 1.0 / (1.0 + s.soft * 1.4));
     s.glow = object.emissive.rgb * textureSample(emissive_tex, base_sampler, in.uv).rgb;
     s.metallic = object.material.x * mr.b;
     s.rough = clamp(object.material.y * mr.g, 0.04, 1.0);
@@ -587,9 +601,9 @@ fn indirect(s: Place, world: vec3<f32>) -> vec3<f32> {
         let fresnel = f0 + (max(vec3<f32>(1.0 - s.rough), f0) - f0) * grazing;
         let diffuse = s.albedo * ambient * (1.0 - s.metallic) * (1.0 - fresnel);
         let specular = radiance * fresnel * (1.0 - 0.6 * s.rough) * frame.sky_top.w;
-        return (diffuse + specular) * s.occlusion;
+        return diffuse * s.reached + specular * s.occlusion;
     }
-    return s.albedo * ambient * (1.0 - s.metallic * 0.5) * s.occlusion;
+    return s.albedo * ambient * (1.0 - s.metallic * 0.5) * s.reached;
 }
 
 // The sun and the lamps.
@@ -597,7 +611,9 @@ fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
     var c = vec3<f32>(0.0);
     if frame.sun_dir.w > 0.5 {
         let l = normalize(frame.sun_dir.xyz);
-        c += shade(s.n, s.v, l, frame.sun_color.rgb, s.albedo, s.metallic, s.rough) * sun_shadow(world, s.n, s.on);
+        let lit = sun_shadow(world, s.n, s.on);
+        c += shade(s.n, s.v, l, frame.sun_color.rgb, s.albedo, s.metallic, s.rough) * lit;
+        if s.soft.r > 0.0 { c += bleed(s.n, l, frame.sun_color.rgb, s.albedo, s.soft, lit); }
     }
     for (var i = 0u; i < min(frame.light_count.x, MAX_LIGHTS); i++) {
         let li = frame.lights[i];
@@ -611,10 +627,12 @@ fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
             let cd = dot(-l, normalize(li.dir_outer.xyz));
             att *= smoothstep(li.dir_outer.w, li.inner.x, cd);
         }
+        var lit = 1.0;
         if li.inner.y > 0.0 && att > 0.0 && dot(s.n, l) > 0.0 {
-            att *= lamp_shadow(world, s.n, li, s.on);
+            lit = lamp_shadow(world, s.n, li, s.on);
         }
-        c += shade(s.n, s.v, l, li.color.rgb * att, s.albedo, s.metallic, s.rough);
+        c += shade(s.n, s.v, l, li.color.rgb * att * lit, s.albedo, s.metallic, s.rough);
+        if s.soft.r > 0.0 && att > 0.0 { c += bleed(s.n, l, li.color.rgb * att, s.albedo, s.soft, lit); }
     }
     return c;
 }
@@ -644,6 +662,36 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     return vec4<f32>(developed(c, in.world, s.v), s.base.a);
 }
 
+// How much of a pixel a cut-out picture covers. Smaller copies of a picture
+// lose their thin parts, so alpha counts for more in them.
+fn covered(alpha: f32, uv: vec2<f32>, cutoff: f32) -> f32 {
+    let size = vec2<f32>(textureDimensions(base_tex));
+    let a = dpdx(uv * size); let b = dpdy(uv * size);
+    let mip = max(0.5 * log2(max(max(dot(a, a), dot(b, b)), 1e-8)), 0.0);
+    let much = alpha * (1.0 + mip * 0.25);
+    return clamp((much - cutoff) / max(fwidth(much), 0.0001) + 0.5, 0.0, 1.0);
+}
+
+// That share of a pixel's four samples.
+fn samples(much: f32) -> u32 {
+    var masks = array<u32, 5>(0u, 1u, 9u, 11u, 15u);
+    return masks[u32(much * 4.0 + 0.5)];
+}
+
+struct CutOut {
+    @location(0) color: vec4<f32>,
+    @builtin(sample_mask) mask: u32,
+}
+
+@fragment
+fn fs_cut(in: MeshOut, @builtin(front_facing) front: bool) -> CutOut {
+    let s = point_at(in, front);
+    let mask = samples(covered(s.base.a, in.uv, objects[in.id & OBJECT].soft.w));
+    let c = indirect(s, in.world) + direct(s, in.world) + s.glow;
+    if mask == 0u { discard; }
+    return CutOut(vec4<f32>(developed(c, in.world, s.v), 1.0), mask);
+}
+
 @fragment
 fn fs_pick(in: MeshOut) -> @location(0) u32 {
     let object = objects[in.id & OBJECT];
@@ -651,6 +699,6 @@ fn fs_pick(in: MeshOut) -> @location(0) u32 {
     if object.material.z > 0.5 {
         alpha *= textureSample(base_tex, base_sampler, in.uv).a;
     }
-    if alpha < 0.004 { discard; }
+    if alpha < max(object.soft.w, 0.004) { discard; }
     return object.skin.y;
 }

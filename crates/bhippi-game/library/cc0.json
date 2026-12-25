@@ -8,6 +8,8 @@
       "id": "avocado",
       "name": "Avocado",
       "kind": "model",
+      "category": "food/fruit",
+      "style": "realistic",
       "tags": [
         "fruit",
         "food",
@@ -29,6 +31,8 @@
       "id": "lantern",
       "name": "Lantern",
       "kind": "model",
+      "category": "lighting/lanterns",
+      "style": "realistic",
       "tags": [
         "lighting",
         "metal",

@@ -24,6 +24,8 @@ pub(super) struct Draw {
     /// Its number in the objects; one more is its number in the ID picture.
     pub object: u32,
     pub blend: bool,
+    /// Its picture cuts it out.
+    pub cut: bool,
     pub shadow: bool,
     pub at: V3,
     /// How far ahead of the camera.
@@ -162,12 +164,15 @@ impl GameRenderer {
                                 [m.emissive[0], m.emissive[1], m.emissive[2], 0.0]
                             }),
                             skin: [first, object_data.len() as u32 + 1, clear, thick],
+                            soft: mat
+                                .map_or([0.0; 4], |m| [m.soft[0], m.soft[1], m.soft[2], m.cutoff]),
                         });
                         draws.push(Draw {
                             entity: e,
                             group: group + i,
                             object: object_data.len() as u32 - 1,
                             blend: color[3] < 0.999,
+                            cut: mat.is_some_and(|m| m.cutoff > 0.0),
                             shadow: mr.cast_shadows,
                             at,
                             depth: 0.0,
@@ -196,6 +201,7 @@ impl GameRenderer {
                             if mr.ground_grid && p == Primitive::Plane { 1. } else { 0. },
                         ],
                         skin: [0, object_data.len() as u32 + 1, clear, thick],
+                        soft: [0.0; 4],
                     });
                     let group = *shape_groups.entry(p).or_insert_with(|| {
                         groups.push(Group {
@@ -211,6 +217,7 @@ impl GameRenderer {
                         group,
                         object: object_data.len() as u32 - 1,
                         blend: color[3] < 0.999,
+                        cut: false,
                         shadow: mr.cast_shadows,
                         at,
                         depth: 0.0,

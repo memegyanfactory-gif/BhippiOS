@@ -120,8 +120,8 @@ fn chat_from_url(arg: &str) -> Option<String> {
 }
 
 fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    (text.len() >= prefix.len() && text[..prefix.len()].eq_ignore_ascii_case(prefix))
-        .then(|| &text[prefix.len()..])
+    let (start, rest) = text.split_at_checked(prefix.len())?;
+    start.eq_ignore_ascii_case(prefix).then_some(rest)
 }
 
 /// Chat ids are uuids; anything else is ignored.
@@ -423,6 +423,14 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn letters_of_any_width_in_an_argument_are_fine() {
+        for arg in ["bhippi:/é/x", "C:\\Bilder\\日本語", "bhippi://chaé", "bhippi://chat/é", "é"]
+        {
+            assert_eq!(parse_activation(&args(&[arg])), Activation::Show, "{arg}");
+        }
     }
 
     #[test]

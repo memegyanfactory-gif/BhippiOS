@@ -170,6 +170,9 @@ impl Workspace {
             return;
         }
         if let Some(id) = self.rail_tree.take() {
+            // Its menus go with it, or they would show up in the sidebar.
+            self.project_menu = None;
+            self.chat_menu = None;
             self.rail_tree_closed = Some((id, Instant::now()));
             cx.notify();
         }
@@ -270,6 +273,31 @@ impl Workspace {
                 )
                 .into_any_element()
         })
+    }
+
+    /// The open project's tree beside its tile in the bar. It is the
+    /// workspace's last child and no popover itself, so its own menus can
+    /// be popovers.
+    pub(super) fn render_floating_tree(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if self.tree_pinned {
+            return None;
+        }
+        let id = self.tree_project_id()?;
+        let project = self.projects.iter().find(|p| p.id == id)?;
+        let tile = self.tree_tile.get()?;
+        let beside = bhippi_ui::theme::RAIL_TILE + SPACE_SM + TREE_GAP;
+        let at = gpui::point(tile.x + px(beside), tile.y - px(SPACE_LG));
+        Some(
+            gpui::anchored()
+                .position(at)
+                .snap_to_window_with_margin(px(SPACE_LG))
+                .child(self.render_tree_card(project, false, theme, window, cx)),
+        )
     }
 
     /// The project's tree as a card. `docked`: it is the column beside the

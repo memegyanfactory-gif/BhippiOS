@@ -17,8 +17,8 @@ use bhippi_ui::theme::{
     SPACE_XL, SPACE_XS, TEXT_CAPS, TEXT_HEADING, TEXT_META, TEXT_UI, Theme,
 };
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window, deferred, div,
-    img, prelude::*, px, rgba,
+    AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window, div, img,
+    prelude::*, px, rgba,
 };
 
 use super::{Shell, glass};
@@ -1048,7 +1048,7 @@ impl Shell {
                 cx.notify();
             }));
         let menu = open.then(|| {
-            deferred(
+            bhippi_ui::layer(
                 kit::popover("settings-scope-menu", theme)
                     .absolute()
                     .top(px(BUTTON_H + SPACE_XS))

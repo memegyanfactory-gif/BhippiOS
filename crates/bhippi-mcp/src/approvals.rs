@@ -195,6 +195,21 @@ impl Approvals {
         true
     }
 
+    /// The chat was stopped or its session ended: its cards go, and what
+    /// waited on them gets a no.
+    pub fn cancel_chat(&self, chat_id: &str) {
+        let gone = {
+            let mut state = self.state();
+            let before = state.waiting.len();
+            // Dropping its `reply` ends the wait in `show`.
+            state.waiting.retain(|w| w.prompt.chat_id != chat_id);
+            before != state.waiting.len()
+        };
+        if gone {
+            let _ = self.changes.try_send(());
+        }
+    }
+
     /// The smoke run's made-up card (nobody waits on it).
     pub fn demo(&self, prompt: ApprovalPrompt) {
         let (reply, _) = mpsc::channel();
@@ -233,6 +248,27 @@ mod tests {
         assert!(approvals.pending().is_empty());
         assert!(!approvals.answer(card.id, ApprovalAnswer::Once), "already answered");
         assert!(!approvals.always("c1", "headless"));
+    }
+
+    #[test]
+    fn a_stopped_chats_cards_go_and_answer_no() {
+        let approvals = Arc::new(Approvals::new());
+        let ask = |chat: &'static str| {
+            let asking = approvals.clone();
+            std::thread::spawn(move || asking.ask(chat, "Saturn", "run", "t", "d", ASK_TIMEOUT))
+        };
+        let (stopped, other) = (ask("c1"), ask("c2"));
+        while approvals.pending().len() < 2 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let card = approvals.pending().into_iter().find(|p| p.chat_id == "c1").unwrap();
+        approvals.cancel_chat("c1");
+        assert!(!stopped.join().unwrap());
+        assert!(!approvals.answer(card.id, ApprovalAnswer::Once), "too late to allow it");
+        let left = approvals.pending();
+        assert_eq!(left.len(), 1);
+        assert!(approvals.answer(left[0].id, ApprovalAnswer::Once));
+        assert!(other.join().unwrap());
     }
 
     #[test]

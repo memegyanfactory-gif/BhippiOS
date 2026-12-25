@@ -632,6 +632,7 @@ fn painted_floor(
             emissive: glow.map(png),
             transparent: false,
         }),
+        ..Default::default()
     };
     std::fs::write(dir.join("floor.glb"), write(&asset).unwrap()).unwrap();
     let mut r = renderer(dir)?;
@@ -673,6 +674,69 @@ fn every_map_of_a_material_shows() {
     assert!(light(floor(x, z, [255, 255, 255], flat, None)).abs() > 20.0);
     let green = floor(x, z, matt, flat, Some([0, 200, 0])).unwrap();
     assert!(green[1] > plain[1] + 20.0 && (green[0] - plain[0]).abs() < 2.0, "{green:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A standing card whose right half its picture cuts away, before the camera,
+/// lit from the front or from behind.
+fn card(dir: &Path, soft: [f32; 3], sun: f32) -> Option<Frame> {
+    use bhippi_formats::glb::{GlbAsset, GlbMaps, write};
+    let png = |img: image::DynamicImage| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    };
+    let plain = |c: [u8; 3]| png(image::RgbImage::from_pixel(4, 4, image::Rgb(c)).into());
+    let half = image::RgbaImage::from_fn(32, 32, |x, _| {
+        image::Rgba([200, 200, 200, if x < 16 { 255 } else { 0 }])
+    });
+    let corners = [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]];
+    let asset = GlbAsset {
+        name: "card".into(),
+        positions: corners.iter().map(|c| [c[0], c[1], 0.0]).collect(),
+        normals: vec![[0.0, 0.0, 1.0]; 4],
+        uvs: corners.iter().map(|c| [(c[0] + 2.0) / 4.0, (2.0 - c[1]) / 4.0]).collect(),
+        indices: vec![0, 1, 2, 0, 2, 3],
+        maps: Some(GlbMaps {
+            base_color: png(half.into()),
+            orm: plain([255, 255, 0]),
+            normal: plain([128, 128, 255]),
+            emissive: None,
+            transparent: false,
+        }),
+        soft,
+        cut_out: true,
+    };
+    std::fs::write(dir.join("card.glb"), write(&asset).unwrap()).unwrap();
+    let mut r = renderer(dir)?;
+    let mut w = World::new();
+    let e = put(&mut w, "eye", Transform { translation: [0.0, 0.0, 4.0], ..Default::default() });
+    w.insert(e, Camera::default());
+    let e = put(&mut w, "card", Transform::default());
+    let model =
+        MeshRenderer { model: Some("card.glb".into()), primitive: None, ..Default::default() };
+    w.insert(e, model);
+    let e = put(&mut w, "sun", Transform { rotation: rotation_x(sun), ..Default::default() });
+    w.insert(e, Light { kind: LightKind::Directional, intensity: 3.0, ..Default::default() });
+    let f = r.render(&w, &[], &[], 80, 60).unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    Some(f)
+}
+
+/// G3.47: what the picture's alpha cuts away is not there, and light goes on
+/// past the edge of the lit side in skin, the red farthest.
+#[test]
+fn cut_out_pictures_and_soft_skin_show() {
+    let dir = project("card");
+    // The sun a little behind the card: hard surfaces get none of it, and the
+    // bright sky shows where the picture is cut away.
+    let Some(dark) = card(&dir, [0.0; 3], -100.0) else { return };
+    let (there, gone) = (luma(px(&dark, 30, 30)), luma(px(&dark, 50, 30)));
+    assert!(there < gone - 30.0, "{there} {gone}");
+    let hard = px(&dark, 30, 30).map(f32::from);
+    let soft = px(&card(&dir, [0.45, 0.17, 0.1], -100.0).unwrap(), 30, 30).map(f32::from);
+    let more = [0, 1, 2].map(|k| soft[k] - hard[k]);
+    assert!(more[0] > 10.0 && more[0] > more[1] + 4.0 && more[1] >= more[2], "{more:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

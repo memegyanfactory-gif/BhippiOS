@@ -53,9 +53,16 @@ fn skipped(word: &str) -> bool {
         || word.chars().skip(1).any(char::is_uppercase)
 }
 
+/// The word right before the last character, which may be a space or stop of
+/// any width (an ideographic space is three bytes long).
+pub fn word_before_last(text: &str) -> Option<Range<usize>> {
+    let (last, _) = text.char_indices().next_back()?;
+    word_at(text, last).filter(|r| r.end == last)
+}
+
 /// The word that `offset` is in or touches, as a byte range.
 pub fn word_at(text: &str, offset: usize) -> Option<Range<usize>> {
-    let offset = offset.min(text.len());
+    let offset = text.floor_char_boundary(offset);
     let is_word = |c: char| c.is_alphanumeric() || c == '\'' || c == '’';
     let start = text[..offset]
         .char_indices()
@@ -78,6 +85,7 @@ pub fn mistake_at(mistakes: &[Mistake], offset: usize) -> Option<&Mistake> {
 #[cfg(windows)]
 mod imp {
     use std::cell::RefCell;
+    use std::mem::ManuallyDrop;
 
     use windows::Win32::Globalization::{
         CORRECTIVE_ACTION_REPLACE, ISpellChecker, ISpellCheckerFactory, SpellCheckerFactory,
@@ -92,14 +100,19 @@ mod imp {
 
     thread_local! {
         /// `None` until first use; `Some(None)` when there is no checker.
-        static CHECKER: RefCell<Option<Option<ISpellChecker>>> = const { RefCell::new(None) };
+        ///
+        /// Never released: this thread's values are dropped while the process
+        /// ends, when COM waits for good for a thread that is already gone
+        /// (Bhippi then stayed behind, unseen, and kept its file in use).
+        static CHECKER: RefCell<Option<Option<ManuallyDrop<ISpellChecker>>>> =
+            const { RefCell::new(None) };
     }
 
     fn with<T>(f: impl FnOnce(&ISpellChecker) -> T) -> Option<T> {
         CHECKER.with(|cell| {
             let mut slot = cell.borrow_mut();
-            let checker = slot.get_or_insert_with(make);
-            checker.as_ref().map(f)
+            let checker = slot.get_or_insert_with(|| make().map(ManuallyDrop::new));
+            checker.as_ref().map(|c| f(c))
         })
     }
 
@@ -223,6 +236,18 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_spaces_end_a_word_like_any_other() {
+        for space in [" ", "\u{a0}", "\u{202f}", "\u{3000}", ".", "!"] {
+            assert_eq!(word_before_last(&format!("say teh{space}")), Some(4..7), "{space:?}");
+        }
+        assert_eq!(word_before_last("teh  "), None);
+        assert_eq!(word_before_last("\u{3000}"), None);
+        assert_eq!(word_before_last(""), None);
+        // Inside a wide character: the place before it.
+        assert_eq!(word_at("teh\u{3000}", 4), Some(0..3));
+    }
 
     #[test]
     fn the_word_under_the_caret_is_found() {

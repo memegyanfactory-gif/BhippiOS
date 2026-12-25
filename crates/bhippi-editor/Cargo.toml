@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Saves files all or nothing (`save::write_file`).
+bhippi-formats.workspace = true
 bhippi-ui.workspace = true
 gpui.workspace = true
 # Only `\n` breaks lines (the buffer keeps LF; files' CRLF is restored on save).

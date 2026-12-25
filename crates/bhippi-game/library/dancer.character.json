@@ -1,0 +1,19 @@
+{
+  "gender": "female",
+  "age": 24,
+  "features": [
+   1,
+   0,
+   0
+  ],
+  "skin": "deep",
+  "face": 21,
+  "hair": "afro",
+  "hair_color": "black",
+  "weight": 0.35,
+  "clothes": [
+   "tank-top #e0b33c",
+   "leggings #5a2f56",
+   "shoes"
+  ]
+}

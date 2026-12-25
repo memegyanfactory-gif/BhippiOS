@@ -7,8 +7,7 @@ use std::sync::{Arc, OnceLock};
 use bhippi_protocol::ChatStatus;
 use gpui::{
     AnyElement, App, Context, Corner, Div, Focusable, FontWeight, Hsla, Image, ImageFormat,
-    MouseButton, SharedString, Stateful, Window, anchored, deferred, div, font, img, point,
-    prelude::*, px,
+    MouseButton, SharedString, Stateful, Window, anchored, div, font, img, point, prelude::*, px,
 };
 
 use super::{COLUMN_WIDTH, ChatRequest, ChatView, ChatViewEvent, Stop};
@@ -408,7 +407,7 @@ impl ChatView {
             .bottom_0()
             .size_0()
             .child(
-                deferred(
+                crate::layer(
                     anchored()
                         .anchor(Corner::TopLeft)
                         .offset(point(px(0.), px(6.)))
@@ -1160,7 +1159,7 @@ impl ChatView {
                     })),
                 );
             div().absolute().left_0().top_0().size_0().child(
-                deferred(
+                crate::layer(
                     anchored()
                         .anchor(Corner::BottomLeft)
                         .offset(point(px(0.), px(-8.)))

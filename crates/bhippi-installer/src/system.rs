@@ -126,15 +126,31 @@ impl System for WindowsSystem {
     }
 }
 
+/// What [`ask`] shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// Only OK.
+    Notice,
+    /// Yes and No.
+    Question,
+    /// Yes and No, with No chosen by Enter: Yes deletes something.
+    Careful,
+}
+
 /// A question or notice box. Returns true for Yes / OK.
-pub fn ask(title: &str, text: &str, question: bool) -> bool {
+pub fn ask(title: &str, text: &str, kind: Ask) -> bool {
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::{
-            IDOK, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW,
+            IDOK, IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
+            MB_YESNO, MessageBoxW,
         };
         use windows::core::HSTRING;
-        let style = if question { MB_YESNO | MB_ICONQUESTION } else { MB_OK | MB_ICONINFORMATION };
+        let style = match kind {
+            Ask::Notice => MB_OK | MB_ICONINFORMATION,
+            Ask::Question => MB_YESNO | MB_ICONQUESTION,
+            Ask::Careful => MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        };
         // SAFETY: owned strings; no parent window.
         let answer =
             unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), style) };
@@ -142,7 +158,7 @@ pub fn ask(title: &str, text: &str, question: bool) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = (title, text, question);
+        let _ = (title, text, kind);
         false
     }
 }

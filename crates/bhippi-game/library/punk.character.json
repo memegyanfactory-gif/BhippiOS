@@ -1,0 +1,20 @@
+{
+  "gender": "female",
+  "age": 22,
+  "features": [
+   0,
+   0,
+   1
+  ],
+  "skin": "porcelain",
+  "face": 27,
+  "hair": "mohawk",
+  "hair_color": "#b0306a",
+  "eyes": "green",
+  "lips": "#6a2430",
+  "clothes": [
+   "tank-top #1d1d20",
+   "trousers #2a2a30",
+   "shoes"
+  ]
+}

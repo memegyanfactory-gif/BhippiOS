@@ -231,11 +231,17 @@ fn command_candidates(request: &Request<'_>) -> Vec<String> {
 
 /// Whether a command joins several commands (then only an exact rule allows it).
 fn is_compound(command: &str) -> bool {
-    ["&&", "||", ";", "|", "`", "$(", ">", "<", "\n"].iter().any(|op| command.contains(op))
+    ["&", "|", ";", "`", "$(", ">", "<", "\n", "\r"].iter().any(|op| command.contains(op))
 }
 
 /// Claude Code's Bash patterns: exact, `prefix:*`, or `*` wildcards.
 pub fn command_matches(pattern: &str, command: &str) -> bool {
+    // A shortened command may hide anything after what is shown, and a line
+    // break (lost when spaces are squashed) starts another command.
+    let command = command.trim();
+    if command.ends_with('…') || command.contains(['\n', '\r']) {
+        return false;
+    }
     let command = squash_spaces(command);
     let pattern = pattern.trim();
     if let Some(prefix) = pattern.strip_suffix(":*") {
@@ -487,6 +493,25 @@ mod tests {
         assert!(!star.allows(&bash("npx run build")));
         let all = rule("Bash");
         assert!(all.allows(&bash("anything at all")));
+    }
+
+    #[test]
+    fn a_shortened_or_joined_command_is_never_allowed_by_a_pattern() {
+        for text in ["Bash(cargo test:*)", "Bash(cargo test *)"] {
+            let r = rule(text);
+            assert!(r.allows(&bash("cargo test -p core")), "{text}");
+            for command in [
+                "cargo test -p core…",
+                "cargo test -p core\ndel /s /q src",
+                "cargo test -p core\r\ndel /s /q src",
+                "cargo test -p core & del /s /q src",
+                "cargo test -p core &",
+            ] {
+                assert!(!r.allows(&bash(command)), "{text} allowed {command:?}");
+            }
+        }
+        assert!(!rule("Bash(cargo test)").allows(&bash("cargo test…")));
+        assert!(!command_matches("cargo test", "cargo\ntest"));
     }
 
     #[test]

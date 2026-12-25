@@ -23,8 +23,7 @@ use bhippi_ui::theme::{
     SPACE_LG, SPACE_MD, SPACE_SM, TEXT_META, Theme, UiPrefs, WINDOW_BUTTON_W,
 };
 use gpui::{
-    AnyElement, Context, Rgba, SharedString, Window, WindowControlArea, deferred, div, prelude::*,
-    px, rgba,
+    AnyElement, Context, Rgba, SharedString, Window, WindowControlArea, div, prelude::*, px, rgba,
 };
 
 use super::{Shell, TITLE_BAR_HEIGHT};
@@ -400,7 +399,7 @@ impl Shell {
                     BarMenu::More => MORE_W,
                     _ => MENU_W,
                 };
-                d.child(deferred(
+                d.child(bhippi_ui::layer(
                     div()
                         .absolute()
                         .top(px(ICON_BUTTON + SPACE_SM))

@@ -16,7 +16,7 @@ use bhippi_ui::kit;
 use bhippi_ui::status::Dot;
 use bhippi_ui::theme::{SPACE_LG, SPACE_MD, SPACE_SM, TEXT_META, TEXT_UI, TILE, Theme};
 use gpui::{
-    AnyElement, Context, Corner, FontWeight, SharedString, Window, anchored, deferred, div, point,
+    AnyElement, Context, Corner, FontWeight, SharedString, Window, anchored, div, point,
     prelude::*, px,
 };
 
@@ -311,7 +311,7 @@ impl Workspace {
         // "Work in feature/x (D:\Projects\X-feature)": the user's own worktrees.
         let worktrees = self.user_worktree_menu_rows(&project.id, theme, cx);
         let width = if worktrees.is_empty() { 190. } else { 340. };
-        deferred(
+        bhippi_ui::layer(
             anchored().anchor(Corner::TopRight).offset(point(px(24.), px(26.))).child(
                 kit::popover("project-menu", theme)
                     .w(px(width))
@@ -495,7 +495,7 @@ impl Workspace {
             .top(px(top))
             .left_0()
             .child(
-                deferred(anchored().snap_to_window_with_margin(px(SPACE_MD)).child(body))
+                bhippi_ui::layer(anchored().snap_to_window_with_margin(px(SPACE_MD)).child(body))
                     .with_priority(3),
             )
             .into_any_element()

@@ -283,7 +283,7 @@ impl ChatHub {
                 && let Err(err) = prepare_worktree(&self.inner.store, &chat, &project, &root)
             {
                 // The chat still works, in the shared project folder.
-                eprintln!("chat {} shares the project folder: {err}", chat.planet_name);
+                log_line!("chat {} shares the project folder: {err}", chat.planet_name);
             }
         }
         self.notify(HubNotice::ChatsChanged);
@@ -352,6 +352,12 @@ impl ChatHub {
     /// saved settings, starting the agent when needed.
     pub fn send(&self, chat_id: &str, text: &str) -> Result<(), HubError> {
         self.submit(chat_id, text, Vec::new(), None)
+    }
+
+    /// Calls `callback` with a chat's id when the user stops the chat or its
+    /// agent's session ends, so cards that wait for the user can go.
+    pub fn on_chat_stopped(&self, callback: crate::ControlEnd) {
+        lock(&self.inner.on_chat_stopped).push(callback);
     }
 
     /// A queued message, or a steer with the composer's urgency flag.
@@ -1027,7 +1033,7 @@ pub fn drop_build_output(worktree: &std::path::Path) -> bool {
     }
     std::thread::spawn(move || {
         if let Err(e) = bhippi_git::remove_dir_robust(&target) {
-            eprintln!("could not delete {}: {e}", target.display());
+            log_line!("could not delete {}: {e}", target.display());
         }
     });
     true

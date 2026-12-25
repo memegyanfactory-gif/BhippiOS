@@ -28,7 +28,7 @@ use bhippi_ui::theme::{
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
     AnyElement, Context, Corner, FontWeight, MouseButton, Rgba, SharedString, Window, anchored,
-    canvas, deferred, div, point, prelude::*, px,
+    canvas, div, point, prelude::*, px,
 };
 
 use super::avatar_ui::PopAt;
@@ -987,7 +987,7 @@ impl Workspace {
                 }),
             )
         });
-        deferred(
+        bhippi_ui::layer(
             anchored().anchor(Corner::TopRight).offset(point(px(20.), px(24.))).child(
                 kit::popover("chat-menu", theme)
                     .w(px(180.))
@@ -1075,7 +1075,7 @@ impl Workspace {
             }))
         };
         div().absolute().top(px(SIDEBAR_ROW_H + SPACE_XS)).left_0().child(
-            deferred(
+            bhippi_ui::layer(
                 anchored().snap_to_window_with_margin(px(SPACE_MD)).child(
                     kit::popover("app-menu", theme)
                         .w(px(240.))
@@ -1110,7 +1110,7 @@ impl Workspace {
                         ))
                         .child(
                             item("app-quit", Icon::Close, "Quit Bhippi", "Ctrl+Q")
-                                .on_click(cx.listener(|_, _, _, cx| cx.quit())),
+                                .on_click(cx.listener(|_, _, _, cx| crate::shell::keys::quit(cx))),
                         ),
                 ),
             )

@@ -266,6 +266,25 @@ impl AgentAdapter for ScriptedAdapter {
                         if release.recv().await.is_err() {
                             return;
                         }
+                        // What came meanwhile; "read …" was read in time.
+                        while let Ok(command) = commands.try_recv() {
+                            if let SessionCommand::Steer { input, message_id, .. } = &command
+                                && input.text.starts_with("read")
+                            {
+                                let message_id = message_id.clone();
+                                let _ = events.send(AgentEvent::MessageRead { message_id }).await;
+                            }
+                            lock(&controls).push(command);
+                        }
+                        // The account ran out while it worked.
+                        let limit = lock(&limits).get(&account_key).copied();
+                        if let Some((reason, resets_at)) = limit {
+                            let _ = events
+                                .send(AgentEvent::AccountExhausted { reason, resets_at })
+                                .await;
+                            let _ = events.send(status(ChatStatus::Error)).await;
+                            continue;
+                        }
                         let text = format!("Hello, {}", input.text);
                         let _ = events
                             .send(AgentEvent::MessageDone { message_id: "m".into(), text })
@@ -278,7 +297,7 @@ impl AgentAdapter for ScriptedAdapter {
                                 tool_call_id: None,
                                 kind: ToolKind::Bash,
                                 title: "run tests".into(),
-                                detail: None,
+                                detail: input.text.strip_prefix("saying ").map(str::to_string),
                             })
                             .await;
                         let _ = events.send(status(ChatStatus::Waiting)).await;
@@ -357,6 +376,19 @@ impl AgentAdapter for ScriptedAdapter {
                     let _ = events.send(limits).await;
                 }
                 let _ = events.send(status(ChatStatus::Idle)).await;
+                // Background work that asks once the turn is over.
+                if input.text.starts_with("asks later") {
+                    let _ = events
+                        .send(AgentEvent::ApprovalRequest {
+                            approval_id: "ap-late".into(),
+                            tool_call_id: None,
+                            kind: ToolKind::Bash,
+                            title: "git push".into(),
+                            detail: None,
+                        })
+                        .await;
+                    let _ = events.send(status(ChatStatus::Waiting)).await;
+                }
                 if script == Script::ReplyThenExit {
                     return;
                 }
@@ -411,7 +443,15 @@ impl Harness {
 
     /// Collects updates until `done` matches one; panics if that takes too long.
     fn collect_until(&self, done: impl Fn(&AgentEvent) -> bool) -> Vec<AgentEvent> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        self.collect_within(Duration::from_secs(5), done)
+    }
+
+    fn collect_within(
+        &self,
+        limit: Duration,
+        done: impl Fn(&AgentEvent) -> bool,
+    ) -> Vec<AgentEvent> {
+        let deadline = std::time::Instant::now() + limit;
         let mut seen = Vec::new();
         loop {
             match self.updates.try_recv() {
@@ -806,6 +846,36 @@ fn a_rule_for_something_else_still_asks() {
     assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::ApprovalAutoAllowed { .. })));
     h.core.approve(&h.target.chat_id, "ap-1".into(), ApprovalDecision::Deny);
     h.collect_until(is_status(ChatStatus::Idle));
+}
+
+#[test]
+fn a_rule_does_not_match_what_the_agent_says_about_its_command() {
+    let h = harness(ScriptedAdapter::new(Script::AskFirst));
+    let project_id = lock(&h.store).list_projects().unwrap()[0].id.clone();
+    crate::allow_rules::save(&lock(&h.store), &project_id, &["Bash(npm test)".into()]).unwrap();
+    // The command is "run tests"; its description is the agent's own.
+    h.send("saying npm test");
+    h.collect_until(is_status(ChatStatus::Waiting));
+    assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::ApprovalAutoAllowed { .. })));
+    h.core.approve(&h.target.chat_id, "ap-1".into(), ApprovalDecision::Deny);
+    h.collect_until(is_status(ChatStatus::Idle));
+}
+
+#[test]
+fn stop_reaches_background_work_that_asks_after_its_turn() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let controls = adapter.controls.clone();
+    let h = harness(adapter);
+    let stopped = Arc::new(Mutex::new(Vec::new()));
+    let seen = stopped.clone();
+    h.core.hub().on_chat_stopped(Arc::new(move |chat| lock(&seen).push(chat.to_string())));
+    h.send("asks later");
+    h.collect_until(is_status(ChatStatus::Waiting));
+    h.core.interrupt(&h.target.chat_id);
+    wait_until("the session to hear the stop", || {
+        lock(&controls).contains(&SessionCommand::Interrupt)
+    });
+    assert_eq!(*lock(&stopped), std::slice::from_ref(&h.target.chat_id));
 }
 
 #[test]
@@ -1705,6 +1775,93 @@ fn a_message_for_another_agent_is_not_steered_into_the_running_turn() {
     holds.finish("work");
     wait_until("the other agent to get it", || !lock(&other_received).is_empty());
     assert!(lock(&other_received)[0].ends_with("for other"));
+}
+
+/// The harness; the first agent's holds, commands and limits; what the
+/// second one received.
+type HoldingAgent =
+    (Harness, Arc<Holds>, Arc<Mutex<Vec<SessionCommand>>>, Limits, Arc<Mutex<Vec<String>>>);
+
+/// An agent that works until told to finish and takes messages meanwhile,
+/// and a second agent.
+fn holding_agent_and_another() -> HoldingAgent {
+    let mut first = ScriptedAdapter::new(Script::Hold);
+    first.steer = true;
+    let (holds, controls, limits) =
+        (first.holds.clone(), first.controls.clone(), first.limits.clone());
+    let mut other = ScriptedAdapter::new(Script::Reply);
+    other.id = "other";
+    let received = other.received.clone();
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.add_project(r"D:\Projects\demo-app").unwrap();
+    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let starts = first.starts.clone();
+    let (core, updates) = Core::new(store.clone(), vec![Arc::new(first), Arc::new(other)]).unwrap();
+    let target = ChatTarget {
+        chat_id: chat.id,
+        agent_id: "scripted".into(),
+        cwd: project.path.into(),
+        settings: ChatSettings::default(),
+    };
+    (Harness { core, updates, store, target, starts }, holds, controls, limits, received)
+}
+
+#[test]
+fn a_used_up_sign_in_hands_the_turn_and_its_unread_messages_to_another_agent() {
+    let (h, holds, controls, limits, received) = holding_agent_and_another();
+    h.send("work");
+    holds.wait_held("work");
+    for text in ["read in time", "never read"] {
+        h.core.steer_message_with_files(h.target.clone(), text.into(), Vec::new(), true);
+    }
+    wait_until("both messages", || user_texts(&h.stored_events()).len() == 3);
+    std::thread::sleep(Duration::from_millis(50));
+    // No account was added: the agent's own sign-in ran out.
+    lock(&limits).insert(String::new(), (ExhaustedReason::UsageLimit, None));
+    holds.finish("work");
+    wait_until("the other agent to get both", || lock(&received).len() == 2);
+    assert_eq!(lock(&controls).len(), 2);
+    let received = lock(&received).clone();
+    assert!(received[0].ends_with("work"), "{}", received[0]);
+    assert!(received[0].contains("read in time"), "{}", received[0]);
+    assert!(!received[0].contains("never read"), "it comes by itself: {}", received[0]);
+    assert_eq!(received[1], "never read");
+    // Shown once each.
+    assert_eq!(user_texts(&h.stored_events()), ["work", "read in time", "never read"]);
+}
+
+#[test]
+fn a_stopped_turn_is_not_started_again_by_a_limit() {
+    let (h, holds, _, limits, received) = holding_agent_and_another();
+    h.send("work");
+    holds.wait_held("work");
+    h.core.interrupt(&h.target.chat_id);
+    h.collect_until(|e| matches!(e, AgentEvent::TurnInterrupted));
+    lock(&limits).insert(String::new(), (ExhaustedReason::UsageLimit, None));
+    holds.finish("work");
+    h.collect_until(is_status(ChatStatus::Idle));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(lock(&received).is_empty(), "the stopped turn ran on another agent");
+}
+
+#[test]
+fn messages_a_crashed_agent_never_read_come_with_the_next_one() {
+    let mut adapter = ScriptedAdapter::new(Script::Hold);
+    adapter.steer = true;
+    let (holds, received) = (adapter.holds.clone(), adapter.received.clone());
+    let h = harness(adapter);
+    h.send("work");
+    holds.wait_held("work");
+    h.core.steer_message_with_files(h.target.clone(), "use tabs".into(), Vec::new(), true);
+    wait_until("the message", || user_texts(&h.stored_events()).len() == 2);
+    std::thread::sleep(Duration::from_millis(50));
+    holds.crash("work");
+    h.collect_until(is_status(ChatStatus::Error));
+    h.send("go on");
+    wait_until("the next message", || lock(&received).len() == 2);
+    let next = lock(&received)[1].clone();
+    assert!(next.contains("use tabs") && next.ends_with("go on"), "{next}");
 }
 
 #[test]
@@ -3597,6 +3754,11 @@ fn user_texts(events: &[AgentEvent]) -> Vec<String> {
         .collect()
 }
 
+/// How long a step that runs git may take before the test calls it hung.
+/// Starting git's processes takes seconds on a loaded PC, and how fast they
+/// are is not what these tests check.
+const GIT_WAIT: Duration = Duration::from_secs(60);
+
 fn rewind_now(
     h: &Harness,
     message_id: &str,
@@ -3604,7 +3766,7 @@ fn rewind_now(
     resend: Option<(String, Vec<PathBuf>)>,
 ) -> Result<RewindOutcome, String> {
     let rx = h.core.rewind(h.target.clone(), message_id.to_string(), scope, resend);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + GIT_WAIT;
     loop {
         if let Ok(result) = rx.try_recv() {
             return result;
@@ -3772,7 +3934,7 @@ fn code_is_checkpointed_before_each_turn_and_restores_without_losing_work() {
     h.core.set_checkpoints_root(Some(root.0.clone()));
     std::fs::write(work.0.join("app.rs"), "v1\n").unwrap();
     h.send("make it v2");
-    h.collect_until(is_status(ChatStatus::Idle));
+    h.collect_within(GIT_WAIT, is_status(ChatStatus::Idle));
     // What the agent (and the user) changed during and after the turn.
     std::fs::write(work.0.join("app.rs"), "v2\n").unwrap();
     std::fs::write(work.0.join("notes.txt"), "mine\n").unwrap();
@@ -3794,6 +3956,42 @@ fn code_is_checkpointed_before_each_turn_and_restores_without_losing_work() {
     checkpoints.undo(&work.0, &h.target.chat_id, &restored.undo_ref).unwrap();
     assert_eq!(std::fs::read_to_string(work.0.join("app.rs")).unwrap(), "v2\n");
     assert_eq!(std::fs::read_to_string(work.0.join("notes.txt")).unwrap(), "mine\n");
+}
+
+#[test]
+fn a_checkpoint_that_takes_too_long_is_given_up_and_the_chat_says_so() {
+    static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    crate::set_log(|line| lock(&LOGGED).push(line.to_string()));
+    let (root, work) = (TempDir::new("ckpt-late"), TempDir::new("work-late"));
+    let mut h = harness(ScriptedAdapter::new(Script::Reply));
+    h.target.cwd = work.0.clone();
+    h.core.set_checkpoints_root(Some(root.0.clone()));
+    *lock(&h.core.inner.checkpoint_wait) = Duration::ZERO;
+    std::fs::write(work.0.join("app.rs"), "v1\n").unwrap();
+    for text in ["one", "two"] {
+        h.send(text);
+        h.collect_within(GIT_WAIT, is_status(ChatStatus::Idle));
+    }
+    // Both turns ran; the chat was told once why there is no checkpoint.
+    let told = h
+        .stored_events()
+        .iter()
+        .filter(|e| {
+            matches!(e, AgentEvent::Error { message, fatal: false }
+                if message.contains("cannot be restored to here"))
+        })
+        .count();
+    assert_eq!(told, 1);
+    assert!(
+        lock(&LOGGED).iter().any(|l| l.contains(&h.target.chat_id) && l.contains("checkpoint"))
+    );
+    // The snapshots given up save nothing, also not once this one, which
+    // waits for them to be over, is done.
+    let checkpoints = h.core.checkpoints().unwrap();
+    checkpoints.snapshot(&work.0, &h.target.chat_id, "later").unwrap();
+    for id in user_ids(&h.stored_events()) {
+        assert!(checkpoints.preview(&work.0, &h.target.chat_id, &id).is_err());
+    }
 }
 
 #[test]

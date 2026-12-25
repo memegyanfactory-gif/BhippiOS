@@ -13,7 +13,12 @@
 //!    starts that instead, which then reports the failure ([`on_start`]).
 //! 3. The next start (or a moment after confirming) deletes `bhippi.old.exe`
 //!    ([`cleanup`]).
+//!
+//! "Install updates when Bhippi quits" only puts the download beside the exe
+//! while quitting ([`stage_on_quit`]). The next start, still the old version,
+//! does the steps above ([`on_start`]), so the guard watches that update too.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,8 +30,11 @@ use serde::{Deserialize, Serialize};
 use crate::UpdateError;
 
 pub const OLD_EXE: &str = "bhippi.old.exe";
+/// A verified download waiting for the next start ([`stage_on_quit`]).
+pub const NEW_EXE: &str = "bhippi.new.exe";
 pub const MARKER: &str = "bhippi.update.json";
 /// `bhippi.old.exe --update-guard <path to bhippi.exe>`.
+/// Anything after that is passed on to the version it starts.
 pub const GUARD_ARG: &str = "--update-guard";
 /// Passed to the new version by the guard.
 pub const UPDATED_ARG: &str = "--updated";
@@ -36,6 +44,8 @@ pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(90);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MarkerState {
+    /// Waiting beside the exe; the next start of the old version swaps it in.
+    Staged,
     /// Swapped; the new version has not confirmed yet.
     Pending,
     /// The new version started and confirmed.
@@ -60,6 +70,10 @@ fn dir_of(exe: &Path) -> Result<&Path, UpdateError> {
 
 pub fn old_exe(exe: &Path) -> PathBuf {
     exe.with_file_name(OLD_EXE)
+}
+
+fn new_exe_path(exe: &Path) -> PathBuf {
+    exe.with_file_name(NEW_EXE)
 }
 
 pub fn marker_path(exe: &Path) -> PathBuf {
@@ -178,13 +192,14 @@ pub fn confirm(exe: &Path, current: &str) -> bool {
     }
 }
 
-/// Deletes `bhippi.old.exe` and a finished marker. Leaves both while an
-/// update is Pending (the guard is still running from the old exe). Returns
-/// whether nothing is left behind.
+/// Deletes `bhippi.old.exe`, a waiting download and a finished marker. Leaves
+/// them while an update is Pending (the guard is still running from the old
+/// exe). Returns whether nothing is left behind.
 pub fn cleanup(exe: &Path) -> bool {
     if read_marker(exe).is_some_and(|m| m.state == MarkerState::Pending) {
         return false;
     }
+    let _ = fs::remove_file(new_exe_path(exe));
     let old = old_exe(exe);
     let old_gone = !old.exists() || fs::remove_file(&old).is_ok();
     if old_gone {
@@ -208,8 +223,39 @@ pub enum StartupState {
     },
 }
 
-/// Reads (and tidies) the update state at start-up.
+/// Reads (and tidies) the update state at start-up. When an update waits for
+/// this start, it is swapped in, the guard started, and this process ends:
+/// the guard opens the new version, or this one again if that fails.
 pub fn on_start(exe: &Path, current: &str) -> StartupState {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if install_staged(exe, current, |exe| spawn_guard(exe, &args)) {
+        std::process::exit(0);
+    }
+    startup_state(exe, current)
+}
+
+/// Swaps in the update waiting for `current`'s next start, if there is one,
+/// and starts the guard. False: nothing changed, go on starting.
+fn install_staged(
+    exe: &Path,
+    current: &str,
+    spawn_guard: impl FnOnce(&Path) -> io::Result<()>,
+) -> bool {
+    let Some(marker) = read_marker(exe).filter(|m| m.state == MarkerState::Staged) else {
+        return false;
+    };
+    // Another version was installed since: `startup_state` clears it away.
+    if marker.from != current {
+        return false;
+    }
+    let new_exe = new_exe_path(exe);
+    let done = swap_and_guard(exe, &new_exe, current, &marker.to, spawn_guard).is_ok();
+    // Tried once: a download that cannot be swapped in is fetched again.
+    let _ = fs::remove_file(&new_exe);
+    done
+}
+
+fn startup_state(exe: &Path, current: &str) -> StartupState {
     match read_marker(exe) {
         Some(m) if m.state == MarkerState::Pending && m.to == current => {
             StartupState::JustUpdated { from: m.from }
@@ -235,7 +281,7 @@ pub trait Child {
 }
 
 pub trait Launcher {
-    fn launch(&self, exe: &Path, args: &[&str]) -> io::Result<Box<dyn Child>>;
+    fn launch(&self, exe: &Path, args: &[OsString]) -> io::Result<Box<dyn Child>>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,9 +295,11 @@ pub enum GuardOutcome {
 }
 
 /// Starts the new `exe` and waits for it to confirm; rolls back otherwise.
+/// `args` go to whichever version ends up running.
 pub fn guard(
     launcher: &dyn Launcher,
     exe: &Path,
+    args: &[OsString],
     timeout: Duration,
     poll: Duration,
 ) -> GuardOutcome {
@@ -261,7 +309,9 @@ pub fn guard(
     if !pending(exe) {
         return GuardOutcome::NothingToDo;
     }
-    let reason = match launcher.launch(exe, &[UPDATED_ARG]) {
+    let updated: Vec<OsString> =
+        std::iter::once(UPDATED_ARG.into()).chain(args.iter().cloned()).collect();
+    let reason = match launcher.launch(exe, &updated) {
         Err(err) => format!("the new version could not be started: {err}"),
         Ok(mut child) => {
             let started = Instant::now();
@@ -286,7 +336,7 @@ pub fn guard(
     if let Err(err) = roll_back(exe, &reason) {
         return GuardOutcome::Failed(err.to_string());
     }
-    match launcher.launch(exe, &[]) {
+    match launcher.launch(exe, args) {
         Ok(_) => GuardOutcome::RolledBack(reason),
         Err(err) => GuardOutcome::Failed(format!("rolled back, but could not restart: {err}")),
     }
@@ -309,7 +359,7 @@ impl Child for ProcessChild {
 }
 
 impl Launcher for ProcessLauncher {
-    fn launch(&self, exe: &Path, args: &[&str]) -> io::Result<Box<dyn Child>> {
+    fn launch(&self, exe: &Path, args: &[OsString]) -> io::Result<Box<dyn Child>> {
         let mut command = Command::new(exe);
         command.args(args);
         if let Some(dir) = exe.parent() {
@@ -321,14 +371,21 @@ impl Launcher for ProcessLauncher {
 
 /// `bhippi.old.exe --update-guard <exe>`: run by `main` before anything else.
 pub fn run_guard(exe: &Path) -> GuardOutcome {
-    guard(&ProcessLauncher, exe, CONFIRM_TIMEOUT, Duration::from_millis(250))
+    let args = passed_on(std::env::args_os());
+    guard(&ProcessLauncher, exe, &args, CONFIRM_TIMEOUT, Duration::from_millis(250))
 }
 
-/// After [`swap_in`]: starts the old binary as the guard. The caller quits next.
-pub fn spawn_guard(exe: &Path) -> io::Result<()> {
+/// What follows `--update-guard <exe>` on the guard's command line.
+fn passed_on(args: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    args.skip_while(|a| a != GUARD_ARG).skip(2).collect()
+}
+
+/// After [`swap_in`]: starts the old binary as the guard, which passes `args`
+/// on to the app. The caller quits next.
+fn spawn_guard(exe: &Path, args: &[OsString]) -> io::Result<()> {
     let old = old_exe(exe);
     let mut command = Command::new(&old);
-    command.arg(GUARD_ARG).arg(exe);
+    command.arg(GUARD_ARG).arg(exe).args(args);
     if let Some(dir) = exe.parent() {
         command.current_dir(dir);
     }
@@ -343,6 +400,16 @@ pub fn apply_and_restart(
     from: &str,
     to: &str,
 ) -> Result<(), UpdateError> {
+    swap_and_guard(exe, new_exe, from, to, |exe| spawn_guard(exe, &[]))
+}
+
+fn swap_and_guard(
+    exe: &Path,
+    new_exe: &Path,
+    from: &str,
+    to: &str,
+    spawn_guard: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), UpdateError> {
     can_replace(exe)?;
     swap_in(exe, new_exe, from, to)?;
     if let Err(err) = spawn_guard(exe) {
@@ -355,17 +422,46 @@ pub fn apply_and_restart(
     Ok(())
 }
 
-/// The Add/Remove Programs entry the installer writes (HKCU).
-/// "Install update on quit": swaps the verified download in while the app
-/// is quitting, without starting anything. The next start of Bhippi runs
-/// the new version, which finds the pending marker, says what's new and
-/// confirms (no guard watches that start; the old exe stays as
-/// `bhippi.old.exe` until the new one has confirmed and cleaned up).
-pub fn apply_on_quit(exe: &Path, new_exe: &Path, from: &str, to: &str) -> Result<(), UpdateError> {
+/// "Install update on quit": puts the verified download beside the exe while
+/// the app is quitting, without starting or replacing anything. The next
+/// start swaps it in under the guard ([`on_start`]).
+pub fn stage_on_quit(exe: &Path, download: &Path, from: &str, to: &str) -> Result<(), UpdateError> {
     can_replace(exe)?;
-    swap_in(exe, new_exe, from, to)
+    if read_marker(exe).is_some_and(|m| m.state == MarkerState::Pending) {
+        return Err(UpdateError::Apply("a previous update is still finishing".into()));
+    }
+    let new_exe = new_exe_path(exe);
+    let marker =
+        Marker { from: from.into(), to: to.into(), state: MarkerState::Staged, reason: None };
+    let staged = fs::copy(download, &new_exe)
+        .map_err(|e| UpdateError::Apply(format!("could not keep the new version: {e}")))
+        .and_then(|_| write_marker(exe, &marker));
+    if staged.is_err() {
+        let _ = fs::remove_file(&new_exe);
+    }
+    staged
 }
 
+/// Deletes the downloads in `dir` (one folder per version) up to `current`,
+/// which is installed. A newer one may be on its way in right now.
+pub fn remove_old_downloads(dir: &Path, current: &str) {
+    let (Ok(entries), Ok(current)) = (fs::read_dir(dir), semver::Version::parse(current)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| semver::Version::parse(name).ok())
+            .is_some_and(|version| version <= current);
+        // Not through a link: `file_type` does not follow one.
+        if old && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// The Add/Remove Programs entry the installer writes (HKCU).
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BhippiOS";
 
 /// Keeps Add/Remove Programs' version right after an in-place update, when

@@ -9,6 +9,8 @@
       "id": "base-human-female",
       "name": "Base human female",
       "kind": "model",
+      "category": "characters/bodies",
+      "style": "realistic",
       "tags": [
         "human",
         "character",
@@ -35,6 +37,8 @@
       "id": "base-human-male",
       "name": "Base human male",
       "kind": "model",
+      "category": "characters/bodies",
+      "style": "realistic",
       "tags": [
         "human",
         "character",

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     Bounds, Context, DispatchPhase, EventEmitter, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, SharedString, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px, size,
+    anchored, canvas, div, point, prelude::*, px, size,
 };
 
 use crate::icons::{Icon, icon};
@@ -269,7 +269,11 @@ fn place_for(
     let x = keep(at.x, ring_left, ring_right, left_x, within.size.width);
     let y = y_between(ring_below);
     let height = list.min(f32::from(within.size.height) - 12.);
-    let list_top = (y - px(84. + PILL_H / 2.)).clamp(top_y + px(6.), bottom_y - px(height + 6.));
+    // A list as tall as the pane: rounding may put its lowest place a hair
+    // over its highest, which `clamp` does not take.
+    let highest = top_y + px(6.);
+    let lowest = (bottom_y - px(height + 6.)).max(highest);
+    let list_top = (y - px(84. + PILL_H / 2.)).clamp(highest, lowest);
     let gap = 8.;
     let right = x + px(ring_right.max(LIST_W / 2.) + gap);
     if right + px(LIST_W + 6.) <= right_x {
@@ -693,7 +697,7 @@ impl Render for MarkingMenu {
             }
         }
         let size = window.viewport_size();
-        deferred(
+        crate::layer(
             anchored()
                 .position(point(px(0.), px(0.)))
                 .child(div().w(size.width).h(size.height).occlude().child(all)),
@@ -719,6 +723,22 @@ mod tests {
         }
         // A little off is still the same stroke.
         assert_eq!(direction(40., -12.), Some(E));
+    }
+
+    /// A list as tall as the pane leaves one place for it, which rounding
+    /// must not turn into none.
+    #[test]
+    fn a_list_as_tall_as_the_pane_has_a_place_at_any_size() {
+        let mut menu = MarkMenu::new("");
+        for n in 0..30 {
+            menu = menu.row(Mark::new(format!("m{n}"), "Move", Icon::Cube));
+        }
+        for n in 0..4000 {
+            let (top, tall) = (n as f32 * 0.3714 + 0.1, 150. + n as f32 * 0.0917);
+            let within = Bounds::new(point(px(17.3), px(top)), size(px(700.), px(tall)));
+            let (_, list) = place_for(&menu, within.center(), within);
+            assert!(list.origin.y >= within.origin.y, "{top} {tall}");
+        }
     }
 
     #[test]

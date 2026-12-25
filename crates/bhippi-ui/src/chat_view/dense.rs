@@ -79,6 +79,17 @@ pub fn one_click_options(questions: &[Question]) -> Option<Vec<String>> {
     fits.then(|| question.options.iter().map(|o| o.label.clone()).collect())
 }
 
+/// The answers a small tile offers to a request: none to one it cannot show
+/// in full, which is read and answered in the opened chat.
+fn tile_answers(title: &str) -> &'static [ApprovalDecision] {
+    let title = title.trim();
+    if title.lines().count() > 1 || title.chars().count() > 100 {
+        &[]
+    } else {
+        &[ApprovalDecision::AllowOnce, ApprovalDecision::Deny]
+    }
+}
+
 /// A question's text on one line.
 fn one_line(text: &str) -> SharedString {
     text.split_whitespace().collect::<Vec<_>>().join(" ").into()
@@ -109,8 +120,9 @@ impl ChatView {
             let words = format!("{} {}", super::approval_question(approval.kind), approval.title);
             return Some(TileAsk {
                 words: one_line(&words),
-                choices: [ApprovalDecision::AllowOnce, ApprovalDecision::Deny]
-                    .into_iter()
+                choices: tile_answers(&approval.title)
+                    .iter()
+                    .copied()
                     .map(|decision| TileChoice::Approve { approval_id: id.clone(), decision })
                     .collect(),
             });
@@ -197,6 +209,13 @@ impl ChatView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tile_never_allows_what_it_cannot_show() {
+        assert_eq!(tile_answers("cargo test\n").len(), 2);
+        assert!(tile_answers("cargo test\ndel /s *").is_empty());
+        assert!(tile_answers(&format!("cargo test {}", "x".repeat(100))).is_empty());
+    }
     use bhippi_protocol::QuestionOption;
 
     fn question(options: usize, multi_select: bool) -> Question {

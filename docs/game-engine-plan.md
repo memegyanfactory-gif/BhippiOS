@@ -1704,6 +1704,7 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
 - [ ] Measure ceiling ripple and thin-wall leakage separately. Compare successive grid resolutions against a converged reference and check that filtering does not bleed through occluders.
 - [x] G3.38 follow-up — distinguish male and female human searches, support man and woman, enforce closed meshes and verify credits. Passed `built_in_humans_are_found_added_and_modelled_on` and `every_built_in_model_passes_the_asset_gate`. Both cages have 13,524 unique vertices, 13,518 quads and zero unmatched directed edges.
 - [ ] **G3.28** GameBench grows to 20 briefs; three providers.
+  ON HOLD (owner, 2026-12-25): "do not test games". No GameBench runs and no test games on any account until the owner asks for them.
   - [x] Preserve each brief's score before the next run and reject unknown brief IDs without overwriting results. Passed `gamebench_keeps_both_single_brief_results` and `--only invalid-brief` returned an error.
   - [x] Keep GameBench logs and root export builds outside project validation so a finished game can be tested again. Passed `exported_game_does_not_reenter_source_validation` and all six validator tests. Orchard on 2026-12-16 went from 60 with two unexpected_path failures to 100 with both tests passing on the same exported project. The Codex process stalled after export and was stopped, so this is a separate rescore, not an uninterrupted run.
   Built 2026-12-16: 20 briefs, half 2D and half 3D (`expanded_briefs` in `crates/bhippi-game/src/bench.rs`, test `g3_twenty_unique_briefs`); `cargo xtask gamebench --provider claude|codex|gemini` runs them. A probe on 2026-12-16 showed codex calling `game_status` successfully.
@@ -1741,6 +1742,42 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
   Evidence (2026-12-16): `reference_image` starts a sub-chat on a provider that can make pictures and has it save `docs/reference/<name>.png`, as one picture or a four-view turnaround; without such a provider it answers `no_image_provider`. Codex is the only maker. `a_reference_picture_is_asked_of_a_provider_that_makes_pictures` (with a stand-in for the provider); a picture made by the real Codex through it: [unverified].
 
 Exit gate: the agent models and textures 50 reference props with zero broken meshes on three providers; "make a landscape like this image" produces a terrain scene that QA level 3 improves and asks about each round; Alembic and .blend corpora open.
+
+**Large library (owner, 2026-12-25: "a very large library of 3D", detailed, sorted, labelled, realistic and 2D, for the user and for every AI)**
+
+Every item has a category path (`furniture/seating/chairs`), a style (`realistic`, `stylized`, `low_poly`, `flat2d`, `pixel`), tags, true size, triangles, licence and a picture that was looked at. Heavy files are never put in the program: they are downloaded when an item is added.
+
+- [x] **G3.40** Categories and styles on every item; `library_search` narrows by them and lists the categories.
+  Evidence (2026-12-25): `items_are_found_by_category_and_style` (508 items, all with a shelf and a style), `every_tool_suits_every_provider`.
+- [ ] **G3.41** Catalogue of Poly Haven's CC0 models up to 250,000 triangles: found by search with our categories, downloaded with source and licence when added from the panel or by `library_add`.
+  So far (2026-12-25): 476 models listed by `tools/library/polyhaven.py`; `a_catalogue_model_is_downloaded_when_added` passed against the real site for one armchair. Open: try each category, own pictures, the panel by hand.
+- [ ] **G3.42** Character kit from MakeHuman's CC0 data (its AGPL and GPL code is neither used nor copied): bodies, and the head's parts as separate labelled items (eyes, teeth, tongue, lashes, brows, hair cap and hairstyles, clothes base), face shapes set by name, all fitting each other.
+  So far (2026-12-25): crate `bhippi-character`, tool `character_make` (any piece alone with `pieces`), 16 ready people in the library (`a_ready_person_is_made_when_added`). Open: added and played in the app window; a small notch at the side of some collars.
+- [x] **G3.42a** Skin that looks real close up: cells, pores, blood and oil, folds, lines and spots by age, veins, palms, a shaven shadow; all painted by us (the checkout holds no photo skins).
+  Evidence (2026-12-25): painted in `bhippi-character/src/skin.rs`; close-ups of 16 people from 20 to 78 years and from porcelain to deep skin looked at (`library/people.json` pictures). `the_same_settings_make_the_same_person`.
+- [x] **G3.42b** Teeth, gums, tongue and the inside of the mouth that hold up with the mouth open.
+  Evidence (2026-12-25): `parts.rs`; mouths closed, talking, smiling and wide open looked at after three rounds of corrections.
+- [x] **G3.42c** Every character is rigged: MakeHuman's CC0 skeleton and weights (spine, arms, fingers, legs, toes, jaw, tongue, eyes, face), at most four bones a point, one skeleton shared by body, eyes, teeth, tongue, hair and clothes.
+  Evidence (2026-12-25): `a_person_reads_back_in_named_pieces_with_bones_face_keys_and_clips`, `a_piece_stands_alone_on_the_same_bones`, `a_rigged_glb_keeps_its_bones_shape_keys_and_clip`.
+- [x] **G3.42d** Face keys under the 52 ARKit names (brows, lids, gaze, cheeks, nose, jaw, lips, tongue), moving skin, lashes, brows, beard, teeth and tongue together.
+  Evidence (2026-12-25): `a_person_reads_back_in_named_pieces_with_bones_face_keys_and_clips`; smiles, blinks and mouth shapes looked at.
+- [x] **G3.42e** Clips made in code: idle, walk, run, wave, nod, talk, and `say`, which turns a written line into mouth shapes.
+  Evidence (2026-12-25): `a_person_reads_back_in_named_pieces_with_bones_face_keys_and_clips`; idle, walk, run, wave, talk and say looked at in steps.
+  Looked at for this, owner's links 2026-12-25: `human-muscle-rig` (code MIT, assets CC BY 4.0) is an anatomy model with another mesh, not used; `UniRig` (MIT) guesses skeletons for unknown models with an AI model run in Python, a candidate for G5.13, not needed where the skeleton is known.
+- [x] **G3.43** `engine_docs` topic on building characters: which pieces there are, how hair, face, eyes and clothes are made and kept apart, and the check for each step. The same text for every provider.
+  Evidence (2026-12-25): topics `characters` and `character-shapes`, tool `character_make`; `the_guide_names_everything_that_can_be_asked_for`, `mistakes_come_back_with_what_was_meant`, `a_second_call_changes_only_what_it_names`.
+- [ ] **G3.47** Better humans (owner, 2026-12-25, after `TREE-Ind/MetahumanMaker`). Looked at: its code is MIT, but it works inside Blender and Unreal on Epic's MetaHuman files, which keep Epic's terms and are not in it. So we take its way of working, not its characters. Seen in our own close-ups: chalky skin, flat bright eyes, a white line of teeth between closed lips, thick strands of hair, faces much alike.
+- [ ] **G3.47a** Skin that lets light through (soft red at shadow edges, ears and nose), with pores and oil that hold up in a close-up, in the game view and the viewer.
+- [ ] **G3.47b** Eyes: a clear wet cornea over a sunken iris, darker rim, soft whites with veins, shadow from the lid, a wet line at the lid. Natural colours.
+- [x] **G3.47c** Lips that close: no teeth seen in the resting face; fuller shape and colour of lips. `lips.rs`; test `the_lips_of_every_face_meet` (eight faces); 16 library people looked at close up 2026-12-25, no teeth at rest.
+- [ ] **G3.47d** Hair in fine strands with a soft hairline and baby hair, shine along the strand, lighter versions for far away.
+- [ ] **G3.47e** Wrinkles that come with the expression (brow, eyes, smile), and correcting shapes for blink, squint, jaw and bent joints.
+- [ ] **G3.47f** Faces that differ: whole-face presets of our own by age and build, small unevenness left to right, and a check that library people are not alike.
+- [x] **G3.47g** The AI checks its own person: `character_make` gives front, side and three-quarter views, a set of test expressions, and named faults with the setting that mends each (hair through skin, teeth showing, lids not closing, clothes through body). The same for every provider. `character_make` views `face`, `three-quarter`, `side`, `expressions` and `faults` in its answer; tests `a_second_call_changes_only_what_it_names`, `mistakes_come_back_with_what_was_meant`, `the_guide_names_everything_that_can_be_asked_for`. Plain MCP, so the same for every provider; not yet tried in a live chat of each.
+- [ ] **G3.47h** A person from a photo the user gives: measure the face, set our own shapes to match, compare again, and say what does not match. Only on this PC.
+- [ ] **G3.44** Review page of the whole library with a box for the owner's notes (`tools/library/page.py`); the notes are worked through.
+- [ ] **G3.45** Own detailed sets, made with our tools, in batches: nature, furniture, buildings, tools, electronics, street, and 2D sets. Each picture is looked at; each model passes the asset gate.
+- [ ] **G3.46** Library panel: browse by category and style, with a mark on items that download and visible progress.
 
 ### 17.5 G4 — Editing in the viewport
 
@@ -1825,8 +1862,8 @@ Added 2026-12-17 at the owner's request: the editor should feel like Maya, look 
   Evidence (2026-12-21, Windows): smoke `pane-game-views`: `docs/screenshots/g4-15-four-views.png` (top, perspective, front, side; the shading buttons in the top bar), looked at; `views::tests::one_view_or_four_are_sent`. Space over a view and each shading were not tried by hand [unverified].
 - [x] **G4.16 Maya keys and manipulators.** Q W E R, F A, 4 to 8, X V C J held, G, + and -, Alt with the mouse buttons, marquee with Shift and Ctrl. Move, rotate and scale look as in Maya, light up and turn yellow in use.
   Evidence (2026-12-21): `views::tests::modifiers_select_as_in_maya`, `arrows_walk_to_parent_child_and_siblings`, `gizmo::tests::a_world_drag_becomes_the_objects_own_change`, `the_grid_takes_only_the_axes_that_move`; the manipulator in `docs/screenshots/g4-19-model-editor.png`. The whole key list was not pressed by hand [unverified].
-- [ ] **G4.17 Drag objects directly.** An object follows the pointer along what the view shows, onto the grid, a vertex or a surface when asked. One undo step; Esc puts it back.
-  Status 2026-12-21: not ticked. No test of its own was found and it was not tried by hand [unverified].
+- [x] **G4.17 Drag objects directly.** An object follows the pointer along what the view shows, onto the grid, a vertex or a surface when asked. One undo step; Esc puts it back.
+  Evidence (2026-12-25, Windows): `bhippi-player` `tests/editor.rs` drives the real player: `a_drag_follows_the_pointer_and_is_one_step` (moving, cancelling, one step), `a_drag_in_perspective_keeps_the_point_under_the_pointer`, `parented_and_several_objects_move_together`, `a_drag_snaps_to_the_grid_a_surface_and_a_vertex`; all passed in the v0.1.42 release run. The note of 2026-12-21 that no test existed was wrong.
 - [x] **G4.18 Marking menus.** Shift and the right button create or edit, Ctrl selects, a right tap acts on the object, held Space chooses views. The places round the pointer stay the same.
   Evidence (2026-12-21, Windows): smoke `pane-game-menu-object`: `docs/screenshots/g4-18-marking-menu.png` (eight places round the pointer, the long list below), looked at; `marking::tests::strokes_name_the_eight_places`, `empty_space_only_chooses_during_a_stroke`, `the_menu_stays_inside`, `a_long_list_stands_beside_the_ring_or_scrolls`, `views::tests::the_create_menu_lies_as_in_maya`.
 - [ ] **G4.18a Selection and modes (owner, 2026-12-18).** Include the latest local engine improvements in 0.1.36. Check the marking menu on selected objects, fix targeting and shortcut conflicts, and provide a reversible Tab switch between Object and Edit with visible mode feedback. Verify selection, unsupported objects, edits and return to scene.
@@ -1835,6 +1872,10 @@ Added 2026-12-17 at the owner's request: the editor should feel like Maya, look 
   Status 2026-12-21: not ticked. Looked at: `docs/screenshots/g4-19-model-editor.png` (smoke `model-block`: manipulator, shading buttons, Edit Mode pill, tool bar). Tests `stage::tests::tab_restores_each_component_and_preserves_maya_keys`, `the_manipulator_sees_what_the_picture_shows`, `acts::tests::every_studio_tool_runs`. Rectangle selection through the model and turning only with Alt were not tried by hand [unverified].
 - [ ] **G4.20 The viewport on the phone.** Phone mode shows the Game pane's picture live and can look around, play and stop.
   Status 2026-12-21: not ticked. The PC side is tested (`bhippi-phone` `tests::the_viewport_is_watched_and_played_only_with_leave`, `viewport::tests::pictures_never_queue_and_the_same_one_is_not_sent_twice`, `messages_become_inputs_within_bounds`); no real phone was used [unverified].
+
+- [ ] **G4.28 Every provider can build games (owner, 2026-12-25).** The engine's tools work for every provider's agent, not only Claude's: plain schemas any model reads, time limits that let long tools finish, the rules reach each agent, and errors say the fix in text. No test games are made for this (owner, 2026-12-25): it is checked with automatic tests.
+  - [ ] Schemas and time limits: `every_tool_suits_every_provider`, `every_component_is_an_object` (bhippi-game), and Codex's limit per tool call raised from its own 60 s (bhippi-adapters `codex/map.rs`).
+  - [ ] The tools, rules and long calls through Codex's and the ACP agents' own message formats, with the stand-in agents (no account used).
 
 Added 2026-12-18 at the owner's request: the model editor must have the modelling tools people expect from Maya and Blender, not only what the kernel happens to offer. Each tool is a command (so agents and `model_run` get it too), an icon button with a tooltip in the matching marking menu and side panel, one undo step, and a known-answer test plus a random-soundness test in `bhippi-geom`.
 
@@ -2410,3 +2451,6 @@ Owner-requested addition to G4. Preserve existing projects, shortcuts, 2D templa
 - [x] Verified in the running pane-game-daylight smoke window with two wheel notches each way and a right drag from (958,430) to (1040,498). The smoke report recorded zero failures. Flight speed 18 m/s and Shift 54 m/s are code settings, not manual keyboard measurements. Speed up navigation in empty space. Increase fly, pan, turn and wheel sensitivity, add hold-Shift boost and draw once for queued navigation while preserving following edits. Match the new default in fresh Daylight previews.
 
 | 2026-12-18 | Owner requested G4.18a for 0.1.36, including the latest engine changes and quick model editing. |
+| 2026-12-25 | Owner: every provider must be able to use the engine (G4.28 added), and no test games: G3.28 is on hold and G4.28 is checked with automatic tests only. |
+| 2026-12-25 | Large library and character kit added (G3.40 to G3.46), before the rest of G4. | owner in chat |
+| 2026-12-25 | Better humans added (G3.47a to h), before the rest of the library and G4. Cut-out pictures (glTF MASK) and soft light through surfaces came with them. | owner in chat ("do it") |

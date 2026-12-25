@@ -49,6 +49,12 @@ pub struct Material {
     pub transmission: f32,
     /// Index of refraction (glTF's KHR_materials_ior).
     pub ior: f32,
+    /// How far each colour of light bleeds through, 0–1, as in skin (glTF's
+    /// KHR_materials_diffuse_transmission).
+    pub soft: [f32; 3],
+    /// Where the picture's alpha is below this there is nothing (glTF's
+    /// MASK); 0 when it is not cut out.
+    pub cutoff: f32,
 }
 
 impl Material {
@@ -80,6 +86,8 @@ impl Default for Material {
             emissive_texture: None,
             transmission: 0.0,
             ior: 1.5,
+            soft: [0.0; 3],
+            cutoff: 0.0,
         }
     }
 }

@@ -20,7 +20,7 @@ use std::process::Command;
 use bhippi_installer::install::{self, APP_NAME, Layout, REG_NAME};
 use bhippi_installer::payload;
 use bhippi_installer::running::{self, Closing, WindowsProcesses};
-use bhippi_installer::system::{WindowsSystem, ask, error, retry};
+use bhippi_installer::system::{Ask, WindowsSystem, ask, error, retry};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -117,13 +117,13 @@ fn run_install(args: &Args) -> i32 {
                 "Install {APP_NAME} {VERSION} for you?\n\nFolder: {}\n\nNo administrator rights are needed.",
                 install_dir.display()
             ),
-            true,
+            Ask::Question,
         );
         if !go {
             return 2;
         }
         args.autostart.unwrap_or_else(|| {
-            ask("Bhippi OS Setup", "Start Bhippi OS when you sign in to Windows?", true)
+            ask("Bhippi OS Setup", "Start Bhippi OS when you sign in to Windows?", Ask::Question)
         })
     };
     let layout = Layout {
@@ -147,7 +147,7 @@ fn run_install(args: &Args) -> i32 {
     let launch = if args.silent {
         args.launch
     } else {
-        ask("Bhippi OS Setup", "Bhippi OS is installed. Open it now?", true)
+        ask("Bhippi OS Setup", "Bhippi OS is installed. Open it now?", Ask::Question)
     };
     if launch {
         let _ = Command::new(layout.exe()).current_dir(&layout.install_dir).spawn();
@@ -219,18 +219,28 @@ fn run_uninstall(args: &Args) -> i32 {
     let remove_data = if args.silent {
         args.remove_data.unwrap_or(false)
     } else {
-        if !ask("Uninstall Bhippi OS", "Remove Bhippi OS from this PC?", true) {
+        if !ask("Uninstall Bhippi OS", "Remove Bhippi OS from this PC?", Ask::Question) {
             return 2;
         }
         args.remove_data.unwrap_or_else(|| {
-            let data = install::data_dir().map(|d| d.display().to_string()).unwrap_or_default();
+            let dir = install::data_dir().unwrap_or_default();
+            let data = dir.display();
+            let kept = install::kept_worktrees(&dir)
+                .map(|w| {
+                    format!(
+                        "The folders your chats worked in are kept, as they may hold work that \
+                         was never committed:\n{}\n\n",
+                        w.display()
+                    )
+                })
+                .unwrap_or_default();
             ask(
                 "Uninstall Bhippi OS",
                 &format!(
-                    "Also delete your chats and settings?\n\n{data}\n\nChoose No to keep them for a later install. \
+                    "Also delete your chats and settings?\n\n{data}\n\n{kept}Choose No to keep them for a later install. \
                      Your update token stays in Windows Credential Manager (entry \"BhippiOS\")."
                 ),
-                true,
+                Ask::Careful,
             )
         })
     };
@@ -247,7 +257,7 @@ fn run_uninstall(args: &Args) -> i32 {
         Ok(()) => {
             log("uninstalled");
             if !args.silent {
-                ask("Uninstall Bhippi OS", "Bhippi OS was removed.", false);
+                ask("Uninstall Bhippi OS", "Bhippi OS was removed.", Ask::Notice);
             }
             0
         }

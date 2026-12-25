@@ -154,3 +154,43 @@ fn unsafe_payload_paths_are_refused() {
     assert!(extract(evil, &root.path().join("app")).is_err());
     assert!(!root.path().join("escaped.txt").exists());
 }
+
+#[test]
+fn removing_the_data_keeps_the_folders_chats_worked_in() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("BhippiOS");
+    let work = data.join("worktrees").join("game-1a2b").join("mercury");
+    fs::create_dir_all(&work).unwrap();
+    fs::create_dir_all(data.join("checkpoints")).unwrap();
+    fs::write(data.join("bhippi.db"), b"chats").unwrap();
+    // Only empty folders: nothing to keep.
+    assert_eq!(kept_worktrees(&data), None);
+    fs::write(work.join("main.rs"), b"never committed").unwrap();
+    assert_eq!(kept_worktrees(&data), Some(data.join("worktrees")));
+
+    uninstall(&root.path().join("app"), "BhippiOS-Test", &FakeSystem::default(), Some(&data))
+        .unwrap();
+    assert_eq!(fs::read(work.join("main.rs")).unwrap(), b"never committed");
+    assert!(!data.join("bhippi.db").exists());
+    assert!(!data.join("checkpoints").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn data_that_cannot_be_deleted_is_reported_and_the_rest_goes() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("BhippiOS");
+    fs::create_dir_all(&data).unwrap();
+    for name in ["a.txt", "bhippi.db", "z.txt"] {
+        fs::write(data.join(name), b"x").unwrap();
+    }
+    let held =
+        fs::OpenOptions::new().read(true).share_mode(0).open(data.join("bhippi.db")).unwrap();
+    assert!(remove_data(&data).is_err());
+    assert!(!data.join("a.txt").exists() && !data.join("z.txt").exists());
+    assert!(data.join("bhippi.db").exists());
+    drop(held);
+    remove_data(&data).unwrap();
+    assert!(!data.exists());
+}

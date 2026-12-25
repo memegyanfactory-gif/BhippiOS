@@ -6,8 +6,8 @@
 use bhippi_protocol::PermissionMode;
 use gpui::{
     AnyElement, App, Context, Corner, Div, Focusable, FontWeight, Hsla, KeyBinding, KeyDownEvent,
-    MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored, deferred, div,
-    hsla, point, prelude::*, px, svg,
+    MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored, div, hsla,
+    point, prelude::*, px, svg,
 };
 
 use super::{ChatView, ChatViewEvent};
@@ -422,7 +422,7 @@ impl ChatView {
                 .w(px(0.))
                 .h(px(0.))
                 .child(
-                    deferred(
+                    crate::layer(
                         anchored()
                             .anchor(if left { Corner::BottomLeft } else { Corner::BottomRight })
                             .offset(point(px(0.), px(-8.)))

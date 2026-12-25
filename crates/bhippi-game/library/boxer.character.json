@@ -1,0 +1,20 @@
+{
+  "gender": "male",
+  "age": 26,
+  "features": [
+   1,
+   0,
+   0
+  ],
+  "skin": "brown",
+  "face": 9,
+  "hair": "buzz",
+  "hair_color": "black",
+  "muscle": 1.0,
+  "weight": 0.6,
+  "height_m": 1.86,
+  "clothes": [
+   "shorts #a8262b",
+   "shoes #e8e6e1"
+  ]
+}

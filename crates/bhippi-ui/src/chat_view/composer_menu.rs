@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use bhippi_protocol::{AgentCommand, BhippiCommand};
 use gpui::{
-    AnyElement, Context, Corner, FontWeight, ScrollHandle, SharedString, Window, anchored,
-    deferred, div, point, prelude::*, px,
+    AnyElement, Context, Corner, FontWeight, ScrollHandle, SharedString, Window, anchored, div,
+    point, prelude::*, px,
 };
 
 use super::{ChatRequest, ChatView, ChatViewEvent};
@@ -636,7 +636,7 @@ impl ChatView {
                 .left_0()
                 .size_0()
                 .child(
-                    deferred(
+                    crate::layer(
                         anchored()
                             .anchor(Corner::BottomLeft)
                             .offset(point(px(0.), px(-6.)))

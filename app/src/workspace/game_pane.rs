@@ -1218,6 +1218,26 @@ impl GamePane {
     }
 
     /// The smoke run (`pane-game-*` keys).
+    fn facts(&self, cx: &gpui::App) -> serde_json::Value {
+        let studio = self.studio.as_ref().map(|s| s.read(cx).smoke_facts());
+        serde_json::json!({
+            "picture": self.frame.is_some() && self.run != Run::Starting,
+            "run": format!("{:?}", self.run),
+            "game": self.game_root(),
+            "blank": self.is_blank(),
+            "tool": format!("{:?}", self.tools.tool),
+            "selected": self.tools.selected.map(|g| serde_json::json!({
+                "id": g.id, "world": g.world, "transform": g.transform,
+            })),
+            "others": self.tools.others,
+            "dragging": self.dragging(),
+            "error": self.tools.error.as_ref().map(ToString::to_string),
+            "content": self.content.as_ref().map(|c| c.read(cx).smoke_facts()),
+            "studio_ready": studio.as_ref().is_some_and(|s| s["ready"] == true),
+            "studio": studio,
+        })
+    }
+
     pub fn demo(&mut self, what: &str, cx: &mut Context<Self>) {
         match what {
             "model-block" | "paint-clay" => {
@@ -2843,6 +2863,11 @@ impl super::Workspace {
     }
 
     /// The smoke run (`pane-game-*`): see [`GamePane::demo`].
+    /// What the Game pane holds, for the smoke run's scripted hands.
+    pub fn smoke_game_facts(&self, cx: &gpui::App) -> serde_json::Value {
+        self.game.as_ref().map(|g| g.read(cx).facts(cx)).unwrap_or_default()
+    }
+
     pub fn demo_game(&mut self, what: &str, cx: &mut Context<Self>) {
         let pane = self.game_pane(cx);
         pane.update(cx, |pane, cx| pane.demo(what, cx));

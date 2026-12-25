@@ -11,9 +11,9 @@ use crate::model::{
 };
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-2-blend-shapes-2026-12-10";
+pub const FORMAT_TAG: &str = "bhmd-3-soft-light-2026-12-25";
 
 type M4 = [[f32; 4]; 4];
 
@@ -226,6 +226,8 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.opt(mat.emissive_texture);
         w.f32(mat.transmission);
         w.f32(mat.ior);
+        w.floats(&[mat.soft]);
+        w.f32(mat.cutoff);
     }
     w.len(m.textures.len());
     for t in &m.textures {
@@ -402,6 +404,8 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             emissive_texture: r.opt()?,
             transmission: r.f32()?,
             ior: r.f32()?,
+            soft: *r.floats::<3>()?.first().ok_or_else(bad)?,
+            cutoff: r.f32()?,
         });
     }
     let textures = r.len(16)?;

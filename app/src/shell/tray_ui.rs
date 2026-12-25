@@ -4,9 +4,9 @@
 
 use gpui::{Context, Window};
 
-use super::Shell;
 use super::palette::PaletteAction;
 use super::settings::Section;
+use super::{QuitTo, Shell};
 use crate::tray::{self, TrayEvent};
 
 impl Shell {
@@ -88,7 +88,7 @@ impl Shell {
                 self.bring_back(window);
                 self.open_settings(Section::General, cx);
             }
-            TrayEvent::Quit => cx.quit(),
+            TrayEvent::Quit => self.request_quit(QuitTo::Close, window, cx),
             TrayEvent::Hidden => self.hidden_to_tray(),
             TrayEvent::Failed => {
                 // Nothing may stay hidden without an icon to bring it back.

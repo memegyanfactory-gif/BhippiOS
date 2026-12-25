@@ -31,6 +31,11 @@ pub struct GlbAsset {
     pub indices: Vec<u32>,
     /// Without maps the mesh is plain grey.
     pub maps: Option<GlbMaps>,
+    /// How far each colour of light bleeds through, 0–1; skin is soft.
+    pub soft: [f32; 3],
+    /// The colour's alpha cuts it out, as with leaves and hair; seen from
+    /// both sides.
+    pub cut_out: bool,
 }
 
 /// The binary part, with its views.
@@ -207,6 +212,19 @@ pub fn write_bound(asset: &GlbAsset, skin: &Binding) -> Result<Vec<u8>, String> 
         root["samplers"] = json!([{ "magFilter": 9729, "minFilter": 9987 }]);
         root["images"] = json!(images);
     }
+    let most = asset.soft.iter().fold(0.0f32, |m, v| m.max(*v));
+    if most > 0.0 {
+        material["extensions"] = json!({ "KHR_materials_diffuse_transmission": {
+            "diffuseTransmissionFactor": most,
+            "diffuseTransmissionColorFactor": asset.soft.map(|v| v / most),
+        } });
+        root["extensionsUsed"] = json!(["KHR_materials_diffuse_transmission"]);
+    }
+    if asset.cut_out {
+        material["alphaMode"] = json!("MASK");
+        material["alphaCutoff"] = json!(0.5);
+        material["doubleSided"] = json!(true);
+    }
     root["materials"] = json!([material]);
     root["meshes"] = json!([{ "name": asset.name, "primitives": [{
         "attributes": attributes, "indices": index_accessor, "material": 0,
@@ -242,9 +260,305 @@ pub fn write_bound(asset: &GlbAsset, skin: &Binding) -> Result<Vec<u8>, String> 
     root["bufferViews"] = json!(bin.views);
     root["buffers"] = json!([{ "byteLength": bin.bytes.len() }]);
 
+    pack(&root, &bin.bytes)
+}
+
+/// A shape key as only the points it moves: index, offset, normal's offset.
+#[derive(Clone, Default)]
+pub struct Shape {
+    pub name: String,
+    pub weight: f32,
+    pub moves: Vec<(u32, [f32; 3], [f32; 3])>,
+}
+
+/// One piece of a thing in several, held by the thing's skeleton.
+#[derive(Clone, Default)]
+pub struct Part {
+    pub asset: GlbAsset,
+    pub joints: Vec<[u16; 4]>,
+    pub weights: Vec<[f32; 4]>,
+    pub shapes: Vec<Shape>,
+}
+
+/// A clip: turns of bones, places of the first bone and strengths of shape
+/// keys (on every piece that has them), each once per time.
+#[derive(Clone, Default)]
+pub struct Motion {
+    pub name: String,
+    pub times: Vec<f32>,
+    pub turns: Vec<(usize, Vec<[f32; 4]>)>,
+    pub root: Vec<[f32; 3]>,
+    pub shapes: Vec<(String, Vec<f32>)>,
+}
+
+/// Several assets in one file: a node, a mesh and a material each, under
+/// one named node, so that a program shows them as parts of one thing.
+pub fn write_parts(name: &str, parts: &[GlbAsset]) -> Result<Vec<u8>, String> {
+    let parts: Vec<Part> =
+        parts.iter().map(|a| Part { asset: a.clone(), ..Part::default() }).collect();
+    write_rigged(name, &parts, &[], &[])
+}
+
+/// The same on one skeleton (name, parent, head), with clips.
+pub fn write_rigged(
+    name: &str,
+    parts: &[Part],
+    bones: &[(String, Option<usize>, [f32; 3])],
+    clips: &[Motion],
+) -> Result<Vec<u8>, String> {
+    const LISTS: [&str; 7] =
+        ["accessors", "bufferViews", "meshes", "materials", "textures", "images", "nodes"];
+    const ACCESSORS: usize = 0;
+    const VIEWS: usize = 1;
+    const NODES: usize = 6;
+    if parts.is_empty() {
+        return Err("there are no parts".into());
+    }
+    let mut root = json!({
+        "asset": { "version": "2.0", "generator": "Bhippi OS" }, "scene": 0,
+        "samplers": [{ "magFilter": 9729, "minFilter": 9987 }],
+    });
+    let mut lists: [Vec<serde_json::Value>; 7] = Default::default();
+    let mut data: Vec<u8> = Vec::new();
+    let mut skeleton = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let bound = !part.joints.is_empty();
+        let one = write_bound(
+            &part.asset,
+            &Binding {
+                bones: if bound { bones.to_vec() } else { Vec::new() },
+                joints: part.joints.clone(),
+                weights: part.weights.clone(),
+                morphs: Vec::new(),
+            },
+        )?;
+        // Our own file: a header of 12 bytes, then the text and the data.
+        let size = |at: usize| {
+            one[at..at + 4].iter().rev().fold(0usize, |n, b| (n << 8) | usize::from(*b))
+        };
+        let end = 20 + size(12);
+        let mut doc: serde_json::Value =
+            serde_json::from_slice(&one[20..end]).map_err(|e| e.to_string())?;
+        if let Some(used) = doc.get("extensionsUsed") {
+            root["extensionsUsed"] = used.clone();
+        }
+        let [accessors, views, _, materials, textures, images, _]: [usize; 7] =
+            std::array::from_fn(|i| lists[i].len());
+        let move_by = |v: &mut serde_json::Value, by: usize| {
+            if let Some(n) = v.as_u64() {
+                *v = json!(n as usize + by);
+            }
+        };
+        if bound && skeleton.is_empty() {
+            let mut skin = doc["skins"][0].take();
+            move_by(&mut skin["inverseBindMatrices"], accessors);
+            root["skins"] = json!([skin]);
+            skeleton = doc["nodes"].as_array().map_or(Vec::new(), |n| n[1..].to_vec());
+        }
+        for (kind, list) in LISTS.iter().zip(&mut lists) {
+            for mut v in doc[kind].as_array_mut().map(std::mem::take).unwrap_or_default() {
+                match *kind {
+                    "accessors" | "images" => move_by(&mut v["bufferView"], views),
+                    "bufferViews" => move_by(&mut v["byteOffset"], data.len()),
+                    "textures" => move_by(&mut v["source"], images),
+                    "nodes" => {
+                        // The bones come once, after every piece.
+                        if v.get("mesh").is_none() {
+                            continue;
+                        }
+                        v["mesh"] = json!(index);
+                    }
+                    "meshes" => {
+                        let p = &mut v["primitives"][0];
+                        move_by(&mut p["indices"], accessors);
+                        move_by(&mut p["material"], materials);
+                        for a in p["attributes"].as_object_mut().into_iter().flatten() {
+                            move_by(a.1, accessors);
+                        }
+                    }
+                    _ => {
+                        let pbr = "pbrMetallicRoughness";
+                        for slot in ["baseColorTexture", "metallicRoughnessTexture"] {
+                            if v[pbr].get(slot).is_some() {
+                                move_by(&mut v[pbr][slot]["index"], textures);
+                            }
+                        }
+                        for slot in ["occlusionTexture", "normalTexture", "emissiveTexture"] {
+                            if v.get(slot).is_some() {
+                                move_by(&mut v[slot]["index"], textures);
+                            }
+                        }
+                    }
+                }
+                list.push(v);
+            }
+        }
+        data.extend_from_slice(&one[end + 8..]);
+        if !part.shapes.is_empty() {
+            let targets = shape_keys(part, &mut lists, &mut data)?;
+            let mesh = &mut lists[2][index];
+            mesh["primitives"][0]["targets"] = json!(targets);
+            mesh["weights"] = part.shapes.iter().map(|s| s.weight).collect();
+            let names: Vec<&str> = part.shapes.iter().map(|s| s.name.as_str()).collect();
+            mesh["extras"] = json!({ "targetNames": names });
+        }
+    }
+    let first = parts.len();
+    let mut tops: Vec<usize> = (0..first).collect();
+    for (i, mut node) in skeleton.into_iter().enumerate() {
+        for child in node["children"].as_array_mut().into_iter().flatten() {
+            *child = json!(child.as_u64().unwrap_or(1) as usize - 1 + first);
+        }
+        if bones[i].1.is_none() {
+            tops.push(first + i);
+        }
+        lists[NODES].push(node);
+    }
+    if root.get("skins").is_some() {
+        root["skins"][0]["joints"] = (first..first + bones.len()).collect();
+    }
+    let top = lists[NODES].len();
+    lists[NODES].push(json!({ "name": name, "children": tops }));
+    root["scenes"] = json!([{ "nodes": [top] }]);
+
+    let mut animations = Vec::new();
+    for clip in clips {
+        let n = clip.times.len();
+        let mut add = |values: &[f32], kind: &str, wide: usize| -> Result<usize, String> {
+            if values.len() != n * wide || values.iter().any(|v| !v.is_finite()) {
+                return Err(format!("clip `{}` has a damaged track", clip.name));
+            }
+            lists[VIEWS].push(json!({
+                "buffer": 0, "byteOffset": data.len(), "byteLength": values.len() * 4,
+            }));
+            data.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+            let mut accessor = json!({
+                "bufferView": lists[VIEWS].len() - 1, "componentType": 5126,
+                "count": if kind == "SCALAR" { values.len() } else { n }, "type": kind,
+            });
+            if wide == 1 && kind == "SCALAR" {
+                accessor["min"] = json!([values.iter().copied().fold(f32::MAX, f32::min)]);
+                accessor["max"] = json!([values.iter().copied().fold(f32::MIN, f32::max)]);
+            }
+            lists[ACCESSORS].push(accessor);
+            Ok(lists[ACCESSORS].len() - 1)
+        };
+        let times = add(&clip.times, "SCALAR", 1)?;
+        let (mut samplers, mut channels) = (Vec::new(), Vec::new());
+        let mut track = |output: usize, node: usize, path: &str| {
+            channels.push(json!({
+                "sampler": samplers.len(), "target": { "node": node, "path": path },
+            }));
+            samplers.push(json!({ "input": times, "output": output, "interpolation": "LINEAR" }));
+        };
+        for (bone, turns) in clip.turns.iter().filter(|t| t.0 < bones.len()) {
+            let mut turns = turns.clone();
+            // The short way round between keys.
+            for i in 1..turns.len() {
+                let with: f32 = (0..4).map(|k| turns[i][k] * turns[i - 1][k]).sum();
+                if with < 0.0 {
+                    turns[i] = turns[i].map(|v| -v);
+                }
+            }
+            track(add(turns.as_flattened(), "VEC4", 4)?, first + bone, "rotation");
+        }
+        if !clip.root.is_empty() && !bones.is_empty() {
+            track(add(clip.root.as_flattened(), "VEC3", 3)?, first, "translation");
+        }
+        for (i, part) in parts.iter().enumerate() {
+            let own: Vec<_> = part
+                .shapes
+                .iter()
+                .map(|s| clip.shapes.iter().find(|k| k.0 == s.name).map(|k| &k.1))
+                .collect();
+            if own.iter().all(Option::is_none) {
+                continue;
+            }
+            // A key the clip leaves alone keeps its rest strength.
+            let values: Vec<f32> = (0..n)
+                .flat_map(|t| {
+                    let at = own.iter().zip(&part.shapes);
+                    at.map(move |(o, s)| o.map_or(s.weight, |v| v.get(t).copied().unwrap_or(0.0)))
+                })
+                .collect();
+            track(add(&values, "SCALAR", own.len())?, i, "weights");
+        }
+        animations.push(json!({
+            "name": clip.name, "samplers": samplers, "channels": channels,
+        }));
+    }
+    if !animations.is_empty() {
+        root["animations"] = json!(animations);
+    }
+    for (kind, list) in LISTS.iter().zip(lists).filter(|(_, l)| !l.is_empty()) {
+        root[*kind] = json!(list);
+    }
+    root["buffers"] = json!([{ "byteLength": data.len() }]);
+    pack(&root, &data)
+}
+
+/// Writes a part's shape keys sparsely; answers the mesh's `targets`.
+fn shape_keys(
+    part: &Part,
+    lists: &mut [Vec<serde_json::Value>; 7],
+    data: &mut Vec<u8>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let n = part.asset.positions.len();
+    let [accessors, views, ..] = lists;
+    let mut targets = Vec::new();
+    for shape in &part.shapes {
+        let moves = &shape.moves;
+        let rising = moves.windows(2).all(|w| w[0].0 < w[1].0);
+        let fits = moves.last().is_some_and(|m| (m.0 as usize) < n);
+        if !rising || !fits || !shape.weight.is_finite() {
+            return Err(format!("shape key `{}` does not fit its mesh", shape.name));
+        }
+        let mut view = |bytes: Vec<u8>| {
+            views.push(json!({
+                "buffer": 0, "byteOffset": data.len(), "byteLength": bytes.len(),
+            }));
+            data.extend(bytes);
+            views.len() - 1
+        };
+        let ids = view(moves.iter().flat_map(|m| m.0.to_le_bytes()).collect());
+        let mut target = json!({});
+        let normals = moves.iter().any(|m| m.2 != [0.0; 3]);
+        for (what, on) in [("POSITION", true), ("NORMAL", normals)] {
+            if !on {
+                continue;
+            }
+            let of = |m: &(u32, [f32; 3], [f32; 3])| if what == "POSITION" { m.1 } else { m.2 };
+            if moves.iter().flat_map(of).any(|v| !v.is_finite()) {
+                return Err(format!("shape key `{}` is damaged", shape.name));
+            }
+            let bytes = moves.iter().flat_map(of).flat_map(f32::to_le_bytes).collect();
+            let values = view(bytes);
+            let (mut lo, mut hi) = ([0.0f32; 3], [0.0f32; 3]);
+            for m in moves {
+                for k in 0..3 {
+                    (lo[k], hi[k]) = (lo[k].min(of(m)[k]), hi[k].max(of(m)[k]));
+                }
+            }
+            accessors.push(json!({
+                "componentType": 5126, "count": n, "type": "VEC3", "min": lo, "max": hi,
+                "sparse": {
+                    "count": moves.len(),
+                    "indices": { "bufferView": ids, "componentType": 5125 },
+                    "values": { "bufferView": values },
+                },
+            }));
+            target[what] = json!(accessors.len() - 1);
+        }
+        targets.push(target);
+    }
+    Ok(targets)
+}
+
+/// The two halves as one `.glb`.
+fn pack(root: &serde_json::Value, data: &[u8]) -> Result<Vec<u8>, String> {
     let mut text = root.to_string().into_bytes();
     text.resize(text.len().next_multiple_of(4), b' ');
-    let total = 12 + 8 + text.len() + 8 + bin.bytes.len();
+    let total = 12 + 8 + text.len() + 8 + data.len();
     let size = |n: usize| u32::try_from(n).map_err(|_| "the asset is over 4 GB".to_string());
     let mut out = Vec::with_capacity(total);
     out.extend(b"glTF");
@@ -253,9 +567,9 @@ pub fn write_bound(asset: &GlbAsset, skin: &Binding) -> Result<Vec<u8>, String> 
     out.extend(size(text.len())?.to_le_bytes());
     out.extend(b"JSON");
     out.extend(text);
-    out.extend(size(bin.bytes.len())?.to_le_bytes());
+    out.extend(size(data.len())?.to_le_bytes());
     out.extend(b"BIN\0");
-    out.extend(bin.bytes);
+    out.extend(data);
     Ok(out)
 }
 
@@ -285,7 +599,76 @@ mod tests {
                 emissive: Some(png([0, 10, 0, 255])),
                 transparent: false,
             }),
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn soft_light_and_cut_outs_read_back() {
+        let plain = square();
+        let soft = GlbAsset { soft: [0.45, 0.17, 0.1], cut_out: true, ..square() };
+        for (asset, name) in [(plain, "plain"), (soft, "soft")] {
+            let file = format!("bhippi-glb-{name}-{}.glb", std::process::id());
+            let path = std::env::temp_dir().join(file);
+            std::fs::write(&path, write(&asset).unwrap()).unwrap();
+            let model = crate::read(&path).unwrap();
+            let _ = std::fs::remove_file(&path);
+            assert!(model.warnings.is_empty(), "{:?}", model.warnings);
+            let m = &model.materials[0];
+            for k in 0..3 {
+                assert!((m.soft[k] - asset.soft[k]).abs() < 1e-4, "{name}: {:?}", m.soft);
+            }
+            assert_eq!(m.cutoff > 0.0, asset.cut_out, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_rigged_glb_keeps_its_bones_shape_keys_and_clip() {
+        let shape = Shape {
+            name: "lift".into(),
+            weight: 0.25,
+            moves: vec![(2, [0., 0.5, 0.], [0., 0., 0.])],
+        };
+        let part = Part {
+            asset: square(),
+            joints: vec![[0, 1, 0, 0]; 4],
+            weights: vec![[0.25, 0.75, 0., 0.]; 4],
+            shapes: vec![shape],
+        };
+        let bones = [("hip".into(), None, [0., 1., 0.]), ("knee".into(), Some(0), [0., 0.5, 0.])];
+        let turn = std::f32::consts::FRAC_1_SQRT_2;
+        let clip = Motion {
+            name: "bend".into(),
+            times: vec![0., 1.],
+            turns: vec![(1, vec![[0., 0., 0., 1.], [turn, 0., 0., turn]])],
+            root: vec![[0., 1., 0.], [0., 1.2, 0.]],
+            shapes: vec![("lift".into(), vec![0., 1.])],
+        };
+        let bytes = write_rigged("leg", &[part.clone(), part], &bones, &[clip]).unwrap();
+        let path = std::env::temp_dir().join(format!("bhippi-rig-{}.glb", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let model = crate::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(model.warnings.is_empty(), "{:?}", model.warnings);
+        assert_eq!(model.meshes.len(), 2);
+        let names: Vec<_> = model.bones.iter().filter(|b| b.joint).map(|b| &b.name).collect();
+        assert_eq!(names, ["hip", "knee"]);
+        for mesh in &model.meshes {
+            let skin = mesh.skin.as_ref().unwrap();
+            assert!(skin.skinned);
+            // The strongest bone is read first.
+            assert_eq!(
+                (skin.joints[0][..2].to_vec(), skin.weights[0]),
+                (vec![1, 0], [0.75, 0.25, 0., 0.])
+            );
+            let lift = &mesh.morphs[0].shapes[0];
+            let moved = lift.indices.iter().zip(&lift.positions).filter(|(_, p)| p[1] != 0.);
+            assert_eq!(moved.collect::<Vec<_>>(), [(&2, &[0., 0.5, 0.])]);
+        }
+        assert!(model.morph_channels.iter().all(|c| c.name == "lift" && c.weight == 0.25));
+        let clip = &model.clips[0];
+        assert_eq!((clip.name.as_str(), clip.duration), ("bend", 1.));
+        assert!(clip.weights.iter().all(|w| w.weights == [0., 1.]) && !clip.weights.is_empty());
     }
 
     #[test]

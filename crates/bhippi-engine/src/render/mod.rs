@@ -164,6 +164,8 @@ struct ObjectU {
     /// Where its bones start in the palette, its number in the ID picture,
     /// and for glass what `screen::glass` makes.
     skin: [u32; 4],
+    /// How far each colour of light bleeds through.
+    soft: [f32; 4],
 }
 
 #[repr(C)]
@@ -233,6 +235,8 @@ struct GpuMaterial {
     gloss: f32,
     transmission: f32,
     ior: f32,
+    soft: [f32; 3],
+    cutoff: f32,
     /// A map says where it is metal and how rough.
     mapped: bool,
     maps: wgpu::BindGroup,
@@ -362,6 +366,9 @@ struct MeshPipelines {
     pick: wgpu::RenderPipeline,
     pick_blend: wgpu::RenderPipeline,
     depth: wgpu::RenderPipeline,
+    /// What a picture cuts out, seen from both sides, and its shadow.
+    cut: wgpu::RenderPipeline,
+    cut_depth: wgpu::RenderPipeline,
 }
 
 pub struct GameRenderer {
@@ -808,6 +815,15 @@ impl GameRenderer {
             bind_group_layouts: &[Some(&dynamic_layout_vertex), Some(&object_layout)],
             immediate_size: 0,
         });
+        let cut_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("game cut-out depth"),
+            bind_group_layouts: &[
+                Some(&dynamic_layout_vertex),
+                Some(&object_layout),
+                Some(&maps_layout),
+            ],
+            immediate_size: 0,
+        });
         let quad_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("game quads"),
             bind_group_layouts: &[Some(&dynamic_layout_vertex), Some(&tex_layout)],
@@ -889,33 +905,31 @@ impl GameRenderer {
             None,
         );
         let mesh_pipelines =
-            |vs: &'static str, vs_depth: &str, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+            |vs: &'static str,
+             vs_depth: &str,
+             vs_cut: &str,
+             buffers: &[Option<wgpu::VertexBufferLayout>]| {
                 let back = Some(wgpu::Face::Back);
                 let solid = depth_state(true, wgpu::CompareFunction::Less);
                 let pass = |label, fs, cull, depth, blend| {
                     pipeline(label, &mesh_layout, &game, vs, fs, buffers, cull, depth, blend)
                 };
-                MeshPipelines {
-                    mesh: pass("game mesh", "fs_mesh", back, solid.clone(), None),
-                    blend: pass(
-                        "game mesh transparent",
-                        "fs_mesh",
-                        None,
-                        depth_state(false, wgpu::CompareFunction::Less),
-                        Some(wgpu::BlendState::ALPHA_BLENDING),
-                    ),
-                    pick: pass("editor mesh IDs", "fs_pick", back, solid.clone(), None),
-                    pick_blend: pass("editor mesh IDs", "fs_pick", None, solid, None),
-                    depth: device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let shadow = |layout: &wgpu::PipelineLayout, vs: &str, fs: Option<&str>| {
+                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: Some("game cascades"),
-                        layout: Some(&depth_layout),
+                        layout: Some(layout),
                         vertex: wgpu::VertexState {
                             module: &depth_shader,
-                            entry_point: Some(vs_depth),
+                            entry_point: Some(vs),
                             buffers,
                             compilation_options: Default::default(),
                         },
-                        fragment: None,
+                        fragment: fs.map(|fs| wgpu::FragmentState {
+                            module: &depth_shader,
+                            entry_point: Some(fs),
+                            targets: &[],
+                            compilation_options: Default::default(),
+                        }),
                         primitive: wgpu::PrimitiveState::default(),
                         depth_stencil: Some(wgpu::DepthStencilState {
                             format: DEPTH,
@@ -931,10 +945,25 @@ impl GameRenderer {
                         multisample: Default::default(),
                         multiview_mask: None,
                         cache: None,
-                    }),
+                    })
+                };
+                MeshPipelines {
+                    mesh: pass("game mesh", "fs_mesh", back, solid.clone(), None),
+                    blend: pass(
+                        "game mesh transparent",
+                        "fs_mesh",
+                        None,
+                        depth_state(false, wgpu::CompareFunction::Less),
+                        Some(wgpu::BlendState::ALPHA_BLENDING),
+                    ),
+                    pick: pass("editor mesh IDs", "fs_pick", back, solid.clone(), None),
+                    pick_blend: pass("editor mesh IDs", "fs_pick", None, solid.clone(), None),
+                    cut: pass("game mesh cut out", "fs_cut", None, solid, None),
+                    depth: shadow(&depth_layout, vs_depth, None),
+                    cut_depth: shadow(&cut_layout, vs_cut, Some("fs_cut")),
                 }
             };
-        let still = mesh_pipelines("vs_mesh", "vs_depth", &[Some(vertex_layout.clone())]);
+        let still = mesh_pipelines("vs_mesh", "vs_depth", "vs_cut", &[Some(vertex_layout.clone())]);
         let skin_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<SkinVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -943,6 +972,7 @@ impl GameRenderer {
         let skinned = mesh_pipelines(
             "vs_skinned",
             "vs_depth_skinned",
+            "vs_cut_skinned",
             &[Some(vertex_layout.clone()), Some(skin_layout)],
         );
         let pick_quad = pipeline(
@@ -1273,6 +1303,8 @@ impl GameRenderer {
                         bump: mat.normal_texture.map_or(0.0, |_| mat.normal_scale),
                         transmission: mat.transmission,
                         ior: mat.ior,
+                        soft: mat.soft,
+                        cutoff: mat.base_color_texture.map_or(0.0, |_| mat.cutoff),
                         mapped: mat.metal_rough_texture.is_some(),
                         gloss: screen::gloss(
                             mat.roughness,
@@ -2278,7 +2310,13 @@ impl GameRenderer {
                         else {
                             continue;
                         };
-                        pass.set_pipeline(&self.pipelines(d.skinned).depth);
+                        let with = self.pipelines(d.skinned);
+                        if d.cut {
+                            pass.set_pipeline(&with.cut_depth);
+                            pass.set_bind_group(2, self.maps_of(g), &[]);
+                        } else {
+                            pass.set_pipeline(&with.depth);
+                        }
                         self.bind_vertices(&mut pass, part, d.skinned, d.morphed);
                         pass.draw_indexed(0..part.count, 0, row);
                     }
@@ -2420,19 +2458,21 @@ impl GameRenderer {
                     let with = self.pipelines(d.skinned);
                     let shaded = studio.map(|s| if d.skinned { &s.skinned } else { &s.still });
                     let first = row.start as usize;
-                    let into = into_picture.as_ref().filter(|_| glass[first] || !d.blend);
+                    let looks_in = glass[first] || !(d.blend || d.cut);
+                    let into = into_picture.as_ref().filter(|_| looks_in);
                     if into.is_some() != looking {
                         looking = into.is_some();
                         pass.set_bind_group(3, into.map_or(grid_group, |(_, group)| group), &[]);
                     }
                     let pipeline: &wgpu::RenderPipeline = match (pick.is_some(), shaded, shading) {
-                        (true, ..) if d.blend => &with.pick_blend,
+                        (true, ..) if d.blend || d.cut => &with.pick_blend,
                         (true, ..) => &with.pick,
                         (_, Some(s), Shading::Solid) => &s.solid,
                         (_, Some(s), Shading::Xray) => &s.xray,
                         (_, Some(s), Shading::Textured) if d.blend => &s.textured_blend,
                         (_, Some(s), Shading::Textured) => &s.textured,
                         _ if d.blend => &with.blend,
+                        _ if d.cut => &with.cut,
                         _ => &with.mesh,
                     };
                     let pipeline =

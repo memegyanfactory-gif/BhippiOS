@@ -134,7 +134,7 @@ pub fn delete_chat_and_files(
             Ok(()) => done.bytes += bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => {
-                eprintln!("could not delete {}: {err}", path.display());
+                log_line!("could not delete {}: {err}", path.display());
                 done.left.push(path);
             }
         }
@@ -142,7 +142,7 @@ pub fn delete_chat_and_files(
     if let Some(checkpoints) = &places.checkpoints
         && let Err(err) = checkpoints.forget_chat(chat_id)
     {
-        eprintln!("could not delete the chat's checkpoints: {err}");
+        log_line!("could not delete the chat's checkpoints: {err}");
         done.left.push(checkpoints.root().to_path_buf());
     }
     Ok(done)
@@ -157,6 +157,9 @@ fn remove_folder(
 ) -> Result<(), DeleteChatError> {
     let mut tries = 0;
     loop {
+        // Asked before each try, while the folder is whole: only a sure "no
+        // unsaved work" lets a try after a failed one force the deletion.
+        let saved = !discard && nothing_unsaved(project, path);
         let failed = match remove_chat_worktree(store, chat_id, project, discard) {
             Ok(_) => return Ok(()),
             Err(
@@ -178,10 +181,18 @@ fn remove_folder(
         if tries >= TRIES {
             return Err(DeleteChatError::Folder(failed));
         }
-        // It passed the check for unsaved work above and is now half gone.
-        discard = true;
+        // It has nothing unsaved and may now be half gone.
+        discard |= saved;
         std::thread::sleep(WAIT);
     }
+}
+
+/// Git says for certain that the worktree holds no uncommitted work.
+fn nothing_unsaved(project: &Project, path: &Path) -> bool {
+    bhippi_git::repo_root(Path::new(&project.path))
+        .and_then(|repo| bhippi_git::worktree_state(&repo, path))
+        .is_ok_and(|state| matches!(state, WorktreeState::Healthy { .. }))
+        && matches!(bhippi_git::has_uncommitted_changes(path), Ok(false))
 }
 
 /// The working notes of the chat's task, when no other chat (the one that
@@ -417,6 +428,29 @@ mod tests {
         assert!(lock(&s.store).chat(&chat.id).unwrap().is_some());
         s.delete(&chat, true).unwrap();
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn a_folder_git_cannot_check_is_never_forced_away() {
+        let s = setup();
+        let chat = s.chat();
+        let path = s.worktree(&chat);
+        std::fs::write(path.join("notes.txt"), "not saved anywhere else").unwrap();
+        // `git status` fails on a damaged index; the worktree itself is fine.
+        let index = std::fs::read_dir(s.dir.join("repo/.git/worktrees"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path().join("index"))
+            .next()
+            .unwrap();
+        std::fs::write(index, "damaged").unwrap();
+        let refused = s.delete(&chat, false);
+        assert!(matches!(refused, Err(DeleteChatError::Folder(_))), "{refused:?}");
+        assert!(path.join("notes.txt").is_file());
+        assert!(lock(&s.store).chat(&chat.id).unwrap().is_some());
+        // The user's own "delete it anyway" still does.
+        s.delete(&chat, true).unwrap();
+        assert!(!path.exists());
     }
 
     #[test]

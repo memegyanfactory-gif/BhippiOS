@@ -381,6 +381,15 @@ fn glass(m: &Value) -> (f32, f32) {
     (through, ior)
 }
 
+/// How far each colour of light bleeds through a material.
+fn soft(m: &Value) -> [f32; 3] {
+    let name = "KHR_materials_diffuse_transmission";
+    m.get("extensions").and_then(|e| e.get(name)).map_or([0.0; 3], |d| {
+        let much = num(d, "diffuseTransmissionFactor", 0.0);
+        floats(d, "diffuseTransmissionColorFactor", [1.0; 3]).map(|c| (c * much).clamp(0.0, 1.0))
+    })
+}
+
 /// The image a texture shows: its own source, else one from an image
 /// extension we can decode (WebP); GPU formats (Basis, DDS) are skipped.
 fn texture_image(doc: &Doc, texture: usize) -> Option<usize> {
@@ -449,6 +458,11 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             emissive_texture: glow,
             transmission,
             ior,
+            soft: soft(m),
+            cutoff: match m.get("alphaMode").and_then(Value::as_str) {
+                Some("MASK") => num(m, "alphaCutoff", 0.5).clamp(0.0, 1.0),
+                _ => 0.0,
+            },
         });
         colors.push(color);
     }

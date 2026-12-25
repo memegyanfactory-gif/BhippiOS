@@ -1,0 +1,21 @@
+{
+  "gender": "female",
+  "age": 74,
+  "features": [
+   0,
+   0,
+   1
+  ],
+  "skin": "fair",
+  "face": 23,
+  "hair": "bun",
+  "hair_color": "grey",
+  "eyes": "grey",
+  "weight": 0.6,
+  "height_m": 1.58,
+  "clothes": [
+   "long-sleeve #7a5470",
+   "skirt #4a4450",
+   "shoes"
+  ]
+}

@@ -20,6 +20,7 @@ mod private_browser;
 mod shell;
 mod shortcuts;
 mod smoke;
+mod smoke_drive;
 mod splash;
 mod standalone;
 mod terminal_launch;
@@ -341,6 +342,7 @@ fn main() -> Result<()> {
         }
     };
     diagnostics::init(&launch.data_dir);
+    bhippi_core::set_log(diagnostics::log);
     if !launch.smoke {
         diagnostics::log(&format!("Bhippi OS {} started", env!("CARGO_PKG_VERSION")));
     }

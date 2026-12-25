@@ -43,6 +43,7 @@ fn fs_textured(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) 
     if object.material.z > 0.5 {
         base *= textureSample(base_tex, base_sampler, in.uv);
     }
+    if base.a < object.soft.w { discard; }
     let glow = min(object.emissive.rgb * textureSample(emissive_tex, base_sampler, in.uv).rgb, vec3<f32>(1.0));
     return vec4<f32>(studio(in, front, base.rgb) * 1.15 + glow * 0.6, base.a);
 }

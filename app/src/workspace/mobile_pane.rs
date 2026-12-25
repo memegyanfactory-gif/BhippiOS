@@ -32,7 +32,7 @@ use gpui::{
     AnyElement, AppContext as _, Bounds, Context, Corners, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, RenderImage, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, deferred, div, fill, point,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, fill, point,
     prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
@@ -1659,7 +1659,7 @@ impl MobilePane {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_picker(window, cx))),
             )
             .when(self.picker_open, |d| {
-                d.child(deferred(
+                d.child(bhippi_ui::layer(
                     div()
                         .absolute()
                         .top(px(BUTTON_H + SPACE_SM))
@@ -2074,7 +2074,7 @@ impl MobilePane {
                     }),
                 ))
                 .when(self.more_open, |d| {
-                    d.child(deferred(div().absolute().bottom(px(42.)).right_0().child(
+                    d.child(bhippi_ui::layer(div().absolute().bottom(px(42.)).right_0().child(
                         self.render_more(&spec, layout, on, emulating, previewing, theme, cx),
                     )))
                 }),

@@ -11,14 +11,29 @@
 //!
 //! Every function blocks while git runs; call them off the UI thread.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::io::{BufRead as _, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 /// More untracked files than this (after `.gitignore`) and a folder is not
 /// snapshotted: it would be slow and huge (a `node_modules` without ignore
 /// rules).
 pub const MAX_FILES: usize = 20_000;
+
+/// A shadow repository's `info/attributes`, which wins over the project's own
+/// `.gitattributes`: without it `git add` would run the project's filters (Git
+/// LFS) and line-ending rules, and a restore would write what those made.
+const ATTRIBUTES: &str = "* -text -filter -ident -working-tree-encoding\n";
+
+/// Added to a shadow repository's config: bytes exactly as on disk, long
+/// Windows paths, no background gc racing a snapshot, and a work tree.
+const CONFIG: &str = "\n[core]\n\tautocrlf = false\n\tsafecrlf = false\n\tlongpaths = true\n\
+                      \tbare = false\n[gc]\n\tauto = 0\n";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CheckpointError {
@@ -32,6 +47,12 @@ pub enum CheckpointError {
     Missing,
     #[error("{path}: {message}")]
     Io { path: String, message: String },
+    /// Given up before it was saved (Stop, or it took too long).
+    #[error("it was cancelled")]
+    Cancelled,
+    /// The other files are back.
+    #[error("{} could not be put back: {}", .0.len(), shown_failures(.0))]
+    Partial(Vec<FailedFile>),
 }
 
 pub type Result<T> = std::result::Result<T, CheckpointError>;
@@ -48,6 +69,11 @@ pub enum FileEffect {
     Recreate,
 }
 
+/// Changed files, each with the blob to restore it from, and paths left out.
+type Diff = (Vec<(FileDelta, String)>, Vec<String>);
+/// Lines added and removed; `None` for a binary file.
+type LineCounts = (Option<u64>, Option<u64>);
+
 /// One file a restore changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDelta {
@@ -59,13 +85,34 @@ pub struct FileDelta {
     pub removed: Option<u64>,
 }
 
+/// A file a restore could not change (open in another program, say).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedFile {
+    /// Relative to the working folder, with `/`.
+    pub path: String,
+    pub error: String,
+}
+
+/// The files that failed, for a message: the first few, with why.
+pub fn shown_failures(failed: &[FailedFile]) -> String {
+    let mut shown: Vec<String> =
+        failed.iter().take(3).map(|f| format!("{} ({})", f.path, f.error)).collect();
+    if failed.len() > 3 {
+        shown.push(format!("and {} more", failed.len() - 3));
+    }
+    shown.join(", ")
+}
+
 /// What a restore did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreOutcome {
     /// The snapshot of the files as they were just before the restore:
     /// [`Checkpoints::undo`] puts them back.
     pub undo_ref: String,
+    /// The files it changed.
     pub files: Vec<FileDelta>,
+    /// The files it could not change; the rest of the restore went on.
+    pub failed: Vec<FailedFile>,
     /// Links and submodules it left alone.
     pub skipped: Vec<String>,
 }
@@ -76,8 +123,72 @@ pub struct Checkpoints {
     root: PathBuf,
 }
 
-/// One checkpoint operation at a time.
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Lets the caller of [`Checkpoints::snapshot_unless`] give a snapshot up. A
+/// snapshot given up never becomes a checkpoint, however late it finishes.
+#[derive(Debug, Default)]
+pub struct Gate(AtomicU8);
+
+impl Gate {
+    const OPEN: u8 = 0;
+    const SAVING: u8 = 1;
+    const CANCELLED: u8 = 2;
+
+    /// Gives the snapshot up. False when it is already being saved (it was
+    /// complete before this call).
+    pub fn cancel(&self) -> bool {
+        self.leave_open(Self::CANCELLED) || self.cancelled()
+    }
+
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == Self::CANCELLED
+    }
+
+    fn save(&self) -> Result<()> {
+        if self.leave_open(Self::SAVING) { Ok(()) } else { Err(CheckpointError::Cancelled) }
+    }
+
+    fn leave_open(&self, to: u8) -> bool {
+        self.0.compare_exchange(Self::OPEN, to, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+    }
+}
+
+/// The shadow repositories in use. One operation at a time each: chats
+/// sharing a folder share its repository (and its index). Other folders do
+/// not wait.
+static BUSY: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+static FREED: Condvar = Condvar::new();
+/// The repositories this run already cleared of a stale `index.lock`.
+static CLEARED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// How often waiting work looks whether it was given up.
+const POLL: Duration = Duration::from_millis(50);
+
+/// One shadow repository, held until dropped.
+struct RepoLock(PathBuf);
+
+impl RepoLock {
+    fn take(git_dir: &Path, gate: &Gate) -> Result<Self> {
+        let mut busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if gate.cancelled() {
+                return Err(CheckpointError::Cancelled);
+            }
+            if busy.get_or_insert_default().insert(git_dir.to_path_buf()) {
+                return Ok(Self(git_dir.to_path_buf()));
+            }
+            busy = FREED.wait_timeout(busy, POLL).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+}
+
+impl Drop for RepoLock {
+    fn drop(&mut self) {
+        if let Some(busy) = BUSY.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+            busy.remove(&self.0);
+        }
+        FREED.notify_all();
+    }
+}
 
 impl Checkpoints {
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -88,31 +199,20 @@ impl Checkpoints {
         &self.root
     }
 
-    /// The shadow repository for `folder` (made on first use).
-    fn shadow(&self, folder: &Path) -> Result<Shadow> {
+    /// The shadow repository for `folder` (made on first use), locked.
+    fn shadow<'a>(&self, folder: &Path, gate: &'a Gate) -> Result<Shadow<'a>> {
         let folder = std::path::absolute(folder).map_err(|e| io_err(folder, e))?;
-        let key = folder.to_string_lossy().to_lowercase().replace('/', "\\");
-        let git_dir = self.root.join(format!("{:016x}.git", fnv1a(key.trim_end_matches('\\'))));
-        // One checkpoint operation at a time: chats sharing a folder share
-        // its shadow repository (and its index).
-        let guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let shadow = Shadow { git_dir, work_tree: folder, _guard: guard };
-        if !shadow.git_dir.join("HEAD").exists() {
-            std::fs::create_dir_all(&self.root).map_err(|e| io_err(&self.root, e))?;
-            shadow.plain(["init", "--bare", "--quiet"], true)?;
-            // Bytes exactly as on disk; long Windows paths; no background gc
-            // racing a snapshot.
-            for (key, value) in [
-                ("core.autocrlf", "false"),
-                ("core.safecrlf", "false"),
-                ("core.longpaths", "true"),
-                ("gc.auto", "0"),
-                ("core.bare", "false"),
-            ] {
-                shadow.run(["config", key, value])?;
-            }
-        }
+        let git_dir = self.git_dir(&folder);
+        let lock = RepoLock::take(&git_dir, gate)?;
+        let shadow = Shadow { git_dir, work_tree: folder, gate, _lock: lock };
+        shadow.clear_stale_lock();
+        shadow.prepare(&self.root)?;
         Ok(shadow)
+    }
+
+    fn git_dir(&self, folder: &Path) -> PathBuf {
+        let key = folder.to_string_lossy().to_lowercase().replace('/', "\\");
+        self.root.join(format!("{:016x}.git", fnv1a(key.trim_end_matches('\\'))))
     }
 
     /// The ref of a message's checkpoint.
@@ -124,7 +224,6 @@ impl Checkpoints {
     /// space. A shadow repository no other chat uses is deleted whole; from a
     /// shared one only this chat's snapshots go.
     pub fn forget_chat(&self, chat_id: &str) -> Result<()> {
-        let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Ok(repos) = std::fs::read_dir(&self.root) else { return Ok(()) };
         let mine = clean(chat_id);
         if mine.is_empty() {
@@ -133,6 +232,8 @@ impl Checkpoints {
         for git_dir in repos.flatten().map(|e| e.path()) {
             // Snapshots' refs are always loose files: nothing here packs them.
             let refs = git_dir.join("refs").join("bhippi");
+            let gate = Gate::default();
+            let _lock = RepoLock::take(&git_dir, &gate)?;
             if git_dir.extension() != Some(OsStr::new("git")) || !refs.join(&mine).is_dir() {
                 continue;
             }
@@ -146,7 +247,7 @@ impl Checkpoints {
                     ["prune", "--expire=now"].iter().map(Into::into).collect();
                 let mut cmd = Command::new("git");
                 cmd.arg("--git-dir").arg(&git_dir).args(&args).current_dir(&git_dir);
-                output(cmd, &args)?;
+                output(cmd, &args, &gate)?;
             }
         }
         Ok(())
@@ -155,16 +256,29 @@ impl Checkpoints {
     /// Snapshots `folder` as the checkpoint of `message_id`. Returns the
     /// snapshot's commit.
     pub fn snapshot(&self, folder: &Path, chat_id: &str, message_id: &str) -> Result<String> {
-        let shadow = self.shadow(folder)?;
+        self.snapshot_unless(folder, chat_id, message_id, &Gate::default())
+    }
+
+    /// As [`Self::snapshot`], unless `gate` is cancelled first: then nothing
+    /// is saved and its git process is stopped.
+    pub fn snapshot_unless(
+        &self,
+        folder: &Path,
+        chat_id: &str,
+        message_id: &str,
+        gate: &Gate,
+    ) -> Result<String> {
+        let shadow = self.shadow(folder, gate)?;
         let commit = shadow.snapshot("checkpoint")?;
-        shadow.run(["update-ref", &Self::message_ref(chat_id, message_id), &commit])?;
+        gate.save()?;
+        shadow.save_ref(&Self::message_ref(chat_id, message_id), &commit)?;
         Ok(commit)
     }
 
     /// The checkpoint commit of `message_id`, if one was taken.
     pub fn checkpoint(&self, folder: &Path, chat_id: &str, message_id: &str) -> Option<String> {
-        let shadow = self.shadow(folder).ok()?;
-        shadow.resolve(&Self::message_ref(chat_id, message_id))
+        let gate = Gate::default();
+        self.shadow(folder, &gate).ok()?.resolve(&Self::message_ref(chat_id, message_id))
     }
 
     /// What restoring `message_id`'s checkpoint would change now.
@@ -174,12 +288,13 @@ impl Checkpoints {
         chat_id: &str,
         message_id: &str,
     ) -> Result<Vec<FileDelta>> {
-        let shadow = self.shadow(folder)?;
+        let gate = Gate::default();
+        let shadow = self.shadow(folder, &gate)?;
         let target = shadow
             .resolve(&Self::message_ref(chat_id, message_id))
             .ok_or(CheckpointError::Missing)?;
         let now = shadow.snapshot("preview")?;
-        Ok(shadow.diff(&target, &now)?.0)
+        Ok(shadow.diff(&target, &now)?.0.into_iter().map(|(file, _)| file).collect())
     }
 
     /// Puts the files back as they were at `message_id`'s checkpoint, after
@@ -190,7 +305,8 @@ impl Checkpoints {
         chat_id: &str,
         message_id: &str,
     ) -> Result<RestoreOutcome> {
-        let shadow = self.shadow(folder)?;
+        let gate = Gate::default();
+        let shadow = self.shadow(folder, &gate)?;
         let target = shadow
             .resolve(&Self::message_ref(chat_id, message_id))
             .ok_or(CheckpointError::Missing)?;
@@ -198,23 +314,107 @@ impl Checkpoints {
     }
 
     /// Takes a restore back: the files return to the state saved in
-    /// `undo_ref` (itself saved again first, so nothing is lost either way).
+    /// `undo_ref` (itself saved again first, so nothing is lost either way). Files that
+    /// stay as they are make it [`CheckpointError::Partial`].
     pub fn undo(&self, folder: &Path, chat_id: &str, undo_ref: &str) -> Result<RestoreOutcome> {
-        let shadow = self.shadow(folder)?;
+        let gate = Gate::default();
+        let shadow = self.shadow(folder, &gate)?;
         let target = shadow.resolve(undo_ref).ok_or(CheckpointError::Missing)?;
-        shadow.restore_to(chat_id, &target)
+        let undone = shadow.restore_to(chat_id, &target)?;
+        if undone.failed.is_empty() {
+            Ok(undone)
+        } else {
+            Err(CheckpointError::Partial(undone.failed))
+        }
     }
 }
 
 /// One shadow repository and the folder it snapshots.
-struct Shadow {
+struct Shadow<'a> {
     git_dir: PathBuf,
     work_tree: PathBuf,
+    /// Its git processes are stopped once this is cancelled.
+    gate: &'a Gate,
     /// Held for as long as the shadow repository is used.
-    _guard: std::sync::MutexGuard<'static, ()>,
+    _lock: RepoLock,
 }
 
-impl Shadow {
+impl Shadow<'_> {
+    /// A git killed in the middle (a power cut, a stopped snapshot) leaves its
+    /// `index.lock`, and with that no snapshot works again. Only Bhippi uses
+    /// this repository and we hold it, so before its first use in this run
+    /// nothing can own that file.
+    fn clear_stale_lock(&self) {
+        let mut cleared = CLEARED.lock().unwrap_or_else(PoisonError::into_inner);
+        if cleared.get_or_insert_default().insert(self.git_dir.clone()) {
+            let _ = std::fs::remove_file(self.git_dir.join("index.lock"));
+        }
+    }
+
+    /// Makes the repository on first use, and brings one made before
+    /// [`ATTRIBUTES`] up to date.
+    fn prepare(&self, root: &Path) -> Result<()> {
+        let attributes = self.git_dir.join("info").join("attributes");
+        if std::fs::read_to_string(&attributes).is_ok_and(|now| now == ATTRIBUTES) {
+            return Ok(());
+        }
+        let io = |path: &Path| {
+            let path = path.to_path_buf();
+            move |e| io_err(&path, e)
+        };
+        if self.git_dir.join("HEAD").exists() {
+            // Its index and snapshots went through the project's attributes,
+            // if it has any. The files are read again; snapshots that may
+            // hold other bytes than the files had are given up rather than
+            // restored wrong.
+            let converted = !self
+                .run(["ls-files", "--", ":(glob)**/.gitattributes"])
+                .is_ok_and(|found| found.is_empty());
+            if converted {
+                let refs = self.git_dir.join("refs").join("bhippi");
+                if refs.exists() {
+                    bhippi_git::remove_dir_robust(&refs).map_err(io(&refs))?;
+                }
+            }
+            let index = self.git_dir.join("index");
+            if index.exists() {
+                std::fs::remove_file(&index).map_err(io(&index))?;
+            }
+        } else {
+            std::fs::create_dir_all(root).map_err(io(root))?;
+            let mut cmd = Command::new("git");
+            let args: Vec<std::ffi::OsString> = vec![
+                "init".into(),
+                "--bare".into(),
+                "--quiet".into(),
+                self.git_dir.clone().into_os_string(),
+            ];
+            cmd.args(&args);
+            output(cmd, &args, self.gate)?;
+        }
+        let config = self.git_dir.join("config");
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&config)
+            .and_then(|mut file| file.write_all(CONFIG.as_bytes()))
+            .map_err(io(&config))?;
+        // Last: it also says that all of the above is done.
+        std::fs::create_dir_all(self.git_dir.join("info"))
+            .and_then(|()| std::fs::write(&attributes, ATTRIBUTES))
+            .map_err(io(&attributes))
+    }
+
+    /// Points `reference` at `commit`: a loose ref file, as every ref here.
+    fn save_ref(&self, reference: &str, commit: &str) -> Result<()> {
+        let path = self.git_dir.join(reference);
+        let new = path.with_extension("new");
+        path.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&new, format!("{commit}\n")))
+            .and_then(|()| std::fs::rename(&new, &path))
+            .map_err(|e| io_err(&path, e))
+    }
+
     /// Runs git on the shadow repository and folder; stdout as bytes.
     fn bytes<I, S>(&self, args: I) -> Result<Vec<u8>>
     where
@@ -222,15 +422,24 @@ impl Shadow {
         S: AsRef<OsStr>,
     {
         let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
+        let out = output(self.command(&args), &args, self.gate);
+        if out == Err(CheckpointError::Cancelled) {
+            // What the stopped git held; the repository is still ours.
+            let _ = std::fs::remove_file(self.git_dir.join("index.lock"));
+        }
+        out
+    }
+
+    fn command(&self, args: &[std::ffi::OsString]) -> Command {
         let mut cmd = Command::new("git");
         cmd.arg("--git-dir")
             .arg(&self.git_dir)
             .arg("--work-tree")
             .arg(&self.work_tree)
             .arg("--no-pager")
-            .args(&args)
+            .args(args)
             .current_dir(&self.work_tree);
-        output(cmd, &args)
+        cmd
     }
 
     fn run<I, S>(&self, args: I) -> Result<String>
@@ -241,25 +450,12 @@ impl Shadow {
         Ok(String::from_utf8_lossy(&self.bytes(args)?).trim().to_string())
     }
 
-    /// Git without the work tree (for `init`).
-    fn plain<I, S>(&self, args: I, with_dir: bool) -> Result<String>
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<OsStr>,
-    {
-        let mut args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
-        if with_dir {
-            args.push(self.git_dir.clone().into_os_string());
-        }
-        let mut cmd = Command::new("git");
-        cmd.args(&args);
-        Ok(String::from_utf8_lossy(&output(cmd, &args)?).trim().to_string())
-    }
-
     fn resolve(&self, reference: &str) -> Option<String> {
-        self.run(["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")])
-            .ok()
-            .filter(|s| !s.is_empty())
+        let ours = reference.starts_with("refs/bhippi/") && safe_relative(reference).is_some();
+        let commit = std::fs::read_to_string(self.git_dir.join(reference)).ok()?;
+        let commit = commit.trim();
+        (ours && commit.len() >= 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| commit.to_string())
     }
 
     /// Snapshots the folder into a commit (no ref).
@@ -278,40 +474,57 @@ impl Shadow {
     }
 
     /// The files that differ from `from` to `to`, said as what restoring
-    /// `from` does; links and submodules separately.
-    fn diff(&self, from: &str, to: &str) -> Result<(Vec<FileDelta>, Vec<String>)> {
-        let raw = self.bytes(["diff", "--no-renames", "--no-ext-diff", "--raw", "-z", from, to])?;
-        let counts =
-            self.bytes(["diff", "--no-renames", "--no-ext-diff", "--numstat", "-z", from, to])?;
-        let counts = parse_numstat(&counts);
+    /// `from` does, each with the blob it had there; links and submodules
+    /// separately.
+    fn diff(&self, from: &str, to: &str) -> Result<Diff> {
+        let out = self.bytes([
+            "diff",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-abbrev",
+            "--raw",
+            "--numstat",
+            "-z",
+            from,
+            to,
+        ])?;
         let mut files = Vec::new();
         let mut skipped = Vec::new();
-        let mut fields = raw.split(|b| *b == 0).filter(|f| !f.is_empty());
-        while let Some(meta) = fields.next() {
+        // First every ":<mode> <mode> <blob> <blob> M\0<path>\0", then every
+        // "<added>\t<removed>\t<path>\0".
+        let mut counts = HashMap::new();
+        let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
+        while let Some(field) = fields.next() {
+            let meta = String::from_utf8_lossy(field);
+            let Some(meta) = meta.strip_prefix(':') else {
+                counts.extend(parse_numstat(&meta));
+                continue;
+            };
             let Some(path) = fields.next() else { break };
-            let meta = String::from_utf8_lossy(meta);
             let path = String::from_utf8_lossy(path).into_owned();
-            // ":100644 100644 <sha> <sha> M"
-            let parts: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
-            let (old_mode, new_mode, status) =
-                (parts.first().copied(), parts.get(1).copied(), parts.get(4).copied());
-            let special = |m: Option<&str>| matches!(m, Some("120000" | "160000"));
-            if special(old_mode) || special(new_mode) {
+            let parts: Vec<&str> = meta.split_whitespace().collect();
+            let part = |i: usize| parts.get(i).copied().unwrap_or_default();
+            let special = |m: &str| matches!(m, "120000" | "160000");
+            if special(part(0)) || special(part(1)) {
                 skipped.push(path);
                 continue;
             }
-            let effect = match status.and_then(|s| s.chars().next()) {
+            let effect = match part(4).chars().next() {
                 Some('A') => FileEffect::Delete,
                 Some('D') => FileEffect::Recreate,
                 _ => FileEffect::Revert,
             };
-            let (added, removed) = counts.get(&path).copied().unwrap_or((None, None));
-            files.push(FileDelta { path, effect, added, removed });
+            let delta = FileDelta { path, effect, added: None, removed: None };
+            files.push((delta, part(2).to_string()));
+        }
+        for (file, _) in &mut files {
+            (file.added, file.removed) = counts.get(&file.path).copied().unwrap_or_default();
         }
         Ok((files, skipped))
     }
 
-    /// Saves the current state, then makes the folder match `target`.
+    /// Saves the current state, then makes the folder match `target`. A file
+    /// that cannot be changed is reported and the others go on.
     fn restore_to(&self, chat_id: &str, target: &str) -> Result<RestoreOutcome> {
         let now = self.snapshot("before restore")?;
         let undo_ref = format!(
@@ -322,33 +535,104 @@ impl Shadow {
                 .map(|d| d.as_millis())
                 .unwrap_or(0)
         );
-        self.run(["update-ref", &undo_ref, &now])?;
-        let (files, skipped) = self.diff(target, &now)?;
-        for file in &files {
+        self.save_ref(&undo_ref, &now)?;
+        let (changes, skipped) = self.diff(target, &now)?;
+        let mut blobs = Blobs::new(self);
+        let (mut files, mut failed) = (Vec::new(), Vec::new());
+        for (file, blob) in changes {
             let Some(relative) = safe_relative(&file.path) else { continue };
             let path = self.work_tree.join(relative);
-            match file.effect {
+            let done = match file.effect {
                 FileEffect::Delete => match std::fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(io_err(&path, e)),
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                    _ => Ok(()),
                 },
                 FileEffect::Revert | FileEffect::Recreate => {
-                    let content =
-                        self.bytes(["cat-file", "blob", &format!("{target}:{}", file.path)])?;
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
-                    }
-                    std::fs::write(&path, content).map_err(|e| io_err(&path, e))?;
+                    blobs.read(&blob).and_then(|content| {
+                        path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+                        std::fs::write(&path, content)
+                    })
                 }
+            };
+            match done {
+                Ok(()) => files.push(file),
+                Err(e) => failed.push(FailedFile { path: file.path, error: e.to_string() }),
             }
         }
-        Ok(RestoreOutcome { undo_ref, files, skipped })
+        Ok(RestoreOutcome { undo_ref, files, failed, skipped })
     }
 }
 
-/// Runs a prepared git command quietly (no prompts, no console window).
-fn output(mut cmd: Command, args: &[std::ffi::OsString]) -> Result<Vec<u8>> {
+/// Reads file contents out of a shadow repository through one
+/// `git cat-file --batch`, started at the first read.
+struct Blobs<'a> {
+    shadow: &'a Shadow<'a>,
+    git: Option<(Child, std::io::BufReader<std::process::ChildStdout>)>,
+}
+
+impl<'a> Blobs<'a> {
+    fn new(shadow: &'a Shadow<'a>) -> Self {
+        Self { shadow, git: None }
+    }
+
+    fn read(&mut self, blob: &str) -> std::io::Result<Vec<u8>> {
+        let read = self.ask(blob);
+        if read.is_err() {
+            // Its output may be half read: the next file gets a new one.
+            self.stop();
+        }
+        read
+    }
+
+    fn ask(&mut self, blob: &str) -> std::io::Result<Vec<u8>> {
+        if self.git.is_none() {
+            let mut cmd = self.shadow.command(&["cat-file".into(), "--batch".into()]);
+            quiet(&mut cmd);
+            let mut child = cmd.stdin(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+            let out = child.stdout.take().ok_or_else(|| std::io::Error::other("no output"))?;
+            self.git = Some((child, std::io::BufReader::new(out)));
+        }
+        let Some((child, out)) = &mut self.git else {
+            return Err(std::io::Error::other("git is not running"));
+        };
+        let input = child.stdin.as_mut().ok_or_else(|| std::io::Error::other("no input"))?;
+        writeln!(input, "{blob}")?;
+        input.flush()?;
+        // "<id> blob <size>\n<content>\n"
+        let mut header = String::new();
+        out.read_line(&mut header)?;
+        let size = match header.split_whitespace().collect::<Vec<_>>()[..] {
+            [_, "blob", size] => size.parse::<u64>().ok(),
+            _ => None,
+        };
+        let size = size.ok_or_else(|| {
+            std::io::Error::other(format!("the checkpoint cannot be read: {}", header.trim()))
+        })?;
+        let mut content = Vec::new();
+        out.take(size + 1).read_to_end(&mut content)?;
+        if content.len() as u64 != size + 1 {
+            return Err(std::io::Error::other("the checkpoint ended early"));
+        }
+        content.pop();
+        Ok(content)
+    }
+
+    fn stop(&mut self) {
+        if let Some((mut child, _)) = self.git.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for Blobs<'_> {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Prepares a git command: no prompts, no console window.
+fn quiet(cmd: &mut Command) {
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C")
@@ -366,30 +650,64 @@ fn output(mut cmd: Command, args: &[std::ffi::OsString]) -> Result<Vec<u8>> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd.output().map_err(|e| CheckpointError::NoGit(e.to_string()))?;
-    if out.status.success() {
-        Ok(out.stdout)
+}
+
+/// Runs a git command, stopping it when `gate` is cancelled.
+fn output(mut cmd: Command, args: &[std::ffi::OsString], gate: &Gate) -> Result<Vec<u8>> {
+    if gate.cancelled() {
+        return Err(CheckpointError::Cancelled);
+    }
+    quiet(&mut cmd);
+    let no_git = |e: std::io::Error| CheckpointError::NoGit(e.to_string());
+    let mut child = cmd.spawn().map_err(no_git)?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let finished = std::thread::scope(|scope| {
+        let (done, both) = std::sync::mpsc::channel();
+        let errors = scope.spawn(move || read_all(stderr));
+        scope.spawn(move || {
+            let _ = done.send(read_all(stdout));
+        });
+        // Its output closes when it ends.
+        let out = loop {
+            match both.recv_timeout(POLL) {
+                Ok(out) => break out,
+                Err(_) if gate.cancelled() => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                Err(_) => {}
+            }
+        };
+        Some((child.wait(), out, errors.join().unwrap_or_default()))
+    });
+    let Some((status, stdout, stderr)) = finished else {
+        return Err(CheckpointError::Cancelled);
+    };
+    if status.map_err(no_git)?.success() {
+        Ok(stdout)
     } else {
         let shown = args.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
         Err(CheckpointError::Git(format!(
             "git {shown}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            String::from_utf8_lossy(&stderr).trim()
         )))
     }
 }
 
-/// `added\tremoved\tpath\0` (binary files: `-\t-`).
-fn parse_numstat(bytes: &[u8]) -> std::collections::HashMap<String, (Option<u64>, Option<u64>)> {
-    let mut map = std::collections::HashMap::new();
-    for entry in bytes.split(|b| *b == 0).filter(|e| !e.is_empty()) {
-        let text = String::from_utf8_lossy(entry);
-        let mut parts = text.splitn(3, '\t');
-        let (Some(a), Some(r), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
-            continue;
-        };
-        map.insert(path.trim_start_matches('\n').to_string(), (a.parse().ok(), r.parse().ok()));
+fn read_all(pipe: Option<impl std::io::Read>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if let Some(mut pipe) = pipe {
+        let _ = pipe.read_to_end(&mut bytes);
     }
-    map
+    bytes
+}
+
+/// `added\tremoved\tpath` (binary files: `-\t-`).
+fn parse_numstat(text: &str) -> Option<(String, LineCounts)> {
+    let mut parts = text.splitn(3, '\t');
+    let (a, r, path) = (parts.next()?, parts.next()?, parts.next()?);
+    Some((path.to_string(), (a.trim_start_matches('\n').parse().ok(), r.parse().ok())))
 }
 
 /// A path from git as a relative path inside the folder (never `..` or absolute).
@@ -540,6 +858,149 @@ mod tests {
         let checkpoints = Checkpoints::new(&root.0);
         assert_eq!(checkpoints.restore(&work.0, "chat", "nope"), Err(CheckpointError::Missing));
         assert_eq!(read(&work.0, "a.txt").as_deref(), Some("one\n"));
+    }
+
+    #[test]
+    fn project_attributes_change_nothing_in_a_checkpoint() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        // As Git LFS would: a filter that stores something else, and rules
+        // that change line endings.
+        write(&work.0, ".gitattributes", "* text=auto eol=lf\n*.bin filter=fake\n*.id ident\n");
+        let old = |checkpoints: &Checkpoints| {
+            let git_dir = checkpoints.git_dir(&work.0);
+            git(&root.0, &["init", "--bare", "--quiet", git_dir.to_str().unwrap()]);
+            let config = "[core]\n\tbare = false\n\tautocrlf = false\n[filter \"fake\"]\n\
+                          \tclean = git --version\n\tsmudge = git --version\n";
+            let path = git_dir.join("config");
+            let before = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, format!("{before}{config}")).unwrap();
+            git_dir
+        };
+        // A repository made before Bhippi wrote its own attributes, with a
+        // snapshot that went through the filter.
+        let git_dir = old(&checkpoints);
+        write(&work.0, "crlf.txt", "one\r\ntwo\r\n");
+        write(&work.0, "model.bin", "the real bytes\r\n");
+        write(&work.0, "x.id", "$Id$\n");
+        let (dir, tree) = (git_dir.to_str().unwrap(), work.0.to_str().unwrap());
+        git(&work.0, &["--git-dir", dir, "--work-tree", tree, "add", "--all"]);
+        write(&git_dir, "refs/bhippi/chat/m/old", &format!("{}\n", "a".repeat(40)));
+
+        checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        assert!(checkpoints.preview(&work.0, "chat", "m1").unwrap().is_empty());
+        for name in ["crlf.txt", "model.bin", "x.id"] {
+            write(&work.0, name, "changed\n");
+        }
+        checkpoints.restore(&work.0, "chat", "m1").unwrap();
+        assert_eq!(read(&work.0, "crlf.txt").as_deref(), Some("one\r\ntwo\r\n"));
+        assert_eq!(read(&work.0, "model.bin").as_deref(), Some("the real bytes\r\n"));
+        assert_eq!(read(&work.0, "x.id").as_deref(), Some("$Id$\n"));
+        // The old snapshot holds filtered content: it is not offered.
+        assert_eq!(checkpoints.checkpoint(&work.0, "chat", "old"), None);
+    }
+
+    #[test]
+    fn checkpoints_of_a_project_without_attributes_survive_the_update() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        write(&work.0, "a.txt", "one\n");
+        let commit = checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        std::fs::remove_file(checkpoints.git_dir(&work.0).join("info/attributes")).unwrap();
+        assert_eq!(checkpoints.checkpoint(&work.0, "chat", "m1"), Some(commit));
+        write(&work.0, "a.txt", "two\n");
+        checkpoints.restore(&work.0, "chat", "m1").unwrap();
+        assert_eq!(read(&work.0, "a.txt").as_deref(), Some("one\n"));
+    }
+
+    #[test]
+    fn a_snapshot_given_up_is_never_saved() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        write(&work.0, "a.txt", "one\n");
+        checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        // Another chat is using the same folder's repository: it waits.
+        let gate = std::sync::Arc::new(Gate::default());
+        let held = RepoLock::take(&checkpoints.git_dir(&work.0), &Gate::default()).unwrap();
+        let waiting = {
+            let (checkpoints, work, gate) = (checkpoints.clone(), work.0.clone(), gate.clone());
+            std::thread::spawn(move || checkpoints.snapshot_unless(&work, "chat", "m2", &gate))
+        };
+        assert!(gate.cancel());
+        write(&work.0, "a.txt", "the agent's edit\n");
+        assert_eq!(waiting.join().unwrap(), Err(CheckpointError::Cancelled));
+        drop(held);
+        assert_eq!(checkpoints.checkpoint(&work.0, "chat", "m2"), None);
+        // Given up after git had finished, just before saving: the same.
+        let gate = Gate::default();
+        assert!(gate.cancel());
+        assert_eq!(gate.save(), Err(CheckpointError::Cancelled));
+        let gate = Gate::default();
+        gate.save().unwrap();
+        assert!(!gate.cancel(), "already being saved");
+    }
+
+    #[test]
+    fn one_folders_snapshot_does_not_wait_for_another_folders() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let other = Scratch::new("other");
+        let checkpoints = Checkpoints::new(&root.0);
+        write(&work.0, "a.txt", "one\n");
+        let _busy = RepoLock::take(&checkpoints.git_dir(&other.0), &Gate::default()).unwrap();
+        checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+    }
+
+    #[test]
+    fn a_stale_index_lock_does_not_end_checkpoints() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        write(&work.0, "a.txt", "one\n");
+        checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        // The PC lost power during a snapshot; Bhippi starts again.
+        let git_dir = checkpoints.git_dir(&work.0);
+        std::fs::write(git_dir.join("index.lock"), "").unwrap();
+        CLEARED.lock().unwrap().as_mut().unwrap().remove(&git_dir);
+        write(&work.0, "a.txt", "two\n");
+        checkpoints.snapshot(&work.0, "chat", "m2").unwrap();
+        write(&work.0, "a.txt", "three\n");
+        checkpoints.restore(&work.0, "chat", "m2").unwrap();
+        assert_eq!(read(&work.0, "a.txt").as_deref(), Some("two\n"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_locked_file_does_not_stop_a_restore() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            write(&work.0, name, "one\n");
+        }
+        checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            write(&work.0, name, "two\n");
+        }
+        // Open in another program that lets others read it only.
+        let open = |name: &str| {
+            std::fs::OpenOptions::new().read(true).share_mode(1).open(work.0.join(name)).unwrap()
+        };
+        let held = open("b.txt");
+        let restored = checkpoints.restore(&work.0, "chat", "m1").unwrap();
+        assert_eq!(restored.files.len(), 2);
+        let failed: Vec<&str> = restored.failed.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(failed, ["b.txt"]);
+        assert_eq!(read(&work.0, "a.txt").as_deref(), Some("one\n"));
+        assert_eq!(read(&work.0, "c.txt").as_deref(), Some("one\n"));
+        drop(held);
+        // What was restored can still be undone; a file it cannot reach is named.
+        let held = open("c.txt");
+        let undone = checkpoints.undo(&work.0, "chat", &restored.undo_ref);
+        assert!(matches!(&undone, Err(CheckpointError::Partial(f)) if f[0].path == "c.txt"));
+        drop(held);
+        checkpoints.undo(&work.0, "chat", &restored.undo_ref).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            assert_eq!(read(&work.0, name).as_deref(), Some("two\n"));
+        }
     }
 
     #[test]

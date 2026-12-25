@@ -38,6 +38,8 @@ pub mod image_load;
 pub mod image_viewer;
 pub mod images;
 pub mod kit;
+mod layer;
+pub use layer::{Layer, layer};
 pub mod limits;
 pub mod logos;
 pub mod markdown;

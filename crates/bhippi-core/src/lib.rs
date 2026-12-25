@@ -38,6 +38,12 @@ use bhippi_protocol::{
 };
 use bhippi_store::{NewAccount, Store};
 
+/// Writes one line about something that went wrong to where the app keeps its
+/// log (see [`set_log`]). Never a key, an account's label or a message's text.
+macro_rules! log_line {
+    ($($text:tt)*) => { $crate::log(&format!($($text)*)) };
+}
+
 pub mod accounts;
 pub mod allow_rules;
 mod ask;
@@ -230,6 +236,8 @@ pub const DEFAULT_ACCOUNT_LABEL: &str = "Default sign-in";
 /// a CLI updating itself (Claude Code does, in the background) has no
 /// program on disk for a few seconds while its package folder is replaced.
 pub const MISSING_CLI_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long a message waits for its code checkpoint before it goes without.
+const CHECKPOINT_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// How often the start looks again meanwhile (a path lookup per try: an
 /// adapter answers `NotInstalled` before it starts anything).
 const MISSING_CLI_POLL: std::time::Duration = std::time::Duration::from_millis(750);
@@ -309,6 +317,8 @@ struct Inner {
     guidance: Mutex<Option<GuidanceProvider>>,
     /// Desktop control must end with its owning turn, including hidden lead chats.
     on_control_end: Mutex<Option<ControlEnd>>,
+    /// Told when the user stops a chat or its agent's session ends.
+    on_chat_stopped: Mutex<Vec<ControlEnd>>,
     control_turns: Arc<Mutex<std::collections::HashSet<String>>>,
     /// Keep concurrent spawn checks atomic until the new child is queued.
     spawn_gate: Mutex<()>,
@@ -336,6 +346,8 @@ struct Inner {
     missing_cli_wait: Mutex<std::time::Duration>,
     /// The first retry's wait after a temporary error ([`robust::DEFAULT_RETRY_BASE`]).
     retry_base: Mutex<std::time::Duration>,
+    /// How long a message waits for its code checkpoint.
+    checkpoint_wait: Mutex<std::time::Duration>,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -343,6 +355,23 @@ pub type McpProvider = Arc<dyn Fn(&str) -> Vec<McpServerRef> + Send + Sync>;
 /// Extra standing guidance for a chat's new session (asked per chat at start).
 pub type GuidanceProvider = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
+type LogSink = Box<dyn Fn(&str) + Send + Sync>;
+static LOG: std::sync::OnceLock<LogSink> = std::sync::OnceLock::new();
+
+/// Where this crate's error lines go, besides stderr (which an installed
+/// Windows app does not have). Set once, at start.
+pub fn set_log(sink: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = LOG.set(Box::new(sink));
+}
+
+pub(crate) fn log(line: &str) {
+    eprintln!("{line}");
+    if let Some(sink) = LOG.get() {
+        sink(line);
+    }
+}
+
+/// Told a chat's id.
 pub type ControlEnd = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub struct Core {
@@ -373,7 +402,7 @@ impl Core {
 
         // Agents from a previous run are gone; their chats must not look busy.
         if let Err(err) = lock(&store).reset_active_statuses() {
-            eprintln!("could not reset stale chat statuses: {err}");
+            log_line!("could not reset stale chat statuses: {err}");
         }
         // Their chats' logs must not end mid-turn either, or a reopened chat
         // looks busy and its next message waits on a turn that is gone.
@@ -381,11 +410,11 @@ impl Core {
         match stale {
             // Each was cut off: offer it again (H1.7).
             Ok(ended) => robust_cut_off(&mut lock(&store), &ended),
-            Err(err) => eprintln!("could not end the last run's turns: {err}"),
+            Err(err) => log_line!("could not end the last run's turns: {err}"),
         }
         // So are the background tasks they ran: none may look running.
         if let Err(err) = lost_tasks::end_unended(&mut lock(&store)) {
-            eprintln!("could not end the last run's background tasks: {err}");
+            log_line!("could not end the last run's background tasks: {err}");
         }
 
         let (updates, updates_rx) = async_channel::unbounded();
@@ -408,6 +437,7 @@ impl Core {
             mcp: Mutex::new(None),
             guidance: Mutex::new(None),
             on_control_end: Mutex::new(None),
+            on_chat_stopped: Mutex::new(Vec::new()),
             control_turns: Default::default(),
             spawn_gate: Mutex::new(()),
             team_roles: Mutex::new(HashMap::new()),
@@ -421,6 +451,7 @@ impl Core {
             live: Mutex::new(peers::LiveChats::default()),
             missing_cli_wait: Mutex::new(MISSING_CLI_WAIT),
             retry_base: Mutex::new(robust::DEFAULT_RETRY_BASE),
+            checkpoint_wait: Mutex::new(CHECKPOINT_WAIT),
         });
         runtime.spawn(announce_resets(inner.clone()));
         runtime.spawn(deliver_results(inner.clone(), runtime.handle().clone()));
@@ -705,7 +736,7 @@ impl Core {
         let now = self.inner.clock.now_secs();
         let accounts =
             lock(&self.inner.store).list_accounts(Some(agent_id)).unwrap_or_else(|err| {
-                eprintln!("could not read accounts: {err}");
+                log_line!("could not read accounts: {err}");
                 Vec::new()
             });
         accounts
@@ -941,7 +972,7 @@ impl Core {
             self.runtime.spawn(async move {
                 if let Err(err) = sign_out_profile(adapter, &gone).await {
                     // By id: a label may be an email address, which never goes to logs.
-                    eprintln!("could not sign out the removed account {}: {err}", gone.id);
+                    log_line!("could not sign out the removed account {}: {err}", gone.id);
                 }
                 if let Some(dir) = &gone.profile_dir {
                     accounts::remove_account_folder(&gone, dir);
@@ -1048,7 +1079,7 @@ impl Core {
                             if let Err(err) =
                                 lock(&inner.store).set_usage_limits(&account.id, &snapshot)
                             {
-                                eprintln!(
+                                log_line!(
                                     "could not save usage limits for account {}: {err}",
                                     account.id
                                 );
@@ -1057,7 +1088,7 @@ impl Core {
                                     && let Err(err) =
                                         lock(&inner.store).clear_account_exhausted(&account.id)
                                 {
-                                    eprintln!(
+                                    log_line!(
                                         "could not clear recovered account {}: {err}",
                                         account.id
                                     );
@@ -1067,7 +1098,7 @@ impl Core {
                         }
                         Ok(_) => {}
                         Err(err) => {
-                            eprintln!(
+                            log_line!(
                                 "could not refresh usage limits for account {}: {err}",
                                 account.id
                             );
@@ -1419,7 +1450,7 @@ fn subchat_turn_end(
     if chat.origin == bhippi_protocol::ChatOrigin::SubChat {
         let pending = Some(bhippi_store::ResultState::Pending);
         if let Err(err) = store.set_result_state(chat_id, pending) {
-            eprintln!("could not record {}'s result: {err}", chat.planet_name);
+            log_line!("could not record {}'s result: {err}", chat.planet_name);
         }
         if subchats::delivery(chat.origin, parent.status, parent.archived, pending)
             == subchats::Delivery::Now
@@ -1487,7 +1518,7 @@ async fn deliver_results(inner: Arc<Inner>, runtime: tokio::runtime::Handle) {
             .collect();
         let message = subchats::results_message(&results);
         if let Err(err) = hub.send(&parent_id, &message) {
-            eprintln!("could not hand sub-chat results to {parent_id}: {err}");
+            log_line!("could not hand sub-chat results to {parent_id}: {err}");
         }
     }
 }
@@ -1515,6 +1546,15 @@ impl Inner {
         let release = lock(&self.on_control_end).clone();
         if let Some(release) = release {
             release(chat_id);
+        }
+    }
+
+    /// The user stopped the chat, or its agent's session ended: whatever
+    /// still waits for the user on the agent's behalf is withdrawn.
+    fn chat_stopped(&self, chat_id: &str) {
+        let told = lock(&self.on_chat_stopped).clone();
+        for tell in told {
+            tell(chat_id);
         }
     }
 
@@ -1582,7 +1622,7 @@ impl Inner {
                     }),
                 ) {
                     Ok(n) => seq = Some(n),
-                    Err(err) => eprintln!("could not save event for chat {chat_id}: {err}"),
+                    Err(err) => log_line!("could not save event for chat {chat_id}: {err}"),
                 }
             }
             let side_effect = match &event {
@@ -1613,7 +1653,7 @@ impl Inner {
                 _ => Ok(()),
             };
             if let Err(err) = side_effect {
-                eprintln!("could not update chat {chat_id}: {err}");
+                log_line!("could not update chat {chat_id}: {err}");
             }
         }
         let is_status = matches!(event, AgentEvent::Status { .. });
@@ -1738,7 +1778,7 @@ impl Inner {
                     match ask::ask_agent(namer, &prompt, model.as_deref(), &env).await {
                         Ok(answer) => worktree::clean_branch_answer(&answer),
                         Err(why) => {
-                            eprintln!("{agent_id} could not name the branch: {why}");
+                            log_line!("{agent_id} could not name the branch: {why}");
                             None
                         }
                     }
@@ -1752,7 +1792,7 @@ impl Inner {
                         let _ = notices.try_send(HubNotice::ChatsChanged);
                     }
                     Ok(None) => {}
-                    Err(err) => eprintln!("could not name the chat's branch: {err}"),
+                    Err(err) => log_line!("could not name the chat's branch: {err}"),
                 }
             }
             lock(&NAMING).retain(|id| id != &chat_id);
@@ -1805,7 +1845,7 @@ impl Inner {
         if let Err(err) =
             brain::record_activity(&mut store, &subject, &text, Some(&chat.project_id), now)
         {
-            eprintln!("could not record activity: {err}");
+            log_line!("could not record activity: {err}");
         }
     }
 
@@ -1854,13 +1894,13 @@ impl Inner {
                 Ok(answer) => match brain::parse_ops(&answer, &ids) {
                     Ok(ops) if !ops.is_empty() => {
                         if let Err(err) = brain::apply_ops(&mut lock(&store), &ops) {
-                            eprintln!("could not update the memory: {err}");
+                            log_line!("could not update the memory: {err}");
                         }
                     }
                     Ok(_) => {}
-                    Err(why) => eprintln!("{agent_id}'s memory answer was refused: {why}"),
+                    Err(why) => log_line!("{agent_id}'s memory answer was refused: {why}"),
                 },
-                Err(why) => eprintln!("{agent_id} could not update the memory: {why}"),
+                Err(why) => log_line!("{agent_id} could not update the memory: {why}"),
             }
             LEARNING.store(false, std::sync::atomic::Ordering::SeqCst);
         });
@@ -1884,7 +1924,7 @@ impl Inner {
             updated_at_ms: self.clock.now_millis(),
         };
         if let Err(err) = lock(&self.store).set_usage_limits(key, &snapshot) {
-            eprintln!("could not save the usage limits of {key}: {err}");
+            log_line!("could not save the usage limits of {key}: {err}");
         }
         let event = AgentEvent::UsageLimits { plan, windows };
         let _ =
@@ -2079,7 +2119,7 @@ impl Inner {
         };
         drop(store);
         if let Err(err) = result {
-            eprintln!("could not record the sign-in of account {}: {err}", account.id);
+            log_line!("could not record the sign-in of account {}: {err}", account.id);
         }
         self.accounts_changed(&account.agent_id);
     }
@@ -2151,7 +2191,7 @@ impl Inner {
         let identity = adapter.account_status(&env).await.ok()?.identity?;
         if account.identity.as_ref() != Some(&identity) {
             if let Err(err) = keep_identity(&lock(&self.store), &account.id, Some(&identity)) {
-                eprintln!("could not record who account {} is: {err}", account.id);
+                log_line!("could not record who account {} is: {err}", account.id);
             }
             self.accounts_changed(&account.agent_id);
         }
@@ -2176,7 +2216,7 @@ impl Inner {
         let mut all = match store.list_accounts(Some(agent_id)) {
             Ok(all) => all,
             Err(err) => {
-                eprintln!("could not read accounts: {err}");
+                log_line!("could not read accounts: {err}");
                 return Route::NoneAvailable(None);
             }
         };
@@ -2254,7 +2294,7 @@ impl Inner {
         let until = (reason != ExhaustedReason::AuthExpired)
             .then(|| resets_at.filter(|t| *t > now).unwrap_or(now + self.cooldown_secs));
         if let Err(err) = lock(&self.store).mark_account_exhausted(&account.id, reason, until) {
-            eprintln!("could not mark account {} as used up: {err}", account.label);
+            log_line!("could not mark account {} as used up: {err}", account.id);
         }
         self.accounts_changed(&account.agent_id);
         until
@@ -2298,7 +2338,7 @@ impl Inner {
         let to = accounts::session_home(account);
         let carried = accounts::carry_session(agent_id, from.as_deref(), to, &session);
         if carried {
-            eprintln!("carried the chat's session to the new account: {chat_id}");
+            log_line!("carried the chat's session to the new account: {chat_id}");
         }
         carried
     }
@@ -2308,7 +2348,7 @@ impl Inner {
         let store = lock(&self.store);
         let mut changed = false;
         if let Err(err) = store.set_chat_account(chat_id, Some(&account.id)) {
-            eprintln!("could not record the chat's account: {err}");
+            log_line!("could not record the chat's account: {err}");
         }
         if account.needs_login && store.set_account_needs_login(&account.id, false).is_ok() {
             changed = true;
@@ -2407,6 +2447,11 @@ struct Pending {
     message_id: Option<String>,
     /// It did not start at once, so the chat shows it as unread until it does.
     waited: bool,
+    /// An agent already worked on it: what it did is part of the history a
+    /// fresh session is told.
+    handed: bool,
+    /// It was sent into a turn whose session ended before reading it.
+    unread_steer: bool,
 }
 
 /// The message of the turn in flight (or waiting for an account).
@@ -2417,6 +2462,9 @@ struct Turn {
     message_id: Option<String>,
     /// Accounts that failed this turn, never tried again for it.
     tried: Vec<String>,
+    /// As in [`Pending`].
+    handed: bool,
+    unread_steer: bool,
 }
 
 /// Why a turn moved off an account.
@@ -2441,6 +2489,13 @@ struct ChatActor {
     pending: VecDeque<Pending>,
     /// The turn being run, from handing it over (or choosing its account) until it ends.
     turn: Option<Turn>,
+    /// Messages sent into the running turn that the agent has not read yet.
+    /// When its session goes away they are sent again.
+    steered: Vec<Pending>,
+    /// Messages the agent died without reading: the next one tells of them.
+    undelivered: Vec<(String, Vec<PathBuf>)>,
+    /// Why the chat last had no code checkpoint, said once per reason.
+    no_checkpoint: Option<String>,
     /// A turn is in flight (and holds a slot), from handing over a message until it ends.
     in_turn: bool,
     /// The ticket of the slot this chat is queued for.
@@ -2522,6 +2577,8 @@ impl ChatActor {
             seq,
             message_id: Some(message_id.clone()),
             waited: waits,
+            handed: false,
+            unread_steer: false,
         });
         if waits {
             // The user may have moved to another agent or account meanwhile,
@@ -2547,6 +2604,25 @@ impl ChatActor {
         }
     }
 
+    /// The session is gone (or going): messages it was given mid-turn and
+    /// never read wait for the next session, ahead of later ones.
+    fn reclaim_steered(&mut self) {
+        for unread in std::mem::take(&mut self.steered).into_iter().rev() {
+            self.pending.push_front(unread);
+        }
+    }
+
+    /// The agent died: like what waits, its unread messages do not run by
+    /// themselves, but the next message brings them along.
+    fn keep_undelivered(&mut self) {
+        for unread in std::mem::take(&mut self.steered) {
+            if let Some(message_id) = unread.message_id {
+                self.inner.record(self.chat_id(), AgentEvent::MessageRead { message_id });
+            }
+            self.undelivered.push((unread.text, unread.files));
+        }
+    }
+
     /// The user pressed Stop before the turn reached the agent.
     fn turn_stopped(&mut self) {
         self.guard.ended();
@@ -2564,17 +2640,52 @@ impl ChatActor {
     /// Snapshots the working folder as the checkpoint of the message about
     /// to start a turn (when checkpoints are on). A failure only means that
     /// message has no code restore.
-    async fn checkpoint(&self, message_id: &str) {
+    /// The agent only starts once this returns, so a snapshot that is not
+    /// done by then is given up: it could already hold the agent's edits.
+    async fn checkpoint(&mut self, message_id: &str) {
         let Some(checkpoints) = self.inner.checkpoints() else { return };
+        /// Also when Stop drops this future.
+        struct GiveUp(Arc<checkpoints::Gate>);
+        impl Drop for GiveUp {
+            fn drop(&mut self) {
+                self.0.cancel();
+            }
+        }
+        let gate = GiveUp(Arc::new(checkpoints::Gate::default()));
         let (cwd, chat, message) =
             (self.target.cwd.clone(), self.chat_id().to_string(), message_id.to_string());
-        let task = tokio::task::spawn_blocking(move || checkpoints.snapshot(&cwd, &chat, &message));
-        match tokio::time::timeout(std::time::Duration::from_secs(20), task).await {
-            Ok(Ok(Ok(_))) => {}
-            Ok(Ok(Err(err))) => eprintln!("no code checkpoint for this message: {err}"),
-            Ok(Err(err)) => eprintln!("no code checkpoint for this message: {err}"),
-            Err(_) => eprintln!("no code checkpoint for this message: it took too long"),
+        let theirs = gate.0.clone();
+        let mut task = tokio::task::spawn_blocking(move || {
+            checkpoints.snapshot_unless(&cwd, &chat, &message, &theirs)
+        });
+        let wait = *lock(&self.inner.checkpoint_wait);
+        let done = match tokio::time::timeout(wait, &mut task).await {
+            Ok(done) => done,
+            Err(_) if gate.0.cancel() => {
+                return self.say_no_checkpoint(format!("it took over {} s", wait.as_secs()));
+            }
+            // Complete, and being saved right now.
+            Err(_) => task.await,
+        };
+        match done {
+            Ok(Ok(_)) => self.no_checkpoint = None,
+            Ok(Err(err)) => self.say_no_checkpoint(err.to_string()),
+            Err(err) => self.say_no_checkpoint(err.to_string()),
         }
+    }
+
+    /// Without its checkpoint a message cannot offer "Restore code": the chat
+    /// says so, once per reason.
+    fn say_no_checkpoint(&mut self, why: String) {
+        log_line!("chat {}: no code checkpoint: {why}", self.chat_id());
+        if self.no_checkpoint.as_ref() == Some(&why) {
+            return;
+        }
+        let message = format!(
+            "The code was not saved before this message, so it cannot be restored to here: {why}."
+        );
+        self.no_checkpoint = Some(why);
+        self.inner.record(self.chat_id(), AgentEvent::Error { message, fatal: false });
     }
 
     /// A message for the running turn: handed to the live session at once
@@ -2599,7 +2710,7 @@ impl ChatActor {
             return self.on_send(text, files, target).await;
         }
         let message_id = uuid::Uuid::new_v4().to_string();
-        self.inner.record(
+        let seq = self.inner.record(
             self.chat_id(),
             AgentEvent::UserMessage {
                 message_id: message_id.clone(),
@@ -2607,6 +2718,16 @@ impl ChatActor {
                 files: files.iter().map(|f| f.to_string_lossy().into_owned()).collect(),
             },
         );
+        let message = Pending {
+            text: text.clone(),
+            files: files.clone(),
+            target,
+            seq,
+            message_id: Some(message_id.clone()),
+            waited: true,
+            handed: false,
+            unread_steer: true,
+        };
         let sent = match &self.session {
             Some(handle) => {
                 // Lines attached from the editor go into the prompt itself.
@@ -2617,16 +2738,11 @@ impl ChatActor {
             }
             None => false,
         };
-        if !sent {
+        if sent {
+            self.steered.push(message);
+        } else {
             // The session went away: the message runs as the next turn.
-            self.pending.push_back(Pending {
-                text,
-                files,
-                target,
-                seq: None,
-                message_id: None,
-                waited: false,
-            });
+            self.pending.push_back(message);
             self.pump().await;
         }
     }
@@ -2707,6 +2823,8 @@ impl ChatActor {
             seq: next.seq,
             message_id: next.message_id,
             tried: Vec::new(),
+            handed: next.handed,
+            unread_steer: next.unread_steer,
         });
         let limits = robust::limits(&lock(&self.inner.store));
         self.guard.new_turn(limits);
@@ -2894,7 +3012,7 @@ impl ChatActor {
                             && resumed().ok().flatten().is_some()
                         {
                             resume_refused = true;
-                            eprintln!(
+                            log_line!(
                                 "chat {}: its session could not be resumed, starting a new one",
                                 self.chat_id()
                             );
@@ -2944,14 +3062,31 @@ impl ChatActor {
                 && let Err(err) = lock(&self.inner.store)
                     .touch_account(&account.id, self.inner.clock.now_millis())
             {
-                eprintln!("could not record the account's use: {err}");
+                log_line!("could not record the account's use: {err}");
             }
             let Some(turn) = &self.turn else { return };
             let history = || {
-                let history = match turn.seq {
+                let mut history = match turn.seq.filter(|_| !turn.handed) {
                     Some(seq) => lock(&self.inner.store).events_before(self.chat_id(), seq),
                     None => lock(&self.inner.store).list_events(self.chat_id()),
                 };
+                if turn.handed
+                    && let Ok(events) = &mut history
+                {
+                    // The turn moved here half done: what the agent did and
+                    // read meanwhile counts, but not the message itself nor
+                    // the ones that still wait their turn.
+                    events.retain(|event| match event {
+                        AgentEvent::UserMessage { message_id, .. } => {
+                            turn.message_id.as_ref() != Some(message_id)
+                                && !self
+                                    .pending
+                                    .iter()
+                                    .any(|p| p.message_id.as_ref() == Some(message_id))
+                        }
+                        _ => true,
+                    });
+                }
                 // What a rewind took back is not part of it any more, nor
                 // what came before a `/clear`.
                 bhippi_protocol::since_last_clear(bhippi_protocol::visible_events(
@@ -3016,14 +3151,23 @@ impl ChatActor {
                 Some(nudge) => format!("{nudge}\n\n{text}"),
                 None => text,
             };
+            // Messages the agent died without reading.
+            let (undelivered, extra) = undelivered_note(&self.undelivered);
+            let text = match undelivered {
+                Some(note) => format!("{note}\n\n{text}"),
+                None => text,
+            };
             // A retry sends the request again under no id: the agent
-            // already has one message with that id.
-            let id = turn.message_id.clone().filter(|_| self.guard.attempt == 0);
+            // already has one message with that id. So does one that was
+            // sent it mid-turn.
+            let id =
+                turn.message_id.clone().filter(|_| self.guard.attempt == 0 && !turn.unread_steer);
             let sent = match &self.session {
                 Some(handle) => {
                     // Lines attached from the editor go into the prompt itself.
+                    let files: Vec<PathBuf> = turn.files.iter().cloned().chain(extra).collect();
                     let (text, files) =
-                        bhippi_protocol::editor_context::inline_context(&text, &turn.files);
+                        bhippi_protocol::editor_context::inline_context(&text, &files);
                     let input = UserInput { text, files, id };
                     lock(&self.inner.control_turns).insert(self.chat_id().to_owned());
                     handle.commands.send(SessionCommand::Send(input)).await.is_ok()
@@ -3033,6 +3177,10 @@ impl ChatActor {
             if sent {
                 self.in_turn = true;
                 self.guard.sent();
+                self.undelivered.clear();
+                if let Some(turn) = &mut self.turn {
+                    turn.handed = true;
+                }
             } else {
                 self.inner.release_control(self.chat_id());
                 self.session = None;
@@ -3189,6 +3337,8 @@ impl ChatActor {
                 message_id: turn.message_id,
                 // The agent had it once: it is not shown as unread.
                 waited: false,
+                handed: turn.handed,
+                unread_steer: turn.unread_steer,
             });
         }
         self.in_turn = false;
@@ -3206,6 +3356,7 @@ impl ChatActor {
     }
 
     async fn end_session(&mut self) {
+        self.reclaim_steered();
         self.inner.release_control(self.chat_id());
         if let Some(handle) = self.session.take() {
             let _ = handle.commands.send(SessionCommand::Dispose).await;
@@ -3218,8 +3369,11 @@ impl ChatActor {
     }
 
     /// The session is gone: nobody will report how its background tasks
-    /// end, so they end now, as unknown (never "Running" forever).
+    /// end, so they end now, as unknown (never "Running" forever), and
+    /// nobody waits for the user's answers any more.
     fn lose_open_tasks(&mut self) {
+        self.open_approvals.clear();
+        self.inner.chat_stopped(self.chat_id());
         for task_id in self.open_tasks.take() {
             self.inner.record(self.chat_id(), lost_tasks::lost(task_id, lost_tasks::SESSION_ENDED));
         }
@@ -3249,7 +3403,10 @@ impl ChatActor {
             return;
         }
         self.switch_to(&target).await;
-        if self.session.is_none() {
+        if !self.pending.is_empty() {
+            // The old session had not read them yet.
+            self.pump().await;
+        } else if self.session.is_none() {
             self.warm_up().await;
         }
     }
@@ -3343,7 +3500,7 @@ impl ChatActor {
                 self.warm = Some(Warm { continuation, fresh });
             }
             Err(StartError { message, .. }) => {
-                eprintln!("chat {}: could not start the agent ahead: {message}", self.chat_id());
+                log_line!("chat {}: could not start the agent ahead: {message}", self.chat_id());
             }
         }
     }
@@ -3408,6 +3565,7 @@ impl ChatActor {
 
     async fn on_interrupt(&mut self) {
         self.stop.handled();
+        self.inner.chat_stopped(self.chat_id());
         // Stop while a failed turn waits to be sent again: it is not.
         if self.guard.retry_at.is_some() && !self.in_turn {
             return self.turn_stopped();
@@ -3428,7 +3586,15 @@ impl ChatActor {
         } else if self.in_turn
             && let Some(handle) = &self.session
         {
+            // An error or a used-up account already on its way must not
+            // start the turn again.
+            self.guard.stopped = true;
             self.inner.record(self.chat_id(), AgentEvent::TurnInterrupted);
+            let _ = handle.commands.send(SessionCommand::Interrupt).await;
+        } else if !std::mem::take(&mut self.open_approvals).is_empty()
+            && let Some(handle) = &self.session
+        {
+            // Background work asks after its turn ended: the session says no.
             let _ = handle.commands.send(SessionCommand::Interrupt).await;
         }
     }
@@ -3436,8 +3602,25 @@ impl ChatActor {
     /// The account the turn runs on ran out mid-turn: mark it, and with
     /// auto-switch move the turn to the next account.
     async fn on_exhausted(&mut self, reason: ExhaustedReason, resets_at: Option<i64>) {
-        let Some(account) = self.account.clone() else { return };
+        let Some(account) = self.account.clone() else {
+            // The CLI's own sign-in: there is no other account, but another
+            // agent may take the turn over (H1.2), as when all accounts are
+            // used up.
+            if self.in_turn
+                && self.turn.is_some()
+                && !self.guard.stopped
+                && reason != ExhaustedReason::AuthExpired
+                && self.fall_back().await
+            {
+                self.in_turn = false;
+                self.run_turn(None).await;
+            }
+            return;
+        };
         let until = self.inner.mark_exhausted(&account, reason, resets_at);
+        if self.guard.stopped {
+            return;
+        }
         if !self.in_turn || self.turn.is_none() || !self.inner.auto_switch(self.chat_id()) {
             // The agent ends the turn with an error by itself.
             return;
@@ -3484,6 +3667,7 @@ impl ChatActor {
         if !robust::is_transient(held)
             || self.guard.attempt >= self.guard.limits.retry_max
             || self.guard.fatal
+            || self.guard.stopped
             || self.turn.is_none()
             || self.session.is_none()
         {
@@ -3529,6 +3713,7 @@ impl ChatActor {
                     self.inner.release_control(self.chat_id());
                     self.session = None;
                     self.lose_open_tasks();
+                    self.keep_undelivered();
                     self.turn_failed("The agent stopped unexpectedly.".into());
                     return self.cut_off(message_id);
                 }
@@ -3546,6 +3731,7 @@ impl ChatActor {
                     bhippi_protocol::HarnessNotice::TimeLimit { limit_secs: limit.as_secs() };
                 self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
                 if let Some(handle) = &self.session {
+                    self.guard.stopped = true;
                     self.inner.record(self.chat_id(), AgentEvent::TurnInterrupted);
                     let _ = handle.commands.send(SessionCommand::Interrupt).await;
                 }
@@ -3621,10 +3807,18 @@ impl ChatActor {
                 target.settings.effort.as_deref(),
                 target.settings.mode,
             ) {
-                eprintln!("could not keep the fallback agent: {err}");
+                log_line!("could not keep the fallback agent: {err}");
             }
             let _ = self.inner.notices.0.try_send(HubNotice::ChatsChanged);
             self.end_session().await;
+            // The messages behind the turn go to the agent that takes it
+            // over, not back to the one that is used up.
+            for waiting in &mut self.pending {
+                if waiting.target.agent_id == current {
+                    waiting.target.agent_id = target.agent_id.clone();
+                    waiting.target.settings.model = target.settings.model.clone();
+                }
+            }
             self.switch_to(&target).await;
             if let Some(turn) = &mut self.turn {
                 turn.tried.clear();
@@ -3693,6 +3887,17 @@ impl ChatActor {
                 self.in_turn = false;
                 let ended = self.turn.take();
                 let cut_off = std::mem::take(&mut self.guard.fatal);
+                // The user stopped it: how it broke off is no error.
+                let status = if std::mem::take(&mut self.guard.stopped) && !cut_off {
+                    ChatStatus::Idle
+                } else {
+                    status
+                };
+                if cut_off {
+                    self.keep_undelivered();
+                } else if self.session.as_ref().is_none_or(|h| h.commands.is_closed()) {
+                    self.reclaim_steered();
+                }
                 if status == ChatStatus::Error && std::mem::take(&mut self.guard.sign_in) {
                     self.sign_in_wait = ended.as_ref().map(|turn| Pending {
                         text: turn.text.clone(),
@@ -3701,6 +3906,8 @@ impl ChatActor {
                         seq: turn.seq,
                         message_id: turn.message_id.clone(),
                         waited: false,
+                        handed: turn.handed,
+                        unread_steer: turn.unread_steer,
                     });
                 }
                 self.guard.ended();
@@ -3735,6 +3942,7 @@ impl ChatActor {
                     && self.pending.is_empty() =>
             {
                 self.in_turn = true;
+                self.guard.stopped = false;
                 self.inner.status(self.chat_id(), ChatStatus::Running);
             }
             Some(AgentEvent::ApprovalRequest {
@@ -3744,10 +3952,15 @@ impl ChatActor {
                 title,
                 detail,
             }) => {
+                // For a command the title is the whole of it as it will run
+                // (or marked as shortened), for a file its path. The detail
+                // is often the agent's own words, which must not pass for it.
+                use bhippi_protocol::ToolKind as K;
+                let named = matches!(kind, K::Bash | K::Edit | K::Read | K::Search);
                 let request = allow_rules::Request {
                     kind,
                     title: &title,
-                    detail: detail.as_deref(),
+                    detail: detail.as_deref().filter(|_| !named),
                     cwd: Some(&self.target.cwd),
                 };
                 // Bypass permissions allows whatever the agent still asks
@@ -3809,6 +4022,9 @@ impl ChatActor {
                 self.inner.keep_usage_limits(self.chat_id(), &key, agent_id, plan, windows);
             }
             Some(event) => {
+                if let AgentEvent::MessageRead { message_id } = &event {
+                    self.steered.retain(|m| m.message_id.as_ref() != Some(message_id));
+                }
                 self.watch_context(&event);
                 self.open_tasks.observe(&event);
                 self.inner.record_from(
@@ -3831,11 +4047,13 @@ impl ChatActor {
                 self.chats_sent = None;
                 self.warm = None;
                 if self.in_turn {
+                    self.keep_undelivered();
                     let message_id = self.turn.as_ref().and_then(|t| t.message_id.clone());
                     self.turn_failed("The agent stopped unexpectedly.".into());
                     self.cut_off(message_id);
                 }
                 // A clean exit between turns: the next message starts a new process.
+                self.reclaim_steered();
                 self.pump().await;
             }
         }
@@ -3877,7 +4095,7 @@ fn robust_cut_off(store: &mut Store, chats: &[String]) {
         });
         let notice = bhippi_protocol::HarnessNotice::CutOff { message_id };
         if let Err(err) = store.append_event(chat_id, &AgentEvent::Harness { notice }) {
-            eprintln!("could not offer chat {chat_id}'s cut-off turn again: {err}");
+            log_line!("could not offer chat {chat_id}'s cut-off turn again: {err}");
         }
     }
 }
@@ -3913,6 +4131,20 @@ fn is_resume_refusal(message: &str) -> bool {
     message.contains("no conversation found") || message.contains("no rollout found")
 }
 
+/// Opens the next message after the agent died with messages unread, and the
+/// files attached to them.
+fn undelivered_note(unread: &[(String, Vec<PathBuf>)]) -> (Option<String>, Vec<PathBuf>) {
+    if unread.is_empty() {
+        return (None, Vec::new());
+    }
+    let (texts, files): (Vec<String>, Vec<Vec<PathBuf>>) = unread.iter().cloned().unzip();
+    let note = format!(
+        "[Bhippi] The user also sent this while you were working, and it did not reach you:\n\n{}",
+        texts.join("\n\n")
+    );
+    (Some(note), files.concat())
+}
+
 async fn run_chat(
     inner: Arc<Inner>,
     target: ChatTarget,
@@ -3930,6 +4162,9 @@ async fn run_chat(
         account: None,
         pending: VecDeque::new(),
         turn: None,
+        steered: Vec::new(),
+        undelivered: Vec::new(),
+        no_checkpoint: None,
         in_turn: false,
         ticket: None,
         grants,

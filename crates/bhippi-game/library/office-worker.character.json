@@ -1,0 +1,19 @@
+{
+  "gender": "male",
+  "age": 34,
+  "features": [
+   0,
+   0,
+   1
+  ],
+  "skin": "fair",
+  "face": 52,
+  "hair": "side-part",
+  "hair_color": "brown",
+  "eyes": "blue",
+  "clothes": [
+   "long-sleeve #b9cbdc",
+   "trousers #2f3338",
+   "shoes"
+  ]
+}

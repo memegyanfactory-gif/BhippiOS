@@ -15,6 +15,7 @@ pub(crate) fn work_name(tool: &str, args: &Value) -> Option<String> {
         "paint_run" => "Painting",
         "graph_run" => "Running the graph",
         "draw_run" => "Drawing",
+        "character_make" => "Making",
         "asset_render" => "Rendering",
         "lighting_bake" => "Baking light for",
         "game_export" => return Some("Exporting the game".into()),

@@ -173,7 +173,7 @@ pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: &str) {
     let Some(missing) = needs_ask(&crate::lock(&inner.store), chat_id) else { return };
     let hub = crate::ChatHub { inner, runtime };
     if let Err(err) = hub.send(chat_id, &ask(&missing)) {
-        eprintln!("could not ask {chat_id} for its report: {err}");
+        log_line!("could not ask {chat_id} for its report: {err}");
     }
 }
 

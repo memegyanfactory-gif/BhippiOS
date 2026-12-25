@@ -158,6 +158,8 @@ pub struct ContinueInfo {
 
 /// What the chat tools need. `chat` arguments are a chat id or a planet name.
 pub trait ChatOps: Send + Sync {
+    /// Calls back with a chat's id when the user stops it or its session ends.
+    fn on_chat_stopped(&self, _callback: bhippi_core::ControlEnd) {}
     fn is_orchestrator(&self, chat_id: &str) -> bool;
     /// The folder the chat works in (its worktree or its project's folder).
     fn chat_folder(&self, chat_id: &str) -> Option<PathBuf> {
@@ -589,8 +591,15 @@ impl ChatTools {
         Self { ops, teams: crate::team::Teams::default(), approvals: None }
     }
 
-    /// Lets risky `app_action`s ask the user with a Yes/No card.
+    /// Lets risky `app_action`s ask the user with a Yes/No card. The cards
+    /// (every tool shares them) go when their chat is stopped.
     pub fn with_approvals(mut self, approvals: Arc<crate::approvals::Approvals>) -> Self {
+        let cards = Arc::downgrade(&approvals);
+        self.ops.on_chat_stopped(Arc::new(move |chat| {
+            if let Some(cards) = cards.upgrade() {
+                cards.cancel_chat(chat);
+            }
+        }));
         self.approvals = Some(approvals);
         self
     }
@@ -1966,6 +1975,10 @@ impl CoreChatOps {
 }
 
 impl ChatOps for CoreChatOps {
+    fn on_chat_stopped(&self, callback: bhippi_core::ControlEnd) {
+        self.hub.on_chat_stopped(callback);
+    }
+
     fn video_attachments(&self, chat_id: &str) -> Vec<PathBuf> {
         let events = self.hub.with_store(|st| st.list_events(chat_id).unwrap_or_default());
         bhippi_protocol::since_last_clear(bhippi_protocol::visible_events(events))
@@ -2831,6 +2844,32 @@ mod tests {
 
     fn names(tools: &[Value]) -> Vec<&str> {
         tools.iter().filter_map(|t| t["name"].as_str()).collect()
+    }
+
+    #[test]
+    fn stopping_a_chat_takes_its_waiting_cards_away() {
+        let s = setup();
+        let approvals = Arc::new(crate::approvals::Approvals::new());
+        let ops =
+            CoreChatOps::new(s.hub.clone(), s.dir.join("orchestrator"), Arc::new(PathBuf::new));
+        let _tools = ChatTools::new(Arc::new(ops)).with_approvals(approvals.clone());
+        let chat = s.lead.chat_id.clone().unwrap();
+        s.hub.send(&chat, "hello").unwrap();
+        let (asking, id) = (approvals.clone(), chat.clone());
+        let card = std::thread::spawn(move || {
+            asking.ask(&id, "Lead", "run", "t", "d", Duration::from_secs(120))
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while approvals.pending().is_empty() {
+            assert!(Instant::now() < deadline, "no card");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.hub.interrupt(&chat);
+        while !approvals.pending().is_empty() {
+            assert!(Instant::now() < deadline, "the card stayed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!card.join().unwrap(), "a stopped chat's card is a no");
     }
 
     #[test]

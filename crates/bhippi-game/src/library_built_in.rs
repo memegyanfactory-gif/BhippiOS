@@ -13,6 +13,38 @@ macro_rules! files {
     };
 }
 files![
+    "student.character.json",
+    "student.png",
+    "runner.character.json",
+    "runner.png",
+    "office-worker.character.json",
+    "office-worker.png",
+    "builder.character.json",
+    "builder.png",
+    "grandmother.character.json",
+    "grandmother.png",
+    "grandfather.character.json",
+    "grandfather.png",
+    "barber.character.json",
+    "barber.png",
+    "dancer.character.json",
+    "dancer.png",
+    "teacher.character.json",
+    "teacher.png",
+    "boxer.character.json",
+    "boxer.png",
+    "punk.character.json",
+    "punk.png",
+    "guitarist.character.json",
+    "guitarist.png",
+    "redhead.character.json",
+    "redhead.png",
+    "fisherman.character.json",
+    "fisherman.png",
+    "swimmer.character.json",
+    "swimmer.png",
+    "shopkeeper.character.json",
+    "shopkeeper.png",
     "base-human-female.model.txt",
     "base-human-female.base.txt",
     "base-human-female.png",
@@ -124,6 +156,22 @@ pub(crate) fn surfaces() -> Loaded {
     let pack = serde_json::from_str(include_str!("../library/surfaces.json"))
         .unwrap_or_else(|_| Pack::empty("Surface studies"));
     Loaded::built_in("surfaces", pack)
+}
+
+/// The catalogue of Poly Haven's models: names, shelves and sizes only, made
+/// by `tools/library/polyhaven.py`. A model is downloaded when it is added.
+pub(crate) fn scans() -> Loaded {
+    let pack = serde_json::from_str(include_str!("../library/polyhaven.json"))
+        .unwrap_or_else(|_| Pack::empty("Poly Haven"));
+    Loaded::built_in("polyhaven", pack)
+}
+
+/// Finished people, each a file of settings that `character_make` reads;
+/// made by `tools/library/people.py`.
+pub(crate) fn people() -> Loaded {
+    let pack = serde_json::from_str(include_str!("../library/people.json"))
+        .unwrap_or_else(|_| Pack::empty("People"));
+    Loaded::built_in("people", pack)
 }
 
 /// Male and female bodies to start a character on, from MakeHuman (CC0).

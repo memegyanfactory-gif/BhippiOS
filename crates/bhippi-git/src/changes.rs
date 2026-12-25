@@ -43,6 +43,13 @@ impl FileChange {
 /// Every changed file under `dir` (staged or not), including untracked ones,
 /// with paths relative to `dir`. Sorted by path.
 pub fn changed_files(dir: &Path) -> Result<Vec<FileChange>> {
+    let mut files: Vec<FileChange> = status(dir)?.into_iter().map(|(file, _)| file).collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+/// Every changed file under `dir`, a renamed one with its old path.
+fn status(dir: &Path) -> Result<Vec<(FileChange, Option<String>)>> {
     // `-z` keeps unusual file names intact; `--relative`-style paths come from running in `dir`.
     let out = git(dir, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "."])?;
     let mut entries = out.split('\0').filter(|e| !e.is_empty());
@@ -52,27 +59,29 @@ pub fn changed_files(dir: &Path) -> Result<Vec<FileChange>> {
         let code: Vec<char> = code.chars().collect();
         let (index, work) =
             (code.first().copied().unwrap_or(' '), code.get(1).copied().unwrap_or(' '));
+        let mut old = None;
         let change = match (index, work) {
             ('?', '?') => Change::Untracked,
             ('R', _) | (_, 'R') => {
-                // A rename is followed by its old path, which is not shown.
-                entries.next();
+                // A rename is followed by its old path.
+                old = entries.next().map(str::to_string);
                 Change::Renamed
             }
             ('A', _) => Change::Added,
             ('D', _) | (_, 'D') => Change::Deleted,
             _ => Change::Modified,
         };
-        files.push(FileChange { path: path.to_string(), change });
+        files.push((FileChange { path: path.to_string(), change }, old));
     }
     // `git status` paths are relative to the repository root; make them relative to `dir`.
     let prefix = git(dir, ["rev-parse", "--show-prefix"])?;
-    for file in &mut files {
-        if let Some(rest) = file.path.strip_prefix(prefix.as_str()) {
-            file.path = rest.to_string();
+    for (file, old) in &mut files {
+        for path in std::iter::once(&mut file.path).chain(old) {
+            if let Some(rest) = path.strip_prefix(prefix.as_str()) {
+                *path = rest.to_string();
+            }
         }
     }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }
 
@@ -155,7 +164,8 @@ pub fn list_files(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// Throws away the changes to one file: tracked files go back to the last
-/// commit, untracked files are deleted. This cannot be undone.
+/// commit, untracked files are deleted, and a renamed file is back under its
+/// old name. This cannot be undone.
 pub fn revert_file(dir: &Path, file: &FileChange) -> Result<()> {
     match file.change {
         Change::Untracked => {
@@ -172,10 +182,26 @@ pub fn revert_file(dir: &Path, file: &FileChange) -> Result<()> {
                 Err(source) => Err(GitError::Io { path, source }),
             }
         }
-        _ => git(
-            dir,
-            ["restore", "--source=HEAD", "--staged", "--worktree", "--", file.path.as_str()],
-        )
-        .map(drop),
+        Change::Renamed => {
+            let old = status(dir)?.into_iter().find(|(f, _)| f.path == file.path);
+            restore(dir, &file.path, true)?;
+            let Some(old) = old.and_then(|(_, old)| old) else { return Ok(()) };
+            // Git takes a folder away with its last file; it runs in this one.
+            std::fs::create_dir_all(dir)
+                .map_err(|source| GitError::Io { path: dir.to_path_buf(), source })?;
+            // A new file made under the old name since is not written over;
+            // it then shows as a change of its own.
+            let free = dir.join(native_path(&old)).symlink_metadata().is_err();
+            restore(dir, &old, free)
+        }
+        _ => restore(dir, &file.path, true),
     }
+}
+
+/// Puts `path` back to the last commit, in the index and (`worktree`) on disk.
+fn restore(dir: &Path, path: &str, worktree: bool) -> Result<()> {
+    let mut args = vec!["restore", "--source=HEAD", "--staged"];
+    args.extend(worktree.then_some("--worktree"));
+    args.extend(["--", path]);
+    git(dir, args).map(drop)
 }

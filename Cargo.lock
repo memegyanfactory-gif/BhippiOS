@@ -815,6 +815,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-character"
+version = "0.1.42"
+dependencies = [
+ "bhippi-engine",
+ "bhippi-formats",
+ "flate2",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bhippi-computer"
 version = "0.1.42"
 dependencies = [
@@ -858,6 +870,7 @@ dependencies = [
 name = "bhippi-editor"
 version = "0.1.42"
 dependencies = [
+ "bhippi-formats",
  "bhippi-ui",
  "gpui",
  "ignore",
@@ -956,6 +969,7 @@ dependencies = [
  "base64 0.22.1",
  "bhippi-adapters",
  "bhippi-browser",
+ "bhippi-character",
  "bhippi-computer",
  "bhippi-core",
  "bhippi-draw",

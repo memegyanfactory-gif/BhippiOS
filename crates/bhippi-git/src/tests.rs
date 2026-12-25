@@ -436,3 +436,42 @@ fn removal_refuses_the_repository_itself() {
     assert!(force_remove_worktree(&repo, &tmp.0).is_err());
     assert!(repo.join("README.md").exists());
 }
+
+#[test]
+fn reverting_a_renamed_file_brings_the_old_one_back() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).unwrap().replace("\r\n", "\n");
+    let text = "one\ntwo\nthree\nfour\nfive\n";
+    std::fs::create_dir_all(repo.join("docs")).unwrap();
+    std::fs::write(repo.join("docs/old name.txt"), text).unwrap();
+    must(&repo, &["add", "."]);
+    must(&repo, &["commit", "--quiet", "-m", "docs"]);
+
+    // Asked about a folder inside the repository, as a chat's folder can be.
+    let docs = repo.join("docs");
+    must(&docs, &["mv", "old name.txt", "new.txt"]);
+    let files = changed_files(&docs).unwrap();
+    assert_eq!(files, [FileChange { path: "new.txt".into(), change: Change::Renamed }]);
+    revert_file(&docs, &files[0]).unwrap();
+    assert_eq!(read("docs/old name.txt"), text);
+    assert!(!docs.join("new.txt").exists());
+    assert!(changed_files(&repo).unwrap().is_empty());
+
+    // Only the case differs: on Windows and macOS both names are one file.
+    must(&docs, &["mv", "old name.txt", "Old Name.txt"]);
+    let files = changed_files(&docs).unwrap();
+    assert_eq!(files[0].change, Change::Renamed);
+    revert_file(&docs, &files[0]).unwrap();
+    assert_eq!(list_files(&docs).unwrap(), ["old name.txt".to_string()]);
+    assert_eq!(read("docs/old name.txt"), text);
+
+    // Something new under the old name is kept.
+    must(&docs, &["mv", "old name.txt", "new.txt"]);
+    std::fs::write(docs.join("old name.txt"), "written since\n").unwrap();
+    let files = changed_files(&docs).unwrap();
+    let renamed = files.iter().find(|f| f.change == Change::Renamed).unwrap();
+    revert_file(&docs, renamed).unwrap();
+    assert_eq!(read("docs/old name.txt"), "written since\n");
+    assert!(!docs.join("new.txt").exists());
+}

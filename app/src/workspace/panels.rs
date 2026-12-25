@@ -357,7 +357,7 @@ impl Workspace {
             // (`refresh_changes` below lists the tree when the pane is open.)
             PaneTab::Files if !self.is_panel_open(PaneTab::Files) => self.refresh_browser(cx),
             PaneTab::Files => {}
-            PaneTab::Mission => self.load_activity(),
+            PaneTab::Mission => self.load_activity(cx),
             PaneTab::Usage => self.load_usage(cx),
             _ => {}
         }
@@ -372,7 +372,7 @@ impl Workspace {
     /// Mission Control on or off (the top bar, the sidebar, Ctrl+Shift+O).
     pub fn set_overview(&mut self, on: bool, cx: &mut Context<Self>) {
         if on {
-            self.load_activity();
+            self.load_activity(cx);
             if !self.panels.tools.contains(&PaneTab::Mission) {
                 self.panels.tools.push(PaneTab::Mission);
             }

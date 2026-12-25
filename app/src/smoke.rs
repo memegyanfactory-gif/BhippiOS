@@ -8,6 +8,8 @@
 //! - `BHIPPI_SMOKE_HOLD_MS`: keep the window up this long at the end, for a screenshot.
 //! - `BHIPPI_SMOKE_KEYS`: keys to press once it shows, e.g. `ctrl-space`, with the
 //!   pointer over the panel `BHIPPI_SMOKE_OVER`, e.g. `Tool(Game)` or `Chat(1)`.
+//! - `BHIPPI_SMOKE_DO`: steps to do by hand after that: clicks, drags, keys,
+//!   what the editor holds and pictures of the window (see `smoke_drive.rs`).
 //! - `BHIPPI_SMOKE_SIZE`: the window's size, e.g. `1280x688` (what a 1920×1080
 //!   display at 150% leaves), to check layouts at higher display scales.
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
@@ -227,7 +229,8 @@
 //!   `subagents`, `subagents-tasks`, `subagent-detail` (made-up subagents
 //!   in the transcript, the Background tasks list and one subagent's steps),
 //!   `sidebar-states` (the default panes with Earth's row hovered),
-//!   `error-toast` (the workspace's error toast, made up), `approval` (a
+//!   `error-toast` (the workspace's error toast, made up), `approval-long`
+//!   (a request of many lines, read by scrolling), `approval` (a
 //!   made-up approval card in the focused chat; nothing waits on it),
 //!   `pane-claude-voice` (a terminal tab titled Claude, running `cmd`, with
 //!   the "/voice tap" hint).
@@ -409,7 +412,8 @@ pub fn run(
                     "error-toast" => workspace.demo_error(cx),
                     // Four chats in panes, Neptune selected, Earth hovered.
                     "sidebar-states" => workspace.demo_sidebar_hover("Earth", cx),
-                    "approval" => workspace.demo_approval(cx),
+                    "approval" => workspace.demo_approval("Run cargo test --workspace", cx),
+                    "approval-long" => workspace.demo_approval(&long_command(), cx),
                     "approval-rule" => workspace.demo_approval_rule(cx),
                     "session-pr" => {
                         if let Some(id) = &mercury {
@@ -1606,6 +1610,7 @@ pub fn run(
             }
             press(window, cx, &keys).await;
         }
+        let ok = crate::smoke_drive::run(window, cx).await && ok;
         cx.background_executor().timer(Duration::from_millis(hold)).await;
 
         // Closing the last window quits the app; `main` then cleans up and exits with this code.
@@ -3183,6 +3188,12 @@ fn copy_game(from: &Path, to: &Path) {
         }
         let _ = std::fs::copy(from.join(&file), at);
     }
+}
+
+/// A command of 24 lines.
+fn long_command() -> String {
+    let line = |n: usize| format!("cargo test -p part-{n} --offline -- --nocapture");
+    (1..=24).map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// Whether this is a `--smoke` run showing `key` (BHIPPI_SMOKE_SHOW).

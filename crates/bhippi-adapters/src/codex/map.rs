@@ -119,6 +119,10 @@ pub(crate) fn sandbox_policy(mode: PermissionMode) -> Value {
     }
 }
 
+/// How long Codex waits for one call of a tool Bhippi serves. Its own default
+/// is 60 s, less than many of them need; the stdio bridge waits as long as this.
+const TOOL_TIMEOUT_SECS: u32 = 3900;
+
 /// `config` overrides for `thread/start` / `thread/resume`: our MCP servers as
 /// streamable-HTTP entries of `mcp_servers` (the `config.toml` keys). Verified
 /// live: the server starts connecting to a server given this way.
@@ -137,7 +141,9 @@ pub(crate) fn thread_config(servers: &[McpServerRef]) -> Option<Value> {
                 let entry = json!({ "command": stdio.command, "args": stdio.args, "env": env });
                 return (s.name.clone(), entry);
             }
-            let mut entry = json!({ "url": s.url });
+            // Bhippi's own tools may wait for a sub-chat, a long game run or
+            // the user, and answer by themselves when they give up.
+            let mut entry = json!({ "url": s.url, "tool_timeout_sec": TOOL_TIMEOUT_SECS });
             if !s.headers.is_empty() {
                 let headers: Map<String, Value> =
                     s.headers.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
@@ -493,6 +499,40 @@ pub(crate) fn command_label(command: &str) -> String {
     one_line(command)
 }
 
+/// The whole command of an approval, for its card and the user's allow rules:
+/// like [`command_label`] without the shell around it, but never shortened,
+/// and left as it is when anything but plain shell flags comes before the
+/// script (`powershell -File x.ps1 -Command "cargo test"` runs `x.ps1`).
+pub(crate) fn whole_command(command: &str) -> String {
+    const SHELLS: [&str; 7] = ["powershell", "pwsh", "cmd", "bash", "sh", "zsh", "fish"];
+    const RUN: [&str; 6] = ["-command", "-c", "/c", "-lc", "-ic", "/d/c"];
+    const PLAIN: [&str; 7] = ["-noprofile", "-nologo", "-noninteractive", "/d", "/s", "-l", "-i"];
+    let whole = command.trim().to_owned();
+    let (program, mut rest) = shell_word(command);
+    let name = program.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    // A shell by its name or full path, not one lying in the project.
+    let known = !program.contains(['/', '\\']) || std::path::Path::new(&program).is_absolute();
+    if !SHELLS.contains(&name) || !known {
+        return whole;
+    }
+    loop {
+        let (flag, after) = shell_word(rest);
+        rest = after;
+        let flag = flag.to_ascii_lowercase();
+        if RUN.contains(&flag.as_str()) {
+            let script = rest.trim();
+            let (word, tail) = shell_word(script);
+            let script = if tail.trim().is_empty() { word.trim() } else { script };
+            return if script.is_empty() { whole } else { script.to_owned() };
+        } else if flag == "-executionpolicy" {
+            rest = shell_word(rest).1;
+        } else if !PLAIN.contains(&flag.as_str()) {
+            return whole;
+        }
+    }
+}
+
 /// Title of a `webSearch` item from its `query` and `action`.
 pub(crate) fn web_search_title(item: &Value) -> String {
     fn text(v: Option<&Value>) -> Option<&str> {
@@ -803,7 +843,8 @@ mod tests {
                 "cwd": "C:\\p", "approvalPolicy": "untrusted", "sandbox": "workspace-write",
                 "model": "gpt-5", "serviceName": "bhippi",
                 "config": { "mcp_servers": { "bhippi": {
-                    "url": "http://127.0.0.1:9/mcp", "http_headers": { "Authorization": "Bearer x" }
+                    "url": "http://127.0.0.1:9/mcp", "tool_timeout_sec": 3900,
+                    "http_headers": { "Authorization": "Bearer x" }
                 }}}
             })
         );
@@ -914,6 +955,24 @@ mod tests {
         assert_eq!(approval_decision(ApprovalDecision::AllowAlways, true), "acceptForSession");
         assert_eq!(approval_decision(ApprovalDecision::AllowAlways, false), "accept");
         assert_eq!(approval_decision(ApprovalDecision::Deny, true), "decline");
+    }
+
+    #[test]
+    fn an_approvals_command_is_whole() {
+        let ps =
+            |script: &str| format!(r#""C:\\W\\powershell.exe" -NoProfile -Command "{script}""#);
+        assert_eq!(whole_command(&ps("cargo test")), "cargo test");
+        assert_eq!(whole_command("bash -lc 'cargo test\nrm -rf src'"), "cargo test\nrm -rf src");
+        let long = format!("cargo test {} ; del src", "x".repeat(300));
+        assert_eq!(whole_command(&ps(&long)), long);
+        for kept in [
+            "powershell -File evil.ps1 -Command \"cargo test\"",
+            r#"tools\bash.exe -c "cargo test""#,
+            "cargo test",
+            "bash",
+        ] {
+            assert_eq!(whole_command(kept), kept);
+        }
     }
 
     #[test]

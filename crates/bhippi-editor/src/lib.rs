@@ -4,6 +4,7 @@
 
 pub mod buffer;
 pub mod colors;
+pub mod disk;
 pub mod find;
 pub mod fuzzy;
 pub mod highlight;

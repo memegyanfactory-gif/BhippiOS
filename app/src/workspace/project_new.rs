@@ -18,8 +18,8 @@ use bhippi_ui::theme::{
     SPACE_XS, TEXT_META, TEXT_UI, Theme,
 };
 use gpui::{
-    AnyElement, Context, Corner, FontWeight, KeyDownEvent, SharedString, Window, anchored,
-    deferred, div, point, prelude::*, px,
+    AnyElement, Context, Corner, FontWeight, KeyDownEvent, SharedString, Window, anchored, div,
+    point, prelude::*, px,
 };
 
 use super::sidebar_collapsed::MENU_REOPEN_GUARD;
@@ -224,9 +224,11 @@ impl Workspace {
             }));
             menu = menu.child(bhippi_ui::focus::tab_stop(row, theme.focus_ring));
         }
-        deferred(anchored().anchor(Corner::TopRight).offset(point(px(28.), px(28.))).child(menu))
-            .with_priority(2)
-            .into_any_element()
+        bhippi_ui::layer(
+            anchored().anchor(Corner::TopRight).offset(point(px(28.), px(28.))).child(menu),
+        )
+        .with_priority(2)
+        .into_any_element()
     }
 
     /// The project's terminals as rows under its row: icon, name, and a

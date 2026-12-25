@@ -18,7 +18,7 @@ use super::stream::{Translator, TurnEnd};
 use crate::acp::wire::{self, Incoming, METHOD_NOT_FOUND};
 use crate::process::{self, StderrTail};
 
-/// How long an interrupted turn may take to end before we stop waiting.
+/// How long an interrupted turn may take to end before the CLI is killed.
 const CANCEL_GRACE: Duration = Duration::from_secs(10);
 /// How long the CLI gets to exit after its stdin closes before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
@@ -250,10 +250,18 @@ impl Session {
                     Ok(command) => self.on_command(command),
                 },
                 () = sleep_until(cancel_deadline) => {
+                    // It does not stop, so it is made to: an idle chat must
+                    // have nothing running behind it. The core resumes the
+                    // thread with the next message and sends again what was
+                    // still queued here.
+                    self.commands.close();
+                    self.t.shutdown().await;
+                    self.queued.clear();
                     let mut out = Vec::new();
                     self.tr.flush(&mut out);
                     self.tr.stop_subagents(&mut out);
                     self.end_turn(out, None);
+                    break;
                 }
             }
         }
@@ -335,11 +343,8 @@ impl Session {
                 let Some(request_id) = params.get("requestId") else { return };
                 let before = self.approvals.len();
                 self.approvals.retain(|a| &a.request_id != request_id);
-                if before != self.approvals.len()
-                    && self.approvals.is_empty()
-                    && self.turn.is_some()
-                {
-                    self.status(ChatStatus::Running);
+                if before != self.approvals.len() && self.approvals.is_empty() {
+                    self.answered();
                 }
             }
             _ => {
@@ -405,10 +410,9 @@ impl Session {
         let reason = text("reason").map(str::to_owned);
         let (title, detail) = match kind {
             ToolKind::Bash => {
-                let title = text("command")
-                    .map(map::command_label)
-                    .or_else(|| known.map(|t| t.title.clone()))
-                    .unwrap_or_else(|| "Run a command".to_owned());
+                let title = text("command").map(map::whole_command).unwrap_or_else(|| {
+                    process::unknown_command(known.map_or("Run a command", |t| &t.title))
+                });
                 let detail = reason.or_else(|| text("cwd").map(|cwd| format!("in {cwd}")));
                 (title, detail)
             }
@@ -516,9 +520,7 @@ impl Session {
                 let approval = self.approvals.remove(index);
                 let decision = map::approval_decision(decision, approval.session_allowed);
                 self.t.respond(&approval.request_id, json!({ "decision": decision }));
-                if self.approvals.is_empty() && self.turn.is_some() {
-                    self.status(ChatStatus::Running);
-                }
+                self.answered();
             }
             // Plan approvals are Claude Code's.
             SessionCommand::DecidePlan { .. } => {}
@@ -534,12 +536,11 @@ impl Session {
                 let questions = pending.questions.unwrap_or_default();
                 let answers = answers.unwrap_or_default();
                 self.t.respond(&pending.request_id, map::user_input_response(&questions, &answers));
-                if self.approvals.is_empty() && self.turn.is_some() {
-                    self.status(ChatStatus::Running);
-                }
+                self.answered();
             }
             SessionCommand::Interrupt => {
-                self.queued.clear();
+                // Messages the user sent into the turn run right after it.
+                self.queued.retain(|(_, message_id)| message_id.is_some());
                 self.interrupt();
             }
             // This protocol has no background tasks to stop.
@@ -579,7 +580,21 @@ impl Session {
         self.status(ChatStatus::Running);
     }
 
+    /// The user answered a request: the chat goes on, or is idle again when
+    /// background work asked with no turn running.
+    fn answered(&self) {
+        if self.approvals.is_empty() {
+            self.status(if self.turn.is_some() { ChatStatus::Running } else { ChatStatus::Idle });
+        }
+    }
+
     fn interrupt(&mut self) {
+        if self.turn.is_none() && !self.approvals.is_empty() {
+            for approval in std::mem::take(&mut self.approvals) {
+                self.t.respond(&approval.request_id, approval.cancel());
+            }
+            return self.answered();
+        }
         let Some(turn) = self.turn.as_mut() else { return };
         if turn.cancel_deadline.is_some() {
             return;
@@ -610,7 +625,7 @@ impl Session {
     }
 
     /// Emits the turn's last events and its final status, then starts the next
-    /// queued input. `end` is `None` when an interrupt was abandoned.
+    /// queued input. `end` is `None` when the CLI had to be killed.
     fn end_turn(&mut self, out: Vec<AgentEvent>, end: Option<TurnEnd>) {
         let Some(turn) = self.turn.take() else {
             for event in out {

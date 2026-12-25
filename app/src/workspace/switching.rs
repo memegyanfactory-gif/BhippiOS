@@ -88,6 +88,8 @@ impl Workspace {
             || self.remove_worktree.is_some()
             || self.is_bypass_confirm_open()
             || self.subchat.is_some()
+            || self.delete_chat.is_some()
+            || self.missing.open.is_some()
     }
 
     // ------------------------------------------------------- fill the window

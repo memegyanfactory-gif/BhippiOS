@@ -23,3 +23,8 @@ windows-registry = "0.5"
 [dev-dependencies]
 serde_json.workspace = true
 tokio.workspace = true
+
+# Its executable is also the agent it tests against.
+[[test]]
+name = "stubborn_agent"
+harness = false

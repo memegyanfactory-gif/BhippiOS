@@ -366,6 +366,20 @@ impl StudioView {
         this
     }
 
+    /// For the smoke run's scripted hands.
+    pub(super) fn smoke_facts(&self) -> serde_json::Value {
+        let c = &self.chosen;
+        serde_json::json!({
+            "ready": self.model.is_some() && self.views[self.active].frame.is_some(),
+            "mode": format!("{:?}", self.mode),
+            "vertices": c.vertices.len(), "edges": c.edges.len(), "faces": c.faces.len(),
+            "pivot": self.pivot,
+            "through": self.goes_through(self.active),
+            "eye": format!("{:?}", self.views[self.active].eye),
+            "quad": self.quad, "steps": self.past.len(), "error": self.error,
+        })
+    }
+
     pub(super) fn open_for_edit(&mut self, name: &str, cx: &mut Context<Self>) {
         self.open(name, cx);
         self.mode = Mode::Face;

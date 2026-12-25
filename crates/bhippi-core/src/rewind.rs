@@ -225,7 +225,23 @@ impl ChatActor {
                 tokio::task::spawn_blocking(move || checkpoints.restore(&cwd, &chat, &message))
                     .await;
             match restored {
-                Ok(Ok(restored)) => outcome.code = Some(restored),
+                Ok(Ok(restored)) => {
+                    if !restored.failed.is_empty() {
+                        // The rest is back and can be undone; say what is not.
+                        let message = format!(
+                            "The code was restored except {}: {}. Close what uses them and \
+                             restore again.",
+                            match restored.failed.len() {
+                                1 => "1 file".to_owned(),
+                                n => format!("{n} files"),
+                            },
+                            crate::checkpoints::shown_failures(&restored.failed)
+                        );
+                        let event = AgentEvent::Error { message, fatal: false };
+                        self.inner.record(self.chat_id(), event);
+                    }
+                    outcome.code = Some(restored);
+                }
                 Ok(Err(err)) => {
                     let _ = reply.try_send(Err(format!("Could not restore the code: {err}")));
                     return;
@@ -301,7 +317,7 @@ impl ChatActor {
                 true
             }
             Err(StartError { message, .. }) => {
-                eprintln!("could not start the session to rewind it: {message}");
+                log_line!("could not start the session to rewind it: {message}");
                 false
             }
         }

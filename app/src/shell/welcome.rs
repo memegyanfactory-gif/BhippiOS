@@ -14,8 +14,8 @@ use bhippi_ui::theme::{
     TEXT_META, TEXT_UI, Theme, WELCOME_BUTTON_H, WELCOME_BUTTON_W, WELCOME_MARK, mix,
 };
 use gpui::{
-    AnyElement, Context, FontWeight, SharedString, Window, WindowControlArea, deferred, div, img,
-    prelude::*, px,
+    AnyElement, Context, FontWeight, SharedString, Window, WindowControlArea, div, img, prelude::*,
+    px,
 };
 
 use super::settings::Section;
@@ -135,7 +135,7 @@ impl Shell {
                 cx.listener(|this, _, _, cx| this.toggle_bar_menu(BarMenu::Appearance, cx)),
             ))
             .when(appearance_open, |d| {
-                d.child(deferred(
+                d.child(bhippi_ui::layer(
                     div().absolute().top(px(TEXT_META + SPACE_MD)).left(px(-SPACE_MD)).child(
                         kit::popover("welcome-appearance-menu", theme)
                             .w(px(MENU_W))

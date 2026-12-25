@@ -272,6 +272,10 @@ impl Shell {
         if key != "escape" || !plain {
             return;
         }
+        // The quit question closes itself; nothing behind it does.
+        if self.quit_ask.is_some() {
+            return;
+        }
         if self.new_project.is_some() {
             self.close_new_project(cx);
         } else if self.workspace.read(cx).is_delete_chat_open() {

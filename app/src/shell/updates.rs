@@ -27,7 +27,7 @@ use gpui::{
 use super::settings::{
     button, choices, icon_button, note, note_row, section, setting_block, setting_row, toggle,
 };
-use super::{Shell, glass};
+use super::{QuitTo, Shell, glass};
 
 const CHANNEL_KEY: &str = "updates.channel";
 const AUTO_KEY: &str = "updates.auto_download";
@@ -38,6 +38,11 @@ const LAST_CHECK_KEY: &str = "updates.last_check";
 const NOTES_KEY: &str = "updates.notes";
 /// How long a new version runs before it tells the guard it started fine.
 const CONFIRM_AFTER: Duration = Duration::from_secs(3);
+
+/// Where updates are downloaded to, one folder per version.
+fn downloads_dir() -> PathBuf {
+    std::env::temp_dir().join("bhippi-update")
+}
 
 /// The latest check's outcome.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -93,8 +98,8 @@ impl Shell {
         self.updates.install_on_quit = self.setting(ON_QUIT_KEY).is_some_and(|v| v == "on");
     }
 
-    /// Quitting with a downloaded update and "Install on quit": swap it in
-    /// now; the next start runs the new version. Never for development builds
+    /// Quitting with a downloaded update and "Install on quit": it is put
+    /// beside the app, and the next start installs it. Never for development builds
     /// (the updater refuses them) or the smoke run (nothing is downloaded).
     pub(super) fn install_update_on_quit(&mut self) {
         if !self.updates.install_on_quit || self.updates.installed_on_quit {
@@ -112,10 +117,12 @@ impl Shell {
         );
         let path = path.clone();
         self.save_setting(NOTES_KEY, &notes);
-        match apply::apply_on_quit(&exe, &path, CURRENT_VERSION, &version) {
+        match apply::stage_on_quit(&exe, &path, CURRENT_VERSION, &version) {
             Ok(()) => {
                 self.updates.installed_on_quit = true;
-                crate::diagnostics::log(&format!("update {version} installed on quit"));
+                crate::diagnostics::log(&format!(
+                    "update {version} is installed at the next start"
+                ));
             }
             Err(err) => crate::diagnostics::log(&format!("update on quit failed: {err}")),
         }
@@ -161,7 +168,12 @@ impl Shell {
                 cx.spawn(async move |_, cx| {
                     cx.background_executor().timer(CONFIRM_AFTER).await;
                     let Ok(exe) = std::env::current_exe() else { return };
-                    apply::confirm(&exe, CURRENT_VERSION);
+                    if apply::confirm(&exe, CURRENT_VERSION) {
+                        cx.background_spawn(async {
+                            apply::remove_old_downloads(&downloads_dir(), CURRENT_VERSION);
+                        })
+                        .detach();
+                    }
                     apply::record_installed_version(&exe, CURRENT_VERSION);
                     cx.background_executor().timer(Duration::from_secs(10)).await;
                     apply::cleanup(&exe);
@@ -295,7 +307,7 @@ impl Shell {
         self.updates.downloading = true;
         self.updates.download_error = None;
         self.updates.progress = Some((0, Some(update.exe.size).filter(|s| *s > 0)));
-        let dir = std::env::temp_dir().join("bhippi-update").join(update.version.to_string());
+        let dir = downloads_dir().join(update.version.to_string());
         let (tx, rx) = async_channel::unbounded::<(u64, Option<u64>)>();
         let task = cx.background_spawn(async move {
             let http = UreqHttp::default();
@@ -356,14 +368,8 @@ impl Shell {
             .count()
     }
 
-    /// Swaps in the verified download and restarts into it. Never while a
-    /// chat is working.
-    pub fn apply_update(&mut self, cx: &mut Context<Self>) {
-        let (Some(update), Some(path)) =
-            (self.updates.available.clone(), self.updates.ready.clone())
-        else {
-            return;
-        };
+    /// Whether a working chat keeps the update waiting (and says so).
+    fn update_must_wait(&mut self, cx: &mut Context<Self>) -> bool {
         let busy = self.busy_chats(cx);
         if busy > 0 {
             self.updates.download_error = Some(format!(
@@ -372,6 +378,27 @@ impl Shell {
                 if busy == 1 { "it is" } else { "they are" }
             ));
             cx.notify();
+        }
+        busy > 0
+    }
+
+    /// "Update and restart": never while a chat is working, and only after
+    /// asking about files with unsaved changes.
+    pub fn apply_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.updates.ready.is_some() && !self.update_must_wait(cx) {
+            self.request_quit(QuitTo::Update, window, cx);
+        }
+    }
+
+    /// Swaps in the verified download and restarts into it.
+    pub(super) fn update_and_restart(&mut self, cx: &mut Context<Self>) {
+        let (Some(update), Some(path)) =
+            (self.updates.available.clone(), self.updates.ready.clone())
+        else {
+            return;
+        };
+        // One may have started while the question was open.
+        if self.update_must_wait(cx) {
             return;
         }
         let Ok(exe) = std::env::current_exe() else { return };
@@ -769,7 +796,7 @@ impl Shell {
         let action = if s.ready.is_some() {
             icon_button("update-apply", Icon::Refresh, "Update and restart")
                 .bg(glass::accent())
-                .on_click(cx.listener(|this, _, _, cx| this.apply_update(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.apply_update(window, cx)))
                 .into_any_element()
         } else if s.downloading {
             note("Downloading…").into_any_element()

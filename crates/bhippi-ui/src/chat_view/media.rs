@@ -10,7 +10,7 @@ use crate::{
 use gpui::{
     AnyElement, App, Asset, Context, Div, FocusHandle, Hsla, ImageCacheError, ImageSource,
     KeyDownEvent, ObjectFit, RenderImage, SharedString, StyledImage as _, Task, WeakEntity, Window,
-    anchored, deferred, div, img, point, prelude::*, px, relative,
+    anchored, div, img, point, prelude::*, px, relative,
 };
 use std::{
     io::Read,
@@ -1021,7 +1021,7 @@ impl ChatView {
                     .child(player),
             );
         Some(
-            deferred(anchored().position(point(px(0.), px(0.))).child(root))
+            crate::layer(anchored().position(point(px(0.), px(0.))).child(root))
                 .with_priority(100)
                 .into_any_element(),
         )

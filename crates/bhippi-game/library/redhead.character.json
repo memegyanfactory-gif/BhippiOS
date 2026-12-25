@@ -1,0 +1,20 @@
+{
+  "gender": "female",
+  "age": 31,
+  "features": [
+   0,
+   0,
+   1
+  ],
+  "skin": "porcelain",
+  "face": 4,
+  "hair": "curly",
+  "hair_color": "red",
+  "eyes": "green",
+  "freckles": 0.8,
+  "clothes": [
+   "long-sleeve #2f5a48",
+   "trousers #3d4c66",
+   "shoes"
+  ]
+}

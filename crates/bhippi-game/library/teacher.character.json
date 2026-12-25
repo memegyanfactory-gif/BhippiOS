@@ -1,0 +1,19 @@
+{
+  "gender": "female",
+  "age": 45,
+  "features": [
+   1,
+   1,
+   1
+  ],
+  "skin": "medium",
+  "face": 16,
+  "hair": "bob",
+  "hair_color": "dark-brown",
+  "eyes": "hazel",
+  "clothes": [
+   "long-sleeve #476a5e",
+   "trousers #33343a",
+   "shoes"
+  ]
+}

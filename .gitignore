@@ -15,3 +15,6 @@ assets/wallpapers/still/
 
 # HDRI originals (4K EXR, 120 MB): baked by `cargo xtask hdri` into assets/hdri/*.bhdr, which are committed.
 assets/hdri/src/
+
+# Made by tools/library/page.py
+/docs/library-review.html

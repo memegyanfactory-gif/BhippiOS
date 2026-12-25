@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
     Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point,
-    Render, ScrollWheelEvent, SharedString, StyledImage as _, Window, anchored, deferred, div, img,
-    point, prelude::*, px, rgba,
+    Render, ScrollWheelEvent, SharedString, StyledImage as _, Window, anchored, div, img, point,
+    prelude::*, px, rgba,
 };
 
 use crate::icons::{Icon, icon};
@@ -586,7 +586,7 @@ impl Render for ImageViewer {
                         .child(icon(glyph).size(px(ICON_SM)).text_color(white(0.7)))
                         .child(label)
                 };
-                gpui::deferred(
+                crate::layer(
                     gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(
                         div()
                             .id("image-viewer-menu")
@@ -635,7 +635,7 @@ impl Render for ImageViewer {
             }))
             .children(arrows.into_iter().flatten())
             .child(bottom);
-        deferred(anchored().position(point(px(0.), px(0.))).child(root)).with_priority(100)
+        crate::layer(anchored().position(point(px(0.), px(0.))).child(root)).with_priority(100)
     }
 }
 

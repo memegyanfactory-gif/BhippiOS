@@ -844,7 +844,7 @@ pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: String, c
             && !facts.is_follow_up()
             && let Err(err) = hub.send(&chat_id, &follow_up(&failed))
         {
-            eprintln!("could not send the landing follow-up to {chat_id}: {err}");
+            log_line!("could not send the landing follow-up to {chat_id}: {err}");
         }
     });
 }

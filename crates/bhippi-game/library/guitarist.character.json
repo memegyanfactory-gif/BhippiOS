@@ -1,0 +1,19 @@
+{
+  "gender": "male",
+  "age": 29,
+  "features": [
+   0,
+   1,
+   0
+  ],
+  "skin": "olive",
+  "face": 34,
+  "hair": "long-wavy",
+  "hair_color": "black",
+  "beard": "stubble",
+  "clothes": [
+   "t-shirt #3c3f45",
+   "trousers #46618a",
+   "shoes"
+  ]
+}

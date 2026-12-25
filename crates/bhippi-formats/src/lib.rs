@@ -14,6 +14,7 @@ mod obj;
 pub mod picture;
 mod ply;
 pub mod pose;
+pub mod save;
 mod stl;
 mod threemf;
 mod usd;

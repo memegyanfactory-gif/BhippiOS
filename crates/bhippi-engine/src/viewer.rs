@@ -223,6 +223,10 @@ pub struct Viewer {
     shadow_sampler: wgpu::Sampler,
     shadow_pass: wgpu::RenderPipeline,
     shadow_uniform: Lines,
+    main_cut: wgpu::RenderPipeline,
+    shadow_cut: wgpu::RenderPipeline,
+    /// Which materials are cut out by their picture.
+    cut: Vec<bool>,
     lines_depth: wgpu::RenderPipeline,
     lines_top: wgpu::RenderPipeline,
     frame_buf: wgpu::Buffer,
@@ -299,6 +303,7 @@ struct MaterialUniform {
     base_color: [f32; 4],
     params: [f32; 4],
     emissive: [f32; 4],
+    soft: [f32; 4],
 }
 
 impl Viewer {
@@ -424,7 +429,8 @@ impl Viewer {
             })
         };
         let multisample = wgpu::MultisampleState { count: SAMPLES, ..Default::default() };
-        let main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let surface = |fs| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("viewer"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -439,7 +445,7 @@ impl Viewer {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some(fs),
                 targets: &[Some(COLOR.into())],
                 compilation_options: Default::default(),
             }),
@@ -448,7 +454,9 @@ impl Viewer {
             multisample,
             multiview_mask: None,
             cache: None,
-        });
+        })
+        };
+        let (main, main_cut) = (surface("fs_main"), surface("fs_cut"));
         let blend_target = [Some(wgpu::ColorTargetState {
             format: COLOR,
             blend: Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -566,12 +574,13 @@ impl Viewer {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let shadow_pass = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let depth_only = |layout: &wgpu::PipelineLayout, vs, fs: Option<&str>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("key light depth"),
-            layout: Some(&lines_layout),
+            layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_depth"),
+                entry_point: Some(vs),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
@@ -579,7 +588,12 @@ impl Viewer {
                 })],
                 compilation_options: Default::default(),
             },
-            fragment: None,
+            fragment: fs.map(|fs| wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fs),
+                targets: &[],
+                compilation_options: Default::default(),
+            }),
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH,
@@ -591,17 +605,28 @@ impl Viewer {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
+        })
+        };
+        let cut_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&line_layout), Some(&material_layout)],
+            immediate_size: 0,
         });
+        let shadow_pass = depth_only(&lines_layout, "vs_depth", None);
+        let shadow_cut = depth_only(&cut_layout, "vs_depth_cut", Some("fs_depth_cut"));
         let mut viewer = Self {
             _gpu_turn: gpu_turn,
             device,
             queue,
             adapter_name,
             main,
+            main_cut,
+            cut: Vec::new(),
             shadow,
             shadow_map,
             shadow_sampler,
             shadow_pass,
+            shadow_cut,
             shadow_uniform,
             lines_depth,
             lines_top,
@@ -790,6 +815,8 @@ impl Viewer {
             base_color: [0.42, 0.42, 0.44, 1.0],
             ..bhippi_formats::Material::default()
         });
+        self.cut =
+            materials.iter().map(|m| m.cutoff > 0.0 && m.base_color_texture.is_some()).collect();
         self.materials = materials
             .iter()
             .map(|m| {
@@ -808,6 +835,7 @@ impl Viewer {
                         bump.map_or(0.0, |_| m.normal_scale),
                     ],
                     emissive: [m.emissive[0], m.emissive[1], m.emissive[2], 0.0],
+                    soft: [m.soft[0], m.soft[1], m.soft[2], m.cutoff],
                 };
                 let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("material"),
@@ -1247,9 +1275,14 @@ impl Viewer {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.shadow_pass);
             pass.set_bind_group(0, &self.shadow_uniform.group, &[]);
             for m in &self.meshes {
+                if self.cut[m.material] {
+                    pass.set_pipeline(&self.shadow_cut);
+                    pass.set_bind_group(1, &self.materials[m.material], &[]);
+                } else {
+                    pass.set_pipeline(&self.shadow_pass);
+                }
                 pass.set_vertex_buffer(0, m.vertices.slice(..));
                 pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..m.count, 0, 0..1);
@@ -1283,8 +1316,9 @@ impl Viewer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &frame_group, &[]);
-            pass.set_pipeline(&self.main);
             for m in &self.meshes {
+                let cut = self.cut[m.material];
+                pass.set_pipeline(if cut { &self.main_cut } else { &self.main });
                 pass.set_bind_group(1, &self.materials[m.material], &[]);
                 pass.set_vertex_buffer(0, m.vertices.slice(..));
                 pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);

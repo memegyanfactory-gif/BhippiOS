@@ -13,6 +13,7 @@ Read `docs/HANDOFF.md` first. It has the project summary, the owner's rules and 
 | `docs/ui-fixes-plan.md` | App polish and bug fixes listed by the owner |
 | `docs/mobile-dev-plan.md` | The Mobile pane |
 | `docs/ui-mix-plan.md` | The owner's mix: floating project bar, calm chat tiles, provider picker (design in `docs/ui-feel/`) |
+| `docs/media-tools-plan.md` | Picture, video and sound tools for every agent (contact sheets, key poses, clips) |
 | `PLAN.md` | The app overall |
 
 Plans use checkboxes. `- [ ]` is not done; `- [x]` is done and has evidence (a test name, command output or screenshot) written after it. Tick boxes as you finish work, in the same commit.

@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use bhippi_protocol::{AgentEvent, ChatStatus};
 use gpui::{
     AnyElement, ClipboardItem, Context, Corner, Entity, Focusable, FontWeight, ListOffset,
-    MouseButton, SharedString, Subscription, Task, Window, anchored, deferred, div, point,
-    prelude::*, px, relative,
+    MouseButton, SharedString, Subscription, Task, Window, anchored, div, point, prelude::*, px,
+    relative,
 };
 
 use super::{ChatView, ChatViewEvent, TranscriptItem, ui_prefs};
@@ -841,7 +841,7 @@ impl ChatView {
             .bottom_0()
             .size_0()
             .child(
-                deferred(
+                crate::layer(
                     anchored()
                         .anchor(Corner::TopRight)
                         .offset(point(px(0.), px(6.)))

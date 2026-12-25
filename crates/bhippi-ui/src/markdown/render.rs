@@ -698,7 +698,7 @@ impl Ctx<'_> {
                 window.refresh();
             });
         let place = gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu);
-        Some(gpui::deferred(place).with_priority(2).into_any_element())
+        Some(crate::layer(place).with_priority(2).into_any_element())
     }
 
     fn runs(&self, text: &RichText) -> Vec<TextRun> {

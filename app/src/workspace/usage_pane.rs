@@ -23,7 +23,7 @@ use bhippi_ui::theme::{
 };
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, Hsla, PathBuilder, Pixels, Rgba, SharedString, Window,
-    canvas, deferred, div, point, prelude::*, px, relative,
+    canvas, div, point, prelude::*, px, relative,
 };
 
 use super::Workspace;
@@ -486,7 +486,8 @@ impl Workspace {
                 );
             }
             wrap = wrap.child(
-                deferred(div().absolute().top(px(36.)).right_0().child(menu)).with_priority(1),
+                bhippi_ui::layer(div().absolute().top(px(36.)).right_0().child(menu))
+                    .with_priority(1),
             );
         }
         wrap.into_any_element()

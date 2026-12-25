@@ -20,6 +20,7 @@ struct Material {
     base_color: vec4<f32>,
     params: vec4<f32>,      // x metallic, y roughness, z has texture (1/0), w strength of the normal map
     emissive: vec4<f32>,
+    soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -147,6 +148,10 @@ fn bumped(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, texel: vec3<f32>, strength:
 
 @fragment
 fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return surface(i, front);
+}
+
+fn surface(i: VsOut, front: bool) -> vec4<f32> {
     var albedo = material.base_color.rgb;
     if (material.params.z > 0.5) {
         albedo *= textureSample(base_tex, base_smp, i.uv).rgb;
@@ -181,7 +186,19 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     }
     let v = normalize(frame.camera.xyz - i.world);
     let rot = frame.params.y;
-    let diffuse_light = sh_irradiance(rotate_y(n, -rot)) * key_shadow(i.world, smooth_n);
+    let soft = material.soft.rgb;
+    var diffuse_light = sh_irradiance(rotate_y(n, -rot));
+    var reached = vec3<f32>(occlusion);
+    var shadow = vec3<f32>(key_shadow(i.world, smooth_n));
+    if (soft.r > 0.0) {
+        // Light spreads inside: red the farthest, so bumps, shadows and
+        // folds are softer and warmer in it.
+        let even = sh_irradiance(rotate_y(smooth_n, -rot));
+        diffuse_light = mix(diffuse_light, even, clamp(soft * 1.8, vec3<f32>(0.0), vec3<f32>(1.0)));
+        shadow = pow(shadow, 1.0 / (1.0 + soft * 2.0));
+        reached = pow(reached, 1.0 / (1.0 + soft * 1.4));
+    }
+    diffuse_light *= shadow;
     var color: vec3<f32>;
     if (frame.params.z > 0.5 || checker) {
         // Matte: the textures and shape read without any shine.
@@ -190,13 +207,59 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         let metallic = clamp(material.params.x * mr.b, 0.0, 1.0);
         let roughness = clamp(material.params.y * mr.g, 0.04, 1.0);
         let n_dot_v = max(dot(n, v), 1e-4);
-        let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+        let f0 = mix(vec3<f32>(select(0.04, 0.028, soft.r > 0.0)), albedo, metallic);
         let r = reflect(-v, n);
         let spec_light = env_sample(rotate_y(r, -rot), roughness * frame.params.w);
         let spec = spec_light * env_brdf(f0, roughness, n_dot_v);
-        color = (albedo * (1.0 - metallic) * diffuse_light + spec) * occlusion + glow;
+        color = albedo * (1.0 - metallic) * diffuse_light * reached + spec * occlusion + glow;
     }
     return vec4<f32>(tonemap(color * frame.params.x), 1.0);
+}
+
+
+// How much of a pixel a cut-out picture covers. Smaller copies of a picture
+// lose their thin parts, so alpha counts for more in them.
+fn covered(alpha: f32, uv: vec2<f32>, cutoff: f32) -> f32 {
+    let size = vec2<f32>(textureDimensions(base_tex));
+    let a = dpdx(uv * size); let b = dpdy(uv * size);
+    let mip = max(0.5 * log2(max(max(dot(a, a), dot(b, b)), 1e-8)), 0.0);
+    let much = alpha * (1.0 + mip * 0.25);
+    return clamp((much - cutoff) / max(fwidth(much), 0.0001) + 0.5, 0.0, 1.0);
+}
+
+// That share of a pixel's four samples.
+fn samples(much: f32) -> u32 {
+    var masks = array<u32, 5>(0u, 1u, 9u, 11u, 15u);
+    return masks[u32(much * 4.0 + 0.5)];
+}
+
+struct CutOut {
+    @location(0) color: vec4<f32>,
+    @builtin(sample_mask) mask: u32,
+}
+
+@fragment
+fn fs_cut(i: VsOut, @builtin(front_facing) front: bool) -> CutOut {
+    let alpha = textureSample(base_tex, base_smp, i.uv).a * material.base_color.a;
+    let mask = samples(covered(alpha, i.uv, material.soft.w));
+    let color = surface(i, front);
+    if (mask == 0u) { discard; }
+    return CutOut(color, mask);
+}
+
+struct CutDepth {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_depth_cut(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>) -> CutDepth {
+    return CutDepth(line_frame.view_proj * (line_frame.model * vec4<f32>(pos, 1.0)), uv);
+}
+
+@fragment
+fn fs_depth_cut(i: CutDepth) {
+    if (textureSample(base_tex, base_smp, i.uv).a * material.base_color.a < material.soft.w) { discard; }
 }
 
 // Contact shadow: a disc under the model, darkest at the centre.

@@ -90,6 +90,35 @@ impl ItemKind {
     }
 }
 
+/// How an item looks, so that a scene can keep to one look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    /// Scanned or painted like the real thing.
+    Realistic,
+    /// Clear shapes and painted surfaces, neither real nor flat.
+    Stylized,
+    /// Few flat faces, plain colours.
+    LowPoly,
+    /// Flat drawing: icons, cut-outs, cel-shaded models.
+    Flat2d,
+    Pixel,
+}
+
+impl Style {
+    pub const ALL: [Style; 5] =
+        [Style::Realistic, Style::Stylized, Style::LowPoly, Style::Flat2d, Style::Pixel];
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Realistic => "realistic",
+            Style::Stylized => "stylized",
+            Style::LowPoly => "low_poly",
+            Style::Flat2d => "flat2d",
+            Style::Pixel => "pixel",
+        }
+    }
+}
+
 /// One change of a manifest at a time: two at once would lose one's item.
 static MANIFESTS: Mutex<()> = Mutex::new(());
 
@@ -116,10 +145,20 @@ pub struct Item {
     pub id: String,
     pub name: String,
     pub kind: ItemKind,
+    /// Its shelf, from wide to narrow: "furniture/seating/chairs".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// Its files in the pack, the main one first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Built-in packs only: the Poly Haven asset it is; it has no files and
+    /// is downloaded when it is added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumbnail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -140,6 +179,15 @@ pub struct Item {
     /// Where it came from, or who made it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+}
+
+impl Item {
+    /// Whether it stands on this shelf or one below it. A part of the path
+    /// is enough: "chairs" is on "furniture/seating/chairs".
+    pub fn on_shelf(&self, shelf: &str) -> bool {
+        let want = shelf.trim_matches('/').to_lowercase();
+        want.is_empty() || format!("/{}/", self.category).contains(&format!("/{want}/"))
+    }
 }
 
 /// `pack.json`.
@@ -284,7 +332,9 @@ impl Library {
                 crate::library_built_in::pack(),
                 crate::library_built_in::sample_props(),
                 crate::library_built_in::surfaces(),
+                crate::library_built_in::people(),
                 crate::library_built_in::humans(),
+                crate::library_built_in::scans(),
             ],
             refused: Vec::new(),
         };
@@ -320,8 +370,17 @@ impl Library {
         self.packs.iter().flat_map(|p| p.pack.items.iter().map(move |i| (p, i)))
     }
 
+    /// The widest shelves with how many items stand on each, by name.
+    pub fn shelves(&self) -> std::collections::BTreeMap<&str, usize> {
+        let mut out = std::collections::BTreeMap::new();
+        for (_, i) in self.items().filter(|(_, i)| !i.category.is_empty()) {
+            *out.entry(i.category.split('/').next().unwrap_or_default()).or_default() += 1;
+        }
+        out
+    }
+
     /// The items that answer `query`, best first: every word must be in the
-    /// name, a tag or the kind. An empty query lists all.
+    /// name, a tag, the category or the kind. An empty query lists all.
     pub fn search(
         &self,
         query: &str,
@@ -349,12 +408,15 @@ impl Library {
                         8
                     } else if i.tags.iter().map(tag).any(|t| t == *w || t == one) {
                         5
+                    } else if i.category.split(['/', '-']).any(|c| c == w || c == one) {
+                        4
                     } else if p.id == "humans" && matches!(one, "male" | "man" | "men") {
                         // Substrings also match female, woman, women and human.
                         return None;
                     } else if name.contains(one) || i.id.contains(one) {
                         3
-                    } else if i.tags.iter().map(tag).any(|t| t.contains(one)) {
+                    } else if one.len() > 3 && i.tags.iter().map(tag).any(|t| t.contains(one)) {
+                        // Short words sit inside others: a rug is not rugged.
                         2
                     } else if i.kind.name() == one || p.pack.name.to_lowercase().contains(one) {
                         1
@@ -365,7 +427,11 @@ impl Library {
                 Some((score, p, i))
             })
             .collect();
-        found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.name.cmp(&b.2.name)));
+        // As good a fit: what is here comes before what must be downloaded.
+        found.sort_by(|a, b| {
+            let order = |f: &(u32, &Loaded, &Item)| (std::cmp::Reverse(f.0), f.2.online.is_some());
+            order(a).cmp(&order(b)).then_with(|| a.2.name.cmp(&b.2.name))
+        });
         found.into_iter().map(|(_, p, i)| (p, i)).collect()
     }
 
@@ -441,8 +507,36 @@ pub fn add(
     item: &Item,
     name: &str,
 ) -> Result<Vec<String>, EngineError> {
-    import_item(root, pack, item, name, false)
+    match downloaded(root, item)? {
+        Some((pack, item)) => import_item(root, &pack, &item, name, false),
+        None => import_item(root, pack, item, name, false),
+    }
 }
+
+/// An online item as it lies in the project's library, downloaded first when
+/// it is not there yet. `None`: it is not an online item.
+fn downloaded(root: &Path, item: &Item) -> Result<Option<(Loaded, Item)>, EngineError> {
+    let Some(asset) = &item.online else { return Ok(None) };
+    let library = project_dir(root);
+    let id = id_of(&scan_name(asset, item.kind.name()));
+    if !has_item(&library, &id)? {
+        fetch_cc0(root, asset, item.kind.name())?;
+    }
+    let dir = library.join(OWN_PACK);
+    let pack = {
+        let _one = manifests();
+        read_pack(&dir)?
+    };
+    let kept = pack.items.iter().find(|i| i.id == id).cloned();
+    let kept = kept.ok_or_else(|| {
+        EngineError::new("poly_haven", asset.as_str(), "The download is not in the library.")
+            .fix("Add it again.")
+    })?;
+    // The catalogue's name reads better in the credits.
+    let kept = Item { name: item.name.clone(), ..kept };
+    Ok(Some((Loaded { source: Source::Project, id: OWN_PACK.into(), pack, dir: Some(dir) }, kept)))
+}
+
 fn import_item(
     root: &Path,
     pack: &Loaded,
@@ -484,6 +578,22 @@ fn import_item(
             text(asset_tools::PAINT),
             text(BASE),
         )?;
+        files.insert(0, (glb.clone(), bytes));
+    }
+    // A person given as settings only is made here.
+    let settings = files.iter().find(|(f, _)| f.ends_with(crate::character_tools::FILE));
+    if let Some((f, text)) = settings
+        && !files.iter().any(|(f, _)| *f == glb)
+    {
+        if root.join(&glb).exists() {
+            return Err(EngineError::new("file_exists", glb, "The project already has this file.")
+                .fix("Give another `name`."));
+        }
+        let bytes = if preview {
+            Vec::new()
+        } else {
+            crate::character_tools::glb_of(name, f, &String::from_utf8_lossy(text))?
+        };
         files.insert(0, (glb, bytes));
     }
     if preview {
@@ -510,6 +620,8 @@ pub type ToPlace = (String, Vec<(String, Option<String>)>);
 pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace, EngineError> {
     let (pack, item) = library.find(id)?;
     let mut name = item.id.clone();
+    let here = downloaded(root, item)?;
+    let (pack, item) = here.as_ref().map_or((pack, item), |(p, i)| (p, i));
     for n in 2..100 {
         let files = match import_item(root, pack, item, &name, true) {
             Ok(_) => {
@@ -534,7 +646,7 @@ pub fn add_to_place(root: &Path, library: &Library, id: &str) -> Result<ToPlace,
         if let Some(first) = first.filter(|f| same && root.join(f).is_file()) {
             return Ok((first, Vec::new()));
         }
-        name = format!("{}-{n}", item.id);
+        name = format!("{}-{n}", library.find(id)?.1.id);
     }
     Err(EngineError::new("file_exists", id, "The project has too many copies of this."))
 }
@@ -695,6 +807,9 @@ pub fn save(
         id: id.clone(),
         name: about.name.trim().into(),
         kind: about.kind,
+        category: String::new(),
+        style: about.scan.then_some(Style::Realistic),
+        online: None,
         tags: about.tags.clone(),
         files: files.iter().map(|(f, _)| format!("{id}/{f}")).collect(),
         thumbnail: None,
@@ -980,6 +1095,9 @@ fn store_scan(
                 id: item_id.clone(),
                 name: name.clone(),
                 kind: kind_of,
+                category: String::new(),
+                style: Some(Style::Realistic),
+                online: None,
                 tags,
                 files: files.iter().map(|(f, _)| format!("{item_id}/{f}")).collect(),
                 thumbnail: None,
@@ -1023,10 +1141,12 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "library_search",
-            "Finds ready assets (models, materials, textures, sprites, sounds) by words, with size, triangles, licence and pictures. Look here before making a prop yourself.",
+            "Finds ready assets (models, materials, textures, sprites, sounds) by words, category and style, with size, triangles, licence and pictures. Look here before making a prop yourself. An empty search lists the categories.",
             json!({
                 "query": s("Words, such as \"wood chair\"; empty lists everything"),
                 "kind": s("model, material, texture, sprite, tiles, sound, font or graph"),
+                "category": s("A shelf or part of one: nature, furniture/seating, chairs"),
+                "style": s("realistic, stylized, low_poly, flat2d or pixel"),
                 "source": s("built_in, yours or project"),
                 "offset": {"type":"integer","minimum":0,"description":"Start at next_offset to continue a search."},
             }),
@@ -1061,6 +1181,16 @@ fn kind_arg(args: &Value) -> Result<Option<ItemKind>, EngineError> {
     ItemKind::ALL.into_iter().find(|i| i.name() == k).map(Some).ok_or_else(|| {
         EngineError::new("unknown_kind", "kind", format!("No kind `{k}`."))
             .suggest(did_you_mean(k, known))
+            .fix(format!("Use one of: {}.", known.join(", ")))
+    })
+}
+
+fn style_arg(args: &Value) -> Result<Option<Style>, EngineError> {
+    let Some(s) = args.get("style").and_then(Value::as_str) else { return Ok(None) };
+    let known = Style::ALL.map(Style::name);
+    Style::ALL.into_iter().find(|i| i.name() == s).map(Some).ok_or_else(|| {
+        EngineError::new("unknown_style", "style", format!("No style `{s}`."))
+            .suggest(did_you_mean(s, known))
             .fix(format!("Use one of: {}.", known.join(", ")))
     })
 }
@@ -1113,7 +1243,16 @@ pub(crate) fn call(
                     ));
                 }
             };
-            let files = import_item(root, pack, item, name, preview)?;
+            if preview && item.online.is_some() {
+                return Ok(ok(
+                    json!({"dry_run":true,"item":full_id(pack,item),"downloads_from":item.source,"credit_file":"docs/credits.md","licence":pack.licence(item)}),
+                ));
+            }
+            let files = if preview {
+                import_item(root, pack, item, name, true)?
+            } else {
+                add(root, pack, item, name)?
+            };
             let maps = (item.kind == ItemKind::Texture).then(|| texture_maps(&files));
             if preview {
                 return Ok(ok(
@@ -1180,7 +1319,10 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
             })?)
         }
     };
-    let found = library.search(query, kind_arg(args)?, source);
+    let shelf = args.get("category").and_then(Value::as_str).unwrap_or("");
+    let style = style_arg(args)?;
+    let mut found = library.search(query, kind_arg(args)?, source);
+    found.retain(|(_, i)| i.on_shelf(shelf) && (style.is_none() || i.style == style));
     let offset = match args.get("offset") {
         None => 0,
         Some(v) => v.as_u64().and_then(|i| usize::try_from(i).ok()).ok_or_else(|| {
@@ -1195,26 +1337,25 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
         .take(FOUND)
         .map(|(p, i)| {
             json!({
-                "item": full_id(p, i), "name": i.name, "kind": i.kind, "tags": i.tags,
+                "item": full_id(p, i), "name": i.name, "kind": i.kind, "category": i.category, "style": i.style,
+                "tags": i.tags, "download": i.online.is_some(),
                 "size_m": i.size_m, "triangles": i.triangles, "licence": p.licence(i),
                 "source": p.source.name(), "origin":i.source.as_ref().or(p.pack.source.as_ref()),
                 "editable": i.files.iter().any(|f| f.ends_with(asset_tools::MODEL) || f.ends_with(asset_tools::PAINT)),
             })
         })
         .collect();
-    let mut tags: Vec<&str> =
-        library.items().flat_map(|(_, i)| &i.tags).map(String::as_str).collect();
-    tags.sort_unstable();
-    tags.dedup();
+    let shelves = library.shelves();
+    let open = query.trim().is_empty() && shelf.is_empty();
     let mut out = ok(json!({
-        "found": total, "items": items, "offset":offset,"next_offset":next_offset,
+        "found": total, "categories": (open || total == 0).then_some(&shelves), "items": items, "offset":offset,"next_offset":next_offset,
         "refused_packs": library.refused.iter().map(|e| e.to_json()["error"].clone()).collect::<Vec<_>>(),
         "next": if total>0 && found.is_empty() {
-            "End of results.".into()
+            "End of results."
         }else if found.is_empty() {
-            format!("Nothing fits. Try one of these tags, or make it with model_run: {}.", tags.join(", "))
+            "Nothing fits. Try fewer words or one of the categories, or make it with model_run."
         } else {
-            "Put one in the project with library_add.".into()
+            "Put one in the project with library_add."
         },
     }));
     let pictured: Vec<(String, RgbaImage)> = found

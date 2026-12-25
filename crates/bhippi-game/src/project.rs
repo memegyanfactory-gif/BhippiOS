@@ -386,7 +386,8 @@ pub fn edit_scene(
     } else {
         save_scene(&world, &registry)?
     };
-    std::fs::write(path, out).map_err(|e| EngineError::new("write_failed", file, e.to_string()))?;
+    bhippi_formats::save::write_file(path, out.as_bytes())
+        .map_err(|e| EngineError::new("write_failed", file, e.to_string()))?;
     Ok(count)
 }
 

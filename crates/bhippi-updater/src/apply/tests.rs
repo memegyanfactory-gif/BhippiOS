@@ -165,9 +165,11 @@ impl FakeLauncher {
 }
 
 impl Launcher for FakeLauncher {
-    fn launch(&self, exe: &Path, args: &[&str]) -> io::Result<Box<dyn Child>> {
+    fn launch(&self, exe: &Path, args: &[OsString]) -> io::Result<Box<dyn Child>> {
         let content = String::from_utf8(fs::read(exe)?).unwrap();
-        self.launches.borrow_mut().push((content, args.iter().map(|a| a.to_string()).collect()));
+        self.launches
+            .borrow_mut()
+            .push((content, args.iter().map(|a| a.to_string_lossy().to_string()).collect()));
         if self.fail_first && self.launches.borrow().len() == 1 {
             return Err(io::Error::other("not a valid application"));
         }
@@ -187,7 +189,7 @@ fn guard_keeps_a_version_that_confirms() {
     let (_dir, exe, new_exe) = setup();
     swap_in(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
     let launcher = FakeLauncher::new(Behaviour::Confirms);
-    assert_eq!(guard(&launcher, &exe, Duration::from_secs(5), FAST), GuardOutcome::Confirmed);
+    assert_eq!(guard(&launcher, &exe, &[], Duration::from_secs(5), FAST), GuardOutcome::Confirmed);
     let launches = launcher.launches.borrow();
     assert_eq!(launches.len(), 1);
     assert_eq!(launches[0], ("new version 0.9.1".to_string(), vec![UPDATED_ARG.to_string()]));
@@ -202,7 +204,7 @@ fn guard_rolls_back_a_version_that_crashes() {
     let (_dir, exe, new_exe) = setup();
     swap_in(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
     let launcher = FakeLauncher::new(Behaviour::Crashes);
-    let outcome = guard(&launcher, &exe, Duration::from_secs(5), FAST);
+    let outcome = guard(&launcher, &exe, &[], Duration::from_secs(5), FAST);
     assert!(
         matches!(outcome, GuardOutcome::RolledBack(ref r) if r.contains("closed")),
         "{outcome:?}"
@@ -219,7 +221,7 @@ fn guard_rolls_back_a_version_that_never_confirms() {
     let (_dir, exe, new_exe) = setup();
     swap_in(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
     let launcher = FakeLauncher::new(Behaviour::Hangs);
-    let outcome = guard(&launcher, &exe, Duration::from_millis(30), FAST);
+    let outcome = guard(&launcher, &exe, &[], Duration::from_millis(30), FAST);
     assert!(
         matches!(outcome, GuardOutcome::RolledBack(ref r) if r.contains("within")),
         "{outcome:?}"
@@ -234,7 +236,7 @@ fn guard_rolls_back_when_the_new_exe_will_not_launch() {
     swap_in(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
     let mut launcher = FakeLauncher::new(Behaviour::Confirms);
     launcher.fail_first = true;
-    let outcome = guard(&launcher, &exe, Duration::from_secs(5), FAST);
+    let outcome = guard(&launcher, &exe, &[], Duration::from_secs(5), FAST);
     assert!(matches!(outcome, GuardOutcome::RolledBack(_)), "{outcome:?}");
     assert_eq!(read(&exe), "old version 0.9.0");
 }
@@ -243,27 +245,88 @@ fn guard_rolls_back_when_the_new_exe_will_not_launch() {
 fn guard_without_a_pending_update_does_nothing() {
     let (_dir, exe, _) = setup();
     let launcher = FakeLauncher::new(Behaviour::Confirms);
-    assert_eq!(guard(&launcher, &exe, Duration::from_secs(1), FAST), GuardOutcome::NothingToDo);
+    assert_eq!(
+        guard(&launcher, &exe, &[], Duration::from_secs(1), FAST),
+        GuardOutcome::NothingToDo
+    );
     assert!(launcher.launches.borrow().is_empty());
 }
 
 #[test]
-fn install_on_quit_swaps_and_the_next_start_sees_the_update() {
+fn install_on_quit_waits_for_the_next_start_and_is_guarded() {
     let (_dir, exe, new_exe) = setup();
-    apply_on_quit(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
+    stage_on_quit(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
+    // Nothing is replaced yet, and the download may go.
+    assert_eq!(read(&exe), "old version 0.9.0");
+    fs::remove_file(&new_exe).unwrap();
+
+    // The next start is the old version: it swaps and hands over to the guard.
+    let mut guarded = false;
+    assert!(install_staged(&exe, "0.9.0", |_| {
+        guarded = true;
+        Ok(())
+    }));
+    assert!(guarded);
     assert_eq!(read(&exe), "new version 0.9.1");
-    // The next start is the new version: it was just updated.
-    assert_eq!(on_start(&exe, "0.9.1"), StartupState::JustUpdated { from: "0.9.0".into() });
-    assert!(confirm(&exe, "0.9.1"));
-    assert!(cleanup(&exe));
+    assert!(!new_exe_path(&exe).exists());
+
+    // A new version that will not even start is undone.
+    let mut launcher = FakeLauncher::new(Behaviour::Confirms);
+    launcher.fail_first = true;
+    let args = [OsString::from("--background")];
+    let outcome = guard(&launcher, &exe, &args, Duration::from_secs(5), FAST);
+    assert!(matches!(outcome, GuardOutcome::RolledBack(_)), "{outcome:?}");
+    assert_eq!(read(&exe), "old version 0.9.0");
+    // Both were started the way Bhippi was.
+    let launches = launcher.launches.borrow();
+    assert_eq!(launches[0].1, [UPDATED_ARG, "--background"]);
+    assert_eq!(launches[1].1, ["--background"]);
+    assert!(matches!(startup_state(&exe, "0.9.0"), StartupState::UpdateFailed { .. }));
+}
+
+#[test]
+fn a_waiting_update_that_cannot_be_installed_leaves_the_app_as_it_was() {
+    let (_dir, exe, new_exe) = setup();
+    stage_on_quit(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
+    assert!(!install_staged(&exe, "0.9.0", |_| Err(io::Error::other("no guard"))));
+    assert_eq!(read(&exe), "old version 0.9.0");
+    assert_eq!(startup_state(&exe, "0.9.0"), StartupState::Normal);
+    assert!(!new_exe_path(&exe).exists());
     assert!(!old_exe(&exe).exists());
+
+    // Another version was installed meanwhile: the waiting one is dropped.
+    stage_on_quit(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
+    assert!(!install_staged(&exe, "0.9.2", |_| panic!("not for this version")));
+    assert_eq!(startup_state(&exe, "0.9.2"), StartupState::Normal);
+    assert!(!new_exe_path(&exe).exists());
+    assert!(read_marker(&exe).is_none());
 }
 
 #[test]
 fn install_on_quit_with_a_missing_download_keeps_the_app() {
     let (_dir, exe, new_exe) = setup();
     fs::remove_file(&new_exe).unwrap();
-    assert!(apply_on_quit(&exe, &new_exe, "0.9.0", "0.9.1").is_err());
+    assert!(stage_on_quit(&exe, &new_exe, "0.9.0", "0.9.1").is_err());
     assert_eq!(read(&exe), "old version 0.9.0");
     assert!(read_marker(&exe).is_none());
+}
+
+#[test]
+fn the_guard_passes_on_what_follows_the_exe() {
+    let args = ["bhippi.old.exe", GUARD_ARG, "bhippi.exe", "--background"];
+    assert_eq!(passed_on(args.into_iter().map(OsString::from)), ["--background"]);
+    assert!(passed_on(args[..3].iter().map(OsString::from)).is_empty());
+}
+
+#[test]
+fn old_downloads_go_and_newer_ones_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["0.9.0", "0.9.1", "0.10.0", "notes"] {
+        fs::create_dir(dir.path().join(name)).unwrap();
+        fs::write(dir.path().join(name).join("bhippi-x64.exe"), b"x").unwrap();
+    }
+    remove_old_downloads(dir.path(), "0.9.1");
+    let left = ["0.9.0", "0.9.1", "0.10.0", "notes"].map(|n| dir.path().join(n).exists());
+    assert_eq!(left, [false, false, true, true]);
+    remove_old_downloads(&dir.path().join("missing"), "0.9.1");
 }

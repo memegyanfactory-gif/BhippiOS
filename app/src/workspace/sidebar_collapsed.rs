@@ -42,7 +42,7 @@ use bhippi_ui::theme::{
 };
 use gpui::{
     AnyElement, Bounds, Context, Corner, FontWeight, Pixels, SharedString, Window, anchored,
-    canvas, deferred, div, point, prelude::*, px,
+    canvas, div, point, prelude::*, px,
 };
 
 use super::Workspace;
@@ -450,7 +450,7 @@ impl Workspace {
                 .left_0()
                 .h_full()
                 .when(nav > 0., |d| d.opacity(1. - nav))
-                .child(self.render_rail(!labels_lead, theme, window, cx))
+                .child(self.render_rail(!labels_lead, theme, cx))
         });
         let nav_column = div()
             .relative()
@@ -612,13 +612,7 @@ impl Workspace {
     /// corner, then a raised pill with Search, Mission Control and New chat,
     /// one tile per project with its number of chats, Add project and
     /// Settings. A click on a project opens its tree (`bar.rs`).
-    fn render_rail(
-        &self,
-        probes: bool,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_rail(&self, probes: bool, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let busy =
             self.chats.iter().any(|c| matches!(c.status, ChatStatus::Running | ChatStatus::Queued));
         let waiting = self.chats.iter().any(|c| c.status == ChatStatus::Waiting);
@@ -681,7 +675,7 @@ impl Workspace {
             )
             .when(add_open, |add| {
                 // Beside the button, over the chats.
-                add.child(deferred(
+                add.child(bhippi_ui::layer(
                     div().absolute().top(px(-SPACE_XS)).left(px(RAIL_TILE + SPACE_LG)).child(
                         div()
                             .id("rail-add-menu")
@@ -773,21 +767,22 @@ impl Workspace {
                 .when(self.avatar_picker_shown(&project.id, PopAt::Rail), |t| {
                     t.child(self.render_icon_picker(project, RAIL_TILE + SPACE_SM, theme, cx))
                 })
-                // The project's tree, floating beside the bar.
+                // Its tree floats beside it, drawn by `render_floating_tree`.
                 .when(tree_open, |t| {
+                    let place = self.tree_tile.clone();
                     t.child(
-                        div()
-                            .absolute()
-                            .top(px(-SPACE_LG))
-                            .left(px(RAIL_TILE + SPACE_SM + super::bar::TREE_GAP))
-                            .child(
-                                deferred(
-                                    anchored().snap_to_window_with_margin(px(SPACE_LG)).child(
-                                        self.render_tree_card(project, false, theme, window, cx),
-                                    ),
-                                )
-                                .with_priority(1),
-                            ),
+                        canvas(
+                            move |bounds, window, _| {
+                                if place.replace(Some(bounds.origin)) != Some(bounds.origin) {
+                                    window.request_animation_frame();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
                     )
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1127,7 +1122,7 @@ impl Workspace {
 /// be `relative()`).
 fn popover_above(content: impl IntoElement) -> impl IntoElement {
     div().absolute().top_0().left_0().child(
-        deferred(
+        bhippi_ui::layer(
             anchored()
                 .anchor(Corner::BottomLeft)
                 .offset(point(px(0.), px(-SPACE_SM)))
