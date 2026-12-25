@@ -483,6 +483,17 @@ pub(crate) fn models(response: &Value) -> Vec<ModelInfo> {
     out
 }
 
+/// Offers "ultracode" after the levels of each model that has the extra high
+/// effort it runs at.
+pub(crate) fn add_ultracode(models: &mut [ModelInfo]) {
+    for model in models {
+        let levels = &mut model.reasoning_efforts;
+        if levels.iter().any(|l| l == "xhigh") && !levels.iter().any(|l| l == "ultracode") {
+            levels.push("ultracode".to_owned());
+        }
+    }
+}
+
 /// The `commands` of the `initialize` answer or of a `system/commands_changed`
 /// message: the slash commands and skills that work in stream-json mode.
 /// Verified shape (2.1.332): `[{name, description, argumentHint, builtin?,
@@ -1137,6 +1148,12 @@ mod tests {
         assert_eq!(models[3].description, None);
         assert!(models[3].reasoning_efforts.is_empty());
         assert!(super::models(&json!({ "commands": [] })).is_empty());
+        // Ultracode comes last, once, and only where extra high is offered.
+        let mut models = models;
+        super::add_ultracode(&mut models);
+        super::add_ultracode(&mut models);
+        assert_eq!(models[0].reasoning_efforts[4..], ["max", "ultracode"]);
+        assert!(models[2].reasoning_efforts.is_empty());
     }
 
     #[test]

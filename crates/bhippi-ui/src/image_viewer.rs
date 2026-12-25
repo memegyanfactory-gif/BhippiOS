@@ -147,9 +147,10 @@ impl ImageViewer {
         let Some(format) = clipboard_format(&path) else { return };
         match std::fs::read(&path) {
             Ok(bytes) => {
-                cx.write_to_clipboard(ClipboardItem::new_image(&gpui::Image::from_bytes(
-                    format, bytes,
-                )));
+                crate::outside::copy(
+                    cx,
+                    ClipboardItem::new_image(&gpui::Image::from_bytes(format, bytes)),
+                );
                 self.copied = Some(Instant::now());
                 cx.notify();
                 cx.spawn(async move |this, cx| {
@@ -191,6 +192,9 @@ impl ImageViewer {
     }
 
     fn open_folder(&self) {
+        if bhippi_protocol::hands_tied() {
+            return;
+        }
         let Some(image) = self.current() else { return };
         let path = &image.path;
         #[cfg(windows)]

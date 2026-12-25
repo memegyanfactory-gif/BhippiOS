@@ -262,12 +262,15 @@ impl Shell {
     }
 
     fn import_pet_folder(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Import this pet".into()),
-        });
+        let picked = bhippi_ui::outside::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Import this pet".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -287,12 +290,15 @@ impl Shell {
     }
 
     fn pick_pet_strip(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import this PNG strip".into()),
-        });
+        let picked = bhippi_ui::outside::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Import this PNG strip".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };

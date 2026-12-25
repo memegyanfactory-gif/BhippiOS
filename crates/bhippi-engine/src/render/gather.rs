@@ -161,7 +161,7 @@ impl GameRenderer {
                                 mat.map_or(0.0, |m| m.bump),
                             ],
                             emissive: mat.map_or([0.0; 4], |m| {
-                                [m.emissive[0], m.emissive[1], m.emissive[2], 0.0]
+                                [m.emissive[0], m.emissive[1], m.emissive[2], -m.strands]
                             }),
                             skin: [first, object_data.len() as u32 + 1, clear, thick],
                             soft: mat

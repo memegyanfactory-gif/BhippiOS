@@ -113,6 +113,10 @@ impl Shell {
 
     fn submit_new_project(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if name.trim().is_empty() {
+            if let Some(dialog) = &mut self.new_project {
+                dialog.error = Some("Give the project a name first.".into());
+            }
+            cx.notify();
             return;
         }
         let starter = self.new_project.as_ref().and_then(|dialog| dialog.starter);
@@ -174,6 +178,8 @@ impl Shell {
                                         .flex_1()
                                         .min_w_0()
                                         .p(px(10.))
+                                        .items_start()
+                                        .justify_start()
                                         .child(
                                             div()
                                                 .flex()

@@ -382,6 +382,14 @@ fn glass(m: &Value) -> (f32, f32) {
 }
 
 /// How far each colour of light bleeds through a material.
+fn strands(m: &Value) -> f32 {
+    let own = &m["extensions"]["KHR_materials_anisotropy"];
+    let number = |k: &str| own[k].as_f64().unwrap_or(0.0) as f32;
+    // Only what runs along V; along U it is not drawn.
+    let along = number("anisotropyRotation").sin().abs();
+    if along > 0.7 { (number("anisotropyStrength") * along).clamp(0.0, 1.0) } else { 0.0 }
+}
+
 fn soft(m: &Value) -> [f32; 3] {
     let name = "KHR_materials_diffuse_transmission";
     m.get("extensions").and_then(|e| e.get(name)).map_or([0.0; 3], |d| {
@@ -459,6 +467,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             transmission,
             ior,
             soft: soft(m),
+            strands: strands(m),
             cutoff: match m.get("alphaMode").and_then(Value::as_str) {
                 Some("MASK") => num(m, "alphaCutoff", 0.5).clamp(0.0, 1.0),
                 _ => 0.0,

@@ -932,7 +932,7 @@ impl ChatView {
                 // InteractiveText also receives mouse-up on a context click.
                 if this.file_menu.is_none() {
                     let path = crate::file_cards::resolve_path(&card.path, this.folder.as_deref());
-                    if path.is_dir() {
+                    if path.is_dir() && !bhippi_protocol::hands_tied() {
                         #[cfg(windows)]
                         let app = "explorer.exe";
                         #[cfg(target_os = "macos")]

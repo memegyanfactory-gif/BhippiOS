@@ -5,7 +5,7 @@ use bhippi_formats::glb::GlbAsset;
 use crate::data::{Human, Quad};
 use crate::math::*;
 use crate::rig::Hold;
-use crate::strand::Strand;
+use crate::strand::{Strand, thinned};
 use crate::surface::{Spot, Surface, from_front, scatter};
 
 /// Stripes in the hair picture (`skin::hair_picture`).
@@ -36,7 +36,11 @@ enum Tail {
 struct Look {
     name: &'static str,
     about: &'static str,
+    /// Locks, which lead, and the cards of fine hairs that follow them.
     locks: usize,
+    cards: usize,
+    /// How far a lock's hairs draw together towards its tip, 0 to 1.
+    gather: f32,
     /// Length in metres on top, at the sides and at the back.
     top: f32,
     side: f32,
@@ -59,7 +63,9 @@ struct Look {
 const PLAIN: Look = Look {
     name: "",
     about: "",
-    locks: 900,
+    locks: 300,
+    cards: 2400,
+    gather: 0.6,
     top: 0.06,
     side: 0.03,
     back: 0.03,
@@ -78,6 +84,8 @@ const LOOKS: [Look; 15] = [
         name: "buzz",
         about: "clipped to a few millimetres",
         locks: 2600,
+        cards: 0,
+        gather: 0.0,
         top: 0.007,
         side: 0.005,
         back: 0.005,
@@ -91,7 +99,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "crop",
         about: "short, combed forward",
-        locks: 2200,
+        locks: 420,
+        cards: 3000,
+        gather: 0.6,
         top: 0.045,
         side: 0.018,
         back: 0.02,
@@ -103,7 +113,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "side-part",
         about: "short and neat, parted on the left",
-        locks: 2000,
+        locks: 330,
+        cards: 2900,
+        gather: 0.6,
         top: 0.085,
         side: 0.026,
         back: 0.026,
@@ -111,13 +123,15 @@ const LOOKS: [Look; 15] = [
         lift: 0.35,
         fall: 0.42,
         wide: 0.0028,
-        full: 0.016,
+        full: 0.011,
         ..PLAIN
     },
     Look {
         name: "slick-back",
         about: "combed straight back",
-        locks: 1100,
+        locks: 240,
+        cards: 2600,
+        gather: 0.5,
         top: 0.12,
         side: 0.06,
         back: 0.05,
@@ -130,7 +144,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "quiff",
         about: "short sides, the front lifted up and back",
-        locks: 1200,
+        locks: 260,
+        cards: 2700,
+        gather: 0.6,
         top: 0.085,
         side: 0.014,
         back: 0.018,
@@ -143,7 +159,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "spiky",
         about: "short spikes, as in cartoons",
-        locks: 420,
+        locks: 120,
+        cards: 1700,
+        gather: 0.97,
         top: 0.075,
         side: 0.045,
         back: 0.05,
@@ -157,7 +175,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "mohawk",
         about: "a tall strip down the middle, shaved sides",
-        locks: 900,
+        locks: 120,
+        cards: 1300,
+        gather: 0.75,
         top: 0.095,
         side: 0.0,
         back: 0.08,
@@ -171,7 +191,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "bob",
         about: "to the chin, parted in the middle",
-        locks: 1500,
+        locks: 230,
+        cards: 2500,
+        gather: 0.5,
         top: 0.21,
         side: 0.125,
         back: 0.12,
@@ -179,13 +201,15 @@ const LOOKS: [Look; 15] = [
         lift: 0.14,
         fall: 0.8,
         wide: 0.0038,
-        full: 0.02,
+        full: 0.012,
         ..PLAIN
     },
     Look {
         name: "long-straight",
         about: "past the shoulders, parted in the middle",
-        locks: 1500,
+        locks: 240,
+        cards: 2300,
+        gather: 0.55,
         top: 0.52,
         side: 0.44,
         back: 0.42,
@@ -193,13 +217,15 @@ const LOOKS: [Look; 15] = [
         lift: 0.1,
         fall: 0.85,
         wide: 0.004,
-        full: 0.02,
+        full: 0.011,
         ..PLAIN
     },
     Look {
         name: "long-wavy",
         about: "past the shoulders in loose waves, parted at the side",
-        locks: 1000,
+        locks: 210,
+        cards: 2300,
+        gather: 0.72,
         top: 0.5,
         side: 0.42,
         back: 0.4,
@@ -209,13 +235,15 @@ const LOOKS: [Look; 15] = [
         curl: 0.008,
         turns: 7.0,
         wide: 0.0048,
-        full: 0.02,
+        full: 0.013,
         ..PLAIN
     },
     Look {
         name: "curly",
         about: "chin-length ringlets",
-        locks: 900,
+        locks: 330,
+        cards: 2600,
+        gather: 0.86,
         top: 0.25,
         side: 0.19,
         back: 0.19,
@@ -225,13 +253,15 @@ const LOOKS: [Look; 15] = [
         curl: 0.0095,
         turns: 17.0,
         wide: 0.0042,
-        full: 0.022,
+        full: 0.016,
         ..PLAIN
     },
     Look {
         name: "afro",
         about: "a round cloud of tight coils",
-        locks: 1100,
+        locks: 1000,
+        cards: 3400,
+        gather: 0.6,
         top: 0.1,
         side: 0.085,
         back: 0.085,
@@ -247,7 +277,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "ponytail",
         about: "combed back into a high tail",
-        locks: 1500,
+        locks: 260,
+        cards: 2200,
+        gather: 0.6,
         top: 0.34,
         side: 0.34,
         back: 0.34,
@@ -261,7 +293,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "bun",
         about: "combed back into a knot",
-        locks: 1500,
+        locks: 260,
+        cards: 2200,
+        gather: 0.6,
         top: 0.4,
         side: 0.4,
         back: 0.4,
@@ -274,7 +308,9 @@ const LOOKS: [Look; 15] = [
     Look {
         name: "braid",
         about: "combed back into one long plait",
-        locks: 1200,
+        locks: 260,
+        cards: 2200,
+        gather: 0.6,
         top: 0.46,
         side: 0.46,
         back: 0.46,
@@ -293,6 +329,16 @@ pub fn styles() -> impl Iterator<Item = (&'static str, &'static str)> {
 
 /// Where hair grows, 0 to 1, on the head as the data has it (dm).
 pub(crate) fn scalp(p: V3) -> f32 {
+    // The ears stand off the head.
+    if p[0].abs() > 0.79 && p[1] < 7.5 {
+        return 0.0;
+    }
+    let ragged = (noise(mul(p, 14.0)) - 0.5) * 0.09;
+    smooth(-0.03, 0.13, past_line(p) + ragged)
+}
+
+/// How far above the hairline (dm).
+fn past_line(p: V3) -> f32 {
     const LINE: [(f32, f32); 11] = [
         (-0.4, 6.62),
         (-0.1, 6.6),
@@ -306,12 +352,7 @@ pub(crate) fn scalp(p: V3) -> f32 {
         (1.25, 7.98),
         (1.5, 8.02),
     ];
-    // The ears stand off the head.
-    if p[0].abs() > 0.79 && p[1] < 7.5 {
-        return 0.0;
-    }
-    let ragged = (noise(mul(p, 14.0)) - 0.5) * 0.09;
-    smooth(0.0, 0.07, p[1] - along(&LINE, p[2]) + ragged)
+    p[1] - along(&LINE, p[2])
 }
 
 /// Where a beard grows, 0 to 1.
@@ -337,8 +378,8 @@ fn rooted(hold: &mut Vec<[(u16, f32); 4]>, out: &GlbAsset, spot: &Spot) {
 
 /// The arch of a brow: x and y (dm) from the inner end, 0, to the outer, 1.
 fn brow(t: f32) -> [f32; 2] {
-    let y = along(&[(0.0, 7.475), (0.3, 7.52), (0.62, 7.55), (0.85, 7.515), (1.0, 7.46)], t);
-    [mix(0.13, 0.57, t), y]
+    let y = along(&[(0.0, 7.5), (0.3, 7.527), (0.62, 7.545), (0.85, 7.515), (1.0, 7.462)], t);
+    [mix(0.145, 0.57, t), y]
 }
 
 /// How near a spot of the face lies to a brow, 0 to 1.
@@ -346,7 +387,7 @@ pub(crate) fn brow_shade(p: V3) -> f32 {
     if p[2] < 1.0 {
         return 0.0;
     }
-    let t = ((p[0].abs() - 0.13) / 0.44).clamp(0.0, 1.0);
+    let t = ((p[0].abs() - 0.145) / 0.425).clamp(0.0, 1.0);
     let [x, y] = brow(t);
     let off = ((p[0].abs() - x).powi(2) + (p[1] - y).powi(2)).sqrt();
     smooth(0.055, 0.015, off)
@@ -381,11 +422,47 @@ impl Head<'_> {
     }
 }
 
-/// Grows a hairstyle. `longer` times its lengths, `detail` times its locks.
+/// The stripes of the picture (`skin::strands_picture`): dense and dark for
+/// the hair underneath, three tones for the hair on top, a few loose hairs
+/// for the edges, and one that is all hair, for single ones.
+pub(crate) const UNDER: std::ops::Range<u32> = 0..3;
+pub(crate) const OVER: std::ops::Range<u32> = 3..6;
+pub(crate) const LOOSE: u32 = 6;
+pub(crate) const SINGLE: u32 = 7;
+
+/// A lock: it leads the hairs that grow round it.
+struct Lock {
+    base: V3,
+    root: V3,
+    path: Vec<V3>,
+    /// How far along each point is, 0 to 1.
+    along: Vec<f32>,
+    long: f32,
+    /// Where along it hair is tied up; past 1 when it is not.
+    tied: f32,
+    layer: f32,
+    side: bool,
+    tone: u32,
+}
+
+impl Lock {
+    fn at(&self, t: f32) -> V3 {
+        let i = self.along.partition_point(|a| *a < t).clamp(1, self.along.len() - 1);
+        let (a, b) = (self.along[i - 1], self.along[i]);
+        lerp(self.path[i - 1], self.path[i], ((t - a) / (b - a).max(1e-6)).clamp(0.0, 1.0))
+    }
+}
+
+/// Grows a hairstyle. `longer` times its lengths, `detail` times its hairs.
 pub(crate) fn hair(head: &Head, style: &str, longer: f32, detail: f32) -> GlbAsset {
-    // Clipped and spiked hair is solid; the rest is cut from ribbons.
-    let solid = matches!(style, "buzz" | "spiky");
-    let mut out = GlbAsset { name: "hair".into(), cut_out: !solid, ..GlbAsset::default() };
+    // Clipped hair is solid; the rest is cut from cards of fine hairs.
+    let solid = style == "buzz";
+    let mut out = GlbAsset {
+        name: "hair".into(),
+        cut_out: !solid,
+        strands: if solid { 0.0 } else { 0.85 },
+        ..GlbAsset::default()
+    };
     let Some(look) = LOOKS.iter().find(|l| l.name == style) else { return out };
     let mut chance = Chance(head.seed ^ 0xA17);
     // The ears are left out: long hair bulges over them (`over_the_ear`).
@@ -404,50 +481,279 @@ pub(crate) fn hair(head: &Head, style: &str, longer: f32, detail: f32) -> GlbAss
     }
     let ear = [ear[0], ear[1] / count.max(1.0), ear[2] / count.max(1.0)];
     let keep = |p: V3| match look.name {
+        _ if p[1] < 6.5 => 0.0,
         "mohawk" => scalp(p) * smooth(0.24, 0.17, p[0].abs()),
         _ => scalp(p),
     };
-    let locks = (look.locks as f32 * detail * if solid { 1.0 } else { 1.5 }) as usize;
-    let mut spots = scatter(head.base, head.quads(), locks, &mut chance, |p| {
-        if p[1] < 6.5 { 0.0 } else { keep(p) }
-    });
-    if let Way::Part(x) = look.way {
-        // Close-set roots along the line, or it would be a row of notches.
-        let line = |p: V3| {
-            let near = smooth(0.14, 0.05, (p[0] - parting(x, p[2])).abs());
-            if p[1] < 7.6 { 0.0 } else { keep(p) * near * smooth(0.0, 0.3, p[2]) }
-        };
-        spots.extend(scatter(head.base, head.quads(), locks / 5, &mut chance, line));
-    }
-    spots.retain(|s| !s.at.iter().any(|i| off(usize::from(*i))));
-    // The parting and the hairline are drawn last, over the rest.
-    spots.sort_by(|a, b| a.of(head.base)[1].total_cmp(&b.of(head.base)[1]));
+    let on_head = |spots: &mut Vec<Spot>| {
+        spots.retain(|s| !s.at.iter().any(|i| off(usize::from(*i))));
+    };
     let tie = head.carried(match look.tail {
         Tail::Braid => [0.0, 7.6, -0.45],
         _ => [0.0, 7.95, -0.42],
     });
     let tie = skin.outside(tie, 0.016 * head.size).0;
     let eye = head.carried([0.31, 7.285, 1.38]);
+    let size = head.size;
+    let plain =
+        Grow { head, look, skin: &skin, tie, eye, ear, longer, layer: 0.5, n: 0, baby: false };
+
+    let count = if solid { (look.locks as f32 * detail) as usize } else { look.locks };
+    let mut spots = scatter(head.base, head.quads(), count, &mut chance, keep);
+    on_head(&mut spots);
+    if solid {
+        for (n, spot) in spots.iter().enumerate() {
+            let path = Grow { layer: chance.next(), n, ..plain }.path(spot, &mut chance);
+            let wide = look.wide * size * mix(0.75, 1.25, chance.next());
+            Strand {
+                out: unit(spot.of(head.normals)),
+                path,
+                root: wide * 0.55,
+                wide,
+                flat: 0.38,
+                taper: 0.55,
+                stripe: n as u32 % STRIPES,
+                stripes: STRIPES,
+            }
+            .weave(&mut out);
+        }
+        return out;
+    }
+
+    // Where the parting ends, at the crown (dm).
+    let whorl = |p: V3| match look.way {
+        Way::Part(x) => {
+            p[1] > 7.8 && (-0.25..0.5).contains(&p[2]) && (p[0] - parting(x, p[2])).abs() < 0.24
+        }
+        Way::Forward => p[1] > 7.7 && (-0.3..0.5).contains(&p[2]) && p[0].abs() < 0.3,
+        _ => false,
+    };
+    // First the locks.
+    let side = |base: V3| match look.way {
+        Way::Part(x) => base[0] >= parting(x, base[2]),
+        _ => false,
+    };
+    let mut locks: Vec<Lock> = Vec::new();
     for (n, spot) in spots.iter().enumerate() {
         let layer = chance.next();
-        let grow = Grow { head, look, skin: &skin, tie, eye, ear, longer, layer, n };
-        let path = grow.path(spot, &mut chance);
-        let curled = if look.curl > 0.0 { 0.62 } else { 1.0 };
-        let wide = look.wide * curled * head.size * mix(0.75, 1.25, chance.next());
-        let lock = Strand {
-            out: unit(spot.of(head.normals)),
-            path,
-            root: wide * if !solid { 0.7 } else { 0.55 },
-            wide,
-            flat: if look.name == "spiky" { 0.8 } else { 0.38 },
-            taper: if look.name == "spiky" { 0.05 } else { 0.55 },
-            stripe: (chance.next() * STRIPES as f32) as u32 % STRIPES,
-            stripes: STRIPES,
-        };
-        if solid {
-            lock.weave(&mut out);
+        let path = Grow { layer, n, ..plain }.path(spot, &mut chance);
+        let mut along = vec![0.0f32];
+        for w in path.windows(2) {
+            along.push(along[along.len() - 1] + len(sub(w[1], w[0])));
+        }
+        let long = along[along.len() - 1].max(1e-6);
+        along.iter_mut().for_each(|a| *a /= long);
+        let tied = if look.tail == Tail::Loose {
+            9.0
         } else {
-            lock.ribbon(&mut out);
+            let far = |i: &usize| len(sub(path[*i], tie));
+            let at = (0..path.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
+            along[at.unwrap_or(0)].max(0.05)
+        };
+        let base = spot.of(head.base);
+        let root = path[0];
+        let tone = (chance.next() * 2.99) as u32;
+        locks.push(Lock { base, root, path, along, long, tied, layer, side: side(base), tone });
+    }
+    if locks.is_empty() {
+        return out;
+    }
+    // The middle of a tail, along it: its hairs face away from that.
+    let core: Vec<V3> = if look.tail == Tail::Loose {
+        Vec::new()
+    } else {
+        (0..=16)
+            .map(|k| {
+                let t = k as f32 / 16.0;
+                let sum = locks
+                    .iter()
+                    .fold([0.0; 3], |sum, l| add(sum, l.at(mix(l.tied.min(1.0), 1.0, t))));
+                mul(sum, 1.0 / locks.len() as f32)
+            })
+            .collect()
+    };
+    let middle = head.carried([0.0, 7.55, 0.42]);
+    // Which way the whole head of hair faces at a place.
+    let body = |p: V3, in_tail: bool| {
+        let from = if in_tail {
+            let far = |c: &&V3| len(sub(**c, p));
+            core.iter().min_by(|a, b| far(a).total_cmp(&far(b))).copied().unwrap_or(middle)
+        } else {
+            [middle[0], middle[1].min(p[1] + 0.02 * size), middle[2]]
+        };
+        unit(sub(p, from))
+    };
+
+    // Then the hairs, each after the nearest lock of its side.
+    let cards = (look.cards as f32 * detail) as usize;
+    let mut roots = scatter(head.base, head.quads(), cards, &mut chance, keep);
+    if let Way::Part(x) = look.way {
+        // Close-set roots along the line, or it would be a row of notches.
+        roots.extend(scatter(head.base, head.quads(), cards / 5, &mut chance, |p| {
+            let near = smooth(0.06, 0.0, (p[0] - parting(x, p[2])).abs());
+            if p[1] < 7.6 { 0.0 } else { keep(p) * near }
+        }));
+    }
+    roots.extend(scatter(head.base, head.quads(), cards / 12, &mut chance, |p| {
+        if whorl(p) { keep(p) } else { 0.0 }
+    }));
+    // Pulled away from the face, more of the line shows.
+    let line = if look.tail == Tail::Loose { cards / 5 } else { cards / 2 };
+    roots.extend(scatter(head.base, head.quads(), line, &mut chance, |p| {
+        keep(p) * smooth(0.3, 0.03, past_line(p))
+    }));
+    on_head(&mut roots);
+    // Fewer hairs are wider ones, so that a light head of hair is as full.
+    let fuller = (1.0 / detail.clamp(0.1, 4.0)).sqrt();
+    let singles = (900.0 * detail) as usize;
+    let follow = |spot: &Spot, deep: f32, loose: f32, upto: f32, chance: &mut Chance| {
+        let base = spot.of(head.base);
+        let mine = side(base);
+        let whorl = whorl(base);
+        let far = |l: &&Lock| len(sub(l.base, base));
+        let kin = if whorl {
+            // Where hair parts all round, some goes every way and hides it.
+            let near: Vec<&Lock> = locks.iter().filter(|l| far(l) < 0.5).collect();
+            near.get((chance.next() * near.len() as f32) as usize).copied()
+        } else {
+            None
+        };
+        let near = || {
+            let kin = locks.iter().filter(|l| l.side == mine);
+            kin.min_by(|a, b| far(a).total_cmp(&far(b)))
+        };
+        let kin = kin.or_else(near);
+        let lock = kin.unwrap_or(&locks[0]);
+        let root = sub(spot.of(head.points), mul(unit(spot.of(head.normals)), 0.001 * size));
+        let aside = sub(root, lock.root);
+        let grow = Grow { layer: lock.layer * 0.5 + deep * 0.5, ..plain };
+        let low = match look.way {
+            Way::Part(x) if base[1] > 7.6 => {
+                mix(0.3, 1.0, smooth(0.0, 0.4, (base[0] - parting(x, base[2])).abs()))
+            }
+            _ => 1.0,
+        };
+        let gap = (0.0012 + look.full * grow.layer * low) * size;
+        let own = mul([chance.both(), chance.both(), chance.both()], 40.0);
+        let count = lock.path.len() * if look.curl > 0.0 { 1 } else { 3 }
+            / if look.curl > 0.0 { 1 } else { 2 };
+        let mut path = vec![root];
+        for i in 1..=count {
+            let t = i as f32 / count as f32 * upto;
+            let on = lock.at(t);
+            let drawn = match look.tail {
+                Tail::Loose => 1.0 - look.gather * smooth(0.0, 0.85, t),
+                _ => 1.0 - 0.95 * smooth(0.0, lock.tied, t),
+            } * mix(1.0, 1.25, loose);
+            let mut p = add(on, mul(aside, drawn));
+            let up = smooth(0.0, 0.25, t);
+            let tail = t > lock.tied;
+            if !tail {
+                p = add(p, mul(body(p, false), (deep - 0.5) * 0.5 * look.full * size * up));
+            }
+            // Each hair strays a little by itself; loose ones more.
+            let at = add(mul(own, 1.0), mul(on, 22.0 / size));
+            let stray =
+                [noise(at) - 0.5, noise(add(at, [9.0; 3])) - 0.5, noise(add(at, [19.0; 3])) - 0.5];
+            let much = mix(0.0035, 0.016, loose) * (lock.long / size / 0.15).min(1.0);
+            p = add(p, mul(stray, much * size * smooth(0.1, 1.0, t)));
+            p = skin.outside(p, if tail { 0.004 * size } else { gap * up }).0;
+            if look.tail == Tail::Loose {
+                p = grow.over_the_ear(grow.off_the_face(p), smooth(0.0, 0.4, t));
+            }
+            path.push(p);
+        }
+        (path, lock)
+    };
+    let curled = if look.curl > 0.0 { 0.8 } else { 1.0 };
+    for (n, spot) in roots.iter().enumerate() {
+        let under = n % 5 < 2;
+        let deep = if under { 0.45 * chance.next() } else { mix(0.4, 1.0, chance.next()) };
+        let upto =
+            if under { mix(0.7, 0.97, chance.next()) } else { mix(0.86, 1.0, chance.next()) };
+        let (path, lock) = follow(spot, deep, 0.0, upto, &mut chance);
+        let from = spot.of(head.base);
+        let mut edge = smooth(0.26, 0.02, past_line(from));
+        if let Way::Part(x) = look.way
+            && from[1] > 7.6
+            && from[2] > 0.0
+        {
+            edge = edge.max(smooth(0.05, 0.0, (from[0] - parting(x, from[2])).abs()) * 0.8);
+        }
+        let wide = look.wide * 1.55 * curled * fuller * size * mix(0.7, 1.2, chance.next());
+        let wide = wide * if under { 1.2 } else { mix(1.0, 0.5, edge) };
+        // Turned a little about itself, so that cards do not lie like tiles.
+        let way = unit(sub(path[1], path[0]));
+        let facing = body(path[1], false);
+        let roll = chance.both() * if under { 0.25 } else { 0.55 };
+        let facing = add(mul(facing, roll.cos()), mul(cross(way, facing), roll.sin()));
+        let stripe = if edge > 0.35 + 0.5 * chance.next() {
+            LOOSE
+        } else if under {
+            UNDER.start + lock.tone
+        } else {
+            OVER.start + lock.tone
+        };
+        let tied = lock.path[0];
+        let reach = len(sub(tie, tied));
+        Strand {
+            path: thinned(&path, if under { 0.0018 } else { 0.001 } * size),
+            out: unit(facing),
+            root: wide * 0.6,
+            wide,
+            flat: 0.3,
+            taper: 0.5,
+            stripe,
+            stripes: STRIPES,
+        }
+        .card(
+            !under,
+            |p, own| {
+                let in_tail =
+                    !core.is_empty() && (p[2] < tie[2] || len(sub(p, tied)) > reach * 1.02);
+                let whole = body(p, in_tail);
+                let own = if dot(own, whole) < 0.0 { mul(own, -1.0) } else { own };
+                unit(lerp(own, whole, 0.62))
+            },
+            &mut out,
+        );
+    }
+    let single = |path: Vec<V3>, wide: f32, out: &mut GlbAsset| {
+        let facing = body(path[0], false);
+        Strand {
+            path,
+            out: facing,
+            root: wide,
+            wide,
+            flat: 0.0,
+            taper: 0.4,
+            stripe: SINGLE,
+            stripes: STRIPES,
+        }
+        .thread(|p, _| body(p, false), out);
+    };
+    // Hairs that go their own way.
+    for spot in scatter(head.base, head.quads(), singles, &mut chance, keep) {
+        if spot.at.iter().any(|i| off(usize::from(*i))) {
+            continue;
+        }
+        let upto = mix(0.45, 1.0, chance.next());
+        let (path, _) = follow(&spot, 1.15, 1.0, upto, &mut chance);
+        single(thinned(&path, 0.0012 * size), 0.00007 * fuller * size, &mut out);
+    }
+    // And short new ones before the hairline.
+    if look.name != "mohawk" {
+        let few = (1500.0 * detail) as usize;
+        let mut baby = scatter(head.base, head.quads(), few, &mut chance, |p| {
+            let line = past_line(p);
+            let there = smooth(-0.075, -0.01, line) * smooth(0.1, 0.03, line);
+            if p[1] < 6.9 || p[2] < 0.1 || p[0].abs() > 0.74 { 0.0 } else { there }
+        });
+        on_head(&mut baby);
+        for (n, spot) in baby.iter().enumerate() {
+            let longer = 0.02 / look.top;
+            let grow = Grow { longer, layer: 0.0, n, baby: true, ..plain };
+            single(grow.path(spot, &mut chance), 0.00006 * size, &mut out);
         }
     }
     out
@@ -455,9 +761,10 @@ pub(crate) fn hair(head: &Head, style: &str, longer: f32, detail: f32) -> GlbAss
 
 /// Where a parting runs (dm): nearly straight.
 fn parting(x: f32, z: f32) -> f32 {
-    x + (noise([z * 9.0, 1.0, 1.0]) - 0.5) * 0.03
+    x + (noise([z * 2.0, 1.0, 1.0]) - 0.5) * 0.02
 }
 
+#[derive(Clone, Copy)]
 struct Grow<'a> {
     head: &'a Head<'a>,
     look: &'a Look,
@@ -470,6 +777,8 @@ struct Grow<'a> {
     /// How far out this lock lies, 0 to 1.
     layer: f32,
     n: usize,
+    /// Short new hair at the hairline.
+    baby: bool,
 }
 
 impl Grow<'_> {
@@ -483,17 +792,23 @@ impl Grow<'_> {
         let low = mix(look.side, look.back, at_back);
         // Hair grown low lies closer than hair from the top.
         let lift = look.lift * if look.way == Way::Out { 1.0 } else { mix(0.25, 1.0, on_top) };
-        let long = mix(low, look.top, on_top) * self.longer * size * mix(0.8, 1.08, chance.next());
+        let long = mix(low, look.top, on_top) * self.longer * size * mix(0.84, 1.05, chance.next());
         let gap = (0.0015 + look.full * self.layer) * size;
         let root = sub(root, mul(out, 0.001 * size));
-        if look.tail != Tail::Loose {
+        if look.tail != Tail::Loose && !self.baby {
             return self.tied(root, base, long, gap, chance);
         }
         let comb = match look.way {
             Way::Out => out,
             Way::Down => unit([base[0] * 1.2, -0.25, base[2] + 0.05]),
             Way::Back => unit([base[0] * 0.25, -0.1, -1.0]),
-            Way::Forward => unit([base[0] * 0.5, -0.15, 1.0]),
+            Way::Forward => {
+                // From the crown on it falls down the back; combed forward
+                // there too, it would leave a seam down the middle.
+                let behind = unit([base[0] * 0.9, mix(-1.6, -0.35, on_top), base[2] - 0.5]);
+                let ahead = unit([base[0] * 0.5, -0.15, 1.0]);
+                unit(lerp(behind, ahead, smooth(-0.15, 0.5, base[2])))
+            }
             Way::Part(x) => {
                 // Behind the crown hair falls all round; no line there.
                 let round = unit([base[0] * 1.2, mix(-2.2, -0.3, on_top), base[2] - 0.35]);
@@ -509,7 +824,13 @@ impl Grow<'_> {
         let flat = unit(sub(comb, mul(out, dot(comb, out))));
         let flat = if look.way == Way::Out { unit(add(out, mul(comb, 0.2))) } else { flat };
         // A curl needs some ten points a turn to be round.
-        let step = if look.curl > 0.0 { 1.0 / (look.turns * 10.0) } else { 0.018 };
+        let step = if look.curl > 0.0 {
+            1.0 / (look.turns * 10.0)
+        } else if long < 0.13 * size {
+            0.011
+        } else {
+            0.018
+        };
         let steps = ((long / size / step) as usize).clamp(3, 56);
         let each = long / steps as f32;
         let mut way = unit(add(mul(flat, 1.0 - lift * 0.6), mul(out, lift)));
@@ -526,11 +847,22 @@ impl Grow<'_> {
             let fall = look.fall * smooth(0.0, 0.35, t);
             // Combed over the head at first, then down along it: hair that
             // kept its first way would stand off like a hat.
-            let down = heavy * smooth(0.1, 0.55, t * (long / size / 0.16).max(1.0));
+            let down = heavy * smooth(0.05, 0.42, t * (long / size / 0.16).max(1.0));
             let goal = unit(add(mul(flat, 1.0 - down), [0.0, -down, 0.0]));
             way = unit(add(lerp(way, goal, mix(0.25, 0.6, down)), [0.0, -fall, 0.0]));
             p = add(p, mul(way, each));
             let rise = gap * smooth(0.0, 0.2, t + 0.04);
+            // Combed hair lies on the head; it does not stand off its sides
+            // like the brim of a hat.
+            // Below the ears it hangs free.
+            if look.way != Way::Out {
+                let over = smooth(self.ear[1] - 0.01 * size, self.ear[1] + 0.04 * size, p[1]);
+                let close = match look.way {
+                    Way::Part(_) | Way::Down => 0.72,
+                    _ => 0.45,
+                };
+                p = self.skin.hugging(p, rise, close * over * (1.0 - lift).clamp(0.0, 1.0));
+            }
             let (kept, near) = self.skin.outside(p, rise);
             // Out of a fold little by little, not in one kick.
             let push = sub(kept, p);
@@ -557,7 +889,7 @@ impl Grow<'_> {
         let (y, z) = (p[1] - self.ear[1], p[2] - self.ear[2]);
         // Below the ear it hangs on straight.
         let y = if y < 0.0 { y * 0.35 } else { y };
-        let near = smooth(0.075, 0.025, (y * y + z * z).sqrt() / size) * much;
+        let near = smooth(0.105, 0.035, (y * y + z * z).sqrt() / size) * much;
         let want = self.ear[0] + (0.001 + 0.006 * self.layer) * size;
         if p[0].abs() < want {
             p[0] = mix(p[0], want.copysign(p[0]), near);
@@ -571,7 +903,8 @@ impl Grow<'_> {
         let deep = p[2] - (self.eye[2] - 0.035 * size);
         let brow = self.eye[1] + 0.055 * size;
         if deep > 0.0 && p[1] < brow && p[1] > self.eye[1] - 0.13 * size {
-            let side = (0.052 + 0.012 * self.layer) * size;
+            let own = noise([p[1] / size * 9.0, self.layer * 7.0, p[0].signum() * 5.0]);
+            let side = (0.05 + 0.01 * self.layer + 0.014 * own) * size;
             let want = side * smooth(brow, brow - 0.05 * size, p[1]);
             if p[0].abs() < want {
                 p[0] = want.copysign(p[0]);
@@ -598,6 +931,20 @@ impl Grow<'_> {
                 let r = look.curl * size * smooth(0.0, 0.3, t) * mix(0.8, 1.2, self.layer);
                 path[i] = add(path[i], add(mul(a, angle.cos() * r), mul(b, angle.sin() * r)));
                 path[i] = self.skin.outside(path[i], 0.002 * size).0;
+            }
+        } else if look.way != Way::Out && !self.baby {
+            // No hair hangs like a curtain: neighbours drift together, and
+            // each lock a little by itself.
+            let size = self.head.size;
+            let own = [chance.both(), 0.0, chance.both()];
+            let much = (long / size / 0.2).min(1.0) * size;
+            let count = path.len() as f32;
+            for (i, p) in path.iter_mut().enumerate().skip(1) {
+                let t = smooth(0.1, 0.9, i as f32 / count);
+                let at = mul(*p, 13.0 / size);
+                let drift = [noise(at) - 0.5, 0.0, noise(add(at, [40.0; 3])) - 0.5];
+                let d = add(mul(drift, 0.028), mul(own, 0.004));
+                *p = self.skin.outside(add(*p, mul(d, t * much)), 0.002 * size).0;
             }
         }
         path
@@ -688,20 +1035,22 @@ pub(crate) fn brows(head: &Head, thick: f32, detail: f32) -> (GlbAsset, Hold) {
     let mut hold = Vec::new();
     let mut out = GlbAsset { name: "brows".into(), ..GlbAsset::default() };
     let mut chance = Chance(head.seed ^ 0xB20);
-    let each = (170.0 * thick.max(0.2) * detail) as usize;
+    let each = (420.0 * thick.max(0.2) * detail) as usize;
     for side in [-1.0, 1.0] {
         for i in 0..each {
             let t = (i as f32 + chance.next()) / each as f32;
             let [x, y] = brow(t);
-            let tall = 0.034 * thick.sqrt() * along(&[(0.0, 0.8), (0.4, 1.0), (1.0, 0.35)], t);
+            let tall = 0.034
+                * thick.sqrt()
+                * along(&[(0.0, 0.5), (0.18, 0.9), (0.45, 1.0), (1.0, 0.3)], t);
             let up = chance.both();
             let (x, y) = (x * side, y + up * tall);
             let Some(spot) = from_front(head.base, head.quads(), x, y) else { continue };
             let n = unit(spot.of(head.normals));
             // Up at the inner end, then outwards; the top row leans down.
             let rise = along(&[(0.0, 1.6), (0.2, 0.7), (0.6, 0.1), (1.0, -0.35)], t) - up * 0.45;
-            let way = unit([side, rise + 0.25 * chance.both(), -0.1]);
-            let way = unit(add(sub(way, mul(n, dot(way, n))), mul(n, 0.22)));
+            let way = unit([side, rise + 0.16 * chance.both(), -0.1]);
+            let way = unit(add(sub(way, mul(n, dot(way, n))), mul(n, 0.14)));
             let long = 0.0085 * head.size * mix(0.7, 1.1, chance.next()) * mix(1.0, 0.75, t);
             let root = spot.of(head.points);
             let path = (0..5).map(|k| {
@@ -712,8 +1061,8 @@ pub(crate) fn brows(head: &Head, thick: f32, detail: f32) -> (GlbAsset, Hold) {
             Strand {
                 path: path.collect(),
                 out: n,
-                root: 0.00016 * head.size,
-                wide: 0.00024 * head.size,
+                root: 0.00009 * head.size,
+                wide: 0.00012 * head.size,
                 flat: 0.8,
                 taper: 0.3,
                 stripe: i as u32 % STRIPES,

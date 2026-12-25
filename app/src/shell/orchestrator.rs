@@ -104,8 +104,8 @@ pub(crate) struct OrchestratorState {
     pub talk: Talk,
     /// The newest reply already read aloud (or there before the run loaded).
     pub spoken: Option<String>,
-    /// The reply whose spoken gist is being made (see `make_gist`).
-    pub gist_pending: Option<String>,
+    /// Follows the answer to a spoken turn (see `send_spoken`).
+    pub talk_task: Option<gpui::Task<()>>,
     /// A short notice under the pill (voice not available, an error).
     pub notice: Option<SharedString>,
     _view_events: Option<Subscription>,
@@ -144,7 +144,7 @@ impl Default for OrchestratorState {
             levels: VecDeque::new(),
             talk: Talk::default(),
             spoken: None,
-            gist_pending: None,
+            talk_task: None,
             notice: None,
             _view_events: None,
             _view_changes: None,
@@ -398,6 +398,12 @@ impl Shell {
             self.orchestrator.notice = Some(err.into());
         }
         self.start_bar_clean(cx);
+        // The agent starts now, not when the first words are already waiting.
+        if let Some(id) = &self.orchestrator.chat_id
+            && let Err(err) = self.workspace.read(cx).hub().warm_up(id)
+        {
+            self.orchestrator.notice = Some(err.to_string().into());
+        }
         if self.orchestrator.bubble.is_none() {
             // A new window: its motion follows Windows' animation setting.
             self.orchestrator.motion = bubble::animations_on();
@@ -730,6 +736,11 @@ impl Shell {
         let open = view.read(cx).is_model_picker_open();
         let was = std::mem::replace(&mut self.orchestrator.picking, open);
         if !open && !was || self.orchestrator.docked {
+            // The bar tells the run's newest words; without the orb's motion
+            // nothing else would draw them.
+            if self.orchestrator.open && !self.orchestrator.expanded && !self.orchestrator.motion {
+                cx.notify();
+            }
             return;
         }
         if !open
@@ -1112,9 +1123,6 @@ impl Shell {
     /// reading a new reply aloud. Runs from every window that draws the run.
     pub(super) fn tick_orchestrator(&mut self, cx: &mut Context<Self>) {
         self.speak_new_reply(cx);
-        if self.orchestrator.talk.active() {
-            self.stream_reply_to_voice(cx);
-        }
         while let Some(update) = self.orchestrator.voice.poll() {
             self.on_voice_update(update, cx);
         }

@@ -34,7 +34,7 @@ pub fn quit(cx: &mut App) {
                 .update(cx, |shell, window, cx| shell.request_quit(QuitTo::Close, window, cx))
                 .is_ok()
         });
-        if !asked {
+        if !asked && !bhippi_protocol::hands_tied() {
             cx.quit();
         }
     });

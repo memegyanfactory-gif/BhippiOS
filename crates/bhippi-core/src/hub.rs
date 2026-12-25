@@ -390,6 +390,23 @@ impl ChatHub {
         Ok(())
     }
 
+    /// Has an idle chat's agent started and ready, so the next message does
+    /// not wait for it to start. Nothing is sent to the agent; a working
+    /// chat is left alone.
+    pub fn warm_up(&self, chat_id: &str) -> Result<(), HubError> {
+        let chat = self.chat(chat_id)?;
+        if is_settled(chat.status) {
+            let target = self.target_of(&chat)?;
+            crate::dispatch(
+                &self.inner,
+                &self.runtime,
+                target.clone(),
+                ChatCommand::Retarget(target),
+            );
+        }
+        Ok(())
+    }
+
     /// `/clear`, `/compact` or `/add-dir` on a chat (see
     /// [`crate::Core::chat_action`]); waits for a running turn to end.
     pub fn chat_action(

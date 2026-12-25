@@ -427,7 +427,7 @@ impl MobilePane {
                     .map(|home| std::path::PathBuf::from(home).join("Pictures"))
             })
             .unwrap_or_default();
-        let asked = cx.prompt_for_new_path(&folder, Some(&name));
+        let asked = bhippi_ui::outside::prompt_for_new_path(cx, &folder, Some(&name));
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let chosen = asked.await.ok().and_then(Result::ok).flatten();
@@ -983,7 +983,7 @@ impl MobilePane {
 
     fn copy_prompt(&mut self, cx: &mut Context<Self>) {
         let prompt = setup_prompt(&self.mobile.setup_view());
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt));
+        bhippi_ui::outside::copy(cx, gpui::ClipboardItem::new_string(prompt));
         self.copied_until = Some(Instant::now() + Duration::from_secs(2));
         cx.notify();
     }

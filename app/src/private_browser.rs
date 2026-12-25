@@ -79,6 +79,9 @@ fn edge() -> Option<PathBuf> {
 /// Opens `url` in a private window of the default browser (else Edge
 /// InPrivate). Returns how it was opened, e.g. "a Chrome incognito window".
 pub fn open(url: &str) -> Result<String, String> {
+    if bhippi_protocol::hands_tied() {
+        return Err("nothing is opened in this run".into());
+    }
     let (private, exe) = default_browser()
         .or_else(|| edge().map(|exe| (EDGE, exe)))
         .ok_or_else(|| "no browser with a private window was found".to_string())?;

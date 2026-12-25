@@ -3,7 +3,7 @@
   "version": 1,
   "name": "People",
   "licence": "CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/",
-  "source": "MakeHuman https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data",
+  "source": "MakeHuman https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data and its system assets (skins) https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
   "items": [
     {
       "id": "student",
@@ -27,11 +27,11 @@
         "student.character.json"
       ],
       "thumbnail": "student.png",
-      "triangles": 386814,
+      "triangles": 382634,
       "size_m": [
         1.017,
-        1.667,
-        0.419
+        1.664,
+        0.416
       ]
     },
     {
@@ -57,11 +57,11 @@
         "runner.character.json"
       ],
       "thumbnail": "runner.png",
-      "triangles": 283926,
+      "triangles": 386528,
       "size_m": [
         1.011,
-        1.67,
-        0.509
+        1.674,
+        0.503
       ]
     },
     {
@@ -86,11 +86,11 @@
         "office-worker.character.json"
       ],
       "thumbnail": "office-worker.png",
-      "triangles": 183218,
+      "triangles": 319312,
       "size_m": [
         1.145,
-        1.801,
-        0.494
+        1.796,
+        0.492
       ]
     },
     {
@@ -116,11 +116,11 @@
         "builder.character.json"
       ],
       "thumbnail": "builder.png",
-      "triangles": 225754,
+      "triangles": 349948,
       "size_m": [
         1.153,
-        1.794,
-        0.494
+        1.795,
+        0.495
       ]
     },
     {
@@ -146,11 +146,11 @@
         "grandmother.character.json"
       ],
       "thumbnail": "grandmother.png",
-      "triangles": 283446,
+      "triangles": 432858,
       "size_m": [
         0.983,
-        1.59,
-        0.454
+        1.593,
+        0.453
       ]
     },
     {
@@ -176,11 +176,11 @@
         "grandfather.character.json"
       ],
       "thumbnail": "grandfather.png",
-      "triangles": 243426,
+      "triangles": 367002,
       "size_m": [
         1.119,
         1.789,
-        0.485
+        0.484
       ]
     },
     {
@@ -205,11 +205,11 @@
         "barber.character.json"
       ],
       "thumbnail": "barber.png",
-      "triangles": 254418,
+      "triangles": 396166,
       "size_m": [
         1.149,
-        1.818,
-        0.496
+        1.819,
+        0.494
       ]
     },
     {
@@ -234,10 +234,10 @@
         "dancer.character.json"
       ],
       "thumbnail": "dancer.png",
-      "triangles": 293734,
+      "triangles": 451980,
       "size_m": [
         1.004,
-        1.781,
+        1.787,
         0.463
       ]
     },
@@ -263,11 +263,11 @@
         "teacher.character.json"
       ],
       "thumbnail": "teacher.png",
-      "triangles": 226734,
+      "triangles": 346760,
       "size_m": [
         1.013,
-        1.673,
-        0.439
+        1.665,
+        0.436
       ]
     },
     {
@@ -294,7 +294,7 @@
         "boxer.character.json"
       ],
       "thumbnail": "boxer.png",
-      "triangles": 153154,
+      "triangles": 187218,
       "size_m": [
         1.222,
         1.866,
@@ -323,11 +323,11 @@
         "punk.character.json"
       ],
       "thumbnail": "punk.png",
-      "triangles": 146466,
+      "triangles": 229168,
       "size_m": [
         1.013,
-        1.767,
-        0.441
+        1.768,
+        0.437
       ]
     },
     {
@@ -353,11 +353,11 @@
         "guitarist.character.json"
       ],
       "thumbnail": "guitarist.png",
-      "triangles": 343846,
+      "triangles": 504910,
       "size_m": [
         1.155,
-        1.798,
-        0.514
+        1.791,
+        0.508
       ]
     },
     {
@@ -382,11 +382,11 @@
         "redhead.character.json"
       ],
       "thumbnail": "redhead.png",
-      "triangles": 365222,
+      "triangles": 597988,
       "size_m": [
         1.023,
-        1.691,
-        0.428
+        1.676,
+        0.425
       ]
     },
     {
@@ -411,11 +411,11 @@
         "fisherman.character.json"
       ],
       "thumbnail": "fisherman.png",
-      "triangles": 162094,
+      "triangles": 317130,
       "size_m": [
         1.114,
-        1.8,
-        0.481
+        1.801,
+        0.48
       ]
     },
     {
@@ -441,10 +441,10 @@
         "swimmer.character.json"
       ],
       "thumbnail": "swimmer.png",
-      "triangles": 104342,
+      "triangles": 160980,
       "size_m": [
         1.245,
-        2.003,
+        2.005,
         0.518
       ]
     },
@@ -471,11 +471,11 @@
         "shopkeeper.character.json"
       ],
       "thumbnail": "shopkeeper.png",
-      "triangles": 355058,
+      "triangles": 522738,
       "size_m": [
         0.97,
-        1.613,
-        0.432
+        1.615,
+        0.431
       ]
     }
   ]

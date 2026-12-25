@@ -426,6 +426,8 @@ fn close_device(shared: &Shared, device_id: &str, reason: &str) {
 /// Binds `port` (or the next free one up to +10) on every address; the
 /// first address decides the port.
 fn bind_all(ips: &[Ipv4Addr], port: u16) -> io::Result<Vec<TcpListener>> {
+    // While every button is pressed, only this PC can reach it.
+    let ips = if bhippi_protocol::hands_tied() { &[Ipv4Addr::LOCALHOST] } else { ips };
     let first = ips[0];
     let mut last_err = None;
     let candidates: Vec<u16> =

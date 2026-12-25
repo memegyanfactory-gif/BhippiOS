@@ -58,13 +58,17 @@ const TRAITS: [(&str, f32); 50] = [
     ("ear-wing", 0.45),
 ];
 
+/// The data's average looks stern at rest: lids low, brows drawn. A relaxed
+/// face has them open.
+const RELAXED: [(&str, f32); 2] = [("eyebrows-angle", 0.45), ("eye-height2", 0.45)];
+
 /// The sliders of the face with this number; 0 is the plain average.
 pub(crate) fn sliders(number: u64) -> Vec<(String, f32)> {
+    let mut out: Vec<_> = RELAXED.iter().map(|(n, v)| (n.to_string(), *v)).collect();
     if number == 0 {
-        return Vec::new();
+        return out;
     }
     let mut chance = Chance(number.wrapping_mul(0x2545_F491_4F6C_DD1D));
-    let mut out = Vec::new();
     for (name, much) in TRAITS {
         // Most stay near the middle, a few go far.
         let v = (chance.both() + chance.both() + chance.both()) * 0.46;
@@ -102,6 +106,6 @@ mod tests {
             assert!(v.abs() <= 0.56, "{name} {v}");
         }
         assert_ne!(sliders(7), sliders(8));
-        assert!(sliders(0).is_empty());
+        assert_eq!(sliders(0).len(), RELAXED.len());
     }
 }

@@ -68,6 +68,8 @@ const EXCLUDE_DYNAMIC_FLAG: &str = "--exclude-dynamic-system-prompt-sections";
 /// The oldest version whose `--help` was seen to list it (2.1.332, also
 /// 2.1.352); older CLIs reject unknown flags, so they never get it.
 const EXCLUDE_DYNAMIC_SINCE: (u32, u32, u32) = (2, 1, 332);
+/// The oldest CLI `--effort ultracode` was tried on.
+const ULTRACODE_SINCE: (u32, u32, u32) = (2, 1, 347);
 
 /// [`AgentAdapter`] for Claude Code. Cheap to keep: nothing runs until `start`.
 #[derive(Debug, Clone)]
@@ -116,6 +118,17 @@ impl ClaudeAdapter {
     fn excludes_dynamic(&self) -> bool {
         let version = self.version.lock().unwrap_or_else(PoisonError::into_inner);
         version.as_deref().is_some_and(|v| version_at_least(v, EXCLUDE_DYNAMIC_SINCE))
+    }
+
+    /// Whether `--effort ultracode` turns Ultracode on: extra high effort
+    /// with standing multi-agent workflows (verified on 2.1.347 with
+    /// `get_settings`: `applied.ultracode` is true, `applied.effort` xhigh).
+    /// The `ultracode` setting does it at any level (verified with low, xhigh
+    /// and max;
+    /// the CLI does not list it among a model's levels).
+    fn has_ultracode(&self) -> bool {
+        let version = self.version.lock().unwrap_or_else(PoisonError::into_inner);
+        version.as_deref().is_some_and(|v| version_at_least(v, ULTRACODE_SINCE))
     }
 
     /// Asks the CLI its version once, for the flags only newer CLIs take.
@@ -176,7 +189,16 @@ impl ClaudeAdapter {
         // Verified in 2.1.331's `--help`: `--effort <level>` (low, medium,
         // high, xhigh, max). Per-model levels come from `models()`.
         if let Some(effort) = opts.reasoning_effort.as_ref().filter(|e| !e.is_empty()) {
-            args.extend(["--effort".to_owned(), effort.clone()]);
+            // "high+ultracode" is a level with Ultracode over it, which has a
+            // setting of its own; alone it is a level of the flag.
+            let level = match bhippi_protocol::split_effort(Some(effort)) {
+                (Some(level), true) => {
+                    args.extend(["--settings".to_owned(), r#"{"ultracode":true}"#.to_owned()]);
+                    level
+                }
+                _ => effort,
+            };
+            args.extend(["--effort".to_owned(), level.to_owned()]);
         }
         // The project's allow rules. `--allowedTools` takes several values;
         // the next `--` option ends the list, and rules never start with `-`.
@@ -369,7 +391,13 @@ impl AgentAdapter for ClaudeAdapter {
         let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
         let (mut transport, response) = self.launch(&cwd, env, args, timeout).await?;
         transport.shutdown().await;
-        let models = map::models(&response);
+        let mut models = map::models(&response);
+        if let Some(launch) = self.program() {
+            self.learn_version(&launch).await;
+        }
+        if self.has_ultracode() {
+            map::add_ultracode(&mut models);
+        }
         let logged_out =
             response.get("account").is_some_and(|account| !map::account_signed_in(account));
         if models.is_empty() && logged_out {

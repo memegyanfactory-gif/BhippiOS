@@ -17,6 +17,7 @@ mod light;
 mod lips;
 mod math;
 mod parts;
+mod photo;
 mod refine;
 mod rig;
 mod skin;
@@ -43,15 +44,15 @@ pub const HEIGHTS: [f32; 2] = [1.3, 2.3];
 
 /// Skin tones by name.
 pub const SKINS: [(&str, &str); 9] = [
-    ("porcelain", "#f3d9cb"),
-    ("fair", "#eac4ae"),
-    ("light", "#dfb094"),
-    ("medium", "#c79b80"),
-    ("olive", "#b48f6e"),
-    ("tan", "#a57a5c"),
-    ("brown", "#815a43"),
-    ("dark", "#5f402f"),
-    ("deep", "#47332a"),
+    ("porcelain", "#e4bfab"),
+    ("fair", "#dbb099"),
+    ("light", "#cfa086"),
+    ("medium", "#bb8d71"),
+    ("olive", "#a98463"),
+    ("tan", "#976c4f"),
+    ("brown", "#76503b"),
+    ("dark", "#573929"),
+    ("deep", "#3d2a21"),
 ];
 pub const HAIR_COLORS: [(&str, &str); 10] = [
     ("black", "#1c1816"),
@@ -71,7 +72,7 @@ pub const EYE_COLORS: [(&str, &str); 7] = [
     ("hazel", "#7d5c28"),
     ("amber", "#a5691c"),
     ("green", "#55753f"),
-    ("blue", "#4a7fa8"),
+    ("blue", "#5a7d97"),
     ("grey", "#77868f"),
 ];
 /// Faces by name, as the face keys that make them.
@@ -489,17 +490,23 @@ pub fn make(s: &Settings) -> Result<Person, String> {
     };
     let grey = smooth(42.0, 85.0, s.age) * 0.85;
     let grown = lerp(strands, [0.7, 0.69, 0.67], grey * 0.8);
+    // Dye is on the hair of the head only: brows, stubble and roots are not
+    // pink or green. No hair grows bluer than it is green, or greener than red.
+    let dyed = grown[2] > grown[1] * 1.05 || grown[1] > grown[0] * 1.05;
+    let native = if dyed { [0.055, 0.04, 0.032] } else { grown };
 
     let rig = rig::Rig::new(human, &points);
     let mut out: Vec<(GlbAsset, Hold)> = Vec::new();
     let paint = skin::Skin {
         tone,
         lips,
-        hair: grown,
+        hair: native,
+        photo: photo::Photo::of(female, s.age, s.features, tone)?,
         scalp: match s.hair.as_str() {
             "bald" => 0.0,
             "mohawk" => 0.35,
-            _ => 0.97,
+            // Dark between the hairs, as in the shade of a full head of hair.
+            _ => 0.95,
         },
         jaw: match s.beard.as_str() {
             // Even a fresh shave leaves a shadow.
@@ -564,16 +571,28 @@ pub fn make(s: &Settings) -> Result<Person, String> {
             c
         })
         .collect();
-    let (mut skinned, hold) = parts::plain(&head, "body", body);
-    let spots = skin::by_uv(s.texture, &human.uvs, body, &corners, |c| paint.paint(c));
-    skinned.maps = Some(skin::maps(
-        [s.texture; 2],
-        &spots,
-        texel(human, &points, body) / s.texture as f32,
-        false,
-    )?);
-    skinned.soft = [0.44, 0.17, 0.11];
-    out.push((skinned, hold));
+    // The face has a picture of its own: in the body's it is some 300 spots
+    // across, too few for a pore.
+    let (front, rest): (Vec<data::Quad>, Vec<data::Quad>) = body
+        .iter()
+        .copied()
+        .partition(|q| q.iter().all(|(_, uv)| photo::on_the_face(human.uvs[usize::from(*uv)])));
+    let real = texel(human, &points, body);
+    for (name, quads, frame) in
+        [("body", &rest, [0.0, 0.0, 1.0, 1.0]), ("face", &front, photo::FACE)]
+    {
+        let (mut skinned, hold) = parts::plain(&head, name, quads, body);
+        let [l, t, r, b] = frame;
+        for uv in &mut skinned.uvs {
+            *uv = [(uv[0] - l) / (r - l), (uv[1] - t) / (b - t)];
+        }
+        let spots =
+            skin::by_uv(s.texture, &human.uvs, quads, &corners, frame, |c, uv| paint.paint(c, uv));
+        let size = real * ((r - l) * (b - t)).sqrt() / s.texture as f32;
+        skinned.maps = Some(skin::maps([s.texture; 2], &spots, size, false)?);
+        skinned.soft = [0.44, 0.17, 0.11];
+        out.push((skinned, hold));
+    }
 
     let (mut eyes, hold) = parts::eyes(&head, [rig.bone("eye.R") as u16, rig.bone("eye.L") as u16]);
     let iris = get(color("eyes", &s.eyes, &EYE_COLORS))?;
@@ -619,14 +638,17 @@ pub fn make(s: &Settings) -> Result<Person, String> {
         strand_piece(hair::lashes(&head, s.lashes, s.detail), &dark);
     }
     if s.brows > 0.0 {
-        let brows = combed(mul(strands, 0.8), grey * 0.6)?;
-        strand_piece(hair::brows(&head, s.brows, s.detail), &brows);
+        let brows = combed(mul(if dyed { native } else { strands }, 0.8), grey * 0.6)?;
+        strand_piece(
+            hair::brows(&head, s.brows * if female { 0.72 } else { 1.0 }, s.detail),
+            &brows,
+        );
     }
     let locks = hair::hair(&head, &s.hair, s.hair_length, s.detail);
     let hold = Hold::Bones(vec![rig.bone("head") as u16; locks.positions.len()]);
     if locks.cut_out {
-        let (picture, solid) = skin::strands_picture(1024, 512, strands, grey);
-        let maps = skin::cut_maps([1024, 512], &picture, 0.00006, false, Some(&solid))?;
+        let (picture, solid) = skin::strands_picture(2048, 512, strands, grey);
+        let maps = skin::cut_maps([2048, 512], &picture, 0.00006, false, Some(&solid))?;
         strand_piece((locks, hold), &maps);
     } else {
         strand_piece((locks, hold), &hairs);
@@ -680,7 +702,7 @@ pub fn make(s: &Settings) -> Result<Person, String> {
                             add(s, mul(key.field[usize::from(*at)], *w))
                         });
                         let at = usize::from(on[i][0].0);
-                        let skin = asset.name == "body";
+                        let skin = matches!(asset.name.as_str(), "body" | "face");
                         (d, if skin { sub(shade[at], normals[at]) } else { [0.0; 3] })
                     }
                 };

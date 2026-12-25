@@ -26,7 +26,7 @@ pub fn with_ending(mut chosen: PathBuf, source: &Path) -> PathBuf {
 /// the user closed the dialog; else the new file, or why it failed.
 pub fn save_copy(source: PathBuf, cx: &mut App) -> Task<Option<Result<PathBuf, String>>> {
     let name = source.file_name().map(|n| n.to_string_lossy().into_owned());
-    let asked = cx.prompt_for_new_path(&start_folder(), name.as_deref());
+    let asked = crate::outside::prompt_for_new_path(cx, &start_folder(), name.as_deref());
     cx.background_spawn(async move {
         let chosen = asked.await.ok().and_then(Result::ok).flatten()?;
         let target = with_ending(chosen, &source);

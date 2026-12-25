@@ -6,7 +6,7 @@ use bhippi_ui::kit;
 use bhippi_ui::theme::{SPACE_MD, SPACE_SM, TEXT_META, TEXT_UI, active_theme};
 use gpui::{
     Context, Corner, Entity, FontWeight, MouseButton, Pixels, Point, SharedString, WeakEntity,
-    Window, anchored, deferred, div, point, prelude::*, px,
+    Window, anchored, div, point, prelude::*, px,
 };
 
 use crate::settings::EditorSettings;
@@ -128,7 +128,7 @@ impl Render for MoreMenu {
                         })),
                     )
                 });
-            button = button.child(deferred(
+            button = button.child(bhippi_ui::layer(
                 anchored().anchor(Corner::TopRight).offset(point(px(24.), px(28.))).child(menu),
             ));
         }
@@ -155,7 +155,7 @@ impl Render for MoreMenu {
                             .on_click(cx.listener(|this, _, _, cx| this.dismiss_hint(cx))),
                     ),
                 );
-            button = button.child(deferred(
+            button = button.child(bhippi_ui::layer(
                 anchored().anchor(Corner::TopRight).offset(point(px(24.), px(30.))).child(bubble),
             ));
         }

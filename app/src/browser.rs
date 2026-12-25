@@ -995,6 +995,9 @@ impl BrowserView {
 
 /// Opens Explorer with the file selected.
 fn show_in_folder(path: &Path) {
+    if bhippi_protocol::hands_tied() {
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

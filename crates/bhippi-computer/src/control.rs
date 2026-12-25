@@ -285,6 +285,10 @@ fn send(inputs: &[INPUT]) -> Result<(), String> {
     if inputs.is_empty() {
         return Ok(());
     }
+    // A program is pressing every button (`bhippi_protocol::hands_tied`).
+    if std::env::var_os("BHIPPI_HANDS_TIED").is_some() {
+        return Ok(());
+    }
     // SAFETY: a slice of fully initialised inputs.
     let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
     track(&inputs[..(sent as usize).min(inputs.len())]);

@@ -190,6 +190,10 @@ fn registry_values() -> Vec<String> {
 
 /// The machine and user `PATH` as the registry has them now, `%VAR%` expanded.
 pub fn registry_path() -> Vec<PathBuf> {
+    // A run that presses every button finds the demo agent only.
+    if bhippi_protocol::hands_tied() {
+        return Vec::new();
+    }
     registry_values()
         .iter()
         .flat_map(|v| {

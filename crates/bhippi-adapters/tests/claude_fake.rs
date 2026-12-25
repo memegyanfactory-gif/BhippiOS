@@ -1167,6 +1167,19 @@ async fn reasoning_effort_is_passed_as_the_effort_flag() {
         let text = done_texts(&turn(&handle, "info").await).join("\n");
         assert!(text.contains("effort=xhigh"), "{text}");
         assert!(text.contains("--effort xhigh"), "{text}");
+        assert!(!text.contains("--settings"), "{text}");
+
+        // Ultracode over a level, and by itself.
+        for (effort, flags) in [
+            ("low+ultracode", r#"--settings {"ultracode":true} --effort low"#),
+            ("ultracode", "--effort ultracode"),
+        ] {
+            let opts =
+                StartOptions { reasoning_effort: Some(effort.into()), ..StartOptions::new(cwd()) };
+            let handle = start(&adapter(), opts).await;
+            let text = done_texts(&turn(&handle, "info").await).join("\n");
+            assert!(text.contains(flags), "{text}");
+        }
 
         let handle = start(&adapter(), StartOptions::new(cwd())).await;
         let text = done_texts(&turn(&handle, "info").await).join("\n");

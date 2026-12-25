@@ -119,12 +119,15 @@ impl ChatView {
 
     /// "Attach files": the Windows file dialog, several files at once.
     pub(super) fn pick_files(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Attach".into()),
-        });
+        let paths = crate::outside::prompt_for_paths(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some("Attach".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = paths.await {
                 this.update(cx, |this, cx| this.add_attachments(paths, cx)).ok();

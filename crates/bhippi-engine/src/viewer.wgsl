@@ -19,7 +19,7 @@ struct Frame {
 struct Material {
     base_color: vec4<f32>,
     params: vec4<f32>,      // x metallic, y roughness, z has texture (1/0), w strength of the normal map
-    emissive: vec4<f32>,
+    emissive: vec4<f32>,    // rgb glow, w how far the shine runs along V, as on hair
     soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
 };
 
@@ -146,6 +146,21 @@ fn bumped(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, texel: vec3<f32>, strength:
     return normalize((t * m.x - down * m.y) * s * strength + n * max(m.z, 0.001));
 }
 
+// Which way V runs over the surface.
+fn down_uv(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let p1 = dpdx(p); let p2 = dpdy(p);
+    let t1 = dpdx(uv); let t2 = dpdy(uv);
+    let down = cross(p2, n) * t1.y + cross(n, p1) * t2.y;
+    let size = dot(down, down);
+    return select(vec3<f32>(0.0, -1.0, 0.0), down * inverseSqrt(size), size > 1e-24);
+}
+
+// How bright a strand along `t` shines at the half-way direction `h`.
+fn along_strand(t: vec3<f32>, h: vec3<f32>, power: f32) -> f32 {
+    let c = dot(t, h);
+    return pow(sqrt(max(1.0 - c * c, 0.0)), power);
+}
+
 @fragment
 fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     return surface(i, front);
@@ -165,7 +180,9 @@ fn surface(i: VsOut, front: bool) -> vec4<f32> {
         albedo = base * mix(vec3<f32>(1.0), vec3<f32>(fract(i.uv.x), 0.6, fract(i.uv.y)), 0.35);
     }
     var n = normalize(i.normal);
-    if (!front) { n = -n; }
+    // Hair is lit as one body, whichever side of a card is seen.
+    let strands = material.emissive.w;
+    if (!front && strands == 0.0) { n = -n; }
     let mr = textureSample(metal_rough_tex, base_smp, i.uv);
     let occlusion = textureSample(occlusion_tex, base_smp, i.uv).r;
     let glow = textureSample(emissive_tex, base_smp, i.uv).rgb * material.emissive.rgb;
@@ -206,11 +223,29 @@ fn surface(i: VsOut, front: bool) -> vec4<f32> {
     } else {
         let metallic = clamp(material.params.x * mr.b, 0.0, 1.0);
         let roughness = clamp(material.params.y * mr.g, 0.04, 1.0);
-        let n_dot_v = max(dot(n, v), 1e-4);
+        // Hair has no flat side to glare at the edge.
+        let n_dot_v = max(dot(n, v), select(1e-4, 0.45, strands > 0.0));
         let f0 = mix(vec3<f32>(select(0.04, 0.028, soft.r > 0.0)), albedo, metallic);
-        let r = reflect(-v, n);
+        var mirror = n;
+        if (strands > 0.0) {
+            // A round hair mirrors light all round itself: only the slope
+            // along it moves the shine.
+            let t = down_uv(smooth_n, i.world, i.uv);
+            mirror = normalize(mix(n, normalize(v - t * dot(t, v) + n * 0.02), strands * 0.7));
+        }
+        let r = reflect(-v, mirror);
         let spec_light = env_sample(rotate_y(r, -rot), roughness * frame.params.w);
-        let spec = spec_light * env_brdf(f0, roughness, n_dot_v);
+        var spec = spec_light * env_brdf(f0, roughness, n_dot_v);
+        if (strands > 0.0) {
+            // The key light's two shines: one its own colour at the surface,
+            // one tinted, from inside the hair.
+            let t = down_uv(smooth_n, i.world, i.uv);
+            let h = normalize(frame.key.xyz + v);
+            let facing = clamp(dot(smooth_n, frame.key.xyz) * 0.75 + 0.25, 0.0, 1.0);
+            let first = along_strand(normalize(t + n * 0.08), h, 90.0) * 0.05;
+            let second = along_strand(normalize(t - n * 0.12), h, 18.0) * 0.55;
+            spec += (vec3<f32>(first) + albedo * second) * facing * shadow * strands;
+        }
         color = albedo * (1.0 - metallic) * diffuse_light * reached + spec * occlusion + glow;
     }
     return vec4<f32>(tonemap(color * frame.params.x), 1.0);

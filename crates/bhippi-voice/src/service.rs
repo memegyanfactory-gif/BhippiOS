@@ -21,7 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::capture::{FrameGate, Mic, MicProblem};
-use crate::conversation::{EchoPath, Envelope, SentenceChunker, asks_question, is_headphones};
+use crate::conversation::{EchoPath, Envelope, is_headphones};
 use crate::hotkey::Hotkey;
 use crate::pipeline::{BARGE_FADE_MS, Output, Pipeline, PipelineConfig, Playback};
 use crate::settings::{Engine, VoiceSettings};
@@ -132,11 +132,11 @@ enum Msg {
     },
     Hotkey,
     Speak(String),
-    /// The reply to the conversation's last turn so far (`done` once complete).
-    Reply {
-        id: String,
-        text: String,
-        done: bool,
+    /// A line of the reply to the conversation's last turn.
+    TurnSay(String),
+    /// That reply is complete (`asked`: it ended with a question).
+    TurnDone {
+        asked: bool,
     },
     Speaker(SpeakerEvent),
     Preview(String),
@@ -235,12 +235,16 @@ impl VoiceService {
         let _ = self.tx.send(Msg::Speak(text.to_string()));
     }
 
-    /// The Orchestrator's reply (message `id`) to the conversation's last
-    /// turn, as far as it has been written; `done` once it is complete.
-    /// Its sentences are spoken as they finish; once it is done and spoken,
-    /// the next turn opens.
-    pub fn reply(&self, id: &str, text: &str, done: bool) {
-        let _ = self.tx.send(Msg::Reply { id: id.to_string(), text: text.to_string(), done });
+    /// Says one line of the reply to the conversation's last turn, after
+    /// the ones before it. The turn stays Bhippi's until [`Self::turn_done`].
+    pub fn turn_say(&self, line: &str) {
+        let _ = self.tx.send(Msg::TurnSay(line.to_string()));
+    }
+
+    /// The reply is complete: once it has been spoken, the user's next turn
+    /// opens. `asked`: it ended with a question.
+    pub fn turn_done(&self, asked: bool) {
+        let _ = self.tx.send(Msg::TurnDone { asked });
     }
 
     pub fn stop_speaking(&self) {
@@ -387,7 +391,19 @@ impl Worker {
                     }
                     Vec::new()
                 }
-                Msg::Reply { id, text, done } => self.on_reply(&id, &text, done),
+                Msg::TurnSay(line) => {
+                    if self.pipeline.is_waiting() && self.reply.is_some() {
+                        self.pipeline.spoke(&line);
+                        self.say(&line);
+                    }
+                    Vec::new()
+                }
+                Msg::TurnDone { asked } => {
+                    if let Some(reply) = &mut self.reply {
+                        *reply = ReplyState { done: true, asked };
+                    }
+                    self.resume_if_spoken()
+                }
                 Msg::Speaker(event) => self.on_speaker(event),
                 Msg::Preview(voice) => {
                     let device = self.config.settings.speaker.clone();
@@ -434,6 +450,9 @@ impl Worker {
             };
             for output in outputs {
                 self.handle(output);
+            }
+            if let Some(notice) = self.engine.as_deref_mut().and_then(|e| e.take_notice()) {
+                self.emit(VoiceEvent::Notice(notice));
             }
             self.sync_mic();
         }
@@ -522,28 +541,6 @@ impl Worker {
             speaker.stop(BARGE_FADE_MS);
         }
         if out.is_empty() { vec![Output::Bubble(VoiceUpdate::Stopped)] } else { out }
-    }
-
-    /// More of the reply to the last turn: its finished sentences are spoken.
-    fn on_reply(&mut self, id: &str, text: &str, done: bool) -> Vec<Output> {
-        if !self.pipeline.is_waiting() {
-            return Vec::new();
-        }
-        let Some(reply) = &mut self.reply else { return Vec::new() };
-        // The first reply after the turn is the one; others are not spoken.
-        if reply.id.get_or_insert_with(|| id.to_string()) != id || reply.done {
-            return Vec::new();
-        }
-        let sentences = if done { reply.chunker.finish(text) } else { reply.chunker.push(text) };
-        if done {
-            reply.done = true;
-            reply.asked = asks_question(text);
-        }
-        for sentence in sentences {
-            self.pipeline.spoke(&sentence);
-            self.say(&sentence);
-        }
-        self.resume_if_spoken()
     }
 
     fn on_speaker(&mut self, event: SpeakerEvent) -> Vec<Output> {
@@ -719,6 +716,10 @@ impl Worker {
                 match &update {
                     // A turn was sent: its reply is the next one spoken.
                     VoiceUpdate::Final(_) => self.reply = Some(ReplyState::default()),
+                    // A noise stopped the reply: the rest of it is still welcome.
+                    VoiceUpdate::Thinking if self.reply.is_none() => {
+                        self.reply = Some(ReplyState::default());
+                    }
                     VoiceUpdate::Stopped | VoiceUpdate::Ended(_) => self.reply = None,
                     _ => {}
                 }
@@ -816,9 +817,6 @@ impl Worker {
 /// The reply to the conversation's last turn, while it is spoken.
 #[derive(Default)]
 struct ReplyState {
-    /// The message being spoken (the first one that arrived).
-    id: Option<String>,
-    chunker: SentenceChunker,
     /// The whole reply has arrived.
     done: bool,
     /// It ended with a question.

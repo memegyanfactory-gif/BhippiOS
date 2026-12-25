@@ -834,7 +834,7 @@ impl Viewer {
                         if tex.is_some() { 1.0 } else { 0.0 },
                         bump.map_or(0.0, |_| m.normal_scale),
                     ],
-                    emissive: [m.emissive[0], m.emissive[1], m.emissive[2], 0.0],
+                    emissive: [m.emissive[0], m.emissive[1], m.emissive[2], m.strands],
                     soft: [m.soft[0], m.soft[1], m.soft[2], m.cutoff],
                 };
                 let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

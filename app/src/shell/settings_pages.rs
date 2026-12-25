@@ -82,6 +82,9 @@ pub fn refresh_launch_at_signin() {
 
 /// Adds or removes the sign-in start for this exe.
 pub fn set_launch_at_signin(on: bool) -> Result<(), String> {
+    if bhippi_protocol::hands_tied() {
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         let key = windows_registry::CURRENT_USER.create(RUN_KEY).map_err(|e| e.message())?;
@@ -1268,12 +1271,15 @@ impl Shell {
     }
 
     fn pick_downloads_dir(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Save downloads here".into()),
-        });
+        let picked = bhippi_ui::outside::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Save downloads here".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -1336,12 +1342,15 @@ impl Shell {
     }
 
     fn pick_worktrees_root(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Keep chat worktrees here".into()),
-        });
+        let picked = bhippi_ui::outside::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Keep chat worktrees here".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -1566,17 +1575,30 @@ impl Shell {
                 .child(danger_button("clear-data-yes", "Clear everything").on_click(cx.listener(
                     |this, _, _, cx| {
                         this.settings.confirm = None;
-                        let result = match &this.web {
-                            Some(web) => web.host.clear_browsing_data(),
-                            None => Err("The browser is not running.".into()),
-                        };
-                        let text = match result {
-                            Ok(()) => "Browsing data cleared. Sites will ask you to sign in again."
-                                .to_string(),
-                            Err(err) => format!("Could not clear browsing data: {err}"),
-                        };
-                        this.settings.notice = Some((Section::Privacy, text));
+                        // The browser may take seconds: the window does not wait.
+                        let host = this.web.as_ref().map(|web| web.host.clone());
+                        let work = cx.background_executor().spawn(async move {
+                            match host {
+                                Some(host) => host.clear_browsing_data(),
+                                None => Err("The browser is not running.".into()),
+                            }
+                        });
+                        this.settings.notice =
+                            Some((Section::Privacy, "Clearing browsing data\u{2026}".into()));
                         cx.notify();
+                        cx.spawn(async move |this, cx| {
+                            let text = match work.await {
+                                Ok(()) => "Browsing data cleared. Sites will ask you to sign in \
+                                           again."
+                                    .to_string(),
+                                Err(err) => format!("Could not clear browsing data: {err}"),
+                            };
+                            let _ = this.update(cx, |this, cx| {
+                                this.settings.notice = Some((Section::Privacy, text));
+                                cx.notify();
+                            });
+                        })
+                        .detach();
                     },
                 )))
                 .child(button("clear-data-no", "Cancel").on_click(cx.listener(|this, _, _, cx| {
@@ -1709,7 +1731,7 @@ impl Shell {
             "{}\n[agents]\n{}\n[stats]\n{}\n[settings]\n{settings}",
             report.about, report.agents, report.stats
         ));
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        bhippi_ui::outside::copy(cx, gpui::ClipboardItem::new_string(text));
         self.settings.notice =
             Some((Section::Feedback, "Diagnostics copied. Paste them into your message.".into()));
         cx.notify();

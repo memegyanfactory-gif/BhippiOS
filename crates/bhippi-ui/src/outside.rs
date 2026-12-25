@@ -1,0 +1,73 @@
+//! The ways out of the app: links, system dialogs, the clipboard. Every
+//! one goes through here, so a run whose hands are tied
+//! ([`bhippi_protocol::hands_tied`]) can press any button safely.
+
+use std::path::{Path, PathBuf};
+
+use bhippi_protocol::hands_tied;
+use futures::channel::oneshot;
+use gpui::{App, ClipboardItem, PathPromptOptions};
+
+type Asked<T> = oneshot::Receiver<gpui::Result<Option<T>>>;
+
+/// A dialog the user closed without an answer.
+fn no_answer<T>() -> Asked<T> {
+    let (tx, rx) = oneshot::channel();
+    let _ = tx.send(Ok(None));
+    rx
+}
+
+pub fn open_url(cx: &App, url: &str) {
+    if !hands_tied() {
+        cx.open_url(url);
+    }
+}
+
+pub fn prompt_for_paths(cx: &App, options: PathPromptOptions) -> Asked<Vec<PathBuf>> {
+    if hands_tied() { no_answer() } else { cx.prompt_for_paths(options) }
+}
+
+pub fn prompt_for_new_path(cx: &App, folder: &Path, name: Option<&str>) -> Asked<PathBuf> {
+    if hands_tied() { no_answer() } else { cx.prompt_for_new_path(folder, name) }
+}
+
+pub fn copy(cx: &App, item: ClipboardItem) {
+    if !hands_tied() {
+        cx.write_to_clipboard(item);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A button that goes around this module could open or overwrite
+    /// something of the user's while every button is pressed.
+    #[test]
+    fn nothing_leaves_the_app_another_way() {
+        fn look(dir: &std::path::Path, bad: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    look(&path, bad);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.ends_with("outside.rs")
+                {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let ways = [
+                        "open_url(",
+                        "prompt_for_paths(",
+                        "prompt_for_new_path(",
+                        "write_to_clipboard(",
+                    ];
+                    let around = |l: &&str| ways.iter().any(|w| l.contains(&format!("cx.{w}")));
+                    bad.extend(text.lines().filter(around).map(|l| format!("{path:?}: {l}")));
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut bad = Vec::new();
+        for dir in ["src", "../../app/src", "../bhippi-editor/src", "../bhippi-terminal/src"] {
+            look(&root.join(dir), &mut bad);
+        }
+        assert!(bad.is_empty(), "use bhippi_ui::outside instead: {bad:#?}");
+    }
+}

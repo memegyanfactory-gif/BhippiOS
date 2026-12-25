@@ -44,6 +44,135 @@ pub trait SpeechToText {
 
     /// Drops the live recognition without waiting for its words.
     fn stream_cancel(&mut self) {}
+
+    /// Something the user should know once (another engine stands in).
+    fn take_notice(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// How long the stand-in recogniser is used before the online one is tried
+/// again.
+const STAND_IN_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+type MakeEngine = Box<dyn FnMut() -> Result<Box<dyn SpeechToText>, VoiceError>>;
+
+/// An online recogniser with one on this PC behind it: when the service
+/// cannot be reached, the same words are recognised here instead, so
+/// nothing the user said is lost.
+pub struct WithStandIn {
+    online: Box<dyn SpeechToText>,
+    make: MakeEngine,
+    local: Option<Box<dyn SpeechToText>>,
+    down_until: Option<std::time::Instant>,
+    notice: Option<String>,
+}
+
+impl WithStandIn {
+    pub fn new(online: Box<dyn SpeechToText>, make: MakeEngine) -> Self {
+        Self { online, make, local: None, down_until: None, notice: None }
+    }
+
+    fn is_down(&self) -> bool {
+        self.down_until.is_some_and(|t| std::time::Instant::now() < t)
+    }
+
+    /// The local engine (made on first need), noting why it is used.
+    fn failed(&mut self, err: &VoiceError) {
+        if self.down_until.is_none() {
+            self.notice = Some(format!("{err}. Listening with this PC's own recogniser for now."));
+        }
+        self.down_until = Some(std::time::Instant::now() + STAND_IN_FOR);
+    }
+
+    fn local(&mut self) -> Result<&mut Box<dyn SpeechToText>, VoiceError> {
+        if self.local.is_none() {
+            self.local = Some((self.make)()?);
+        }
+        self.local.as_mut().ok_or_else(|| VoiceError::Unavailable("No recogniser.".into()))
+    }
+
+    fn start(&mut self, options: Option<&StreamOptions>) -> Result<bool, VoiceError> {
+        if self.is_down() {
+            return Ok(false);
+        }
+        let started = match options {
+            Some(options) => self.online.stream_start_with(options),
+            None => self.online.stream_start(),
+        };
+        match started {
+            Ok(live) => {
+                self.down_until = None;
+                Ok(live)
+            }
+            Err(err) => {
+                self.failed(&err);
+                Ok(false)
+            }
+        }
+    }
+}
+
+impl SpeechToText for WithStandIn {
+    fn name(&self) -> &'static str {
+        self.online.name()
+    }
+
+    fn transcribe(&mut self, audio: &[f32], phrases: &[String]) -> Result<String, VoiceError> {
+        let why = if self.is_down() {
+            None
+        } else {
+            match self.online.transcribe(audio, phrases) {
+                Ok(text) => {
+                    self.down_until = None;
+                    return Ok(text);
+                }
+                Err(err) => {
+                    self.failed(&err);
+                    Some(err)
+                }
+            }
+        };
+        match self.local() {
+            Ok(local) => local.transcribe(audio, phrases),
+            Err(none) => Err(why.unwrap_or(none)),
+        }
+    }
+
+    fn stream_start(&mut self) -> Result<bool, VoiceError> {
+        self.start(None)
+    }
+
+    fn stream_start_with(&mut self, options: &StreamOptions) -> Result<bool, VoiceError> {
+        self.start(Some(options))
+    }
+
+    fn punctuates(&self) -> bool {
+        match &self.local {
+            Some(local) if self.is_down() => local.punctuates(),
+            _ => self.online.punctuates(),
+        }
+    }
+
+    fn stream_push(&mut self, frame: &[f32]) -> Result<Vec<Heard>, VoiceError> {
+        let heard = self.online.stream_push(frame);
+        if let Err(err) = &heard {
+            self.failed(err);
+        }
+        heard
+    }
+
+    fn stream_finish(&mut self) -> Result<Vec<Heard>, VoiceError> {
+        self.online.stream_finish()
+    }
+
+    fn stream_cancel(&mut self) {
+        self.online.stream_cancel();
+    }
+
+    fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
 }
 
 /// How a conversation turn's live recognition is set up.
@@ -148,7 +277,16 @@ pub fn create(
         Engine::Automatic | Engine::Windows => windows_engine(),
         Engine::Whisper => whisper_engine(whisper_model.filter(|_| available.whisper_model)),
         Engine::Deepgram => match deepgram_key.map(str::trim).filter(|k| !k.is_empty()) {
-            Some(key) => Ok(Box::new(crate::deepgram::Deepgram::new(key.to_string()))),
+            Some(key) => {
+                let model = whisper_model.filter(|_| available.whisper()).map(|p| p.to_path_buf());
+                Ok(Box::new(WithStandIn::new(
+                    Box::new(crate::deepgram::Deepgram::new(key.to_string())),
+                    Box::new(move || match &model {
+                        Some(path) => whisper_engine(Some(path)).or_else(|_| windows_engine()),
+                        None => windows_engine(),
+                    }),
+                )))
+            }
             None => {
                 Err(VoiceError::Unavailable("Deepgram needs an API key (Settings › Voice).".into()))
             }
@@ -262,6 +400,38 @@ mod tests {
             resolve(Engine::Automatic, not_built).reason
         );
         assert_eq!(pick(Available::default()), Engine::Windows);
+    }
+
+    /// An online engine whose service is gone.
+    struct Offline(std::rc::Rc<std::cell::Cell<usize>>);
+
+    impl SpeechToText for Offline {
+        fn name(&self) -> &'static str {
+            "Offline"
+        }
+        fn transcribe(&mut self, _: &[f32], _: &[String]) -> Result<String, VoiceError> {
+            self.0.set(self.0.get() + 1);
+            Err(VoiceError::Deepgram("could not reach api.deepgram.com".into()))
+        }
+        fn stream_start(&mut self) -> Result<bool, VoiceError> {
+            self.0.set(self.0.get() + 1);
+            Err(VoiceError::Deepgram("could not reach api.deepgram.com".into()))
+        }
+    }
+
+    #[test]
+    fn words_are_recognised_here_when_the_service_is_unreachable() {
+        let tries = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut stt = WithStandIn::new(
+            Box::new(Offline(tries.clone())),
+            Box::new(|| Ok(Box::new(Scripted::new(&["Open the browser.", "And close it."])))),
+        );
+        assert_eq!(stt.transcribe(&[0.1], &[]).unwrap(), "Open the browser.");
+        assert!(stt.take_notice().unwrap().contains("own recogniser"));
+        // The dead service is not asked again for a while, nor complained about.
+        assert_eq!(stt.transcribe(&[0.1], &[]).unwrap(), "And close it.");
+        assert!(!stt.stream_start().unwrap(), "no live words: segment by segment");
+        assert_eq!((tries.get(), stt.take_notice()), (1, None));
     }
 
     #[test]

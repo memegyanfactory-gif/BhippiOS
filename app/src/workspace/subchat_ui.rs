@@ -78,7 +78,12 @@ impl Workspace {
     fn start_subchat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.subchat.as_mut() else { return };
         let brief = dialog.brief.read(cx).text().trim().to_string();
-        if dialog.busy || brief.is_empty() {
+        if dialog.busy {
+            return;
+        }
+        if brief.is_empty() {
+            dialog.error = Some("Say what the sub-chat should do first.".into());
+            cx.notify();
             return;
         }
         dialog.busy = true;
@@ -145,7 +150,7 @@ impl Workspace {
                         .size(px(14.))
                         .rounded_full()
                         .border_1()
-                        .border_color(if on { theme.accent_green } else { theme.border })
+                        .border_color(if on { theme.accent_green } else { theme.text_faint })
                         .flex()
                         .items_center()
                         .justify_center()

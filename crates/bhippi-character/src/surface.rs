@@ -118,6 +118,14 @@ impl<'a> Surface<'a> {
         (sum > 0.0).then(|| (mul(at, 1.0 / sum), unit(out)))
     }
 
+    /// `p`, drawn `much` of the way in to `gap` off the skin when it is
+    /// farther than that and the skin is near.
+    pub fn hugging(&self, p: V3, gap: f32, much: f32) -> V3 {
+        let Some((at, n)) = self.near(p) else { return p };
+        let d = dot(sub(p, at), n);
+        if d > gap { sub(p, mul(n, (d - gap) * much)) } else { p }
+    }
+
     /// `p`, moved out until it is `gap` off the skin; and the skin's way out
     /// there, when the skin is near.
     pub fn outside(&self, p: V3, gap: f32) -> (V3, Option<V3>) {

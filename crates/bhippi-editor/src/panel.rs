@@ -354,7 +354,7 @@ impl EditorPanel {
             for id in new {
                 let asked = this.update(cx, |this, cx| {
                     let (dir, name) = this.suggested_path(id)?;
-                    Some(cx.prompt_for_new_path(&dir, name.as_deref()))
+                    Some(bhippi_ui::outside::prompt_for_new_path(cx, &dir, name.as_deref()))
                 });
                 let Ok(Some(answer)) = asked else { continue };
                 let Ok(Ok(Some(path))) = answer.await else { return false };
@@ -662,7 +662,7 @@ impl EditorPanel {
     pub fn save_as(&mut self, ix: usize, then_close: bool, cx: &mut Context<Self>) {
         let Some(id) = self.tabs.get(ix).map(|t| t.id) else { return };
         let Some((dir, name)) = self.suggested_path(id) else { return };
-        let answer = cx.prompt_for_new_path(&dir, name.as_deref());
+        let answer = bhippi_ui::outside::prompt_for_new_path(cx, &dir, name.as_deref());
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = answer.await else { return };
             this.update(cx, |this, cx| {

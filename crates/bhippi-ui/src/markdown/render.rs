@@ -270,7 +270,10 @@ impl Ctx<'_> {
                             .hover(move |s| s.text_color(hover_text).bg(hover_bg))
                             .child("Copy")
                             .on_click(move |_, _, cx: &mut App| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                                crate::outside::copy(
+                                    cx,
+                                    ClipboardItem::new_string(copy_text.clone()),
+                                );
                             }),
                     )
             }))
@@ -642,11 +645,11 @@ impl Ctx<'_> {
                 }
                 let Some(url) = urls.get(ix) else { return };
                 if is_openable(url) {
-                    cx.open_url(url);
+                    crate::outside::open_url(cx, url);
                 } else if is_local_link(url) {
                     match &local {
                         Some(open) => open(url.clone(), None, cx),
-                        None => cx.open_url(url),
+                        None => crate::outside::open_url(cx, url),
                     }
                 }
             });

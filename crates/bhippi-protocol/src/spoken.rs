@@ -168,6 +168,102 @@ pub fn spoken_plan(text: &str, done: bool) -> SpokenPlan {
     }
 }
 
+/// The most words of a spoken line that are read out as it streams.
+const MAX_SAY_WORDS: usize = 60;
+
+/// Cuts a reply into what to say while it is still being written, so the
+/// first sentence is heard long before the last one exists. A `<say>` line
+/// is said as it is written; a reply without one is read sentence by
+/// sentence until it turns into details (code, a table, a list, a link) or
+/// gets long, then [`DETAILS_IN_CHAT`] stands in for the rest. Feed it the
+/// whole message so far each time; it returns only what is new.
+#[derive(Debug, Clone, Default)]
+pub struct SpokenStream {
+    /// Bytes of the source (the spoken line, or the body) already handled.
+    given: usize,
+    in_say: bool,
+    words: usize,
+    closed: bool,
+}
+
+impl SpokenStream {
+    pub fn push(&mut self, text: &str, done: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.closed {
+            return out;
+        }
+        let split = split_say(text);
+        let whole = done || split.closed;
+        let source = match split.say {
+            Some(say) => {
+                if !self.in_say {
+                    (self.in_say, self.given, self.words) = (true, 0, 0);
+                }
+                say
+            }
+            None => split.body,
+        };
+        // The text was replaced by something shorter: nothing is said twice.
+        if !source.is_char_boundary(self.given) {
+            self.given = source.len();
+        }
+        while let Some(end) = piece_end(&source[self.given..], whole) {
+            let piece = source[self.given..self.given + end].trim();
+            self.given += end;
+            if piece.is_empty() {
+                continue;
+            }
+            let limit = if self.in_say { MAX_SAY_WORDS } else { READ_AS_IS_WORDS };
+            if !self.in_say && (self.words >= limit || is_detail(piece)) {
+                out.push(DETAILS_IN_CHAT.to_string());
+                self.closed = true;
+                return out;
+            }
+            if self.words >= limit {
+                break;
+            }
+            let line = speech_line(piece);
+            self.words += word_count(&line);
+            // A link or path was left out: the line itself says where it is.
+            let ended = line.ends_with(DETAILS_IN_CHAT);
+            if !line.is_empty() {
+                out.push(line);
+            }
+            if ended {
+                self.closed = true;
+                return out;
+            }
+        }
+        self.closed = whole;
+        out
+    }
+}
+
+/// Where the first finished sentence (or line) of `text` ends; with
+/// `whole`, the rest counts as finished.
+fn piece_end(text: &str, whole: bool) -> Option<usize> {
+    let mut stopped = false;
+    for (at, c) in text.char_indices() {
+        if c == '\n' || (stopped && c.is_whitespace()) {
+            return Some(at + c.len_utf8());
+        }
+        stopped = matches!(c, '.' | '!' | '?')
+            || stopped && matches!(c, '"' | '\'' | ')' | '*' | '_' | '\u{201d}');
+    }
+    (whole && !text.is_empty()).then_some(text.len())
+}
+
+/// A line that is something to look at, not to listen to.
+fn is_detail(piece: &str) -> bool {
+    let number = piece.split_whitespace().next().is_some_and(|w| {
+        w.strip_suffix(['.', ')'])
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    });
+    number
+        || piece.starts_with(['#', '|'])
+        || ["- ", "* ", "+ ", "```", "~~~"].iter().any(|mark| piece.starts_with(mark))
+}
+
 /// Words in `text`.
 pub fn word_count(text: &str) -> usize {
     text.split_whitespace().count()
@@ -355,6 +451,54 @@ pub fn clean_gist_answer(answer: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Feeds `text` a few bytes at a time, as an agent writes it.
+    fn streamed(text: &str) -> Vec<String> {
+        let mut stream = SpokenStream::default();
+        let mut out = Vec::new();
+        for (at, _) in text.char_indices().step_by(3) {
+            out.extend(stream.push(&text[..at], false));
+        }
+        out.extend(stream.push(text, true));
+        assert!(stream.push(text, true).is_empty(), "nothing is said twice");
+        out
+    }
+
+    #[test]
+    fn a_reply_is_spoken_sentence_by_sentence_as_it_is_written() {
+        let mut stream = SpokenStream::default();
+        assert!(stream.push("Two chats are ru", false).is_empty());
+        // The stop may still be "3.5": the sentence ends with the space.
+        assert!(stream.push("Two chats are running.", false).is_empty());
+        assert_eq!(stream.push("Two chats are running. One", false), ["Two chats are running."]);
+        assert_eq!(stream.push("Two chats are running. One waits.", true), ["One waits."]);
+        // The spoken line is said as it comes; the answer below it is not.
+        assert_eq!(
+            streamed("<say>All done. Nothing is left for you.</say>\n\nThe **long** answer."),
+            ["All done.", "Nothing is left for you."]
+        );
+        // A word before the spoken line does not hide it.
+        assert_eq!(
+            streamed("Checking now.\n<say>Both builds pass.</say> Details."),
+            ["Checking now.", "Both builds pass."]
+        );
+    }
+
+    #[test]
+    fn details_and_long_replies_are_left_to_the_chat() {
+        assert_eq!(
+            streamed("Here is what changed:\n\n- one\n- two\n"),
+            ["Here is what changed:", DETAILS_IN_CHAT]
+        );
+        assert_eq!(streamed("```\ncargo test\n```"), [DETAILS_IN_CHAT]);
+        assert_eq!(streamed("1. First.\n2. Second."), [DETAILS_IN_CHAT]);
+        let long = "The docs build fine on this machine today. ".repeat(12);
+        let said = streamed(&long);
+        assert_eq!(said.last().map(String::as_str), Some(DETAILS_IN_CHAT));
+        assert!(said.len() < 8, "{said:?}");
+        let link = streamed("It is at https://example.com/a now. And more. And more.");
+        assert_eq!(link, ["It is at now. I've put the details in the chat."]);
+    }
 
     #[test]
     fn the_spoken_line_is_cut_from_the_reply() {

@@ -161,7 +161,10 @@ pub fn spoken_format() -> String {
          {MAX_SPOKEN_WORDS} words, plain speech</say>, then the full answer for the chat below \
          it. The spoken line is the gist: the outcome and anything the user has to do. Never put \
          code, file paths, links, lists or tables in it; say \"I've put the details in the \
-         chat\" instead. A short reply needs no tag."
+         chat\" instead. A short reply needs no tag. The user may be talking to you and waiting \
+         for your voice: answer a simple question at once from what you know, and when you have \
+         to look something up first, say in one short sentence what you are checking before you \
+         use a tool."
     )
 }
 

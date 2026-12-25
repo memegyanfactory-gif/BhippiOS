@@ -2,23 +2,20 @@
 //! docs/ui-mix-plan.md M5).
 //!
 //! An agent with several accounts shows one mark in the rail; its accounts
-//! are small rows over the model list (name, and what each limit window has
-//! left). A model whose provider reports a limit of its own ("Weekly ·
+//! are round marks over the model list, each in a ring of what it has used
+//! (names and numbers on hover). A model whose provider reports a limit of its own ("Weekly ·
 //! Opus") carries a ring. Nothing is drawn for a limit nobody reported.
 
 use bhippi_protocol::{LimitWindow, LimitsSnapshot};
-use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px, svg};
+use gpui::{Context, Div, FontWeight, div, prelude::*, px, svg};
 
 use super::ChatView;
-use crate::composer::ProviderOption;
-use crate::icons::{Icon, icon};
-use crate::kit::tooltip;
-use crate::theme::{RADIUS_SM, TEXT_META, Theme};
+use crate::icons::Icon;
+use crate::kit::{icon_button, tooltip};
+use crate::theme::{TEXT_META, Theme};
 
-/// Height of one account row.
-const ACCOUNT_ROW_H: f32 = 26.;
-/// Account rows shown before the strip scrolls.
-const ACCOUNT_ROWS_MAX: f32 = 3.;
+/// Side of one account's round mark.
+const ACCOUNT: f32 = 28.;
 
 /// The limit window that is this model's own: the one whose label names the
 /// model's family ("Weekly · Opus" for "Opus 5.5"). `None` when the provider
@@ -70,142 +67,119 @@ pub fn usage_ring(window: &LimitWindow, now: i64, size: f32, theme: &Theme) -> D
         )
 }
 
-impl ChatView {
-    /// "Account" beside the picker's header: opens the form for another
-    /// account. A provider that keeps one sign-in says so instead.
-    pub(super) fn add_account_button(
-        &self,
-        provider: &ProviderOption,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let (agent_id, name) = (provider.id.clone(), provider.name.clone());
-        let hover = theme.bg_hover;
-        if self.account_add(&provider.id).is_none() {
-            return div()
-                .id("picker-one-account")
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(4.))
-                .px(px(8.))
-                .py(px(4.))
-                .tooltip(tooltip(format!(
-                    "{} keeps a single sign-in, so a second account cannot be added here",
-                    provider.name
-                )))
-                .child(icon(Icon::Shield).size(px(12.)).text_color(theme.text_faint))
-                .child("One account");
-        }
-        div()
-            .id("picker-add-account")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(px(RADIUS_SM))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .tooltip(tooltip(format!("Add another {} account", provider.name)))
-            .child(icon(Icon::Plus).size(px(12.)).text_color(theme.text_muted))
-            .child("Account")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.open_new_account(agent_id.clone(), name.clone(), window, cx);
-            }))
-    }
+/// The letter each account wears: the first of its name, or its number
+/// where two would wear the same.
+pub fn account_marks(accounts: &[(&str, &str)]) -> Vec<String> {
+    let letter = |label: &str| {
+        let first = label.chars().find(|c| c.is_alphanumeric());
+        first.map(|c| c.to_uppercase().to_string()).unwrap_or_default()
+    };
+    let letters: Vec<String> = accounts.iter().map(|(label, _)| letter(label)).collect();
+    accounts
+        .iter()
+        .zip(&letters)
+        .map(|((_, number), own)| {
+            let alone = !own.is_empty() && letters.iter().filter(|l| *l == own).count() == 1;
+            if alone { own.clone() } else { (*number).to_string() }
+        })
+        .collect()
+}
 
-    /// The accounts of the agent whose tab is open, as small rows; `None`
-    /// when it has a single account.
-    pub(super) fn render_account_rows(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
+impl ChatView {
+    /// The open agent's accounts as round marks, each in a ring filled to
+    /// what it has used, and "+" for another. Names and numbers are in the
+    /// tooltips. `None` when there is nothing to pick or add.
+    pub(super) fn render_accounts(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         let providers = self.picker.providers();
         let tab = self.picker.tab();
-        let agent = &providers.get(tab)?.id;
-        let tiles: Vec<(usize, &ProviderOption)> = providers
+        let agent = providers.get(tab)?;
+        let tiles: Vec<_> = providers
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.id == *agent && p.account.is_some())
+            .filter(|(_, p)| p.id == agent.id)
+            .filter_map(|(ix, p)| p.account.as_ref().map(|account| (ix, p, account)))
             .collect();
-        if tiles.len() < 2 {
+        let adds = agent.status.is_ready() && self.account_add(&agent.id).is_some();
+        if tiles.is_empty() && !adds {
             return None;
         }
+        let names: Vec<(&str, &str)> =
+            tiles.iter().map(|(_, _, a)| (a.label.as_ref(), a.badge.as_ref())).collect();
+        let marks = account_marks(&names);
         let now = bhippi_protocol::now_ms() / 1000;
         let hover = theme.bg_hover;
-        let shown = (tiles.len() as f32).min(ACCOUNT_ROWS_MAX);
-        let rows = tiles.into_iter().map(|(ix, tile)| {
-            let account = tile.account.as_ref().expect("filtered above");
+        let rings = tiles.into_iter().zip(marks).map(|((ix, tile, account), mark)| {
             let selected = ix == tab;
             let ready = tile.status.is_ready();
             let usage = tile.usage.as_ref().map(|u| &u.0);
-            let fullest = usage.and_then(|u| u.most_used(now));
-            let left = if ready {
-                usage.and_then(|u| left_text(u, now))
-            } else {
-                Some("Signed out".to_string())
+            let fullest = usage.and_then(|u| u.most_used(now)).filter(|_| ready);
+            let state = match usage.and_then(|u| left_text(u, now)) {
+                _ if !ready => "signed out".to_string(),
+                Some(left) => left,
+                None => "limits not known yet".to_string(),
             };
             div()
                 .id(("picker-account", ix))
+                .relative()
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(8.))
-                .h(px(ACCOUNT_ROW_H))
-                .px(px(8.))
-                .rounded(px(RADIUS_SM))
+                .justify_center()
+                .size(px(ACCOUNT))
+                .rounded_full()
                 .cursor_pointer()
-                .when(selected, |row| row.bg(theme.bg_active))
-                .when(!selected, |row| row.hover(move |s| s.bg(hover)))
-                .when(!ready, |row| row.opacity(0.6))
+                .when(selected, |mark| mark.bg(theme.bg_active))
+                .when(!selected, |mark| mark.hover(move |s| s.bg(hover)))
+                .when(!ready, |mark| mark.opacity(0.5))
+                .children(fullest.map(|window| {
+                    div().absolute().inset_0().child(usage_ring(window, now, ACCOUNT, theme))
+                }))
                 .child(
                     div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(16.))
-                        .rounded_full()
-                        .bg(if selected { theme.bg_hover } else { theme.bg_active })
-                        .text_size(px(9.))
-                        .text_color(theme.text_muted)
-                        .child(account.badge.clone()),
+                        .text_size(px(TEXT_META))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if selected { theme.text } else { theme.text_faint })
+                        .child(mark),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(if selected { theme.text } else { theme.text_muted })
-                        .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
-                        .child(account.label.clone()),
-                )
-                .children(
-                    left.map(|left| div().flex_none().text_color(theme.text_faint).child(left)),
-                )
-                .children(fullest.map(|window| usage_ring(window, now, 16., theme)))
+                // The one in use has a dot, as the lit buttons of the top bar.
+                .when(selected, |mark| {
+                    mark.child(
+                        div()
+                            .absolute()
+                            .right(px(-1.))
+                            .bottom(px(-1.))
+                            .size(px(9.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(theme.popover)
+                            .bg(theme.accent_green),
+                    )
+                })
+                .tooltip(tooltip(format!("{} \u{b7} {state}", account.label)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.picker.select_tab(ix);
                     this.apply_picker_action(crate::composer::PickerAction::None, window, cx);
                 }))
         });
+        let (agent_id, name) = (agent.id.clone(), agent.name.clone());
+        let add = adds.then(|| {
+            icon_button("picker-add-account", Icon::Plus, false, theme)
+                .rounded_full()
+                .tooltip(tooltip(format!("Add another {name} account")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_new_account(agent_id.clone(), name.clone(), window, cx);
+                }))
+        });
         Some(
             div()
-                .id("picker-accounts")
                 .flex()
-                .flex_col()
                 .flex_none()
-                .gap(px(2.))
-                .max_h(px(shown * (ACCOUNT_ROW_H + 2.)))
-                .mx_1p5()
-                .mb_1()
-                .overflow_y_scroll()
-                .text_size(px(TEXT_META))
-                .children(rows),
+                .items_center()
+                .gap(px(6.))
+                .children(rings)
+                .children(add)
+                .child(div().w(px(1.)).h(px(18.)).mx(px(2.)).bg(theme.border)),
         )
     }
 }
@@ -242,6 +216,12 @@ mod tests {
         assert!(model_window(&usage, "Sonnet 5.5").is_none());
         assert!(model_window(&usage, "Default (recommended)").is_none());
         assert!(model_window(&usage, "o3").is_none());
+    }
+
+    #[test]
+    fn accounts_wear_letters_that_tell_them_apart() {
+        let marks = account_marks(&[("Work · w@x", "1"), ("home", "2"), ("wide", "3"), ("·", "4")]);
+        assert_eq!(marks, ["1", "H", "3", "4"]);
     }
 
     #[test]

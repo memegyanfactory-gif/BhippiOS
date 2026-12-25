@@ -1908,6 +1908,8 @@ mod tests {
             call("mobile_device", json!({ "action": "select", "model": "iphone-duo" }));
         assert!(!failed && said.contains("iPhone Duo"), "{said}");
         assert!(call("mobile_status", json!({})).1.contains("iPhone Duo"));
+        // Its hold ends after some idle seconds: a slow PC may have used them.
+        assert!(!call("mobile_tap", json!({ "x": 100, "y": 100 })).0);
         phone.lock().take_over();
         let (failed, why, _) = call("mobile_tap", json!({ "x": 100, "y": 100 }));
         assert!(failed && why.contains("took over"), "{why}");

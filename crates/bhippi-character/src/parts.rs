@@ -298,7 +298,10 @@ fn face_out(out: &mut GlbAsset, from: usize) {
 /// The tongue: the data's fills the mouth, this one lies within the lower
 /// teeth.
 pub(crate) fn tongue(head: &Head) -> (GlbAsset, Hold) {
-    let (mut out, hold) = plain(head, "tongue", head.human.quads("helper-tongue"));
+    let (mut out, hold) = {
+        let quads = head.human.quads("helper-tongue");
+        plain(head, "tongue", quads, quads)
+    };
     let (lo, hi) = bounds(head, "helper-tongue");
     let middle = (lo[0] + hi[0]) * 0.5;
     for p in &mut out.positions {
@@ -312,9 +315,10 @@ pub(crate) fn tongue(head: &Head) -> (GlbAsset, Hold) {
 }
 
 /// Part of the data as it is: the body, the tongue.
-pub(crate) fn plain(head: &Head, name: &str, quads: &[Quad]) -> (GlbAsset, Hold) {
+/// `of`: all the skin these are a part of, so that no seam is lit.
+pub(crate) fn plain(head: &Head, name: &str, quads: &[Quad], of: &[Quad]) -> (GlbAsset, Hold) {
     let mut hold = Vec::new();
-    let ways = normals(head.points, quads);
+    let ways = normals(head.points, of);
     let mut out = GlbAsset { name: name.into(), ..GlbAsset::default() };
     let mut ids = std::collections::HashMap::new();
     for t in crate::surface::triangles(quads) {

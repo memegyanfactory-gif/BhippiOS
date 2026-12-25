@@ -123,6 +123,9 @@ pub fn export(report: &Report, dir: &Path) -> Result<PathBuf, String> {
 
 /// Opens a folder in Explorer (or selects a file in it).
 pub fn reveal(path: &Path) {
+    if bhippi_protocol::hands_tied() {
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;

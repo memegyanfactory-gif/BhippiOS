@@ -88,13 +88,15 @@ pub(crate) fn cut_maps(
 }
 
 /// Paints a mesh by its UVs: `paint` is told the corner values mixed for
-/// each spot. Borders are spread outwards so that seams do not show.
+/// each spot and its place in the map. The picture shows `frame` of the map
+/// (left, top, right, bottom). Borders are spread outwards so that seams do not show.
 pub(crate) fn by_uv<const N: usize>(
     side: u32,
     uvs: &[[f32; 2]],
     quads: &[Quad],
     values: &[[f32; N]],
-    paint: impl Fn(&[f32; N]) -> Paint + Sync,
+    frame: [f32; 4],
+    paint: impl Fn(&[f32; N], [f32; 2]) -> Paint + Sync,
 ) -> Vec<Paint> {
     let bands = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
     let tall = (side as usize).div_ceil(bands);
@@ -107,7 +109,11 @@ pub(crate) fn by_uv<const N: usize>(
                 let first = band * tall;
                 let last = first + rows.len() / wide;
                 for t in triangles(quads) {
-                    let [a, b, c] = t.map(|(_, uv)| uvs[usize::from(uv)].map(|v| v * side as f32));
+                    let [a, b, c] = t.map(|(_, uv)| {
+                        let [u, v] = uvs[usize::from(uv)];
+                        let [l, t, r, b] = frame;
+                        [(u - l) / (r - l) * side as f32, (v - t) / (b - t) * side as f32]
+                    });
                     let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
                     if area.abs() < 1e-9 {
                         continue;
@@ -128,7 +134,12 @@ pub(crate) fn by_uv<const N: usize>(
                             }
                             let [p, q, r] = t.map(|(p, _)| &values[usize::from(p)]);
                             let mixed = std::array::from_fn(|k| p[k] * u + q[k] * v + r[k] * w);
-                            rows[(y - first) * wide + x] = Some(paint(&mixed));
+                            let [l, t, r, b] = frame;
+                            let uv = [
+                                l + (x as f32 + 0.5) / side as f32 * (r - l),
+                                t + (y as f32 + 0.5) / side as f32 * (b - t),
+                            ];
+                            rows[(y - first) * wide + x] = Some(paint(&mixed, uv));
                         }
                     }
                 }
@@ -166,6 +177,7 @@ pub(crate) struct Skin {
     pub freckles: f32,
     pub age: f32,
     pub creases: Creases,
+    pub photo: crate::photo::Photo,
 }
 
 /// How strongly the face is folded by its expression, each 0 to 1.
@@ -201,7 +213,7 @@ fn lines(v: f32) -> f32 {
 }
 
 impl Skin {
-    pub fn paint(&self, v: &Corner) -> Paint {
+    pub fn paint(&self, v: &Corner, uv: [f32; 2]) -> Paint {
         let p = [v[0], v[1], v[2]];
         let x = p[0].abs();
         let face = smooth(6.0, 6.4, p[1]) * smooth(0.5, 0.9, p[2]);
@@ -214,8 +226,8 @@ impl Skin {
         let tan = rough(add(mul(p, 3.1), [31.0; 3])) - 0.5;
         let fine = rough(add(mul(p, 27.0), [11.0; 3])) - 0.5;
         let speck = noise(mul(p, 120.0)) - 0.5;
-        let mut c = mul(self.tone, 1.0 + tan * 0.13 + fine * 0.1 + speck * 0.05);
-        c = times(c, [1.0 + red * 0.05, 1.0 - red * 0.11, 1.0 - red * 0.1 - tan * 0.1]);
+        let mut c = mul(self.tone, 1.0 + tan * 0.07 + fine * 0.07 + speck * 0.05);
+        c = times(c, [1.0 + red * 0.03, 1.0 - red * 0.07, 1.0 - red * 0.06 - tan * 0.06]);
 
         // Blood shows where the skin is thin; less so in dark skin.
         let warm = times(self.tone, lerp([1.02, 0.74, 0.7], [1.03, 0.88, 0.85], dark));
@@ -225,11 +237,12 @@ impl Skin {
             let d = [(x - 0.3) / 0.17, (p[1] - 7.13) / 0.06];
             smooth(1.2, 0.2, (d[0] * d[0] + d[1] * d[1]).sqrt()) * face
         };
-        let blood = (v[NOSE] * 0.26 + v[EARS] * 0.34 + v[CHEEKS] * 0.25 + v[HANDS] * 0.18)
+        let blood = (v[NOSE] * 0.38 + v[EARS] * 0.42 + v[CHEEKS] * 0.42 + v[HANDS] * 0.18)
+            * 0.45
             * (0.8 + red * 1.6 + fine * 0.7)
             + lid * 0.26;
         c = lerp(c, warm, blood.clamp(0.0, 0.7));
-        c = lerp(c, times(self.tone, [0.86, 0.76, 0.82]), under * (0.28 + 0.35 * old));
+        c = lerp(c, times(self.tone, [0.86, 0.76, 0.82]), under * (0.12 + 0.2 * old));
         // Veins just under it, on arms, hands and temples.
         let bent = [noise(mul(p, 3.0)) * 2.2, p[1] * 1.6, p[2] * 1.6 + 5.0];
         let vein = smooth(0.035, 0.0, (noise(add(mul(p, 1.5), bent)) - 0.5).abs());
@@ -239,14 +252,34 @@ impl Skin {
         let pale = lerp(self.tone, [0.87, 0.66, 0.56], 0.22 + 0.45 * dark);
         c = lerp(c, mul(pale, 1.0 + red * 0.18 + fine * 0.08), palm * 0.85);
 
-        // Cells and pores.
-        let (cell, edge) = cells(mul(p, mix(60.0, 105.0, face)));
-        let (pore, _) = cells(add(mul(p, 74.0), [3.0; 3]));
+        // What a real skin has there: redness, veins, creases, a shadow.
+        // Not the eyes, the hair and the lips of whoever was photographed.
+        let socket = len([x - 0.31, (p[1] - 7.285) * 1.5, 0.0]);
+        let shown = mix(1.0, smooth(0.09, 0.2, socket), face)
+            * (1.0 - crate::hair::scalp(p) * smooth(6.5, 6.6, p[1]))
+            * (1.0 - palm * 0.75)
+            * (1.0 - v[MOUTH]);
+        let real = self.photo.at(uv);
+        let real = lerp([1.0; 3], real, shown * 0.92);
+        c = times(c, real);
+        let relief = (real[0] * 0.3 + real[1] * 0.6 + real[2] * 0.1 - 1.0).clamp(-0.3, 0.3);
+
+        // Cells and pores, small enough for the face's own picture.
+        let (cell, edge) = cells(mul(p, mix(60.0, 100.0, face)));
+        let (pore, _) = cells(add(mul(p, mix(74.0, 62.0, face)), [3.0; 3]));
+        // Fine lines cross at an angle; they part the skin into lozenges.
+        let bend = noise(mul(p, 16.0)) * 0.05;
+        let net = lines((p[0] + p[1] * 0.8 + bend) / 0.026)
+            .max(lines((p[0] - p[1] * 0.7 + p[2] * 0.4 + bend) / 0.029))
+            * (0.35 + 0.65 * noise(mul(p, 23.0)));
         let open = ((v[NOSE] + v[CHEEKS] * 0.7).min(1.0) * face + 0.12).min(1.0);
         let pore = smooth(0.34, 0.08, pore) * open;
         let creased = smooth(0.0, 0.22, edge);
-        c = mul(c, (1.0 - pore * 0.07) * mix(0.965, 1.01, creased));
-        let mut height = creased * 0.00003 + fine * 0.00009 - pore * 0.00008 - cell * 0.00001;
+        let c_pore = lerp([1.0; 3], [0.86, 0.76, 0.72], pore * mix(0.5, 1.0, open));
+        c = mul(times(c, c_pore), mix(0.96, 1.012, creased) * (1.0 - net * 0.025));
+        let mut height =
+            creased * 0.00004 + fine * 0.00009 - pore * 0.00011 - cell * 0.00001 - net * 0.00003
+                + relief * 0.0006;
 
         // Lines that come with age: brow, eye corners, under the eyes, neck.
         let sway = (noise(mul(p, 4.0)) - 0.5) * 0.09;
@@ -279,7 +312,7 @@ impl Skin {
             * smooth(7.72, 7.58, p[1])
             * face;
         let own = self.creases;
-        let line = (brow + crow + bag * 0.7 + neck) * (0.05 + old)
+        let line = (brow * 0.6 + crow * 0.6 + bag * 0.5 + neck * 0.6) * (0.05 + old * 0.75)
             + brow * own.raised * 0.8
             + crow * (own.smile * 0.45 + own.squint * 0.5)
             + laugh * (0.05 + old * 0.6 + own.smile * 0.9)
@@ -321,14 +354,14 @@ impl Skin {
         // Lips last: a soft edge, fine creases up and down.
         let top = along(&[(0.0, 6.69), (0.07, 6.712), (0.16, 6.685), (0.27, 6.612)], x);
         let bottom = along(&[(0.0, 6.492), (0.1, 6.498), (0.18, 6.535), (0.27, 6.608)], x);
-        let lips = smooth(top + 0.014, top - 0.014, p[1])
-            * smooth(bottom - 0.016, bottom + 0.016, p[1])
+        let lips = smooth(top + 0.024, top - 0.022, p[1])
+            * smooth(bottom - 0.03, bottom + 0.026, p[1])
             * smooth(0.29, 0.25, x)
             * smooth(0.9, 1.1, p[2]);
         let wave = noise([p[0] * 12.0, p[1] * 12.0, 1.0]) * 0.04;
         let crease = lines((p[0] + wave) / 0.021) * (0.5 + noise(mul(p, 30.0)) * 0.5);
         let lip = mul(self.lips, 1.0 + fine * 0.16 + red * 0.2 - crease * 0.13);
-        c = lerp(c, lip, lips * 0.86);
+        c = lerp(c, lip, lips * 0.76);
         // Dark where they meet.
         let gap = smooth(0.016, 0.0, (p[1] - 6.61).abs()) * lips;
         c = lerp(c, times(self.lips, [0.5, 0.36, 0.36]), gap * 0.7);
@@ -467,17 +500,37 @@ pub(crate) fn strands_picture(w: u32, h: u32, color: Color, grey: f32) -> (Vec<P
     let under = Paint { color: deep, rough: 0.8, height: 0.0, open: 0.5 };
     let (mut out, mut solid) = (vec![under; size], vec![0.0f32; size]);
     for stripe in 0..stripes {
-        let own = mix(0.86, 1.12, chance.next());
-        const STRANDS: usize = 34;
-        for k in 0..STRANDS {
-            let at = (k as f32 + chance.next()) / STRANDS as f32;
+        use crate::hair::{LOOSE, SINGLE, UNDER};
+        let kind = stripe as u32;
+        let under = UNDER.contains(&kind);
+        // Under it is dark; on top there are three near tones.
+        let own = if under { 0.6 } else { [0.93, 1.0, 1.08][stripe % 3] };
+        if kind == SINGLE {
+            for y in 0..h as usize {
+                for px in 0..wide {
+                    let i = y * w as usize + stripe * wide + px;
+                    solid[i] = 1.0;
+                    out[i] = Paint { color, rough: 0.5, height: 0.0, open: 0.9 };
+                }
+            }
+            continue;
+        }
+        let strands: usize = if under {
+            84
+        } else if kind == LOOSE {
+            20
+        } else {
+            58
+        };
+        for k in 0..strands {
+            let at = (k as f32 + chance.next()) / strands as f32;
             // Fewer and finer towards the lock's edges.
             let edge = smooth(0.0, 0.3, at.min(1.0 - at));
-            let end = mix(0.68, 1.02, chance.next().powf(0.5)) * mix(0.82, 1.0, edge);
-            let start = -0.04 + 0.1 * chance.next();
-            let thick = mix(0.7, 1.7, chance.next()) * wide as f32 / 128.0 * mix(0.8, 1.15, edge);
+            let end = mix(0.74, 1.04, chance.next().powf(0.6)) * mix(0.8, 1.0, edge);
+            let start = -0.04 + 0.045 * chance.next();
+            let thick = mix(0.7, 1.7, chance.next()) * wide as f32 / 215.0 * mix(0.8, 1.15, edge);
             let (sway, turn) = (chance.both() * 0.05, chance.next() * 6.3);
-            let light = own * mix(0.68, 1.22, chance.next());
+            let light = own * mix(0.84, 1.14, chance.next());
             let warm = chance.next();
             let silver = chance.next() < grey;
             let above = chance.next();
@@ -488,7 +541,8 @@ pub(crate) fn strands_picture(w: u32, h: u32, color: Color, grey: f32) -> (Vec<P
                 }
                 let away = sway * smooth(0.1, 1.0, v) * (v * 5.0 + turn).sin();
                 let x = (at * 0.92 + 0.04 + away) * wide as f32;
-                let half = thick * (1.0 - smooth(end - 0.2, end, v) * 0.6);
+                // Never finer than the picture can show, or its end breaks into dots.
+                let half = (thick * (1.0 - smooth(end - 0.2, end, v) * 0.45)).max(0.85);
                 let from = (x - half - 1.0).floor().max(0.0) as usize;
                 for px in from..((x + half + 2.0) as usize).min(wide) {
                     let off = (px as f32 + 0.5 - x) / half.max(0.35);
@@ -511,9 +565,9 @@ pub(crate) fn strands_picture(w: u32, h: u32, color: Color, grey: f32) -> (Vec<P
                     }
                     out[i] = Paint {
                         color: lerp(out[i].color, c, much),
-                        rough: 0.62 + 0.16 * warm,
+                        rough: 0.44 + 0.14 * warm,
                         height,
-                        open: mix(0.4, 1.0, smooth(0.0, 0.35, v)) * mix(0.7, 1.0, above),
+                        open: mix(0.6, 1.0, smooth(0.0, 0.35, v)) * mix(0.8, 1.0, above),
                     };
                 }
             }

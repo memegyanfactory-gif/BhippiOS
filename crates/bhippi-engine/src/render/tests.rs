@@ -706,6 +706,7 @@ fn card(dir: &Path, soft: [f32; 3], sun: f32) -> Option<Frame> {
         }),
         soft,
         cut_out: true,
+        strands: 0.0,
     };
     std::fs::write(dir.join("card.glb"), write(&asset).unwrap()).unwrap();
     let mut r = renderer(dir)?;

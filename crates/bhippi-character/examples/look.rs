@@ -39,6 +39,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (lo, hi) = model.bounds().ok_or("empty")?;
         let size = [0, 1, 2].map(|k| format!("{:.3}", hi[k] - lo[k])).join(" ");
         let kb = bytes.len() / 1024;
+        for p in &made.parts {
+            print!("{} {}k  ", p.asset.name, p.asset.indices.len() / 3000);
+        }
         println!("{name}: {took:.1?}, {faces} triangles, {kb} KB, size {size} m");
         let eyes = &made.parts.iter().find(|p| p.asset.name == "eyes").ok_or("no eyes")?.asset;
         let y = eyes.positions.iter().map(|p| p[1]).sum::<f32>() / eyes.positions.len() as f32;
@@ -50,6 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "face" => ([-0.05, y - 0.075, 0.04], [0.05, y + 0.025, 0.12]),
                 "mouth" => ([-0.022, y - 0.085, 0.06], [0.022, y - 0.045, 0.12]),
                 "hand" => ([hi[0] - 0.16, y * 0.44, 0.02], [hi[0], y * 0.55, 0.16]),
+                "torso" => ([-0.16, y - 0.62, -0.1], [0.16, y - 0.12, 0.14]),
+                "hairline" => ([-0.05, y + 0.01, 0.02], [0.05, y + 0.1, 0.12]),
                 "legs" => ([-0.1, 0.0, -0.3], [0.1, 0.8, 0.3]),
                 _ => ([-0.1, lo[1] + 0.2, -0.2], [0.1, hi[1] - 0.2, 0.2]),
             };

@@ -21,6 +21,8 @@ mod shell;
 mod shortcuts;
 mod smoke;
 mod smoke_drive;
+#[cfg(feature = "press")]
+mod smoke_press;
 mod splash;
 mod standalone;
 mod terminal_launch;

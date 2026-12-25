@@ -832,9 +832,10 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 bhippi_ui::kit::icon_button_sm("files-model-copy", Icon::Copy, theme)
                     .tooltip(bhippi_ui::kit::tooltip("Copy path"))
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            copy.display().to_string(),
-                        ));
+                        bhippi_ui::outside::copy(
+                            cx,
+                            gpui::ClipboardItem::new_string(copy.display().to_string()),
+                        );
                     }),
             )
             .child(

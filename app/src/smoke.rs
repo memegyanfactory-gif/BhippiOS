@@ -563,7 +563,13 @@ pub fn run(
                                 .iter()
                                 .position(|t| Some(t.id.as_ref()) == own.as_deref());
                             if let Some(ix) = agent {
-                                let base = tiles.remove(ix);
+                                let mut base = tiles.remove(ix);
+                                for model in &mut base.models {
+                                    model.reasoning_efforts =
+                                        ["low", "medium", "high", "xhigh", "max", "ultracode"]
+                                            .map(String::from)
+                                            .to_vec();
+                                }
                                 let window = |label: &str, used: f64| bhippi_protocol::LimitWindow {
                                     kind: String::new(),
                                     label: label.into(),
@@ -1505,6 +1511,13 @@ pub fn run(
                 // Settings › Phone with a real QR code from a server on
                 // 127.0.0.1 only (no LAN bind, no firewall prompt).
                 "settings-phone" => shell.demo_phone(cx),
+                // A whole spoken turn without a mic or a sound: the words go
+                // to the demo agent and its answer is followed on the card.
+                "voice-turn" => {
+                    shell.open_orchestrator(cx);
+                    shell.demo_voice(cx);
+                    shell.demo_words("Be slow and tell me what we are doing right now", cx);
+                }
                 // The conversation card; no mic, no speech, no Deepgram.
                 "voice-conversation" | "voice-thinking" | "voice-speaking" | "voice-ended" => {
                     use crate::shell::voice_talk::TalkPhase;
@@ -1611,6 +1624,8 @@ pub fn run(
             press(window, cx, &keys).await;
         }
         let ok = crate::smoke_drive::run(window, cx).await && ok;
+        #[cfg(feature = "press")]
+        crate::smoke_press::run(cx).await;
         cx.background_executor().timer(Duration::from_millis(hold)).await;
 
         // Closing the last window quits the app; `main` then cleans up and exits with this code.

@@ -393,7 +393,9 @@ impl Workspace {
                             .hover(|s| s.underline())
                             .child(label)
                             .child(icon(Icon::ExternalLink).size(px(13.)))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&link))),
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                bhippi_ui::outside::open_url(cx, &link)
+                            })),
                     )
                     .child(
                         div()

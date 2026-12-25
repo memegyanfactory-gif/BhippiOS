@@ -16,14 +16,14 @@ use crate::composer::{
     SWITCH_HINT, effort_label, mode_index, mode_label,
 };
 use crate::icons::{Icon, icon};
-use crate::kit::tooltip;
+use crate::kit::{icon_button, tooltip};
 use crate::theme::{BUTTON_H, FONT_UI, RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme};
 
 const PICKER_CONTEXT: &str = "BhippiModelPicker";
 const MODE_CONTEXT: &str = "BhippiModeMenu";
 pub(super) const LIMITS_CONTEXT: &str = "BhippiLimitsPopover";
 const PICKER_WIDTH: f32 = 560.;
-const PICKER_HEIGHT: f32 = 344.;
+const PICKER_HEIGHT: f32 = 388.;
 const MODE_MENU_WIDTH: f32 = 316.;
 
 actions!(bhippi_model_picker, [MenuUp, MenuDown, MenuLeft, MenuRight, MenuConfirm, MenuDismiss]);
@@ -470,7 +470,6 @@ impl ChatView {
         let provider = self.picker.providers().get(tab).cloned();
         let searching = !self.picker.query().trim().is_empty();
         let rows = self.picker.rows();
-        let efforts = if rows.is_empty() { Vec::new() } else { self.picker.effort_options() };
 
         let rail = div()
             .flex()
@@ -508,56 +507,43 @@ impl ChatView {
             (Some(provider), false, false) => provider.name.to_string(),
             (None, false, false) => String::new(),
         };
+        // Whose models these are, its accounts as round marks, and the stars.
+        let plain = !searching && !favorites_mode;
         let header = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
-            .px_4()
-            .pt_2p5()
-            .pb_1()
-            .text_size(px(TEXT_META))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.text_faint)
-            .child(div().flex_1().min_w_0().truncate().child(header_text))
-            .children(
-                provider
-                    .as_ref()
-                    .filter(|p| !searching && !favorites_mode && p.status.is_ready())
-                    .map(|p| self.add_account_button(p, theme, cx)),
-            )
+            .gap(px(6.))
+            .h(px(48.))
+            .pl_4()
+            .pr_2()
+            .border_b_1()
+            .border_color(theme.border)
             .child(
                 div()
-                    .id("picker-favorites-across-providers")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(RADIUS_SM))
-                    .cursor_pointer()
-                    .when(favorites_mode, |d| d.bg(theme.bg_active).text_color(theme.text))
-                    .when(!favorites_mode, |d| d.hover(|s| s.bg(theme.bg_hover)))
-                    .tooltip(tooltip("Show favorite models from every provider together"))
-                    .child("Favorites")
-                    .child(
-                        div()
-                            .w(px(22.))
-                            .h(px(12.))
-                            .p(px(2.))
-                            .rounded_full()
-                            .bg(if favorites_mode { theme.accent } else { theme.border })
-                            .flex()
-                            .items_center()
-                            .justify_start()
-                            .when(favorites_mode, |d| d.justify_end())
-                            .child(div().size(px(8.)).rounded_full().bg(theme.popover)),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.picker.toggle_favorites_across_providers();
-                        cx.notify();
-                    })),
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(header_text),
+            )
+            .children(plain.then(|| self.render_accounts(theme, cx)).flatten())
+            .child(
+                icon_button(
+                    "picker-favorites-across-providers",
+                    if favorites_mode { Icon::StarFilled } else { Icon::Star },
+                    favorites_mode,
+                    theme,
+                )
+                .tooltip(tooltip(if favorites_mode {
+                    "Show all models"
+                } else {
+                    "Show favorite models of every provider"
+                }))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.picker.toggle_favorites_across_providers();
+                    cx.notify();
+                })),
             );
 
         let list_body = if !rows.is_empty() {
@@ -603,33 +589,20 @@ impl ChatView {
             .flex_col()
             .flex_1()
             .min_w_0()
+            .child(header)
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(44.))
+                    .gap_2()
+                    .h(px(40.))
                     .px_4()
-                    .border_b_1()
-                    .border_color(theme.border)
+                    .child(icon(Icon::Search).size(px(14.)).text_color(theme.text_faint))
                     .child(div().flex_1().min_w_0().child(self.search.clone())),
             )
-            .child(header)
-            .children(
-                (!searching && !favorites_mode)
-                    .then(|| self.render_account_rows(theme, cx))
-                    .flatten(),
-            )
-            .child(div().flex().flex_1().min_h_0().child(list_body).when(
-                !efforts.is_empty(),
-                |body| {
-                    let narrow = width < PICKER_WIDTH;
-                    body.child(
-                        self.effort_column(&efforts, theme, cx)
-                            .when(narrow, |column| column.w(px(104.))),
-                    )
-                },
-            ))
+            .child(div().flex().flex_1().min_h_0().child(list_body))
+            .children(self.effort_bar(theme, cx))
             .when_some(self.picker_footer(provider.as_ref(), theme, cx), |main, footer| {
                 main.child(footer)
             });
@@ -815,7 +788,13 @@ impl ChatView {
                 let detail = model.description.clone().unwrap_or_else(|| model.id.clone());
                 let secondary =
                     if searching { format!("{} · {detail}", provider.name) } else { detail };
-                (model.display_name.clone(), secondary)
+                // "Default (recommended)": which model that is stands beside it.
+                let name = if model.is_default && model.display_name.starts_with("Default") {
+                    "Default".to_string()
+                } else {
+                    model.display_name.clone()
+                };
+                (name, secondary)
             }
             RowKind::Custom if query.is_empty() => {
                 ("Use model id…".into(), "Type a model id in the search box".into())
@@ -831,8 +810,7 @@ impl ChatView {
             .as_ref()
             .filter(|_| matches!(row.kind, RowKind::Model(_)))
             .and_then(|usage| super::picker_accounts::model_window(&usage.0, &name));
-        let is_default = model.is_some_and(|model| model.is_default);
-        let has_efforts = model.is_some_and(|model| !model.reasoning_efforts.is_empty());
+        let marked_default = model.is_some_and(|model| model.is_default) && name != "Default";
         let highlighted = ix == self.picker.highlight() && row.enabled;
         let list_focused = self.picker.focus() != PickerFocus::Rail;
         let current = self.picker.is_current(row);
@@ -876,7 +854,7 @@ impl ChatView {
             .flex_none()
             .items_center()
             .gap_2()
-            .h(px(46.))
+            .h(px(34.))
             .px_2()
             .rounded(px(RADIUS_SM))
             .when(highlighted, |r| r.bg(if list_focused { theme.bg_hover } else { theme.bg }))
@@ -885,40 +863,16 @@ impl ChatView {
             .child(div().flex_none().w(px(14.)).text_color(theme.accent).when(current, |check| {
                 check.child(icon(Icon::Check).size(px(14.)).text_color(theme.accent))
             }))
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name))
+            .when(marked_default, |line| line.child(badge("default", theme.text_faint)))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(TEXT_UI))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(name),
-                            )
-                            .when(is_default, |line| {
-                                line.child(badge("default", theme.text_faint))
-                            }),
-                    )
-                    .child(
-                        div().flex().min_w_0().child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(TEXT_META))
-                                .text_color(theme.text_muted)
-                                .child(secondary),
-                        ),
-                    ),
+                    .truncate()
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_faint)
+                    .child(secondary),
             )
             .children(star)
             .children(own_limit.map(|window| {
@@ -928,9 +882,6 @@ impl ChatView {
                     .tooltip(tooltip(crate::limits::ring_hint(window, now)))
                     .child(super::picker_accounts::usage_ring(window, now, 20., theme))
             }))
-            .when(has_efforts, |r| {
-                r.child(icon(Icon::ChevronRight).size(px(14.)).text_color(theme.text_faint))
-            })
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered && this.picker.highlight() != ix {
                     this.picker.hover_row(ix);
@@ -943,72 +894,121 @@ impl ChatView {
             }))
     }
 
-    fn effort_column(
-        &self,
-        efforts: &[Option<String>],
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let row_ix = self.picker.highlight();
-        let row = self.picker.highlighted_row();
-        let selected = row
-            .as_ref()
-            .filter(|row| self.picker.is_current(row))
-            .map(|row| self.picker.effort_for(row));
+    /// How hard the model thinks: every level of it in one row under the
+    /// list, so none is ever out of sight.
+    fn effort_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let (row_ix, row) = self.picker.effort_row()?;
+        let efforts = self.picker.efforts_of(&row);
+        if efforts.is_empty() {
+            return None;
+        }
+        let now = self.picker.effort_for(&row);
+        let level = bhippi_protocol::split_effort(now.as_deref()).0.map(str::to_owned);
+        let chosen = self.picker.is_current(&row).then_some(level);
+        let levels = efforts.len();
         let focused = self.picker.focus() == PickerFocus::Effort;
         let hover = theme.bg_hover;
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap_0p5()
-            .w(px(132.))
-            .px_1p5()
-            .pb_1p5()
-            .border_l_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .px_2()
-                    .pt_1()
-                    .pb_1()
-                    .text_size(px(TEXT_META))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text_faint)
-                    .child("Effort"),
-            )
-            .children(efforts.iter().enumerate().map(|(ix, effort)| {
-                let checked = selected.as_ref() == Some(effort);
-                let highlighted = focused && ix == self.picker.effort_highlight();
-                let label = effort.as_deref().map_or_else(|| "Default".to_string(), effort_label);
-                div()
-                    .id(("effort", ix))
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .h(px(30.))
-                    .px_2()
-                    .rounded(px(RADIUS_SM))
-                    .cursor_pointer()
-                    .when(highlighted, |r| r.bg(theme.bg_hover))
-                    .when(!highlighted, |r| r.hover(move |s| s.bg(hover)))
-                    .child(div().flex_none().w(px(12.)).text_color(theme.accent).when(
-                        checked,
-                        |check| {
-                            check.child(icon(Icon::Check).size(px(12.)).text_color(theme.accent))
-                        },
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(TEXT_UI))
-                            .when(effort.is_none(), |l| l.text_color(theme.text_muted))
-                            .child(label),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let action = this.picker.choose_effort(row_ix, ix);
-                        this.apply_picker_action(action, window, cx);
-                    }))
-            }))
+        let model = self.picker.model(&row).map(crate::composer::model_label).unwrap_or_default();
+        let pills = efforts.into_iter().enumerate().map(|(ix, effort)| {
+            let lit = chosen.as_ref() == Some(&effort);
+            let label = effort.as_deref().map_or_else(|| "Auto".to_string(), effort_label);
+            let hint = match effort.as_deref() {
+                None => format!("{model} decides how long to think"),
+                Some("max") => "The deepest thinking. Uses your limits much faster".to_string(),
+                Some(_) => format!("{label} effort for {model}"),
+            };
+            div()
+                .id(("effort", ix))
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(26.))
+                .px(px(9.))
+                .rounded(px(RADIUS_SM))
+                .border_1()
+                .border_color(if focused && ix == self.picker.effort_highlight() {
+                    theme.focus_ring.into()
+                } else {
+                    gpui::transparent_black()
+                })
+                .cursor_pointer()
+                .text_color(if lit { theme.text } else { theme.text_muted })
+                .when(lit, |pill| pill.bg(theme.bg_active).font_weight(FontWeight::MEDIUM))
+                .when(!lit, |pill| pill.hover(move |s| s.bg(hover)))
+                .tooltip(tooltip(hint))
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let action = this.picker.choose_effort(row_ix, ix);
+                    this.apply_picker_action(action, window, cx);
+                }))
+        });
+        let label = |text: &'static str| {
+            div().flex_none().w(px(76.)).pl_2().text_color(theme.text_muted).child(text)
+        };
+        let ultracode = self.picker.ultracode_of(&row).map(|on| {
+            let on = on && self.picker.is_current(&row);
+            div()
+                .id("ultracode")
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .pr_2()
+                .rounded(px(RADIUS_SM))
+                .border_1()
+                .border_color(if focused && self.picker.effort_highlight() == levels {
+                    theme.focus_ring.into()
+                } else {
+                    gpui::transparent_black()
+                })
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tooltip(tooltip("Works with any effort. Uses your limits much faster"))
+                .child(label("Ultracode"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .pl(px(9.))
+                        .text_color(theme.text_faint)
+                        .child("For big tasks: plans, then runs many agents at once"),
+                )
+                .child(switch(on, theme))
+                // Stays open, so the switch is seen to turn.
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let action = this.picker.choose_effort(row_ix, levels);
+                    if let PickerAction::Choose { agent_id, model, effort, account } = action {
+                        cx.emit(ChatViewEvent::ChooseModel {
+                            agent_id: agent_id.to_string(),
+                            model,
+                            effort,
+                            account: account.map(|id| id.to_string()),
+                        });
+                        cx.notify();
+                    }
+                }))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(2.))
+                .p(px(6.))
+                .border_t_1()
+                .border_color(theme.border)
+                .text_size(px(TEXT_META))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        // In line with the switch, which has a border.
+                        .pl(px(1.))
+                        .child(label("Effort"))
+                        .child(div().flex().flex_1().flex_wrap().gap(px(2.)).children(pills)),
+                )
+                .children(ultracode),
+        )
     }
 
     /// The panel shown instead of models for a provider that is not ready.
@@ -1089,7 +1089,11 @@ impl ChatView {
         let update = provider
             .filter(|_| !searching)
             .and_then(|p| p.update.clone().map(|version| (p.id.clone(), version)));
-        if update.is_none() && !self.picker.is_started() {
+        // Only said where it matters: on the tab of another provider.
+        let own = self.picker.choice().map(|c| &c.agent_id);
+        let hands_over =
+            self.picker.is_started() && !searching && provider.is_some_and(|p| Some(&p.id) != own);
+        if update.is_none() && !hands_over {
             return None;
         }
         let link = theme.link;
@@ -1120,7 +1124,7 @@ impl ChatView {
                     )
                 })
                 .child(div().flex_1())
-                .when(self.picker.is_started(), |footer| {
+                .when(hands_over, |footer| {
                     footer.child(div().text_color(theme.text_faint).child(SWITCH_HINT))
                 }),
         )
@@ -1315,6 +1319,25 @@ pub fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
         .font_weight(FontWeight::SEMIBOLD)
         .child(letter)
         .into_any_element()
+}
+
+/// A small on/off switch.
+fn switch(on: bool, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .w(px(28.))
+        .h(px(16.))
+        .p(px(2.))
+        .rounded_full()
+        .bg(if on { theme.accent } else { theme.bg_active })
+        .when(on, |d| d.justify_end())
+        .child(div().size(px(12.)).rounded_full().bg(if on {
+            theme.popover
+        } else {
+            theme.text_muted
+        }))
 }
 
 fn badge(label: &'static str, color: gpui::Rgba) -> impl IntoElement {

@@ -228,7 +228,7 @@ pub(crate) fn select_all(root: &str) {
 pub fn copy(cx: &mut App) -> bool {
     match selected_text() {
         Some(text) => {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::outside::copy(cx, ClipboardItem::new_string(text));
             true
         }
         None => false,

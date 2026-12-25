@@ -722,7 +722,7 @@ impl ChatView {
             )
             .tooltip(tooltip(if copied { "Copied" } else { "Copy" }))
             .on_click(cx.listener(move |this, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                crate::outside::copy(cx, ClipboardItem::new_string(text.clone()));
                 this.copied_now(copy_key.clone(), cx);
             }))
         };
@@ -1037,7 +1037,7 @@ impl ChatView {
                 )
                 .tooltip(tooltip(if copied { "Copied" } else { "Copy as markdown" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                    crate::outside::copy(cx, ClipboardItem::new_string(text.clone()));
                     this.copied_now(copy_key.clone(), cx);
                 })),
             );

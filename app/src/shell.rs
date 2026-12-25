@@ -569,6 +569,9 @@ impl Shell {
     fn finish_quit(&mut self, to: QuitTo, cx: &mut Context<Self>) {
         self.quit_ask = None;
         cx.notify();
+        if bhippi_protocol::hands_tied() {
+            return;
+        }
         match to {
             QuitTo::Close => cx.quit(),
             QuitTo::Update => self.update_and_restart(cx),

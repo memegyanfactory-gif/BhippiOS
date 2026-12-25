@@ -1109,9 +1109,10 @@ impl Workspace {
                 kit::icon_button_sm("file-view-copy", Icon::Copy, theme)
                     .tooltip(kit::tooltip("Copy path"))
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            copy.display().to_string(),
-                        ));
+                        bhippi_ui::outside::copy(
+                            cx,
+                            ClipboardItem::new_string(copy.display().to_string()),
+                        );
                     }),
             )
             .child(

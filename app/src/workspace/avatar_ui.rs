@@ -229,12 +229,15 @@ impl Workspace {
     fn upload_avatar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = self.avatar_picker.as_ref() else { return };
         let project_id = picker.project_id.clone();
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Use as icon".into()),
-        });
+        let picked = bhippi_ui::outside::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Use as icon".into()),
+            },
+        );
         let data_dir = self.data_dir.clone();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };

@@ -290,7 +290,7 @@ pub fn check(input: &PickerInput, pick: &Pick) -> Result<(), String> {
         };
     };
     match &pick.effort {
-        Some(effort) if !model.reasoning_efforts.contains(effort) => {
+        Some(effort) if !bhippi_protocol::effort_offered(&model.reasoning_efforts, effort) => {
             Err(format!("{} has no effort \"{effort}\".", model.display_name))
         }
         _ => Ok(()),

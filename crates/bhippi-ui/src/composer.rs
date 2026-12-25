@@ -6,6 +6,7 @@
 //! rendering, so it is unit-tested on its own; the chat view draws it.
 
 use bhippi_protocol::{ModelInfo, PermissionMode};
+use bhippi_protocol::{ULTRACODE, effort_offered, join_effort, split_effort};
 use gpui::SharedString;
 
 /// Whether an agent CLI can be used right now.
@@ -123,8 +124,14 @@ pub fn model_label(model: &ModelInfo) -> String {
     }
 }
 
-/// "high" -> "High".
+/// "high" -> "High", "xhigh" -> "Extra", "high+ultracode" -> "High · Ultracode".
 pub fn effort_label(effort: &str) -> String {
+    if let (Some(level), true) = split_effort(Some(effort)) {
+        return format!("{} · {}", effort_label(level), effort_label(ULTRACODE));
+    }
+    if effort == "xhigh" {
+        return "Extra".into();
+    }
     let mut chars = effort.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -496,13 +503,34 @@ impl PickerState {
     /// The effort column for the highlighted row: `None` (the CLI default)
     /// then each level, or empty when the model has no levels.
     pub fn effort_options(&self) -> Vec<Option<String>> {
-        let Some(model) = self.highlighted_row().and_then(|row| self.model(&row).cloned()) else {
-            return Vec::new();
-        };
-        if model.reasoning_efforts.is_empty() {
+        self.highlighted_row().map(|row| self.efforts_of(&row)).unwrap_or_default()
+    }
+
+    /// The effort choices of a row's model: its default, then each level.
+    pub fn efforts_of(&self, row: &PickerRow) -> Vec<Option<String>> {
+        let mut levels = self.model(row).map(|m| m.reasoning_efforts.clone()).unwrap_or_default();
+        // A switch of its own, not a level.
+        levels.retain(|l| l != ULTRACODE);
+        if levels.is_empty() {
             return Vec::new();
         }
-        std::iter::once(None).chain(model.reasoning_efforts.into_iter().map(Some)).collect()
+        std::iter::once(None).chain(levels.into_iter().map(Some)).collect()
+    }
+
+    /// Whether Ultracode is on for a row's model; `None` when it has none.
+    pub fn ultracode_of(&self, row: &PickerRow) -> Option<bool> {
+        let has = self.model(row)?.reasoning_efforts.iter().any(|l| l == ULTRACODE);
+        has.then(|| split_effort(self.effort_for(row).as_deref()).1)
+    }
+
+    /// The row the effort bar is about: the chat's own model while it is
+    /// listed, so that moving the pointer over other models on the way to
+    /// the bar changes nothing; the highlighted one with the keyboard there.
+    pub fn effort_row(&self) -> Option<(usize, PickerRow)> {
+        let rows = self.rows();
+        let own = rows.iter().position(|row| self.is_current(row));
+        let ix = own.filter(|_| self.focus() != PickerFocus::Effort).unwrap_or(self.highlight);
+        rows.get(ix).map(|row| (ix, row.clone()))
     }
 
     /// The effort that picking `row` would use: the current effort when the
@@ -510,13 +538,15 @@ impl PickerState {
     pub fn effort_for(&self, row: &PickerRow) -> Option<String> {
         let model = self.model(row)?;
         let effort = self.choice.as_ref()?.effort.clone()?;
-        model.reasoning_efforts.contains(&effort).then_some(effort)
+        effort_offered(&model.reasoning_efforts, &effort).then_some(effort)
     }
 
     fn reset_effort_highlight(&mut self) {
         let options = self.effort_options();
         let current = self.highlighted_row().and_then(|row| self.effort_for(&row));
-        self.effort_highlight = options.iter().position(|option| *option == current).unwrap_or(0);
+        let level = split_effort(current.as_deref()).0;
+        self.effort_highlight =
+            options.iter().position(|option| option.as_deref() == level).unwrap_or(0);
     }
 
     fn clamp_highlight(&mut self) {
@@ -566,18 +596,19 @@ impl PickerState {
                 }
             }
             PickerFocus::Effort => {
-                let len = self.effort_options().len() as isize;
-                let ix = self.effort_highlight as isize + delta;
-                if (0..len).contains(&ix) {
-                    self.effort_highlight = ix as usize;
+                // The bar lies under the list: up goes back to it.
+                if delta < 0 {
+                    self.focus = Some(PickerFocus::List);
                 }
             }
         }
     }
 
-    /// Left arrow: effort -> list -> rail. Unhandled while typing a search.
+    /// Left arrow: along the efforts, then list -> rail. Unhandled while
+    /// typing a search.
     pub fn left(&mut self) -> PickerAction {
         match self.focus() {
+            PickerFocus::Effort if self.effort_highlight > 0 => self.effort_highlight -= 1,
             PickerFocus::Effort => self.focus = Some(PickerFocus::List),
             PickerFocus::List if !self.searching() => self.focus = Some(PickerFocus::Rail),
             _ => return PickerAction::Unhandled,
@@ -585,12 +616,20 @@ impl PickerState {
         PickerAction::None
     }
 
-    /// Right arrow: rail -> list -> effort (when the model has levels).
+    /// Right arrow: rail -> list -> the efforts (when the model has levels),
+    /// then along them.
     pub fn right(&mut self) -> PickerAction {
         match self.focus() {
             PickerFocus::Rail => self.focus = Some(PickerFocus::List),
             PickerFocus::List if !self.effort_options().is_empty() => {
                 self.focus = Some(PickerFocus::Effort)
+            }
+            PickerFocus::Effort => {
+                // The Ultracode switch comes after the last level.
+                let row = self.highlighted_row();
+                let switch = row.and_then(|row| self.ultracode_of(&row)).is_some();
+                let last = (self.effort_options().len() + usize::from(switch)).saturating_sub(1);
+                self.effort_highlight = (self.effort_highlight + 1).min(last);
             }
             _ => return PickerAction::Unhandled,
         }
@@ -661,21 +700,20 @@ impl PickerState {
         self.choose(&row, effort)
     }
 
-    /// Picks a row with the effort option `effort_ix` of its effort column.
+    /// Picks a row with the option `effort_ix` of [`Self::efforts_of`], which
+    /// leaves Ultracode as it is; the one after the last turns Ultracode on
+    /// or off and leaves the level.
     pub fn choose_effort(&mut self, ix: usize, effort_ix: usize) -> PickerAction {
         let Some(row) = self.rows().get(ix).cloned().filter(|row| row.enabled) else {
             return PickerAction::None;
         };
-        let Some(effort) = self
-            .model(&row)
-            .map(|model| {
-                std::iter::once(None)
-                    .chain(model.reasoning_efforts.iter().cloned().map(Some))
-                    .collect::<Vec<_>>()
-            })
-            .and_then(|options| options.get(effort_ix).cloned())
-        else {
-            return PickerAction::None;
+        let levels = self.efforts_of(&row);
+        let now = self.effort_for(&row);
+        let (level, on) = split_effort(now.as_deref());
+        let effort = match (levels.get(effort_ix), self.ultracode_of(&row)) {
+            (Some(level), _) => join_effort(level.as_deref(), on),
+            (None, Some(_)) if effort_ix == levels.len() => join_effort(level, !on),
+            _ => return PickerAction::None,
         };
         self.choose(&row, effort)
     }
@@ -909,7 +947,10 @@ mod tests {
         assert_eq!(state.effort_highlight(), 2);
         assert_eq!(state.right(), PickerAction::None);
         assert_eq!(state.focus(), PickerFocus::Effort);
-        state.move_by(1);
+        // Right goes along the bar and stops at its end.
+        state.right();
+        state.right();
+        assert_eq!(state.effort_highlight(), 3);
         assert_eq!(
             state.confirm(),
             PickerAction::Choose {
@@ -921,9 +962,10 @@ mod tests {
         );
         state.open();
         state.right();
-        state.move_by(-2);
-        assert_eq!(state.effort_highlight(), 1);
         state.left();
+        state.left();
+        assert_eq!((state.effort_highlight(), state.focus()), (1, PickerFocus::Effort));
+        state.move_by(-1);
         assert_eq!(state.focus(), PickerFocus::List);
         assert_eq!(
             state.choose_effort(0, 0),
@@ -934,6 +976,52 @@ mod tests {
                 account: None,
             }
         );
+    }
+
+    #[test]
+    fn the_effort_bar_keeps_to_the_chats_own_model() {
+        let mut state = state("claude", Some("opus"), Some("medium"));
+        // The pointer passes Sonnet and Haiku on its way down to the bar.
+        state.hover_row(1);
+        state.hover_row(2);
+        let (ix, row) = state.effort_row().expect("a row");
+        assert_eq!((ix, state.efforts_of(&row).len()), (0, 4));
+        // With the keyboard it is about the row that was left with Right.
+        state.hover_row(1);
+        state.right();
+        assert_eq!(state.effort_row().map(|(ix, _)| ix), Some(1));
+        // Another provider's tab has no model of the chat's.
+        state.select_tab(2);
+        assert_eq!(state.effort_row().map(|(ix, _)| ix), Some(0));
+    }
+
+    #[test]
+    fn ultracode_is_a_switch_beside_the_levels() {
+        let mut state = state("claude", Some("opus"), Some("high"));
+        let mut all = providers();
+        all[0].models[0].reasoning_efforts.push("ultracode".into());
+        state.set_providers(all);
+        state.open();
+        let effort = |state: &PickerState| state.choice().and_then(|c| c.effort.clone());
+        let (ix, row) = state.effort_row().expect("a row");
+        assert_eq!((state.efforts_of(&row).len(), state.ultracode_of(&row)), (4, Some(false)));
+        state.choose_effort(ix, 4);
+        assert_eq!(effort(&state).as_deref(), Some("high+ultracode"));
+        assert_eq!(state.ultracode_of(&row), Some(true));
+        // Another level keeps it on; so does the model's own.
+        state.choose_effort(ix, 1);
+        assert_eq!(effort(&state).as_deref(), Some("low+ultracode"));
+        state.choose_effort(ix, 0);
+        assert_eq!(effort(&state).as_deref(), Some("ultracode"));
+        // With the keyboard: past the last level, Enter switches it off.
+        state.open();
+        (0..9).for_each(|_| drop(state.right()));
+        assert_eq!(state.effort_highlight(), 4);
+        state.confirm();
+        assert_eq!(effort(&state), None);
+        // Sonnet has no such switch.
+        assert_eq!(state.ultracode_of(&state.rows()[1].clone()), None);
+        assert_eq!(state.choose_effort(1, 3), PickerAction::None);
     }
 
     #[test]
@@ -1148,6 +1236,9 @@ mod tests {
     #[test]
     fn labels() {
         assert_eq!(effort_label("medium"), "Medium");
+        assert_eq!(effort_label("xhigh"), "Extra");
+        assert_eq!(effort_label("max+ultracode"), "Max · Ultracode");
+        assert_eq!(effort_label("ultracode"), "Ultracode");
         assert_eq!(mode_label(PermissionMode::FullAuto), "Bypass permissions");
         assert_eq!(mode_label(PermissionMode::Ask), "Manual");
         assert_eq!(mode_label(PermissionMode::AutoEdit), "Accept edits");

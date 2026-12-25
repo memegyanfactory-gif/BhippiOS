@@ -329,7 +329,7 @@ impl TerminalView {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.terminal.selection_text() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            bhippi_ui::outside::copy(cx, ClipboardItem::new_string(text));
         }
     }
 
@@ -347,7 +347,7 @@ impl TerminalView {
     fn copy_or_interrupt(&mut self, _: &CopyOrInterrupt, _: &mut Window, cx: &mut Context<Self>) {
         match self.terminal.selection_text() {
             Some(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                bhippi_ui::outside::copy(cx, ClipboardItem::new_string(text));
                 self.terminal.with_term(|term| term.selection = None);
                 cx.notify();
             }
@@ -468,7 +468,7 @@ impl TerminalView {
         window.focus(&self.focus_handle);
         match self.terminal.selection_text() {
             Some(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                bhippi_ui::outside::copy(cx, ClipboardItem::new_string(text));
                 self.terminal.with_term(|term| term.selection = None);
                 cx.notify();
             }

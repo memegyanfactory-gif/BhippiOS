@@ -40,7 +40,7 @@ struct Object {
     normal: mat4x4<f32>,
     color: vec4<f32>,       // linear RGBA
     material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
-    emissive: vec4<f32>, // rgb glow, w enables the optional ground grid
+    emissive: vec4<f32>, // rgb glow, w over 0 the optional ground grid, below 0 how far the shine runs along V, as on hair
     skin: vec4<u32>,        // x where its bones start in the palette, y its number in the ID picture, zw for glass (screen.wgsl)
     soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
 }
@@ -478,6 +478,21 @@ fn bumped(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, texel: vec3<f32>, strength:
     return normalize((t * m.x - down * m.y) * s * strength + n * max(m.z, 0.001));
 }
 
+// Which way V runs over the surface.
+fn down_uv(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let p1 = dpdx(p); let p2 = dpdy(p);
+    let t1 = dpdx(uv); let t2 = dpdy(uv);
+    let down = cross(p2, n) * t1.y + cross(n, p1) * t2.y;
+    let size = dot(down, down);
+    return select(vec3<f32>(0.0, -1.0, 0.0), down * inverseSqrt(size), size > 1e-24);
+}
+
+// How bright a strand along `t` shines at the half-way direction `h`.
+fn along_strand(t: vec3<f32>, h: vec3<f32>, power: f32) -> f32 {
+    let c = dot(t, h);
+    return pow(sqrt(max(1.0 - c * c, 0.0)), power);
+}
+
 // `falling` in render/probes.rs, for the three colours at once.
 fn falling(mean: vec3<f32>, x: vec3<f32>, y: vec3<f32>, z: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let long = sqrt(x * x + y * y + z * z);
@@ -554,13 +569,17 @@ struct Place {
     soft: vec3<f32>,
     reached: vec3<f32>,     // the occlusion as soft surfaces have it
     on: Facing,
+    strands: f32,           // how far its shine runs along `along`
+    along: vec3<f32>,
 }
 
 fn point_at(in: MeshOut, front: bool) -> Place {
     let object = objects[in.id & OBJECT];
     var s: Place;
     s.n = normalize(in.normal);
-    if !front { s.n = -s.n; }
+    s.strands = max(-object.emissive.w, 0.0);
+    // Hair is lit as one body, whichever side of a card is seen.
+    if !front && s.strands == 0.0 { s.n = -s.n; }
     s.on = Facing(s.n, grain(in.pos.xy) * 2.0 * PI);
     s.v = normalize(frame.camera_pos.xyz - in.world);
     s.base = object.color;
@@ -581,6 +600,7 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     s.glow = object.emissive.rgb * textureSample(emissive_tex, base_sampler, in.uv).rgb;
     s.metallic = object.material.x * mr.b;
     s.rough = clamp(object.material.y * mr.g, 0.04, 1.0);
+    s.along = down_uv(s.n, in.world, in.uv);
     if object.material.w > 0.0 {
         s.n = bumped(s.n, in.world, in.uv, textureSample(normal_tex, base_sampler, in.uv).xyz, object.material.w);
     }
@@ -594,16 +614,31 @@ fn indirect(s: Place, world: vec3<f32>) -> vec3<f32> {
         // Approximate the broad sky reflection with the three sky colours.
         // Rough surfaces see a wider, dimmer reflection. No cloud sampling
         // or extra textures are needed in the object pass.
-        let reflected = reflect(-s.v, s.n);
+        var mirror = s.n;
+        if s.strands > 0.0 {
+            // A round hair mirrors light all round itself.
+            mirror = normalize(mix(s.n, normalize(s.v - s.along * dot(s.along, s.v) + s.n * 0.02), s.strands * 0.7));
+        }
+        let reflected = reflect(-s.v, mirror);
         let radiance = mix(sky_color(reflected), ambient, s.rough * s.rough);
         let f0 = mix(vec3<f32>(0.04), s.albedo, s.metallic);
-        let grazing = pow(1.0 - clamp(dot(s.n, s.v), 0.0, 1.0), 5.0);
+        let grazing = pow(1.0 - clamp(dot(s.n, s.v), select(0.0, 0.45, s.strands > 0.0), 1.0), 5.0);
         let fresnel = f0 + (max(vec3<f32>(1.0 - s.rough), f0) - f0) * grazing;
         let diffuse = s.albedo * ambient * (1.0 - s.metallic) * (1.0 - fresnel);
         let specular = radiance * fresnel * (1.0 - 0.6 * s.rough) * frame.sky_top.w;
         return diffuse * s.reached + specular * s.occlusion;
     }
     return s.albedo * ambient * (1.0 - s.metallic * 0.5) * s.reached;
+}
+
+// What hair shines with in a light: its own colour at the surface, and
+// tinted from inside. Its broad shine stands for `shade`'s.
+fn hair_shine(s: Place, l: vec3<f32>, radiance: vec3<f32>) -> vec3<f32> {
+    let h = normalize(l + s.v);
+    let facing = clamp(dot(s.n, l) * 0.75 + 0.25, 0.0, 1.0);
+    let first = along_strand(normalize(s.along + s.n * 0.08), h, 90.0) * 0.05;
+    let second = along_strand(normalize(s.along - s.n * 0.12), h, 18.0) * 0.4;
+    return (vec3<f32>(first) + s.albedo * second) * radiance * facing * s.strands * s.occlusion;
 }
 
 // The sun and the lamps.
@@ -614,6 +649,7 @@ fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
         let lit = sun_shadow(world, s.n, s.on);
         c += shade(s.n, s.v, l, frame.sun_color.rgb, s.albedo, s.metallic, s.rough) * lit;
         if s.soft.r > 0.0 { c += bleed(s.n, l, frame.sun_color.rgb, s.albedo, s.soft, lit); }
+        if s.strands > 0.0 { c += hair_shine(s, l, frame.sun_color.rgb * lit); }
     }
     for (var i = 0u; i < min(frame.light_count.x, MAX_LIGHTS); i++) {
         let li = frame.lights[i];
@@ -633,6 +669,7 @@ fn direct(s: Place, world: vec3<f32>) -> vec3<f32> {
         }
         c += shade(s.n, s.v, l, li.color.rgb * att * lit, s.albedo, s.metallic, s.rough);
         if s.soft.r > 0.0 && att > 0.0 { c += bleed(s.n, l, li.color.rgb * att, s.albedo, s.soft, lit); }
+        if s.strands > 0.0 && att > 0.0 { c += hair_shine(s, l, li.color.rgb * att * lit); }
     }
     return c;
 }

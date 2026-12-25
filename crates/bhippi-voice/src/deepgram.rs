@@ -12,6 +12,9 @@ const URL: &str = "https://api.deepgram.com/v1/listen";
 const SPEAK_URL: &str = "https://api.deepgram.com/v1/speak";
 /// The rate Aura's WAV comes back at.
 pub const SPEAK_RATE: u32 = 24_000;
+/// How long Deepgram may take to answer the door: someone is waiting for a
+/// voice, and Windows' voice and this PC's recogniser can stand in.
+pub(crate) const CONNECT_WAIT: Duration = Duration::from_millis(2_500);
 /// Aura reads at most this many characters per request.
 const SPEAK_MAX_CHARS: usize = 2000;
 
@@ -25,8 +28,8 @@ pub struct Deepgram {
 impl Deepgram {
     pub fn new(key: String) -> Self {
         let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_global(Some(Duration::from_secs(12)))
+            .timeout_connect(Some(CONNECT_WAIT))
             .user_agent("BhippiOS/0.1")
             .build()
             .into();
@@ -73,12 +76,16 @@ pub fn speak_request(voice: &str, text: &str) -> (String, serde_json::Value) {
 
 /// Reads `text` with the Aura voice `voice`: a WAV in memory.
 pub fn speak(key: &str, voice: &str, text: &str) -> Result<Vec<u8>, VoiceError> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .user_agent("BhippiOS/0.1")
-        .build()
-        .into();
+    // Kept, so a reply's next sentence goes over the open connection.
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(10)))
+            .timeout_connect(Some(CONNECT_WAIT))
+            .user_agent("BhippiOS/0.1")
+            .build()
+            .into()
+    });
     let (url, body) = speak_request(voice, text);
     let mut response = agent
         .post(&url)

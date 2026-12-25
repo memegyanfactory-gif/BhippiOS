@@ -549,7 +549,7 @@ impl Shell {
                         )
                         .child(icon_button("signin-copy", Icon::File, "Copy link").on_click(
                             cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                                bhippi_ui::outside::copy(cx, ClipboardItem::new_string(copy.clone()));
                                 this.settings.notice = Some((
                                     Section::Providers,
                                     "Sign-in link copied. Paste it into a private window.".into(),

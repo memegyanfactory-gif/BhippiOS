@@ -517,7 +517,7 @@ impl Workspace {
         let extras = self.extras.get(agent_id).cloned().unwrap_or_default();
         if !installed {
             if let Some(source) = cli_source(agent_id) {
-                cx.open_url(source.install_page);
+                bhippi_ui::outside::open_url(cx, source.install_page);
             }
             return false;
         }

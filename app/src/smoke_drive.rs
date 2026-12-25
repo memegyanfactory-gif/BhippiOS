@@ -10,7 +10,8 @@
 //! - `key ctrl-z` (several split by spaces), `down x`, `up x`;
 //! - `state name` prints `SMOKE_STATE name {json}`: the tool, the selection
 //!   with its place, the content browser and the model editor;
-//! - `shot file.png` saves a picture of the window (Windows only).
+//! - `shot file.png` saves a picture of the window, and of the app's other
+//!   windows as `file-2.png` on (Windows only).
 
 use std::time::{Duration, Instant};
 
@@ -227,7 +228,19 @@ impl Hands {
                     .window
                     .update(cx, |_, window, _| crate::browser::window_hwnd(window))
                     .map_err(|e| e.to_string())?;
-                shot(hwnd, std::path::Path::new(file))?;
+                let file = std::path::Path::new(file);
+                shot(hwnd, file)?;
+                // The app's other windows (the Orchestrator's) as `file-2.png` on.
+                let others = cx.update(|cx| cx.windows()).unwrap_or_default();
+                let others =
+                    others.into_iter().filter(|w| w.window_id() != self.window.window_id());
+                for (i, w) in others.enumerate() {
+                    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+                    let name = file.with_file_name(format!("{stem}-{}.png", i + 2));
+                    if let Ok(h) = cx.update_window(w, |_, w, _| crate::browser::window_hwnd(w)) {
+                        let _ = shot(h, &name);
+                    }
+                }
             }
         }
         Ok(())
@@ -329,7 +342,7 @@ fn post(_: isize, _: f32, _: &PlatformInput) -> Result<(), String> {
 
 /// The window's own picture, also when others lie over it.
 #[cfg(windows)]
-fn shot(hwnd: isize, file: &std::path::Path) -> Result<(), String> {
+pub fn picture(hwnd: isize) -> Result<(u32, u32, Vec<u8>), String> {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
@@ -386,12 +399,17 @@ fn shot(hwnd: isize, file: &std::path::Path) -> Result<(), String> {
         p.swap(0, 2);
         p[3] = 255;
     }
-    image::save_buffer(file, &bytes, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())
+    Ok((w, h, bytes))
 }
 
 #[cfg(not(windows))]
-fn shot(_: isize, _: &std::path::Path) -> Result<(), String> {
+pub fn picture(_: isize) -> Result<(u32, u32, Vec<u8>), String> {
     Err("pictures of the window are only taken on Windows".into())
+}
+
+pub fn shot(hwnd: isize, file: &std::path::Path) -> Result<(), String> {
+    let (w, h, bytes) = picture(hwnd)?;
+    image::save_buffer(file, &bytes, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -3,18 +3,23 @@
 //! speaks (follows Bhippi's voice), with live captions of what you are
 //! saying and of the sentence being read. The voice service does the
 //! listening, endpointing and speaking (see `bhippi_voice::conversation`);
-//! this keeps the state it reports and streams each reply back to it so it
-//! can be spoken sentence by sentence.
+//! this keeps the state it reports and follows the Orchestrator's whole
+//! answer: every message it writes until it is done working (see
+//! [`Turn::follow`]), sentence by sentence as it is written, with a word in
+//! between when it takes long, needs the user, or fails. The card shows the
+//! same words at once, and what the agent is doing right now.
 //!
-//! Only a reply's gist is spoken: its `<say>` line, a short plain reply as
-//! it is, or a gist the Orchestrator's own agent makes of a long one (see
-//! `bhippi_protocol::spoken`). The full reply stays in the chat.
+//! Of each message only the gist is spoken: its `<say>` line, or its plain
+//! sentences until it turns into details (see
+//! `bhippi_protocol::spoken::SpokenStream`). The full reply stays in the chat.
 
 use std::time::{Duration, Instant};
 
-use bhippi_protocol::spoken::{self, SpokenPlan};
-
+use bhippi_protocol::ChatStatus;
+use bhippi_protocol::spoken::SpokenStream;
+use bhippi_ui::chat_view::turns::{LiveKind, live_status};
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::transcript::TranscriptItem;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgba};
 
@@ -51,17 +56,16 @@ pub struct Talk {
     pub interim: String,
     /// What Bhippi is saying now (a reply sentence or a chime-in).
     pub said: Option<String>,
+    /// The end of the last answer: stays on the card until you speak.
+    pub last: Option<String>,
     /// Bhippi's voice level, 0–1, eased for the orb.
     pub speaker_level: f32,
     /// Your voice level, 0–1, eased for the orb.
     pub mic_level: f32,
-    /// Assistant messages in the run before the turn was sent: the reply
-    /// is the first one after them.
-    pub reply_after: usize,
-    /// What was last handed to the voice service: message id, length, done.
-    pub streamed: Option<(String, usize, bool)>,
-    /// The reply whose spoken line was handed over (or is being made).
-    pub voiced: Option<String>,
+    /// The answer to the last spoken turn, while it is followed.
+    pub turn: Option<Turn>,
+    /// What the agent is doing right now ("Reading the chats · 6 s").
+    pub doing: String,
     /// When the orb started moving (its animations run from here).
     pub since: Option<Instant>,
     /// When the conversation ended (the card says so briefly, as the
@@ -99,7 +103,7 @@ impl Talk {
                 self.ended = None;
                 self.heard.clear();
                 self.interim.clear();
-                self.said = None;
+                self.last = self.said.take().or(self.last.take());
                 self.speaker_level = 0.;
             }
             VoiceUpdate::Heard { text, interim } => {
@@ -110,11 +114,20 @@ impl Talk {
                 self.heard = text.clone();
                 self.interim.clear();
                 self.phase = TalkPhase::Thinking;
-                self.streamed = None;
-                self.voiced = None;
+                self.said = None;
+                self.last = None;
+                self.doing.clear();
                 return true;
             }
-            VoiceUpdate::Thinking => self.phase = TalkPhase::Thinking,
+            VoiceUpdate::Thinking => {
+                // A noise had stopped the reply: it goes on.
+                if self.phase == TalkPhase::Listening
+                    && let Some(turn) = &mut self.turn
+                {
+                    turn.closed = false;
+                }
+                self.phase = TalkPhase::Thinking;
+            }
             VoiceUpdate::BargeIn => {
                 self.phase = TalkPhase::Listening;
                 self.said = None;
@@ -143,44 +156,12 @@ impl Talk {
         false
     }
 
-    /// The reply to stream to the voice service now, if it changed: the
-    /// first assistant message after `reply_after` (id, text, done).
-    pub fn reply_update<'a>(
-        &mut self,
-        mut replies: impl Iterator<Item = (&'a str, &'a str, bool)>,
-    ) -> Option<(String, String, bool)> {
-        if !matches!(self.phase, TalkPhase::Thinking | TalkPhase::Speaking) {
-            return None;
-        }
-        let (id, text, done) = replies.nth(self.reply_after)?;
-        let now = (id.to_string(), text.len(), done);
-        if self.streamed.as_ref() == Some(&now) {
-            return None;
-        }
-        self.streamed = Some(now);
-        Some((id.to_string(), text.to_string(), done))
-    }
-
-    /// What to hand the voice service for this state of the reply: its
-    /// spoken line once it is known, or that a gist must be made first.
-    /// Each reply is voiced once; `None` while more of it is needed.
-    pub fn voice_line(&mut self, id: &str, text: &str, done: bool) -> Option<SpokenPlan> {
-        if self.voiced.as_deref() == Some(id) {
-            return None;
-        }
-        match spoken::spoken_plan(text, done) {
-            SpokenPlan::Wait => None,
-            plan => {
-                self.voiced = Some(id.to_string());
-                Some(plan)
-            }
-        }
-    }
-
     /// The caption line: what Bhippi says while it speaks, else your words.
     pub fn caption(&self) -> (String, String, bool) {
         match (&self.said, self.phase) {
-            (Some(said), TalkPhase::Speaking) => (said.clone(), String::new(), true),
+            (Some(said), TalkPhase::Speaking | TalkPhase::Thinking) => {
+                (said.clone(), String::new(), true)
+            }
             (Some(said), _) if self.heard.is_empty() && self.interim.is_empty() => {
                 (said.clone(), String::new(), true)
             }
@@ -188,116 +169,252 @@ impl Talk {
         }
     }
 
-    /// The line under the caption.
-    pub fn status(&self) -> &'static str {
+    /// The line above the caption.
+    pub fn status(&self) -> SharedString {
         match self.phase {
-            TalkPhase::Off => "",
+            TalkPhase::Off => "".into(),
             TalkPhase::Listening if self.heard.is_empty() && self.interim.is_empty() => {
-                "Listening \u{b7} speak whenever you're ready"
+                "Listening \u{b7} speak whenever you're ready".into()
             }
-            TalkPhase::Listening => "Listening \u{b7} pause when you're done",
-            TalkPhase::Thinking => "Got it \u{b7} thinking\u{2026}",
-            TalkPhase::Speaking => "Speaking \u{b7} talk to interrupt",
+            TalkPhase::Listening => "Listening \u{b7} pause when you're done".into(),
+            TalkPhase::Thinking if self.doing.is_empty() => "Got it".into(),
+            TalkPhase::Thinking => self.doing.clone().into(),
+            TalkPhase::Speaking => "Speaking \u{b7} talk to interrupt".into(),
         }
     }
 }
 
-/// How long a spoken gist may take before the plain fallback is said.
-const GIST_WAIT: Duration = Duration::from_secs(12);
+/// Nothing said yet after this long: a word that the turn was heard.
+const FIRST_WORD: Duration = Duration::from_secs(4);
+/// Silence while the agent works on for this long gets a word too.
+const STILL_WORKING: Duration = Duration::from_secs(40);
+/// How long the run must have been settled before the answer is complete
+/// (its last words may still be on their way to the view).
+const SETTLED: Duration = Duration::from_millis(400);
+/// A settled run without the user's words by then never got them.
+const NEVER_SENT: Duration = Duration::from_secs(5);
 
-/// Where a gist goes once made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum GistTo {
-    /// The conversation's reply (the next turn opens after it).
-    Reply,
-    /// "Speak replies" outside a conversation.
-    Speak,
+pub const ONE_MOMENT: &str = "One moment.";
+pub const STILL_ON_IT: &str = "Still working on it.";
+pub const NEEDS_YOU: &str = "I need your answer on the screen.";
+pub const WENT_WRONG: &str = "Something went wrong. The chat says why.";
+pub const NOT_SENT: &str = "That didn't reach the agent. Please say it again.";
+pub const NO_WORDS: &str = "That's done.";
+
+/// What to do about the answer now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Voiced {
+    Say(String),
+    /// The answer is complete: the user's turn (`asked`: it ended with a question).
+    Done {
+        asked: bool,
+    },
 }
 
-/// Assistant messages of a transcript: id, text, done.
-fn replies(items: &[TranscriptItem]) -> impl Iterator<Item = (&str, &str, bool)> {
-    items.iter().filter_map(|item| match item {
-        TranscriptItem::Assistant(m) => Some((m.message_id.as_str(), m.text.as_str(), m.done)),
+/// One spoken turn's answer, followed until the agent is done working.
+#[derive(Debug, Clone)]
+pub struct Turn {
+    sent: Instant,
+    /// The run's newest user message before this turn.
+    before: Option<String>,
+    /// Each message of the answer, as far as it has been said.
+    messages: Vec<(String, SpokenStream)>,
+    /// When something was last said.
+    last_word: Option<Instant>,
+    settled: Option<Instant>,
+    asked_user: bool,
+    closed: bool,
+}
+
+/// The newest user message's place and id.
+fn newest_user(items: &[TranscriptItem]) -> Option<(usize, &str)> {
+    items.iter().enumerate().rev().find_map(|(at, item)| match item {
+        TranscriptItem::User(m) => Some((at, m.message_id.as_str())),
         _ => None,
     })
 }
 
-impl Shell {
-    /// The run's assistant messages so far (where the next reply starts).
-    pub(super) fn assistant_count(&self, cx: &Context<Self>) -> usize {
-        self.orchestrator
-            .view
-            .as_ref()
-            .map_or(0, |v| replies(v.read(cx).transcript().items()).count())
+impl Turn {
+    pub fn new(items: &[TranscriptItem], now: Instant) -> Self {
+        Self {
+            sent: now,
+            before: newest_user(items).map(|(_, id)| id.to_string()),
+            messages: Vec::new(),
+            last_word: None,
+            settled: None,
+            asked_user: false,
+            closed: false,
+        }
     }
 
-    /// Hands the spoken line of the reply to the last spoken turn to the
-    /// voice service once it is known (its `<say>` line as soon as that is
-    /// written; a short plain reply once done; else a gist, made first).
-    pub(super) fn stream_reply_to_voice(&mut self, cx: &mut Context<Self>) {
-        let Some(view) = &self.orchestrator.view else { return };
-        if self.voice.service.is_none() {
+    /// What to say now, given the run's transcript and state: each new
+    /// sentence of every message, a word when it takes long or needs the
+    /// user, and once the agent is done, that the turn is over.
+    pub fn follow(
+        &mut self,
+        items: &[TranscriptItem],
+        status: ChatStatus,
+        now: Instant,
+    ) -> Vec<Voiced> {
+        let mut out = Vec::new();
+        if self.closed {
+            return out;
+        }
+        let since = |t: Instant| now.saturating_duration_since(t);
+        let settled = matches!(status, ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error);
+        if settled {
+            self.settled.get_or_insert(now);
+        } else {
+            self.settled = None;
+        }
+        let over = self.settled.is_some_and(|t| since(t) >= SETTLED);
+        let sent = newest_user(items).filter(|(_, id)| self.before.as_deref() != Some(*id));
+        let mut newest = "";
+        if let Some((at, _)) = sent {
+            for item in &items[at..] {
+                let TranscriptItem::Assistant(m) = item else { continue };
+                newest = &m.text;
+                let known = self.messages.iter().position(|(id, _)| *id == m.message_id);
+                let i = known.unwrap_or_else(|| {
+                    self.messages.push((m.message_id.clone(), SpokenStream::default()));
+                    self.messages.len() - 1
+                });
+                let lines = self.messages[i].1.push(&m.text, m.done || over);
+                out.extend(lines.into_iter().map(Voiced::Say));
+            }
+        }
+        if !out.is_empty() {
+            self.last_word = Some(now);
+        }
+        if over {
+            let failed = status == ChatStatus::Error;
+            let end = match sent {
+                None if failed => Some(WENT_WRONG),
+                None if since(self.sent) < NEVER_SENT => return out,
+                None => Some(NOT_SENT),
+                Some(_) if failed => Some(WENT_WRONG),
+                Some(_) if self.messages.is_empty() => Some(NO_WORDS),
+                Some(_) => None,
+            };
+            out.extend(end.map(|line| Voiced::Say(line.into())));
+            self.closed = true;
+            out.push(Voiced::Done { asked: bhippi_voice::conversation::asks_question(newest) });
+            return out;
+        }
+        let word = if status == ChatStatus::Waiting {
+            (!std::mem::replace(&mut self.asked_user, true)).then_some(NEEDS_YOU)
+        } else {
+            self.asked_user = false;
+            match self.last_word {
+                None if since(self.sent) >= FIRST_WORD => Some(ONE_MOMENT),
+                Some(t) if since(t) >= STILL_WORKING => Some(STILL_ON_IT),
+                _ => None,
+            }
+        };
+        if let Some(word) = word {
+            self.last_word = Some(now);
+            out.push(Voiced::Say(word.into()));
+        }
+        out
+    }
+}
+
+/// How often the answer to a spoken turn is looked at.
+const FOLLOW_EVERY: Duration = Duration::from_millis(80);
+
+impl Shell {
+    /// The user's spoken words go to the run, and its answer is followed
+    /// until the conversation ends (whether or not anything is drawn).
+    pub(super) fn send_spoken(&mut self, text: &str, cx: &mut Context<Self>) {
+        let turn = match &self.orchestrator.view {
+            Some(view) => Turn::new(view.read(cx).transcript().items(), Instant::now()),
+            None => Turn::new(&[], Instant::now()),
+        };
+        self.orchestrator.talk.turn = Some(turn);
+        if !self.send_to_orchestrator(text, cx) {
+            // The notice says why; nothing will answer.
+            self.orchestrator.talk.turn = None;
+            self.voice_turn(vec![Voiced::Say(NOT_SENT.into()), Voiced::Done { asked: false }]);
             return;
         }
-        let update = {
-            let items = view.read(cx).transcript().items();
-            self.orchestrator.talk.reply_update(replies(items))
-        };
-        let Some((id, text, done)) = update else { return };
-        match self.orchestrator.talk.voice_line(&id, &text, done) {
-            Some(SpokenPlan::Say(line)) => {
-                if let Some(service) = &self.voice.service {
-                    service.reply(&id, &line, true);
+        self.orchestrator.talk_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FOLLOW_EVERY).await;
+                let going = this.update(cx, |this, cx| {
+                    this.follow_answer(cx);
+                    this.orchestrator.talk.active()
+                });
+                if !going.unwrap_or(false) {
+                    break;
                 }
             }
-            Some(SpokenPlan::Gist) => self.make_gist(id, text, GistTo::Reply, cx),
-            Some(SpokenPlan::Wait) | None => {}
-        }
+        }));
     }
 
-    /// Asks the Orchestrator's own agent (its provider, model and account)
-    /// for the spoken gist of a long reply, then hands it on. If it takes
-    /// longer than [`GIST_WAIT`] or fails, the reply's first sentence and
-    /// "I've put the details in the chat" are said instead.
-    pub(super) fn make_gist(
-        &mut self,
-        id: String,
-        text: String,
-        to: GistTo,
-        cx: &mut Context<Self>,
-    ) {
-        let fallback = spoken::fallback_gist(&text);
-        self.orchestrator.gist_pending = Some(id.clone());
-        let answer = self.orchestrator.chat_id.clone().map(|chat| {
-            self.workspace.read(cx).hub().ask_chat_agent(&chat, &spoken::gist_prompt(&text))
-        });
-        let (late_id, late_line) = (id.clone(), fallback.clone());
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(GIST_WAIT).await;
-            this.update(cx, |this, _| this.deliver_gist(&late_id, &late_line, to)).ok();
-        })
-        .detach();
-        cx.spawn(async move |this, cx| {
-            let asked = match answer {
-                Some(answer) => answer.recv().await.ok().and_then(Result::ok),
-                None => None,
-            };
-            let line = asked.and_then(|a| spoken::clean_gist_answer(&a)).unwrap_or(fallback);
-            this.update(cx, |this, _| this.deliver_gist(&id, &line, to)).ok();
-        })
-        .detach();
-    }
-
-    /// Says a gist made for reply `id`, unless one was said already.
-    fn deliver_gist(&mut self, id: &str, line: &str, to: GistTo) {
-        if self.orchestrator.gist_pending.as_deref() != Some(id) {
+    /// Looks at the answer to the last spoken turn: new sentences are said
+    /// and shown, and the card tells what the agent is doing.
+    fn follow_answer(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.orchestrator.talk.phase, TalkPhase::Thinking | TalkPhase::Speaking) {
             return;
         }
-        self.orchestrator.gist_pending = None;
-        let Some(service) = &self.voice.service else { return };
-        match to {
-            GistTo::Reply => service.reply(id, line, true),
-            GistTo::Speak => service.speak(line),
+        let Some(chat_id) = self.orchestrator.chat_id.clone() else { return };
+        let Some(view) = self.orchestrator.view.clone() else { return };
+        let workspace = self.workspace.read(cx);
+        let Ok(chat) = workspace.hub().chat(&chat_id) else { return };
+        let agent = workspace.agent_name(&chat.agent_id);
+        let transcript = view.read(cx).transcript();
+        let settled =
+            |s: ChatStatus| matches!(s, ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error);
+        // Over only when both the run and what the view shows of it are.
+        let status = match (chat.status, transcript.status()) {
+            (stored, shown) if settled(stored) && !settled(shown) => shown,
+            (stored, _) => stored,
+        };
+        let live = live_status(transcript.items(), status);
+        let now = Instant::now();
+        let talk = &mut self.orchestrator.talk;
+        let Some(turn) = &mut talk.turn else { return };
+        let voiced = turn.follow(transcript.items(), status, now);
+        let what = match live {
+            Some(live) if live.kind == LiveKind::Thinking => format!("{agent} is thinking"),
+            Some(live) => live.text.clone(),
+            None => format!("Sent to {agent}"),
+        };
+        let seconds = now.saturating_duration_since(turn.sent).as_secs();
+        let doing = if seconds == 0 { what } else { format!("{what} \u{b7} {seconds} s") };
+        let changed = doing != talk.doing || !voiced.is_empty();
+        talk.doing = doing;
+        self.voice_turn(voiced);
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Hands lines of the answer to the voice service. The card shows the
+    /// first one at once; the voice brings the others as it says them.
+    fn voice_turn(&mut self, voiced: Vec<Voiced>) {
+        let speaks = self.voice.settings.speak_replies;
+        for step in voiced {
+            match step {
+                Voiced::Say(line) => {
+                    let talk = &mut self.orchestrator.talk;
+                    if talk.phase == TalkPhase::Thinking && (talk.said.is_none() || !speaks) {
+                        talk.said = Some(line.clone());
+                    }
+                    if let Some(service) = &self.voice.service {
+                        service.turn_say(&line);
+                    } else if crate::smoke::showing("voice-turn") {
+                        println!("SMOKE_SAID {line}");
+                    }
+                }
+                Voiced::Done { asked } => match &self.voice.service {
+                    Some(service) => service.turn_done(asked),
+                    // The smoke run's voice: the user's turn at once.
+                    None => {
+                        self.orchestrator.talk.apply(&VoiceUpdate::Listening);
+                    }
+                },
+            }
         }
     }
 
@@ -312,7 +429,10 @@ impl Shell {
                 talk.interim = "and open it in the editor".into();
                 talk.mic_level = 0.6;
             }
-            TalkPhase::Thinking => talk.heard = "What's on my plate today?".into(),
+            TalkPhase::Thinking => {
+                talk.heard = "What's on my plate today?".into();
+                talk.doing = "Claude is thinking \u{b7} 3 s".into();
+            }
             TalkPhase::Speaking => {
                 talk.heard = "What's on my plate today?".into();
                 talk.said =
@@ -375,11 +495,17 @@ impl Shell {
             return talk.just_ended().then(|| self.render_ended_card());
         }
         let (words, interim, bhippi) = talk.caption();
-        let caption = if words.is_empty() && interim.is_empty() {
-            div().text_color(rgba(0xf5f5f766)).child("\u{2026}")
+        let quiet = words.is_empty() && interim.is_empty();
+        let last = talk.last.clone().filter(|_| quiet);
+        let who = if bhippi || last.is_some() { "Bhippi" } else { "You" };
+        let caption = if quiet {
+            div()
+                .line_clamp(3)
+                .text_color(rgba(if last.is_some() { 0xf5f5f7b3 } else { 0xf5f5f766 }))
+                .child(last.unwrap_or_else(|| "\u{2026}".into()))
         } else {
             div()
-                .line_clamp(2)
+                .line_clamp(3)
                 .text_color(if bhippi { rgba(0xf5f5f7ff) } else { rgba(0xf5f5f7e6) })
                 .child(words)
                 .when(!interim.is_empty(), |d| {
@@ -388,13 +514,22 @@ impl Shell {
                     )
                 })
         };
+        // Under Bhippi's words, what was asked stays in sight.
+        let asked = (bhippi && !talk.heard.is_empty()).then(|| {
+            div()
+                .ellipsis()
+                .text_size(px(12.))
+                .text_color(rgba(0xf5f5f780))
+                .child(SharedString::from(format!("You: {}", talk.heard)))
+        });
         let card = div()
             .id("voice-card")
             .flex()
             .items_center()
             .gap_3()
             .w(px(PANEL_WIDTH - 16.))
-            .h(px(VOICE_CARD_HEIGHT))
+            .min_h(px(VOICE_CARD_HEIGHT))
+            .py(px(12.))
             .px_3()
             .rounded(px(16.))
             .bg(rgba(CARD_BG))
@@ -416,11 +551,12 @@ impl Shell {
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgba(0xf5f5f78c))
-                            .child(SharedString::from(if bhippi { "Bhippi" } else { "You" }))
+                            .child(SharedString::from(who))
                             .child(div().size(px(3.)).rounded_full().bg(rgba(0xf5f5f74d)))
-                            .child(talk.status()),
+                            .child(div().min_w_0().ellipsis().child(talk.status())),
                     )
-                    .child(div().text_size(px(14.)).child(caption)),
+                    .child(div().text_size(px(14.)).child(caption))
+                    .children(asked),
             )
             .child(
                 div()
@@ -542,6 +678,14 @@ mod tests {
         // Talking over it: listening again at once.
         talk.apply(&VoiceUpdate::BargeIn);
         assert_eq!((talk.phase, talk.said.clone()), (TalkPhase::Listening, None));
+        // An answer read to its end stays on the card until the next words.
+        talk.apply(&VoiceUpdate::Sentence(None));
+        talk.apply(&VoiceUpdate::Final("And now?".into()));
+        talk.apply(&VoiceUpdate::Sentence(Some("All done.".into())));
+        talk.apply(&VoiceUpdate::Listening);
+        assert_eq!((talk.said.clone(), talk.last.as_deref()), (None, Some("All done.")));
+        talk.apply(&VoiceUpdate::Final("Thanks.".into()));
+        assert_eq!(talk.last, None);
         talk.apply(&VoiceUpdate::Ended("I'll be here.".into()));
         assert!(!talk.active());
         // The card says it ended for a moment (with the "ended" sound).
@@ -559,48 +703,104 @@ mod tests {
         assert_eq!(talk.status(), "Listening \u{b7} speak whenever you're ready");
     }
 
+    /// The run's transcript from (kind, id, text); an "open" reply is
+    /// still being written.
+    fn items(messages: &[(&str, &str, &str)]) -> Vec<TranscriptItem> {
+        use bhippi_protocol::AgentEvent;
+        let events: Vec<AgentEvent> = messages
+            .iter()
+            .map(|(kind, id, text)| match *kind {
+                "user" => AgentEvent::UserMessage {
+                    message_id: (*id).into(),
+                    text: (*text).into(),
+                    files: Vec::new(),
+                },
+                "open" => {
+                    AgentEvent::MessageDelta { message_id: (*id).into(), text: (*text).into() }
+                }
+                _ => AgentEvent::MessageDone { message_id: (*id).into(), text: (*text).into() },
+            })
+            .collect();
+        bhippi_ui::transcript::Transcript::from_events(&events).items().to_vec()
+    }
+
+    fn say(line: &str) -> Voiced {
+        Voiced::Say(line.into())
+    }
+
+    const OLD: [(&str, &str, &str); 2] = [("user", "u1", "Hi"), ("done", "a1", "Hello there.")];
+
     #[test]
-    fn only_the_spoken_line_is_voiced_once() {
-        let mut talk = Talk { phase: TalkPhase::Thinking, ..Talk::default() };
-        assert_eq!(talk.voice_line("m1", "<say>Done, all", false), None, "still being written");
-        let reply = "<say>Done, all three pass.</say>\n\n```\ncargo test\n```";
-        assert_eq!(
-            talk.voice_line("m1", reply, false),
-            Some(SpokenPlan::Say("Done, all three pass.".into()))
+    fn every_message_of_the_answer_is_spoken_not_only_the_first() {
+        use ChatStatus::{Done, Running};
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut turn = Turn::new(&items(&OLD), start);
+        assert!(
+            turn.follow(&items(&OLD), Running, at(10)).is_empty(),
+            "the old answer is not ours"
         );
-        assert_eq!(talk.voice_line("m1", reply, true), None, "said once");
-        // A new turn: the next reply is voiced again.
-        talk.apply(&VoiceUpdate::Final("And the docs?".into()));
-        let long = "The docs build. ".repeat(20);
-        assert_eq!(talk.voice_line("m2", &long, false), None);
-        assert_eq!(talk.voice_line("m2", &long, true), Some(SpokenPlan::Gist));
-        assert_eq!(talk.voice_line("m2", &long, true), None);
-        // A short plain reply is read as it is.
+        // A word before it looks something up: spoken, and the turn goes on.
+        let mut run = OLD.to_vec();
+        run.extend([
+            ("user", "u2", "What are we doing?"),
+            ("done", "a2", "Checking the chats now."),
+        ]);
+        assert_eq!(turn.follow(&items(&run), Running, at(900)), [say("Checking the chats now.")]);
+        assert!(turn.follow(&items(&run), Running, at(1_000)).is_empty());
+        // The real answer, as it is written.
+        run.push(("open", "a3", "<say>Two chats are busy. One"));
+        assert_eq!(turn.follow(&items(&run), Running, at(3_000)), [say("Two chats are busy.")]);
+        let last = run.len() - 1;
+        run[last] = ("done", "a3", "<say>Two chats are busy. One needs you?</say>\n\n- a\n- b");
+        assert_eq!(turn.follow(&items(&run), Done, at(4_000)), [say("One needs you?")]);
         assert_eq!(
-            talk.voice_line("m3", "Sure, opening it.", true),
-            Some(SpokenPlan::Say("Sure, opening it.".into()))
+            turn.follow(&items(&run), Done, at(4_500)),
+            [Voiced::Done { asked: false }],
+            "only now is it the user's turn"
         );
+        assert!(turn.follow(&items(&run), Done, at(9_000)).is_empty());
     }
 
     #[test]
-    fn only_the_reply_after_the_turn_is_streamed_and_only_when_it_changes() {
-        let mut talk = Talk { phase: TalkPhase::Thinking, reply_after: 1, ..Talk::default() };
-        let old = ("m1", "Earlier reply.", true);
-        assert_eq!(talk.reply_update([old].into_iter()), None, "nothing new yet");
-        let partial = ("m2", "Sure. I'll", false);
-        assert_eq!(
-            talk.reply_update([old, partial].into_iter()),
-            Some(("m2".into(), "Sure. I'll".into(), false))
-        );
-        assert_eq!(talk.reply_update([old, partial].into_iter()), None, "unchanged");
-        let done = ("m2", "Sure. I'll open it.", true);
-        assert_eq!(
-            talk.reply_update([old, done].into_iter()),
-            Some(("m2".into(), "Sure. I'll open it.".into(), true))
-        );
-        // Listening: nothing is streamed.
-        talk.phase = TalkPhase::Listening;
-        talk.streamed = None;
-        assert_eq!(talk.reply_update([old, done].into_iter()), None);
+    fn it_is_never_silent_for_long() {
+        use ChatStatus::{Done, Error, Idle, Running, Waiting};
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut run = OLD.to_vec();
+        run.push(("user", "u2", "Fix it"));
+        let mut turn = Turn::new(&items(&OLD), start);
+        assert!(turn.follow(&items(&run), Running, at(2)).is_empty());
+        assert_eq!(turn.follow(&items(&run), Running, at(4)), [say(ONE_MOMENT)]);
+        assert!(turn.follow(&items(&run), Running, at(20)).is_empty());
+        assert_eq!(turn.follow(&items(&run), Running, at(45)), [say(STILL_ON_IT)]);
+        assert_eq!(turn.follow(&items(&run), Waiting, at(50)), [say(NEEDS_YOU)]);
+        assert!(turn.follow(&items(&run), Waiting, at(200)).is_empty(), "asked once");
+        // Done without a word, or with an error: said, and the mic opens.
+        let ended = |turn: &Turn, run: &[(&str, &str, &str)], status| {
+            let mut turn = turn.clone();
+            turn.follow(&items(run), status, at(201));
+            turn.follow(&items(run), status, at(202))
+        };
+        let done = Voiced::Done { asked: false };
+        assert_eq!(ended(&turn, &run, Done), [say(NO_WORDS), done.clone()]);
+        assert_eq!(ended(&turn, &run, Error), [say(WENT_WRONG), done.clone()]);
+        // The words never reached the run.
+        assert_eq!(ended(&turn, &OLD, Idle), [say(NOT_SENT), done]);
+    }
+
+    #[test]
+    fn a_noise_over_the_reply_lets_it_go_on() {
+        let mut talk = Talk::default();
+        talk.apply(&VoiceUpdate::Listening);
+        talk.apply(&VoiceUpdate::Final("Fix it.".into()));
+        let mut turn = Turn::new(&[], Instant::now());
+        turn.closed = true;
+        talk.turn = Some(turn);
+        talk.apply(&VoiceUpdate::BargeIn);
+        talk.apply(&VoiceUpdate::Listening);
+        talk.apply(&VoiceUpdate::Thinking);
+        assert_eq!(talk.phase, TalkPhase::Thinking);
+        assert!(talk.turn.is_some_and(|t| !t.closed), "the turn is handed back when it is over");
     }
 }

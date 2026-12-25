@@ -36,6 +36,8 @@ pub struct GlbAsset {
     /// The colour's alpha cuts it out, as with leaves and hair; seen from
     /// both sides.
     pub cut_out: bool,
+    /// How far its shine runs along V, as on hair, 0–1.
+    pub strands: f32,
 }
 
 /// The binary part, with its views.
@@ -213,12 +215,29 @@ pub fn write_bound(asset: &GlbAsset, skin: &Binding) -> Result<Vec<u8>, String> 
         root["images"] = json!(images);
     }
     let most = asset.soft.iter().fold(0.0f32, |m, v| m.max(*v));
+    let mut extensions = serde_json::Map::new();
     if most > 0.0 {
-        material["extensions"] = json!({ "KHR_materials_diffuse_transmission": {
-            "diffuseTransmissionFactor": most,
-            "diffuseTransmissionColorFactor": asset.soft.map(|v| v / most),
-        } });
-        root["extensionsUsed"] = json!(["KHR_materials_diffuse_transmission"]);
+        extensions.insert(
+            "KHR_materials_diffuse_transmission".into(),
+            json!({
+                "diffuseTransmissionFactor": most,
+                "diffuseTransmissionColorFactor": asset.soft.map(|v| v / most),
+            }),
+        );
+    }
+    if asset.strands > 0.0 {
+        // A quarter turn from U: along V.
+        extensions.insert(
+            "KHR_materials_anisotropy".into(),
+            json!({
+                "anisotropyStrength": asset.strands,
+                "anisotropyRotation": std::f32::consts::FRAC_PI_2,
+            }),
+        );
+    }
+    if !extensions.is_empty() {
+        root["extensionsUsed"] = extensions.keys().cloned().collect();
+        material["extensions"] = extensions.into();
     }
     if asset.cut_out {
         material["alphaMode"] = json!("MASK");
@@ -606,7 +625,7 @@ mod tests {
     #[test]
     fn soft_light_and_cut_outs_read_back() {
         let plain = square();
-        let soft = GlbAsset { soft: [0.45, 0.17, 0.1], cut_out: true, ..square() };
+        let soft = GlbAsset { soft: [0.45, 0.17, 0.1], cut_out: true, strands: 0.8, ..square() };
         for (asset, name) in [(plain, "plain"), (soft, "soft")] {
             let file = format!("bhippi-glb-{name}-{}.glb", std::process::id());
             let path = std::env::temp_dir().join(file);
@@ -619,6 +638,7 @@ mod tests {
                 assert!((m.soft[k] - asset.soft[k]).abs() < 1e-4, "{name}: {:?}", m.soft);
             }
             assert_eq!(m.cutoff > 0.0, asset.cut_out, "{name}");
+            assert!((m.strands - asset.strands).abs() < 1e-4, "{name}: {}", m.strands);
         }
     }
 

@@ -125,8 +125,8 @@ impl Live {
             .map_err(|_| unreachable())?
             .next()
             .ok_or_else(unreachable)?;
-        let tcp =
-            TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|_| unreachable())?;
+        let tcp = TcpStream::connect_timeout(&addr, crate::deepgram::CONNECT_WAIT)
+            .map_err(|_| unreachable())?;
         let _ = tcp.set_nodelay(true);
         let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
         let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));

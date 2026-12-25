@@ -500,7 +500,7 @@ impl Shell {
                 window,
                 cx,
             ),
-            None => cx.open_url(source.install_page),
+            None => bhippi_ui::outside::open_url(cx, source.install_page),
         }
     }
 
@@ -862,12 +862,15 @@ impl Shell {
     }
 
     fn pick_agent_program(&mut self, agent_id: &str, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Use this program".into()),
-        });
+        let picked = bhippi_ui::outside::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Use this program".into()),
+            },
+        );
         let agent_id = agent_id.to_string();
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };

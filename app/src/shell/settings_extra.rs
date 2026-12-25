@@ -588,7 +588,7 @@ impl Shell {
         match event {
             FlowEvent::Code { user_code, uri } => {
                 // The user finishes on GitHub's own page, in their browser.
-                cx.open_url(&uri);
+                bhippi_ui::outside::open_url(cx, &uri);
                 gh.flow = Some((user_code, uri));
             }
             FlowEvent::Done { token, login } => {
@@ -740,7 +740,10 @@ impl Shell {
                     .gap(px(SPACE_MD))
                     .child(button("github-copy-code", "Copy code").on_click(cx.listener(
                         move |_, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()))
+                            bhippi_ui::outside::copy(
+                                cx,
+                                gpui::ClipboardItem::new_string(copy.clone()),
+                            )
                         },
                     )))
                     .child(
@@ -749,7 +752,9 @@ impl Shell {
                             Icon::ExternalLink,
                             "Open the page again",
                         )
-                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open))),
+                        .on_click(
+                            cx.listener(move |_, _, _, cx| bhippi_ui::outside::open_url(cx, &open)),
+                        ),
                     )
                     .child(button("github-cancel", "Cancel").on_click(cx.listener(
                         |this, _, _, cx| {

@@ -401,6 +401,11 @@ impl Store {
 
     fn init(conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        // Not waiting for the disk at each save: with the log above the file
+        // stays whole whatever happens, and a crash of the app loses nothing
+        // (a power cut, at most the last moments). Waiting froze the window
+        // for up to 2 s at a click when the disk was busy.
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let mut store = Self { conn, reports: HashMap::new() };
         store.migrate()?;

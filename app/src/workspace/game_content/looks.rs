@@ -766,7 +766,7 @@ impl ContentPanel {
                 "Copy its path".into(),
                 "",
                 Box::new(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                    bhippi_ui::outside::copy(cx, gpui::ClipboardItem::new_string(copy.clone()));
                 }),
             )));
             let show = reveal(self.root.join(&path));

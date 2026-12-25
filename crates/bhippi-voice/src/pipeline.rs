@@ -46,6 +46,9 @@ pub const LISTENING_PLACEHOLDER: &str = "Listening\u{2026}";
 /// Inside a turn, segments for engines without live words are cut at
 /// pauses this long (the turn itself waits longer).
 const TURN_SEGMENT_MS: u32 = 600;
+/// A turn opened by a sound over a reply, still without a word after this
+/// long, was a false alarm.
+const FALSE_ALARM_MS: u32 = 2_500;
 /// Audio replayed into a turn opened by talking over a reply.
 const BARGE_REPLAY_MS: u32 = 900;
 /// With live words, loud audio that brings no new words for this long is
@@ -166,6 +169,9 @@ struct Conversation {
     asked: bool,
     /// What Bhippi said last (its echo is dropped from the next turn).
     spoken: String,
+    /// A sound over the reply opened this turn; without words it was no
+    /// interruption, and the reply goes on.
+    interrupted: bool,
 }
 
 pub struct Pipeline {
@@ -343,6 +349,7 @@ impl Pipeline {
             nudger: Nudger::new(self.config.chime_in),
             asked: false,
             spoken: String::new(),
+            interrupted: false,
         });
         self.open_turn(seed.filter(|s| !s.trim().is_empty()), Vec::new(), true, stt)
     }
@@ -417,6 +424,7 @@ impl Pipeline {
         }
         conv.vad.reset();
         conv.echo.reset();
+        conv.interrupted = false;
         conv.nudger.new_turn(conv.asked);
         let mut out = Vec::new();
         if chime {
@@ -473,8 +481,13 @@ impl Pipeline {
                 }
                 Err(err) => {
                     // Live words failed: the rest of the turn goes segment by segment.
+                    // What is still being said comes again as a segment.
                     stt.stream_cancel();
                     turn.streaming = false;
+                    let interim = std::mem::take(&mut turn.interim);
+                    if !conv.vad.in_speech() {
+                        join(&mut turn.committed, &interim);
+                    }
                     out.push(Output::Bubble(VoiceUpdate::Notice(err.to_string())));
                 }
             }
@@ -516,6 +529,22 @@ impl Pipeline {
         let mut out = Vec::new();
         let Some(conv) = &mut self.conversation else { return out };
         let Phase::Listening(turn) = &mut conv.phase else { return out };
+        // A cough or a door over the reply: nobody said anything after all.
+        if conv.interrupted
+            && turn.end.text().is_empty()
+            && turn.end.elapsed_ms() >= FALSE_ALARM_MS
+            && !speech
+            && !conv.vad.in_speech()
+        {
+            if turn.streaming {
+                stt.stream_cancel();
+            }
+            conv.interrupted = false;
+            conv.phase = Phase::Waiting;
+            conv.echo.reset();
+            out.push(Output::Bubble(VoiceUpdate::Thinking));
+            return out;
+        }
         match turn.end.frame(speech) {
             Some(Endpoint::EndOfTurn | Endpoint::TooLong) => {
                 out.extend(self.finish_turn(stt, false))
@@ -581,6 +610,7 @@ impl Pipeline {
         let text = conversation::remove_echo(&text, &conv.spoken);
         if text.trim().is_empty() || conversation::is_stop_command(&text) {
             // Nothing (or only "stop"): listen on, with the idle clock running.
+            conv.interrupted &= text.trim().is_empty();
             if turn.streaming {
                 turn.streaming = stt
                     .stream_start_with(&StreamOptions {
@@ -626,6 +656,9 @@ impl Pipeline {
             Output::Bubble(VoiceUpdate::BargeIn),
         ];
         out.extend(self.open_turn(None, replay, false, stt));
+        if let Some(conv) = &mut self.conversation {
+            conv.interrupted = true;
+        }
         out
     }
 
@@ -1166,6 +1199,30 @@ mod tests {
         // The turn includes what was said before the interruption was certain.
         let out = speak(&mut p, &mut stt, 0, 600, 1700);
         assert_eq!(sent(&out).as_deref(), Some("No, the other one."));
+    }
+
+    #[test]
+    fn a_noise_over_the_reply_does_not_lose_it() {
+        let mut p = Pipeline::new(PipelineConfig::default());
+        // The noise gives no words.
+        let mut stt = Scripted::new(&["Open the browser.", ""]);
+        p.start_conversation(None, &mut stt);
+        speak(&mut p, &mut stt, 300, 600, 1700);
+        let playing = Playback { level_db: Some(-12.), path: EchoPath::Open };
+        for _ in 0..150 {
+            p.push_with(&frame(0.003), playing, &mut stt);
+        }
+        for _ in 0..13 {
+            p.push_with(&frame(0.3), playing, &mut stt);
+        }
+        assert!(p.in_turn(), "it was loud enough to interrupt");
+        let mut out = Vec::new();
+        for _ in 0..200 {
+            out.extend(p.push(&frame(0.0005), &mut stt));
+        }
+        assert!(p.is_waiting(), "back to the reply");
+        assert!(out.contains(&Output::Bubble(VoiceUpdate::Thinking)));
+        assert_eq!(sent(&out), None, "nothing was sent");
     }
 
     #[test]

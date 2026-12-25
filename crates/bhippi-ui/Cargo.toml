@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 regex = "1"
 async-channel = "2"
+# What GPUI answers its system dialogs with.
+futures = { version = "0.3", default-features = false, features = ["std"] }
 serde_json.workspace = true
 bhippi-protocol.workspace = true
 gpui.workspace = true

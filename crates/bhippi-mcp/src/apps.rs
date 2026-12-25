@@ -89,6 +89,9 @@ impl AppsOps for SystemApps {
     }
 
     fn launch(&self, app: &AppEntry, args: &[String]) -> Result<u32, String> {
+        if bhippi_protocol::hands_tied() {
+            return Err("this is a test run".into());
+        }
         let mut command = std::process::Command::new(&app.exe);
         command
             .args(args)

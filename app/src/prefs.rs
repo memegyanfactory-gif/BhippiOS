@@ -532,7 +532,7 @@ pub fn apply_agent_programs<'a>(store: &SharedStore, agent_ids: impl IntoIterato
 /// The effort to keep when the model changes: the old one if the new model
 /// offers it, else none.
 pub fn effort_for_model(efforts: &[String], current: Option<&str>) -> Option<String> {
-    current.filter(|e| efforts.iter().any(|x| x == e)).map(str::to_string)
+    current.filter(|e| bhippi_protocol::effort_offered(efforts, e)).map(str::to_string)
 }
 
 /// Bypass permissions is off until the user confirms it once.

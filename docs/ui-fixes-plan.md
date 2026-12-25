@@ -638,3 +638,38 @@ Found by a report of the owner (U33.1) and by reading the whole app and harness.
 - [x] **U33.7** Harness: allow rules see the whole command; Stop really stops; no message is lost when a chat changes account or agent; "Restore code" gives back exactly the files of that moment; deleting a chat never drops unsaved code after a git error. Tests `a_shortened_or_joined_command_is_never_allowed_by_a_pattern`, `an_approvals_command_is_whole`, `stopping_a_chat_takes_its_waiting_cards_away`, `a_stopped_turn_is_not_started_again_by_a_limit`, `messages_a_crashed_agent_never_read_come_with_the_next_one`, `a_used_up_sign_in_hands_the_turn_and_its_unread_messages_to_another_agent`, `project_attributes_change_nothing_in_a_checkpoint`, `a_folder_git_cannot_check_is_never_forced_away`; the approval card with a 24-line command looked at on screen.
 - [x] **U33.7a** Bhippi really ends when it is closed. Once the spell checker had been used, the process could hang while ending and stay behind unseen (found 2026-12-25 in a test window; the call stack ended in the release of `ISpellChecker`). Smoke runs that type in a chat and then quit ended with exit 0 and left no process (2026-12-25).
 - [x] **U33.8** fmt, clippy, workspace tests, smoke; new dialogs looked at. 2026-12-25: clippy clean, 2902 tests passed and 1 timed out on a busy PC (`a_marquee_selects_what_it_touches`, passed 3 of 3 alone), smoke exit 0; quit question, approval card and disk bar looked at.
+
+## U34 A simpler model picker, every effort level, Ultracode (owner, 2026-12-25: "it is very confusing, make it simple; max is hidden and there is no Ultracode for Claude; accounts on top as icons with a round limit")
+
+- [ ] **U34.1** Accounts are round marks at the top: a letter, a ring of what is used, a dot on the one in use, and "+" for another. Names and what is left are in the tooltips.
+- [ ] **U34.2** One line for each model; all effort levels in one row under the list, never cut off, with the mouse and with the arrow keys.
+- [ ] **U34.3** Ultracode is a switch of its own beside the levels, as in Claude Code, for Claude models that have extra high effort (Claude Code 2.1.347 or newer). It works with any level.
+- [ ] **U34.4** Looked at in the chat and in the narrow Orchestrator panel; tests pass.
+
+## U35 Talking to the Orchestrator (owner, 2026-12-25: "it didn't even reply, it keeps saying thinking … it should be flawless, dynamic, like how the Claude call is")
+
+What was wrong, from the owner's own run of 15:06 to 15:08: the agent did answer, but only the first message of a turn was ever spoken, so after "Checking the live state now" the real answer stayed silent; Deepgram was unreachable and every sentence waited five seconds for it; the card showed nothing but "thinking"; words said before the panel had its chat were dropped without a sign.
+
+- [ ] **U35.1** Every message of the answer is spoken, sentence by sentence while it is written, until the agent is really done; only then is it the user's turn. No extra question to the agent for a summary first.
+- [ ] **U35.2** Never silent: a word after 4 s, again when it takes long, when it needs the user, when it fails, and when the words never reached the agent.
+- [ ] **U35.3** The card shows the answer at once, what the agent is doing with the seconds, and what was asked.
+- [ ] **U35.4** Deepgram gone: the Windows voice and this PC's recogniser stand in at once for a minute; what was said is not lost.
+- [ ] **U35.5** A cough or a door over the reply does not lose the rest of it.
+- [ ] **U35.6** The agent starts when the panel opens, so the first words do not wait for it. Agents are told to answer simple questions at once and to say what they check before using a tool.
+- [ ] **U35.7** Tests pass; the card looked at in each state; a whole spoken turn run through the app with the stand-in agent.
+- [ ] **U35.8** The owner has talked to it and finds it good.
+
+## U36 Press every button (owner, 2026-12-25: "whenever I click on some buttons, it closes the app … every button, in the game engine, the phone emulator window, the browser, the panels, settings … check each thing, and if it works or not, properly")
+
+`tools/press/press.py` starts the demo app on each screen, presses everything that listens for the mouse once (menus and dialogs it opens too), goes on after a crash, and reports crashes, hangs, slow buttons and buttons that did nothing. `bhippi_protocol::hands_tied` keeps a run away from the owner's browser, folders, keys, clipboard, microphone and mouse.
+
+- [ ] **U36.1** The crash of the owner's two log entries of 2026-12-25 (a popover inside the full-screen picture viewer) is gone, and gone in the editor's "⋯" and right-click menus.
+- [ ] **U36.2** The presser runs over chats, menus, dialogs, the project bar and the Orchestrator: no crash, no hang.
+- [ ] **U36.3** The same over every settings page.
+- [ ] **U36.4** The same over every side panel: session, diff, files, editor, terminal, browser.
+- [ ] **U36.5** The same over the game engine: Game pane, model, paint, node and draw editors, viewers.
+- [ ] **U36.6** The same over the phone emulator window.
+- [ ] **U36.7** Every button that did nothing visible was looked at: it works, it says why not, or it is fixed.
+- [ ] **U36.8** Every fault found is listed here with its fix, and a second run over everything is clean.
+- [ ] **U36.9** State on 2026-12-26: first pass, left button: 6007 buttons on 136 screens, one crash (gpui, mended in `vendor/gpui`, rechecked on `home`). Still to do: the rest of the screens (`BHIPPI_PRESS_GO_ON=1 python tools/press/press.py run`), then build again and a second full pass, which also tries the right button.
+- [ ] **U36.10** Buttons that hold the window up: clear browsing data (written, not built), retry a message (10 s), fork a chat (2 to 6 s), limits "see all" (3.5 s), saves (`synchronous = NORMAL`, not measured). Looked like nothing happened, to be checked: `new-project-create` without a name, `subchat-start`, `limit-up`/`limit-down`, `provider-notice-action`, `provider-refresh-models`.

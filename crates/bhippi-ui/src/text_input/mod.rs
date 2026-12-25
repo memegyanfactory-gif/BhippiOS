@@ -711,7 +711,7 @@ impl TextInput {
         if let Some(selected) = self.content.get(self.selected_range.clone())
             && !selected.is_empty()
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(selected.to_string()));
+            crate::outside::copy(cx, ClipboardItem::new_string(selected.to_string()));
         }
     }
 

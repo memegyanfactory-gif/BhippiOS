@@ -236,6 +236,8 @@ struct GpuMaterial {
     transmission: f32,
     ior: f32,
     soft: [f32; 3],
+    /// How far its shine runs along V, as on hair.
+    strands: f32,
     cutoff: f32,
     /// A map says where it is metal and how rough.
     mapped: bool,
@@ -1304,6 +1306,7 @@ impl GameRenderer {
                         transmission: mat.transmission,
                         ior: mat.ior,
                         soft: mat.soft,
+                        strands: mat.strands,
                         cutoff: mat.base_color_texture.map_or(0.0, |_| mat.cutoff),
                         mapped: mat.metal_rough_texture.is_some(),
                         gloss: screen::gloss(

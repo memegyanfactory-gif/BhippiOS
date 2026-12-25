@@ -45,6 +45,7 @@ pub mod logos;
 pub mod markdown;
 pub mod marking;
 pub mod motion;
+pub mod outside;
 pub mod pet_marks;
 pub mod render_stats;
 pub mod save_as;

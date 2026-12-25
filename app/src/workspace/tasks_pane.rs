@@ -960,9 +960,10 @@ impl Workspace {
                                 .tooltip(bhippi_ui::kit::tooltip("Copy command"))
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        copy.clone(),
-                                    ));
+                                    bhippi_ui::outside::copy(
+                                        cx,
+                                        gpui::ClipboardItem::new_string(copy.clone()),
+                                    );
                                 }),
                         ),
                 )

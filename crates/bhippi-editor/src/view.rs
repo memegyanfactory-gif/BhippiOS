@@ -19,7 +19,7 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, ScrollWheelEvent, ShapedLine,
     SharedString, Subscription, Task, TextRun, UTF16Selection, UnderlineStyle, Window, anchored,
-    canvas, deferred, div, fill, font, point, prelude::*, px, size,
+    canvas, div, fill, font, point, prelude::*, px, size,
 };
 
 use crate::buffer::{Buffer, EditKind, Selection, Snippet};
@@ -665,13 +665,13 @@ impl CodeEditor {
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         let (text, whole) = self.buffer.copy_text();
         remember_copy(&text, whole);
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        bhippi_ui::outside::copy(cx, ClipboardItem::new_string(text));
     }
     fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
         let mut copied = (String::new(), false);
         self.edit(cx, |b| copied = b.cut());
         remember_copy(&copied.0, copied.1);
-        cx.write_to_clipboard(ClipboardItem::new_string(copied.0));
+        bhippi_ui::outside::copy(cx, ClipboardItem::new_string(copied.0));
     }
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
@@ -922,7 +922,7 @@ impl CodeEditor {
             .child(row("cem-go-to-line", "Go to line", "Ctrl+G", true, |this, window, cx| {
                 this.open_go_to_line(window, cx)
             }));
-        deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu))
+        bhippi_ui::layer(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu))
             .with_priority(1)
             .into_any_element()
     }

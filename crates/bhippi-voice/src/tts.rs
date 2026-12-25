@@ -125,6 +125,8 @@ const FALLBACK_DB: f32 = -20.;
 const PLAYED_KEEP: usize = 16_000;
 /// The reference's sample rate.
 const PLAYED_RATE: f64 = 16_000.;
+/// How long the Windows voice stands in before Deepgram is tried again.
+const DEEPGRAM_RETRY: Duration = Duration::from_secs(60);
 /// How often the speaker thread looks at a playing sound.
 const TICK: Duration = Duration::from_millis(15);
 
@@ -309,8 +311,8 @@ impl Current {
 /// Health that is reported once until it changes.
 #[derive(Default)]
 struct Health {
-    /// Deepgram failed and the user was told.
-    deepgram_down: bool,
+    /// Deepgram failed (the user was told): not asked again before this.
+    deepgram_down: Option<Instant>,
     /// The chosen speaker that went missing (said once).
     missing_speaker: Option<String>,
 }
@@ -419,14 +421,18 @@ fn make(item: &Item, health: &mut Health, on_event: &dyn Fn(SpeakerEvent)) -> Op
         What::Speech { text, voice } => (text, voice),
     };
     let wav = match voice {
+        // Every sentence would wait for the connection to time out.
+        Voice::Deepgram { .. } if health.deepgram_down.is_some_and(|t| Instant::now() < t) => {
+            synthesize(text)
+        }
         Voice::Deepgram { key, voice } => match crate::deepgram::speak(key, voice, text) {
             Ok(wav) => {
-                health.deepgram_down = false;
+                health.deepgram_down = None;
                 Ok(wav)
             }
             Err(err) => {
-                if !health.deepgram_down {
-                    health.deepgram_down = true;
+                let told = health.deepgram_down.replace(Instant::now() + DEEPGRAM_RETRY);
+                if told.is_none() {
                     on_event(SpeakerEvent::Error(format!(
                         "{err}. Using the Windows voice for now."
                     )));

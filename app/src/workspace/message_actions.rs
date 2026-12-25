@@ -44,12 +44,15 @@ impl Workspace {
                 self.add_chat_dir(chat_id, path);
             }
             BhippiCommand::AddDir => {
-                let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Add folder".into()),
-                });
+                let picked = bhippi_ui::outside::prompt_for_paths(
+                    cx,
+                    gpui::PathPromptOptions {
+                        files: false,
+                        directories: true,
+                        multiple: false,
+                        prompt: Some("Add folder".into()),
+                    },
+                );
                 let chat_id = chat_id.to_string();
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = picked.await

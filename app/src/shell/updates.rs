@@ -108,6 +108,9 @@ impl Shell {
         let (Some(update), Some(path)) = (&self.updates.available, &self.updates.ready) else {
             return;
         };
+        if bhippi_protocol::hands_tied() {
+            return;
+        }
         let Ok(exe) = std::env::current_exe() else { return };
         let version = update.version.to_string();
         let notes = format!(
@@ -399,6 +402,9 @@ impl Shell {
         };
         // One may have started while the question was open.
         if self.update_must_wait(cx) {
+            return;
+        }
+        if bhippi_protocol::hands_tied() {
             return;
         }
         let Ok(exe) = std::env::current_exe() else { return };

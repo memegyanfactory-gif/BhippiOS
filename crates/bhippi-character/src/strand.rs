@@ -70,9 +70,24 @@ impl Strand {
         into.indices.extend([first, first + 1, first + 2, end, end + 2, end + 1]);
     }
 
-    /// Adds it as an open ribbon, a little arched, for a picture that cuts
-    /// the strands out.
-    pub fn ribbon(&self, into: &mut GlbAsset) {
+    /// Adds it as an open ribbon for a picture that cuts the strands out:
+    /// arched, or plain where little of it is seen. `round` is told each
+    /// place and its own normal and says which way the whole head of hair
+    /// faces there: lit by that, ribbons read as one body and not as strips.
+    pub fn card(&self, arched: bool, round: impl Fn(V3, V3) -> V3, into: &mut GlbAsset) {
+        let across: &[(f32, f32)] = match arched {
+            true => &[(-1.0, 0.01), (0.0, 0.5), (1.0, 0.99)],
+            false => &[(-1.0, 0.01), (1.0, 0.99)],
+        };
+        self.sheet(across, round, into);
+    }
+
+    /// Adds it as one hair: a ribbon as thin as it, all solid.
+    pub fn thread(&self, round: impl Fn(V3, V3) -> V3, into: &mut GlbAsset) {
+        self.sheet(&[(-1.0, 0.4), (1.0, 0.6)], round, into);
+    }
+
+    fn sheet(&self, across: &[(f32, f32)], round: impl Fn(V3, V3) -> V3, into: &mut GlbAsset) {
         let n = self.path.len();
         if n < 2 {
             return;
@@ -92,19 +107,45 @@ impl Strand {
             let side = cross(way, out);
             let t = far[i] / total;
             let width = mix(self.root, self.wide, smooth(0.0, 0.3, t))
-                * mix(1.0, 0.55, smooth(self.taper, 1.0, t));
-            for (across, u) in [(-1.0f32, 0.02), (0.0, 0.5), (1.0, 0.98)] {
-                let arch = mul(out, width * self.flat * (1.0 - across.abs()));
-                into.positions.push(add(*p, add(mul(side, across * width), arch)));
-                into.normals.push(unit(add(mul(side, across * 0.55), out)));
+                * mix(1.0, 0.45, smooth(self.taper, 1.0, t));
+            for (x, u) in across {
+                let arch = mul(out, width * self.flat * (1.0 - x.abs()));
+                let at = add(*p, add(mul(side, x * width), arch));
+                into.positions.push(at);
+                into.normals.push(round(at, unit(add(mul(side, x * 0.55), out))));
                 into.uvs.push([(self.stripe as f32 + u) / self.stripes as f32, t]);
             }
         }
+        let wide = across.len() as u32;
         for i in 0..n as u32 - 1 {
-            let (a, b) = (first + i * 3, first + i * 3 + 3);
-            for (l, r) in [(0, 1), (1, 2)] {
-                into.indices.extend([a + l, b + l, b + r, a + l, b + r, a + r]);
+            let (a, b) = (first + i * wide, first + (i + 1) * wide);
+            for l in 0..wide - 1 {
+                into.indices.extend([a + l, b + l, b + l + 1, a + l, b + l + 1, a + l + 1]);
             }
         }
     }
+}
+
+/// The path without the points it can do without: none left out lies
+/// farther than `off` from it.
+pub(crate) fn thinned(path: &[V3], off: f32) -> Vec<V3> {
+    let mut out: Vec<V3> = path.first().copied().into_iter().collect();
+    let mut from = 0;
+    while from + 1 < path.len() {
+        let near = |to: usize| {
+            let line = sub(path[to], path[from]);
+            let long = dot(line, line).max(1e-12);
+            path[from + 1..to].iter().all(|p| {
+                let d = sub(*p, path[from]);
+                len(sub(d, mul(line, dot(d, line) / long))) < off
+            })
+        };
+        let mut to = from + 1;
+        while to + 1 < path.len() && to < from + 8 && near(to + 1) {
+            to += 1;
+        }
+        out.push(path[to]);
+        from = to;
+    }
+    out
 }

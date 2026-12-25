@@ -1292,12 +1292,15 @@ impl Shell {
     }
 
     fn import_wallpaper(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose wallpaper".into()),
-        });
+        let picked = bhippi_ui::outside::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Choose wallpaper".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(source) = paths.into_iter().next() else { return };
@@ -1558,12 +1561,15 @@ impl Shell {
     }
 
     pub(super) fn pick_projects_root(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Create new projects here".into()),
-        });
+        let picked = bhippi_ui::outside::prompt_for_paths(
+            cx,
+            gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Create new projects here".into()),
+            },
+        );
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -1757,7 +1763,9 @@ pub(super) fn pick_button(
 ) -> gpui::Stateful<gpui::Div> {
     let theme = glass::theme();
     button(id, label).border_1().border_color(theme.border).when(chosen, |b| {
-        b.bg(theme.bg_active).border_color(theme.window_border).text_color(theme.text)
+        b.bg(gpui::Rgba { a: 0.18, ..theme.accent })
+            .border_color(theme.accent)
+            .text_color(theme.text)
     })
 }
 

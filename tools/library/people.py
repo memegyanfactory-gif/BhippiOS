@@ -77,17 +77,17 @@ def main():
                          "man" if p["gender"] == "male" else "woman", p["hair"], *tags],
                 "files": [f"{item}.character.json"], "thumbnail": f"{item}.png",
             })
-        # Three at a time, so that it does not take many minutes.
+        # Four at a time, so that it does not take many minutes.
         runs = []
-        for k in range(3):
-            (tmp / f"{k}.json").write_text(json.dumps(jobs[k::3]))
+        for k in range(4):
+            (tmp / f"{k}.json").write_text(json.dumps(jobs[k::4]))
             runs.append(subprocess.Popen([LOOK, tmp, tmp / f"{k}.json"], stdout=subprocess.PIPE, text=True))
         out = "\n".join(r.communicate()[0] for r in runs)
         if any(r.returncode for r in runs):
             raise SystemExit(out)
         print(out)
         for i in items:
-            line = next(l for l in out.splitlines() if l.startswith(i["id"] + ":"))
+            line = next(l for l in out.splitlines() if f' {i["id"]}: ' in f" {l}")
             i["triangles"] = int(re.search(r"(\d+) triangles", line)[1])
             i["size_m"] = [float(v) for v in re.search(r"size ([\d. ]+) m", line)[1].split()]
             sheet = Image.open(tmp / f"{i['id']}.png").convert("RGB")
@@ -98,7 +98,8 @@ def main():
     pack = {
         "format": "bhippi-pack", "version": 1, "name": "People",
         "licence": "CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/",
-        "source": "MakeHuman https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data",
+        "source": "MakeHuman https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data"
+                  " and its system assets (skins) https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
         "items": items,
     }
     (LIBRARY / "people.json").write_text(json.dumps(pack, indent=2) + "\n", encoding="utf8", newline="\n")

@@ -11,6 +11,9 @@ default = ["local-whisper"]
 # Local speech recognition (whisper.cpp). Building it needs libclang and
 # CMake; see .cargo/config.toml. `--no-default-features` builds without it.
 local-whisper = ["bhippi-voice/local-whisper"]
+# Presses every button in the demo window. Only builds against the copy of
+# gpui that `tools/press/press.py` makes; never part of a release.
+press = ["dep:regex"]
 
 [dependencies]
 bhippi-protocol.workspace = true
@@ -60,6 +63,7 @@ swash = "0.2"
 rayon = "1"
 # Waits for "it is drawn" or "that took too long", whichever comes first.
 futures-lite = "2"
+regex = { version = "1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.5"

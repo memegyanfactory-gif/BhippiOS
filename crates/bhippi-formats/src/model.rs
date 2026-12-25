@@ -52,6 +52,9 @@ pub struct Material {
     /// How far each colour of light bleeds through, 0–1, as in skin (glTF's
     /// KHR_materials_diffuse_transmission).
     pub soft: [f32; 3],
+    /// How far its shine runs along V, 0–1, as on hair (glTF's
+    /// KHR_materials_anisotropy, turned a quarter).
+    pub strands: f32,
     /// Where the picture's alpha is below this there is nothing (glTF's
     /// MASK); 0 when it is not cut out.
     pub cutoff: f32,
@@ -87,6 +90,7 @@ impl Default for Material {
             transmission: 0.0,
             ior: 1.5,
             soft: [0.0; 3],
+            strands: 0.0,
             cutoff: 0.0,
         }
     }

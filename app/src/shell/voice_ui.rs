@@ -265,11 +265,6 @@ impl Shell {
 
     /// An update for the bubble, from the service or a [`super::voice::VoiceInput`]'s poll.
     pub(super) fn on_voice_update(&mut self, update: VoiceUpdate, cx: &mut Context<Self>) {
-        // The reply to this turn is the first assistant message after the
-        // ones there now.
-        if matches!(update, VoiceUpdate::Final(_)) {
-            self.orchestrator.talk.reply_after = self.assistant_count(cx);
-        }
         let state = &mut self.orchestrator;
         state.talk.apply(&update);
         match update {
@@ -295,14 +290,7 @@ impl Shell {
                 // The conversation goes on: the mic stays open for the
                 // next turn (and for talking over the reply).
                 state.transcribing = false;
-                if let Some(view) = state.view.clone().filter(|_| state.open) {
-                    view.update(cx, |v, cx| {
-                        v.input().update(cx, |i, cx| {
-                            i.set_text(text, cx);
-                            i.submit(cx);
-                        })
-                    });
-                }
+                self.send_spoken(&text, cx);
             }
             VoiceUpdate::Stopped => {
                 state.listening = false;
@@ -352,6 +340,12 @@ impl Shell {
         // Shows the title bar's indicator as it would look; no mic is open.
         self.voice.mic_live = true;
         self.press_mic(cx);
+    }
+
+    /// The smoke run: `words` as if just said and recognised.
+    pub fn demo_words(&mut self, words: &str, cx: &mut Context<Self>) {
+        self.on_voice_update(VoiceUpdate::Final(words.into()), cx);
+        self.on_voice_update(VoiceUpdate::Thinking, cx);
     }
 
     /// Scrolls the settings page down by `y` pixels (the smoke run's screenshots).
@@ -405,19 +399,12 @@ impl Shell {
         if !self.voice.settings.speak_replies || self.voice.service.is_none() {
             return;
         }
-        // Only the gist is read: the spoken line, a short reply, or a gist made first.
-        match bhippi_protocol::spoken::spoken_plan(&text, true) {
-            bhippi_protocol::spoken::SpokenPlan::Say(line) => {
-                if let Some(service) = &self.voice.service
-                    && !line.is_empty()
-                {
-                    service.speak(&line);
-                }
-            }
-            bhippi_protocol::spoken::SpokenPlan::Gist => {
-                self.make_gist(id, text, super::voice_talk::GistTo::Speak, cx);
-            }
-            bhippi_protocol::spoken::SpokenPlan::Wait => {}
+        // Only the gist is read: the spoken line, or its plain sentences.
+        let lines = bhippi_protocol::spoken::SpokenStream::default().push(&text, true);
+        if let Some(service) = &self.voice.service
+            && !lines.is_empty()
+        {
+            service.speak(&lines.join(" "));
         }
     }
 
@@ -708,8 +695,8 @@ impl Shell {
                     ),
                     setting_row(
                         "Speak replies",
-                        "Reads the gist of each Orchestrator reply aloud: its short spoken line \
-                         (one or two sentences); the full reply stays in the chat. Talking over \
+                        "Reads each Orchestrator reply aloud while it is being written; \
+                         long details and code stay in the chat. Talking over \
                          it (or pressing the orb) stops it and Bhippi listens; its own voice \
                          coming back from the speakers is ignored.",
                         toggle("voice-speak", s.speak_replies)
