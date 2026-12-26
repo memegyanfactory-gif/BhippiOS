@@ -316,7 +316,8 @@ impl Store {
             let events = {
                 let mut stmt = self.conn.prepare(
                     "SELECT seq, ts, payload, source_agent, source_model FROM events
-                     WHERE chat_id = ?1 AND seq > ?2 ORDER BY seq",
+                     WHERE chat_id = ?1 AND seq > ?2 AND type != 'tool-update'
+                     ORDER BY seq",
                 )?;
                 let rows = stmt.query_map(params![chat_id, after], |r| {
                     Ok((

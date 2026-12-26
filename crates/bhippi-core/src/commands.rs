@@ -61,7 +61,7 @@ pub(crate) fn export_chat(
     let (title, events) = {
         let store = lock(store);
         let chat = store.chat(chat_id).map_err(|e| e.to_string())?.ok_or("the chat is gone")?;
-        let events = store.list_events(chat_id).map_err(|e| e.to_string())?;
+        let events = store.conversation_events(chat_id).map_err(|e| e.to_string())?;
         (chat.display_name().to_string(), visible_events(events))
     };
     let path = path.unwrap_or_else(|| default_export_path(&title));

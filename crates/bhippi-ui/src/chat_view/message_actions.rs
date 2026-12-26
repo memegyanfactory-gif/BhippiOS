@@ -670,7 +670,7 @@ impl ChatView {
         });
         let stop_first = "Stop the turn first";
 
-        let fork = {
+        let fork = self.forks.then(|| {
             let id = id.clone();
             action_button(format!("fork-{ix}"), Icon::Fork, !busy, theme)
                 .tooltip(tooltip(if busy { stop_first } else { "Fork into a new chat" }))
@@ -681,7 +681,7 @@ impl ChatView {
                         cx.notify();
                     }))
                 })
-        };
+        });
         let rewind = {
             let id = id.clone();
             action_button(format!("rewind-{ix}"), Icon::Rewind, !busy, theme)
@@ -736,7 +736,7 @@ impl ChatView {
             .when(!pinned, |row| row.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
             .children(time)
             .when(!past, |row| {
-                row.child(fork).child(div().relative().child(rewind).children(menu)).child(edit)
+                row.children(fork).child(div().relative().child(rewind).children(menu)).child(edit)
             })
             .child(copy)
             .into_any_element()

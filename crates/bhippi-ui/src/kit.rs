@@ -311,6 +311,23 @@ pub fn icon_button_sm(id: impl Into<SharedString>, glyph: Icon, theme: &Theme) -
     icon_box(id.into(), glyph, false, ICON_BUTTON_SM, ICON_SM, theme)
 }
 
+/// A small button that copies `text` and shows a tick for a moment.
+pub fn copy_button(
+    id: impl Into<SharedString>,
+    tip: &'static str,
+    text: String,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let id = id.into();
+    let copied = crate::outside::just_copied(&id);
+    icon_button_sm(id.clone(), if copied { Icon::Check } else { Icon::Copy }, theme)
+        .tooltip(tooltip(if copied { "Copied" } else { tip }))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            crate::outside::copy_saying_so(cx, &id, text.clone());
+        })
+}
+
 fn icon_box(
     id: SharedString,
     glyph: Icon,

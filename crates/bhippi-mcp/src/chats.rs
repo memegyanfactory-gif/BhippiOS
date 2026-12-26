@@ -1980,7 +1980,7 @@ impl ChatOps for CoreChatOps {
     }
 
     fn video_attachments(&self, chat_id: &str) -> Vec<PathBuf> {
-        let events = self.hub.with_store(|st| st.list_events(chat_id).unwrap_or_default());
+        let events = self.hub.with_store(|st| st.conversation_events(chat_id).unwrap_or_default());
         bhippi_protocol::since_last_clear(bhippi_protocol::visible_events(events))
             .into_iter()
             .filter_map(|event| match event {

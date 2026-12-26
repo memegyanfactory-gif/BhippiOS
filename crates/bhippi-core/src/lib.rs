@@ -3068,7 +3068,7 @@ impl ChatActor {
             let history = || {
                 let mut history = match turn.seq.filter(|_| !turn.handed) {
                     Some(seq) => lock(&self.inner.store).events_before(self.chat_id(), seq),
-                    None => lock(&self.inner.store).list_events(self.chat_id()),
+                    None => lock(&self.inner.store).conversation_events(self.chat_id()),
                 };
                 if turn.handed
                     && let Ok(events) = &mut history
@@ -4087,7 +4087,7 @@ impl ChatActor {
 /// notice naming the message that started it, so the chat offers it again.
 fn robust_cut_off(store: &mut Store, chats: &[String]) {
     for chat_id in chats {
-        let message_id = store.list_events(chat_id).ok().and_then(|events| {
+        let message_id = store.conversation_events(chat_id).ok().and_then(|events| {
             events.into_iter().rev().find_map(|e| match e {
                 AgentEvent::UserMessage { message_id, .. } => Some(message_id),
                 _ => None,

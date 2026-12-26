@@ -807,7 +807,7 @@ pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: String, c
         if chat.archived || store.is_hidden_project(&chat.project_id).unwrap_or(true) {
             return;
         }
-        let Ok(timed) = store.list_events_timed(&chat_id) else { return };
+        let Ok(timed) = store.list_events_timed_from(&chat_id, 0) else { return };
         let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
         let turn = last_turn(&events);
         let facts = landing_facts(&events);

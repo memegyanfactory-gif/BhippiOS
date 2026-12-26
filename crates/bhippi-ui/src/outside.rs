@@ -2,11 +2,13 @@
 //! one goes through here, so a run whose hands are tied
 //! ([`bhippi_protocol::hands_tied`]) can press any button safely.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use bhippi_protocol::hands_tied;
 use futures::channel::oneshot;
-use gpui::{App, ClipboardItem, PathPromptOptions};
+use gpui::{App, ClipboardItem, PathPromptOptions, SharedString};
 
 type Asked<T> = oneshot::Receiver<gpui::Result<Option<T>>>;
 
@@ -37,8 +39,47 @@ pub fn copy(cx: &App, item: ClipboardItem) {
     }
 }
 
+thread_local! {
+    /// The copy button pressed last, by its id, and when.
+    static COPIED: RefCell<Option<(SharedString, Instant)>> = const { RefCell::new(None) };
+}
+
+/// How long a copy button says "Copied".
+const SAYS_COPIED: Duration = Duration::from_millis(1600);
+
+/// Copies `text` and has the button `id` say so for a moment.
+pub fn copy_saying_so(cx: &mut App, id: &SharedString, text: String) {
+    copy(cx, ClipboardItem::new_string(text));
+    remember_copied(id.clone());
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SAYS_COPIED).await;
+        cx.update(|cx| cx.refresh_windows()).ok();
+    })
+    .detach();
+}
+
+fn remember_copied(id: SharedString) {
+    COPIED.set(Some((id, Instant::now())));
+}
+
+/// Whether the button `id` was pressed a moment ago.
+pub fn just_copied(id: &str) -> bool {
+    COPIED.with_borrow(|last| {
+        last.as_ref().is_some_and(|(of, at)| of.as_ref() == id && at.elapsed() < SAYS_COPIED)
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_copy_button_says_copied_and_only_that_one() {
+        assert!(!super::just_copied("md-1-copy"));
+        super::remember_copied("md-1-copy".into());
+        assert!(super::just_copied("md-1-copy"));
+        assert!(!super::just_copied("md-2-copy"));
+    }
+
     /// A button that goes around this module could open or overwrite
     /// something of the user's while every button is pressed.
     #[test]

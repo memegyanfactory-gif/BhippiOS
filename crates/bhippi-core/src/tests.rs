@@ -3684,6 +3684,28 @@ fn a_finished_turn_is_remembered_as_activity() {
 }
 
 #[test]
+fn a_message_of_the_orchestrators_own_chat_can_be_taken_back() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.hidden_project(r"D:\data\orchestrator", "Orchestrator").unwrap();
+    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let (core, updates) = Core::new(store.clone(), vec![Arc::new(adapter)]).unwrap();
+    // The hub knows the chat although its project is on no list.
+    let target = core.hub().chat_target(&chat.id).unwrap();
+    assert_eq!((target.chat_id.as_str(), target.agent_id.as_str()), (chat.id.as_str(), "scripted"));
+    let h = Harness { core, updates, store, target, starts: Arc::default() };
+    h.send("first");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("second");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let second = user_ids(&h.stored_events())[1].clone();
+    let outcome = rewind_now(&h, &second, RewindScope::Conversation, None).unwrap();
+    assert_eq!(outcome.prefill, Some(("second".to_string(), Vec::new())));
+    assert_eq!(user_texts(&bhippi_protocol::visible_events(h.stored_events())), ["first"]);
+}
+
+#[test]
 fn the_orchestrator_gets_the_brains_context_when_it_changes() {
     use bhippi_store::{MemoryKind, MemorySource};
     let adapter = ScriptedAdapter::new(Script::Reply);
@@ -4029,6 +4051,26 @@ fn a_fork_copies_the_turn_and_starts_fresh_for_agents_that_cannot_fork() {
     }
     let last = lock(&received).last().cloned().unwrap();
     assert!(last.contains("Fix the login page") && !last.contains("purple"), "{last}");
+}
+
+#[test]
+fn a_fork_leaves_a_tools_old_reports_behind() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("Run the build");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let first = user_ids(&h.stored_events())[0].clone();
+    let reports: Vec<AgentEvent> = (0..50)
+        .map(|n| AgentEvent::ToolUpdate { tool_call_id: "t".into(), output: "x".repeat(n) })
+        .collect();
+    lock(&h.store).append_events(&h.target.chat_id, &reports).unwrap();
+
+    let fork = h.core.hub().fork_chat(&h.target.chat_id, &first).unwrap();
+    let copied = lock(&h.store).list_events(&fork.id).unwrap();
+    let kept: Vec<_> =
+        copied.iter().filter(|e| matches!(e, AgentEvent::ToolUpdate { .. })).collect();
+    // The newest report, which is what the chat shows, is always there.
+    assert_eq!(kept.last().copied(), reports.last());
+    assert!(kept.len() < 10, "{} old reports were copied", kept.len());
 }
 
 #[test]

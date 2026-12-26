@@ -713,6 +713,7 @@ impl Shell {
 
     /// The device code card while GitHub waits for the user.
     fn render_github_flow(&self, code: String, uri: String, cx: &mut Context<Self>) -> AnyElement {
+        const COPY_CODE: &str = "github-copy-code";
         let copy = code.clone();
         let open = uri.clone();
         div()
@@ -738,14 +739,19 @@ impl Shell {
                 div()
                     .flex()
                     .gap(px(SPACE_MD))
-                    .child(button("github-copy-code", "Copy code").on_click(cx.listener(
-                        move |_, _, _, cx| {
-                            bhippi_ui::outside::copy(
-                                cx,
-                                gpui::ClipboardItem::new_string(copy.clone()),
-                            )
-                        },
-                    )))
+                    .child(
+                        button(
+                            COPY_CODE,
+                            if bhippi_ui::outside::just_copied(COPY_CODE) {
+                                "Copied"
+                            } else {
+                                "Copy code"
+                            },
+                        )
+                        .on_click(move |_, _, cx| {
+                            bhippi_ui::outside::copy_saying_so(cx, &COPY_CODE.into(), copy.clone())
+                        }),
+                    )
                     .child(
                         icon_button(
                             "github-open-device",

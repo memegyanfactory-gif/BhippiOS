@@ -699,6 +699,7 @@ impl Shell {
             view.set_header_visible(false, cx);
             // Replies start with their spoken line: a caption over the answer.
             view.set_spoken_captions(true, cx);
+            view.set_forks(false, cx);
             // The notch is rounded; the chat's bottom corners follow.
             view.set_bottom_corners(px(22.), px(22.), cx);
             view
@@ -1065,16 +1066,22 @@ impl Shell {
             ChatViewEvent::Command { command, args } => {
                 self.run_orchestrator_command(chat_id, *command, args, window, cx);
             }
+            // Retry, Edit and Rewind on the run's own messages.
+            ChatViewEvent::Rewind { .. }
+            | ChatViewEvent::PreviewCode { .. }
+            | ChatViewEvent::Resend { .. }
+            | ChatViewEvent::UndoRestore { .. } => {
+                self.orchestrator.notice = None;
+                self.workspace
+                    .update(cx, |w, cx| w.on_message_action(chat_id, event, window, cx));
+            }
             ChatViewEvent::Close
             | ChatViewEvent::Activated
             | ChatViewEvent::Rename(_)
             | ChatViewEvent::StopDictation { .. }
-            // The bubble's compact view offers no message actions.
-            | ChatViewEvent::Rewind { .. }
-            | ChatViewEvent::PreviewCode { .. }
-            | ChatViewEvent::Resend { .. }
+            // Not offered here (`set_forks`): a copy of the run's own chat
+            // would be in no project's list.
             | ChatViewEvent::Fork { .. }
-            | ChatViewEvent::UndoRestore { .. }
             | ChatViewEvent::Request(_) => {}
             ChatViewEvent::Widget { widget_id, revision, command } => {
                 if let (Err(why), Some(view)) = (

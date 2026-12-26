@@ -561,6 +561,8 @@ pub struct ChatView {
     /// A small host (the Orchestrator bubble): a one-line empty state, a
     /// composer without the attach button and the model and mode row.
     compact: bool,
+    /// Messages offer "Fork into a new chat" (not the Orchestrator's).
+    forks: bool,
     /// Bottom-left and bottom-right corner radii, so the background follows
     /// a rounded window frame.
     bottom_corners: (Pixels, Pixels),
@@ -806,6 +808,7 @@ impl ChatView {
             show_header: true,
             spoken_captions: false,
             compact: false,
+            forks: true,
             bottom_corners: (px(0.), px(0.)),
             top_corners: (px(0.), px(0.)),
             float_gap: false,
@@ -1102,6 +1105,12 @@ impl ChatView {
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
         self.read_only = read_only;
         self.sync_image_paste(cx);
+        cx.notify();
+    }
+
+    /// Whether a message can be forked into a new chat.
+    pub fn set_forks(&mut self, forks: bool, cx: &mut Context<Self>) {
+        self.forks = forks;
         cx.notify();
     }
 

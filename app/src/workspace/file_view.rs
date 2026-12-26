@@ -28,7 +28,7 @@ use bhippi_ui::theme::{
     active_theme, mono_family, mono_font,
 };
 use gpui::{
-    AnyElement, AppContext as _, ClipboardItem, Context, DragMoveEvent, Entity, FontWeight,
+    AnyElement, AppContext as _, Context, DragMoveEvent, Entity, FontWeight,
     ListHorizontalSizingBehavior, MouseButton, SharedString, Subscription, UniformListScrollHandle,
     Window, actions, div, font, prelude::*, px, relative, uniform_list,
 };
@@ -1105,16 +1105,12 @@ impl Workspace {
                             .child(folder),
                     ),
             )
-            .child(
-                kit::icon_button_sm("file-view-copy", Icon::Copy, theme)
-                    .tooltip(kit::tooltip("Copy path"))
-                    .on_click(move |_, _, cx| {
-                        bhippi_ui::outside::copy(
-                            cx,
-                            ClipboardItem::new_string(copy.display().to_string()),
-                        );
-                    }),
-            )
+            .child(kit::copy_button(
+                "file-view-copy",
+                "Copy path",
+                copy.display().to_string(),
+                theme,
+            ))
             .child(
                 kit::icon_button_sm("file-view-editor", Icon::Code, theme)
                     .tooltip(kit::tooltip("Open in editor"))

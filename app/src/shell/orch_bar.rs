@@ -112,7 +112,7 @@ impl Shell {
         let Some(id) = self.orchestrator.chat_id.clone() else { return };
         let hub = self.workspace.read(cx).hub();
         let busy = hub.chat(&id).is_ok_and(|c| working(c.status));
-        let events = hub.with_store(|s| s.list_events(&id)).unwrap_or_default();
+        let events = hub.with_store(|s| s.conversation_events(&id)).unwrap_or_default();
         self.orchestrator.seen = events.iter().rev().filter(|_| !busy).find_map(|e| match e {
             bhippi_protocol::AgentEvent::UserMessage { message_id, .. } => Some(message_id.clone()),
             _ => None,

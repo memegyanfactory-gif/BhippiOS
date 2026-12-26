@@ -6,7 +6,7 @@ use bhippi_core::checkpoints::{FileDelta, FileEffect};
 use bhippi_core::{RewindOutcome, RewindScope};
 use bhippi_protocol::AgentEvent;
 use bhippi_ui::{ChatViewEvent, CodeChange, CodeEffect, RewindChoice, RewindReport};
-use gpui::{Context, Window};
+use gpui::{AppContext as _, Context, Window};
 
 use super::{OpenMode, Workspace};
 
@@ -116,7 +116,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn on_message_action(
+    /// The chat's view, in a pane or outside them (the Orchestrator's).
+    fn shown_view(&self, chat_id: &str) -> Option<gpui::Entity<bhippi_ui::ChatView>> {
+        self.chat_view(chat_id).or_else(|| self.attached.get(chat_id)).cloned()
+    }
+
+    /// Does what a message's buttons ask; also for the Orchestrator's chat.
+    pub fn on_message_action(
         &mut self,
         chat_id: &str,
         event: &ChatViewEvent,
@@ -140,18 +146,49 @@ impl Workspace {
             ChatViewEvent::UndoRestore { undo_ref } => {
                 self.undo_restore(chat_id, undo_ref, window, cx)
             }
-            ChatViewEvent::Fork { message_id } => {
-                let forked = self.core.fork_chat(chat_id, message_id);
-                match forked {
-                    Ok(chat) => {
-                        self.reload(window, cx);
-                        self.open_chat(&chat.id, OpenMode::Replace, window, cx);
-                    }
-                    Err(err) => self.error = Some(format!("Could not fork the chat: {err}").into()),
-                }
-            }
+            ChatViewEvent::Fork { message_id } => self.fork(chat_id, message_id, window, cx),
             _ => {}
         }
+    }
+
+    /// Copies the chat up to a message into a new one and shows it. Copying
+    /// a long chat takes seconds: off the UI thread, one copy per chat at a
+    /// time (a second click while it runs does nothing).
+    fn fork(
+        &mut self,
+        chat_id: &str,
+        message_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.forking.insert(chat_id.to_string()) {
+            return;
+        }
+        let hub = self.core.hub();
+        let (chat_id, message_id) = (chat_id.to_string(), message_id.to_string());
+        let source = chat_id.clone();
+        let task = cx.background_spawn(async move { hub.fork_chat(&source, &message_id) });
+        let focused = self.focused_chat_id();
+        cx.spawn_in(window, async move |this, cx| {
+            let forked = task.await;
+            this.update_in(cx, |this, window, cx| {
+                this.forking.remove(&chat_id);
+                match forked {
+                    Ok(chat) => {
+                        this.reload(window, cx);
+                        // Gone to another chat meanwhile: the copy waits in the
+                        // sidebar instead of taking that chat's place.
+                        if this.focused_chat_id() == focused {
+                            this.open_chat(&chat.id, OpenMode::Replace, window, cx);
+                        }
+                    }
+                    Err(err) => this.error = Some(format!("Could not fork the chat: {err}").into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Asks the core to rewind and hands its answer to the chat's view.
@@ -173,7 +210,7 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| {
                 // A resend's text is sent again at once: nothing to put back.
                 let report = result.map(|outcome| report(outcome, is_resend));
-                if let Some(view) = this.chat_view(&chat_id).cloned() {
+                if let Some(view) = this.shown_view(&chat_id) {
                     view.update(cx, |view, cx| view.rewind_done(report, window, cx));
                 }
                 cx.notify();
@@ -201,7 +238,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let preview = work.await;
             this.update(cx, |this, cx| {
-                if let Some(view) = this.chat_view(&chat_id).cloned() {
+                if let Some(view) = this.shown_view(&chat_id) {
                     view.update(cx, |view, cx| view.set_code_preview(&message_id, preview, cx));
                 }
             })
@@ -233,7 +270,7 @@ impl Workspace {
                     Ok(_) => Ok(RewindReport::default()),
                     Err(err) => Err(format!("Could not undo the restore: {err}")),
                 };
-                if let Some(view) = this.chat_view(&chat_id).cloned() {
+                if let Some(view) = this.shown_view(&chat_id) {
                     view.update(cx, |view, cx| view.rewind_done(report, window, cx));
                 }
                 this.refresh_changes(cx);
