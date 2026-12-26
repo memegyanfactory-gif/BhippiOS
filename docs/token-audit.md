@@ -28,7 +28,7 @@ prompt, built-in tools, CLAUDE.md, history).
 | `PLAN_GUIDANCE` | `--append-system-prompt` (system prompt, cached) | not sent (native `update_plan`) | `<bhippi-instructions>` once, in a new session's first prompt | every request (Claude) / once (ACP) |
 | Orchestrator `<bhippi-context>` (persona, spoken format, memories ≤ 1,500 tok) | prepended to the user message | same | same | only when its hash changes (new session, memories, personality) |
 | Handoff brief / "Continuing an earlier conversation" / account-switch continuation | first user message of the new session | same | same | once, then part of history |
-| QA pass prompt (`[QA pass i of N]`) | a user message | same | same | each QA pass |
+| Quality pass message (`[Quality pass i of N · Stage]`, was the QA pass prompt) | a user message | same | same | each pass (QP) |
 | `--allowedTools` | CLI permission rules, **not sent to the model** | — | — | — |
 | Timestamps / random ids in system text | none (the prompt is stable, so prompt caching hits) | none | none | — |
 
@@ -87,7 +87,7 @@ Other per-request text:
 | Item | Before | After |
 |---|---|---|
 | `PLAN_GUIDANCE` (Claude system prompt) | ~65 | ~40 |
-| QA pass prompt (without the quote) | ~120 + quote ≤ 4,000 chars | ~60 + quote ≤ 800 chars |
+| QA pass prompt (without the quote) | ~120 + quote ≤ 4,000 chars | ~60 + quote ≤ 800 chars; since 2026-12-26 QP: at most ~375 for a pass of one stage, ~500 for one of several, quote ≤ 800 then ≤ 400 chars (test `messages_stay_short`) |
 | Account-switch continuation (once) | ≤ 24,000 chars | ≤ 12,000 chars (replies ≤ 2,500 each) |
 | Orchestrator preamble | ~530 | ~245 |
 

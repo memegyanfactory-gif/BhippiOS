@@ -39,6 +39,9 @@ pub enum HarnessNotice {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message_id: Option<String>,
     },
+    /// The chat's quality pass ended, or stands still (docs/qp-plan.md):
+    /// `pass` of `total` passes, `met` of the benchmark's `checks`.
+    QualityPass { end: crate::qp::QpEnd, pass: u32, total: u32, met: u32, checks: u32 },
 }
 
 impl HarnessNotice {
@@ -76,6 +79,9 @@ impl HarnessNotice {
                 }
             },
             Self::CutOff { .. } => "This turn was cut off before it finished.".to_owned(),
+            Self::QualityPass { end, pass, total, met, checks } => {
+                end.text(*pass, *total, *met, *checks)
+            }
         }
     }
 }
@@ -104,6 +110,13 @@ mod tests {
             HarnessNotice::Loop { detail: "Read a.rs".into(), count: 3 },
             HarnessNotice::SignInNeeded { agent: "Claude".into(), account: None },
             HarnessNotice::CutOff { message_id: Some("m".into()) },
+            HarnessNotice::QualityPass {
+                end: crate::qp::QpEnd::Finished,
+                pass: 3,
+                total: 3,
+                met: 7,
+                checks: 8,
+            },
         ];
         for notice in all {
             let json = serde_json::to_string(&notice).unwrap();

@@ -7,6 +7,7 @@ Written 2026-11-27, updated 2026-12-26. Read this first, then `PLAN.md` (§11 st
 
 - `docs/game-engine-plan.md` — the game engine and creation suite (rules in §0, progress table in §17.0).
 - `docs/mac-plan.md` — everything for macOS and iOS; read it first on a Mac.
+- `docs/qp-plan.md` — QP, the quality pass (2026-12-26): the chat's QA button rebuilt; what is proven and what is open is in its §6.
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
 - `AGENTS.md` — the short rules every agent follows.
 

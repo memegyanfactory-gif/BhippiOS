@@ -314,7 +314,9 @@ pub fn items(transcript: &Transcript, from: usize, open: &HashSet<String>) -> Ve
                 format!("u:{}", m.message_id),
                 Item::User {
                     id: m.message_id.clone(),
-                    text: clip(&m.text, MAX_TEXT),
+                    // A quality pass's message is for the agent.
+                    text: bhippi_protocol::qp::parse(&m.text)
+                        .map_or_else(|| clip(&m.text, MAX_TEXT), |pass| pass.words()),
                     files: m.files.iter().map(|f| bhippi_ui::activity::file_name(f)).collect(),
                 },
             ),

@@ -88,7 +88,8 @@ pub enum BhippiCommand {
     Usage,
     Rename,
     Resume,
-    Qa,
+    #[serde(alias = "qa")]
+    Qp,
     Handoff,
     Subchat,
     Help,
@@ -108,7 +109,7 @@ impl BhippiCommand {
         Self::Usage,
         Self::Rename,
         Self::Resume,
-        Self::Qa,
+        Self::Qp,
         Self::Handoff,
         Self::Subchat,
         Self::Help,
@@ -127,7 +128,7 @@ impl BhippiCommand {
             Self::Usage => "usage",
             Self::Rename => "rename",
             Self::Resume => "resume",
-            Self::Qa => "qa",
+            Self::Qp => "qp",
             Self::Handoff => "handoff",
             Self::Subchat => "subchat",
             Self::Help => "help",
@@ -143,6 +144,8 @@ impl BhippiCommand {
             Self::Fork => &["branch"],
             Self::Usage => &["cost", "stats", "status"],
             Self::Resume => &["continue"],
+            // Its name until 0.1.42.
+            Self::Qp => &["qa", "quality"],
             _ => &[],
         }
     }
@@ -155,6 +158,7 @@ impl BhippiCommand {
             Self::AddDir => Some("[path]"),
             Self::Rename => Some("[name]"),
             Self::Subchat => Some("<brief>"),
+            Self::Qp => Some("[3|6|12|off]"),
             _ => None,
         }
     }
@@ -172,7 +176,7 @@ impl BhippiCommand {
             Self::Usage => "Show usage, cost and plan limits",
             Self::Rename => "Rename this chat",
             Self::Resume => "Find and open an earlier chat",
-            Self::Qa => "Review the last request: QA passes that fix what they find",
+            Self::Qp => "Quality pass: check the result and make it better, stage by stage",
             Self::Handoff => "Hand the work over to another chat or agent",
             Self::Subchat => "Start a sub-chat for part of the work",
             Self::Help => "Show every command and shortcut",

@@ -112,6 +112,7 @@ pub fn delete_chat_and_files(
     let mut done = DeletedChat::default();
     let mut files = own_files(store, places, chat_id)?;
     files.extend(own_notes(store, chat_id, project));
+    files.extend(own_proof(store, chat_id, project));
     if let Some(path) = own_folder(store, chat_id, project) {
         let bytes = size(&path);
         remove_folder(store, chat_id, project, &path, discard)?;
@@ -202,6 +203,14 @@ fn own_notes(store: &SharedStore, chat_id: &str, project: &Project) -> Option<Pa
     let task = crate::notes::task_of(&store, chat_id);
     let path = crate::notes::path(Path::new(&project.path), &task);
     (!crate::notes::read_by_others(&store, &task, chat_id) && path.is_file()).then_some(path)
+}
+
+/// The proof pictures of the chat's quality passes in the project folder
+/// (a chat with its own folder keeps them there).
+fn own_proof(store: &SharedStore, chat_id: &str, project: &Project) -> Option<PathBuf> {
+    let chat = lock(store).chat(chat_id).ok()??;
+    let path = Path::new(&project.path).join(crate::qp::proof_dir(&chat));
+    path.is_dir().then_some(path)
 }
 
 /// The chat's session files and pasted images that no other chat needs.
@@ -386,6 +395,25 @@ mod tests {
         assert!(file.exists());
         s.delete(&first, false).unwrap();
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn proof_pictures_and_the_run_of_a_quality_pass_go_with_the_chat() {
+        let s = setup();
+        let (chat, other) = (s.chat(), s.chat());
+        let proof = |chat: &Chat| {
+            let dir = Path::new(&s.project.path).join(crate::qp::proof_dir(chat));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("before.png"), "png").unwrap();
+            lock(&s.store).set_setting(&format!("qp:{}", chat.id), "{}").unwrap();
+            dir
+        };
+        let (own, others) = (proof(&chat), proof(&other));
+        s.delete(&chat, false).unwrap();
+        assert!(!own.exists() && others.exists());
+        let left = lock(&s.store).settings_starting("qp:").unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].0.ends_with(&other.id));
     }
 
     #[test]

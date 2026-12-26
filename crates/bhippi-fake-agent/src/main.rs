@@ -5,8 +5,8 @@
 //!
 //! | word         | behaviour                                                          |
 //! |--------------|--------------------------------------------------------------------|
-//! | `[QA pass N` | (at the start) a QA pass: "Fixed: …" on pass 1 unless the text    |
-//! |              | says `clean`, else "No issues found"                               |
+//! | `[Quality p` | (at the start) a quality pass or a fresh review: how it stands     |
+//! | `[Fresh rev` | (`quality.rs`)                                                     |
 //! | `crash`      | streams one chunk, writes to stderr, exits with code 3 mid-turn    |
 //! | `auth`       | answers the prompt with ACP error -32000 (authentication required) |
 //! | `garbage`    | writes malformed and unknown lines, then the default reply         |
@@ -53,6 +53,7 @@
 mod bench;
 mod claude;
 mod codex;
+mod quality;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
@@ -380,14 +381,12 @@ impl Agent {
             })
             .collect();
 
-        if let Some(pass) = claude::qa_pass(&text) {
-            // A QA pass: as in `claude.rs`.
-            let verdict = if pass > 1 || text.contains("clean") {
-                "No issues found"
-            } else {
-                "Fixed: the empty state now shows its hint"
-            };
-            self.chunk(&session, &format!("Reviewed the work (pass {pass}).\n\n{verdict}"));
+        if let Some(quality) = quality::Quality::read(&text) {
+            if quality.is_slow(&text) && self.wait_for_cancel(Duration::from_secs(2)) {
+                self.end_turn(id, "cancelled");
+                return;
+            }
+            self.chunk(&session, &quality.reply(&text));
             self.end_turn(id, "end_turn");
         } else if text.contains("crash") {
             self.chunk(&session, "About to crash");

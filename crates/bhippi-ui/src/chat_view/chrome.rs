@@ -894,7 +894,7 @@ impl ChatView {
                     let text = this.input.read(cx).text().to_string();
                     this.submit(&text, window, cx);
                 }))
-        } else if busy && !has_text {
+        } else if (busy || self.qp.at_work()) && !has_text {
             send_button("stop", Icon::Stop, theme, ButtonLook::Stop)
                 .tooltip(tooltip("Stop (Esc)"))
                 .on_click(cx.listener(|this, _, window, cx| this.stop(&Stop, window, cx)))
@@ -946,25 +946,21 @@ impl ChatView {
         });
 
         // The control row collapses to the box's width (measured at the
-        // last paint): the ring goes first, then the mode's word, then the
-        // model's name; +, mic and send always stay.
+        // last paint): the ring goes first, then the mode's word, the
+        // quality pass's, the model's name; +, QP, mic and send always stay.
         let (mode_chars, model_chars) = self.chip_chars();
-        let fit = ComposerFit::new(
-            self.composer_w.get() - self.dictation_wave_width() - self.qa_button_width(),
-            mode_chars,
-            model_chars,
-        );
+        let qp_chars = self.qp.label_chars();
+        let wave = self.dictation_wave_width();
+        let fits =
+            move |width: f32| ComposerFit::new(width - wave, mode_chars, qp_chars, model_chars);
+        let fit = fits(self.composer_w.get());
         let measure = {
             let width = self.composer_w.clone();
             let entity = cx.entity_id();
             gpui::canvas(
                 move |bounds, _, cx| {
                     let now = f32::from(bounds.size.width);
-                    let old = width.replace(now);
-                    if ComposerFit::new(old, mode_chars, model_chars)
-                        != ComposerFit::new(now, mode_chars, model_chars)
-                        || qa_fits(old, 1.) != qa_fits(now, 1.)
-                    {
+                    if fits(width.replace(now)) != fits(now) {
                         cx.notify(entity);
                     }
                 },
@@ -1090,12 +1086,12 @@ impl ChatView {
                     .h(px(SEND_SIZE + 2.))
                     .text_size(px(TEXT_UI))
                     .children(attach)
-                    .children(slash)
+                    .when(fit.slash, |row| row.children(slash))
                     .children(self.render_mode_chip(fit.mode_label, theme, cx))
                     .children(connection)
                     .child(div().flex_1().min_w_0())
                     .children(self.render_dictation_wave(theme))
-                    .children(self.render_qa_button(theme, cx))
+                    .child(self.render_qp_button(fit.qp_label, theme, cx))
                     .children(self.render_model_chip(fit.model_label, theme, cx))
                     .when(fit.ring, |row| row.children(self.render_context_ring(theme, cx)))
                     .child(mic)
@@ -1191,17 +1187,26 @@ impl ChatView {
 
 /// What the composer's control row shows at a width, so it always fits
 /// inside the box: the context ring goes first, then the mode chip's word,
-/// then the model chip's name (each chip keeps its icon and chevron).
+/// the QP button's, the model chip's name (each keeps its icon), and in the
+/// narrowest box the / button (typing a / opens its menu too).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ComposerFit {
     pub ring: bool,
     pub mode_label: bool,
+    pub qp_label: bool,
     pub model_label: bool,
+    pub slash: bool,
 }
 
 impl ComposerFit {
-    /// The box's padding and border, +, /, mic, send and the gaps between.
-    const FIXED: f32 = 2. * SPACE_SM + 2. + 4. * SEND_SIZE + 8. * ROW_GAP;
+    /// The box's padding and border, +, mic, send and the gaps between.
+    const FIXED: f32 = 2. * SPACE_SM + 2. + 3. * SEND_SIZE + 8. * ROW_GAP;
+    /// The / button.
+    const SLASH: f32 = SEND_SIZE;
+    /// The QP button with only its mark, and with words the room around
+    /// them.
+    const QP_MARK: f32 = 2. * 5. + 16. + ROW_GAP;
+    const QP_WORDS: f32 = 2. * 3. + 5.;
     /// The context ring with its margins.
     const RING: f32 = 16. + 12.;
     /// A chip with only its icon and chevron (padding, icon, gap, chevron).
@@ -1211,9 +1216,10 @@ impl ComposerFit {
     const CHAR: f32 = 7.5;
 
     /// For a box `width` wide (0 before it was first measured: everything)
-    /// with labels of `mode_chars` and `model_chars` characters.
-    pub fn new(width: f32, mode_chars: usize, model_chars: usize) -> Self {
-        let full = Self { ring: true, mode_label: true, model_label: true };
+    /// with labels of so many characters.
+    pub fn new(width: f32, mode_chars: usize, qp_chars: usize, model_chars: usize) -> Self {
+        let full =
+            Self { ring: true, mode_label: true, qp_label: true, model_label: true, slash: true };
         if width <= 0. {
             return full;
         }
@@ -1221,28 +1227,27 @@ impl ComposerFit {
         let need = |fit: Self| {
             Self::FIXED
                 + if fit.ring { Self::RING } else { 0. }
+                + if fit.slash { Self::SLASH } else { 0. }
                 + Self::MODE_ICON
                 + if fit.mode_label { label(mode_chars) } else { 0. }
+                + Self::QP_MARK
+                + if fit.qp_label {
+                    Self::QP_WORDS + (qp_chars as f32 * Self::CHAR).max(20.)
+                } else {
+                    0.
+                }
                 + Self::MODEL_ICON
                 + if fit.model_label { label(model_chars) } else { 0. }
         };
-        [
-            full,
-            Self { ring: false, ..full },
-            Self { ring: false, mode_label: false, model_label: true },
-        ]
-        .into_iter()
-        .find(|fit| need(*fit) <= width)
-        .unwrap_or(Self { ring: false, mode_label: false, model_label: false })
+        let no_ring = Self { ring: false, ..full };
+        let no_mode = Self { mode_label: false, ..no_ring };
+        let no_words = Self { qp_label: false, ..no_mode };
+        let icons = Self { model_label: false, ..no_words };
+        [full, no_ring, no_mode, no_words, icons]
+            .into_iter()
+            .find(|fit| need(*fit) <= width)
+            .unwrap_or(Self { slash: false, ..icons })
     }
-}
-
-/// Whether a composer box `width` wide (0: not measured yet) has room for
-/// a button `button_w` wide beside what always stays in its control row
-/// (+, the two chips' icons, mic and send).
-pub(super) fn qa_fits(width: f32, button_w: f32) -> bool {
-    let fixed = ComposerFit::FIXED + ComposerFit::MODE_ICON + ComposerFit::MODEL_ICON;
-    width <= 0. || width >= fixed + button_w + ROW_GAP
 }
 
 /// How the round button at the end of the composer looks.
@@ -1295,22 +1300,35 @@ mod tests {
 
     #[test]
     fn the_composer_row_collapses_in_order() {
-        // "Auto" (4) and "Small" (5): full from about 341 px.
-        let fit = |w| ComposerFit::new(w, 4, 5);
-        let full = ComposerFit { ring: true, mode_label: true, model_label: true };
+        // "Auto" (4), "QP" (2) and "Small" (5): full from about 400 px.
+        let fit = |w| ComposerFit::new(w, 4, 2, 5);
+        let full = ComposerFit {
+            ring: true,
+            mode_label: true,
+            qp_label: true,
+            model_label: true,
+            slash: true,
+        };
         assert_eq!(fit(0.), full, "not measured yet");
         assert_eq!(fit(600.), full);
-        assert_eq!(fit(341.), full);
+        assert_eq!(fit(402.), full);
         // The ring goes first.
-        assert_eq!(fit(330.), ComposerFit { ring: false, ..full });
-        // Then the mode's word.
-        assert_eq!(fit(290.), ComposerFit { ring: false, mode_label: false, model_label: true });
-        // Then the model's name.
-        let icons = ComposerFit { ring: false, mode_label: false, model_label: false };
-        assert_eq!(fit(270.), icons);
-        assert_eq!(fit(120.), icons);
-        // A longer model name gives way sooner.
-        assert!(!ComposerFit::new(341., 4, 15).ring);
+        let mut left = ComposerFit { ring: false, ..full };
+        assert_eq!(fit(395.), left);
+        // Then the mode's word, the quality pass's, the model's name.
+        left.mode_label = false;
+        assert_eq!(fit(350.), left);
+        left.qp_label = false;
+        assert_eq!(fit(320.), left);
+        left.model_label = false;
+        assert_eq!(fit(290.), left);
+        // The / button last: the QP button's mark is always there.
+        left.slash = false;
+        assert_eq!(fit(255.), left);
+        assert_eq!(fit(120.), left);
+        // Longer words give way sooner.
+        assert!(!ComposerFit::new(402., 4, 2, 15).ring);
+        assert!(!ComposerFit::new(402., 4, 5, 5).ring);
     }
 
     #[test]

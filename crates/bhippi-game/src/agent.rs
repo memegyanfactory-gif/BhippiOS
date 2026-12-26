@@ -36,9 +36,9 @@ pub struct GameTools {
     player: PlayerFactory,
     /// The QA level from Settings (0–2); 1 until the app sets it.
     qa_level: Arc<dyn Fn() -> u32 + Send + Sync>,
-    /// Whether a chat's composer QA button is on (its QA passes run): the
+    /// Whether a chat's quality pass is on (the composer's QP button): the
     /// gate is Thorough (level 2) for that chat (§7.6).
-    chat_qa: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    chat_qp: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// Starts a read-only reviewer sub-chat under a chat with a brief;
     /// returns the reviewer's chat id (QA level 2, G2.28).
     reviewer: Option<Reviewer>,
@@ -252,7 +252,7 @@ impl GameTools {
             folder_of,
             player,
             qa_level: Arc::new(|| 1),
-            chat_qa: Arc::new(|_| false),
+            chat_qp: Arc::new(|_| false),
             reviewer: None,
             image_maker: None,
             reviewing: Default::default(),
@@ -368,9 +368,9 @@ impl GameTools {
         self
     }
 
-    /// Reads whether a chat's composer QA button is on.
-    pub fn with_chat_qa(mut self, on: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
-        self.chat_qa = on;
+    /// Reads whether a chat's quality pass is on.
+    pub fn with_chat_qp(mut self, on: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
+        self.chat_qp = on;
         self
     }
 
@@ -409,7 +409,7 @@ impl GameTools {
     }
 
     fn qa(&self, caller: &Caller, args: &Value) -> crate::gate::Qa {
-        let button = caller.chat_id.as_deref().is_some_and(|c| (self.chat_qa)(c));
+        let button = caller.chat_id.as_deref().is_some_and(|c| (self.chat_qp)(c));
         crate::gate::Qa {
             level: qa_level_for((self.qa_level)(), button),
             review: args.get("review").and_then(Value::as_object).cloned(),
@@ -1465,17 +1465,17 @@ impl ToolSet for GameTools {
 }
 
 /// The QA level a phase gate uses: the Settings level, raised to Thorough
-/// (2) while the chat's composer QA button is on (§7.6: "QA button on").
+/// (2) while the chat's quality pass is on (§7.6: "QP button on").
 pub fn qa_level_for(settings: u32, button_on: bool) -> u32 {
     if button_on { settings.max(2) } else { settings }
 }
 
 #[cfg(test)]
-mod qa_button_tests {
+mod qp_button_tests {
     use super::qa_level_for;
 
     #[test]
-    fn the_qa_button_makes_the_gate_thorough() {
+    fn the_qp_button_makes_the_gate_thorough() {
         assert_eq!(qa_level_for(0, false), 0);
         assert_eq!(qa_level_for(1, false), 1);
         assert_eq!(qa_level_for(0, true), 2);

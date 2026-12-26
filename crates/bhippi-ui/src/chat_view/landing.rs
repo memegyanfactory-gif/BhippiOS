@@ -2,7 +2,7 @@
 //! turn, green check "Checked · 3 passed" or amber "Check failed · 1 of 3",
 //! that opens into a card with one label / value row per check (Files,
 //! Build, Plan boxes, Claims). The follow-up Bhippi sends after a failed
-//! check shows as a compact chip, like a QA pass, not its long prompt.
+//! check shows as a compact chip, like a quality pass, not its long prompt.
 
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, relative};
 

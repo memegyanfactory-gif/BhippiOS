@@ -11,8 +11,8 @@
 //!
 //! | word         | behaviour                                                         |
 //! |--------------|-------------------------------------------------------------------|
-//! | `[QA pass N` | (at the start) a QA pass: "Fixed: …" on pass 1 unless the text   |
-//! |              | says `clean`, else "No issues found"                              |
+//! | `[Quality p` | (at the start) a quality pass or a fresh review (`quality.rs`):   |
+//! | `[Fresh rev` | a Read, an Edit and a Bash call, then the benchmark or the points |
 //! | `flaky`      | the first such prompt of a session fails as overloaded (529), |
 //! |              | later ones get the default reply                                  |
 //! | `overloaded` | always fails as overloaded (529)                                  |
@@ -82,6 +82,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+use crate::quality::Quality;
 
 struct Flags {
     model: String,
@@ -371,18 +373,8 @@ impl Claude {
                 &["Context: 12k of 200k tokens used (6%)."],
             );
             self.result_ok(None);
-        } else if let Some(pass) = qa_pass(&text) {
-            // A QA pass (Bhippi's QA button): the first pass of a request
-            // finds something unless the request says "clean"; later ones
-            // find nothing.
-            let verdict = if pass > 1 || text.contains("clean") {
-                "No issues found"
-            } else {
-                "Fixed: the empty state now shows its hint"
-            };
-            let reply = format!("Reviewed the work (pass {pass}).\n\n{verdict}");
-            self.stream_text(&format!("msg-{turn}"), 0, &[&reply]);
-            self.result_ok(None);
+        } else if let Some(quality) = Quality::read(&text) {
+            self.quality_turn(turn, quality, &text);
         } else if text.contains("flaky")
             && self.history.iter().filter(|(_, t)| t.contains("flaky")).count() == 1
         {
@@ -442,12 +434,7 @@ impl Claude {
             }));
             self.api_error("rate_limit", Some(429), "You've hit your limit · resets in an hour");
         } else if text.contains("limit") {
-            self.send(&json!({
-                "type": "rate_limit_event",
-                "rate_limit_info": { "status": "rejected", "resetsAt": 1_767_225_600, "rateLimitType": "five_hour", "utilization": 1.0 },
-                "uuid": "rl-1", "session_id": self.session
-            }));
-            self.api_error("rate_limit", Some(429), "You've hit your limit · resets 5am");
+            self.plan_limit();
         } else if text.contains("garbage") {
             self.raw("{this is not json");
             self.raw("42");
@@ -710,6 +697,54 @@ impl Claude {
         let fits = command.len() < 30_000;
         self.tool_result("t-long", if fits { "ran" } else { "too long" }, !fits, None);
         self.stream_text(&format!("msg-{turn}-end"), 0, &[&format!("ran={command}")]);
+        self.result_ok(None);
+    }
+
+    /// A quality pass or a fresh review: looks, works, then says how it stands.
+    fn quality_turn(&mut self, turn: u32, quality: Quality, text: &str) {
+        let same = |t: &str| Quality::read(t) == Some(quality);
+        let earlier = self.history.iter().filter(|(_, t)| same(t)).count().saturating_sub(1);
+        let id = |what: &str| format!("t-{what}-{turn}");
+        self.tool_use(turn, &id("look"), "Read", json!({ "file_path": "README.md" }));
+        self.tool_result(&id("look"), "# Readme\nhello", false, None);
+        if quality.fails("failpass", text, earlier) {
+            self.api_error("invalid_request", Some(400), "API Error: 400 Could not go on");
+            return;
+        }
+        if quality.fails("limitpass", text, earlier) {
+            self.plan_limit();
+            return;
+        }
+        if quality == Quality::Review && text.contains("asklook") {
+            let input = json!({ "file_path": "README.md", "old_string": "a", "new_string": "b" });
+            let request = json!({ "subtype": "can_use_tool", "tool_name": "Edit",
+                "input": input, "tool_use_id": id("ask") });
+            self.tool_use(turn, &id("ask"), "Edit", input);
+            let answer = self.ask(&format!("perm-{turn}"), request);
+            let allowed = answer["behavior"] == "allow";
+            self.tool_result(
+                &id("ask"),
+                if allowed { "changed" } else { "denied" },
+                !allowed,
+                None,
+            );
+        }
+        if quality.is_slow(text) && self.wait_for_interrupt(Duration::from_secs(2)) {
+            self.send(&json!({
+                "type": "result", "subtype": "error_during_execution", "is_error": true,
+                "session_id": self.session, "errors": ["Request was aborted."], "uuid": "res"
+            }));
+            return;
+        }
+        if quality != Quality::Review {
+            let edit =
+                json!({ "file_path": "README.md", "old_string": "hello", "new_string": "hello" });
+            self.tool_use(turn, &id("work"), "Edit", edit);
+            self.tool_result(&id("work"), "The file README.md has been updated.", false, None);
+            self.tool_use(turn, &id("proof"), "Bash", json!({ "command": "echo looks right" }));
+            self.tool_result(&id("proof"), "looks right", false, None);
+        }
+        self.stream_text(&format!("msg-{turn}-end"), 0, &[&quality.reply(text)]);
         self.result_ok(None);
     }
 
@@ -1013,6 +1048,16 @@ impl Claude {
 
     /// The synthetic assistant message and error result the real CLI sends on
     /// an API failure (shape captured from 2.1.331 for the auth case).
+    /// The plan's 5-hour limit is reached.
+    fn plan_limit(&mut self) {
+        self.send(&json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": { "status": "rejected", "resetsAt": 1_767_225_600, "rateLimitType": "five_hour", "utilization": 1.0 },
+            "uuid": "rl-1", "session_id": self.session
+        }));
+        self.api_error("rate_limit", Some(429), "You've hit your limit · resets 5am");
+    }
+
     fn api_error(&mut self, error: &str, status: Option<u16>, text: &str) {
         self.send(&json!({
             "type": "assistant",
@@ -1057,12 +1102,6 @@ impl Claude {
             std::process::exit(0); // The client went away.
         }
     }
-}
-
-/// The pass number of a QA message ("[QA pass 2 of 3] …"), if it is one.
-pub(crate) fn qa_pass(text: &str) -> Option<u32> {
-    let rest = text.trim_start().strip_prefix("[QA pass ")?;
-    rest.split_whitespace().next()?.parse().ok()
 }
 
 /// The slash commands and skills `initialize` lists (a trimmed copy of

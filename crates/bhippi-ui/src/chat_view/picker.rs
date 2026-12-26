@@ -20,7 +20,7 @@ use crate::kit::{icon_button, tooltip};
 use crate::theme::{BUTTON_H, FONT_UI, RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme};
 
 const PICKER_CONTEXT: &str = "BhippiModelPicker";
-const MODE_CONTEXT: &str = "BhippiModeMenu";
+pub(super) const MODE_CONTEXT: &str = "BhippiModeMenu";
 pub(super) const LIMITS_CONTEXT: &str = "BhippiLimitsPopover";
 const PICKER_WIDTH: f32 = 560.;
 const PICKER_HEIGHT: f32 = 388.;
@@ -60,6 +60,7 @@ pub(super) enum Popup {
     Picker,
     Modes,
     Limits,
+    Quality,
 }
 
 // Opening, closing and acting.
@@ -75,6 +76,7 @@ impl ChatView {
         self.picker_open = true;
         self.mode_menu_open = false;
         self.limits_open = false;
+        self.qp.close_menu();
         window.focus(&self.search.focus_handle(cx));
         self.picker_scroll.scroll_to_item(self.picker.highlight());
         cx.notify();
@@ -128,16 +130,18 @@ impl ChatView {
         self.mode_menu_open = true;
         self.picker_open = false;
         self.limits_open = false;
+        self.qp.close_menu();
         window.focus(&self.mode_focus);
         cx.notify();
     }
 
     pub(super) fn close_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker_open || self.mode_menu_open || self.limits_open {
+        if self.has_popup() {
             self.new_account = None;
             self.picker_open = false;
             self.mode_menu_open = false;
             self.limits_open = false;
+            self.qp.close_menu();
             self.focus_input(window, cx);
             cx.notify();
         }
@@ -255,6 +259,7 @@ impl ChatView {
             Popup::Picker => self.picker_open,
             Popup::Modes => self.mode_menu_open,
             Popup::Limits => self.limits_open,
+            Popup::Quality => self.qp.menu_open(),
         };
         if open {
             self.close_popups(window, cx);
@@ -263,6 +268,7 @@ impl ChatView {
                 Popup::Picker => self.open_model_picker(window, cx),
                 Popup::Modes => self.open_mode_menu(window, cx),
                 Popup::Limits => self.open_limits(window, cx),
+                Popup::Quality => self.open_qp_menu(window, cx),
             }
         }
     }

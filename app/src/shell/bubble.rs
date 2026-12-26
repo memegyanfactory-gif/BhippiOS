@@ -111,6 +111,9 @@ fn outlined(
 /// Whether Windows' "Animation effects" are on (Settings › Accessibility ›
 /// Visual effects); off means the bubble appears and goes without motion.
 pub fn animations_on() -> bool {
+    if std::env::var_os("BHIPPI_SMOKE_STILL").is_some() {
+        return false;
+    }
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::{

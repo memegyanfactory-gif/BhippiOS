@@ -97,6 +97,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 | HarnessBench (`bhippi-harness`, `cargo xtask harness-bench`/`harness-opt`, harness plan H0/H5.1/H6, 2026-12-18): per-turn metrics (Usage › Turns), dev and held-out task sets, raw traces, scores, optimiser runner; free mode on the fake agent | Works: fake-agent tests; real baseline with Claude Code 2.1.352 and Codex 0.178.0; harder dev set, hidden-test checks and `--recheck` (H0.8, 2026-12-19) | Not tried: finding the CLIs assumes npm's Windows layout (`claude.cmd`, native `claude.exe`, `node …/codex.js`); `BHIPPI_BENCH_CLAUDE`/`BHIPPI_BENCH_CODEX` override it [unverified on Mac] |
 | Phone chat rendered with the desktop markdown parser, tasks card like the desktop (phone plan §15, 2026-12-21) | Windows: browser runs at 390×844, side-by-side screenshot | Pure Rust + web page: should work on Mac unchanged [unverified] |
 | Orchestrator `app_action` with a Yes/No card before deleting a chat (orchestrator plan OS7, 2026-12-21) | Windows: unit tests, smoke screen `approval-delete-chat` | Shared UI and core code: should work on Mac [unverified] |
+| QP, the quality pass (`docs/qp-plan.md`, 2026-12-26): engine in the core, button with ring, menu, fresh reviewer | Windows: demo agent runs and unit tests | Pure Rust in `bhippi-protocol`, `bhippi-core`, `bhippi-ui`, no Windows code: should work on Mac unchanged [unverified] |
 | Orchestrator `app_action` round 2: projects, settings, the Archived list, per-chat agent/model/mode, Mission Control, phone status and pairing (orchestrator plan OS8, 2026-12-21) | Windows: unit tests, smoke screen `approval-delete-archived` | Shared UI and core code: should work on Mac unchanged [unverified] |
 | Voice cleanup: echo cancellation, noise suppression, voice-only barge-in, 0.8 s turns (`bhippi-voice/src/dsp`, 2026-12-21) | Windows: unit tests and synthetic clips (`voice_clips` example) | DSP is plain Rust; the speaker reference comes from the cpal callback, so it should work on Mac [unverified] |
 
@@ -391,6 +392,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-26 | QP, the quality pass, replaces the chat's QA button; no new Windows-only code |
 | 2026-12-23 | Launch splash "The Entity" and a start-up that no longer waits for the typing suggestions; the window part (`splash/window.rs`, `splash/win.rs`) is behind `cfg(windows)`, the drawing and the start-up order are portable |
 | 2026-12-22 | Provider Update works under working Claude chats (Windows move-aside), newer CLIs install by themselves hourly; no Mac-only code |
 | 2026-12-21 | Live chat widgets (timer, table, checklist) on desktop and phone; no new Windows-only code |

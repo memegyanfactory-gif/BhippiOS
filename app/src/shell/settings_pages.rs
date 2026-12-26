@@ -308,8 +308,8 @@ impl Shell {
                         ),
                     ),
                     self.render_plan_setting(cx),
-                    self.render_qa_passes_setting(cx),
-                    self.render_auto_qa_setting(cx),
+                    self.render_qp_passes_setting(cx),
+                    self.render_auto_qp_setting(cx),
                     setting_row(
                         "Chats running at once",
                         "Messages beyond this wait as Queued and start in order.",
@@ -350,43 +350,36 @@ impl Shell {
         )
     }
 
-    /// Settings › Projects › Chats › QA passes (1–3).
-    fn render_qa_passes_setting(&self, cx: &mut Context<Self>) -> AnyElement {
-        let passes = bhippi_ui::theme::ui_prefs(cx).qa_passes;
-        let save = |n: u8| {
-            move |this: &mut Shell,
-                  _: &gpui::ClickEvent,
-                  _: &mut Window,
-                  cx: &mut Context<Shell>| {
-                this.save_setting(prefs::QA_PASSES_KEY, &n.to_string());
-                prefs::apply_ui(&this.store, cx);
-                cx.notify();
-            }
-        };
+    /// Settings › Projects › Chats › Quality passes (3x, 6x or 12x).
+    fn render_qp_passes_setting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let passes = bhippi_ui::theme::ui_prefs(cx).qp_passes;
         setting_row(
-            "QA passes",
-            "How many quality passes the chat's QA button runs on your last request. Each pass \
-             reviews the work, fixes what it finds and re-runs the checks; they stop early when \
-             a pass finds nothing.",
-            stepper(
-                "qa-passes",
-                passes.to_string(),
-                28.,
-                cx.listener(save(passes.saturating_sub(1).max(1))),
-                cx.listener(save((passes + 1).min(bhippi_ui::theme::UiPrefs::QA_PASSES_MAX))),
+            "Quality passes (QP)",
+            "How many passes a click on the chat's QP button runs. The first sets a benchmark \
+             for the result, every later one makes it better, stage by stage. More passes take \
+             longer and use more of your plan; a right-click on the button picks another number.",
+            choices(
+                "qp-passes",
+                bhippi_protocol::qp::PASSES.map(|n| (n, format!("{n}x"))),
+                passes,
+                cx,
+                |this, n, cx| {
+                    this.save_setting(prefs::QP_PASSES_KEY, &n.to_string());
+                    prefs::apply_ui(&this.store, cx);
+                },
             ),
         )
     }
 
-    /// Settings › Projects › Chats › "Run QA passes automatically after big tasks".
-    fn render_auto_qa_setting(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = bhippi_ui::theme::ui_prefs(cx).auto_qa;
+    /// Settings › Projects › Chats › "Quality pass by itself after big tasks".
+    fn render_auto_qp_setting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = bhippi_ui::theme::ui_prefs(cx).auto_qp;
         setting_row(
-            "Run QA passes automatically after big tasks",
-            "After a turn that edited files and took more than two minutes, the QA passes run \
-             by themselves.",
-            toggle("auto-qa", on).on_click(cx.listener(move |this, _, _, cx| {
-                this.save_setting(prefs::AUTO_QA_KEY, if on { "off" } else { "on" });
+            "Quality pass by itself after big tasks",
+            "After a turn that made something and took more than two minutes, the quality \
+             passes start without a click.",
+            toggle("auto-qp", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.save_setting(prefs::AUTO_QP_KEY, if on { "off" } else { "on" });
                 prefs::apply_ui(&this.store, cx);
                 cx.notify();
             })),

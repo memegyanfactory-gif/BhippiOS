@@ -32,6 +32,7 @@ impl ChatView {
         self.limits_open = true;
         self.picker_open = false;
         self.mode_menu_open = false;
+        self.qp.close_menu();
         window.focus(&self.limits_focus);
         cx.notify();
     }

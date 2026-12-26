@@ -40,6 +40,8 @@ pub enum HubNotice {
     /// A session could not start because this agent's CLI was not found:
     /// detect agents again.
     AgentMissing(String),
+    /// This chat's quality pass moved on: read it again ([`ChatHub::qp`]).
+    QpChanged(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -762,7 +764,9 @@ impl ChatHub {
             let seen = *lock(seq_lock);
             let chats =
                 chat_ids.iter().map(|id| self.chat(id)).collect::<Result<Vec<_>, HubError>>()?;
-            let settled = chats.iter().filter(|c| is_settled(c.status)).count();
+            // Between two quality passes a chat is still at work.
+            let settled =
+                chats.iter().filter(|c| is_settled(c.status) && !self.qp_goes_on(&c.id)).count();
             let done = if any { settled > 0 || chats.is_empty() } else { settled == chats.len() };
             let now = Instant::now();
             if done || now >= deadline {

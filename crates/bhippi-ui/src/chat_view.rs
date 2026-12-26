@@ -24,7 +24,7 @@ pub mod picker_accounts;
 pub mod picker_new_account;
 pub mod plan_card;
 pub mod plan_review;
-pub mod qa;
+pub mod qp;
 pub mod question;
 pub mod queue;
 pub mod quiet;
@@ -55,7 +55,7 @@ pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_imag
 pub use self::composer_height::{COMPOSER_MAX_LINES, COMPOSER_MAX_SHARE, composer_lines};
 /// The rich demo chat (every kind of markdown, live tasks), also shown by the
 /// phone's demo so the two can be compared.
-pub use self::demo::{RICH_REPLY, rich_turns};
+pub use self::demo::{QpShot, RICH_REPLY, rich_turns};
 pub use self::dictation::LISTENING;
 pub use self::message_actions::{ActionsDemo, CodeChange, CodeEffect, RewindChoice, RewindReport};
 pub use self::picker::provider_mark;
@@ -238,8 +238,8 @@ pub enum ChatDemo {
     /// A running turn with its live task list pinned above the composer,
     /// one task in progress with "1 subagent working" under it.
     PlanLive,
-    /// The QA button's second pass running after a first that fixed something.
-    Qa,
+    /// The quality pass (the QP button) in one of its states.
+    Qp(demo::QpShot),
     /// A failed landing check opened, Bhippi's follow-up and the passing
     /// check after it (smoke `chat-landing`).
     Landing,
@@ -382,6 +382,9 @@ pub enum ChatViewEvent {
     OpenChat {
         chat_id: String,
     },
+    /// The QP button: switch the quality pass on with this many passes, go
+    /// on with one that stands still, or switch it off (`None`).
+    SetQp(Option<u32>),
     /// The composer's mic was pressed (only when the host turned it on with
     /// [`ChatView::set_mic`]).
     Mic,
@@ -712,8 +715,8 @@ pub struct ChatView {
     plan_ui: Option<plan_review::PlanUi>,
     /// Focus the composer at the next draw (a card was just answered).
     focus_input_next: bool,
-    /// The QA button's passes on the last request, while they run.
-    qa: qa::Qa,
+    /// The quality pass: the composer's QP button and its menu.
+    qp: qp::Quality,
     /// The task list pinned above the composer is folded to one line.
     plan_dock_folded: bool,
     /// The pinned task list's own scrolling, and the task it last followed.
@@ -878,7 +881,7 @@ impl ChatView {
             question_ui: None,
             plan_ui: None,
             focus_input_next: false,
-            qa: qa::Qa::default(),
+            qp: qp::Quality::new(cx),
             plan_dock_folded: false,
             plan_dock_scroll: gpui::ScrollHandle::new(),
             plan_dock_focus: std::cell::Cell::new(None),
@@ -1218,7 +1221,7 @@ impl ChatView {
         let events = bhippi_protocol::since_last_clear_by(events, |(event, _)| event);
         self.earlier = earlier::Earlier { more: events.len() < said, ..Default::default() };
         self.queue.clear();
-        self.qa = qa::Qa::default();
+        self.qp.loaded();
         self.live = false;
         self.fill(events, cx);
     }
@@ -1352,13 +1355,9 @@ impl ChatView {
         // The turn ended: the next queued message goes out by itself.
         if was_busy && !self.busy() {
             let ok = self.transcript.status() != ChatStatus::Error;
-            let queued = self.queue.turn_ended(ok);
-            let sent_queued = queued.is_some();
-            if let Some(message) = queued {
+            if let Some(message) = self.queue.turn_ended(ok) {
                 emit_send(message.text, message.files, cx);
             }
-            // The next QA pass (or the automatic passes after a big task).
-            self.qa_turn_ended(ok, sent_queued, cx);
         }
         if matches!(
             event,
@@ -1409,8 +1408,8 @@ impl ChatView {
                     self.transcript.thinking_tokens(),
                 )
             });
-        // "QA pass 2 of 2 · Editing hook.rs" while the QA button's passes run.
-        let live = live.map(|live| self.qa.decorate(live));
+        // "Quality pass 2 of 6 · Detail · Editing hook.rs" while a pass runs.
+        let live = live.map(|live| self.with_pass(live));
         // The turn's start; else the line's own (kept so the clock never
         // jumps); else now.
         let started = live.as_ref().map(|_| {
@@ -1449,6 +1448,18 @@ impl ChatView {
                 }
             }
             None => (None, None),
+        };
+        // Nor does it look idle between two quality passes.
+        let (live, started) = match self.between_passes(live.as_ref()) {
+            Some((passes, since)) if !self.busy() => {
+                tokens = None;
+                if self.qp.reviewer().is_some() {
+                    self.live_task = None;
+                    expandable = true;
+                }
+                (Some(passes), Some(since))
+            }
+            _ => (live, started),
         };
         self.status_line.update(cx, |line, cx| {
             line.set(live, started, tokens, cx);
@@ -1623,7 +1634,7 @@ impl ChatView {
                 ]);
             }
             ChatDemo::PlanLive => events.extend(demo::plan_live_turn(now)),
-            ChatDemo::Qa => events.extend(demo::qa_turns(now)),
+            ChatDemo::Qp(shot) => events.extend(shot.turns(now)),
             ChatDemo::Landing => events.extend(demo::landing_turns(now)),
             ChatDemo::MessageActions
             | ChatDemo::RewindMenu
@@ -1694,16 +1705,20 @@ impl ChatView {
                 | ChatDemo::Tasks
                 | ChatDemo::PlanCard
                 | ChatDemo::PlanLive
-                | ChatDemo::Qa
+                | ChatDemo::Qp(_)
         ) {
             self.live = true;
         }
-        if demo == ChatDemo::Qa {
-            self.qa = qa::Qa::demo(demo::QA_REQUEST, 2, 2);
-            self.sync_live(cx);
+        if let ChatDemo::Qp(shot) = demo {
+            self.demo_qp(shot.view(now), cx);
+            if shot == demo::QpShot::Menu {
+                self.open_qp_menu(window, cx);
+            }
         }
-        if matches!(demo, ChatDemo::Activity | ChatDemo::Tasks | ChatDemo::PlanLive | ChatDemo::Qa)
-        {
+        if matches!(
+            demo,
+            ChatDemo::Activity | ChatDemo::Tasks | ChatDemo::PlanLive | ChatDemo::Qp(_)
+        ) {
             // As with Claude Code: Enter goes into the running turn.
             self.can_steer = true;
             self.steer_demo = true;
@@ -1870,7 +1885,9 @@ impl ChatView {
     fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
         let busy = self.busy();
         let key = (busy, self.steers());
-        if self.placeholder_busy == Some(key) {
+        // Between two quality passes it stays: the next one starts in a moment.
+        let near = !busy && self.qp.is_near() && self.live_task.is_none();
+        if self.placeholder_busy == Some(key) || (near && self.placeholder_busy.is_some()) {
             return;
         }
         self.placeholder_busy = Some(key);
@@ -1994,7 +2011,7 @@ impl ChatView {
 
     /// A menu over the message box is open.
     pub fn has_popup(&self) -> bool {
-        self.picker_open || self.mode_menu_open || self.limits_open
+        self.picker_open || self.mode_menu_open || self.limits_open || self.qp.menu_open()
     }
 
     /// Writes words at the caret of the message box, keeping what is there.
@@ -2209,7 +2226,7 @@ impl ChatView {
         } else if self.actions_escape(window, cx) {
             // A rewind menu, confirm, edit box or find bar closed (or Esc Esc
             // opened the rewind menu).
-        } else if self.busy() {
+        } else if self.busy() || self.qp.at_work() {
             cx.emit(ChatViewEvent::Interrupt);
         } else {
             cx.propagate();
@@ -3038,6 +3055,15 @@ impl ChatView {
                                 .id("live-status-row")
                                 .w_full()
                                 .max_w(px(COLUMN_WIDTH))
+                                // The fresh reviewer has a chat of its own.
+                                .when_some(self.qp.reviewer().map(str::to_owned), |row, chat_id| {
+                                    row.cursor_pointer().on_click(cx.listener(
+                                        move |_, _, _, cx| {
+                                            let chat_id = chat_id.clone();
+                                            cx.emit(ChatViewEvent::OpenChat { chat_id });
+                                        },
+                                    ))
+                                })
                                 .when(self.live_task.is_some(), |row| {
                                     row.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(task_id) = this.live_task.clone() {
@@ -3046,7 +3072,9 @@ impl ChatView {
                                     }))
                                 })
                                 .when(
-                                    self.live_task.is_none() && self.live_group().is_some(),
+                                    self.live_task.is_none()
+                                        && self.qp.reviewer().is_none()
+                                        && self.live_group().is_some(),
                                     |row| {
                                         row.cursor_pointer().on_click(cx.listener(
                                             |this, _, _, cx| {
@@ -3277,9 +3305,9 @@ impl ChatView {
                 return self.column_row(footer, top, last_row);
             }
         }
-        // A QA pass the QA button sent: a compact chip, not its long prompt.
+        // A quality pass the core sent: a compact chip, not its long text.
         if let TranscriptItem::User(message) = item
-            && let Some(chip) = qa::chip(&message.text, &theme)
+            && let Some(chip) = self.render_pass(&message.text, ix, &theme, cx)
         {
             let row = self.column_row(chip, top, last_row);
             return self.appear(ix, 0, row, cx);
