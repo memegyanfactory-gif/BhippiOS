@@ -111,7 +111,7 @@ fn template(title: &str) -> String {
 }
 
 /// Adds `.bhippi/` to the repository's `.git/info/exclude` (once).
-fn keep_out_of_git(project: &Path) {
+pub(crate) fn keep_out_of_git(project: &Path) {
     let git = project.join(".git");
     if !git.is_dir() {
         return;

@@ -794,20 +794,25 @@ pub fn follow_up(failed: &[LandingItem]) -> String {
 /// Runs the checks of the turn that just ended in `chat_id` (working in
 /// `cwd`) off the chat's task: records the result on the turn and, when a
 /// check failed, sends the agent one follow-up. Nothing when gates are off,
-/// for the Orchestrator's hidden chats, or when no check applies.
-pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: String, cwd: PathBuf) {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+/// for the Orchestrator's hidden chats, or when no check applies. Returns
+/// the running checks, for whoever waits for them (the next quality pass).
+pub(crate) fn after_turn(
+    inner: std::sync::Arc<crate::Inner>,
+    chat_id: String,
+    cwd: PathBuf,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let runtime = tokio::runtime::Handle::try_current().ok()?;
     let (facts, cargo_mode, follow_ups) = {
         let store = crate::lock(&inner.store);
         let on = |key: &str| store.get_setting(key).ok().flatten().as_deref() != Some("off");
         if !on(ENABLED_KEY) {
-            return;
+            return None;
         }
-        let Ok(Some(chat)) = store.chat(&chat_id) else { return };
+        let chat = store.chat(&chat_id).ok()??;
         if chat.archived || store.is_hidden_project(&chat.project_id).unwrap_or(true) {
-            return;
+            return None;
         }
-        let Ok(timed) = store.list_events_timed(&chat_id) else { return };
+        let timed = store.list_events_timed(&chat_id).ok()?;
         let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
         let turn = last_turn(&events);
         let facts = landing_facts(&events);
@@ -822,10 +827,10 @@ pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: String, c
         (facts, mode, on(FOLLOW_UP_KEY))
     };
     if facts.reply.is_empty() && facts.edited.is_empty() {
-        return;
+        return None;
     }
     let hub = crate::ChatHub { inner: inner.clone(), runtime: runtime.clone() };
-    runtime.spawn_blocking(move || {
+    Some(runtime.spawn_blocking(move || {
         let mut items = checks(&facts, &cwd);
         if let Some((workspace, packages)) = cargo_plan(&facts, &cwd) {
             let battery = bhippi_governor::meter::power().battery;
@@ -846,7 +851,7 @@ pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: String, c
         {
             log_line!("could not send the landing follow-up to {chat_id}: {err}");
         }
-    });
+    }))
 }
 
 #[cfg(test)]

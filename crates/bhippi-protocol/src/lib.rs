@@ -15,6 +15,7 @@ mod limits;
 mod media;
 mod planets;
 pub mod playbook;
+pub mod qp;
 mod records;
 mod relay;
 mod rewind;

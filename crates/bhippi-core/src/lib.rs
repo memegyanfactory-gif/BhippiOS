@@ -86,6 +86,7 @@ pub mod presence;
 pub mod prices;
 pub mod projects;
 pub mod providers;
+pub mod qp;
 pub mod redact;
 mod scheduler;
 mod session_files;
@@ -348,6 +349,8 @@ struct Inner {
     retry_base: Mutex<std::time::Duration>,
     /// How long a message waits for its code checkpoint.
     checkpoint_wait: Mutex<std::time::Duration>,
+    /// The chats' quality passes (QP).
+    qp: qp::Qp,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -416,6 +419,7 @@ impl Core {
         if let Err(err) = lost_tasks::end_unended(&mut lock(&store)) {
             log_line!("could not end the last run's background tasks: {err}");
         }
+        let qp = qp::Qp::load(&mut lock(&store));
 
         let (updates, updates_rx) = async_channel::unbounded();
         let agent_order = adapters.iter().map(|a| a.id().to_string()).collect();
@@ -452,9 +456,11 @@ impl Core {
             missing_cli_wait: Mutex::new(MISSING_CLI_WAIT),
             retry_base: Mutex::new(robust::DEFAULT_RETRY_BASE),
             checkpoint_wait: Mutex::new(CHECKPOINT_WAIT),
+            qp,
         });
         runtime.spawn(announce_resets(inner.clone()));
         runtime.spawn(deliver_results(inner.clone(), runtime.handle().clone()));
+        runtime.spawn(qp::work(inner.clone(), runtime.handle().clone()));
         Ok((Self { runtime, inner }, updates_rx))
     }
 
@@ -462,6 +468,11 @@ impl Core {
     /// ([`MISSING_CLI_WAIT`] by default) before the chat shows the error.
     pub fn set_missing_cli_wait(&self, wait: std::time::Duration) {
         *lock(&self.inner.missing_cli_wait) = wait;
+    }
+
+    /// Changes the waits of the quality passes (for tests).
+    pub fn set_qp_timing(&self, timing: qp::Timing) {
+        self.inner.qp.set_timing(timing);
     }
 
     /// Changes the first retry's wait after a temporary error
@@ -716,11 +727,7 @@ impl Core {
     /// Ends the chat's agent session, e.g. when the chat is archived. A queued
     /// chat leaves the queue. Its worktree, if any, is left alone.
     pub fn close_chat(&self, chat_id: &str) {
-        let sender = lock(&self.inner.chats).remove(chat_id);
-        if let Some(sender) = sender {
-            lock(&self.inner.scheduler).dequeue(chat_id);
-            let _ = sender.try_send(ChatCommand::Close);
-        }
+        self.inner.close_chat(chat_id);
     }
 
     // ----- Accounts -----
@@ -1232,6 +1239,7 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        self.inner.qp.close();
         for (_, sender) in lock(&self.inner.chats).drain() {
             let _ = sender.try_send(ChatCommand::Close);
         }
@@ -1403,10 +1411,12 @@ fn latest_reply(store: &Store, chat_id: &str) -> Option<String> {
 /// event), its result marked pending for the parent's agent, and the parent
 /// when that agent should get it now. When a chat with pending sub-chat
 /// results goes idle, the chat itself. Returns (cards, chats to deliver to).
+/// `holds`: more quality passes come, so the result is not final yet.
 fn subchat_turn_end(
     store: &Store,
     chat_id: &str,
     status: ChatStatus,
+    holds: bool,
 ) -> (Vec<(String, AgentEvent)>, Vec<String>) {
     let (mut cards, mut deliver) = (Vec::new(), Vec::new());
     if !matches!(status, ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error) {
@@ -1424,17 +1434,35 @@ fn subchat_turn_end(
     {
         deliver.push(chat_id.to_string());
     }
+    if !was_working || holds {
+        return (cards, deliver);
+    }
+    // Its report lacks parts: it is asked for them first (harness H3.2).
+    if chat.origin.is_subchat()
+        && status != ChatStatus::Error
+        && report::needs_ask(store, chat_id).is_some()
+    {
+        return (cards, deliver);
+    }
+    let (result, parents) = subchat_result(store, &chat, status);
+    cards.extend(result);
+    deliver.extend(parents);
+    (cards, deliver)
+}
+
+/// A sub-chat's result as it is now: the card for its parent, and the parent
+/// when its agent should get the result at once. Nothing for other chats.
+fn subchat_result(
+    store: &Store,
+    chat: &bhippi_protocol::Chat,
+    status: ChatStatus,
+) -> (Vec<(String, AgentEvent)>, Vec<String>) {
+    let (mut cards, mut deliver) = (Vec::new(), Vec::new());
+    let chat_id = chat.id.as_str();
     let Some(parent_id) = chat.parent_chat_id.as_deref().filter(|_| chat.origin.is_subchat())
     else {
         return (cards, deliver);
     };
-    if !was_working {
-        return (cards, deliver);
-    }
-    // Its report lacks parts: it is asked for them first (harness H3.2).
-    if status != ChatStatus::Error && report::needs_ask(store, chat_id).is_some() {
-        return (cards, deliver);
-    }
     let Ok(Some(parent)) = store.chat(parent_id) else { return (cards, deliver) };
     let ok = status != ChatStatus::Error;
     let summary = latest_reply(store, chat_id).as_deref().map(brief::report_summary);
@@ -1571,6 +1599,7 @@ impl Inner {
         source: Option<(&ChatTarget, Option<&Account>)>,
     ) -> Option<i64> {
         notes::observe(chat_id, &event);
+        let seen = qp::observe(self, chat_id, &event);
         if matches!(
             event,
             AgentEvent::TurnInterrupted
@@ -1601,7 +1630,8 @@ impl Inner {
                 if working && hub::is_settled(*status) {
                     turn_ended = Some(*status != ChatStatus::Error);
                 }
-                let (cards, parents) = subchat_turn_end(&store, chat_id, *status);
+                let (cards, parents) =
+                    subchat_turn_end(&store, chat_id, *status, seen.holds_result);
                 reports.extend(cards);
                 deliver = parents;
             }
@@ -1660,7 +1690,7 @@ impl Inner {
         if matches!(event, AgentEvent::Status { status: ChatStatus::Idle | ChatStatus::Done }) {
             self.name_branch_when_understood(chat_id);
         }
-        if let Some(ok) = turn_ended {
+        if let Some(ok) = turn_ended.filter(|_| !seen.quiet) {
             let handed_from = reports.iter().find_map(|(source, report)| {
                 matches!(report, AgentEvent::HandoffReport { .. }).then(|| source.clone())
             });
@@ -1670,6 +1700,9 @@ impl Inner {
         // "Venus finished: …" in each source chat.
         for (source, report) in reports {
             self.record(&source, report);
+        }
+        if let Some(line) = seen.then {
+            self.record(chat_id, line);
         }
         for parent in deliver {
             let _ = self.deliveries.0.try_send(parent);
@@ -2124,8 +2157,17 @@ impl Inner {
         self.accounts_changed(&account.agent_id);
     }
 
-    /// Stops the chat's turn, its wait for an account or its place in the
-    /// queue. The signal goes first: see [`StopSignal`].
+    /// See [`Core::close_chat`].
+    fn close_chat(&self, chat_id: &str) {
+        qp::closed(self, chat_id);
+        let sender = lock(&self.chats).remove(chat_id);
+        if let Some(sender) = sender {
+            lock(&self.scheduler).dequeue(chat_id);
+            let _ = sender.try_send(ChatCommand::Close);
+        }
+    }
+
+    /// See [`Core::interrupt`]. The signal goes first: see [`StopSignal`].
     fn interrupt(&self, chat_id: &str) {
         let chats = lock(&self.chats);
         let Some(sender) = chats.get(chat_id) else { return };
@@ -3565,6 +3607,7 @@ impl ChatActor {
 
     async fn on_interrupt(&mut self) {
         self.stop.handled();
+        qp::stopped(&self.inner, self.chat_id());
         self.inner.chat_stopped(self.chat_id());
         // Stop while a failed turn waits to be sent again: it is not.
         if self.guard.retry_at.is_some() && !self.in_turn {
@@ -3918,15 +3961,26 @@ impl ChatActor {
                 // Before recording, so whoever sees the turn end also sees the slot free.
                 self.release();
                 self.inner.status(self.chat_id(), status);
+                let answered = ended.as_ref().map(|t| t.text.clone());
                 if cut_off {
                     self.cut_off(ended.and_then(|t| t.message_id));
                 }
                 if status != ChatStatus::Error {
-                    report::after_turn(self.inner.clone(), self.chat_id());
-                    landing::after_turn(
-                        self.inner.clone(),
-                        self.chat_id().to_string(),
-                        self.target.cwd.clone(),
+                    let mut checks = None;
+                    if !self.inner.qp.is_reviewer(self.chat_id()) {
+                        report::after_turn(self.inner.clone(), self.chat_id());
+                        checks = landing::after_turn(
+                            self.inner.clone(),
+                            self.chat_id().to_string(),
+                            self.target.cwd.clone(),
+                        );
+                    }
+                    qp::after_turn(
+                        &self.inner,
+                        self.chat_id(),
+                        answered.as_deref(),
+                        &self.target.cwd,
+                        checks,
                     );
                 }
                 self.run_deferred().await;

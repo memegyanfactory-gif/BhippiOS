@@ -13,6 +13,8 @@
 //!
 //! | word         | behaviour                                                            |
 //! |--------------|----------------------------------------------------------------------|
+//! | `[Quality p` | (at the start) a quality pass or a fresh review: how it stands       |
+//! | `[Fresh rev` | (`quality.rs`)                                                       |
 //! | `crash`      | streams one delta, writes to stderr, exits with code 3               |
 //! | `auth`       | an `unauthorized` error and a failed turn                            |
 //! | `limit`      | a full rate-limit window, `usageLimitExceeded`, a failed turn        |
@@ -45,6 +47,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+use crate::quality::Quality;
 
 pub(crate) fn run(args: &[String]) {
     // `codex logout` (after `codex-app-server` and before `app-server`).
@@ -306,7 +310,13 @@ impl Codex {
 
     fn scenario(&mut self, turn: u32, turn_id: &str, text: &str) -> Outcome {
         let msg = format!("msg-{turn}");
-        if text.contains("crash") {
+        if let Some(quality) = Quality::read(text) {
+            if quality.is_slow(text) && self.wait_for_interrupt(Duration::from_secs(2)) {
+                return Outcome::Interrupted;
+            }
+            self.message(turn_id, &msg, &[&quality.reply(text)]);
+            Outcome::Completed
+        } else if text.contains("crash") {
             self.delta(turn_id, &msg, "About to crash");
             eprintln!("fake-codex: simulated crash in turn {turn}");
             let _ = std::io::stderr().flush();

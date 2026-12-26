@@ -60,20 +60,22 @@ during a run changes how many passes it has.
 
 | Event | What QP does |
 |---|---|
-| Click in an empty chat | Waits; the passes start when the first request is done |
+| Click in an empty chat | Waits; the passes start when the first request is done. Small talk or a question back is nothing to improve: it goes on waiting |
 | Click while the agent works | On at once; the passes start when that turn ends |
 | Click after a finished turn | Pass 1 starts right away on the last request |
-| You send a message meanwhile | It goes first. Did it bring new work, the passes start again at 1 on both; was it a question or a remark, they go on |
+| You send a message meanwhile | It goes first and becomes part of the goal. After a question or a small change the passes go on; after a big piece of new work (two minutes or more) they start again at 1 on both |
 | A queued message | The same: it goes first |
 | Bhippi's own follow-ups (landing check, sub-chat results, `/compact`) | The passes wait for them and go on |
 | The agent's sub-chats or subagents still work | The next pass waits for them |
 | Stop during a pass | Paused; one click goes on with that pass. Stop during your own request: it stays on and waits for your next message |
 | An error ends a pass | Paused, with the reason. Bhippi's own retries come first |
-| A plan limit | Bhippi waits or changes account as always; the pass goes on after that |
+| A plan limit | Bhippi waits for the reset or changes account as always, and the same pass goes on. A provider without managed accounts ends with an error: paused |
 | Another provider or model | The next pass goes there; each pass carries the goal and the open checks |
 | Another chat in the pane, a reload | Nothing changes: the core runs the passes |
 | Bhippi is closed | Paused at that pass; nothing starts by itself. One click goes on |
-| `/clear`, going back to an earlier message | A running run ends; waiting stays on |
+| `/clear`, going back to an earlier message | What is on stays lit and starts over with the next request; a paused or finished run is forgotten |
+| The chat is archived | Paused; a reviewer that still looks is put away |
+| The chat is deleted | Its run and its proof pictures go with it |
 | A narrow message box | The button shrinks to its mark, never disappears |
 
 After its passes QP switches itself off: every later message would otherwise cost four times as much. For
@@ -130,15 +132,27 @@ The guides themselves are in `crates/bhippi-core/src/qp/guides.rs`, each stage i
 ## 6. Checklist
 
 ### Engine
-- [ ] QP1 Shared types: pass numbers, tag old and new, state
-- [ ] QP2 Rules: absorb a turn, what is next, ends early only with proof
-- [ ] QP3 Texts and guides for all ten kinds; each message short
-- [ ] QP4 Reading the reply: kind, benchmark, verdict; fallback when the agent ignores the format
-- [ ] QP5 The core runs it: turn ends, landing check first, queued and own messages first
-- [ ] QP6 Stop, error, limit, restart, `/clear`, rewind, archive, delete
-- [ ] QP7 Fresh reviewer for 6x and 12x: read-only by instruction, never waits for the user, time limit, archived after
-- [ ] QP8 By itself after big tasks (the old setting), also for chats on no screen
-- [ ] QP9 In a sub-chat: the result goes to its parent after the last pass, not after each one
+Evidence: 2026-12-26. "Full run" means `crates/bhippi-core/tests/qp_fake.rs`: the real core and adapters with
+the demo agent, 21 tests, all passed (22 s). Unit tests are in the files named in §5 (30 passed).
+
+- [x] QP1 Shared types: pass numbers, tag old and new, state (`bhippi-protocol/src/qp.rs`, 5 unit tests)
+- [x] QP2 Rules: absorb a turn, what is next, ends early only with proof (`qp/run.rs`, 17 unit tests)
+- [x] QP3 Texts and guides for all ten kinds; each message short (`qp/guides.rs`, `messages_stay_short`)
+- [x] QP4 Reading the reply: kind, benchmark, verdict; fallback when the agent ignores the format (`qp/reply.rs`)
+- [x] QP5 The core runs it: turn ends, landing check first, queued and own messages first (full runs
+  `a_click_after_a_finished_turn_runs_three_passes`, `a_landing_follow_up_goes_first`,
+  `a_message_in_between_is_answered_and_kept_in_mind`)
+- [x] QP6 Stop, error, limit, restart, `/clear`, rewind, archive, delete (full runs `a_stop_pauses…`,
+  `an_error_pauses…`, `a_plan_limit_is_waited_out…`, `after_a_restart…`, `clearing_the_chat…`,
+  `going_back_ends_a_paused_run_and_archiving_stops_a_running_one`; delete: unit test
+  `proof_pictures_and_the_run_of_a_quality_pass_go_with_the_chat`)
+- [x] QP7 Fresh reviewer for 6x and 12x: read-only by instruction, never waits for the user, time limit, archived
+  after (full runs `on_while_the_agent_works_six_passes_follow_with_one_fresh_review`,
+  `a_reviewer_that_asks_is_refused_and_one_that_dawdles_left_behind`)
+- [x] QP8 By itself after big tasks (the old setting), also for chats on no screen (full run
+  `big_work_gets_its_passes_by_itself_when_the_user_wants_that`)
+- [x] QP9 In a sub-chat: the result goes to its parent after the last pass, not after each one (full run
+  `a_sub_chats_result_waits_for_its_last_pass`)
 
 ### In the app
 - [ ] QP10 Button: every state of §3, always there, small form when narrow
@@ -151,8 +165,10 @@ The guides themselves are in `crates/bhippi-core/src/qp/guides.rs`, each stage i
 - [ ] QP17 Game gate follows QP
 
 ### Proof
-- [ ] QP18 Demo agent plays passes and reviews; tests for every row of "What happens when"
-- [ ] QP19 3x, 6x and 12x run through with the demo agent
+- [x] QP18 Demo agent plays passes and reviews (`bhippi-fake-agent/src/quality.rs`); tests for every row of "What
+  happens when" (the 21 full runs)
+- [x] QP19 3x, 6x and 12x run through with the demo agent (`a_click_after…`, `every_provider_gets_its_passes` for
+  Claude Code, Codex and ACP agents, `twelve_passes_get_three_fresh_reviews`)
 - [ ] QP20 The texts make a real result better (small trial, before and after)
 - [ ] QP21 Screenshots looked at: every state, message box of a chat and shared one under the grid, empty chat, narrow, light and dark, motion off
 - [ ] QP22 Guides: `USER-GUIDE.md`, `README.md`, `token-audit.md`, `chat-plan.md` §3.3a, `mac-plan.md`, `CODEMAP.md`

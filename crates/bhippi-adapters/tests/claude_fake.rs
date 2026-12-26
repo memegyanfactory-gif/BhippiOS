@@ -382,16 +382,19 @@ async fn a_subagent_starts_while_a_task_is_in_progress() {
 }
 
 #[tokio::test]
-async fn qa_passes_end_with_a_verdict() {
+async fn quality_passes_meet_more_and_more_checks() {
     let adapter = adapter();
     timed(async {
         let handle = start(&adapter, StartOptions::new(cwd())).await;
-        let first = done_texts(&turn(&handle, "[QA pass 1 of 2] Check: build it").await);
-        assert!(first.join("\n").ends_with("Fixed: the empty state now shows its hint"));
-        let second = done_texts(&turn(&handle, "[QA pass 2 of 2] Check: build it").await);
-        assert!(second.join("\n").ends_with("No issues found"));
-        let clean = done_texts(&turn(&handle, "[QA pass 1 of 3] Check: clean").await);
-        assert!(clean.join("\n").ends_with("No issues found"));
+        let met = |events: &[AgentEvent]| done_texts(events).join("\n").matches("- [x] ").count();
+        let first = turn(&handle, "[Quality pass 1 of 3 · Benchmark]\n\"build it\"").await;
+        assert_eq!(met(&first), 2);
+        let last = turn(&handle, "[Quality pass 3 of 3 · Finish]\n\"build it\"").await;
+        assert_eq!(met(&last), 5);
+        let review = done_texts(&turn(&handle, "[Fresh review]\n\"build it\"").await);
+        assert!(review.join("\n").starts_with("Weakest points:\n1. "));
+        let content = done_texts(&turn(&handle, "[Fresh review]\n\"flawless\"").await);
+        assert_eq!(content, ["Nothing left to improve"]);
     })
     .await;
 }
