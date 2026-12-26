@@ -191,7 +191,40 @@ The owner wants to test everything in one go when the other chats' work is done.
 - [ ] QP22 Guides: `USER-GUIDE.md`, `README.md`, `token-audit.md`, `chat-plan.md` §3.3a, `mac-plan.md`, `CODEMAP.md`
 - [ ] QP23 fmt, clippy, tests, smoke run
 
-## 7. Not part of this
+## 7. How to test it all
+
+Screens: `BHIPPI_SMOKE_SHOW=<mode>` with `BHIPPI_SMOKE_HOLD_MS`; add `BHIPPI_SMOKE_THEME=light` or `dark`,
+`BHIPPI_SMOKE_STILL=1` for animation off, `BHIPPI_SMOKE_SIZE=860x640` for a small window. A picture:
+`BHIPPI_SMOKE_DO="wait 1500; shot file.png"`.
+
+| To see | Mode |
+|---|---|
+| Off | `chat-qp-off` |
+| On, waiting, 3x | `chat-qp-waiting` (agent works), `chat-qp-empty` (nothing said yet) |
+| Pass 3 of 6 at work | `chat-qp` |
+| Fresh reviewer looks | `chat-qp-review` |
+| Paused | `chat-qp-paused` |
+| Finished, 6 of 6 | `chat-qp-done` |
+| Right-click menu with 3x, 6x, 12x and off | `chat-qp-menu` |
+| Narrow message box | `chat-qp-split`, `chat-qp-menu-split`, best also with a small window |
+| Shared box under the dense grid | `mix-dense-qp`, `mix-dense-qp-menu` |
+| Settings | `settings-projects` |
+
+No screen shows a 12x run. Look at it in a chat with the demo agent: right-click QP, 12x, and check that a long
+"10/12" fits. The real click, right-click, tooltip and keys are also tried there: the screens above are made up and
+ignore clicks on QP.
+
+| Tests | What they show |
+|---|---|
+| `cargo test -p bhippi-core --test qp_fake` | Whole runs with the demo agent: `a_click_after_a_finished_turn_runs_three_passes`, `on_while_the_agent_works_six_passes_follow_with_one_fresh_review`, `twelve_passes_get_three_fresh_reviews`, and every row of "What happens when" |
+| `cargo test -p bhippi-core --lib qp::` | Rules, texts, reading the replies |
+| `cargo test -p bhippi-protocol qp` | Message tags, old QA messages |
+| `cargo test -p bhippi-ui qp` | Button words, tooltip, `/qp`, animation and its still form |
+| `cargo test -p bhippi-ui composer` | What gives way in a narrow box |
+| `cargo test -p bhippi the_quality_pass_settings_carry_over_from_qa` | Old settings |
+| `cargo test -p bhippi-game qp_button` | The game gate |
+
+## 8. Not part of this
 
 - The Orchestrator bubble has no QP button (it talks, it makes nothing).
 - The phone page names a pass ("Quality pass 2 of 6 · Detail") instead of showing its message; it has no QP
