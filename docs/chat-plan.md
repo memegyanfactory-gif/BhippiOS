@@ -116,7 +116,7 @@ Assistant prose…
   Claude: *Yes, auto mode* / *Yes, approve edits manually* / *Keep planning* (answers the
   permission request and sets the chat's mode).
 
-### 3.3a Auto plans and QA passes (done 2026-11-28)
+### 3.3a Auto plans (done 2026-11-28), and QA passes, now QP
 
 - **Agents plan by themselves.** With Settings › Projects › "Agents plan multi-step work
   as a task list" on (default), sessions start with `bhippi_protocol::PLAN_GUIDANCE`
@@ -135,15 +135,10 @@ Assistant prose…
   task; at most six rows around the current one) and left out of the transcript; when the
   turn ends it is a transcript row folded to "Tasks · 5 of 5 done ›" (the task list no
   longer folds away into "Worked for …").
-- **QA button** (`chat_view/qa.rs`, composer right side): N passes (Settings: 1–3, default
-  2), each a normal user message starting `[QA pass i of N]` (drawn as a chip) that quotes
-  the last request and asks for review → fix → re-run checks → a last line "No issues
-  found" / "Fixed: …". Next pass on turn end; stops early on "No issues found", an error or
-  interrupt, a message of the user's own, or Stop QA. Optional auto-run after a turn that
-  edited files and took ≥ 2 min (`chats.auto_qa`, off). The fake agent answers QA prompts
-  (pass 1 "Fixed: …" unless the text says `clean`, later passes "No issues found") and has a
-  `subagent` scenario (TodoWrite, an Agent call, TodoWrite all done).
-- Smoke modes: `chat-plan-live`, `chat-qa`.
+- **QA button**: since 2026-12-26 it is **QP, the quality pass**, with its own plan
+  (`docs/qp-plan.md`). Old `[QA pass i of N]` messages still show as chips.
+- The fake agent has a `subagent` scenario (TodoWrite, an Agent call, TodoWrite all done).
+- Smoke modes: `chat-plan-live`; `chat-qp…` for the quality pass.
 
 ### 3.4 Motion and polish
 
@@ -167,7 +162,7 @@ Assistant prose…
 | 7 | Compact background-task rows | app tasks_pane | UI helper |
 | 8 | Bypass switch | adapters/claude | done (6e698c4) |
 | 9 | Codex: map its steer/interrupt to the same pending/Send now UI | adapters/codex | after 3 |
-| 10 | Agents plan by themselves; live pinned task card with subagent lines; QA button | protocol, core, adapters, chat_view/plan_card + qa | done (§3.3a) |
+| 10 | Agents plan by themselves; live pinned task card with subagent lines; QA button (now QP, `docs/qp-plan.md`) | protocol, core, adapters, chat_view/plan_card + qp | done (§3.3a) |
 
 ## 5. Done when
 

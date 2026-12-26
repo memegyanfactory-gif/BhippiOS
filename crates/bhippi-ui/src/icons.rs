@@ -96,7 +96,7 @@ pub enum Icon {
     Return,
     /// A dashed ring: a task not started yet.
     CircleDashed,
-    /// A shield with a check: quality passes (the chat's QA button).
+    /// A shield with a check.
     ShieldCheck,
     /// Two lobes: Bhippi's memory (Settings › Memory).
     Brain,
@@ -1620,11 +1620,27 @@ pub fn ring_track_path() -> SharedString {
     "icons/ring-track.svg".into()
 }
 
-fn ring_source(percent: u8) -> String {
+/// Path of the quality pass's loop (the chat's QP button) filled to
+/// `percent`: a thinner, rounder ring than [`ring_path`]. The whole loop is
+/// `loop_path(100)`.
+pub fn loop_path(percent: u8) -> SharedString {
+    format!("icons/loop-{}.svg", percent.min(100)).into()
+}
+
+/// Radius of [`loop_path`]'s ring, as a share of the icon's size.
+pub const LOOP_RADIUS: f32 = 8.4 / 24.;
+
+/// How a ring is drawn: its radius, its line and the line's ends.
+struct Ring(f32, f32, &'static str);
+
+const METER: Ring = Ring(8., 3., "butt");
+const LOOP: Ring = Ring(LOOP_RADIUS * 24., 2., "round");
+
+fn ring_source(percent: u8, Ring(r, width, cap): Ring) -> String {
     let p = f32::from(percent.min(100)) / 100.;
-    let (cx, cy, r) = (12., 12., 8.);
+    let (cx, cy) = (12., 12.);
     let body = if p >= 0.999 {
-        format!(r#"<circle cx="{cx}" cy="{cy}" r="{r}" stroke-width="3"/>"#)
+        format!(r#"<circle cx="{cx}" cy="{cy}" r="{r}" stroke-width="{width}"/>"#)
     } else if p <= 0.0 {
         String::new()
     } else {
@@ -1633,7 +1649,7 @@ fn ring_source(percent: u8) -> String {
         let y = cy - r * angle.cos();
         let large = u8::from(p > 0.5);
         format!(
-            r#"<path d="M{cx} {top} A{r} {r} 0 {large} 1 {x:.3} {y:.3}" stroke-width="3" stroke-linecap="butt"/>"#,
+            r#"<path d="M{cx} {top} A{r} {r} 0 {large} 1 {x:.3} {y:.3}" stroke-width="{width}" stroke-linecap="{cap}"/>"#,
             top = cy - r
         )
     };
@@ -1655,8 +1671,10 @@ impl gpui::AssetSource for Assets {
             let body = r#"<circle cx="12" cy="12" r="8" stroke-width="3"/>"#;
             return Ok(Some(Cow::Owned(wrap(body).into_bytes())));
         }
-        if let Some(percent) = name.strip_prefix("ring-").and_then(|p| p.parse::<u8>().ok()) {
-            return Ok(Some(Cow::Owned(ring_source(percent).into_bytes())));
+        for (prefix, ring) in [("ring-", METER), ("loop-", LOOP)] {
+            if let Some(percent) = name.strip_prefix(prefix).and_then(|p| p.parse::<u8>().ok()) {
+                return Ok(Some(Cow::Owned(ring_source(percent, ring).into_bytes())));
+            }
         }
         Ok(Icon::ALL
             .iter()
@@ -1700,6 +1718,10 @@ mod tests {
         assert!(Assets.load(&ring_path(100)).expect("load").is_some());
         assert!(Assets.load(&ring_track_path()).expect("load").is_some());
         assert_eq!(ring_path(250), SharedString::from("icons/ring-100.svg"));
-        assert!(ring_source(75).contains(" 1 1 "), "large arc past half");
+        assert!(ring_source(75, METER).contains(" 1 1 "), "large arc past half");
+        for percent in [0, 33, 100] {
+            assert!(Assets.load(&loop_path(percent)).expect("load").is_some());
+        }
+        assert!(ring_source(33, LOOP).contains(r#"stroke-linecap="round""#));
     }
 }

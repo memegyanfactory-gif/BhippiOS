@@ -110,14 +110,14 @@ On a fresh install, with no project yet, the start screen offers a folder to ope
 
 - **Several accounts per agent.** Add more Claude Code or Codex accounts (or API keys, kept in Windows Credential Manager). When one hits its usage limit, the chat continues on the next.
 - **Permission modes:** Auto, Manual, Accept edits, Plan, and Bypass (opt-in, asks once).
-- **Slash commands** (`/`): Bhippi's own (`/clear`, `/compact`, `/model`, `/rewind`, `/fork`, `/export`, `/add-dir`, `/usage`, `/handoff`, `/subchat`, `/qa`), the agent's own commands, skills, and your project's commands.
+- **Slash commands** (`/`): Bhippi's own (`/clear`, `/compact`, `/model`, `/rewind`, `/fork`, `/export`, `/add-dir`, `/usage`, `/handoff`, `/subchat`, `/qp`), the agent's own commands, skills, and your project's commands.
 - **@ mentions** for files and folders, with a fuzzy picker.
 - **Attachments:** files, dragged files and pasted images.
 - **Task lists** pinned above the composer while a turn runs, so you always see the plan and the step in progress.
 - **Question cards** when an agent asks you to choose, and **approval cards** when it wants to run something.
 - **Message actions:** Fork, Rewind, Edit and Copy on your messages; Copy and Retry on replies.
 - **Rewind** restores the conversation, the code, or both. Bhippi snapshots the chat's folder before every message in its own hidden repository; your git history, index and stash are never touched.
-- **QA button:** runs review passes on the last request. The agent checks its own work against what you asked, fixes what it finds and re-runs the checks.
+- **QP, the quality pass:** one click, at any moment, and the agent takes its result from working to really good. The first pass sets a benchmark for exactly your request, every later one lifts the weakest points stage by stage (for a 3D object: form, detail, materials, light) and shows what got better. A click runs 3 passes, a right-click offers 6 or 12; the longer runs also get a fresh reviewer who did not make it. Works with every agent.
 - **Find in chat** (<kbd>Ctrl</kbd>+<kbd>F</kbd>), jump between your messages (<kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd>).
 
 ### Projects, worktrees and sub-chats
@@ -271,7 +271,7 @@ Open with <kbd>Ctrl</kbd>+<kbd>,</kbd>. Every page is searchable.
 | Page | What you set there |
 |---|---|
 | **General** | Theme (System, Light, Dark), accent (toxic green or neutral), chat text size, send key, launch animation, start with Windows, keep running when closed, minimise to the notification area. |
-| **Projects** | Projects folder, when chats get a worktree, how many chats run at once, task lists, QA passes, sub-chat limits, sidebar focus. |
+| **Projects** | Projects folder, when chats get a worktree, how many chats run at once, task lists, quality passes (QP), sub-chat limits, sidebar focus. |
 | **Archived chats** | Open, restore or permanently delete archived chats. |
 | **Providers** | Every agent CLI with its state, version, sign-in, accounts, default model and effort, program path and **Use in chats**. |
 | **MCP servers** | The MCP servers your agents get. |

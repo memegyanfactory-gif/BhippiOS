@@ -35,6 +35,19 @@ pub struct PassMessage {
     pub stage: String,
 }
 
+/// What the user reads instead of a pass's message, and on the live line:
+/// "Quality pass 2 of 6 · Detail".
+pub fn words(pass: u32, total: u32, stage: &str) -> String {
+    let words = format!("Quality pass {pass} of {total}");
+    if stage.is_empty() { words } else { format!("{words} · {stage}") }
+}
+
+impl PassMessage {
+    pub fn words(&self) -> String {
+        words(self.pass, self.total, &self.stage)
+    }
+}
+
 /// The first line of a pass's message: `[Quality pass 2 of 6 · Detail]`.
 pub fn tag(pass: u32, total: u32, stage: &str) -> String {
     format!("{TAG}{pass} of {total} · {stage}]")
@@ -107,6 +120,8 @@ pub struct QpView {
     pub checks: u32,
     /// The fresh reviewer's chat while it looks.
     pub reviewer: Option<String>,
+    /// When it came to where it is now (Unix ms; 0 when off).
+    pub since: i64,
 }
 
 impl QpView {

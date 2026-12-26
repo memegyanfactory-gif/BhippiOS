@@ -155,6 +155,10 @@ the demo agent, 21 tests, all passed (22 s). Unit tests are in the files named i
   `a_sub_chats_result_waits_for_its_last_pass`)
 
 ### In the app
+State 2026-12-26: written, and the whole app compiles (`cargo check` of `bhippi`, `bhippi-game`, `bhippi-phone`,
+exit 0). Not yet run: the tests since these changes, clippy, the smoke run, any screenshot, `cargo xtask codemap`.
+The owner wants to test everything in one go when the other chats' work is done.
+
 - [ ] QP10 Button: every state of §3, always there, small form when narrow
 - [ ] QP11 Animation in its own small view; still with motion off; no work when off
 - [ ] QP12 Right-click menu with keyboard
@@ -169,7 +173,20 @@ the demo agent, 21 tests, all passed (22 s). Unit tests are in the files named i
   happens when" (the 21 full runs)
 - [x] QP19 3x, 6x and 12x run through with the demo agent (`a_click_after…`, `every_provider_gets_its_passes` for
   Claude Code, Codex and ACP agents, `twelve_passes_get_three_fresh_reviews`)
-- [ ] QP20 The texts make a real result better (small trial, before and after)
+- [x] QP20 The texts make a real result better (small trial, before and after). 2026-12-26: "a realistic wooden
+  chair for a reading corner" by one Claude helper agent with Blender, 3x, with the exact messages of the engine
+  (`cargo run -p bhippi-core --example qp_texts`, which reads each answer with the engine's own rules). Outside
+  Bhippi, not through the button.
+
+  | | Checks met | What got better |
+  |---|---|---|
+  | Before | no benchmark | A correct chair, plain studio picture |
+  | Pass 1 | 5 of 8 | Finer grain with end grain, the seat pad no longer floats, 97,000 to 55,384 triangles |
+  | Pass 2 | 8 of 8 | Pad rebuilt with stitches, piping and weave; wedged joints, pegs; 288 open edges to 0; 49,504 triangles |
+  | Pass 3 | 10 of 11, three harder ones added | Own colour, roughness and normal maps, wear, sunlit corner; it says itself what is still open |
+
+  Pictures: `docs/qp/chair-before-after.jpg`, `docs/qp/chair-close-before-after.jpg`. One trial of one kind of work:
+  other kinds, 6x and 12x on real work and other providers are [unverified].
 - [ ] QP21 Screenshots looked at: every state, message box of a chat and shared one under the grid, empty chat, narrow, light and dark, motion off
 - [ ] QP22 Guides: `USER-GUIDE.md`, `README.md`, `token-audit.md`, `chat-plan.md` §3.3a, `mac-plan.md`, `CODEMAP.md`
 - [ ] QP23 fmt, clippy, tests, smoke run
@@ -177,4 +194,5 @@ the demo agent, 21 tests, all passed (22 s). Unit tests are in the files named i
 ## 7. Not part of this
 
 - The Orchestrator bubble has no QP button (it talks, it makes nothing).
-- The phone page shows a pass as the plain message it is.
+- The phone page names a pass ("Quality pass 2 of 6 · Detail") instead of showing its message; it has no QP
+  button yet.

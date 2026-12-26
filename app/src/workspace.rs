@@ -399,6 +399,11 @@ pub struct Workspace {
     installs_saved: Option<String>,
     /// Chats on screen whose background tasks still run after their turn.
     background_working: std::collections::HashSet<String>,
+    /// Chats whose quality passes go on by themselves (`HubNotice::QpChanged`):
+    /// working too, also between two of their turns.
+    passes_working: HashSet<String>,
+    /// Of those, the ones whose "finished" waits for the last pass.
+    held_news: HashSet<String>,
     /// What [`OPEN_CHATS_KEY`] holds now (so it is written only on a change).
     open_chats_saved: Option<String>,
     /// Models and update notices per agent, filled in after detection.
@@ -676,6 +681,8 @@ impl Workspace {
             agents_detected: false,
             installs_saved,
             background_working: std::collections::HashSet::new(),
+            passes_working: HashSet::new(),
+            held_news: HashSet::new(),
             open_chats_saved: None,
             extras: HashMap::new(),
             agent_menu_open: false,
@@ -861,6 +868,7 @@ impl Workspace {
                 self.open_project(&project_id, window, cx);
                 cx.emit(WorkspaceEvent::ShowProject(project_id));
             }
+            HubNotice::QpChanged(chat_id) => self.show_qp(&chat_id, cx),
             HubNotice::AppAction(action) => self.run_app_action(action, window, cx),
             HubNotice::Navigate(target) => {
                 use bhippi_core::app_nav::NavTarget;
@@ -1469,7 +1477,9 @@ impl Workspace {
             };
             let can_steer = self.core.can_steer(&chat.agent_id);
             let commands = self.core.agent_commands(&chat.agent_id);
+            let qp = self.hub().qp(&chat.id);
             pane.view.update(cx, |view, cx| {
+                view.set_qp(qp, cx);
                 view.set_can_steer(can_steer, cx);
                 view.set_agent_commands(commands, cx);
                 // A chat that has started stays with its agent; models can still change.
@@ -2208,15 +2218,11 @@ impl Workspace {
                 self.open_subchat(chat_id, &brief, window, cx);
             }
             ChatViewEvent::Send(text) => {
-                // A QA pass (the composer's QA button) makes this chat's
-                // game gate Thorough until the user sends something else.
-                crate::prefs::note_chat_message(chat_id, text);
                 if !self.hold_or_route(chat_id, text, &[], cx) {
                     self.send_message(chat_id, text.clone());
                 }
             }
             ChatViewEvent::SendFiles { text, files } => {
-                crate::prefs::note_chat_message(chat_id, text);
                 if !self.hold_or_route(chat_id, text, files, cx) {
                     self.send_message_with_files(chat_id, text.clone(), files.clone());
                 }
@@ -2250,6 +2256,11 @@ impl Workspace {
                 self.core.approve(chat_id, approval_id.clone(), *decision);
             }
             ChatViewEvent::Interrupt => self.core.interrupt(chat_id),
+            // The core runs the passes, also for a chat on no screen.
+            ChatViewEvent::SetQp(passes) => {
+                self.hub().set_qp(chat_id, *passes);
+                self.show_qp(chat_id, cx);
+            }
             ChatViewEvent::Close => {
                 if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id) {
                     self.close_pane(ix, window, cx);
@@ -2503,6 +2514,39 @@ impl Workspace {
         changed
     }
 
+    /// The chat's quality pass moved on: its button, its live line and its
+    /// dots show it.
+    fn show_qp(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        use bhippi_protocol::qp::{QpPause, QpState};
+        let qp = self.hub().qp(chat_id);
+        if matches!(qp.state, QpState::Working | QpState::Reviewing) {
+            self.passes_working.insert(chat_id.to_string());
+        } else {
+            self.passes_working.remove(chat_id);
+        }
+        if let Some(view) = self.chat_view(chat_id).cloned() {
+            view.update(cx, |view, cx| view.set_qp(qp.clone(), cx));
+        }
+        // The last pass's turn is over (else its end tells): the chat is
+        // finished now, not after the turn that made the first version.
+        let turn_runs = self
+            .chats
+            .iter()
+            .any(|c| c.id == chat_id && c.status == bhippi_protocol::ChatStatus::Running);
+        if !qp.is_on() && !turn_runs && self.held_news.remove(chat_id) {
+            let news = match qp.state {
+                QpState::Done { .. } => Some(bhippi_protocol::ChatStatus::Done),
+                QpState::Paused(QpPause::Failed) => Some(bhippi_protocol::ChatStatus::Error),
+                // Stopped or switched off by the user, who knows.
+                _ => None,
+            };
+            if let Some(after) = news {
+                self.notify_status(chat_id, bhippi_protocol::ChatStatus::Running, after, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// Tells the shell when a chat finished or started waiting for the user,
     /// so it can show a notification if nobody is looking.
     fn notify_status(
@@ -2520,6 +2564,20 @@ impl Workspace {
             (b, S::Waiting) if b != S::Waiting => NotifyKind::Approval,
             _ => return,
         };
+        let hub = self.hub();
+        if hub.qp_goes_on(chat_id) {
+            // Else a fresh reviewer, whose requests answer themselves.
+            let passes = hub.qp(chat_id).is_on();
+            if kind == NotifyKind::ChatDone || !passes {
+                if passes {
+                    // One notification, when all passes are done.
+                    self.held_news.insert(chat_id.to_string());
+                }
+                return;
+            }
+        } else if kind == NotifyKind::ChatDone {
+            self.held_news.remove(chat_id);
+        }
         let Some((chat, project)) = self.chat_and_project(chat_id) else { return };
         let name = chat.display_name().to_string();
         let title = format!("{name} · {}", project.name);

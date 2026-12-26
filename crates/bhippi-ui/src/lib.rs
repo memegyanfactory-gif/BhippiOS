@@ -61,7 +61,7 @@ pub mod theme;
 pub mod transcript;
 
 pub use chat_view::{
-    ActionsDemo, ChatDemo, ChatRequest, ChatView, ChatViewEvent, CodeChange, CodeEffect,
+    ActionsDemo, ChatDemo, ChatRequest, ChatView, ChatViewEvent, CodeChange, CodeEffect, QpShot,
     RewindChoice, RewindReport,
 };
 pub use composer::{

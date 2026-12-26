@@ -414,7 +414,7 @@ impl ChatView {
             }
             BhippiCommand::Rename if !args.is_empty() => cx.emit(ChatViewEvent::Rename(args)),
             BhippiCommand::Rename => self.start_rename(window, cx),
-            BhippiCommand::Qa => self.start_qa(cx),
+            BhippiCommand::Qp => self.qp_command(&args, cx),
             // The host opens their dialogs for these texts.
             BhippiCommand::Handoff => cx.emit(ChatViewEvent::Send("/handoff".into())),
             BhippiCommand::Subchat => cx.emit(ChatViewEvent::Send(format!("/subchat {args}"))),
@@ -558,7 +558,7 @@ fn command_icon(source: &CommandSource) -> Icon {
             BhippiCommand::Usage => Icon::Gauge,
             BhippiCommand::Rename => Icon::Pencil,
             BhippiCommand::Resume => Icon::List,
-            BhippiCommand::Qa => Icon::CircleCheck,
+            BhippiCommand::Qp => Icon::CircleCheck,
             BhippiCommand::Handoff => Icon::Switch,
             BhippiCommand::Subchat => Icon::Branch,
             BhippiCommand::Help => Icon::Info,

@@ -510,7 +510,8 @@ impl Workspace {
             self.chats.iter().any(|c| {
                 c.project_id == id
                     && (matches!(c.status, ChatStatus::Running | ChatStatus::Queued)
-                        || self.background_working.contains(&c.id))
+                        || self.background_working.contains(&c.id)
+                        || self.passes_working.contains(&c.id))
             })
         })
     }

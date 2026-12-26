@@ -6,6 +6,7 @@
 //! a turn cut off by a crash (Run again).
 
 use bhippi_protocol::HarnessNotice;
+use bhippi_protocol::qp::QpEnd;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, relative};
 
 use super::{ChatView, ChatViewEvent, emit_send};
@@ -162,6 +163,8 @@ fn quiet_line(notice: &HarnessNotice, theme: &Theme) -> impl IntoElement {
         HarnessNotice::FellBack { .. } => Icon::Switch,
         HarnessNotice::Loop { .. } => Icon::Rotate,
         HarnessNotice::TimeLimit { .. } => Icon::Stop,
+        HarnessNotice::QualityPass { end: QpEnd::Finished | QpEnd::Met, .. } => Icon::CircleCheck,
+        HarnessNotice::QualityPass { .. } => Icon::Pause,
         _ => Icon::Info,
     };
     div()

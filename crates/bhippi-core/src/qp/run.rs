@@ -71,6 +71,8 @@ pub struct Run {
     pub files: Vec<String>,
     /// The chat works for another agent, which wants a report at the end.
     pub reports: bool,
+    /// When the phase or the pass last changed (Unix ms).
+    pub since: i64,
 }
 
 /// What comes next.
@@ -511,6 +513,7 @@ impl Run {
             met: self.met(),
             checks: self.checks.len() as u32,
             reviewer: self.reviewer.clone(),
+            since: self.since,
         }
     }
 }

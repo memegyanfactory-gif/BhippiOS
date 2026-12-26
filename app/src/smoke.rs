@@ -12,6 +12,8 @@
 //!   what the editor holds and pictures of the window (see `smoke_drive.rs`).
 //! - `BHIPPI_SMOKE_SIZE`: the window's size, e.g. `1280x688` (what a 1920×1080
 //!   display at 150% leaves), to check layouts at higher display scales.
+//! - `BHIPPI_SMOKE_THEME`: `light` or `dark` instead of the system's look;
+//!   `BHIPPI_SMOKE_STILL=1`: as with Windows' animation effects off.
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
 //!   `overview`, `agents`, or a side pane on Mercury's worktree:
 //!   `pane-session`, `pane-diff`, `pane-files` (README.md rendered:
@@ -273,11 +275,15 @@
 //!   `question-long` (a question card whose question, labels and
 //!   descriptions are longer than the card: they wrap); both also as
 //!   `…-split` (two chats side by side, the demo in the narrow pane).
-//!   Plans and QA (2026-11-28): `chat-plan-live` (a running turn with its
+//!   Plans (2026-11-28): `chat-plan-live` (a running turn with its
 //!   live task list pinned above the composer, one task in progress with
-//!   "1 subagent working"), `chat-qa` (the QA button's second pass running:
-//!   pass chips in the transcript, "QA pass 2 of 2 · …" on the live line,
-//!   Stop QA in the composer).
+//!   "1 subagent working").
+//!   The quality pass (docs/qp-plan.md): `chat-qp` (the third of six passes
+//!   at work: pass chips in the transcript, "Quality pass 3 of 6 · Detail ·
+//!   …" on the live line, the lit QP button), `chat-qp-off`, `-waiting`,
+//!   `-empty`, `-review`, `-paused`, `-done` and `-menu` (the right-click
+//!   menu); with `-split` at the end in a narrow pane beside another chat;
+//!   `mix-dense-qp` and `mix-dense-qp-menu` in the box the dense grid shares.
 //!   File cards (2026-11-28): `chat-file-cards` (a finished turn that
 //!   created todo.md and edited two files: the turn's file cards),
 //!   `chat-file-view` (the side view open on todo.md, rendered) and
@@ -368,6 +374,10 @@ pub fn run(
                 // Only the temporary smoke profile is changed.
                 let _ = crate::prefs::set(&store, crate::prefs::THEME_KEY, "custom");
                 let _ = crate::prefs::set(&store, crate::prefs::GLASS_TINT, "mint");
+                let _ = window.update(cx, |_, _, cx| crate::prefs::apply_ui(&store, cx));
+            }
+            if let Ok(theme) = std::env::var("BHIPPI_SMOKE_THEME") {
+                let _ = crate::prefs::set(&store, crate::prefs::THEME_KEY, &theme);
                 let _ = window.update(cx, |_, _, cx| crate::prefs::apply_ui(&store, cx));
             }
             let _ = ws(window, cx, |workspace, window, cx| {
@@ -629,13 +639,25 @@ pub fn run(
                         workspace.demo_archive_note(cx);
                     }
                     // M2: six and twelve chats as calm tiles beside the bar.
-                    "mix-six" | "mix-twelve" | "mix-dense-ask" => {
+                    "mix-six" | "mix-twelve" | "mix-dense-ask" | "mix-dense-qp" | "mix-dense-qp-menu" => {
                         let count = if show.as_str() == "mix-six" { 6 } else { 12 };
                         workspace.demo_many_panes(count, false, window, cx);
                         workspace.demo_status_dots(cx);
                         workspace.demo_tree(None, false, cx);
                         if count == 12 {
                             workspace.demo_dense(show.as_str() == "mix-dense-ask", cx);
+                        }
+                        // The quality pass in the box the tiles share.
+                        if let Some(state) = show.strip_prefix("mix-dense-qp")
+                            && let Some(view) = workspace
+                                .open_chats()
+                                .1
+                                .and_then(|id| workspace.chat_view(&id).cloned())
+                        {
+                            let demo = bhippi_ui::ChatDemo::Qp(bhippi_ui::QpShot::named(&format!(
+                                "chat-qp{state}"
+                            )));
+                            view.update(cx, |v, cx| v.demo(demo, window, cx));
                         }
                     }
                     "mix-new-account" => {
@@ -688,7 +710,7 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "chat-rich" | "plan-card" | "chat-plan-live" | "chat-qa" | "chat-landing" | "message-actions" | "rewind-menu"
+                    | "chat-tasks" | "chat-rich" | "plan-card" | "chat-plan-live" | "chat-landing" | "message-actions" | "rewind-menu"
                     | "rewind-confirm" | "edit-message" | "reply-actions"
                     | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
@@ -697,8 +719,14 @@ pub fn run(
                     | "chat-widgets" | "chat-widget-timer"
                     | "chat-image-generating" | "chat-images-generating"
                     | "composer-long" | "composer-long-split" | "question-long"
-                    | "question-long-split" => {
+                    | "question-long-split" | "chat-qp" | "chat-qp-split" | "chat-qp-off"
+                    | "chat-qp-waiting" | "chat-qp-empty" | "chat-qp-review" | "chat-qp-paused"
+                    | "chat-qp-done" | "chat-qp-menu" | "chat-qp-menu-split" => {
                         let demo = match show.as_str() {
+                            qp if qp.starts_with("chat-qp") => {
+                                let state = qp.trim_end_matches("-split");
+                                bhippi_ui::ChatDemo::Qp(bhippi_ui::QpShot::named(state))
+                            }
                             "chat-apps-headless" => bhippi_ui::ChatDemo::AppsHeadless,
                             "chat-permissions" => bhippi_ui::ChatDemo::Permissions,
                             "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
@@ -737,7 +765,6 @@ pub fn run(
                             "chat-rich" => bhippi_ui::ChatDemo::Rich,
                             "plan-card" => bhippi_ui::ChatDemo::PlanCard,
                             "chat-plan-live" => bhippi_ui::ChatDemo::PlanLive,
-                            "chat-qa" => bhippi_ui::ChatDemo::Qa,
                             "chat-landing" => bhippi_ui::ChatDemo::Landing,
                             "composer-attachments" => bhippi_ui::ChatDemo::Attachments,
                             _ => bhippi_ui::ChatDemo::Queue,
@@ -756,7 +783,6 @@ pub fn run(
                                 | "chat-rich"
                                 | "plan-card"
                                 | "chat-plan-live"
-                                | "chat-qa"
                                 | "chat-landing"
                                 | "message-actions"
                                 | "rewind-menu"
@@ -779,6 +805,14 @@ pub fn run(
                                 | "chat-images-generating"
                                 | "composer-long"
                                 | "question-long"
+                                | "chat-qp"
+                                | "chat-qp-off"
+                                | "chat-qp-waiting"
+                                | "chat-qp-empty"
+                                | "chat-qp-review"
+                                | "chat-qp-paused"
+                                | "chat-qp-done"
+                                | "chat-qp-menu"
                         ) && let Some(id) = workspace.open_chats().1
                         {
                             workspace.show_alone_with_tab(&id, "", window, cx);

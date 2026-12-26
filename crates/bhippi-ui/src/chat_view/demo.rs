@@ -3,6 +3,7 @@
 //! inputs as JSON, commands with descriptions, thinking between replies).
 //! In memory only: nothing is sent or stored.
 
+use bhippi_protocol::qp::{QpPause, QpState, QpView};
 use bhippi_protocol::{AgentEvent, ChatStatus, PlanItem, PlanItemStatus, ToolKind};
 use serde_json::json;
 
@@ -780,70 +781,190 @@ pub fn plan_live_turn(now: i64) -> Timed {
     ]
 }
 
-/// The request the QA demo checks.
-pub const QA_REQUEST: &str = "Add a search box to the notes list that filters as you type.";
-
-/// A finished turn, the QA button's first pass (it fixed something) and
-/// its second pass at work.
-pub fn qa_turns(now: i64) -> Timed {
-    let t0 = now - 6 * 60_000;
-    let s = 1_000;
-    let pass1 = super::qa::prompt(1, 2, QA_REQUEST);
-    let pass2 = super::qa::prompt(2, 2, QA_REQUEST);
-    vec![
-        (user("q-u", QA_REQUEST), t0),
-        (status(ChatStatus::Running), t0),
-        (
-            tool(
-                "q-e1",
-                ToolKind::Edit,
-                "Edit D:\\Projects\\notes\\src\\list.rs",
-                json!({ "file_path": "D:\\Projects\\notes\\src\\list.rs", "old_string": "a", "new_string": "b" }),
-            ),
-            t0 + 20 * s,
-        ),
-        (end("q-e1", true, ""), t0 + 21 * s),
-        (
-            say("q-a1", "Added a search box above the list; it filters titles as you type."),
-            t0 + 70 * s,
-        ),
-        (status(ChatStatus::Done), t0 + 71 * s),
-        (user("q-p1", &pass1), t0 + 2 * 60_000),
-        (status(ChatStatus::Running), t0 + 2 * 60_000),
-        (
-            tool(
-                "q-b1",
-                ToolKind::Bash,
-                "cargo test -p notes",
-                json!({ "command": "cargo test -p notes", "description": "Run the notes tests" }),
-            ),
-            t0 + 2 * 60_000 + 10 * s,
-        ),
-        (end("q-b1", true, "test result: ok. 41 passed"), t0 + 2 * 60_000 + 40 * s),
-        (
-            say(
-                "q-a2",
-                "The filter ignored note bodies and kept the old results after clearing the \
-                 box. Both fixed, tests added and passing.\n\nFixed: body text is searched; \
-                 clearing the box shows every note again",
-            ),
-            t0 + 3 * 60_000,
-        ),
-        (status(ChatStatus::Done), t0 + 3 * 60_000 + s),
-        (user("q-p2", &pass2), now - 25 * s),
-        (status(ChatStatus::Running), now - 25 * s),
-        (think("q-t3", "Re-reading the request and the diff."), now - 22 * s),
-        (
-            tool(
-                "q-r3",
-                ToolKind::Read,
-                "Read D:\\Projects\\notes\\src\\list.rs",
-                json!({ "file_path": "D:\\Projects\\notes\\src\\list.rs" }),
-            ),
-            now - 6 * s,
-        ),
-    ]
+/// The quality pass in one of its states (docs/qp-plan.md §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QpShot {
+    /// The request is done, the button off.
+    Off,
+    /// Switched on while the agent works on the request.
+    Waiting,
+    /// Switched on before anything was asked.
+    Empty,
+    /// The third of six passes at work.
+    Working,
+    /// A fresh reviewer looks before the fourth pass.
+    Reviewing,
+    /// The user stopped the third pass.
+    Paused,
+    /// All six are done.
+    Done,
+    /// The third pass at work and the right-click menu open.
+    Menu,
 }
+
+/// What the quality pass demo works on.
+const QP_REQUEST: &str = "Make a realistic wooden chair for the reading corner.";
+
+impl QpShot {
+    /// The state a smoke mode's name ends with ("chat-qp-done"); the plain
+    /// "chat-qp" is a pass at work.
+    pub fn named(name: &str) -> Self {
+        match name.strip_prefix("chat-qp").unwrap_or_default().trim_matches('-') {
+            "off" => Self::Off,
+            "waiting" => Self::Waiting,
+            "empty" => Self::Empty,
+            "review" => Self::Reviewing,
+            "paused" => Self::Paused,
+            "done" => Self::Done,
+            "menu" => Self::Menu,
+            _ => Self::Working,
+        }
+    }
+
+    /// What the core says of the run.
+    pub(super) fn view(self, now: i64) -> QpView {
+        let view = |state, pass, stage: &str, met| QpView {
+            state,
+            total: 6,
+            pass,
+            stage: stage.into(),
+            met,
+            checks: 7,
+            reviewer: None,
+            since: now - 48_000,
+        };
+        match self {
+            Self::Off => QpView::default(),
+            Self::Waiting | Self::Empty => {
+                QpView { total: 3, checks: 0, ..view(QpState::Waiting, 0, "", 0) }
+            }
+            Self::Working | Self::Menu => view(QpState::Working, 3, "Detail", 4),
+            Self::Reviewing => QpView {
+                reviewer: Some("d-reviewer".into()),
+                ..view(QpState::Reviewing, 4, "Materials", 5)
+            },
+            Self::Paused => view(QpState::Paused(QpPause::Stopped), 3, "Detail", 4),
+            Self::Done => view(QpState::Done { early: false }, 6, "Finish", 7),
+        }
+    }
+
+    /// The chat up to there: the request, then the passes.
+    pub(super) fn turns(self, now: i64) -> Timed {
+        let s = 1_000;
+        let min = 60 * s;
+        let t0 = now - 14 * min;
+        let mut turns: Timed = vec![
+            (user("q-u", QP_REQUEST), t0),
+            (status(ChatStatus::Running), t0),
+            (
+                tool(
+                    "q-e1",
+                    ToolKind::Edit,
+                    "Write D:\\Projects\\reading-corner\\chair.py",
+                    json!({ "file_path": "D:\\Projects\\reading-corner\\chair.py", "content": "…" }),
+                ),
+                t0 + 20 * s,
+            ),
+        ];
+        match self {
+            Self::Empty => return Vec::new(),
+            Self::Waiting => return turns,
+            _ => {}
+        }
+        turns.extend([
+            (end("q-e1", true, ""), t0 + 21 * s),
+            (
+                say("q-a1", "The chair is in `models/chair.glb`: seat, back and four legs."),
+                t0 + 100 * s,
+            ),
+            (status(ChatStatus::Done), t0 + 101 * s),
+        ]);
+        if self == Self::Off {
+            return turns;
+        }
+        let ask = |pass: u32, stage: &str| {
+            format!(
+                "{}\nGoal: {QP_REQUEST}\nLook at the real result again, take the weakest \
+                 points and lift them properly. Tick a check only with proof.",
+                bhippi_protocol::qp::tag(pass, 6, stage)
+            )
+        };
+        let mut pass = |n: u32, stage: &str, reply: &str, at: i64| {
+            turns.extend([
+                (user(&format!("q-p{n}"), &ask(n, stage)), at),
+                (status(ChatStatus::Running), at),
+                (say(&format!("q-r{n}"), reply), at + 100 * s),
+                (status(ChatStatus::Done), at + 101 * s),
+            ]);
+        };
+        pass(1, "Benchmark", QP_FIRST, t0 + 2 * min);
+        pass(2, "Form", QP_SECOND, t0 + 5 * min);
+        if self == Self::Done {
+            pass(6, "Finish", QP_LAST, t0 + 10 * min);
+            turns.push((
+                AgentEvent::Harness {
+                    notice: bhippi_protocol::HarnessNotice::QualityPass {
+                        end: bhippi_protocol::qp::QpEnd::Finished,
+                        pass: 6,
+                        total: 6,
+                        met: 7,
+                        checks: 7,
+                    },
+                },
+                t0 + 12 * min,
+            ));
+            return turns;
+        }
+        if self == Self::Reviewing {
+            pass(3, "Detail", QP_THIRD, t0 + 8 * min);
+            return turns;
+        }
+        let at = now - 75 * s;
+        turns.extend([
+            (user("q-p3", &ask(3, "Detail")), at),
+            (status(ChatStatus::Running), at),
+            (think("q-t3", "The seat edge still looks cut with a knife."), at + 4 * s),
+            (
+                tool(
+                    "q-b3",
+                    ToolKind::Bash,
+                    "python chair.py --bake height,normal",
+                    json!({
+                        "command": "python chair.py --bake height,normal",
+                        "description": "Baking height and normal maps",
+                    }),
+                ),
+                at + 30 * s,
+            ),
+        ]);
+        if self == Self::Paused {
+            turns.push((end("q-b3", false, "Stopped"), at + 50 * s));
+            turns.push((status(ChatStatus::Idle), at + 50 * s));
+        }
+        turns
+    }
+}
+
+const QP_FIRST: &str = "\
+Seen from four sides: it is a chair, but it looks like plastic. The seat was 4 cm too high, fixed.
+
+**Benchmark**
+- [x] Reads as a wooden chair from every side
+- [x] Real sizes: seat 45 cm high, back leaning 8°
+- [ ] Rounded edges that catch the light
+- [ ] Wood grain with height and normal maps
+- [ ] Its own material for seat, frame and joints
+- [ ] Signs of use where hands and feet touch it
+- [ ] Lit like a reading corner, soft shadows under it";
+const QP_SECOND: &str = "\
+**Before:** straight legs, sharp edges. **Now:** the legs taper and splay a little, every edge has a \
+2 mm bevel. 3 of 7 checks met.";
+const QP_THIRD: &str = "\
+**Before:** flat colour. **Now:** grain in height and normal maps, and end grain on the cut faces. \
+5 of 7 checks met.";
+const QP_LAST: &str = "\
+All seven checks are met, each seen in a fresh render. The chair went from a plastic block to worn \
+oak: tapered legs, rounded edges, grain you can feel, a darker seat where people sit.";
 
 /// A turn in plan mode: Claude looked around read-only and now asks to go
 /// ahead with its plan (`ExitPlanMode`), the chat waiting for the user.

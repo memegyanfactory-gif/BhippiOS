@@ -251,6 +251,11 @@ fn change<T>(inner: &Inner, chat_id: &str, f: impl FnOnce(&mut Option<Entry>) ->
     let mut entry = chats.runs.remove(chat_id);
     let before = entry.as_ref().map(|e| e.run.clone());
     let out = f(&mut entry);
+    if let Some(e) = &mut entry
+        && before.as_ref().is_none_or(|b| (b.phase, b.finished) != (e.run.phase, e.run.finished))
+    {
+        e.run.since = bhippi_protocol::now_ms();
+    }
     let after = entry.as_ref().map(|e| e.run.clone());
     if before != after {
         save(&lock(&inner.store), chat_id, after.as_ref());

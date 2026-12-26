@@ -1075,6 +1075,8 @@ impl Shell {
             | ChatViewEvent::Resend { .. }
             | ChatViewEvent::Fork { .. }
             | ChatViewEvent::UndoRestore { .. }
+            // Its composer has no QP button: it leads chats, it makes nothing.
+            | ChatViewEvent::SetQp(_)
             | ChatViewEvent::Request(_) => {}
             ChatViewEvent::Widget { widget_id, revision, command } => {
                 if let (Err(why), Some(view)) = (

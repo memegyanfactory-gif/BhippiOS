@@ -67,6 +67,7 @@ impl ChatView {
         self.quiet
             && !self.picker_open
             && !self.mode_menu_open
+            && !self.qp.menu_open()
             && !self.is_dictating()
             && self.attachments().is_empty()
             && self.input.read(cx).text().trim().is_empty()

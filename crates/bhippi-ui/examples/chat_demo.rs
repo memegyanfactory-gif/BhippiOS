@@ -721,6 +721,7 @@ fn subscribe(
                 eprintln!("plan {approval_id}: {decision:?}");
             }
             ChatViewEvent::Request(request) => eprintln!("request: {request:?}"),
+            ChatViewEvent::SetQp(passes) => eprintln!("quality pass: {passes:?}"),
             ChatViewEvent::Rewind { .. }
             | ChatViewEvent::PreviewCode { .. }
             | ChatViewEvent::Resend { .. }

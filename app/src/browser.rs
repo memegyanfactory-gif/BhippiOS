@@ -200,7 +200,10 @@ fn start_mcp(
                 .with_blender(apps)
                 .with_library(crate::workspace::game_library::own_library())
                 .with_qa_level(Arc::new(crate::prefs::game_qa_level))
-                .with_chat_qa(Arc::new(crate::prefs::chat_qa_on))
+                .with_chat_qp({
+                    let hub = core.hub();
+                    Arc::new(move |chat: &str| hub.qp(chat).is_on())
+                })
                 .with_ask_round({
                     let (cards, names) = (round_cards, names.clone());
                     Arc::new(move |chat: &str, ask: bhippi_game::rounds::RoundAsk| {

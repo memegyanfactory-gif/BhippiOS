@@ -24,10 +24,12 @@ pub const AUTO_ARCHIVE_KEY: &str = "chats.auto_archive_days";
 /// Settings › Projects › "Agents plan multi-step work as a task list":
 /// "on" (the default) or "off"; read by the core when a session starts.
 pub const PLAN_TASKS_KEY: &str = bhippi_core::PLAN_TASKS_SETTING;
-/// Settings › Projects › QA passes: 1–3 (default 2).
-pub const QA_PASSES_KEY: &str = "chats.qa_passes";
-/// Settings › Projects › "Run QA passes automatically after big tasks": "on" or "off" (default).
-pub const AUTO_QA_KEY: &str = "chats.auto_qa";
+/// Settings › Projects › Quality passes: 3 (default), 6 or 12. Read by the
+/// core, like the next one.
+pub const QP_PASSES_KEY: &str = bhippi_core::qp::PASSES_KEY;
+/// Settings › Projects › "Quality pass by itself after big tasks": "on" or
+/// "off" (default; what was chosen while it was called QA still counts).
+pub const AUTO_QP_KEY: &str = bhippi_core::qp::AUTO_KEY;
 /// Settings › General › Spelling: "on" (the default) or "off".
 pub const SPELL_CHECK_KEY: &str = "ui.spell_check";
 /// Settings › General › Autocorrect: "on" (the default) or "off".
@@ -335,22 +337,19 @@ pub fn ui_prefs_from(store: &SharedStore) -> UiPrefs {
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|s| (10. ..=24.).contains(s))
         .unwrap_or(UiPrefs::CHAT_TEXT_SIZE);
+    let (qp_passes, auto_qp) = {
+        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+        (bhippi_core::qp::default_passes(&store), bhippi_core::qp::by_itself(&store))
+    };
     UiPrefs {
         chat_text_size: size,
         ctrl_enter_sends: get(store, SEND_KEY_KEY).as_deref() == Some("ctrl-enter"),
         accent: Accent::parse(get(store, ACCENT_KEY).as_deref()),
-        qa_passes: qa_passes(get(store, QA_PASSES_KEY).as_deref()),
-        auto_qa: get(store, AUTO_QA_KEY).as_deref() == Some("on"),
+        qp_passes,
+        auto_qp,
         spell_check: get(store, SPELL_CHECK_KEY).as_deref() != Some("off"),
         autocorrect: get(store, AUTOCORRECT_KEY).as_deref() != Some("off"),
     }
-}
-
-/// The stored QA pass count, kept within 1–3 (default 2).
-pub fn qa_passes(value: Option<&str>) -> u8 {
-    value
-        .and_then(|v| v.trim().parse::<u8>().ok())
-        .map_or(UiPrefs::QA_PASSES, |n| n.clamp(1, UiPrefs::QA_PASSES_MAX))
 }
 
 /// Applies the theme and UI preferences to every window.
@@ -771,26 +770,6 @@ pub fn load_engine_prefs(store: &SharedStore) {
     );
 }
 
-/// Chats whose composer QA button is on (their QA passes run): their game
-/// gate is Thorough (engine plan G2.20, §7.6).
-static QA_BUTTON_CHATS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// A message was sent in `chat`: a QA pass turns the chat's QA button on,
-/// any other message the user sends turns it off.
-pub fn note_chat_message(chat: &str, text: &str) {
-    let on = bhippi_ui::chat_view::qa::parse(text).is_some();
-    let Ok(mut chats) = QA_BUTTON_CHATS.lock() else { return };
-    chats.retain(|c| c != chat);
-    if on {
-        chats.push(chat.to_string());
-    }
-}
-
-/// The chat's composer QA button is on.
-pub fn chat_qa_on(chat: &str) -> bool {
-    QA_BUTTON_CHATS.lock().is_ok_and(|chats| chats.iter().any(|c| c == chat))
-}
-
 /// The game QA level (0–2).
 pub fn game_qa_level() -> u32 {
     QA_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
@@ -808,29 +787,27 @@ pub fn engine_frame_cap() -> u32 {
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn a_qa_pass_turns_the_chats_qa_button_on_until_another_message() {
-        let chat = "qa-button-test-chat";
-        assert!(!chat_qa_on(chat));
-        note_chat_message(chat, &bhippi_ui::chat_view::qa::prompt(1, 2, "make the game"));
-        assert!(chat_qa_on(chat));
-        assert!(!chat_qa_on("another-chat"));
-        note_chat_message(chat, "now add a score");
-        assert!(!chat_qa_on(chat));
-    }
     use bhippi_protocol::{ChatOrigin, PermissionMode, WorkspaceMode};
 
     use super::*;
 
     #[test]
-    fn qa_passes_stay_between_one_and_three() {
-        assert_eq!(qa_passes(None), 2);
-        assert_eq!(qa_passes(Some("1")), 1);
-        assert_eq!(qa_passes(Some("3")), 3);
-        assert_eq!(qa_passes(Some("9")), 3);
-        assert_eq!(qa_passes(Some("0")), 1);
-        assert_eq!(qa_passes(Some("x")), 2);
+    fn the_quality_pass_settings_carry_over_from_qa() {
+        let store: SharedStore = std::sync::Arc::new(std::sync::Mutex::new(
+            bhippi_store::Store::open_in_memory().unwrap(),
+        ));
+        let now = || {
+            let prefs = ui_prefs_from(&store);
+            (prefs.qp_passes, prefs.auto_qp)
+        };
+        assert_eq!(now(), (3, false));
+        // One to three QA passes were chosen: the smallest quality pass.
+        set(&store, "chats.qa_passes", "2").unwrap();
+        set(&store, "chats.auto_qa", "on").unwrap();
+        assert_eq!(now(), (3, true));
+        set(&store, AUTO_QP_KEY, "off").unwrap();
+        set(&store, QP_PASSES_KEY, "12").unwrap();
+        assert_eq!(now(), (12, false));
     }
 
     fn chat(id: &str, updated_at: i64, status: ChatStatus, pinned: bool) -> Chat {
