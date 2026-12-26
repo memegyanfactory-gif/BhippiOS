@@ -23,7 +23,8 @@ CHATS = """panes home home-draft welcome first-run mix-bar mix-tree mix-tree-pin
 mix-more mix-named mix-picker mix-new-account mix-archived models modes claude picker-unavailable layout-multi layout-docked
 layout-multi-rail layout-multi-terminal sidebar-full sidebar-rail sidebar-collapsed sidebar-states sidebar-mode-rail
 sidebar-search sidebar-remove sidebar-chat-menu
-sidebar-mode-full overview tasks-all tasks-team chat-rich chat-steps chat-tasks chat-qa chat-plan-live chat-failed
+sidebar-mode-full overview tasks-all tasks-team chat-rich chat-steps chat-tasks chat-plan-live chat-failed chat-qp-off
+chat-qp-waiting chat-qp-empty chat-qp chat-qp-review chat-qp-paused chat-qp-done chat-qp-menu chat-qp-split mix-dense-qp mix-dense-qp-menu
 chat-file-cards chat-file-view chat-file-view-diff chat-image-thumbs image-viewer chat-landing chat-widgets chat-permissions
 chat-signed-out chat-not-installed chat-apps-headless chat-working chat-activity harness-notices composer-attachments
 composer-long composer-mention composer-slash composer-queue composer-dictating message-actions edit-message rewind-menu

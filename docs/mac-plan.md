@@ -33,7 +33,7 @@ inline-code file names are chat links, clicked live on Windows; Left and Right f
 browser's folder tree; the Game pane's picture takes its new size after a layout change by a key
 (F11). All 2,771 workspace tests pass on Windows. None of it was run on macOS [unverified].
 Delete chat from the side panel (ui-fixes U29) uses no platform API; not run on macOS [unverified].
-Compaction at 120k per chat (ui-fixes U24.5) reads the account folder the same way on macOS; not run there [unverified].
+Compaction only when the model's own window is full (ui-fixes U37.4, before that 120k in U24.5) reads the account folder the same way on macOS; not run there [unverified].
 Phone mode chat reliability (phone-mode-plan §14: newest-turns loading, retry and end states, reconnect) is Rust plus the web app, no platform API; tested on Windows and in headless Chrome only, not on macOS or a real phone [unverified].
 
 2026-12-21 chat reliability follow-up: Windows unit tests cover peer and child messaging,
@@ -393,6 +393,8 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | Date | Change |
 |---|---|
 | 2026-12-26 | QP, the quality pass, replaces the chat's QA button; no new Windows-only code |
+| 2026-12-26 | The sidebar moves smoothly between its two looks (ui-mix M8); Stop, messages in a running turn and compacting mended (ui-fixes U37); no new Windows-only code |
+| 2026-12-26 | 0.1.43: the Orchestrator's own messages can be retried, edited and taken back; long chats are read in part; saves with `synchronous = NORMAL`; no new Windows-only code |
 | 2026-12-23 | Launch splash "The Entity" and a start-up that no longer waits for the typing suggestions; the window part (`splash/window.rs`, `splash/win.rs`) is behind `cfg(windows)`, the drawing and the start-up order are portable |
 | 2026-12-22 | Provider Update works under working Claude chats (Windows move-aside), newer CLIs install by themselves hourly; no Mac-only code |
 | 2026-12-21 | Live chat widgets (timer, table, checklist) on desktop and phone; no new Windows-only code |
