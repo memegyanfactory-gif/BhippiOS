@@ -953,19 +953,12 @@ impl Workspace {
                         .text_size(px(TEXT_META))
                         .text_color(theme.text_faint)
                         .child(div().flex_1().child("Command"))
-                        .child(
-                            hover_box(SharedString::from(format!("cmd-copy-{id}")), theme)
-                                .size(px(22.))
-                                .child(icon(Icon::Copy).size(px(13.)).text_color(theme.text_muted))
-                                .tooltip(bhippi_ui::kit::tooltip("Copy command"))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    bhippi_ui::outside::copy(
-                                        cx,
-                                        gpui::ClipboardItem::new_string(copy.clone()),
-                                    );
-                                }),
-                        ),
+                        .child(bhippi_ui::kit::copy_button(
+                            format!("cmd-copy-{id}"),
+                            "Copy command",
+                            copy.clone(),
+                            theme,
+                        )),
                 )
                 .child(block(format!("cmd-text-{id}"), command))
                 .child(

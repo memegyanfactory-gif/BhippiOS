@@ -331,6 +331,12 @@ impl ChatHub {
         Ok(check)
     }
 
+    /// What the core needs to run this chat, also one in a hidden project
+    /// (the Orchestrator's own).
+    pub fn chat_target(&self, chat_id: &str) -> Result<ChatTarget, HubError> {
+        self.target_of(&self.chat(chat_id)?)
+    }
+
     fn target_of(&self, chat: &Chat) -> Result<ChatTarget, HubError> {
         if chat.archived {
             return Err(HubError::Invalid(format!("{} is archived", chat.planet_name)));
@@ -437,7 +443,8 @@ impl ChatHub {
                 chat.planet_name
             )));
         }
-        let events = bhippi_protocol::visible_events(lock(&self.inner.store).list_events(chat_id)?);
+        let events =
+            bhippi_protocol::visible_events(lock(&self.inner.store).conversation_events(chat_id)?);
         let last = events.iter().rev().find_map(|e| match e {
             AgentEvent::UserMessage { message_id, text, .. } => {
                 Some((message_id.clone(), text.clone()))
@@ -794,7 +801,7 @@ impl ChatHub {
     /// The agent's latest finished reply, if it has replied at all.
     pub fn last_reply(&self, chat_id: &str) -> Result<Option<String>, HubError> {
         self.chat(chat_id)?;
-        let events = lock(&self.inner.store).list_events(chat_id)?;
+        let events = lock(&self.inner.store).conversation_events(chat_id)?;
         Ok(events.into_iter().rev().find_map(|e| match e {
             AgentEvent::MessageDone { text, .. } if !text.trim().is_empty() => Some(text),
             _ => None,
@@ -806,7 +813,7 @@ impl ChatHub {
     pub fn draft_brief(&self, chat_id: &str, note: Option<&str>) -> Result<BriefDraft, HubError> {
         let chat = self.chat(chat_id)?;
         let project = self.project(&chat.project_id)?;
-        let events = lock(&self.inner.store).list_events(chat_id)?;
+        let events = lock(&self.inner.store).conversation_events(chat_id)?;
         let cwd = chat_cwd(&self.inner.store, chat_id, &project).ok();
         let changed: Vec<String> = cwd
             .filter(|dir| bhippi_git::is_repo(dir))

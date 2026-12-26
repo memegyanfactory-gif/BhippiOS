@@ -11,54 +11,39 @@ Written 2026-11-27, updated 2026-12-26. Read this first, then `PLAN.md` (§11 st
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-26, 03:50 (paused by the owner)
+## START HERE: state on 2026-12-26, version 0.1.43
 
-The owner paused all work to change the account. Nothing of ours is running. Wait for the owner to say go on.
-
-Everything is committed and pushed to `main` (`6ce1f3d`, then handoff notes in `8ab7233`), by the owner's word,
-**before the full tests had run**. Branch `feat/engine-g4-providers` is at the same commit.
-
-**Do not publish or install until the owner says yes** ("when everything is done wait for my approval for
-installing"). The owner's app has "install on quit" on, so publishing alone could install it. Committing and pushing
-the branch is fine. Installed today: v0.1.42, which still has the crashes below.
+The owner said: finish everything, run one test, fix what it finds, then commit, push and install. **0.1.43 is built
+from this commit for the owner's own PC. It is not published on GitHub and not merged to `main`**: ask first.
 
 ### What is new since v0.1.42
 
 | Part | State |
 |---|---|
-| Crashes: a popover inside a popover (picture viewer right-click, editor menus); shortened text with letters of several bytes (gpui itself, mended in `vendor/gpui`, see its `BHIPPI.md`) | fixed; the second is rechecked, the first is waiting for the right-click pass |
-| Model picker: round accounts with limit rings, every effort level in one row, Ultracode switch (U34) | built, looked at in the chat; still to look at in the narrow Orchestrator panel |
-| Orchestrator voice (U35): each sentence spoken as it is written, never silent, the last answer stays on the card | built, a spoken turn run with the demo agent; real sound and real accounts not tried |
-| Saves no longer wait for the disk (`synchronous = NORMAL`): median button 54 to 15 ms. A power cut may lose the last moments: tell the owner | measured on 4 screens |
-| Clear browsing data froze the window 20 s (window and browser waited for each other): now in the background | built, not tried by itself |
-| Chosen options in Settings ringed in blue; New project and sub-chat say what is missing | built, looked at |
-| People: skin from CC0 photographs, own hair system, 16 library people remade, `docs/library-review.html` renewed | built, looked at; G3.47 boxes not ticked yet |
+| Crashes: a popover inside a popover; shortened text with letters of several bytes (gpui itself, `vendor/gpui`, see its `BHIPPI.md`) | fixed; 11,012 buttons pressed, left and right, no crash, no hang |
+| Orchestrator: Retry, Edit, Rewind and Undo on its own messages did nothing | fixed, tested, looked at |
+| Model picker: round accounts, every effort level in one row, Ultracode switch (U34) | looked at in the chat and the docked Orchestrator; not in the narrow floating panel |
+| Orchestrator voice (U35): spoken as it is written, never silent, answer stays on the card | a spoken turn run with the demo agent; real sound and real accounts not tried |
+| Speed: fork, usage, diagnostics and clear browsing data in the background; long chats read in part | tested; not timed again on a quiet PC |
+| Saves no longer wait for the disk (`synchronous = NORMAL`): median button 54 to 15 ms; a power cut may lose the last moments | measured on 4 screens |
+| Copy buttons say "Copied"; chosen options in Settings ringed in blue; New project and sub-chat say what is missing | looked at |
+| People: skin from CC0 photographs, own hair system, 16 library people remade | G3.47 a and i ticked; b, d, e, f, h open |
 
-Checks so far: fmt and clippy clean on the pushed code. The app, screen, editor, voice and store tests passed
-before the last small edits. **The full tests never ran**: they were stopped while still compiling. GitHub's own
-check of `main` was not looked at.
+### Checks on this version
 
-### Where the two stopped jobs are
+`fmt`, `clippy`, build and `--smoke` exit 0. Full suite: 2,913 passed, 4 failed, 52 ignored. The four are picture-timing
+tests of `bhippi-player` (3 in `editor.rs`, 1 in `host.rs`), whose code did not change; both files run alone straight
+after: 31 of 31 passed. They fail only when the whole suite loads the PC, and are worth making sturdier.
 
-- **Every test**: start again with `cargo test --workspace --no-fail-fast` (`CARGO_BUILD_JOBS=3`). Test result files
-  from 2026-12-25 in old scratch folders are out of date: five failures named there were mended since.
-- **The button presser**, second pass with right-clicks, demo data only: 116 of about 250 screens done, no crash, no
-  hang. Go on with `BHIPPI_PRESS_GO_ON=1 python tools/press/press.py run` (it does only the unfinished screens), read
-  with `python tools/press/press.py report`. Results: `D:\BhippiBuild\press\out`; first pass in `out-1` (7,877
-  buttons on 250 screens, one crash, mended). Its app is older than the "Chosen options" row above.
+### Left open
 
-### Next, in this order
-
-1. Run every test and mend what fails; look at the check of `main` on GitHub.
-2. Finish the button run and read it: crashes, hangs, slow and dead buttons. Mend them, press those screens again. Look again at
-   `nav-project` (3.3 s once on `panes`, 0.04 s before).
-3. Tick U33.3, U34, U35 (not U35.8, that is the owner's), U36 and G3.47 a to i in the plans, each only with evidence.
-4. `cargo xtask codemap`, fmt, clippy, tests, smoke. Commit the mends and push.
-5. Tell the owner what is in it and **ask before** merging to `main`, publishing and installing. Then: back up
-   `%APPDATA%\BhippiOS\bhippi.db`, check no chat is working, publish, install, confirm the version.
-6. After the install: delete `D:\BhippiBuild\press`. Ask before touching `bhippi.db.before-cleanup` (4.2 GB on C).
-7. Then `docs/media-tools-plan.md` (picture, video and sound tools for every agent), the rest of the 3D library
-   (G3.41 to G3.46), what is left of G4, then G5.
+1. Second button run over the mended app: 28 screens done (3,022 buttons, 0 crashes, 0 hangs), stopped by the owner.
+   **Only one test, build or run at a time on this PC**: several at once hung it.
+2. Slow buttons: those that open a window of their own (1 to 2 s on a busy PC); see U36.10.
+3. U33.3, U34.4, U35.6, U35.8 (owner), U36.8 to U36.10, G3.47 b, d, e, f, h.
+4. GitHub's own check of `main` has not been looked at (`gh` is not installed).
+5. Ask before touching `bhippi.db.before-cleanup` (4.2 GB on C).
+6. Then `docs/media-tools-plan.md`, the rest of the 3D library (G3.41 to G3.46), what is left of G4, then G5.
 
 ### Rules from the owner's latest messages
 

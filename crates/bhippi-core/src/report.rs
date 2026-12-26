@@ -155,7 +155,7 @@ pub fn needs_ask(store: &bhippi_store::Store, chat_id: &str) -> Option<Vec<Part>
     if chat.origin != bhippi_protocol::ChatOrigin::SubChat || chat.archived {
         return None;
     }
-    let events = store.list_events(chat_id).ok()?;
+    let events = store.conversation_events(chat_id).ok()?;
     let facts = crate::landing::facts(crate::landing::last_turn(&events));
     if facts.reply.trim().is_empty() || !may_ask(&facts.request) {
         return None;

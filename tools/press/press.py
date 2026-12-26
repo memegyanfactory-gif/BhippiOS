@@ -128,7 +128,11 @@ def known(screen):
 
 
 def lines(f):
-    for line in f.read_text(encoding="utf8", errors="replace").splitlines():
+    try:
+        text = f.read_text(encoding="utf8", errors="replace")
+    except FileNotFoundError:
+        return  # another presser is just starting that screen again
+    for line in text.splitlines():
         try:
             yield json.loads(line)
         except ValueError:
@@ -189,7 +193,10 @@ def run(screens):
                 if not todo:
                     return
                 s = todo.popleft()
-            one(s)
+            try:
+                one(s)
+            except Exception as e:  # one bad screen must not end this presser
+                print(f"{s}: presser failed: {e!r}", flush=True)
 
     crew = [threading.Thread(target=work) for _ in range(AT_ONCE)]
     [t.start() for t in crew], [t.join() for t in crew]

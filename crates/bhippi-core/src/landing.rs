@@ -812,7 +812,7 @@ pub(crate) fn after_turn(
         if chat.archived || store.is_hidden_project(&chat.project_id).unwrap_or(true) {
             return None;
         }
-        let timed = store.list_events_timed(&chat_id).ok()?;
+        let timed = store.list_events_timed_from(&chat_id, 0).ok()?;
         let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
         let turn = last_turn(&events);
         let facts = landing_facts(&events);

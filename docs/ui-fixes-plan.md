@@ -631,7 +631,7 @@ Found by a report of the owner (U33.1) and by reading the whole app and harness.
 
 - [x] **U33.1** The three dots of a chat or project in the floating project card crashed the app: a popover inside a popover. Our own `bhippi_ui::layer` draws a nested one in place. Seen 2026-12-25 in the demo window: the dots of the project and of a chat each open their menu inside the card, no panic, exit 0.
 - [x] **U33.2** No crash from a wide space typed in a chat box, a marking menu as tall as its pane, or a launch argument with letters of several bytes. Tests `wide_spaces_end_a_word_like_any_other`, `a_list_as_tall_as_the_pane_has_a_place_at_any_size`, `letters_of_any_width_in_an_argument_are_fine`.
-- [ ] **U33.3** Closing one of several chats keeps its draft; a new chat on a slow drive and Mission Control with many chats never hold up the window; keys stay out of the chat behind a dialog; an editor task never writes to a running one's output.
+- [ ] **U33.3** Closing one of several chats keeps its draft; a new chat on a slow drive and Mission Control with many chats never hold up the window; keys stay out of the chat behind a dialog; an editor task never writes to a running one's output. Shown so far: only the last part, test `a_new_task_never_takes_a_running_ones_output`.
 - [x] **U33.4** Quitting in any way asks about unsaved files (Save, Discard, Cancel). Seen 2026-12-25: Ctrl+Q with an edited README.md asks "Save your changes before quitting?" (Cancel, Discard, Save); Escape goes back to the edit.
 - [x] **U33.5** No save goes over a newer file on disk, and none leaves a file half written. Tests `a_file_written_by_someone_else_is_not_saved_over_until_the_user_says_so`, `a_reader_of_the_old_file_never_sees_half_of_the_new_one`, `a_file_another_program_holds_open_is_still_saved`; the "Changed on disk" bar seen 2026-12-25.
 - [x] **U33.6** Uninstalling keeps chats' code; "install on quit" can go back; reverting a renamed file brings the old one back; old downloads go. Tests `removing_the_data_keeps_the_folders_chats_worked_in`, `a_waiting_update_that_cannot_be_installed_leaves_the_app_as_it_was`, `reverting_a_renamed_file_brings_the_old_one_back`, `old_downloads_go_and_newer_ones_stay`.
@@ -641,38 +641,38 @@ Found by a report of the owner (U33.1) and by reading the whole app and harness.
 
 ## U34 A simpler model picker, every effort level, Ultracode (owner, 2026-12-25: "it is very confusing, make it simple; max is hidden and there is no Ultracode for Claude; accounts on top as icons with a round limit")
 
-- [ ] **U34.1** Accounts are round marks at the top: a letter, a ring of what is used, a dot on the one in use, and "+" for another. Names and what is left are in the tooltips.
-- [ ] **U34.2** One line for each model; all effort levels in one row under the list, never cut off, with the mouse and with the arrow keys.
-- [ ] **U34.3** Ultracode is a switch of its own beside the levels, as in Claude Code, for Claude models that have extra high effort (Claude Code 2.1.347 or newer). It works with any level.
-- [ ] **U34.4** Looked at in the chat and in the narrow Orchestrator panel; tests pass.
+- [x] **U34.1** Accounts are round marks at the top: a letter, a ring of what is used, a dot on the one in use, and "+" for another. Names and what is left are in the tooltips. Picker looked at 2026-12-26 (demo `mix-picker`); test `accounts_wear_letters_that_tell_them_apart`.
+- [x] **U34.2** One line for each model; all effort levels in one row under the list, never cut off, with the mouse and with the arrow keys. Looked at with the mouse and with the keys 2026-12-26 (demo `mix-picker`, `picker-keys`); test `the_effort_bar_keeps_to_the_chats_own_model`.
+- [x] **U34.3** Ultracode is a switch of its own beside the levels, as in Claude Code, for Claude models that have extra high effort (Claude Code 2.1.347 or newer). It works with any level. Tests `ultracode_is_a_switch_beside_the_levels`, `a_level_and_ultracode_are_one_word`. Not tried with a real Claude account.
+- [ ] **U34.4** Looked at in the chat and in the narrow Orchestrator panel; tests pass. Looked at 2026-12-26 in the chat and in the docked Orchestrator, whole in both; the narrow floating panel has not been looked at.
 
 ## U35 Talking to the Orchestrator (owner, 2026-12-25: "it didn't even reply, it keeps saying thinking … it should be flawless, dynamic, like how the Claude call is")
 
 What was wrong, from the owner's own run of 15:06 to 15:08: the agent did answer, but only the first message of a turn was ever spoken, so after "Checking the live state now" the real answer stayed silent; Deepgram was unreachable and every sentence waited five seconds for it; the card showed nothing but "thinking"; words said before the panel had its chat were dropped without a sign.
 
-- [ ] **U35.1** Every message of the answer is spoken, sentence by sentence while it is written, until the agent is really done; only then is it the user's turn. No extra question to the agent for a summary first.
-- [ ] **U35.2** Never silent: a word after 4 s, again when it takes long, when it needs the user, when it fails, and when the words never reached the agent.
-- [ ] **U35.3** The card shows the answer at once, what the agent is doing with the seconds, and what was asked.
-- [ ] **U35.4** Deepgram gone: the Windows voice and this PC's recogniser stand in at once for a minute; what was said is not lost.
-- [ ] **U35.5** A cough or a door over the reply does not lose the rest of it.
-- [ ] **U35.6** The agent starts when the panel opens, so the first words do not wait for it. Agents are told to answer simple questions at once and to say what they check before using a tool.
-- [ ] **U35.7** Tests pass; the card looked at in each state; a whole spoken turn run through the app with the stand-in agent.
+- [x] **U35.1** Every message of the answer is spoken, sentence by sentence while it is written, until the agent is really done; only then is it the user's turn. No extra question to the agent for a summary first. Tests `every_message_of_the_answer_is_spoken_not_only_the_first`, `a_reply_is_spoken_sentence_by_sentence_as_it_is_written`, `details_and_long_replies_are_left_to_the_chat`.
+- [x] **U35.2** Never silent: a word after 4 s, again when it takes long, when it needs the user, when it fails, and when the words never reached the agent. Test `it_is_never_silent_for_long`.
+- [x] **U35.3** The card shows the answer at once, what the agent is doing with the seconds, and what was asked. Tests `the_card_tells_the_newest_exchange_only`, `long_answers_are_short_on_the_card_and_whole_in_the_chat`; the card looked at 2026-12-26.
+- [x] **U35.4** Deepgram gone: the Windows voice and this PC's recogniser stand in at once for a minute; what was said is not lost. Test `words_are_recognised_here_when_the_service_is_unreachable`.
+- [x] **U35.5** A cough or a door over the reply does not lose the rest of it. Tests `a_noise_over_the_reply_lets_it_go_on`, `a_noise_over_the_reply_does_not_lose_it`.
+- [ ] **U35.6** The agent starts when the panel opens, so the first words do not wait for it. Agents are told to answer simple questions at once and to say what they check before using a tool. Built (`ChatHub::warm_up` when the panel opens, `brain.rs`); no test and no measured time yet.
+- [x] **U35.7** Tests pass; the card looked at in each state; a whole spoken turn run through the app with the stand-in agent. Test `the_conversation_moves_through_its_phases`; the card looked at in each state and one whole spoken turn run with the stand-in agent, 2026-12-26. Real sound and real accounts not tried.
 - [ ] **U35.8** The owner has talked to it and finds it good.
 
 ## U36 Press every button (owner, 2026-12-25: "whenever I click on some buttons, it closes the app … every button, in the game engine, the phone emulator window, the browser, the panels, settings … check each thing, and if it works or not, properly")
 
 `tools/press/press.py` starts the demo app on each screen, presses everything that listens for the mouse once (menus and dialogs it opens too), goes on after a crash, and reports crashes, hangs, slow buttons and buttons that did nothing. `bhippi_protocol::hands_tied` keeps a run away from the owner's browser, folders, keys, clipboard, microphone and mouse.
 
-- [ ] **U36.1** The crash of the owner's two log entries of 2026-12-25 (a popover inside the full-screen picture viewer) is gone, and gone in the editor's "⋯" and right-click menus.
-- [ ] **U36.2** The presser runs over chats, menus, dialogs, the project bar and the Orchestrator: no crash, no hang.
-- [ ] **U36.3** The same over every settings page.
-- [ ] **U36.4** The same over every side panel: session, diff, files, editor, terminal, browser.
-- [ ] **U36.5** The same over the game engine: Game pane, model, paint, node and draw editors, viewers.
-- [ ] **U36.6** The same over the phone emulator window.
-- [ ] **U36.7** Every button that did nothing visible was looked at: it works, it says why not, or it is fixed.
-- [ ] **U36.8** Every fault found is listed here with its fix, and a second run over everything is clean.
-- [ ] **U36.9** State on 2026-12-26: first pass, left button: 6007 buttons on 136 screens, one crash (gpui, mended in `vendor/gpui`, rechecked on `home`). Still to do: the rest of the screens (`BHIPPI_PRESS_GO_ON=1 python tools/press/press.py run`), then build again and a second full pass, which also tries the right button.
-- [ ] **U36.10** Buttons that hold the window up: clear browsing data (written, not built), retry a message (10 s), fork a chat (2 to 6 s), limits "see all" (3.5 s), saves (`synchronous = NORMAL`, not measured). Looked like nothing happened, to be checked: `new-project-create` without a name, `subchat-start`, `limit-up`/`limit-down`, `provider-notice-action`, `provider-refresh-models`.
+- [x] **U36.1** The crash of the owner's two log entries of 2026-12-25 (a popover inside the full-screen picture viewer) is gone, and gone in the editor's "⋯" and right-click menus. Test `no_popover_uses_gpui_deferred`; no crash in the button run of 2026-12-26.
+- [x] **U36.2** The presser runs over chats, menus, dialogs, the project bar and the Orchestrator: no crash, no hang. Button run of 2026-12-26, left and right button, over the whole list: 11,012 different buttons, 0 crashes, 0 hangs.
+- [x] **U36.3** The same over every settings page. Same run.
+- [x] **U36.4** The same over every side panel: session, diff, files, editor, terminal, browser. Same run.
+- [x] **U36.5** The same over the game engine: Game pane, model, paint, node and draw editors, viewers. Same run.
+- [x] **U36.6** The same over the phone emulator window. Same run.
+- [x] **U36.7** Every button that did nothing visible was looked at: it works, it says why not, or it is fixed. All read 2026-12-26; the real faults are listed under U36.8, the rest do change something too small for the presser to see, or have nothing to do on that screen.
+- [ ] **U36.8** Every fault found is listed here with its fix, and a second run over everything is clean. Faults and fixes: a popover inside a popover closed the app (`bhippi_ui::layer`, `vendor/gpui`); Retry, Edit, Rewind and Undo on the Orchestrator's own messages did nothing (now work, test `a_message_of_the_orchestrators_own_chat_can_be_taken_back`, looked at; fork is hidden there); copy buttons gave no sign (now "Copied"); the presser itself stopped when two of it read one log (`press.py`). The second run was stopped by the owner after 28 screens (3,022 buttons, 0 crashes, 0 hangs), so it is not complete.
+- [ ] **U36.9** State on 2026-12-26: first pass over everything done with both buttons (U36.2); the second pass over the mended app reached 28 screens. To finish it: `BHIPPI_PRESS_GO_ON=1 python tools/press/press.py run`, with nothing else running.
+- [ ] **U36.10** Buttons that held the window up. Mended: fork a chat, clear browsing data, usage and Save diagnostics work in the background; long chats are read in part; saves use `synchronous = NORMAL` (median 54 to 15 ms, a power cut may lose the last moments). Still slow in the stopped second run, on a busy PC: buttons that open a window of their own (1.1 to 2.1 s). Fork 414 ms and retry 151 ms at worst there. Not yet timed on a quiet PC.
 
 ## U37 Stop stops, messages are read at once, compacting only when full (owner, 2026-12-26: "it's basically unusable")
 

@@ -13,7 +13,7 @@ use bhippi_ui::kit::Ellipsis as _;
 use std::collections::{HashMap, HashSet};
 
 use bhippi_protocol::{Account, AccountKind, ChatStatus, LimitsSnapshot};
-use bhippi_store::{LimitHit, TurnMetrics, TurnOutcome, UsageRow};
+use bhippi_store::{LimitHit, Store, TurnMetrics, TurnOutcome, UsageRow};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Segment};
 use bhippi_ui::theme::{
@@ -49,6 +49,12 @@ pub(super) struct UsageState {
     /// Finished turns of the last [`super::usage_turns::TURN_DAYS`] days.
     turns: Vec<TurnMetrics>,
     loaded: bool,
+    /// A read is under way.
+    loading: bool,
+    /// Something changed during that read: read once more after it.
+    again: bool,
+    /// Made-up reports are on show (the smoke run): no real read replaces them.
+    demo: bool,
 }
 
 impl Default for UsageState {
@@ -67,7 +73,52 @@ impl Default for UsageState {
             limits: HashMap::new(),
             turns: Vec::new(),
             loaded: false,
+            loading: false,
+            again: false,
+            demo: false,
         }
+    }
+}
+
+/// What the panel reads from the store.
+struct UsageRead {
+    rows: Vec<UsageRow>,
+    hits: Vec<LimitHit>,
+    accounts: Vec<Account>,
+    limits: Vec<(String, LimitsSnapshot)>,
+    turns: Vec<TurnMetrics>,
+}
+
+fn read_usage(s: &mut Store) -> bhippi_store::Result<UsageRead> {
+    let now = now_ms();
+    let since = ud::query_since(now, local_offset(), Range::Quarter);
+    s.refresh_turn_metrics()?;
+    Ok(UsageRead {
+        rows: s.usage_since(since)?,
+        hits: s.limit_hits_since(since)?,
+        accounts: s.list_accounts(None)?,
+        limits: s.all_usage_limits()?,
+        turns: s.turn_metrics_since(now - super::usage_turns::TURN_DAYS * ud::DAY_MS)?,
+    })
+}
+
+impl UsageState {
+    fn take(&mut self, read: UsageRead) {
+        let UsageRead { mut rows, hits, accounts, limits, turns } = read;
+        // A chat that never chose an account ran on its agent's own sign-in.
+        for row in &mut rows {
+            if row.account_id.is_none() {
+                row.account_id = accounts
+                    .iter()
+                    .find(|a| a.agent_id == row.agent_id && a.kind == AccountKind::Default)
+                    .map(|a| a.id.clone());
+            }
+        }
+        self.rows = rows;
+        self.hits = hits;
+        self.accounts = accounts;
+        self.limits = limits.into_iter().collect();
+        self.turns = turns;
     }
 }
 
@@ -105,44 +156,48 @@ fn kind_label(kind: AccountKind) -> &'static str {
 
 impl Workspace {
     /// Reads the reports for the longest range (and the one before it), so
-    /// changing the range needs no new read.
-    pub(super) fn load_usage(&mut self, _cx: &mut Context<Self>) {
-        let since = ud::query_since(now_ms(), local_offset(), Range::Quarter);
-        let read = self.with_store(|s| {
-            Ok((
-                s.usage_since(since)?,
-                s.limit_hits_since(since)?,
-                s.list_accounts(None)?,
-                s.all_usage_limits()?,
-                {
-                    s.refresh_turn_metrics()?;
-                    s.turn_metrics_since(now_ms() - super::usage_turns::TURN_DAYS * ud::DAY_MS)?
-                },
-            ))
-        });
-        if let Some((mut rows, hits, accounts, limits, turns)) = read {
-            self.usage.turns = turns;
-            self.usage.limits = limits.into_iter().collect();
-            // A chat that never chose an account ran on its agent's own sign-in.
-            for row in &mut rows {
-                if row.account_id.is_none() {
-                    row.account_id = accounts
-                        .iter()
-                        .find(|a| a.agent_id == row.agent_id && a.kind == AccountKind::Default)
-                        .map(|a| a.id.clone());
-                }
-            }
-            self.usage.rows = rows;
-            self.usage.hits = hits;
-            self.usage.accounts = accounts;
-            self.usage.loaded = true;
+    /// changing the range needs no new read. Away from the window: after a
+    /// long day it reads a lot. Asked again meanwhile, it reads once more.
+    pub(super) fn load_usage(&mut self, cx: &mut Context<Self>) {
+        if self.usage.demo {
+            return;
         }
+        if self.usage.loading {
+            self.usage.again = true;
+            return;
+        }
+        self.usage.loading = true;
+        let hub = self.core.hub();
+        let task = cx.background_spawn(async move { hub.with_store(read_usage) });
+        cx.spawn(async move |this, cx| {
+            let read = task.await;
+            this.update(cx, |this, cx| {
+                this.usage.loading = false;
+                // Also after a failure, or drawing would ask again for ever.
+                this.usage.loaded = true;
+                match read {
+                    _ if this.usage.demo => {}
+                    Ok(read) => this.usage.take(read),
+                    Err(err) => this.error = Some(err.to_string().into()),
+                }
+                if std::mem::take(&mut this.usage.again) {
+                    this.load_usage(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The smoke run's `usage` screen: a month of made-up reports for the
     /// chats there are (only in memory; nothing is saved).
     pub fn demo_usage(&mut self, cx: &mut Context<Self>) {
-        self.load_usage(cx);
+        if let Some(read) = self.with_store(read_usage) {
+            self.usage.take(read);
+        }
+        self.usage.loaded = true;
+        self.usage.demo = true;
         let now = now_ms();
         let mut rows = Vec::new();
         for (ix, chat) in self.chats.iter().enumerate().take(4) {
@@ -260,7 +315,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !self.usage.loaded {
-            self.load_usage(cx);
+            if !self.usage.loading {
+                self.load_usage(cx);
+            }
+            let note = div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(SPACE_SM))
+                .text_size(px(TEXT_UI))
+                .text_color(theme.text_muted)
+                .child(icon(Icon::Loader).size(px(ICON_SM)).text_color(theme.text_muted))
+                .child("Reading your usage\u{2026}");
+            return note.into_any_element();
         }
         let (now, offset) = (now_ms(), local_offset());
         let state = &self.usage;

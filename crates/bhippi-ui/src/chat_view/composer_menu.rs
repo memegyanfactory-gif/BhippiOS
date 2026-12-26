@@ -79,7 +79,11 @@ impl ChatView {
     /// Bhippi's commands this composer offers (the Orchestrator bubble's
     /// small one offers fewer).
     fn bhippi_commands(&self) -> Vec<BhippiCommand> {
-        BhippiCommand::ALL.into_iter().filter(|c| !self.compact || c.in_small_host()).collect()
+        BhippiCommand::ALL
+            .into_iter()
+            .filter(|c| !self.compact || c.in_small_host())
+            .filter(|c| self.forks || *c != BhippiCommand::Fork)
+            .collect()
     }
 
     pub(super) fn menu_catalog(&self) -> Vec<MenuCommand> {

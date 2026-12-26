@@ -18,7 +18,7 @@ use std::time::Duration;
 use bhippi_protocol::{AgentEvent, Chat, ChatStatus, SessionCommand, visible_events};
 
 use crate::checkpoints::{Checkpoints, RestoreOutcome};
-use crate::{ChatActor, ChatCommand, ChatTarget, Core, Route, StartError, accounts, lock};
+use crate::{ChatActor, ChatCommand, ChatHub, ChatTarget, Core, Route, StartError, accounts, lock};
 
 /// How long the agent gets to answer a rewind before the core falls back.
 const NATIVE_REWIND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -102,7 +102,15 @@ impl Core {
     /// A new chat in the same project, with the same agent and settings,
     /// holding the conversation up to and including `message_id`'s turn. Its
     /// agent continues from a copy of this chat's session when it can
-    /// (Claude: `--fork-session`), else from a summary.
+    /// (Claude: `--fork-session`), else from a summary. A long chat takes a
+    /// while to copy: from the UI use [`ChatHub::fork_chat`] off its thread.
+    pub fn fork_chat(&self, chat_id: &str, message_id: &str) -> Result<Chat, ForkError> {
+        self.hub().fork_chat(chat_id, message_id)
+    }
+}
+
+impl ChatHub {
+    /// [`Core::fork_chat`], for a background thread.
     pub fn fork_chat(&self, chat_id: &str, message_id: &str) -> Result<Chat, ForkError> {
         let adapter_forks = |agent: &str| {
             self.inner.adapters.get(agent).is_some_and(|a| {
@@ -110,11 +118,18 @@ impl Core {
                 caps.fork && caps.rewind
             })
         };
-        let mut store = lock(&self.inner.store);
         let store_err = |e: bhippi_store::StoreError| ForkError::Store(e.to_string());
-        let chat = store.chat(chat_id).map_err(store_err)?.ok_or(ForkError::NoChat)?;
-        let events = visible_events(store.list_events(chat_id).map_err(store_err)?);
+        // What the chat shows, without the running tools' old reports (they
+        // can be gigabytes). The store is free again while the copy is made.
+        let (chat, stored) = {
+            let store = lock(&self.inner.store);
+            let chat = store.chat(chat_id).map_err(store_err)?.ok_or(ForkError::NoChat)?;
+            (chat, store.list_events_timed_from(chat_id, 0).map_err(store_err)?)
+        };
+        let events: Vec<AgentEvent> = stored.into_iter().map(|(event, _)| event).collect();
+        let events = visible_events(events);
         let (copy, next) = fork_events(&events, message_id).ok_or(ForkError::NoMessage)?;
+        let mut store = lock(&self.inner.store);
         let new = store.create_chat(&chat.project_id, &chat.agent_id).map_err(store_err)?;
         store
             .set_chat_settings(
@@ -253,7 +268,12 @@ impl ChatActor {
             }
         }
         if scope.conversation() {
-            let events = lock(&self.inner.store).list_events(self.chat_id()).unwrap_or_default();
+            // Without the running tools' old reports: reading gigabytes of
+            // them held the store, and the window waited for it.
+            let stored = lock(&self.inner.store)
+                .list_events_timed_from(self.chat_id(), 0)
+                .unwrap_or_default();
+            let events = stored.into_iter().map(|(event, _)| event);
             outcome.prefill = message_input(&visible_events(events), &message_id);
             outcome.native = self.rewind_conversation(&message_id).await;
             outcome.conversation = true;

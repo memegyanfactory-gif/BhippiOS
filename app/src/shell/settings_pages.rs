@@ -1785,15 +1785,26 @@ impl Shell {
             .filter(|d| d.is_dir())
             .or_else(|| crate::diagnostics::logs_dir().and_then(|l| l.parent().map(Into::into)))
             .unwrap_or_else(std::env::temp_dir);
-        let text = match crate::diagnostics::export(&report, &dir) {
-            Ok(path) => {
-                crate::diagnostics::reveal(&path);
-                format!("Saved {}", path.display())
+        // The logs may be long and the disk slow: the window does not wait.
+        let work = cx.background_executor().spawn(async move {
+            match crate::diagnostics::export(&report, &dir) {
+                Ok(path) => {
+                    crate::diagnostics::reveal(&path);
+                    format!("Saved {}", path.display())
+                }
+                Err(err) => format!("Could not export diagnostics: {err}"),
             }
-            Err(err) => format!("Could not export diagnostics: {err}"),
-        };
-        self.settings.notice = Some((Section::Feedback, text));
+        });
+        self.settings.notice = Some((Section::Feedback, "Saving diagnostics\u{2026}".into()));
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            let text = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings.notice = Some((Section::Feedback, text));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn diagnostics_report(&self, cx: &gpui::App) -> crate::diagnostics::Report {

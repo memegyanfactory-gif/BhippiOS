@@ -370,6 +370,8 @@ pub struct Workspace {
     surface_work: Vec<(String, String, PaneTab, &'static str, Option<SurfaceFile>)>,
     /// Chats whose worktree is being created, with the messages sent meanwhile.
     preparing: HashMap<String, Vec<(String, Vec<PathBuf>)>>,
+    /// Chats being copied into a new one (Fork).
+    forking: HashSet<String>,
     /// Agent given to new chats.
     default_agent: String,
     /// True once the user has picked the default agent themselves.
@@ -658,6 +660,7 @@ impl Workspace {
             previews: Default::default(),
             surface_work: Vec::new(),
             preparing: HashMap::new(),
+            forking: HashSet::new(),
             default_agent,
             agent_chosen: false,
             agents,
@@ -2153,6 +2156,16 @@ impl Workspace {
     /// What the core needs to run the chat: its agent, settings and folder.
     /// `None` (with the error shown) when its worktree cannot be found.
     fn chat_target(&mut self, chat_id: &str) -> Option<ChatTarget> {
+        // The Orchestrator's own chat is in no project's list.
+        if self.attached.contains_key(chat_id) && self.chat_and_project(chat_id).is_none() {
+            return match self.core.hub().chat_target(chat_id) {
+                Ok(target) => Some(target),
+                Err(err) => {
+                    self.error = Some(err.to_string().into());
+                    None
+                }
+            };
+        }
         let (chat, project) = self.chat_and_project(chat_id)?;
         let agent_id = chat.agent_id.clone();
         let settings = ChatSettings {

@@ -474,7 +474,7 @@ impl Shell {
         let hub = self.workspace.read(cx).hub();
         let stored = hub.with_store(|s| {
             s.append_events(&chat_id, &events)?;
-            s.list_events(&chat_id)
+            s.conversation_events(&chat_id)
         });
         if let (Ok(all), Some(view)) = (stored, &self.orchestrator.view) {
             view.update(cx, |view, cx| view.load(all, cx));

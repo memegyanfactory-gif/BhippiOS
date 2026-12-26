@@ -1333,15 +1333,33 @@ impl Store {
         chat_id: &str,
         from: i64,
     ) -> Result<Vec<(AgentEvent, i64)>> {
+        self.events_shown(chat_id, from, i64::MAX)
+    }
+
+    /// The chat's events in order without the tool reports that later ones
+    /// replaced: all that anything reading a conversation needs.
+    pub fn conversation_events(&self, chat_id: &str) -> Result<Vec<AgentEvent>> {
+        let events = self.events_shown(chat_id, 0, i64::MAX)?;
+        Ok(events.into_iter().map(|(event, _)| event).collect())
+    }
+
+    /// The events from `from` up to (not including) `before`, without the
+    /// tool reports that later ones replaced.
+    fn events_shown(
+        &self,
+        chat_id: &str,
+        from: i64,
+        before: i64,
+    ) -> Result<Vec<(AgentEvent, i64)>> {
         // Tools running side by side take turns reporting: one is not enough.
         const REPORTS_KEPT: usize = 4;
         let mut kept = Vec::new();
         let mut stmt = self.conn.prepare(
             "SELECT seq, type = 'tool-update' FROM events WHERE chat_id = ?1 AND seq >= ?2
-             ORDER BY seq DESC",
+             AND seq < ?3 ORDER BY seq DESC",
         )?;
         let mut run = 0;
-        for row in stmt.query_map(params![chat_id, from], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        for row in stmt.query_map(params![chat_id, from, before], |r| Ok((r.get(0)?, r.get(1)?)))? {
             let (seq, report): (i64, bool) = row?;
             run = if report { run + 1 } else { 0 };
             if run <= REPORTS_KEPT {
@@ -1595,17 +1613,8 @@ impl Store {
 
     /// The chat's events stored before sequence number `before_seq`, in order.
     pub fn events_before(&self, chat_id: &str, before_seq: i64) -> Result<Vec<AgentEvent>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT payload FROM events WHERE chat_id = ?1 AND seq < ?2 ORDER BY seq")?;
-        let rows = stmt.query_map(params![chat_id, before_seq], |r| r.get::<_, String>(0))?;
-        let mut events = Vec::new();
-        for payload in rows {
-            if let Ok(event) = serde_json::from_str(&payload?) {
-                events.push(event);
-            }
-        }
-        Ok(events)
+        let events = self.events_shown(chat_id, 0, before_seq)?;
+        Ok(events.into_iter().map(|(event, _)| event).collect())
     }
 }
 
@@ -2285,6 +2294,8 @@ mod tests {
         want.extend((17..=20).map(report));
         want.extend([end, report(1)]);
         assert_eq!(shown, want);
+        assert_eq!(store.conversation_events(&chat).unwrap(), want);
+        assert_eq!(store.events_before(&chat, 22).unwrap(), want[..5]);
         assert_eq!(store.list_events(&chat).unwrap().len(), log.len(), "all of it stays stored");
     }
 

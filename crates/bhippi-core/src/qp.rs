@@ -524,7 +524,7 @@ pub(crate) fn after_turn(
     if !has_run && by_itself.is_none() {
         return;
     }
-    let Ok(timed) = lock(&inner.store).list_events_timed(chat_id) else { return };
+    let Ok(timed) = lock(&inner.store).list_events_timed_from(chat_id, 0) else { return };
     let Timing { grace, big_turn, .. } = inner.qp.timing();
     let turn = TurnEnd::read(answered, &timed, cwd, big_turn);
     let next = change(inner, chat_id, |entry| {
@@ -833,7 +833,7 @@ fn refuse(hub: &ChatHub, reviewer: &str, ask: Ask) {
 /// the chat was free at that moment.
 fn begin(hub: &ChatHub, chat_id: &str, free: bool) {
     let Ok(chat) = hub.chat(chat_id) else { return };
-    let events = lock(&hub.inner.store).list_events(chat_id).unwrap_or_default();
+    let events = lock(&hub.inner.store).conversation_events(chat_id).unwrap_or_default();
     let events = bhippi_protocol::since_last_clear(bhippi_protocol::visible_events(events));
     let request = request_of(&events);
     let cwd = hub

@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, DispatchPhase, Div, Font, FontStyle, FontWeight, Hsla,
+    AnyElement, App, Bounds, DispatchPhase, Div, Font, FontStyle, FontWeight, Hsla,
     InteractiveText, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextRun,
     TextSystem, UnderlineStyle, Window, canvas, div, fill, point, prelude::*, px, relative, size,
@@ -14,7 +14,7 @@ use gpui::{
 
 use super::page::Piece;
 use super::{Block, ColumnAlign, InlineStyle, ListItem, RichText};
-use crate::theme::{RADIUS, RADIUS_SM, TEXT_META, Theme};
+use crate::theme::{RADIUS, TEXT_META, Theme};
 
 /// Opens a local file link inside Bhippi (see [`MarkdownStyle::on_local_link`]).
 pub type LocalLinkFn = std::rc::Rc<dyn Fn(String, Option<gpui::Point<Pixels>>, &mut App)>;
@@ -242,7 +242,6 @@ impl Ctx<'_> {
             .children(first.then(|| {
                 // The language at the left, Copy at the right.
                 let copy_text = untabbed(whole).trim_end_matches('\n').to_string();
-                let (faint, hover_text, hover_bg) = (theme.text_faint, theme.text, theme.bg_hover);
                 div()
                     .flex()
                     .items_center()
@@ -258,24 +257,7 @@ impl Ctx<'_> {
                             .flex_1()
                             .child(SharedString::from(language.unwrap_or("text").to_string())),
                     )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("{id}-copy")))
-                            .flex_none()
-                            .px(px(8.))
-                            .py(px(2.))
-                            .rounded(px(RADIUS_SM))
-                            .text_color(faint)
-                            .cursor_pointer()
-                            .hover(move |s| s.text_color(hover_text).bg(hover_bg))
-                            .child("Copy")
-                            .on_click(move |_, _, cx: &mut App| {
-                                crate::outside::copy(
-                                    cx,
-                                    ClipboardItem::new_string(copy_text.clone()),
-                                );
-                            }),
-                    )
+                    .child(crate::kit::copy_button(format!("{id}-copy"), "Copy", copy_text, theme))
             }))
             .child(
                 scroller.child(
