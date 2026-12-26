@@ -261,7 +261,7 @@ impl ChatActor {
         let _ = reply.try_send(Ok(outcome));
         if let Some((text, files)) = resend {
             let target = self.target.clone();
-            self.on_send(text, files, target).await;
+            self.on_send(text, files, target, false).await;
         }
     }
 

@@ -2452,6 +2452,9 @@ struct Pending {
     handed: bool,
     /// It was sent into a turn whose session ended before reading it.
     unread_steer: bool,
+    /// It waits for a turn of its own (a message another chat queued, a
+    /// `/compact`); others go into the running turn as soon as they can.
+    own_turn: bool,
 }
 
 /// The message of the turn in flight (or waiting for an account).
@@ -2557,7 +2560,14 @@ impl ChatActor {
         lock(&self.inner.scheduler).release(self.chat_id());
     }
 
-    async fn on_send(&mut self, text: String, files: Vec<PathBuf>, target: ChatTarget) {
+    /// `own_turn`: see [`Pending::own_turn`].
+    async fn on_send(
+        &mut self,
+        text: String,
+        files: Vec<PathBuf>,
+        target: ChatTarget,
+        own_turn: bool,
+    ) {
         // The user moved on from a turn that waited for a sign-in.
         self.sign_in_wait = None;
         let message_id = uuid::Uuid::new_v4().to_string();
@@ -2579,6 +2589,7 @@ impl ChatActor {
             waited: waits,
             handed: false,
             unread_steer: false,
+            own_turn,
         });
         if waits {
             // The user may have moved to another agent or account meanwhile,
@@ -2691,24 +2702,13 @@ impl ChatActor {
     /// A message for the running turn: handed to the live session at once
     /// when its agent takes messages mid-turn; otherwise sent like any other.
     async fn on_steer(&mut self, text: String, files: Vec<PathBuf>, target: ChatTarget, now: bool) {
-        // A message for another agent or folder cannot go into this agent's
-        // turn: it waits for the turn to end and then switches.
-        let same_place = target.agent_id == self.target.agent_id && target.cwd == self.target.cwd;
-        let steerable = self.in_turn
-            && same_place
-            && lock(&self.inner.store)
-                .chat_account_id(self.chat_id())
-                .is_ok_and(|id| id.as_deref() == self.account.as_ref().map(|a| a.id.as_str()))
-            && self.pending.is_empty()
-            && self.session.is_some()
-            && self
-                .inner
-                .adapters
-                .get(&self.target.agent_id)
-                .is_some_and(|a| a.capabilities().steer);
-        if !steerable {
-            return self.on_send(text, files, target).await;
+        if !self.steerable(&target) {
+            return self.on_send(text, files, target, false).await;
         }
+        // What the user sent before this one goes in before it. What waits
+        // for a turn of its own stays, and holds nobody up: a `/compact`
+        // behind a long turn once kept every later message for 94 minutes.
+        self.hand_over_waiting().await;
         let message_id = uuid::Uuid::new_v4().to_string();
         let seq = self.inner.record(
             self.chat_id(),
@@ -2719,31 +2719,72 @@ impl ChatActor {
             },
         );
         let message = Pending {
-            text: text.clone(),
-            files: files.clone(),
+            text,
+            files,
             target,
             seq,
-            message_id: Some(message_id.clone()),
+            message_id: Some(message_id),
             waited: true,
             handed: false,
             unread_steer: true,
+            own_turn: false,
         };
-        let sent = match &self.session {
-            Some(handle) => {
-                // Lines attached from the editor go into the prompt itself.
-                let (text, files) = bhippi_protocol::editor_context::inline_context(&text, &files);
-                let input = UserInput { text, files, ..Default::default() };
-                let command = SessionCommand::Steer { input, message_id, now };
-                handle.commands.send(command).await.is_ok()
-            }
-            None => false,
-        };
-        if sent {
-            self.steered.push(message);
-        } else {
+        if let Some(message) = self.hand_over(message, now).await {
             // The session went away: the message runs as the next turn.
             self.pending.push_back(message);
             self.pump().await;
+        }
+    }
+
+    /// Whether a message for `target` can go into the running turn. One for
+    /// another agent or folder cannot: it waits for the turn to end and
+    /// then switches.
+    fn steerable(&self, target: &ChatTarget) -> bool {
+        self.in_turn
+            && target.agent_id == self.target.agent_id
+            && target.cwd == self.target.cwd
+            && lock(&self.inner.store)
+                .chat_account_id(self.chat_id())
+                .is_ok_and(|id| id.as_deref() == self.account.as_ref().map(|a| a.id.as_str()))
+            && self.session.is_some()
+            && self
+                .inner
+                .adapters
+                .get(&self.target.agent_id)
+                .is_some_and(|a| a.capabilities().steer)
+    }
+
+    /// Gives the live session a message for its running turn. The message
+    /// comes back when the session is gone.
+    async fn hand_over(&mut self, message: Pending, now: bool) -> Option<Pending> {
+        let (Some(handle), Some(message_id)) = (&self.session, message.message_id.clone()) else {
+            return Some(message);
+        };
+        // Lines attached from the editor go into the prompt itself.
+        let (text, files) =
+            bhippi_protocol::editor_context::inline_context(&message.text, &message.files);
+        let input = UserInput { text, files, ..Default::default() };
+        let command = SessionCommand::Steer { input, message_id, now };
+        if handle.commands.send(command).await.is_err() {
+            return Some(message);
+        }
+        self.steered.push(message);
+        None
+    }
+
+    /// The user's messages that came while a turn was starting (or waited
+    /// for an account) go into it now, not one by one after it.
+    async fn hand_over_waiting(&mut self) {
+        for mut message in std::mem::take(&mut self.pending) {
+            if message.own_turn || !self.steerable(&message.target) {
+                self.pending.push_back(message);
+                continue;
+            }
+            message.waited = true;
+            message.unread_steer = true;
+            if let Some(message) = self.hand_over(message, false).await {
+                self.pending.push_back(message);
+            }
         }
     }
 
@@ -2766,6 +2807,7 @@ impl ChatActor {
                 }
             }
         }
+        self.hand_over_waiting().await;
     }
 
     /// How urgently this chat's turn should run (see [`Priority`]).
@@ -3339,6 +3381,7 @@ impl ChatActor {
                 waited: false,
                 handed: turn.handed,
                 unread_steer: turn.unread_steer,
+                own_turn: false,
             });
         }
         self.in_turn = false;
@@ -3908,6 +3951,7 @@ impl ChatActor {
                         waited: false,
                         handed: turn.handed,
                         unread_steer: turn.unread_steer,
+                        own_turn: false,
                     });
                 }
                 self.guard.ended();
@@ -4205,7 +4249,7 @@ async fn run_chat(
             command = commands.recv() => match command {
                 Err(_) | Ok(ChatCommand::Close) => break,
                 Ok(ChatCommand::Send(text, files, target)) => {
-                    actor.on_send(text, files, target).await;
+                    actor.on_send(text, files, target, true).await;
                 }
                 Ok(ChatCommand::Steer(text, files, target, now)) => {
                     actor.on_steer(text, files, target, now).await;

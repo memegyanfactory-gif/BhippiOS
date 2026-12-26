@@ -639,6 +639,12 @@ pub(crate) fn still_queued(response: &Value) -> Option<Vec<String>> {
     Some(list.iter().filter_map(Value::as_str).map(str::to_owned).collect())
 }
 
+/// Whether a refused `stop_task` means the task is not running any more
+/// (both wordings found in the 2.1.358 binary).
+pub(crate) fn task_is_gone(error: &str) -> bool {
+    error.contains("No task found with ID") || error.contains("is not running (status:")
+}
+
 /// The plan of an `ExitPlanMode` call. Claude Code adds `plan` (the plan
 /// file's text) and `planFilePath` to the tool's input before asking
 /// (`sdk-tools.d.ts` of 2.1.33x lists neither: the CLI fills them in);
@@ -1319,6 +1325,13 @@ mod tests {
         );
         let msg = allow_plan("r1", &json!({}), PermissionMode::Ask);
         assert_eq!(msg["response"]["response"]["updatedPermissions"][0]["mode"], "default");
+    }
+
+    #[test]
+    fn a_task_that_is_not_running_counts_as_stopped() {
+        assert!(task_is_gone("No task found with ID: b1"));
+        assert!(task_is_gone("Task b1 is not running (status: completed)"));
+        assert!(!task_is_gone("permission denied"));
     }
 
     #[test]

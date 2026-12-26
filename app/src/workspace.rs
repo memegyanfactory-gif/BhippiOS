@@ -2149,11 +2149,9 @@ impl Workspace {
             return true;
         }
         let Some(target) = self.chat_target(chat_id) else { return false };
-        if let Some(now) = steer {
-            self.core.steer_message_with_files(target, text, files, now);
-        } else {
-            self.core.send_message_with_files(target, text, files);
-        }
+        // Also a normal send: the chat may look idle while its turn is only
+        // starting, and what the user says then belongs in that turn.
+        self.core.steer_message_with_files(target, text, files, steer.unwrap_or(false));
         true
     }
 

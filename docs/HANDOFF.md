@@ -10,10 +10,12 @@ Written 2026-11-27, updated 2026-12-26. Read this first, then `PLAN.md` (§11 st
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-26, 03:40
+## START HERE: state on 2026-12-26, 03:50 (paused by the owner)
 
-Everything is committed and pushed to `main` (`6ce1f3d`, by the owner's word) before the full tests had a result:
-that result is the first thing to read. Branch `feat/engine-g4-providers` is at the same commit.
+The owner paused all work to change the account. Nothing of ours is running. Wait for the owner to say go on.
+
+Everything is committed and pushed to `main` (`6ce1f3d`, then handoff notes in `8ab7233`), by the owner's word,
+**before the full tests had run**. Branch `feat/engine-g4-providers` is at the same commit.
 
 **Do not publish or install until the owner says yes** ("when everything is done wait for my approval for
 installing"). The owner's app has "install on quit" on, so publishing alone could install it. Committing and pushing
@@ -31,22 +33,23 @@ the branch is fine. Installed today: v0.1.42, which still has the crashes below.
 | Chosen options in Settings ringed in blue; New project and sub-chat say what is missing | built, looked at |
 | People: skin from CC0 photographs, own hair system, 16 library people remade, `docs/library-review.html` renewed | built, looked at; G3.47 boxes not ticked yet |
 
-Checks so far: fmt and clippy clean. The full tests were started at 03:12 and were still building when this was
-written; no result yet.
+Checks so far: fmt and clippy clean on the pushed code. The app, screen, editor, voice and store tests passed
+before the last small edits. **The full tests never ran**: they were stopped while still compiling. GitHub's own
+check of `main` was not looked at.
 
-### Running when this was written (they stop if the app that started them closes)
+### Where the two stopped jobs are
 
-- Every test, in two groups. If there is no result: `cargo test --workspace --no-fail-fast`.
-- The button presser, second pass with right-clicks (about 250 screens, about 3 hours on a busy PC), on demo data
-  only. Log `D:\BhippiBuild\press\run-2.txt`; the first pass is in `out-1` (7,877 buttons on 250 screens, one crash,
-  mended). Go on after a stop with `BHIPPI_PRESS_GO_ON=1 python tools/press/press.py run`; read it with
-  `python tools/press/press.py report`. Its copy of the code is older than the "chosen options" row above.
-  It is safe: `BHIPPI_HANDS_TIED` keeps it off the owner's files, keys, clipboard, mic and programs.
+- **Every test**: start again with `cargo test --workspace --no-fail-fast` (`CARGO_BUILD_JOBS=3`). Test result files
+  from 2026-12-25 in old scratch folders are out of date: five failures named there were mended since.
+- **The button presser**, second pass with right-clicks, demo data only: 116 of about 250 screens done, no crash, no
+  hang. Go on with `BHIPPI_PRESS_GO_ON=1 python tools/press/press.py run` (it does only the unfinished screens), read
+  with `python tools/press/press.py report`. Results: `D:\BhippiBuild\press\out`; first pass in `out-1` (7,877
+  buttons on 250 screens, one crash, mended). Its app is older than the "Chosen options" row above.
 
 ### Next, in this order
 
-1. Read the test result and mend what fails.
-2. Read the button run: crashes, hangs, slow and dead buttons. Mend them, press those screens again. Look again at
+1. Run every test and mend what fails; look at the check of `main` on GitHub.
+2. Finish the button run and read it: crashes, hangs, slow and dead buttons. Mend them, press those screens again. Look again at
    `nav-project` (3.3 s once on `panes`, 0.04 s before).
 3. Tick U33.3, U34, U35 (not U35.8, that is the owner's), U36 and G3.47 a to i in the plans, each only with evidence.
 4. `cargo xtask codemap`, fmt, clippy, tests, smoke. Commit the mends and push.

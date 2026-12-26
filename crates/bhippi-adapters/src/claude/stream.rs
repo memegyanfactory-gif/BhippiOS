@@ -99,7 +99,20 @@ struct TaskEnd<'a> {
     tool_use: Option<&'a str>,
     status: Option<&'a str>,
     summary: Option<&'a str>,
+    /// What a monitor saw (its notices carry no status).
+    event: Option<&'a str>,
     duration_ms: Option<u64>,
+}
+
+impl TaskEnd<'_> {
+    /// A monitor's report while it goes on watching: `Monitor event: "…"`
+    /// with no status. Its last one is the CLI's own words in brackets
+    /// ("[Monitor expired after 30m …]").
+    fn still_running(&self) -> bool {
+        self.status.is_none()
+            && self.summary.is_some_and(|s| s.trim_start().starts_with("Monitor event"))
+            && !self.event.is_some_and(|e| e.trim_start().starts_with("[Monitor "))
+    }
 }
 
 fn task_status(status: Option<&str>) -> TaskStatus {
@@ -280,6 +293,7 @@ impl Translator {
             tool_use: text("tool_use_id"),
             status: text("status"),
             summary: text("summary"),
+            event: text("event"),
             duration_ms: msg.pointer("/usage/duration_ms").and_then(Value::as_u64),
         };
         self.end_task(&end, out);
@@ -289,6 +303,9 @@ impl Translator {
     /// `<task-notification>` block in a queued user message). Repeats of an
     /// ended task, and tasks this translator never saw, change nothing.
     fn end_task(&mut self, end: &TaskEnd<'_>, out: &mut Vec<AgentEvent>) {
+        if end.still_running() {
+            return;
+        }
         let id = end
             .native
             .and_then(|n| self.native_tasks.get(n).cloned())
@@ -322,6 +339,32 @@ impl Translator {
             duration_ms,
             summary,
         });
+    }
+
+    /// The user stopped the task the CLI calls `native`, and the CLI said it
+    /// is stopped, or (`gone`) that it runs no such task any more.
+    pub(crate) fn task_stopped(&mut self, native: &str, gone: bool, out: &mut Vec<AgentEvent>) {
+        let end = TaskEnd {
+            native: Some(native),
+            tool_use: None,
+            status: Some("stopped"),
+            summary: gone.then_some("It was no longer running."),
+            event: None,
+            duration_ms: None,
+        };
+        if self.native_tasks.contains_key(native) {
+            return self.end_task(&end, out);
+        }
+        // A subagent's own task: that subagent knows it by this id.
+        for (owner, sub) in &mut self.subs {
+            let mut inner = Vec::new();
+            sub.task_stopped(native, gone, &mut inner);
+            out.extend(inner.into_iter().map(|event| AgentEvent::TaskEvent {
+                task_id: owner.clone(),
+                event: Box::new(event),
+                at_ms: Some(now_ms()),
+            }));
+        }
     }
 
     /// Background tasks still running: how many. (The core ends them as
@@ -365,6 +408,7 @@ impl Translator {
                 tool_use: note.tool_use_id.as_deref(),
                 status: note.status.as_deref(),
                 summary: note.summary.as_deref(),
+                event: note.event.as_deref(),
                 duration_ms: None,
             };
             self.end_task(&end, out);
@@ -1327,6 +1371,40 @@ mod tests {
             r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b3en1lqit</task-id>\n<status>killed</status>\n</task-notification>"}}"#,
         );
         assert_eq!(ended(&events), vec![("toolu_ship".into(), TaskStatus::Stopped, None)]);
+    }
+
+    #[test]
+    fn a_monitor_runs_on_after_each_event_and_can_be_stopped() {
+        let event = |text: &str| {
+            format!(
+                r#"{{"type":"user","message":{{"role":"user","content":"<task-notification>\n<task-id>b3en1lqit</task-id>\n<summary>Monitor event: \"scene\"</summary>\n<event>{text}</event>\n</task-notification>"}},"session_id":"s"}}"#
+            )
+        };
+        let mut t = Translator::new(Some("s".into()));
+        feed(&mut t, BACKGROUND_TURN);
+        let (events, _) = feed(&mut t, &event("clip 3 of 9 is drawn"));
+        assert!(ended(&events).is_empty(), "{events:?}");
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"system","subtype":"task_notification","task_id":"b3en1lqit","summary":"Monitor event: \"scene\"","session_id":"s"}"#,
+        );
+        assert!(ended(&events).is_empty(), "{events:?}");
+        assert_eq!(t.native_task_id("toolu_ship").as_deref(), Some("b3en1lqit"));
+
+        let mut out = Vec::new();
+        t.task_stopped("b3en1lqit", false, &mut out);
+        assert_eq!(ended(&out), vec![("toolu_ship".into(), TaskStatus::Stopped, None)]);
+        // The CLI's own notice of the same stop changes nothing.
+        out.clear();
+        t.task_stopped("b3en1lqit", true, &mut out);
+        assert!(out.is_empty());
+
+        // One that ran out of time is over.
+        let mut t = Translator::new(Some("s".into()));
+        feed(&mut t, BACKGROUND_TURN);
+        let (events, _) =
+            feed(&mut t, &event("[Monitor expired after 30m with 11 events delivered.]"));
+        assert_eq!(ended(&events).len(), 1);
     }
 
     #[test]

@@ -673,3 +673,18 @@ What was wrong, from the owner's own run of 15:06 to 15:08: the agent did answer
 - [ ] **U36.8** Every fault found is listed here with its fix, and a second run over everything is clean.
 - [ ] **U36.9** State on 2026-12-26: first pass, left button: 6007 buttons on 136 screens, one crash (gpui, mended in `vendor/gpui`, rechecked on `home`). Still to do: the rest of the screens (`BHIPPI_PRESS_GO_ON=1 python tools/press/press.py run`), then build again and a second full pass, which also tries the right button.
 - [ ] **U36.10** Buttons that hold the window up: clear browsing data (written, not built), retry a message (10 s), fork a chat (2 to 6 s), limits "see all" (3.5 s), saves (`synchronous = NORMAL`, not measured). Looked like nothing happened, to be checked: `new-project-create` without a name, `subchat-start`, `limit-up`/`limit-down`, `provider-notice-action`, `provider-refresh-models`.
+
+## U37 Stop stops, messages are read at once, compacting only when full (owner, 2026-12-26: "it's basically unusable")
+
+Found in the owner's own chat log of 2026-12-26 (v0.1.43):
+
+- At 09:27:39 a turn ended above 120,000 tokens. Bhippi sent its own `/compact`, which waited behind the next message's turn. A message only went into a running turn when nothing waited, so every later one waited too, for up to 109 minutes. Each Stop then started the oldest of them, which looked like Stop not working.
+- A Monitor's report ("Monitor event", no status) was recorded as the task's end (24 times): its Stop button went while it ran on.
+- Claude chats were told to compact at 120,000 tokens on a model with 1,000,000: 14 times in 84 minutes in one chat.
+
+- [ ] **U37.1** A message goes into the running turn past anything that waits for a turn of its own; those sent while a turn starts go in together.
+- [ ] **U37.2** After Stop no old message runs: none are left waiting for hours (follows from U37.1).
+- [ ] **U37.3** A monitor stays "running" and stoppable after each report. Stopping a task ends its row at once, also when Claude says it is already over; a refused stop says why.
+- [ ] **U37.4** Compacting follows the model's own size: Claude is told 1,000,000 (its model's maximum counts if smaller; a size in the user's settings also counts for newer models of that family), Codex keeps its own, other agents at 80 % of the window. No `/compact` of ours for Claude and Codex. Replaces the 120,000 of U24.5; it costs more tokens (`docs/token-audit.md`: about 1.9 times the context tokens of 120k).
+- [ ] **U37.5** Tried in the real app with a real Claude chat: Stop, a message mid-turn, stopping a monitor, a long chat.
+- [ ] **U37.6** Full clippy, workspace tests and smoke.

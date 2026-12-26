@@ -207,8 +207,7 @@ impl AgentAdapter for CodexAdapter {
     }
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
-        let (mut transport, cwd) =
-            self.spawn(&opts.cwd, &opts.env, crate::auto_compact::codex_args(&opts.env))?;
+        let (mut transport, cwd) = self.spawn(&opts.cwd, &opts.env, Vec::new())?;
         let deadline = Instant::now() + self.startup_timeout;
         let params = map::thread_params(
             &cwd.to_string_lossy(),

@@ -212,14 +212,22 @@ impl ChatActor {
         self.apply_action(action).await;
     }
 
-    /// A turn took the conversation past [`bhippi_protocol::AUTO_COMPACT_TOKENS`]:
+    /// A turn nearly filled its model's context ([`bhippi_protocol::compact_at`]):
     /// compact it when the turn ends. Once per crossing, so an agent that
     /// cannot get below the size is not asked again and again. Claude Code and
-    /// Codex compact by themselves before that (`auto_compact` in the
-    /// adapters); this is for every other agent.
+    /// Codex compact by themselves in the middle of a turn; this is for every other agent.
     pub(crate) fn watch_context(&mut self, event: &AgentEvent) {
-        let AgentEvent::Usage { context_used: Some(used), .. } = event else { return };
-        let over = *used >= bhippi_protocol::AUTO_COMPACT_TOKENS;
+        let AgentEvent::Usage { context_used: Some(used), context_limit, .. } = event else {
+            return;
+        };
+        let target = self.session_target.as_ref().unwrap_or(&self.target);
+        // Theirs is enough: a `/compact` of ours on top came after nearly
+        // every turn of a long chat.
+        if matches!(target.agent_id.as_str(), "claude" | "codex") {
+            return;
+        }
+        let model = target.settings.model.as_deref();
+        let over = *used >= bhippi_protocol::compact_at(&target.agent_id, model, *context_limit);
         let asked = self.deferred.iter().any(|a| matches!(a, ChatAction::Compact { .. }));
         if over && !self.over_context && !asked {
             self.deferred.push(ChatAction::Compact { instructions: None });
@@ -258,7 +266,7 @@ impl ChatActor {
                         _ => "/compact".to_string(),
                     };
                     let target = self.target.clone();
-                    self.on_send(text, Vec::new(), target).await;
+                    self.on_send(text, Vec::new(), target, true).await;
                 } else {
                     // A summary hand-over: the next session starts fresh
                     // with a summary of what is visible.

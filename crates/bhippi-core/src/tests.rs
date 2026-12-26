@@ -1777,6 +1777,61 @@ fn a_message_for_another_agent_is_not_steered_into_the_running_turn() {
     assert!(lock(&other_received)[0].ends_with("for other"));
 }
 
+fn steered_texts(controls: &Mutex<Vec<SessionCommand>>) -> Vec<String> {
+    lock(controls)
+        .iter()
+        .filter_map(|c| match c {
+            SessionCommand::Steer { input, .. } => Some(input.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_message_goes_into_the_turn_past_one_that_waits_for_its_own() {
+    let mut adapter = ScriptedAdapter::new(Script::Hold);
+    adapter.steer = true;
+    let (holds, controls) = (adapter.holds.clone(), adapter.controls.clone());
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.send("work");
+    holds.wait_held("work");
+    // Waits for the end of the turn, like a `/compact`.
+    h.send("/compact");
+    for text in ["there are three hands here", "is it done"] {
+        h.core.steer_message_with_files(h.target.clone(), text.into(), Vec::new(), true);
+    }
+    wait_until("the messages", || user_texts(&h.stored_events()).len() == 4);
+    std::thread::sleep(Duration::from_millis(50));
+    holds.finish("work");
+    holds.wait_held("/compact");
+    assert_eq!(steered_texts(&controls), ["there are three hands here", "is it done"]);
+    assert_eq!(*lock(&received), ["work", "/compact"], "nothing old runs later");
+    holds.finish("/compact");
+}
+
+#[test]
+fn messages_sent_before_the_turn_could_start_go_into_it_together() {
+    let mut adapter = ScriptedAdapter::new(Script::Hold);
+    adapter.steer = true;
+    let (holds, controls) = (adapter.holds.clone(), adapter.controls.clone());
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.core.set_max_running(1);
+    let (grants, _grants) = async_channel::unbounded();
+    lock(&h.core.inner.scheduler).request("busy", crate::scheduler::Priority::User, &grants);
+    for text in ["first", "second", "third"] {
+        h.core.steer_message_with_files(h.target.clone(), text.into(), Vec::new(), false);
+    }
+    wait_until("the messages", || user_texts(&h.stored_events()).len() == 3);
+    lock(&h.core.inner.scheduler).release("busy");
+    holds.wait_held("first");
+    std::thread::sleep(Duration::from_millis(50));
+    holds.finish("first");
+    wait_until("the others", || steered_texts(&controls) == ["second", "third"]);
+    assert_eq!(*lock(&received), ["first"]);
+}
+
 /// The harness; the first agent's holds, commands and limits; what the
 /// second one received.
 type HoldingAgent =
@@ -4139,7 +4194,8 @@ fn a_turn_past_the_limit_compacts_the_chat_once() {
     let compacted = |h: &Harness| {
         h.stored_events().iter().filter(|e| matches!(e, AgentEvent::Compacted { .. })).count()
     };
-    let limit = bhippi_protocol::AUTO_COMPACT_TOKENS;
+    // The scripted agent reports a window of 1,000,000 tokens.
+    let limit = bhippi_protocol::compact_at("scripted", None, Some(1_000_000));
     h.send(&format!("fill {}", limit - 1));
     h.collect_until(is_status(ChatStatus::Idle));
     h.send(&format!("fill {limit}"));
@@ -4154,6 +4210,22 @@ fn a_turn_past_the_limit_compacts_the_chat_once() {
     h.send(&format!("fill {}", limit + 50_000));
     h.collect_until(|e| matches!(e, AgentEvent::Compacted { .. }));
     assert_eq!(compacted(&h), 2);
+}
+
+#[test]
+fn an_agent_that_compacts_itself_gets_no_compact_of_ours() {
+    let mut adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.id = "claude";
+    let received = adapter.received.clone();
+    let mut h = harness(adapter);
+    h.target.agent_id = "claude".into();
+    for text in ["fill 900000", "fill 1000", "fill 900000"] {
+        h.send(text);
+        h.collect_until(is_status(ChatStatus::Idle));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(lock(&received).len(), 3);
+    assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
 }
 
 #[test]

@@ -133,14 +133,27 @@ pub fn reports_usage_limits(agent_id: &str) -> bool {
     matches!(agent_id, "claude" | "codex")
 }
 
-/// A conversation that reaches this many tokens of context is compacted by
-/// itself: quality and cost both suffer past it, even on models with room
-/// for a million. Was 400,000 (owner, 2026-12); 120,000 since 2026-12-21,
-/// when the owner asked to halve token use: every tool call re-reads the
-/// whole conversation, and a week of real turns read about 2.2 times fewer
-/// tokens at this size (`docs/token-audit.md`, "Compaction size").
-/// Claude Code takes at least 100,000 and compacts a little below it.
+/// Where a conversation is compacted when nothing is known about its model's
+/// context window. It was the size for every model from 2026-12-21, to save
+/// tokens; on models with room for a million a busy chat then compacted
+/// every few minutes, so the size follows the model since 2026-12-26 (owner:
+/// "it should be dynamic"; [`compact_at`], `docs/token-audit.md`).
 pub const AUTO_COMPACT_TOKENS: u64 = 120_000;
+
+/// The size Claude Code is told: more than any model holds or as much, so
+/// it compacts near each model's own maximum ("or your model's maximum
+/// context window if that is smaller", in its settings).
+pub const CLAUDE_COMPACT_WINDOW: u64 = 1_000_000;
+
+/// How full a chat gets before Bhippi compacts it, for agents that do not
+/// do it themselves: 80 % of the window (`reported` by the agent, else the
+/// model's published one).
+pub fn compact_at(agent_id: &str, model: Option<&str>, reported: Option<u64>) -> u64 {
+    reported
+        .filter(|limit| *limit > 0)
+        .or_else(|| known_context_window(agent_id, model))
+        .map_or(AUTO_COMPACT_TOKENS, |window| window / 5 * 4)
+}
 
 /// A model's context window when its CLI does not report one, from the
 /// agent and model names (the providers' published sizes). Lets the usage

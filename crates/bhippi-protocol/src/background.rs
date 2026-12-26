@@ -65,6 +65,8 @@ pub struct TaskNotification {
     /// `completed`, `failed`, `killed`, `stopped`, … as the CLI wrote it.
     pub status: Option<String>,
     pub summary: Option<String>,
+    /// What a monitor saw (`<event>`).
+    pub event: Option<String>,
     pub output_file: Option<String>,
 }
 
@@ -85,6 +87,7 @@ pub fn task_notifications(text: &str) -> Vec<TaskNotification> {
             tool_use_id: field("tool-use-id"),
             status: field("status"),
             summary: field("summary"),
+            event: field("event"),
             output_file: output_file(block),
         };
         if note.task_id.is_some() || note.tool_use_id.is_some() {

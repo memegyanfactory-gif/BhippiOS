@@ -1,27 +1,28 @@
-//! Long conversations compact themselves near
-//! [`bhippi_protocol::AUTO_COMPACT_TOKENS`], in chats and in terminals.
+//! Long conversations compact themselves when their model's context is
+//! nearly full, in chats and in terminals.
 //!
-//! Claude Code and Codex do it themselves, in the middle of a turn if need
-//! be, when told the size: Claude Code through an environment variable, which
-//! Bhippi sets on itself at startup for terminal tabs and shells, and on each
-//! chat's process after reading that chat's own config folder (an account's
-//! `CLAUDE_CONFIG_DIR`); Codex through a config override on its command line.
-//! A model with a smaller context still compacts at its own limit. For other
-//! agents the core compacts the chat after a turn that went over.
+//! Claude Code compacts in the middle of a turn if need be, by a size it is
+//! told or, untold, by one of its own that can be well below what the model
+//! holds. Bhippi tells it through an environment variable, which it sets on
+//! itself at startup for terminal tabs and shells, and on each chat's process
+//! after reading that chat's own config folder (an account's
+//! `CLAUDE_CONFIG_DIR`). A model with a smaller context compacts at its own
+//! maximum. Codex knows its models' sizes and is told nothing. For other
+//! agents the core compacts the chat after a turn that went over
+//! ([`bhippi_protocol::compact_at`]).
 //!
 //! A size the user set in the CLI's own settings is left alone.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bhippi_protocol::AUTO_COMPACT_TOKENS;
+use bhippi_protocol::CLAUDE_COMPACT_WINDOW;
+use serde_json::Value;
 
 /// Read by Claude Code (seen in 2.1.347): the context size, in tokens, it
 /// compacts by.
 const CLAUDE_ENV: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 const CLAUDE_SETTING: &str = "autoCompactWindow";
-/// Codex's config key (0.177.4 reports it back from `config/read`).
-const CODEX_KEY: &str = "model_auto_compact_token_limit";
 
 /// Bhippi put [`CLAUDE_ENV`] on its own process (see [`set_on_process`]),
 /// so the value is ours and not the user's.
@@ -37,7 +38,7 @@ pub fn claude_env() -> Option<(&'static str, String)> {
     if dir.is_some_and(|d| names(&d.join("settings.json"), CLAUDE_SETTING)) {
         return None;
     }
-    Some((CLAUDE_ENV, AUTO_COMPACT_TOKENS.to_string()))
+    Some((CLAUDE_ENV, CLAUDE_COMPACT_WINDOW.to_string()))
 }
 
 /// Puts the size on Bhippi's own environment, for terminal tabs and shells.
@@ -63,33 +64,34 @@ pub enum ClaudeCompact {
 }
 
 /// The size for a chat's `claude` run with `env` (which names the account's
-/// `CLAUDE_CONFIG_DIR`). Its own folder decides, not `~/.claude`: an
+/// `CLAUDE_CONFIG_DIR`) and `model`. Its own folder decides, not `~/.claude`: an
 /// account's folder usually has no settings file, and then the chat compacts
 /// at the limit.
-pub fn claude_chat_env(env: &[(String, String)]) -> ClaudeCompact {
+pub fn claude_chat_env(env: &[(String, String)], model: Option<&str>) -> ClaudeCompact {
     let ours = SET_BY_US.load(Ordering::Relaxed);
-    decide(env, std::env::var_os(CLAUDE_ENV).is_some() && !ours, ours)
+    decide(env, model, std::env::var_os(CLAUDE_ENV).is_some() && !ours, ours)
 }
 
-fn decide(env: &[(String, String)], user_set: bool, ours: bool) -> ClaudeCompact {
+fn decide(
+    env: &[(String, String)],
+    model: Option<&str>,
+    user_set: bool,
+    ours: bool,
+) -> ClaudeCompact {
     if user_set || env.iter().any(|(k, _)| k == CLAUDE_ENV) {
         return ClaudeCompact::Leave;
     }
     let dir = config_dir("CLAUDE_CONFIG_DIR", env, ".claude");
-    if dir.is_some_and(|d| names(&d.join("settings.json"), CLAUDE_SETTING)) {
+    let settings = dir.map(|d| d.join("settings.json"));
+    if let Some(settings) = settings.filter(|path| names(path, CLAUDE_SETTING)) {
+        // One size for every model of this family: also for one newer than
+        // the list, which Claude Code would give its own smaller size.
+        if let Some(size) = family_size(&settings, model) {
+            return ClaudeCompact::Set(CLAUDE_ENV, size.to_string());
+        }
         return if ours { ClaudeCompact::Remove(CLAUDE_ENV) } else { ClaudeCompact::Leave };
     }
-    ClaudeCompact::Set(CLAUDE_ENV, AUTO_COMPACT_TOKENS.to_string())
-}
-
-/// The arguments that make `codex` (run with `env`) compact at the limit;
-/// none when its `config.toml` names a size.
-pub fn codex_args(env: &[(String, String)]) -> Vec<String> {
-    let dir = config_dir("CODEX_HOME", env, ".codex");
-    if dir.is_some_and(|d| names(&d.join("config.toml"), CODEX_KEY)) {
-        return Vec::new();
-    }
-    vec!["-c".to_owned(), format!("{CODEX_KEY}={AUTO_COMPACT_TOKENS}")]
+    ClaudeCompact::Set(CLAUDE_ENV, CLAUDE_COMPACT_WINDOW.to_string())
 }
 
 /// A CLI's config folder: `var` from `env` or the environment, else
@@ -103,6 +105,22 @@ pub(crate) fn config_dir(var: &str, env: &[(String, String)], default: &str) -> 
         .or_else(|| crate::locate::home().map(|home| home.join(default)))
 }
 
+/// The size the settings give all models whose name contains `model` ("opus"),
+/// when it is one and the same number.
+fn family_size(path: &Path, model: Option<&str>) -> Option<u64> {
+    let model = model.filter(|m| !m.is_empty())?.split('[').next()?;
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let mut sizes = settings
+        .get("modelSettings")?
+        .as_object()?
+        .iter()
+        .filter(|(name, _)| name.contains(model))
+        .filter_map(|(_, of_model)| of_model.get(CLAUDE_SETTING))
+        .map(Value::as_u64);
+    let first = sizes.next()??;
+    sizes.all(|size| size == Some(first)).then_some(first)
+}
+
 /// Whether the settings file at `path` sets `key` (not in a `#` comment).
 fn names(path: &Path, key: &str) -> bool {
     std::fs::read_to_string(path).is_ok_and(|text| {
@@ -114,22 +132,6 @@ fn names(path: &Path, key: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn codex_is_told_the_limit_unless_its_config_names_one() {
-        let dir = std::env::temp_dir().join(format!("bhippi-compact-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let env = vec![("CODEX_HOME".to_owned(), dir.to_string_lossy().into_owned())];
-        let told = ["-c", "model_auto_compact_token_limit=120000"];
-        assert_eq!(codex_args(&env), told);
-
-        let config = dir.join("config.toml");
-        std::fs::write(&config, "# model_auto_compact_token_limit = 1\n").unwrap();
-        assert_eq!(codex_args(&env), told);
-        std::fs::write(&config, "model_auto_compact_token_limit = 150000\n").unwrap();
-        assert!(codex_args(&env).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     /// An account's folder (no settings file) gets the limit even when
     /// `~/.claude` names a size; a folder that names one keeps it.
     #[test]
@@ -138,23 +140,33 @@ mod tests {
             std::env::temp_dir().join(format!("bhippi-compact-claude-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let env = vec![("CLAUDE_CONFIG_DIR".to_owned(), dir.to_string_lossy().into_owned())];
-        let limit = ClaudeCompact::Set(CLAUDE_ENV, "120000".into());
-        assert_eq!(decide(&env, false, false), limit);
-        assert_eq!(decide(&env, false, true), limit);
+        let limit = ClaudeCompact::Set(CLAUDE_ENV, "1000000".into());
+        assert_eq!(decide(&env, None, false, false), limit);
+        assert_eq!(decide(&env, None, false, true), limit);
 
         // The folder names a size (as `/autocompact` saves it): it decides.
         let settings =
             r#"{ "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 300000 } } }"#;
         std::fs::write(dir.join("settings.json"), settings).unwrap();
-        assert_eq!(decide(&env, false, true), ClaudeCompact::Remove(CLAUDE_ENV));
-        assert_eq!(decide(&env, false, false), ClaudeCompact::Leave);
+        assert_eq!(decide(&env, None, false, true), ClaudeCompact::Remove(CLAUDE_ENV));
+        assert_eq!(decide(&env, None, false, false), ClaudeCompact::Leave);
+
+        // It also counts for a newer model of the family, not for others.
+        let same = ClaudeCompact::Set(CLAUDE_ENV, "300000".into());
+        assert_eq!(decide(&env, Some("opus"), false, true), same);
+        assert_eq!(decide(&env, Some("fable"), false, false), ClaudeCompact::Leave);
+        // Different choices in one family: Claude Code sorts them out.
+        let mixed = r#"{ "modelSettings": { "claude-fable-5-2": { "autoCompactWindow": "auto" },
+            "claude-fable-5": { "autoCompactWindow": 1000000 } } }"#;
+        std::fs::write(dir.join("settings.json"), mixed).unwrap();
+        assert_eq!(decide(&env, Some("fable"), false, false), ClaudeCompact::Leave);
 
         // A size in the chat's own environment or set by the user in Bhippi's.
         let mut own = env.clone();
         own.push((CLAUDE_ENV.to_owned(), "500000".into()));
-        assert_eq!(decide(&own, false, true), ClaudeCompact::Leave);
+        assert_eq!(decide(&own, None, false, true), ClaudeCompact::Leave);
         std::fs::remove_file(dir.join("settings.json")).unwrap();
-        assert_eq!(decide(&env, true, false), ClaudeCompact::Leave);
+        assert_eq!(decide(&env, None, true, false), ClaudeCompact::Leave);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

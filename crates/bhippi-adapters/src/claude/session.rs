@@ -172,6 +172,8 @@ pub(crate) struct Session {
     calls: HashMap<String, &'static str>,
     /// Our `rewind_conversation` requests awaiting an answer: the message each names.
     rewinds: HashMap<String, String>,
+    /// Our `stop_task` requests awaiting an answer: the CLI's id of the task.
+    task_stops: HashMap<String, String>,
     /// The id of our `interrupt` request while its answer is due.
     interrupt_call: Option<String>,
     /// The user's permission mode (what Resume restores and answers by).
@@ -209,6 +211,7 @@ impl Session {
             approvals: Vec::new(),
             calls: HashMap::new(),
             rewinds: HashMap::new(),
+            task_stops: HashMap::new(),
             interrupt_call: None,
             mode: PermissionMode::Ask,
             paused: false,
@@ -350,6 +353,10 @@ impl Session {
                 if let Some(message_id) = self.rewinds.remove(&id) {
                     let error = result.and_then(|r| map::rewind_outcome(&r)).err();
                     self.emit(AgentEvent::ConversationRewound { message_id, error });
+                    return;
+                }
+                if let Some(native) = self.task_stops.remove(&id) {
+                    self.on_task_stop(&native, result.err());
                     return;
                 }
                 if let Some(what) = self.calls.remove(&id)
@@ -706,7 +713,9 @@ impl Session {
             SessionCommand::StopTask(task_id) => {
                 if let Some(native) = self.tr.native_task_id(&task_id) {
                     let id = self.t.request(json!({ "subtype": "stop_task", "task_id": native }));
-                    self.calls.insert(id, "stop the background task");
+                    self.task_stops.insert(id, native);
+                } else {
+                    self.warn("That background task has not started yet or is already over.");
                 }
             }
             SessionCommand::SetModel(model) => {
@@ -741,6 +750,20 @@ impl Session {
             "mode": map::permission_mode_name(mode)
         }));
         self.calls.insert(id, "change the permission mode");
+    }
+
+    /// The CLI answered a `stop_task`: the task ends here at once, also when
+    /// the CLI says it runs no such task (else its row could never go).
+    fn on_task_stop(&mut self, native: &str, error: Option<String>) {
+        let gone = error.as_deref().is_some_and(map::task_is_gone);
+        if let Some(error) = error.filter(|_| !gone) {
+            return self.warn(format!("{} could not stop the background task: {error}", self.name));
+        }
+        let mut out = Vec::new();
+        self.tr.task_stopped(native, gone, &mut out);
+        for event in out {
+            self.emit(event);
+        }
     }
 
     /// Starts a turn with `input`. `message_id`: it was sent mid-turn (and

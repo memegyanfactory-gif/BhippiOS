@@ -229,6 +229,9 @@ computer and app tools, ≤ 1,900), `agent::listing_tests` (game tools outside a
 
 ## Compaction size (2026-12-21)
 
+Changed on 2026-12-26 (owner: "it should be dynamic"): the size follows the model again, because busy
+chats compacted every few minutes at 120k. See U37.4 in `docs/ui-fixes-plan.md`.
+
 The owner asked to cut token use by about half. What Bhippi adds to each request (tools, guidance)
 is about 1.1k tokens with tool search on, so it was not where the tokens went.
 

@@ -10,15 +10,6 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 use super::Workspace;
 use super::agents::{cli_command, resume_args};
 
-/// What makes `agent`'s CLI compact at the limit in a terminal (Claude Code
-/// hears it from the environment).
-fn compact_args(agent: &str, env: &[(String, String)]) -> Vec<String> {
-    match agent {
-        "codex" => bhippi_adapters::auto_compact::codex_args(env),
-        _ => Vec::new(),
-    }
-}
-
 impl Workspace {
     pub(crate) fn terminal_inventory(
         &self,
@@ -203,7 +194,6 @@ impl Workspace {
                         );
                     }
                 }
-                args.extend(compact_args(&agent, &env));
                 let launch = crate::terminal_launch::launch(&program, args, false);
                 let tried = launch.command_line();
                 let result = tabs.update(cx, |tabs, cx| {

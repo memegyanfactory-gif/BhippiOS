@@ -493,6 +493,8 @@ impl ClaudeAdapter {
             )));
         }
 
+        let model = args.iter().position(|a| a == "--model").and_then(|ix| args.get(ix + 1));
+        let compact = crate::auto_compact::claude_chat_env(env, model.map(String::as_str));
         let mut cmd = program.command();
         cmd.args(args)
             // Newer models keep a task list only with this on (the task card).
@@ -507,7 +509,7 @@ impl ClaudeAdapter {
             cmd.env(TOOL_SEARCH_ENV, "true");
         }
         // Compaction size from the chat's own config folder (an account's).
-        match crate::auto_compact::claude_chat_env(env) {
+        match compact {
             crate::auto_compact::ClaudeCompact::Set(name, value) => {
                 cmd.env(name, value);
             }
