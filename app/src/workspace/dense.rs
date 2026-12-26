@@ -50,7 +50,7 @@ impl Workspace {
         if full_focus || !self.multi_chat() || self.filled().is_some() || self.panes.len() < 2 {
             return false;
         }
-        let (w, h) = self.panels.surface_size();
+        let (w, h) = self.panels.settled;
         // The surface as it is without the shared box, so showing the box
         // does not change the answer.
         let h = h + self.panels.shared_box_h.get();

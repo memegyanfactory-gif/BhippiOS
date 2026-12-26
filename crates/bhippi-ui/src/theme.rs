@@ -336,20 +336,13 @@ pub const TILE: f32 = 40.;
 pub const POPOVER_PAD: f32 = SPACE_SM;
 
 // The sidebar (measured from Nexa's frames and the user's screenshots 21,
-// 23 and 27 at 100 %: the rail's tiles at x 4–40, the connector at x 51,
-// the project panel's cards at x 60–258, the working surface at x 271; the
-// full nav column's rows at x 12–184, 36 px tall on a 40 px pitch).
+// 23 and 27 at 100 %: the rail's tiles at x 4–40; the full nav column's rows
+// at x 12–184, 36 px tall on a 40 px pitch).
 
 /// Width of the icon rail (the nav column with its labels hidden).
 pub const SIDEBAR_RAIL_W: f32 = 64.;
 /// Width of the nav column with labels.
 pub const SIDEBAR_NAV_W: f32 = 196.;
-/// Width of the project panel, with the connector's gutter on its left and
-/// the gap to the working surface on its right.
-pub const SIDEBAR_PANEL_W: f32 = 220.;
-/// The project panel's left gutter (the connector runs in it) and right gap.
-pub const SIDEBAR_PANEL_PAD_L: f32 = SPACE_XL;
-pub const SIDEBAR_PANEL_PAD_R: f32 = SPACE_LG;
 /// Height of a sidebar row: nav rows, project rows and chat cards.
 pub const SIDEBAR_ROW_H: f32 = 36.;
 /// Gap between nav rows (a 40 px pitch).

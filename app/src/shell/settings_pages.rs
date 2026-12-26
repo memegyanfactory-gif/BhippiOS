@@ -268,7 +268,6 @@ impl Shell {
     pub(super) fn render_projects_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let mode = prefs::workspace_mode(&self.store);
         let limit = self.workspace.read(cx).max_running();
-        let focus = self.workspace.read(cx).focus_one_project();
         let mode_detail = match mode {
             WorkspaceModePref::Auto => {
                 "The first chat in a project works in its folder; later chats in a git project \
@@ -331,21 +330,6 @@ impl Shell {
                         ),
                     ),
                 ],
-            ))
-            .child(section(
-                "Sidebar",
-                [setting_row(
-                    "Focus one project",
-                    "On: the project panel shows only the active project's chats; the other \
-                     projects stay as their rows beside it. Off: the panel lists every project \
-                     with its chats, the active one first.",
-                    toggle("focus-one-project", focus).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.workspace.update(cx, |w, cx| w.set_focus_one_project(!focus, cx));
-                            cx.notify();
-                        },
-                    )),
-                )],
             ))
             .child(self.render_subchat_settings(cx))
             .into_any_element()

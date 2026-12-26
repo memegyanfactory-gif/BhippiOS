@@ -40,8 +40,6 @@ const PICKER_W: f32 =
 /// to whichever of its icons is on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopAt {
-    /// Under the project panel's header card.
-    Header,
     /// Under the project's row in the labelled sidebar.
     Row,
     /// Beside the project's tile in the icon rail.
@@ -50,13 +48,13 @@ pub enum PopAt {
     Tree,
 }
 
-/// Where a popover shows when the sidebar is in this state: the panel's
-/// header card when the panel is shown, else the labelled row, else the rail.
-pub(super) const fn pop_at(full: bool, panel_shown: bool) -> PopAt {
-    match (full, panel_shown) {
-        (true, true) => PopAt::Header,
-        (true, false) => PopAt::Row,
-        (false, _) => PopAt::Rail,
+/// Where a project's popovers show: with the bar in its open tree (`tree`),
+/// else beside its tile; in the labelled column beside its row.
+const fn pop_at(bar: bool, tree: bool) -> PopAt {
+    match (bar, tree) {
+        (true, true) => PopAt::Tree,
+        (true, false) => PopAt::Rail,
+        (false, _) => PopAt::Row,
     }
 }
 
@@ -153,26 +151,17 @@ impl Workspace {
         }
     }
 
-    /// Where the project's ⋯ menu and the icon picker show right now.
-    pub(super) fn popover_at(&self, cx: &gpui::App) -> PopAt {
-        let full = self.sidebar_mode.panel_shown();
-        pop_at(full, full && !self.multi_inline(cx))
-    }
-
-    /// Where `project_id`'s popovers show: in its tree when that is open
-    /// beside the bar, else where [`Self::popover_at`] says.
-    pub(super) fn popover_for(&self, project_id: &str, cx: &gpui::App) -> PopAt {
-        if self.tree_project_id().as_deref() == Some(project_id) {
-            PopAt::Tree
-        } else {
-            self.popover_at(cx)
-        }
+    /// Where `project_id`'s ⋯ menu and icon picker show: in its tree when
+    /// that is open beside the bar, else beside its tile in the bar, or its
+    /// row in the labelled column.
+    pub(super) fn popover_for(&self, project_id: &str) -> PopAt {
+        pop_at(self.bar_shown(), self.tree_project_id().as_deref() == Some(project_id))
     }
 
     /// Opens the picker beside the project's icon that is on screen
-    /// (showing the project in the panel first).
+    /// (picking the project first).
     pub fn open_avatar_picker(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        let at = self.popover_for(project_id, cx);
+        let at = self.popover_for(project_id);
         self.open_avatar_picker_at(project_id, at, cx);
     }
 
@@ -184,8 +173,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.project_menu = None;
-        // Shown in the panel without changing the sidebar's state (the
-        // picker opens beside the icon that was clicked).
+        // Picked without changing the sidebar's look (the picker opens beside
+        // the icon that was clicked).
         self.show_in_panel(project_id, cx);
         self.avatar_picker = Some(AvatarPicker {
             project_id: project_id.to_string(),
@@ -221,8 +210,8 @@ impl Workspace {
     }
 
     /// The ⋯ menu is open for `project_id` and shows at `at` now.
-    pub(super) fn project_menu_shown(&self, project_id: &str, at: PopAt, cx: &gpui::App) -> bool {
-        self.project_menu.as_deref() == Some(project_id) && self.popover_for(project_id, cx) == at
+    pub(super) fn project_menu_shown(&self, project_id: &str, at: PopAt) -> bool {
+        self.project_menu.as_deref() == Some(project_id) && self.popover_for(project_id) == at
     }
 
     /// "Upload image…": asks for a picture, crops and saves it, and uses it.
@@ -277,8 +266,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Shows one project: in the project panel with its sub-chats unfolded,
-    /// its row scrolled into view.
+    /// Shows one project: picked, its sub-chats unfolded, its row scrolled
+    /// into view.
     pub fn focus_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
         let Some(ix) = self.projects.iter().position(|p| p.id == project_id) else { return };
         self.select_project(project_id, cx);
@@ -311,6 +300,7 @@ impl Workspace {
         };
         let (new_id, avatar_id, remove_id) =
             (project.id.clone(), project.id.clone(), project.id.clone());
+        let folder = project.path.clone();
         // "Work in feature/x (D:\Projects\X-feature)": the user's own worktrees.
         let worktrees = self.user_worktree_menu_rows(&project.id, theme, cx);
         let width = if worktrees.is_empty() { 190. } else { 340. };
@@ -336,6 +326,15 @@ impl Workspace {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.open_avatar_picker(&avatar_id, cx);
+                            })),
+                    )
+                    .child(
+                        item(format!("pm-folder-{}", project.id), Icon::Folder, "Show in Explorer")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.project_menu = None;
+                                crate::diagnostics::reveal(std::path::Path::new(&folder));
+                                cx.notify();
                             })),
                     )
                     .child(kit::menu_separator(theme))
@@ -541,13 +540,11 @@ mod tests {
 
     #[test]
     fn popovers_show_beside_the_icon_on_screen() {
-        // Full sidebar with the project panel: the panel's header card.
-        assert_eq!(pop_at(true, true), PopAt::Header);
-        // Full sidebar without the panel (Multi-chat inline): the row.
-        assert_eq!(pop_at(true, false), PopAt::Row);
-        // The icon rail: its tile, never the hidden panel.
-        assert_eq!(pop_at(false, false), PopAt::Rail);
-        assert_eq!(pop_at(false, true), PopAt::Rail);
+        // The labelled column: its row.
+        assert_eq!(pop_at(false, false), PopAt::Row);
+        // The bar: its tile, or its tree when that is open.
+        assert_eq!(pop_at(true, false), PopAt::Rail);
+        assert_eq!(pop_at(true, true), PopAt::Tree);
     }
 
     #[test]

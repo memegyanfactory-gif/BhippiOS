@@ -1,12 +1,12 @@
-//! The sidebar's nav column with labels (the Full state): Bhippi's mark
-//! (the app menu), Search, Mission Control, New chat (with the agent picker
-//! under its chevron), then "Projects": Add project and one row per project
-//! (icon tile, name, a badge counting the chats that want the user). A
-//! click shows the project in the project panel (`project_panel.rs`).
+//! The labelled column, the open one of the sidebar's two looks: Bhippi's
+//! mark (the app menu), Search, Mission Control, New chat (with the agent
+//! picker under its chevron), then "Projects": Add project and one row per
+//! project (icon tile, name, a badge counting the chats that want the user)
+//! with its chats under it (`multi_panel.rs`), its archive and terminals.
 //!
-//! The panel's chat rows are drawn here too: rounded cards on the group's
-//! guide line, sub-chats hanging off their parent as a small commit graph
-//! (see [`bhippi_ui::graph`]).
+//! The chat rows of a project's tree (`bar.rs`) are drawn here too: rounded
+//! cards on the group's guide line, sub-chats hanging off their parent as a
+//! small commit graph (see [`bhippi_ui::graph`]).
 
 use bhippi_protocol::{Chat, ChatOrigin, ChatStatus};
 use bhippi_ui::kit::Ellipsis as _;
@@ -21,9 +21,9 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
 use bhippi_ui::status::{self, Dot};
 use bhippi_ui::theme::{
-    ICON, ICON_SM, ICON_XS, PROJECT_TILE, RADIUS, RADIUS_SM, SIDEBAR_NAV_W, SIDEBAR_ROW_GAP,
-    SIDEBAR_ROW_H, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_CAPS, TEXT_HEADING,
-    TEXT_META, TEXT_UI, Theme,
+    ICON, ICON_SM, ICON_XS, PROJECT_TILE, RADIUS, RADIUS_SM, SIDEBAR_ROW_GAP, SIDEBAR_ROW_H,
+    SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_CAPS, TEXT_HEADING, TEXT_META, TEXT_UI,
+    Theme,
 };
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
@@ -32,102 +32,107 @@ use gpui::{
 };
 
 use super::avatar_ui::PopAt;
-use super::sidebar_collapsed::{Anchor, anchor_probe, attention_badge};
+use super::sidebar_collapsed::{attention_badge, sidebar_mark};
 use super::tree::{self, TreeRow};
 use super::{OpenMode, Workspace};
 
-/// Height of a chat card's row in the project panel (the graph's rows).
+/// Height of a chat card's row in a project's tree (the graph's rows).
 pub(super) const CHAT_ROW_H: f32 = SIDEBAR_ROW_H;
 
 /// Unselected chat names: secondary, but brighter than meta text.
-fn sidebar_text(theme: &Theme) -> gpui::Rgba {
+pub(super) fn sidebar_text(theme: &Theme) -> gpui::Rgba {
     bhippi_ui::theme::mix(theme.text_muted, theme.text, 0.45)
 }
 
 impl Workspace {
-    /// The nav column with labels. `probes`: it is the layout the connector
-    /// starts from (the rail is when it shows more).
+    /// The labelled column: the rows at the top, then each project with its
+    /// chats, archive and terminals under its row. While searching, only the
+    /// projects and chats that match. `moving`: the sidebar is between its two
+    /// looks and draws Bhippi's mark over both.
     pub(super) fn render_expanded_sidebar(
         &self,
-        probes: bool,
+        moving: bool,
         theme: &Theme,
-        _window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let query = self.search_query(cx);
+        let query = query.as_deref();
         let selected = self.panel_project_id();
-        let mut list = div()
-            .id("project-nav")
-            .relative()
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap(px(SIDEBAR_ROW_GAP))
-            .overflow_y_scroll()
-            .track_scroll(&self.nav_scroll)
-            .px(px(SPACE_MD))
-            .pb(px(SPACE_LG));
-        // Multi-chat: each project's working chats sit under its row.
-        let inline = self.multi_inline(cx);
-        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        let mut rows: Vec<AnyElement> = Vec::new();
         for project in &self.projects {
-            let matches = query.as_deref().map(|q| {
-                self.chats
-                    .iter()
-                    .filter(|c| c.project_id == project.id)
-                    .filter(|c| c.display_name().to_lowercase().contains(q))
-                    .count()
+            let matches = query.map(|q| {
+                self.chats_matching(&project.id, q).count()
                     + self.archived_matches(&project.id, Some(q)).len()
             });
             if matches == Some(0) {
                 continue;
             }
-            let is_selected =
-                selected.as_deref() == Some(project.id.as_str()) && self.sidebar_mode.panel_shown();
+            let is_selected = selected.as_deref() == Some(project.id.as_str());
             rows.push(
-                self.render_project_row(project, is_selected, probes, matches, theme, cx)
+                self.render_project_row(project, is_selected, matches, theme, cx)
                     .into_any_element(),
             );
-            if inline && let Some(chats) = self.render_inline_chats(&project.id, theme, _window, cx)
-            {
-                rows.push(chats);
+            // "Remove project…" asks right here.
+            if self.confirm_remove.as_deref() == Some(project.id.as_str()) {
+                let chats = self.chats.iter().filter(|c| c.project_id == project.id).count();
+                rows.push(
+                    self.render_remove_confirmation(project, chats, theme, cx).into_any_element(),
+                );
             }
+            rows.extend(self.render_inline_chats(&project.id, query, theme, window, cx));
             // Archives remain reachable even for projects with no active chats.
-            if inline && let Some(archived) = self.render_archived(&project.id, None, theme, cx) {
-                rows.push(archived);
-            }
+            rows.extend(self.render_archived(&project.id, query, theme, cx));
             // Its terminals made from its **+** (U15.1).
-            if let Some(terminals) = self.render_project_terminals(&project.id, theme, cx) {
-                rows.push(terminals);
+            if query.is_none() {
+                rows.extend(self.render_project_terminals(&project.id, theme, cx));
             }
         }
-        list = list.children(rows);
-        let list_area = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .when(probes, |d| d.child(anchor_probe(&self.connector, Anchor::List)))
-            .child(list);
+        let list = if self.projects.is_empty() {
+            self.render_sidebar_start(theme, window, cx)
+        } else if let Some(query) = query.filter(|_| rows.is_empty()) {
+            crate::empty_states::render_with(
+                crate::empty_states::chats_empty(true),
+                Some(crate::empty_states::no_results_detail(query)),
+                theme,
+                cx.listener(|this, _, _, cx| {
+                    this.search = None;
+                    cx.notify();
+                }),
+            )
+        } else {
+            div()
+                .id("project-nav")
+                .relative()
+                .flex()
+                .flex_col()
+                .size_full()
+                .gap(px(SIDEBAR_ROW_GAP))
+                .overflow_y_scroll()
+                .track_scroll(&self.nav_scroll)
+                .px(px(SPACE_MD))
+                .pb(px(SPACE_LG))
+                .children(rows)
+                .into_any_element()
+        };
 
         div()
             .flex()
             .flex_col()
-            .flex_none()
-            // Fixed width, so the rows do not reflow while the sidebar
-            // animates; the frame around it clips what does not fit.
-            .w(px(SIDEBAR_NAV_W))
-            .h_full()
-            .child(self.render_actions(theme, cx))
-            .child(list_area)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(self.render_actions(moving, theme, cx))
+            .child(div().relative().flex().flex_col().flex_1().min_h_0().child(list))
     }
 
-    /// One project in the nav column: its tile (with the attention badge),
-    /// its name, and while searching how many of its chats match.
+    /// One project in the labelled column: its tile (with the attention
+    /// badge), its name, and while searching how many of its chats match. Its
+    /// buttons (**+** and ⋯) show, and take their room, under the pointer.
     fn render_project_row(
         &self,
         project: &bhippi_protocol::Project,
         selected: bool,
-        probes: bool,
         matches: Option<usize>,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -141,7 +146,15 @@ impl Workspace {
             (project.id.clone(), project.id.clone(), project.id.clone());
         let icon_id = project.id.clone();
         let picker_open = self.avatar_picker_shown(&project.id, PopAt::Row);
-        let menu_open = self.project_menu_shown(&project.id, PopAt::Row, cx);
+        let menu_open = self.project_menu_shown(&project.id, PopAt::Row);
+        let buttons = menu_open
+            || self.hover_fx.is_hovered(&key)
+            || self.new_menu.as_deref() == Some(project.id.as_str());
+        let branch = self.branches.get(&project.id).and_then(Option::as_deref);
+        let tip = match branch {
+            Some(branch) => format!("{}  ·  {branch}", project.path),
+            None => project.path.clone(),
+        };
         let group = key.clone();
         let row = div()
             .id(key.clone())
@@ -217,40 +230,44 @@ impl Workspace {
             )
             .child(
                 div()
+                    .id(SharedString::from(format!("nav-name-{}", project.id)))
                     .flex_1()
                     .min_w_0()
                     .ellipsis()
                     .text_size(px(TEXT_UI))
                     .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                     .text_color(if selected { theme.text } else { sidebar_text(theme) })
+                    .tooltip(kit::tooltip(tip))
                     .child(project.name.clone()),
             )
             .children(matches.map(|n| kit::count_pill(n, None, theme)))
-            // New chat or New terminal in this project (U15.1).
-            .child(self.render_new_button(&project.id, group.clone(), theme, cx))
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(
-                        kit::icon_button_sm(
-                            format!("project-more-{}", project.id),
-                            Icon::Ellipsis,
-                            theme,
+            .when(buttons, |row| {
+                // New chat or New terminal in this project (U15.1).
+                row.child(self.render_new_button(&project.id, group, theme, cx)).child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(
+                            kit::icon_button_sm(
+                                format!("project-more-{}", project.id),
+                                Icon::Ellipsis,
+                                theme,
+                            )
+                            .when(menu_open, |b| b.bg(theme.bg_active))
+                            .when(!menu_open, |b| b.tooltip(kit::tooltip("More")))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.select_project(&more_id, cx);
+                                    this.toggle_project_menu(&more_id, cx);
+                                },
+                            )),
                         )
-                        .when(!menu_open, |b| b.invisible().group_hover(group, |s| s.visible()))
-                        .tooltip(kit::tooltip("More"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.select_project(&more_id, cx);
-                            this.toggle_project_menu(&more_id, cx);
-                        })),
-                    )
-                    .when(menu_open, |more| {
-                        more.child(self.render_project_menu(project, theme, cx))
-                    }),
-            )
-            .when(probes && selected, |r| r.child(anchor_probe(&self.connector, Anchor::Tile)))
+                        .when(menu_open, |more| {
+                            more.child(self.render_project_menu(project, theme, cx))
+                        }),
+                )
+            })
     }
 
     /// Remembers chats that just appeared; new sub-chats draw their branch in.
@@ -354,7 +371,13 @@ impl Workspace {
 
     /// The top of the nav column: the mark, Search, Mission Control, New
     /// chat, then the "Projects" heading and Add project.
-    fn render_actions(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// (`moving`: the mark is drawn over both looks for now, its place is kept.)
+    fn render_actions(
+        &self,
+        moving: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let busy = self
             .chats
             .iter()
@@ -366,7 +389,7 @@ impl Workspace {
 
         let logo_row = action_box("nav-logo", menu_open, theme)
             .tooltip(kit::tooltip(concat!("Bhippi OS v", env!("CARGO_PKG_VERSION"))))
-            .child(gpui::img(crate::shell::art::mark_for(theme)).flex_none().size(px(22.)))
+            .child(sidebar_mark(theme).when(moving, |m| m.invisible()))
             .child(
                 div()
                     .flex_1()
@@ -501,6 +524,23 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The smoke run: the labelled column while searching for a chat, asking
+    /// before it removes the first project, or with a chat's menu open.
+    pub fn demo_labelled(&mut self, show: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.projects.first().map(|p| p.id.clone());
+        match show {
+            "sidebar-search" => {
+                self.toggle_search(window, cx);
+                if let Some(search) = &self.search {
+                    search.update(cx, |input, cx| input.set_text("ea", cx));
+                }
+            }
+            "sidebar-remove" => self.confirm_remove = first,
+            _ => self.chat_menu = self.focused_chat_id(),
+        }
+        cx.notify();
+    }
+
     /// The smoke run: the Add project menu (`add`) or the Bhippi OS menu, open.
     pub fn demo_sidebar_menu(&mut self, add: bool, cx: &mut Context<Self>) {
         if add {
@@ -585,7 +625,8 @@ impl Workspace {
         menu
     }
 
-    /// The confirmation under the panel's header before a project is removed.
+    /// The question before a project is removed, under its row or its tree's
+    /// header.
     pub(super) fn render_remove_confirmation(
         &self,
         project: &bhippi_protocol::Project,
@@ -1201,7 +1242,7 @@ impl Workspace {
     }
 }
 
-/// Where the project panel's guide line runs, from a chat row's left edge.
+/// Where the tree's guide line runs, from a chat row's left edge.
 const GUIDE_X: f32 = SPACE_XS - 1. - (SPACE_LG - SPACE_2XS);
 /// The selected chat's mark on the guide line.
 const GUIDE_MARK_H: f32 = 18.;

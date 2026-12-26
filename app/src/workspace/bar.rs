@@ -3,9 +3,10 @@
 //! project's chats as a card beside it. The card floats over the chats, or
 //! sits beside the bar as a column when pinned.
 //!
-//! The card shows what the project panel shows (its chats on their git
-//! lines, terminals, the archive), under a header with the project's menu,
-//! the pin and New chat, and a line that counts what its chats are doing.
+//! The card shows the project's chats on their git lines, its terminals and
+//! its archive, under a header with the project's menu, the pin and New chat,
+//! and a line that counts what its chats are doing and has the view button
+//! (which chats to list, by state or as one list).
 
 use std::time::Instant;
 
@@ -21,7 +22,7 @@ use gpui::{AnyElement, Context, FontWeight, MouseButton, Rgba, Window, div, prel
 
 use super::Workspace;
 use super::avatar_ui::PopAt;
-use super::sidebar_collapsed::{MENU_REOPEN_GUARD, SidebarMode};
+use super::sidebar_collapsed::{BottomMenu, MENU_REOPEN_GUARD, SidebarMode};
 
 /// Settings key: the tree stays open as a column beside the bar ("on").
 pub const TREE_PINNED_KEY: &str = "sidebar.tree_pinned";
@@ -114,7 +115,7 @@ impl Workspace {
         }
     }
 
-    /// The sidebar is the bar and nothing else of it is on its way in.
+    /// The sidebar is the bar, or on its way to it.
     pub(super) fn bar_shown(&self) -> bool {
         self.sidebar_mode == SidebarMode::Rail
     }
@@ -122,9 +123,16 @@ impl Workspace {
     /// The project whose tree shows beside the bar: the one clicked, or
     /// (pinned) the project of the chat in focus.
     pub(super) fn tree_project_id(&self) -> Option<String> {
-        if !self.bar_shown() {
-            return None;
-        }
+        self.bar_shown().then(|| self.tree_project()).flatten()
+    }
+
+    /// The project of the tree pinned beside the bar. The labelled column has
+    /// none, but the tree fades out with the bar when that opens.
+    pub(super) fn docked_project(&self) -> Option<String> {
+        self.tree_pinned.then(|| self.tree_project()).flatten()
+    }
+
+    fn tree_project(&self) -> Option<String> {
         let known = |id: &String| self.projects.iter().any(|p| &p.id == id);
         match &self.rail_tree {
             Some(id) if known(id) => Some(id.clone()),
@@ -143,6 +151,7 @@ impl Workspace {
         self.project_menu = None;
         self.avatar_picker = None;
         self.chat_menu = None;
+        self.bottom_menu = None;
         if self.tree_pinned {
             self.rail_tree = Some(project_id.to_string());
             self.show_in_panel(project_id, cx);
@@ -173,6 +182,7 @@ impl Workspace {
             // Its menus go with it, or they would show up in the sidebar.
             self.project_menu = None;
             self.chat_menu = None;
+            self.bottom_menu = None;
             self.rail_tree_closed = Some((id, Instant::now()));
             cx.notify();
         }
@@ -180,7 +190,7 @@ impl Workspace {
 
     /// A tree floats over the chats right now (native panes hide under it).
     pub fn is_tree_floating(&self) -> bool {
-        !self.tree_pinned && self.bar_shown() && self.tree_project_id().is_some()
+        !self.tree_pinned && self.tree_project_id().is_some()
     }
 
     /// Esc: closes a floating tree; says whether there was one.
@@ -313,7 +323,7 @@ impl Workspace {
         let chats: Vec<&Chat> = self.chats.iter().filter(|c| c.project_id == project.id).collect();
         let summary = tree_summary(chats.iter().filter(|c| !c.archived).map(|c| self.chat_dot(c)));
         let pinned = self.tree_pinned;
-        let menu_open = self.project_menu_shown(&project.id, PopAt::Tree, cx);
+        let menu_open = self.project_menu_shown(&project.id, PopAt::Tree);
         let picker_open = self.avatar_picker_shown(&project.id, PopAt::Tree);
         let avatar = self.project_avatar(&project.id);
         let (icon_id, more_id, new_id, menu_id) =
@@ -393,18 +403,24 @@ impl Workspace {
                 d.child(self.render_icon_picker(project, PROJECT_TILE + SPACE_SM, theme, cx))
             });
 
-        // "2 working · 1 finished": only the states that have chats.
-        let counts = (!summary.is_empty()).then(|| {
+        // "2 working · 1 finished": only the states that have chats, else how
+        // many chats there are. The view button ends the line.
+        let total = chats.iter().filter(|c| !c.archived).count();
+        let counts = (total > 0).then(|| {
             let mut line = div()
                 .flex()
-                .flex_none()
+                .flex_1()
+                .min_w_0()
                 .flex_wrap()
                 .items_center()
                 .gap_x(px(SPACE_LG))
-                .gap_y(px(SPACE_2XS))
-                .mt(px(SPACE_MD))
-                .pl(px(SPACE_2XS))
-                .text_size(px(TEXT_META));
+                .gap_y(px(SPACE_2XS));
+            if summary.is_empty() {
+                line = line.text_color(theme.text_faint).child(match total {
+                    1 => "1 chat".to_string(),
+                    n => format!("{n} chats"),
+                });
+            }
             for (n, label, dot) in summary {
                 let color = state_color(dot, theme);
                 line = line.child(
@@ -423,7 +439,16 @@ impl Workspace {
                         .child(div().text_color(theme.text_muted).child(label)),
                 );
             }
-            line
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .mt(px(SPACE_SM))
+                .pl(px(SPACE_2XS))
+                .text_size(px(TEXT_META))
+                .child(line)
+                .child(self.render_view_button(theme, cx))
         });
 
         let shown: Vec<&Chat> = chats.iter().copied().filter(|c| !c.archived).collect();
@@ -481,6 +506,7 @@ impl Workspace {
                             // A menu of the tree is open: this click closes
                             // that menu, the next one the tree.
                             let nested = this.project_menu.is_some()
+                                || this.bottom_menu.is_some()
                                 || this.chat_menu.is_some()
                                 || this.avatar_picker.is_some();
                             if !nested {
@@ -495,6 +521,31 @@ impl Workspace {
             .children(confirm)
             .child(body)
             .into_any_element()
+    }
+
+    /// The button at the end of the tree's line: which chats it lists, and
+    /// whether by state or as one list. Lit while that is not the usual.
+    fn render_view_button(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.bottom_menu == Some(BottomMenu::Filter);
+        let tip = match (self.panel_filter, self.panel_flat) {
+            (Some(group), _) => format!("Showing {}", group.label()),
+            (None, true) => "Showing one list".to_string(),
+            (None, false) => "Choose which chats show".to_string(),
+        };
+        let lit = open || self.panel_filter.is_some() || self.panel_flat;
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                kit::icon_button_sm("tree-view", Icon::Filter, theme)
+                    .when(lit, |b| b.bg(theme.bg_active))
+                    .when(!open, |b| b.tooltip(kit::tooltip(tip)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_bottom_menu(BottomMenu::Filter, cx);
+                    })),
+            )
+            .when(open, |d| d.child(self.render_filter_menu(theme, cx)))
     }
 }
 

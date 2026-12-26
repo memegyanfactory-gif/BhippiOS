@@ -11,6 +11,7 @@
 
 use bhippi_ui::kit::Ellipsis as _;
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
@@ -22,6 +23,7 @@ use bhippi_ui::transcript::TaskState;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, relative};
 
 use super::session_pane::compact;
+use super::sidebar_collapsed::{ANIMATION, ease};
 use super::{PaneTab, Workspace};
 
 /// Setting holding the folded cards (keys, comma separated).
@@ -118,6 +120,13 @@ pub fn context_share(used: u64, limit: u64) -> Option<(f32, u8)> {
 /// column steps aside.
 const MIN_SURFACE_W: f32 = 560.;
 
+/// The width left for the chats and the right column together beside a sidebar
+/// `side` wide: from the surface as `measured` while the sidebar and the right
+/// column were `drawn` (their widths then).
+fn room_beside(measured: f32, drawn: (f32, f32), side: f32) -> f32 {
+    measured + drawn.0 + drawn.1 - side
+}
+
 impl Workspace {
     pub(super) fn load_right_cards(&mut self) {
         self.right_folds =
@@ -140,22 +149,72 @@ impl Workspace {
         [tl, tr && right, br && right, bl]
     }
 
-    /// Steps the column aside while the window leaves the chats and panels
-    /// less than `MIN_SURFACE_W` beside it (a narrow window, a wide
-    /// sidebar), and brings it back once there is room. Reads the surface
-    /// as last laid out, plus the column if it was drawn then.
-    pub(super) fn update_right_squeeze(&mut self) {
-        let (surface_w, _) = self.panels.surface_size();
+    /// Once a frame, before anything is arranged: how wide the chats and
+    /// tools will be when the sidebar has arrived where it is going. They are
+    /// arranged for that width, so on the way they never pass through a
+    /// layout that neither of the sidebar's looks has.
+    ///
+    /// It also steps the right column aside while the window leaves the chats
+    /// and tools less than `MIN_SURFACE_W` beside it (a narrow window, a wide
+    /// sidebar), and brings it back once there is room.
+    ///
+    /// Reads the surface as last laid out, with what stood beside it then.
+    pub(super) fn settle_surface(&mut self, now: Instant, cx: &gpui::App) {
+        let (surface_w, h) = self.panels.surface_size();
         if surface_w <= 0. {
+            // Nothing is laid out yet: the column is simply there or not.
+            self.panels.right_open = self.right_column_visible();
             return;
         }
-        let total = surface_w + if self.panels.right_drawn.get() { RIGHT_COLUMN_W } else { 0. };
-        let squeezed = total - RIGHT_COLUMN_W < MIN_SURFACE_W;
-        if !squeezed {
-            self.panels.right_forced.set(false);
+        // One panel over the whole window has neither of them beside it.
+        let filled = self.filled().is_some();
+        let side = if filled { 0. } else { self.sidebar_width_settled() };
+        let drawn = (self.panels.side.get(), self.panels.right_w.get());
+        let beside = room_beside(surface_w, drawn, side);
+        if !filled {
+            let squeezed = beside - RIGHT_COLUMN_W < MIN_SURFACE_W;
+            if !squeezed {
+                self.panels.right_forced.set(false);
+            }
+            self.panels.right_squeezed.set(squeezed);
         }
-        self.panels.right_squeezed.set(squeezed);
-        self.panels.right_drawn.set(self.right_column_visible());
+        let right = !filled && self.right_column_visible();
+        let replaced = filled || self.file_view_open();
+        if right != self.panels.right_open {
+            // It slides like the sidebar, and with it; what stands in its
+            // place comes and goes at once.
+            let from = self.right_openness(now);
+            let slides = bhippi_ui::status::motion(cx) && !replaced && !self.panels.right_replaced;
+            self.panels.right_open = right;
+            self.panels.right_anim = slides.then_some((now, from));
+        }
+        self.panels.right_replaced = replaced;
+        if filled {
+            self.panels.side.set(0.);
+            self.panels.right_w.set(0.);
+        }
+        let settled = beside - if right { RIGHT_COLUMN_W } else { 0. };
+        // While they move the measured widths are whole pixels and their sum
+        // trembles by one: the chats do not.
+        let last = self.panels.settled.0;
+        let moving = self.sidebar_animating(now) || self.right_animating(now);
+        let trembles = moving && (settled - last).abs() < 2.;
+        self.panels.settled = (if trembles { last } else { settled }, h);
+    }
+
+    /// How much of the right column shows, 0–1.
+    fn right_openness(&self, now: Instant) -> f32 {
+        let to = if self.panels.right_open { 1. } else { 0. };
+        match self.panels.right_anim {
+            Some((start, from)) => ease(from, to, now.saturating_duration_since(start)),
+            None => to,
+        }
+    }
+
+    /// The right column is sliding in or out.
+    pub(super) fn right_animating(&self, now: Instant) -> bool {
+        let start = self.panels.right_anim.map(|(start, _)| start);
+        start.is_some_and(|start| now.saturating_duration_since(start) < ANIMATION)
     }
 
     /// The top bar's Session toggle: shows or hides the column.
@@ -190,11 +249,14 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.right_column_visible() {
+        let open = self.right_openness(Instant::now());
+        self.panels.right_w.set(0.);
+        if open <= 0. {
             return None;
         }
         let chat_id = self.focused_chat_id()?;
         let (chat, project) = self.chat_and_project(&chat_id)?;
+        self.panels.right_w.set(RIGHT_COLUMN_W * open);
 
         // Environment.
         let folder = self.focused_dir().unwrap_or_else(|| project.path.clone().into());
@@ -386,14 +448,26 @@ impl Workspace {
         }
         // Where the pet can walk (Settings › Pet). Outside the scrolling
         // column, so it measures the column, not its content.
+        let column = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .h_full()
+            .child(column)
+            .child(crate::pets::track(crate::pets::SIDE_KEY));
+        if open >= 1. {
+            return Some(column.into_any_element());
+        }
+        // On its way in or out it keeps its full width, so no line of a card
+        // breaks anew: the window's edge uncovers it.
         Some(
             div()
                 .relative()
-                .flex()
                 .flex_none()
                 .h_full()
-                .child(column)
-                .child(crate::pets::track(crate::pets::SIDE_KEY))
+                .w(px(RIGHT_COLUMN_W * open))
+                .overflow_hidden()
+                .child(column.absolute().top_0().left_0().opacity(open))
                 .into_any_element(),
         )
     }

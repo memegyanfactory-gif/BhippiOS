@@ -1,31 +1,23 @@
-//! The sidebar's frame and its two states, laid out like Nexa's:
+//! The sidebar's frame and its two looks (the owner's two pictures of
+//! 2026-12-26):
 //!
-//! - **Full**: the nav column with labels (`sidebar.rs`) beside the project
-//!   panel (`project_panel.rs`); in Multi-chat each project's working chats
-//!   sit under its row instead and the panel takes no width;
-//! - **Rail**: the nav column shrinks to icons (the rail, drawn here), the
-//!   panel is hidden and the bottom bar's buttons stack at the foot of the
-//!   rail.
+//! - **Full**: the labelled column (`sidebar.rs`), each project's chats under
+//!   its row, with the machine, Settings and version buttons in a row at its
+//!   foot;
+//! - **Rail**: the floating project bar, drawn here, with the machine and
+//!   version buttons stacked at its foot. A project's tree can be pinned
+//!   beside it (`bar.rs`).
 //!
-//! The title bar's sidebar button and Ctrl+B (rebindable) switch between
-//! the two; the panel's « goes to the rail and the rail's » back to Full.
-//! (A third state, the rail beside the panel, was removed on 2026-12-10; a
-//! saved `rail-panel` opens as the rail.) The widths ease over 180 ms (no
-//! motion with Windows' animation effects off) and the state is remembered.
+//! The title bar's sidebar button and Ctrl+B (rebindable) switch between the
+//! two and the state is remembered. There is no third look, not even on the
+//! way: [`Look`] is all the sidebar can show. The width eases from one to the
+//! other, one look fades out before the other fades in, and Bhippi's mark
+//! stays lit all along (at once with Windows' animation effects off).
 //!
-//! In Full, a thin connector with rounded corners joins the selected
-//! project's row to the panel's header card; it draws itself in when the
-//! selection changes. Its ends are wherever the row and the card were laid
-//! out this frame (probes inside them note their bounds), so it follows
-//! scrolling. At rest it is still; only while a chat of the project works
-//! does a light run along it (and only then is the window redrawn for it).
-//!
-//! The bottom bar: the machine button ("Run agents on" → This computer),
-//! Settings, the version (with the update badge; opens Settings › Updates)
-//! and, while the panel shows, the list-view toggle and the state filter.
+//! Two older looks are gone: the bar beside a list panel (2026-12-10; a saved
+//! `rail-panel` opens as the bar) and the project panel beside the labelled
+//! column (2026-12-26).
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use bhippi_core::app_nav::NavTarget;
@@ -36,23 +28,35 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
 use bhippi_ui::status::{self, Dot};
 use bhippi_ui::theme::{
-    ICON, ICON_BUTTON, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_SURFACE, RAIL_TILE, SIDEBAR_BOTTOM_H,
-    SIDEBAR_NAV_W, SIDEBAR_PANEL_W, SIDEBAR_RAIL_W, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM,
+    ICON, ICON_BUTTON, ICON_BUTTON_SM, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_SURFACE, RAIL_TILE,
+    SIDEBAR_BOTTOM_H, SIDEBAR_NAV_W, SIDEBAR_RAIL_W, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM,
     SPACE_XS, TEXT_CAPS, TEXT_META, TEXT_UI, Theme,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Corner, FontWeight, Pixels, SharedString, Window, anchored,
-    canvas, div, point, prelude::*, px,
+    AnyElement, Context, Corner, FontWeight, SharedString, Window, anchored, canvas, div, point,
+    prelude::*, px,
 };
 
 use super::Workspace;
 use super::avatar_ui::PopAt;
+use super::bar::{TREE_GAP, TREE_W};
 use super::tree::ChatGroup;
 
 /// The floating bar's width: a tile and the space round it.
 const BAR_W: f32 = RAIL_TILE + 2. * SPACE_SM;
-/// How long the widths take to change.
-const ANIMATION: Duration = Duration::from_millis(180);
+/// How long going from one look to the other takes. The last fifth of it is
+/// hardly seen: the movement settles softly.
+pub(super) const ANIMATION: Duration = Duration::from_millis(240);
+/// How open the labels are when the labelled column has faded out, and when
+/// the bar has.
+const LABELS_GONE: f32 = 0.4;
+const BAR_GONE: f32 = 0.6;
+/// Side of Bhippi's mark, the top of both looks.
+pub(super) const MARK: f32 = 22.;
+/// Where the mark sits from the left, in the bar and in the labelled column
+/// (inside its row's border and padding), and from the top in both.
+const MARK_X: (f32, f32) = ((SIDEBAR_RAIL_W - MARK) / 2., SPACE_MD + 1. + SPACE_MD + SPACE_2XS);
+const MARK_Y: f32 = SPACE_MD + (RAIL_TILE - MARK) / 2.;
 /// Settings key: the sidebar's state ("full" or "rail"; the old
 /// "rail-panel" reads as "rail").
 pub const MODE_KEY: &str = "sidebar.mode";
@@ -66,17 +70,17 @@ pub const FILTER_KEY: &str = "sidebar.filter";
 /// A click on a menu's button right after a click outside closed it.
 pub(super) const MENU_REOPEN_GUARD: Duration = Duration::from_millis(300);
 
-/// The sidebar's two states.
+/// The sidebar's two looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarMode {
-    /// The nav column with labels, and the project panel.
+    /// The labelled column, each project's chats under its row.
     Full,
-    /// The icon rail alone.
+    /// The floating project bar.
     Rail,
 }
 
 impl SidebarMode {
-    /// The other state, for the sidebar button and Ctrl+B.
+    /// The other look, for the sidebar button and Ctrl+B.
     pub const fn next(self) -> Self {
         match self {
             Self::Full => Self::Rail,
@@ -100,88 +104,71 @@ impl SidebarMode {
         }
     }
 
-    /// How open the nav column's labels and the project panel are (0–1).
-    pub const fn openness(self) -> (f32, f32) {
+    /// How open the labels are: 1 the labelled column, 0 the bar.
+    pub const fn openness(self) -> f32 {
         match self {
-            Self::Full => (1., 1.),
-            Self::Rail => (0., 0.),
+            Self::Full => 1.,
+            Self::Rail => 0.,
         }
     }
+}
 
-    pub const fn panel_shown(self) -> bool {
-        matches!(self, Self::Full)
-    }
+/// How far a movement is after `t` (0–1) of its time: it starts gently,
+/// covers most of the way early and settles softly.
+fn glide(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    bhippi_ui::graph::ease_out(t * t * (3. - 2. * t))
 }
 
 /// `from` eased towards `to`, `elapsed` into the change.
 pub(super) fn ease(from: f32, to: f32, elapsed: Duration) -> f32 {
     let t = (elapsed.as_secs_f32() / ANIMATION.as_secs_f32()).clamp(0., 1.);
-    from + (to - from) * bhippi_ui::graph::ease_out(t)
+    from + (to - from) * glide(t)
 }
 
-/// The nav column's width when its labels are `nav` open.
-pub(super) fn nav_width(nav: f32) -> f32 {
-    SIDEBAR_RAIL_W + (SIDEBAR_NAV_W - SIDEBAR_RAIL_W) * nav.clamp(0., 1.)
+/// What the sidebar looks like with its labels `nav` open. This is all it can
+/// show: one of its two looks, or the one fading out and the other fading in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Look {
+    /// The whole sidebar's width.
+    pub width: f32,
+    /// The part of it for the labelled column or the bar; a pinned tree is
+    /// beside it.
+    pub nav_width: f32,
+    /// How clearly the labelled column is drawn (0: not at all).
+    pub labels: f32,
+    /// How clearly the bar is drawn, and the tree pinned beside it.
+    pub bar: f32,
+    /// Bhippi's mark, from the left.
+    pub mark: f32,
 }
 
-/// The whole sidebar's width.
-pub(super) fn width_at(nav: f32, panel: f32) -> f32 {
-    nav_width(nav) + SIDEBAR_PANEL_W * panel.clamp(0., 1.)
-}
+impl Look {
+    /// `tree`: the width a tree pinned beside the bar takes (0 without one).
+    pub(super) fn at(nav: f32, tree: f32) -> Self {
+        let nav = nav.clamp(0., 1.);
+        let nav_width = SIDEBAR_RAIL_W + (SIDEBAR_NAV_W - SIDEBAR_RAIL_W) * nav;
+        Self {
+            width: nav_width + tree * (1. - nav),
+            nav_width,
+            labels: ((nav - LABELS_GONE) / (1. - LABELS_GONE)).max(0.),
+            bar: ((BAR_GONE - nav) / BAR_GONE).max(0.),
+            mark: MARK_X.0 + (MARK_X.1 - MARK_X.0) * nav,
+        }
+    }
 
-/// Where the connector's two ends were laid out this frame, in window
-/// coordinates, and the nav list's visible area (a row scrolled out of it
-/// gets no line).
-#[derive(Default)]
-pub struct ConnectorAnchors {
-    pub tile: Cell<Option<Bounds<Pixels>>>,
-    pub header: Cell<Option<Bounds<Pixels>>>,
-    pub list: Cell<Option<Bounds<Pixels>>>,
-}
-
-impl ConnectorAnchors {
-    fn clear(&self) {
-        self.tile.set(None);
-        self.header.set(None);
-        self.list.set(None);
+    /// On its way from one look to the other.
+    fn moving(&self) -> bool {
+        self.labels < 1. && self.bar < 1.
     }
 }
 
-/// Which end a probe notes.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Anchor {
-    Tile,
-    Header,
-    List,
-}
-
-/// An invisible layer filling its parent (which must be `relative()`) that
-/// notes the parent's bounds for the connector.
-pub(super) fn anchor_probe(anchors: &Rc<ConnectorAnchors>, which: Anchor) -> impl IntoElement {
-    let anchors = anchors.clone();
-    canvas(
-        move |bounds, _, _| {
-            let cell = match which {
-                Anchor::Tile => &anchors.tile,
-                Anchor::Header => &anchors.header,
-                Anchor::List => &anchors.list,
-            };
-            cell.set(Some(bounds));
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
-/// The bottom bar's popovers.
+/// The popovers of the machine button and of a tree's view button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomMenu {
     /// "Run agents on".
     Machine,
-    /// Which chats the panel shows.
+    /// Which chats a project's tree lists, and how (`bar.rs`).
     Filter,
 }
 
@@ -197,35 +184,32 @@ impl Workspace {
             None => SidebarMode::Full,
         };
         self.panel_flat = crate::prefs::get(&self.store, LIST_KEY).is_some_and(|v| v == "flat");
-        self.focus_project = crate::prefs::focus_one_project(&self.store);
         self.panel_filter =
             crate::prefs::get(&self.store, FILTER_KEY).as_deref().and_then(ChatGroup::from_key);
     }
 
-    /// How open the nav column's labels and the project panel are now.
-    pub(super) fn sidebar_openness(&self, now: Instant) -> (f32, f32) {
-        let (nav, panel) = self.sidebar_mode.openness();
+    /// How open the labels are now: 0 the bar, 1 the labelled column.
+    pub(super) fn sidebar_openness(&self, now: Instant) -> f32 {
+        let to = self.sidebar_mode.openness();
         match self.sidebar_anim {
-            Some((start, nav_from, panel_from)) => {
-                let elapsed = now.saturating_duration_since(start);
-                (ease(nav_from, nav, elapsed), ease(panel_from, panel, elapsed))
-            }
-            None => (nav, panel),
+            Some((start, from)) => ease(from, to, now.saturating_duration_since(start)),
+            None => to,
         }
     }
 
-    /// The widths are still changing.
+    /// The sidebar is on its way from one look to the other.
     pub(super) fn sidebar_animating(&self, now: Instant) -> bool {
-        self.sidebar_anim
-            .is_some_and(|(start, _, _)| now.saturating_duration_since(start) < ANIMATION)
+        self.sidebar_anim.is_some_and(|(start, _)| now.saturating_duration_since(start) < ANIMATION)
     }
 
-    /// The connector is still drawing itself in.
-    pub(super) fn connector_animating(&self, now: Instant, cx: &gpui::App) -> bool {
-        status::motion(cx)
-            && self.connector_since.is_some_and(|t| {
-                now.saturating_duration_since(t) < kit::CONNECTOR_DRAW_IN + ANIMATION
-            })
+    /// The width a tree pinned beside the bar takes (0 without one).
+    fn docked_width(&self) -> f32 {
+        if self.docked_project().is_some() { TREE_W + TREE_GAP } else { 0. }
+    }
+
+    /// The sidebar's width once it has arrived.
+    pub(super) fn sidebar_width_settled(&self) -> f32 {
+        Look::at(self.sidebar_mode.openness(), self.docked_width()).width
     }
 
     /// Changes the sidebar's state, animated unless motion is off, and
@@ -235,14 +219,10 @@ impl Workspace {
             return;
         }
         let now = Instant::now();
-        let (nav, panel) = self.sidebar_openness(now);
-        let panel_returns = !self.sidebar_mode.panel_shown() && mode.panel_shown();
+        let from = self.sidebar_openness(now);
         self.sidebar_mode = mode;
-        self.sidebar_anim = status::motion(cx).then_some((now, nav, panel));
-        if panel_returns {
-            self.connector_since = Some(now);
-        }
-        // Menus belong to one layout; they close rather than jump.
+        self.sidebar_anim = status::motion(cx).then_some((now, from));
+        // Menus belong to one look; they close rather than jump.
         self.app_menu_open = false;
         self.add_menu_open = false;
         self.agent_menu_open = false;
@@ -262,7 +242,6 @@ impl Workspace {
     pub fn demo_sidebar_mode(&mut self, mode: SidebarMode, cx: &mut Context<Self>) {
         self.sidebar_mode = mode;
         self.sidebar_anim = None;
-        self.connector_since = None;
         cx.notify();
     }
 
@@ -277,8 +256,8 @@ impl Workspace {
         self.demo_sidebar_mode(if collapsed { SidebarMode::Rail } else { SidebarMode::Full }, cx);
     }
 
-    /// The project the panel shows: the chosen one, else the focused chat's,
-    /// else the first.
+    /// The project picked in the sidebar: the chosen one, else the focused
+    /// chat's, else the first.
     pub(super) fn panel_project_id(&self) -> Option<String> {
         self.panel_project
             .as_ref()
@@ -288,25 +267,24 @@ impl Workspace {
             .or_else(|| self.projects.first().map(|p| p.id.clone()))
     }
 
-    /// Shows the project in the panel (the connector draws itself to it).
+    /// Picks a project: its row is selected and its chats are listed.
     pub(super) fn show_in_panel(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if self.panel_project_id().as_deref() == Some(project_id) {
             self.panel_project = Some(project_id.to_string());
             return;
         }
         self.panel_project = Some(project_id.to_string());
-        self.connector_since = status::motion(cx).then(Instant::now);
         self.avatar_picker = None;
         self.refresh_panel_branch(cx);
         cx.notify();
     }
 
-    /// Shows a project in the panel (with the bar, as its tree beside the
-    /// bar) without changing the chat on screen: for its menus. A click
-    /// on its tile or row is [`Self::pick_project`].
+    /// Picks a project (with the bar, its tree opens beside the bar) without
+    /// changing the chat on screen: for its menus. A click on its tile or row
+    /// is [`Self::pick_project`].
     pub(super) fn select_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
         self.show_in_panel(project_id, cx);
-        if !self.sidebar_mode.panel_shown() {
+        if self.bar_shown() {
             // The bar stays the bar: the project's tree opens beside it.
             self.rail_tree = Some(project_id.to_string());
             self.rail_tree_closed = None;
@@ -314,7 +292,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Reads the panel project's checked-out branch off the UI thread.
+    /// Reads the picked project's checked-out branch off the UI thread (its
+    /// row's tooltip names it).
     pub(super) fn refresh_panel_branch(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.panel_project_id() else { return };
         let Some(path) = self.projects.iter().find(|p| p.id == id).map(|p| p.path.clone()) else {
@@ -379,7 +358,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn toggle_bottom_menu(&mut self, menu: BottomMenu, cx: &mut Context<Self>) {
+    pub(super) fn toggle_bottom_menu(&mut self, menu: BottomMenu, cx: &mut Context<Self>) {
         let just_closed =
             self.bottom_menu_closed_at.is_some_and(|t| t.elapsed() < MENU_REOPEN_GUARD);
         self.bottom_menu =
@@ -387,24 +366,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The smoke run: a bottom-bar popover open.
+    /// The smoke run: the machine menu, or the first project's tree with its
+    /// view menu, open.
     pub fn demo_bottom_menu(&mut self, filter: bool, cx: &mut Context<Self>) {
+        if filter {
+            self.demo_tree(Some(0), false, cx);
+        }
         self.bottom_menu = Some(if filter { BottomMenu::Filter } else { BottomMenu::Machine });
-        cx.notify();
-    }
-
-    /// Settings › Projects › Focus one project.
-    pub fn focus_one_project(&self) -> bool {
-        self.focus_project
-    }
-
-    pub fn set_focus_one_project(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.focus_project = on;
-        let _ = crate::prefs::set(
-            &self.store,
-            crate::prefs::FOCUS_PROJECT_KEY,
-            if on { "on" } else { "off" },
-        );
         cx.notify();
     }
 
@@ -420,8 +388,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The sidebar: the nav column (labels and rail cross-fading while it
-    /// animates), the project panel, the bottom bar and the connector.
+    /// The sidebar: the labelled column, the bar, or (on its way from one to
+    /// the other) the one fading out and then the other fading in, clipped to
+    /// the width of that moment.
     pub(super) fn render_sidebar(
         &self,
         theme: &Theme,
@@ -429,90 +398,76 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         bhippi_ui::render_stats::count("sidebar");
-        let (nav, panel) = self.sidebar_openness(Instant::now());
-        // Multi-chat beside the labelled nav column: the working chats sit
-        // under each project's row, so no panel takes width.
-        let panel = if self.multi_inline(cx) { 0. } else { panel };
-        self.connector.clear();
-        // The connector's tile end is on whichever nav layout shows most.
-        let labels_lead = nav >= 0.5;
-        let full =
-            (nav > 0.).then(|| {
-                div()
-                    .h_full()
-                    .when(nav < 1., |d| d.opacity(nav))
-                    .child(self.render_expanded_sidebar(labels_lead, theme, window, cx))
-            });
-        let rail = (nav < 1.).then(|| {
+        let look = Look::at(self.sidebar_openness(Instant::now()), self.docked_width());
+        self.panels.side.set(look.width);
+        let moving = look.moving();
+        // Each look is laid out at its own full size with its own foot, so
+        // nothing in it moves or wraps while the frame round it changes.
+        let layer = |id: &'static str, width: f32, shown: f32| {
             div()
+                .id(id)
                 .absolute()
                 .top_0()
                 .left_0()
+                .flex()
+                .flex_col()
+                .w(px(width))
                 .h_full()
-                .when(nav > 0., |d| d.opacity(1. - nav))
-                .child(self.render_rail(!labels_lead, theme, cx))
+                .when(shown < 1., |d| d.opacity(shown))
+        };
+        let labelled = (look.labels > 0.).then(|| {
+            layer("sidebar-labelled", SIDEBAR_NAV_W, look.labels)
+                .child(self.render_expanded_sidebar(moving, theme, window, cx))
+                .child(self.render_bottom_bar(false, theme, cx))
         });
-        let nav_column = div()
-            .relative()
-            .flex_none()
-            .w(px(nav_width(nav)))
-            .h_full()
-            .overflow_hidden()
-            .children(full)
-            .children(rail);
-        let panel_column = (panel > 0.).then(|| {
-            div().flex_none().w(px(SIDEBAR_PANEL_W * panel)).h_full().overflow_hidden().child(
-                div()
-                    .h_full()
-                    .when(panel < 1., |d| d.opacity(panel))
-                    .child(self.render_project_panel(theme, window, cx)),
-            )
+        let bar = (look.bar > 0.).then(|| {
+            layer("sidebar-bar", SIDEBAR_RAIL_W, look.bar)
+                .child(self.render_rail(moving, theme, cx))
+                .child(self.render_bottom_bar(true, theme, cx))
         });
-        let stacked = nav < 0.5 && panel < 0.5;
         // The bar's tree, pinned: a column beside the bar, as tall as the
         // working surface.
-        let docked = (nav == 0. && panel == 0. && self.tree_pinned())
-            .then(|| self.tree_project_id())
+        let docked = (look.bar > 0.)
+            .then(|| self.docked_project())
             .flatten()
             .and_then(|id| self.projects.iter().find(|p| p.id == id).cloned());
-        let docked_w =
-            if docked.is_some() { super::bar::TREE_W + super::bar::TREE_GAP } else { 0. };
         let tree_column = docked.map(|project| {
             div()
                 .absolute()
                 .top_0()
                 .bottom(px(bhippi_ui::theme::SURFACE_GAP))
-                .left(px(SIDEBAR_RAIL_W))
+                .left(px(look.nav_width))
+                .when(look.bar < 1., |d| d.opacity(look.bar))
                 .child(self.render_tree_card(&project, true, theme, window, cx))
+        });
+        // The mark belongs to both looks, so it stays lit between them.
+        let mark = moving.then(|| {
+            div().absolute().top(px(MARK_Y)).left(px(look.mark)).child(sidebar_mark(theme))
         });
 
         div()
             .id("sidebar")
             .relative()
-            .flex()
-            .flex_col()
             .flex_none()
-            .w(px(width_at(nav, panel) + docked_w))
+            .w(px(look.width))
             .h_full()
             .overflow_hidden()
             // On the window's base: the working surface's own hairline
             // separates it from the chats.
             .bg(theme.bg_sidebar)
-            .child(div().flex().flex_1().min_h_0().child(nav_column).children(panel_column))
-            .child(self.render_bottom_bar(stacked, panel > 0.5, theme, cx))
-            .when(panel > 0., |d| d.child(self.render_connector(panel, theme, cx)))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px(look.nav_width))
+                    .h_full()
+                    .overflow_hidden()
+                    .children(labelled)
+                    .children(bar)
+                    .children(mark),
+            )
             .children(tree_column)
-    }
-
-    /// Whether a chat of the panel's project is working.
-    pub(super) fn panel_project_live(&self) -> bool {
-        self.panel_project_id().is_some_and(|id| {
-            self.chats.iter().any(|c| {
-                c.project_id == id
-                    && (matches!(c.status, ChatStatus::Running | ChatStatus::Queued)
-                        || self.background_working.contains(&c.id))
-            })
-        })
     }
 
     /// Notes which chats on screen have background tasks running after
@@ -528,91 +483,12 @@ impl Workspace {
         self.background_working = working;
     }
 
-    /// The connector is drawn: Full, with the project panel taking width
-    /// (not Multi-chat's inline lists).
-    pub(super) fn connector_shown(&self, cx: &gpui::App) -> bool {
-        self.sidebar_mode.panel_shown() && !self.multi_inline(cx)
-    }
-
-    /// Keeps the connector's light moving: ≈30 frames a second while its
-    /// glow travels (a chat of the panel's project is working). At rest the
-    /// line is still, so nothing is redrawn for it; neither while it is not
-    /// drawn (the rail, Multi-chat's inline lists) or Windows' animations
-    /// are off.
-    pub(super) fn ensure_connector_tick(&mut self, cx: &mut Context<Self>) {
-        let want = (status::motion(cx) && self.connector_shown(cx) && self.panel_project_live())
-            .then_some(GLOW_TICK);
-        if self.connector_tick.as_ref().map(|(every, _)| *every) == want {
-            return;
-        }
-        self.connector_tick = want.map(|every| {
-            let task = cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(every).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                }
-            });
-            (every, task)
-        });
-    }
-
-    /// The line from the selected project's row to the panel's header card,
-    /// in the accent green: drawn in when shown, then still; while a chat of
-    /// the project works, dots flow along it into the project.
-    fn render_connector(&self, panel: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let anchors = self.connector.clone();
-        let now = Instant::now();
-        let motion = status::motion(cx);
-        let progress = kit::connector_progress(self.connector_since, now, motion);
-        let live = self.panel_project_live();
-        let t = if motion { now.saturating_duration_since(epoch()).as_secs_f32() } else { 0. };
-        let (alpha, _) = connector_light(live, motion, t);
-        let base = theme.accent_green;
-        // While a chat of the project works, the solid line steps back and a
-        // stream of dots flows along it into the project.
-        let marching = live && motion;
-        let line_alpha = if marching { 0.28 } else { alpha };
-        let color = gpui::Rgba { a: base.a * panel * line_alpha, ..base };
-        let glow_color = gpui::Rgba { a: base.a * panel, ..base };
-        canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let (Some(tile), Some(header)) = (anchors.tile.get(), anchors.header.get()) else {
-                    return;
-                };
-                let y = f32::from(tile.center().y);
-                if let Some(list) = anchors.list.get()
-                    && (y < f32::from(list.top()) || y > f32::from(list.bottom()))
-                {
-                    return;
-                }
-                let from = (f32::from(tile.right()), y);
-                let to = (f32::from(header.left()), f32::from(header.center().y));
-                if to.0 - from.0 < 6. {
-                    return;
-                }
-                let mid = (from.0 + to.0) / 2.;
-                let points = kit::bracket_points(from, mid, to, kit::CONNECTOR_RADIUS);
-                kit::paint_connector(&points, progress, color.into(), window);
-                if marching && progress >= 1. {
-                    kit::paint_connector_streaks(&points, t, glow_color.into(), window);
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .into_any_element()
-    }
-
     /// The floating bar (the rail): Bhippi's mark (the app menu) in the
     /// corner, then a raised pill with Search, Mission Control and New chat,
     /// one tile per project with its number of chats, Add project and
     /// Settings. A click on a project opens its tree (`bar.rs`).
-    fn render_rail(&self, probes: bool, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `moving`: the mark is drawn over both looks for now, its place is kept.
+    fn render_rail(&self, moving: bool, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let busy =
             self.chats.iter().any(|c| matches!(c.status, ChatStatus::Running | ChatStatus::Queued));
         let waiting = self.chats.iter().any(|c| c.status == ChatStatus::Waiting);
@@ -628,7 +504,7 @@ impl Workspace {
                 rail_button_with("rail-logo", self.app_menu_open, theme)
                     .tooltip(kit::tooltip(concat!("Bhippi OS v", env!("CARGO_PKG_VERSION"))))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_app_menu(cx)))
-                    .child(gpui::img(crate::shell::art::mark_for(theme)).flex_none().size(px(22.))),
+                    .child(sidebar_mark(theme).when(moving, |m| m.invisible())),
             )
             .when(self.app_menu_open, |d| d.child(self.render_app_menu(theme, cx)));
         let search = rail_button("rail-search", Icon::Search, self.search.is_some(), theme)
@@ -715,8 +591,7 @@ impl Workspace {
             .gap(px(SPACE_XS))
             .py(px(SPACE_2XS))
             .overflow_y_scroll()
-            .track_scroll(&self.rail_scroll)
-            .when(probes, |d| d.child(anchor_probe(&self.connector, Anchor::List)));
+            .track_scroll(&self.rail_scroll);
         for project in &self.projects {
             let id = project.id.clone();
             let menu_id = project.id.clone();
@@ -756,12 +631,9 @@ impl Workspace {
                     if is_selected { theme.bg_active } else { pill_bg },
                     theme,
                 ))
-                .when(is_selected && probes, |t| {
-                    t.child(anchor_probe(&self.connector, Anchor::Tile))
-                })
                 // The ⋯ menu (right-click) and the icon picker it opens show
                 // beside the tile.
-                .when(self.project_menu_shown(&project.id, PopAt::Rail, cx), |t| {
+                .when(self.project_menu_shown(&project.id, PopAt::Rail), |t| {
                     t.child(self.render_project_menu(project, theme, cx))
                 })
                 .when(self.avatar_picker_shown(&project.id, PopAt::Rail), |t| {
@@ -827,19 +699,19 @@ impl Workspace {
             .flex_col()
             .items_center()
             .w(px(SIDEBAR_RAIL_W))
-            .h_full()
+            .flex_1()
+            .min_h_0()
             .child(div().flex_none().pt(px(SPACE_MD)).child(logo))
             .child(div().flex_1().min_h(px(SPACE_MD)))
             .child(pill)
             .child(div().flex_1().min_h(px(SPACE_MD)))
     }
 
-    /// The bottom bar: one row under the nav column and panel, or (rail
-    /// only) a stack at the foot of the rail.
+    /// The buttons at the sidebar's foot: a row under the labelled column, or
+    /// (`stacked`) a stack under the bar.
     fn render_bottom_bar(
         &self,
         stacked: bool,
-        panel_shown: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -849,7 +721,6 @@ impl Workspace {
             .filter(|c| matches!(c.status, ChatStatus::Running | ChatStatus::Queued))
             .count();
         let machine_open = self.bottom_menu == Some(BottomMenu::Machine);
-        let filter_open = self.bottom_menu == Some(BottomMenu::Filter);
         let machine = div()
             .relative()
             .flex_none()
@@ -933,33 +804,6 @@ impl Workspace {
                     "Updates".into(),
                 ))));
             }));
-        let flat = self.panel_flat;
-        let view_toggle = kit::icon_button(
-            "sidebar-list-view",
-            if flat { Icon::List } else { Icon::ListTodo },
-            false,
-            theme,
-        )
-        .tooltip(kit::tooltip(if flat { "Group chats by state" } else { "Show chats as one list" }))
-        .on_click(cx.listener(move |this, _, _, cx| this.set_panel_flat(!flat, cx)));
-        let filtered = self.panel_filter.is_some();
-        let filter = div()
-            .relative()
-            .flex_none()
-            .child(
-                kit::icon_button("sidebar-filter", Icon::Filter, filter_open || filtered, theme)
-                    .when(!filter_open, |b| {
-                        b.tooltip(kit::tooltip(match self.panel_filter {
-                            Some(group) => format!("Showing {}", group.label()),
-                            None => "Filter chats".to_string(),
-                        }))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_bottom_menu(BottomMenu::Filter, cx)
-                    })),
-            )
-            .when(filter_open, |d| d.child(self.render_filter_menu(theme, cx)));
-
         let bar = div().flex().flex_none().items_center().gap(px(SPACE_2XS));
         if stacked {
             bar.flex_col()
@@ -976,8 +820,6 @@ impl Workspace {
                 .child(machine)
                 .child(settings)
                 .child(version)
-                .child(div().flex_1())
-                .when(panel_shown, |b| b.child(view_toggle).child(filter))
         }
     }
 
@@ -1079,8 +921,14 @@ impl Workspace {
         )
     }
 
-    /// Which chats the panel shows: all, or one state.
-    fn render_filter_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Which chats a project's tree lists (all, or one state), and whether it
+    /// groups them by state: under the tree's view button (`bar.rs`), whose
+    /// box must be `relative()`.
+    pub(super) fn render_filter_menu(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let current = self.panel_filter;
         let mut menu = kit::popover("filter-menu", theme)
             .w(px(200.))
@@ -1114,8 +962,29 @@ impl Workspace {
                 })),
             );
         }
-        popover_above(menu)
+        let flat = self.panel_flat;
+        let menu = menu.child(kit::menu_separator(theme)).child(
+            kit::menu_row("filter-one-list", None, "As one list", None, flat, theme).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.bottom_menu = None;
+                    this.set_panel_flat(!flat, cx);
+                }),
+            ),
+        );
+        bhippi_ui::layer(
+            anchored()
+                .anchor(Corner::TopRight)
+                .offset(point(px(ICON_BUTTON_SM), px(ICON_BUTTON_SM + SPACE_XS)))
+                .snap_to_window_with_margin(px(SPACE_MD))
+                .child(menu),
+        )
+        .with_priority(2)
     }
+}
+
+/// Bhippi's mark at the top of the sidebar, the same in both looks.
+pub(super) fn sidebar_mark(theme: &Theme) -> gpui::Img {
+    gpui::img(crate::shell::art::mark_for(theme)).flex_none().size(px(MARK))
 }
 
 /// A popover opening upwards from the top-left of its parent (which must
@@ -1208,37 +1077,6 @@ fn rail_button_with(id: &'static str, selected: bool, theme: &Theme) -> gpui::St
     focus::tab_stop(button, theme.focus_ring)
 }
 
-/// The connector's redraw rate while its glow travels.
-const GLOW_TICK: std::time::Duration = std::time::Duration::from_millis(33);
-/// One glow cycle: it travels for `GLOW_TRAVEL`, then rests.
-const GLOW_CYCLE: f32 = 3.5;
-const GLOW_TRAVEL: f32 = 1.2;
-/// The glow's length, as a share of the line.
-const GLOW_LEN: f32 = 0.22;
-/// The line's opacity at rest (still: no breathing, so no redraws).
-const REST_ALPHA: f32 = 0.65;
-
-/// When the connector's light started (shared, so it never jumps).
-fn epoch() -> Instant {
-    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
-}
-
-/// The connector's opacity and, while the glow travels, how far along the
-/// line its head is (0–1 plus its length, so it leaves at the end), `t`
-/// seconds into the light. At rest it is the same at every `t`.
-pub(super) fn connector_light(live: bool, motion: bool, t: f32) -> (f32, Option<f32>) {
-    if !live {
-        return (REST_ALPHA, None);
-    }
-    if !motion {
-        return (0.9, None);
-    }
-    let phase = t.rem_euclid(GLOW_CYCLE);
-    let head = (phase < GLOW_TRAVEL).then(|| phase / GLOW_TRAVEL * (1. + GLOW_LEN));
-    (0.85, head)
-}
-
 fn ssh_launch(input: &str, choice: usize) -> Option<Vec<String>> {
     let mut args = ssh_args(input)?;
     let program = match choice {
@@ -1302,23 +1140,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_connector_glows_while_working_and_is_still_at_rest() {
-        // Still with Windows' animations off.
-        assert_eq!(connector_light(true, false, 1.), (0.9, None));
-        assert_eq!(connector_light(false, false, 1.).1, None);
-        // Working: the glow runs from the tile end, then rests.
-        assert_eq!(connector_light(true, true, 0.).1, Some(0.));
-        let mid = connector_light(true, true, GLOW_TRAVEL / 2.).1.unwrap();
-        assert!(mid > 0.4 && mid < 0.8);
-        assert_eq!(connector_light(true, true, GLOW_TRAVEL + 0.5).1, None);
-        assert_eq!(connector_light(true, true, GLOW_CYCLE).1, Some(0.));
-        // At rest: the same at every moment (nothing to redraw), never gone.
-        for t in [0., 1.5, 3., 6., 100.] {
-            assert_eq!(connector_light(false, true, t), (REST_ALPHA, None));
-        }
-    }
-
-    #[test]
     fn the_toggle_goes_between_two_states_and_round_trips() {
         let mut mode = SidebarMode::Full;
         let mut seen = Vec::new();
@@ -1330,7 +1151,6 @@ mod tests {
         assert_eq!(mode, SidebarMode::Full);
         assert_eq!(seen, [SidebarMode::Full, SidebarMode::Rail]);
         assert_eq!(SidebarMode::from_key("wide"), None);
-        assert!(!SidebarMode::Rail.panel_shown() && SidebarMode::Full.panel_shown());
     }
 
     #[test]
@@ -1342,18 +1162,89 @@ mod tests {
 
     #[test]
     fn the_widths_ease_between_the_states() {
-        let (nav, panel) = SidebarMode::Full.openness();
-        assert_eq!(width_at(nav, panel), SIDEBAR_NAV_W + SIDEBAR_PANEL_W);
-        let (nav, panel) = SidebarMode::Rail.openness();
-        assert_eq!(width_at(nav, panel), SIDEBAR_RAIL_W);
+        assert_eq!(Look::at(SidebarMode::Full.openness(), 0.).width, SIDEBAR_NAV_W);
+        assert_eq!(Look::at(SidebarMode::Rail.openness(), 0.).width, SIDEBAR_RAIL_W);
+        assert_eq!(Look::at(SidebarMode::Rail.openness(), 304.).width, SIDEBAR_RAIL_W + 304.);
         assert_eq!(ease(1., 0., Duration::ZERO), 1.);
         assert_eq!(ease(1., 0., ANIMATION), 0.);
         assert_eq!(ease(1., 0., ANIMATION * 3), 0.);
-        // Ease-out: more than half the way at half the time.
+        // Most of the way at half the time.
         let half = ease(0., 1., ANIMATION / 2);
         assert!(half > 0.75 && half < 1., "{half}");
         // A change reversed halfway starts from where the width was.
         assert_eq!(ease(0.4, 1., Duration::ZERO), 0.4);
         assert!((ease(0.4, 1., ANIMATION) - 1.).abs() < 1e-6);
+    }
+
+    /// The looks a press of the button goes through, one for every
+    /// millisecond, `from` one state `to` the other.
+    fn movement(from: SidebarMode, to: SidebarMode, tree: f32) -> Vec<Look> {
+        (0..=ANIMATION.as_millis() as u64 + 40)
+            .map(|ms| ease(from.openness(), to.openness(), Duration::from_millis(ms)))
+            .map(|nav| Look::at(nav, tree))
+            .collect()
+    }
+
+    /// The owner's rule of 2026-12-26: only the two looks, and nothing else
+    /// for even one frame on the way.
+    #[test]
+    fn there_is_no_third_look_on_the_way() {
+        use SidebarMode::{Full, Rail};
+        for tree in [0., TREE_W + TREE_GAP] {
+            for (from, to) in [(Full, Rail), (Rail, Full)] {
+                let looks = movement(from, to, tree);
+                let (first, last) = (looks[0], looks[looks.len() - 1]);
+                assert_eq!(first, Look::at(from.openness(), tree), "it starts from the old look");
+                assert_eq!(last, Look::at(to.openness(), tree), "and ends as the new one");
+                for look in [first, last] {
+                    // At rest exactly one of the two is there, fully.
+                    assert_eq!(look.labels + look.bar, 1.);
+                    assert!(look.labels == 0. || look.bar == 0.);
+                    assert!(!look.moving());
+                }
+                let grows = last.width > first.width;
+                for pair in looks.windows(2) {
+                    let step = pair[1].width - pair[0].width;
+                    // (Rounding of these numbers is far below a pixel.)
+                    assert!(if grows { step > -0.01 } else { step < 0.01 }, "it never turns back");
+                    // Never wide enough for anything beside the two looks.
+                    let (low, high) = (first.width.min(last.width), first.width.max(last.width));
+                    assert!(pair[1].width >= low - 0.01 && pair[1].width <= high + 0.01);
+                    // One is as good as gone before the other shows.
+                    assert!(pair[1].labels.min(pair[1].bar) < 0.2, "{:?}", pair[1]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_movement_is_smooth_from_frame_to_frame() {
+        let looks = movement(SidebarMode::Full, SidebarMode::Rail, 0.);
+        let way = SIDEBAR_NAV_W - SIDEBAR_RAIL_W;
+        // At 60 pictures a second no step is a jump, and it starts gently.
+        let steps: Vec<f32> = looks
+            .iter()
+            .step_by(16)
+            .map(|l| l.width)
+            .collect::<Vec<_>>()
+            .windows(2)
+            .map(|w| (w[0] - w[1]).abs())
+            .collect();
+        assert!(steps.iter().all(|s| *s < way * 0.2), "{steps:?}");
+        assert!(steps[0] < way * 0.06, "{steps:?}");
+        assert!(steps[steps.len() - 3] < 1.5, "it settles softly: {steps:?}");
+        // The mark is always lit: it slides these two pixels and no more.
+        assert!((MARK_X.0 - MARK_X.1).abs() <= 2.);
+        assert!(looks.windows(2).all(|w| (w[0].mark - w[1].mark).abs() < 0.1));
+    }
+
+    #[test]
+    fn a_press_half_way_turns_round_from_where_it_is() {
+        // Closing, pressed again after 60 ms.
+        let nav = ease(1., 0., Duration::from_millis(60));
+        assert!(nav > 0. && nav < 1.);
+        let back = ease(nav, 1., Duration::ZERO);
+        assert_eq!(Look::at(back, 0.), Look::at(nav, 0.));
+        assert_eq!(ease(nav, 1., ANIMATION), 1.);
     }
 }

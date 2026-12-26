@@ -30,7 +30,7 @@ pub enum EmptyKind {
     NoTabs,
     /// The browser on a blank tab of the user's.
     BlankTab,
-    /// A search (the command palette, the project panel's chat filter)
+    /// A search (the command palette, the sidebar's chat search)
     /// that found nothing.
     NoResults,
 }
@@ -151,7 +151,7 @@ pub fn files_empty(folder_listed_empty: bool) -> EmptyKind {
     if folder_listed_empty { EmptyKind::NoFiles } else { EmptyKind::NoFileOpen }
 }
 
-/// The project panel's chat list: nothing in the project, or nothing
+/// A project's chat list: nothing in the project, or nothing
 /// matching the search.
 pub fn chats_empty(searching: bool) -> EmptyKind {
     if searching { EmptyKind::NoResults } else { EmptyKind::NoChats }

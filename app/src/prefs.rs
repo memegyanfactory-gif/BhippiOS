@@ -123,16 +123,6 @@ pub fn init_editor(store: &SharedStore, cx: &mut gpui::App) {
     .detach();
 }
 
-/// Settings › Projects › Focus one project: the sidebar's project panel
-/// shows only the active project's chats; the other projects stay as their
-/// rows in the nav column (or tiles in the rail). Off: the panel lists every
-/// project with its chats, the active one first. On unless turned off.
-pub const FOCUS_PROJECT_KEY: &str = "sidebar.rail_focus";
-
-pub fn focus_one_project(store: &SharedStore) -> bool {
-    get(store, FOCUS_PROJECT_KEY).is_none_or(|v| v != "off")
-}
-
 /// Whether a cold start plays the launch splash (on unless turned off).
 pub fn launch_animation(store: &SharedStore) -> bool {
     get(store, LAUNCH_ANIMATION_KEY).as_deref() != Some("off")

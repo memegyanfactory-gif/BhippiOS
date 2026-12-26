@@ -50,6 +50,11 @@ impl HoverFade {
         }
     }
 
+    /// The pointer is on `id` now (its buttons show and take their room).
+    pub fn is_hovered(&self, id: &str) -> bool {
+        self.fades.get(id).is_some_and(|f| f.hovered)
+    }
+
     /// `color` with its alpha scaled by the row's hover opacity.
     pub fn tint(&self, id: &str, color: Rgba, now: Instant) -> Rgba {
         Rgba { a: color.a * self.opacity(id, now), ..color }

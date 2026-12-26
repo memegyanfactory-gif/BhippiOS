@@ -215,16 +215,20 @@
 //!   runs in them), `subchat-folded` (the same, folded), `subchat-dialog`
 //!   ("New sub-chat" over Sun), `status-dots` (every dot state on the
 //!   chats, in memory), `status-dots-overview` (the same in Mission
-//!   Control), the sidebar's states (in memory, the saved one is left
-//!   alone): `sidebar-collapsed` (the rail alone), `sidebar-expanded` (full,
-//!   the first project in the panel), `sidebar-full` (full as it is),
-//!   `sidebar-rail` (the rail), and for U10 (two states):
-//!   `sidebar-mode-full`, `sidebar-mode-rail`, `sidebar-mode-toggled` (one
-//!   toggle from Full: the rail); `icon-picker` (the
-//!   pixel icons for the first project), `avatar-picker` (its "More icons"
-//!   page), `icon-picker-row` (opened by clicking the first project's icon
-//!   in the labelled sidebar), `icon-picker-rail` (opened from the rail's
-//!   menu, beside the tile), `machine-menu` and `filter-menu` (the bottom bar's popovers),
+//!   Control), the sidebar's two looks (in memory, the saved one is left
+//!   alone): `sidebar-collapsed` (the bar), `sidebar-expanded` (the labelled
+//!   column, the first project picked), `sidebar-full` (the labelled column as
+//!   it is), `sidebar-rail` (the bar), `sidebar-mode-full` (the labelled
+//!   column beside several chats in every state), `sidebar-mode-rail`,
+//!   `sidebar-mode-toggled` (one toggle from the labelled column: the bar),
+//!   `sidebar-search` (the labelled column while searching),
+//!   `sidebar-remove` ("Remove project…" asking under the project's row),
+//!   `sidebar-chat-menu` (a chat's menu in the labelled column);
+//!   `icon-picker` (the pixel icons for the first project), `avatar-picker`
+//!   (its "More icons" page), `icon-picker-row` (opened by clicking the first
+//!   project's icon in the labelled column), `icon-picker-rail` (opened from
+//!   the bar's menu, beside the tile), `machine-menu` (the button at the
+//!   sidebar's foot) and `filter-menu` (a tree's view button),
 //!   `settings-subchats`.
 //!   `subagents`, `subagents-tasks`, `subagent-detail` (made-up subagents
 //!   in the transcript, the Background tasks list and one subagent's steps),
@@ -523,13 +527,6 @@ pub fn run(
                         workspace.demo_status_dots(cx);
                         workspace.set_overview(true, cx);
                     }
-                    // The sidebar's two states (in memory; the saved one is
-                    // left alone): rail, full with the first project in the
-                    // panel, full as it is. U10: `sidebar-rail` and
-                    // `sidebar-mode-rail` are the rail, `sidebar-mode-full`
-                    // the labelled sidebar with Multi-chat's inline lists, and
-                    // `sidebar-mode-toggled` the rail reached by one toggle
-                    // from Full (two toggles come back to Full).
                     // The owner's mix (docs/ui-mix-plan.md M1): the floating
                     // bar alone, with the first project's tree floating, and
                     // with that tree pinned beside the bar.
@@ -647,6 +644,8 @@ pub fn run(
                             view.update(cx, |view, cx| view.demo_new_account(window, cx));
                         }
                     }
+                    // The sidebar's two looks (in memory; the saved one is
+                    // left alone).
                     "sidebar-collapsed" => workspace.demo_sidebar_collapsed(true, cx),
                     "sidebar-expanded" => {
                         workspace.demo_sidebar_collapsed(false, cx);
@@ -670,8 +669,12 @@ pub fn run(
                         workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);
                         workspace.demo_toggle_sidebar(cx);
                     }
-                    // The icon picker under the first project's header card:
-                    // the pixel icons, or the vector tiles ("More icons").
+                    "sidebar-search" | "sidebar-remove" | "sidebar-chat-menu" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);
+                        workspace.demo_labelled(&show, window, cx);
+                    }
+                    // The icon picker beside the first project's icon: the
+                    // pixel icons, or the vector tiles ("More icons").
                     "icon-picker" => {
                         workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);
                         workspace.demo_avatar_picker(false, cx);

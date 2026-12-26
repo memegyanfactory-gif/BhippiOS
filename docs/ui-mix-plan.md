@@ -119,6 +119,41 @@ Branch: `claude/goofy-easley-ecef87`. Not merged to `main`, not published, until
 - [x] **M7.2** Full checks green; a walk through every smoke mode above with screenshots.
   Done: see the Log's second entry (2857 tests passed, 0 failed; lint clean; smoke exit 0); pictures in `docs/screenshots/mix-*.png`.
 
+### M8. The sidebar button has two looks  (the owner's two pictures, 2026-12-26)
+
+"make sure there are only these two when I press the hide and show button on top; it glitches and adds a long
+line of a panel which was in the previous edition for 1 frame … make sure opening it or collapsing it is smooth"
+
+What was wrong, filmed in the demo window: closing set the state to the bar at once, and with that the old project
+column (220 px wide, with its header, groups and list buttons) came back for the length of the movement. The sidebar
+went 196 → 416 → 64 px. The chats beside it got so narrow for that moment that they flipped to small tiles and back.
+The chats under the projects vanished on the first frame, and the buttons at the foot changed places half-way.
+
+- [x] **M8.1** Two looks only, in every layout (one chat, many chats, while searching, without projects): the
+  floating bar, and the labelled column with each project's chats under its row. The old project column and its
+  connector line are gone from the code.
+  Done: test `there_is_no_third_look_on_the_way`; films with one chat, four chats, a pinned tree and at 1000 px.
+- [x] **M8.2** One movement between them: the width goes straight from one to the other, one look fades out before the
+  other fades in, Bhippi's mark stays lit, nothing jumps, a pinned tree moves with it. At once with animations off.
+  The cards on the right slide with it, and dividers cannot light up on the way.
+  Done: 240 ms, `docs/screenshots/sidebar-close-after.png`, `sidebar-open-after.png`; tests
+  `the_movement_is_smooth_from_frame_to_frame`, `a_press_half_way_turns_round_from_where_it_is`. Animations off: read
+  in the code only (`set_sidebar_mode` starts no movement then), neither filmed nor tested, as that needs the owner's
+  Windows setting changed.
+- [x] **M8.3** The chats are arranged for where the sidebar is going, so they never pass through a layout that neither
+  look has.
+  Done: in the films the chats go straight to their new places; before, they turned into small tiles on the way
+  (`docs/screenshots/sidebar-close-before.png`, 1146 to 1250 ms).
+- [x] **M8.4** Nothing is lost with the old column: the list view and the state filter are in the project's tree, "Show
+  in Explorer" is in the project's menu, a chat's menu opens by right-click in the labelled column too, and "Remove
+  project…" asks there (it asked nowhere before). "Focus one project" only changed the old column and goes with it.
+  Done: demo screens `sidebar-remove`, `sidebar-chat-menu`, `sidebar-search`, each looked at; lint finds no dead code.
+- [x] **M8.5** Project and chat names in the labelled column use the whole row until the pointer is on it.
+  Done: seen in the films and in `sidebar-chat-menu`.
+- [x] **M8.6** Filmed before and after, every frame looked at; tests, lint, smoke.
+  Done 2026-12-26: `bhippi` 347 passed, `bhippi-ui` 319 passed, 0 failed; strict lint of both clean; smoke exit 0 (16 s;
+  the build before the change 17 s). Pictures: `docs/screenshots/sidebar-*.png`.
+
 ## 3. Log
 
 - 2026-12-23: M1, M2.1, M2.2, M2.5, M3, M4.2, M5.3, M6 built and checked (see each box). Checks on the branch:

@@ -466,30 +466,20 @@ pub struct Workspace {
     confirm_remove: Option<String>,
     error: Option<SharedString>,
     error_timer: crate::notice::NoticeTimer,
-    /// The sidebar's state: full, rail with the project panel, or rail
-    /// only (the title bar's toggle and Ctrl+B cycle it; remembered).
+    /// The sidebar's look: the labelled column or the bar (the title bar's
+    /// button and Ctrl+B switch; remembered).
     sidebar_mode: sidebar_collapsed::SidebarMode,
-    /// The sidebar's widths while they animate: when it started and how
-    /// open the nav column and the project panel were then.
-    sidebar_anim: Option<(std::time::Instant, f32, f32)>,
-    /// The project the project panel shows (`None`: the focused chat's
+    /// The sidebar on its way between the two: when it started and how open
+    /// its labels were then.
+    sidebar_anim: Option<(std::time::Instant, f32)>,
+    /// The project picked in the sidebar (`None`: the focused chat's
     /// project, else the first one).
     panel_project: Option<String>,
-    /// When the connector to the panel's header card started drawing itself in.
-    connector_since: Option<std::time::Instant>,
-    /// Redraws the connector's glow and pulse: (its interval, the task).
-    connector_tick: Option<(std::time::Duration, gpui::Task<()>)>,
-    /// Where the connector's ends were laid out (filled in while drawing).
-    connector: std::rc::Rc<sidebar_collapsed::ConnectorAnchors>,
-    /// The panel's header card shows the folder and branch chips.
-    panel_header_open: bool,
-    /// The panel lists chats as one list instead of by state.
+    /// A project's tree lists its chats as one list instead of by state.
     panel_flat: bool,
-    /// Settings › Projects › Focus one project (see `prefs::FOCUS_PROJECT_KEY`).
-    focus_project: bool,
-    /// The panel shows only this group of chats.
+    /// A project's tree shows only this group of chats.
     panel_filter: Option<tree::ChatGroup>,
-    /// The sidebar bottom bar's open popover.
+    /// The open popover of the machine button or a tree's view button.
     ssh_program: usize,
     ssh_target: gpui::Entity<bhippi_ui::text_input::TextInput>,
     bottom_menu: Option<sidebar_collapsed::BottomMenu>,
@@ -717,12 +707,7 @@ impl Workspace {
             sidebar_mode: sidebar_collapsed::SidebarMode::Full,
             sidebar_anim: None,
             panel_project: None,
-            connector_since: None,
-            connector_tick: None,
-            connector: std::rc::Rc::default(),
-            panel_header_open: true,
             panel_flat: false,
-            focus_project: true,
             panel_filter: None,
             ssh_program: 0,
             ssh_target: cx.new(|cx| {
@@ -3010,7 +2995,7 @@ impl Render for Workspace {
         if self.hover_fx.is_animating(now)
             || self.graph_animating(now, cx)
             || self.sidebar_animating(now)
-            || self.connector_animating(now, cx)
+            || self.right_animating(now)
         {
             window.request_animation_frame();
         }
@@ -3024,12 +3009,11 @@ impl Render for Workspace {
             let open = self.core.is_open(&pane.chat_id);
             pane.view.update(cx, |view, cx| view.set_session_open(open, cx));
         }
+        self.settle_surface(now, cx);
         self.sync_tiles(cx);
         self.note_background_work(cx);
         self.sync_session_view(cx);
         self.sync_panels(now, window, cx);
-        self.ensure_connector_tick(cx);
-        self.update_right_squeeze();
 
         // The dense grid came or went (the window resized, a chat opened):
         // the chats learn whether they are tiles or full views.

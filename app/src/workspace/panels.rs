@@ -64,6 +64,11 @@ pub(super) struct Panels {
     pub browser_closed: Option<std::time::Instant>,
     /// The working surface's size in px, as last laid out.
     surface: Rc<Cell<(f32, f32)>>,
+    /// The size it will have when the sidebar has arrived where it is going
+    /// (`settle_surface`): what the chats and tools are arranged for.
+    pub settled: (f32, f32),
+    /// The sidebar's width when the surface was last laid out (0: not drawn).
+    pub side: Cell<f32>,
     /// Its top left corner in the window, in px.
     pub origin: Rc<Cell<(f32, f32)>>,
     /// The project whose panels are loaded.
@@ -78,8 +83,16 @@ pub(super) struct Panels {
     /// The window is too narrow for the right column beside the chats:
     /// it steps aside until there is room again (the user's choice stays).
     pub right_squeezed: Cell<bool>,
-    /// The right column was drawn last frame (the surface measured without it).
-    pub right_drawn: Cell<bool>,
+    /// The right column's width when the surface was last laid out (0: not
+    /// drawn).
+    pub right_w: Cell<f32>,
+    /// The right column shows, or is on its way in; `right_anim`: when it
+    /// started to slide in or out, and how far open it was then.
+    pub right_open: bool,
+    pub right_anim: Option<(Instant, f32)>,
+    /// Something else stood in the right column's place last frame (a file's
+    /// side view, a panel over the whole window).
+    pub right_replaced: bool,
     /// The user turned the column on while squeezed: it shows anyway.
     pub right_forced: Cell<bool>,
     /// How far the panels are scrolled down, in px, when there are more
@@ -115,13 +128,18 @@ impl Default for Panels {
             popped: HashMap::new(),
             browser_closed: None,
             surface: Rc::new(Cell::new((0., 0.))),
+            settled: (0., 0.),
+            side: Cell::new(0.),
             origin: Rc::new(Cell::new((0., 0.))),
             project: None,
             saved_line: None,
             meta: HashMap::new(),
             corners_for: Vec::new(),
             right_squeezed: Cell::new(false),
-            right_drawn: Cell::new(false),
+            right_w: Cell::new(0.),
+            right_open: false,
+            right_anim: None,
+            right_replaced: false,
             right_forced: Cell::new(false),
             scroll_y: Rc::new(Cell::new(0.)),
             reveal: None,
@@ -204,7 +222,7 @@ impl Workspace {
             return None;
         }
         let n = self.panel_keys().len();
-        let (w, h) = self.panels.surface_size();
+        let (w, h) = self.panels.settled;
         // More than fit as conversations: small tiles, as many as fit.
         // The tools keep a column of their own beside the grid.
         if self.dense_shown() {
@@ -913,7 +931,10 @@ impl Workspace {
             let is_focused = !split || focused.as_ref() == Some(&frame.key);
             root = root.child(self.render_panel_frame(frame, is_focused, split, theme, window, cx));
         }
-        if !animating {
+        // Nothing to take hold of on the way: a divider passing under a resting
+        // pointer would light up for a picture.
+        let sliding = self.sidebar_animating(now) || self.right_animating(now);
+        if !animating && !sliding {
             let (_, dividers) = self.target_layout();
             for d in dividers {
                 root = root.child(divider_grip(d, theme, cx));
