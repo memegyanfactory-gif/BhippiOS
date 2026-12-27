@@ -197,8 +197,8 @@ hand" are real clicks and keys in the running app (`BHIPPI_SMOKE_DO`, screen `ri
   Pictures: `docs/qp/chair-before-after.jpg`, `docs/qp/chair-close-before-after.jpg`. One trial of one kind of work:
   other kinds, 6x and 12x on real work and other providers are [unverified].
 - [x] QP21 Screenshots looked at: every state, message box of a chat and shared one under the grid, empty chat, narrow, light and dark, motion off (2026-12-26: 18 pictures; what they showed is mended in `ui-fixes-plan.md` U38)
-- [ ] QP22 Guides: `USER-GUIDE.md`, `README.md`, `token-audit.md`, `chat-plan.md` §3.3a, `mac-plan.md`, `CODEMAP.md`
-- [ ] QP23 fmt, clippy, tests, smoke run
+- [x] QP22 Guides: `USER-GUIDE.md`, `README.md`, `token-audit.md`, `chat-plan.md` §3.3a, `mac-plan.md`, `CODEMAP.md` (all say QP now; code map written again on 2026-12-27)
+- [x] QP23 fmt, clippy, tests, smoke run (2026-12-27, merged with 0.1.43: clippy exit 0, 2,984 tests passed, 0 failed, 54 ignored, smoke exit 0)
 
 ## 7. How to test it all
 
