@@ -1,0 +1,11 @@
+[package]
+name = "bhippi-video"
+description = "The document of a video (video plan §5, §6): layers, clips, comps, commands, history and the text file. No UI, no GPU, no media."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The error shape of every command list, and close names.
+bhippi-geom.workspace = true
