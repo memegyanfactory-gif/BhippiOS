@@ -208,7 +208,7 @@ pub static COMMANDS: &[Command] = &[
         parts::source_relink,
         "source_relink",
         "Sources",
-        "Relinked",
+        "New file",
         Nothing,
         "The same source from another file. All its clips show the new one.",
         [p("source", Takes::Name, "Which one"), p("file", Takes::File, "The new file"),]

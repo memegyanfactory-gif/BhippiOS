@@ -285,6 +285,9 @@ pub fn source_relink(w: &mut Work<'_>, a: &Args) -> Out {
     let Some(i) = w.v.sources.iter().position(|s| s.id == id) else {
         return Err(a.missing("source"));
     };
+    // The name it goes by, before another file gives it another one.
+    let name = w.v.sources[i].label();
+    let same = w.v.sources[i].origin == Origin::File(path.clone());
     {
         let s = Arc::make_mut(&mut w.v.sources[i]);
         s.origin = Origin::File(path.clone());
@@ -304,7 +307,7 @@ pub fn source_relink(w: &mut Work<'_>, a: &Args) -> Out {
             "",
         ));
     }
-    let mut short = 0;
+    let mut fitted: Vec<Id> = Vec::new();
     if let Some(all) = s.frames(w.v.rate) {
         let mut fit = |p: &mut Place| {
             for t in &mut p.tracks {
@@ -312,8 +315,10 @@ pub fn source_relink(w: &mut Work<'_>, a: &Args) -> Out {
                     continue;
                 }
                 for c in &mut Arc::make_mut(t).clips {
-                    if uses(c) {
-                        short += usize::from(Arc::make_mut(c).fit(all));
+                    let mut new = Clip::clone(c);
+                    if uses(c) && new.fit(all) {
+                        fitted.push(new.id.clone());
+                        *c = Arc::new(new);
                     }
                 }
             }
@@ -325,12 +330,16 @@ pub fn source_relink(w: &mut Work<'_>, a: &Args) -> Out {
             }
         }
     }
-    if short > 0 {
-        w.note(format!(
-            "The new file is shorter: {short} clips show an earlier part or got shorter"
-        ));
+    if !fitted.is_empty() {
+        let which = match fitted.len() {
+            1 => "1 clip shows".to_string(),
+            n => format!("{n} clips show"),
+        };
+        w.note(format!("The new file is shorter: {which} an earlier part or got shorter"));
     }
-    Told::say(1, format!("{id} is {path} now"))
+    let text = if same { format!("{path} was read again") } else { format!("{id} is {path} now") };
+    let did = Some(if same { "Read again" } else { "New file" });
+    Ok(Told { did, name: Some(name), ..Told::both(fitted, text)? })
 }
 
 pub fn source_remove(w: &mut Work<'_>, a: &Args) -> Out {

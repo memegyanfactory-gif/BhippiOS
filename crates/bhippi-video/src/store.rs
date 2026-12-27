@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::doc::{Id, Video};
+use crate::doc::{Id, Place, Video};
 use crate::file::{self, LookInto};
 use crate::history::{History, Moved, Step, StepId, Who, hash};
 use crate::json::{self, Json, Node, Wrong, quote};
@@ -51,19 +51,13 @@ pub enum Look {
     Gone,
 }
 
+/// The disk does not do what it should: what it said.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Trouble {
-    Disk(String),
-    /// A mistake in the text, and no history that knows a good version.
-    Text(Wrong),
-}
+pub struct Trouble(pub String);
 
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Trouble::Disk(why) => write!(f, "{why}"),
-            Trouble::Text(wrong) => write!(f, "{wrong}"),
-        }
+        f.write_str(&self.0)
     }
 }
 impl std::error::Error for Trouble {}
@@ -123,6 +117,9 @@ pub struct Store {
     unread: Option<Unread>,
     /// The text of a broken file has to be kept before it is written over.
     aside: bool,
+    /// The text could not be read, and nobody knows an earlier version: the
+    /// video is an empty one until somebody mends it.
+    blank: bool,
     /// What is odd in the text without doing harm.
     pub hints: Vec<Wrong>,
     /// Looks into files that the text says nothing about.
@@ -144,7 +141,9 @@ pub fn history_path(video: &Path) -> PathBuf {
     video.with_file_name(format!("{}.history.jsonl", stem(video)))
 }
 
-fn stem(video: &Path) -> String {
+/// What a video is called whose text cannot say it: `trailer` for
+/// `trailer.video.json`.
+pub fn stem(video: &Path) -> String {
     let name = video.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let cut = name.len().saturating_sub(crate::SUFFIX.len());
     match name.get(cut..) {
@@ -550,6 +549,7 @@ impl Store {
             busy: false,
             unread: None,
             aside: false,
+            blank: false,
             hints: Vec::new(),
             into: None,
         }
@@ -572,7 +572,8 @@ impl Store {
         into: Option<Arc<LookInto>>,
         time: i64,
     ) -> Result<(Self, Look), Trouble> {
-        let disk = |e: io::Error| Trouble::Disk(format!("{}: {e}", path.display()));
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let disk = |e: io::Error| Trouble(format!("{name} cannot be read. {e}"));
         let there = read_file(path).map_err(disk)?;
         let old = match fs::read(history_path(path)) {
             Ok(b) => Some(b),
@@ -593,8 +594,18 @@ impl Store {
         }
         // No history, or one that does not hold together: it begins now.
         let r = match read {
-            None => return Err(Trouble::Disk(format!("{} is not there.", path.display()))),
-            Some(Err(wrong)) => return Err(Trouble::Text(wrong)),
+            None => return Err(Trouble(format!("{name} is not there any more."))),
+            Some(Err(why)) => {
+                let empty = Video::new(&stem(path), [1920, 1080], Rate::USUAL);
+                let mut store = Self::of(path, History::new(empty, time));
+                store.lines.aside = old.is_some();
+                if let Some((text, stamp)) = there {
+                    store.holds = Some(store.holding(0, hash(&text), stamp));
+                    store.unread = Some(Unread { text: text.into(), from: 0, why: why.clone() });
+                }
+                (store.aside, store.blank, store.into) = (true, true, into);
+                return Ok((store, Look::Broken(why)));
+            }
             Some(Ok(r)) => r,
         };
         let mut store = Self::of(path, History::new(r.video, time));
@@ -692,6 +703,10 @@ impl Store {
 
     /// Is everything on the disk?
     pub fn is_saved(&self) -> bool {
+        // Nothing is written over a text that nobody has mended yet.
+        if self.unread.is_some() && self.is_blank() {
+            return !self.busy;
+        }
         let said = || self.holds.as_ref().map(|h| (h.step, h.hash)) == self.lines.saved;
         !self.busy
             && self.lines.len.is_some()
@@ -741,6 +756,23 @@ impl Store {
         })
     }
 
+    /// Its text cannot be read, there is no version from before, and nobody
+    /// has done anything yet.
+    pub fn is_blank(&self) -> bool {
+        self.blank && self.history.steps().nth(1).is_none()
+    }
+
+    /// The first version of a [blank](Self::is_blank) video that can be read:
+    /// it begins with it.
+    pub fn begin(&mut self, video: Video, time: i64) -> Moved {
+        let all = |p: &Place| p.clips().map(|(_, c)| c.id.clone()).collect::<Vec<_>>();
+        let clips = video.places().flat_map(|(_, p)| all(p)).collect();
+        self.history = History::new(video, time);
+        self.lines = Lines { len: None, head: None, saved: None, aside: self.lines.aside };
+        self.blank = false;
+        Moved { label: "Start".into(), steps: Vec::new(), clips }
+    }
+
     /// The next job writes the file, also when nothing has changed: it is
     /// gone, or its text is of no use. That one is kept beside it.
     pub fn write_again(&mut self) {
@@ -776,7 +808,7 @@ impl Store {
             self.unread = None;
         }
         (self.lines, self.holds, self.aside) = (w.lines, w.holds, w.aside);
-        w.error.map_or(Ok(()), |e| Err(Trouble::Disk(e)))
+        w.error.map_or(Ok(()), |e| Err(Trouble(e)))
     }
 
     /// Writes all there is, here and now.
@@ -883,6 +915,13 @@ impl Store {
         };
         self.unread = None;
         self.aside = false;
+        if self.is_blank() {
+            let moved = self.begin(video, time);
+            let holds = self.holding(0, hash, stamp);
+            // What was found out belongs into the file.
+            self.holds = Some(Holds { video: holds.video.filter(|_| !looked), ..holds });
+            return Look::Changed(moved);
+        }
         let theirs = video.clone();
         match self.history.outside(base, video, time) {
             Err(e) => {
@@ -1213,10 +1252,60 @@ mod tests {
         swap(&dir.film(), "\"text\": DUSK", "\"text\": \"DAWN\"");
         assert!(matches!(again.look(9), Look::Changed(_)));
         assert_eq!(again.wrong(), None);
-        // Without a history there is nothing to go back to.
-        fs::write(dir.0.join("other.video.json"), "{ \"clips\": [ }").unwrap();
-        let e = Store::open(&dir.0.join("other.video.json"), 9).unwrap_err();
-        assert!(matches!(e, Trouble::Text(_)), "{e}");
+    }
+
+    /// Nobody knows a good version of it: it is empty, and nothing is
+    /// written, until somebody has mended the text.
+    #[test]
+    fn a_mistake_in_a_text_that_nobody_knows() {
+        let dir = Folder::new();
+        let good = {
+            let mut s = new(&dir);
+            run(&mut s, &Who::you(), "title_add \"DUSK\" at=0 id=t");
+            s.save(6).unwrap();
+            fs::read_to_string(dir.film()).unwrap()
+        };
+        let [film, past] = [dir.0.join("other.video.json"), dir.0.join("other.history.jsonl")];
+        let bad = good.replace("\"text\": \"DUSK\"", "\"text\": DUSK");
+        let begin = || {
+            fs::write(&film, &bad).unwrap();
+            let _ = fs::remove_file(&past);
+            let (mut s, look) = Store::open(&film, 9).unwrap();
+            assert!(matches!(look, Look::Broken(_)) && s.is_blank() && s.is_saved());
+            assert_eq!((&*s.video().name, &*s.unread().unwrap().text), ("other", &*bad));
+            s.save(9).unwrap();
+            assert!(!past.exists() && fs::read_to_string(&film).unwrap() == bad, "left alone");
+            s
+        };
+
+        // Mended in the file: it begins with that.
+        let mut s = begin();
+        fs::write(&film, &good).unwrap();
+        let Look::Changed(m) = s.look(10) else { panic!() };
+        let all =
+            |s: &Store| -> Vec<Id> { s.video().main.clips().map(|(_, c)| c.id.clone()).collect() };
+        assert!(m.clips == all(&s) && m.clips.contains(&"t".into()));
+        assert!(s.wrong().is_none() && !s.is_blank());
+        assert_eq!(s.history().steps().count(), 1, "there is nothing to go back to");
+        s.save(11).unwrap();
+        assert_eq!(Store::open(&film, 12).unwrap().1, Look::Same);
+
+        // Mended here.
+        let mut s = begin();
+        let text = s.unread().unwrap().text.clone();
+        assert_eq!(s.begin(file::read(&good).unwrap().video, 10).clips, all(&s));
+        s.mended(&text);
+        s.save(11).unwrap();
+        assert_eq!(fs::read_to_string(&film).unwrap(), file::write(s.video()));
+        assert!(!dir.0.join("other.broken.json").exists(), "it was mended, not given up");
+        assert_eq!(Store::open(&film, 12).unwrap().1, Look::Same);
+
+        // Something new is done instead: the text is kept beside it.
+        let mut s = begin();
+        run(&mut s, &Who::you(), "title_add \"NEW\" at=0");
+        s.save(11).unwrap();
+        assert!(fs::read_to_string(&film).unwrap().contains("NEW"));
+        assert_eq!(fs::read_to_string(dir.0.join("other.broken.json")).unwrap(), bad);
     }
 
     #[test]

@@ -893,10 +893,14 @@ fn files_become_sources() {
     let e = no(&w, "clip_add source=media/nothing.mp4");
     assert_eq!(e.code, "no_file");
     // A shorter file: its clips are put right.
-    let x =
-        go(&go(&v, "clip_add source=lake id=l").video, "source_relink lake file=media/short.mp4")
-            .video;
-    assert_eq!(clip(&x, "l").length, 600);
+    let d =
+        go(&go(&v, "clip_add source=lake id=l").video, "source_relink lake file=media/short.mp4");
+    assert_eq!(clip(&d.video, "l").length, 600);
+    assert_eq!((&*d.label, &d.said[0].clips[..]), ("New file: lake", &["l".into()][..]));
+    // The same file, which may be another one by now.
+    let d = go(&d.video, "source_relink lake file=media/short.mp4");
+    assert!(!d.changed);
+    assert_eq!((&*d.label, d.said[0].clips.len()), ("Read again: short", 0));
 }
 
 #[test]
