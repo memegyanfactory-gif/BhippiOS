@@ -7,17 +7,26 @@
 //! nothing but sound need no size. What comes before a file counts for it and
 //! for all that follow: `chip=no`, `quality=small|good|best`, `kbit=9000`,
 //! `under=25` (MB), `fps=60`, `part=0-300` (pictures), `loud=-14`,
-//! `subtitles=picture|beside|none`, `threads=4`, `cache=<folder>`.
+//! `subtitles=picture|beside|none`, `cache=<folder>`.
+//!
+//! A second process does it, as in the app. `threads=4` lets this one do it,
+//! with so many threads for the pictures.
 
-use std::io::IsTerminal;
+use std::io::{BufWriter, IsTerminal, stdin, stdout};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
-use bhippi_film::export::{self, File, Format, Gate, Order, Quality, Step, Subtitles, Tell};
+use bhippi_film::export::{
+    self, Ended, Exports, File, Format, Gate, Now, Order, Quality, State, Step, Subtitles,
+};
+use bhippi_film::host::Program;
 use bhippi_video::commands::{World, run};
 use bhippi_video::doc::{Facts, Video};
 use bhippi_video::time::Rate;
+
+/// What the second process is started with.
+const PROCESS: &str = "--video-export";
 
 struct Here(PathBuf);
 
@@ -52,7 +61,7 @@ fn video(path: &Path) -> Result<(Arc<Video>, PathBuf), String> {
 struct Words {
     file: File,
     chip: bool,
-    threads: usize,
+    threads: Option<usize>,
     cache: Option<PathBuf>,
     files: Vec<File>,
 }
@@ -63,7 +72,7 @@ impl Words {
         if let Some((key, value)) = word.split_once('=') {
             match key {
                 "chip" => self.chip = value != "no",
-                "threads" => self.threads = value.parse().ok()?,
+                "threads" => self.threads = Some(value.parse().ok()?),
                 "cache" => self.cache = Some(value.into()),
                 "kbit" => f.quality = Quality::Rate(value.parse().ok()?),
                 "under" => f.quality = Quality::Under(value.parse().ok()?),
@@ -108,8 +117,44 @@ impl Words {
     }
 }
 
+/// How far it is, where somebody looks.
+fn show(n: &Now, begun: Instant) {
+    if std::io::stderr().is_terminal() {
+        let left = n.left.map_or(String::new(), |l| format!(", {l:.1} s left"));
+        let (part, took) = (n.part * 100.0, begun.elapsed().as_secs_f64());
+        eprint!("\r{part:5.1} %  picture {} of {}  {took:.1} s{left}      ", n.picture, n.pictures);
+    }
+}
+
+/// By a second process of this program.
+fn by_another(order: Order, begun: Instant) -> Result<Vec<Option<Ended>>, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let args = vec![PROCESS.into()];
+    let program = Program { exe, args, env: Vec::new(), limit: None, quiet: false };
+    let (to, from) = mpsc::channel();
+    let to = Mutex::new(to);
+    let exports = Exports::new(program, move |e| {
+        let _ = to.lock().map(|to| to.send(e.clone()));
+    });
+    exports.start(order);
+    for e in from {
+        match e.state {
+            State::Working(now) => show(&now, begun),
+            State::Failed(t) if e.files.iter().all(Option::is_none) => {
+                return Err(format!("{} {} {}", t.code, t.message, t.fix));
+            }
+            state if state.over() => return Ok(e.files),
+            _ => {}
+        }
+    }
+    Err("Nothing more was heard.".into())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == PROCESS) {
+        return export::serve(stdin().lock(), BufWriter::new(stdout()));
+    }
     let [from, out, words @ ..] = &args[..] else {
         return println!("export <commands file or .video.json> <out folder> <WxH[:format]>...");
     };
@@ -120,7 +165,7 @@ fn main() {
     let mut all = Words {
         file: File::new("", [16, 16], Format::H264),
         chip: true,
-        threads: export::threads(),
+        threads: None,
         cache: None,
         files: Vec::new(),
     };
@@ -133,24 +178,31 @@ fn main() {
     let mut order = Order::new(&video, &base, &cache, all.files);
     order.chip = all.chip;
     let guess: Vec<u64> = order.files.iter().map(|f| export::weigh(f, &video)).collect();
+    let files: Vec<PathBuf> = order.files.iter().map(|f| f.to.clone()).collect();
     let begun = Instant::now();
-    let seen = std::io::stderr().is_terminal();
-    let tell: Tell = Arc::new(move |step| {
-        let Step::Now(n) = step else { return };
-        if !seen {
-            return;
+    let ended = match all.threads {
+        None => by_another(order, begun),
+        Some(threads) => {
+            let tell = move |step| {
+                if let Step::Now(now) = step {
+                    show(&now, begun);
+                }
+            };
+            let ended = export::make(&order, &Gate::default(), threads, &(Arc::new(tell) as _));
+            Ok(ended.into_iter().map(Some).collect())
         }
-        let left = n.left.map_or(String::new(), |l| format!(", {l:.1} s left"));
-        let (part, took) = (n.part * 100.0, begun.elapsed().as_secs_f64());
-        eprint!("\r{part:5.1} %  picture {} of {}  {took:.1} s{left}      ", n.picture, n.pictures);
-    });
-    let ended = export::make(&order, &Gate::default(), all.threads, &tell);
+    };
     eprintln!();
     let took = begun.elapsed().as_secs_f64();
-    for ((end, file), guess) in ended.iter().zip(&order.files).zip(guess) {
+    let ended = match ended {
+        Ok(ended) => ended,
+        Err(e) => return println!("{e}"),
+    };
+    for ((end, file), guess) in ended.iter().zip(files).zip(guess) {
         let mb = |n: u64| n as f64 / 1e6;
         match end {
-            Ok(d) => println!(
+            None => println!("{}: never begun", file.display()),
+            Some(Ok(d)) => println!(
                 "{}: {:.2} s, {} pictures, {:.2} MB (guessed {:.2}), by {}{}, {} of {} pieces from before{}",
                 d.path.display(),
                 d.seconds,
@@ -163,7 +215,7 @@ fn main() {
                 d.kept[1],
                 if d.srt.is_some() { ", subtitles beside it" } else { "" }
             ),
-            Err(e) => println!("{}: {} {} {}", file.to.display(), e.code, e.message, e.fix),
+            Some(Err(e)) => println!("{}: {} {} {}", file.display(), e.code, e.message, e.fix),
         }
     }
     println!("{took:.2} s");
