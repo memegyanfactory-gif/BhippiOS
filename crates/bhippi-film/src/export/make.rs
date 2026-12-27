@@ -163,7 +163,12 @@ impl Run<'_> {
         })?;
         let sound = self.packets(&Sound::of(job), &|_| {})?;
         let file = join(Some(&film), sound.as_deref(), job.most(), &self.pieces, &job.path)?;
-        let wanted = wanted(job, film.some(BETWEEN), sound.is_some());
+        let mut some = film.some(BETWEEN);
+        let before = film.was_right(&self.pieces);
+        if before {
+            some.truncate(1);
+        }
+        let wanted = wanted(job, some, sound.is_some());
         // A disk takes its time: meanwhile it is looked at.
         let (safe, right) = std::thread::scope(|s| {
             let safe = s.spawn(|| file.safe(&job.path));
@@ -177,6 +182,9 @@ impl Run<'_> {
             // nothing better to come, unless they were old ones.
             film.forget(&self.pieces);
             return Err(if kept > 0 { Stop::Again } else { Stop::Refused(e.message) });
+        }
+        if !before {
+            film.is_right(&self.pieces);
         }
         let kept = [kept, film.heads.len()].map(|n| n as u32);
         Ok(Made { bytes: file.bytes, by: film.way.by, chip: film.way.chip, kept })

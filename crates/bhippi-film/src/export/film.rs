@@ -152,6 +152,23 @@ impl Film {
     /// Its pieces are of no use.
     pub fn forget(&self, all: &Pieces) {
         self.keys.iter().for_each(|k| all.remove(*k));
+        all.remove(self.stream());
+    }
+
+    /// A number for all of its pictures, just as they are packed.
+    fn stream(&self) -> Key {
+        let sums: Vec<_> = self.heads.iter().map(|h| h.as_ref().map(|h| h.sum)).collect();
+        Key::of(&("right", &self.keys, sums))
+    }
+
+    /// These very pictures were in a finished film before, and right.
+    pub fn was_right(&self, all: &Pieces) -> bool {
+        all.about(self.stream()).unwrap_or(false)
+    }
+
+    pub fn is_right(&self, all: &Pieces) {
+        // Without this the next one is looked at a little longer.
+        let _ = all.put(self.stream(), &true, &[]);
     }
 
     /// Pictures to look at again in the finished file: the first, the last,
