@@ -1,4 +1,4 @@
-# gpui 0.2.2, with four faults mended
+# gpui 0.2.2, with four faults mended and two things added
 
 A copy of [gpui 0.2.2](https://crates.io/crates/gpui/0.2.2) (Zed Industries,
 Apache-2.0, see `LICENSE-APACHE`), without its examples and tests. The root
@@ -19,5 +19,13 @@ What differs, each marked `Bhippi:` in the source:
   (the QP button; QP plan QP28).
 - `src/window.rs`, `src/app.rs`, `src/elements/div.rs`: a tooltip lay over the
   button it explains. It now stands under or above anything up to 48 px high.
+
+And what is new:
+
+- `src/window.rs`: `paint_image_part` paints only a part of an image. The
+  timeline's film strips need it: a clip shows as much of a picture as fits,
+  with round corners (video plan VE2.8).
+- `src/window.rs`: `with_element_opacity` can be called from outside: hidden
+  layers of the timeline are painted faintly, pictures included.
 
 With a new gpui: check whether it has these, copy it here, mend what is left.

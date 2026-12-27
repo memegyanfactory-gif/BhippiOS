@@ -2469,7 +2469,9 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// Everything painted in the closure is seen only so much, from 0 to 1.
+    // Bhippi: public, for the timeline's layers that are hidden.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -3173,6 +3175,32 @@ impl Window {
         frame_index: usize,
         grayscale: bool,
     ) -> Result<()> {
+        self.paint_image_with(bounds, corner_radii, data, frame_index, grayscale, None)
+    }
+
+    /// Bhippi: paint a part of an image into the scene for the next frame at the current z-index: `part` is
+    /// the area of its first frame that is shown, in its own pixels. It fills `bounds`.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_image_part(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        part: Bounds<DevicePixels>,
+    ) -> Result<()> {
+        self.paint_image_with(bounds, corner_radii, data, 0, false, Some(part))
+    }
+
+    fn paint_image_with(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        grayscale: bool,
+        part: Option<Bounds<DevicePixels>>,
+    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
@@ -3182,7 +3210,7 @@ impl Window {
             frame_index,
         };
 
-        let tile = self
+        let mut tile = self
             .sprite_atlas
             .get_or_insert_with(&params.into(), &mut || {
                 Ok(Some((
@@ -3194,6 +3222,23 @@ impl Window {
                 )))
             })?
             .expect("Callback above only returns Some");
+        if let Some(part) = part {
+            // Never outside of the image: other images lie beside it.
+            let whole = tile.bounds;
+            let within = |at: i32, most: DevicePixels| DevicePixels(at.clamp(0, most.0));
+            let from = point(
+                within(part.origin.x.0, whole.size.width),
+                within(part.origin.y.0, whole.size.height),
+            );
+            let to = point(
+                within(part.origin.x.0 + part.size.width.0, whole.size.width),
+                within(part.origin.y.0 + part.size.height.0, whole.size.height),
+            );
+            if to.x <= from.x || to.y <= from.y {
+                return Ok(());
+            }
+            tile.bounds = Bounds::from_corners(whole.origin + from, whole.origin + to);
+        }
         let content_mask = self.content_mask().scale(scale_factor);
         let corner_radii = corner_radii.scale(scale_factor);
         let opacity = self.element_opacity();
