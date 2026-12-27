@@ -9,6 +9,9 @@ use super::{File, Format, Quality};
 const PIXEL: [f64; 3] = [0.05, 0.095, 0.19];
 /// Sound, in bits a second: the steps Windows' encoder knows.
 const SOUND: [u32; 4] = [96_000, 128_000, 160_000, 192_000];
+/// Bytes for one pixel of a GIF: small, good, best. Measured with the shots of
+/// a trailer; still ones need half of it, noise three times as much.
+const GIF: [f64; 3] = [0.14, 0.2, 0.28];
 /// Boxes and lists of a file, for each second.
 const AROUND: f64 = 1_100.0;
 /// A megabyte as shops and websites count it.
@@ -78,7 +81,7 @@ impl Bits {
 }
 
 /// About how many bytes a file will have. Right within a factor of two for
-/// most films; a still picture stays far below it.
+/// most films; a still picture stays far below it, and noise far above.
 pub fn weigh(file: &File, video: &Video) -> u64 {
     let [from, to] = file.part.unwrap_or([0, video.main.end()]);
     let seconds = video.rate.seconds((to - from).max(0));
@@ -88,19 +91,21 @@ pub fn weigh(file: &File, video: &Video) -> u64 {
     let pixels = w * h * pictures;
     let bits = Bits::of(file, rate, seconds);
     let sound = |bits: f64| if file.format.has_sound() { seconds * bits / 8.0 } else { 0.0 };
+    // The larger a picture, the less there is in each of its pixels.
+    let detail = (1920.0 * 1080.0 / (w * h).max(1.0)).powf(0.3).clamp(0.5, 3.0);
     let all = match file.format {
         Format::H264 | Format::Hevc | Format::Av1 | Format::Webm => {
             sound(f64::from(bits.picture) + f64::from(bits.sound) + AROUND)
         }
-        Format::Gif => 1_000.0 + pixels * 0.36,
-        Format::Png => pixels * 1.4,
+        Format::Gif => 1_000.0 + pixels * GIF[step(file.quality)],
+        Format::Png => pixels * 0.55 * detail,
         Format::Wav => 68.0 + sound(48_000.0 * 48.0),
         Format::Wav16 => 44.0 + sound(48_000.0 * 32.0),
         Format::M4a | Format::Mp3 => sound(f64::from(bits.sound) + AROUND),
         Format::Flac => sound(48_000.0 * 48.0) * 0.6,
-        // 220 million bits a second for Full HD at 30.
-        Format::ProRes => pixels * 3.54 / 8.0 + sound(48_000.0 * 48.0),
-        Format::Lossless => pixels * 0.9 + sound(48_000.0 * 48.0) * 0.6,
+        // 220 million bits a second for Full HD at 30 is the most.
+        Format::ProRes => pixels * 3.0 / 8.0 + sound(48_000.0 * 48.0),
+        Format::Lossless => pixels * 0.35 * detail + sound(48_000.0 * 48.0) * 0.6,
     };
     let all = match file.quality {
         Quality::Under(mb) if file.format != Format::Png => all.min(mb * MB),

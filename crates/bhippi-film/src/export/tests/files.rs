@@ -253,40 +253,59 @@ fn busy(here: &Folder) {
     }
     let large = image::imageops::resize(&small, 1280, 720, image::imageops::FilterType::Triangle);
     large.save(here.at("busy.png")).unwrap();
+    // As calm as most shots: a sky that gets darker, and a little of that.
+    let calm = |x: u32, y: u32| {
+        let sky = [150 - y / 8, 120 - y / 12, 90 + y / 16];
+        let p = large.get_pixel(x, y).0;
+        image::Rgb([0, 1, 2].map(|i| (sky[i] + x / 40 + u32::from(p[i]) / 7) as u8))
+    };
+    image::RgbImage::from_fn(1280, 720, calm).save(here.at("calm.png")).unwrap();
 }
 
 #[test]
 fn it_weighs_about_what_was_said_before() {
     let here = Folder::new("weight", &["numbers.mp4"]);
     busy(&here);
-    let v = here.video(
-        [1280, 720],
-        "source_add file=busy.png id=b\nsource_add file=numbers.mp4 id=n
-clip_add source=b at=0 length=90f scale=[1, 1.3] x=[0, 0.1] id=a
-clip_add source=n at=0 length=60f track=voice",
-    );
-    let mut files = Vec::new();
-    for (quality, format, size) in [
+    let video = |picture: &str| {
+        let clips = "clip_add source=b at=0 length=90f scale=[1, 1.3] x=[0, 0.1] id=a
+clip_add source=n at=0 length=60f track=voice";
+        let sources = format!("source_add file={picture} id=b\nsource_add file=numbers.mp4 id=n");
+        here.video([1280, 720], &format!("{sources}\n{clips}"))
+    };
+    let weighs = |v: &Arc<Video>, all: &[(Quality, Format, [u32; 2])]| {
+        let file = |(quality, format, size): &(Quality, Format, [u32; 2])| {
+            let mut f = File::new(here.at("out/x"), *size, *format);
+            f.quality = *quality;
+            f
+        };
+        let files: Vec<File> = all.iter().map(file).collect();
+        let is = here.export(v, files.clone()).into_iter().map(|e| done(e).bytes);
+        for (file, is) in files.iter().zip(is.collect::<Vec<_>>()) {
+            let (said, name) = (weigh(file, v), (file.format, file.quality));
+            let part = is as f64 / said as f64;
+            println!("{name:?}: {is} of {said}, {part:.2}");
+            assert!((0.5..2.0).contains(&part), "{name:?}: {part:.2}");
+        }
+    };
+    // An encoder takes what it may have when there is enough to be seen.
+    let some = [
         (Quality::Small, Format::H264, [640, 360]),
         (Quality::Good, Format::H264, [640, 360]),
         (Quality::Best, Format::H264, [640, 360]),
         (Quality::Rate(1_500), Format::H264, [1280, 720]),
-        (Quality::Good, Format::Gif, [480, 270]),
-        (Quality::Good, Format::Png, [640, 360]),
         (Quality::Good, Format::Wav, [640, 360]),
         (Quality::Good, Format::M4a, [640, 360]),
-    ] {
-        let mut f = File::new(here.at("out/x"), size, format);
-        f.quality = quality;
-        files.push(f);
-    }
-    let said: Vec<u64> = files.iter().map(|f| weigh(f, &v)).collect();
-    let is: Vec<u64> = here.export(&v, files.clone()).into_iter().map(|e| done(e).bytes).collect();
-    for ((file, said), is) in files.iter().zip(said).zip(is) {
-        let part = is as f64 / said as f64;
-        println!("{:?} {:?}: {is} of {said}, {part:.2}", file.format, file.quality);
-        assert!((0.5..2.0).contains(&part), "{:?} {:?}: {part:.2}", file.format, file.quality);
-    }
+    ];
+    weighs(&video("busy.png"), &some);
+    // These grow with what is seen.
+    let some = [
+        (Quality::Small, Format::Gif, [480, 270]),
+        (Quality::Good, Format::Gif, [480, 270]),
+        (Quality::Best, Format::Gif, [480, 270]),
+        (Quality::Good, Format::Png, [640, 360]),
+        (Quality::Good, Format::Png, [1280, 720]),
+    ];
+    weighs(&video("calm.png"), &some);
 }
 
 #[test]

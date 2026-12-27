@@ -7,7 +7,7 @@
 //! nothing but sound need no size. What comes before a file counts for it and
 //! for all that follow: `chip=no`, `quality=small|good|best`, `kbit=9000`,
 //! `under=25` (MB), `fps=60`, `part=0-300` (pictures), `loud=-14`,
-//! `subtitles=picture|beside|none`, `threads=12`, `cache=<folder>`.
+//! `subtitles=picture|beside|none`, `threads=4`, `cache=<folder>`.
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -117,11 +117,10 @@ fn main() {
         Ok(found) => found,
         Err(e) => return println!("{e}"),
     };
-    let cores = std::thread::available_parallelism().map_or(4, usize::from);
     let mut all = Words {
         file: File::new("", [16, 16], Format::H264),
         chip: true,
-        threads: (cores * 2 / 3).clamp(1, 12),
+        threads: export::threads(),
         cache: None,
         files: Vec::new(),
     };

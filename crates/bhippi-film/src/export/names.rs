@@ -44,17 +44,28 @@ fn shape(size: [u32; 2]) -> String {
     known.unwrap_or_else(|| format!("{}x{}", size[0], size[1]))
 }
 
-/// `trailer.mp4`, then `trailer 2.mp4`.
-fn numbered(to: &Path, n: u32) -> PathBuf {
+/// `trailer.mp4`, then `trailer 2.mp4`. What follows a dot in the name of a
+/// folder is no ending.
+fn numbered(to: &Path, n: u32, folder: bool) -> PathBuf {
     if n < 2 {
         return to.into();
     }
-    let mut name = to.file_stem().unwrap_or_default().to_os_string();
+    let (name, ending) =
+        if folder { (to.file_name(), None) } else { (to.file_stem(), to.extension()) };
+    let mut name = name.unwrap_or_default().to_os_string();
     name.push(format!(" {n}"));
-    if let Some(ending) = to.extension() {
+    if let Some(ending) = ending {
         name.push(".");
         name.push(ending);
     }
+    to.with_file_name(name)
+}
+
+/// Where the subtitles of a file lie.
+fn beside(to: &Path, folder: bool) -> PathBuf {
+    let name = if folder { to.file_name() } else { to.file_stem() };
+    let mut name = name.unwrap_or_default().to_os_string();
+    name.push(".srt");
     to.with_file_name(name)
 }
 
@@ -140,31 +151,31 @@ impl Part {
     }
 
     /// All of it is there: it gets its name, or the next one that is free.
-    /// `beside` are the endings of files that will lie beside it and have to
-    /// be free too.
-    pub fn finish(mut self, beside: &[&str]) -> io::Result<PathBuf> {
+    /// `words` are subtitles that will lie beside it, with the same name.
+    pub fn finish(mut self, words: Option<&str>) -> io::Result<(PathBuf, Option<PathBuf>)> {
         for n in 1..MOST {
-            let to = numbered(&self.to, n);
-            if beside.iter().any(|b| to.with_extension(b).exists()) {
+            let to = numbered(&self.to, n, self.folder);
+            let srt = words.map(|_| beside(&to, self.folder));
+            // A folder never takes the place of another one, and of a file
+            // whoever makes the name first has it.
+            let mut mine = Mine(Vec::new());
+            let file = (!self.folder).then_some(&to);
+            let taken = self.folder && to.exists();
+            if taken || !mine.take(file.into_iter().chain(&srt))? {
                 continue;
             }
-            // A folder never takes the place of another one.
-            if self.folder {
-                if to.exists() {
-                    continue;
-                }
-                fs::rename(&self.path, &to)?;
-                self.finished = true;
-                return Ok(to);
+            for (srt, words) in srt.iter().zip(words) {
+                fs::write(srt, words)?;
             }
-            // Whoever makes the name first has it.
-            if reserve(&to)? {
-                if let Err(e) = fs::rename(&self.path, &to) {
-                    let _ = fs::remove_file(&to);
-                    return Err(e);
+            match fs::rename(&self.path, &to) {
+                Ok(()) => {
+                    mine.0.clear();
+                    self.finished = true;
+                    return Ok((to, srt));
                 }
-                self.finished = true;
-                return Ok(to);
+                // Another one was made in this very moment.
+                Err(_) if self.folder && to.exists() => {}
+                Err(e) => return Err(e),
             }
         }
         Err(ErrorKind::AlreadyExists.into())
@@ -178,6 +189,28 @@ impl Drop for Part {
         }
         let _ =
             if self.folder { fs::remove_dir_all(&self.path) } else { fs::remove_file(&self.path) };
+    }
+}
+
+/// Names nobody else can have any more: empty files. They go with this.
+struct Mine(Vec<PathBuf>);
+
+impl Mine {
+    /// False: one of them is somebody else's.
+    fn take<'a>(&mut self, all: impl Iterator<Item = &'a PathBuf>) -> io::Result<bool> {
+        for path in all {
+            if !reserve(path)? {
+                return Ok(false);
+            }
+            self.0.push(path.clone());
+        }
+        Ok(true)
+    }
+}
+
+impl Drop for Mine {
+    fn drop(&mut self) {
+        self.0.iter().for_each(|path| drop(fs::remove_file(path)));
     }
 }
 
@@ -217,18 +250,59 @@ mod tests {
         let to = all.join("trailer 16x9.mp4");
         fs::write(&to, "mine").unwrap();
         fs::write(all.join("trailer 16x9 3.srt"), "words").unwrap();
-        let make = |what: &str, beside: &[&str]| {
+        let make = |what: &str, words: Option<&str>| {
             let part = Part::new(&to, false).unwrap();
             fs::write(&part.path, what).unwrap();
-            part.finish(beside).unwrap()
+            part.finish(words).unwrap()
         };
-        assert_eq!(make("two", &[]), all.join("trailer 16x9 2.mp4"));
+        assert_eq!(make("two", None), (all.join("trailer 16x9 2.mp4"), None));
         // Its subtitles would write over others there.
-        assert_eq!(make("four", &["srt"]), all.join("trailer 16x9 4.mp4"));
-        assert_eq!(make("three", &[]), all.join("trailer 16x9 3.mp4"));
-        assert_eq!(fs::read_to_string(&to).unwrap(), "mine");
-        assert_eq!(fs::read_to_string(all.join("trailer 16x9 4.mp4")).unwrap(), "four");
-        assert_eq!(names(&all).len(), 5, "no part is left: {:?}", names(&all));
+        let (four, srt) = make("four", Some("said"));
+        assert_eq!(four, all.join("trailer 16x9 4.mp4"));
+        assert_eq!(srt, Some(all.join("trailer 16x9 4.srt")));
+        assert_eq!(make("three", None).0, all.join("trailer 16x9 3.mp4"));
+        let read = |p: &Path| fs::read_to_string(p).unwrap();
+        assert_eq!((read(&to), read(&four), read(&srt.unwrap())), three("mine", "four", "said"));
+        assert_eq!(read(&all.join("trailer 16x9 3.srt")), "words");
+        assert_eq!(names(&all).len(), 6, "no part is left: {:?}", names(&all));
+        fs::remove_dir_all(all).unwrap();
+    }
+
+    fn three(a: &str, b: &str, c: &str) -> (String, String, String) {
+        (a.into(), b.into(), c.into())
+    }
+
+    #[test]
+    fn many_that_end_at_once_have_names_of_their_own() {
+        let all = folder("many");
+        for (round, folder) in [true, false].into_iter().cycle().take(20).enumerate() {
+            let to = all.join(format!("{round}/v1.2"));
+            let parts: Vec<Part> = (0..8).map(|_| Part::new(&to, folder).unwrap()).collect();
+            let begin = std::sync::Barrier::new(parts.len());
+            let run = |(i, part): (usize, Part)| {
+                let file = if folder { part.path.join("1.png") } else { part.path.clone() };
+                fs::write(file, i.to_string()).unwrap();
+                begin.wait();
+                let words = i.to_string();
+                let (to, srt) = part.finish((i % 2 == 0).then_some(&*words)).unwrap();
+                let file = if folder { to.join("1.png") } else { to.clone() };
+                for path in std::iter::once(file).chain(srt) {
+                    assert_eq!(fs::read_to_string(&path).unwrap(), words, "{path:?}");
+                }
+                to
+            };
+            let ended: Vec<PathBuf> = std::thread::scope(|s| {
+                let run = &run;
+                let all = parts.into_iter().enumerate().map(|p| s.spawn(move || run(p)));
+                all.collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let there = names(to.parent().unwrap());
+            assert_eq!(there.len(), 8 + 4, "{there:?}");
+            assert!(ended.contains(&to), "{ended:?}");
+            // What comes after the dot is an ending or belongs to the name.
+            let second = if folder { "v1.2 2" } else { "v1 2.2" };
+            assert!(there.iter().any(|n| n == second), "{there:?}");
+        }
         fs::remove_dir_all(all).unwrap();
     }
 
@@ -241,9 +315,9 @@ mod tests {
         fs::write(a.path.join("1.png"), "1").unwrap();
         fs::write(b.path.join("1.png"), "2").unwrap();
         drop(a);
-        assert_eq!(b.finish(&[]).unwrap(), to);
+        assert_eq!(b.finish(None).unwrap().0, to);
         let c = Part::new(&to, true).unwrap();
-        assert_eq!(c.finish(&[]).unwrap(), all.join("new/pictures 2"));
+        assert_eq!(c.finish(None).unwrap().0, all.join("new/pictures 2"));
         assert_eq!(names(&all.join("new")), ["pictures", "pictures 2"]);
         fs::remove_dir_all(all).unwrap();
     }
@@ -281,7 +355,7 @@ mod tests {
         let all = folder("folder");
         fs::create_dir(all.join("a.mp4")).unwrap();
         let part = Part::new(&all.join("a.mp4"), false).unwrap();
-        assert_eq!(part.finish(&[]).unwrap(), all.join("a 2.mp4"));
+        assert_eq!(part.finish(None).unwrap().0, all.join("a 2.mp4"));
         fs::remove_dir_all(all).unwrap();
     }
 

@@ -1,8 +1,8 @@
-//! Where pictures are drawn: by several threads, a few ahead of those who
-//! pack them, and handed out strictly one after the other. Files that show
-//! the same moments go side by side, so a source is read once for all of
-//! them, and two that look the same are drawn once. What will be drawn next
-//! is read by others in the meantime.
+//! Where pictures are drawn: one after the other, each of them by several
+//! threads together, a few ahead of those who pack them. Files that show the
+//! same moments go side by side, so a source is read once for all of them,
+//! and two that look the same are drawn once. What will be drawn next is read
+//! by others in the meantime.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;

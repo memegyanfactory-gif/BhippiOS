@@ -80,10 +80,11 @@ pub enum Step {
 /// Who hears it.
 pub type Tell = Arc<dyn Fn(Step) + Send + Sync>;
 
-/// So many threads draw when nobody says anything else.
+/// So many threads draw a picture together when nobody says anything else.
+/// More of them only wait for the memory.
 pub fn threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(4, usize::from);
-    (cores * 2 / 3).clamp(1, 12)
+    (cores / 2).clamp(1, 8)
 }
 
 /// Makes every file of an order, one after the other or side by side, and
@@ -562,16 +563,14 @@ impl<'a> Run<'a> {
     /// Draws for these lanes while `with` takes the pictures.
     pub fn drawn<T>(&self, lanes: Vec<Lane>, steps: Steps, with: impl FnOnce(&Belt) -> T) -> T {
         let looks: Vec<Look> = self.looks().iter().map(|l| l.0.clone()).collect();
-        let (threads, ahead) = room(self.threads, &looks, &lanes);
+        let (none, ahead) = (lanes.is_empty(), room(&looks, &lanes));
         let tools = (&self.stock, &*self.known, self.gate);
         let belt = Belt::new(tools, looks, lanes, steps, ahead);
         std::thread::scope(|s| {
             let belt = &belt;
-            s.spawn(move || belt.draw(0, threads - 1));
-            let readers =
-                std::env::var("READERS").ok().and_then(|p| p.parse().ok()).unwrap_or(READERS);
-            for i in 1..=readers {
-                s.spawn(move || belt.read(i));
+            if !none {
+                s.spawn(move || belt.draw(0, self.threads.saturating_sub(1)));
+                (1..=READERS).for_each(|i| drop(s.spawn(move || belt.read(i))));
             }
             // Whatever happens, nobody waits for ever.
             let end = Ends(belt);
@@ -644,20 +643,16 @@ impl Drop for Ends<'_, '_> {
     }
 }
 
-/// How many draw at a time, and how many pictures may be ready: so that all
-/// of it fits into memory, however large the pictures are.
-fn room(threads: usize, looks: &[Look], lanes: &[Lane]) -> (usize, usize) {
+/// So many pictures may be ready before they are asked for: all of them fit
+/// into memory, however large they are.
+fn room(looks: &[Look], lanes: &[Lane]) -> usize {
     const GB: u64 = 1 << 30;
     let half = bhippi_governor::physical_memory().unwrap_or(8 * GB) / 16;
     let half = half.clamp(GB / 2, 2 * GB);
-    let area = |l: &Lane| looks[l.look].size.map(u64::from).iter().product::<u64>().max(1);
-    let Some(largest) = lanes.iter().map(area).max() else { return (0, 1) };
-    // What a painter keeps, four bytes for each pixel.
-    let threads = threads.min((half / (largest * 4 * 5)).max(1) as usize);
+    let area = |l: &Lane| looks[l.look].size.map(u64::from).iter().product::<u64>();
     let ready = |l: &Lane| area(l) * if matches!(l.form, Form::Nv12(_)) { 3 } else { 8 } / 2;
-    let ahead = half / lanes.iter().map(ready).sum::<u64>();
-    let ahead = (ahead as usize).clamp(2, 48);
-    (threads.min(ahead), ahead)
+    let all = lanes.iter().map(ready).sum::<u64>().max(1);
+    ((half / all) as usize).clamp(2, 48)
 }
 
 /// None of the encoders does it.

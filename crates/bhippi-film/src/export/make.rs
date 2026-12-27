@@ -289,15 +289,11 @@ impl Run<'_> {
         let beside = job.count > 0 && job.file.subtitles == Subtitles::Beside;
         let words = beside.then(|| words::beside(&self.video, part)).flatten();
         let io = |e: io::Error| unwritten(&job.file.to, &e);
-        let ending: &[&str] = if words.is_some() { &["srt"] } else { &[] };
-        let path = job.part.take().ok_or(Stop::End)?.finish(ending).map_err(io)?;
-        let srt = words.map(|words| {
-            let to = path.with_extension("srt");
-            fs::write(&to, words).map(|()| to)
-        });
+        let part = job.part.take().ok_or(Stop::End)?;
+        let (path, srt) = part.finish(words.as_deref()).map_err(io)?;
         let Made { bytes, by, chip, kept } = made;
         Ok(Done {
-            srt: srt.transpose().map_err(io)?,
+            srt,
             seconds: job.seconds(),
             size: job.size,
             pictures: job.count,
