@@ -155,6 +155,18 @@ impl Planes {
 
     /// Paints it at this size, four bytes a pixel.
     pub fn paint(&self, size: [u32; 2], out: &mut [u8]) {
+        self.ink(size, out);
+        if self.a.is_some() {
+            for p in out.as_chunks_mut::<4>().0 {
+                let k = if p[3] > 0 { 255.0 / f32::from(p[3]) } else { 0.0 };
+                p[..3].iter_mut().for_each(|c| *c = (f32::from(*c) * k + 0.5) as u8);
+            }
+        }
+    }
+
+    /// The same, but where something shines through the colours stay faded
+    /// with it: so it can be laid on another picture.
+    pub fn ink(&self, size: [u32; 2], out: &mut [u8]) {
         let to = size.map(|n| n.max(1) as usize);
         let from = self.size.map(|n| n as usize);
         let small = half(self.size).map(|n| n as usize);
@@ -179,9 +191,7 @@ impl Planes {
             let a = fit::<1>(a, from[0], from, to);
             for (y, out) in out.chunks_exact_mut(to[0] * 4).enumerate() {
                 for (p, a) in out.as_chunks_mut::<4>().0.iter_mut().zip(a.row(y, to[0])) {
-                    let k = if *a > 0 { 255.0 / f32::from(*a) } else { 0.0 };
-                    p[..3].iter_mut().for_each(|c| *c = (f32::from(*c) * k + 0.5) as u8);
-                    p[3] = *a;
+                    *p = [p[0].min(*a), p[1].min(*a), p[2].min(*a), *a];
                 }
             }
         }

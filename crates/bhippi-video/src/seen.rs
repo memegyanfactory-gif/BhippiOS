@@ -132,6 +132,8 @@ pub struct Words {
     pub clip: Arc<Clip>,
     pub now: f64,
     pub opacity: f64,
+    pub blend: Blend,
+    pub change: Change,
     /// Only for subtitles: their style, and where they stand when the video
     /// says so (0 top to 1 bottom).
     pub subtitles: Option<(Arc<str>, Option<f64>)>,
@@ -142,6 +144,8 @@ pub struct Layer {
     pub clip: Arc<Clip>,
     pub now: f64,
     pub opacity: f64,
+    /// How what is changed mixes with what was there.
+    pub blend: Blend,
     pub change: Change,
 }
 
@@ -262,7 +266,14 @@ impl Eye {
             )
         });
         let hidden = subtitles.as_ref().is_some_and(|(style, _)| &**style == "none");
-        (opacity >= FAINT && !hidden).then(|| Words { clip: c.clone(), now, opacity, subtitles })
+        (opacity >= FAINT && !hidden).then(|| Words {
+            clip: c.clone(),
+            now,
+            opacity,
+            blend: Blend::of(c),
+            change: Change::of(c, now),
+            subtitles,
+        })
     }
 
     /// A clip's picture, or nothing when it cannot be seen. `joined`: another
@@ -307,7 +318,7 @@ impl Eye {
             What::Code(file) => (Show::Code { file: file.clone(), at: now }, false, true),
             What::Text(_) | What::Layer => return None,
         };
-        let blend = c.say(Say::Blend).map_or(Blend::Normal, Blend::read);
+        let blend = Blend::of(c);
         let change = Change::of(c, now);
         let fills = solid
             && blend == Blend::Normal
@@ -352,12 +363,13 @@ fn layer(c: &Arc<Clip>, at: f64) -> Option<Layer> {
         clip: c.clone(),
         now,
         opacity,
+        blend: Blend::of(c),
         change,
     })
 }
 
 /// Width by height, as far as the eye can tell.
-pub(crate) fn same_shape(a: [u32; 2], b: [u32; 2]) -> bool {
+pub fn same_shape(a: [u32; 2], b: [u32; 2]) -> bool {
     let shape = |s: [u32; 2]| f64::from(s[0].max(1)) / f64::from(s[1].max(1));
     (shape(a) / shape(b) - 1.0).abs() < 0.002
 }
@@ -423,12 +435,12 @@ impl Spot {
 }
 
 impl Blend {
-    fn read(word: &str) -> Self {
-        match word {
-            "add" => Blend::Add,
-            "screen" => Blend::Screen,
-            "multiply" => Blend::Multiply,
-            "overlay" => Blend::Overlay,
+    fn of(c: &Clip) -> Self {
+        match c.say(Say::Blend) {
+            Some("add") => Blend::Add,
+            Some("screen") => Blend::Screen,
+            Some("multiply") => Blend::Multiply,
+            Some("overlay") => Blend::Overlay,
             _ => Blend::Normal,
         }
     }
@@ -584,7 +596,8 @@ impl Mark {
                 }
                 Thing::Words(w) => self.words(w),
                 Thing::Layer(l) => {
-                    self.nums(&[l.opacity]);
+                    self.num(l.opacity);
+                    l.blend.hash(&mut self.0);
                     self.change(&l.change, l.now, l.clip.length);
                 }
             }
@@ -654,7 +667,7 @@ impl Mark {
             word.text.hash(&mut self.0);
             self.num(word.at);
         }
-        self.change(&Change::of(c, w.now), w.now, c.length);
+        self.change(&w.change, w.now, c.length);
         self.nums(&[w.now, w.opacity, c.length as f64]);
         if let Some((style, at)) = &w.subtitles {
             style.hash(&mut self.0);

@@ -146,6 +146,15 @@ fn a_layer_changes_what_is_under_it() {
         "layer_add vignette at=0 length=2s id=dark\nlayer_add glow at=0 length=2s id=none amount=0",
     );
     assert_eq!(at(&v, 5.0), "lake@5.0 ~dark", "one that does nothing is not there");
+    // It mixes with what was there, and so does a title.
+    let v = go(&v, "clip_set dark blend=multiply\ntitle_add X at=0 length=1s id=x");
+    let v = go(&v, "clip_set x blend=add glow=0.5");
+    let s = Eye::new(v).seen(None, 5.0, &Solid);
+    let [_, Thing::Layer(l), Thing::Words(w)] = &s.things[..] else { panic!("{}", told(&s)) };
+    assert_eq!(
+        (l.blend, w.blend, w.change.knob("glow", "amount")),
+        (Blend::Multiply, Blend::Add, Some(0.5))
+    );
     let v = go(&film(), "clip_set lake look=ember amount=0.5 warmth=[0, 1] wave=0.4 mirror=1");
     let c = only(&v, 60.0).change;
     assert_eq!(c.look, Some(("ember".into(), 0.5)));

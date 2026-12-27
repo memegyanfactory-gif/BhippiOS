@@ -9,12 +9,14 @@
 //! - [`copy`]: the small copies themselves, thumbnails, sound and waves;
 //! - [`reader`]: films, stills and GIFs, the exact picture at any time;
 //! - [`sound`]: the sound of anything as 48 kHz stereo, in its place;
+//! - [`draw`]: puts together what is seen at a moment of a video;
 //! - [`play`]: plays a film, the sound leading and the pictures with it;
 //! - [`talk`]: what a window and its player say to each other;
 //! - [`work`]: looks and copies made in the background;
 //! - [`host`]: the other process, started, kept alive and spoken to.
 
 pub mod copy;
+pub mod draw;
 pub mod host;
 pub mod jpeg;
 pub mod picture;

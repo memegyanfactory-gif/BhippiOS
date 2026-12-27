@@ -5,22 +5,22 @@
 macro_rules! wide {
     (
         $(#[$about:meta])*
-        $seen:vis fn $name:ident $(<const $n:ident: usize>)? (
+        $seen:vis fn $name:ident $(<const $n:ident: $k:ident>)? (
             $($a:ident: $t:ty),* $(,)?
         ) $(-> $r:ty)? $body:block
     ) => {
         $(#[$about])*
         #[allow(clippy::too_many_arguments)]
-        $seen fn $name $(<const $n: usize>)? ($($a: $t),*) $(-> $r)? {
+        $seen fn $name $(<const $n: $k>)? ($($a: $t),*) $(-> $r)? {
             #[allow(clippy::too_many_arguments)]
             #[inline(always)]
-            fn plain $(<const $n: usize>)? ($($a: $t),*) $(-> $r)? $body
+            fn plain $(<const $n: $k>)? ($($a: $t),*) $(-> $r)? $body
 
             #[cfg(target_arch = "x86_64")]
             {
                 #[allow(clippy::too_many_arguments)]
                 #[target_feature(enable = "avx2")]
-                fn eight $(<const $n: usize>)? ($($a: $t),*) $(-> $r)? {
+                fn eight $(<const $n: $k>)? ($($a: $t),*) $(-> $r)? {
                     plain $(::<$n>)? ($($a),*)
                 }
                 if std::arch::is_x86_feature_detected!("avx2") {

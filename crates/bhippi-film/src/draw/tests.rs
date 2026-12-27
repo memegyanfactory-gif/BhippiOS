@@ -1,0 +1,237 @@
+use std::collections::HashMap;
+
+use bhippi_video::commands::{NoWorld, run};
+use bhippi_video::doc::{Facts, Origin};
+use bhippi_video::seen::{Eye, Files};
+use bhippi_video::time::Rate;
+
+use super::*;
+use crate::picture::{Colours, Matrix};
+
+/// Nothing shines through any file but `logo`.
+struct Solid;
+impl Files for Solid {
+    fn is_solid(&self, s: &Source) -> bool {
+        &*s.id != "logo"
+    }
+}
+
+/// Every source is one colour, or two halves; `logo` is a disc with nothing
+/// around it.
+#[derive(Default)]
+struct Paints {
+    asked: Vec<(String, f64, [f64; 2])>,
+    kept: HashMap<String, Arc<Planes>>,
+}
+
+const SIZE: [u32; 2] = [192, 108];
+
+fn planes(size: [u32; 2], at: impl Fn(f32, f32) -> [f32; 4]) -> Planes {
+    let colours = Colours { matrix: Matrix::Bt709, full: true };
+    let small = crate::picture::half(size);
+    let of = |size: [u32; 2], take: &dyn Fn([f32; 4]) -> f32| -> Vec<u8> {
+        let all = (0..size[1]).flat_map(|y| (0..size[0]).map(move |x| (x, y)));
+        let part = |n: u32, of: u32| (n as f32 + 0.5) / of as f32;
+        all.map(|(x, y)| take(at(part(x, size[0]), part(y, size[1]))).round() as u8).collect()
+    };
+    let luma = |c: [f32; 4]| (c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722) * c[3];
+    let blue = |c: [f32; 4]| 128.0 + (c[2] * c[3] - luma(c)) / 1.8556 * 1.0;
+    let red = |c: [f32; 4]| 128.0 + (c[0] * c[3] - luma(c)) / 1.5748 * 1.0;
+    let clear = at(0.0, 0.0)[3] < 1.0;
+    Planes {
+        size,
+        y: of(size, &luma),
+        u: of(small, &blue),
+        v: of(small, &red),
+        a: clear.then(|| of(size, &|c| c[3] * 255.0)),
+        colours,
+    }
+}
+
+impl Pictures for Paints {
+    fn picture(&mut self, s: &Arc<Source>, at: f64, need: [f64; 2]) -> Option<Arc<Planes>> {
+        self.asked.push((s.id.to_string(), at, need));
+        if &*s.id == "gone" {
+            return None;
+        }
+        let make = || {
+            let one = |c: [f32; 3]| [c[0], c[1], c[2], 1.0];
+            Arc::new(match &*s.id {
+                "red" => planes([96, 54], |_, _| one([255.0, 0.0, 0.0])),
+                "blue" => planes([96, 54], |_, _| one([0.0, 0.0, 255.0])),
+                "grey" => planes([96, 54], |_, _| one([128.0; 3])),
+                "halves" => {
+                    planes([96, 54], |x, _| one(if x < 0.5 { [255.0; 3] } else { [0.0; 3] }))
+                }
+                _ => planes([64, 64], |x, y| {
+                    let far = ((x - 0.5).powi(2) + (y - 0.5).powi(2)).sqrt();
+                    [0.0, 255.0, 0.0, if far < 0.5 { 1.0 } else { 0.0 }]
+                }),
+            })
+        };
+        Some(self.kept.entry(s.id.to_string()).or_insert_with(make).clone())
+    }
+}
+
+fn video(commands: &str) -> Arc<Video> {
+    let mut v = Video::new("t", [1920, 1080], Rate::USUAL);
+    for id in ["red", "blue", "grey", "halves", "logo", "gone"] {
+        let picture = Some(if id == "logo" { [500, 500] } else { [1920, 1080] });
+        v.sources.push(Arc::new(Source {
+            id: id.into(),
+            origin: Origin::File(format!("{id}.png")),
+            facts: Facts { seconds: None, picture, sound: false },
+            notes: String::new(),
+            name: None,
+            extra: Default::default(),
+        }));
+    }
+    run(&Arc::new(v), &NoWorld, commands).unwrap_or_else(|e| panic!("{commands}: {e}")).video
+}
+
+fn drawn(commands: &str, at: f64) -> Sheet {
+    let v = video(commands);
+    let seen = Eye::new(v.clone()).seen(None, at, &Solid);
+    assert!(is_plain(&seen));
+    Painter::default().draw(&v, &seen, SIZE, &mut Paints::default())
+}
+
+/// Red, green and blue.
+fn at(s: &Sheet, x: f64, y: f64) -> [u8; 3] {
+    let i = (y * f64::from(s.size[1])) as usize * s.size[0] as usize
+        + (x * f64::from(s.size[0])) as usize;
+    let p = s.bgra.as_chunks::<4>().0[i];
+    assert_eq!(p[3], 255, "there is always a ground");
+    [p[2], p[1], p[0]]
+}
+
+#[track_caller]
+fn is(s: &Sheet, x: f64, y: f64, want: [u8; 3]) {
+    let got = at(s, x, y);
+    assert!(
+        got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 4),
+        "{x} {y}: {got:?}, not {want:?}"
+    );
+}
+
+#[test]
+fn pictures_lie_on_each_other() {
+    let s = drawn(
+        "clip_add source=red length=2s\nclip_add source=blue track=overlay at=0 length=1s scale=0.5 x=0.25 y=0.25",
+        5.0,
+    );
+    is(&s, 0.25, 0.25, [255, 0, 0]);
+    is(&s, 0.75, 0.75, [0, 0, 255]);
+    is(&s, 0.98, 0.98, [0, 0, 255]);
+    is(&s, 0.49, 0.75, [255, 0, 0]);
+    // Half there.
+    let s = drawn(
+        "clip_add source=red length=2s\nclip_add source=blue track=overlay at=0 length=1s opacity=0.5",
+        5.0,
+    );
+    is(&s, 0.5, 0.5, [127, 0, 128]);
+    // Nothing at all: the ground of the video.
+    let s =
+        drawn("video_set background=#204060\nclip_add source=blue at=1s length=1s scale=0.5", 5.0);
+    is(&s, 0.5, 0.5, [0x20, 0x40, 0x60]);
+}
+
+#[test]
+fn a_logo_keeps_its_shape_and_what_is_beside_it() {
+    let s = drawn(
+        "clip_add source=red length=2s\nclip_add source=logo track=overlay at=0 length=1s",
+        5.0,
+    );
+    is(&s, 0.5, 0.5, [0, 255, 0]);
+    is(&s, 0.5, 0.02, [0, 255, 0]);
+    // The corners of the disc, and beside it.
+    is(&s, 0.24, 0.04, [255, 0, 0]);
+    is(&s, 0.1, 0.5, [255, 0, 0]);
+    // No dark line around it.
+    let row: Vec<[u8; 3]> = (0..192).map(|x| at(&s, (f64::from(x) + 0.5) / 192.0, 0.5)).collect();
+    let dark = row.iter().find(|c| u16::from(c[0]) + u16::from(c[1]) < 225);
+    assert_eq!(dark, None);
+}
+
+#[test]
+fn colours_and_layers() {
+    let s = drawn("clip_add source=red length=2s saturation=-1", 5.0);
+    is(&s, 0.5, 0.5, [77, 77, 77]);
+    let two = "clip_add source=red length=2s\nclip_add source=blue track=overlay at=0 length=1s scale=0.5 x=0.25";
+    let s = drawn(&format!("{two}\nlayer_add saturation=-1 at=0 length=1s"), 5.0);
+    is(&s, 0.25, 0.5, [77, 77, 77]);
+    is(&s, 0.75, 0.5, [28, 28, 28]);
+    let s = drawn(&format!("{two}\nlayer_add saturation=-1 at=0 length=1s opacity=0.5"), 5.0);
+    is(&s, 0.25, 0.5, [166, 38, 38]);
+    // What is changed is multiplied with what was there.
+    let s = drawn(
+        "clip_add source=grey length=2s\nlayer_add light=0.5 at=0 length=1s blend=multiply",
+        5.0,
+    );
+    is(&s, 0.5, 0.5, [91, 91, 91]);
+}
+
+#[test]
+fn from_clip_to_clip() {
+    let cut = |kind: &str, at: f64| {
+        let t = format!(
+            "clip_add source=red length=2s id=a\nclip_add source=blue length=2s id=b\ntransition_add {kind} between=[a, b] length=20f"
+        );
+        drawn(&t, at)
+    };
+    // Just in the middle, where the next clip begins, a little is over half.
+    let s = cut("dissolve", 60.0);
+    is(&s, 0.5, 0.5, [118, 0, 137]);
+    is(&cut("dissolve", 49.0), 0.5, 0.5, [255, 0, 0]);
+    is(&cut("dissolve", 70.0), 0.5, 0.5, [0, 0, 255]);
+    is(&cut("dip", 59.0), 0.5, 0.5, [2, 0, 0]);
+    is(&cut("dip", 51.0), 0.5, 0.5, [239, 0, 0]);
+    is(&cut("dip", 68.0), 0.5, 0.5, [0, 0, 239]);
+    let s = cut("push", 60.0);
+    is(&s, 0.4, 0.5, [255, 0, 0]);
+    is(&s, 0.5, 0.5, [0, 0, 255]);
+    let s = cut("slide", 60.0);
+    is(&s, 0.5, 0.5, [0, 0, 255]);
+    assert!(at(&s, 0.45, 0.5)[0] < at(&s, 0.05, 0.5)[0], "a shadow before the edge");
+    let s = cut("wipe", 60.0);
+    is(&s, 0.05, 0.5, [0, 0, 255]);
+    is(&s, 0.95, 0.5, [255, 0, 0]);
+}
+
+#[test]
+fn comps_are_drawn_as_if_they_were_not_there() {
+    let plain = "clip_add source=grey length=2s\nclip_add source=logo track=overlay at=0 length=2s scale=0.4 id=l\nclip_add source=halves track=\"overlay 2\" at=0 length=2s scale=0.2 x=-0.3 opacity=0.5 id=h";
+    let want = drawn(plain, 5.0);
+    assert_eq!(drawn(&format!("{plain}\ncomp_make clip=[l, h] name=C"), 5.0), want);
+    // Everything in one comp, as large as the video.
+    assert_eq!(drawn(&format!("{plain}\ncomp_make where=all name=C"), 5.0), want);
+    // A small comp is one small picture.
+    let s =
+        drawn(&format!("{plain}\ncomp_make clip=[l, h] name=C\nclip_set C scale=0.5 x=0.25"), 5.0);
+    is(&s, 0.75, 0.5, [0, 255, 0]);
+    is(&s, 0.5, 0.5, [128, 128, 128]);
+    // Light on nothing stays light: no dark box around a flare in a comp.
+    let flare = "clip_add source=red length=2s\nclip_add source=halves track=overlay at=0 length=2s blend=add id=f\ncomp_make clip=f name=F";
+    let s = drawn(flare, 5.0);
+    is(&s, 0.75, 0.5, [255, 0, 0]);
+    is(&s, 0.25, 0.5, [255, 255, 255]);
+}
+
+#[test]
+fn it_asks_for_what_it_needs_and_says_what_is_missing() {
+    let v = video(
+        "clip_add source=gone length=2s\nclip_add source=logo track=overlay at=0 length=1s scale=0.5",
+    );
+    let seen = Eye::new(v.clone()).seen(None, 6.0, &Solid);
+    let (mut p, mut files) = (Painter::default(), Paints::default());
+    p.draw(&v, &seen, SIZE, &mut files);
+    assert_eq!(p.missing(), 1);
+    assert_eq!(files.asked[0], ("gone".into(), 6.0, [192.0, 108.0]));
+    assert_eq!(files.asked[1], ("logo".into(), 6.0, [54.0, 54.0]));
+    // A still is painted once.
+    p.draw(&v, &seen, SIZE, &mut files);
+    assert_eq!(p.inks.len(), 1);
+    assert_eq!(comp_size([1920, 1080], 0.3), [960, 540]);
+    assert_eq!(comp_size([1920, 1080], 1.0), [1920, 1080]);
+    assert_eq!(comp_size([1920, 1080], 9.0), [3840, 2160]);
+}

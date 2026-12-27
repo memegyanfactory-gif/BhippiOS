@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 bhippi-geom.workspace = true
+# The document: what is seen and heard at a moment.
+bhippi-video.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Sound files; films go through the system. MPL-2.0, unmodified.

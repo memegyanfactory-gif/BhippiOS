@@ -943,6 +943,7 @@ version = "0.1.44"
 dependencies = [
  "bhippi-geom",
  "bhippi-governor",
+ "bhippi-video",
  "cpal",
  "image",
  "rtrb",
