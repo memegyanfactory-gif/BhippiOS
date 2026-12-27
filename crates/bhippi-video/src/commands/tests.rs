@@ -900,6 +900,35 @@ fn files_become_sources() {
 }
 
 #[test]
+fn a_note_with_everything_that_can_be_drawn() {
+    let v = film();
+    let text = "note_add \"Brighter here\" at=5s marks=[{box: [0.5, 0.6, 0.1, 0.1]}, \
+        { \"arrow\": [0.1, 0.2, 0.4, 0.5], \"ink\": \"#ff5d5d\" }, \
+        {pen: [0.1, 0.1, 0.2, 0.1, 0.3, 0.1, 0.4, 0.1]}, {words: \"softer, please\", at: [0.2, 0.3]}]";
+    let d = go(&v, text);
+    assert_eq!(d.label, "Note: Brighter here");
+    let n = &d.video.main.notes[0];
+    let written: Vec<String> = n.marks.iter().map(crate::json::Node::write).collect();
+    assert_eq!(
+        written,
+        [
+            "{ \"box\": [0.5, 0.6, 0.1, 0.1] }",
+            "{ \"arrow\": [0.1, 0.2, 0.4, 0.5], \"ink\": \"#ff5d5d\" }",
+            // A straight stroke needs only its ends.
+            "{ \"pen\": [0.1, 0.1, 0.4, 0.1] }",
+            "{ \"words\": \"softer, please\", \"at\": [0.2, 0.3] }",
+        ]
+    );
+    assert_eq!(crate::marks::all(&n.marks).len(), 4);
+    // It is in the file as it is here, with its answer.
+    let done = go(&d.video, "note_done all answer=\"It is.\"").video;
+    let read = crate::file::read(&crate::file::write(&done)).unwrap();
+    assert_eq!((&*read.video.main.notes, &read.hints[..]), (&*done.main.notes, &[][..]));
+    let e = run(&v, &NoWorld, "note_add x at=0 marks=[{star: [1, 2]}]").unwrap_err();
+    assert_eq!((e.code, &*e.location), ("bad_value", "line 1: note_add marks"));
+}
+
+#[test]
 fn markers_and_notes() {
     let v = film();
     let w = go(&v, "note_add \"Brighter here\" at=5s box=[0.5, 0.6, 0.1, 0.1]\nnote_add \"Whole thing is slow\" at=20s").video;
@@ -910,8 +939,16 @@ fn markers_and_notes() {
     );
     assert_eq!(w.main.notes[1].clip, None);
     let id = n.id.to_string();
-    let w = go(&w, &format!("note_done {id}")).video;
-    assert!(w.main.notes[0].done);
+    let d = go(&w, &format!("note_done {id} answer=\"The fire is brighter\""));
+    assert_eq!(d.label, "Note done: Brighter here");
+    let w = d.video;
+    let n = &w.main.notes[0];
+    assert_eq!((n.done, &*n.answer), (true, "The fire is brighter"));
+    // Open again it waits for another answer.
+    let d = go(&w, &format!("note_done {id} done=false"));
+    assert_eq!(d.label, "Note open again: Brighter here");
+    let n = &d.video.main.notes[0];
+    assert_eq!((n.done, &*n.answer), (false, ""));
     let w = go(&w, "note_remove done").video;
     assert_eq!(w.main.notes.len(), 1);
     // It goes with its clip.
@@ -923,6 +960,7 @@ fn markers_and_notes() {
     )
     .video;
     assert_eq!(w.main.markers.len(), 1);
+    assert_eq!(go(&v, "marker_add at=1s name=Drop").label, "Marker: Drop");
     assert_eq!((w.main.markers[0].at, w.main.markers[0].name.as_str()), (120, "First"));
 }
 

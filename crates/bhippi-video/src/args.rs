@@ -4,6 +4,8 @@
 
 use bhippi_geom::CommandError;
 
+use crate::json::{Json, Node};
+
 /// A value as it was written.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Raw {
@@ -24,6 +26,20 @@ impl Raw {
             Raw::Map(m) => {
                 m.iter().map(|(k, v)| format!("{k}: {}", v.text())).collect::<Vec<_>>().join(", ")
             }
+        }
+    }
+
+    /// As it would stand in the file.
+    pub fn node(&self) -> Node {
+        match self {
+            Raw::Word(t) => match t.as_str() {
+                "true" => true.into(),
+                "false" => false.into(),
+                t => t.parse::<f64>().map_or_else(|_| t.into(), Node::from),
+            },
+            Raw::Text(t) => t.as_str().into(),
+            Raw::List(l) => Json::List(l.iter().map(Raw::node).collect()).into(),
+            Raw::Map(m) => Json::Map(m.iter().map(|(k, v)| (k.clone(), v.node())).collect()).into(),
         }
     }
 

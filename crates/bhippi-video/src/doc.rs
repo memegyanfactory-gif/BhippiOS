@@ -778,7 +778,10 @@ pub struct Note {
     pub by: String,
     pub say: String,
     pub done: bool,
-    /// Boxes, arrows, strokes and words, in parts of the picture.
+    /// What was done about it, in the words of who did it. Empty: nothing yet.
+    pub answer: String,
+    /// Boxes, arrows, strokes and words, in parts of the picture: see
+    /// [`crate::marks`].
     pub marks: Vec<Node>,
     pub extra: Extra,
 }

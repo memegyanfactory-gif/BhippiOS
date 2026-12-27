@@ -246,6 +246,9 @@ pub fn write_note(out: &mut String, n: &Note) {
     r.text("by", &n.by);
     r.text("say", &n.say);
     r.yes("done", n.done);
+    if !n.answer.is_empty() {
+        r.text("answer", &n.answer);
+    }
     if !n.marks.is_empty() {
         r.raw("marks", &Node::from(Json::List(n.marks.clone())).write());
     }
@@ -1047,6 +1050,7 @@ impl Reader {
                 by: String::new(),
                 say: String::new(),
                 done: false,
+                answer: String::new(),
                 marks: Vec::new(),
                 extra: Vec::new(),
             };
@@ -1058,13 +1062,17 @@ impl Reader {
                     "by" => m.by = self.text(k, v)?.into(),
                     "say" => m.say = self.text(k, v)?.into(),
                     "done" => m.done = self.yes(k, v)?,
+                    "answer" => m.answer = self.text(k, v)?.into(),
                     "marks" => match v.list() {
                         Some(l) => m.marks = l.to_vec(),
                         None => return wrong(v.line, "`marks` has to be a list"),
                     },
-                    _ => {
-                        self.keep(&mut m.extra, k, v, &["clip", "at", "by", "say", "done", "marks"])
-                    }
+                    _ => self.keep(
+                        &mut m.extra,
+                        k,
+                        v,
+                        &["clip", "at", "by", "say", "done", "answer", "marks"],
+                    ),
                 }
             }
             if let Some(c) = &m.clip

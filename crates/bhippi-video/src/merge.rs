@@ -344,6 +344,7 @@ fn notes(b: &[Arc<Note>], m: &[Arc<Note>], out: &mut Vec<Arc<Note>>, moved: impl
                         by: pick(&b.by, &m.by, &t.by),
                         say: pick(&b.say, &m.say, &t.say),
                         done: pick(&b.done, &m.done, &t.done),
+                        answer: pick(&b.answer, &m.answer, &t.answer),
                         marks: pick(&b.marks, &m.marks, &t.marks),
                         extra: extras(&b.extra, &m.extra, &t.extra),
                     };

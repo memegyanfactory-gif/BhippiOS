@@ -452,7 +452,9 @@ fn rest(out: &mut String, v: &Video, comp: Option<&str>, place: &Place) {
             let on = n.clip.as_ref().map_or_else(String::new, |c| format!(" on {c}"));
             let mut say = String::new();
             quote(&mut say, &cut(&n.say, 400));
-            let marks = if n.marks.is_empty() { "" } else { ", with marks on the picture" };
+            let drawn = crate::marks::said(&crate::marks::all(&n.marks));
+            let marks =
+                if drawn.is_empty() { drawn } else { format!(". Drawn on the picture: {drawn}") };
             let at = v.rate.short(start + n.at);
             let _ = writeln!(out, "  {} {at}{on}, {}: {say}{marks}", n.id, n.by);
         }
@@ -929,13 +931,15 @@ fn marks(v: &Video, a: &Place, b: &Place) -> Vec<String> {
     }
     for n in &b.notes {
         match a.notes.iter().find(|o| o.id == n.id) {
-            Some(o) if o.done == n.done && o.say == n.say => {}
+            Some(o) if o.done == n.done && o.say == n.say && o.answer == n.answer => {}
             Some(o) if o.say == n.say => {
-                out.push(format!(
-                    "note {} is {}",
-                    n.id,
-                    if n.done { "done" } else { "open again" }
-                ));
+                let how = if n.done { "done" } else { "open again" };
+                let mut said = format!("note {} is {how}", n.id);
+                if !n.answer.is_empty() {
+                    said.push_str(": ");
+                    quote(&mut said, &cut(&n.answer, 200));
+                }
+                out.push(said);
             }
             _ => {
                 let mut say = String::new();

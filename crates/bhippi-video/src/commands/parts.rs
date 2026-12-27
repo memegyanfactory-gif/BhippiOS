@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::clips::{cuts, list_of, whens};
 use super::{Out, Res, Told, Work};
-use crate::args::Args;
+use crate::args::{Args, Raw};
 use crate::comps;
 use crate::doc::{
     Clip, Comp, Facts, Id, Kind, Marker, Note, Origin, Place, Source, Track, TrackId, Transition,
@@ -14,7 +14,8 @@ use crate::doc::{
 };
 use crate::edit::slug;
 use crate::find::Layer;
-use crate::json::Json;
+use crate::json::Node;
+use crate::marks::{self, Drawn, INKS, Mark};
 use crate::sum::Unit;
 use crate::table;
 use crate::time::Rate;
@@ -1117,11 +1118,11 @@ pub fn marker_add(w: &mut Work<'_>, a: &Args) -> Out {
         [m] => format!("Marker \"{}\" at {}", m.name, w.v.rate.short(m.at)),
         l => format!("{} markers", l.len()),
     };
-    let n = new.len();
+    let (n, name) = (new.len(), new[0].name.clone());
     let place = w.place_mut();
     place.markers.extend(new);
     place.markers.sort_by_key(|m| m.at);
-    Told::say(n, text)
+    if n == 1 { Told::named(name, text) } else { Told::say(n, text) }
 }
 
 pub fn marker_set(w: &mut Work<'_>, a: &Args) -> Out {
@@ -1137,7 +1138,7 @@ pub fn marker_set(w: &mut Work<'_>, a: &Args) -> Out {
     }
     let rate = w.v.rate;
     let place = w.place_mut();
-    let mut text = String::new();
+    let (mut text, mut called) = (String::new(), String::new());
     if let Some(m) = place.markers.iter_mut().find(|m| m.id == id) {
         m.at = at.unwrap_or(m.at);
         m.colour = colour.or(m.colour.take());
@@ -1145,9 +1146,10 @@ pub fn marker_set(w: &mut Work<'_>, a: &Args) -> Out {
             m.name = n;
         }
         text = format!("Marker \"{}\" at {}", m.name, rate.short(m.at));
+        called.clone_from(&m.name);
     }
     place.markers.sort_by_key(|m| m.at);
-    Told::say(1, text)
+    Told::named(called, text)
 }
 
 pub fn marker_remove(w: &mut Work<'_>, a: &Args) -> Out {
@@ -1199,24 +1201,52 @@ pub fn note_add(w: &mut Work<'_>, a: &Args) -> Out {
                     "box=[0.4, 0.3, 0.2, 0.2]",
                 ));
             }
-            let l = Json::List(v.into_iter().map(|v| Json::Number(v).into()).collect());
-            vec![Json::Map(vec![("box".into(), l.into())]).into()]
+            vec![Mark::new(INKS[0].1, Drawn::Box([v[0], v[1]], [v[2], v[3]]))]
         }
     };
+    let marks: Vec<Node> = marks.iter().chain(&drawn(w, a)?).map(Mark::write).collect();
     let n = Note {
         id: w.ids.make("note"),
         clip: clip.clone(),
         at,
         by: a.text("by").unwrap_or_else(|| "you".into()),
-        say,
+        say: say.clone(),
         done: false,
+        answer: String::new(),
         marks,
         extra: Vec::new(),
     };
     let on = clip.map_or_else(|| "on the video".to_string(), |c| format!("on {c}"));
     let text = format!("Note {} {on}", n.id);
     w.place_mut().notes.push(Arc::new(n));
-    Told::say(1, text)
+    Told::named(say, text)
+}
+
+/// What `marks=` says is drawn.
+fn drawn(w: &Work<'_>, a: &Args) -> Res<Vec<Mark>> {
+    let Some(raw) = a.get("marks") else { return Ok(Vec::new()) };
+    let all = match raw {
+        Raw::List(l) => &l[..],
+        one => std::slice::from_ref(one),
+    };
+    let wrong = |message: String| {
+        let fix = "marks=[{box: [0.4, 0.3, 0.2, 0.2]}, {arrow: [0.1, 0.1, 0.4, 0.3]}]";
+        a.wrong("bad_value", "marks", message, fix)
+    };
+    if all.len() > marks::MOST {
+        return Err(wrong(format!("A note has {} marks at most.", marks::MOST)));
+    }
+    let shape = f64::from(w.v.size[0]) / f64::from(w.v.size[1].max(1));
+    let mut out = Vec::with_capacity(all.len());
+    for one in all {
+        let read = Mark::read(&one.node());
+        let Some(mark) = read else {
+            let one: String = one.text().chars().take(60).collect();
+            return Err(wrong(format!("`{one}` is no box, arrow, pen or words.")));
+        };
+        out.extend(mark.tidy(shape));
+    }
+    Ok(out)
 }
 
 /// The notes a command means: one by its ID, all, or those that are done.
@@ -1245,21 +1275,28 @@ fn notes(w: &Work<'_>, a: &Args) -> Res<Vec<Id>> {
 pub fn note_done(w: &mut Work<'_>, a: &Args) -> Out {
     let which = notes(w, a)?;
     let done = a.switch("done")?.unwrap_or(true);
+    // What is open again has no answer yet.
+    let answer = a.text("answer").map(|t| t.trim().to_string());
+    let mut said = String::new();
     for n in &mut w.place_mut().notes {
         if which.contains(&n.id) {
-            Arc::make_mut(n).done = done;
+            let n = Arc::make_mut(n);
+            n.done = done;
+            match &answer {
+                Some(answer) => n.answer.clone_from(answer),
+                None if !done => n.answer.clear(),
+                None => {}
+            }
+            said.clone_from(&n.say);
         }
     }
-    let n = which.len();
     let word = if done { "done" } else { "open again" };
-    Told::say(
-        n,
-        if n == 1 {
-            format!("Note {} is {word}", which[0])
-        } else {
-            format!("{n} notes are {word}")
-        },
-    )
+    let did = if done { None } else { Some("Note open again") };
+    let told = match &which[..] {
+        [one] => Told::named(said, format!("Note {one} is {word}")),
+        many => Told::say(many.len(), format!("{} notes are {word}", many.len())),
+    };
+    Ok(Told { did, ..told? })
 }
 
 pub fn note_remove(w: &mut Work<'_>, a: &Args) -> Out {

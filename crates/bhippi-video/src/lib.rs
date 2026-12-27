@@ -4,6 +4,7 @@
 //!
 //! - [`time`] pictures a second, times as people write them
 //! - [`json`] the text file's own reader (every value knows its line) and writer
+//! - [`marks`] what is drawn on the picture with a note
 //! - [`table`] every setting, effect, look, title and transition by name
 //! - [`doc`] the video: layers, clips, comps, keyframes, and its rules
 //! - [`file`] the text file, one line for one thing
@@ -35,6 +36,7 @@ pub mod find;
 pub mod heard;
 pub mod history;
 pub mod json;
+pub mod marks;
 pub mod merge;
 pub mod outline;
 pub mod patch;

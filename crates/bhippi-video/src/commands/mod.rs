@@ -96,6 +96,8 @@ pub(crate) struct Told {
     /// What the history calls it, when there is a better word than that of
     /// the command: `Opacity` and not `Changed`.
     pub did: Option<&'static str>,
+    /// What it is about, when that is no clip: the name of a marker.
+    pub name: Option<String>,
 }
 
 impl Told {
@@ -107,6 +109,10 @@ impl Told {
     }
     fn both(clips: Vec<Id>, text: impl Into<String>) -> Out {
         Ok(Told { count: clips.len(), clips, text: Some(text.into()), ..Told::default() })
+    }
+    /// Something that is no clip, by its name.
+    fn named(name: impl Into<String>, text: impl Into<String>) -> Out {
+        Ok(Told { name: Some(name.into()), ..Told::say(1, text)? })
     }
     fn gone(gone: Vec<Id>, text: impl Into<String>) -> Out {
         Ok(Told { count: gone.len(), gone, text: Some(text.into()), ..Told::default() })
@@ -891,6 +897,11 @@ pub static COMMANDS: &[Command] = &[
             p("clip", Takes::Clips, "Which clip; left out: the main picture there"),
             p("at", Takes::Time, "When; left out: the playhead"),
             p("box", Takes::List, "Where: [x, y, width, height], parts of the picture from 0 to 1"),
+            p(
+                "marks",
+                Takes::List,
+                "Several drawn at once: [{box: [x, y, width, height]}, {arrow: [x, y, tip x, tip y]}, {pen: [x, y, x, y, …]}, {words: \"softer\", at: [x, y]}], each with ink=\"#ff5d5d\" if you like",
+            ),
             p("by", Takes::Text, "Who says it"),
         ]
     ),
@@ -904,6 +915,11 @@ pub static COMMANDS: &[Command] = &[
         [
             p("note", Takes::Name, "Its ID, or all"),
             p("done", Takes::Switch, "false opens it again"),
+            p(
+                "answer",
+                Takes::Text,
+                "What was done about it, in a few words. It stands on the note"
+            ),
         ]
     ),
     command!(
@@ -940,7 +956,7 @@ pub fn run(v: &Arc<Video>, world: &dyn World, text: &str) -> Result<Done, Comman
         shifts: Vec::new(),
     };
     let mut said: Vec<Said> = Vec::with_capacity(lines.len());
-    let mut did = None;
+    let (mut did, mut name) = (None, None);
     for line in lines {
         let a = Args::check(line, COMMANDS.iter().map(|c| &c.spec))?;
         w.here = w.place_for(&a)?;
@@ -962,6 +978,7 @@ pub fn run(v: &Arc<Video>, world: &dyn World, text: &str) -> Result<Done, Comman
         }
         // Several commands are more than one thing.
         did = told.did.filter(|_| said.is_empty());
+        name = told.name.filter(|_| said.is_empty());
         said.push(Said {
             command: a.spec.name,
             line: a.line.number,
@@ -974,13 +991,20 @@ pub fn run(v: &Arc<Video>, world: &dyn World, text: &str) -> Result<Done, Comman
     }
     w.v.next = w.ids.next;
     let changed = !w.v.same(v);
-    let label = label(&said, did, &w.v, v);
+    let label = label(&said, did, name.as_deref(), &w.v, v);
     let video = if changed { Arc::new(w.v) } else { Arc::clone(v) };
     Ok(Done { video, changed, said, label, open: w.open, shifts: w.shifts })
 }
 
-/// "Added: 3 clips and 5 more". `own`: a better word for the only command.
-fn label(said: &[Said], own: Option<&str>, v: &Video, before: &Video) -> String {
+/// "Added: 3 clips and 5 more". `own`: a better word for the only command, and
+/// `name`: what that is about.
+fn label(
+    said: &[Said],
+    own: Option<&str>,
+    name: Option<&str>,
+    v: &Video,
+    before: &Video,
+) -> String {
     let Some(first) = said.iter().find(|s| !s.command.starts_with("comp_open")).or(said.first())
     else {
         return String::new();
@@ -991,16 +1015,15 @@ fn label(said: &[Said], own: Option<&str>, v: &Video, before: &Video) -> String 
         .map_or(first.command, |c| c.spec.did);
     let did = own.unwrap_or(did);
     let (which, v) = if first.clips.is_empty() { (&first.gone, before) } else { (&first.clips, v) };
-    let mut out = match &which[..] {
-        [] => did.to_string(),
-        [one] => match v.clip(one) {
-            Some((_, c)) => {
-                let name: String = v.label(c).chars().take(28).collect();
-                format!("{did}: {name}")
-            }
+    let short = |name: &str| name.trim().chars().take(28).collect::<String>();
+    let mut out = match (&which[..], name) {
+        (_, Some(name)) if !name.trim().is_empty() => format!("{did}: {}", short(name)),
+        ([], _) => did.to_string(),
+        ([one], _) => match v.clip(one) {
+            Some((_, c)) => format!("{did}: {}", short(&v.label(c))),
             None => format!("{did}: {one}"),
         },
-        many => format!("{did}: {} clips", many.len()),
+        (many, _) => format!("{did}: {} clips", many.len()),
     };
     match said.len() {
         0 | 1 => {}
