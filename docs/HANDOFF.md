@@ -1,6 +1,6 @@
 # Bhippi OS — hand-off for the next AI
 
-Written 2026-11-27, updated 2026-12-26. Read this first, then `PLAN.md` (§11 status), `docs/nexa-restyle-plan.md`,
+Written 2026-11-27, updated 2026-12-27. Read this first, then `PLAN.md` (§11 status), `docs/nexa-restyle-plan.md`,
 `docs/pets-plan.md`, `docs/USER-GUIDE.md`.
 
 ## Plans to read (added 2026-12-10)
@@ -8,42 +8,54 @@ Written 2026-11-27, updated 2026-12-26. Read this first, then `PLAN.md` (§11 st
 - `docs/game-engine-plan.md` — the game engine and creation suite (rules in §0, progress table in §17.0).
 - `docs/mac-plan.md` — everything for macOS and iOS; read it first on a Mac.
 - `docs/qp-plan.md` — QP, the quality pass (2026-12-26): the chat's QA button rebuilt; what is proven and what is open is in its §6.
+- `docs/video-plan.md` — the Video section (2026-12-26): being built since 2026-12-27.
+- `docs/media-tools-plan.md` — picture, video and sound tools for every agent; built in a chat of its own.
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-26, version 0.1.43
+## START HERE: state on 2026-12-27, version 0.1.44
 
-The owner said: finish everything, run one test, fix what it finds, then commit, push and install. **0.1.43 is built
-from this commit for the owner's own PC. It is not published on GitHub and not merged to `main`**: ask first.
+**0.1.44 is a step on the way**, built for the owner's own PC so that QP and the fixes can be used now. The owner: "go move
+forward and do whatever you want … if you want to install QB [QP], you can do that too. But make sure everything is done and
+built when the video thing and the audio and whatever I'm doing currently it is done, then only build properly." So:
 
-### What is new since v0.1.42
+1. The picture, sound and 2D tools are built in their own chat, on branch `claude/ai-media-tools-dcb721`, steered by the
+   owner. **They are not in 0.1.44.** When they are finished: merge here, test everything together, commit, push this branch, install (0.1.45).
+2. Until then the video section is built (`docs/video-plan.md`, phases in its §18; the page `docs/video/index.html` is the target).
+3. **Not published on GitHub and not merged to `main`**: ask first. Everything is on `feat/engine-g4-providers`; 0.1.43
+   (`fix/phone-app-reliability`) is merged into it, so that branch is no longer needed.
+
+### What is new since 0.1.43
 
 | Part | State |
 |---|---|
-| Crashes: a popover inside a popover; shortened text with letters of several bytes (gpui itself, `vendor/gpui`, see its `BHIPPI.md`) | fixed; 11,012 buttons pressed, left and right, no crash, no hang |
-| Orchestrator: Retry, Edit, Rewind and Undo on its own messages did nothing | fixed, tested, looked at |
-| Model picker: round accounts, every effort level in one row, Ultracode switch (U34) | looked at in the chat and the docked Orchestrator; not in the narrow floating panel |
-| Orchestrator voice (U35): spoken as it is written, never silent, answer stays on the card | a spoken turn run with the demo agent; real sound and real accounts not tried |
-| Speed: fork, usage, diagnostics and clear browsing data in the background; long chats read in part | tested; not timed again on a quiet PC |
-| Saves no longer wait for the disk (`synchronous = NORMAL`): median button 54 to 15 ms; a power cut may lose the last moments | measured on 4 screens |
-| Copy buttons say "Copied"; chosen options in Settings ringed in blue; New project and sub-chat say what is missing | looked at |
-| People: skin from CC0 photographs, own hair system, 16 library people remade | G3.47 a and i ticked; b, d, e, f, h open |
+| QP, the quality pass (the old QA button): 3, 6 or 12 passes, right-click menu, fresh reviewers (`docs/qp-plan.md`) | tests, 18 pictures and a run by hand with the demo agent; QP20 was one real trial |
+| Side panel: only its two looks, one smooth movement, no frame of the old one (`docs/ui-mix-plan.md` M8) | measured frame by frame; with Windows' animations off only read in the code |
+| Stop stops, messages are read at once, compacting only when the window is full (U37) | tests; Stop and messages also with the real Claude Code |
+| The chat says at once that it works; a monitor's approval shows its command; small finds of the QP pictures (U38) | tests and pictures |
+| Video section: plan and a mockup that really works | no part of it is in the app yet |
 
 ### Checks on this version
 
-`fmt`, `clippy`, build and `--smoke` exit 0. Full suite: 2,913 passed, 4 failed, 52 ignored. The four are picture-timing
-tests of `bhippi-player` (3 in `editor.rs`, 1 in `host.rs`), whose code did not change; both files run alone straight
-after: 31 of 31 passed. They fail only when the whole suite loads the PC, and are worth making sturdier.
+`fmt`, `clippy -D warnings`, build and `--smoke` exit 0. Full suite: 119 programs, **2,984 passed, 0 failed**, 54 ignored.
+
+`cargo test -p bhippi-core --test steering_live -- --ignored` tries Stop, messages meanwhile and monitors with the real
+Claude Code on its smallest model (a few cents). Use it after every change to `lib.rs`' turn handling or the Claude adapter.
 
 ### Left open
 
-1. Second button run over the mended app: 28 screens done (3,022 buttons, 0 crashes, 0 hangs), stopped by the owner.
-   **Only one test, build or run at a time on this PC**: several at once hung it.
-2. Slow buttons: those that open a window of their own (1 to 2 s on a busy PC); see U36.10.
-3. U33.3, U34.4, U35.6, U35.8 (owner), U36.8 to U36.10, G3.47 b, d, e, f, h.
-4. GitHub's own check of `main` has not been looked at (`gh` is not installed).
-5. Ask before touching `bhippi.db.before-cleanup` (4.2 GB on C).
-6. Then `docs/media-tools-plan.md`, the rest of the 3D library (G3.41 to G3.46), what is left of G4, then G5.
+1. U37.5: a monitor with the real Claude Code (its normal sign-in on this PC has run out: `claude`, then `/login`, the owner's own
+   step), and a very long real chat with compacting.
+2. The button presser (`tools/press/press.py`) has not gone over the new screens.
+3. Slow buttons: those that open a window of their own (1 to 2 s on a busy PC); see U36.10.
+4. U33.3, U34.4, U35.6, U35.8 (owner), U36.8 to U36.10, G3.47 b, d, e, f, h.
+5. GitHub's own check of `main` has not been looked at (`gh` is not installed).
+6. Ask before touching `bhippi.db.before-cleanup` (4.2 GB on C).
+7. After the video section: the rest of the 3D library (G3.41 to G3.46), what is left of G4, then G5.
+8. **This PC restarts by itself**: 12 times between 2026-11-25 and 2026-12-26. Ten left no crash report (power or a hard
+   hang), two were Windows crashes at the same place in `dxgmms2` (graphics memory; 2026-12-11 and 2026-12-26 22:10), and
+   the NVIDIA driver timed out on 2026-12-14. Commit in small steps. A newer graphics driver is worth trying (the owner's
+   own step).
 
 ### Rules from the owner's latest messages
 
@@ -51,7 +63,7 @@ after: 31 of 31 passed. They fail only when the whole suite loads the PC, and ar
 - Everything must work for every AI provider, not only Claude.
 - What matters most to the owner: no button may crash the app; voice that answers at once and shows it; realistic people.
 - The owner's own programs (ComfyUI, another project's builds) share this PC: never stop them; builds with
-  `CARGO_BUILD_JOBS=3` and low priority.
+  `CARGO_BUILD_JOBS=3` and low priority. Only one test, build or run at a time where possible: several at once hung it.
 - The owner writes short messages: answer in plain words, say what is not checked yet.
 
 ## What the project is
@@ -62,8 +74,8 @@ and projects, with panels (terminal, editor, diff, browser, usage, tasks), an Or
 (double-tap Ctrl), voice (wake word "Chamunda"), pets, computer use, a notification-area icon and
 self-updates from the private GitHub repo `memegyanfactory-gif/BhippiOS`.
 
-- Repo: `D:\Projects\Bhippi OS`. Last release: **v0.1.42** (commit `6a595fb`, branch `main`),
-  installed on this PC at `%LOCALAPPDATA%\Programs\Bhippi OS`.
+- Repo: `D:\Projects\Bhippi OS`. Last release on GitHub: **v0.1.42** (commit `6a595fb`, branch `main`). Installed on this
+  PC at `%LOCALAPPDATA%\Programs\Bhippi OS`: see START HERE.
 - Look: copy the friend's app **Nexa** in layout/motion, keep Bhippi's colours; toxic-green accent
   #3BE47A used sparingly (2–5%); logo "Branch B" (`crates/bhippi-ui/assets/brand/src/`).
 - No OS-desktop layer (wallpapers/dock/widgets were removed on purpose).

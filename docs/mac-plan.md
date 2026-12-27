@@ -392,6 +392,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-27 | 0.1.44: the chat says at once that it works, a monitor's approval shows its command, QP finds; no new Windows-only code |
 | 2026-12-26 | QP, the quality pass, replaces the chat's QA button; no new Windows-only code |
 | 2026-12-26 | The sidebar moves smoothly between its two looks (ui-mix M8); Stop, messages in a running turn and compacting mended (ui-fixes U37); no new Windows-only code |
 | 2026-12-26 | 0.1.43: the Orchestrator's own messages can be retried, edited and taken back; long chats are read in part; saves with `synchronous = NORMAL`; no new Windows-only code |
