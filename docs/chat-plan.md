@@ -425,6 +425,24 @@ agent gets the same, Bash changes included, and the preview needs no session:
 - Tests: round trip; edits the user made after the checkpoint come back with Undo;
   untracked new files are deleted by Restore and recreated by Undo; ignored files are
   never touched; the user's own `HEAD`, index and stash are unchanged.
+- **Half made or damaged** (2026-12-27): `git init` is never stopped halfway, not by Stop
+  and not by the 20 s limit, and what a power cut leaves (no `objects` or `refs`, a lock
+  nobody frees, a blank `HEAD`, config or index) is mended before the repository is used;
+  snapshots that are there stay. Before, git refused such a folder at every later message
+  ("not a git repository", "could not lock config file", "index file smaller than
+  expected"), and a second `git init` did not help. A file that a restore could not save
+  first (`.gitignore` leaves it out by now, and git lost sight of it with the index) is left
+  as it is and named. Tests: `checkpoints::tests::a_repository_left_half_made_is_completed`,
+  `a_power_cut_ends_no_checkpoints`, `stop_never_leaves_a_repository_half_made`,
+  `a_whole_repository_is_left_as_it_is`, `stop_during_the_update_costs_no_checkpoint`,
+  `a_file_that_cannot_be_saved_first_is_left_as_it_is`.
+  `a_checkpoint_that_takes_too_long_is_given_up_and_the_chat_says_so` failed 10 of 100 times
+  on a busy PC before, 0 of 200 after.
+- **Not done**: what git has just stored can be blank after a power cut too, because git does not
+  wait until it is on the disk; later checkpoints go on using it, and Restore code then
+  names that file as one it could not put back. Git can be told to wait (`core.fsync`,
+  `core.fsyncMethod=batch`); what that costs is not measured. Not seen so far: none of
+  28,059 stored files of the owner's PC was blank (2026-12-27).
 
 ### 8.4 Conversation rewind and Edit
 
