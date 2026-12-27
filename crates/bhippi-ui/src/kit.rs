@@ -311,6 +311,16 @@ pub fn icon_button_sm(id: impl Into<SharedString>, glyph: Icon, theme: &Theme) -
     icon_box(id.into(), glyph, false, ICON_BUTTON_SM, ICON_SM, theme)
 }
 
+/// The same for something that is on or off.
+pub fn toggle_button_sm(
+    id: impl Into<SharedString>,
+    glyph: Icon,
+    lit: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    icon_box(id.into(), glyph, lit, ICON_BUTTON_SM, ICON_SM, theme)
+}
+
 /// A small button that copies `text` and shows a tick for a moment.
 pub fn copy_button(
     id: impl Into<SharedString>,

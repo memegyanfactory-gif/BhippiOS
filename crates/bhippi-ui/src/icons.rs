@@ -404,10 +404,60 @@ pub enum Icon {
     IkChain,
     /// A crosshair: where an IK chain reaches.
     Target,
+    /// A piece of film: videos.
+    Film,
+    /// Play, on a round button of its own.
+    PlayFilled,
+    /// Pause, on a round button of its own.
+    PauseFilled,
+    /// Over and over.
+    Repeat,
+    /// A sound as it swings.
+    Wave,
+    /// What follows moves along.
+    Ripple,
+    /// Another part of the same, in the same place.
+    Slip,
+    /// One piece becomes two.
+    CutInTwo,
+    /// A value at a moment.
+    Diamond,
+    /// What is said, as text.
+    Subtitles,
+    /// One picture turns into the next.
+    Transition,
+    /// Two that belong together.
+    Linked,
+    /// Back to the cut before.
+    PreviousCut,
+    /// On to the next cut.
+    NextCut,
+    /// Thirds over the picture.
+    Guides,
+    /// Values to turn.
+    Sliders,
+    /// Parts that are used again.
+    Kit,
+    /// What was done, step by step.
+    History,
+    /// Only this one is heard.
+    Headphones,
+    /// Music.
+    Music,
+    /// What stays in view.
+    FocusPoint,
+    /// The rows of a timeline.
+    Lanes,
+    /// A video inside the video.
+    Comp,
+    /// The shape of a picture.
+    Ratio,
+    /// In which order things stand.
+    Order,
 }
 
 impl Icon {
-    pub const ALL: [Self; 251] = [
+    pub const ALL: [Self; 276] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -659,6 +709,31 @@ impl Icon {
         Self::Humanoid,
         Self::IkChain,
         Self::Target,
+        Self::Film,
+        Self::PlayFilled,
+        Self::PauseFilled,
+        Self::Repeat,
+        Self::Wave,
+        Self::Ripple,
+        Self::Slip,
+        Self::CutInTwo,
+        Self::Diamond,
+        Self::Subtitles,
+        Self::Transition,
+        Self::Linked,
+        Self::PreviousCut,
+        Self::NextCut,
+        Self::Guides,
+        Self::Sliders,
+        Self::Kit,
+        Self::History,
+        Self::Headphones,
+        Self::Music,
+        Self::FocusPoint,
+        Self::Lanes,
+        Self::Comp,
+        Self::Ratio,
+        Self::Order,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -915,6 +990,31 @@ impl Icon {
             Self::StandOn => "stand-on",
             Self::Marquee => "marquee",
             Self::Invert => "invert",
+            Self::Film => "film",
+            Self::PlayFilled => "play-filled",
+            Self::PauseFilled => "pause-filled",
+            Self::Repeat => "repeat",
+            Self::Wave => "wave",
+            Self::Ripple => "ripple",
+            Self::Slip => "slip",
+            Self::CutInTwo => "cut-in-two",
+            Self::Diamond => "diamond",
+            Self::Subtitles => "subtitles",
+            Self::Transition => "transition",
+            Self::Linked => "linked",
+            Self::PreviousCut => "previous-cut",
+            Self::NextCut => "next-cut",
+            Self::Guides => "guides",
+            Self::Sliders => "sliders",
+            Self::Kit => "kit",
+            Self::History => "history",
+            Self::Headphones => "headphones",
+            Self::Music => "music",
+            Self::FocusPoint => "focus-point",
+            Self::Lanes => "lanes",
+            Self::Comp => "comp",
+            Self::Ratio => "ratio",
+            Self::Order => "order",
         }
     }
 
@@ -1588,6 +1688,73 @@ impl Icon {
             }
             Self::Scatter => {
                 r#"<circle cx="6" cy="17" r="1.5"/><circle cx="11" cy="10" r="1.5"/><circle cx="18" cy="14" r="1.5"/><circle cx="16" cy="5" r="1.5"/><circle cx="5" cy="6" r="1.5"/><circle cx="13" cy="19" r="1.5"/>"#
+            }
+            Self::Film => {
+                r##"<rect width="18" height="16" x="3" y="4" rx="2.5"/><path d="M7.5 4v16M16.5 4v16M3 9.3h4.5M3 14.7h4.5M16.5 9.3H21M16.5 14.7H21"/>"##
+            }
+            Self::PlayFilled => {
+                r##"<path d="M7.4 4.9v14.2a1 1 0 0 0 1.53.85l11.2-7.1a1 1 0 0 0 0-1.7L8.93 4.05A1 1 0 0 0 7.4 4.900Z" fill="#000" stroke-width="1"/>"##
+            }
+            Self::PauseFilled => {
+                r##"<rect x="5.6" y="4" width="4.4" height="16" rx="1.4" fill="#000" stroke="none"/><rect x="14" y="4" width="4.4" height="16" rx="1.4" fill="#000" stroke="none"/>"##
+            }
+            Self::Repeat => {
+                r##"<path d="m17 2.5 3.5 3.5L17 9.5"/><path d="M3.5 11.5V10a4 4 0 0 1 4-4h13"/><path d="M7 21.5 3.5 18 7 14.5"/><path d="M20.5 12.5V14a4 4 0 0 1-4 4h-13"/>"##
+            }
+            Self::Wave => r##"<path d="M3 10.5v3M7.5 7.5v9M12 4v16M16.5 8v8M21 10.5v3"/>"##,
+            Self::Ripple => {
+                r##"<path d="M4.500 5v14"/><path d="M9 12h11"/><path d="m16 8 4 4-4 4"/>"##
+            }
+            Self::Slip => {
+                r##"<path d="M4 5v14M20 5v14"/><path d="M8 12h8"/><path d="M10.5 9.5 8 12l2.5 2.5M13.5 9.5 16 12l-2.5 2.5"/>"##
+            }
+            Self::CutInTwo => {
+                r##"<path d="M12 3v18"/><path d="M8.5 7H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h3.5M15.5 7H19a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-3.5"/>"##
+            }
+            Self::Diamond => r##"<path d="M12 3.8 20.2 12 12 20.2 3.8 12Z"/>"##,
+            Self::Subtitles => {
+                r##"<rect width="18" height="14" x="3" y="5" rx="2.5"/><path d="M7 15h5M15 15h2M7 11.2h2M12 11.2h5"/>"##
+            }
+            Self::Transition => {
+                r##"<rect width="18" height="14" x="3" y="5" rx="2.5"/><path d="M3.8 18.2 20.2 5.8"/><path d="M4 14.5 16 5.5M8 19l12.5-9.4" opacity=".45"/>"##
+            }
+            Self::Linked => {
+                r##"<path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 0 1 0 10h-2"/><path d="M8 12h8"/>"##
+            }
+            Self::PreviousCut => r##"<path d="M6 6v12"/><path d="m17 17-5.5-5L17 7"/>"##,
+            Self::NextCut => r##"<path d="M18 6v12"/><path d="m7 17 5.5-5L7 7"/>"##,
+            Self::Guides => {
+                r##"<rect width="18" height="18" x="3" y="3" rx="2.5"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18" opacity=".6"/>"##
+            }
+            Self::Sliders => {
+                r##"<path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>"##
+            }
+            Self::Kit => {
+                r##"<rect width="18" height="12" x="3" y="8" rx="2.5"/><path d="M8.5 8V6.5A2.5 2.5 0 0 1 11 4h2a2.5 2.5 0 0 1 2.5 2.5V8M3 13.5h18M12 12v3"/>"##
+            }
+            Self::History => {
+                r##"<circle cx="6" cy="5.5" r="2.2"/><circle cx="6" cy="18.5" r="2.2"/><circle cx="17" cy="9.5" r="2.2"/><path d="M6 7.7v8.600M17 11.7c0 3.3-5 2.6-9.3 5.2"/>"##
+            }
+            Self::Headphones => {
+                r##"<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4.5" height="6" rx="1.5"/><rect x="16.5" y="14" width="4.5" height="6" rx="1.5"/>"##
+            }
+            Self::Music => {
+                r##"<path d="M9 17.5v-12l11-2v12"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="15.5" r="2.5"/>"##
+            }
+            Self::FocusPoint => {
+                r##"<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1.6" fill="#000" stroke="none"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>"##
+            }
+            Self::Lanes => {
+                r##"<path d="M3 6.5h9M7 12h12M4 17.5h7M15 17.5h5" stroke-width="2.6"/>"##
+            }
+            Self::Comp => {
+                r##"<rect width="18" height="18" x="3" y="3" rx="3"/><path d="M7.5 8.5h9M7.5 12h9M7.5 15.5h5"/>"##
+            }
+            Self::Ratio => {
+                r##"<path d="M6.500 16H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1.500"/><rect x="10" y="11.5" width="11" height="8" rx="1.8"/>"##
+            }
+            Self::Order => {
+                r#"<path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="M12 5h9"/><path d="M12 11h6.500"/><path d="M12 17h4"/>"#
             }
         }
     }

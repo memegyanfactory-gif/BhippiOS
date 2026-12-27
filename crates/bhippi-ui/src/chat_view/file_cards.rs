@@ -25,6 +25,8 @@ pub fn file_icon(kind: FileKind) -> Icon {
         FileKind::Markdown | FileKind::Text => Icon::FileText,
         FileKind::Image => Icon::FileImage,
         FileKind::Model3D => Icon::Cube,
+        FileKind::Video => Icon::Film,
+        FileKind::Sound => Icon::Wave,
         FileKind::Code => Icon::FileCode,
     }
 }

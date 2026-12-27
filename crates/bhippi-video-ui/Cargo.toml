@@ -1,0 +1,25 @@
+[package]
+name = "bhippi-video-ui"
+description = "What is seen of videos (video plan): the viewer, the wall of all videos, later the timeline. Runs the player and the maker of copies in processes of their own."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-film.workspace = true
+bhippi-frames.workspace = true
+bhippi-ui.workspace = true
+gpui.workspace = true
+async-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# What a painted picture is made of (the version GPUI uses).
+image = { version = "0.25", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# How much is free on the disk the copies go to.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+bhippi-hands.workspace = true

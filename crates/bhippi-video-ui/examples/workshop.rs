@@ -1,0 +1,160 @@
+//! The video screens by themselves: quick to build and to try.
+//!
+//! `cargo run -p bhippi-video-ui --example workshop -- viewer <film> [<copies>]`
+//! or `-- wall <folder> [<copies>]`, where a click opens the viewer.
+//!
+//! `BHIPPI_SMOKE_SIZE` is the window's size (`900x700`), `BHIPPI_SMOKE_THEME`
+//! is `light` or `dark`. `BHIPPI_SMOKE_DO` holds steps for scripted hands
+//! (`bhippi_hands`); with them the window closes when they are done, and ends
+//! with 1 when one could not be.
+
+use std::path::PathBuf;
+
+use bhippi_hands::Room;
+use bhippi_ui::icons::Assets;
+use bhippi_ui::theme::{FONT_UI, Theme, active_theme, set_theme_override};
+use bhippi_video_ui::{FilmEvent, FilmView, Wall, WallEvent, copies};
+use gpui::{
+    App, Application, AsyncApp, Bounds, Context, Entity, MouseButton, NavigationDirection,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
+};
+
+struct Workshop {
+    copies: PathBuf,
+    wall: Option<Entity<Wall>>,
+    film: Option<Entity<FilmView>>,
+}
+
+impl Workshop {
+    fn new(wall: bool, path: PathBuf, copies: PathBuf, cx: &mut Context<Self>) -> Self {
+        let mut this = Self { copies, wall: None, film: None };
+        if !wall {
+            this.open(path, cx);
+            return this;
+        }
+        let wall = cx.new(|cx| Wall::new(path, this.copies.clone(), cx));
+        cx.subscribe(&wall, |this, _, event: &WallEvent, cx| {
+            println!("TOLD {event:?}");
+            if let WallEvent::Open(path) = event {
+                this.open(path.clone(), cx);
+            }
+        })
+        .detach();
+        wall.update(cx, |wall, cx| wall.take_keys(cx));
+        this.wall = Some(wall);
+        this
+    }
+
+    fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let film = cx.new(|cx| FilmView::new(path, self.copies.clone(), cx));
+        cx.subscribe(&film, |_, _, event: &FilmEvent, _| println!("TOLD {event:?}")).detach();
+        film.update(cx, |film, cx| film.take_keys(cx));
+        self.film = Some(film);
+        cx.notify();
+    }
+}
+
+impl Render for Workshop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(window, cx);
+        div()
+            .size_full()
+            .bg(theme.bg)
+            .font_family(FONT_UI)
+            .text_color(theme.text)
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| {
+                    this.film = None;
+                    cx.notify();
+                }),
+            )
+            .map(|d| match (&self.film, &self.wall) {
+                (Some(film), _) => d.child(film.clone()),
+                (None, Some(wall)) => d.child(wall.clone()),
+                _ => d,
+            })
+    }
+}
+
+struct Shown(WindowHandle<Workshop>);
+
+impl Shown {
+    fn film<T>(&self, cx: &mut AsyncApp, ask: impl Fn(&FilmView) -> T) -> Option<T> {
+        self.0.update(cx, |w, _, cx| w.film.as_ref().map(|f| ask(f.read(cx)))).ok()?
+    }
+
+    fn wall<T>(&self, cx: &mut AsyncApp, ask: impl Fn(&Wall) -> T) -> Option<T> {
+        self.0.update(cx, |w, _, cx| w.wall.as_ref().map(|f| ask(f.read(cx)))).ok()?
+    }
+}
+
+impl Room for Shown {
+    fn there(&self, what: &str, cx: &mut AsyncApp) -> Option<bool> {
+        if what == "wall" {
+            return self.wall(cx, Wall::is_whole);
+        }
+        self.film(cx, |f| f.there(what))?
+    }
+
+    fn state(&self, cx: &mut AsyncApp) -> String {
+        let film = self.film(cx, FilmView::state);
+        film.or_else(|| self.wall(cx, Wall::state)).unwrap_or_default()
+    }
+}
+
+fn main() {
+    // This program is also its own player and maker of copies.
+    if let Some(code) = bhippi_video_ui::run_if_asked() {
+        std::process::exit(code);
+    }
+    let mut args = std::env::args_os().skip(1);
+    let (screen, path) = (args.next(), args.next().map(PathBuf::from));
+    let screen = screen.as_deref().and_then(|s| s.to_str());
+    let (Some(screen @ ("viewer" | "wall")), Some(path)) = (screen, path) else {
+        eprintln!("workshop viewer <film> | wall <folder> [<folder for copies>]");
+        std::process::exit(2);
+    };
+    let wall = screen == "wall";
+    let beside = || copies::folder(if wall { &path } else { path.parent().unwrap_or(&path) });
+    let copies = args.next().map_or_else(beside, PathBuf::from);
+    let var = |name: &str| std::env::var(name).ok();
+    let wide = var("BHIPPI_SMOKE_SIZE").and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?))
+    });
+    let (w, h) = wide.unwrap_or((1_040., 700.));
+    let light = var("BHIPPI_SMOKE_THEME").is_some_and(|t| t == "light");
+    let steps = var("BHIPPI_SMOKE_DO");
+
+    Application::new().with_assets(Assets).run(move |cx: &mut App| {
+        bhippi_ui::init(cx);
+        set_theme_override(Some(if light { Theme::light() } else { Theme::dark() }), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(w), px(h)),
+                cx,
+            ))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Bhippi video workshop".into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            ..Default::default()
+        };
+        let window =
+            cx.open_window(options, |_, cx| cx.new(|cx| Workshop::new(wall, path, copies, cx)));
+        let window = window.expect("a window");
+        let Some(steps) = steps else {
+            cx.on_window_closed(|cx| cx.quit()).detach();
+            return;
+        };
+        cx.spawn(async move |cx| {
+            let done = bhippi_hands::run(&steps, window.into(), &Shown(window), cx).await;
+            println!("DONE {done}");
+            std::process::exit(i32::from(!done));
+        })
+        .detach();
+    });
+}

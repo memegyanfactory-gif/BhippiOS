@@ -5,8 +5,8 @@ use std::ops::Range;
 use gpui::{
     App, AvailableSpace, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, Point,
-    Size, Style, TextAlign, TextRun, UnderlineStyle, Window, WrappedLine, fill, point, px,
-    relative, size,
+    Size, Style, TextAlign, TextRun, TextStyle, UnderlineStyle, Window, WrappedLine, fill, point,
+    px, relative, size,
 };
 
 use super::TextInput;
@@ -234,11 +234,10 @@ impl TextElement {
     /// and the real text when the input is masked.
     fn display(
         &self,
-        window: &Window,
+        style: &TextStyle,
         cx: &App,
     ) -> (String, Vec<TextRun>, bool, Option<String>, Option<usize>) {
         let input = self.input.read(cx);
-        let style = window.text_style();
         let is_placeholder = input.content.is_empty();
         let masked = input.masked && !is_placeholder;
         let (text, color) = if is_placeholder {
@@ -330,10 +329,18 @@ impl TextElement {
         (text, runs, is_placeholder, mask, completion_at)
     }
 
-    fn shape(&self, width: Option<Pixels>, window: &mut Window, cx: &App) -> InputLayout {
-        let (mut text, mut runs, is_placeholder, mask, completion_at) = self.display(window, cx);
-        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
-        let line_height = window.line_height();
+    /// `style` is the one the text is painted in. While sizes are worked out
+    /// the window no longer knows it.
+    fn shape(
+        &self,
+        width: Option<Pixels>,
+        style: &TextStyle,
+        window: &mut Window,
+        cx: &App,
+    ) -> InputLayout {
+        let (mut text, mut runs, is_placeholder, mask, completion_at) = self.display(style, cx);
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = style.line_height_in_pixels(window.rem_size());
         // A hint never wraps: a narrow field shows a shorter one.
         if let Some(width) = width.filter(|_| is_placeholder && completion_at.is_none())
             && let Some(run) = runs.first().cloned()
@@ -418,6 +425,7 @@ impl Element for TextElement {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
+        let text_style = window.text_style();
         let element = Self {
             input: self.input.clone(),
             text_color: self.text_color,
@@ -433,7 +441,7 @@ impl Element for TextElement {
                     AvailableSpace::Definite(width) => Some(width),
                     _ => None,
                 });
-                let layout = element.shape(width, window, cx);
+                let layout = element.shape(width, &text_style, window, cx);
                 let max_lines = element.input.read(cx).max_lines;
                 let rows = layout.row_count().clamp(1, max_lines);
                 size(width.unwrap_or_default(), layout.line_height * rows as f32)
@@ -450,7 +458,8 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let mut layout = self.shape(Some(bounds.size.width), window, cx);
+        let style = window.text_style();
+        let mut layout = self.shape(Some(bounds.size.width), &style, window, cx);
         layout.bounds = bounds;
 
         let input = self.input.read(cx);

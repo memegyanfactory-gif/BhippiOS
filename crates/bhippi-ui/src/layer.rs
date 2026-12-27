@@ -186,6 +186,7 @@ mod tests {
         look(&root.join("src"), &mut bad);
         look(&root.join("../../app/src"), &mut bad);
         look(&root.join("../bhippi-editor/src"), &mut bad);
+        look(&root.join("../bhippi-video-ui/src"), &mut bad);
         assert!(bad.is_empty(), "use bhippi_ui::layer instead: {bad:#?}");
     }
 }

@@ -7,7 +7,8 @@ pub mod anim;
 pub mod audio;
 pub mod control;
 pub mod files;
-pub mod frames;
+/// Frames from the player's process to the window.
+pub use bhippi_frames as frames;
 pub mod gpu_turn;
 pub mod hud;
 pub mod input;

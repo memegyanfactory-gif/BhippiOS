@@ -1,6 +1,6 @@
-//! Frame transport (engine plan G2.5, §5.3): the player writes rendered
-//! frames (BGRA) into a named shared-memory region; the host reads the
-//! newest one and paints it in the Game pane.
+//! Frame transport (engine plan G2.5, §5.3; video plan §4): a process that
+//! draws or plays writes its frames (BGRA) into a named shared-memory region;
+//! the window reads the newest one and paints it (Game pane, videos).
 //!
 //! The region is a lock-free triple buffer: three slots, a `latest` slot
 //! index and a `reading` slot index (both atomics in the shared header).
@@ -13,12 +13,22 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::world::EngineError;
-
 const MAGIC: u32 = 0x4248_4652; // "BHFR"
 const VERSION: u32 = 1;
 const SLOTS: usize = 3;
 const NONE: u32 = u32::MAX;
+
+/// The region cannot be made or found, or a frame does not fit in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameError(pub String);
+
+impl std::fmt::Display for FrameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FrameError {}
 
 /// The shared header at the start of the region.
 #[repr(C)]
@@ -176,15 +186,10 @@ pub struct FrameWriter {
 impl FrameWriter {
     /// Creates the region `name` (for example `Local\bhippi-frames-1234`)
     /// for frames up to `max_width` × `max_height`.
-    pub fn create(name: &str, max_width: u32, max_height: u32) -> Result<Self, EngineError> {
+    pub fn create(name: &str, max_width: u32, max_height: u32) -> Result<Self, FrameError> {
         let len = region_size(max_width, max_height);
-        let region = os::Region::create(name, len).map_err(|e| {
-            EngineError::new(
-                "frames_unavailable",
-                name,
-                format!("Could not create the frame region: {e}."),
-            )
-        })?;
+        let region = os::Region::create(name, len)
+            .map_err(|e| FrameError(format!("Could not create the frame region {name}: {e}.")))?;
         // SAFETY: we just created and own the header; initialise it before
         // anyone reads (the reader checks the magic).
         unsafe {
@@ -206,7 +211,7 @@ impl FrameWriter {
     }
 
     /// Publishes one BGRA frame (`width * height * 4` bytes, tightly packed).
-    pub fn write(&mut self, width: u32, height: u32, bgra: &[u8]) -> Result<u64, EngineError> {
+    pub fn write(&mut self, width: u32, height: u32, bgra: &[u8]) -> Result<u64, FrameError> {
         let fits = bgra.len() == width as usize * height as usize * 4;
         self.write_with(width, height, |slot| {
             if fits {
@@ -223,23 +228,19 @@ impl FrameWriter {
         width: u32,
         height: u32,
         fill: impl FnOnce(&mut [u8]) -> bool,
-    ) -> Result<u64, EngineError> {
+    ) -> Result<u64, FrameError> {
         let bad = || {
-            EngineError::new(
-                "bad_frame",
-                "frames",
-                format!(
-                    "A {width}×{height} frame does not fit the {}×{} region.",
-                    self.max_width, self.max_height
-                ),
-            )
+            FrameError(format!(
+                "A {width}×{height} frame does not fit the {}×{} region.",
+                self.max_width, self.max_height
+            ))
         };
         if width > self.max_width || height > self.max_height {
             return Err(bad());
         }
         let h = header(&self.region);
-        let latest = h.latest.load(Ordering::Acquire);
-        let reading = h.reading.load(Ordering::Acquire);
+        let latest = h.latest.load(Ordering::SeqCst);
+        let reading = h.reading.load(Ordering::SeqCst);
         let slot = (0..SLOTS as u32).find(|s| *s != latest && *s != reading).unwrap_or(0) as usize;
         // SAFETY: the slot is neither published nor being read, so only we
         // touch it, and it is as long as the largest frame.
@@ -258,7 +259,7 @@ impl FrameWriter {
         s.height.store(height, Ordering::Relaxed);
         s.sequence.store(sequence, Ordering::Relaxed);
         h.published.store(sequence, Ordering::Relaxed);
-        h.latest.store(slot as u32, Ordering::Release);
+        h.latest.store(slot as u32, Ordering::SeqCst);
         Ok(sequence)
     }
 }
@@ -273,15 +274,10 @@ pub struct FrameReader {
 
 impl FrameReader {
     /// Opens the region the player created (same name and size).
-    pub fn open(name: &str, max_width: u32, max_height: u32) -> Result<Self, EngineError> {
+    pub fn open(name: &str, max_width: u32, max_height: u32) -> Result<Self, FrameError> {
         let len = region_size(max_width, max_height);
-        let region = os::Region::open(name, len).map_err(|e| {
-            EngineError::new(
-                "frames_unavailable",
-                name,
-                format!("Could not open the frame region: {e}."),
-            )
-        })?;
+        let region = os::Region::open(name, len)
+            .map_err(|e| FrameError(format!("Could not open the frame region {name}: {e}.")))?;
         let h = header(&region);
         // SAFETY: reading plain header fields after checking the magic.
         let magic = unsafe { std::ptr::addr_of!(h.magic).read_volatile() };
@@ -290,11 +286,9 @@ impl FrameReader {
             || h.max_width != max_width
             || h.max_height != max_height
         {
-            return Err(EngineError::new(
-                "frames_unavailable",
-                name,
-                "The frame region is not one this Bhippi wrote.",
-            ));
+            return Err(FrameError(format!(
+                "The frame region {name} is not one this Bhippi wrote."
+            )));
         }
         Ok(Self { region, max_width, max_height, last: 0 })
     }
@@ -302,14 +296,21 @@ impl FrameReader {
     /// The newest frame, or `None` when there is no new one since the last read.
     pub fn read(&mut self) -> Option<SharedFrame> {
         let h = header(&self.region);
-        let slot = h.latest.load(Ordering::Acquire);
-        if slot == NONE {
-            return None;
+        let mut slot = h.latest.load(Ordering::SeqCst);
+        loop {
+            if slot == NONE {
+                return None;
+            }
+            h.reading.store(slot, Ordering::SeqCst);
+            // Published again meanwhile? Then the writer may have taken the
+            // slot before it was marked. Is it still the latest, the writer
+            // leaves it alone from now on.
+            let now = h.latest.load(Ordering::SeqCst);
+            if now == slot {
+                break;
+            }
+            slot = now;
         }
-        h.reading.store(slot, Ordering::Release);
-        // The writer may have published again between the two loads; it
-        // never writes the slot we now mark, so reading `slot` is safe as
-        // long as it is still the one we marked.
         let s = &h.slots[slot as usize];
         let sequence = s.sequence.load(Ordering::Acquire);
         if sequence <= self.last {
