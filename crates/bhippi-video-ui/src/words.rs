@@ -23,6 +23,23 @@ const SHAPES: [([u32; 2], &str); 15] = [
 ];
 const CLOSE: f64 = 0.012;
 
+/// Keys as they are written on this computer: `Ctrl+Shift+G`, or `⇧⌘G`.
+pub fn keys(keys: &str) -> String {
+    if cfg!(target_os = "macos") { on_mac(keys) } else { keys.into() }
+}
+
+fn on_mac(keys: &str) -> String {
+    let shift = keys.contains("Shift+");
+    let mut out = String::from(if shift { "⇧" } else { "" });
+    out += if keys.contains("Ctrl+") { "⌘" } else { "" };
+    let last = keys.rsplit('+').next().unwrap_or(keys);
+    out + match last {
+        "Del" => "⌫",
+        "Enter" => "↩",
+        key => key,
+    }
+}
+
 /// `0:36`, `12:04`, `1:02:03`.
 pub fn length(at: i64) -> String {
     let s = ticks::seconds(at.max(0)).round() as i64;

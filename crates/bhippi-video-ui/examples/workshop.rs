@@ -2,17 +2,22 @@
 //!
 //! `cargo run -p bhippi-video-ui --example workshop -- viewer <film> [<copies>]`
 //! or `-- wall <folder> [<copies>]`, where a click opens the viewer.
+//! `-- line <file> [<copies>]` shows only the timeline of a `.video.json`, or
+//! of a text file with commands that make one (into a folder `made` beside it).
 //!
 //! `BHIPPI_SMOKE_SIZE` is the window's size (`900x700`), `BHIPPI_SMOKE_THEME`
 //! is `light` or `dark`. `BHIPPI_SMOKE_DO` holds steps for scripted hands
 //! (`bhippi_hands`); with them the window closes when they are done, and ends
 //! with 1 when one could not be.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bhippi_hands::Room;
 use bhippi_ui::icons::Assets;
 use bhippi_ui::theme::{FONT_UI, Theme, active_theme, set_theme_override};
+use bhippi_video::{Rate, Video, Who};
+use bhippi_video_ui::cut::{Cut, Hands};
+use bhippi_video_ui::line::{Line, LineEvent, timeline};
 use bhippi_video_ui::{FilmEvent, FilmView, Wall, WallEvent, copies};
 use gpui::{
     App, Application, AsyncApp, Bounds, Context, Entity, MouseButton, NavigationDirection,
@@ -23,12 +28,28 @@ struct Workshop {
     copies: PathBuf,
     wall: Option<Entity<Wall>>,
     film: Option<Entity<FilmView>>,
+    line: Option<Entity<Line>>,
 }
 
 impl Workshop {
-    fn new(wall: bool, path: PathBuf, copies: PathBuf, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { copies, wall: None, film: None };
-        if !wall {
+    fn new(screen: &str, path: PathBuf, copies: PathBuf, cx: &mut Context<Self>) -> Self {
+        let mut this = Self { copies, wall: None, film: None, line: None };
+        if screen == "line" {
+            let cut = cut_from(&path, &this.copies, cx);
+            let line = cx.new(|cx| Line::new(cut, cx));
+            cx.subscribe(&line, |_, line, event: &LineEvent, cx| match event {
+                LineEvent::Seek { at, .. } => {
+                    line.update(cx, |line, cx| line.go(*at, false, cx));
+                    cx.notify();
+                }
+                LineEvent::Say(text) => println!("SAID {text}"),
+                _ => {}
+            })
+            .detach();
+            this.line = Some(line);
+            return this;
+        }
+        if screen == "viewer" {
             this.open(path, cx);
             return this;
         }
@@ -69,12 +90,48 @@ impl Render for Workshop {
                     cx.notify();
                 }),
             )
-            .map(|d| match (&self.film, &self.wall) {
-                (Some(film), _) => d.child(film.clone()),
-                (None, Some(wall)) => d.child(wall.clone()),
+            .map(|d| match (&self.film, &self.wall, &self.line) {
+                (Some(film), ..) => d.child(film.clone()),
+                (None, Some(wall), _) => d.child(wall.clone()),
+                (None, None, Some(line)) => d.pt(px(40.)).child(timeline(line)),
                 _ => d,
             })
     }
+}
+
+/// The video in this file, or the one its commands make.
+fn cut_from(path: &Path, copies: &Path, cx: &mut App) -> Entity<Cut> {
+    if path.extension().is_none_or(|e| e != "txt") {
+        return Cut::open(path, copies.into(), cx);
+    }
+    let text = std::fs::read_to_string(path).expect("the commands");
+    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let base = path.parent().unwrap_or(path).to_path_buf();
+    let to = base.join("made").join(format!("{name}.video.json"));
+    let _ = std::fs::remove_dir_all(base.join("made"));
+    std::fs::create_dir_all(base.join("made")).expect("a folder");
+    let files = text.lines().filter_map(|l| l.split_once("source_add file=")?.1.split(' ').next());
+    let files: Vec<PathBuf> = files.map(|f| base.join(f)).collect();
+    // The files are named from where the commands are.
+    let text = text.replace("source_add file=", "source_add file=../");
+    let video = Video::new(&name, [1920, 1080], Rate::USUAL);
+    let cut = Cut::fresh(&to, video, copies.into(), cx);
+    cut.update(cx, |cut, cx| {
+        let known = cut.know(files, cx);
+        cx.spawn(async move |this, cx| {
+            for (path, why) in known.await {
+                println!("{} {why}", path.display());
+            }
+            let _ = this.update(cx, |cut, cx| {
+                let done = cut.run(&Who::you(), &Hands::default(), &text, None, cx);
+                if let Err(why) = done {
+                    println!("{} {}", why.location, why.message);
+                }
+            });
+        })
+        .detach();
+    });
+    cut
 }
 
 struct Shown(WindowHandle<Workshop>);
@@ -91,6 +148,10 @@ impl Shown {
 
 impl Room for Shown {
     fn there(&self, what: &str, cx: &mut AsyncApp) -> Option<bool> {
+        if what == "line" {
+            let line = self.0.update(cx, |w, _, cx| Some(w.line.as_ref()?.read(cx).is_whole(cx)));
+            return line.ok()?;
+        }
         if what == "wall" {
             return self.wall(cx, Wall::is_whole);
         }
@@ -111,12 +172,13 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let (screen, path) = (args.next(), args.next().map(PathBuf::from));
     let screen = screen.as_deref().and_then(|s| s.to_str());
-    let (Some(screen @ ("viewer" | "wall")), Some(path)) = (screen, path) else {
-        eprintln!("workshop viewer <film> | wall <folder> [<folder for copies>]");
+    let (Some(screen @ ("viewer" | "wall" | "line")), Some(path)) = (screen, path) else {
+        eprintln!("workshop viewer <film> | wall <folder> | line <file> [<folder for copies>]");
         std::process::exit(2);
     };
-    let wall = screen == "wall";
-    let beside = || copies::folder(if wall { &path } else { path.parent().unwrap_or(&path) });
+    let screen = screen.to_string();
+    let folder = if screen == "wall" { &path } else { path.parent().unwrap_or(&path) };
+    let beside = || copies::folder(folder);
     let copies = args.next().map_or_else(beside, PathBuf::from);
     let var = |name: &str| std::env::var(name).ok();
     let wide = var("BHIPPI_SMOKE_SIZE").and_then(|s| {
@@ -144,7 +206,7 @@ fn main() {
             ..Default::default()
         };
         let window =
-            cx.open_window(options, |_, cx| cx.new(|cx| Workshop::new(wall, path, copies, cx)));
+            cx.open_window(options, |_, cx| cx.new(|cx| Workshop::new(&screen, path, copies, cx)));
         let window = window.expect("a window");
         let Some(steps) = steps else {
             cx.on_window_closed(|cx| cx.quit()).detach();

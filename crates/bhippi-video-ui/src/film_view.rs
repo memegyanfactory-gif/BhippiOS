@@ -673,7 +673,7 @@ impl FilmView {
                         self.set_speed(self.pace);
                     }
                 }
-                Say::Heard { at } => {
+                Say::Heard { at, .. } => {
                     if self.drag.is_none() {
                         self.at = at;
                     }
@@ -687,7 +687,8 @@ impl FilmView {
                 }
                 Say::Saved { to } => self.tell_saved(Saved::Under(to), cx),
                 Say::Unsaved { error } => self.tell_saved(Saved::Not(error.message), cx),
-                Say::Ready | Say::Shown(_) => {}
+                Say::Ready | Say::Shown(_) | Say::Kept { .. } | Say::Reads { .. } | Say::Behind => {
+                }
             }
         }
         if let Some(p) = news.picture {

@@ -1,0 +1,614 @@
+//! A video that is open: its file with every step back and forth, and what
+//! is known of the films in it. All panes that show it and all agents that
+//! change it use the same one, so there is one history and nobody writes
+//! over anybody.
+//!
+//! Nothing here waits for the disk. A change is there at once and is written
+//! a moment later; if the app is stopped before that, the history brings it
+//! back.
+
+pub mod footage;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use bhippi_film::work::{Job, State};
+use bhippi_video::doc::{Facts, Origin};
+use bhippi_video::store::Look;
+use bhippi_video::{CommandError, Done, History, Id, Moved, StepId, Store, Video, Who, World};
+use gpui::{
+    App, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity, prelude::*,
+};
+
+use crate::copies;
+use footage::Footage;
+
+/// After so long without another change it is written.
+const RESTS: Duration = Duration::from_millis(350);
+/// So often it looks whether somebody else has written the file.
+const LOOKS: Duration = Duration::from_millis(1_200);
+
+pub enum CutEvent {
+    /// It is open, or cannot be opened.
+    Open,
+    /// It looks different now: who did it, and to which clips.
+    Changed { who: Arc<str>, clips: Vec<Id> },
+    /// There is more to see of this source, or its copy is further.
+    Footage(Id),
+    /// It was saved, or could not be; the text of its file has a mistake.
+    Said,
+}
+
+/// What commands have to know about the one who gives them.
+#[derive(Debug, Clone, Default)]
+pub struct Hands {
+    pub playhead: i64,
+    pub selection: Vec<Id>,
+    /// The comp that is open.
+    pub open: Option<Id>,
+}
+
+enum Stand {
+    Opening,
+    Open(Box<Store>),
+    Shut(SharedString),
+}
+
+pub struct Cut {
+    path: PathBuf,
+    /// Its files are found from here on.
+    base: PathBuf,
+    copies: PathBuf,
+    stand: Stand,
+    footage: HashMap<Id, Footage>,
+    /// What was looked up for commands, by the whole path in small letters.
+    files: HashMap<String, Facts>,
+    /// Waits, or writes.
+    saves: Option<Task<()>>,
+    /// Why it could not be saved.
+    unsaved: Option<SharedString>,
+    /// Its file was taken away.
+    gone: bool,
+    _watch: Task<()>,
+    _looks: Task<()>,
+}
+
+/// Every video that is open somewhere.
+#[derive(Default)]
+struct Cuts(HashMap<String, WeakEntity<Cut>>);
+
+impl Global for Cuts {}
+
+impl EventEmitter<CutEvent> for Cut {}
+
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// One name for one file, however it was written.
+fn key(path: &Path) -> String {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
+    let text = path.to_string_lossy();
+    if cfg!(windows) { text.to_lowercase().replace('/', "\\") } else { text.into_owned() }
+}
+
+/// What commands see of the world.
+struct Around<'a> {
+    hands: &'a Hands,
+    cut: &'a Cut,
+}
+
+impl World for Around<'_> {
+    fn playhead(&self) -> i64 {
+        self.hands.playhead
+    }
+
+    fn selection(&self) -> Vec<Id> {
+        self.hands.selection.clone()
+    }
+
+    fn open(&self) -> Option<Id> {
+        self.hands.open.clone()
+    }
+
+    fn file(&self, path: &str) -> Result<(String, Facts), String> {
+        let there = footage::there(&self.cut.base, path);
+        match self.cut.files.get(&key(&there)) {
+            Some(facts) => Ok((footage::written(&self.cut.base, &there), *facts)),
+            None if there.is_file() => Err(format!("{path} was not looked at yet")),
+            None => Err(format!("There is no file {path}")),
+        }
+    }
+
+    fn text(&self, path: &str) -> Result<String, String> {
+        let there = footage::there(&self.cut.base, path);
+        std::fs::read_to_string(there).map_err(|e| format!("{path} cannot be read: {e}"))
+    }
+}
+
+impl Cut {
+    /// The video in this file: the one that is open already, or it is read
+    /// now. `copies` is where the copies of its films are kept.
+    pub fn open(path: &Path, copies: PathBuf, cx: &mut App) -> Entity<Self> {
+        if let Some(open) = Self::there(path, cx) {
+            return open;
+        }
+        let cut = cx.new(|cx| Self::new(path, copies, Stand::Opening, cx));
+        cx.default_global::<Cuts>().0.insert(key(path), cut.downgrade());
+        let from = path.to_path_buf();
+        let read = cx.background_spawn(async move { Store::open(&from, now()) });
+        cut.update(cx, |_, cx| {
+            cx.spawn(async move |this, cx| {
+                let read = read.await;
+                let _ = this.update(cx, |this, cx| {
+                    match read {
+                        Ok((store, _)) => {
+                            this.stand = Stand::Open(Box::new(store));
+                            this.tend(cx);
+                            this.save_soon(cx);
+                        }
+                        Err(why) => this.stand = Stand::Shut(why.to_string().into()),
+                    }
+                    cx.emit(CutEvent::Open);
+                    cx.notify();
+                });
+            })
+            .detach();
+        });
+        cut
+    }
+
+    /// A video that is not on the disk yet; it is written with the first change.
+    pub fn fresh(path: &Path, video: Video, copies: PathBuf, cx: &mut App) -> Entity<Self> {
+        let store = Box::new(Store::create(path, video, now()));
+        let cut = cx.new(|cx| Self::new(path, copies, Stand::Open(store), cx));
+        cx.default_global::<Cuts>().0.insert(key(path), cut.downgrade());
+        cut.update(cx, |this, cx| {
+            this.tend(cx);
+            this.save_soon(cx);
+        });
+        cut
+    }
+
+    /// The one that is open already.
+    pub fn there(path: &Path, cx: &mut App) -> Option<Entity<Self>> {
+        cx.default_global::<Cuts>().0.get(&key(path))?.upgrade()
+    }
+
+    fn new(path: &Path, copies: PathBuf, stand: Stand, cx: &mut Context<Self>) -> Self {
+        let told = copies::watch();
+        let watch = cx.spawn(async move |this, cx| {
+            while let Ok((job, state)) = told.recv().await {
+                if this.update(cx, |this, cx| this.further(&job, &state, cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        let looks = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOOKS).await;
+                let Ok(peek) = this.read_with(cx, |this, _| this.store().map(Store::peek)) else {
+                    return;
+                };
+                let Some(peek) = peek else { continue };
+                let seen = cx.background_spawn(async move { peek.run() }).await;
+                if this.update(cx, |this, cx| this.outside(seen, cx)).is_err() {
+                    return;
+                }
+            }
+        });
+        // The last changes are written before it is let go.
+        cx.on_release(|this, _| {
+            if let Stand::Open(store) = &mut this.stand
+                && !store.is_saved()
+            {
+                let _ = store.save(now());
+            }
+        })
+        .detach();
+        Self {
+            base: path.parent().unwrap_or(path).to_path_buf(),
+            path: path.into(),
+            copies,
+            stand,
+            footage: HashMap::new(),
+            files: HashMap::new(),
+            saves: None,
+            unsaved: None,
+            gone: false,
+            _watch: watch,
+            _looks: looks,
+        }
+    }
+
+    // ------------------------------------------------------- what it is
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn base(&self) -> &Path {
+        &self.base
+    }
+
+    pub fn copies(&self) -> &Path {
+        &self.copies
+    }
+
+    pub fn is_open(&self) -> bool {
+        matches!(self.stand, Stand::Open(_))
+    }
+
+    /// Why it cannot be opened.
+    pub fn shut(&self) -> Option<&SharedString> {
+        match &self.stand {
+            Stand::Shut(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    fn store(&self) -> Option<&Store> {
+        match &self.stand {
+            Stand::Open(store) => Some(store),
+            _ => None,
+        }
+    }
+
+    fn store_mut(&mut self) -> Option<&mut Store> {
+        match &mut self.stand {
+            Stand::Open(store) => Some(store),
+            _ => None,
+        }
+    }
+
+    /// As it is now. An empty one until it is open.
+    pub fn video(&self) -> &Arc<Video> {
+        static NONE: LazyLock<Arc<Video>> = LazyLock::new(Arc::default);
+        self.store().map_or(&NONE, |s| s.video())
+    }
+
+    pub fn history(&self) -> Option<&History> {
+        self.store().map(Store::history)
+    }
+
+    pub fn is_saved(&self) -> bool {
+        self.unsaved.is_none() && self.store().is_none_or(Store::is_saved)
+    }
+
+    /// What somebody has to know about its file: it cannot be written, it was
+    /// taken away, or its text has a mistake.
+    pub fn trouble(&self) -> Option<SharedString> {
+        if let Some(why) = &self.unsaved {
+            return Some(format!("Not saved. {why}").into());
+        }
+        if let Some(wrong) = self.store().and_then(Store::wrong) {
+            return Some(format!("Its text has a mistake: {wrong}").into());
+        }
+        self.gone.then(|| "Its file is gone. The next change writes it again.".into())
+    }
+
+    pub fn footage(&self, source: &str) -> Option<&Footage> {
+        self.footage.get(source)
+    }
+
+    /// How far its copies are together, and of how many films. None: nothing
+    /// is being made.
+    pub fn copying(&self) -> Option<(f32, usize)> {
+        let parts: Vec<f32> = self.footage.values().filter_map(|f| f.copying).collect();
+        let all = parts.len();
+        (all > 0).then(|| (parts.iter().sum::<f32>() / all as f32, all))
+    }
+
+    // -------------------------------------------------------- changing it
+
+    /// Does what the commands say, as one step of this person or agent.
+    /// `join`: steps with the same name right after each other are one.
+    pub fn run(
+        &mut self,
+        who: &Who,
+        hands: &Hands,
+        text: &str,
+        join: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Result<Done, CommandError> {
+        if !self.is_open() {
+            return Err(self.not_open());
+        }
+        // The world looks at this cut, and the history is a part of it.
+        let Stand::Open(mut store) = std::mem::replace(&mut self.stand, Stand::Opening) else {
+            return Err(self.not_open());
+        };
+        let was = store.video().clone();
+        let around = Around { hands, cut: self };
+        let done = store.history_mut().run(who, &around, text, join, now());
+        self.stand = Stand::Open(store);
+        let done = done?;
+        if !Arc::ptr_eq(&was, self.video()) {
+            let clips = done.said.iter().flat_map(|s| s.clips.iter().cloned()).collect();
+            self.changed(who, clips, cx);
+        }
+        Ok(done)
+    }
+
+    /// What it would look like after these commands. Nothing is kept.
+    pub fn try_out(&self, hands: &Hands, text: &str) -> Result<Done, CommandError> {
+        bhippi_video::run(self.video(), &Around { hands, cut: self }, text)
+    }
+
+    /// Takes back somebody's own last step.
+    pub fn undo(
+        &mut self,
+        who: &Who,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Moved>, CommandError> {
+        self.moves(who, cx, |h| h.undo(who, now()))
+    }
+
+    pub fn redo(
+        &mut self,
+        who: &Who,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Moved>, CommandError> {
+        self.moves(who, cx, |h| h.redo(who, now()))
+    }
+
+    /// Takes back these steps and nothing else.
+    pub fn undo_steps(
+        &mut self,
+        steps: &[StepId],
+        who: &Who,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Moved>, CommandError> {
+        self.moves(who, cx, |h| h.undo_steps(steps, who, now()))
+    }
+
+    /// Goes to how it was after a step. What comes next begins there.
+    pub fn go(
+        &mut self,
+        step: StepId,
+        who: &Who,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Moved>, CommandError> {
+        self.moves(who, cx, |h| h.go(step).map(Some))
+    }
+
+    /// How it was after a step.
+    pub fn at(&mut self, step: StepId) -> Option<Arc<Video>> {
+        self.store_mut()?.history_mut().at(step)
+    }
+
+    fn moves(
+        &mut self,
+        who: &Who,
+        cx: &mut Context<Self>,
+        go: impl FnOnce(&mut History) -> Result<Option<Moved>, CommandError>,
+    ) -> Result<Option<Moved>, CommandError> {
+        if !self.is_open() {
+            return Err(self.not_open());
+        }
+        let Some(store) = self.store_mut() else { return Ok(None) };
+        let moved = go(store.history_mut())?;
+        if let Some(moved) = &moved {
+            let clips = moved.clips.clone();
+            self.changed(who, clips, cx);
+        }
+        Ok(moved)
+    }
+
+    fn not_open(&self) -> CommandError {
+        CommandError {
+            code: "not_open",
+            location: self.path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            message: "The video is not open yet.".into(),
+            did_you_mean: Vec::new(),
+            fix: "Try again in a moment.".into(),
+        }
+    }
+
+    fn changed(&mut self, who: &Who, clips: Vec<Id>, cx: &mut Context<Self>) {
+        self.tend(cx);
+        self.save_soon(cx);
+        cx.emit(CutEvent::Changed { who: who.key.clone(), clips });
+        cx.notify();
+    }
+
+    // --------------------------------------------------------- its file
+
+    fn save_soon(&mut self, cx: &mut Context<Self>) {
+        if self.saves.is_some() {
+            return;
+        }
+        self.saves = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(RESTS).await;
+                let job = this.update(cx, |this, _| this.store_mut().and_then(Store::job));
+                let Ok(Some(job)) = job else { break };
+                let written = cx.background_spawn(async move { job.run() }).await;
+                let more = this.update(cx, |this, cx| {
+                    let Some(store) = this.store_mut() else { return false };
+                    let done = store.done(written);
+                    let more = done.is_ok() && !store.is_saved();
+                    let told = done.err().map(|why| SharedString::from(why.to_string()));
+                    this.gone &= told.is_some();
+                    this.unsaved = told;
+                    cx.emit(CutEvent::Said);
+                    cx.notify();
+                    more
+                });
+                if !more.unwrap_or(false) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, _| this.saves = None);
+        }));
+    }
+
+    /// Somebody may have written the file.
+    fn outside(&mut self, seen: bhippi_video::store::Seen, cx: &mut Context<Self>) {
+        let was = self.trouble();
+        let Some(store) = self.store_mut() else { return };
+        match store.seen(seen, now()) {
+            Look::Changed(moved) => {
+                self.gone = false;
+                self.changed(&Who::text(), moved.clips, cx);
+            }
+            Look::Gone => self.gone = true,
+            Look::Same => {
+                // It could not be written before: once more.
+                if self.unsaved.is_some() {
+                    self.save_soon(cx);
+                }
+            }
+            _ => self.gone = false,
+        }
+        if self.trouble() != was {
+            cx.emit(CutEvent::Said);
+            cx.notify();
+        }
+    }
+
+    // -------------------------------------------------------- its films
+
+    /// Looks into these files, so that commands can name them. Says for each
+    /// that could not be read why.
+    pub fn know(
+        &mut self,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Task<Vec<(PathBuf, String)>> {
+        let mut new: Vec<PathBuf> = Vec::new();
+        for path in paths {
+            let path = footage::there(&self.base, &path.to_string_lossy());
+            if !self.files.contains_key(&key(&path)) && !new.contains(&path) {
+                new.push(path);
+            }
+        }
+        let copies = self.copies.clone();
+        cx.spawn(async move |this, cx| {
+            let all: Vec<_> = new
+                .into_iter()
+                .map(|path| {
+                    let look = footage::facts(path.clone(), copies.clone());
+                    (path, cx.background_spawn(look))
+                })
+                .collect();
+            let mut bad = Vec::new();
+            for (path, look) in all {
+                match look.await {
+                    Ok(facts) => {
+                        let put = |this: &mut Self, _: &mut Context<Self>| {
+                            this.files.insert(key(&path), facts);
+                        };
+                        let _ = this.update(cx, put);
+                    }
+                    Err(why) => bad.push((path, why)),
+                }
+            }
+            bad
+        })
+    }
+
+    /// Cares for the copies of all its films: those that are new, and those
+    /// that are used now and were not before.
+    fn tend(&mut self, cx: &mut Context<Self>) {
+        let video = self.video().clone();
+        let mut there: HashSet<&Id> = HashSet::new();
+        let mut look: Vec<(Id, PathBuf)> = Vec::new();
+        for s in &video.sources {
+            let Origin::File(file) = &s.origin else { continue };
+            there.insert(&s.id);
+            let path = footage::there(&self.base, file);
+            self.files.entry(key(&path)).or_insert(s.facts);
+            if self.footage.get(&s.id).is_none_or(|f| f.path != path) {
+                self.footage.insert(s.id.clone(), Footage::new(path.clone()));
+                look.push((s.id.clone(), path));
+            }
+        }
+        self.footage.retain(|id, _| there.contains(id));
+        if self.footage.values().any(|f| !f.used) {
+            let clips = video.places().flat_map(|(_, p)| p.clips());
+            let used: HashSet<&Id> = clips.filter_map(|(_, c)| c.source()).collect();
+            for (id, f) in &mut self.footage {
+                if !f.used && used.contains(id) {
+                    f.used = true;
+                    look.retain(|(l, _)| l != id);
+                    look.push((id.clone(), f.path.clone()));
+                }
+            }
+        }
+        for (id, path) in look {
+            self.find(id, path, cx);
+        }
+    }
+
+    fn find(&mut self, id: Id, path: PathBuf, cx: &mut Context<Self>) {
+        let whole = self.footage.get(&id).is_some_and(|f| f.used);
+        let (copies, from) = (self.copies.clone(), path.clone());
+        let found = cx.background_spawn(async move { footage::find(from, copies, whole) });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(f) = this.footage.get_mut(&id).filter(|f| f.path == path) else { return };
+                f.missing = found.missing;
+                f.reel = found.reel;
+                if found.need.is_some() {
+                    f.need = found.need;
+                }
+                // What was heard since is newer.
+                if let Some(state) = found.state.filter(|_| f.copying.is_none()) {
+                    let kind = if whole { work_kind::COPY } else { work_kind::LOOK };
+                    f.hear(kind, &state);
+                }
+                cx.emit(CutEvent::Footage(id));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Something is further. It may be one of ours.
+    fn further(&mut self, job: &Job, state: &State, cx: &mut Context<Self>) {
+        if job.copies != self.copies {
+            return;
+        }
+        let mut told = Vec::new();
+        for (id, f) in self.footage.iter_mut().filter(|(_, f)| f.path == job.path) {
+            let more = f.hear(job.kind, state);
+            told.push((id.clone(), more));
+        }
+        for (id, more) in told {
+            if more {
+                self.read(id.clone(), cx);
+            }
+            cx.emit(CutEvent::Footage(id));
+            cx.notify();
+        }
+    }
+
+    /// Takes what there is of its copies by now.
+    fn read(&mut self, id: Id, cx: &mut Context<Self>) {
+        let Some(f) = self.footage.get(&id) else { return };
+        let (path, copies) = (f.path.clone(), self.copies.clone());
+        let from = path.clone();
+        let reel = cx.background_spawn(async move { footage::read(&from, &copies) });
+        cx.spawn(async move |this, cx| {
+            let reel = reel.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(f) = this.footage.get_mut(&id).filter(|f| f.path == path) else { return };
+                f.reel = reel;
+                cx.emit(CutEvent::Footage(id));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// Short names for what is made of a film.
+mod work_kind {
+    use bhippi_film::work::Kind;
+    pub const LOOK: Kind = Kind::Look;
+    pub const COPY: Kind = Kind::Copy;
+}

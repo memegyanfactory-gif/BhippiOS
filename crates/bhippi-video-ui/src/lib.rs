@@ -3,6 +3,8 @@
 //!
 //! - [`film_view`]: one film, with everything to look at it closely;
 //! - [`wall`]: all videos of a folder side by side;
+//! - [`cut`]: a video that is open, shared by all who show or change it;
+//! - [`line`]: its timeline;
 //! - [`stage`]: the player's process and its pictures;
 //! - [`copies`]: looks and editing copies, made in the background;
 //! - [`words`]: times, sizes and shapes as people read them.
@@ -11,7 +13,9 @@
 //! more: its `main` calls [`run_if_asked`] before anything else.
 
 pub mod copies;
+pub mod cut;
 pub mod film_view;
+pub mod line;
 mod room;
 pub mod stage;
 mod strip;

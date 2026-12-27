@@ -1301,6 +1301,7 @@ dependencies = [
  "bhippi-frames",
  "bhippi-hands",
  "bhippi-ui",
+ "bhippi-video",
  "gpui",
  "image",
  "serde",

@@ -23,6 +23,8 @@ pub struct Reel {
     pub look: Option<Arc<Strip>>,
     /// Every one.
     pub all: Option<Arc<Strip>>,
+    /// Two a second, small, for the timeline.
+    pub thumbs: Option<Arc<Strip>>,
     pub waves: Option<Arc<Waves>>,
 }
 
@@ -32,6 +34,7 @@ impl Reel {
         Self {
             look: entry.look().map(Arc::new),
             all: Strip::open(&entry.pictures()).ok().map(Arc::new),
+            thumbs: Strip::open(&entry.thumbs()).ok().map(Arc::new),
             waves: Waves::open(&entry.waves()).ok().map(Arc::new),
         }
     }

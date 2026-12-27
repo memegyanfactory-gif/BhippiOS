@@ -17,6 +17,7 @@ use bhippi_film::host::Program;
 use bhippi_film::play::{Remote, Screen, serve};
 use bhippi_film::talk::{Ask, Said, Say, Shown, Trouble};
 use bhippi_frames::{FrameReader, FrameWriter};
+use bhippi_video::doc::Video;
 use gpui::RenderImage;
 
 /// No picture is larger than this.
@@ -119,7 +120,35 @@ impl Stage {
 
     /// Opens a film and shows this moment of it.
     pub fn open(&self, path: &Path, copies: Option<PathBuf>, at: i64) {
-        let Some(player) = &self.player else { return };
+        if let Some((player, film)) = self.next() {
+            player.remote.ask(Ask::Open { film, path: path.into(), copies, at });
+        }
+    }
+
+    /// Opens a video that is being made and shows this moment of it, or of
+    /// the one of its comps. Its files are found from `base` on.
+    pub fn video(
+        &self,
+        video: Arc<Video>,
+        (base, copies): (&Path, Option<&Path>),
+        comp: Option<&str>,
+        at: i64,
+    ) {
+        if let Some((player, film)) = self.next() {
+            player.remote.video(film, video, (base, copies), comp, at);
+        }
+    }
+
+    /// It looks like this now. Only what is different is told.
+    pub fn change(&self, video: Arc<Video>) {
+        if let Some(player) = &self.player {
+            player.remote.change(video);
+        }
+    }
+
+    /// Nothing of what was open before is listened to from now on.
+    fn next(&self) -> Option<(&Player, u64)> {
+        let player = self.player.as_ref()?;
         let film = FILMS.fetch_add(1, Ordering::Relaxed);
         let mut ear = locked(&player.ear);
         (ear.film, ear.news) = (film, News::default());
@@ -133,7 +162,7 @@ impl Stage {
             ear.hear(Say::Failed { error });
         }
         drop(ear);
-        player.remote.ask(Ask::Open { film, path: path.into(), copies, at });
+        Some((player, film))
     }
 
     /// Never waits.
