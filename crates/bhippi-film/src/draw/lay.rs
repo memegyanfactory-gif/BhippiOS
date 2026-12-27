@@ -66,6 +66,15 @@ impl Place {
             })
     }
 
+    /// Nothing of the sheet is left beside it.
+    pub fn hides(&self, to: [u32; 2]) -> bool {
+        let over = |i: usize| {
+            let [from, end] = self.edges(i);
+            from <= 0.0 && end >= f64::from(to[i])
+        };
+        self.turn == 0.0 && over(0) && over(1)
+    }
+
     /// From where to where it goes, after cutting: before it is turned.
     pub fn edges(&self, side: usize) -> [f64; 2] {
         let (from, long) = (self.mid[side] - self.half[side], self.half[side] * 2.0);

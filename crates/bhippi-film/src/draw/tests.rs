@@ -309,8 +309,8 @@ impl Pictures for Still {
     }
 }
 
-#[test]
-fn a_team_draws_the_very_same_picture() {
+/// Every way, every effect and some places: commands, and a moment to look at.
+fn everything() -> Vec<(String, f64)> {
     use bhippi_video::table::{EFFECTS, TRANSITIONS};
     let two = "clip_add source=red length=2s id=a\nclip_add source=blue length=2s id=b";
     let ways = TRANSITIONS
@@ -322,18 +322,97 @@ fn a_team_draws_the_very_same_picture() {
         (format!("{clip}\ntitle_add \"Hi\" at=0 length=2s glow=0.5"), 9.0)
     });
     let places = [
+        "",
         "scale=2.05 x=-0.1 glow=0.4 look=ember",
         "scale=0.4 turn=23 x=0.2",
         "scale=1.3 turn=-8 blur=0.3",
+        "scale=1.3 vignette=0.5",
         "scale=0.31 y=0.2 opacity=0.6 blend=overlay",
         "light=0.4 contrast=0.2",
+        "glow=0.3 look=ember amount=0.45",
+        "opacity=0.4 blur=0.2",
         "scale=1.2 grain=0.5 blend=screen",
     ];
     let places = places.map(|p| (format!("clip_add source=red length=2s {p}"), 9.0));
+    ways.chain(effects).chain(places).collect()
+}
+
+/// How far two pictures are from each other: on the whole, and at most.
+fn off(a: &Sheet, b: &Sheet) -> (f64, u32) {
+    assert_eq!(a.size, b.size);
+    let off = a.bgra.iter().zip(&b.bgra).map(|(a, b)| u32::from(a.abs_diff(*b)));
+    let (sum, most) = off.fold((0, 0), |(s, m), v| (s + u64::from(v), m.max(v)));
+    (sum as f64 / a.bgra.len() as f64, most)
+}
+
+#[test]
+fn it_looks_the_same_at_every_size_and_from_every_source() {
+    let size = [320, 180];
+    let twice = size.map(|n| n * 2);
+    for (commands, at) in everything() {
+        let v = video(&commands);
+        let seen = Eye::new(v.clone()).seen(None, at, &Solid);
+        let draw = |from, size| {
+            let s = Painter::default().draw(&v, &seen, size, &mut Still(scene(from)));
+            assert!(s.bgra.as_chunks::<4>().0.iter().all(|p| p[3] == 255), "{commands}: a hole");
+            s
+        };
+        let want = draw(size, size);
+        for from in [size.map(|n| n / 2), twice] {
+            let (mean, _) = off(&draw(from, size), &want);
+            assert!(mean < 4.0, "{commands}, from {from:?}: {mean:.1}");
+        }
+        let (mean, _) = off(&stretched(&draw(size, twice), lay::ALL, size), &want);
+        assert!(mean < 4.0, "{commands}, twice as large: {mean:.1}");
+    }
+}
+
+/// Sheets are used again as they are: whatever was on them does not matter.
+#[test]
+fn nothing_of_an_old_sheet_is_seen() {
+    let size = [322, 182];
+    let more = [
+        "video_set background=#204060",
+        "clip_add source=gone length=2s",
+        "clip_add source=gone length=2s\ntitle_add \"Hi\" at=0 length=2s",
+        "clip_add source=red length=1s fit=whole x=0.6",
+        "clip_add source=red length=2s id=a\nclip_add source=gone length=2s id=b\ntransition_add dissolve between=[a, b] length=20f",
+        "clip_add source=red length=2s id=a glow=0.4\ncomp_make where=all name=C\nclip_set C scale=0.7",
+        "clip_add source=red length=2s id=a glow=0.4\ncomp_make where=all name=C\nclip_set C glow=0.7",
+        "clip_add source=red length=2s id=a\ncomp_make where=all name=C\nclip_set C scale=1.4 y=0.1",
+        "layer_add light=0.5 at=0 length=1s",
+        "layer_add glow=0.5 at=0 length=1s",
+    ];
+    for (commands, at) in everything().into_iter().chain(more.map(|c| (c.to_string(), 57.0))) {
+        let v = video(&commands);
+        let seen = Eye::new(v.clone()).seen(None, at, &Solid);
+        let draw = |old: u8| {
+            let n = (size[0] * size[1] * 4) as usize;
+            (0..12).for_each(|_| crate::pool::give(vec![old; n]));
+            let mut p = Painter::default();
+            // Once and once more: what comes again may be kept.
+            [(); 3].map(|()| p.draw(&v, &seen, size, &mut Gone(scene(size))))
+        };
+        let [a, b, c] = draw(0);
+        assert!(a == b && b == c, "{commands}: the same looks different when it comes again");
+        assert!(draw(0xcd) == [a, b, c], "{commands}");
+    }
+}
+
+/// As [`Still`], but for one file that is not there.
+struct Gone(Arc<Planes>);
+impl Pictures for Gone {
+    fn picture(&mut self, s: &Arc<Source>, _: f64, _: [f64; 2]) -> Option<Arc<Planes>> {
+        (&*s.id != "gone").then(|| self.0.clone())
+    }
+}
+
+#[test]
+fn a_team_draws_the_very_same_picture() {
     // Large enough that there is something to share.
     let size = [642, 361];
     let mut all = 0;
-    for (commands, at) in ways.chain(effects).chain(places) {
+    for (commands, at) in everything() {
         let v = video(&commands);
         let seen = Eye::new(v.clone()).seen(None, at, &Solid);
         // As large as it is, smaller and larger.
@@ -366,9 +445,7 @@ fn a_soft_effect_up_close_looks_the_same_from_any_size() {
         // The same points, only more of them.
         let ((a, one), (b, two)) = (draw(small.to(size)), draw(small.to([960, 540])));
         assert_eq!((one, two), (size, [960, 540]), "{effect}");
-        let off = a.bgra.iter().zip(&b.bgra).map(|(a, b)| u32::from(a.abs_diff(*b)));
-        let (sum, most) = off.fold((0, 0), |(s, m), v| (s + v, m.max(v)));
-        let mean = f64::from(sum) / a.bgra.len() as f64;
+        let (mean, most) = off(&a, &b);
         assert!(mean < 0.6 && most <= 12, "{effect}: {mean:.2}, at most {most}");
     }
     // What has some is as large as it is seen.

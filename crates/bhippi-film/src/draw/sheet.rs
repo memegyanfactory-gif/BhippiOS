@@ -36,9 +36,12 @@ impl Sheet {
     /// All of one colour: red, green, blue. None: nothing is there.
     pub fn new(size: [u32; 2], colour: Option<[u8; 3]>) -> Self {
         let mut to = Self::raw(size, colour.is_none());
-        let pixel = colour.map_or([0; 4], |[r, g, b]| [b, g, r, 255]);
-        to.some(|_, rows| rows.as_chunks_mut::<4>().0.fill(pixel));
+        to.fill(colour.map_or([0; 4], |[r, g, b]| [b, g, r, 255]));
         to
+    }
+
+    pub fn fill(&mut self, pixel: [u8; 4]) {
+        self.some(|_, rows| rows.as_chunks_mut::<4>().0.fill(pixel));
     }
 
     /// With anything in it: for those who write every pixel.

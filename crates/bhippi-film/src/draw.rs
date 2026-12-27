@@ -90,6 +90,14 @@ impl How {
         let now = if effects::moves(&c.effects) { now } else { 0.0 };
         Self { size, part: ALL, grade: Grade::of(c), effects: c.effects.clone(), now }
     }
+
+    /// First the colours, then the effects one after the other.
+    fn change(&self, s: &mut Sheet) {
+        if !self.grade.is_nothing() {
+            self.grade.on(&mut s.bgra, s.clear, 1.0);
+        }
+        effects::apply(s, &self.effects, self.now);
+    }
 }
 
 #[derive(Default)]
@@ -97,6 +105,11 @@ pub struct Painter {
     inks: Vec<Ink>,
     texts: words::Texts,
     missing: usize,
+    /// What the sheet has to be filled with before something is laid on it.
+    /// Mostly the lowest picture hides all of it, and nobody ever does that.
+    bare: Option<[u8; 4]>,
+    /// The picture that was drawn last right on its sheet.
+    last: Option<(From, How)>,
 }
 
 /// One moment that is being drawn.
@@ -117,8 +130,11 @@ impl Painter {
         self.missing = 0;
         // Films go on: what was not seen the last time does not come back.
         self.inks.retain_mut(|i| std::mem::take(&mut i.seen));
-        let mut to = Sheet::new(size, Some(rgb(&video.background).unwrap_or_default()));
+        let [r, g, b] = rgb(&video.background).unwrap_or_default();
+        self.bare = Some([b, g, r, 255]);
+        let mut to = Sheet::raw(size, false);
         self.all(&mut to, seen, &mut Work { video, files });
+        self.ground(&mut to);
         to
     }
 
@@ -127,13 +143,31 @@ impl Painter {
         self.missing
     }
 
+    /// Something is laid on it now, and more than that may be seen.
+    fn ground(&mut self, to: &mut Sheet) {
+        self.bare.take().into_iter().for_each(|pixel| to.fill(pixel));
+    }
+
+    /// What `draw` draws, on a sheet of its own with nothing around it.
+    fn alone(&mut self, size: [u32; 2], draw: impl FnOnce(&mut Self, &mut Sheet)) -> Sheet {
+        let under = self.bare.replace([0; 4]);
+        let mut own = Sheet::raw(size, true);
+        draw(self, &mut own);
+        self.ground(&mut own);
+        self.bare = under;
+        own
+    }
+
     fn all(&mut self, to: &mut Sheet, seen: &Seen, w: &mut Work<'_>) {
         for t in &seen.things {
             match t {
                 Thing::Shot(s) => self.shot(to, s, w),
                 Thing::Turn(t) => self.turn(to, t, w),
                 Thing::Words(t) => self.words(to, t, w.video.rate.per_second()),
-                Thing::Layer(l) => layer(to, l, w.video.rate.per_second()),
+                Thing::Layer(l) => {
+                    self.ground(to);
+                    layer(to, l, w.video.rate.per_second());
+                }
             }
         }
     }
@@ -156,10 +190,11 @@ impl Painter {
                     spot = place(p.size);
                 }
                 let full = spot.covers(to.size) && spot.part == ALL;
-                if full && s.fills && s.change.is_nothing() {
-                    // The usual case by far.
-                    p.paint(to.size, &mut to.bgra);
-                    return;
+                let hides = s.fills && p.a.is_none() && spot.hides(to.size);
+                if hides {
+                    (self.bare, to.clear) = (None, false);
+                } else {
+                    self.ground(to);
                 }
                 let size = if full { to.size } else { halved(p.size, spot.whole()) };
                 let mut how = How::new(size, &s.change, now);
@@ -179,8 +214,16 @@ impl Painter {
                         }
                     }
                 }
-                let ink = self.ink(From::Picture(p), how);
-                if full {
+                let from = From::Picture(p.clone());
+                if full && hides && how.size == to.size && !self.again(&from, &how) {
+                    // The usual case by far.
+                    p.ink(to.size, &mut to.bgra);
+                    how.change(to);
+                    self.last = Some((from, how));
+                    return;
+                }
+                let ink = self.ink(from, how);
+                if full && ink.size == to.size {
                     to.put(&ink, [0, 0], s.opacity, s.blend);
                 } else {
                     lay(to, &ink, &spot, s.opacity, s.blend);
@@ -191,13 +234,23 @@ impl Painter {
                 let Some(size) = apart(s, seen, &spot, to.size) else {
                     return self.all(to, seen, w);
                 };
-                let mut inner = Sheet::new(size, None);
-                self.all(&mut inner, seen, w);
-                changed(&mut inner, &s.change, now);
+                let mut inner = self.alone(size, |p, inner| p.all(inner, seen, w));
+                How::new(size, &s.change, now).change(&mut inner);
+                if s.fills && !inner.clear && spot.hides(to.size) {
+                    (self.bare, to.clear) = (None, false);
+                } else {
+                    self.ground(to);
+                }
                 lay(to, &inner, &spot, s.opacity, s.blend);
             }
             Show::Code { .. } => {}
         }
+    }
+
+    /// It was drawn a moment ago. So it does not move, and is worth keeping.
+    fn again(&self, from: &From, how: &How) -> bool {
+        self.last.as_ref().is_some_and(|l| l.0 == *from && l.1 == *how)
+            || self.inks.iter().any(|i| i.from == *from && i.how == *how)
     }
 
     /// A picture with its colours and effects.
@@ -223,10 +276,7 @@ impl Painter {
                 all
             }
         };
-        if !how.grade.is_nothing() {
-            how.grade.on(&mut sheet.bgra, sheet.clear, 1.0);
-        }
-        effects::apply(&mut sheet, &how.effects, how.now);
+        how.change(&mut sheet);
         let sheet = Arc::new(sheet);
         if self.inks.len() >= KEPT {
             self.inks.remove(0);
@@ -237,6 +287,7 @@ impl Painter {
 
     fn words(&mut self, to: &mut Sheet, w: &Words, per_second: f64) {
         let Some(ink) = self.texts.ink(w, per_second, to.size) else { return };
+        self.ground(to);
         if w.change.is_nothing() {
             return to.put(&ink.sheet, ink.at, w.opacity, w.blend);
         }
@@ -247,15 +298,18 @@ impl Painter {
 
     fn turn(&mut self, to: &mut Sheet, t: &Turn, w: &mut Work<'_>) {
         let [a, b] = [0, 1].map(|i| match &t.shots[i] {
-            Some(s) => {
-                let mut side = Sheet::new(to.size, None);
-                self.shot(&mut side, s, w);
-                side
-            }
+            Some(s) => self.alone(to.size, |p, side| p.shot(side, s, w)),
             // Nothing there: the dark, or what is under the comp.
             None => Sheet::new(to.size, (!to.clear).then_some([0; 3])),
         });
         let way = ways::between(&t.kind, t.part, a, b);
+        if !way.clear {
+            // Nothing is seen through it.
+            self.bare = None;
+            *to = way;
+            return;
+        }
+        self.ground(to);
         let all = vec![256u16; to.size[0] as usize];
         to.each(|y, to| over(to, way.row(y), &all, Blend::Normal));
     }
@@ -302,16 +356,6 @@ pub fn asked(
     }
 }
 
-/// All that a clip or a layer does to a picture: first its colours, then the
-/// effects one after the other. `now` in seconds of the clip.
-fn changed(s: &mut Sheet, c: &Change, now: f64) {
-    let grade = Grade::of(c);
-    if !grade.is_nothing() {
-        grade.on(&mut s.bgra, s.clear, 1.0);
-    }
-    effects::apply(s, &c.effects, now);
-}
-
 /// An effect layer: what is there so far goes through it and comes back
 /// changed, as much as the layer is seen.
 fn layer(to: &mut Sheet, l: &Layer, per_second: f64) {
@@ -322,7 +366,7 @@ fn layer(to: &mut Sheet, l: &Layer, per_second: f64) {
         return Grade::of(&l.change).on(&mut to.bgra, to.clear, l.opacity);
     }
     let mut top = to.clone();
-    changed(&mut top, &l.change, l.now / per_second);
+    How::new(to.size, &l.change, l.now / per_second).change(&mut top);
     if l.blend != Blend::Normal {
         return to.put(&top, [0, 0], l.opacity, l.blend);
     }
