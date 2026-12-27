@@ -25,6 +25,17 @@ pub fn moves(effects: &[Fx]) -> bool {
     })
 }
 
+/// It has no points or edges of its own: made small and shown large it looks
+/// the same.
+pub fn is_soft(effect: &Fx) -> bool {
+    match effect {
+        Fx::Known { info, .. } => {
+            matches!(info.id, "glow" | "blur" | "vignette" | "spot" | "leak" | "flip" | "mirror")
+        }
+        Fx::Own { .. } => false,
+    }
+}
+
 /// Does what the list says, from the top. `now` in seconds of the clip.
 pub fn apply(s: &mut Sheet, effects: &[Fx], now: f64) {
     for e in effects {

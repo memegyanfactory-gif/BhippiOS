@@ -146,17 +146,36 @@ impl<'a> Lines<'a> {
 /// size. Beyond its edges it goes on as its last pixels are.
 pub fn stretched(from: &Sheet, part: [f64; 4], size: [u32; 2]) -> Sheet {
     let mut to = Sheet::raw(size, from.clear);
-    let half = to.size.map(|n| f64::from(n) / 2.0);
-    let at = Place { mid: half, half, part, cut: [0.0; 4], turn: 0.0 };
-    let all =
-        |side: usize| Takes::new(&at, side, 0, to.size[side] as usize, from.size[side] as usize);
-    let (xs, ys) = (all(0), all(1));
+    let stretch = Stretch::new(from, part, to.size);
     let long = to.size[0] as usize * 4;
     to.some(|first, rows| {
-        let mut lines = Lines::new(from, &xs);
-        rows.chunks_exact_mut(long).zip(first..).for_each(|(row, y)| lines.draw(&ys, y, row));
+        let mut lines = stretch.lines();
+        rows.chunks_exact_mut(long).zip(first..).for_each(|(row, y)| lines(y, row));
     });
     to
+}
+
+/// The same, a row at a time, for those who need each only for a moment.
+pub struct Stretch<'a> {
+    from: &'a Sheet,
+    xs: Takes,
+    ys: Takes,
+}
+
+impl<'a> Stretch<'a> {
+    pub fn new(from: &'a Sheet, part: [f64; 4], size: [u32; 2]) -> Self {
+        let half = size.map(|n| f64::from(n) / 2.0);
+        let at = Place { mid: half, half, part, cut: [0.0; 4], turn: 0.0 };
+        let all =
+            |side: usize| Takes::new(&at, side, 0, size[side] as usize, from.size[side] as usize);
+        Self { from, xs: all(0), ys: all(1) }
+    }
+
+    /// Draws the row of this number; quickest one after the other.
+    pub fn lines(&self) -> impl FnMut(usize, &mut [u8]) {
+        let mut lines = Lines::new(self.from, &self.xs);
+        move |y, row| lines.draw(&self.ys, y, row)
+    }
 }
 
 /// Pixels that were far from each other, brought together: for each new one an

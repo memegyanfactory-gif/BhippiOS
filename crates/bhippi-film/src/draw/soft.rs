@@ -6,8 +6,7 @@
 
 use super::pixel::{TWO, byte, colours, full, part};
 use super::sheet::Sheet;
-use super::stretch::stretched;
-use crate::team;
+use super::stretch::{Stretch, stretched};
 use crate::wide::wide;
 
 /// The parts of a blur together.
@@ -172,26 +171,49 @@ pub fn glow(s: &mut Sheet, much: f32) {
     let (size, high) = (s.size, f64::from(s.size[1]));
     // Nobody sees how fine a shine is: a quarter of the size will do.
     let small = halved(&halved(s));
-    let mut light = vec![0f32; small.bgra.len()];
-    for (wide, much) in SHINE {
-        let some = blurred(&small, wide * high / 4.0);
-        team::rows(&mut light, 1, |i, to| gather(to, &some.bgra[i..], much / 255.0));
-    }
+    let soft = SHINE.map(|(wide, _)| blurred(&small, wide * high / 4.0));
+    // Of one row, all of it together.
+    let light = |y: usize, to: &mut [f32]| {
+        to.fill(0.0);
+        let parts = soft.iter().zip(SHINE);
+        parts.for_each(|(s, (_, much))| gather(to, s.row(y), much / 255.0));
+    };
     let part = [0, 1].map(|i| f64::from(s.size[i]) / (4.0 * f64::from(small.size[i])));
-    let large = |s: &Sheet| stretched(s, [0.0, 0.0, part[0], part[1]], size);
     // What is hardly brighter than the picture as a whole does not shine, or
     // a sunny day would be nothing but white.
     let from = (0.9 * bright(&small.bgra)).max(0.10);
-    let mut shine = small;
-    team::rows(&mut shine.bgra, 1, |i, to| strong(to, &light[i..], from, 3.2 * much));
-    let mut on = large(&shine);
-    if s.clear {
-        // Where nothing is, all of the light is seen: a word gets a halo.
-        team::rows(&mut shine.bgra, 1, |i, to| evenly(to, &light[i..], 2.2 * much));
-        let around = large(&shine);
-        on.each(|y, on| outside(on, around.row(y), s.row(y)));
-    }
-    s.each(|y, row| lit(row, on.row(y), 0.35 * much));
+    let long = small.size[0] as usize * 4;
+    let shine = |with: &(dyn Fn(&mut [u8], &[f32]) + Sync)| {
+        let mut to = Sheet::raw(small.size, small.clear);
+        to.some(|first, rows| {
+            let mut line = vec![0f32; long];
+            for (row, y) in rows.chunks_exact_mut(long).zip(first..) {
+                light(y, &mut line);
+                with(row, &line);
+            }
+        });
+        to
+    };
+    let on = shine(&|to, light| strong(to, light, from, 3.2 * much));
+    // Where nothing is, all of the light is seen: a word gets a halo.
+    let around = s.clear.then(|| shine(&|to, light| evenly(to, light, 2.2 * much)));
+    let large = |s| Stretch::new(s, [0.0, 0.0, part[0], part[1]], size);
+    let (on, around) = (large(&on), around.as_ref().map(large));
+    // Each row of light only when it is needed: all of them are much to
+    // write and to read again.
+    let long = size[0] as usize * 4;
+    s.some(|first, rows| {
+        let (mut on, mut around) = (on.lines(), around.as_ref().map(Stretch::lines));
+        let [mut line, mut other] = [(); 2].map(|()| vec![0u8; long]);
+        for (row, y) in rows.chunks_exact_mut(long).zip(first..) {
+            on(y, &mut line);
+            if let Some(around) = &mut around {
+                around(y, &mut other);
+                outside(&mut line, &other, row);
+            }
+            lit(row, &line, 0.35 * much);
+        }
+    });
 }
 
 wide! {
@@ -234,11 +256,26 @@ fn strong(to: &mut [u8], light: &[f32], from: f32, much: f32) {
 /// How bright a picture is, from 0 to 1, where it is not empty.
 fn bright(bgra: &[u8]) -> f32 {
     let mut sum = [0u64; 4];
-    for p in bgra.as_chunks::<4>().0 {
-        (0..4).for_each(|i| sum[i] += u64::from(p[i]));
+    // Two in one number: 256 of them have room in it.
+    for some in bgra.chunks(1024) {
+        let [even, odd] = together(some);
+        let parts = [even & 0xffff, odd & 0xffff, even >> 16, odd >> 16];
+        sum.iter_mut().zip(parts).for_each(|(s, v)| *s += u64::from(v));
     }
     let [b, g, r, all] = sum.map(|v| v as f64);
     ((b * 0.11 + g * 0.59 + r * 0.3) / all.max(1.0)) as f32
+}
+
+wide! {
+fn together(bgra: &[u8]) -> [u32; 2] {
+    let (mut even, mut odd) = (0, 0);
+    for p in bgra.as_chunks::<4>().0 {
+        let v = u32::from_le_bytes(*p);
+        even += v & TWO;
+        odd += v >> 8 & TWO;
+    }
+    [even, odd]
+}
 }
 
 wide! {

@@ -9,6 +9,7 @@
 //! `under=25` (MB), `fps=60`, `part=0-300` (pictures), `loud=-14`,
 //! `subtitles=picture|beside|none`, `threads=12`, `cache=<folder>`.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -134,8 +135,12 @@ fn main() {
     order.chip = all.chip;
     let guess: Vec<u64> = order.files.iter().map(|f| export::weigh(f, &video)).collect();
     let begun = Instant::now();
+    let seen = std::io::stderr().is_terminal();
     let tell: Tell = Arc::new(move |step| {
         let Step::Now(n) = step else { return };
+        if !seen {
+            return;
+        }
         let left = n.left.map_or(String::new(), |l| format!(", {l:.1} s left"));
         let (part, took) = (n.part * 100.0, begun.elapsed().as_secs_f64());
         eprint!("\r{part:5.1} %  picture {} of {}  {took:.1} s{left}      ", n.picture, n.pictures);

@@ -291,6 +291,94 @@ fn a_word_with_light_around_it() {
     assert_eq!(p.inks.len(), 1);
 }
 
+/// Something with points and edges at any size.
+fn scene(size: [u32; 2]) -> Arc<Planes> {
+    Arc::new(planes(size, |x, y| {
+        let far = (x - 0.6).hypot(y - 0.4);
+        let sun = 255.0 * (1.0 - far * 6.0).max(0.0);
+        [60.0 + 160.0 * x, 200.0 * y, 128.0 + 100.0 * (x * 40.0).sin() * (y * 30.0).cos(), 1.0]
+            .map(|v| if v > 1.0 { (v + sun).min(255.0) } else { v })
+    }))
+}
+
+/// Every film is this one picture.
+struct Still(Arc<Planes>);
+impl Pictures for Still {
+    fn picture(&mut self, _: &Arc<Source>, _: f64, _: [f64; 2]) -> Option<Arc<Planes>> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn a_team_draws_the_very_same_picture() {
+    use bhippi_video::table::{EFFECTS, TRANSITIONS};
+    let two = "clip_add source=red length=2s id=a\nclip_add source=blue length=2s id=b";
+    let ways = TRANSITIONS
+        .iter()
+        .map(|w| (format!("{two}\ntransition_add {} between=[a, b] length=20f", w.id), 57.0));
+    let effects = EFFECTS.iter().map(|e| {
+        let usual = e.knobs[0].usual;
+        let clip = format!("clip_add source=red length=2s {}={usual}", e.id);
+        (format!("{clip}\ntitle_add \"Hi\" at=0 length=2s glow=0.5"), 9.0)
+    });
+    let places = [
+        "scale=2.05 x=-0.1 glow=0.4 look=ember",
+        "scale=0.4 turn=23 x=0.2",
+        "scale=1.3 turn=-8 blur=0.3",
+        "scale=0.31 y=0.2 opacity=0.6 blend=overlay",
+        "light=0.4 contrast=0.2",
+        "scale=1.2 grain=0.5 blend=screen",
+    ];
+    let places = places.map(|p| (format!("clip_add source=red length=2s {p}"), 9.0));
+    // Large enough that there is something to share.
+    let size = [642, 361];
+    let mut all = 0;
+    for (commands, at) in ways.chain(effects).chain(places) {
+        let v = video(&commands);
+        let seen = Eye::new(v.clone()).seen(None, at, &Solid);
+        // As large as it is, smaller and larger.
+        for from in [size, [1100, 620], [320, 180]] {
+            let mut film = Still(scene(from));
+            let mut draw = || Painter::default().draw(&v, &seen, size, &mut film);
+            let alone = draw();
+            let _team = crate::team::Team::new(4);
+            assert!(alone == draw(), "{commands}, from {from:?}");
+            all += 1;
+        }
+    }
+    assert!(all > 80, "{all}");
+}
+
+/// What has no points of its own is not drawn larger than the picture is.
+/// Nobody sees that.
+#[test]
+fn a_soft_effect_up_close_looks_the_same_from_any_size() {
+    for effect in ["glow=0.5", "vignette=0.5", "blur=0.2", "spot=0.6", "glow=0.35 look=ember"] {
+        let v = video(&format!("clip_add source=red length=2s scale=2.05 x=-0.13 y=-0.2 {effect}"));
+        let seen = Eye::new(v.clone()).seen(None, 9.0, &Solid);
+        let size = [480, 270];
+        let draw = |from: Planes| {
+            let mut p = Painter::default();
+            let s = p.draw(&v, &seen, size, &mut Still(Arc::new(from)));
+            (s, p.inks[0].how.size)
+        };
+        let small = scene(size);
+        // The same points, only more of them.
+        let ((a, one), (b, two)) = (draw(small.to(size)), draw(small.to([960, 540])));
+        assert_eq!((one, two), (size, [960, 540]), "{effect}");
+        let off = a.bgra.iter().zip(&b.bgra).map(|(a, b)| u32::from(a.abs_diff(*b)));
+        let (sum, most) = off.fold((0, 0), |(s, m), v| (s + v, m.max(v)));
+        let mean = f64::from(sum) / a.bgra.len() as f64;
+        assert!(mean < 0.6 && most <= 12, "{effect}: {mean:.2}, at most {most}");
+    }
+    // What has some is as large as it is seen.
+    let v = video("clip_add source=red length=2s scale=2.05 grain=0.4 glow=0.4");
+    let seen = Eye::new(v.clone()).seen(None, 9.0, &Solid);
+    let mut p = Painter::default();
+    p.draw(&v, &seen, [480, 270], &mut Still(scene([480, 270])));
+    assert_eq!(p.inks[0].how.size, [960, 540]);
+}
+
 /// How long each piece takes: the best and the middle of some rounds.
 /// `film.sh whole --lib -- --ignored --nocapture how_long`
 #[test]

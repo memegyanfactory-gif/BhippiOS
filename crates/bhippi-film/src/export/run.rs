@@ -564,14 +564,10 @@ impl<'a> Run<'a> {
         let tools = (&self.stock, &*self.known, self.gate);
         let belt = Belt::new(tools, looks, lanes, steps, ahead);
         std::thread::scope(|s| {
-            let painters =
-                std::env::var("PAINTERS").ok().and_then(|p| p.parse().ok()).unwrap_or(threads);
-            for i in 0..painters {
-                let belt = &belt;
-                s.spawn(move || belt.draw(i, threads / painters - 1));
-            }
+            let belt = &belt;
+            s.spawn(move || belt.draw(0, threads - 1));
             // Whatever happens, nobody waits for ever.
-            let end = Ends(&belt);
+            let end = Ends(belt);
             let out = with(end.0);
             drop(end);
             out

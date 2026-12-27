@@ -46,7 +46,8 @@ pub trait Pictures {
     fn picture(&mut self, source: &Arc<Source>, at: f64, need: [f64; 2]) -> Option<Arc<Planes>>;
 }
 
-/// Kept from one moment to the next: stills do not change.
+/// Kept from one moment to the next, for stills do not change; but no more
+/// than so many.
 const KEPT: usize = 6;
 
 /// A picture as it is before it goes to its place.
@@ -54,6 +55,8 @@ struct Ink {
     from: From,
     how: How,
     sheet: Arc<Sheet>,
+    /// Seen in the moment that was drawn last.
+    seen: bool,
 }
 
 enum From {
@@ -112,6 +115,8 @@ impl Painter {
         files: &mut dyn Pictures,
     ) -> Sheet {
         self.missing = 0;
+        // Films go on: what was not seen the last time does not come back.
+        self.inks.retain_mut(|i| std::mem::take(&mut i.seen));
         let mut to = Sheet::new(size, Some(rgb(&video.background).unwrap_or_default()));
         self.all(&mut to, seen, &mut Work { video, files });
         to
@@ -163,6 +168,16 @@ impl Painter {
                     // is seen.
                     how.size = grown(spot.half.map(|h| h * 2.0 / s.spot.scale), s.spot.scale);
                     std::mem::swap(&mut how.part, &mut spot.part);
+                    if how.effects.iter().all(effects::is_soft) {
+                        // Larger than the picture itself nothing comes out
+                        // any finer.
+                        let own =
+                            [0, 1].map(|i| (how.part[i + 2] - how.part[i]) * f64::from(p.size[i]));
+                        let own = own.map(|n| (n.round() as u32).max(1));
+                        if own[0] < how.size[0] && own[1] < how.size[1] {
+                            how.size = own;
+                        }
+                    }
                 }
                 let ink = self.ink(From::Picture(p), how);
                 if full {
@@ -190,8 +205,9 @@ impl Painter {
     /// A picture with its colours and effects.
     fn ink(&mut self, from: From, how: How) -> Arc<Sheet> {
         if let Some(i) = self.inks.iter().position(|i| i.from == from && i.how == how) {
-            let ink = self.inks.remove(i);
+            let mut ink = self.inks.remove(i);
             let sheet = ink.sheet.clone();
+            ink.seen = true;
             self.inks.push(ink);
             return sheet;
         }
@@ -217,7 +233,7 @@ impl Painter {
         if self.inks.len() >= KEPT {
             self.inks.remove(0);
         }
-        self.inks.push(Ink { from, how, sheet: sheet.clone() });
+        self.inks.push(Ink { from, how, sheet: sheet.clone(), seen: true });
         sheet
     }
 
