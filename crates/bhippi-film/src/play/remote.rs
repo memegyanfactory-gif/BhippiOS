@@ -123,8 +123,7 @@ impl Remote {
                     let error = Trouble {
                         code: "player_lost".into(),
                         message: format!("The video player does not run. {why}"),
-                        fix: "Open the video once more. If that does not help, start Bhippi again."
-                            .into(),
+                        fix: "If trying again does not help, start Bhippi again.".into(),
                     };
                     hear(Said { film, say: Say::Failed { error } });
                 }

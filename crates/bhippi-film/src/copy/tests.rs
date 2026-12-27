@@ -313,3 +313,41 @@ fn long_films_get_smaller_pictures() {
     assert!((640..800).contains(&w) && (h * 16).abs_diff(w * 9) <= 18, "{w} {h}");
     assert_eq!(size(&facts(600, [1920, 1080], 60.0)).0, [480, 270]);
 }
+
+/// A look at a sound and its copy can be done in the same moment. Neither
+/// gets into the way of the other, and nobody reads half of anything.
+#[test]
+fn two_that_finish_at_the_same_time() {
+    let f = Folder::new("twice");
+    let path = film("numbers.mp4");
+    let to = Cache::new(&f.0, u64::MAX).entry(&path).unwrap();
+    let facts = crate::reader::look(&path).unwrap();
+    to.note(&path, &facts).unwrap();
+    let over = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let hands = [0, 1, 2].map(|_| {
+            s.spawn(|| {
+                for _ in 0..150 {
+                    to.note(&path, &facts).unwrap();
+                    let mut w = strip::Whole::new(&to.waves()).unwrap();
+                    w.write(&[7; 5_000]).unwrap();
+                    w.finish(None).unwrap();
+                }
+            })
+        });
+        s.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                assert!(to.facts().is_some());
+                if let Ok(there) = std::fs::read(to.waves()) {
+                    assert_eq!(there.len(), 5_000);
+                }
+            }
+        });
+        let done: Vec<_> = hands.into_iter().map(|h| h.join()).collect();
+        over.store(true, Ordering::Relaxed);
+        assert!(done.iter().all(|d| d.is_ok()));
+    });
+    let left = std::fs::read_dir(to.waves().parent().unwrap()).unwrap();
+    let left: Vec<_> = left.map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left.len(), 2, "nothing half made is left behind: {left:?}");
+}

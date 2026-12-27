@@ -86,7 +86,24 @@ impl Whole {
             file.write_all(head)?;
         }
         drop(file);
-        std::fs::rename(&self.part, &self.to)
+        put(&self.part, &self.to)
+    }
+}
+
+/// Puts a finished file into its place. While another one does the same, or
+/// looks at what was there before, Windows refuses: a little later it works.
+fn put(part: &Path, to: &Path) -> io::Result<()> {
+    let mut wait = 1;
+    loop {
+        let done = std::fs::rename(part, to);
+        let Err(e) = &done else { return done };
+        let refused = cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32));
+        if !refused || wait > 256 {
+            let _ = std::fs::remove_file(part);
+            return done;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        wait *= 2;
     }
 }
 

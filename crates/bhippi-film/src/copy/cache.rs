@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::strip::Whole;
 use crate::reader::Facts;
 
 /// Another number makes every copy anew.
@@ -154,9 +155,9 @@ impl Entry {
         let note = Note { source: source.to_path_buf(), facts: facts.clone(), poster };
         let text = serde_json::to_vec_pretty(&note).map_err(io::Error::other)?;
         // Never half a note: another one may be reading.
-        let part = self.folder.join(format!("{NOTE}.{}.part", std::process::id()));
-        fs::write(&part, text)?;
-        fs::rename(part, self.folder.join(NOTE))
+        let mut to = Whole::new(&self.folder.join(NOTE))?;
+        to.write(&text)?;
+        to.finish(None)
     }
 
     fn noted(&self) -> Option<Note> {

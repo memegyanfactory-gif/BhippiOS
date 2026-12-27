@@ -74,8 +74,8 @@ fn unreadable(path: &Path) -> CommandError {
     trouble(
         "cannot_read",
         path,
-        format!("FFmpeg cannot read {} either.", name_of(path)),
-        "Check that it is a film and not cut short.",
+        format!("{} is damaged, or it is no film.", name_of(path)),
+        "Check that it opens in another player.",
     )
 }
 
