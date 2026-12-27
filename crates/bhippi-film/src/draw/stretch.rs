@@ -151,10 +151,11 @@ pub fn stretched(from: &Sheet, part: [f64; 4], size: [u32; 2]) -> Sheet {
     let all =
         |side: usize| Takes::new(&at, side, 0, to.size[side] as usize, from.size[side] as usize);
     let (xs, ys) = (all(0), all(1));
-    let mut lines = Lines::new(from, &xs);
-    for (y, out) in to.rows().enumerate() {
-        lines.draw(&ys, y, out);
-    }
+    let long = to.size[0] as usize * 4;
+    to.some(|first, rows| {
+        let mut lines = Lines::new(from, &xs);
+        rows.chunks_exact_mut(long).zip(first..).for_each(|(row, y)| lines.draw(&ys, y, row));
+    });
     to
 }
 

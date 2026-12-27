@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 
-use crate::pool;
 use crate::wide::wide;
+use crate::{pool, team};
 
 /// Rows of values, as they lie in a reader's memory or made anew.
 pub struct Rows<'a> {
@@ -66,16 +66,22 @@ pub fn fit<const N: usize>(
     let most = size[0].div_ceil(to[0]).max(size[1].div_ceil(to[1]));
     let mut out = pool::take(to[0] * to[1] * N);
     if (2..=16).contains(&k) && size == to.map(|n| n * k) {
-        whole::<N>(from, stride, k, to[0], &mut out);
+        team::rows(&mut out, to[0] * N, |first, out| {
+            let from = from.get(first * k * stride..).unwrap_or(&[]);
+            whole::<N>(from, stride, k, to[0], out);
+        });
     } else if N < 4 && size[0] >= to[0] && size[1] >= to[1] && most <= 30 {
         // Two more: one at each end is only taken in part.
         match most {
-            0..=2 => part::<4>(from, stride, N, size, to, &mut out),
-            3..=6 => part::<8>(from, stride, N, size, to, &mut out),
-            _ => part::<32>(from, stride, N, size, to, &mut out),
+            0..=2 => smaller::<4>(from, stride, N, size, to, &mut out),
+            3..=6 => smaller::<8>(from, stride, N, size, to, &mut out),
+            _ => smaller::<32>(from, stride, N, size, to, &mut out),
         }
     } else if N < 4 && (size[0] < to[0] || size[1] < to[1]) {
-        larger::<N>(from, stride, size, to, &mut out);
+        let (xs, ys) = (between(size[0], to[0]), between(size[1], to[1]));
+        team::rows(&mut out, to[0] * N, |first, out| {
+            larger::<N>(from, stride, size, (&xs, &ys[first..]), out);
+        });
     } else {
         for (out, v) in out.iter_mut().zip(mean::<N>(from, stride, size, to)) {
             *out = (v + 0.5) as u8;
@@ -163,10 +169,9 @@ fn weights<const T: usize>(from: usize, to: usize, all: u32) -> Vec<(usize, [u16
     covered(from, to).into_iter().map(one).collect()
 }
 
-wide! {
 /// Smaller by anything else: each new value takes at most `T` old ones in
 /// each direction. `n` values lie beside each other, one or two.
-fn part<const T: usize>(
+fn smaller<const T: usize>(
     from: &[u8],
     stride: usize,
     n: usize,
@@ -174,12 +179,29 @@ fn part<const T: usize>(
     to: [usize; 2],
     out: &mut [u8],
 ) {
-    let ([fw, fh], [w, h]) = (size, to);
-    let (xs, ys) = (weights::<T>(fw, w, 1 << 15), weights::<T>(fh, h, 1 << 8));
+    let xs = weights::<T>(size[0], to[0], 1 << 15);
+    let ys = weights::<T>(size[1], to[1], 1 << 8);
+    team::rows(out, to[0] * n, |first, out| {
+        part::<T>(from, stride, n, size[0], &xs, &ys[first..], out);
+    });
+}
+
+wide! {
+/// Rows of it, each made as `ys` says.
+fn part<const T: usize>(
+    from: &[u8],
+    stride: usize,
+    n: usize,
+    fw: usize,
+    xs: &[(usize, [u16; T])],
+    ys: &[(usize, [u16; T])],
+    out: &mut [u8],
+) {
+    let w = xs.len();
     let mut sum = vec![0u16; fw * n];
     // Each kind by itself, and room to read on behind the last one.
     let mut one = vec![0u16; fw + T];
-    for (out, (top, by)) in out.chunks_exact_mut(w * n).zip(&ys) {
+    for (out, (top, by)) in out.chunks_exact_mut(w * n).zip(ys) {
         sum.fill(0);
         for (y, by) in by.iter().enumerate().filter(|(_, by)| **by > 0) {
             for (s, v) in sum.iter_mut().zip(row(from, stride, top + y, fw * n)) {
@@ -205,11 +227,11 @@ fn part<const T: usize>(
                 (all >> 23) as u8
             };
             if n == 2 {
-                for (out, x) in out.as_chunks_mut::<2>().0.iter_mut().zip(&xs) {
+                for (out, x) in out.as_chunks_mut::<2>().0.iter_mut().zip(xs) {
                     out[kind] = take(x);
                 }
             } else {
-                for (out, x) in out.iter_mut().zip(&xs) {
+                for (out, x) in out.iter_mut().zip(xs) {
                     *out = take(x);
                 }
             }
@@ -237,17 +259,17 @@ fn larger<const N: usize>(
     from: &[u8],
     stride: usize,
     size: [usize; 2],
-    to: [usize; 2],
+    places: (&[(usize, u16)], &[(usize, u16)]),
     out: &mut [u8],
 ) {
-    let ([fw, fh], [w, h]) = (size, to);
-    let (xs, ys) = (between(fw, w), between(fh, h));
+    let ([fw, fh], (xs, ys)) = (size, places);
+    let w = xs.len();
     let parts: Vec<u16> = xs.iter().flat_map(|x| [x.1; N]).collect();
     // One old row, and its last values once more: so each has a neighbour.
     let mut line = vec![0u8; (fw + 1) * N];
     let mut two = vec![[0u8; 2]; w * N];
     let mut rows = [(); 2].map(|()| (usize::MAX, vec![0u16; w * N]));
-    for (out, (top, part)) in out.chunks_exact_mut(w * N).zip(&ys) {
+    for (out, (top, part)) in out.chunks_exact_mut(w * N).zip(ys) {
         let under = (top + 1).min(fh - 1);
         for y in [*top, under] {
             let (is, wide) = &mut rows[y % 2];
@@ -262,7 +284,7 @@ fn larger<const N: usize>(
                 line[..fw * N].copy_from_slice(old);
                 line.copy_within((fw - 1) * N..fw * N, fw * N);
             }
-            for (two, (x, _)) in two.as_chunks_mut::<N>().0.iter_mut().zip(&xs) {
+            for (two, (x, _)) in two.as_chunks_mut::<N>().0.iter_mut().zip(xs) {
                 if let Some(p) = line.get(x * N..(x + 2) * N) {
                     for n in 0..N {
                         two[n] = [p[n], p[N + n]];

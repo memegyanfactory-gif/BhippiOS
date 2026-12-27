@@ -17,6 +17,7 @@ use super::png;
 use crate::draw::{Painter, Sheet};
 use crate::reader::trouble;
 use crate::stock::{Stock, Want};
+use crate::team::Team;
 
 /// One way the video is drawn: its shape, with subtitles or without, at one
 /// size.
@@ -166,11 +167,18 @@ impl<'a> Belt<'a> {
     }
 
     /// Draws until everything is drawn. `i` says which of the threads that do
-    /// this it is.
-    pub fn draw(&self, i: usize) {
+    /// this it is, and `helpers` how many others draw its pictures with it.
+    pub fn draw(&self, i: usize, helpers: usize) {
         let _fall = Fall(self);
         let mut painter = Painter::default();
+        let mut team = None;
         while self.gate.pass(i) {
+            // In quiet it is all by itself.
+            if self.gate.is_quiet() {
+                team = None;
+            } else if helpers > 0 && team.is_none() {
+                team = Some(Team::new(helpers));
+            }
             let Some(job) = self.job() else { return };
             match self.make(&mut painter, &job) {
                 Ok(Some(all)) => {

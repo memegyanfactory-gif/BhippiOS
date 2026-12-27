@@ -33,6 +33,7 @@ pub mod sound;
 pub mod stock;
 pub mod table;
 pub mod talk;
+mod team;
 pub mod ticks;
 mod wide;
 pub mod work;

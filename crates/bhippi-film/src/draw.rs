@@ -243,9 +243,7 @@ impl Painter {
         });
         let way = ways::between(&t.kind, t.part, a, b);
         let all = vec![256u16; to.size[0] as usize];
-        for (y, to) in to.rows().enumerate() {
-            over(to, way.row(y), &all, Blend::Normal);
-        }
+        to.each(|y, to| over(to, way.row(y), &all, Blend::Normal));
     }
 }
 
@@ -277,12 +275,12 @@ fn layer(to: &mut Sheet, l: &Layer, per_second: f64) {
     // smaller or softer.
     let much = vec![strength(l.opacity); to.size[0] as usize];
     let ground = top.clear && !to.clear;
-    for (y, to) in to.rows().enumerate() {
+    to.each(|y, to| {
         toward(to, top.row(y), &much);
         if ground {
             to.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
         }
-    }
+    });
 }
 
 /// Every thing in it simply lies on the one below: then a comp can be drawn

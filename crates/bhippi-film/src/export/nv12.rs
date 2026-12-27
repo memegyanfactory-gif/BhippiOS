@@ -3,8 +3,8 @@
 //! player expects: 16 is black, 235 is white.
 
 use crate::draw::Sheet;
-use crate::pool;
 use crate::wide::wide;
+use crate::{pool, team};
 
 /// Parts of 65,536.
 const ONE: f64 = 65_536.0;
@@ -55,32 +55,40 @@ impl Nv12 {
         let [w, h] = size.map(|n| n as usize);
         let mut all = pool::take(w * h * 3 / 2);
         let (light, colours) = all.split_at_mut(w * h);
-        let rows = sheet.size[1] as usize;
-        let n = sheet.size[0] as usize;
-        // For the last column of an odd width, and beyond the edge.
-        let mut wide = [Vec::new(), Vec::new()];
-        let mut sums = vec![0u32; w * 2];
-        for (i, (light, colours)) in
-            light.chunks_exact_mut(w * 2).zip(colours.chunks_exact_mut(w)).enumerate()
-        {
-            let [a, b] = [i * 2, i * 2 + 1].map(|y| sheet.row(y.min(rows - 1)));
-            let (a, b) = if n == w {
-                (a, b)
-            } else {
-                for (wide, row) in wide.iter_mut().zip([a, b]) {
-                    wide.clear();
-                    wide.extend_from_slice(row);
-                    let last: [u8; 4] = std::array::from_fn(|k| row[(n - 1) * 4 + k]);
-                    wide.extend((n..w).flat_map(|_| last));
-                }
-                (&*wide[0], &*wide[1])
-            };
-            let (up, down) = light.split_at_mut(w);
-            brightness(up, a);
-            brightness(down, b);
-            colour(colours, a, b, &mut sums);
-        }
+        // Two rows of the one belong to one of the other.
+        let share = team::share(h / 2, w * h * 4);
+        let parts = light.chunks_mut(w * 2 * share).zip(colours.chunks_mut(w * share));
+        team::each(parts.enumerate(), |(i, (light, colours))| {
+            some(sheet, i * share, w, light, colours);
+        });
         Self { size, all }
+    }
+}
+
+/// Some rows of the brightness, and of the colours: from this one of them on.
+fn some(sheet: &Sheet, first: usize, w: usize, light: &mut [u8], colours: &mut [u8]) {
+    let [n, rows] = sheet.size.map(|n| n as usize);
+    // For the last column of an odd width, and beyond the edge.
+    let mut wide = [Vec::new(), Vec::new()];
+    let mut sums = vec![0u32; w * 2];
+    let both = light.chunks_exact_mut(w * 2).zip(colours.chunks_exact_mut(w));
+    for ((light, colours), i) in both.zip(first..) {
+        let [a, b] = [i * 2, i * 2 + 1].map(|y| sheet.row(y.min(rows - 1)));
+        let (a, b) = if n == w {
+            (a, b)
+        } else {
+            for (wide, row) in wide.iter_mut().zip([a, b]) {
+                wide.clear();
+                wide.extend_from_slice(row);
+                let last: [u8; 4] = std::array::from_fn(|k| row[(n - 1) * 4 + k]);
+                wide.extend((n..w).flat_map(|_| last));
+            }
+            (&*wide[0], &*wide[1])
+        };
+        let (up, down) = light.split_at_mut(w);
+        brightness(up, a);
+        brightness(down, b);
+        colour(colours, a, b, &mut sums);
     }
 }
 

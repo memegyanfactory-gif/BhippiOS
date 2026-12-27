@@ -48,6 +48,10 @@ impl Gate {
         self.change(|s| s.quiet = on);
     }
 
+    pub fn is_quiet(&self) -> bool {
+        self.state().quiet
+    }
+
     pub fn stopped(&self) -> bool {
         self.state().stopped
     }

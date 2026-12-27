@@ -4,6 +4,7 @@ use bhippi_video::seen::{Blend, Spot, same_shape};
 
 use super::sheet::{Sheet, over, strength};
 use super::stretch::{Lines, Pairs, Takes, between, stretched};
+use crate::team;
 use crate::wide::wide;
 
 /// Where a picture lies, in pixels of the sheet it is drawn on.
@@ -107,26 +108,32 @@ fn straight(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
         return;
     }
     let (xs, ys) = (Takes::new(at, 0, left, w, old[0]), Takes::new(at, 1, top, h, old[1]));
-    let mut lines = Lines::new(from, &xs);
-    let mut line = vec![0u8; w * 4];
-    let mut cover = vec![0u16; w];
-    let (mut last, mut hides) = (0.0, false);
-    for (y, seen) in ys.cover.iter().enumerate().filter(|(_, seen)| **seen > 0.0) {
-        if *seen != last {
-            // The same for all rows, but for the first and the last.
-            last = *seen;
-            cover.iter_mut().zip(&xs.cover).for_each(|(c, x)| *c = strength(x * seen * much));
-            hides = !from.clear && blend == Blend::Normal && cover.iter().all(|c| *c == 256);
+    let long = new[0] * 4;
+    team::rows(&mut to.bgra[top * long..(top + h) * long], long, |first, rows| {
+        let mut lines = Lines::new(from, &xs);
+        let mut line = vec![0u8; w * 4];
+        let mut cover = vec![0u16; w];
+        let (mut last, mut hides) = (0.0, false);
+        for (row, y) in rows.chunks_exact_mut(long).zip(first..) {
+            let seen = ys.cover[y];
+            if seen <= 0.0 {
+                continue;
+            }
+            if seen != last {
+                // The same for all rows, but for the first and the last.
+                last = seen;
+                cover.iter_mut().zip(&xs.cover).for_each(|(c, x)| *c = strength(x * seen * much));
+                hides = !from.clear && blend == Blend::Normal && cover.iter().all(|c| *c == 256);
+            }
+            let row = &mut row[left * 4..][..w * 4];
+            if hides {
+                lines.draw(&ys, y, row);
+            } else {
+                lines.draw(&ys, y, &mut line);
+                over(row, &line, &cover, blend);
+            }
         }
-        let row = ((top + y) * new[0] + left) * 4;
-        let row = &mut to.bgra[row..row + w * 4];
-        if hides {
-            lines.draw(&ys, y, row);
-        } else {
-            lines.draw(&ys, y, &mut line);
-            over(row, &line, &cover, blend);
-        }
-    }
+    });
 }
 
 /// So many pixels wide or high can a picture be that is turned: a place in it
@@ -162,66 +169,68 @@ fn turned(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
         [low, high].map(|v| v.clamp(0.0, new[side] as f64) as usize)
     };
     let ([left, right], [top, bottom]) = (range(0), range(1));
-    if right <= left {
+    if right <= left || bottom <= top {
         return;
     }
     if from.size.iter().any(|n| !(2..=LARGEST).contains(n)) {
         let from = stretched(from, ALL, from.size.map(|n| n.clamp(2, LARGEST)));
         return turned(to, &from, at, much, blend);
     }
-    let mut line = vec![0u8; (right - left) * 4];
-    let mut cover = vec![0u16; right - left];
-    let mut along = Along::new(from, right - left);
-    let whole = strength(much);
-    for y in top..bottom {
-        let dy = y as f64 + 0.5 - at.mid[1];
-        // Turned back, the first pixel of this row lies here, and each next
-        // one a step of (c, −s) further.
-        let dx = left as f64 + 0.5 - at.mid[0];
-        let first = [dx * c + dy * s, dy * c - dx * s];
-        let way = [c, -s];
-        let span = |out: f64| {
-            // Where the row is inside of both pairs of edges.
-            let (mut a, mut b) = (0.0f64, (right - left) as f64);
-            for i in 0..2 {
-                let [low, high] = [edges[i][0] - out - first[i], edges[i][1] + out - first[i]];
-                if way[i].abs() < 1e-9 {
-                    if low > 0.0 || high < 0.0 {
-                        b = a;
+    let long = new[0] * 4;
+    team::rows(&mut to.bgra[top * long..bottom * long], long, |first, rows| {
+        let mut line = vec![0u8; (right - left) * 4];
+        let mut cover = vec![0u16; right - left];
+        let mut along = Along::new(from, right - left);
+        let whole = strength(much);
+        for (row, y) in rows.chunks_exact_mut(long).zip(top + first..) {
+            let dy = y as f64 + 0.5 - at.mid[1];
+            // Turned back, the first pixel of this row lies here, and each next
+            // one a step of (c, −s) further.
+            let dx = left as f64 + 0.5 - at.mid[0];
+            let first = [dx * c + dy * s, dy * c - dx * s];
+            let way = [c, -s];
+            let span = |out: f64| {
+                // Where the row is inside of both pairs of edges.
+                let (mut a, mut b) = (0.0f64, (right - left) as f64);
+                for i in 0..2 {
+                    let [low, high] = [edges[i][0] - out - first[i], edges[i][1] + out - first[i]];
+                    if way[i].abs() < 1e-9 {
+                        if low > 0.0 || high < 0.0 {
+                            b = a;
+                        }
+                    } else {
+                        let (p, q) = (low / way[i], high / way[i]);
+                        (a, b) = (a.max(p.min(q)), b.min(p.max(q)));
                     }
-                } else {
-                    let (p, q) = (low / way[i], high / way[i]);
-                    (a, b) = (a.max(p.min(q)), b.min(p.max(q)));
                 }
+                let a = (a.ceil() as usize).min(right - left);
+                a..(b.floor().max(-1.0) as isize + 1).max(a as isize).min((right - left) as isize)
+                    as usize
+            };
+            let some = span(0.5);
+            if some.is_empty() {
+                continue;
             }
-            let a = (a.ceil() as usize).min(right - left);
-            a..(b.floor().max(-1.0) as isize + 1).max(a as isize).min((right - left) as isize)
-                as usize
-        };
-        let some = span(0.5);
-        if some.is_empty() {
-            continue;
+            // Inside all of a pixel counts, at the edge a part of it.
+            let full = span(-0.5);
+            let inside = |x: usize, i: usize| {
+                let q = first[i] + way[i] * x as f64;
+                ((q - edges[i][0]).min(edges[i][1] - q) + 0.5).clamp(0.0, 1.0)
+            };
+            cover[some.clone()].fill(whole);
+            for x in some.clone().filter(|x| !full.contains(x)) {
+                cover[x] = strength(inside(x, 0) * inside(x, 1) * much);
+            }
+            let old = [0, 1].map(|i| {
+                let mid = (at.part[i] + at.part[i + 2]) / 2.0 * f64::from(from.size[i]) - 0.5;
+                let q = first[i] + way[i] * some.start as f64;
+                [mid + q * step[i], way[i] * step[i]].map(|v| v as f32)
+            });
+            let line = &mut line[some.start * 4..some.end * 4];
+            along.draw(line, old);
+            over(&mut row[(left + some.start) * 4..][..line.len()], line, &cover[some], blend);
         }
-        // Inside all of a pixel counts, at the edge a part of it.
-        let full = span(-0.5);
-        let inside = |x: usize, i: usize| {
-            let q = first[i] + way[i] * x as f64;
-            ((q - edges[i][0]).min(edges[i][1] - q) + 0.5).clamp(0.0, 1.0)
-        };
-        cover[some.clone()].fill(whole);
-        for x in some.clone().filter(|x| !full.contains(x)) {
-            cover[x] = strength(inside(x, 0) * inside(x, 1) * much);
-        }
-        let old = [0, 1].map(|i| {
-            let mid = (at.part[i] + at.part[i + 2]) / 2.0 * f64::from(from.size[i]) - 0.5;
-            let q = first[i] + way[i] * some.start as f64;
-            [mid + q * step[i], way[i] * step[i]].map(|v| v as f32)
-        });
-        let line = &mut line[some.start * 4..some.end * 4];
-        along.draw(line, old);
-        let row = (y * new[0] + left + some.start) * 4;
-        over(&mut to.bgra[row..row + line.len()], line, &cover[some], blend);
-    }
+    });
 }
 
 /// Fills rows with what lies along a line through a picture.
