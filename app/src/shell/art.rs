@@ -10,8 +10,6 @@
 //!   `mark-3d-light-48.png` is the same for the light theme (a dark letter)
 //! - `os/brand/mark-3d-128.png`, `mark-3d-light-128.png`: the mark on the
 //!   first-run welcome screen
-//! - `os/brand/empty-*.png`: empty-state art (no projects, no chat open,
-//!   nothing in Mission Control)
 //!
 //! The flat `bhippi-mark.svg` stays in `assets/brand/` for anywhere a
 //! single-colour glyph is needed. Everything else goes to
@@ -37,21 +35,9 @@ const MARK: (&str, &[u8]) = brand!("mark-3d-48.png");
 const MARK_LIGHT: (&str, &[u8]) = brand!("mark-3d-light-48.png");
 const MARK_LARGE: (&str, &[u8]) = brand!("mark-3d-128.png");
 const MARK_LARGE_LIGHT: (&str, &[u8]) = brand!("mark-3d-light-128.png");
-const EMPTY_FOLDER: (&str, &[u8]) = brand!("empty-folder-96.png");
-const EMPTY_CHAT: (&str, &[u8]) = brand!("empty-chat-192.png");
-const EMPTY_GRID: (&str, &[u8]) = brand!("empty-grid-128.png");
 
-const ALL: [(&str, &[u8]); 9] = [
-    APP_ICON,
-    APP_ICON_LARGE,
-    MARK,
-    MARK_LIGHT,
-    MARK_LARGE,
-    MARK_LARGE_LIGHT,
-    EMPTY_FOLDER,
-    EMPTY_CHAT,
-    EMPTY_GRID,
-];
+const ALL: [(&str, &[u8]); 6] =
+    [APP_ICON, APP_ICON_LARGE, MARK, MARK_LIGHT, MARK_LARGE, MARK_LARGE_LIGHT];
 
 fn source((path, _): (&'static str, &[u8])) -> ImageSource {
     ImageSource::Resource(Resource::Embedded(path.into()))
@@ -70,21 +56,6 @@ pub fn mark_for(theme: &bhippi_ui::theme::Theme) -> ImageSource {
 /// The mark up to 64 px (the welcome screen), in `theme`'s version.
 pub fn mark_large_for(theme: &bhippi_ui::theme::Theme) -> ImageSource {
     source(if theme.is_dark() { MARK_LARGE } else { MARK_LARGE_LIGHT })
-}
-
-/// "No projects yet": an open folder (48 px).
-pub fn empty_folder() -> ImageSource {
-    source(EMPTY_FOLDER)
-}
-
-/// No chat open: a speech bubble (96 px).
-pub fn empty_chat() -> ImageSource {
-    source(EMPTY_CHAT)
-}
-
-/// Mission Control with nothing in it: four tiles at rest (64 px).
-pub fn empty_grid() -> ImageSource {
-    source(EMPTY_GRID)
 }
 
 /// The app's asset source: Bhippi's artwork plus its UI icons.

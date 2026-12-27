@@ -1245,10 +1245,9 @@ impl ComposerFit {
     const FIXED: f32 = 2. * SPACE_SM + 2. + 3. * SEND_SIZE + 8. * ROW_GAP;
     /// The / button.
     const SLASH: f32 = SEND_SIZE;
-    /// The QP button with only its mark, and with words the room around
-    /// them.
-    const QP_MARK: f32 = 2. * 5. + 16. + ROW_GAP;
-    const QP_WORDS: f32 = 2. * 3. + 5.;
+    /// The QP button with only its mark, and what words add around them.
+    const QP_MARK: f32 = super::qp::MARK_ONLY + ROW_GAP;
+    const QP_WORDS: f32 = super::qp::WORDS;
     /// The context ring with its margins.
     const RING: f32 = 16. + 12.;
     /// A chip with only its icon and chevron (padding, icon, gap, chevron).

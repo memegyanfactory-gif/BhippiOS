@@ -24,7 +24,7 @@ pub const SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 const SMALL_MAX: u32 = 24;
 
 /// In-app images: `(output name, source render, side in pixels)`.
-pub const APP_IMAGES: [(&str, &str, u32); 9] = [
+pub const APP_IMAGES: [(&str, &str, u32); 6] = [
     // The sidebar's app menu button (26 px).
     ("app-icon-64.png", "bhippi-icon.png", 64),
     // Settings › About (64 px).
@@ -37,12 +37,6 @@ pub const APP_IMAGES: [(&str, &str, u32); 9] = [
     // The first-run welcome screen (64 px), dark and light.
     ("mark-3d-128.png", "bhippi-mark-3d.png", 128),
     ("mark-3d-light-128.png", "bhippi-mark-3d-light.png", 128),
-    // The sidebar's "No projects yet" card (48 px).
-    ("empty-folder-96.png", "empty-folder.png", 96),
-    // The welcome screen when no chat is open (96 px).
-    ("empty-chat-192.png", "empty-chat.png", 192),
-    // Mission Control with no chats (64 px).
-    ("empty-grid-128.png", "empty-grid.png", 128),
 ];
 
 fn brand(root: &Path) -> PathBuf {

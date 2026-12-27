@@ -1387,16 +1387,7 @@ fn demo_turns(now: i64) -> Vec<TurnMetrics> {
 
 /// A provider's logo on its small tile.
 pub(super) fn logo_tile(logo: &'static bhippi_ui::logos::Logo) -> AnyElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(16.))
-        .rounded(px(4.))
-        .when_some(logo.tile, |d, tile| d.bg(tile))
-        .child(gpui::img(logo.image.clone()).size(px(10.)))
-        .into_any_element()
+    logo.on_tile(16.).into_any_element()
 }
 
 /// A line through the days' values (0–1), drawn once per frame on a canvas.

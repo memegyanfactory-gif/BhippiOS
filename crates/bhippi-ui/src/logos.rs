@@ -1,13 +1,19 @@
-//! Provider logos for the model picker. Files and their sources are listed in
-//! `assets/providers/SOURCES.md`; marks belong to their owners.
+//! Provider logos for the model picker and everywhere a provider is shown.
+//! Files and their sources are listed in `assets/providers/SOURCES.md`; marks
+//! belong to their owners.
+//!
+//! A logo is always drawn for the size it is shown at: scaled down from a
+//! bigger picture, its fine lines come out grainy.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use gpui::{Image, ImageFormat, Rgba, rgb};
+use gpui::{Div, Image, ImageFormat, Rgba, img, prelude::*, px, rgb, svg};
 
 /// A logo and how to show it.
 pub struct Logo {
-    pub image: Arc<Image>,
+    key: &'static str,
+    svg: &'static str,
     /// Tile colour behind a single-colour logo; `None` when the logo brings its own background.
     pub tile: Option<Rgba>,
 }
@@ -23,26 +29,91 @@ const LOGOS: &[(&str, &str, Option<u32>)] = &[
     ("antigravity", include_str!("../assets/providers/antigravity.svg"), None),
 ];
 
+static ALL: LazyLock<Vec<Logo>> = LazyLock::new(|| {
+    LOGOS.iter().map(|(key, svg, tile)| Logo { key, svg, tile: tile.map(rgb) }).collect()
+});
+
+/// The files for GPUI's `svg()` element, as `logos/<key>.svg`.
+pub(crate) fn load(path: &str) -> Option<&'static [u8]> {
+    let key = path.strip_prefix("logos/")?.strip_suffix(".svg")?;
+    LOGOS.iter().find(|(k, ..)| *k == key).map(|(_, svg, _)| svg.as_bytes())
+}
+
 /// Single-colour Simple Icons paths have no fill; draw them white on the tile.
 fn whiten(svg: &str) -> String {
     svg.replacen("<svg ", "<svg fill=\"#ffffff\" ", 1)
 }
 
+/// The same drawing with another width and height, on white: see-through
+/// edges come out grey when they are drawn smaller.
+fn sized(svg: &str, side: u32) -> String {
+    let Some((head, rest)) = svg.split_once('>') else { return svg.to_string() };
+    let keep = |word: &&str| !word.starts_with("width=") && !word.starts_with("height=");
+    let head: Vec<&str> = head.split(' ').filter(keep).collect();
+    let head =
+        head.join(" ").replacen("<svg", &format!("<svg width=\"{side}\" height=\"{side}\""), 1);
+    format!("{head}>{WHITE}{rest}")
+}
+
+const WHITE: &str = "<rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>";
+
+/// How big a single-colour mark is on its tile: about two thirds, and whole
+/// pixels on every side, so that it sits in the middle and stays sharp.
+fn mark_on(tile: f32) -> f32 {
+    let odd = tile.round() % 2.;
+    ((tile * 0.66 - odd) / 2.).round() * 2. + odd
+}
+
+impl Logo {
+    /// The drawing for a page (the phone's), white if it stands on a tile.
+    pub fn page_svg(&self) -> String {
+        if self.tile.is_some() { whiten(self.svg) } else { self.svg.to_string() }
+    }
+
+    /// The logo on its rounded tile, `size` wide.
+    pub fn on_tile(&self, size: f32) -> Div {
+        let round = px(size * 0.28);
+        gpui::div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(size))
+            .rounded(round)
+            // One in its own colours is made for white, so all have one shape.
+            .bg(self.tile.unwrap_or(rgb(0xFFFFFF)))
+            .map(|tile| match self.tile {
+                Some(_) => tile.child(
+                    svg()
+                        .path(format!("logos/{}.svg", self.key))
+                        .flex_none()
+                        .size(px(mark_on(size)))
+                        .text_color(gpui::white()),
+                ),
+                None => {
+                    tile.child(img(self.picture(size)).flex_none().size(px(size)).rounded(round))
+                }
+            })
+    }
+
+    /// In its own colours, with two pixels for each one shown.
+    fn picture(&self, size: f32) -> Arc<Image> {
+        type Pictures = HashMap<(&'static str, u32), Arc<Image>>;
+        static MADE: LazyLock<Mutex<Pictures>> = LazyLock::new(Mutex::default);
+        let side = (size * 2.).round().max(1.) as u32;
+        let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = || {
+            let svg = sized(self.svg, side);
+            Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+        };
+        Arc::clone(made.entry((self.key, side)).or_insert_with(new))
+    }
+}
+
 /// The logo for a provider, matched by its id or display name (case-insensitive prefix).
 pub fn provider_logo(name: &str) -> Option<&'static Logo> {
-    static CACHE: OnceLock<Vec<(&'static str, Logo)>> = OnceLock::new();
-    let logos = CACHE.get_or_init(|| {
-        LOGOS
-            .iter()
-            .map(|(key, svg, tile)| {
-                let bytes = if tile.is_some() { whiten(svg) } else { (*svg).to_string() };
-                let image = Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.into_bytes()));
-                (*key, Logo { image, tile: tile.map(rgb) })
-            })
-            .collect()
-    });
     let lower = name.to_lowercase();
-    logos.iter().find(|(key, _)| lower.starts_with(key)).map(|(_, logo)| logo)
+    ALL.iter().find(|logo| lower.starts_with(logo.key))
 }
 
 #[cfg(test)]
@@ -64,5 +135,35 @@ mod tests {
     #[test]
     fn single_colour_logos_are_drawn_white() {
         assert_eq!(whiten("<svg role=\"img\">"), "<svg fill=\"#ffffff\" role=\"img\">");
+    }
+
+    #[test]
+    fn a_logo_is_drawn_for_the_size_it_is_shown_at() {
+        let svg = sized("<svg width=\"120\" height=\"120\" viewBox=\"0 0 136 136\"><g/></svg>", 36);
+        let head = "<svg width=\"36\" height=\"36\" viewBox=\"0 0 136 136\">";
+        assert_eq!(svg, format!("{head}{WHITE}<g/></svg>"));
+        let logo = provider_logo("Antigravity").unwrap();
+        let (small, large) = (logo.picture(18.), logo.picture(32.));
+        assert!(Arc::ptr_eq(&small, &logo.picture(18.)), "made once");
+        assert!(small.bytes().starts_with(b"<svg width=\"36\" height=\"36\""));
+        assert!(large.bytes().starts_with(b"<svg width=\"64\" height=\"64\""));
+    }
+
+    #[test]
+    fn marks_sit_in_the_middle_of_their_tile() {
+        let sizes = [14., 15., 16., 18., 22., 26., 32., 36.].map(|s| (s, mark_on(s)));
+        for (tile, mark) in sizes {
+            assert_eq!((tile - mark) % 2., 0., "{mark} on {tile}");
+            assert!((0.6..0.75).contains(&(mark / tile)), "{mark} on {tile}");
+        }
+    }
+
+    #[test]
+    fn every_logo_is_served_by_its_path() {
+        for logo in ALL.iter() {
+            assert_eq!(load(&format!("logos/{}.svg", logo.key)), Some(logo.svg.as_bytes()));
+        }
+        assert_eq!(load("logos/grok.svg"), None);
+        assert_eq!(load("icons/plus.svg"), None);
     }
 }

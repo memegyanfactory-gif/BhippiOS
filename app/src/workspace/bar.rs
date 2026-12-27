@@ -469,9 +469,7 @@ impl Workspace {
         }
         if shown.is_empty() && archive.is_none() {
             let project_id = project.id.clone();
-            body = body.child(div().flex().flex_none().child(crate::empty_states::render_with(
-                crate::empty_states::chats_empty(false),
-                None,
+            body = body.child(div().flex().flex_none().child(crate::empty_states::no_chats(
                 theme,
                 cx.listener(move |this, _, window, cx| {
                     this.create_chat(&project_id, this.click_mode(false), window, cx);

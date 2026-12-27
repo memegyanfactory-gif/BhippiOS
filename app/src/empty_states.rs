@@ -1,19 +1,20 @@
 //! Every empty state the app shows, in one place: which one a pane is in
-//! (pure, tested), its words (short, sentence case), its picture (the 3D
-//! art where one fits, else a line icon) and its one action. Drawn with
-//! [`bhippi_ui::empty::empty_view`] so they all look the same.
+//! (pure, tested), its words (short, sentence case), its picture (one made
+//! of squares where a whole pane is empty, else a line icon) and its one
+//! action. Drawn with [`bhippi_ui::empty::empty_view`] so they all look the
+//! same; a project's narrow card has a smaller one ([`no_chats`]).
 
-use bhippi_ui::empty::{EmptyVisual, empty_view};
+use bhippi_ui::empty::{EmptyVisual, Picture, empty_view, picture};
 use bhippi_ui::icons::Icon;
 use bhippi_ui::kit;
-use bhippi_ui::theme::Theme;
-use gpui::{AnyElement, App, ClickEvent, ImageSource, SharedString, Window, prelude::*};
+use bhippi_ui::theme::{BUTTON_H, SPACE_2XL, SPACE_LG, SPACE_XL, TEXT_UI, Theme};
+use gpui::{AnyElement, App, ClickEvent, SharedString, Window, div, prelude::*, px};
+
+use crate::workspace::start::primary_button;
 
 /// The places that can be empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EmptyKind {
-    /// A project with no chats.
-    NoChats,
     /// The Editor with no file open.
     NoFileOpen,
     /// The Editor on a folder with no files in it.
@@ -38,12 +39,8 @@ pub enum EmptyKind {
 /// The picture above an empty state's title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Art {
-    /// The open folder (48 px).
-    Folder,
-    /// The speech bubble (`side` px).
-    Chat(u16),
-    /// Mission Control's four tiles (64 px).
-    Grid,
+    /// One made of squares, for a whole empty pane.
+    Squares(Picture),
     /// A line icon, for small and plain places.
     Glyph(Icon),
 }
@@ -59,8 +56,7 @@ pub struct EmptyCopy {
 
 impl EmptyKind {
     #[cfg(test)]
-    pub const ALL: [Self; 10] = [
-        Self::NoChats,
+    pub const ALL: [Self; 9] = [
         Self::NoFileOpen,
         Self::NoFiles,
         Self::NoChanges,
@@ -75,7 +71,6 @@ impl EmptyKind {
     /// A stable name for element ids.
     pub const fn key(self) -> &'static str {
         match self {
-            Self::NoChats => "no-chats",
             Self::NoFileOpen => "no-file-open",
             Self::NoFiles => "no-files",
             Self::NoChanges => "no-changes",
@@ -90,21 +85,18 @@ impl EmptyKind {
 
     pub const fn copy(self) -> EmptyCopy {
         let (art, title, detail, action) = match self {
-            Self::NoChats => (
-                Art::Chat(48),
-                "No chats yet",
-                "Start a chat to put an agent to work here.",
-                "New chat",
-            ),
             Self::NoFileOpen => (
-                Art::Folder,
+                Art::Squares(Picture::Folder),
                 "No file open",
                 "Pick a file in the tree to read it here.",
                 "Show in Explorer",
             ),
-            Self::NoFiles => {
-                (Art::Folder, "No files yet", "This folder is empty.", "Show in Explorer")
-            }
+            Self::NoFiles => (
+                Art::Squares(Picture::Folder),
+                "No files yet",
+                "This folder is empty.",
+                "Show in Explorer",
+            ),
             Self::NoChanges => (
                 Art::Glyph(Icon::CircleCheck),
                 "No changes yet",
@@ -123,9 +115,12 @@ impl EmptyKind {
                 "Tokens and costs show up here as chats finish turns.",
                 "Open providers",
             ),
-            Self::NoMission => {
-                (Art::Grid, "No chats yet", "Chats from every project show up here.", "New chat")
-            }
+            Self::NoMission => (
+                Art::Squares(Picture::Tiles),
+                "No chats yet",
+                "Chats from every project show up here.",
+                "New chat",
+            ),
             Self::NoTabs => (
                 Art::Glyph(Icon::Globe),
                 "No tabs open",
@@ -151,12 +146,6 @@ pub fn files_empty(folder_listed_empty: bool) -> EmptyKind {
     if folder_listed_empty { EmptyKind::NoFiles } else { EmptyKind::NoFileOpen }
 }
 
-/// A project's chat list: nothing in the project, or nothing
-/// matching the search.
-pub fn chats_empty(searching: bool) -> EmptyKind {
-    if searching { EmptyKind::NoResults } else { EmptyKind::NoChats }
-}
-
 /// The browser's content area: no tab, a blank tab of the user's (an
 /// agent's blank tab is about to load its page, so it stays), or a page.
 /// `busy`: the tab is loading or has a failure or error to show.
@@ -170,15 +159,34 @@ pub fn browser_empty(tab_url: Option<&str>, users_tab: bool, busy: bool) -> Opti
     }
 }
 
-/// The picture for `art`, from the app's artwork.
 fn visual(art: Art) -> EmptyVisual {
-    let image = |source: ImageSource, side: f32| EmptyVisual::Art(source, side);
     match art {
-        Art::Folder => image(crate::shell::art::empty_folder(), 48.),
-        Art::Chat(side) => image(crate::shell::art::empty_chat(), f32::from(side)),
-        Art::Grid => image(crate::shell::art::empty_grid(), 64.),
+        Art::Squares(picture) => EmptyVisual::Picture(picture),
         Art::Glyph(glyph) => EmptyVisual::Icon(glyph),
     }
+}
+
+/// A project without chats, in its narrow card: a bubble, three words and
+/// the way to the first chat.
+pub fn no_chats(
+    theme: &Theme,
+    on_new: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .gap(px(SPACE_LG))
+        .pt(px(SPACE_2XL))
+        .pb(px(SPACE_XL))
+        .child(picture(Picture::Chat, theme))
+        .child(div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child("No chats yet"))
+        .child(
+            primary_button("empty-no-chats", Icon::Plus, "New chat", BUTTON_H, theme)
+                .on_click(on_new),
+        )
+        .into_any_element()
 }
 
 /// Draws `kind` with its action calling `on_action`.
@@ -271,11 +279,10 @@ mod tests {
 
     #[test]
     fn the_pictures_fit_their_places() {
-        // The 3D art where a whole pane is empty; line icons for tool
-        // panels and searches. (No project and no panels have their own
-        // start screen: `workspace/start.rs`.)
-        assert_eq!(EmptyKind::NoChats.copy().art, Art::Chat(48));
-        assert_eq!(EmptyKind::NoMission.copy().art, Art::Grid);
+        // One made of squares where a whole pane is empty; line icons for
+        // tool panels and searches. (No project and no panels have their
+        // own start screen: `workspace/start.rs`.)
+        assert_eq!(EmptyKind::NoMission.copy().art, Art::Squares(Picture::Tiles));
         assert!(matches!(EmptyKind::NoResults.copy().art, Art::Glyph(_)));
         assert_eq!(EmptyKind::NoChanges.copy().title, "No changes yet");
     }
@@ -284,8 +291,6 @@ mod tests {
     fn panes_pick_the_right_empty_state() {
         assert_eq!(files_empty(true), EmptyKind::NoFiles);
         assert_eq!(files_empty(false), EmptyKind::NoFileOpen);
-        assert_eq!(chats_empty(true), EmptyKind::NoResults);
-        assert_eq!(chats_empty(false), EmptyKind::NoChats);
 
         let blank = bhippi_browser::BLANK;
         assert_eq!(browser_empty(None, true, false), Some(EmptyKind::NoTabs));

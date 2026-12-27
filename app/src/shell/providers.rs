@@ -14,8 +14,7 @@ use bhippi_ui::theme::{
     TEXT_TITLE, TEXT_UI,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, Rgba, SharedString, Window, div, img, prelude::*,
-    px,
+    AnyElement, ClickEvent, Context, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
 };
 
 use super::settings::{
@@ -125,21 +124,7 @@ pub fn limits_note(agent_id: &str, name: &str) -> String {
 pub(super) fn logo_tile(name: &str, size: f32) -> AnyElement {
     let theme = glass::theme();
     match provider_logo(name) {
-        Some(logo) => div()
-            .flex_none()
-            .size(px(size))
-            .rounded(px(RADIUS_SM))
-            .overflow_hidden()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when_some(logo.tile, |d, c| d.bg(c))
-            .child(img(logo.image.clone()).size(px(if logo.tile.is_some() {
-                size * 0.64
-            } else {
-                size
-            })))
-            .into_any_element(),
+        Some(logo) => logo.on_tile(size).into_any_element(),
         None => div()
             .flex_none()
             .size(px(size))

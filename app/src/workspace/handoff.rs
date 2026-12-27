@@ -13,7 +13,7 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::logos::provider_logo;
 use bhippi_ui::theme::{BUTTON_H, RADIUS_SM, SPACE_SM, TEXT_META, TEXT_UI, Theme};
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, SharedString, Window, div, img, prelude::*, px,
+    AnyElement, AppContext as _, Context, Entity, SharedString, Window, div, prelude::*, px,
 };
 
 use super::{OpenMode, Workspace};
@@ -452,20 +452,7 @@ impl Workspace {
             let id = agent.id.clone();
             let mark = match provider_logo(&agent.id).or_else(|| provider_logo(&agent.display_name))
             {
-                Some(logo) => div()
-                    .size(px(16.))
-                    .rounded(px(4.))
-                    .overflow_hidden()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when_some(logo.tile, |d, c| d.bg(c))
-                    .child(img(logo.image.clone()).size(px(if logo.tile.is_some() {
-                        11.
-                    } else {
-                        16.
-                    })))
-                    .into_any_element(),
+                Some(logo) => logo.on_tile(16.).into_any_element(),
                 None => {
                     icon(Icon::Circle).size(px(12.)).text_color(theme.text_faint).into_any_element()
                 }

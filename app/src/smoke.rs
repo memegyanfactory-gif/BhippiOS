@@ -144,7 +144,9 @@
 //!   tools" menu), `mix-archived` (the "Archived … Undo" note), `mix-named` (the chat
 //!   the Orchestrator is on, outlined),
 //!   `chat-permissions` (a Codex turn's permission cards: answered once,
-//!   always, by Bypass, and one waiting). UI fixes U15: `new-menu` (a project's + menu: New chat, New
+//!   always, by Bypass, and one waiting). UI fixes U39: `agent-strip` (the
+//!   logos beside New chat, two agents not installed). UI fixes U15:
+//!   `new-menu` (a project's + menu: New chat, New
 //!   terminal), `new-terminal` (a terminal made in the first project, in
 //!   the Terminal panel and under the project's row), `panels-moved` (two
 //!   chats with Background tasks and the Terminal, the Terminal dragged
@@ -490,6 +492,9 @@ pub fn run(
                     // dragged (`panels-moved`); the same saved and put back as
                     // at a restart (`layout-restored`).
                     "new-menu" => workspace.demo_new_menu(window, cx),
+                    // UI fixes U39: the strip of agents beside New chat, two
+                    // of them not installed.
+                    "agent-strip" => workspace.demo_agent_strip(cx),
                     "chats-kept" | "chats-kept-earlier" => {
                         workspace.demo_chats_kept(show == "chats-kept-earlier", window, cx);
                     }

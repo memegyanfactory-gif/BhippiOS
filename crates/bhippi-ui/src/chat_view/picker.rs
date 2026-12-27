@@ -1288,22 +1288,7 @@ fn mark_text(name: &str) -> String {
 /// The provider's logo on a rounded tile, or a short letter mark when Bhippi has no logo for it.
 pub fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
     if let Some(logo) = crate::logos::provider_logo(name) {
-        let tile = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(size))
-            .rounded(px(size * 0.28))
-            .overflow_hidden();
-        return match logo.tile {
-            Some(colour) => tile
-                .bg(colour)
-                .child(gpui::img(logo.image.clone()).size(px(size * 0.62)))
-                .into_any_element(),
-            // Full-colour logos bring their own background.
-            None => tile.child(gpui::img(logo.image.clone()).size(px(size))).into_any_element(),
-        };
+        return logo.on_tile(size).into_any_element();
     }
     let letter = mark_text(name);
     // FNV-1a over the name: a stable hue per provider.

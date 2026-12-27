@@ -21,9 +21,9 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
 use bhippi_ui::status::{self, Dot};
 use bhippi_ui::theme::{
-    ICON, ICON_SM, ICON_XS, PROJECT_TILE, RADIUS, RADIUS_SM, SIDEBAR_ROW_GAP, SIDEBAR_ROW_H,
-    SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_CAPS, TEXT_HEADING, TEXT_META, TEXT_UI,
-    Theme,
+    ICON, ICON_SM, ICON_XS, MENU_ROW_H, PROJECT_TILE, RADIUS, RADIUS_SM, SIDEBAR_ROW_GAP,
+    SIDEBAR_ROW_H, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_CAPS, TEXT_HEADING,
+    TEXT_META, TEXT_UI, Theme,
 };
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
@@ -92,7 +92,7 @@ impl Workspace {
             self.render_sidebar_start(theme, window, cx)
         } else if let Some(query) = query.filter(|_| rows.is_empty()) {
             crate::empty_states::render_with(
-                crate::empty_states::chats_empty(true),
+                crate::empty_states::EmptyKind::NoResults,
                 Some(crate::empty_states::no_results_detail(query)),
                 theme,
                 cx.listener(|this, _, _, cx| {
@@ -586,43 +586,81 @@ impl Workspace {
             )
     }
 
-    /// Which agent new chats use.
+    /// Which agent new chats use: a logo each in one strip, the chosen one
+    /// raised; its name and version are in the tooltip.
     fn render_agent_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut menu = kit::popover("agent-menu", theme)
-            .shadow_none()
-            .child(kit::popover_title("New chats use", theme));
         // Agents switched off for chats (Settings › Providers) are not
         // offered, except the current choice.
         let off = crate::prefs::providers_off(&self.store);
-        for agent in
-            self.agents.iter().filter(|a| a.id == self.default_agent || !off.contains(&a.id))
-        {
-            let installed = agent.install.is_some();
-            let selected = agent.id == self.default_agent;
-            let id = agent.id.clone();
-            let note = match &agent.install {
-                Some(install) => install.version.clone().unwrap_or_default(),
-                None => "not installed".to_string(),
-            };
-            let row = kit::menu_row(
-                format!("agent-{}", agent.id),
-                None,
-                agent.display_name.clone(),
-                (!note.is_empty()).then(|| SharedString::from(note)),
-                selected,
-                theme,
-            );
-            menu = menu.child(if installed {
-                row.on_click(cx.listener(move |this, _, _, cx| {
+        let agents: Vec<_> = self
+            .agents
+            .iter()
+            .filter(|a| a.id == self.default_agent || !off.contains(&a.id))
+            .collect();
+        let in_a_row = logos_in_a_row(agents.len());
+        let rows = agents.chunks(in_a_row).map(|row| {
+            let free = in_a_row - row.len();
+            div()
+                .flex()
+                .gap(px(SPACE_2XS))
+                .children(row.iter().map(|agent| self.agent_tile(agent, theme, cx)))
+                // As wide as a tile, whose border counts.
+                .children((0..free).map(|_| div().flex_1().px(px(1.))))
+        });
+        div()
+            .id("agent-menu")
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_2XS))
+            .p(px(SPACE_2XS))
+            .rounded(px(RADIUS))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .children(rows)
+    }
+
+    /// One agent of the strip. One that is not installed is dimmed and opens
+    /// its page in Settings.
+    fn agent_tile(
+        &self,
+        agent: &bhippi_core::AgentInfo,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let chosen = agent.id == self.default_agent;
+        let installed = agent.install.is_some();
+        let version = agent.install.as_ref().and_then(|i| version_number(i.version.as_deref()?));
+        let tip = agent_tip(&agent.display_name, version, installed, chosen);
+        let id = agent.id.clone();
+        let hover_bg = theme.bg_hover;
+        let tile = div().id(SharedString::from(format!("agent-{}", agent.id)));
+        focus::tab_stop(tile, theme.focus_ring)
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .h(px(MENU_ROW_H))
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .when(chosen, |d| d.bg(theme.bg_active).border_color(theme.window_border))
+            .when(!chosen, |d| d.hover(move |s| s.bg(hover_bg)))
+            .tooltip(kit::tooltip(tip))
+            .child(
+                div()
+                    .when(!installed, |d| d.opacity(0.35))
+                    .child(bhippi_ui::chat_view::provider_mark(&agent.id, AGENT_LOGO, theme)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if installed {
                     this.set_default_agent(&id);
+                } else {
                     this.agent_menu_open = false;
-                    cx.notify();
-                }))
-            } else {
-                row.cursor_default().text_color(theme.text_faint)
-            });
-        }
-        menu
+                    cx.emit(super::WorkspaceEvent::OpenProviderPage(id.clone()));
+                }
+                cx.notify();
+            }))
     }
 
     /// The question before a project is removed, under its row or its tree's
@@ -1242,6 +1280,34 @@ impl Workspace {
     }
 }
 
+/// A provider's logo in the strip under New chat.
+const AGENT_LOGO: f32 = 18.;
+/// The most logos the open sidebar shows beside each other.
+const LOGOS_IN_A_ROW: usize = 5;
+
+/// All logos in one row while they fit, else in rows of about the same length.
+fn logos_in_a_row(agents: usize) -> usize {
+    agents.div_ceil(agents.div_ceil(LOGOS_IN_A_ROW).max(1)).max(1)
+}
+
+/// The number in what an agent's CLI says of itself: "2.1.358 (Claude Code)",
+/// "codex-cli 0.180.0", "opencode v2.6.7".
+fn version_number(said: &str) -> Option<&str> {
+    said.split_whitespace()
+        .map(|word| word.trim_start_matches('v'))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.'))
+}
+
+/// What a logo of the strip says under the pointer.
+fn agent_tip(name: &str, version: Option<&str>, installed: bool, chosen: bool) -> String {
+    let version = version.map(|v| format!(" · {v}")).unwrap_or_default();
+    match (installed, chosen) {
+        (true, true) => format!("New chats use {name}{version}"),
+        (true, false) => format!("Use {name} for new chats{version}"),
+        (false, _) => format!("{name} is not installed · open its settings"),
+    }
+}
+
 /// Where the tree's guide line runs, from a chat row's left edge.
 const GUIDE_X: f32 = SPACE_XS - 1. - (SPACE_LG - SPACE_2XS);
 /// The selected chat's mark on the guide line.
@@ -1298,4 +1364,33 @@ fn small_button(
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_logos_share_their_rows_evenly() {
+        let rows = [0, 1, 4, 5, 6, 7, 10, 11].map(logos_in_a_row);
+        assert_eq!(rows, [1, 1, 4, 5, 3, 4, 5, 4]);
+    }
+
+    #[test]
+    fn a_logos_tooltip_says_the_name_and_only_the_number_of_the_version() {
+        for (said, number) in [
+            ("2.1.358 (Claude Code)", Some("2.1.358")),
+            ("codex-cli 0.180.0", Some("0.180.0")),
+            ("opencode v2.6.7", Some("2.6.7")),
+            ("1.6.4", Some("1.6.4")),
+            ("unknown", None),
+        ] {
+            assert_eq!(version_number(said), number, "{said}");
+        }
+        let tip = |version, installed, chosen| agent_tip("Codex", version, installed, chosen);
+        assert_eq!(tip(Some("0.180.0"), true, true), "New chats use Codex · 0.180.0");
+        assert_eq!(tip(Some("0.180.0"), true, false), "Use Codex for new chats · 0.180.0");
+        assert_eq!(tip(None, true, false), "Use Codex for new chats");
+        assert_eq!(tip(None, false, false), "Codex is not installed · open its settings");
+    }
 }

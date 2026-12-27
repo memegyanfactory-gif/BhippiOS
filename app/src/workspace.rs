@@ -1003,6 +1003,18 @@ impl Workspace {
         self.agent_menu_open = true;
     }
 
+    /// The smoke run: the strip of agents, two of them not installed.
+    pub fn demo_agent_strip(&mut self, cx: &mut Context<Self>) {
+        self.set_sidebar_mode(SidebarMode::Full, cx);
+        for agent in &mut self.agents {
+            if matches!(agent.id.as_str(), "codex" | "opencode") {
+                agent.install = None;
+            }
+        }
+        self.agent_menu_open = true;
+        cx.notify();
+    }
+
     /// Sets the agent new chats get, and remembers it.
     pub fn set_default_agent(&mut self, agent_id: &str) {
         if !self.agents.iter().any(|a| a.id == agent_id) {

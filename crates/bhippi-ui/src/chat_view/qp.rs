@@ -2,58 +2,43 @@
 //!
 //! The core runs the passes (`bhippi_core::qp`); this is what the user sees
 //! and presses. A click switches it on, at any moment; a right click offers
-//! 3x, 6x and 12x. The button's mark is a loop with one commit on it: the
-//! commit breathes while the passes wait for the turn that runs, goes round
-//! while one works, and the loop fills with every pass that is done.
-//!
-//! The mark is a small view of its own ([`QpMark`]): its ticks redraw it
-//! and the chat's light chrome, never the transcript, and nothing ticks
-//! while it is off or Windows' animation effects are.
+//! 3x, 6x and 12x. What moves in the button are small squares, a view of
+//! their own ([`Squares`]).
 //!
 //! A pass's message shows as a chip instead of its text, and the live line
 //! names the pass and what it works on.
 
-use std::time::{Duration, Instant};
+mod squares;
 
 use bhippi_protocol::qp::{self, PASSES, PassMessage, QpPause, QpState, QpView};
 use gpui::{
     AnyElement, Context, Corner, Div, Entity, FocusHandle, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, Render, SharedString, Stateful, Task, Window, anchored, div,
-    point, prelude::*, px, svg,
+    MouseButton, MouseDownEvent, Render, SharedString, Stateful, Window, anchored, div, point,
+    prelude::*, px,
 };
 
+use self::squares::Squares;
 use super::picker::{MODE_CONTEXT, MenuConfirm, MenuDismiss, MenuDown, MenuUp, Popup};
 use super::turns::{LiveKind, LiveStatus};
 use super::{ChatView, ChatViewEvent};
-use crate::icons::{Icon, LOOP_RADIUS, icon, loop_path};
+use crate::icons::{Icon, icon};
 use crate::kit::{menu_separator, popover, popover_title, tooltip};
-use crate::motion;
-use crate::status;
 use crate::theme::{
     FONT_UI, ICON_SM, RADIUS, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme,
-    active_theme, mix, ui_prefs,
+    active_theme, ui_prefs,
 };
 use crate::transcript::TranscriptItem;
 
-/// Size of the button's mark.
-const MARK: f32 = 16.;
-/// The commit on the loop at rest.
-const NODE: f32 = 4.6;
-/// Once round the loop.
-const LAP: Duration = Duration::from_millis(2600);
-/// One slow breath while the passes wait.
-const BREATH: Duration = Duration::from_millis(2400);
-/// How often a breath draws: slower than the shared tick, because an idle
-/// chat may wait like this for hours.
-const BREATH_STEP: Duration = Duration::from_millis(80);
-/// The sweep of light round the loop when it is switched on.
-const SWEEP: motion::Spec =
-    motion::Spec { duration: Duration::from_millis(620), ease: motion::ease_out_cubic };
 /// The menu's width: each line about a number of passes stays one line.
 const MENU_W: f32 = 348.;
-/// The button's words are at least this wide, so "QP", "3x" and "2/3" do
-/// not move what stands beside them.
-const LABEL_W: f32 = 20.;
+/// From the button's mark to its words, and from those to its end.
+const BESIDE_MARK: f32 = 6.;
+const AFTER_WORDS: f32 = 9.;
+/// The button with only its mark.
+pub(super) const MARK_ONLY: f32 = 2. * squares::MARK_X + squares::MARK_W;
+/// What the words add to that, besides their own width.
+pub(super) const WORDS: f32 =
+    squares::MARK_X + squares::MARK_W + BESIDE_MARK + AFTER_WORDS - MARK_ONLY;
 
 /// What each number of passes is good for.
 const CHOICES: [(&str, &str); 3] = [
@@ -65,7 +50,7 @@ const CHOICES: [(&str, &str); 3] = [
 /// The quality pass as one chat view shows it.
 pub(super) struct Quality {
     view: QpView,
-    mark: Entity<QpMark>,
+    squares: Entity<Squares>,
     menu_open: bool,
     /// Highlighted row of the menu.
     highlight: usize,
@@ -84,7 +69,7 @@ impl Quality {
     pub(super) fn new(cx: &mut Context<ChatView>) -> Self {
         Self {
             view: QpView::default(),
-            mark: cx.new(|_| QpMark::new()),
+            squares: cx.new(|_| Squares::new()),
             menu_open: false,
             highlight: 0,
             focus: cx.focus_handle(),
@@ -132,6 +117,18 @@ impl Quality {
 /// "2/3" from then on.
 fn label(view: &QpView) -> String {
     view.count().unwrap_or_else(|| "QP".into())
+}
+
+/// How much room the words get. "QP", "3x" and "2/3" get the same, and so do
+/// "12x" and "9/12": nothing beside the button moves when the passes start.
+/// With each of these the button is as wide as a whole number of squares.
+fn room(words: &str) -> f32 {
+    match words.len() {
+        3 if words.ends_with('x') => 29.,
+        ..=3 => 20.,
+        4 => 29.,
+        n => 7. * n as f32,
+    }
 }
 
 /// "5 of 8 checks met"; nothing before the benchmark is written.
@@ -244,7 +241,7 @@ impl ChatView {
         if self.qp.view == view {
             return;
         }
-        self.qp.mark.update(cx, |mark, cx| mark.set(&view, news, cx));
+        self.qp.squares.update(cx, |squares, cx| squares.set(&view, news, cx));
         self.qp.view = view;
         self.sync_live(cx);
         cx.notify();
@@ -364,7 +361,7 @@ impl ChatView {
         let message = qp::parse(text)?;
         let key = format!("pass-{ix}");
         let open = self.expanded.contains(&key);
-        let percent = (message.pass * 100 / message.total.max(1)) as u8;
+        let done = message.pass as f32 / message.total.max(1) as f32;
         let hover = theme.bg_hover;
         let chip = div()
             .id(("pass", ix))
@@ -382,12 +379,7 @@ impl ChatView {
             .hover(move |s| s.bg(hover))
             .text_size(px(TEXT_META))
             .text_color(theme.text_muted)
-            .child(ring(
-                ICON_SM,
-                percent,
-                Hsla::from(theme.text_faint).opacity(0.5),
-                theme.accent_green.into(),
-            ))
+            .child(squares::ring(done, theme))
             .child(message.words())
             .tooltip(tooltip(if open { "Hide what was asked" } else { "What was asked" }))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)));
@@ -431,14 +423,17 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let view = &self.qp.view;
-        let on = view.is_on();
+        let (on, words) = (view.is_on(), words.then(|| label(view)));
         let accent: Hsla = theme.accent_green.into();
-        let (rest, hover) = if on {
-            (accent.opacity(0.10), accent.opacity(0.17))
-        } else if self.qp.menu_open {
-            (theme.bg_hover.into(), theme.bg_hover.into())
+        let (rest, hover, press) = if on {
+            (accent.opacity(0.09), accent.opacity(0.15), accent.opacity(0.22))
         } else {
-            (gpui::transparent_black(), theme.bg_hover.into())
+            let rest = match view.state {
+                _ if self.qp.menu_open => theme.bg_hover.into(),
+                QpState::Done { .. } => accent.opacity(0.05),
+                _ => gpui::transparent_black(),
+            };
+            (rest, theme.bg_hover.into(), theme.bg_active.into())
         };
         let button = div()
             .id("qp-button")
@@ -446,25 +441,35 @@ impl ChatView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(5.))
-            .h(px(26.))
-            .px(px(if words { 7. } else { 4. }))
-            .rounded(px(RADIUS_SM))
+            .h(px(squares::HEIGHT))
+            .rounded_full()
             .cursor_pointer()
             .bg(rest)
             .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(press))
             .text_size(px(TEXT_UI))
             .text_color(if on { theme.text } else { theme.text_muted });
+        let edge = if on { accent.opacity(0.38) } else { theme.window_border.into() };
         let button = crate::focus::tab_stop(button, theme.focus_ring)
-            .when(on, |b| b.border_color(accent.opacity(0.32)))
-            .child(self.qp.mark.clone())
-            .when(words, |b| {
-                b.child(
-                    div()
-                        .min_w(px(LABEL_W))
-                        .when(on, |d| d.font_weight(FontWeight::MEDIUM))
-                        .child(label(view)),
-                )
+            .border_color(edge)
+            // Behind the words, over the whole button.
+            .child(self.qp.squares.clone())
+            .map(|b| match words {
+                // The border counts as room at both ends.
+                Some(words) => b
+                    .pl(px(squares::MARK_X + squares::MARK_W + BESIDE_MARK - 1.))
+                    .pr(px(AFTER_WORDS - 1.))
+                    .child(
+                        div()
+                            // Not a least width: "4/6" is a hair wider than
+                            // its room, and would wrap and widen the button.
+                            .w(px(room(&words)))
+                            .whitespace_nowrap()
+                            .text_center()
+                            .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(words),
+                    ),
+                None => b.w(px(MARK_ONLY)),
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -472,6 +477,9 @@ impl ChatView {
                     cx.stop_propagation();
                     cx.emit(ChatViewEvent::Activated);
                     this.qp.shut = this.dismissed.take() == Some((Popup::Quality, event.position));
+                    if !this.qp.shut {
+                        this.qp.squares.update(cx, |squares, cx| squares.touch(event.position, cx));
+                    }
                 }),
             )
             .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
@@ -677,288 +685,6 @@ impl Render for QpTip {
     }
 }
 
-/// A loop of `size` pixels, filled to `percent` in `fill` over its `track`.
-fn ring(size: f32, percent: u8, track: Hsla, fill: Hsla) -> Div {
-    let line = |percent: u8, color: Hsla| {
-        svg().path(loop_path(percent)).absolute().top_0().left_0().size(px(size)).text_color(color)
-    };
-    div()
-        .relative()
-        .flex_none()
-        .size(px(size))
-        .child(line(100, track))
-        .when(percent > 0, |d| d.child(line(percent, fill)))
-}
-
-/// What is drawn on the loop at one moment.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Look {
-    /// How far the loop is filled, 0 to 1.
-    fill: f32,
-    on_loop: OnLoop,
-    /// The light that runs round when it is switched on: how far it is, and
-    /// how strong it still shows.
-    sweep: Option<(f32, f32)>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum OnLoop {
-    /// The commit: where (in turns from the top), how big and how bright.
-    /// `hollow`: a fresh reviewer, not the maker.
-    Node { at: f32, size: f32, light: f32, hollow: bool },
-    /// Two bars in the middle: it stands still.
-    Pause,
-    /// A check in the middle, as large as this (1 at rest).
-    Check(f32),
-}
-
-/// Seconds since the parts of the mark that move began to.
-#[derive(Debug, Clone, Copy, Default)]
-struct Clock {
-    /// Since the mark was made.
-    t: f32,
-    /// Since it was switched on, and since the last pass was done, when that
-    /// happened before the user's eyes.
-    lit: Option<Duration>,
-    done: Option<Duration>,
-}
-
-impl Look {
-    /// Without `clock` (Windows' animation effects are off) nothing moves:
-    /// every state has a still picture of its own.
-    fn of(view: &QpView, fill: f32, clock: Option<Clock>) -> Self {
-        let node = |at: f32, size: f32, light: f32| OnLoop::Node { at, size, light, hollow: false };
-        let on_loop = match view.state {
-            QpState::Off | QpState::Paused(QpPause::SwitchedOff) => node(0., NODE - 0.4, 1.),
-            QpState::Waiting => match clock {
-                Some(clock) => {
-                    let breath = motion::breathe(clock.t / BREATH.as_secs_f32(), 0.);
-                    node(0., motion::lerp(NODE - 0.6, NODE + 1., breath), 0.45 + 0.55 * breath)
-                }
-                None => node(0., NODE + 0.4, 1.),
-            },
-            QpState::Working | QpState::Reviewing => {
-                let at = clock.map_or(fill, |clock| {
-                    // A little slower at the top of each round: it has a pulse.
-                    let turn = (clock.t / LAP.as_secs_f32()).fract();
-                    motion::lerp(turn, motion::ease_in_out_cubic(turn), 0.3)
-                });
-                let hollow = view.state == QpState::Reviewing;
-                OnLoop::Node { at, size: NODE + 0.4, light: 1., hollow }
-            }
-            QpState::Paused(_) => OnLoop::Pause,
-            QpState::Done { .. } => {
-                OnLoop::Check(clock.and_then(|c| c.done).map_or(1., |d| motion::POP.value(d)))
-            }
-        };
-        let sweep = clock.and_then(|c| c.lit).filter(|d| *d < SWEEP.duration).map(|d| {
-            let t = d.as_secs_f32() / SWEEP.duration.as_secs_f32();
-            (SWEEP.value(d), 1. - motion::ease_in_out_cubic((t - 0.35) / 0.65))
-        });
-        Self { fill, on_loop, sweep }
-    }
-}
-
-/// The button's mark: a loop with one commit on it.
-pub struct QpMark {
-    view: QpView,
-    epoch: Instant,
-    /// How far the loop was filled before the last change, and when that was.
-    from: f32,
-    changed: Option<Instant>,
-    lit: Option<Instant>,
-    done: Option<Instant>,
-    /// The next frame of a slow breath.
-    breath: Option<Task<()>>,
-    drawn: Instant,
-}
-
-impl QpMark {
-    pub fn new() -> Self {
-        let now = Instant::now();
-        Self {
-            view: QpView::default(),
-            epoch: now,
-            from: 0.,
-            changed: None,
-            lit: None,
-            done: None,
-            breath: None,
-            drawn: now,
-        }
-    }
-
-    /// `news`: it happens now, so it may move; else it only shows how things
-    /// stand (the chat was just opened).
-    fn set(&mut self, view: &QpView, news: bool, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let (before, after) = (self.view.state, view.state);
-        let done = |state: QpState| matches!(state, QpState::Done { .. });
-        self.from = self.fill(now);
-        self.changed = news.then_some(now);
-        self.lit = if news && after.is_on() && !before.is_on() {
-            Some(now)
-        } else {
-            self.lit.filter(|_| after.is_on())
-        };
-        self.done = (news && done(after) && !done(before)).then_some(now);
-        if after == QpState::Waiting && before != after {
-            // Every breath begins small.
-            self.epoch = now;
-        }
-        self.view = view.clone();
-        cx.notify();
-    }
-
-    /// How far the loop is filled at `now`: it grows into a new value.
-    fn fill(&self, now: Instant) -> f32 {
-        let to = self.view.progress();
-        self.changed.map_or(to, |at| motion::lerp(self.from, to, motion::PROGRESS.at(at, now)))
-    }
-
-    /// Whether something moves in the next moment, besides a breath.
-    fn moves(&self, now: Instant) -> bool {
-        let running =
-            |at: Option<Instant>, spec: &motion::Spec| at.is_some_and(|at| spec.running(at, now));
-        matches!(self.view.state, QpState::Working | QpState::Reviewing)
-            || running(self.changed, &motion::PROGRESS)
-            || running(self.lit, &SWEEP)
-            || running(self.done, &motion::POP)
-    }
-
-    /// Draws the next frame of a breath, unless something else (the live
-    /// line) drew the mark meanwhile. Ends by itself when it is not on
-    /// screen: only drawing asks for the next one.
-    fn breathe(&mut self, cx: &mut Context<Self>) {
-        if self.breath.is_some() {
-            return;
-        }
-        self.breath = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(BREATH_STEP).await;
-            let _ = this.update(cx, |this, cx| {
-                this.breath = None;
-                if this.view.state != QpState::Waiting {
-                    // Something else moves it now, or nothing does.
-                } else if this.drawn.elapsed() < BREATH_STEP / 2 {
-                    this.breathe(cx);
-                } else {
-                    cx.notify();
-                }
-            });
-        }));
-    }
-}
-
-impl Default for QpMark {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Render for QpMark {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::render_stats::count("qp_mark");
-        let theme = active_theme(window, cx);
-        let now = Instant::now();
-        self.drawn = now;
-        let moving = status::motion(cx);
-        if moving && self.view.state == QpState::Waiting && !self.moves(now) {
-            self.breathe(cx);
-        }
-        let tick = (moving && self.moves(now)).then(status::redraw_on_tick);
-        let clock = moving.then(|| Clock {
-            t: now.duration_since(self.epoch).as_secs_f32(),
-            lit: self.lit.map(|at| now.duration_since(at)),
-            done: self.done.map(|at| now.duration_since(at)),
-        });
-        let look =
-            Look::of(&self.view, if moving { self.fill(now) } else { self.view.progress() }, clock);
-        draw(&look, self.view.state, &theme).children(tick)
-    }
-}
-
-/// Draws `look` in the colours of `state`.
-fn draw(look: &Look, state: QpState, theme: &Theme) -> Div {
-    let accent: Hsla = theme.accent_green.into();
-    let muted: Hsla = theme.text_muted.into();
-    let on = state.is_on();
-    let faint = Hsla::from(theme.text_faint).opacity(0.55);
-    let (track, fill, ink) = match state {
-        // Off it is an icon like the others in the row.
-        QpState::Off | QpState::Paused(QpPause::SwitchedOff) => (muted, muted, muted),
-        QpState::Paused(QpPause::Failed) => (faint, muted, theme.warn.into()),
-        QpState::Paused(_) => (faint, muted, theme.text.into()),
-        QpState::Done { .. } => (faint, accent, accent),
-        _ => (faint, accent, accent),
-    };
-    let percent = (look.fill * 100.).round().clamp(0., 100.) as u8;
-    let mut mark = ring(MARK, percent, track, fill);
-    if let Some((far, light)) = look.sweep {
-        mark = mark.child(
-            svg()
-                .path(loop_path((far * 100.).round().clamp(1., 100.) as u8))
-                .absolute()
-                .top_0()
-                .left_0()
-                .size(px(MARK))
-                .text_color(accent.opacity(light)),
-        );
-    }
-    match look.on_loop {
-        OnLoop::Node { at, size, light, hollow } => {
-            // From the top, clockwise.
-            let (x, y) = motion::orbit(at + 0.75, LOOP_RADIUS * MARK);
-            // A dim node is mixed towards the track, never see-through: the
-            // loop must not show through it.
-            let ink =
-                if on { mix(theme.text_faint, theme.accent_green, light).into() } else { ink };
-            let inside = if hollow { theme.bg_raised.into() } else { ink };
-            mark.child(shape(vec![(x, y, size, size, inside, ink)]))
-        }
-        OnLoop::Pause => {
-            mark.child(shape([-1.5, 1.5].map(|x| (x, 0., 1.5, 5., ink, ink)).to_vec()))
-        }
-        OnLoop::Check(scale) => {
-            let size = 9. * scale;
-            mark.child(
-                icon(Icon::Check)
-                    .absolute()
-                    .left(px((MARK - size) / 2.))
-                    .top(px((MARK - size) / 2.))
-                    .size(px(size))
-                    .text_color(ink),
-            )
-        }
-    }
-}
-
-/// Rounded shapes painted around the middle of the mark: where, how large,
-/// filled and edged with what. Painted, not laid out: the layout rounds to
-/// whole pixels, and the node moves by less than one from frame to frame.
-fn shape(parts: Vec<(f32, f32, f32, f32, Hsla, Hsla)>) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            for (x, y, w, h, inside, edge) in parts {
-                let middle = bounds.center() + point(px(x), px(y));
-                let size = gpui::size(px(w), px(h));
-                window.paint_quad(gpui::quad(
-                    gpui::Bounds::centered_at(middle, size),
-                    px(w.min(h) / 2.),
-                    inside,
-                    px(1.2),
-                    edge,
-                    gpui::BorderStyle::Solid,
-                ));
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1029,71 +755,14 @@ mod tests {
         }
     }
 
-    /// The mark `ms` after it was made (and, when `news`, switched on).
-    fn at(state: QpState, ms: u64, news: bool) -> Look {
-        let since = Duration::from_millis(ms);
-        let clock = Clock {
-            t: since.as_secs_f32(),
-            lit: news.then_some(since),
-            done: news.then_some(since),
-        };
-        Look::of(&view(state), 0.25, Some(clock))
-    }
-
     #[test]
-    fn it_moves_only_while_it_is_on() {
-        for state in STATES {
-            let moves = at(state, 700, false) != at(state, 1300, false);
-            assert_eq!(moves, state.is_on(), "{state:?}");
-            // With animation effects off nothing moves, and nothing pops in.
-            let still = Look::of(&view(state), 0.25, None);
-            assert_eq!(still.sweep, None);
-            if state == (QpState::Done { early: true }) {
-                assert_eq!(still.on_loop, OnLoop::Check(1.));
-            }
+    fn nothing_beside_the_button_moves_when_the_passes_start() {
+        assert_eq!([room("QP"), room("3x"), room("2/3")], [20.; 3]);
+        assert_eq!([room("12x"), room("1/12"), room("9/12")], [29.; 3]);
+        // As wide as a whole number of squares, so they end as they begin.
+        for words in ["", "QP", "12x", "10/12"] {
+            let wide = MARK_ONLY + if words.is_empty() { 0. } else { WORDS + room(words) };
+            assert_eq!((wide - 2. * 5. + 1.) % 3., 0., "{words}: {wide}");
         }
-    }
-
-    #[test]
-    fn every_state_has_a_picture_of_its_own_without_motion() {
-        let mut seen: Vec<OnLoop> = Vec::new();
-        for state in [
-            QpState::Off,
-            QpState::Waiting,
-            QpState::Working,
-            QpState::Reviewing,
-            QpState::Paused(QpPause::Stopped),
-            QpState::Done { early: false },
-        ] {
-            let look = Look::of(&view(state), 0.25, None).on_loop;
-            assert!(!seen.contains(&look), "{state:?} looks like another state");
-            seen.push(look);
-        }
-    }
-
-    #[test]
-    fn the_light_runs_round_once_when_it_is_switched_on() {
-        let sweep = |ms| at(QpState::Waiting, ms, true).sweep;
-        let (start, middle, end) = (sweep(0), sweep(300), sweep(610));
-        assert_eq!(start, Some((0., 1.)));
-        assert!(middle.is_some_and(|(far, light)| far > 0.6 && light > 0.5), "{middle:?}");
-        assert!(end.is_some_and(|(far, light)| far > 0.99 && light < 0.05), "{end:?}");
-        assert_eq!(sweep(700), None);
-        assert_eq!(at(QpState::Waiting, 300, false).sweep, None, "a chat just opened");
-    }
-
-    #[test]
-    fn the_node_goes_round_and_comes_back_to_the_top() {
-        let turn = |ms| match at(QpState::Working, ms, false).on_loop {
-            OnLoop::Node { at, .. } => at,
-            other => panic!("{other:?}"),
-        };
-        assert!(turn(0) < 0.01);
-        let mut last = 0.;
-        for ms in (0..2600).step_by(100) {
-            assert!(turn(ms) >= last, "never backwards");
-            last = turn(ms);
-        }
-        assert!(last > 0.9 && turn(2600) < 0.02);
     }
 }

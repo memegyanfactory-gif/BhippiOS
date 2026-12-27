@@ -47,6 +47,7 @@ pub mod marking;
 pub mod motion;
 pub mod outside;
 pub mod pet_marks;
+pub mod pixels;
 pub mod render_stats;
 pub mod save_as;
 pub mod scrollbar;

@@ -152,8 +152,8 @@ fn logos(tiles: &[Tile]) -> BTreeMap<&'static str, (String, Option<String>)> {
         .filter_map(|tile| {
             let key = tile.logo?;
             let logo = bhippi_ui::logos::provider_logo(key)?;
-            let svg = String::from_utf8(logo.image.bytes.clone()).ok()?;
-            Some((key, (svg, logo.tile.map(|c| crate::views::hex(c.r, c.g, c.b, c.a)))))
+            let tile = logo.tile.map(|c| crate::views::hex(c.r, c.g, c.b, c.a));
+            Some((key, (logo.page_svg(), tile)))
         })
         .collect()
 }
