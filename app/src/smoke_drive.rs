@@ -95,6 +95,10 @@ pub async fn run(window: WindowHandle<Shell>, cx: &mut AsyncApp) -> bool {
         }
     };
     let mut hands = Hands { window, held: None };
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.update(cx, |_, window, _| crate::browser::window_hwnd(window)) {
+        alone(hwnd);
+    }
     for step in steps {
         if let Err(why) = hands.act(&step, cx).await {
             println!("SMOKE_DO {step:?}: {why}");
@@ -257,6 +261,43 @@ impl IntoInput for MouseMoveEvent {
     }
 }
 
+#[cfg(windows)]
+thread_local! {
+    /// While one of our own messages is under way.
+    static OURS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// From now on the window hears only our hands: a real mouse that lies over
+/// it would take the pointer away between two steps.
+#[cfg(windows)]
+fn alone(hwnd: isize) {
+    type Answer = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
+    #[link(name = "comctl32")]
+    unsafe extern "system" {
+        fn SetWindowSubclass(hwnd: isize, f: Answer, id: usize, data: usize) -> i32;
+        fn DefSubclassProc(hwnd: isize, message: u32, word: usize, long: isize) -> isize;
+    }
+    unsafe extern "system" fn only_ours(
+        hwnd: isize,
+        message: u32,
+        word: usize,
+        long: isize,
+        _: usize,
+        _: usize,
+    ) -> isize {
+        // Mouse moves, buttons and wheels, also on the frame, and the leaving.
+        let mouse = matches!(message, 0x00a0..=0x00ad | 0x0200..=0x020e | 0x02a0..=0x02a3);
+        if mouse && !OURS.get() {
+            return 0;
+        }
+        // SAFETY: what the system gave is handed on as it came.
+        unsafe { DefSubclassProc(hwnd, message, word, long) }
+    }
+    // SAFETY: the window is this process's own, on this thread, and the
+    // function lives as long as the program.
+    unsafe { SetWindowSubclass(hwnd, only_ours, 1, 0) };
+}
+
 /// Gives the window the message the system would send for this input.
 #[cfg(windows)]
 fn post(hwnd: isize, scale: f32, input: &PlatformInput) -> Result<(), String> {
@@ -329,7 +370,9 @@ fn post(hwnd: isize, scale: f32, input: &PlatformInput) -> Result<(), String> {
             keys[k] = if on { 0x80 } else { 0 };
         }
         SetKeyboardState(keys.as_ptr());
+        OURS.set(true);
         SendMessageW(HWND(hwnd as _), message, Some(WPARAM(word)), Some(long));
+        OURS.set(false);
         SetKeyboardState(before.as_ptr());
     }
     Ok(())
