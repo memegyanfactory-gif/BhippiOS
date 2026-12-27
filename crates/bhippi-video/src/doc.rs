@@ -768,7 +768,7 @@ pub struct Marker {
 }
 
 /// Something drawn on the picture and said about it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Note {
     pub id: Id,
     /// The clip it belongs to; it moves along with it.
@@ -903,6 +903,15 @@ impl Place {
 
     pub fn clip(&self, id: &str) -> Option<&Arc<Clip>> {
         self.find(id).map(|(t, c)| &self.tracks[t].clips[c])
+    }
+
+    /// When a note is meant to be seen. The picture it is about may have been
+    /// cut away: then it is at the nearest one its clip still has.
+    pub fn when(&self, n: &Note) -> i64 {
+        match n.clip.as_ref().and_then(|c| self.clip(c)) {
+            Some(c) => (c.at + n.at).clamp(c.at, (c.end() - 1).max(c.at)),
+            None => n.at.max(0),
+        }
     }
 
     pub fn clips(&self) -> impl Iterator<Item = (TrackId, &Arc<Clip>)> {

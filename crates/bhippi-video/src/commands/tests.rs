@@ -924,6 +924,10 @@ fn a_note_with_everything_that_can_be_drawn() {
     let done = go(&d.video, "note_done all answer=\"It is.\"").video;
     let read = crate::file::read(&crate::file::write(&done)).unwrap();
     assert_eq!((&*read.video.main.notes, &read.hints[..]), (&*done.main.notes, &[][..]));
+    // The drawing alone says enough; nothing at all does not.
+    let d = go(&v, "note_add at=5s marks=[{box: [0.5, 0.6, 0.1, 0.1]}]");
+    assert_eq!((&*d.label, &*d.video.main.notes[0].say), ("Note: 0:05", ""));
+    assert_eq!(run(&v, &NoWorld, "note_add at=5s").unwrap_err().code, "missing");
     let e = run(&v, &NoWorld, "note_add x at=0 marks=[{star: [1, 2]}]").unwrap_err();
     assert_eq!((e.code, &*e.location), ("bad_value", "line 1: note_add marks"));
 }

@@ -448,14 +448,13 @@ fn rest(out: &mut String, v: &Video, comp: Option<&str>, place: &Place) {
     if !open.is_empty() {
         let _ = writeln!(out, "\nnotes to work on (note_done ID ticks one off)");
         for n in open.iter().take(NAMED) {
-            let start = n.clip.as_ref().and_then(|c| place.clip(c)).map_or(0, |c| c.at);
             let on = n.clip.as_ref().map_or_else(String::new, |c| format!(" on {c}"));
             let mut say = String::new();
             quote(&mut say, &cut(&n.say, 400));
             let drawn = crate::marks::said(&crate::marks::all(&n.marks));
             let marks =
                 if drawn.is_empty() { drawn } else { format!(". Drawn on the picture: {drawn}") };
-            let at = v.rate.short(start + n.at);
+            let at = v.rate.short(place.when(n));
             let _ = writeln!(out, "  {} {at}{on}, {}: {say}{marks}", n.id, n.by);
         }
         if open.len() > NAMED {

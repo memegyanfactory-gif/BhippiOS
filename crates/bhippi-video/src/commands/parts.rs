@@ -1167,7 +1167,9 @@ pub fn marker_remove(w: &mut Work<'_>, a: &Args) -> Out {
 // ----- notes -----
 
 pub fn note_add(w: &mut Work<'_>, a: &Args) -> Out {
-    let say = a.need("say")?;
+    // What is drawn may say it all.
+    let drawn_only = a.has("marks") || a.has("box");
+    let say = if drawn_only { a.text("say").unwrap_or_default() } else { a.need("say")? };
     let at = match a.text("at") {
         Some(t) => Some(w.moment(a, "at", &t, 0)?.0.max(0)),
         None => None,
@@ -1210,7 +1212,7 @@ pub fn note_add(w: &mut Work<'_>, a: &Args) -> Out {
         clip: clip.clone(),
         at,
         by: a.text("by").unwrap_or_else(|| "you".into()),
-        say: say.clone(),
+        say: say.trim().to_string(),
         done: false,
         answer: String::new(),
         marks,
@@ -1218,8 +1220,9 @@ pub fn note_add(w: &mut Work<'_>, a: &Args) -> Out {
     };
     let on = clip.map_or_else(|| "on the video".to_string(), |c| format!("on {c}"));
     let text = format!("Note {} {on}", n.id);
+    let name = if n.say.is_empty() { w.v.rate.short(w.place().when(&n)) } else { n.say.clone() };
     w.place_mut().notes.push(Arc::new(n));
-    Told::named(say, text)
+    Told::named(name, text)
 }
 
 /// What `marks=` says is drawn.

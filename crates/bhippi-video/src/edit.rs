@@ -68,6 +68,24 @@ impl Place {
         Some(Arc::make_mut(&mut Arc::make_mut(&mut self.tracks[t]).clips[c]))
     }
 
+    /// Takes so many pictures off the start of a clip, or gives it more there.
+    /// What was noted about one of its pictures stays with that picture.
+    pub fn cut_head(&mut self, id: &str, n: i64, rate: Rate) -> Option<&mut Clip> {
+        self.clip_mut(id)?.cut_head(n, rate);
+        self.keep_notes(&[(id.into(), n)]);
+        self.clip_mut(id)
+    }
+
+    /// The starts of these clips were cut by so much.
+    fn keep_notes(&mut self, heads: &[(Id, i64)]) {
+        for n in &mut self.notes {
+            let by = heads.iter().find(|(id, _)| n.clip.as_ref() == Some(id));
+            if let Some((_, by)) = by {
+                Arc::make_mut(n).at -= by;
+            }
+        }
+    }
+
     /// Where something goes without covering anything: the lowest layer of
     /// its kind that is free there. Pictures go above the pictures that are
     /// there already. Nothing free: none.
@@ -206,6 +224,7 @@ impl Place {
 
     /// Makes room on one layer: what lies between two moments is cut away.
     pub fn carve(&mut self, track: TrackId, from: i64, to: i64, ids: &mut Ids, rate: Rate) {
+        let (mut made, mut heads) = (Vec::new(), Vec::new());
         let Some(t) = self.track_mut(track) else { return };
         let mut out = Vec::with_capacity(t.clips.len() + 1);
         for c in std::mem::take(&mut t.clips) {
@@ -225,6 +244,9 @@ impl Place {
                     right.id = ids.make(&base_of(&c.id));
                     right.link = None;
                     right.tied = None;
+                    made.push((Arc::clone(&c.id), Arc::clone(&right.id), to - c.at));
+                } else {
+                    heads.push((Arc::clone(&c.id), to - c.at));
                 }
                 right.cut_head(to - c.at, rate);
                 right.fade_in = 0;
@@ -232,6 +254,8 @@ impl Place {
             }
         }
         t.clips = out;
+        self.halves(&made);
+        self.keep_notes(&heads);
     }
 
     /// Cuts through clips at a moment: all of them, or only some. Gives back
@@ -329,6 +353,7 @@ impl Place {
             return;
         }
         let mut held: Vec<(TrackId, Arc<Clip>)> = Vec::new();
+        let mut heads = Vec::new();
         for t in &mut self.tracks {
             if t.head.locked || t.end() <= from {
                 continue;
@@ -354,6 +379,7 @@ impl Place {
                 } else if k.at < from {
                     k.cut_tail(k.end() - from);
                 } else {
+                    heads.push((Arc::clone(&k.id), to - k.at));
                     k.cut_head(to - k.at, rate);
                     k.at = from;
                 }
@@ -361,6 +387,7 @@ impl Place {
             }
             t.clips = out;
         }
+        self.keep_notes(&heads);
         self.markers.retain(|m| m.at < from || m.at >= to);
         for m in &mut self.markers {
             if m.at >= to {
@@ -897,7 +924,7 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::What;
+    use crate::doc::{Note, What};
 
     fn put(p: &mut Place, track: &str, id: &str, at: i64, length: i64) {
         let t = TrackId::read(track).unwrap();
@@ -1005,6 +1032,41 @@ mod tests {
         assert_eq!(p.clip("v").unwrap().link.as_deref(), Some("l"));
         // At an edge there is nothing to cut.
         assert!(p.split(60, None, &mut ids, Rate::USUAL).is_empty());
+    }
+
+    #[test]
+    fn a_note_stays_with_its_picture() {
+        let mut p = Place::empty();
+        put(&mut p, "picture", "lake", 10, 60);
+        let note =
+            |at: i64| Note { id: "n".into(), clip: Some("lake".into()), at, ..Note::default() };
+        p.notes = vec![Arc::new(note(30))];
+        let when = |p: &Place| (p.when(&p.notes[0]), p.notes[0].clip.clone().unwrap().to_string());
+        assert_eq!(when(&p), (40, "lake".into()));
+        // Its start is trimmed: the same picture is still at 40.
+        p.cut_head("lake", 12, Rate::USUAL);
+        assert_eq!(when(&p), (40, "lake".into()));
+        // Trimmed beyond it, and back again.
+        p.cut_head("lake", 25, Rate::USUAL);
+        assert_eq!(when(&p), (47, "lake".into()));
+        p.cut_head("lake", -37, Rate::USUAL);
+        assert_eq!((p.clip("lake").unwrap().at, when(&p).0), (10, 40));
+        // The end is cut off before it.
+        p.clip_mut("lake").unwrap().cut_tail(40);
+        assert_eq!(when(&p).0, 29);
+        p.clip_mut("lake").unwrap().cut_tail(-40);
+        // Something is laid over a part of the clip: it goes with the half
+        // that has the picture.
+        let mut q = p.clone();
+        let mut ids = Ids { next: 7 };
+        q.carve(TrackId::PICTURE, 20, 30, &mut ids, Rate::USUAL);
+        assert_eq!(when(&q), (40, "lake-7".into()));
+        let mut q = p.clone();
+        q.carve(TrackId::PICTURE, 0, 30, &mut ids, Rate::USUAL);
+        assert_eq!(when(&q), (40, "lake".into()));
+        // Time is taken out before it, over the start of its clip.
+        p.remove_time(5, 20, &HashSet::new(), Rate::USUAL);
+        assert_eq!(when(&p), (25, "lake".into()));
     }
 
     #[test]

@@ -1075,11 +1075,10 @@ pub fn trim(w: &mut Work<'_>, a: &Args) -> Out {
             if ripple && n < 0 {
                 w.time_in(c.at, -n, &skip);
             }
-            if let Some(c) = w.place_mut().clip_mut(id) {
-                c.cut_head(n, rate);
-                if ripple {
-                    c.at -= n;
-                }
+            if let Some(c) = w.place_mut().cut_head(id, n, rate)
+                && ripple
+            {
+                c.at -= n;
             }
             if ripple && n > 0 {
                 w.time_out(c.at, c.at + n, &skip);
@@ -1262,9 +1261,7 @@ pub fn slide(w: &mut Work<'_>, a: &Args) -> Out {
     if let Some(p) = place.clip_mut(&p.id) {
         p.cut_tail(-go);
     }
-    if let Some(n) = place.clip_mut(&n.id) {
-        n.cut_head(go, rate);
-    }
+    place.cut_head(&n.id, go, rate);
     if let Some(c) = place.clip_mut(id) {
         c.at += go;
     }
@@ -1407,9 +1404,7 @@ pub fn roll(w: &mut Work<'_>, a: &Args) -> Out {
     if let Some(x) = place.clip_mut(&x.id) {
         x.cut_tail(-go);
     }
-    if let Some(y) = place.clip_mut(&y.id) {
-        y.cut_head(go, rate);
-    }
+    place.cut_head(&y.id, go, rate);
     let text =
         format!("The cut between {} and {} is at {} now", cut.0, cut.1, rate.short(cut.2 + go));
     Told::both(vec![cut.0, cut.1], text)
