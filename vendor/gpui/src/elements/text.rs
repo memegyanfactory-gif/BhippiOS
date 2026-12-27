@@ -316,6 +316,7 @@ struct TextLayoutInner {
     lines: SmallVec<[WrappedLine; 1]>,
     line_height: Pixels,
     wrap_width: Option<Pixels>,
+    truncate_width: Option<Pixels>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
 }
@@ -370,9 +371,13 @@ impl TextLayout {
                         (None, "".into())
                     };
 
+                // Bhippi: a text on one line has no wrap width. It was measured
+                // once, as wide as it likes to be, and then never cut short
+                // with "…" in the narrower place it got.
                 if let Some(text_layout) = element_state.0.borrow().as_ref()
                     && text_layout.size.is_some()
                     && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
+                    && (truncate_width.is_none() || truncate_width == text_layout.truncate_width)
                 {
                     return text_layout.size.unwrap();
                 }
@@ -411,6 +416,7 @@ impl TextLayout {
                         len: 0,
                         line_height,
                         wrap_width,
+                        truncate_width,
                         size: Some(Size::default()),
                         bounds: None,
                     });
@@ -429,6 +435,7 @@ impl TextLayout {
                     len,
                     line_height,
                     wrap_width,
+                    truncate_width,
                     size: Some(size),
                     bounds: None,
                 });

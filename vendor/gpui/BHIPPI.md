@@ -1,4 +1,4 @@
-# gpui 0.2.2, with four faults mended and two things added
+# gpui 0.2.2, with six faults mended and two things added
 
 A copy of [gpui 0.2.2](https://crates.io/crates/gpui/0.2.2) (Zed Industries,
 Apache-2.0, see `LICENSE-APACHE`), without its examples and tests. The root
@@ -10,6 +10,10 @@ What differs, each marked `Bhippi:` in the source:
   greater width kept the styling of the short text. It lost colours, and the
   app closed when that styling ended inside a character of several bytes
   (an accent, an arrow, an emoji). Found by `tools/press` (UI plan U36).
+- `src/elements/text.rs`: a text that stays on one line was cut off in the
+  middle of a letter where it should end with "…" (`truncate`, or an ellipsis
+  inside something with `whitespace_nowrap`), when it was first measured
+  without a limit (names on the tabs of comps, video plan VE2.17).
 - `src/platform.rs`: an SVG given as an `Image` was shown with red and blue
   swapped and with dark edges (the Antigravity logo, SVGs sent in a chat;
   UI plan U39).
