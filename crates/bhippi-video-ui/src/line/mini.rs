@@ -97,7 +97,8 @@ impl Line {
         let shades = Shades::new(&active_theme(window, cx));
         let [wide, high] = [at.size.width, at.size.height].map(f32::from);
         let total = self.total();
-        let video = self.trial.as_ref().map_or(&self.video, |t| &t.video);
+        let tried = self.trial.as_ref().map(|t| &t.video).or(self.tried.as_ref());
+        let video = tried.unwrap_or(&self.video);
         let known = self.bars.take().filter(|b| {
             Arc::ptr_eq(&b.video, video)
                 && b.comp == self.comp

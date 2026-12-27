@@ -17,7 +17,7 @@ mod keys;
 mod low;
 mod picture;
 mod play;
-mod shapes;
+pub(crate) mod shapes;
 mod short;
 mod sides;
 mod tabs;
@@ -48,6 +48,7 @@ use crate::library::{Library, LibraryEvent};
 use crate::line::{Line, LineEvent, timeline};
 use crate::parts::{Slide, pulling};
 use crate::room::in_room;
+use crate::settings::{Settings, SettingsEvent};
 use crate::thing::Thing;
 use low::Low;
 use play::Player;
@@ -95,6 +96,7 @@ pub struct Desk {
     cut: Entity<Cut>,
     line: Entity<Line>,
     library: Entity<Library>,
+    settings: Entity<Settings>,
     sides: sides::Sides,
     player: Player,
     focus: FocusHandle,
@@ -143,7 +145,7 @@ pub struct Desk {
     /// In full screen the bar has gone, because the mouse rests.
     rests: bool,
 
-    _watch: [Subscription; 3],
+    _watch: [Subscription; 4],
 }
 
 impl EventEmitter<DeskEvent> for Desk {}
@@ -158,8 +160,10 @@ impl Desk {
     pub fn new(cut: Entity<Cut>, cx: &mut Context<Self>) -> Self {
         let line = cx.new(|cx| Line::new(cut.clone(), cx));
         let library = cx.new(|cx| Library::new(cut.clone(), line.clone(), cx));
+        let settings = cx.new(|cx| Settings::new(cut.clone(), line.clone(), cx));
         let watch = [
             cx.subscribe(&library, |this, _, e: &LibraryEvent, cx| this.library_says(e, cx)),
+            cx.subscribe(&settings, |this, _, e: &SettingsEvent, cx| this.settings_say(e, cx)),
             cx.subscribe(&cut, |this, _, e: &CutEvent, cx| this.cut_says(e, cx)),
             cx.subscribe(&line, |this, _, e: &LineEvent, cx| this.line_says(e, cx)),
         ];
@@ -175,6 +179,7 @@ impl Desk {
             cut,
             line,
             library,
+            settings,
             sides: Default::default(),
             player: Player::default(),
             focus: cx.focus_handle(),
@@ -227,6 +232,12 @@ impl Desk {
         self.full
     }
 
+    /// The pane is put away: what is being typed is put into the video.
+    pub fn put_away(&mut self, cx: &mut Context<Self>) {
+        self.library.update(cx, |l, cx| l.written(cx));
+        self.settings.update(cx, |s, cx| s.let_go(cx));
+    }
+
     /// How high the timeline was made by hand, and whether it was shown or
     /// hidden by hand: kept from one video and one start to the next.
     pub fn kept(&self) -> (Option<f32>, Option<bool>) {
@@ -242,7 +253,8 @@ impl Desk {
         match what {
             "desk" => Some(self.player.painted.is_some()),
             "line" => Some(self.line.read(cx).is_whole(cx)),
-            "shelf" => Some(self.library.read(cx).is_whole() && !self.sides.move_now()),
+            "shelf" => Some(self.library.read(cx).is_whole(cx) && !self.sides.move_now()),
+            "settings" => Some(self.settings.read(cx).is_whole(cx) && !self.sides.move_now()),
             "plays" => Some(self.player.plays),
             "stands" => Some(!self.player.plays),
             _ => None,
@@ -254,8 +266,10 @@ impl Desk {
         let line = self.line.read(cx);
         let clips = line.place().count();
         let comp = line.comp().map_or("main", |c| c);
+        let history = self.cut.read(cx).history();
+        let step = history.and_then(|h| h.path().next()).map_or("", |s| &s.label);
         format!(
-            "at {} of {} in {comp}, plays {}, speed {}, {clips} clips, {} chosen, late {}",
+            "at {} of {} in {comp}, plays {}, speed {}, {clips} clips, {} chosen, late {}, last \"{step}\"",
             line.needle(),
             line.end(),
             self.player.plays,
@@ -322,7 +336,8 @@ impl Desk {
             LineEvent::Range => self.say_round(cx),
             LineEvent::Say(text) => self.say(text.clone(), cx),
             LineEvent::Touched => self.keys = true,
-            LineEvent::Picked | LineEvent::Settings | LineEvent::Note(_) => {}
+            LineEvent::Settings => self.ask_settings(cx),
+            LineEvent::Picked | LineEvent::Note(_) => {}
         }
         cx.notify();
     }

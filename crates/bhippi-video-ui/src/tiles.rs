@@ -1,6 +1,6 @@
-//! The little pictures on the shelves. At rest each shows the moment that
-//! tells the most, under the mouse it plays. They are drawn on what the video
-//! shows where the playhead is, so one sees what one gets.
+//! The little pictures on the shelves and in the settings. At rest each shows
+//! the moment that tells the most, under the mouse it plays. They are drawn on
+//! what the video itself shows, so one sees what one gets.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,18 +8,16 @@ use std::time::{Duration, Instant};
 
 use bhippi_film::ticks;
 use bhippi_ui::status::motion;
-use bhippi_video::{Id, Place, TrackId, Video, What};
-use gpui::{App, Context, RenderImage, Task, prelude::*};
+use bhippi_video::{Clip, Id, Place, TrackId, Video, What};
+use gpui::{App, Context, Entity, RenderImage, Task, Window, prelude::*};
 
-use super::Library;
 use crate::cut::{Cut, made_of};
+use crate::line::Line;
 use crate::little::{Little, Show, draw};
 use crate::thing::cut_near;
 
 /// Between two pictures of a tile that plays.
 const EACH: Duration = Duration::from_millis(33);
-/// So long the playhead rests before the tiles take up what is there.
-const RESTS: Duration = Duration::from_millis(400);
 /// Comps in comps, so deep one looks for a picture.
 const DEEP: usize = 6;
 
@@ -38,9 +36,8 @@ pub enum Key {
 /// What the others are drawn on.
 #[derive(Clone)]
 pub struct Base {
-    /// What the video shows where the playhead is.
     one: Show,
-    /// Before and after the cut next to it.
+    /// Before and after a cut.
     two: [Show; 2],
 }
 
@@ -95,8 +92,8 @@ struct Live {
     turns: Option<Task<()>>,
 }
 
-#[derive(Default)]
 pub struct Tiles {
+    cut: Entity<Cut>,
     base: Base,
     /// Counts what they are drawn on.
     version: u64,
@@ -104,15 +101,35 @@ pub struct Tiles {
     comps: HashMap<Id, u64>,
     all: HashMap<Key, Tile>,
     live: Option<Live>,
-    settles: Option<Task<()>>,
+    /// Nobody shows them any more.
+    old: Vec<Arc<RenderImage>>,
 }
 
 impl Tiles {
-    /// Every picture, to be taken from the graphics card.
-    pub fn images(&mut self) -> Vec<Arc<RenderImage>> {
-        self.live = None;
-        let all = self.all.drain().flat_map(|(_, t)| [t.still, t.moves]);
-        all.flatten().collect()
+    pub fn new(cut: Entity<Cut>, cx: &mut Context<Self>) -> Self {
+        // They leave the graphics card with it.
+        cx.on_release(|this, cx| {
+            let all = this.all.drain().flat_map(|(_, t)| [t.still, t.moves]).flatten();
+            all.chain(this.old.drain(..)).for_each(|i| cx.drop_image(i, None));
+        })
+        .detach();
+        Self {
+            cut,
+            base: Base::default(),
+            version: 0,
+            comps: HashMap::new(),
+            all: HashMap::new(),
+            live: None,
+            old: Vec::new(),
+        }
+    }
+
+    /// Whoever shows them is about to be drawn: pictures that were taken away
+    /// leave the graphics card.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for image in self.old.drain(..) {
+            cx.drop_image(image, Some(window));
+        }
     }
 
     pub fn is_live(&self, key: &Key) -> bool {
@@ -269,25 +286,26 @@ impl Recipe {
 
 /// What is seen of a place at this moment, as one of a film's pictures.
 fn picture_at(cut: &Cut, place: &Place, at: i64, deep: usize) -> Option<Show> {
-    let video = cut.video();
     let main = place.track(TrackId::PICTURE).into_iter();
     let others = place.tracks.iter().filter(|t| t.id.kind.is_picture() && !t.head.hidden);
     let clips = main.chain(others).filter_map(|t| t.hit(at));
-    clips.filter(|c| !c.is_text()).find_map(|c| {
-        let own = c.source_at((at - c.at) as f64);
-        match &c.what {
-            What::Source(id) => {
-                let reel = &cut.footage(id)?.reel;
-                let strip = reel.all.as_ref().or(reel.look.as_ref())?;
-                let i = strip.shown(ticks::begin(own as i64, video.rate));
-                Some(Show::One(strip.clone(), i))
-            }
-            What::Comp(id) if deep > 0 => {
-                picture_at(cut, &video.comp(id)?.place, own as i64, deep - 1)
-            }
-            _ => None,
+    clips.filter(|c| !c.is_text()).find_map(|c| shows(cut, c, at, deep))
+}
+
+/// What one clip shows at this moment.
+fn shows(cut: &Cut, clip: &Clip, at: i64, deep: usize) -> Option<Show> {
+    let video = cut.video();
+    let own = clip.source_at((at - clip.at) as f64);
+    match &clip.what {
+        What::Source(id) => {
+            let reel = &cut.footage(id)?.reel;
+            let strip = reel.all.as_ref().or(reel.look.as_ref())?;
+            let i = strip.shown(ticks::begin(own as i64, video.rate));
+            Some(Show::One(strip.clone(), i))
         }
-    })
+        What::Comp(id) if deep > 0 => picture_at(cut, &video.comp(id)?.place, own as i64, deep - 1),
+        _ => None,
+    }
 }
 
 /// The moment that tells the most of a comp: a little before its middle, or
@@ -302,35 +320,10 @@ fn best_moment(place: &Place) -> f64 {
     longest.map_or(0.0, |c| c.at as f64 + c.length as f64 * 0.6)
 }
 
-impl Library {
-    /// The playhead went somewhere else, or something was changed: once it
-    /// rests, the tiles take up what is there.
-    pub(super) fn settle(&mut self, cx: &mut Context<Self>) {
-        if self.shelf.is_none() {
-            return;
-        }
-        self.tiles.settles = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(RESTS).await;
-            let _ = this.update(cx, |this, cx| {
-                if !this.plays {
-                    this.take_base(cx);
-                }
-            });
-        }));
-    }
-
-    /// Looks what the tiles are to be drawn on now.
-    pub(super) fn take_base(&mut self, cx: &mut Context<Self>) {
-        let new = self.find_base(cx);
-        if !new.is(&self.tiles.base) {
-            self.tiles.base = new;
-            self.tiles.version += 1;
-            cx.notify();
-        }
-    }
-
-    fn find_base(&self, cx: &App) -> Base {
-        let (line, cut) = (self.line.read(cx), self.cut.read(cx));
+impl Base {
+    /// What the video shows where the playhead is, and at the cut next to it.
+    pub fn here(line: &Line, cx: &App) -> Self {
+        let cut = line.cut().read(cx);
         let (place, needle) = (line.place(), line.needle());
         let shown = |at: i64| picture_at(cut, place, at, DEEP);
         // Where there is nothing, the first picture there is.
@@ -349,11 +342,43 @@ impl Library {
             Show::Evening => usual.two.clone(),
             some => [some.clone(), Show::Night],
         };
-        Base { two: two.unwrap_or_else(alone), one }
+        Self { two: two.unwrap_or_else(alone), one }
+    }
+
+    /// What this clip alone shows, at the playhead or in its middle.
+    pub fn of(line: &Line, clip: &Clip, cx: &App) -> Self {
+        let cut = line.cut().read(cx);
+        let within = clip.at..clip.end();
+        let own = Some(line.needle()).filter(|at| within.contains(at));
+        let at = own.unwrap_or(clip.at + clip.length / 2);
+        let one = shows(cut, clip, at, DEEP);
+        Self { one: one.unwrap_or(Show::Evening), ..Self::default() }
+    }
+
+    /// The last of one clip and the first of the next.
+    pub fn between(line: &Line, clips: [&Clip; 2], cx: &App) -> Self {
+        let cut = line.cut().read(cx);
+        let usual = Self::default();
+        let [a, b] = clips;
+        let a = shows(cut, a, (a.end() - 8).max(a.at), DEEP);
+        let b = shows(cut, b, (b.at + 10).min(b.end() - 1), DEEP);
+        let [evening, night] = usual.two;
+        Self { one: usual.one, two: [a.unwrap_or(evening), b.unwrap_or(night)] }
+    }
+}
+
+impl Tiles {
+    /// They are drawn on this from now on.
+    pub fn stand_on(&mut self, new: Base, cx: &mut Context<Self>) {
+        if !new.is(&self.base) {
+            self.base = new;
+            self.version += 1;
+            cx.notify();
+        }
     }
 
     /// The comps were changed, or their films can be seen now.
-    pub(super) fn count_comps(&mut self, cx: &App) {
+    pub fn count_comps(&mut self, cx: &App) {
         let cut = self.cut.read(cx);
         let video = cut.video();
         let count = |id: &Id| {
@@ -368,23 +393,22 @@ impl Library {
             }
             all.finish()
         };
-        self.tiles.comps = video.comps.iter().map(|c| (c.id.clone(), count(&c.id))).collect();
-        let there = &self.tiles.comps;
+        self.comps = video.comps.iter().map(|c| (c.id.clone(), count(&c.id))).collect();
+        let there = &self.comps;
         let gone: Vec<Key> = self
-            .tiles
             .all
             .keys()
             .filter(|k| matches!(k, Key::Comp(id) if !there.contains_key(id)))
             .cloned()
             .collect();
         for key in gone {
-            let tile = self.tiles.all.remove(&key).unwrap_or_default();
+            let tile = self.all.remove(&key).unwrap_or_default();
             self.old.extend(tile.still.into_iter().chain(tile.moves));
         }
     }
 
     fn recipe(&self, key: &Key, cx: &App) -> Option<(Recipe, Part)> {
-        let Key::Comp(id) = key else { return recipe(key, &self.tiles.base) };
+        let Key::Comp(id) = key else { return recipe(key, &self.base) };
         let cut = self.cut.read(cx);
         let video = cut.video();
         let place = &video.comp(id)?.place;
@@ -402,25 +426,25 @@ impl Library {
 
     /// The picture of a tile. One that is not there yet is drawn, and comes
     /// later; an older one stays until then.
-    pub(super) fn tile(
+    pub fn tile(
         &mut self,
         key: &Key,
         size: [u32; 2],
         cx: &mut Context<Self>,
     ) -> Option<Arc<RenderImage>> {
         let version = match key {
-            Key::Comp(id) => self.tiles.comps.get(id).copied()?,
-            _ => self.tiles.version,
+            Key::Comp(id) => self.comps.get(id).copied()?,
+            _ => self.version,
         };
         let of = Some((version, size));
-        if self.tiles.all.get(key).is_none_or(|t| t.of != of) {
+        if self.all.get(key).is_none_or(|t| t.of != of) {
             let how = self.recipe(key, cx);
             let part = how.as_ref().map(|h| h.1).unwrap_or_default();
             let coming = how.map(|(how, _)| self.draw_tile(key.clone(), how, part.still, size, cx));
-            let tile = self.tiles.all.entry(key.clone()).or_default();
+            let tile = self.all.entry(key.clone()).or_default();
             (tile.of, tile.part, tile.coming) = (of, part, coming);
         }
-        let tile = self.tiles.all.get(key)?;
+        let tile = self.all.get(key)?;
         tile.moves.clone().or_else(|| tile.still.clone())
     }
 
@@ -440,7 +464,7 @@ impl Library {
                 None => None,
             };
             let _ = this.update(cx, |this, cx| {
-                let Some(tile) = this.tiles.all.get_mut(&key) else { return };
+                let Some(tile) = this.all.get_mut(&key) else { return };
                 tile.little = little;
                 if image.is_some() {
                     this.old.extend(std::mem::replace(&mut tile.still, image));
@@ -448,7 +472,7 @@ impl Library {
                 tile.coming = None;
                 cx.notify();
                 // The mouse was faster.
-                if this.tiles.is_live(&key) {
+                if this.is_live(&key) {
                     this.turn(cx);
                 }
             });
@@ -459,8 +483,8 @@ impl Library {
 
     /// The mouse came onto a tile, or left it. `along`: it is one that is
     /// looked through by moving over it.
-    pub(super) fn over(&mut self, key: &Key, along: Option<f32>, cx: &mut Context<Self>) {
-        match &mut self.tiles.live {
+    pub fn over(&mut self, key: &Key, along: Option<f32>, cx: &mut Context<Self>) {
+        match &mut self.live {
             Some(live) if live.key == *key => {
                 if live.along == along {
                     return;
@@ -470,22 +494,22 @@ impl Library {
             _ => {
                 self.leave(cx);
                 let since = Instant::now();
-                self.tiles.live = Some(Live { key: key.clone(), since, along, turns: None });
+                self.live = Some(Live { key: key.clone(), since, along, turns: None });
             }
         }
         self.turn(cx);
         cx.notify();
     }
 
-    pub(super) fn off(&mut self, key: &Key, cx: &mut Context<Self>) {
-        if self.tiles.is_live(key) {
+    pub fn off(&mut self, key: &Key, cx: &mut Context<Self>) {
+        if self.is_live(key) {
             self.leave(cx);
         }
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.tiles.live.take() else { return };
-        if let Some(tile) = self.tiles.all.get_mut(&live.key) {
+        let Some(live) = self.live.take() else { return };
+        if let Some(tile) = self.all.get_mut(&live.key) {
             self.old.extend(tile.moves.take());
         }
         cx.notify();
@@ -494,7 +518,7 @@ impl Library {
     /// Draws one after the other as long as there is another one to be seen.
     fn turn(&mut self, cx: &mut Context<Self>) {
         let plays = motion(cx);
-        let Some(live) = &mut self.tiles.live else { return };
+        let Some(live) = &mut self.live else { return };
         if live.turns.is_some() || (live.along.is_none() && !plays) {
             return;
         }
@@ -502,7 +526,7 @@ impl Library {
         live.turns = Some(cx.spawn(async move |this, cx| {
             let mut last = None;
             loop {
-                let next = this.read_with(cx, |this, _| this.tiles.now());
+                let next = this.read_with(cx, |this, _| this.now());
                 let Some((little, at, size)) = next.ok().flatten().filter(|n| Some(n.1) != last)
                 else {
                     break;
@@ -511,7 +535,7 @@ impl Library {
                 let since = Instant::now();
                 let image = draw(little, at, size).await;
                 let there = this.update(cx, |this, cx| {
-                    let tile = this.tiles.all.get_mut(&key);
+                    let tile = this.all.get_mut(&key);
                     if let (Some(tile), Some(image)) = (tile, image) {
                         this.old.extend(tile.moves.replace(image));
                         cx.notify();
@@ -524,7 +548,7 @@ impl Library {
                 cx.background_executor().timer(rest).await;
             }
             let _ = this.update(cx, |this, _| {
-                if let Some(live) = this.tiles.live.as_mut().filter(|l| l.key == key) {
+                if let Some(live) = this.live.as_mut().filter(|l| l.key == key) {
                     live.turns = None;
                 }
             });

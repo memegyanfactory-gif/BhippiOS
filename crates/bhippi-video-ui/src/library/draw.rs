@@ -37,6 +37,7 @@ impl Render for Library {
         for image in self.old.drain(..) {
             cx.drop_image(image, Some(window));
         }
+        self.tiles.update(cx, |t, cx| t.clear(window, cx));
         let Some(shelf) = self.shown else { return div().into_any_element() };
         let theme = active_theme(window, cx);
         let view = cx.entity();
@@ -351,8 +352,10 @@ impl Library {
                 // Of what is only heard there is no picture.
                 let heard = comp.as_ref().is_some_and(|c| !self.video.comp_is_seen(c));
                 sign = heard.then_some(if end == Some(0) { Icon::Comp } else { Icon::Wave });
-                let image = if heard { None } else { self.tile(key, pixels, cx) };
-                (image, self.tiles.along(key), tag)
+                self.tiles.update(cx, |t, cx| {
+                    let image = if heard { None } else { t.tile(key, pixels, cx) };
+                    (image, t.along(key), tag)
+                })
             }
             (None, Some(path)) => {
                 let about = self.files.about(path);
@@ -462,7 +465,9 @@ impl Library {
                     let from = this.scroll().bounds().left() + px(begins);
                     let part = (f32::from(e.position.x - from) / w).clamp(0., 1.);
                     match (&on_key, &on_path) {
-                        (Some(key), _) => this.over(key, Some(part), cx),
+                        (Some(key), _) => {
+                            this.tiles.update(cx, |t, cx| t.over(key, Some(part), cx));
+                        }
                         (_, Some(path)) => this.peek(path, part, cx),
                         _ => {}
                     }
@@ -528,8 +533,8 @@ impl Library {
         match (key, path) {
             // It is told where the mouse is with the first move.
             (Some(Key::Comp(_)), _) if on => {}
-            (Some(key), _) if on => self.over(key, None, cx),
-            (Some(key), _) => self.off(key, cx),
+            (Some(key), _) if on => self.tiles.update(cx, |t, cx| t.over(key, None, cx)),
+            (Some(key), _) => self.tiles.update(cx, |t, cx| t.off(key, cx)),
             (_, Some(path)) if !on => self.peek_away(path, cx),
             _ => {}
         }

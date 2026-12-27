@@ -24,9 +24,11 @@ mod little;
 mod loud;
 mod parts;
 mod room;
+pub mod settings;
 pub mod stage;
 mod strip;
 pub mod thing;
+mod tiles;
 pub mod wall;
 pub mod words;
 

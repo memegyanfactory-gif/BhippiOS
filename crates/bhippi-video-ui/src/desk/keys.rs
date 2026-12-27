@@ -41,7 +41,9 @@ impl Desk {
         if held {
             return true;
         }
-        if self.library.update(cx, |l, cx| l.give_up(window, cx)) {
+        let left = self.settings.update(cx, |s, cx| s.give_up(window, cx))
+            || self.library.update(cx, |l, cx| l.give_up(window, cx));
+        if left || self.uncover(cx) {
             self.keys = true;
             return true;
         }
@@ -125,6 +127,7 @@ impl Desk {
                 self.snap(on, cx);
             }
             "h" => self.switch_low(cx),
+            "enter" => self.ask_settings(cx),
             "u" => {
                 self.low.need();
                 line.update(cx, |line, cx| line.toggle_keys(cx));
@@ -156,5 +159,5 @@ impl Desk {
 /// Keys that do something here, once.
 fn is_ours(key: &str) -> bool {
     let one = key.len() == 1 && "jklsqwvcbyiomnhurzf?/".contains(key);
-    one || matches!(key, "space" | "delete" | "backspace" | "f2")
+    one || matches!(key, "space" | "delete" | "backspace" | "enter" | "f2")
 }

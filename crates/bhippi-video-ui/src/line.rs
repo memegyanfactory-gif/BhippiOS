@@ -191,6 +191,8 @@ pub struct Line {
     over_mini: Option<Mini>,
     hand: Hand,
     trial: Option<Trial>,
+    /// The settings hold something: it would be like this.
+    tried: Option<Arc<Video>>,
     /// Something that is not on it yet hangs on the mouse.
     over: Option<land::Over>,
     menu: Option<menus::Open>,
@@ -268,6 +270,7 @@ impl Line {
             over_mini: None,
             hand: Hand::None,
             trial: None,
+            tried: None,
             over: None,
             menu: None,
             glides: HashMap::new(),
@@ -699,6 +702,20 @@ impl Line {
         })
     }
 
+    /// Shows how it would be, as long as the layers are the same ones. None:
+    /// how it is.
+    pub fn try_out(&mut self, video: Option<Arc<Video>>, cx: &mut Context<Self>) {
+        let video = video.filter(|v| {
+            let there = v.place(self.comp.as_deref()).map(|p| &p.tracks);
+            let same = |t: &Vec<_>| t.len() == self.place().tracks.len();
+            there.is_some_and(same)
+        });
+        if video.is_some() || self.tried.is_some() {
+            self.tried = video;
+            cx.notify();
+        }
+    }
+
     // -------------------------------------------------------------- moving
 
     /// Something is on its way and has to be painted again.
@@ -890,6 +907,7 @@ impl Line {
         let lift = self.trial.as_ref().and_then(|t| t.aim.lift.clone());
         let video = match &self.trial {
             Some(t) if lift.is_none() => t.video.clone(),
+            None => self.tried.as_ref().unwrap_or(&self.video).clone(),
             _ => self.video.clone(),
         };
         let Some(place) = video.place(self.comp.as_deref()) else { return };

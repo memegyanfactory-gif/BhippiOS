@@ -106,9 +106,7 @@ impl Line {
                 Of::Clip { id, at: moment }
             }
             Under::Transition { id, .. } => {
-                self.pick(Vec::new(), false, cx);
-                self.picked.transition = Some(id.clone());
-                cx.emit(LineEvent::Picked);
+                self.pick_way(id.clone(), cx);
                 Of::Way(id)
             }
             Under::Fold(kind) => {

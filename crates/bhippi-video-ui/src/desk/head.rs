@@ -59,6 +59,12 @@ impl Desk {
         let steps = pill(theme)
             .child(step("video-undo", Icon::Undo, "Undo", "Ctrl+Z", true, !back))
             .child(step("video-redo", Icon::Redo, "Do it again", "Ctrl+Shift+Z", false, !on));
+        let open = self.sides(cx)[1];
+        let sides = pill(theme).child(
+            tool("video-settings-button", Icon::Sliders, open, theme)
+                .tooltip(tooltip(tip("Settings", "Enter")))
+                .on_click(cx.listener(|this, _, _, cx| this.switch_settings(cx))),
+        );
         div()
             .size_full()
             .min_w_0()
@@ -69,6 +75,7 @@ impl Desk {
             .child(self.how_it_is(theme, cx))
             .child(div().flex_1())
             .child(steps)
+            .child(sides)
             .into_any_element()
     }
 

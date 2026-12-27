@@ -38,12 +38,21 @@ impl Line {
         }
     }
 
+    /// The same for what was seen already while the hand held it: nothing
+    /// goes to its place a second time.
+    pub fn run_still(&mut self, text: &str, cx: &mut Context<Self>) -> Option<Done> {
+        self.still = true;
+        let done = self.run(text, None, cx);
+        self.still = false;
+        done
+    }
+
     pub(super) fn say(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         cx.emit(LineEvent::Say(text.into()));
     }
 
     /// The clips that are chosen, as commands read them. None: nothing is.
-    fn chosen(&self) -> Option<String> {
+    pub(crate) fn chosen(&self) -> Option<String> {
         let ids: Vec<Id> = self.picked.clips.iter().cloned().collect();
         match ids.len() {
             0 => None,
@@ -107,9 +116,7 @@ impl Line {
             return self.say("Nothing under the playhead to split", cx);
         }
         let which = if some.is_empty() { String::new() } else { format!(" clip={}", names(&some)) };
-        self.still = true;
-        self.run(&format!("clip_split at={at}f{which}"), None, cx);
-        self.still = false;
+        self.run_still(&format!("clip_split at={at}f{which}"), cx);
     }
 
     /// Takes away everything of the clip before the needle, or after it, and
@@ -384,7 +391,7 @@ impl Line {
     }
 
     /// How often a comp is used, everywhere in the video.
-    pub(super) fn uses(&self, comp: &Id) -> usize {
+    pub(crate) fn uses(&self, comp: &Id) -> usize {
         let clips = self.video.places().flat_map(|(_, p)| p.clips()).map(|(_, c)| c);
         clips.filter(|c| matches!(&c.what, What::Comp(k) if k == comp)).count()
     }

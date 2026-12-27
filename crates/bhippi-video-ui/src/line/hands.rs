@@ -214,9 +214,7 @@ impl Line {
             Under::Fold(kind) => self.fold(kind, false, cx),
             Under::Locked(_) => cx.emit(LineEvent::Say("This layer is locked".into())),
             Under::Transition { track, id, end } => {
-                self.pick(Vec::new(), false, cx);
-                self.picked.transition = Some(id.clone());
-                cx.emit(LineEvent::Picked);
+                self.pick_way(id.clone(), cx);
                 let ways = &self.place().tracks[track].transitions;
                 let between = ways.iter().find(|t| t.id == id).map(|t| t.between.clone());
                 if let Some(between) = between.filter(|_| end) {
@@ -286,10 +284,19 @@ impl Line {
         }
     }
 
-    /// Pressed twice: into a comp, to the settings, or to the kinds of a
-    /// transition. False: it is a press like any other.
+    pub(super) fn pick_way(&mut self, id: Id, cx: &mut Context<Self>) {
+        self.pick(Vec::new(), false, cx);
+        self.picked.transition = Some(id);
+        cx.emit(LineEvent::Picked);
+    }
+
+    /// Pressed twice: into a comp, or to the settings. False: it is a press
+    /// like any other.
     fn twice(&mut self, on: &Under, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
-        match on {
+        let [x, y] = self.local(e.position);
+        // The ends of the clips lie under a transition; here it is meant.
+        let way = self.scene().way(x.into(), y);
+        match way.as_ref().unwrap_or(on) {
             Under::Clip { id, part: Part::Body | Part::Start | Part::End, .. } => {
                 if self.tool == Tool::Blade {
                     return false;
@@ -301,8 +308,9 @@ impl Line {
                 }
                 true
             }
-            Under::Transition { .. } => {
-                self.ask(e.position, on.clone(), cx);
+            Under::Transition { id, .. } => {
+                self.pick_way(id.clone(), cx);
+                cx.emit(LineEvent::Settings);
                 true
             }
             _ => false,
@@ -457,7 +465,7 @@ impl Line {
             return;
         }
         let trial = self.trial.take();
-        let x = self.mouse.map_or(0.0, |m| m[0]);
+        let [x, y] = self.mouse.unwrap_or_default();
         match std::mem::take(&mut self.hand) {
             Hand::Scrub => self.seek(self.moment(x), false, cx),
             Hand::Frame { on: false, more, .. } => {
@@ -481,7 +489,13 @@ impl Line {
             Hand::Hold { hold, only } => match trial {
                 Some(trial) => self.let_go(&hold, &trial, cx),
                 None => {
-                    if let Some(id) = only {
+                    // The end of a clip under a transition can be pulled; who
+                    // only clicks there means the transition.
+                    let way = matches!(hold.grip, Grip::End { .. })
+                        .then(|| self.scene().way(x.into(), y));
+                    if let Some(Some(Under::Transition { id, .. })) = way {
+                        self.pick_way(id, cx);
+                    } else if let Some(id) = only {
                         self.pick(self.along(&id), false, cx);
                     }
                 }

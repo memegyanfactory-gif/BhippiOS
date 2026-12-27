@@ -246,7 +246,7 @@ impl Library {
     }
 
     /// What was written goes into the video. A line without a word goes.
-    pub(super) fn written(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn written(&mut self, cx: &mut Context<Self>) {
         let Some(w) = self.lines.writes.take() else { return };
         cx.notify();
         let new = w.field.read(cx).text().trim().to_string();

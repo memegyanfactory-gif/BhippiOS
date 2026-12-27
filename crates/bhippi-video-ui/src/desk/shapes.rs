@@ -3,13 +3,14 @@
 use bhippi_ui::kit::{outline_button, popover, tooltip};
 use bhippi_ui::text_input::{TextInput, TextInputEvent};
 use bhippi_ui::theme::{RADIUS, SPACE_MD, SPACE_XS, TEXT_META, Theme};
-use gpui::{AnyElement, Context, IntoElement, Rgba, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, IntoElement, Rgba, Stateful, Window, div, prelude::*, px};
 
 use super::{Desk, Open};
 use crate::parts::{Side, beside, lifted, tip};
 
 /// The usual ones: how they are called, how large they are, and for what.
-const SHAPES: [(&str, [u32; 2], &str); 8] = [
+type Shape = (&'static str, [u32; 2], &'static str);
+pub(crate) const SHAPES: [Shape; 8] = [
     ("16:9", [1920, 1080], "Wide"),
     ("9:16", [1080, 1920], "Phone"),
     ("1:1", [1080, 1080], "Square"),
@@ -21,7 +22,7 @@ const SHAPES: [(&str, [u32; 2], &str); 8] = [
 ];
 
 /// `16:9`, `19:6`, `1.85:1`.
-pub(super) fn shape_name([w, h]: [u32; 2]) -> String {
+pub(crate) fn shape_name([w, h]: [u32; 2]) -> String {
     let ratio = f64::from(w) / f64::from(h.max(1));
     let near =
         SHAPES.iter().find(|(_, [a, b], _)| (f64::from(*a) / f64::from(*b) - ratio).abs() < 0.004);
@@ -61,7 +62,7 @@ pub(super) fn read_shape(text: &str) -> Option<[u32; 2]> {
 }
 
 /// A small outline of a shape, at most so large.
-pub(super) fn outline([w, h]: [u32; 2], most: f32, ink: Rgba) -> gpui::Div {
+pub(super) fn outline([w, h]: [u32; 2], most: f32, ink: Rgba) -> Div {
     let shape = w as f32 / h.max(1) as f32;
     let [w, h] = if shape > 1. {
         [most, (most / shape).max(most * 0.26)]
@@ -69,6 +70,38 @@ pub(super) fn outline([w, h]: [u32; 2], most: f32, ink: Rgba) -> gpui::Div {
         [(most * shape).max(most * 0.3), most]
     };
     div().flex_none().w(px(w)).h(px(h)).rounded(px(2.5)).border(px(1.6)).border_color(ink)
+}
+
+/// A shape to choose: its outline, at most so large, over its name.
+pub(crate) fn shape_tile(shape: &Shape, on: bool, most: f32, theme: &Theme) -> Stateful<Div> {
+    let (name, size, what) = *shape;
+    let (hover, held) = (lifted(theme, 0.06), lifted(theme, 0.12));
+    let ink = if on { theme.text } else { theme.text_muted };
+    div()
+        .id(name)
+        .flex_1()
+        .h(px(most + 38.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .when(on, |d| d.bg(held))
+        .when(!on, |d| d.hover(move |s| s.bg(hover)))
+        .text_size(px(11.5))
+        .text_color(ink)
+        .child(
+            div()
+                .size(px(most))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(outline(size, most, ink)),
+        )
+        .child(name)
+        .tooltip(tooltip(format!("{what}, {} \u{d7} {}", size[0], size[1])))
 }
 
 impl Desk {
@@ -151,39 +184,12 @@ impl Desk {
 
     fn shape_menu(&self, now: [u32; 2], theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let name = shape_name(now);
-        let (hover, held) = (lifted(theme, 0.06), lifted(theme, 0.12));
-        let tile = |(shape, size, what): &(&'static str, [u32; 2], &'static str),
-                    cx: &mut Context<Self>| {
-            let (on, size) = (*shape == name, *size);
-            let ink = if on { theme.text } else { theme.text_muted };
-            div()
-                .id(SharedString::from(format!("video-shape-{shape}")))
-                .flex_1()
-                .h(px(58.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(6.))
-                .rounded(px(9.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(held))
-                .when(!on, |d| d.hover(move |s| s.bg(hover)))
-                .text_size(px(11.5))
-                .text_color(ink)
-                .child(
-                    div()
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(outline(size, 20., ink)),
-                )
-                .child(*shape)
-                .tooltip(tooltip(format!("{what}, {} \u{d7} {}", size[0], size[1])))
+        let tile = |shape: &Shape, cx: &mut Context<Self>| {
+            let size = shape.1;
+            shape_tile(shape, shape.0 == name, 20., theme)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_shape(size, cx)))
         };
-        let row = |shapes: &[(&'static str, [u32; 2], &'static str)], cx: &mut Context<Self>| {
+        let row = |shapes: &[Shape], cx: &mut Context<Self>| {
             let tiles: Vec<_> = shapes.iter().map(|s| tile(s, cx)).collect();
             div().flex().gap(px(SPACE_XS)).children(tiles)
         };

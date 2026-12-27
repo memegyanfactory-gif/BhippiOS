@@ -3,7 +3,7 @@
 //! everything can be pulled onto the timeline.
 //!
 //! - [`rows`]: where everything lies on a shelf;
-//! - [`tiles`]: little pictures of what one gets, drawn like the video;
+//! - [`crate::tiles`]: little pictures of what one gets, drawn like the video;
 //! - [`files`]: the films, pictures and sounds of the project;
 //! - [`listen`]: a sound is played;
 //! - [`lines`]: the subtitles, to be read and written;
@@ -14,10 +14,10 @@ mod files;
 mod lines;
 mod listen;
 mod rows;
-mod tiles;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bhippi_film::ticks;
 use bhippi_ui::icons::Icon;
@@ -26,18 +26,18 @@ use bhippi_video::table::{EFFECTS, LOOKS, Named, SUBTITLES, TITLES, TRANSITIONS}
 use bhippi_video::{Id, Video};
 use gpui::{
     App, Context, Entity, EventEmitter, Focusable as _, Font, LineFragment, Pixels, Point,
-    RenderImage, ScrollHandle, SharedString, Subscription, Window, prelude::*, px,
+    RenderImage, ScrollHandle, SharedString, Subscription, Task, Window, prelude::*, px,
 };
 
 use crate::cut::{Cut, CutEvent};
 use crate::line::Line;
 use crate::thing::Thing;
+use crate::tiles::{Base, Key, Tiles};
 use crate::words;
 use files::{File, Files};
 use lines::Lines;
 use listen::Listen;
 use rows::Rows;
-use tiles::{Key, Tiles};
 
 /// What the shelves hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +76,9 @@ impl Shelf {
         }
     }
 }
+
+/// So long the playhead rests before the tiles take up what is there.
+const RESTS: Duration = Duration::from_millis(400);
 
 pub enum LibraryEvent {
     /// Another shelf is open now, or none.
@@ -156,7 +159,11 @@ pub struct Library {
     scrolls: [ScrollHandle; Shelf::ALL.len()],
     /// Effects lie over everything, as a layer.
     over_all: bool,
-    tiles: Tiles,
+    /// They are what it was opened for: it goes down to them.
+    to_effects: bool,
+    tiles: Entity<Tiles>,
+    /// The playhead moved: once it rests, the tiles take up what is there.
+    settles: Option<Task<()>>,
     files: Files,
     listens: Option<Listen>,
     lines: Lines,
@@ -172,7 +179,7 @@ pub struct Library {
     at: i64,
     plays: bool,
     old: Vec<Arc<RenderImage>>,
-    _watch: [Subscription; 2],
+    _watch: [Subscription; 3],
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
@@ -186,6 +193,7 @@ impl Library {
             input.set_compact(true);
             input
         });
+        let tiles = cx.new(|cx| Tiles::new(cut.clone(), cx));
         let watch = [
             cx.subscribe(&search, |this, _, e: &TextInputEvent, cx| match e {
                 TextInputEvent::Changed => {
@@ -196,9 +204,10 @@ impl Library {
                 TextInputEvent::PasteImage { .. } => {}
             }),
             cx.subscribe(&cut, |this, _, e: &CutEvent, cx| this.cut_says(e, cx)),
+            cx.observe(&tiles, |_, _, cx| cx.notify()),
         ];
         cx.on_release(|this, cx| {
-            let own = this.tiles.images().into_iter().chain(this.files.images());
+            let own = this.files.images().into_iter();
             own.chain(this.old.drain(..)).for_each(|i| cx.drop_image(i, None));
         })
         .detach();
@@ -222,7 +231,9 @@ impl Library {
             search,
             scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             over_all: false,
-            tiles: Tiles::default(),
+            to_effects: false,
+            tiles,
+            settles: None,
             listens: None,
             lines: Lines::default(),
             version: 0,
@@ -257,7 +268,7 @@ impl Library {
             self.video = self.cut.read(cx).video().clone();
             self.at = self.line.read(cx).needle();
             self.take_base(cx);
-            self.count_comps(cx);
+            self.tiles.update(cx, |t, cx| t.count_comps(cx));
             self.read_lines(cx);
         }
         if matches!(shelf, Some(Shelf::Media | Shelf::Sound)) {
@@ -265,6 +276,14 @@ impl Library {
         }
         self.anew(cx);
         cx.emit(LibraryEvent::Shelf);
+    }
+
+    /// The effects, to be put on what is chosen.
+    pub fn show_effects(&mut self, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_text("", cx));
+        self.open(Some(Shelf::Looks), cx);
+        (self.over_all, self.to_effects) = (false, true);
+        self.anew(cx);
     }
 
     /// Whether effects lie over everything.
@@ -313,6 +332,24 @@ impl Library {
         }
     }
 
+    /// The playhead went somewhere else, or something was changed: once it
+    /// rests, the tiles take up what is there.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        self.settles = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESTS).await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.plays && this.shelf.is_some() {
+                    this.take_base(cx);
+                }
+            });
+        }));
+    }
+
+    fn take_base(&mut self, cx: &mut Context<Self>) {
+        let base = Base::here(self.line.read(cx), cx);
+        self.tiles.update(cx, |t, cx| t.stand_on(base, cx));
+    }
+
     /// Another place is shown on the timeline.
     pub fn switched(&mut self, cx: &mut Context<Self>) {
         if self.shelf.is_some() {
@@ -333,7 +370,7 @@ impl Library {
                 let same = old.comps.len() == new.comps.len()
                     && old.comps.iter().zip(&new.comps).all(|(a, b)| Arc::ptr_eq(a, b));
                 if !same {
-                    self.count_comps(cx);
+                    self.tiles.update(cx, |t, cx| t.count_comps(cx));
                 }
                 self.read_lines(cx);
                 self.settle(cx);
@@ -341,7 +378,7 @@ impl Library {
             }
             // Its pictures may be there now.
             CutEvent::Footage(_) if self.shelf == Some(Shelf::Media) => {
-                self.count_comps(cx);
+                self.tiles.update(cx, |t, cx| t.count_comps(cx));
                 cx.notify();
             }
             CutEvent::Footage(_) => self.settle(cx),
@@ -350,8 +387,8 @@ impl Library {
     }
 
     /// For trials: whether everything in view has its picture.
-    pub fn is_whole(&self) -> bool {
-        let [all, done] = self.tiles.count();
+    pub fn is_whole(&self, cx: &App) -> bool {
+        let [all, done] = self.tiles.read(cx).count();
         let files = matches!(self.shelf, Some(Shelf::Media | Shelf::Sound));
         self.shelf.is_some()
             && self.laid.of.is_some_and(|of| of.1 == self.version)
@@ -445,6 +482,11 @@ impl Library {
             l.rows.hint(i, count);
         }
         self.laid = l;
+        if shelf == Shelf::Looks && std::mem::take(&mut self.to_effects) {
+            let last = |r: &&rows::Row| matches!(r.what, rows::What::Group(_));
+            let top = self.laid.rows.all.iter().rev().find(last).map_or(0., |r| r.top);
+            self.scroll().set_offset(gpui::point(gpui::px(0.), gpui::px(-top)));
+        }
     }
 
     fn lay_media(&self, l: &mut Laid, search: &str, wide: f32) {
