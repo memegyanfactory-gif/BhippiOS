@@ -74,13 +74,16 @@ fn main() {
     for (i, at) in moments.iter().enumerate() {
         let seen = eye.seen(None, at * video.rate.per_second(), &Solid);
         painter.draw(&video, &seen, size, &mut files);
-        let from = Instant::now();
-        let sheet: Sheet = painter.draw(&video, &seen, size, &mut files);
-        println!(
-            "{at} s: {:.2} ms, {} missing",
-            from.elapsed().as_secs_f64() * 1e3,
-            painter.missing()
-        );
+        let mut time = |painter: &mut Painter| -> (Sheet, f64) {
+            let from = Instant::now();
+            let sheet = painter.draw(&video, &seen, size, &mut files);
+            (sheet, from.elapsed().as_secs_f64() * 1e3)
+        };
+        // The files are open. Now all of it once more, and once as it is
+        // when nothing has changed.
+        let (_, new) = time(&mut Painter::default());
+        let (sheet, again) = time(&mut painter);
+        println!("{at} s: {new:.2} ms, again {again:.2} ms, {} missing", painter.missing());
         let (left, top) = (i as u32 % 3 * size[0], i as u32 / 3 * size[1]);
         for (n, p) in sheet.bgra.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (n as u32 % size[0], n as u32 / size[0]);

@@ -1,0 +1,388 @@
+//! Blur, and what is made with it: glow and sharpening.
+//!
+//! A wide blur is not done point by point: the picture is halved a few times,
+//! blurred a little there and stretched again. How wide it is comes out right
+//! all the same, because every step's own softness is counted.
+
+use super::lay::stretched;
+use super::sheet::Sheet;
+use crate::wide::wide;
+
+/// The parts of a blur together.
+const ONE: f64 = (1 << 14) as f64;
+
+/// A picture out of focus. `wide` is one standard deviation, in pixels.
+pub fn blurred(from: &Sheet, wide: f64) -> Sheet {
+    let mut small: Option<Sheet> = None;
+    let mut left = wide;
+    // So many of the old pixels are one of the small ones now, each way.
+    let mut times = 1.0;
+    while left > 2.4 && small.as_ref().unwrap_or(from).size.iter().all(|n| *n >= 8) {
+        small = Some(halved(small.as_ref().unwrap_or(from)));
+        times *= 2.0;
+        // Halving and stretching blur by themselves.
+        let own = (1.0 - 1.0 / (times * times)) / 12.0 + 1.0 / 6.0;
+        left = ((wide / times).powi(2) - own).max(0.0).sqrt();
+    }
+    match small {
+        None => gauss(from, left),
+        Some(s) => {
+            let part = [0, 1].map(|i| f64::from(from.size[i]) / (times * f64::from(s.size[i])));
+            stretched(&gauss(&s, left), [0.0, 0.0, part[0], part[1]], from.size)
+        }
+    }
+}
+
+/// Half the size: each pixel is four old ones.
+fn halved(from: &Sheet) -> Sheet {
+    let size = from.size.map(|n| n.div_ceil(2));
+    let mut to = Sheet::new(size, None);
+    to.clear = from.clear;
+    let last = from.size[1] as usize - 1;
+    for (y, row) in to.rows().enumerate() {
+        pairs(row, from.row(y * 2), from.row((y * 2 + 1).min(last)));
+    }
+    to
+}
+
+wide! {
+fn pairs(to: &mut [u8], a: &[u8], b: &[u8]) {
+    let (two, one) = a.as_chunks::<8>();
+    let whole = two.len() * 4;
+    for ((to, a), b) in to.as_chunks_mut::<4>().0.iter_mut().zip(two).zip(b.as_chunks::<8>().0) {
+        for i in 0..4 {
+            let all = u16::from(a[i]) + u16::from(a[i + 4]) + u16::from(b[i]) + u16::from(b[i + 4]);
+            to[i] = ((all + 2) >> 2) as u8;
+        }
+    }
+    // The last one of an odd row stands alone.
+    if !one.is_empty() {
+        for (i, to) in to[whole..].iter_mut().enumerate() {
+            *to = (u16::from(a[whole * 2 + i]) + u16::from(b[whole * 2 + i])).div_ceil(2) as u8;
+        }
+    }
+}
+}
+
+/// Blurs point by point; for a few pixels.
+fn gauss(from: &Sheet, wide: f64) -> Sheet {
+    let mut to = Sheet::new(from.size, None);
+    to.clear = from.clear;
+    if wide < 0.05 {
+        to.bgra.copy_from_slice(&from.bgra);
+        return to;
+    }
+    let by = parts(wide);
+    let (n, reach) = (from.size[0] as usize * 4, by.len() - 1);
+    let last = from.size[1] as usize - 1;
+    // Rows that are blurred across already, kept as long as they are needed.
+    let many = reach * 2 + 1;
+    let mut rows = vec![(usize::MAX, vec![0i16; n]); many];
+    let mut long = vec![0u8; n + reach * 8];
+    let mut sum = vec![0i32; n];
+    for (y, out) in to.rows().enumerate() {
+        for row in y.saturating_sub(reach)..=(y + reach).min(last) {
+            let slot = &mut rows[row % many];
+            if slot.0 != row {
+                stretch_ends(&mut long, from.row(row), reach);
+                sum.fill(128);
+                for (i, by) in by.iter().enumerate() {
+                    across(&mut sum, &long[(reach - i) * 4..], &long[(reach + i) * 4..], *by);
+                }
+                fine(&mut slot.1, &sum);
+                slot.0 = row;
+            }
+        }
+        sum.fill(1 << 19);
+        for (i, by) in by.iter().enumerate() {
+            let [a, b] = [y.saturating_sub(i), (y + i).min(last)].map(|row| &rows[row % many].1);
+            down(&mut sum, a, b, *by);
+        }
+        done(out, &sum);
+    }
+    to
+}
+
+/// How much of the pixel itself, and of the ones at each distance. The first
+/// is counted twice when they are added up, so it is only half.
+fn parts(wide: f64) -> Vec<i32> {
+    let reach = (wide * 3.0).ceil().clamp(1.0, 9.0) as usize;
+    // As much as a pixel gets that is one pixel wide, not a point.
+    let own = (wide * wide - 1.0 / 12.0).max(0.01);
+    let far = |i: usize| (-(i as f64).powi(2) / (2.0 * own)).exp();
+    let all = far(0) + 2.0 * (1..=reach).map(far).sum::<f64>();
+    let mut by: Vec<i32> = (0..=reach).map(|i| (far(i) / all * ONE).round() as i32).collect();
+    // Together exactly one, or a plain colour would change.
+    by[0] = (ONE as i32 - 2 * by[1..].iter().sum::<i32>()) / 2;
+    by
+}
+
+/// The row with its first and last pixel repeated.
+fn stretch_ends(to: &mut [u8], row: &[u8], reach: usize) {
+    let (n, side) = (row.len(), reach * 4);
+    to[side..side + n].copy_from_slice(row);
+    let (first, last) = (&row[..4], &row[n - 4..]);
+    to[..side].as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.copy_from_slice(first));
+    to[side + n..].as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.copy_from_slice(last));
+}
+
+wide! {
+fn across(sum: &mut [i32], a: &[u8], b: &[u8], by: i32) {
+    for ((s, a), b) in sum.iter_mut().zip(a).zip(b) {
+        *s += (i32::from(*a) + i32::from(*b)) * by;
+    }
+}
+}
+
+wide! {
+fn down(sum: &mut [i32], a: &[i16], b: &[i16], by: i32) {
+    for ((s, a), b) in sum.iter_mut().zip(a).zip(b) {
+        *s += (i32::from(*a) + i32::from(*b)) * by;
+    }
+}
+}
+
+wide! {
+/// In 64ths.
+fn fine(to: &mut [i16], sum: &[i32]) {
+    for (to, s) in to.iter_mut().zip(sum) {
+        *to = (*s >> 8) as i16;
+    }
+}
+}
+
+wide! {
+fn done(to: &mut [u8], sum: &[i32]) {
+    for (to, s) in to.iter_mut().zip(sum) {
+        *to = (*s >> 20).clamp(0, 255) as u8;
+    }
+}
+}
+
+/// Bright places shine over what is around them. Everything is measured in
+/// heights of the picture, so that it is the same in every size.
+pub fn glow(s: &mut Sheet, much: f32) {
+    // How wide each part of the shine is, and how strong.
+    const SHINE: [(f64, f32); 4] =
+        [(0.0068, 0.225), (0.0146, 0.25), (0.0313, 0.275), (0.067, 0.25)];
+    let (size, high) = (s.size, f64::from(s.size[1]));
+    // Nobody sees how fine a shine is: a quarter of the size will do.
+    let small = halved(&halved(s));
+    let mut light = vec![0f32; small.bgra.len()];
+    for (wide, much) in SHINE {
+        gather(&mut light, &blurred(&small, wide * high / 4.0).bgra, much / 255.0);
+    }
+    let part = [0, 1].map(|i| f64::from(s.size[i]) / (4.0 * f64::from(small.size[i])));
+    let large = |s: &Sheet| stretched(s, [0.0, 0.0, part[0], part[1]], size);
+    // What is hardly brighter than the picture as a whole does not shine, or
+    // a sunny day would be nothing but white.
+    let from = (0.9 * bright(&small.bgra)).max(0.10);
+    let mut shine = small;
+    strong(&mut shine.bgra, &light, from, 3.2 * much);
+    let mut on = large(&shine);
+    if s.clear {
+        // Where nothing is, all of the light is seen: a word gets a halo.
+        evenly(&mut shine.bgra, &light, 2.2 * much);
+        let around = large(&shine);
+        for (y, on) in on.rows().enumerate() {
+            outside(on, around.row(y), s.row(y));
+        }
+    }
+    for (y, row) in s.rows().enumerate() {
+        lit(row, on.row(y), 0.35 * much);
+    }
+}
+
+wide! {
+fn evenly(to: &mut [u8], light: &[f32], much: f32) {
+    for (to, l) in to.iter_mut().zip(light) {
+        *to = (l * much * 255.0 + 0.5).min(255.0) as u8;
+    }
+}
+}
+
+wide! {
+/// Where the picture has holes, the other light.
+fn outside(on: &mut [u8], around: &[u8], picture: &[u8]) {
+    let sides = around.as_chunks::<4>().0.iter().zip(picture.as_chunks::<4>().0);
+    for (on, (around, p)) in on.as_chunks_mut::<4>().0.iter_mut().zip(sides) {
+        let a = u32::from(p[3]);
+        for i in 0..4 {
+            let all = u32::from(on[i]) * a + u32::from(around[i]) * (255 - a);
+            on[i] = ((all + 127) / 255) as u8;
+        }
+    }
+}
+}
+
+wide! {
+fn gather(to: &mut [f32], from: &[u8], much: f32) {
+    for (to, from) in to.iter_mut().zip(from) {
+        *to += f32::from(*from) * much;
+    }
+}
+}
+
+wide! {
+fn strong(to: &mut [u8], light: &[f32], from: f32, much: f32) {
+    for (to, l) in to.iter_mut().zip(light) {
+        *to = ((l - from).max(0.0) * l * much * 255.0 + 0.5).min(255.0) as u8;
+    }
+}
+}
+
+/// How bright a picture is, from 0 to 1, where it is not empty.
+fn bright(bgra: &[u8]) -> f32 {
+    let mut sum = [0u64; 4];
+    for p in bgra.as_chunks::<4>().0 {
+        (0..4).for_each(|i| sum[i] += u64::from(p[i]));
+    }
+    let [b, g, r, all] = sum.map(|v| v as f64);
+    ((b * 0.11 + g * 0.59 + r * 0.3) / all.max(1.0)) as f32
+}
+
+wide! {
+/// The shine is added; `soft` keeps the brightest places from burning out.
+fn lit(row: &mut [u8], shine: &[u8], soft: f32) {
+    for (p, s) in row.as_chunks_mut::<4>().0.iter_mut().zip(shine.as_chunks::<4>().0) {
+        for i in 0..3 {
+            let v = (f32::from(p[i]) + f32::from(s[i])) / 255.0;
+            // 1 − e^−x, close enough for all that can come.
+            let x = v * 1.25;
+            let e = 1.0 + x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x / 24.0)));
+            let v = v + (1.0 - 1.0 / e - v) * soft;
+            p[i] = (v * 255.0 + 0.5).min(255.0) as u8;
+        }
+    }
+}
+}
+
+/// Edges come out clearer.
+pub fn sharpen(s: &mut Sheet, much: f32) {
+    let soft = blurred(s, f64::from(s.size[1]) * 0.0018);
+    for (y, row) in s.rows().enumerate() {
+        clearer(row, soft.row(y), much * 1.8);
+    }
+}
+
+wide! {
+fn clearer(row: &mut [u8], soft: &[u8], much: f32) {
+    for (p, s) in row.as_chunks_mut::<4>().0.iter_mut().zip(soft.as_chunks::<4>().0) {
+        let a = p[3];
+        for i in 0..3 {
+            let v = f32::from(p[i]);
+            let most = f32::from(p[i].max(a));
+            p[i] = ((v + (v - f32::from(s[i])) * much).max(0.0).min(most) + 0.5) as u8;
+        }
+    }
+}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How far the light of a point has spread, each way.
+    fn spread(s: &Sheet) -> [f64; 2] {
+        let w = s.size[0] as usize;
+        let mut all = [0.0; 5];
+        for (i, p) in s.bgra.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y, v) = ((i % w) as f64, (i / w) as f64, f64::from(p[1]));
+            for (a, n) in all.iter_mut().zip([v, v * x, v * y, v * x * x, v * y * y]) {
+                *a += n;
+            }
+        }
+        let [n, x, y, xx, yy] = all;
+        [xx / n - (x / n).powi(2), yy / n - (y / n).powi(2)].map(f64::sqrt)
+    }
+
+    /// A square of light in the middle of the dark.
+    fn square(size: [u32; 2], side: usize) -> Sheet {
+        let mut s = Sheet::new(size, Some([0; 3]));
+        let [w, h] = size.map(|n| n as usize);
+        for y in (h - side) / 2..(h + side) / 2 {
+            for x in (w - side) / 2..(w + side) / 2 {
+                s.bgra[(y * w + x) * 4..][..3].fill(255);
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn a_blur_is_as_wide_as_asked() {
+        for size in [[400, 300], [401, 303]] {
+            let from = square(size, 40);
+            let own = spread(&from)[0];
+            for wide in [0.7, 1.5, 2.3, 2.6, 4.0, 7.0, 12.0, 20.0] {
+                let got = spread(&blurred(&from, wide));
+                let want = (own * own + wide * wide).sqrt();
+                for got in got {
+                    // (Its faintest light is lost: less than one step.)
+                    assert!(
+                        (got - want).abs() < 0.035 * want,
+                        "{size:?} {wide}: {got}, not {want}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_plain_colour_stays() {
+        for size in [[64, 48], [7, 5], [1, 1], [33, 1]] {
+            let from = Sheet::new(size, Some([200, 100, 3]));
+            for wide in [0.3, 1.0, 5.0, 40.0] {
+                assert_eq!(blurred(&from, wide).bgra, from.bgra, "{size:?} {wide}");
+            }
+        }
+    }
+
+    /// A slow blur has no place where it jumps.
+    #[test]
+    fn it_grows_evenly() {
+        let from = square([320, 180], 30);
+        let mut last = blurred(&from, 1.0);
+        for i in 1..80 {
+            let now = blurred(&from, 1.0 + f64::from(i) * 0.1);
+            let most = now.bgra.iter().zip(&last.bgra).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(most <= 12, "step {i}: {most}");
+            last = now;
+        }
+    }
+
+    #[test]
+    fn only_bright_places_shine() {
+        let mut dark = Sheet::new([160, 90], Some([20, 18, 22]));
+        let before = dark.bgra.clone();
+        glow(&mut dark, 1.0);
+        let most = dark.bgra.iter().zip(&before).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(most <= 2, "{most}");
+        let mut s = square([160, 90], 20);
+        glow(&mut s, 0.6);
+        let at = |x: usize, y: usize| s.bgra[(y * 160 + x) * 4];
+        assert!(at(80, 45) > 200, "stays bright: {}", at(80, 45));
+        assert!(at(80, 32) > 8 && at(80, 32) > at(80, 20), "{} {}", at(80, 32), at(80, 20));
+        assert_eq!(at(2, 2), 0);
+    }
+
+    #[test]
+    fn sharp_edges_get_sharper() {
+        let mut s = blurred(&square([100, 100], 40), 3.0);
+        let slope = |s: &Sheet| {
+            (0..99)
+                .map(|x| s.bgra[(50 * 100 + x + 1) * 4].abs_diff(s.bgra[(50 * 100 + x) * 4]))
+                .max()
+        };
+        let before = slope(&s);
+        // (As if it were a large picture.)
+        let soft = blurred(&s, 2.0);
+        for (y, row) in s.rows().enumerate() {
+            clearer(row, soft.row(y), 1.0);
+        }
+        assert!(slope(&s) > before);
+        let mut plain = Sheet::new([90, 700], Some([9, 99, 199]));
+        let same = plain.bgra.clone();
+        sharpen(&mut plain, 1.0);
+        assert_eq!(plain.bgra, same);
+    }
+}

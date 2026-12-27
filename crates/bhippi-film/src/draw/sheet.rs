@@ -56,6 +56,10 @@ impl Sheet {
         &self.bgra[y * w..(y + 1) * w]
     }
 
+    pub fn rows(&mut self) -> std::slice::ChunksExactMut<'_, u8> {
+        self.bgra.chunks_exact_mut(self.size[0] as usize * 4)
+    }
+
     /// Another one on top of this one, its corner at `at`.
     pub fn put(&mut self, top: &Sheet, at: [i32; 2], much: f64, blend: Blend) {
         let much = strength(much);
@@ -67,10 +71,16 @@ impl Sheet {
         }
         let (n, from) = ((right - left) as usize, (left - at[0]) as usize * 4);
         let cover = vec![much; n];
+        let hides = much == 256 && !top.clear && blend == Blend::Normal;
         for y in at[1].max(0)..(at[1] + th).min(h) {
             let to = (y * w + left) as usize * 4;
             let row = &top.row((y - at[1]) as usize)[from..from + n * 4];
-            over(&mut self.bgra[to..to + n * 4], row, &cover, blend);
+            let to = &mut self.bgra[to..to + n * 4];
+            if hides {
+                to.copy_from_slice(row);
+            } else {
+                over(to, row, &cover, blend);
+            }
         }
     }
 }
@@ -165,13 +175,12 @@ fn mixed(
 }
 
 wide! {
-/// From one row to another: `t` up to 256 says how much of the second.
-pub fn between(to: &mut [u8], a: &[u8], b: &[u8], t: &[u16]) {
-    let pixels = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).zip(t);
-    for (to, ((a, b), t)) in to.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+/// A row becomes another one: `t` up to 256 says how much of it.
+pub fn toward(a: &mut [u8], b: &[u8], t: &[u16]) {
+    for ((a, b), t) in a.as_chunks_mut::<4>().0.iter_mut().zip(b.as_chunks::<4>().0).zip(t) {
         let t = u32::from(*t);
         for i in 0..4 {
-            to[i] = ((u32::from(a[i]) * (256 - t) + u32::from(b[i]) * t + 128) >> 8) as u8;
+            a[i] = ((u32::from(a[i]) * (256 - t) + u32::from(b[i]) * t + 128) >> 8) as u8;
         }
     }
 }
@@ -245,10 +254,10 @@ mod tests {
             assert_eq!(one(Blend::Normal, s, d, 0), d);
             assert_eq!(one(Blend::Normal, [0; 4], d, 256), d);
         }
-        let mut to = [0; 4];
-        between(&mut to, &[10, 20, 30, 255], &[250, 40, 30, 255], &[0]);
+        let mut to = [10, 20, 30, 255];
+        toward(&mut to, &[250, 40, 30, 255], &[0]);
         assert_eq!(to, [10, 20, 30, 255]);
-        between(&mut to, &[10, 20, 30, 255], &[250, 40, 30, 255], &[256]);
+        toward(&mut to, &[250, 40, 30, 255], &[256]);
         assert_eq!(to, [250, 40, 30, 255]);
     }
 }

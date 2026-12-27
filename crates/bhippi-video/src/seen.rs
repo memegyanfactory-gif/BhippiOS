@@ -325,7 +325,7 @@ impl Eye {
             && opacity > 0.999
             && (fits || !spot.whole)
             && spot.fills()
-            && !change.opens(&spot);
+            && !change.opens();
         Some(Shot { clip: c.clone(), now, show, spot, opacity, blend, change, fills })
     }
 }
@@ -490,11 +490,8 @@ impl Change {
     }
 
     /// Can one look through what it leaves behind?
-    fn opens(&self, spot: &Spot) -> bool {
+    fn opens(&self) -> bool {
         self.effects.iter().any(|e| match e {
-            // It takes a little more of the picture, so its edges stay out of
-            // sight, but only in the middle.
-            Fx::Known { info, .. } if info.id == "shake" => spot.x != 0.0 || spot.y != 0.0,
             Fx::Known { info, .. } => info.id == "green_screen",
             Fx::Own { .. } => true,
         })

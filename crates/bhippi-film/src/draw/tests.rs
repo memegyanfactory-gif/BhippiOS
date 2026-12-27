@@ -59,6 +59,7 @@ impl Pictures for Paints {
             Arc::new(match &*s.id {
                 "red" => planes([96, 54], |_, _| one([255.0, 0.0, 0.0])),
                 "blue" => planes([96, 54], |_, _| one([0.0, 0.0, 255.0])),
+                "green" => planes([96, 54], |_, _| one([20.0, 200.0, 40.0])),
                 "grey" => planes([96, 54], |_, _| one([128.0; 3])),
                 "halves" => {
                     planes([96, 54], |x, _| one(if x < 0.5 { [255.0; 3] } else { [0.0; 3] }))
@@ -75,7 +76,7 @@ impl Pictures for Paints {
 
 fn video(commands: &str) -> Arc<Video> {
     let mut v = Video::new("t", [1920, 1080], Rate::USUAL);
-    for id in ["red", "blue", "grey", "halves", "logo", "gone"] {
+    for id in ["red", "blue", "green", "grey", "halves", "logo", "gone"] {
         let picture = Some(if id == "logo" { [500, 500] } else { [1920, 1080] });
         v.sources.push(Arc::new(Source {
             id: id.into(),
@@ -92,7 +93,6 @@ fn video(commands: &str) -> Arc<Video> {
 fn drawn(commands: &str, at: f64) -> Sheet {
     let v = video(commands);
     let seen = Eye::new(v.clone()).seen(None, at, &Solid);
-    assert!(is_plain(&seen));
     Painter::default().draw(&v, &seen, SIZE, &mut Paints::default())
 }
 
@@ -231,7 +231,62 @@ fn it_asks_for_what_it_needs_and_says_what_is_missing() {
     // A still is painted once.
     p.draw(&v, &seen, SIZE, &mut files);
     assert_eq!(p.inks.len(), 1);
-    assert_eq!(comp_size([1920, 1080], 0.3), [960, 540]);
-    assert_eq!(comp_size([1920, 1080], 1.0), [1920, 1080]);
-    assert_eq!(comp_size([1920, 1080], 9.0), [3840, 2160]);
+    assert_eq!(grown([1920.0, 1080.0], 0.3), [960, 540]);
+    assert_eq!(grown([1920.0, 1080.0], 1.0), [1920, 1080]);
+    assert_eq!(grown([1920.0, 1080.0], 9.0), [3840, 2160]);
+}
+
+#[test]
+fn effects_on_everything() {
+    // Dark corners on a small picture are its own corners.
+    let small = "clip_add source=red length=2s\nclip_add source=grey track=overlay at=0 length=2s scale=0.5";
+    let s = drawn(&format!("{small} vignette=1"), 5.0);
+    is(&s, 0.5, 0.5, [128, 128, 128]);
+    is(&s, 0.24, 0.24, [255, 0, 0]);
+    is(&s, 0.26, 0.26, [10, 10, 10]);
+    // What does not fit is cut first: a mirror has its middle in the middle.
+    let v = video("clip_add source=halves length=2s focus_x=0 mirror=1\nvideo_set size=square");
+    let seen = Eye::new(v.clone()).seen(None, 5.0, &Solid);
+    let s = Painter::default().draw(&v, &seen, [108, 108], &mut Paints::default());
+    is(&s, 0.02, 0.5, [0, 0, 0]);
+    is(&s, 0.98, 0.5, [0, 0, 0]);
+    is(&s, 0.5, 0.5, [255, 255, 255]);
+    // On a layer they change all that lies below, on a comp what is in it.
+    let two = "clip_add source=red length=2s\nclip_add source=blue track=overlay at=0 length=2s scale=0.5 x=0.25 id=b";
+    let s = drawn(&format!("{two}\nlayer_add flip=0 at=0 length=1s"), 5.0);
+    is(&s, 0.25, 0.5, [0, 0, 255]);
+    is(&s, 0.75, 0.5, [255, 0, 0]);
+    let s = drawn(&format!("{two}\ncomp_make clip=b name=C\nclip_set C flip=0"), 5.0);
+    is(&s, 0.25, 0.5, [0, 0, 255]);
+    is(&s, 0.75, 0.5, [255, 0, 0]);
+    // Half of a layer is half of what it does.
+    let s = drawn(&format!("{two}\nlayer_add flip=0 at=0 length=1s opacity=0.5"), 5.0);
+    is(&s, 0.25, 0.5, [128, 0, 128]);
+}
+
+#[test]
+fn a_green_screen_shows_what_is_behind() {
+    let green = "clip_add source=red length=2s\nclip_add source=green track=overlay at=0 length=2s green_screen=0.6";
+    is(&drawn(green, 5.0), 0.5, 0.5, [255, 0, 0]);
+    // Alone on a layer it leaves the ground.
+    let s =
+        drawn("clip_add source=green length=2s\nlayer_add green_screen=0.6 at=0 length=1s", 5.0);
+    is(&s, 0.5, 0.5, [0, 0, 0]);
+}
+
+#[test]
+fn a_word_with_light_around_it() {
+    let words = |more: &str| {
+        drawn(&format!("title_add \"IIII\" at=0 length=2s style=still size=40{more}"), 5.0)
+    };
+    let (plain, lit) = (words(""), words(" glow=1"));
+    let light = |s: &Sheet| s.bgra.iter().step_by(4).map(|v| u64::from(*v)).sum::<u64>();
+    assert!(light(&lit) > light(&plain) * 3 / 2, "{} {}", light(&lit), light(&plain));
+    // It is drawn once while nothing moves.
+    let v = video("title_add \"Hi\" at=0 length=2s style=still glow=1");
+    let (eye, mut p) = (Eye::new(v.clone()), Painter::default());
+    for at in [20.0, 21.0, 22.0] {
+        p.draw(&v, &eye.seen(None, at, &Solid), SIZE, &mut Paints::default());
+    }
+    assert_eq!(p.inks.len(), 1);
 }

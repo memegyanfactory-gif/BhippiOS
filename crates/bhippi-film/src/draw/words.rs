@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use bhippi_video::seen::Words;
 
-use self::ink::Ink;
+pub use self::ink::Ink;
 use self::letters::Line;
 
 /// What a text is made of at one moment, in pixels of the picture.

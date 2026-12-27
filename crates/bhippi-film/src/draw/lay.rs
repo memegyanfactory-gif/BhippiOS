@@ -21,6 +21,9 @@ pub struct Place {
     pub turn: f64,
 }
 
+/// All of a picture: left, top, right, bottom.
+pub const ALL: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+
 impl Place {
     /// `picture` and `video` only by their shape; `to` in pixels.
     pub fn new(spot: &Spot, picture: [u32; 2], video: [u32; 2], to: [u32; 2]) -> Self {
@@ -28,7 +31,7 @@ impl Place {
         let to = to.map(f64::from);
         // The picture is so many times as wide, for its height, as the video.
         let wide = if same_shape(picture, video) { 1.0 } else { shape(picture) / shape(video) };
-        let (mut half, mut part) = ([to[0] / 2.0, to[1] / 2.0], [0.0, 0.0, 1.0, 1.0]);
+        let (mut half, mut part) = ([to[0] / 2.0, to[1] / 2.0], ALL);
         if spot.whole {
             half[usize::from(wide > 1.0)] *= if wide > 1.0 { 1.0 / wide } else { wide };
         } else {
@@ -142,32 +145,65 @@ fn straight(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
         return;
     }
     let (xs, ys) = (takes(at, 0, left, w, old[0]), takes(at, 1, top, h, old[1]));
-    // Old rows at their new width, as long as they are needed.
-    let mut rows: Vec<(usize, Vec<i16>)> =
-        (0..TAPS).map(|_| (usize::MAX, vec![0; w * 4])).collect();
-    let mut sum = vec![0i32; w * 4];
+    let mut lines = Lines::new(from, &xs);
     let mut line = vec![0u8; w * 4];
     let mut cover = vec![0u16; w];
     for (y, take) in ys.iter().enumerate() {
         if take.cover <= 0.0 {
             continue;
         }
-        sum.fill(1 << 19);
-        for (k, by) in take.by.iter().enumerate().filter(|(_, by)| **by != 0) {
-            let row = take.first + k;
-            let slot = &mut rows[row % TAPS];
-            if slot.0 != row {
-                across(from.row(row), &xs, &mut slot.1);
-                slot.0 = row;
-            }
-            add(&mut sum, &slot.1, *by);
-        }
-        done(&mut line, &sum);
+        lines.draw(take, &mut line);
         for (c, x) in cover.iter_mut().zip(&xs) {
             *c = strength(x.cover * take.cover * much);
         }
         let row = ((top + y) * new[0] + left) * 4;
         over(&mut to.bgra[row..row + w * 4], &line, &cover, blend);
+    }
+}
+
+/// This part of a picture (left, top, right, bottom, from 0 to 1) at another
+/// size. Beyond its edges it goes on as its last pixels are.
+pub fn stretched(from: &Sheet, part: [f64; 4], size: [u32; 2]) -> Sheet {
+    let mut to = Sheet::new(size, None);
+    to.clear = from.clear;
+    let half = to.size.map(|n| f64::from(n) / 2.0);
+    let at = Place { mid: half, half, part, cut: [0.0; 4], turn: 0.0 };
+    let all = |side: usize| takes(&at, side, 0, to.size[side] as usize, from.size[side] as usize);
+    let (xs, ys) = (all(0), all(1));
+    let mut lines = Lines::new(from, &xs);
+    for (take, out) in ys.iter().zip(to.rows()) {
+        lines.draw(take, out);
+    }
+    to
+}
+
+/// Makes the new rows out of the old ones.
+struct Lines<'a> {
+    from: &'a Sheet,
+    xs: &'a [Take],
+    /// Old rows at their new width, as long as they are needed.
+    rows: Vec<(usize, Vec<i16>)>,
+    sum: Vec<i32>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(from: &'a Sheet, xs: &'a [Take]) -> Self {
+        let n = xs.len() * 4;
+        Self { from, xs, rows: vec![(usize::MAX, vec![0; n]); TAPS], sum: vec![0; n] }
+    }
+
+    fn draw(&mut self, y: &Take, line: &mut [u8]) {
+        self.sum.fill(1 << 19);
+        for (k, by) in y.by.iter().enumerate().filter(|(_, by)| **by != 0) {
+            let row = y.first + k;
+            let slot = &mut self.rows[row % TAPS];
+            if slot.0 != row {
+                across(self.from.row(row), self.xs, &mut slot.1);
+                slot.0 = row;
+            }
+            add(&mut self.sum, &slot.1, *by);
+        }
+        done(line, &self.sum);
     }
 }
 
@@ -212,7 +248,7 @@ fn turned(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
         let size = at.whole().map(|n| (n.round() as u32).max(1));
         let mut small = Sheet::new(size, None);
         let half = size.map(|n| f64::from(n) / 2.0);
-        let all = Place { mid: half, half, part: [0.0, 0.0, 1.0, 1.0], cut: [0.0; 4], turn: 0.0 };
+        let all = Place { mid: half, half, part: ALL, cut: [0.0; 4], turn: 0.0 };
         straight(&mut small, from, &all, 1.0, Blend::Normal);
         return turned(to, &small, at, much, blend);
     }
