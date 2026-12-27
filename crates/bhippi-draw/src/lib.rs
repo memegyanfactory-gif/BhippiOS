@@ -8,18 +8,21 @@
 //! - [`pic`] pixels: drawing, fills, outlines, blending
 //! - [`shape`] vector shapes: SVG paths, drawn at any size
 //! - [`doc`] the document: layers, frames, clips, every command, undo
+//! - [`parts`] parts with a joint: arms that turn and keep their place
 //! - [`tiles`] tilesets: seams, 16-way auto-tiles, maps
 //! - [`sheet`] sprite sheets, PNG and SVG files, numbers about a picture
 
 pub mod args;
 pub mod doc;
+pub mod parts;
 pub mod pic;
 pub mod shape;
 pub mod sheet;
 pub mod tiles;
 
 pub use args::{COMMANDS, Kind, Param, Spec};
-pub use doc::{Clip, DrawDoc, Loader, Wanted};
+pub use doc::{Clip, DrawDoc, Loader, Medium, Reference, Wanted};
+pub use parts::{Map, Part, Placed, Pose};
 pub use pic::{Colour, Pic};
 
 /// What a draw list's file name ends in.

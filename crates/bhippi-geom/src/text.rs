@@ -310,6 +310,18 @@ impl<'a> Font<'a> {
         }
     }
 
+    /// A letter flat, for a font size of 1: its closed outlines as straight
+    /// pieces (y up from the baseline, holes the other way round) and how far
+    /// right the next letter starts. `None` when the font has none.
+    pub fn letter(&self, c: char, steps: u32) -> Option<(Vec<Vec<[f64; 2]>>, f64)> {
+        let glyph = self.glyph(c)?;
+        let outlines = self.outlines(glyph, 0, &mut MAX_POINTS.clone())?;
+        let flat = |c: Vec<Point>| {
+            flatten(&c, steps.clamp(1, 64)).into_iter().map(|p| p.map(|v| v / self.units)).collect()
+        };
+        Some((outlines.into_iter().map(flat).collect(), self.width(glyph)? / self.units))
+    }
+
     /// The text's outlines in font units, the first line's baseline at
     /// y = 0: filled parts counter-clockwise, holes clockwise.
     fn layout(&self, text: &str, steps: u32) -> Result<Vec<Vec<Vec2>>, CurveError> {

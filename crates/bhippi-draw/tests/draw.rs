@@ -260,7 +260,7 @@ fn wrong_lines_are_refused_by_name() {
         ("frame_add count=100000", "too_many", ""),
         ("canvas size=[4, 4]", "canvas_twice", ""),
         ("path d=\"L 2 2\" color=#f00", "bad_path", ""),
-        ("path d=\"M 0 0 A 1 1 0 0 0 2 2\" color=#f00", "bad_path", ""),
+        ("path d=\"M 0 0 A 1 1 0 0 2 2\" color=#f00", "bad_path", ""),
         ("tileset tile=3", "bad_tile", ""),
         ("clip name=a from=0 to=3", "unknown_frame", ""),
         ("layer_set layer=body blend=multipl", "unknown_name", "multiply"),

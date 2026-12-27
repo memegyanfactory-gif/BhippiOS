@@ -27,6 +27,7 @@ members = [
     "crates/bhippi-texture",
     "crates/bhippi-character",
     "crates/bhippi-draw",
+    "crates/bhippi-media",
     "crates/bhippi-graph",
     "crates/bhippi-engine",
     "crates/bhippi-governor",
@@ -66,6 +67,7 @@ bhippi-formats = { path = "crates/bhippi-formats" }
 bhippi-geom = { path = "crates/bhippi-geom" }
 bhippi-character = { path = "crates/bhippi-character" }
 bhippi-draw = { path = "crates/bhippi-draw" }
+bhippi-media = { path = "crates/bhippi-media" }
 bhippi-graph = { path = "crates/bhippi-graph" }
 bhippi-engine = { path = "crates/bhippi-engine" }
 bhippi-governor = { path = "crates/bhippi-governor" }
@@ -97,6 +99,10 @@ opt-level = 2
 
 # The baker's tests trace millions of rays: a minute without this, seconds with it.
 [profile.dev.package.bhippi-texture]
+opt-level = 2
+
+# Looks at whole pictures and sounds: the same reason.
+[profile.dev.package.bhippi-media]
 opt-level = 2
 
 # Paints skin and grows hair: the same reason.

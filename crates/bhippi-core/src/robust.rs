@@ -18,11 +18,13 @@
 //!   Resend. [`TURN_LIMIT_SETTING`] stops a turn that runs too long.
 //! - **Loops** (H1.4): the same tool call with the same arguments, or the
 //!   same error, [`LOOP_REPEATS`] times in a turn → one notice, and the next
-//!   message to the agent opens with [`NUDGE`].
+//!   message to the agent opens with [`NUDGE`]. Looking again after a change
+//!   is not a loop (media tools plan M12): see [`LoopGuard`].
 //!
 //! The actor in `lib.rs` owns one [`TurnGuard`] and calls into it.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 use bhippi_protocol::{AgentEvent, HarnessNotice, ToolKind};
@@ -202,12 +204,31 @@ pub fn short_reason(message: &str) -> String {
     }
 }
 
-/// Counts repeated calls and errors within one turn.
+/// Same results further apart than this many calls are not a loop.
+const NEAR: u32 = 8;
+
+/// One call (its title and arguments) in this turn.
+#[derive(Debug, Default)]
+struct Repeats {
+    /// Times it ran since anything that may change what it finds.
+    idle: u32,
+    /// Times in a row it gave `result`; when it last did, in calls.
+    same: u32,
+    result: Option<u64>,
+    at: u32,
+}
+
+/// Counts repeated calls and errors within one turn. A call repeats itself
+/// when nothing that may change its answer ran in between, or when it keeps
+/// giving the same answer. "Make a picture, look, correct it, look again" is
+/// the same call each time but no loop: something changed, or the picture is
+/// another one (a result names each picture by its contents).
 #[derive(Debug, Default)]
 pub struct LoopGuard {
-    calls: HashMap<String, u32>,
+    calls: HashMap<String, Repeats>,
     errors: HashMap<String, u32>,
-    seen_tools: HashSet<String>,
+    /// Every call seen, with its key in `calls`.
+    seen_tools: HashMap<String, String>,
     /// A loop was reported this turn (one notice per turn).
     told: bool,
 }
@@ -220,32 +241,58 @@ impl LoopGuard {
     /// Follows one event; returns a loop notice the first time a call or an
     /// error reaches [`LOOP_REPEATS`].
     pub fn observe(&mut self, event: &AgentEvent) -> Option<HarnessNotice> {
-        let (key, detail, map) = match event {
-            AgentEvent::ToolStart { tool_call_id, title, input, .. } => {
-                if !self.seen_tools.insert(tool_call_id.clone()) {
+        let (count, detail) = match event {
+            AgentEvent::ToolStart { tool_call_id, kind, title, input } => {
+                if self.seen_tools.contains_key(tool_call_id) {
                     return None;
                 }
                 let key = format!("{title}\n{}", input.as_deref().unwrap_or(""));
-                (key, format!("the same call: {}", short_reason(title)), &mut self.calls)
+                self.seen_tools.insert(tool_call_id.clone(), key.clone());
+                if !matches!(kind, ToolKind::Read | ToolKind::Search | ToolKind::Web) {
+                    self.calls.iter_mut().filter(|(k, _)| **k != key).for_each(|(_, r)| r.idle = 0);
+                }
+                let r = self.calls.entry(key).or_default();
+                r.idle += 1;
+                (r.idle, format!("the same call: {}", short_reason(title)))
+            }
+            AgentEvent::ToolEnd { ok: true, output: Some(output), tool_call_id }
+                if !output.trim().is_empty() =>
+            {
+                let now = self.seen_tools.len() as u32;
+                let key = self.seen_tools.get(tool_call_id)?;
+                let r = self.calls.get_mut(key)?;
+                let result = {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    output.trim().hash(&mut h);
+                    h.finish()
+                };
+                match r.result.replace(result) {
+                    Some(before) if before == result && now - r.at <= NEAR => r.same += 1,
+                    // Another answer: something did change.
+                    Some(before) if before != result => (r.same, r.idle) = (1, 1),
+                    _ => r.same = 1,
+                }
+                r.at = now;
+                let title = key.lines().next().unwrap_or_default();
+                (r.same, format!("the same call: {}", short_reason(title)))
             }
             AgentEvent::ToolEnd { ok: false, output: Some(output), .. }
                 if !output.trim().is_empty() =>
             {
-                let key = output.trim().to_owned();
-                (key, format!("the same error: {}", short_reason(output)), &mut self.errors)
+                let n = self.errors.entry(output.trim().to_owned()).or_insert(0);
+                *n += 1;
+                (*n, format!("the same error: {}", short_reason(output)))
             }
             // A temporary error repeats because of the server, not the agent.
             AgentEvent::Error { message, fatal: false }
                 if !message.trim().is_empty() && !is_transient(message) =>
             {
-                let key = message.trim().to_owned();
-                (key, format!("the same error: {}", short_reason(message)), &mut self.errors)
+                let n = self.errors.entry(message.trim().to_owned()).or_insert(0);
+                *n += 1;
+                (*n, format!("the same error: {}", short_reason(message)))
             }
             _ => return None,
         };
-        let count = map.entry(key).or_insert(0);
-        *count += 1;
-        let count = *count;
         if count < LOOP_REPEATS || self.told {
             return None;
         }
@@ -490,6 +537,59 @@ mod tests {
         assert!(matches!(guard.observe(&error("3")), Some(HarnessNotice::Loop { .. })));
         guard.reset();
         assert_eq!(guard.observe(&error("5")), None);
+    }
+
+    /// Media tools plan M12: make, look, correct, look again is good work.
+    #[test]
+    fn looking_again_after_a_change_is_not_a_loop() {
+        let look = |id: &str| start(id, "Read look.jpg", "{}");
+        let make = |id: &str, input: &str| AgentEvent::ToolStart {
+            tool_call_id: id.into(),
+            kind: ToolKind::Bash,
+            title: "python make.py".into(),
+            input: Some(input.into()),
+        };
+        let end = |id: &str, output: &str| AgentEvent::ToolEnd {
+            tool_call_id: id.into(),
+            ok: true,
+            output: Some(output.into()),
+        };
+        // A script makes the picture again before each look.
+        let mut guard = LoopGuard::default();
+        for i in 0..6 {
+            assert_eq!(guard.observe(&make(&format!("m{i}"), &format!("size={i}"))), None);
+            assert_eq!(guard.observe(&end(&format!("m{i}"), &format!("made {i}"))), None);
+            assert_eq!(guard.observe(&look(&format!("l{i}"))), None, "look {i}");
+            assert_eq!(guard.observe(&end(&format!("l{i}"), &format!("[image: {i}.jpg]"))), None);
+        }
+        // Something running in the background changes it: no call in between.
+        guard.reset();
+        for i in 0..6 {
+            assert_eq!(guard.observe(&look(&format!("l{i}"))), None, "look {i}");
+            assert_eq!(guard.observe(&end(&format!("l{i}"), &format!("[image: {i}.jpg]"))), None);
+        }
+        // The same picture over and over is one, whatever ran in between.
+        guard.reset();
+        let mut told = Vec::new();
+        for i in 0..4 {
+            told.push(guard.observe(&make(&format!("m{i}"), &format!("size={i}"))));
+            told.push(guard.observe(&look(&format!("l{i}"))));
+            told.push(guard.observe(&end(&format!("l{i}"), "[image: same.jpg]")));
+        }
+        let told: Vec<_> = told.into_iter().flatten().collect();
+        assert!(
+            matches!(&told[..], [HarnessNotice::Loop { count: 3, detail }] if detail.ends_with("Read look.jpg")),
+            "{told:?}"
+        );
+        // The same answer now and then in long work is not.
+        guard.reset();
+        for i in 0..40 {
+            assert_eq!(guard.observe(&make(&format!("m{i}"), &format!("size={i}"))), None);
+            if i % 10 == 0 {
+                assert_eq!(guard.observe(&look(&format!("l{i}"))), None);
+                assert_eq!(guard.observe(&end(&format!("l{i}"), "[image: same.jpg]")), None);
+            }
+        }
     }
 
     #[test]

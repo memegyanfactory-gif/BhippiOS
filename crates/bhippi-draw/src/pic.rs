@@ -238,6 +238,92 @@ impl Pic {
         out
     }
 
+    /// What a point of the picture looks like, between its pixels: the four
+    /// around it, mixed by how near they are.
+    pub fn sample(&self, x: f32, y: f32) -> [f32; 4] {
+        let (x, y) = (x - 0.5, y - 0.5);
+        let (x0, y0) = (x.floor(), y.floor());
+        let mut sum = [0f32; 4];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let part = |d: i32, f: f32| if d == 0 { 1.0 - f } else { f };
+            let k = part(dx, x - x0) * part(dy, y - y0);
+            if k > 0.0
+                && let Some(p) = self.get(x0 as i32 + dx, y0 as i32 + dy)
+            {
+                let a = f32::from(p[3]) * k;
+                (0..3).for_each(|i| sum[i] += f32::from(p[i]) * a);
+                sum[3] += a;
+            }
+        }
+        if sum[3] > 0.0 {
+            (0..3).for_each(|i| sum[i] /= sum[3]);
+        }
+        sum
+    }
+
+    /// The picture put elsewhere by `map` on a picture of `w` by `h` pixels:
+    /// blended, or with `hard` pixels, where each takes the colour that
+    /// covers most of it.
+    pub fn warped(&self, map: crate::parts::Map, w: usize, h: usize, hard: bool) -> Pic {
+        let mut out = Pic::new(w, h);
+        let (Some(back), Some([x, y, bw, bh])) = (map.back(), self.bounds()) else { return out };
+        // Only where something can come to lie.
+        let corners = [[x, y], [x + bw, y], [x, y + bh], [x + bw, y + bh]]
+            .map(|p| map.put(p.map(|v| v as f64)));
+        let ends = |k: usize, far: usize| {
+            let (lo, hi) = corners
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(l, h), c| (c[k].min(l), c[k].max(h)));
+            let cell = |v: f64| v.clamp(0.0, far as f64) as usize;
+            cell(lo.floor() - 1.0)..cell(hi.ceil() + 1.0)
+        };
+        let [a, b, c, d, ..] = back.0;
+        // Made smaller: several looks into each pixel, or thin lines vanish.
+        // An odd number of them never ends even between two colours.
+        let n = a.hypot(b).max(c.hypot(d)).ceil().clamp(if hard { 5.0 } else { 1.0 }, 9.0);
+        let looks: Vec<[f64; 2]> = (0..(n * n) as usize)
+            .map(|i| [i as f64 % n, (i as f64 / n).floor()].map(|k| (k + 0.5) / n))
+            .collect();
+        for y in ends(1, h) {
+            for x in ends(0, w) {
+                let from = looks.iter().map(|l| back.put([x as f64 + l[0], y as f64 + l[1]]));
+                out.px[y * w + x] = if hard { self.most(from) } else { self.mean(from) };
+            }
+        }
+        out
+    }
+
+    /// The colour most of these points have.
+    fn most(&self, points: impl Iterator<Item = [f64; 2]>) -> Colour {
+        let mut found: Vec<(Colour, usize)> = Vec::with_capacity(4);
+        for p in points {
+            let c = self.get(p[0].floor() as i32, p[1].floor() as i32).unwrap_or_default();
+            // Empty pixels are alike whatever colour they hide.
+            let c = if c[3] == 0 { [0; 4] } else { c };
+            match found.iter_mut().find(|(f, _)| *f == c) {
+                Some((_, n)) => *n += 1,
+                None => found.push((c, 1)),
+            }
+        }
+        found.into_iter().max_by_key(|(c, n)| (*n, c[3])).map(|(c, _)| c).unwrap_or_default()
+    }
+
+    /// These points mixed.
+    fn mean(&self, points: impl Iterator<Item = [f64; 2]>) -> Colour {
+        let (mut sum, mut n) = ([0f32; 4], 0.0);
+        for p in points {
+            let s = self.sample(p[0] as f32, p[1] as f32);
+            (0..3).for_each(|k| sum[k] += s[k] * s[3]);
+            sum[3] += s[3];
+            n += 1.0;
+        }
+        if sum[3] <= 0.0 {
+            return [0; 4];
+        }
+        let part = |k: usize| (sum[k] / sum[3]).round().clamp(0.0, 255.0) as u8;
+        [part(0), part(1), part(2), (sum[3] / n).round().min(255.0) as u8]
+    }
+
     /// Every pixel solid and of a colour of `palette`, or empty.
     pub fn quantize(&mut self, palette: &[Colour]) {
         for p in &mut self.px {

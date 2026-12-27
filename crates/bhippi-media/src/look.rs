@@ -1,0 +1,245 @@
+//! `picture_look`: a picture as it is, enlarged, in grey, in black and white
+//! or as lines, with rulers in its own pixels; and two pictures side by side,
+//! over each other or one minus the other.
+
+use bhippi_draw::Pic;
+use bhippi_draw::pic::Blend;
+use serde_json::json;
+
+use crate::args::{Args, Kind, Tool, may, must};
+use crate::canvas::{self, LONGEST, View, YELLOW, resized, with_rulers};
+use crate::field::{Edges, Field, bright, strong};
+use crate::files::{picture, png, store};
+use crate::{Answer, Place, Problem, short};
+
+pub const VIEWS: &[&str] = &[
+    "plain",
+    "gray",
+    "black_white",
+    "lines",
+    "saturation",
+    "contrast",
+    "alpha",
+    "mirror",
+];
+pub const MODES: &[&str] = &["side", "over", "difference", "outline"];
+
+pub const TOOL: Tool = Tool {
+    name: "picture_look",
+    about: "Shows a picture, or a part of it enlarged, with rulers in its own pixels; as it is, or in a view that brings out faults. With a second picture: beside it, over it, the difference, or its outlines on the first. Returns the picture and numbers.",
+    params: &[
+        must("file", Kind::Text, "The picture: a path from the chat's folder, or a full path"),
+        may("area", Kind::Numbers, "The part to enlarge: [left, top, width, height] in its own pixels"),
+        may(
+            "view",
+            Kind::Word(VIEWS),
+            "plain; gray (light and dark only); black_white (cut at `level`); lines (its edges); saturation (how strong colours are: leftovers show); contrast (faint things made plain); alpha; mirror (faults of symmetry show)",
+        ),
+        may("level", Kind::Number, "For black_white: white from this brightness, 0 to 100 (found by itself)"),
+        may("with", Kind::Text, "A second picture; it is fitted onto the first"),
+        may(
+            "mode",
+            Kind::Word(MODES),
+            "With a second picture: side (default), over (half and half), difference (made stronger), outline (the edges of the second in yellow on the first)",
+        ),
+        may("grid", Kind::Number, "Lines every so many pixels"),
+        may("size", Kind::Number, "Longest side of what is shown, 64 to 1568 (1000)"),
+        may("save", Kind::Text, "Also write this view without rulers, at the picture's own size: a .png"),
+        may("replace", Kind::Flag, "`save` may write over a file that is there"),
+    ],
+    run: look,
+};
+
+/// The picture with one view applied, and what it took.
+fn viewed(p: &Pic, view: &str, level: Option<f64>, out: &mut Answer) -> Pic {
+    let grey = |f: &Field| {
+        let one = |v: &f32| {
+            let v = v.round().clamp(0.0, 255.0) as u8;
+            [v, v, v, 255]
+        };
+        Pic { w: p.w, h: p.h, px: f.v.iter().map(one).collect() }
+    };
+    match view {
+        "gray" => grey(&Field::of(p, bright)),
+        "black_white" => {
+            let f = Field::of(p, |c| bright(c) * f32::from(c[3]) / 255.0);
+            let level = level.map_or_else(|| f.divide(), |l| (l * 2.55) as f32);
+            let cut = Field { v: f.v.iter().map(|v| if *v >= level { 255.0 } else { 0.0 }).collect(), ..f };
+            let white = cut.v.iter().filter(|v| **v > 0.0).count() as f64 / cut.v.len() as f64;
+            out.fact("level", short(f64::from(level) / 2.55, 1));
+            out.fact("white_percent", short(white * 100.0, 1));
+            grey(&cut)
+        }
+        "lines" => {
+            let s = Edges::all(p, 1.0).strength();
+            let top = s.part(0.995).max(4.0);
+            grey(&Field { v: s.v.iter().map(|v| 255.0 - v / top * 255.0).collect(), ..s })
+        }
+        "saturation" => {
+            grey(&Field::of(p, |c| strong(c) * bright([c[0].max(c[1]).max(c[2]); 4]).min(255.0)))
+        }
+        "contrast" => {
+            let f = Field::of(p, bright);
+            let (lo, hi) = (f.part(0.01), f.part(0.99).max(f.part(0.01) + 4.0));
+            out.fact("brightness_percent", json!([short(f64::from(lo) / 2.55, 1), short(f64::from(hi) / 2.55, 1)]));
+            let one = |c: &[u8; 4]| {
+                let up = |v: u8| ((f32::from(v) - lo) / (hi - lo) * 255.0).clamp(0.0, 255.0) as u8;
+                [up(c[0]), up(c[1]), up(c[2]), c[3]]
+            };
+            Pic { w: p.w, h: p.h, px: p.px.iter().map(one).collect() }
+        }
+        "alpha" => grey(&Field::of(p, |c| f32::from(c[3]))),
+        "mirror" => p.flipped(true),
+        _ => p.clone(),
+    }
+}
+
+/// The second picture at the size of the first, and what to say about it.
+pub fn fitted(p: &Pic, onto: [usize; 2], out: &mut Answer) -> Pic {
+    if [p.w, p.h] == onto {
+        return p.clone();
+    }
+    let (a, b) = (p.w as f64 / p.h as f64, onto[0] as f64 / onto[1] as f64);
+    let bent = (a / b).max(b / a) > 1.01;
+    out.fact(
+        "second_fitted",
+        format!(
+            "it has {} × {} pixels and was made {} × {}{}",
+            p.w,
+            p.h,
+            onto[0],
+            onto[1],
+            if bent { "; its sides are in another proportion, so it is stretched" } else { "" }
+        ),
+    );
+    resized(p, [0.0, 0.0, p.w as f64, p.h as f64], onto[0], onto[1])
+}
+
+/// How far two pictures of one size are apart, pixel by pixel, 0 to 255.
+pub fn apart(a: &Pic, b: &Pic) -> Field {
+    let one = |(a, b): (&[u8; 4], &[u8; 4])| {
+        let of = |c: &[u8; 4], k: usize| {
+            if k == 3 { f32::from(c[3]) } else { f32::from(c[k]) * f32::from(c[3]) / 255.0 }
+        };
+        (0..4).map(|k| (of(a, k) - of(b, k)).abs()).fold(0.0, f32::max)
+    };
+    Field { w: a.w, h: a.h, v: a.px.iter().zip(&b.px).map(one).collect() }
+}
+
+/// Says where two pictures differ, in the first one's pixels.
+pub fn tell_difference(f: &Field, from: [f64; 2], out: &mut Answer) {
+    let n = f.v.len().max(1) as f64;
+    let mean = f.v.iter().map(|v| f64::from(*v)).sum::<f64>() / n / 2.55;
+    let seen = 0.06 * 255.0;
+    let many = f.v.iter().filter(|v| **v > seen).count() as f64 / n * 100.0;
+    out.fact("difference_percent", short(mean, 2));
+    out.fact("pixels_changed_percent", short(many, 2));
+    let (mut lo, mut hi, mut best) = ([usize::MAX; 2], [0; 2], (0f32, [0; 2]));
+    for (i, v) in f.v.iter().enumerate().filter(|(_, v)| **v > seen) {
+        let at = [i % f.w, i / f.w];
+        (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(at[k]), hi[k].max(at[k])));
+        if *v > best.0 {
+            best = (*v, at);
+        }
+    }
+    if lo[0] != usize::MAX {
+        let x = |k: usize, v: usize| from[k] + v as f64;
+        out.fact("changed_area", json!([x(0, lo[0]), x(1, lo[1]), hi[0] - lo[0] + 1, hi[1] - lo[1] + 1]));
+        out.fact("most_at", json!([x(0, best.1[0]), x(1, best.1[1])]));
+    }
+}
+
+fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
+    let file = a.text("file").unwrap_or_default();
+    let p = picture(&place.read(file)?)?;
+    let size = [p.w, p.h];
+    let mut out = Answer::default();
+    out.fact("size", json!(size));
+    let long = a.number("size").map(|_| a.within("size", 64.0, LONGEST, 1000.0)).transpose()?;
+    let area = a.area("area", size)?;
+    let level = a.number("level").map(|_| a.within("level", 0.0, 100.0, 50.0)).transpose()?;
+    let grid = a.number("grid").map(|_| a.within("grid", 1.0, 1e6, 0.0)).transpose()?;
+    let whole = area.unwrap_or([0.0, 0.0, p.w as f64, p.h as f64]);
+    let cut = |p: &Pic| {
+        let [x, y, w, h] = whole;
+        p.cut(x as i32, y as i32, w as usize, h as usize)
+    };
+    let view = a.text("view").unwrap_or("plain");
+    let first = viewed(&cut(&p), view, level, &mut out);
+    // What is shown is a picture of its own; the rulers count from its place.
+    let shown_of = |part: &Pic, v: &View| {
+        View { area: [0.0, 0.0, part.w as f64, part.h as f64], scale: v.scale }.of(part)
+    };
+    let mut said = View::new(size, area, long);
+    let name = |f: &str| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string();
+    let looks = if view == "plain" { String::new() } else { format!(", view {view}") };
+
+    let (kept, caption, pic) = match a.text("with") {
+        None => {
+            let ruled = with_rulers(&shown_of(&first, &said), &said, grid);
+            (first, format!("{}{looks}: {}.", name(file), said.said(size)), ruled)
+        }
+        Some(with) => {
+            let second = fitted(&picture(&place.read(with)?)?, size, &mut out);
+            let plain = cut(&second);
+            let f = apart(&cut(&p), &plain);
+            tell_difference(&f, [whole[0], whole[1]], &mut out);
+            let second = viewed(&plain, view, level, &mut Answer::default());
+            let mode = a.text("mode").unwrap_or("side");
+            let (made, what) = match mode {
+                "over" => {
+                    let mut o = first.clone();
+                    o.lay(&second, [0, 0], 0.5, Blend::Normal);
+                    (o, "both half and half".to_string())
+                }
+                "difference" => {
+                    let up = (255.0 / f.part(0.999).max(1.0)).clamp(1.0, 16.0);
+                    let one = |v: &f32| {
+                        let v = (v * up).min(255.0) as u8;
+                        [v, v, v, 255]
+                    };
+                    let px = f.v.iter().map(one).collect();
+                    (Pic { w: f.w, h: f.h, px }, format!("their difference, {up:.1} times as strong"))
+                }
+                "outline" => (first.clone(), "its outlines in yellow".to_string()),
+                _ => (first.clone(), String::new()),
+            };
+            if mode == "side" {
+                let wide = whole[2] * 2.0 > whole[3] * 2.4;
+                if long.is_none() && !wide {
+                    said = View::new(size, area, Some((canvas::LONG * 0.62).min(LONGEST)));
+                }
+                if long.is_none() && wide {
+                    said = View::new(size, area, Some(canvas::LONG * 0.9));
+                }
+                let one = |p: &Pic| with_rulers(&shown_of(p, &said), &said, grid);
+                let tiles = [(name(file), one(&first)), (name(with), one(&second))];
+                let sheet = canvas::sheet(&tiles, if wide { 1 } else { 2 });
+                let c = format!("{} and {}{looks}: {}.", name(file), name(with), said.said(size));
+                (first, c, sheet)
+            } else {
+                let mut shown = shown_of(&made, &said);
+                if mode == "outline" {
+                    // Found at the size they are drawn at, so they stay thin.
+                    let e = Edges::all(&shown_of(&plain, &said), 1.2);
+                    let least = (e.strength().part(0.98) * 0.35).max(3.0);
+                    for (c, on) in shown.px.iter_mut().zip(e.thin(least)) {
+                        if on {
+                            *c = YELLOW;
+                        }
+                    }
+                }
+                let c = format!("{} with {}, {what}{looks}: {}.", name(file), name(with), said.said(size));
+                (made, c, with_rulers(&shown, &said, grid))
+            }
+        }
+    };
+    out.fact("scale", short(said.scale, 3));
+    if let Some(save) = a.text("save") {
+        let path = place.write(save, &[".png"], a.flag("replace"))?;
+        store(&path, &png(&kept)?)?;
+        out.fact("saved", place.named(&path));
+    }
+    out.show(format!("{caption} The rulers count its own pixels."), pic);
+    Ok(out)
+}

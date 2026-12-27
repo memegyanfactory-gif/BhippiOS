@@ -980,6 +980,7 @@ dependencies = [
  "bhippi-governor",
  "bhippi-graph",
  "bhippi-mcp",
+ "bhippi-media",
  "bhippi-protocol",
  "bhippi-store",
  "bhippi-texture",
@@ -990,7 +991,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "symphonia",
  "tempfile",
  "ureq",
 ]
@@ -1077,6 +1077,19 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "bhippi-media"
+version = "0.1.42"
+dependencies = [
+ "bhippi-draw",
+ "bhippi-geom",
+ "image",
+ "rayon",
+ "serde_json",
+ "symphonia",
+ "tempfile",
 ]
 
 [[package]]
