@@ -29,8 +29,8 @@ const GAP: Duration = Duration::from_secs(3);
 /// looking at it once more.
 const AFTER: f64 = 0.03;
 
-pub struct Count<'a> {
-    tell: &'a (dyn Fn(Now) + Sync),
+pub struct Count {
+    tell: Box<dyn Fn(Now) + Send + Sync>,
     state: Mutex<State>,
 }
 
@@ -63,10 +63,11 @@ impl File {
     }
 }
 
-impl<'a> Count<'a> {
-    pub fn new(files: usize, tell: &'a (dyn Fn(Now) + Sync)) -> Self {
+impl Count {
+    pub fn new(files: usize, tell: impl Fn(Now) + Send + Sync + 'static) -> Self {
         let files = vec![File::default(); files];
-        Self { tell, state: Mutex::new(State { files, was: VecDeque::new(), told: None }) }
+        let state = Mutex::new(State { files, was: VecDeque::new(), told: None });
+        Self { tell: Box::new(tell), state }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -138,14 +139,16 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
     fn it_says_how_far_it_is_and_what_is_left() {
-        let last = Mutex::new(Now::default());
-        let tell = |n: Now| *last.lock().unwrap() = n;
+        let last = Arc::new(Mutex::new(Now::default()));
+        let to = last.clone();
         let now = || *last.lock().unwrap();
-        let c = Count::new(2, &tell);
+        let c = Count::new(2, move |n| *to.lock().unwrap() = n);
         c.begin(0, 3.0, 100, 0);
         c.begin(1, 1.0, 100, 50);
         assert!((now().part - 0.125 * 0.97).abs() < 1e-6, "{:?}", now());

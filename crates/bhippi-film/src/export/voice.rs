@@ -14,12 +14,12 @@ use super::gate::Gate;
 use super::hear::Part;
 use super::known::Known;
 use super::mp4;
-use super::pieces::{Key, Pieces};
+use super::pieces::{Key, Pieces, sum};
 use super::stop::{Stop, cannot, unwritten};
 use crate::sound::RATE;
 
 /// Counted up when packing changes.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// So many packets are kept together: about a minute.
 const PACKETS: usize = 60 * RATE as usize / mp4::PACKET as usize;
 
@@ -106,9 +106,10 @@ impl Voice {
             h.known.same()?;
             let key = key(packets.keys.len());
             let sizes = packets.sizes[from..].to_vec();
-            let head = Head { about: packets.about.clone(), sizes, last };
+            let (about, sum) = (packets.about.clone(), sum(&data));
+            let head = Head { about, sizes, last, sum };
             h.pieces.put(key, &head, &data).map_err(|e| unwritten(&h.pieces.path(key), &e))?;
-            packets.keys.push(key);
+            packets.keys.push((key, sum));
             from = packets.sizes.len();
             data.clear();
             Ok(())
@@ -134,7 +135,8 @@ pub struct Packets {
     bits: u32,
     length: u64,
     sizes: Vec<u32>,
-    pub keys: Vec<Key>,
+    /// Its parts, and the sum of each.
+    pub keys: Vec<(Key, u64)>,
 }
 
 /// What is known of one part of it.
@@ -143,6 +145,7 @@ struct Head {
     about: Vec<u8>,
     sizes: Vec<u32>,
     last: bool,
+    sum: u64,
 }
 
 impl Packets {
@@ -156,7 +159,7 @@ impl Packets {
         loop {
             let key = key(found.keys.len());
             let head: Head = all.about(key)?;
-            found.keys.push(key);
+            found.keys.push((key, head.sum));
             found.sizes.extend(head.sizes);
             found.about = head.about;
             if head.last {

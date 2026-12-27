@@ -2,7 +2,7 @@
 //! and kept, and in the end one file, made of them without packing anything
 //! again.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::io::Write;
 use std::ops::Range;
@@ -16,14 +16,14 @@ use super::coder::{Packer, Way, Wish};
 use super::known::Known;
 use super::mp4::{One, Pictures, plan};
 use super::nv12::Nv12;
-use super::pieces::{Key, Pieces};
+use super::pieces::{Key, Pieces, sum};
 use super::stop::{Stop, cannot, unwritten};
 use super::stream::Sets;
 use super::voice::Packets;
 use crate::draw;
 
 /// Counted up when pieces are written in another way.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// What is known of a piece.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +32,8 @@ pub struct Head {
     all: Vec<One>,
     /// Its first and its last picture, as they were drawn.
     pub ends: [Fields; 2],
+    /// Of all that is packed in it.
+    sum: u64,
 }
 
 /// The pictures of a film as one encoder makes them.
@@ -54,8 +56,17 @@ impl Film {
         Self { way, wish, pieces: cut.iter().map(|c| c.0.clone()).collect(), keys, heads }
     }
 
+    /// A clip that comes again is the same piece again: only the first one
+    /// is made.
     fn missing(&self) -> Vec<usize> {
-        (0..self.heads.len()).filter(|i| self.heads[*i].is_none()).collect()
+        let mut seen = HashSet::new();
+        let new = |i: &usize| self.heads[*i].is_none() && seen.insert(self.keys[*i]);
+        (0..self.heads.len()).filter(new).collect()
+    }
+
+    /// The same as numbers.
+    pub fn makes(&self) -> Vec<Key> {
+        self.missing().into_iter().map(|i| self.keys[i]).collect()
     }
 
     /// The pictures that have to be packed still.
@@ -108,9 +119,12 @@ impl Film {
             let Some((i, ends)) = inside.pop_front() else { continue };
             // Made of files that are others by now it would be a wrong one.
             known.same()?;
-            let (key, head) = (self.keys[i], Head { sets: p.sets, all: p.all, ends });
+            let sum = sum(&p.data);
+            let (key, head) = (self.keys[i], Head { sets: p.sets, all: p.all, ends, sum });
             all.put(key, &head, &p.data).map_err(|e| unwritten(&all.path(key), &e))?;
-            self.heads[i] = Some(head);
+            for (_, to) in self.keys.iter().zip(&mut self.heads).filter(|(k, _)| **k == key) {
+                *to = Some(head.clone());
+            }
         }
         Ok(())
     }
@@ -185,10 +199,10 @@ pub fn join(
     if most.is_some_and(|m| plan.bytes > m) {
         return Err(Stop::Large(plan.bytes));
     }
-    let mut parts = [
-        Line::new(all, film.map_or(&[][..], |f| &f.keys)),
-        Line::new(all, sound.map_or(&[][..], |s| &s.keys)),
-    ];
+    let sums = |f: &Film| f.heads.iter().flatten().map(|h| h.sum).collect::<Vec<_>>();
+    let seen = film.map_or(Vec::new(), |f| f.keys.iter().copied().zip(sums(f)).collect());
+    let mut parts =
+        [Line::new(all, seen), Line::new(all, sound.map_or(Vec::new(), |s| s.keys.clone()))];
     let mut file = File::create(to).map_err(|e| unwritten(to, &e))?;
     file.write_all(&plan.head).map_err(|e| unwritten(to, &e))?;
     for run in plan.runs {
@@ -207,21 +221,23 @@ pub fn join(
 /// Reads pieces as if they were one.
 struct Line<'a> {
     all: &'a Pieces,
-    next: std::slice::Iter<'a, Key>,
+    /// Each with the sum it has to have.
+    next: std::vec::IntoIter<(Key, u64)>,
     data: Vec<u8>,
     at: usize,
 }
 
 impl<'a> Line<'a> {
-    fn new(all: &'a Pieces, keys: &'a [Key]) -> Self {
-        Self { all, next: keys.iter(), data: Vec::new(), at: 0 }
+    fn new(all: &'a Pieces, keys: Vec<(Key, u64)>) -> Self {
+        Self { all, next: keys.into_iter(), data: Vec::new(), at: 0 }
     }
 
     fn copy(&mut self, mut bytes: u64, to: &mut File, path: &Path) -> Result<(), Stop> {
         while bytes > 0 {
             if self.at == self.data.len() {
                 // A damaged one is gone now, and made again.
-                self.data = self.next.next().and_then(|k| self.all.data(*k)).ok_or(Stop::Again)?;
+                let next = self.next.next().and_then(|(k, sum)| self.all.data(k, sum));
+                self.data = next.ok_or(Stop::Again)?;
                 self.at = 0;
             }
             let n = bytes.min((self.data.len() - self.at) as u64) as usize;

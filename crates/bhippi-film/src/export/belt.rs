@@ -11,7 +11,7 @@ use bhippi_geom::CommandError;
 use bhippi_video::seen::Eye;
 
 use super::gate::{Gate, LOOK};
-use super::known::Known;
+use super::known::{Known, named};
 use super::nv12::Nv12;
 use super::png;
 use crate::draw::{Painter, Sheet};
@@ -127,6 +127,8 @@ impl<'a> Belt<'a> {
     /// The next picture of a lane, as soon as it is ready. None: there are no
     /// more, or it was stopped, or something went [wrong](Self::trouble).
     pub fn next(&self, lane: usize) -> Option<(u32, Drawn)> {
+        // While it is paused, nothing is packed either.
+        self.gate.pass(0);
         let mut s = self.state();
         loop {
             let at = &mut s.at[lane];
@@ -223,11 +225,11 @@ impl<'a> Belt<'a> {
             return Ok(None);
         }
         if let Some((path, why)) = files.lost.take() {
-            return Err(why.unwrap_or_else(|| {
-                let name = crate::reader::name_of(&path);
-                let message = format!("{name} gave no picture where one is needed.");
+            let nothing = || {
+                let message = "It gave no picture where one is needed.";
                 trouble("no_picture", &path, message, "Is it cut short? Try to make it anew.")
-            }));
+            };
+            return Err(named(why.unwrap_or_else(nothing), &path));
         }
         let sheet = Arc::new(sheet);
         let mut made: Vec<(Form, Drawn)> = Vec::new();

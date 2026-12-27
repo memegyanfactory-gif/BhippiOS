@@ -3,6 +3,7 @@
 
 mod aac;
 mod belt;
+mod can;
 mod check;
 mod coder;
 mod count;
@@ -12,6 +13,7 @@ mod gate;
 mod gif;
 mod hear;
 mod known;
+mod list;
 mod loud;
 mod make;
 mod mp4;
@@ -21,7 +23,9 @@ mod order;
 mod other;
 mod pieces;
 mod png;
+mod reads;
 mod run;
+mod serve;
 mod stop;
 mod stream;
 mod voice;
@@ -29,11 +33,14 @@ mod wave;
 mod weight;
 mod words;
 
+pub use can::{Offer, known as offered, offers};
 pub use count::Now;
 pub use gate::Gate;
+pub use list::{Export, Exports, State};
 pub use names::name;
 pub use order::{File, Format, Order, Quality, ROOM, SIDES, Subtitles};
-pub use run::{Done, Ended, make};
+pub use run::{Done, Ended, Step, Tell, make, threads};
+pub use serve::serve;
 pub use weight::weigh;
 
 #[cfg(test)]

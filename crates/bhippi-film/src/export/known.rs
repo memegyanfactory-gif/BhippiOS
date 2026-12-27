@@ -13,6 +13,7 @@ use bhippi_video::doc::Source;
 use bhippi_video::seen::Files;
 
 use super::pieces::{Key, Pieces};
+use super::reads::Reads;
 use crate::copy::{Cache, Entry};
 use crate::reader::{By, Facts, Film, is_sound, name_of, trouble};
 
@@ -35,6 +36,7 @@ pub struct Known {
     base: PathBuf,
     cache: Cache,
     pieces: Arc<Pieces>,
+    pub reads: Arc<Reads>,
     all: Mutex<HashMap<String, Result<Arc<One>, CommandError>>>,
 }
 
@@ -45,9 +47,9 @@ fn stamp(path: &Path) -> std::io::Result<Stamp> {
 
 impl Known {
     /// `pieces`: what is found out is remembered there.
-    pub fn new(base: &Path, cache: &Path, pieces: Arc<Pieces>) -> Self {
+    pub fn new(base: &Path, cache: &Path, pieces: Arc<Pieces>, reads: Arc<Reads>) -> Self {
         let cache = Cache::new(cache, u64::MAX);
-        Self { base: base.into(), cache, pieces, all: Mutex::default() }
+        Self { base: base.into(), cache, pieces, reads, all: Mutex::default() }
     }
 
     fn all(&self) -> MutexGuard<'_, HashMap<String, Result<Arc<One>, CommandError>>> {
@@ -99,7 +101,10 @@ impl Known {
         if let Some(facts) = entry.facts().or_else(|| self.pieces.about(key)) {
             return Ok(facts);
         }
-        let facts = Film::open(path)?.facts;
+        let _read = self.reads.one(path);
+        #[cfg(test)]
+        crate::host::deadly(path);
+        let facts = Film::open(path).map_err(|e| named(e, path))?.facts;
         // Without this the next export looks once more.
         let _ = self.pieces.put(key, &facts, &[]);
         Ok(facts)
@@ -117,6 +122,15 @@ impl Known {
         }
         Ok(())
     }
+}
+
+/// With the name of the file: a video has many.
+pub fn named(mut e: CommandError, path: &Path) -> CommandError {
+    let name = name_of(path);
+    if !e.message.contains(&name) {
+        e.message = format!("{name}: {}", e.message);
+    }
+    e
 }
 
 impl Files for Known {

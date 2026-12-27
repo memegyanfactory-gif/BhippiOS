@@ -14,6 +14,7 @@ use super::gate::Gate;
 use super::known::Known;
 use super::loud::{Level, Meter, gain};
 use super::pieces::{Key, Sum};
+use super::reads::Read;
 use crate::copy::Tape;
 use crate::mix::{Mixer, Next, Reel, Reels};
 use crate::reader::{name_of, trouble};
@@ -184,6 +185,7 @@ const OPEN: usize = 8;
 
 /// A file that is listened to, until this goes.
 struct Lent {
+    _read: Read,
     path: PathBuf,
     live: Mutex<Option<Live>>,
     pool: Arc<Pool>,
@@ -221,6 +223,7 @@ impl Files {
         if let Some(tape) = tape {
             return Ok(tape.clone());
         }
+        let read = self.known.reads.one(&one.path);
         let kept = self.pool.get().get_mut(&one.path).and_then(Vec::pop);
         let mut live = kept.unwrap_or_else(|| Live::new(&one.path));
         if !live.is_open() {
@@ -229,6 +232,6 @@ impl Files {
             return Err(trouble("no_sound", &one.path, message, "Try to make the file anew."));
         }
         let (path, pool) = (one.path.clone(), self.pool.clone());
-        Ok(Arc::new(Lent { path, live: Mutex::new(Some(live)), pool }))
+        Ok(Arc::new(Lent { _read: read, path, live: Mutex::new(Some(live)), pool }))
     }
 }

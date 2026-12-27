@@ -11,6 +11,7 @@ use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -104,13 +105,14 @@ impl Pieces {
         serde_json::from_slice(&about).ok()
     }
 
-    /// The rest of it, looked over on the way. None: it is damaged, and gone
-    /// with this.
-    pub fn data(&self, key: Key) -> Option<Vec<u8>> {
+    /// The rest of it, looked over on the way: it has to have this
+    /// [`sum`], or somebody made it anew since it was looked at. None: it is
+    /// damaged, and gone with this.
+    pub fn data(&self, key: Key, want: u64) -> Option<Vec<u8>> {
         let path = self.path(key);
         let found = (|| {
             let mut file = File::open(&path).ok()?;
-            let ([_, want, _, long], _) = head(&mut file)?;
+            let ([_, _, _, long], _) = head(&mut file)?;
             let mut data = vec![0; usize::try_from(long).ok()?];
             file.read_exact(&mut data).ok()?;
             (sum(&data) == want).then_some(data)
@@ -126,11 +128,14 @@ impl Pieces {
     }
 
     pub fn put(&self, key: Key, about: &impl Serialize, data: &[u8]) -> io::Result<()> {
+        // Two may write the same one at the same time.
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
         self.uses(key);
         self.ready()?;
         let about = serde_json::to_vec(about)?;
         let to = self.path(key);
-        let part = to.with_extension(format!("{}.part", std::process::id()));
+        let n = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let part = to.with_extension(format!("{}-{n}.part", std::process::id()));
         let write = || {
             let mut file = File::create(&part)?;
             file.write_all(MARK)?;
@@ -200,7 +205,7 @@ fn head(file: &mut File) -> Option<([u64; 4], Vec<u8>)> {
 }
 
 /// Quick, and another one whenever anything in it is.
-fn sum(all: &[u8]) -> u64 {
+pub fn sum(all: &[u8]) -> u64 {
     const BY: u64 = 0x9e37_79b9_7f4a_7c15;
     let (eights, rest) = all.as_chunks::<8>();
     let mut h = BY ^ all.len() as u64;
@@ -232,14 +237,14 @@ mod tests {
         let put = || pieces.put(key, &vec![1u32, 2, 3], &data).unwrap();
         put();
         assert_eq!(pieces.about::<Vec<u32>>(key).unwrap(), [1, 2, 3]);
-        assert_eq!(pieces.data(key).unwrap(), data);
+        assert_eq!(pieces.data(key, sum(&data)).unwrap(), data);
         // What a power cut does: as long as it should be, the rest zeros.
         let path = pieces.path(key);
         let whole = fs::read(&path).unwrap();
         let mut cut = whole.clone();
         cut[60_000..].fill(0);
         fs::write(&path, &cut).unwrap();
-        assert!(pieces.data(key).is_none());
+        assert!(pieces.data(key, sum(&data)).is_none());
         assert!(!path.exists(), "it is made anew the next time");
         for n in [0, 20, 45, whole.len() - 1] {
             fs::write(&path, &whole[..n]).unwrap();
@@ -248,7 +253,10 @@ mod tests {
         fs::write(&path, vec![0; whole.len()]).unwrap();
         assert!(pieces.about::<Vec<u32>>(key).is_none());
         put();
-        assert!(pieces.data(key).is_some());
+        assert!(pieces.data(key, sum(&data)).is_some());
+        // Somebody made another one of it: what was known of it is not true.
+        pieces.put(key, &vec![1u32], &data[1..]).unwrap();
+        assert!(pieces.data(key, sum(&data)).is_none());
         fs::remove_dir_all(all).unwrap();
     }
 
@@ -264,7 +272,8 @@ mod tests {
         }
         // The next export needs the oldest one.
         let now = Pieces::new(&all);
-        assert!(now.data(keys[0]).is_some() && now.about::<usize>(keys[1]).is_some());
+        let first = now.data(keys[0], sum(&[7; 10_000]));
+        assert!(first.is_some() && now.about::<usize>(keys[1]).is_some());
         let half = all.join("pieces/half.99.part");
         fs::write(&half, "x").unwrap();
         now.clean(35_000);

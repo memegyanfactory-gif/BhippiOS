@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use bhippi_film::export::{self, File, Format, Gate, Now, Order, Quality, Subtitles};
+use bhippi_film::export::{self, File, Format, Gate, Order, Quality, Step, Subtitles, Tell};
 use bhippi_video::commands::{World, run};
 use bhippi_video::doc::{Facts, Video};
 use bhippi_video::time::Rate;
@@ -134,11 +134,12 @@ fn main() {
     order.chip = all.chip;
     let guess: Vec<u64> = order.files.iter().map(|f| export::weigh(f, &video)).collect();
     let begun = Instant::now();
-    let tell = |n: Now| {
+    let tell: Tell = Arc::new(move |step| {
+        let Step::Now(n) = step else { return };
         let left = n.left.map_or(String::new(), |l| format!(", {l:.1} s left"));
         let (part, took) = (n.part * 100.0, begun.elapsed().as_secs_f64());
         eprint!("\r{part:5.1} %  picture {} of {}  {took:.1} s{left}      ", n.picture, n.pictures);
-    };
+    });
     let ended = export::make(&order, &Gate::default(), all.threads, &tell);
     eprintln!();
     let took = begun.elapsed().as_secs_f64();

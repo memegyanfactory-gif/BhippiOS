@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use bhippi_video::seen::same_shape;
 use bhippi_video::table::SHAPES;
@@ -13,6 +14,8 @@ use super::Format;
 
 /// So often a number is tried.
 const MOST: u32 = 10_000;
+/// What the name of something ends with that is not whole.
+const PART: &str = ".part";
 
 /// A name for a file of this video: `trailer 9x16.mp4`. The shape is only
 /// said when there are several.
@@ -55,11 +58,60 @@ fn numbered(to: &Path, n: u32) -> PathBuf {
     to.with_file_name(name)
 }
 
-/// With `.part` behind it.
+/// The name of something that is not whole: with the number of this process
+/// and one of its own behind it, so nobody else has it.
 fn part(to: &Path) -> PathBuf {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
     let mut name: OsString = to.file_name().unwrap_or_default().into();
-    name.push(".part");
+    let n = NUMBER.fetch_add(1, Ordering::Relaxed);
+    name.push(format!(".{}-{n}{PART}", std::process::id()));
     to.with_file_name(name)
+}
+
+/// Removes parts of this file whose process is gone. It had no time to do it
+/// itself.
+pub fn clean(to: &Path) {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let of = |other: &str| -> Option<u32> {
+        let numbers = other.strip_prefix(&*name)?.strip_prefix('.')?.strip_suffix(PART)?;
+        let (process, n) = numbers.split_once('-')?;
+        n.parse::<u32>().ok().and(process.parse().ok())
+    };
+    let all = to.parent().and_then(|p| fs::read_dir(p).ok());
+    for e in all.into_iter().flatten().flatten() {
+        if of(&e.file_name().to_string_lossy()).is_some_and(|p| !lives(p)) {
+            let folder = e.file_type().is_ok_and(|t| t.is_dir());
+            let _ = if folder { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
+        }
+    }
+}
+
+/// Whether there is a process with this number.
+#[cfg(windows)]
+fn lives(process: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, E_INVALIDARG, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: the handle is our own and closed again.
+    unsafe {
+        match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) {
+            Ok(handle) => {
+                let mut code = 0;
+                let known = GetExitCodeProcess(handle, &mut code).is_ok();
+                let _ = CloseHandle(handle);
+                !known || code == STILL_ACTIVE.0 as u32
+            }
+            // That is what it says when there is none with this number.
+            Err(e) => e.code() != E_INVALIDARG,
+        }
+    }
+}
+
+/// Nobody knows it here: then its part stays.
+#[cfg(not(windows))]
+fn lives(_: u32) -> bool {
+    true
 }
 
 /// A file that is not whole yet. It goes when this goes, unless it was
@@ -77,18 +129,14 @@ impl Part {
         if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
         }
-        for n in 1..MOST {
-            let path = part(&numbered(to, n));
-            if folder && left(&path) {
-                fs::remove_dir_all(&path)?;
-            }
-            let mine = if folder { new(fs::create_dir(&path))? } else { reserve(&path)? };
-            // There is one: of an export that runs now, or of one that died.
-            if mine || (!folder && left(&path)) {
-                return Ok(Self { path, to: to.into(), folder, finished: false });
-            }
+        clean(to);
+        let path = part(to);
+        if folder {
+            fs::create_dir(&path)?;
+        } else {
+            OpenOptions::new().write(true).create_new(true).open(&path)?;
         }
-        Err(ErrorKind::AlreadyExists.into())
+        Ok(Self { path, to: to.into(), folder, finished: false })
     }
 
     /// All of it is there: it gets its name, or the next one that is free.
@@ -135,23 +183,13 @@ impl Drop for Part {
 
 /// Makes an empty file with this name, unless there is one.
 fn reserve(path: &Path) -> io::Result<bool> {
-    new(OpenOptions::new().write(true).create_new(true).open(path))
-}
-
-/// Whether something was made, or was there before.
-fn new<T>(made: io::Result<T>) -> io::Result<bool> {
-    match made {
+    match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
+        // Where a folder has the name of a file Windows says something else.
+        Err(e) if e.kind() == ErrorKind::PermissionDenied && path.exists() => Ok(false),
         Err(e) => Err(e),
     }
-}
-
-/// A part nobody has written to for an hour belongs to nobody any more.
-fn left(path: &Path) -> bool {
-    let changed = fs::metadata(path).and_then(|m| m.modified());
-    let old = changed.ok().and_then(|t| t.elapsed().ok());
-    old.is_some_and(|t| t.as_secs() > 3_600)
 }
 
 #[cfg(test)]
@@ -207,6 +245,43 @@ mod tests {
         let c = Part::new(&to, true).unwrap();
         assert_eq!(c.finish(&[]).unwrap(), all.join("new/pictures 2"));
         assert_eq!(names(&all.join("new")), ["pictures", "pictures 2"]);
+        fs::remove_dir_all(all).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn what_a_dead_process_left_goes() {
+        let all = folder("dead");
+        let mut gone = std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
+        let dead = gone.id();
+        gone.wait().unwrap();
+        assert!(lives(std::process::id()) && !lives(dead));
+        let mine = std::process::id();
+        for name in [
+            format!("a.mp4.{dead}-7.part"),
+            // Of somebody who lives, of another file, or none of ours at all.
+            format!("a.mp4.{mine}-9999.part"),
+            format!("b.mp4.{dead}-7.part"),
+            "a.mp4.part".into(),
+            "a.mp4.x-1.part".into(),
+        ] {
+            fs::write(all.join(name), "half").unwrap();
+        }
+        fs::create_dir(all.join(format!("a.mp4.{dead}-8.part"))).unwrap();
+        drop(Part::new(&all.join("a.mp4"), false).unwrap());
+        let left = names(&all);
+        assert_eq!(left.len(), 4, "{left:?}");
+        assert!(!left.iter().any(|n| n.starts_with(&format!("a.mp4.{dead}"))), "{left:?}");
+        fs::remove_dir_all(all).unwrap();
+    }
+
+    /// Windows says something else than that it is taken.
+    #[test]
+    fn a_folder_may_have_the_name_of_a_file() {
+        let all = folder("folder");
+        fs::create_dir(all.join("a.mp4")).unwrap();
+        let part = Part::new(&all.join("a.mp4"), false).unwrap();
+        assert_eq!(part.finish(&[]).unwrap(), all.join("a 2.mp4"));
         fs::remove_dir_all(all).unwrap();
     }
 

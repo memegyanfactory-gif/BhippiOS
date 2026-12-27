@@ -17,6 +17,8 @@ pub enum Stop {
     Refused(String),
     /// Something of it is of no use and gone now: once more.
     Again,
+    /// Another file of the same run makes the same pieces just now.
+    Later,
     /// It has so many bytes, and that is too much.
     Large(u64),
     Failed(CommandError),

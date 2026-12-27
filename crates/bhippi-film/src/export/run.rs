@@ -5,7 +5,7 @@
 //! gives up, its file goes into the next round with the next one, while the
 //! others go on.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::ops::Range;
 use std::panic::resume_unwind;
@@ -26,10 +26,12 @@ use super::cut;
 use super::gate::Gate;
 use super::hear::{Part, stopped};
 use super::known::Known;
+use super::make::Work;
 use super::names;
 use super::order::shaped;
 use super::other;
 use super::pieces::{Key, Pieces, Sum};
+use super::reads::Reads;
 use super::stop::{Stop, unwritten};
 use super::stream::Codec;
 use super::voice::{Hands, Packets, Voice};
@@ -63,16 +65,40 @@ pub struct Done {
 /// What became of a file.
 pub type Ended = Result<Done, Trouble>;
 
+/// What is heard of a run while it goes on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// How far all of it is.
+    Now(Now),
+    /// This one of its files is over.
+    File(usize, Ended),
+    /// These sources are being read now. Should the process die, one of them
+    /// may be why.
+    Reads(Vec<PathBuf>),
+}
+
+/// Who hears it.
+pub type Tell = Arc<dyn Fn(Step) + Send + Sync>;
+
+/// So many threads draw when nobody says anything else.
+pub fn threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(4, usize::from);
+    (cores * 2 / 3).clamp(1, 12)
+}
+
 /// Makes every file of an order, one after the other or side by side, and
-/// says what became of each. `threads` draw pictures; `tell` hears how far it
-/// is.
-pub fn make(order: &Order, gate: &Gate, threads: usize, tell: &(dyn Fn(Now) + Sync)) -> Vec<Ended> {
+/// says what became of each. `threads` draw pictures.
+pub fn make(order: &Order, gate: &Gate, threads: usize, tell: &Tell) -> Vec<Ended> {
     match bhippi_video::file::read(&order.text) {
         Ok(read) => Run::new(order, Arc::new(read.video), gate, threads, tell).all(),
         Err(e) => {
             let fix = "Open the video and save it once more.".into();
             let error = Trouble { code: "bad_video".into(), message: e.to_string(), fix };
-            order.files.iter().map(|_| Err(error.clone())).collect()
+            let end = |i| {
+                tell(Step::File(i, Err(error.clone())));
+                Err(error.clone())
+            };
+            (0..order.files.len()).map(end).collect()
         }
     }
 }
@@ -93,7 +119,8 @@ pub struct Run<'a> {
     others: OnceLock<Option<Vec<Format>>>,
     pub gate: &'a Gate,
     threads: usize,
-    pub count: Count<'a>,
+    pub count: Count,
+    tell: &'a Tell,
     cuts: Once<(usize, [u64; 2], u32), Result<Cut, CommandError>>,
     heard: Once<(i64, u64), Result<Option<Key>, CommandError>>,
     voices: Once<(Key, Option<u64>), Result<Voice, CommandError>>,
@@ -185,22 +212,26 @@ impl<'a> Run<'a> {
         video: Arc<Video>,
         gate: &'a Gate,
         threads: usize,
-        tell: &'a (dyn Fn(Now) + Sync),
+        tell: &'a Tell,
     ) -> Self {
         let pieces = Arc::new(Pieces::new(&order.cache));
+        let [say, far] = [tell.clone(), tell.clone()];
+        let reads = Reads::new(move |all| say(Step::Reads(all.into())));
+        let known = Known::new(&order.base, &order.cache, pieces.clone(), reads.clone());
         Self {
             order,
             eye: Arc::new(Eye::new(video.clone())),
             video,
             looks: Mutex::default(),
-            stock: Stock::new(&order.base, None, &[], Box::new(|_| {})),
-            known: Arc::new(Known::new(&order.base, &order.cache, pieces.clone())),
+            stock: Stock::new(&order.base, None, &[], Box::new(move |all| reads.seen(all))),
+            known: Arc::new(known),
             pieces,
             encoders: OnceLock::new(),
             others: OnceLock::new(),
             gate,
             threads: threads.max(1),
-            count: Count::new(order.files.len(), tell),
+            count: Count::new(order.files.len(), move |now| far(Step::Now(now))),
+            tell,
             cuts: Once::new(),
             heard: Once::new(),
             voices: Once::new(),
@@ -211,11 +242,17 @@ impl<'a> Run<'a> {
 
     fn all(&self) -> Vec<Ended> {
         let mut ended: Vec<Option<Ended>> = vec![None; self.order.files.len()];
+        let mut over = |i: usize, end: Result<Done, CommandError>| {
+            let end = end.map_err(Trouble::from);
+            self.count.over(i);
+            (self.tell)(Step::File(i, end.clone()));
+            ended[i] = Some(end);
+        };
         let mut jobs = Vec::new();
         for (i, file) in self.order.files.iter().enumerate() {
             match self.job(i, file) {
                 Ok(job) => jobs.push(job),
-                Err(e) => ended[i] = Some(Err(e.into())),
+                Err(e) => over(i, Err(e)),
             }
         }
         // Sounds of films are mixed beside their pictures.
@@ -234,10 +271,7 @@ impl<'a> Run<'a> {
                     let i = job.i;
                     match self.after(job, end) {
                         Ok(again) => jobs.push(again),
-                        Err(end) => {
-                            self.count.over(i);
-                            ended[i] = Some(end.map_err(Trouble::from));
-                        }
+                        Err(end) => over(i, end),
                     }
                 }
             }
@@ -346,6 +380,7 @@ impl<'a> Run<'a> {
                 }
                 return Ok(job);
             }
+            Err(Stop::Later) => return Ok(job),
             // What is damaged is found again as missing.
             Err(Stop::Again) => self.packets.all().clear(),
             Err(Stop::Large(bytes)) => {
@@ -482,6 +517,7 @@ impl<'a> Run<'a> {
             (j, work)
         };
         let mut all: Vec<_> = jobs.into_iter().map(ready).collect();
+        later(&mut all);
         self.palettes(&mut all, steps);
         let mut lanes = Vec::new();
         let all: Vec<_> = all
@@ -538,6 +574,21 @@ impl<'a> Run<'a> {
             drop(end);
             out
         })
+    }
+}
+
+/// Two files may have the same pictures and only another sound. What one of
+/// them makes now is there for the other one in the next round.
+fn later(all: &mut [(Job, Result<Work, Stop>)]) {
+    let mut now = HashSet::new();
+    for (_, work) in all {
+        let Ok(Work::Film(film)) = work else { continue };
+        let makes = film.makes();
+        if !makes.is_empty() && makes.iter().all(|k| now.contains(k)) {
+            *work = Err(Stop::Later);
+        } else {
+            now.extend(makes);
+        }
     }
 }
 

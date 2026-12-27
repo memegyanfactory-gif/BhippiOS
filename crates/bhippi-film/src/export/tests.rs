@@ -1,150 +1,174 @@
-use std::path::Path;
+//! Whole exports of small films. Every picture of the test films says which
+//! one it is, so what comes out says what went in.
+
+mod again;
+mod files;
+mod process;
+mod random;
+
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use bhippi_video::commands::{World, run};
+use bhippi_video::doc::{Facts, Video};
 use bhippi_video::time::Rate;
 
-use super::aac::{Aac, SKIP};
-use super::coder::{Packer, Wish, encoders, ways, whole};
-use super::mp4::{self, One};
-use super::nv12::Nv12;
-use super::stream::Codec;
-use crate::draw::Sheet;
-use crate::sound::{RATE, Stereo};
+use super::{Done, Ended, File, Format, Gate, Order, Step, Tell, make};
+use crate::reader::{self, Film, Kind};
+use crate::sound::{self, RATE, Stereo};
+use crate::talk::Trouble;
+use crate::ticks;
 
-#[test]
-fn trial_sound() {
-    let mut r = 1u32;
-    let mut low = 0.0f32;
-    let noise: Vec<Stereo> = (0..48_000)
-        .map(|_| {
-            r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            low += ((r >> 16) as f32 / 32_768.0 - 1.0 - low) * 0.3;
-            [low * 0.6, -low * 0.3]
-        })
-        .collect();
-    let mut sound = Aac::new(192_000).unwrap();
-    noise.chunks(1_000).for_each(|c| sound.give(c).unwrap());
-    sound.end().unwrap();
-    let packets = sound.take();
-    let sizes: Vec<u32> = packets.iter().map(|p| p.len() as u32).collect();
-    let about = sound.about();
-    let heard = mp4::Sound { about: &about, bits: 192_000, all: &sizes, skip: 0, length: 48_000 };
-    let mut file = mp4::plan(None, Some(&heard)).unwrap().head;
-    packets.iter().for_each(|p| file.extend(p));
-    std::fs::write("D:/BhippiBuild/export/try/noise.m4a", file).unwrap();
-    let raw: Vec<u8> = noise.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
-    std::fs::write("D:/BhippiBuild/export/try/noise.f32", raw).unwrap();
-    println!("{} packets", packets.len());
+/// The shape of the test films.
+const SMALL: [u32; 2] = [96, 64];
+
+/// A project with some of the test films in it: a test may damage them.
+pub struct Folder(pub PathBuf);
+
+impl Folder {
+    pub fn new(name: &str, films: &[&str]) -> Self {
+        let all = std::env::temp_dir().join(format!("bhippi-export-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&all);
+        fs::create_dir_all(&all).unwrap();
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/films");
+        for f in films {
+            fs::copy(from.join(f), all.join(f)).unwrap();
+        }
+        Self(all)
+    }
+
+    pub fn at(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    /// What lies in a folder of it, by name.
+    pub fn list(&self, name: &str) -> Vec<String> {
+        let all = fs::read_dir(self.at(name)).into_iter().flatten().flatten();
+        let mut all: Vec<String> =
+            all.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// A video made by commands.
+    #[track_caller]
+    pub fn video(&self, size: [u32; 2], commands: &str) -> Arc<Video> {
+        self.changed(&Arc::new(Video::new("t", size, Rate::USUAL)), commands)
+    }
+
+    #[track_caller]
+    pub fn changed(&self, v: &Arc<Video>, commands: &str) -> Arc<Video> {
+        run(v, self, commands).unwrap_or_else(|e| panic!("{e}")).video
+    }
+
+    /// Without the chip, which takes half a second to begin.
+    pub fn order(&self, video: &Video, files: Vec<File>) -> Order {
+        let mut order = Order::new(video, &self.0, &self.at("cache"), files);
+        order.chip = false;
+        order
+    }
+
+    pub fn export(&self, video: &Video, files: Vec<File>) -> Vec<Ended> {
+        make(&self.order(video, files), &Gate::default(), 3, &quiet())
+    }
+
+    /// One file, which has to come out.
+    #[track_caller]
+    pub fn one(&self, video: &Video, file: File) -> Done {
+        done(self.export(video, vec![file]).remove(0))
+    }
 }
 
-/// The first parts by themselves: pictures with their number in them.
-#[test]
-fn trial() {
-    let all = encoders();
-    println!("{all:?}");
-    let out = Path::new("D:/BhippiBuild/export/try");
-    let n = 95u32;
-    let size = [640, 360];
-    let rate = Rate::USUAL;
-    let mut sound = Aac::new(160_000).unwrap();
-    let length = 48_000 * 95 / 30;
-    let tone: Vec<Stereo> = (0..length)
-        .map(|i| {
-            let on = i % 48_000 < 4_800;
-            let v = if on {
-                (i as f32 * std::f32::consts::TAU * 1_000.0 / 48_000.0).sin() * 0.7
-            } else {
-                0.0
-            };
-            [v; 2]
-        })
-        .collect();
-    tone.chunks(4_800).for_each(|c| sound.give(c).unwrap());
-    sound.end().unwrap();
-    let packets = sound.take();
-    println!("{} packets, about {:02x?}", packets.len(), sound.about());
-    for codec in [Codec::H264, Codec::Hevc] {
-        for way in ways(&all, codec, true, rate) {
-            let wish = Wish { size, rate, bits: 3_000_000 };
-            let t = std::time::Instant::now();
-            let mut p = match Packer::new(&way, &wish) {
-                Ok(p) => p,
-                Err(e) => {
-                    println!("{way:?}: {e}");
-                    continue;
-                }
-            };
-            let began = t.elapsed();
-            for i in 0..n {
-                let mut s = Sheet::raw(size, false);
-                for (k, px) in s.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    let (x, y) = (k as u32 % 640, k as u32 / 640);
-                    let v = if y < 45 {
-                        if i >> (x / 80) & 1 == 1 { 235 } else { 20 }
-                    } else {
-                        ((x + y + i * 3) & 127) as u8 + 60
-                    };
-                    *px = [v, v, v, 255];
-                }
-                let first = [(0, 60), (60, 20), (80, 15)].iter().find(|f| f.0 == i).map(|f| f.1);
-                p.give(Arc::new(Nv12::of(&s, whole(&way, size))), first).unwrap();
+impl World for Folder {
+    fn file(&self, path: &str) -> Result<(String, Facts), String> {
+        let f = reader::look(&self.at(path)).map_err(|e| e.message)?;
+        let seconds = (f.kind != Kind::Still).then(|| ticks::seconds(f.end));
+        let sound = f.sound.is_some();
+        let picture = (f.kind != Kind::Sound).then_some(f.size);
+        Ok((path.into(), Facts { seconds, picture, sound }))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn quiet() -> Tell {
+    Arc::new(|_: Step| {})
+}
+
+#[track_caller]
+fn done(end: Ended) -> Done {
+    end.unwrap_or_else(|e| panic!("{}: {} {}", e.code, e.message, e.fix))
+}
+
+#[track_caller]
+fn wrong(end: Ended) -> Trouble {
+    end.expect_err("this cannot come out")
+}
+
+/// All of a film, twice as long as the picture's number goes: `n` is where a
+/// clip of all sixty pictures begins.
+const ALL: &str = "source_add file=numbers.mp4 id=n\nclip_add source=n at=0 id=a";
+
+/// The numbers in the pictures of a finished film, one after the other. Each
+/// has to be there at its time.
+#[track_caller]
+fn numbers(path: &Path, rate: Rate) -> Vec<usize> {
+    let mut film = Film::open(path).unwrap_or_else(|e| panic!("{e}"));
+    let count = film.facts.pictures.expect("its lists are known");
+    let mut one = |n: u32| {
+        let at = ticks::begin(n.into(), rate);
+        let (begun, picture) = film.at(at).unwrap().unwrap();
+        assert!((begun - at).abs() < ticks::SECOND / 2_000, "picture {n} at {begun}, not {at}");
+        let size = picture.upright();
+        number(&picture.small(size).bgra, size)
+    };
+    (0..count).map(&mut one).collect()
+}
+
+/// Eight fields along the top edge: white is a 1, the lowest bit on the left.
+fn number(bgra: &[u8], size: [u32; 2]) -> usize {
+    let [w, h] = size.map(|n| n as usize);
+    let light = |i: usize| bgra[(h / 8 * w + (i * 2 + 1) * w / 16) * 4 + 1];
+    (0..8).filter(|i| light(*i) > 128).map(|i| 1 << i).sum()
+}
+
+fn heard(path: &Path) -> Vec<Stereo> {
+    let mut all = Vec::new();
+    sound::decode(path, |some, _| {
+        all.extend_from_slice(some);
+        true
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    all
+}
+
+/// The tones of a film are where those of the test film are, which are a
+/// second apart.
+#[track_caller]
+fn same_tones(here: &Folder, all: &[Stereo]) {
+    let (is, want) = (tones(all), tones(&heard(&here.at("numbers.mp4"))));
+    assert!(want.len() == 2 && is.len() == 2, "{is:?} instead of {want:?}");
+    let far = is.iter().zip(&want).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+    assert!(far < 0.001, "{is:?} instead of {want:?}");
+}
+
+/// Where sounds begin after a silence, in seconds.
+fn tones(all: &[Stereo]) -> Vec<f64> {
+    let (mut found, mut quiet) = (Vec::new(), usize::MAX);
+    for (i, s) in all.iter().enumerate() {
+        if s[0].abs() > 0.05 {
+            if quiet > RATE as usize / 10 {
+                found.push(i as f64 / f64::from(RATE));
             }
-            p.end().unwrap();
-            let pieces = p.take();
-            println!(
-                "{way:?}: set up in {began:?}, all in {:?}, pieces of {:?} pictures and {:?} bytes",
-                t.elapsed(),
-                pieces.iter().map(|p| p.all.len()).collect::<Vec<_>>(),
-                pieces.iter().map(|p| p.data.len()).collect::<Vec<_>>()
-            );
-            assert!(pieces.iter().all(|p| p.sets == pieces[0].sets));
-            let mut ones: Vec<One> = Vec::new();
-            for p in &pieces {
-                let from = ones.len() as u32;
-                ones.extend(p.all.iter().map(|o| One { shown: o.shown + from, ..*o }));
-            }
-            let pictures = mp4::Pictures { size, rate, codec, sets: &pieces[0].sets, all: &ones };
-            let sizes: Vec<u32> = packets.iter().map(|p| p.len() as u32).collect();
-            let about = sound.about();
-            let heard =
-                mp4::Sound { about: &about, bits: 160_000, all: &sizes, skip: SKIP, length };
-            let plan = mp4::plan(Some(&pictures), Some(&heard)).unwrap();
-            let data: Vec<u8> = pieces.iter().flat_map(|p| p.data.clone()).collect();
-            let place: Vec<usize> = ones
-                .iter()
-                .scan(0, |at, o| {
-                    let was = *at;
-                    *at += o.bytes as usize;
-                    Some(was)
-                })
-                .collect();
-            let mut file = plan.head.clone();
-            for r in &plan.runs {
-                if r.sound {
-                    packets[r.all.clone()].iter().for_each(|p| file.extend(p));
-                } else {
-                    let from = place[r.all.start];
-                    let to = place.get(r.all.end).copied().unwrap_or(data.len());
-                    file.extend(&data[from..to]);
-                }
-            }
-            assert_eq!(file.len() as u64, plan.bytes);
-            let to = out.join(format!("trial_{codec:?}_{}_{:?}.mp4", way.chip, way.care));
-            std::fs::write(&to, file).unwrap();
-            let mut film = crate::reader::Film::open(&to).unwrap();
-            println!("  {:?}", film.facts);
-            let mut last = -1;
-            for i in 0..n {
-                let (at, p) = film.at(crate::ticks::begin(i.into(), rate)).unwrap().unwrap();
-                assert!(at > last);
-                last = at;
-                let s = p.small(size);
-                let bits = (0..8)
-                    .filter(|b| s.bgra[(20 * 640 + b * 80 + 40) * 4] > 128)
-                    .fold(0, |v, b| v | 1 << b);
-                assert_eq!(bits, i, "{way:?}");
-            }
+            quiet = 0;
+        } else {
+            quiet = quiet.saturating_add(1);
         }
     }
-    let _ = RATE;
+    found
 }
