@@ -284,7 +284,7 @@ impl Line {
         }
     }
 
-    pub(super) fn pick_way(&mut self, id: Id, cx: &mut Context<Self>) {
+    pub(crate) fn pick_way(&mut self, id: Id, cx: &mut Context<Self>) {
         self.pick(Vec::new(), false, cx);
         self.picked.transition = Some(id);
         cx.emit(LineEvent::Picked);

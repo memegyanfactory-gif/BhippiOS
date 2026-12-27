@@ -4,10 +4,12 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use async_channel::Receiver;
 use bhippi_film::reader;
 use bhippi_film::ticks;
 use bhippi_film::work::{self, Job, State};
 use bhippi_video::doc::Facts;
+use bhippi_video::file::LookInto;
 
 use crate::copies::{self, Need};
 use crate::strip::Reel;
@@ -98,29 +100,70 @@ pub(super) fn read(path: &Path, copies: &Path) -> Reel {
     work::entry(copies, path).map(|e| Reel::open(&e)).unwrap_or_default()
 }
 
-/// Looks into a file in the process that makes copies, so that a damaged one
-/// takes nothing else down. Waits for it.
+/// A look into a file in the process that makes copies, so that a damaged one
+/// takes nothing else down.
+struct Asked {
+    job: Job,
+    state: State,
+    news: Receiver<(Job, State)>,
+}
+
+impl Asked {
+    fn new(path: PathBuf, copies: PathBuf) -> Self {
+        let news = copies::watch();
+        let job = Job { kind: work::Kind::Look, path, copies };
+        Self { state: copies::want(&job), job, news }
+    }
+
+    /// None: it is not over yet.
+    fn said(&self) -> Option<Result<Facts, String>> {
+        match &self.state {
+            State::Done(facts) => Some(Ok(known(facts))),
+            State::Failed(why) => Some(Err(why.message.clone())),
+            _ => None,
+        }
+    }
+
+    fn hears(&mut self, (job, state): (Job, State)) {
+        if job == self.job {
+            self.state = state;
+        }
+    }
+}
+
+const NOBODY: &str = "It could not be looked at.";
+
+/// What is in a file, once it was looked into.
 pub(super) async fn facts(path: PathBuf, copies: PathBuf) -> Result<Facts, String> {
-    let all = copies::watch();
-    let job = Job { kind: work::Kind::Look, path, copies };
-    if !job.path.is_file() {
+    if !path.is_file() {
         return Err("There is no such file.".into());
     }
-    let mut state = copies::want(&job);
+    let mut asked = Asked::new(path, copies);
     loop {
-        match state {
-            State::Done(facts) => return Ok(known(&facts)),
-            State::Failed(why) => return Err(why.message),
-            _ => {}
+        if let Some(said) = asked.said() {
+            return said;
         }
-        state = loop {
-            match all.recv().await {
-                Ok((of, state)) if of == job => break state,
-                Ok(_) => {}
-                Err(_) => return Err("It could not be looked at.".into()),
-            }
-        };
+        asked.hears(asked.news.recv().await.map_err(|_| NOBODY)?);
     }
+}
+
+/// Looks into the files that somebody names in the text of a video in `base`.
+/// Whoever asks waits for it, so never on the thread that draws.
+pub(super) fn looks_into(base: &Path, copies: &Path) -> Arc<LookInto> {
+    let (base, copies) = (base.to_path_buf(), copies.to_path_buf());
+    Arc::new(move |written| {
+        let path = there(&base, written);
+        if !path.is_file() {
+            return Err(format!("There is no file {written}"));
+        }
+        let mut asked = Asked::new(path, copies.clone());
+        loop {
+            if let Some(said) = asked.said() {
+                return said.map_err(|why| format!("{written} cannot be used. {why}"));
+            }
+            asked.hears(asked.news.recv_blocking().map_err(|_| NOBODY)?);
+        }
+    })
 }
 
 /// As the video keeps it.

@@ -16,7 +16,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bhippi_film::work::{Job, State};
 use bhippi_video::doc::{Facts, Origin};
-use bhippi_video::store::Look;
+use bhippi_video::file::LookInto;
+use bhippi_video::json::Wrong;
+use bhippi_video::store::{Look, Seen, Unread};
 use bhippi_video::{
     Clip, CommandError, Done, History, Id, Moved, StepId, Store, Video, Who, World,
 };
@@ -42,6 +44,39 @@ pub enum CutEvent {
     Footage(Id),
     /// It was saved, or could not be; the text of its file has a mistake.
     Said,
+}
+
+/// What somebody has to know about its file. A click can help with each.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileTrouble {
+    /// It cannot be written, and why.
+    Unsaved(SharedString),
+    /// Somebody wrote a text into it that cannot be used.
+    Mistake(Wrong),
+    /// It was taken away.
+    Gone,
+}
+
+impl FileTrouble {
+    pub fn short(&self) -> &'static str {
+        match self {
+            Self::Unsaved(_) => "Not saved",
+            Self::Mistake(_) => "A mistake in its text",
+            Self::Gone => "Its file is gone",
+        }
+    }
+
+    /// All of it, with what a click does.
+    pub fn long(&self) -> String {
+        let end = |text: &str| text.trim_end_matches('.').to_string();
+        match self {
+            Self::Unsaved(why) => format!("{}. Click to try again.", end(why)),
+            Self::Mistake(why) => {
+                format!("{}. The video stays as it was. Click to see it.", end(&why.to_string()))
+            }
+            Self::Gone => "Somebody took it away. Click to write it again.".into(),
+        }
+    }
 }
 
 /// The clips somebody deleted with these commands, as they were. What a trim
@@ -169,8 +204,8 @@ impl Cut {
         }
         let cut = cx.new(|cx| Self::new(path, copies, Stand::Opening, cx));
         cx.default_global::<Cuts>().0.insert(key(path), cut.downgrade());
-        let from = path.to_path_buf();
-        let read = cx.background_spawn(async move { Store::open(&from, now()) });
+        let (from, into) = (path.to_path_buf(), cut.read(cx).looks_into());
+        let read = cx.background_spawn(async move { Store::open_with(&from, Some(into), now()) });
         cut.update(cx, |_, cx| {
             cx.spawn(async move |this, cx| {
                 let read = read.await;
@@ -198,6 +233,10 @@ impl Cut {
         let cut = cx.new(|cx| Self::new(path, copies, Stand::Open(store), cx));
         cx.default_global::<Cuts>().0.insert(key(path), cut.downgrade());
         cut.update(cx, |this, cx| {
+            let into = this.looks_into();
+            if let Some(store) = this.store_mut() {
+                store.look_into(into);
+            }
             this.tend(cx);
             this.save_soon(cx);
         });
@@ -309,16 +348,35 @@ impl Cut {
         self.unsaved.is_none() && self.store().is_none_or(Store::is_saved)
     }
 
-    /// What somebody has to know about its file: it cannot be written, it was
-    /// taken away, or its text has a mistake.
-    pub fn trouble(&self) -> Option<SharedString> {
+    pub fn trouble(&self) -> Option<FileTrouble> {
         if let Some(why) = &self.unsaved {
-            return Some(format!("Not saved. {why}").into());
+            return Some(FileTrouble::Unsaved(why.clone()));
         }
         if let Some(wrong) = self.store().and_then(Store::wrong) {
-            return Some(format!("Its text has a mistake: {wrong}").into());
+            return Some(FileTrouble::Mistake(wrong.clone()));
         }
-        self.gone.then(|| "Its file is gone. The next change writes it again.".into())
+        self.gone.then_some(FileTrouble::Gone)
+    }
+
+    /// The text in its file, when that is of no use.
+    pub fn unread(&self) -> Option<&Unread> {
+        self.store()?.unread()
+    }
+
+    /// Its file is written once more, whatever is in it now.
+    pub fn write_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = self.store_mut() {
+            store.write_again();
+            self.save_soon(cx);
+        }
+    }
+
+    /// Somebody has put this text of its file right here.
+    pub fn mended(&mut self, text: &Arc<str>, cx: &mut Context<Self>) {
+        if let Some(store) = self.store_mut() {
+            store.mended(text);
+            self.save_soon(cx);
+        }
     }
 
     pub fn footage(&self, source: &str) -> Option<&Footage> {
@@ -411,6 +469,19 @@ impl Cut {
         self.store_mut()?.history_mut().at(step)
     }
 
+    /// The video as it was typed here. `base`: the step and the video it was
+    /// typed from; what others did since then stays. What is typed without a
+    /// pause is one step.
+    pub fn typed(
+        &mut self,
+        base: (StepId, &Arc<Video>),
+        video: Video,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<Moved>, CommandError> {
+        let you = Who::you();
+        self.moves(&you, cx, |h| h.typed(&you, base, video, Some("text"), now()))
+    }
+
     fn moves(
         &mut self,
         who: &Who,
@@ -478,10 +549,13 @@ impl Cut {
     }
 
     /// Somebody may have written the file.
-    fn outside(&mut self, seen: bhippi_video::store::Seen, cx: &mut Context<Self>) {
+    fn outside(&mut self, seen: Seen, cx: &mut Context<Self>) {
         let was = self.trouble();
         let Some(store) = self.store_mut() else { return };
-        match store.seen(seen, now()) {
+        let look = store.seen(seen, now());
+        // It may be another text with the same mistake.
+        let unread = matches!(look, Look::Broken(_) | Look::Refused(_));
+        match look {
             Look::Changed(moved) => {
                 self.gone = false;
                 self.changed(&Who::text(), moved.clips, Vec::new(), cx);
@@ -495,13 +569,19 @@ impl Cut {
             }
             _ => self.gone = false,
         }
-        if self.trouble() != was {
+        if unread || self.trouble() != was {
             cx.emit(CutEvent::Said);
             cx.notify();
         }
     }
 
     // -------------------------------------------------------- its films
+
+    /// Looks into files that a text names. It waits, so it is for another
+    /// thread.
+    pub fn looks_into(&self) -> Arc<LookInto> {
+        footage::looks_into(&self.base, &self.copies)
+    }
 
     /// What is in a file that was looked into.
     pub fn facts(&self, path: &Path) -> Option<Facts> {

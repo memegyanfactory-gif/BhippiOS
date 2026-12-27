@@ -9,6 +9,7 @@
 //! - [`library`]: what can be put into a video, beside its picture;
 //! - [`thing`]: what each of these does when it is clicked or let go;
 //! - [`settings`]: how that is changed which is chosen;
+//! - [`text`]: the video as text, in the place of its timeline;
 //! - [`stage`]: the player's process and its pictures;
 //! - [`copies`]: looks and editing copies, made in the background;
 //! - [`words`]: times, sizes and shapes as people read them.
@@ -31,6 +32,7 @@ mod room;
 pub mod settings;
 pub mod stage;
 mod strip;
+pub mod text;
 pub mod thing;
 mod tiles;
 pub mod wall;

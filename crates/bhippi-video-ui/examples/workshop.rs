@@ -9,8 +9,11 @@
 //! `BHIPPI_SMOKE_SIZE` is the window's size (`900x700`), `BHIPPI_SMOKE_THEME`
 //! is `light` or `dark`. `BHIPPI_SMOKE_DO` holds steps for scripted hands
 //! (`bhippi_hands`); with them the window closes when they are done, and ends
-//! with 1 when one could not be.
+//! with 1 when one could not be. `wait others` is when somebody else changes
+//! the video: the next step of the file `BHIPPI_SMOKE_OTHERS`, which is
+//! written like one that makes a video.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use bhippi_hands::Room;
@@ -31,11 +34,16 @@ struct Workshop {
     film: Option<Entity<FilmView>>,
     line: Option<Entity<Line>>,
     desk: Option<Entity<Desk>>,
+    /// What others will do.
+    others: VecDeque<(Who, String)>,
 }
 
 impl Workshop {
     fn new(screen: &str, path: PathBuf, copies: PathBuf, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { copies, wall: None, film: None, line: None, desk: None };
+        let others = std::env::var("BHIPPI_SMOKE_OTHERS").unwrap_or_default();
+        let others = std::fs::read_to_string(others).unwrap_or_default();
+        let others = blocks(&others).into();
+        let mut this = Self { copies, wall: None, film: None, line: None, desk: None, others };
         if screen == "desk" {
             let cut = cut_from(&path, &this.copies, cx);
             let desk = cx.new(|cx| Desk::new(cut, cx));
@@ -201,6 +209,20 @@ impl Shown {
 }
 
 impl Shown {
+    /// Somebody else does the next of their steps.
+    fn others(&self, cx: &mut AsyncApp) -> Option<bool> {
+        let next = |w: &mut Workshop, _: &mut Window, cx: &mut Context<Workshop>| {
+            let (who, text) = w.others.pop_front()?;
+            let cut = w.desk.as_ref()?.read(cx).cut().clone();
+            let done = cut.update(cx, |cut, cx| cut.run(&who, &Hands::default(), &text, None, cx));
+            if let Err(why) = &done {
+                println!("{} {}", why.location, why.message);
+            }
+            Some(done.is_ok())
+        };
+        self.0.update(cx, next).ok()?
+    }
+
     fn desk<T>(&self, cx: &mut AsyncApp, ask: impl Fn(&Desk, &App) -> T) -> Option<T> {
         self.0.update(cx, |w, _, cx| w.desk.as_ref().map(|d| ask(d.read(cx), cx))).ok()?
     }
@@ -214,6 +236,9 @@ impl Room for Shown {
         }
         if what == "wall" {
             return self.wall(cx, Wall::is_whole);
+        }
+        if what == "others" {
+            return self.others(cx);
         }
         if let Some(desk) = self.desk(cx, |d, cx| d.there(what, cx)) {
             return desk;
@@ -257,6 +282,7 @@ fn main() {
 
     Application::new().with_assets(Assets).run(move |cx: &mut App| {
         bhippi_ui::init(cx);
+        bhippi_editor::keys::init(cx);
         set_theme_override(Some(if light { Theme::light() } else { Theme::dark() }), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

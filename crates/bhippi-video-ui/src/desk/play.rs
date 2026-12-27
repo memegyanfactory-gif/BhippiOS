@@ -309,6 +309,7 @@ impl Desk {
         let at = self.at(cx);
         self.library.update(cx, |l, cx| l.moved(at, plays, cx));
         self.settings.update(cx, |s, cx| s.moved(at, plays, cx));
+        self.text.update(cx, |t, cx| t.moved(at, cx));
         plays && motion(cx) && self.line.read(cx).each() > GLIDES
     }
 

@@ -1297,6 +1297,7 @@ name = "bhippi-video-ui"
 version = "0.1.44"
 dependencies = [
  "async-channel 2.5.0",
+ "bhippi-editor",
  "bhippi-film",
  "bhippi-frames",
  "bhippi-hands",

@@ -53,6 +53,11 @@ impl Desk {
             self.keys = true;
             return true;
         }
+        if self.text.read(cx).has_keys(window, cx) {
+            self.keys = true;
+            cx.notify();
+            return true;
+        }
         if !self.focus.is_focused(window) {
             return false;
         }
@@ -135,6 +140,10 @@ impl Desk {
             }
             "d" => self.draw(true, cx),
             "h" => self.switch_low(cx),
+            "t" => {
+                let on = !self.text.read(cx).is_open();
+                self.show_text(on, window, cx);
+            }
             "enter" => self.ask_settings(cx),
             "u" => {
                 self.low.need();
@@ -166,6 +175,6 @@ impl Desk {
 
 /// Keys that do something here, once.
 fn is_ours(key: &str) -> bool {
-    let one = key.len() == 1 && "jklsqwvcbyiomndhurzf?/".contains(key);
+    let one = key.len() == 1 && "jklsqwvcbyiomndhurztf?/".contains(key);
     one || matches!(key, "space" | "delete" | "backspace" | "enter" | "f2")
 }

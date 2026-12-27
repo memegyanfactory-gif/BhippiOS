@@ -7,9 +7,12 @@ use bhippi_ui::theme::{
     ICON, ICON_SM, RADIUS_SM, SPACE_MD, SPACE_SM, TEXT_HEADING, TEXT_META, Theme,
 };
 use bhippi_video::Who;
-use gpui::{AnyElement, App, Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px,
+};
 
 use super::{Desk, DeskEvent, LATE};
+use crate::cut::FileTrouble;
 use crate::parts::{dim, pill, tip, tool};
 
 impl Desk {
@@ -81,8 +84,19 @@ impl Desk {
             .into_any_element()
     }
 
+    /// Does what helps with its file.
+    fn help_file(&mut self, trouble: &FileTrouble, window: &mut Window, cx: &mut Context<Self>) {
+        match trouble {
+            FileTrouble::Mistake(_) => {
+                self.show_text(true, window, cx);
+                self.text.update(cx, |text, cx| text.show_wrong(window, cx));
+            }
+            _ => self.cut.update(cx, |cut, cx| cut.write_again(cx)),
+        }
+    }
+
     /// Saved, being saved, or why not. While copies are made: how far.
-    fn how_it_is(&self, theme: &Theme, cx: &App) -> AnyElement {
+    fn how_it_is(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let cut = self.cut.read(cx);
         let said = |glyph: Option<(Icon, gpui::Rgba)>, text: String, ink| {
             div()
@@ -95,11 +109,17 @@ impl Desk {
                 .children(glyph.map(|(g, ink)| icon(g).size(px(ICON_SM)).text_color(ink)))
                 .child(div().min_w_0().ellipsis().child(text))
         };
-        if let Some(why) = cut.trouble() {
-            let short = if cut.is_saved() { "Look at its file" } else { "Not saved" };
-            return said(Some((Icon::AlertTriangle, theme.warn)), short.into(), theme.warn)
-                .id("video-not-saved")
-                .tooltip(tooltip(why))
+        if let Some(trouble) = cut.trouble() {
+            let (short, long, hover) = (trouble.short().into(), trouble.long(), theme.bg_hover);
+            return said(Some((Icon::AlertTriangle, theme.warn)), short, theme.warn)
+                .id("video-file-trouble")
+                .h(px(26.))
+                .px(px(SPACE_SM))
+                .rounded(px(RADIUS_SM))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tooltip(tooltip(long))
+                .on_click(cx.listener(move |this, _, w, cx| this.help_file(&trouble, w, cx)))
                 .into_any_element();
         }
         if let Some((part, films)) = cut.copying() {

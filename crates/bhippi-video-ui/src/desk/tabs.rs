@@ -280,6 +280,7 @@ impl Desk {
         self.tabs.reveal = to.clone();
         self.line.update(cx, |line, cx| line.show(to.clone(), used, seen, cx));
         self.library.update(cx, |l, cx| l.switched(cx));
+        self.text.update(cx, |t, cx| t.switched(cx));
         self.look_into(to, at, cx);
         self.line.update(cx, |line, cx| line.reveal(cx));
         cx.notify();

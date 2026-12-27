@@ -12,6 +12,7 @@
 //! - [`low`], [`short`]: how high the timeline is, and what is there when it
 //!   is away;
 //! - [`tabs`]: the comps that are open;
+//! - [`text`]: the video as text, in the place of the timeline;
 //! - [`past`]: every step that was done, and back to any of them;
 //! - [`keys`]: what the keys do.
 
@@ -28,6 +29,7 @@ pub(crate) mod shapes;
 mod short;
 mod sides;
 mod tabs;
+mod text;
 mod tools;
 mod touch;
 
@@ -58,6 +60,7 @@ use crate::line::{Line, LineEvent, timeline};
 use crate::parts::{Slide, pulling};
 use crate::room::in_room;
 use crate::settings::{Settings, SettingsEvent};
+use crate::text::{Text, TextEvent};
 use crate::thing::Thing;
 use low::Low;
 use play::Player;
@@ -111,6 +114,7 @@ pub struct Desk {
     line: Entity<Line>,
     library: Entity<Library>,
     settings: Entity<Settings>,
+    text: Entity<Text>,
     sides: sides::Sides,
     player: Player,
     focus: FocusHandle,
@@ -154,7 +158,8 @@ pub struct Desk {
     any_shape: Option<Entity<TextInput>>,
     wrong_shape: bool,
 
-    over_loud: bool,
+    /// The mouse is on the button for the sound, or on the line over it.
+    over_loud: [bool; 2],
     loud: Slide,
     zoom: Slide,
     short: short::Short,
@@ -168,7 +173,7 @@ pub struct Desk {
     /// In full screen the bar has gone, because the mouse rests.
     rests: bool,
 
-    _watch: [Subscription; 4],
+    _watch: [Subscription; 5],
 }
 
 impl EventEmitter<DeskEvent> for Desk {}
@@ -184,7 +189,9 @@ impl Desk {
         let line = cx.new(|cx| Line::new(cut.clone(), cx));
         let library = cx.new(|cx| Library::new(cut.clone(), line.clone(), cx));
         let settings = cx.new(|cx| Settings::new(cut.clone(), line.clone(), cx));
+        let text = cx.new(|cx| Text::new(cut.clone(), line.clone(), cx));
         let watch = [
+            cx.subscribe(&text, |this, _, e: &TextEvent, cx| this.text_says(e, cx)),
             cx.subscribe(&library, |this, _, e: &LibraryEvent, cx| this.library_says(e, cx)),
             cx.subscribe(&settings, |this, _, e: &SettingsEvent, cx| this.settings_say(e, cx)),
             cx.subscribe(&cut, |this, _, e: &CutEvent, cx| this.cut_says(e, cx)),
@@ -211,6 +218,7 @@ impl Desk {
             line,
             library,
             settings,
+            text,
             sides: Default::default(),
             player: Player::default(),
             falls: Default::default(),
@@ -236,7 +244,7 @@ impl Desk {
             typed: None,
             any_shape: None,
             wrong_shape: false,
-            over_loud: false,
+            over_loud: [false; 2],
             loud: Slide::default(),
             zoom: Slide::default(),
             short: short::Short::default(),
@@ -275,6 +283,7 @@ impl Desk {
         self.keys = false;
         self.library.update(cx, |l, cx| l.written(cx));
         self.settings.update(cx, |s, cx| s.let_go(cx));
+        self.text.update(cx, |t, cx| t.let_go(cx));
     }
 
     /// How high the timeline was made by hand, and whether it was shown or
@@ -295,6 +304,7 @@ impl Desk {
             "shelf" => Some(self.library.read(cx).is_whole(cx) && !self.sides.move_now()),
             "settings" => Some(self.settings.read(cx).is_whole(cx) && !self.sides.move_now()),
             "draws" => Some(self.draws()),
+            "text" => Some(self.text.read(cx).is_whole(cx)),
             "plays" => Some(self.player.plays),
             "stands" => Some(!self.player.plays),
             _ => None,
@@ -309,7 +319,7 @@ impl Desk {
         let history = self.cut.read(cx).history();
         let step = history.and_then(|h| h.path().next()).map_or("", |s| &s.label);
         format!(
-            "at {} of {} in {comp}, plays {}, speed {}, {clips} clips, {} chosen, {} notes, late {}, draws {}, last \"{step}\"",
+            "at {} of {} in {comp}, plays {}, speed {}, {clips} clips, {} chosen, {} notes, late {}, draws {}, text {}, last \"{step}\"",
             line.needle(),
             line.end(),
             self.player.plays,
@@ -318,6 +328,7 @@ impl Desk {
             line.place().notes.len(),
             self.player.late,
             self.notes.state(),
+            self.text.read(cx).state(cx),
         )
     }
 
@@ -548,7 +559,9 @@ impl Desk {
                     if this.full && this.stirred.elapsed() < STILL {
                         return false;
                     }
-                    let busy = this.over_loud || this.open.is_some() || this.short.is_held();
+                    let busy = this.over_loud.contains(&true)
+                        || this.open.is_some()
+                        || this.short.is_held();
                     this.rests = this.full && this.player.plays && !busy;
                     if this.rests || !this.full {
                         this.stirring = None;
@@ -565,13 +578,21 @@ impl Desk {
 
     /// Something from the shelves is pulled down, where the timeline would be
     /// if it were not hidden.
-    fn pulls_down(&mut self, e: &DragMoveEvent<Thing>, _: &mut Window, cx: &mut Context<Self>) {
+    fn pulls_down(
+        &mut self,
+        e: &DragMoveEvent<Thing>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let pane = self.at.get();
         let low = pane.contains(&e.event.position)
             && e.event.position.y > pane.top() + pane.size.height * 0.6;
         if low && !self.low.is_shown() {
             self.low.need();
             cx.notify();
+        }
+        if low {
+            self.show_text(false, window, cx);
         }
     }
 
@@ -648,6 +669,11 @@ impl Desk {
             // What is kept of its painting is as faint as it was then.
             self.line.update(cx, |_, cx| cx.notify());
         }
+        let all = if self.text.read(cx).is_open() {
+            self.text.clone().into_any_element()
+        } else {
+            timeline(&self.line).into_any_element()
+        };
         div().w_full().h(px(high)).flex().flex_col().children(tabs).child(tools).child(
             div()
                 .relative()
@@ -655,7 +681,7 @@ impl Desk {
                 .min_h_0()
                 .top(px(off))
                 .when(seen < 1., |d| d.opacity(seen))
-                .child(timeline(&self.line)),
+                .child(all),
         )
     }
 
@@ -736,7 +762,8 @@ impl Render for Desk {
         if self.open != Some(Open::Past) {
             self.past = None;
         }
-        let glides = self.follow(cx) && self.low.is_shown() && !self.full;
+        let shown = self.low.is_shown() && !self.full && !self.text.read(cx).is_open();
+        let glides = self.follow(cx) && shown;
         if glides || self.player.sounds() {
             window.request_animation_frame();
         }
