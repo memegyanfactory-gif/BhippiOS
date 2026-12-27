@@ -737,8 +737,8 @@ fn comps_from_commands() {
     // Never inside itself.
     let e = no(&v, "clip_add in=Opening source=Opening");
     assert_eq!(e.code, "inside_itself");
-    let w = go(&v, "comp_remove Opening").video;
-    assert_eq!(seen(&w), "titles:hello@135+60");
+    let d = go(&v, "comp_remove Opening");
+    assert_eq!((seen(&d.video), d.said[0].gone.len()), ("titles:hello@135+60".into(), 1));
 }
 
 #[test]
@@ -833,8 +833,10 @@ fn layers_by_command() {
     assert_eq!(no(&w, "track_move music above=picture").code, "does_not_fit");
     assert_eq!(no(&w, "track_move titles below=voice").code, "does_not_fit");
     assert_eq!(no(&w, "track_move picture above=titles").code, "does_not_fit");
-    let w = go(&w, "track_remove titles").video;
-    assert!(w.clip("hello").is_none());
+    let d = go(&w, "track_remove titles");
+    // What went with it is named, so that it can be shown.
+    assert_eq!((&*d.said[0].gone, &*d.label), (&["hello".into()][..], "Layer removed: HELLO"));
+    assert!(d.video.clip("hello").is_none());
     let w = go(&v, "sound_duck by=9").video;
     assert_eq!(w.main.track(TrackId::first(Kind::Music)).unwrap().head.duck, Some(-9.0));
     let w = go(&w, "sound_duck by=0").video;
@@ -884,8 +886,10 @@ fn files_become_sources() {
     let l = go(&w, "clip_add source=lamp id=l").video;
     assert_eq!(clip(&l, "l").length, 120);
     assert_eq!(no(&w, "source_remove Dusk").code, "in_use");
-    let x = go(&w, "source_remove Dusk clips=true").video;
-    assert_eq!(x.main.of_kind(Kind::Picture).len(), 0);
+    let d = go(&w, "source_remove Dusk clips=true");
+    assert_eq!(d.video.main.of_kind(Kind::Picture).len(), 0);
+    let gone = &d.said[0].gone;
+    assert!(gone.len() == 2 && gone.iter().all(|id| d.video.clip(id).is_none()), "{gone:?}");
     let e = no(&w, "clip_add source=media/nothing.mp4");
     assert_eq!(e.code, "no_file");
     // A shorter file: its clips are put right.

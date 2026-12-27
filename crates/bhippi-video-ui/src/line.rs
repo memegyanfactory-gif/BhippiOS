@@ -4,6 +4,7 @@
 //!
 //! - [`span`], [`rows`]: which part of the time is seen, where the layers are;
 //! - [`cards`], [`paint`], [`mini`], [`heads`]: what they look like;
+//! - [`fall`]: what is deleted falls to dust;
 //! - [`under`], [`hold`], [`hands`]: what the mouse means;
 //! - [`acts`], [`menus`]: what keys and menus do;
 //! - [`needle`]: where it plays, over everything and painted by itself.
@@ -11,6 +12,7 @@
 pub mod acts;
 pub mod brush;
 pub mod cards;
+mod fall;
 pub mod hands;
 mod heads;
 pub mod hold;
@@ -42,10 +44,11 @@ use gpui::{
 
 use crate::cut::{Cut, CutEvent, Hands, made_of};
 use crate::room::in_room;
-use crate::strip;
 use crate::thing::Thing;
+use crate::{dust, strip};
 use brush::Brush;
-use cards::{Board, Film, GLIDES, Glide, Inside, Memory, Picked};
+use cards::{Board, Film, GLIDES, Glide, Inside, Memory, Picked, is_off};
+use fall::{Fall, Lay};
 use hands::{Hand, Mini};
 use hold::Aim;
 use lanes::Lanes;
@@ -181,6 +184,9 @@ pub struct Line {
     note: Option<Id>,
     /// Clips that were copied, to be put somewhere else.
     copied: Vec<Id>,
+    /// The ones that were chosen when they were deleted: when they are back
+    /// they are chosen again.
+    fell: Vec<Id>,
 
     mouse: Option<[f32; 2]>,
     with: gpui::Modifiers,
@@ -199,6 +205,8 @@ pub struct Line {
 
     glides: HashMap<Id, Glide>,
     ghosts: Vec<Ghost>,
+    /// Those that were deleted.
+    falls: Vec<Fall>,
     /// The change that comes now was made by the hand: everything is where it
     /// belongs already.
     still: bool,
@@ -214,9 +222,11 @@ impl Line {
         let watch = cx.subscribe(&cut, |this, cut, e: &CutEvent, cx| match e {
             CutEvent::Open => {
                 this.films = this.look_at_films(cx);
-                this.changed(cut.read(cx).video().clone(), cx);
+                this.changed(cut.read(cx).video().clone(), &[], cx);
             }
-            CutEvent::Changed { .. } => this.changed(cut.read(cx).video().clone(), cx),
+            CutEvent::Changed { gone, .. } => {
+                this.changed(cut.read(cx).video().clone(), gone, cx);
+            }
             CutEvent::Footage(id) => {
                 let film = this.film(id, cx);
                 this.films.insert(id.clone(), film);
@@ -263,6 +273,7 @@ impl Line {
             ends: [None; 2],
             note: None,
             copied: Vec::new(),
+            fell: Vec::new(),
             mouse: None,
             with: gpui::Modifiers::default(),
             hover: Under::default(),
@@ -275,13 +286,14 @@ impl Line {
             menu: None,
             glides: HashMap::new(),
             ghosts: Vec::new(),
+            falls: Vec::new(),
             still: true,
             stepping: false,
             last: None,
             _watch: watch,
         };
         this.films = this.look_at_films(cx);
-        this.changed(video, cx);
+        this.changed(video, &[], cx);
         this
     }
 
@@ -306,8 +318,15 @@ impl Line {
         (self.end() - 1).max(0)
     }
 
-    /// Something else is there now: clips glide to where they are.
-    fn changed(&mut self, video: Arc<Video>, cx: &mut Context<Self>) {
+    /// Takes over how the video is by now, before it is told so.
+    pub(crate) fn catch_up(&mut self, cx: &mut Context<Self>) {
+        let video = self.cut.read(cx).video().clone();
+        self.changed(video, &[], cx);
+    }
+
+    /// Something else is there now: clips glide to where they are, and those
+    /// that were deleted fall to dust.
+    fn changed(&mut self, video: Arc<Video>, fallen: &[Arc<Clip>], cx: &mut Context<Self>) {
         if Arc::ptr_eq(&self.video, &video) {
             return;
         }
@@ -327,7 +346,7 @@ impl Line {
         self.comps = self.look_at_comps();
         if !still && motion(cx) {
             let was = old.place(self.comp.as_deref()).cloned().unwrap_or_default();
-            self.glide_from(&was);
+            self.glide_from(&was, fallen);
         }
         self.keep_picked(cx);
         // What is held may look different by now, or be gone.
@@ -340,7 +359,7 @@ impl Line {
     }
 
     /// Compares where clips were with where they are.
-    fn glide_from(&mut self, was: &Place) {
+    fn glide_from(&mut self, was: &Place, fallen: &[Arc<Clip>]) {
         let now = Instant::now();
         let span = self.sight.now;
         let seen = |c: &Clip| {
@@ -376,11 +395,27 @@ impl Line {
                 glides.push((c.id.clone(), Glide { since: now, from }));
             }
         }
+        // One that is back does not fall any more.
+        self.falls.retain(|f| !there.contains(&f.clip.id));
+        let fallen: HashSet<&Id> = fallen.iter().map(|c| &c.id).collect();
         let gone = old.iter().filter(|(id, (_, c))| !there.contains(*id) && seen(c));
+        let (falls, gone): (Vec<_>, Vec<_>) = gone.partition(|(id, _)| fallen.contains(*id));
         let gone: Vec<Ghost> = gone
+            .into_iter()
             .map(|(_, (t, c))| Ghost { clip: (*c).clone(), track: *t, since: now })
             .take(MANY)
             .collect();
+        let solo = was.tracks.iter().any(|t| t.head.solo);
+        let lay = |t: &usize, c: &Arc<Clip>| {
+            let track = &was.tracks[*t];
+            let (y, h) = *slots.get(&track.id)?;
+            let (from, to) = (span.x(c.at as f64) as f32, span.x(c.end() as f64) as f32);
+            let off = is_off(&track.head, track.id.kind, solo);
+            let kind = track.id.kind;
+            Some(Lay { clip: c.clone(), kind, y, h, across: [from, to - from], off })
+        };
+        let falls: Vec<Lay> = falls.into_iter().filter_map(|(_, (t, c))| lay(t, c)).collect();
+        self.falls.extend(fall::falls(falls, self.sight.wide() as f32, now));
         if glides.len() <= MANY {
             self.glides.extend(glides);
         }
@@ -451,6 +486,9 @@ impl Line {
                 place.into_iter().flat_map(Place::clips).map(|(_, c)| &c.id).collect();
             self.picked.clips.retain(|id| there.contains(id));
             self.lead = self.lead.take().filter(|l| there.contains(l));
+        } else if self.is_back(place) {
+            self.picked.clips = std::mem::take(&mut self.fell).into_iter().collect();
+            self.lead = self.lead.take().or_else(|| self.picked.clips.iter().next().cloned());
         } else {
             self.lead = None;
         }
@@ -461,6 +499,16 @@ impl Line {
         if before != (self.picked.clone(), self.lead.clone()) {
             cx.emit(LineEvent::Picked);
         }
+    }
+
+    /// What was chosen when it was deleted is there again.
+    fn is_back(&self, place: Option<&Place>) -> bool {
+        if self.fell.is_empty() {
+            return false;
+        }
+        let there: HashSet<&Id> =
+            place.into_iter().flat_map(Place::clips).map(|(_, c)| &c.id).collect();
+        self.fell.iter().all(|id| there.contains(id))
     }
 
     /// The rows of keyframes belong to the clip that was chosen last.
@@ -585,6 +633,7 @@ impl Line {
             self.rows = Rows::default();
             self.glides.clear();
             self.ghosts.clear();
+            self.falls.clear();
             self.ready.clear();
             self.hover = Under::default();
             self.note = None;
@@ -726,6 +775,7 @@ impl Line {
             || self.rise.is_some()
             || !self.glides.is_empty()
             || !self.ghosts.is_empty()
+            || !self.falls.is_empty()
             || self.over_edge() != [0.0; 2]
     }
 
@@ -786,6 +836,7 @@ impl Line {
         }
         self.glides.retain(|_, g| now.duration_since(g.since).as_secs_f32() < GLIDES);
         self.ghosts.retain(|g| now.duration_since(g.since).as_secs_f32() < FADES);
+        self.falls.retain(|f| now.duration_since(f.since).as_secs_f32() < dust::LASTS);
         cx.notify();
     }
 
@@ -885,6 +936,7 @@ impl Line {
                         .justify_center()
                         .text_size(px(13.))
                         .text_color(theme.text_faint)
+                        .opacity(self.falls.last().map_or(1.0, |f| dust::after(f.since)))
                         .child("Drop a clip here, or ask for a first cut"),
                 )
             })
@@ -917,6 +969,7 @@ impl Line {
         let own = Lanes::of(place, self.lanes.as_ref().map_or("", |l| &l.clip));
         let lanes = self.lanes.as_ref().and(own.as_ref());
         let scene = Scene { place, rows: &self.rows, span: self.sight.now, lanes };
+        let fallen: Vec<Arc<Clip>> = self.falls.iter().map(|f| f.clip.clone()).collect();
         let none = Under::Nothing;
         let hover = if self.hand.is_busy() { &none } else { &self.hover };
         let mut board = Board {
@@ -948,6 +1001,7 @@ impl Line {
             board.clips(b, lift.as_ref().filter(|_| !copies).map(|l| &*l.ids));
             board.reaches(b);
             board.transitions(b, hover);
+            board.falls(b, &fallen, &mut self.falls);
             if let Some(lift) = &lift {
                 board.lift(b, lift);
             }

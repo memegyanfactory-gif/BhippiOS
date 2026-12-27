@@ -32,7 +32,7 @@ const MORPHS: f32 = 0.36;
 
 /// Which part of an image fills a frame of this shape without being pulled
 /// out of shape.
-fn covering(image: Size<DevicePixels>, frame: Size<Pixels>) -> Bounds<DevicePixels> {
+pub(super) fn covering(image: Size<DevicePixels>, frame: Size<Pixels>) -> Bounds<DevicePixels> {
     let [w, h] = [image.width.0, image.height.0].map(|n| n.max(1) as f32);
     let shape = f32::from(frame.width) / f32::from(frame.height).max(1.);
     let (own, all) =
@@ -88,13 +88,20 @@ impl Desk {
                     .into_any_element()
             });
             let empty = empty_view(EmptyVisual::Icon(Icon::Film), title, text, open, theme);
-            return ground.child(empty).children(self.pill(theme)).into_any_element();
+            let falls = self.falling(Some(self.frame.get()), window);
+            let empty = div().size_full().opacity(self.falls.after()).child(empty);
+            return ground
+                .child(empty)
+                .children(falls)
+                .children(self.pill(theme))
+                .into_any_element();
         }
         let over = if self.full { 0. } else { OVER };
         let [fw, fh] = self.frame_now([inner[1], h - over], window, cx);
         let [left, top] = [inner[0] + (inner[1] - fw) / 2., (h - fh) / 2.];
         let wide = inner[0] + inner[1] + inner[0].min(24.);
         let touch = open.then(|| self.touch_layer([left, top, fw, fh], [wide, h], cx));
+        let falls = self.falling(None, window);
         let frame = open.then(|| {
             div()
                 .absolute()
@@ -112,6 +119,7 @@ impl Desk {
                     }])
                 })
                 .child(self.picture(theme, cx).size_full())
+                .children(falls)
                 .when(self.guides, |d| d.children(guides(fw / fh)))
         });
         let speed = self.speed();

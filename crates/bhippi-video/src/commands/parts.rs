@@ -10,7 +10,7 @@ use crate::args::Args;
 use crate::comps;
 use crate::doc::{
     Clip, Comp, Facts, Id, Kind, Marker, Note, Origin, Place, Source, Track, TrackId, Transition,
-    What,
+    Video, What,
 };
 use crate::edit::slug;
 use crate::find::Layer;
@@ -334,12 +334,7 @@ pub fn source_relink(w: &mut Work<'_>, a: &Args) -> Out {
 
 pub fn source_remove(w: &mut Work<'_>, a: &Args) -> Out {
     let id = source_named(w, a)?;
-    let which: HashSet<Id> =
-        w.v.places()
-            .flat_map(|(_, p)| p.clips())
-            .filter(|(_, c)| c.source() == Some(&id))
-            .map(|(_, c)| Arc::clone(&c.id))
-            .collect();
+    let which = all_of(&w.v, |c| c.source() == Some(&id));
     if !which.is_empty() && !a.switch("clips")?.unwrap_or(false) {
         return Err(a.wrong(
             "in_use",
@@ -348,14 +343,12 @@ pub fn source_remove(w: &mut Work<'_>, a: &Args) -> Out {
             "clips=true removes them too",
         ));
     }
-    let mut gone = 0;
-    let mut out = |p: &mut Place| {
+    let gone = which.clone();
+    let which: HashSet<Id> = which.into_iter().collect();
+    let out = |p: &mut Place| {
         for t in &mut p.tracks {
             if t.clips.iter().any(|c| which.contains(&c.id)) {
-                let t = Arc::make_mut(t);
-                let n = t.clips.len();
-                t.clips.retain(|c| !which.contains(&c.id));
-                gone += n - t.clips.len();
+                Arc::make_mut(t).clips.retain(|c| !which.contains(&c.id));
             }
         }
     };
@@ -368,8 +361,19 @@ pub fn source_remove(w: &mut Work<'_>, a: &Args) -> Out {
         }
     }
     w.v.sources.retain(|s| s.id != id);
-    let with = if gone > 0 { format!(" and {gone} clips") } else { String::new() };
-    Told::say(1, format!("Removed the source {id}{with}; the file itself is untouched"))
+    let with = match gone.len() {
+        0 => String::new(),
+        1 => " and one clip".into(),
+        n => format!(" and {n} clips"),
+    };
+    let text = format!("Removed the source {id}{with}; the file itself is untouched");
+    Ok(Told { count: 1, gone, text: Some(text), ..Told::default() })
+}
+
+/// Every clip of the video that is like this, wherever it is.
+fn all_of(v: &Video, like: impl Fn(&Clip) -> bool) -> Vec<Id> {
+    let all = v.places().flat_map(|(_, p)| p.clips()).map(|(_, c)| c);
+    all.filter(|c| like(c)).map(|c| Arc::clone(&c.id)).collect()
 }
 
 // ----- layers -----
@@ -628,8 +632,8 @@ pub fn track_remove(w: &mut Work<'_>, a: &Args) -> Out {
             "track_set track=… locked=false",
         ));
     }
-    let clips: usize =
-        w.place().tracks.iter().filter(|t| which.contains(&t.id)).map(|t| t.clips.len()).sum();
+    let there = w.place().tracks.iter().filter(|t| which.contains(&t.id));
+    let gone: Vec<Id> = there.flat_map(|t| &t.clips).map(|c| Arc::clone(&c.id)).collect();
     let text = match &which[..] {
         [one] => format!("Removed \"{one}\""),
         l => format!("Removed {} layers", l.len()),
@@ -639,12 +643,12 @@ pub fn track_remove(w: &mut Work<'_>, a: &Args) -> Out {
     for id in &which {
         w.place_mut().drop_track(*id);
     }
-    let with = match clips {
+    let with = match gone.len() {
         0 => String::new(),
         1 => " with one clip".into(),
         n => format!(" with {n} clips"),
     };
-    Told::say(which.len(), text + &with)
+    Ok(Told { count: which.len(), gone, text: Some(text + &with), ..Told::default() })
 }
 
 pub fn sound_duck(w: &mut Work<'_>, a: &Args) -> Out {
@@ -1034,13 +1038,15 @@ pub fn comp_rename(w: &mut Work<'_>, a: &Args) -> Out {
 pub fn comp_remove(w: &mut Work<'_>, a: &Args) -> Out {
     let id = comp_named(w, a, "name")?;
     let name = w.v.comp(&id).map_or_else(String::new, |c| c.name.clone());
+    let gone = all_of(&w.v, |c| c.comp() == Some(&id));
     let n = comps::remove(&mut w.v, &id);
     let with = match n {
         0 => String::new(),
         1 => " and the clip that showed it".into(),
         n => format!(" and {n} clips that showed it"),
     };
-    Told::say(n.max(1), format!("Removed the comp \"{name}\"{with}"))
+    let text = format!("Removed the comp \"{name}\"{with}");
+    Ok(Told { count: n.max(1), gone, text: Some(text), ..Told::default() })
 }
 
 pub fn comp_open(w: &mut Work<'_>, a: &Args) -> Out {

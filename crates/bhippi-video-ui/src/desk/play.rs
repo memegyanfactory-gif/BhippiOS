@@ -42,6 +42,8 @@ pub(super) struct Player {
     pub painted: Option<Arc<RenderImage>>,
     /// Parts of it can be seen through.
     pub clear: bool,
+    /// It was made from the films themselves, not from their copies.
+    pub sharp: bool,
     /// Pictures that are not painted any more; let go of when it draws next.
     pub old: Vec<Arc<RenderImage>>,
     /// When it was painted last.
@@ -78,6 +80,7 @@ impl Default for Player {
             resting: None,
             painted: None,
             clear: false,
+            sharp: false,
             old: Vec::new(),
             seen: Rc::new(Cell::new(now)),
             plays: false,
@@ -285,10 +288,8 @@ impl Desk {
                 | Say::Behind => {}
             }
         }
-        if let Some(p) = news.picture {
-            let own = &mut self.player;
-            (own.late, own.clear) = (p.shown.late, p.shown.clear);
-            own.old.extend(own.painted.replace(p.image));
+        if let Some(new) = news.picture {
+            self.painted(new);
             told = true;
         }
         self.follow(cx);
@@ -380,6 +381,7 @@ impl Desk {
     /// To this picture. `drag`: more of these are coming.
     pub fn go_to(&mut self, at: i64, drag: bool, cx: &mut Context<Self>) {
         let at = at.clamp(0, self.line.read(cx).last_moment());
+        self.cut_off = None;
         let rate = self.rate(cx);
         let p = &mut self.player;
         (p.drags, p.placed, p.mark) = (drag, true, (at as f64, Instant::now()));
@@ -391,6 +393,7 @@ impl Desk {
 
     /// Shows another place of the video: a comp, or the main timeline.
     pub(super) fn look_into(&mut self, comp: Option<Id>, at: i64, cx: &mut Context<Self>) {
+        self.cut_off = None;
         let rate = self.rate(cx);
         let p = &mut self.player;
         (p.drags, p.placed, p.mark) = (false, true, (at as f64, Instant::now()));

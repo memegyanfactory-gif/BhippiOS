@@ -17,7 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bhippi_film::work::{Job, State};
 use bhippi_video::doc::{Facts, Origin};
 use bhippi_video::store::Look;
-use bhippi_video::{CommandError, Done, History, Id, Moved, StepId, Store, Video, Who, World};
+use bhippi_video::{
+    Clip, CommandError, Done, History, Id, Moved, StepId, Store, Video, Who, World,
+};
 use gpui::{
     App, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity, prelude::*,
 };
@@ -33,12 +35,26 @@ const LOOKS: Duration = Duration::from_millis(1_200);
 pub enum CutEvent {
     /// It is open, or cannot be opened.
     Open,
-    /// It looks different now: who did it, and to which clips.
-    Changed { who: Arc<str>, clips: Vec<Id> },
+    /// It looks different now: who did it, and to which clips. `gone`: those
+    /// that were deleted, not only taken back or put somewhere else.
+    Changed { who: Arc<str>, clips: Vec<Id>, gone: Vec<Arc<Clip>> },
     /// There is more to see of this source, or its copy is further.
     Footage(Id),
     /// It was saved, or could not be; the text of its file has a mistake.
     Said,
+}
+
+/// The clips somebody deleted with these commands, as they were. What a trim
+/// or another clip took away is not among them.
+pub(crate) fn deleted(done: &Done, was: &Video) -> Vec<Arc<Clip>> {
+    const DELETE: [&str; 4] = ["clip_remove", "track_remove", "comp_remove", "source_remove"];
+    let said = done.said.iter().filter(|s| DELETE.contains(&s.command));
+    let gone: HashSet<&Id> = said.flat_map(|s| &s.gone).collect();
+    if gone.is_empty() {
+        return Vec::new();
+    }
+    let all = was.places().flat_map(|(_, p)| p.clips());
+    all.map(|(_, c)| c).filter(|c| gone.contains(&c.id)).cloned().collect()
 }
 
 /// What commands have to know about the one who gives them.
@@ -343,7 +359,7 @@ impl Cut {
         let done = done?;
         if !Arc::ptr_eq(&was, self.video()) {
             let clips = done.said.iter().flat_map(|s| s.clips.iter().cloned()).collect();
-            self.changed(who, clips, cx);
+            self.changed(who, clips, deleted(&done, &was), cx);
         }
         Ok(done)
     }
@@ -408,7 +424,7 @@ impl Cut {
         let moved = go(store.history_mut())?;
         if let Some(moved) = &moved {
             let clips = moved.clips.clone();
-            self.changed(who, clips, cx);
+            self.changed(who, clips, Vec::new(), cx);
         }
         Ok(moved)
     }
@@ -423,10 +439,10 @@ impl Cut {
         }
     }
 
-    fn changed(&mut self, who: &Who, clips: Vec<Id>, cx: &mut Context<Self>) {
+    fn changed(&mut self, who: &Who, clips: Vec<Id>, gone: Vec<Arc<Clip>>, cx: &mut Context<Self>) {
         self.tend(cx);
         self.save_soon(cx);
-        cx.emit(CutEvent::Changed { who: who.key.clone(), clips });
+        cx.emit(CutEvent::Changed { who: who.key.clone(), clips, gone });
         cx.notify();
     }
 
@@ -468,7 +484,7 @@ impl Cut {
         match store.seen(seen, now()) {
             Look::Changed(moved) => {
                 self.gone = false;
-                self.changed(&Who::text(), moved.clips, cx);
+                self.changed(&Who::text(), moved.clips, Vec::new(), cx);
             }
             Look::Gone => self.gone = true,
             Look::Same => {
@@ -633,4 +649,54 @@ mod work_kind {
     use bhippi_film::work::Kind;
     pub const LOOK: Kind = Kind::Look;
     pub const COPY: Kind = Kind::Copy;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bhippi_video::{NoWorld, Rate};
+
+    /// A video after these commands, and what the last of them deleted.
+    fn after(all: &[&str]) -> (Arc<Video>, Vec<String>) {
+        let mut video = Arc::new(Video::new("t", [1920, 1080], Rate::USUAL));
+        let mut gone = Vec::new();
+        for text in all {
+            let done = bhippi_video::run(&video, &NoWorld, text).unwrap_or_else(|e| panic!("{e}"));
+            gone = deleted(&done, &video).iter().map(|c| c.id.to_string()).collect();
+            video = done.video;
+        }
+        gone.sort();
+        (video, gone)
+    }
+
+    #[test]
+    fn only_what_somebody_deletes_counts_as_deleted() {
+        let two =
+            ["title_add ONE id=one at=0 length=60f", "title_add TWO id=two at=60f length=60f"];
+        let gone = |last: &str| after(&[two[0], two[1], last]).1;
+        assert_eq!(gone("clip_remove one"), ["one"]);
+        assert_eq!(gone("clip_remove [one, two]"), ["one", "two"]);
+        assert_eq!(gone("track_remove titles"), ["one", "two"]);
+        // Another clip takes the place of it, or an end is pulled over it.
+        let (video, none) = after(&[two[0], two[1], "clip_move one to=60f over=true"]);
+        assert!(video.clip("two").is_none() && none.is_empty(), "{none:?}");
+        assert!(gone("clip_trim one length=30f").is_empty());
+        // It lives in a comp now.
+        let (video, none) = after(&[two[0], two[1], "comp_make name=Both clip=[one, two]"]);
+        assert!(video.comps.len() == 1 && none.is_empty(), "{none:?}");
+    }
+
+    #[test]
+    fn a_comp_is_made_of_all_that_is_in_it() {
+        let one = ["title_add ONE id=one at=0 length=60f", "comp_make name=Inner clip=one"];
+        let (video, _) = after(&one);
+        let (_, inner) = video.main.clips().find(|(_, c)| c.comp().is_some()).unwrap();
+        let outer = format!("comp_make name=Outer clip={}", inner.id);
+        let (video, _) = after(&[one[0], one[1], &outer]);
+        let named = |name: &str| video.comps.iter().find(|c| c.name == name).unwrap();
+        let (inner, outer) = (&named("Inner").id, &named("Outer").id);
+        assert_eq!(made_of(&video, outer), [vec![outer, inner], vec![]]);
+        assert_eq!(made_of(&video, inner), [vec![inner], vec![]]);
+        assert!(made_of(&video, "nobody").iter().all(|all| all.is_empty()));
+    }
 }

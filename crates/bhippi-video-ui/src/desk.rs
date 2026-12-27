@@ -4,6 +4,7 @@
 //! - [`play`]: the player behind the picture, and where it is;
 //! - [`picture`]: the picture with what lies over it;
 //! - [`touch`]: moving and sizing things right in it;
+//! - [`fall`]: what is deleted falls to dust in it;
 //! - [`bar`], [`tools`], [`head`]: the buttons;
 //! - [`sides`]: what is open beside the picture;
 //! - [`shapes`]: how wide and high the video is;
@@ -14,6 +15,7 @@
 //! - [`keys`]: what the keys do.
 
 mod bar;
+mod fall;
 mod head;
 mod keys;
 mod low;
@@ -119,6 +121,11 @@ pub struct Desk {
     morph: Option<([f32; 2], Instant)>,
     guides: bool,
     touch: Touch,
+    /// What was deleted a moment ago, while it falls apart.
+    falls: fall::Falls,
+    /// The video became too short for where the needle stood: there, and
+    /// where it stands since.
+    cut_off: Option<[i64; 2]>,
 
     low: Low,
     tabs: Tabs,
@@ -179,7 +186,7 @@ impl Desk {
         ];
         cx.on_release(|this, cx| {
             let images = this.player.old.drain(..).chain(this.player.painted.take());
-            images.for_each(|i| cx.drop_image(i, None));
+            images.chain(this.falls.clear()).for_each(|i| cx.drop_image(i, None));
             if let Some(window) = this.fills.take() {
                 let _ = window.update(cx, |_, window, _| window.toggle_fullscreen());
             }
@@ -200,6 +207,8 @@ impl Desk {
             settings,
             sides: Default::default(),
             player: Player::default(),
+            falls: Default::default(),
+            cut_off: None,
             focus: cx.focus_handle(),
             keys: false,
             frame: Rc::default(),
@@ -304,15 +313,17 @@ impl Desk {
     fn cut_says(&mut self, e: &CutEvent, cx: &mut Context<Self>) {
         match e {
             CutEvent::Open => {}
-            CutEvent::Changed { .. } => {
+            CutEvent::Changed { gone, .. } => {
                 let video = self.cut.read(cx).video().clone();
                 self.player.change(video);
+                self.deleted(gone, cx);
                 self.is_it_late(cx);
                 self.keep_tabs(cx);
                 // It may be shorter now.
-                let last = self.line.read(cx).last_moment();
-                if self.at(cx) > last {
+                let (at, last) = (self.at(cx), self.line.read(cx).last_moment());
+                if at > last {
                     self.go_to(last, false, cx);
+                    self.cut_off = Some([at, last]);
                 }
                 self.say_round(cx);
             }
@@ -420,9 +431,26 @@ impl Desk {
         });
         let word = if back { "Undone" } else { "Again" };
         match moved {
-            Ok(Some(Moved { label, .. })) => self.say(format!("{word}: {label}"), cx),
+            Ok(Some(Moved { label, .. })) => {
+                self.say(format!("{word}: {label}"), cx);
+                self.stand_again(cx);
+            }
             Ok(None) => {}
             Err(why) => self.say(why.message, cx),
+        }
+    }
+
+    /// What the needle stood in is there again: it goes back into it.
+    fn stand_again(&mut self, cx: &mut Context<Self>) {
+        let Some([was, put]) = self.cut_off else { return };
+        let comp = self.line.read(cx).comp().cloned();
+        let end = self.cut.read(cx).video().place(comp.as_deref()).map_or(0, |p| p.end());
+        if self.at(cx) == put && was < end {
+            // The timeline and the player have to know first that it is as
+            // long as it was.
+            self.line.update(cx, |line, cx| line.catch_up(cx));
+            self.player.change(self.cut.read(cx).video().clone());
+            self.go_to(was, false, cx);
         }
     }
 

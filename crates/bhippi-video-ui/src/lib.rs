@@ -20,6 +20,7 @@ mod comes;
 pub mod copies;
 pub mod cut;
 pub mod desk;
+mod dust;
 pub mod film_view;
 pub mod library;
 pub mod line;

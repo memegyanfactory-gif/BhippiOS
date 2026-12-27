@@ -13,6 +13,7 @@ use gpui::{Context, SharedString};
 use super::heads::Flag;
 use super::hold::{layer, name, names};
 use super::{Line, LineEvent};
+use crate::cut::deleted;
 
 /// Clips are named one by one up to so many; more of them are `selected`.
 const FEW: usize = 40;
@@ -28,7 +29,7 @@ impl Line {
             Ok(done) => {
                 // It is shown at once; that it has changed is heard later.
                 let video = self.cut.read(cx).video().clone();
-                self.changed(video, cx);
+                self.changed(video, &deleted(&done, &self.video), cx);
                 Some(done)
             }
             Err(why) => {
@@ -91,7 +92,10 @@ impl Line {
         match self.chosen() {
             Some(clips) => {
                 let close = if close { " close=true" } else { "" };
-                self.run(&format!("clip_remove clip={clips}{close}"), None, cx);
+                let ids = self.picked.clips.iter().cloned().collect();
+                if self.run(&format!("clip_remove clip={clips}{close}"), None, cx).is_some() {
+                    self.fell = ids;
+                }
             }
             None => self.say("Select something first", cx),
         }

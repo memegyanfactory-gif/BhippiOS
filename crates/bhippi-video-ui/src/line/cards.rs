@@ -12,8 +12,9 @@ use bhippi_film::draw::Grade;
 use bhippi_film::ticks::SECOND;
 use bhippi_ui::icons::Icon;
 use bhippi_video::seen::{Change, Eye};
-use bhippi_video::{Clip, Id, Kind, Num, Prop, Say, Video, What};
-use gpui::{BoxShadow, Corners, Rgba, SharedString, linear_color_stop, linear_gradient};
+use bhippi_video::{Clip, Id, Kind, Num, Prop, Say, Track, Video, What};
+use gpui::{BoxShadow, Corners, RenderImage, Rgba, SharedString};
+use gpui::{linear_color_stop, linear_gradient};
 use gpui::{pattern_slash, point, px, rgb, rgba};
 
 use super::brush::{Box4, Brush, Fits, Pen};
@@ -77,13 +78,13 @@ pub struct Glide {
 pub const GLIDES: f32 = 0.18;
 
 /// One clip where it is painted.
-struct Card<'a> {
-    c: &'a Clip,
-    kind: Kind,
-    b: Box4,
+pub(super) struct Card<'a> {
+    pub c: &'a Clip,
+    pub kind: Kind,
+    pub b: Box4,
     r: f32,
     /// How much of it is seen.
-    much: f32,
+    pub much: f32,
     locked: bool,
     /// Where its name begins and how much room it has.
     name: [f32; 2],
@@ -152,9 +153,9 @@ impl<'a> Board<'a> {
                 }
                 let t = &place.tracks[track];
                 let off = is_off(&t.head, t.id.kind, solo);
-                let there = Lane { track, y, h, off };
+                let there = Lane { kind: t.id.kind, locked: t.head.locked, y, h, off };
                 let some = t.between(first.floor() as i64, last.ceil() as i64 + 1);
-                self.lane(some, &there, without, &mut cards, &mut bars, b.wide());
+                self.lane(t, some, &there, without, &mut cards, &mut bars, b.wide());
             }
         }
         b.layer(|b| {
@@ -166,8 +167,10 @@ impl<'a> Board<'a> {
     }
 
     /// One layer: what is wide enough becomes a card, the rest are bars.
+    #[allow(clippy::too_many_arguments)]
     fn lane(
         &self,
+        t: &Track,
         clips: &'a [Arc<Clip>],
         lane: &Lane,
         without: Option<&HashSet<Id>>,
@@ -175,10 +178,8 @@ impl<'a> Board<'a> {
         bars: &mut Vec<Bar>,
         wide: f32,
     ) {
-        let t = &self.scene.place.tracks[lane.track];
-        let kind = t.id.kind;
         let slim = lane.h < BAR as f32;
-        let edge = self.shades.of(kind).edge;
+        let edge = self.shades.of(lane.kind).edge;
         let plain = part(edge, if lane.off { 0.25 } else { 0.72 });
         let (y, h) = if slim { (lane.y, lane.h) } else { (lane.y + 2.0, lane.h - 4.0) };
         let mut open: Option<[f32; 2]> = None;
@@ -224,7 +225,7 @@ impl<'a> Board<'a> {
 
     /// How far transitions reach into the clips beside them: at the start,
     /// at the end.
-    fn halves(&self, t: &bhippi_video::Track) -> HashMap<Id, [f32; 2]> {
+    fn halves(&self, t: &Track) -> HashMap<Id, [f32; 2]> {
         let mut out: HashMap<Id, [f32; 2]> = HashMap::new();
         for q in &t.transitions {
             let half = (self.scene.span.wide(q.length as f64).max(THIN) / 2.0) as f32;
@@ -234,9 +235,14 @@ impl<'a> Board<'a> {
         out
     }
 
-    fn card(&self, c: &'a Clip, lane: &Lane, [x, w]: [f32; 2], beside: [f32; 2]) -> Card<'a> {
-        let t = &self.scene.place.tracks[lane.track];
-        let kind = t.id.kind;
+    pub(super) fn card(
+        &self,
+        c: &'a Clip,
+        lane: &Lane,
+        [x, w]: [f32; 2],
+        beside: [f32; 2],
+    ) -> Card<'a> {
+        let kind = lane.kind;
         let mut b = [x, lane.y, w, lane.h];
         let mut much = if lane.off { 0.35 } else { 1.0 };
         if let Some(glide) = self.glides.get(&c.id) {
@@ -270,7 +276,7 @@ impl<'a> Board<'a> {
             b,
             r: (h * 0.28).min(w / 2.0).min(7.0),
             much,
-            locked: t.head.locked,
+            locked: lane.locked,
             name: [from, room],
             row: kind.is_sound() && h >= 23.0 && room > 30.0,
         }
@@ -281,7 +287,8 @@ impl<'a> Board<'a> {
         let mut cards = Vec::new();
         for (c, track, p) in all {
             let Some((y, h)) = self.scene.rows.slot(*track) else { continue };
-            let lane = Lane { track: *track, y, h, off: false };
+            let kind = self.scene.place.tracks[*track].id.kind;
+            let lane = Lane { kind, locked: false, y, h, off: false };
             let (from, to) = self.scene.across(c);
             let mut card = self.card(c, &lane, [from as f32, (to - from) as f32], [0.0; 2]);
             let [x, y, w, h] = card.b;
@@ -323,9 +330,9 @@ impl<'a> Board<'a> {
         let solo = self.scene.place.tracks.iter().any(|t| t.head.solo);
         let mut cards = Vec::new();
         for (c, track, y, h, by) in all {
-            let head = &self.scene.place.tracks[*track].head;
-            let off = is_off(head, self.scene.place.tracks[*track].id.kind, solo);
-            let lane = Lane { track: *track, y: *y, h: *h, off };
+            let t = &self.scene.place.tracks[*track];
+            let (kind, off) = (t.id.kind, is_off(&t.head, t.id.kind, solo));
+            let lane = Lane { kind, locked: t.head.locked, y: *y, h: *h, off };
             let (from, to) = self.scene.across(c);
             let by = self.scene.span.wide(*by) as f32;
             let mut card = self.card(c, &lane, [from as f32 + by, (to - from) as f32], [0.0; 2]);
@@ -351,7 +358,7 @@ impl<'a> Board<'a> {
 
     /// Layer by layer: grounds, pictures, what lies on them, names, what one
     /// can take hold of.
-    fn paint(&mut self, b: &mut Brush, cards: &[Card<'a>], lifted: bool) {
+    pub(super) fn paint(&mut self, b: &mut Brush, cards: &[Card<'a>], lifted: bool) {
         if cards.is_empty() {
             return;
         }
@@ -378,20 +385,31 @@ impl<'a> Board<'a> {
     // ------------------------------------------------------- its pictures
 
     fn pictures(&mut self, b: &mut Brush, card: &Card) {
-        if !card.kind.is_picture() {
-            return;
-        }
-        match &card.c.what {
-            What::Source(id) => self.film(b, card, id),
-            What::Comp(id) => self.comp(b, card, id),
-            _ => {}
+        let empty = part(self.shades.of(card.kind).edge, 0.10);
+        let there = self.shots(b, card, &mut |b, tile, image| match image {
+            Some(image) => tile.paint(b, card, image),
+            None => tile.empty(b, card, empty),
+        });
+        if !there {
+            // There is no picture yet, or never.
+            b.round(card.b, card.r, part(self.shades.of(card.kind).edge, 0.08));
         }
     }
 
-    fn film(&mut self, b: &mut Brush, card: &Card, id: &Id) {
+    /// Gives each of a clip's small pictures that can be seen to `put`, with
+    /// what there is of it by now. False: it should have some and has none.
+    pub(super) fn shots(&mut self, b: &mut Brush, card: &Card, put: Put) -> bool {
+        match &card.c.what {
+            What::Source(id) if card.kind.is_picture() => self.film(b, card, id, put),
+            What::Comp(id) if card.kind.is_picture() => self.comp(b, card, id, put),
+            _ => true,
+        }
+    }
+
+    fn film(&mut self, b: &mut Brush, card: &Card, id: &Id, put: Put) -> bool {
         let films = self.films;
-        let Some(film) = films.get(id) else { return };
-        let Some((strip, good)) = &film.strip else { return self.nothing(b, card) };
+        let Some(film) = films.get(id) else { return true };
+        let Some((strip, good)) = &film.strip else { return false };
         let per_second = self.video.rate.per_second();
         let of = Of::Film(id.clone(), u32::from(*good));
         let c = card.c;
@@ -422,16 +440,14 @@ impl<'a> Board<'a> {
                 let (look, of) = first.as_ref()?;
                 thumbs.close(of, look.shown(at) as u32)
             });
-            match image {
-                Some(image) => tile.paint(b, card, image),
-                None => tile.empty(b, card, part(self.shades.of(card.kind).edge, 0.10)),
-            }
+            put(b, tile, image);
         }
+        true
     }
 
-    fn comp(&mut self, b: &mut Brush, card: &Card, id: &Id) {
+    fn comp(&mut self, b: &mut Brush, card: &Card, id: &Id, put: Put) -> bool {
         let video = self.video;
-        let Some(comp) = video.comp(id) else { return self.nothing(b, card) };
+        let Some(comp) = video.comp(id) else { return false };
         let eye = self.memory.eye.get_or_insert_with(|| Arc::new(Eye::new(video.clone()))).clone();
         let films = self.films;
         let strips = self.memory.strips.get_or_insert_with(|| {
@@ -452,16 +468,10 @@ impl<'a> Board<'a> {
             let seen = || eye.seen(Some(id), f64::from(at), &()).mark();
             let mark = *self.memory.marks.entry((id.clone(), at)).or_insert_with(seen) ^ made;
             let how = || How::Comp { eye: eye.clone(), films: strips.clone() };
-            match self.memory.thumbs.get(&of, at, mark, high, how) {
-                Some(image) => tile.paint(b, card, image),
-                None => tile.empty(b, card, part(self.shades.of(card.kind).edge, 0.10)),
-            }
+            let image = self.memory.thumbs.get(&of, at, mark, high, how);
+            put(b, tile, image);
         }
-    }
-
-    /// There is no picture yet, or never.
-    fn nothing(&self, b: &mut Brush, card: &Card) {
-        b.round(card.b, card.r, part(self.shades.of(card.kind).edge, 0.08));
+        true
     }
 
     // --------------------------------------------------- what lies on them
@@ -585,11 +595,12 @@ impl<'a> Board<'a> {
 
     // -------------------------------------------------------------- names
 
-    fn names(&mut self, b: &mut Brush, card: &Card) {
-        let [x, y, w, h] = card.b;
+    /// What there is room for of its name, and where it stands.
+    pub(super) fn word(&mut self, b: &Brush, card: &Card) -> Option<Word> {
+        let [_, y, _, h] = card.b;
         let [lx, room] = card.name;
         if h < 12.0 || room <= 16.0 {
-            return;
+            return None;
         }
         let c = card.c;
         let video = self.video;
@@ -607,10 +618,10 @@ impl<'a> Board<'a> {
             _ => None,
         };
         let sign = sign.filter(|_| room > 46.0);
-        let beside = if sign.is_some() { 17.0 } else { 0.0 };
-        let (name, wide) = b.fit(&mut self.memory.fits, &name, pen, room - beside);
-        if name.is_empty() {
-            return;
+        let beside = if sign.is_some() { SIGN } else { 0.0 };
+        let (text, wide) = b.fit(&mut self.memory.fits, &name, pen, room - beside);
+        if text.is_empty() {
+            return None;
         }
         let ly = if picture && h > 26.0 {
             y + 11.0
@@ -622,18 +633,25 @@ impl<'a> Board<'a> {
         let plain = matches!(c.what, What::Layer | What::Code(_));
         let ink =
             if plain && !self.shades.dark { rgb(0x2b3036) } else { self.shades.of(card.kind).text };
+        Some(Word { text, pen, sign, at: [lx + beside, ly], wide, ink })
+    }
+
+    fn names(&mut self, b: &mut Brush, card: &Card) {
+        let Some(word) = self.word(b, card) else { return };
+        let Word { text, pen, sign, at: [lx, ly], wide, ink } = word;
         if let Some(sign) = sign {
-            let warn = film.is_some_and(|f| f.missing);
+            let warn = self.film_of(card).is_some_and(|f| f.missing);
             let ink = if warn { rgb(0xe0a458) } else { ink };
-            b.icon(sign, [lx, ly - 6.5], 13.0, ink);
+            b.icon(sign, [lx - SIGN, ly - 6.5], 13.0, ink);
         }
-        b.words(&name, pen, [lx + beside, ly], ink);
-        if !picture || h <= 26.0 || matches!(c.what, What::Layer) {
+        b.words(&text, pen, [lx, ly], ink);
+        let ([x, _, w, h], c) = (card.b, card.c);
+        if !card.kind.is_picture() || h <= 26.0 || matches!(c.what, What::Layer) {
             return;
         }
         // What else there is to know of it, as long as there is room.
         let right = x + w;
-        let mut at = lx + beside + wide + 8.0;
+        let mut at = lx + wide + 8.0;
         if let Some(inside) = c.comp().and_then(|k| self.comps.get(k)) {
             let text = SharedString::from(match inside.clips {
                 1 => "1 clip".to_string(),
@@ -735,13 +753,39 @@ impl<'a> Board<'a> {
     }
 }
 
-/// A layer where it is painted.
-struct Lane {
-    track: usize,
-    y: f32,
-    h: f32,
-    off: bool,
+/// The sign before a name takes so much room.
+const SIGN: f32 = 17.0;
+
+/// The name on a clip.
+pub(super) struct Word {
+    text: SharedString,
+    pen: Pen,
+    sign: Option<Icon>,
+    /// From where on it stands, and the middle of the line.
+    at: [f32; 2],
+    wide: f32,
+    pub ink: Rgba,
 }
+
+impl Word {
+    /// Its letters are around here.
+    pub fn holds(&self, x: f32, y: f32) -> bool {
+        let [from, mid] = self.at;
+        (from..from + self.wide).contains(&x) && (y - mid).abs() < 4.5
+    }
+}
+
+/// A layer where it is painted.
+pub(super) struct Lane {
+    pub kind: Kind,
+    pub locked: bool,
+    pub y: f32,
+    pub h: f32,
+    pub off: bool,
+}
+
+/// Where the small pictures of a clip go, one by one.
+type Put<'p> = &'p mut dyn FnMut(&mut Brush, Tile, Option<Arc<RenderImage>>);
 
 /// Nobody sees or hears it.
 pub fn is_off(head: &bhippi_video::doc::Head, kind: Kind, solo: bool) -> bool {
@@ -753,10 +797,10 @@ fn faint(b: &mut Brush, card: &Card, paint: impl FnOnce(&mut Brush)) {
 }
 
 /// One of the pictures side by side on a clip.
-struct Tile {
+pub(super) struct Tile {
     /// Where all of it would be, from the left, and how wide.
-    x: f32,
-    wide: f32,
+    pub x: f32,
+    pub wide: f32,
     /// The moment of the clip in its middle, and the one of its source.
     at: f64,
     source: f64,
@@ -828,17 +872,22 @@ impl Tile {
         Some(([from, y, to - from, h], corners))
     }
 
-    fn paint(&self, b: &mut Brush, card: &Card, image: Arc<gpui::RenderImage>) {
+    fn paint(&self, b: &mut Brush, card: &Card, image: Arc<RenderImage>) {
         let Some((place, corners)) = self.seen(card) else { return };
+        let some = self.part(card, &image, place);
+        b.picture(place, corners, image, some);
+    }
+
+    /// Which part of its picture is seen in this box, in its own pixels.
+    pub fn part(&self, card: &Card, image: &RenderImage, [x, y, w, h]: Box4) -> Box4 {
         let size = image.size(0);
         let [iw, ih] = [size.width.0 as f32, size.height.0 as f32];
-        let (own, tile) = (iw / ih, self.wide / place[3].max(1.0));
+        let (own, tile) = (iw / ih, self.wide / card.b[3].max(1.0));
         // As much of it as fits, from the middle.
         let [sw, sh] = if own > tile { [ih * tile, ih] } else { [iw, iw / tile] };
         let [sx, sy] = [(iw - sw) / 2.0, (ih - sh) / 2.0];
-        let k = sw / self.wide;
-        let some = [sx + (place[0] - self.x) * k, sy, place[2].min(self.wide) * k, sh];
-        b.picture(place, corners, image, some);
+        let (k, down) = (sw / self.wide, sh / card.b[3].max(1.0));
+        [sx + (x - self.x) * k, sy + (y - card.b[1]) * down, w.min(self.wide) * k, h * down]
     }
 
     fn empty(&self, b: &mut Brush, card: &Card, colour: gpui::Hsla) {
