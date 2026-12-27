@@ -7,6 +7,8 @@
 //! pictures a second, and then Windows' own encoder in the same three steps.
 
 #[cfg(windows)]
+mod card;
+#[cfg(windows)]
 mod mf;
 
 use std::collections::VecDeque;

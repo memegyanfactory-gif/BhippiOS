@@ -17,6 +17,7 @@ use windows::core::{Error, GUID, Interface, PWSTR, Result, implement};
 
 use super::super::nv12::Nv12;
 use super::super::stream::Codec;
+use super::card::Card;
 use super::{Care, Coder, Packet, SLOW, Way, Wish, whole};
 use crate::reader::begin;
 
@@ -62,17 +63,25 @@ fn found(codec: Codec, chip: bool) -> Vec<(String, IMFActivate)> {
     }
 }
 
-fn name(of: &IMFActivate) -> String {
+fn text(of: &IMFActivate, what: &GUID) -> Option<String> {
     // SAFETY: the text is freed after it was copied.
     unsafe {
         let (mut text, mut n) = (PWSTR::null(), 0);
-        if of.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut text, &mut n).is_err() {
-            return "Encoder".into();
-        }
-        let name = text.to_string().unwrap_or_default();
+        of.GetAllocatedString(what, &mut text, &mut n).ok()?;
+        let name = text.to_string().ok();
         CoTaskMemFree(Some(text.0 as _));
         name
     }
+}
+
+fn name(of: &IMFActivate) -> String {
+    text(of, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_else(|| "Encoder".into())
+}
+
+/// The number of a chip's maker, as graphics cards have it too: `VEN_10DE`.
+fn maker(of: &IMFActivate) -> Option<u32> {
+    let text = text(of, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute)?;
+    u32::from_str_radix(text.strip_prefix("VEN_")?.get(..4)?, 16).ok()
 }
 
 pub fn encoders() -> Vec<super::Encoder> {
@@ -100,6 +109,8 @@ enum Word {
 pub struct Encoder {
     made: IMFActivate,
     does: IMFTransform,
+    /// Pictures go to its memory before they are asked for.
+    card: Option<Card>,
     how: Option<ICodecAPI>,
     /// Of a chip, which works by itself. Windows' own one works while it is
     /// spoken to.
@@ -136,12 +147,22 @@ fn two(a: u32, b: u32) -> u64 {
 
 impl Encoder {
     pub fn new(way: &Way, wish: &Wish) -> std::result::Result<Self, String> {
-        let found = found(way.codec, way.chip).into_iter().find(|(name, _)| *name == way.by);
-        let (_, made) = found.ok_or_else(|| format!("{} is not here any more", way.by))?;
-        Self::open(made, way, wish).map_err(|e| say(&e))
+        let find = || found(way.codec, way.chip).into_iter().find(|(name, _)| *name == way.by);
+        let find = || find().ok_or_else(|| format!("{} is not here any more", way.by));
+        if way.chip && way.care == Care::Full {
+            let (_, made) = find()?;
+            let card = maker(&made).and_then(|m| Card::new(m).ok());
+            // Without a card it only takes longer.
+            if card.is_some()
+                && let Ok(all) = Self::open(made, card, way, wish)
+            {
+                return Ok(all);
+            }
+        }
+        Self::open(find()?.1, None, way, wish).map_err(|e| say(&e))
     }
 
-    fn open(made: IMFActivate, way: &Way, wish: &Wish) -> Result<Self> {
+    fn open(made: IMFActivate, card: Option<Card>, way: &Way, wish: &Wish) -> Result<Self> {
         begin()?;
         let (num, den) = wish.rate.parts();
         let (rate, bits) = if way.care == Care::Slow {
@@ -160,6 +181,7 @@ impl Encoder {
                 how: does.cast().ok(),
                 made,
                 does,
+                card,
                 says: None,
                 wants: 0,
                 own: false,
@@ -173,6 +195,10 @@ impl Encoder {
             let alone = alone == Some(1);
             if let (true, Some(f)) = (alone, &facts) {
                 f.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
+            }
+            if let Some(card) = &all.card {
+                let card = card.manager.as_raw() as usize;
+                all.does.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, card)?;
             }
             if way.care == Care::Full {
                 all.careful(way.codec, bits);
@@ -312,14 +338,18 @@ impl Encoder {
 
     fn put(&mut self, picture: Arc<Nv12>, full: bool) -> Result<()> {
         begin()?;
+        let bytes = picture.all.len() as u32;
+        let buffer = match &self.card {
+            // Before the chip wants it: it is still busy with the last one.
+            Some(card) => card.buffer(&picture)?,
+            None => Memory(AtomicU32::new(bytes), picture).into(),
+        };
         while self.says.is_some() && self.wants == 0 {
             self.hear()?;
         }
         let at = self.time(self.count);
         let long = self.time(self.count + 1) - at;
         self.count += 1;
-        let bytes = picture.all.len() as u32;
-        let buffer: IMFMediaBuffer = Memory(AtomicU32::new(bytes), picture).into();
         // SAFETY: plain calls on objects this function owns.
         unsafe {
             let sample = MFCreateSample()?;
@@ -470,5 +500,46 @@ impl IMFMediaBuffer_Impl for Memory_Impl {
 
     fn GetMaxLength(&self) -> Result<u32> {
         Ok(self.1.all.len() as u32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::Sheet;
+    use bhippi_video::time::Rate;
+
+    /// Only where there is a chip.
+    #[test]
+    fn it_does_not_matter_where_a_chip_finds_the_pictures() {
+        let size = [320, 192];
+        let picture = |n: u32| {
+            let mut s = Sheet::raw(size, false);
+            for (i, p) in s.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let (x, y) = (i as u32 % size[0] + n * 3, i as u32 / size[0]);
+                *p = [(x / 16 * 40 % 251) as u8, (y / 16 * 30 % 241) as u8, (x + y) as u8, 255];
+            }
+            Arc::new(Nv12::of(&s, [0, 0]))
+        };
+        let all: Vec<_> = (0..30).map(picture).collect();
+        let wish = Wish { size, rate: Rate::USUAL, bits: 1_000_000 };
+        for e in encoders().into_iter().filter(|e| e.chip) {
+            let way = Way { codec: e.codec, by: e.name.clone(), chip: true, care: Care::Full };
+            let packed = |mut to: Encoder| {
+                for (i, p) in all.iter().enumerate() {
+                    to.give(p.clone(), i % 15 == 0).unwrap();
+                }
+                to.end().unwrap();
+                to.take().iter().map(|p| p.data.len()).collect::<Vec<_>>()
+            };
+            let made = found(e.codec, true).into_iter().find(|(name, _)| *name == e.name);
+            let plain = packed(Encoder::open(made.unwrap().1, None, &way, &wish).unwrap());
+            let quick = Encoder::new(&way, &wish).unwrap();
+            println!("{}: on its card: {}", e.name, quick.card.is_some());
+            let quick = packed(quick);
+            assert_eq!((plain.len(), quick.len()), (all.len(), all.len()), "{}", e.name);
+            let [a, b] = [&plain, &quick].map(|all| all.iter().sum::<usize>() as f64);
+            assert!((a / b - 1.0).abs() < 0.05, "{}: {a} and {b} bytes", e.name);
+        }
     }
 }
