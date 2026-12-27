@@ -90,7 +90,9 @@ pub fn modes_for(card: &FileCard) -> Vec<Mode> {
     let kind = card.kind();
     let mut modes = Vec::new();
     // A 3D model has no text diff: it is only ever shown as the model.
-    let changes = kind != FileKind::Model3D
+    // Neither has a film or a sound.
+    let looked_at = matches!(kind, FileKind::Model3D | FileKind::Video | FileKind::Sound);
+    let changes = !looked_at
         && (card.proposed
             || card.action == FileAction::Deleted
             || card.action == FileAction::Edited);
@@ -98,7 +100,9 @@ pub fn modes_for(card: &FileCard) -> Vec<Mode> {
         modes.push(Mode::Changes);
     }
     match kind {
-        FileKind::Image | FileKind::Model3D => modes.push(Mode::Preview),
+        FileKind::Image | FileKind::Model3D | FileKind::Video | FileKind::Sound => {
+            modes.push(Mode::Preview)
+        }
         FileKind::Markdown => modes.extend([Mode::Preview, Mode::Source]),
         FileKind::Code | FileKind::Text => modes.push(Mode::Source),
     }
@@ -133,6 +137,8 @@ enum Content {
     Graph(Entity<super::node_editor::NodeEditor>),
     /// A picture made of commands (`*.draw.txt`) in the Draw editor.
     Drawing(Entity<super::draw_editor::DrawEditor>),
+    /// A video or a sound in the player, which follows the file itself.
+    Film(Entity<bhippi_video_ui::FilmView>),
 }
 
 /// One open file.
@@ -466,6 +472,11 @@ impl Workspace {
             Content::Drawing(v) => Some(v.clone()),
             _ => None,
         };
+        let film = matches!(view.card.kind(), FileKind::Video | FileKind::Sound);
+        let shown_film = match &view.content {
+            Content::Film(v) => Some(v.clone()),
+            _ => None,
+        };
         let root = dir.clone();
         let lines = view.card.lines.clone();
         let want_diff = modes_for(&view.card).contains(&Mode::Changes);
@@ -476,7 +487,7 @@ impl Workspace {
             let disk = stamp(&abs);
             let read = if !abs.exists() {
                 Err(None)
-            } else if image || graph || drawing {
+            } else if image || graph || drawing || film {
                 Ok(None)
             } else {
                 match std::fs::metadata(&abs) {
@@ -544,6 +555,10 @@ impl Workspace {
                             cx.new(|cx| super::draw_editor::DrawEditor::new(path, root, cx))
                         }))
                     }
+                    Ok(None) if film => Content::Film(
+                        shown_film
+                            .unwrap_or_else(|| this.film_view(abs.clone(), root.as_deref(), cx)),
+                    ),
                     Ok(None) if model => {
                         let path = abs.clone();
                         Content::Model(cx.new(|cx| super::model_view::ModelView::new(path, cx)))
@@ -817,6 +832,14 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The video or sound the side view shows.
+    pub(super) fn side_film(&self) -> Option<&Entity<bhippi_video_ui::FilmView>> {
+        match &self.file_views.active()?.content {
+            Content::Film(film) => Some(film),
+            _ => None,
+        }
+    }
+
     /// The side view's code editor, when it shows one (for the smoke run).
     pub fn file_view_editor(&self) -> Option<Entity<CodeEditor>> {
         match &self.file_views.active()?.content {
@@ -980,9 +1003,16 @@ impl Workspace {
         let max = (f32::from(window.viewport_size().width) * MAX_SHARE).max(MIN_WIDTH);
         let width = self.file_views.width.unwrap_or(DEFAULT_WIDTH).clamp(MIN_WIDTH, max);
         let header = self.file_view_header(view, theme, cx);
-        let bar = self.file_view_bar(view, theme, cx);
+        // A film has one way to be looked at, and its own buttons say what
+        // its keys are.
+        let film = matches!(view.content, Content::Film(_));
+        let bar = if film {
+            div().flex_none().h(px(1.)).bg(theme.border).into_any_element()
+        } else {
+            self.file_view_bar(view, theme, cx)
+        };
         let body = self.file_view_body(view, theme, window, cx);
-        let footer = file_view_footer(view, theme, cx);
+        let footer = (!film).then(|| file_view_footer(view, theme, cx));
         let radius = px(super::surface_inner_radius());
         Some(
             div()
@@ -1023,7 +1053,7 @@ impl Workspace {
                 .child(header)
                 .child(bar)
                 .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(body))
-                .child(footer)
+                .children(footer)
                 .child(
                     // The grip over the left hairline: drag to resize.
                     div()
@@ -1061,6 +1091,11 @@ impl Workspace {
         let abs = view.abs.clone();
         let (copy, open, reveal) = (abs.clone(), abs.clone(), abs);
         let dirty = view.is_dirty(cx);
+        // Nobody edits a film as text: it goes to its place among the files.
+        let (glyph, tip) = match &view.content {
+            Content::Film(_) => (Icon::Film, "Open in Files"),
+            _ => (Icon::Code, "Open in editor"),
+        };
         div()
             .flex()
             .flex_none()
@@ -1112,8 +1147,8 @@ impl Workspace {
                 theme,
             ))
             .child(
-                kit::icon_button_sm("file-view-editor", Icon::Code, theme)
-                    .tooltip(kit::tooltip("Open in editor"))
+                kit::icon_button_sm("file-view-editor", glyph, theme)
+                    .tooltip(kit::tooltip(tip))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if open.exists() {
                             this.open_file(&open.to_string_lossy(), window, cx);
@@ -1323,6 +1358,9 @@ impl Workspace {
                 }
                 Content::Drawing(editor) => {
                     div().flex().flex_1().size_full().child(editor.clone()).into_any_element()
+                }
+                Content::Film(film) => {
+                    div().flex().flex_1().size_full().child(film.clone()).into_any_element()
                 }
                 Content::Text { editor, blocks, .. } => {
                     if view.mode == Mode::Preview && view.card.kind() == FileKind::Markdown {

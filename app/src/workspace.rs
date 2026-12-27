@@ -18,6 +18,7 @@ pub(crate) mod draw_editor;
 mod file_tree;
 mod file_view;
 mod files;
+mod films;
 mod game_content;
 pub(crate) mod game_library;
 pub(crate) mod game_pane;
@@ -776,6 +777,7 @@ impl Workspace {
         this.load_bar_prefs();
         this.load_layout_mode();
         this.load_right_cards();
+        this.load_film_prefs();
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
         {
@@ -3067,6 +3069,7 @@ impl Render for Workspace {
         }
         if self.is_panel_open(PaneTab::Files) {
             self.ensure_file_filter(cx);
+            self.ensure_wall(cx);
         }
         self.remember_open_chats();
         // Each chat on screen learns whether its session may be alive, so a

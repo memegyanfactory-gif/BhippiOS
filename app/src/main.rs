@@ -286,6 +286,10 @@ fn main() -> Result<()> {
     if let Some(code) = picture_worker::run_if_asked() {
         std::process::exit(code);
     }
+    // The player of a video, or the maker of editing copies (video plan §4.6).
+    if let Some(code) = bhippi_video_ui::run_if_asked() {
+        std::process::exit(code);
+    }
     quiet_launch_errors();
     // A Start-menu launch carries Explorer's PATH from sign-in time; agent
     // CLIs installed since then would look missing without this.

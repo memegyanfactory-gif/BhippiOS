@@ -750,6 +750,7 @@ pub fn load_engine_prefs(store: &SharedStore) {
         std::sync::atomic::Ordering::Relaxed,
     );
     bhippi_governor::set_limit(engine_load_limit());
+    bhippi_video_ui::set_limit(engine_load_limit());
     FRAME_CAP.store(
         pick(ENGINE_FRAME_CAP_KEY, &ENGINE_FRAME_CAP_CHOICES, ENGINE_FRAME_CAP_DEFAULT),
         std::sync::atomic::Ordering::Relaxed,

@@ -90,10 +90,10 @@ compositing, 3D camera tracking, HDR mastering, other makers' plug-ins, optical-
 |---|---|---|
 | Frames from another process to a pane | `crates/bhippi-engine/src/frames.rs` (lock-free triple buffer in shared memory) | the preview picture |
 | Load limit | `crates/bhippi-governor` (Windows job objects) | the editor and export processes |
-| GPU renderer | `wgpu` 31 in `bhippi-engine` | the compositor |
+| GPU renderer | `wgpu` 31 in `bhippi-engine` | 3D shots, effects written by agents |
 | 3D scenes, cameras, particles | `bhippi-engine`, `bhippi-player` (headless, exact frame stepping) | 3D shots |
 | Drawings, sprites, vector shapes | `bhippi-draw`, `tiny-skia` | drawn titles, stickers |
-| Text shaping | `swash` in `bhippi-engine/src/text.rs` | titles, subtitles |
+| Text shaping | `fontdb`, `rustybuzz`, `unicode-bidi`, `zeno` and `tiny-skia`, all in the tree already (`draw/words`) | titles, subtitles |
 | Sound: decode, waves, playing | `symphonia`, `kira`, `cpal`; `bhippi-game/src/{waves,listen}.rs` | sound tracks, waveforms |
 | Speech to text | `bhippi-voice` (local Whisper, Deepgram with the user's key) | subtitles |
 | Text to speech | `bhippi-voice/src/tts.rs` (Windows voices, Deepgram) | narration |
@@ -140,7 +140,7 @@ read code to change it afterwards. Opening a HyperFrames page as a code clip is 
 | D4 | A process of its own (`bhippi.exe --video`), and another for exports | A broken file cannot take the app down; exporting does not slow editing |
 | D5 | Every file gets a small **editing copy** in which every frame can be shown by itself | Measured here: seeking in the original took 1.4 to 1.9 s a frame, in a copy under 2 ms (§20) |
 | D6 | Reading and writing video through the system's codecs first (Media Foundation; VideoToolbox on Mac), FFmpeg as a separate program for the rest | No licence trouble, hardware support where the driver offers it |
-| D7 | Pictures are combined on the GPU (`wgpu`), with a plain CPU path for simple moments | One clip without effects needs no GPU at all; the editor stays smooth while something else uses the card |
+| D7 | Pictures are combined **by the processor**, effects and transitions too. The graphics card is only for effects that an agent writes itself (§8.1) and for the encoder | First planned for the card. But the owner's card is kept busy for hours by ComfyUI, and then the preview would wait for it. Measured: 1.5 to 9 ms for a Full HD picture in most cases (§20). And the finished video is made with the very same sums as the preview |
 | D8 | Sound is the clock. The picture follows it and drops frames when late | The ear notices a gap long before the eye does |
 | D9 | Agents edit through the same commands as the mouse; the pointer you see **replays real edits** | It is not a robot mouse on the screen: it cannot miss, and it never slows the agent |
 | D10 | **The Kit**: titles, looks, sounds, moves and whole recipes as small files with settings | O10. An agent looks here first and is told when it is about to make something that exists |
@@ -179,7 +179,10 @@ read code to change it afterwards. Opening a HyperFrames page as a code clip is 
 | An agent's mouse | its **pointer** |
 | Document, commands, history, subtitles, Kit, interchange (no UI, GPU or media) | crate `bhippi-video` |
 | Reading, copies, thumbnails, sound, compositor, export (no UI) | crate `bhippi-film` (`bhippi-media` is the crate of the picture and sound tools for agents, `docs/media-tools-plan.md`) |
-| Processes | `bhippi.exe --video`, `bhippi.exe --video-export` |
+| What is seen of videos: viewer, wall, later the timeline | crate `bhippi-video-ui` |
+| Pictures from one process to another | crate `bhippi-frames` (it was `bhippi-engine/src/frames.rs`; the engine uses it too) |
+| Scripted hands and pictures of a window, for test runs | crate `bhippi-hands` (it was in the app's smoke run) |
+| Processes | `bhippi.exe --video` (the player, later the editor), `--video-copy` (looks and copies), `--video-export` |
 | Agent tools | `video_*` |
 | Phases | VE0 to VE9 |
 
@@ -208,7 +211,7 @@ read code to change it afterwards. Opening a HyperFrames page as a code clip is 
 1. The mouse moves. Only the newest position counts; older requests are dropped.
 2. Is the finished frame in memory? Show it.
 3. If not: read each visible clip's frame from its editing copy (under 2 ms each).
-4. One plain clip? It is the picture. More layers or effects? The compositor joins them.
+4. One plain clip? It is the picture. More layers or effects? The painter puts them together (`draw.rs`).
 5. The frame goes into shared memory and the pane paints it.
 6. When the mouse rests for 150 ms, the exact frame from the **original** replaces it, sharp.
 
@@ -227,7 +230,23 @@ my-project/
 ```
 
 A chat without a project keeps its videos in the Projects folder under `My videos`. The cache stays on the
-project's drive, has a limit (20 GB, Settings › Video) and drops what was not used for longest.
+project's drive, has a limit (20 GB, Settings › Video) and drops what was not used for longest. Copies of a loose file that belongs to no
+project lie in the app's data folder, 4 GB at most. A folder's `.bhippi/cache` gets a `.gitignore` of its own.
+
+### 4.3 Looking at videos, as it is built (VE1)
+
+- **Two processes, both this program started once more.** One player for each film that is open, and one maker of copies for the whole app, below
+  normal priority. Both sit inside the load limit, speak in lines of JSON (`talk.rs`, `work.rs`), and are started again when a film kills them: the
+  player goes on where it was, and a film that does it twice is not opened a third time (`host.rs`, `play/remote.rs`). Pictures come through shared memory.
+- **The sound leads** (`play/clock.rs`): the place the sound card has reached says which picture is due. Without sound, or without speakers, a clock does.
+- **Quick and sharp.** Two threads make pictures ahead: one from the copy, one from the film itself. Whichever is best when its moment comes is shown,
+  so a slow original never holds up what is seen; at rest the sharp one always wins.
+- **Look first, copy after.** A look (32 small pictures, the poster, the facts) is made first, then the wave, then the copy. Films longer than 20 minutes get
+  their copy only when a video uses them. Sounds get a wave and no copy. Nothing is made when less than 12 GB would stay free.
+- **Files stay free.** Films are opened so that everybody else may write, move and delete them (`reader/shared.rs`). When an agent makes a film once more,
+  the viewer keeps the last picture, says "New version coming", and opens the new one as soon as nobody writes to it any more.
+- **Nothing waits in the window.** The viewer and the wall draw what is there; everything else arrives as news. A film whose panel is closed or covered
+  stops by itself.
 
 ---
 
@@ -274,6 +293,8 @@ moves is a list of keyframes: `[frame, value, ease]`, counted from the start of 
 - A comp holds the same things as a video, comps too. A comp can never contain itself; a command that would do it fails.
 - Clips keep their IDs when they go into a comp or come out, so history, notes and ties still fit.
 - A note belongs to its clip and moves with it. Places are parts of the picture (0 to 1), so they hold in every size.
+- **A picture of another shape** than the video fills it and loses its edges (`focus_x`, `focus_y` say what stays in view), or is seen as a whole with room
+  beside it: `fit: "whole"`. A clip that comes onto an overlay with another shape gets that by itself, so a logo or a phone video is never cut.
 
 **Rules the file always keeps** (a command that would break one fails and changes nothing):
 
@@ -366,6 +387,7 @@ subtitles, sound and cutting by words. The rest needs the files read first (VE3 
 - A tie is stronger than a cut: a clip that hangs on another one moves along, also when something is pushed in between. Ties in a ring are opened at the newest one.
 - Comps lie at most 12 deep in one another. Packing clips into a comp and taking it apart again changes neither what is seen nor how loud anything is.
 - A layer that steps back for the voice (`duck`) listens to every voice that is heard at that moment, in this comp, in those inside it and around it.
+- `layer_add vignette` takes the name of an effect as well as of a look, and then its numbers are meant: `layer_add grain amount=0.6`.
 - **What `video_read` says can be written back**: a clip is told in the words of the commands, `0:04 3s canoe source=canoe scale=[[0, 1], [2s, 1.3, snap]] (dissolve 0.6s from lake)`.
 
 ---
@@ -386,8 +408,8 @@ a chat and wrong for an editor: every seek starts a program again. Measured on t
    come from ready strips, text is measured once. Clips glide to a new place (180 ms) after a command, undo or an
    agent's edit; under your own mouse they follow exactly, with no easing.
 5. **Zoom** keeps the moment under the pointer still and eases over 120 ms. Thumbnails keep their size and fill in.
-6. **When the PC is busy** (a render, ComfyUI): the compositor falls back to its CPU path for plain moments, and the
-   preview gets smaller, before anything stutters.
+6. **When the PC is busy** (a render, ComfyUI): nothing waits for the graphics card, as the processor puts the pictures
+   together (D7), and the preview gets smaller before anything stutters.
 7. **Still means still.** Paused: no timers, no redraws. Hidden pane: the editor process sleeps, and closes after 5 min.
 
 ### 7.1 Any number of layers
@@ -416,13 +438,17 @@ A stress video (364 layers, 2,099 clips, and the same ten times over) belongs to
 
 ## 8. Picture
 
-**Order for each clip:** source → crop and focus → speed → grade and look → effects, top to bottom → mask → motion →
-opacity and blend → transition. Then tracks from bottom to top, then titles and subtitles, then the frame limit.
+**Order for each clip:** source (at its speed) → grade and look → effects, top to bottom → mask → crop, focus and motion →
+opacity and blend → transition. Then tracks from bottom to top, then titles and subtitles, then the frame limit. What is cut off
+is cut off last, so its edge stays sharp under a blur; an effect knows only the part that is seen, so a small picture has dark corners of its own.
 
-**Colour.** Work in linear light with 16-bit floats for exports; 8-bit for the preview. BT.709 in and out. HDR and
-10-bit files are read and shown in normal range at first (HDR mastering is under "Later").
+**Colour.** 8 bits a colour, as they are stored, for preview and export alike: what is seen is what is written. BT.709 in and out. HDR and
+10-bit files are read and shown in normal range at first (16 bits, linear light and HDR mastering are under "Later").
 
-**Effects.** Each is a small shader with named settings, a range, a default and a picture for the library.
+**Effects.** Each has named settings, a range, a default and a picture for the library. As built (`draw/effects.rs`), the first sixteen: glow, blur, sharpen,
+grain, vignette, colour split, pixelate, light leak, shake, spotlight, mirror, flip, bars, posterise, wave, green screen. They look like the approved page, with three
+differences on purpose: **glow** follows the picture (only what is brighter than most of it shines, so daylight does not burn out) and gives words a
+halo; **shake** moves the picture inside its own frame, so no edge ever shows; **grain** is a new pattern for every picture.
 
 | | First set (VE5) | Later sets |
 |---|---|---|
@@ -442,7 +468,7 @@ glitch, film burn. Dropped on a cut, stretched by its edges, previewed on hover.
 **Text.** Real type: weight, spacing, outline, shadow, plate, gradient, several styles in one title. Hindi, Arabic,
 Japanese and emoji must come out right (test files for each). Animations by letter, word or line, with their curve.
 
-**Falling to dust, sparks, smoke** and the like are engine effects (§11), not shaders.
+**Falling to dust, sparks, smoke** and the like are engine effects (§11), not effects of this list.
 
 **Keyframes.** Every number can have them. Eases: steady, smooth, in, out, hold, spring, or a curve drawn by hand. The
 diamond in the settings adds one; the lane under a clip shows and edits them as in After Effects.
@@ -755,12 +781,15 @@ video as it was, then go back to it or undo only that step.
 - Click a video: preview and timeline open. Click a finished file: the viewer opens. New video: pick a shape or a recipe.
 - **Finished files** are in `exports`, with "Made in 5.4 s", size and shape. A file that is there is never written over; the new one gets a number.
 - The Video pane's own name button opens the same wall, so another video is two clicks away.
+- **As built with VE1:** a film button in the head of Files shows and hides the wall, and it comes by itself when nothing else is open there and the
+  project has videos. The row of filters with **New video** comes with the Video pane (VE2.6), since there is nothing to open before.
 
 ### 14.7 One video in Files
 
 Large picture, a strip of its frames to scrub on with the wave under it, frame by frame keys, speed, loop. Facts as label
 and value (size, rate, length, codec, weight). Buttons: Edit on a timeline, Add to a video, Save this frame, Show in folder,
-Ask about this. Files that cannot be read say why and what would help.
+Ask about this. Files that cannot be read say why and what would help. Sounds get the same view with their wave as the picture. A film that is made anew
+while it is open keeps its last picture, says so, and shows the new one as soon as it is whole. The two buttons for a timeline come with the Video pane.
 
 ### 14.8 States
 
@@ -954,7 +983,7 @@ A quiet mode for the export (one piece at a time, below normal priority) starts 
 | Phase | What you get at the end | Size | Done |
 |---|---|---|---|
 | VE0 | Measurements: is every plan here fast enough? | S | 0 / 8 |
-| VE1 | **Look at videos** in Files, the wall of videos, smooth scrubbing | M | 1 / 10 |
+| VE1 | **Look at videos** in Files, the wall of videos, smooth scrubbing | M | 9 / 10 |
 | VE2 | **Edit by hand**: the Video pane with preview, sound and timeline, any number of layers, comps | XL | 3 / 21 |
 | VE3 | **Export**, first version, and fast | M | 0 / 11 |
 | VE4 | **Agents edit**, fast, with pointers, several at once; notes; panels that open | XL | 1 / 23 |
@@ -973,7 +1002,7 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 - [ ] **VE0.3** Encoders on this PC through Media Foundation: which exist, which really run (test when the GPU is free: it was fully busy on 2026-12-26).
 - [ ] **VE0.4** GPUI: painting 960×540 and 1920×1080 frames at 60 fps from shared memory; memory stays flat over 10 minutes.
 - [ ] **VE0.5** GPUI: a canvas timeline with 500 clips, 2,000 thumbnails and waves, zooming at 60 fps.
-- [ ] **VE0.6** Compositor: 3 layers, 2 effects, read back, at both sizes; the CPU path for one plain clip.
+- [ ] **VE0.6** Compositor: 3 layers, 2 effects, at both sizes. (Decided: the processor does it, D7. First numbers in §20; once more when the PC is quiet.)
 - [ ] **VE0.7** Sound clock: steady position from `cpal`, start under 50 ms, still in step after 10 minutes.
 - [ ] **VE0.8** Results in §20, budgets in §16 corrected, decisions changed where the numbers say so.
 
@@ -982,15 +1011,29 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 - [x] **VE1.1** `bhippi-film`: one reader interface with Media Foundation, FFmpeg as a program, and stills behind it; facts of a file; clear errors.
   (2026-12-27, `cargo test -p bhippi-film`, 41 passed, among them `every_picture_in_its_order`, `any_moment_gives_its_picture`, `a_film_that_was_cut`, `a_phone_held_upright_is_upright`,
   `sound_is_where_it_belongs`, `what_is_wrong_is_said`. Every test film carries the number of each picture in its picture, and tones at known times.)
-- [ ] **VE1.2** The process `bhippi.exe --video` inside the load limit: start, stop, crash and restart, frames through `frames.rs`.
-- [ ] **VE1.3** Editing copies in the background: queue, progress, pause, limit, cleaning, never on C unless the project is.
-- [ ] **VE1.4** Thumbnails and waves as strips, from the copy, kept in the cache.
-- [ ] **VE1.5** Sound playing with the picture; volume, mute, speed.
-- [ ] **VE1.6** The viewer in Files (`ShownView::Video`) and the side view, as §14.7.
-- [ ] **VE1.7** The wall of videos in Files, as §14.6: own shapes, hover to scrub, search, sort.
-- [ ] **VE1.8** New icons (`Film`, `Blade`, `Ripple`, `Slip`, `Diamond`, `Wave`, `Subtitles`, `Ratio`, `Magnet` exists as `SnapMagnet`) in the app's line style.
-- [ ] **VE1.9** Smoke screens `files-videos`, `files-video`; the frame and sync tests of §17.
+- [x] **VE1.2** The process `bhippi.exe --video` inside the load limit: start, stop, crash and restart, frames through `bhippi-frames`.
+  (2026-12-27, `it_hears_everything_and_gets_up_again`, `it_is_given_up_when_it_dies_and_dies`, `it_ends_when_nobody_needs_it`, `a_film_that_kills_the_player`, `words_come_through`,
+  `frames_arrive_whole_and_only_once`, `frames_never_tear_under_load`.)
+- [x] **VE1.3** Editing copies in the background: queue, progress, limit, cleaning, never on C unless the project is. (No pause: they run below everything else, and one that
+  nobody wants any more is left.)
+  (2026-12-27, `copies_one_after_the_other`, `every_picture_is_in_the_copy_at_its_time`, `large_ones_become_small_and_stay_as_they_look`, `stopped_and_broken_ones_leave_nothing`,
+  `copies_follow_their_film_and_make_room`, `long_films_get_smaller_pictures`, `copies_stay_with_their_project`.)
+- [x] **VE1.4** Thumbnails and waves as strips, from the copy, kept in the cache.
+  (2026-12-27, `a_look_at_every_film`, `a_black_picture_is_no_poster`, `sound_can_be_played_from_anywhere`, `pictures_fill_the_row_and_keep_their_shape`.)
+- [x] **VE1.5** Sound playing with the picture; volume, mute, speed.
+  (2026-12-27, `it_shows_what_is_heard`, `any_moment_at_once`, `every_speed_and_backwards`, `faster_and_slower_sound_the_same`, `it_stays_in_time`, `it_begins_and_ends_softly`,
+  `a_part_over_and_over`, `loudness_comes_back`.)
+- [x] **VE1.6** The viewer in Files (`ShownView::Film`) and the side view, as §14.7.
+  (2026-12-27, screens `files-video`, `files-video-tree`, `files-sound`, `files-video-side` looked at in dark and light; `a_film_fills_its_room_in_its_own_shape`,
+  `every_picture_has_its_own_place`, `a_question_names_the_file_and_the_moment`, `a_picture_is_saved_beside_others`, `a_film_in_use_can_be_written_anew`.)
+- [x] **VE1.7** The wall of videos in Files, as §14.6: own shapes, hover to scrub, search, sort.
+  (2026-12-27, screen `files-videos` looked at; `it_finds_videos_and_nothing_else`, `rows_are_filled_from_side_to_side`, `only_what_is_in_view_is_drawn`, `cards_and_viewer_agree`.)
+- [x] **VE1.8** New icons (`Film`, `CutInTwo`, `Ripple`, `Slip`, `Diamond`, `Wave`, `Subtitles`, `Ratio`, `Magnet` exists as `SnapMagnet`) in the app's line style.
+  (2026-12-27, 25 of them in `icons.rs`, the ones for the timeline too.)
+- [x] **VE1.9** Smoke screens `files-videos`, `files-video`; the frame and sync tests of §17.
+  (2026-12-27, five screens with scripted hands, `bhippi-hands`; `every_picture_in_its_order`, `any_moment_gives_its_picture`, `it_follows_what_is_heard`, `without_sound_it_goes_by_itself`.)
 - [ ] **VE1.10** User guide page. **Done when** the owner scrubs a 4K phone video in Files and calls it smooth.
+  (The page is written: `docs/USER-GUIDE.md`, "Videos and sounds". The owner's look is open.)
 
 ### 18.3 VE2 — Edit by hand
 
@@ -1003,7 +1046,13 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
   (`everybody_takes_back_their_own_last_step`, `three_writers_by_chance`, `as_if_one_had_never_been_there`, `undoing_ten_thousand_commands`, `nothing_is_lost_when_it_is_stopped_in_between`,
   `somebody_changes_the_file`, `a_mistake_in_the_text_changes_nothing`.)
 - [ ] **VE2.4** The compositor: layers, motion, opacity, crop; frame cache and the ready line.
+  (What is seen at a moment is decided in the document, `seen.rs`, for preview, exports and agents alike: from the top down, until a picture fills everything; fades, transitions,
+  comps; and a mark that stays the same as long as a moment looks the same. `the_short_way_shows_the_same`, `the_same_picture_as_before`, `from_one_picture_to_the_next`, `through_comps`.
+  Drawing is done (`bhippi-film/src/draw`, 51 tests): clips at their places, colours and looks, all sixteen effects, all ten transitions, titles and subtitles, effect layers, comps; compared picture by
+  picture with the approved page. `effects_on_everything`, `a_green_screen_shows_what_is_behind`, `a_word_with_light_around_it`. Open: the memory of finished pictures and the ready line.)
 - [ ] **VE2.5** The mixer: clips, tracks, fades, mute, solo, level bars.
+  (What is heard at a moment, and how loud, is decided in the document, `heard.rs`: `what_sounds_and_how_loud`, `fades_and_ways_between`, `faster_slower_and_backwards`, `through_comps`,
+  `music_steps_back_for_a_voice`, `hundreds_of_sounds_at_once_take_no_time`.)
 - [ ] **VE2.6** The Video pane in the panel system: `PaneTab::Video`, top bar, pop-out, saved with the project.
 - [ ] **VE2.7** Preview and play bar (§14.2).
 - [ ] **VE2.8** Timeline painting: tracks, ruler, thumbnails, waves, playhead, the strip at the bottom.
@@ -1214,6 +1263,20 @@ picture. Now whole numbers go through eight at a time (`wide.rs`, AVX2 where the
 | HEVC 4K30 from a phone (FFmpeg, which makes it small itself) | 92 kB | 72 ms, now 20 ms | 2.4 ms, slowest 4.3 |
 | Sound: 10 s | 11.5 MB a minute, half for one channel | 64 ms (157 times as fast as it plays) | a tenth of a second in 0.02 ms; the whole wave for a 2,000 px wide clip in 0.04 ms |
 
+**Putting pictures together** (2026-12-27, `bhippi-film`, `examples/look.rs`, one thread of the processor, other builds running beside it).
+
+| Moment | Size | One picture |
+|---|---|---|
+| One clip | 1920×1080 | 1.5 to 2.6 ms |
+| A title and a second picture over it; a dissolve; a look over everything | 1920×1080 | 5 to 7 ms; 6 to 9 ms; 5.5 to 7 ms |
+| A second picture that is smaller, turned and mixed | 1920×1080 | 17 to 24 ms |
+| One of the sixteen effects; one of the ten transitions; the zoom | 640×360 | 4 to 8.5 ms; 7 to 11 ms; 13 to 21 ms |
+| Glow; a title that glows; a small turned picture with dark corners and glow | 960×540 | 6.2 ms; 8.4 ms; 3.9 ms |
+| Anything that did not change since the picture before | any | 0.05 ms |
+| What is seen at a moment, without optimising | | 0.17 ms |
+
+**The player** (2026-12-27, the owner's speakers): opened in 103 ms, the first sound after 21.5 ms, and over ten seconds the picture's clock stayed within 0 to 9.5 ms of what was heard.
+
 **Measured in the mockup** (2026-12-26, Edge 159, the page's own engine in WebGL2, the owner's PC). They show what the design can do, not what the app does yet.
 
 | What | Result |
@@ -1240,9 +1303,9 @@ picture. Now whole numbers go through eight at a time (`wide.rs`, AVX2 where the
 |---|---|---|
 | System codecs | `windows` 0.62.2, Media Foundation (reader, writer and device manager calls are in the installed crate) | MIT/Apache |
 | GPU | `wgpu` 31.0.1 | MIT/Apache; Direct3D 12 textures can be brought in (`wgpu-hal`), plan B for R1 |
-| Sound | films through the system, sound files (WAV, FLAC, MP3, OGG) with `symphonia` 0.6, the rest through FFmpeg; our own resampler; `cpal` | MPL-2.0 unmodified; MIT/Apache |
+| Sound | films through the system, sound files (WAV, FLAC, MP3, OGG) with `symphonia` 0.6, the rest through FFmpeg; our own resampler; `cpal`, `rtrb` | MPL-2.0 unmodified; MIT/Apache |
 | Copies | reading: `zune-jpeg` 0.5.17 or newer with `zune-core` (in the tree through `image`; newer ones give brightness and colours as they are); writing: our own (`jpeg.rs`) | MIT/Apache/Zlib |
-| Text | `swash`; `cosmic-text` is in the tree through GPUI if needed | MIT/Apache |
+| Text | `fontdb`, `rustybuzz`, `unicode-bidi`, `zeno`, `tiny-skia` | MIT/Apache, BSD for `tiny-skia` |
 | Transitions | our own; ideas or ports from GL Transitions only file by file | mostly MIT, some BSD: check each file's header and credit it |
 | Interchange | our own small writer for OpenTimelineIO's JSON | open specification |
 | FFmpeg | separate program only, never linked, never inside the installer without the owner's yes | the common Windows builds are GPL |
@@ -1287,6 +1350,7 @@ Portable: `bhippi-video`, the compositor, the mixer, the timeline. New per syste
 | 2026-12-26 | Last round over the mockup, headless Edge: 45 test runs with 985 checks and 17 storms (§17), none bad, no errors |
 | 2026-12-27 | **Go-ahead.** The document crate (`bhippi-video`, VE2.1 to VE2.3, VE2.14 to VE2.16) is built first, before VE0: it needs neither a quiet PC nor the graphics card, and another chat is building at the same time. The file got simpler (§5): one level instead of `motion` and `grade`, the same words as the commands, layers named by kind and number in one list, a clip carries the sound of its file |
 | 2026-12-27 | The document crate is finished (VE2.1 to VE2.3, VE4.7). `bhippi-film` begun: films through Windows and FFmpeg with the exact picture at any time (VE1.1), sound in its place, editing copies. Films' sound goes through the system instead of `symphonia` (§21): one reader for picture and sound knows the file's own times |
+| 2026-12-27 | Looking at videos is built (VE1.2 to VE1.9, §4.3). **D7 changed:** the processor puts pictures together, not the graphics card, so the preview never waits for ComfyUI, and preview and export are the same sums; with it the order of steps and the colours of §8. All effects, transitions, titles and subtitles draw (VE2.4) |
 
 Sources (read 2026-12-26): [Supporting Direct3D 11 video decoding in Media Foundation](https://learn.microsoft.com/en-us/windows/win32/medfound/supporting-direct3d-11-video-decoding-in-media-foundation) ·
 [HEVC encoder in Media Foundation](https://learn.microsoft.com/en-us/windows/win32/medfound/h-265---hevc-video-encoder) ·

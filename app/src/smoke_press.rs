@@ -306,8 +306,7 @@ pub async fn run(cx: &mut AsyncApp) {
         log.pressed(&t.key);
         hover(t.window, t.at, cx).await;
         let h = hwnd(t.window, cx);
-        let first =
-            (!replay).then(|| h.and_then(|h| crate::smoke_drive::picture(h).ok())).flatten();
+        let first = (!replay).then(|| h.and_then(|h| bhippi_hands::picture(h).ok())).flatten();
         // First the other button: menus hang on it (one crashed the app).
         if !replay && log.right.insert(t.alike.clone()) {
             log.write(json!({"e": "right", "key": t.key}));
@@ -350,7 +349,7 @@ pub async fn run(cx: &mut AsyncApp) {
             if same && t.clicks {
                 // A slower answer gets a moment more.
                 pause(250, cx).await;
-                let second = h.and_then(|h| crate::smoke_drive::picture(h).ok());
+                let second = h.and_then(|h| bhippi_hands::picture(h).ok());
                 moved = first.as_ref().zip(second.as_ref()).map(|(a, b)| changed(a, b));
             }
             log.write(json!({"e": "did", "key": t.key, "ms": took, "same": same, "moved": moved}));

@@ -90,6 +90,10 @@
 //!   `picture-svg`, `picture-damaged`, `picture-unsupported`,
 //!   `picture-side` (the Files pane's picture viewer on samples made in
 //!   code; see `workspace/picture_demo.rs`).
+//!   Videos (video plan §14): `files-videos`, `files-video`,
+//!   `files-video-tree`, `files-sound`, `files-video-side` (the films of
+//!   the tests, or those of the folder `BHIPPI_SMOKE_FILMS`; see
+//!   `workspace/films.rs`).
 //!   Node editor (engine plan G3.31): `nodes-graph`, `nodes-node`,
 //!   `nodes-close`, `nodes-add`, `nodes-terrain`, `nodes-damaged` (the
 //!   Files pane on recipe graphs; `-window` after a name puts the pane in
@@ -933,6 +937,14 @@ pub fn run(
                             workspace.show_alone_with_tab(&id, "", window, cx);
                         }
                         workspace.demo_pictures(&show, window, cx);
+                    }
+                    // Videos and sounds in the Files panel (video plan §14.6).
+                    "files-videos" | "files-video" | "files-video-tree" | "files-sound"
+                    | "files-video-side" => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
+                        workspace.demo_films(&show, window, cx);
                     }
                     // The node editor (engine plan G3.31) on the ground recipe.
                     nodes if nodes.starts_with("nodes-") => {

@@ -204,6 +204,18 @@ For 2D work, open a `.draw.txt` command list in Files. Use `draw_run` to edit an
 
 **Blender** requires an explicit request and a local installation. Bhippi asks before every run, also in chats that run other apps freely (unless you turn on Settings › Computer use › **Prefer Blender when installed**), and Blender renders on the CPU only. Check the script before granting one-time permission. It must save both the Blender project and its matching GLB. When the result fails the asset check it is removed and the agent is told why; the script stays, to be corrected and run again.
 
+## Videos and sounds
+
+Click a video or a sound in **Files**, or one that an agent made in the chat, and it opens in Bhippi's own player.
+
+- **All videos:** the film button at the top of Files shows every video in the project's folder as a picture in its own shape, the newest first. Move the mouse along one to see what is in it; click it to open it. Search by name or folder, and sort by date, name, length or size with the button at the right. When nothing else is open in Files, this is what you see.
+- **Playing:** Space plays and stops. The arrows step by one frame, with Shift by ten. J, K and L go back, stop and go on; press J or L again to go faster. Home and End jump to the ends, R repeats, M mutes, Up and Down change the volume. F or a double click fills the whole screen, Esc comes back.
+- **The strip below the picture** is the whole video at once, with its sound. Drag along it to scrub; point at it to see that moment without going there.
+- **Smooth scrubbing:** Bhippi makes a small copy of every video you open, in the background, so each frame is there at once, also with large phone videos. The copies are in `.bhippi/cache/video` of the project (Git leaves them out). They are cleaned up by themselves and can be deleted at any time.
+- **At the right** of the picture is what is known about the file, and **Save this frame** (a picture beside the video, in full size), **Show in folder** and **Ask about this**, which puts the file and the moment into the message box of your chat.
+- When an agent makes a video once more while you look at it, the new version takes its place by itself.
+- Windows reads MP4, MOV, MKV, WebM and most other videos itself. For the rest Bhippi uses FFmpeg when it is installed.
+
 ## Browser
 
 - The Browser pane (title bar's globe, or "Open browser" in the palette) uses WebView2 tabs with a persistent profile, so sign-ins survive restarts. Downloads are refused (with a notice), `file://` and internal pages are blocked.

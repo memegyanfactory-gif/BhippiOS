@@ -771,8 +771,10 @@ impl Shell {
             || workspace.is_subchat_open()
             || workspace.is_avatar_picker_open()
             || workspace.is_tree_floating()
-            // The full-screen image viewer goes over every panel.
+            // The full-screen image viewer goes over every panel, and so
+            // does a video on the whole screen.
             || workspace.is_image_viewer_open()
+            || workspace.is_film_full(cx)
             || self.palette.open
             || self.new_project.is_some()
             // The top bar's menus open over the panels.

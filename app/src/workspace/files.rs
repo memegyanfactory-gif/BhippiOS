@@ -1,6 +1,7 @@
 //! Side pane → Files: the focused chat's folder as a tree with a filter, and
 //! the code editor (bhippi-editor) for the files the user opens. Changed files and
-//! the folders holding them are marked in amber.
+//! the folders holding them are marked in amber. Videos and sounds open in
+//! their player, and all videos of the folder on a wall (`films.rs`).
 
 use bhippi_ui::kit::Ellipsis as _;
 use std::cell::RefCell;
@@ -14,6 +15,8 @@ use bhippi_editor::tasks::Task;
 use bhippi_editor::{EditorPanel, PanelEvent};
 use bhippi_git::Change;
 use bhippi_terminal::TabId;
+use bhippi_ui::chat_view::file_icon;
+use bhippi_ui::file_cards::FileKind;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{
     BUTTON_H, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, TOOLBAR_H, Theme,
@@ -50,6 +53,8 @@ pub enum ShownView {
     Graph(Entity<super::node_editor::NodeEditor>),
     /// A picture made of commands (engine plan G3.21).
     Drawing(Entity<super::draw_editor::DrawEditor>),
+    /// A video or a sound (video plan §14.7).
+    Film(Entity<bhippi_video_ui::FilmView>),
 }
 
 impl ShownView {
@@ -59,7 +64,12 @@ impl ShownView {
             Self::Picture(v) => v.clone().into_any_element(),
             Self::Graph(v) => v.clone().into_any_element(),
             Self::Drawing(v) => v.clone().into_any_element(),
+            Self::Film(v) => v.clone().into_any_element(),
         }
+    }
+
+    fn is_film(&self) -> bool {
+        matches!(self, Self::Film(_))
     }
 
     fn is_picture(&self) -> bool {
@@ -84,6 +94,14 @@ pub struct BrowserState {
     /// A 3D file shown in the reading area (in place of the editor): its
     /// path as opened, its full path and the viewer.
     pub model: Option<ShownModel>,
+    /// All videos of the folder, made when they may be seen.
+    pub wall: Option<Entity<bhippi_video_ui::Wall>>,
+    /// When it was made: for a moment nobody knows whether there are any.
+    pub wall_since: Option<std::time::Instant>,
+    /// The wall was asked for: it lies before the editor's tabs.
+    pub wall_open: bool,
+    /// A film has the whole panel, without the tree.
+    pub wide: bool,
     generation: u64,
     /// Bumped only when a listing differs from the one shown, so the rows
     /// are not rebuilt (nor the pane redrawn) for a listing that is the same.
@@ -176,6 +194,7 @@ impl Workspace {
                 editor.update(cx, |e, cx| e.set_root(Some(dir.clone()), cx));
             }
         }
+        self.refresh_wall(cx);
         // One listing at a time: an agent at work asks for one with every
         // file it writes, and each one runs git over the whole folder.
         if self.browser.listing {
@@ -295,11 +314,20 @@ impl Workspace {
         // (engine plan G1.16a); chat file cards still use the side view.
         // Pictures (every image and texture format, U14) open in the
         // picture viewer the same way.
-        let model =
-            bhippi_ui::file_cards::FileKind::of(path) == bhippi_ui::file_cards::FileKind::Model3D;
+        let model = FileKind::of(path) == FileKind::Model3D;
         let picture = bhippi_formats::picture::is_picture_file(Path::new(path));
         let graph = bhippi_graph::file::is_graph_file(Path::new(path));
         let drawing = bhippi_draw::is_draw_file(Path::new(path));
+        if super::films::is_film_file(&dir.join(path)) {
+            for folder in ancestors(path) {
+                self.browser.open_dirs.insert(folder);
+            }
+            let abs = dir.join(path);
+            if self.browser.model.as_ref().is_none_or(|m| m.abs != abs) {
+                self.show_film(path.to_string(), abs, &dir, cx);
+            }
+            return;
+        }
         if model || picture || graph || drawing {
             for folder in ancestors(path) {
                 self.browser.open_dirs.insert(folder);
@@ -354,6 +382,7 @@ impl Workspace {
         let Some(dir) = self.browser.dir.clone().or_else(|| self.focused_dir()) else { return };
         // Any other file goes to the editor; the 3D view closes.
         self.browser.model = None;
+        (self.browser.wall_open, self.browser.wide) = (false, false);
         for folder in ancestors(path) {
             self.browser.open_dirs.insert(folder);
         }
@@ -669,6 +698,7 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .flex()
             .items_center()
             .gap(px(2.))
+            .child(self.wall_button(theme, cx))
             .child(
                 bhippi_ui::kit::icon_button_sm("files-collapse", Icon::FoldVertical, theme)
                     .tooltip(bhippi_ui::kit::tooltip("Collapse folders"))
@@ -696,8 +726,10 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
     ) -> AnyElement {
         // The tree hides only while files are open (else nothing could be opened).
         let editing = self.browser.model.is_none()
+            && self.wall_shown(cx).is_none()
             && self.browser.editor.as_ref().is_some_and(|e| e.read(cx).has_tabs());
-        let show_tree = !(self.browser.tree_hidden && editing);
+        let film = self.browser.model.as_ref().is_some_and(|m| m.view.is_film());
+        let show_tree = !(self.browser.tree_hidden && editing || self.browser.wide && film);
         div()
             .flex()
             .flex_1()
@@ -725,11 +757,20 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         )
     }
 
-    /// The 3D view (when a 3D file is open), the editor (tabs, code, find,
-    /// problems), or the empty state.
+    /// The 3D view (when a 3D file is open), all videos, the editor (tabs,
+    /// code, find, problems), or the empty state.
     fn render_viewer(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if let Some(model) = &self.browser.model {
             return self.render_model(model, theme, cx);
+        }
+        if let Some(wall) = self.wall_shown(cx) {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .child(wall)
+                .into_any_element();
         }
         match &self.browser.editor {
             Some(editor) if editor.read(cx).has_tabs() => div()
@@ -741,6 +782,9 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 .overflow_hidden()
                 .child(editor.clone())
                 .into_any_element(),
+            // Else "nothing open" would be seen for a frame or two before
+            // the videos come.
+            _ if self.wall_may_come(cx) => div().flex_1().into_any_element(),
             _ => div()
                 .flex()
                 .flex_1()
@@ -766,12 +810,21 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         };
         let (copy, reveal) = (model.abs.clone(), model.abs.clone());
         let picture = model.view.is_picture();
+        let film = model.view.is_film();
+        // Its way back is the arrow at the left, where it came from.
+        let to_wall = film && self.wall_behind(cx);
         let graph = matches!(model.view, ShownView::Graph(_));
         let drawing = matches!(model.view, ShownView::Drawing(_));
         let kind = if picture || drawing {
-            bhippi_ui::file_cards::FileKind::Image
+            FileKind::Image
+        } else if film {
+            // A name with two meanings (`.ts`) is a video here.
+            match FileKind::of(&shown) {
+                FileKind::Sound => FileKind::Sound,
+                _ => FileKind::Video,
+            }
         } else {
-            bhippi_ui::file_cards::FileKind::Model3D
+            FileKind::Model3D
         };
         let svg = shown.to_ascii_lowercase().ends_with(".svg");
         let as_text = model.path.clone();
@@ -785,8 +838,15 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .pr(px(SPACE_SM))
             .border_b_1()
             .border_color(theme.border)
+            .when(to_wall, |d| {
+                d.pl(px(SPACE_SM)).child(
+                    bhippi_ui::kit::icon_button_sm("files-film-back", Icon::ArrowLeft, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("All videos"))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_shown(cx))),
+                )
+            })
             .child(
-                icon(if graph { Icon::Nodes } else { bhippi_ui::chat_view::file_icon(kind) })
+                icon(if graph { Icon::Nodes } else { file_icon(kind) })
                     .flex_none()
                     .size(px(14.))
                     .text_color(theme.text_muted),
@@ -834,19 +894,38 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 copy.display().to_string(),
                 theme,
             ))
-            .child(
-                bhippi_ui::kit::icon_button_sm("files-model-folder", Icon::Folder, theme)
-                    .tooltip(bhippi_ui::kit::tooltip("Show in Explorer"))
-                    .on_click(move |_, _, _| crate::diagnostics::reveal(&reveal)),
-            )
-            .child(
-                bhippi_ui::kit::icon_button_sm("files-model-close", Icon::Close, theme)
-                    .tooltip(bhippi_ui::kit::tooltip("Close"))
+            // (The player has a button for its folder itself.)
+            .when(!film, |d| {
+                d.child(
+                    bhippi_ui::kit::icon_button_sm("files-model-folder", Icon::Folder, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Show in Explorer"))
+                        .on_click(move |_, _, _| crate::diagnostics::reveal(&reveal)),
+                )
+            })
+            .when(film, |d| {
+                let wide = self.browser.wide;
+                let tip = if wide { "Show the files" } else { "Hide the files" };
+                d.child(
+                    bhippi_ui::kit::toggle_button_sm(
+                        "files-film-tree",
+                        Icon::PanelRight,
+                        !wide,
+                        theme,
+                    )
+                    .tooltip(bhippi_ui::kit::tooltip(tip))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.browser.model = None;
+                        this.browser.wide = !this.browser.wide;
                         cx.notify();
                     })),
-            );
+                )
+            })
+            .when(!to_wall, |d| {
+                d.child(
+                    bhippi_ui::kit::icon_button_sm("files-model-close", Icon::Close, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Close"))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_shown(cx))),
+                )
+            });
         div()
             .flex()
             .flex_col()
@@ -856,14 +935,17 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .overflow_hidden()
             .child(header)
             .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(model.view.element()))
-            .child(if graph {
-                super::file_view::graph_hint(theme)
-            } else if drawing {
-                super::file_view::draw_hint(theme)
-            } else if picture {
-                super::file_view::picture_hint(theme)
-            } else {
-                super::file_view::model_hint(theme)
+            // The player says what its keys are on its buttons.
+            .when(!film, |d| {
+                d.child(if graph {
+                    super::file_view::graph_hint(theme)
+                } else if drawing {
+                    super::file_view::draw_hint(theme)
+                } else if picture {
+                    super::file_view::picture_hint(theme)
+                } else {
+                    super::file_view::model_hint(theme)
+                })
             })
             .into_any_element()
     }
@@ -1097,7 +1179,8 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 div().flex_none().w(px(12.)).into_any_element()
             })
             .child(
-                icon(if row.is_dir { Icon::Folder } else { Icon::File })
+                icon(if row.is_dir { Icon::Folder } else { file_icon(FileKind::of(&row.name)) })
+                    .flex_none()
                     .size(px(14.))
                     .text_color(if change.is_some() { colour } else { theme.text_muted }),
             )
