@@ -646,6 +646,39 @@ pub(crate) struct TooltipBounds {
     bounds: Bounds<Pixels>,
 }
 
+/// Bhippi: where a tooltip keeps clear of the small element it explains:
+/// under it, or above it when there is no room. None for a large element, or
+/// when it fits on neither side; then it stays at the pointer.
+fn beside(
+    around: Bounds<Pixels>,
+    pointer: Point<Pixels>,
+    tooltip: Size<Pixels>,
+    window: Bounds<Pixels>,
+) -> Option<Point<Pixels>> {
+    const GAP: Pixels = px(5.);
+    const EDGE: Pixels = px(4.);
+    if around.size.height > px(48.) {
+        return None;
+    }
+    let under = around.bottom() + GAP;
+    let above = around.top() - GAP - tooltip.height;
+    let y = if under + tooltip.height <= window.bottom() - EDGE {
+        under
+    } else if above >= window.top() {
+        above
+    } else {
+        return None;
+    };
+    // In the middle of a button, at the pointer in a long row.
+    let x = if around.size.width <= px(160.) {
+        around.center().x - tooltip.width / 2.
+    } else {
+        pointer.x + px(1.)
+    };
+    let most = window.right() - EDGE - tooltip.width;
+    Some(point(x.min(most).max(window.left() + EDGE), y))
+}
+
 #[derive(Clone)]
 pub(crate) struct TooltipRequest {
     id: TooltipId,
@@ -2107,6 +2140,12 @@ impl Window {
                 origin: Point::default(),
                 size: self.viewport_size(),
             };
+            // Bhippi: beside a small element, not over it.
+            let beside = (tooltip_request.tooltip.around)
+                .and_then(|around| beside(around, mouse_position, tooltip_size, window_bounds));
+            if let Some(origin) = beside {
+                tooltip_bounds.origin = origin;
+            }
 
             if tooltip_bounds.right() > window_bounds.right() {
                 let new_x = mouse_position.x - tooltip_bounds.size.width - px(1.);

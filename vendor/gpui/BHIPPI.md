@@ -1,4 +1,4 @@
-# gpui 0.2.2, with one fault mended
+# gpui 0.2.2, with four faults mended
 
 A copy of [gpui 0.2.2](https://crates.io/crates/gpui/0.2.2) (Zed Industries,
 Apache-2.0, see `LICENSE-APACHE`), without its examples and tests. The root
@@ -10,5 +10,14 @@ What differs, each marked `Bhippi:` in the source:
   greater width kept the styling of the short text. It lost colours, and the
   app closed when that styling ended inside a character of several bytes
   (an accent, an arrow, an emoji). Found by `tools/press` (UI plan U36).
+- `src/platform.rs`: an SVG given as an `Image` was shown with red and blue
+  swapped and with dark edges (the Antigravity logo, SVGs sent in a chat;
+  UI plan U39).
+- `src/elements/div.rs`: a tooltip that was about to come came although the
+  button had been pressed meanwhile, and lay over what the press had changed.
+  A pressed element keeps its tooltip to itself until the pointer has left
+  (the QP button; QP plan QP28).
+- `src/window.rs`, `src/app.rs`, `src/elements/div.rs`: a tooltip lay over the
+  button it explains. It now stands under or above anything up to 48 px high.
 
 With a new gpui: check whether it has these, copy it here, mend what is left.

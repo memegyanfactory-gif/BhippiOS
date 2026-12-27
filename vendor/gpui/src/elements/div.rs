@@ -2311,6 +2311,7 @@ impl Interactivity {
                     build_tooltip,
                     check_is_hovered,
                     check_is_hovered_during_prepaint,
+                    (!tooltip_is_hoverable).then(|| hitbox.clone()),
                     window,
                 );
             }
@@ -2604,6 +2605,8 @@ pub(crate) enum ActiveTooltip {
         tooltip: AnyTooltip,
         _task: Task<()>,
     },
+    /// Bhippi: the element was pressed. Nothing covers it until the pointer has left.
+    Pressed,
 }
 
 pub(crate) fn clear_active_tooltip(
@@ -2612,7 +2615,7 @@ pub(crate) fn clear_active_tooltip(
 ) {
     match active_tooltip.borrow_mut().take() {
         None => {}
-        Some(ActiveTooltip::WaitingForShow { .. }) => {}
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Pressed) => {}
         Some(ActiveTooltip::Visible { .. }) => window.refresh(),
         Some(ActiveTooltip::WaitingForHide { .. }) => window.refresh(),
     }
@@ -2624,7 +2627,7 @@ pub(crate) fn clear_active_tooltip_if_not_hoverable(
 ) {
     let should_clear = match active_tooltip.borrow().as_ref() {
         None => false,
-        Some(ActiveTooltip::WaitingForShow { .. }) => false,
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Pressed) => false,
         Some(ActiveTooltip::Visible { is_hoverable, .. }) => !is_hoverable,
         Some(ActiveTooltip::WaitingForHide { .. }) => false,
     };
@@ -2640,7 +2643,7 @@ pub(crate) fn set_tooltip_on_window(
 ) -> Option<TooltipId> {
     let tooltip = match active_tooltip.borrow().as_ref() {
         None => return None,
-        Some(ActiveTooltip::WaitingForShow { .. }) => return None,
+        Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Pressed) => return None,
         Some(ActiveTooltip::Visible { tooltip, .. }) => tooltip.clone(),
         Some(ActiveTooltip::WaitingForHide { tooltip, .. }) => tooltip.clone(),
     };
@@ -2653,18 +2656,28 @@ pub(crate) fn register_tooltip_mouse_handlers(
     build_tooltip: Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
     check_is_hovered: Rc<dyn Fn(&Window) -> bool>,
     check_is_hovered_during_prepaint: Rc<dyn Fn(&Window) -> bool>,
+    // Bhippi: the element, when pressing it puts its tooltip away.
+    pressable: Option<Hitbox>,
     window: &mut Window,
 ) {
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
         let build_tooltip = build_tooltip.clone();
         let check_is_hovered = check_is_hovered.clone();
+        let pressable = pressable.clone();
         move |_: &MouseMoveEvent, phase, window, cx| {
+            if matches!(*active_tooltip.borrow(), Some(ActiveTooltip::Pressed)) {
+                if pressable.as_ref().is_some_and(|h| h.is_hovered(window)) {
+                    return;
+                }
+                active_tooltip.borrow_mut().take();
+            }
             handle_tooltip_mouse_move(
                 &active_tooltip,
                 &build_tooltip,
                 &check_is_hovered,
                 &check_is_hovered_during_prepaint,
+                pressable.as_ref().map(|h| h.bounds),
                 phase,
                 window,
                 cx,
@@ -2677,6 +2690,10 @@ pub(crate) fn register_tooltip_mouse_handlers(
         move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
             if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
                 clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
+                if pressable.as_ref().is_some_and(|h| h.is_hovered(window)) {
+                    // One that was about to come goes with its timer.
+                    *active_tooltip.borrow_mut() = Some(ActiveTooltip::Pressed);
+                }
             }
         }
     });
@@ -2707,6 +2724,7 @@ fn handle_tooltip_mouse_move(
     build_tooltip: &Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
     check_is_hovered: &Rc<dyn Fn(&Window) -> bool>,
     check_is_hovered_during_prepaint: &Rc<dyn Fn(&Window) -> bool>,
+    around: Option<Bounds<Pixels>>,
     phase: DispatchPhase,
     window: &mut Window,
     cx: &mut App,
@@ -2740,6 +2758,8 @@ fn handle_tooltip_mouse_move(
         Some(ActiveTooltip::Visible { .. }) | Some(ActiveTooltip::WaitingForHide { .. }) => {
             Action::None
         }
+        // Handled before this is called.
+        Some(ActiveTooltip::Pressed) => Action::None,
     };
 
     match action {
@@ -2763,6 +2783,7 @@ fn handle_tooltip_mouse_move(
                                     tooltip: AnyTooltip {
                                         view,
                                         mouse_position: window.mouse_position(),
+                                        around,
                                         check_visible_and_update: Rc::new(
                                             move |tooltip_bounds, window, cx| {
                                                 handle_tooltip_check_visible_and_update(
@@ -2835,7 +2856,7 @@ fn handle_tooltip_check_visible_and_update(
                 Action::None
             }
         }
-        None | Some(ActiveTooltip::WaitingForShow { .. }) => Action::None,
+        None | Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Pressed) => Action::None,
     };
 
     match action {
@@ -2869,7 +2890,10 @@ fn handle_tooltip_check_visible_and_update(
         }
     }
 
-    active_tooltip.borrow().is_some()
+    !matches!(
+        *active_tooltip.borrow(),
+        None | Some(ActiveTooltip::Pressed)
+    )
 }
 
 #[derive(Default)]
