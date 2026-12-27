@@ -57,6 +57,12 @@ pub struct Picked {
     pub key: Option<(Arc<str>, i64)>,
 }
 
+impl Picked {
+    pub fn is_empty(&self) -> bool {
+        self.clips.is_empty() && self.transition.is_none() && self.key.is_none()
+    }
+}
+
 /// A clip on its way from where it was.
 #[derive(Debug, Clone, Copy)]
 pub struct Glide {

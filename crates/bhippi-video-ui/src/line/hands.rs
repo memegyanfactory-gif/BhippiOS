@@ -511,6 +511,11 @@ impl Line {
         cx.emit(LineEvent::Try(None));
     }
 
+    /// Something is in the hand.
+    pub fn is_held(&self) -> bool {
+        self.hand.is_busy()
+    }
+
     /// Lets go without doing anything. False: nothing was held.
     pub fn give_up(&mut self, cx: &mut Context<Self>) -> bool {
         let held = self.hand.is_busy();

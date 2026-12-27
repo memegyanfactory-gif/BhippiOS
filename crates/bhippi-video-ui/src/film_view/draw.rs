@@ -48,12 +48,12 @@ fn wave_colour(theme: &Theme) -> Rgba {
 }
 
 /// A step darker than the pane: where pictures lie.
-fn ground(theme: &Theme) -> Rgba {
+pub(crate) fn ground(theme: &Theme) -> Rgba {
     mix(theme.bg, rgb(0x000000), if theme.is_dark() { 0.26 } else { 0.05 })
 }
 
 /// The picture as large as it fits into this room, in whole pixels.
-fn fitted(film: [u32; 2], room: [f32; 2]) -> [f32; 2] {
+pub(crate) fn fitted(film: [u32; 2], room: [f32; 2]) -> [f32; 2] {
     let [w, h] = film.map(|n| n.max(1) as f32);
     let k = (room[0] / w).min(room[1] / h);
     [(w * k).round().max(1.0), (h * k).round().max(1.0)]
@@ -458,7 +458,8 @@ fn centred(what: Div) -> Div {
         .child(what)
 }
 
-fn checks(place: Bounds<Pixels>, [a, b]: [Rgba; 2], window: &mut Window) {
+/// Squares behind what can be seen through.
+pub(crate) fn checks(place: Bounds<Pixels>, [a, b]: [Rgba; 2], window: &mut Window) {
     window.paint_quad(fill(place, a));
     let (w, h) = (f32::from(place.size.width), f32::from(place.size.height));
     for y in 0..(h / CHECK).ceil() as u32 {
@@ -595,13 +596,13 @@ impl FilmView {
     /// The button is quiet or not; beside it, while the mouse is there, how
     /// loud.
     fn loudness(&self, room: bool, theme: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (loud, quiet) = locked_loud();
+        let (loud, quiet) = loud::loudness();
         let glyph = match (quiet, loud) {
             (true, _) => Icon::VolumeOff,
             (_, l) if l < 0.5 => Icon::VolumeDown,
             _ => Icon::VolumeUp,
         };
-        let shown = if quiet { 0.0 } else { loud };
+        let shown = loud::shown();
         let tip = if quiet {
             "Sound on (M)".to_string()
         } else {
@@ -619,7 +620,7 @@ impl FilmView {
             }))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
                 let by = f32::from(e.delta.pixel_delta(px(16.)).y).signum() * 0.05;
-                this.set_loud(locked_loud().0 + by, cx);
+                this.set_loud(loud::loudness().0 + by, cx);
                 cx.stop_propagation();
             }))
             .when(open, |d| d.child(self.loud_line(shown, theme, cx)))
@@ -1031,7 +1032,12 @@ impl FilmView {
 }
 
 /// A wide, quiet button: icon and label at its left.
-fn action(id: &'static str, glyph: Icon, label: &'static str, theme: &Theme) -> Stateful<Div> {
+pub(crate) fn action(
+    id: &'static str,
+    glyph: Icon,
+    label: &'static str,
+    theme: &Theme,
+) -> Stateful<Div> {
     let hover = theme.bg_hover;
     div()
         .id(id)

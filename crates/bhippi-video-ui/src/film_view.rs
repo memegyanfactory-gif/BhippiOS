@@ -9,12 +9,12 @@
 //! Nothing here waits for a file: the player and the copies are other
 //! processes, and what they say arrives as news.
 
-mod draw;
+pub(crate) mod draw;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use bhippi_film::reader::{Facts, Kind};
@@ -27,7 +27,8 @@ use gpui::{
 };
 
 use crate::copies::{self, Need};
-use crate::stage::{MOST, Stage, locked};
+use crate::loud;
+use crate::stage::{MOST, Stage};
 use crate::strip::{self, BAR, Reel};
 use crate::words;
 
@@ -52,9 +53,6 @@ const LOOKS: Duration = Duration::from_millis(1_200);
 const FRESH: Duration = Duration::from_secs(8);
 const FASTEST: f64 = 8.0;
 
-/// How loud it is, and whether it is quiet for now: the same for every film.
-static LOUD: Mutex<(f32, bool)> = Mutex::new((1.0, false));
-
 /// What is told to whoever shows the film.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FilmEvent {
@@ -65,7 +63,7 @@ pub enum FilmEvent {
     Ask { path: PathBuf, at: i64, place: String },
     /// This picture of it was saved.
     Saved(PathBuf),
-    /// Films are louder or quieter from now on ([`loudness`]).
+    /// Films are louder or quieter from now on ([`loud::loudness`]).
     Loud,
 }
 
@@ -774,15 +772,11 @@ impl FilmView {
     }
 
     fn say_loud(&self) {
-        let (loud, quiet) = *locked(&LOUD);
-        // The ear hears a half where a third is.
-        let volume = if quiet { 0.0 } else { loud.powf(1.7) };
-        self.ask(Ask::Volume { volume });
+        self.ask(Ask::Volume { volume: loud::volume() });
     }
 
     fn set_loud(&mut self, loud: f32, cx: &mut Context<Self>) {
-        let loud = loud.clamp(0.0, 1.0);
-        *locked(&LOUD) = (loud, loud == 0.0);
+        loud::turn(loud);
         self.say_loud();
         if !self.loud_drag {
             cx.emit(FilmEvent::Loud);
@@ -791,11 +785,7 @@ impl FilmView {
     }
 
     fn hush(&mut self, cx: &mut Context<Self>) {
-        let mut l = locked(&LOUD);
-        l.1 = !l.1;
-        // From nothing it comes back to something.
-        l.0 = if l.0 == 0.0 { 0.5 } else { l.0 };
-        drop(l);
+        loud::hush();
         self.say_loud();
         cx.emit(FilmEvent::Loud);
         cx.notify();
@@ -904,8 +894,8 @@ impl FilmView {
             "right" => self.step(ten, cx),
             "home" => self.go_to(0, cx),
             "end" => self.go_to(self.end(), cx),
-            "up" => self.set_loud(locked_loud().0 + 0.05, cx),
-            "down" => self.set_loud(locked_loud().0 - 0.05, cx),
+            "up" => self.set_loud(loud::loudness().0 + 0.05, cx),
+            "down" => self.set_loud(loud::loudness().0 - 0.05, cx),
             "j" if !e.is_held => self.shuttle(-1.0, cx),
             "l" if !e.is_held => self.shuttle(1.0, cx),
             "k" => self.play(false, cx),
@@ -921,18 +911,4 @@ impl FilmView {
         }
         cx.stop_propagation();
     }
-}
-
-fn locked_loud() -> (f32, bool) {
-    *locked(&LOUD)
-}
-
-/// How loud films are, and whether they are quiet for now: to be kept from
-/// one start of the app to the next.
-pub fn loudness() -> (f32, bool) {
-    locked_loud()
-}
-
-pub fn set_loudness(loud: f32, quiet: bool) {
-    *locked(&LOUD) = (loud.clamp(0.0, 1.0), quiet);
 }

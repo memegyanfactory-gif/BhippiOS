@@ -105,6 +105,19 @@ pub enum Tool {
     Slip,
 }
 
+/// What it remembers of a place in the video while it shows another one.
+#[derive(Clone)]
+pub struct Seen {
+    sight: Sight,
+    top: f32,
+    picked: Picked,
+    lead: Option<Id>,
+    ends: [Option<i64>; 2],
+    folds: HashSet<Kind>,
+    /// Where it stood.
+    pub at: i64,
+}
+
 /// What it would be like if the hand let go now.
 struct Trial {
     video: Arc<Video>,
@@ -143,7 +156,11 @@ pub struct Line {
     bars: Option<mini::Bars>,
 
     needle: i64,
+    /// The same with parts of a picture: while it plays the needle glides.
+    fine: f64,
     plays: bool,
+    /// Pictures that are ready to be played: from, and up to.
+    ready: Vec<[i64; 2]>,
 
     picked: Picked,
     /// The clip that was chosen last: its settings and keyframes are shown.
@@ -224,7 +241,9 @@ impl Line {
             memory: Memory::default(),
             bars: None,
             needle: 0,
+            fine: 0.0,
             plays: false,
+            ready: Vec::new(),
             picked: Picked::default(),
             lead: None,
             keys: false,
@@ -476,11 +495,12 @@ impl Line {
     // --------------------------------------------- what the pane tells it
 
     /// It plays or stands here. Paints nothing by itself: the needle does.
-    pub fn go(&mut self, at: i64, plays: bool, cx: &mut Context<Self>) {
-        (self.needle, self.plays) = (at, plays);
+    pub fn go(&mut self, at: f64, plays: bool, cx: &mut Context<Self>) {
+        // A hair before a picture is that picture.
+        (self.needle, self.fine, self.plays) = ((at + 1e-3).floor() as i64, at, plays);
         if plays && !self.hand.is_busy() {
             let was = self.sight.glides();
-            self.sight.follow(at as f64);
+            self.sight.follow(at);
             if self.sight.glides() && !was {
                 cx.notify();
             }
@@ -491,24 +511,77 @@ impl Line {
         self.needle
     }
 
+    /// These pictures can be played at once. Paints nothing by itself.
+    pub fn is_ready(&mut self, parts: Vec<[i64; 2]>) {
+        self.ready = parts;
+    }
+
+    /// One picture is so wide, in points.
+    pub fn each(&self) -> f64 {
+        1.0 / self.sight.now.each
+    }
+
     /// The needle comes into view.
     pub fn reveal(&mut self, cx: &mut Context<Self>) {
         self.sight.show(self.needle as f64, motion(cx));
         cx.notify();
     }
 
-    /// Shows a comp, or the main timeline. `used`: the part of it that can be
-    /// seen outside.
-    pub fn show(&mut self, comp: Option<Id>, used: Option<[i64; 2]>, cx: &mut Context<Self>) {
+    /// The part of the open comp that can be seen outside.
+    pub fn set_used(&mut self, used: Option<[i64; 2]>, cx: &mut Context<Self>) {
+        if self.used != used {
+            self.used = used;
+            cx.notify();
+        }
+    }
+
+    /// How this place looks now, to come back to it.
+    pub fn seen(&self) -> Seen {
+        Seen {
+            sight: self.sight.clone(),
+            top: self.rows.top,
+            picked: self.picked.clone(),
+            lead: self.lead.clone(),
+            ends: self.ends,
+            folds: self.folds.clone(),
+            at: self.needle,
+        }
+    }
+
+    /// Shows a comp, or the main timeline, as it was `seen` last. `used`: the
+    /// part of it that can be seen outside.
+    pub fn show(
+        &mut self,
+        comp: Option<Id>,
+        used: Option<[i64; 2]>,
+        seen: Option<Seen>,
+        cx: &mut Context<Self>,
+    ) {
         self.used = used;
         if self.comp != comp {
+            self.give_up(cx);
+            self.menu = None;
             self.comp = comp;
-            self.sight = Sight::default();
             self.rows = Rows::default();
             self.glides.clear();
             self.ghosts.clear();
-            self.ends = [None; 2];
-            self.pick_none(cx);
+            self.ready.clear();
+            self.hover = Under::default();
+            self.note = None;
+            let seen = seen.unwrap_or_else(|| Seen {
+                sight: Sight::default(),
+                top: 0.0,
+                picked: Picked::default(),
+                lead: None,
+                ends: [None; 2],
+                folds: HashSet::new(),
+                at: 0,
+            });
+            (self.sight, self.rows.top) = (seen.sight, seen.top);
+            (self.picked, self.lead) = (seen.picked, seen.lead);
+            (self.ends, self.folds) = (seen.ends, seen.folds);
+            self.keep_picked(cx);
+            cx.emit(LineEvent::Picked);
         }
         cx.notify();
     }

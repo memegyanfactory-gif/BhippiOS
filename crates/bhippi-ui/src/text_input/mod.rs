@@ -152,6 +152,8 @@ pub struct TextInput {
     image_paste: bool,
     /// Small text, for the dense fields of an inspector.
     compact: bool,
+    /// Letters of another size: how high they and their lines are.
+    letters: Option<[f32; 2]>,
     /// Marks misspelt words and fixes them as you type (see
     /// [`crate::spell`]), when the person's settings allow it.
     spell_check: bool,
@@ -195,6 +197,7 @@ impl TextInput {
             masked: false,
             image_paste: false,
             compact: false,
+            letters: None,
             spell_check: false,
             mistakes: Vec::new(),
             checked: String::new(),
@@ -205,6 +208,12 @@ impl TextInput {
     /// See the field.
     pub fn set_compact(&mut self, compact: bool) {
         self.compact = compact;
+    }
+
+    /// Letters so high, in lines so high, for a field that stands where a
+    /// text of that size was.
+    pub fn set_letters(&mut self, size: f32, line: f32) {
+        self.letters = Some([size, line]);
     }
 
     /// Offers `completion` after the text (or nothing). See the field.
@@ -495,6 +504,13 @@ impl TextInput {
 
     pub fn focus(&self, window: &mut Window) {
         window.focus(&self.focus_handle);
+    }
+
+    /// All of it is chosen: what is typed next takes its place.
+    pub fn pick_all(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        cx.notify();
     }
 
     /// Emits `Submit` as if Enter was pressed (unless disabled).
@@ -1195,14 +1211,16 @@ impl Render for TextInput {
         self.sync_blink(window, cx);
         self.refresh_mistakes(cx);
         let menu = self.render_menu(&theme, cx);
+        let usual = if self.compact { [crate::theme::TEXT_META, 18.] } else { [15., 22.] };
+        let [letters, line] = self.letters.unwrap_or(usual);
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .w_full()
             .cursor(if self.disabled { CursorStyle::Arrow } else { CursorStyle::IBeam })
             .font_family(FONT_UI)
-            .text_size(px(if self.compact { crate::theme::TEXT_META } else { 15. }))
-            .line_height(px(if self.compact { 18. } else { 22. }))
+            .text_size(px(letters))
+            .line_height(px(line))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::delete_word_left))

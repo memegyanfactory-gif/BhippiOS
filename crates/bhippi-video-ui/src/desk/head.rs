@@ -1,0 +1,108 @@
+//! What the pane has in its header: the video's name, whether it is saved,
+//! back and forth. The pane around it draws its own icon, title and cross.
+
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit::{Ellipsis as _, tooltip};
+use bhippi_ui::theme::{
+    ICON, ICON_SM, RADIUS_SM, SPACE_MD, SPACE_SM, TEXT_HEADING, TEXT_META, Theme,
+};
+use bhippi_video::Who;
+use gpui::{AnyElement, App, Context, FontWeight, IntoElement, SharedString, div, prelude::*, px};
+
+use super::{Desk, DeskEvent, LATE};
+use crate::parts::{dim, pill, tip, tool};
+
+impl Desk {
+    pub fn name(&self, cx: &App) -> SharedString {
+        self.cut.read(cx).video().name.clone().into()
+    }
+
+    /// The row for the header, from the name to the last button.
+    pub fn head(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover = theme.bg_hover;
+        let name = div()
+            .id("video-name")
+            .min_w_0()
+            .h(px(28.))
+            .px(px(SPACE_SM))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(icon(Icon::Film).size(px(ICON)).flex_none().text_color(theme.text_muted))
+            .child(
+                div()
+                    .min_w_0()
+                    .ellipsis()
+                    .text_size(px(TEXT_HEADING))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(self.name(cx)),
+            )
+            .child(icon(Icon::ChevronDown).size(px(13.)).flex_none().text_color(theme.text_muted))
+            .tooltip(tooltip("All videos"))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(DeskEvent::Wall)));
+        let you = Who::you();
+        let past = self.cut.read(cx).history();
+        let back = past.is_some_and(|h| h.undo_next(&you.key).is_some());
+        let on = past.is_some_and(|h| h.redo_next(&you.key).is_some());
+        let step = |id: &'static str, glyph, text: &str, key: &str, way: bool, off: bool| {
+            dim(tool(id, glyph, false, theme), off).tooltip(tooltip(tip(text, key))).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.keys = true;
+                    this.undo(way, cx);
+                }),
+            )
+        };
+        let steps = pill(theme)
+            .child(step("video-undo", Icon::Undo, "Undo", "Ctrl+Z", true, !back))
+            .child(step("video-redo", Icon::Redo, "Do it again", "Ctrl+Shift+Z", false, !on));
+        div()
+            .size_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .child(name)
+            .child(self.how_it_is(theme, cx))
+            .child(div().flex_1())
+            .child(steps)
+            .into_any_element()
+    }
+
+    /// Saved, being saved, or why not. While copies are made: how far.
+    fn how_it_is(&self, theme: &Theme, cx: &App) -> AnyElement {
+        let cut = self.cut.read(cx);
+        let said = |glyph: Option<(Icon, gpui::Rgba)>, text: String, ink| {
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .text_size(px(TEXT_META))
+                .text_color(ink)
+                .children(glyph.map(|(g, ink)| icon(g).size(px(ICON_SM)).text_color(ink)))
+                .child(div().min_w_0().ellipsis().child(text))
+        };
+        if let Some(why) = cut.trouble() {
+            let short = if cut.is_saved() { "Look at its file" } else { "Not saved" };
+            return said(Some((Icon::AlertTriangle, theme.warn)), short.into(), theme.warn)
+                .id("video-not-saved")
+                .tooltip(tooltip(why))
+                .into_any_element();
+        }
+        if let Some((part, films)) = cut.copying() {
+            let files = if films == 1 { "1 file".into() } else { format!("{films} files") };
+            return said(None, format!("Preparing {files}, {:.0}%", part * 100.), theme.text_faint)
+                .id("video-prepares")
+                .tooltip(tooltip("Small copies are made, so that everything plays smoothly"))
+                .into_any_element();
+        }
+        // It takes less than a second. Only when it does not, it is said.
+        let late = self.unsaved.is_some_and(|since| since.elapsed() > LATE);
+        said(None, if late { "Saving" } else { "Saved" }.into(), theme.text_faint)
+            .into_any_element()
+    }
+}

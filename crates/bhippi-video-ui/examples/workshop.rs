@@ -4,6 +4,7 @@
 //! or `-- wall <folder> [<copies>]`, where a click opens the viewer.
 //! `-- line <file> [<copies>]` shows only the timeline of a `.video.json`, or
 //! of a text file with commands that make one (into a folder `made` beside it).
+//! `-- desk <file> [<copies>]` shows such a video with everything around it.
 //!
 //! `BHIPPI_SMOKE_SIZE` is the window's size (`900x700`), `BHIPPI_SMOKE_THEME`
 //! is `light` or `dark`. `BHIPPI_SMOKE_DO` holds steps for scripted hands
@@ -18,7 +19,7 @@ use bhippi_ui::theme::{FONT_UI, Theme, active_theme, set_theme_override};
 use bhippi_video::{Rate, Video, Who};
 use bhippi_video_ui::cut::{Cut, Hands};
 use bhippi_video_ui::line::{Line, LineEvent, timeline};
-use bhippi_video_ui::{FilmEvent, FilmView, Wall, WallEvent, copies};
+use bhippi_video_ui::{Desk, DeskEvent, FilmEvent, FilmView, Wall, WallEvent, copies};
 use gpui::{
     App, Application, AsyncApp, Bounds, Context, Entity, MouseButton, NavigationDirection,
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
@@ -29,17 +30,34 @@ struct Workshop {
     wall: Option<Entity<Wall>>,
     film: Option<Entity<FilmView>>,
     line: Option<Entity<Line>>,
+    desk: Option<Entity<Desk>>,
 }
 
 impl Workshop {
     fn new(screen: &str, path: PathBuf, copies: PathBuf, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { copies, wall: None, film: None, line: None };
+        let mut this = Self { copies, wall: None, film: None, line: None, desk: None };
+        if screen == "desk" {
+            let cut = cut_from(&path, &this.copies, cx);
+            let desk = cx.new(|cx| Desk::new(cut, cx));
+            cx.subscribe(&desk, |_, _, event: &DeskEvent, _| match event {
+                DeskEvent::Full(on) => println!("TOLD full {on}"),
+                DeskEvent::Ask(id) => println!("TOLD ask {id}"),
+                DeskEvent::Wall => println!("TOLD wall"),
+                DeskEvent::Loud => println!("TOLD loud"),
+                DeskEvent::Kept => println!("TOLD kept"),
+                DeskEvent::Saved(path) => println!("TOLD saved {}", path.display()),
+            })
+            .detach();
+            desk.update(cx, |desk, cx| desk.take_keys(cx));
+            this.desk = Some(desk);
+            return this;
+        }
         if screen == "line" {
             let cut = cut_from(&path, &this.copies, cx);
             let line = cx.new(|cx| Line::new(cut, cx));
             cx.subscribe(&line, |_, line, event: &LineEvent, cx| match event {
                 LineEvent::Seek { at, .. } => {
-                    line.update(cx, |line, cx| line.go(*at, false, cx));
+                    line.update(cx, |line, cx| line.go(*at as f64, false, cx));
                     cx.notify();
                 }
                 LineEvent::Say(text) => println!("SAID {text}"),
@@ -90,6 +108,13 @@ impl Render for Workshop {
                     cx.notify();
                 }),
             )
+            .when_some(self.desk.clone(), |d, desk| {
+                let head = desk.update(cx, |desk, cx| desk.head(&theme, cx));
+                d.flex()
+                    .flex_col()
+                    .child(div().flex_none().h(px(44.)).px(px(12.)).child(head))
+                    .child(div().flex_1().min_h_0().child(desk))
+            })
             .map(|d| match (&self.film, &self.wall, &self.line) {
                 (Some(film), ..) => d.child(film.clone()),
                 (None, Some(wall), _) => d.child(wall.clone()),
@@ -146,19 +171,31 @@ impl Shown {
     }
 }
 
+impl Shown {
+    fn desk<T>(&self, cx: &mut AsyncApp, ask: impl Fn(&Desk, &App) -> T) -> Option<T> {
+        self.0.update(cx, |w, _, cx| w.desk.as_ref().map(|d| ask(d.read(cx), cx))).ok()?
+    }
+}
+
 impl Room for Shown {
     fn there(&self, what: &str, cx: &mut AsyncApp) -> Option<bool> {
-        if what == "line" {
-            let line = self.0.update(cx, |w, _, cx| Some(w.line.as_ref()?.read(cx).is_whole(cx)));
-            return line.ok()?;
+        let line = self.0.update(cx, |w, _, cx| Some(w.line.as_ref()?.read(cx).is_whole(cx)));
+        if let (Ok(Some(whole)), "line") = (line, what) {
+            return Some(whole);
         }
         if what == "wall" {
             return self.wall(cx, Wall::is_whole);
+        }
+        if let Some(desk) = self.desk(cx, |d, cx| d.there(what, cx)) {
+            return desk;
         }
         self.film(cx, |f| f.there(what))?
     }
 
     fn state(&self, cx: &mut AsyncApp) -> String {
+        if let Some(desk) = self.desk(cx, Desk::state) {
+            return desk;
+        }
         let film = self.film(cx, FilmView::state);
         film.or_else(|| self.wall(cx, Wall::state)).unwrap_or_default()
     }
@@ -172,8 +209,8 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let (screen, path) = (args.next(), args.next().map(PathBuf::from));
     let screen = screen.as_deref().and_then(|s| s.to_str());
-    let (Some(screen @ ("viewer" | "wall" | "line")), Some(path)) = (screen, path) else {
-        eprintln!("workshop viewer <film> | wall <folder> | line <file> [<folder for copies>]");
+    let (Some(screen @ ("viewer" | "wall" | "line" | "desk")), Some(path)) = (screen, path) else {
+        eprintln!("workshop viewer <film> | wall <folder> | line|desk <file> [<copies>]");
         std::process::exit(2);
     };
     let screen = screen.to_string();

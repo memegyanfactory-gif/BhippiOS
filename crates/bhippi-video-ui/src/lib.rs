@@ -5,6 +5,7 @@
 //! - [`wall`]: all videos of a folder side by side;
 //! - [`cut`]: a video that is open, shared by all who show or change it;
 //! - [`line`]: its timeline;
+//! - [`desk`]: the pane around it, with the picture, the buttons and the comps;
 //! - [`stage`]: the player's process and its pictures;
 //! - [`copies`]: looks and editing copies, made in the background;
 //! - [`words`]: times, sizes and shapes as people read them.
@@ -14,8 +15,11 @@
 
 pub mod copies;
 pub mod cut;
+pub mod desk;
 pub mod film_view;
 pub mod line;
+mod loud;
+mod parts;
 mod room;
 pub mod stage;
 mod strip;
@@ -23,7 +27,9 @@ pub mod wall;
 pub mod words;
 
 pub use bhippi_film::reader::{SOUNDS, is_sound};
-pub use film_view::{FilmEvent, FilmView, loudness, set_loudness};
+pub use desk::{Desk, DeskEvent};
+pub use film_view::{FilmEvent, FilmView};
+pub use loud::{loudness, set_loudness};
 pub use stage::set_limit;
 pub use wall::{FILMS, Wall, WallEvent, is_film};
 

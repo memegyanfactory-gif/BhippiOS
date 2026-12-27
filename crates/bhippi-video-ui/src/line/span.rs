@@ -135,11 +135,15 @@ impl Sight {
         self.go(Span { left: from, each }, soft);
     }
 
+    /// So much one point stands for when all of it is seen.
+    fn fitting(&self) -> f64 {
+        self.end.max(SHORTEST) / (self.wide - BEFORE * 2.0 - 6.0).max(50.0)
+    }
+
     /// Shows all of the video.
     pub fn whole(&mut self, soft: bool) {
         self.all = true;
-        let each = self.end.max(SHORTEST) / (self.wide - BEFORE * 2.0 - 6.0).max(50.0);
-        self.go(Span { left: 0.0, each }, soft);
+        self.go(Span { left: 0.0, each: self.fitting() }, soft);
     }
 
     /// Larger or smaller; what is at `x` stays there.
@@ -153,14 +157,18 @@ impl Sight {
         self.go(still.larger(from.each / each, x), soft);
     }
 
-    /// How large it is, from 0 (all of it) to 1 (single pictures).
+    /// How large it is, from 0 (all of it, or further away) to 1 (single
+    /// pictures).
     pub fn size(&self) -> f64 {
-        let (large, small) = (1.0 / WIDEST, self.smallest());
+        let (large, small) = (1.0 / WIDEST, self.fitting());
         ((small / self.goal().each).ln() / (small / large).ln().max(1e-9)).clamp(0.0, 1.0)
     }
 
     pub fn set_size(&mut self, size: f64, x: f64) {
-        let (large, small) = (1.0 / WIDEST, self.smallest());
+        if size <= 0.0 {
+            return self.whole(false);
+        }
+        let (large, small) = (1.0 / WIDEST, self.fitting());
         let each = small * (large / small).powf(size.clamp(0.0, 1.0));
         self.zoom(self.now.each / each, x, false);
     }
@@ -183,6 +191,10 @@ impl Sight {
 
     /// This moment comes into view, if it is not.
     pub fn show(&mut self, frame: f64, soft: bool) {
+        if self.wide == 0.0 {
+            // Nobody has seen it yet: all of it will be.
+            return;
+        }
         let goal = self.goal();
         let x = goal.x(frame);
         if x < 8.0 || x > self.wide - 24.0 {

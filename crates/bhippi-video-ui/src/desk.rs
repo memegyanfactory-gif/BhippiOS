@@ -1,0 +1,650 @@
+//! A video that is being made, in one pane (`docs/video-plan.md` §14): its
+//! picture, the bar under it and the timeline.
+//!
+//! - [`play`]: the player behind the picture, and where it is;
+//! - [`picture`]: the picture with what lies over it;
+//! - [`bar`], [`tools`], [`head`]: the buttons;
+//! - [`shapes`]: how wide and high the video is;
+//! - [`low`], [`short`]: how high the timeline is, and what is there when it
+//!   is away;
+//! - [`tabs`]: the comps that are open;
+//! - [`keys`]: what the keys do.
+
+mod bar;
+mod head;
+mod keys;
+mod low;
+mod picture;
+mod play;
+mod shapes;
+mod short;
+mod tabs;
+mod tools;
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bhippi_film::talk::Ask;
+use bhippi_film::ticks;
+use bhippi_ui::layer;
+use bhippi_ui::motion::ease_out_cubic;
+use bhippi_ui::status::motion;
+use bhippi_ui::text_input::TextInput;
+use bhippi_ui::theme::{Theme, active_theme};
+use bhippi_video::{Id, Moved, Video, Who};
+use gpui::{
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, MouseButton, MouseDownEvent, Pixels, SharedString, Subscription, Task, Window,
+    anchored, div, point, prelude::*, px,
+};
+
+use crate::cut::{Cut, CutEvent};
+use crate::line::{Line, LineEvent, timeline};
+use crate::parts::{Slide, pulling};
+use crate::room::in_room;
+use low::Low;
+use play::Player;
+use tabs::Tabs;
+
+/// The bar under the picture.
+const BAR: f32 = 58.;
+/// What can be pulled between the bar and the timeline.
+const GRIP: f32 = 9.;
+/// The timeline of another comp comes in so long, in seconds, and from so far.
+const COMES: f32 = 0.17;
+const COMES_FROM: f32 = 5.;
+/// Something is said at least so long, and a little longer for each letter.
+const SAYS: Duration = Duration::from_millis(1_500);
+const READS: Duration = Duration::from_millis(38);
+/// When saving takes longer than this, the header says so.
+const LATE: Duration = Duration::from_millis(1_500);
+/// Turning into full screen and back takes the window a moment.
+const TURNS: Duration = Duration::from_millis(300);
+
+pub enum DeskEvent {
+    /// Over the whole screen, or back.
+    Full(bool),
+    /// Put this clip into the chat.
+    Ask(Id),
+    /// All videos of the project.
+    Wall,
+    /// Louder or quieter from now on.
+    Loud,
+    /// How it is laid out has changed: [`Desk::kept`].
+    Kept,
+    /// The picture was saved as this file.
+    Saved(PathBuf),
+}
+
+/// What is open over the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Open {
+    Shapes,
+    Keys,
+    Comps,
+}
+
+pub struct Desk {
+    cut: Entity<Cut>,
+    line: Entity<Line>,
+    player: Player,
+    focus: FocusHandle,
+    /// Takes the keys when it is drawn next.
+    keys: bool,
+
+    /// Where the picture is in the window, and where the pane is.
+    frame: Rc<Cell<Bounds<Pixels>>>,
+    at: Rc<Cell<Bounds<Pixels>>>,
+    /// The shape that was drawn last, how large that was, and since when it
+    /// turns into another one, from which size.
+    shape: ([u32; 2], [f32; 2]),
+    morph: Option<([f32; 2], Instant)>,
+    guides: bool,
+
+    low: Low,
+    tabs: Tabs,
+    /// The timeline shows another place since then; true: one further in.
+    switched: Option<(Instant, bool)>,
+
+    open: Option<Open>,
+    /// What this press of the mouse has closed: its button does not open it
+    /// once more.
+    shut: Option<Open>,
+    said: Option<SharedString>,
+    says: Option<Task<()>>,
+    /// Something is not in the file yet, since then.
+    unsaved: Option<Instant>,
+    /// The field for a time, while one is typed.
+    typed: Option<(Entity<TextInput>, [Subscription; 2])>,
+    /// The field for any shape, while the menu is open.
+    any_shape: Option<Entity<TextInput>>,
+    wrong_shape: bool,
+
+    over_loud: bool,
+    loud: Slide,
+    zoom: Slide,
+    short: short::Short,
+
+    full: bool,
+    /// The window it has made fill the screen.
+    fills: Option<AnyWindowHandle>,
+    turned: Option<Instant>,
+    stirred: Instant,
+    stirring: Option<Task<()>>,
+    /// In full screen the bar has gone, because the mouse rests.
+    rests: bool,
+
+    _watch: [Subscription; 2],
+}
+
+impl EventEmitter<DeskEvent> for Desk {}
+
+impl Focusable for Desk {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Desk {
+    pub fn new(cut: Entity<Cut>, cx: &mut Context<Self>) -> Self {
+        let line = cx.new(|cx| Line::new(cut.clone(), cx));
+        let watch = [
+            cx.subscribe(&cut, |this, _, e: &CutEvent, cx| this.cut_says(e, cx)),
+            cx.subscribe(&line, |this, _, e: &LineEvent, cx| this.line_says(e, cx)),
+        ];
+        cx.on_release(|this, cx| {
+            let images = this.player.old.drain(..).chain(this.player.painted.take());
+            images.for_each(|i| cx.drop_image(i, None));
+            if let Some(window) = this.fills.take() {
+                let _ = window.update(cx, |_, window, _| window.toggle_fullscreen());
+            }
+        })
+        .detach();
+        Self {
+            cut,
+            line,
+            player: Player::default(),
+            focus: cx.focus_handle(),
+            keys: false,
+            frame: Rc::default(),
+            at: Rc::default(),
+            shape: Default::default(),
+            morph: None,
+            guides: false,
+            low: Low::default(),
+            tabs: Tabs::default(),
+            switched: None,
+            open: None,
+            shut: None,
+            said: None,
+            says: None,
+            unsaved: None,
+            typed: None,
+            any_shape: None,
+            wrong_shape: false,
+            over_loud: false,
+            loud: Slide::default(),
+            zoom: Slide::default(),
+            short: short::Short::default(),
+            full: false,
+            fills: None,
+            turned: None,
+            stirred: Instant::now(),
+            stirring: None,
+            rests: false,
+            _watch: watch,
+        }
+    }
+
+    pub fn cut(&self) -> &Entity<Cut> {
+        &self.cut
+    }
+
+    pub fn line(&self) -> &Entity<Line> {
+        &self.line
+    }
+
+    /// The keys belong to it from now on.
+    pub fn take_keys(&mut self, cx: &mut Context<Self>) {
+        self.keys = true;
+        cx.notify();
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+
+    /// How high the timeline was made by hand, and whether it was shown or
+    /// hidden by hand: kept from one video and one start to the next.
+    pub fn kept(&self) -> (Option<f32>, Option<bool>) {
+        self.low.kept()
+    }
+
+    pub fn keep(&mut self, kept: (Option<f32>, Option<bool>)) {
+        self.low.keep(kept);
+    }
+
+    /// For trials: whether something is there by now.
+    pub fn there(&self, what: &str, cx: &App) -> Option<bool> {
+        match what {
+            "desk" => Some(self.player.painted.is_some()),
+            "line" => Some(self.line.read(cx).is_whole(cx)),
+            "plays" => Some(self.player.plays),
+            "stands" => Some(!self.player.plays),
+            _ => None,
+        }
+    }
+
+    /// For trials: what it is doing.
+    pub fn state(&self, cx: &App) -> String {
+        let line = self.line.read(cx);
+        let clips = line.place().count();
+        let comp = line.comp().map_or("main", |c| c);
+        format!(
+            "at {} of {} in {comp}, plays {}, speed {}, {clips} clips, {} chosen, late {}",
+            line.needle(),
+            line.end(),
+            self.player.plays,
+            self.speed(),
+            line.picked().clips.len(),
+            self.player.late,
+        )
+    }
+
+    // ------------------------------------------------- what others tell it
+
+    fn cut_says(&mut self, e: &CutEvent, cx: &mut Context<Self>) {
+        match e {
+            CutEvent::Open => {}
+            CutEvent::Changed { .. } => {
+                let video = self.cut.read(cx).video().clone();
+                self.player.change(video);
+                self.is_it_late(cx);
+                self.keep_tabs(cx);
+                // It may be shorter now.
+                let last = self.line.read(cx).last_moment();
+                if self.at(cx) > last {
+                    self.go_to(last, false, cx);
+                }
+                self.say_round(cx);
+            }
+            CutEvent::Footage(id) => {
+                let film = self.cut.read(cx).footage(id);
+                // While its copy is made nothing new can be read.
+                let path = film.filter(|f| f.copying.is_none()).map(|f| f.path.clone());
+                if path.is_some() {
+                    self.player.ask(Ask::Files { path });
+                }
+            }
+            CutEvent::Said => {
+                if self.cut.read(cx).is_saved() {
+                    self.unsaved = None;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Says so when saving takes long.
+    fn is_it_late(&mut self, cx: &mut Context<Self>) {
+        if self.unsaved.is_some() {
+            return;
+        }
+        self.unsaved = Some(Instant::now());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LATE + Duration::from_millis(20)).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    fn line_says(&mut self, e: &LineEvent, cx: &mut Context<Self>) {
+        match e {
+            LineEvent::Seek { at, drag } => self.go_to(*at, *drag, cx),
+            LineEvent::Stop => self.play(false, cx),
+            LineEvent::Try(trial) => self.try_out(trial.as_ref(), cx),
+            LineEvent::Open { comp, by } => self.open_comp(comp.clone(), Some(by.clone()), cx),
+            LineEvent::Ask(id) => cx.emit(DeskEvent::Ask(id.clone())),
+            LineEvent::Range => self.say_round(cx),
+            LineEvent::Say(text) => self.say(text.clone(), cx),
+            LineEvent::Touched => self.keys = true,
+            LineEvent::Picked | LineEvent::Settings | LineEvent::Note(_) => {}
+        }
+        cx.notify();
+    }
+
+    /// The picture shows what it would be like if the hand let go now.
+    fn try_out(&mut self, trial: Option<&(Arc<Video>, Option<i64>)>, cx: &mut Context<Self>) {
+        let rate = self.rate(cx);
+        let p = &mut self.player;
+        match trial {
+            Some((video, moment)) => {
+                p.change(video.clone());
+                if let Some(at) = moment {
+                    p.peek = Some(*at);
+                    p.ask(Ask::Seek { at: ticks::begin(*at, rate), drag: true });
+                }
+            }
+            None => {
+                p.change(self.cut.read(cx).video().clone());
+                if p.peek.take().is_some() {
+                    let at = self.at(cx);
+                    self.player.ask(Ask::Seek { at: ticks::begin(at, rate), drag: false });
+                }
+            }
+        }
+    }
+
+    /// Something to be read for a moment, at the lower edge of the picture.
+    pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = text.into();
+        let long = SAYS + READS * text.chars().count() as u32;
+        self.said = Some(text);
+        self.says = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(long).await;
+            let _ = this.update(cx, |this, cx| {
+                this.said = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn saved(&mut self, how: Result<PathBuf, String>, cx: &mut Context<Self>) {
+        match how {
+            Ok(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.say(format!("Saved as {name}"), cx);
+                cx.emit(DeskEvent::Saved(path));
+            }
+            Err(why) => self.say(format!("The picture was not saved. {why}"), cx),
+        }
+    }
+
+    // ---------------------------------------------------- back and forth
+
+    pub(self) fn undo(&mut self, back: bool, cx: &mut Context<Self>) {
+        let moved = self.cut.update(cx, |cut, cx| {
+            let you = Who::you();
+            if back { cut.undo(&you, cx) } else { cut.redo(&you, cx) }
+        });
+        let word = if back { "Undone" } else { "Again" };
+        match moved {
+            Ok(Some(Moved { label, .. })) => self.say(format!("{word}: {label}"), cx),
+            Ok(None) => {}
+            Err(why) => self.say(why.message, cx),
+        }
+    }
+
+    // ------------------------------------------------------ what is open
+
+    fn toggle(&mut self, what: Open, cx: &mut Context<Self>) {
+        // The press that ends here has closed it already.
+        if self.shut.take() == Some(what) {
+            return;
+        }
+        self.open = if self.open == Some(what) { None } else { Some(what) };
+        cx.notify();
+    }
+
+    /// The mouse was pressed beside what is open.
+    fn press_beside(&mut self, cx: &mut Context<Self>) {
+        self.shut = self.open.take();
+        cx.notify();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) -> bool {
+        let some = self.open.take().is_some();
+        if some {
+            self.keys = true;
+            cx.notify();
+        }
+        some
+    }
+
+    /// Shows or hides the timeline.
+    fn switch_low(&mut self, cx: &mut Context<Self>) {
+        let on = !self.low.is_shown();
+        self.low.show(on);
+        cx.emit(DeskEvent::Kept);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------- full screen
+
+    /// Over the whole screen, or back.
+    pub fn fill(&mut self, full: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.full == full || self.turned.is_some_and(|t| t.elapsed() < TURNS) {
+            return;
+        }
+        (self.full, self.open, self.rests) = (full, None, false);
+        self.turned = Some(Instant::now());
+        // A window that has the whole screen anyway keeps it.
+        if full && !window.is_fullscreen() {
+            window.toggle_fullscreen();
+            self.fills = Some(window.window_handle());
+        } else if !full && self.fills.take().is_some() {
+            window.toggle_fullscreen();
+        }
+        self.keys = true;
+        cx.emit(DeskEvent::Full(full));
+        self.stir(cx);
+        cx.notify();
+    }
+
+    /// The mouse moved: in full screen the bar comes back, and goes again
+    /// when it rests.
+    fn stir(&mut self, cx: &mut Context<Self>) {
+        const STILL: Duration = Duration::from_millis(2_200);
+        self.stirred = Instant::now();
+        if std::mem::take(&mut self.rests) {
+            cx.notify();
+        }
+        if !self.full || self.stirring.is_some() {
+            return;
+        }
+        self.stirring = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(STILL / 4).await;
+                let over = this.update(cx, |this, cx| {
+                    if this.full && this.stirred.elapsed() < STILL {
+                        return false;
+                    }
+                    let busy = this.over_loud || this.open.is_some() || this.short.is_held();
+                    this.rests = this.full && this.player.plays && !busy;
+                    if this.rests || !this.full {
+                        this.stirring = None;
+                        cx.notify();
+                    }
+                    this.rests || !this.full
+                });
+                if over.unwrap_or(true) {
+                    return;
+                }
+            }
+        }));
+    }
+
+    // ------------------------------------------------------------ laying out
+
+    /// All of it, in a pane of this size.
+    fn all(
+        &mut self,
+        [w, h]: [f32; 2],
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.full {
+            return self.over_all([w, h], theme, window, cx);
+        }
+        let laid = self.low.lay([w, h], motion(cx));
+        let low = (laid.high * laid.part).round();
+        let thin = (short::HIGH * (1. - laid.part)).round();
+        if laid.moves {
+            window.request_animation_frame();
+        }
+        let middle = (h - BAR - low - thin).max(0.);
+        let line = (laid.part > 0.).then(|| {
+            let line = self.lower_part([w, laid.high], theme, window, cx);
+            div().flex_none().w_full().h(px(low)).overflow_hidden().child(line)
+        });
+        let short = (thin > 0.).then(|| {
+            let line = self.short_line(theme, cx);
+            div().flex_none().h(px(thin)).mx(px(10.)).overflow_hidden().child(line)
+        });
+        let grip = (laid.part == 1.).then(|| {
+            let grip = self.grip(theme, cx);
+            grip.top(px(middle + BAR - 4.))
+        });
+        let place = self.at.clone();
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(gpui::canvas(move |b, _, _| place.set(b), |_, (), _, _| {}).absolute().inset_0())
+            .child(self.middle([w, middle], theme, window, cx))
+            .children(short)
+            .child(self.bar(w, theme, window, cx))
+            .children(line)
+            .children(grip)
+            .into_any_element()
+    }
+
+    /// Tabs, tools and the timeline.
+    fn lower_part(
+        &mut self,
+        [w, high]: [f32; 2],
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let tabs = self.tab_row(w, theme, window, cx);
+        let tools = self.tools(w, theme, cx);
+        // Another comp comes in from below, the one around it from above.
+        let (mut off, mut seen) = (0., 1.);
+        if let Some((since, into)) = self.switched {
+            let t = since.elapsed().as_secs_f32() / COMES;
+            if t < 1. {
+                let t = ease_out_cubic(t);
+                off = (1. - t) * if into { COMES_FROM } else { -COMES_FROM };
+                seen = 0.15 + 0.85 * t;
+                window.request_animation_frame();
+            } else {
+                self.switched = None;
+            }
+            // What is kept of its painting is as faint as it was then.
+            self.line.update(cx, |_, cx| cx.notify());
+        }
+        div().w_full().h(px(high)).flex().flex_col().children(tabs).child(tools).child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .top(px(off))
+                .when(seen < 1., |d| d.opacity(seen))
+                .child(timeline(&self.line)),
+        )
+    }
+
+    /// The edge of the timeline, to make it higher or lower.
+    fn grip(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let held = self.low.pull.is_some();
+        let pull = held.then(|| {
+            let (view, done) = (cx.entity(), cx.entity());
+            pulling(
+                move |at, _, cx| {
+                    view.update(cx, |this, cx| {
+                        let pane = f32::from(this.at.get().size.height);
+                        this.low.pulled(at.y.into(), pane);
+                        cx.notify();
+                    });
+                },
+                move |_, cx| {
+                    done.update(cx, |this, cx| {
+                        this.low.pull = None;
+                        cx.emit(DeskEvent::Kept);
+                        cx.notify();
+                    });
+                },
+            )
+        });
+        let ink = crate::parts::lifted(theme, 0.1);
+        div()
+            .id("video-grip")
+            .group("video-grip")
+            .absolute()
+            .left_0()
+            .right_0()
+            .h(px(GRIP))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_row_resize()
+            .child(
+                div()
+                    .w(px(44.))
+                    .h(px(3.))
+                    .rounded(px(2.))
+                    .bg(ink)
+                    .when(!held, |d| d.invisible().group_hover("video-grip", |s| s.visible())),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if e.click_count == 2 {
+                        this.low.even();
+                        cx.emit(DeskEvent::Kept);
+                    } else {
+                        let pane = this.at.get();
+                        let high =
+                            this.low.lay([pane.size.width.into(), pane.size.height.into()], false);
+                        this.low.pull = Some([e.position.y.into(), high.high]);
+                    }
+                    cx.notify();
+                }),
+            )
+            .children(pull)
+    }
+}
+
+impl Render for Desk {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for image in self.player.old.drain(..) {
+            cx.drop_image(image, Some(window));
+        }
+        if std::mem::take(&mut self.keys) {
+            window.focus(&self.focus);
+        }
+        let glides = self.follow(cx) && self.low.is_shown() && !self.full;
+        if glides || self.player.sounds() {
+            window.request_animation_frame();
+        }
+        let view = cx.entity();
+        let all = in_room(move |room, window, cx| {
+            let theme = active_theme(window, cx);
+            let room = [room.width, room.height].map(f32::from);
+            view.update(cx, |this, cx| this.all(room, &theme, window, cx))
+        });
+        let desk = div()
+            .id("video-desk")
+            .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shut = None))
+            .on_key_down(cx.listener(Self::key))
+            .child(all.size_full());
+        if !self.full {
+            return desk.size_full().into_any_element();
+        }
+        // Over everything else in the window, wherever its pane is.
+        let room = window.viewport_size();
+        let desk = desk.w(room.width).h(room.height).occlude();
+        let over = layer(anchored().position(point(px(0.), px(0.))).child(desk)).with_priority(90);
+        div().size_full().child(over).into_any_element()
+    }
+}

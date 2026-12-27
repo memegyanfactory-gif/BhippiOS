@@ -28,16 +28,22 @@ pub fn keys(keys: &str) -> String {
     if cfg!(target_os = "macos") { on_mac(keys) } else { keys.into() }
 }
 
+/// There the signs come first, in this order, and with nothing between.
 fn on_mac(keys: &str) -> String {
-    let shift = keys.contains("Shift+");
-    let mut out = String::from(if shift { "⇧" } else { "" });
-    out += if keys.contains("Ctrl+") { "⌘" } else { "" };
-    let last = keys.rsplit('+').next().unwrap_or(keys);
-    out + match last {
-        "Del" => "⌫",
-        "Enter" => "↩",
-        key => key,
+    let (mut rest, mut with) = (keys, [false; 3]);
+    let names = ["Alt+", "Shift+", "Ctrl+"];
+    while let Some(i) = names.iter().position(|n| rest.starts_with(n)) {
+        with[i] = true;
+        rest = &rest[names[i].len()..];
     }
+    let signs = ["⌥", "⇧", "⌘"].into_iter().zip(with).filter(|(_, on)| *on);
+    let signs: String = signs.map(|(sign, _)| sign).collect();
+    signs
+        + match rest {
+            "Del" => "⌫",
+            "Enter" => "↩",
+            key => key,
+        }
 }
 
 /// `0:36`, `12:04`, `1:02:03`.
@@ -177,6 +183,22 @@ mod tests {
             bits: 10,
             sound: None,
             by: By::Windows,
+        }
+    }
+
+    #[test]
+    fn keys_as_a_mac_writes_them() {
+        for (keys, want) in [
+            ("S", "S"),
+            ("Ctrl+Shift+G", "\u{21e7}\u{2318}G"),
+            ("Shift+Del", "\u{21e7}\u{232b}"),
+            ("Ctrl+C V", "\u{2318}C V"),
+            ("Alt+Ctrl+Enter", "\u{2325}\u{2318}\u{21a9}"),
+            ("+", "+"),
+            ("Shift++", "\u{21e7}+"),
+            ("", ""),
+        ] {
+            assert_eq!(on_mac(keys), want, "{keys}");
         }
     }
 
