@@ -41,6 +41,18 @@ fn recipe(format: Format, quality: Quality, bits: Bits) -> Option<Recipe> {
     };
     let half = "-pix_fmt yuv420p";
     match format {
+        // For a system that has no encoder of its own.
+        Format::H264 => r(
+            &["libx264", "aac"],
+            &format!("-c:v libx264 -preset medium -b:v {b} {half} -movflags +faststart"),
+            &format!("-c:a aac -b:a {s}"),
+            "mp4",
+            false,
+        ),
+        Format::M4a => {
+            let sound = format!("-c:a aac -b:a {s} -movflags +faststart");
+            r(&["aac"], "", &sound, "ipod", false)
+        }
         Format::Hevc => r(
             &["libx265", "aac"],
             &format!(

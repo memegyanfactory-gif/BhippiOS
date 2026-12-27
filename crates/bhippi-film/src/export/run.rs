@@ -18,6 +18,7 @@ use bhippi_video::seen::Eye;
 use bhippi_video::time::Rate;
 use serde::{Deserialize, Serialize};
 
+use super::aac::Aac;
 use super::belt::{Belt, Form, Lane, Look, Steps};
 use super::coder::{Encoder, Way, encoders, ways};
 use super::count::{Count, Now};
@@ -104,6 +105,16 @@ pub fn make(order: &Order, gate: &Gate, threads: usize, tell: &Tell) -> Vec<Ende
     }
 }
 
+/// As on a PC whose system has no encoders.
+#[cfg(test)]
+pub fn make_without(order: &Order) -> Vec<Ended> {
+    let video = bhippi_video::file::read(&order.text).unwrap().video;
+    let (gate, tell): (_, Tell) = (Gate::default(), Arc::new(|_| {}));
+    let run = Run::new(order, Arc::new(video), &gate, 2, &tell);
+    let _ = (run.encoders.set(Vec::new()), run.packs.set(false));
+    run.all()
+}
+
 /// So often one file is begun again because something of it was of no use.
 const TRIES: u32 = 5;
 /// So many threads read ahead of the one that draws.
@@ -118,6 +129,8 @@ pub struct Run<'a> {
     pub known: Arc<Known>,
     pub pieces: Arc<Pieces>,
     encoders: OnceLock<Vec<Encoder>>,
+    /// Whether Windows packs sound here.
+    packs: OnceLock<bool>,
     /// What FFmpeg can make here. None: there is none.
     others: OnceLock<Option<Vec<Format>>>,
     pub gate: &'a Gate,
@@ -212,6 +225,7 @@ impl<'a> Run<'a> {
             known: Arc::new(known),
             pieces,
             encoders: OnceLock::new(),
+            packs: OnceLock::new(),
             others: OnceLock::new(),
             gate,
             threads: threads.max(1),
@@ -326,8 +340,12 @@ impl<'a> Run<'a> {
             Format::Av1 => Some(Codec::Av1),
             _ => None,
         };
-        let own = [Format::Gif, Format::Png, Format::Wav, Format::Wav16, Format::M4a];
-        if own.contains(&file.format) {
+        let own = match file.format {
+            Format::Gif | Format::Png | Format::Wav | Format::Wav16 => true,
+            Format::M4a => *self.packs.get_or_init(|| Aac::new(128_000).is_ok()),
+            _ => false,
+        };
+        if own {
             return Ok([By::Bhippi].into());
         }
         let mut all = VecDeque::new();
@@ -335,22 +353,28 @@ impl<'a> Run<'a> {
             let encoders = self.encoders.get_or_init(encoders);
             all.extend(ways(encoders, codec, self.order.chip, rate).into_iter().map(By::Coder));
         }
-        let others = || self.others.get_or_init(other::kinds).as_deref();
         // H.264 is in every Windows; asking FFmpeg takes a moment.
-        let other = file.format != Format::H264 || all.is_empty();
-        if other && others().is_some_and(|o| o.contains(&file.format)) {
+        if (file.format != Format::H264 || all.is_empty()) && self.ffmpeg(file.format) {
             all.push_back(By::Ffmpeg);
         }
-        if all.is_empty() {
-            let name = file.format.name();
-            let (message, fix) = if others().is_some() || codec.is_some() {
-                (format!("There is no encoder for {name} here."), "H.264 works on every PC.")
-            } else {
-                (format!("{name} needs FFmpeg, which is not installed."), "Install FFmpeg.")
-            };
-            return Err(trouble("no_encoder", &file.to, message, fix));
-        }
-        Ok(all)
+        if all.is_empty() { Err(self.nobody(file)) } else { Ok(all) }
+    }
+
+    /// Whether FFmpeg is here and makes this.
+    fn ffmpeg(&self, format: Format) -> bool {
+        self.others.get_or_init(other::kinds).as_ref().is_some_and(|o| o.contains(&format))
+    }
+
+    fn nobody(&self, file: &File) -> CommandError {
+        let (name, usual) = (file.format.name(), file.format == Format::H264);
+        let (message, fix) = if self.others.get().is_some_and(Option::is_some) {
+            let fix = if usual { "Install one that can." } else { "Choose H.264." };
+            (format!("The FFmpeg that is installed here cannot make {name}."), fix)
+        } else {
+            let fix = if usual { "Install FFmpeg." } else { "Install FFmpeg, or choose H.264." };
+            (format!("{name} needs FFmpeg here, which is not installed."), fix)
+        };
+        trouble("no_encoder", &file.to, message, fix)
     }
 
     fn looks(&self) -> MutexGuard<'_, Vec<(Look, bool)>> {
@@ -381,7 +405,11 @@ impl<'a> Run<'a> {
             Err(Stop::Failed(e)) => return Err(Err(e)),
             Err(Stop::End) => return Err(Err(stopped())),
             Err(Stop::Refused(why)) => {
-                job.by.pop_front();
+                let last = job.by.pop_front();
+                // Nobody else is left: only now it is worth asking.
+                if job.by.is_empty() && last != Some(By::Ffmpeg) && self.ffmpeg(job.file.format) {
+                    job.by.push_back(By::Ffmpeg);
+                }
                 if job.by.is_empty() {
                     return Err(Err(refused(&job, &why)));
                 }

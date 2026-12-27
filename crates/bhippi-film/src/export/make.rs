@@ -290,8 +290,12 @@ impl Run<'_> {
             meanwhile(&file, &job.path, || there.look(&wanted))??;
         } else {
             safe(&file, &job.path)?;
-            // MP3 begins and ends with packets nobody hears.
-            let more = if job.file.format == Format::Mp3 { 4_800 } else { 0 };
+            // They begin and end with packets nobody hears.
+            let more = match job.file.format {
+                Format::Mp3 => 4_800,
+                Format::M4a => PACKET,
+                _ => 0,
+            };
             check::heard(&job.path, job.length, more)?;
         }
         Ok(Made { bytes, by: "FFmpeg".into(), ..Made::default() })

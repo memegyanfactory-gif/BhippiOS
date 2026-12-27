@@ -396,6 +396,29 @@ fn others_go_through_ffmpeg() {
     }
 }
 
+/// A Mac, or a Windows without its films: FFmpeg makes what is usual, too.
+#[test]
+fn a_system_without_encoders_exports_through_ffmpeg() {
+    let here = Folder::new("without", &["numbers.mp4"]);
+    let v = here.video(SMALL, ALL);
+    let film = File::new(here.at("out/a.mp4"), [192, 128], Format::H264);
+    let sound = File::new(here.at("out/a.m4a"), [16, 16], Format::M4a);
+    let ends = crate::export::run::make_without(&here.order(&v, vec![film, sound]));
+    let there = crate::export::other::kinds();
+    for (end, format) in ends.into_iter().zip([Format::H264, Format::M4a]) {
+        if !there.as_ref().is_some_and(|t| t.contains(&format)) {
+            assert_eq!(wrong(end).code, "no_encoder");
+            continue;
+        }
+        let d = done(end);
+        assert_eq!((&*d.by, d.chip, d.seconds), ("FFmpeg", false, 2.0));
+        if format == Format::H264 {
+            assert_eq!(numbers(&d.path, Rate::USUAL), (0..60).collect::<Vec<_>>());
+        }
+        same_tones(&here, &heard(&d.path));
+    }
+}
+
 /// Every encoder this PC has, with each of its settings.
 #[test]
 fn each_way_an_encoder_is_used_gives_the_same_pictures() {
