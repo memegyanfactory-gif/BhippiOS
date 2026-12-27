@@ -22,6 +22,7 @@ pub mod http;
 pub mod lenient;
 pub mod mobile;
 pub mod more_tools;
+mod reader;
 pub mod rpc;
 pub mod screen_file;
 mod scripts;

@@ -1,22 +1,12 @@
 //! Scripts run in the page for the browser tools. Each returns a plain object
 //! (WebView2 hands it back JSON-encoded) and never throws.
 
-/// `{ url, title, text }`: the page's visible text.
-pub const READ_TEXT: &str = r#"(() => {
-  try {
-    const body = document.body;
-    return { url: location.href, title: document.title, text: body ? body.innerText : '' };
-  } catch (e) {
-    return { error: String(e) };
-  }
-})()"#;
-
 /// `{ url, title, tree, count, truncated }`: a simplified accessibility tree.
 /// Interactive elements get refs `e0`, `e1`, … kept in `window.__bhippi_refs`
 /// for `browser_click` / `browser_type`.
 pub const SNAPSHOT: &str = r#"(() => {
   try {
-    const MAX = 1500;
+    const MAX = 6000;
     const refs = [];
     const lines = [];
     const clean = s => (s || '').replace(/\s+/g, ' ').trim();
@@ -25,7 +15,7 @@ pub const SNAPSHOT: &str = r#"(() => {
     const STRUCT = 'a[href],button,input,select,textarea,summary,[role],[contenteditable],h1,h2,h3,h4,h5,h6,img,nav,main,header,footer,aside,form,dialog,ul,ol,table';
     const LANDMARK = { nav: 'navigation', main: 'main', header: 'banner', footer: 'contentinfo',
       aside: 'complementary', form: 'form', dialog: 'dialog', ul: 'list', ol: 'list', table: 'table' };
-    const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head', 'meta', 'link', 'iframe']);
+    const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head', 'meta', 'link']);
     const INTERACTIVE = new Set(['link', 'button', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio',
       'switch', 'slider', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'listbox', 'spinbutton']);
     const hidden = el => {
@@ -60,7 +50,11 @@ pub const SNAPSHOT: &str = r#"(() => {
         const by = el.getAttribute('aria-labelledby');
         if (by) n = by.split(/\s+/).map(id => (document.getElementById(id) || {}).innerText || '').join(' ');
       }
-      if (!n && el.labels && el.labels.length) n = el.labels[0].innerText;
+      if (!n && el.labels && el.labels.length) {
+        // A label around a drop-down also holds all its options.
+        const l = el.labels[0];
+        n = l.contains(el) ? [...l.childNodes].filter(c => !c.contains(el)).map(c => c.textContent).join(' ') : l.innerText;
+      }
       if (!n && el.tagName === 'IMG') n = el.getAttribute('alt');
       if (!n && el.tagName === 'INPUT' && ['button', 'submit', 'reset'].includes(el.type)) n = el.value;
       if (!n && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT') n = el.innerText;
@@ -80,16 +74,31 @@ pub const SNAPSHOT: &str = r#"(() => {
         const el = child;
         const tag = el.tagName.toLowerCase();
         if (SKIP.has(tag) || hidden(el)) continue;
+        if (tag === 'iframe') {
+          // Another page inside this one: its controls work too when it is
+          // of the same site; else only its address can be told.
+          let doc = null;
+          try { doc = el.contentDocument; } catch (e) { doc = null; }
+          if (doc && doc.body) {
+            emit(depth, 'frame ' + quote(cut(clean(el.title || el.name), 60)) + ':');
+            walk(doc.body, depth + 1);
+          } else if (el.src && el.offsetWidth > 60 && el.offsetHeight > 40) {
+            emit(depth, 'frame ' + quote(cut(clean(el.title), 60)) + ' of another site -> ' + cut(el.src, 120));
+          }
+          continue;
+        }
         const role = roleOf(el);
         if (role && INTERACTIVE.has(role)) {
           const ix = refs.push(el) - 1;
           let line = role + ' ' + quote(nameOf(el)) + ' [ref=e' + ix + ']';
           if (role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton') {
-            const value = el.isContentEditable ? el.innerText : (el.value || '');
+            const value = el.isContentEditable ? el.innerText : el.tagName === 'SELECT' ? [...el.selectedOptions].map(o => o.text).join(', ') : (el.value || '');
             if (value && el.type !== 'password') line += ' value=' + quote(cut(clean(value), 60));
           }
           if ((role === 'checkbox' || role === 'radio' || role === 'switch') &&
               (el.checked || el.getAttribute('aria-checked') === 'true')) line += ' [checked]';
+          if (el.getAttribute('aria-expanded')) line += el.getAttribute('aria-expanded') === 'true' ? ' [open]' : ' [closed]';
+          if (el.tagName === 'SELECT') line += ' options=' + quote(cut([...el.options].slice(0, 12).map(o => clean(o.text)).join(' | '), 160));
           if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' [disabled]';
           if (role === 'link') {
             const href = el.getAttribute('href') || '';
@@ -139,10 +148,35 @@ pub const LOCATE: &str = r#"(() => {
   try {
     const el = (window.__bhippi_refs || [])[__REF__];
     if (!el || !el.isConnected) return { error: 'Unknown or stale ref. Take a new browser_snapshot first.' };
-    el.scrollIntoView({ block: 'center', inline: 'center' });
-    const r = el.getBoundingClientRect();
+    // The element's box in the page's own pixels, out of any frames.
+    const AT = e => {
+      const b = e.getBoundingClientRect();
+      let left = b.left, top = b.top, w = e.ownerDocument.defaultView;
+      while (w && w !== window && w.frameElement) {
+        const f = w.frameElement.getBoundingClientRect();
+        left += f.left + w.frameElement.clientLeft; top += f.top + w.frameElement.clientTop;
+        w = w.parent;
+      }
+      return { left, top, width: b.width, height: b.height };
+    };
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    const r = AT(el);
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    const top = document.elementFromPoint(x, y);
+    // Down through frames and shadow trees to what is really at the point.
+    let root = document, dx = 0, dy = 0, top = null;
+    for (let k = 0; k < 12; k++) {
+      const next = root.elementFromPoint(x - dx, y - dy);
+      if (!next || next === top) break;
+      top = next;
+      if (next === el) break;
+      if (next.shadowRoot) { root = next.shadowRoot; continue; }
+      let doc = null;
+      try { doc = next.tagName === 'IFRAME' && next.contentDocument; } catch (e) { doc = null; }
+      if (!doc) break;
+      const f = next.getBoundingClientRect();
+      dx += f.left + next.clientLeft; dy += f.top + next.clientTop;
+      root = doc;
+    }
     const hit = !!top && (top === el || el.contains(top) || top.contains(el));
     const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 60);
     const dpr = window.devicePixelRatio || 1;
@@ -170,14 +204,32 @@ pub const FOCUS: &str = r#"(() => {
   try {
     const el = (window.__bhippi_refs || [])[__REF__];
     if (!el || !el.isConnected) return { error: 'Unknown or stale ref. Take a new browser_snapshot first.' };
-    el.scrollIntoView({ block: 'center' });
+    // The element's box in the page's own pixels, out of any frames.
+    const AT = e => {
+      const b = e.getBoundingClientRect();
+      let left = b.left, top = b.top, w = e.ownerDocument.defaultView;
+      while (w && w !== window && w.frameElement) {
+        const f = w.frameElement.getBoundingClientRect();
+        left += f.left + w.frameElement.clientLeft; top += f.top + w.frameElement.clientTop;
+        w = w.parent;
+      }
+      return { left, top, width: b.width, height: b.height };
+    };
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
     el.focus();
     if (__CLEAR__) {
       if (typeof el.select === 'function') el.select();
-      else if (el.isContentEditable) document.execCommand('selectAll');
+      else if (el.isContentEditable) el.ownerDocument.execCommand('selectAll');
     }
-    const active = document.activeElement;
-    const r = el.getBoundingClientRect();
+    let active = document.activeElement;
+    while (active && active !== el) {
+      let doc = null;
+      try { doc = active.contentDocument; } catch (e) { doc = null; }
+      const next = active.shadowRoot ? active.shadowRoot.activeElement : doc && doc.activeElement;
+      if (!next) break;
+      active = next;
+    }
+    const r = AT(el);
     const dpr = window.devicePixelRatio || 1;
     return { ok: active === el || el.contains(active), left: r.left, top: r.top, width: r.width, height: r.height, dpr };
   } catch (e) {
@@ -193,9 +245,10 @@ pub const SET_VALUE: &str = r#"(() => {
     const text = __TEXT__;
     el.focus();
     if (el.isContentEditable) {
-      document.execCommand('insertText', false, text);
+      el.ownerDocument.execCommand('insertText', false, text);
     } else {
-      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const view = el.ownerDocument.defaultView;
+      const proto = (el.tagName === 'TEXTAREA' ? view.HTMLTextAreaElement : view.HTMLInputElement).prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
       setter.call(el, (__CLEAR__ ? '' : el.value) + text);
       el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -218,6 +271,79 @@ pub const SUBMIT: &str = r#"(() => {
     return { error: String(e) };
   }
 })()"#;
+
+/// Chooses the option of a select (ref `__REF__`) by its text or value
+/// `__TEXT__`; `{ ok, name }` of what is chosen now.
+pub const SELECT: &str = r#"(() => {
+  try {
+    const el = (window.__bhippi_refs || [])[__REF__];
+    if (!el || !el.isConnected) return { error: 'Unknown or stale ref. Take a new browser_snapshot first.' };
+    if (el.tagName !== 'SELECT') return { error: 'That is not a plain drop-down. Click it, take a snapshot and click the option.' };
+    const want = String(__TEXT__).trim().toLowerCase();
+    const all = [...el.options];
+    const text = o => o.text.replace(/\s+/g, ' ').trim();
+    const found = all.find(o => text(o).toLowerCase() === want) || all.find(o => o.value.toLowerCase() === want) ||
+      all.find(o => text(o).toLowerCase().includes(want));
+    if (!found) return { missing: true };
+    const setter = Object.getOwnPropertyDescriptor(el.ownerDocument.defaultView.HTMLSelectElement.prototype, 'value').set;
+    setter.call(el, found.value);
+    found.selected = true;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true };
+  } catch (e) {
+    return { error: String(e) };
+  }
+})()"#;
+
+/// Scrolls the page (or its main scrolling part): `__TO__` is "up", "down",
+/// "top" or "end". `{ y, height, view }` in CSS pixels after it.
+pub const SCROLL: &str = r#"(() => {
+  try {
+    const to = '__TO__';
+    const page = document.scrollingElement || document.documentElement;
+    // An app whose page itself does not scroll has one part that does.
+    let el = page;
+    if (page.scrollHeight <= page.clientHeight + 4) {
+      let best = 0;
+      for (const e of document.querySelectorAll('main,div,section,ul,article')) {
+        const room = e.scrollHeight - e.clientHeight;
+        if (room < 20 || e.clientHeight < 150 || !/auto|scroll/.test(getComputedStyle(e).overflowY)) continue;
+        const area = e.clientWidth * e.clientHeight;
+        if (area > best) { best = area; el = e; }
+      }
+    }
+    const view = el.clientHeight || window.innerHeight;
+    const top = to === 'top' ? 0 : to === 'end' ? el.scrollHeight : el.scrollTop + (to === 'up' ? -1 : 1) * view * 0.85;
+    el.scrollTo({ top, behavior: 'instant' });
+    return { y: Math.round(el.scrollTop), height: el.scrollHeight, view };
+  } catch (e) {
+    return { error: String(e) };
+  }
+})()"#;
+
+/// Whether the page shows the words `__TEXT__` (a JSON string).
+pub const HAS_TEXT: &str = r#"(() => {
+  try {
+    const flat = s => (s || '').replace(/\s+/g, ' ').toLowerCase();
+    return { found: flat(document.body && document.body.innerText).includes(flat(__TEXT__).trim()) };
+  } catch (e) {
+    return { error: String(e) };
+  }
+})()"#;
+
+/// `{ x, y, width, height }` of the whole page, in CSS pixels.
+pub const PAGE_SIZE: &str = r#"(() => {
+  const d = document.documentElement, b = document.body || d;
+  return { x: 0, y: 0, width: Math.max(d.clientWidth, 1), height: Math.max(d.scrollHeight, b.scrollHeight, 1),
+    left: window.scrollX, top: window.scrollY };
+})()"#;
+
+/// One step back (`-1`) or forward (`1`) in the tab's history.
+pub const HISTORY: &str = "(() => { history.go(__STEP__); return { ok: true }; })()";
+
+/// Loads the page again.
+pub const RELOAD: &str = "(() => { location.reload(); return { ok: true }; })()";
 
 /// Fills a script template.
 pub fn fill(template: &str, values: &[(&str, &str)]) -> String {

@@ -103,6 +103,83 @@ pub fn full_file_diff_in(dir: &Path, file: &FileChange, has_head: bool) -> Resul
     diff_with_context(dir, file, 1_000_000, has_head)
 }
 
+/// The diffs of many tracked files from one git process, whole files as
+/// context, by path. Starting git costs far more on Windows than the diff
+/// itself, so 60 files read this way take about as long as one. A file git
+/// names in a way that cannot be matched is left out: ask for it alone with
+/// [`full_file_diff_in`]. Untracked files are not in here.
+pub fn full_file_diffs(
+    dir: &Path,
+    files: &[FileChange],
+    has_head: bool,
+) -> Result<std::collections::HashMap<String, String>> {
+    let wanted: std::collections::HashSet<&str> =
+        files.iter().filter(|f| f.change != Change::Untracked).map(|f| f.path.as_str()).collect();
+    let mut out = std::collections::HashMap::new();
+    if wanted.is_empty() {
+        return Ok(out);
+    }
+    let base = if has_head { "HEAD" } else { "--cached" };
+    let mut args = vec![
+        "--literal-pathspecs",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-renames",
+        "--relative",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=1000000",
+        base,
+        "--",
+    ];
+    // Windows takes command lines of up to 32,767 characters.
+    if wanted.iter().map(|p| p.len() + 3).sum::<usize>() < 24_000 {
+        args.extend(files.iter().map(|f| f.path.as_str()).filter(|p| wanted.contains(p)));
+    } else {
+        args.push(".");
+    }
+    let text = git(dir, args)?;
+    for (path, part) in split_patch(&text) {
+        if wanted.contains(path) {
+            out.insert(path.to_string(), part.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Cuts a patch into its files: each one's path and its part of the text.
+fn split_patch(text: &str) -> Vec<(&str, &str)> {
+    // Every line of a file's content starts with ' ', '+', '-' or '\\', so
+    // this at the start of a line is always the next file.
+    const START: &str = "diff --git ";
+    let mut starts: Vec<usize> =
+        text.match_indices("\ndiff --git ").map(|(at, _)| at + 1).collect();
+    if text.starts_with(START) {
+        starts.insert(0, 0);
+    }
+    let ends = starts.iter().skip(1).copied().chain(std::iter::once(text.len()));
+    starts
+        .iter()
+        .zip(ends)
+        .filter_map(|(&from, to)| {
+            let part = &text[from..to];
+            Some((patch_path(part)?, part))
+        })
+        .collect()
+}
+
+/// The path a file's part of a patch is about (without renames, both sides
+/// of `diff --git a/<path> b/<path>` are the same).
+fn patch_path(part: &str) -> Option<&str> {
+    let line = part.lines().next()?.strip_prefix("diff --git a/")?;
+    let half = line.len().checked_sub(3)? / 2;
+    let (old, rest) = line.split_at_checked(half)?;
+    (rest.strip_prefix(" b/")? == old).then_some(old)
+}
+
 /// The commit `HEAD` points at, or `None` before the first commit.
 pub fn head_commit(dir: &Path) -> Result<Option<String>> {
     let (out, shown) = run(dir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?;
@@ -204,4 +281,22 @@ fn restore(dir: &Path, path: &str, worktree: bool) -> Result<()> {
     args.extend(worktree.then_some("--worktree"));
     args.extend(["--", path]);
     git(dir, args).map(drop)
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::{patch_path, split_patch};
+
+    #[test]
+    fn a_patch_is_cut_at_each_file() {
+        let text = "diff --git a/a b.txt b/a b.txt\nindex 1..2\n--- a/a b.txt\n+++ b/a b.txt\n\
+                    @@ -1 +1 @@\n-one\n+diff --git a/x b/x\n\
+                    diff --git a/src/z.rs b/src/z.rs\nBinary files a/src/z.rs and b/src/z.rs differ";
+        let parts = split_patch(text);
+        assert_eq!(parts.iter().map(|p| p.0).collect::<Vec<_>>(), ["a b.txt", "src/z.rs"]);
+        assert!(parts[0].1.ends_with("+diff --git a/x b/x\n"));
+        assert!(split_patch("").is_empty());
+        // A name git had to quote cannot be matched: it is read on its own.
+        assert_eq!(patch_path("diff --git \"a/t\\tb\" \"b/t\\tb\""), None);
+    }
 }

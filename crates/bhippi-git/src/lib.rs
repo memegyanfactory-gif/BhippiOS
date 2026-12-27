@@ -300,8 +300,8 @@ pub use worktrees::{
 
 mod changes;
 pub use changes::{
-    Change, FileChange, changed_files, file_diff, full_file_diff, full_file_diff_in, head_commit,
-    list_files, revert_file,
+    Change, FileChange, changed_files, file_diff, full_file_diff, full_file_diff_in,
+    full_file_diffs, head_commit, list_files, revert_file,
 };
 
 #[cfg(test)]

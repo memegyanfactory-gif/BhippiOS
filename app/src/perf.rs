@@ -248,6 +248,8 @@ pub fn run(window: WindowHandle<Shell>, store: SharedStore, data_dir: PathBuf, c
         let what = std::env::var("BHIPPI_PERF_WHAT").unwrap_or_default();
         let report = if what == "files" {
             bench_files(window, &data_dir, cx).await
+        } else if what == "diff" {
+            bench_diff(window, &data_dir, cx).await
         } else if what == "e2e" {
             bench_e2e(window, &data_dir, cx).await
         } else {
@@ -353,6 +355,118 @@ async fn bench_files(
         "build": if cfg!(debug_assertions) { "debug" } else { "release" },
         "version": env!("CARGO_PKG_VERSION"),
         "files": shown,
+        "phases": report(),
+    })
+}
+
+/// A git repository with 60 changed files, like an agent's day of work: half
+/// of them new (800 lines), half long files (3,000 lines) with a few edits.
+fn changed_repo(dir: &std::path::Path) -> std::io::Result<()> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git").arg("-C").arg(dir).args(args).output().map(drop)
+    };
+    let code = |lines: usize, edited: bool| -> String {
+        (0..lines)
+            .map(|n| match n {
+                n if edited && n % 400 == 7 => format!("    let changed_{n} = \"new {n}\";\n"),
+                n => format!("    let value_{n} = compute({n}, \"text\"); // line {n}\n"),
+            })
+            .collect()
+    };
+    std::fs::create_dir_all(dir.join("src/long"))?;
+    std::fs::create_dir_all(dir.join("src/new"))?;
+    git(&["init", "--quiet", "--initial-branch=main"])?;
+    git(&["config", "user.email", "perf@example.invalid"])?;
+    git(&["config", "user.name", "Perf"])?;
+    for n in 0..30 {
+        std::fs::write(dir.join(format!("src/long/long_{n}.rs")), code(3000, false))?;
+    }
+    git(&["add", "."])?;
+    git(&["commit", "--quiet", "-m", "first"])?;
+    for n in 0..30 {
+        std::fs::write(dir.join(format!("src/long/long_{n}.rs")), code(3000, true))?;
+        std::fs::write(dir.join(format!("src/new/new_{n}.rs")), code(800, false))?;
+    }
+    Ok(())
+}
+
+/// `BHIPPI_PERF_WHAT=diff`: the Diff panel on a folder with 60 changed files,
+/// alone and with the Background tasks panel (running tasks) beside it. How
+/// long until the files and their diffs are there, and what a frame costs.
+async fn bench_diff(
+    window: WindowHandle<Shell>,
+    data_dir: &std::path::Path,
+    cx: &mut AsyncApp,
+) -> serde_json::Value {
+    let executor = cx.background_executor().clone();
+    let timer = move |ms| executor.timer(Duration::from_millis(ms));
+    timer(400).await;
+    let dir = data_dir.join("Perf Diff");
+    if let Err(e) = changed_repo(&dir) {
+        return serde_json::json!({ "error": format!("could not make the repository: {e}") });
+    }
+    let made = ws(window, cx, |w, window, cx| {
+        w.set_default_agent(DEMO_AGENT);
+        let project = w.add_project(&dir.to_string_lossy(), window, cx)?;
+        let chat = w.create_chat(&project.id, OpenMode::Split, window, cx).map(|c| c.id);
+        w.set_right_column(false, cx);
+        w.forget_changes(cx);
+        w.set_diff_split(true, window, cx);
+        chat
+    });
+    let Ok(Some(_)) = made else {
+        return serde_json::json!({ "error": "could not create the project and chat" });
+    };
+    let _ = window.update(cx, |_, window, _| window.on_next_frame(tick));
+    timer(1500).await;
+    // Asks for frames the way a turning spinner does.
+    let redraw = async |ms: u64, cx: &mut AsyncApp| {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            let _ = ws(window, cx, |_, _, cx| cx.notify());
+            timer(16).await;
+        }
+    };
+    set_phase(Some("1 no panel"));
+    redraw(1500, cx).await;
+
+    set_phase(Some("2 diff opens"));
+    let opened = Instant::now();
+    let _ = ws(window, cx, |w, window, cx| {
+        w.forget_changes(cx);
+        w.show_panel(crate::workspace::PaneTab::Diff, window, cx);
+    });
+    let (mut listed, mut ready) = (None, None);
+    while ready.is_none() && opened.elapsed() < Duration::from_secs(60) {
+        timer(8).await;
+        let (list, all) = ws(window, cx, |w, _, _| w.changes_loaded()).unwrap_or_default();
+        let ms = opened.elapsed().as_millis() as u64;
+        listed = listed.or(list.then_some(ms));
+        ready = ready.or(all.then_some(ms));
+    }
+    timer(600).await;
+    set_phase(Some("3 diff still"));
+    redraw(3000, cx).await;
+    set_phase(Some("4 diff scrolls"));
+    let end = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < end {
+        let _ = ws(window, cx, |w, _, cx| w.perf_scroll_diff(90., cx));
+        timer(16).await;
+    }
+    set_phase(Some("5 tasks open"));
+    let _ = ws(window, cx, |w, window, cx| w.demo_tasks_all(window, cx));
+    timer(1500).await;
+    set_phase(Some("6 diff and tasks"));
+    redraw(3000, cx).await;
+    set_phase(Some("7 diff closed"));
+    let _ = ws(window, cx, |w, _, cx| w.close_panel(crate::workspace::PaneTab::Diff, cx));
+    redraw(2000, cx).await;
+    set_phase(None);
+    serde_json::json!({
+        "build": if cfg!(debug_assertions) { "debug" } else { "release" },
+        "version": env!("CARGO_PKG_VERSION"),
+        "listedMs": listed,
+        "readyMs": ready,
         "phases": report(),
     })
 }

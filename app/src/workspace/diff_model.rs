@@ -3,6 +3,9 @@
 //! "N unmodified lines" row that can be unfolded.
 
 use std::collections::HashSet;
+use std::ops::Range;
+
+use bhippi_ui::syntax::{Language, LineState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
@@ -31,6 +34,71 @@ pub struct FileDiff {
     pub binary: bool,
     /// Columns of the longest line (tabs as four), for sideways scrolling.
     pub widest: usize,
+    /// The highest line number on either side, for the number columns.
+    pub last_line: u32,
+    /// What each line's syntax starts inside of (a block comment, a fenced
+    /// block), read once from the whole file: a viewer can then draw any
+    /// line without going through the ones above it.
+    pub states: Vec<LineState>,
+    /// Why there are no lines, when the file is not shown.
+    pub note: Option<String>,
+}
+
+impl FileDiff {
+    /// A wholly new or wholly deleted file: there is no other side to show.
+    pub fn one_sided(&self) -> bool {
+        !self.lines.is_empty()
+            && (self.added == self.lines.len() || self.removed == self.lines.len())
+    }
+
+    /// A file git does not know yet, from its content: every line is new.
+    pub fn new_file(text: &str) -> Self {
+        let lines: Vec<DiffLine> = text
+            .lines()
+            .zip(1u32..)
+            .map(|(line, n)| DiffLine {
+                kind: LineKind::Added,
+                old: None,
+                new: Some(n),
+                text: line.trim_end_matches('\r').to_string(),
+            })
+            .collect();
+        let mut diff = Self { added: lines.len(), lines, ..Default::default() };
+        diff.measure();
+        diff
+    }
+
+    fn measure(&mut self) {
+        self.widest = self.lines.iter().map(|l| columns(&l.text)).max().unwrap_or(0);
+        self.last_line =
+            self.lines.iter().filter_map(|l| l.old.max(l.new)).max().unwrap_or_default();
+    }
+
+    /// Reads the syntax state each line starts in. The old and the new file
+    /// each carry their own: a removed line continues the old one.
+    pub fn read_syntax(&mut self, path: &str) {
+        let Some(language) = Language::from_path(path) else { return };
+        let (mut old, mut new) = (LineState::default(), LineState::default());
+        self.states = self
+            .lines
+            .iter()
+            .map(|line| {
+                let start = if line.kind == LineKind::Removed { old } else { new };
+                let mut end = start;
+                bhippi_ui::syntax::highlight_line(&line.text, language, &mut end);
+                match line.kind {
+                    LineKind::Removed => old = end,
+                    LineKind::Added => new = end,
+                    LineKind::Context => (old, new) = (end, end),
+                }
+                start
+            })
+            .collect();
+    }
+
+    pub fn state_at(&self, line: usize) -> LineState {
+        self.states.get(line).copied().unwrap_or_default()
+    }
 }
 
 /// Columns a line takes in the monospace view (tabs as four).
@@ -100,7 +168,7 @@ pub fn parse_unified(text: &str) -> FileDiff {
             }
         }
     }
-    diff.widest = diff.lines.iter().map(|l| columns(&l.text)).max().unwrap_or(0);
+    diff.measure();
     diff
 }
 
@@ -211,6 +279,103 @@ pub fn split_rows(lines: &[DiffLine], rows: &[Row]) -> Vec<SplitRow> {
     out
 }
 
+/// One file's rows as they are shown now, with where each one starts. Made
+/// once and kept until the diff, its folds or the view change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileRows {
+    pub rows: Vec<SplitRow>,
+    /// Top of each row in px from the first one, then the height of all.
+    pub tops: Vec<f32>,
+    /// What it was made for.
+    pub key: RowsKey,
+}
+
+/// How a file is shown: different values need different rows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RowsKey {
+    pub split: bool,
+    /// Folds of this file the user opened.
+    pub unfolded: usize,
+    /// The columns a wrapped line has, or `None` when lines do not wrap.
+    pub wrap: Option<usize>,
+}
+
+impl FileRows {
+    /// Lays `rows` out. Side by side pairs the two files; else each line is
+    /// a row of its own (`left` only).
+    pub fn new(diff: &FileDiff, rows: &[Row], key: RowsKey, row_h: f32, fold_h: f32) -> Self {
+        let rows = if key.split && !diff.one_sided() {
+            split_rows(&diff.lines, rows)
+        } else {
+            rows.iter()
+                .map(|row| match *row {
+                    Row::Line(ix) => SplitRow::Pair { left: Some(ix), right: None },
+                    Row::Fold { start, len } => SplitRow::Fold { start, len },
+                })
+                .collect()
+        };
+        let line_h = |ix: Option<usize>| match (ix, key.wrap) {
+            (Some(ix), Some(wrap)) => wrapped_lines(&diff.lines[ix].text, wrap) as f32 * row_h,
+            _ => row_h,
+        };
+        let mut tops = Vec::with_capacity(rows.len() + 1);
+        let mut y = 0.;
+        for row in &rows {
+            tops.push(y);
+            y += match *row {
+                SplitRow::Pair { left, right } => line_h(left).max(line_h(right)),
+                SplitRow::Fold { .. } => fold_h,
+            };
+        }
+        tops.push(y);
+        Self { rows, tops, key }
+    }
+
+    pub fn height(&self) -> f32 {
+        self.tops.last().copied().unwrap_or(0.)
+    }
+
+    /// The rows touching the band `from..to` (px from the first row).
+    pub fn visible(&self, from: f32, to: f32) -> Range<usize> {
+        let count = self.rows.len();
+        let first = self.tops[1..].partition_point(|bottom| *bottom <= from);
+        let end = self.tops[..count].partition_point(|top| *top < to);
+        first.min(count)..end.max(first.min(count))
+    }
+
+    /// Where `line`'s row starts, when it is shown.
+    pub fn top_of(&self, line: usize) -> Option<f32> {
+        let at = self.rows.iter().position(|row| {
+            matches!(*row, SplitRow::Pair { left, right }
+                if left == Some(line) || right == Some(line))
+        })?;
+        Some(self.tops[at])
+    }
+}
+
+/// How many rows a line takes when it wraps at `width` columns, breaking
+/// between words like the text system does.
+pub fn wrapped_lines(text: &str, width: usize) -> usize {
+    let width = width.max(1);
+    if columns(text) <= width {
+        return 1;
+    }
+    let (mut rows, mut used, mut word) = (1usize, 0usize, 0usize);
+    for c in text.chars() {
+        let w = if c == '\t' { 4 } else { 1 };
+        used += w;
+        word = if c == ' ' || c == '\t' { 0 } else { word + w };
+        if used > width {
+            rows += 1;
+            // The word that did not fit goes down whole, unless it is
+            // longer than a row.
+            used = if word < width && word > 0 { word } else { w };
+            word = word.min(used);
+        }
+    }
+    rows
+}
+
 /// A search hit: a byte range in the shown text of `lines[line]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
@@ -263,47 +428,6 @@ pub fn fold_hiding(rows: &[Row], line: usize) -> Option<usize> {
         Row::Fold { start, len } if (start..start + len).contains(&line) => Some(start),
         _ => None,
     })
-}
-
-/// How far down (in px) `line`'s row starts in the unified view, given the
-/// heights of line rows and fold rows; `None` when it is not shown.
-pub fn unified_offset(
-    rows: &[Row],
-    line: usize,
-    row_h: impl Fn(usize) -> f32,
-    fold_h: f32,
-) -> Option<f32> {
-    let mut y = 0.;
-    for row in rows {
-        match *row {
-            Row::Line(ix) if ix == line => return Some(y),
-            Row::Line(ix) => y += row_h(ix),
-            Row::Fold { .. } => y += fold_h,
-        }
-    }
-    None
-}
-
-/// The same for the side-by-side view.
-pub fn split_offset(
-    rows: &[SplitRow],
-    line: usize,
-    row_h: impl Fn(usize) -> f32,
-    fold_h: f32,
-) -> Option<f32> {
-    let mut y = 0.;
-    for row in rows {
-        match *row {
-            SplitRow::Pair { left, right } if left == Some(line) || right == Some(line) => {
-                return Some(y);
-            }
-            SplitRow::Pair { left, right } => {
-                y += left.map_or(0., &row_h).max(right.map_or(0., &row_h));
-            }
-            SplitRow::Fold { .. } => y += fold_h,
-        }
-    }
-    None
 }
 
 /// Lays `marks` over a line's syntax `base` styles: the result is sorted and
@@ -390,6 +514,7 @@ index 1111111..2222222 100644
             parse_unified("diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n");
         assert!(binary.binary && binary.lines.is_empty());
         assert_eq!(parse_unified(""), FileDiff::default());
+        assert!(new.one_sided());
     }
 
     fn lines(kinds: &str) -> Vec<DiffLine> {
@@ -484,13 +609,44 @@ index 1111111..2222222 100644
         let l = lines("..........+..........");
         let rows = fold_rows(&l, 3, 3, &HashSet::new());
         // Fold (26 px) then lines 7, 8, 9 (20 px each) before line 10.
-        assert_eq!(unified_offset(&rows, 10, |_| 20., 26.), Some(26. + 60.));
-        assert_eq!(unified_offset(&rows, 2, |_| 20., 26.), None);
+        let diff = FileDiff { lines: l.clone(), added: 1, ..Default::default() };
+        let key = |split| RowsKey { split, unfolded: 0, wrap: None };
+        let laid = FileRows::new(&diff, &rows, key(false), 20., 26.);
+        assert_eq!(laid.top_of(10), Some(26. + 60.));
+        assert_eq!(laid.top_of(2), None);
         assert_eq!(fold_hiding(&rows, 2), Some(0));
         assert_eq!(fold_hiding(&rows, 8), None);
-        let split = split_rows(&l, &rows);
-        assert_eq!(split_offset(&split, 10, |_| 20., 26.), Some(86.));
-        assert_eq!(split_offset(&split, 12, |_| 20., 26.), Some(126.));
+        let split = FileRows::new(&diff, &rows, key(true), 20., 26.);
+        assert_eq!(split.top_of(10), Some(86.));
+        assert_eq!(split.top_of(12), Some(126.));
+        assert_eq!(split.height(), 26. + 7. * 20. + 26.);
+        // A band of the screen takes the rows that touch it, and no others.
+        assert_eq!(split.visible(-100., 26.), 0..1);
+        assert_eq!(split.visible(30., 70.), 1..4);
+        assert_eq!(split.visible(-100., 1e6), 0..split.rows.len());
+        assert!(split.visible(1e6, 2e6).is_empty());
+    }
+
+    #[test]
+    fn a_new_file_has_one_side_only() {
+        let diff = FileDiff::new_file("a\r\n\tb");
+        assert_eq!((diff.added, diff.widest, diff.last_line), (2, 5, 2));
+        assert!(diff.one_sided());
+        let rows = fold_rows(&diff.lines, 3, 3, &HashSet::new());
+        let key = RowsKey { split: true, unfolded: 0, wrap: None };
+        let laid = FileRows::new(&diff, &rows, key, 20., 26.);
+        assert_eq!(laid.rows[0], SplitRow::Pair { left: Some(0), right: None });
+        assert!(!FileDiff::default().one_sided());
+        assert!(!parse_unified(DIFF).one_sided());
+    }
+
+    #[test]
+    fn wrapped_lines_break_between_words() {
+        assert_eq!(wrapped_lines("short", 10), 1);
+        assert_eq!(wrapped_lines("aaaa bbbb cccc", 10), 2);
+        assert_eq!(wrapped_lines("aaaa bbbbbbbb cc", 10), 3);
+        // A word longer than a row is cut.
+        assert_eq!(wrapped_lines(&"x".repeat(25), 10), 3);
     }
 
     #[test]

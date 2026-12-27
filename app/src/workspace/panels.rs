@@ -1292,6 +1292,8 @@ impl Workspace {
                     "browser_click" => (PaneTab::Browser, "Clicking"),
                     "browser_type" => (PaneTab::Browser, "Typing text"),
                     "browser_read_text" | "browser_snapshot" => (PaneTab::Browser, "Reading page"),
+                    "browser_extract" => (PaneTab::Browser, "Collecting data"),
+                    "browser_act" => (PaneTab::Browser, "Using the page"),
                     "browser_screenshot" => (PaneTab::Browser, "Capturing page"),
                     "browser_console" => (PaneTab::Browser, "Reading console"),
                     "browser_network" => (PaneTab::Browser, "Reading network"),

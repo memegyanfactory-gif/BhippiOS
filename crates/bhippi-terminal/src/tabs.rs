@@ -1,13 +1,15 @@
 //! `TerminalTabs`: the side pane's terminal tabs (shells and raw-CLI programs).
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bhippi_ui::empty::empty_state;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{FONT_UI, RADIUS_SM, TAB_H, TEXT_UI, TOOLBAR_H, active_theme};
+use bhippi_ui::kit;
+use bhippi_ui::theme::{FONT_UI, RADIUS_SM, TAB_H, TEXT_UI, TOOLBAR_H, Theme, active_theme};
 use gpui::{
-    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
-    SharedString, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    MouseButton, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 use crate::shells::ShellSpec;
@@ -62,7 +64,22 @@ impl Default for TerminalPrefs {
     }
 }
 
+/// A program the switcher offers besides the shell: an agent's own CLI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launcher {
+    /// The agent's id; its mark stands for it.
+    pub id: String,
+    pub name: SharedString,
+}
+
+/// Starts a [`Launcher`]'s program.
+pub type OnLaunch = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+/// Hears what "+" starts from now on: a launcher's id, or "" for a shell.
+pub type OnChoose = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
 struct Tab {
+    /// The agent whose CLI runs here.
+    agent: Option<String>,
     cwd: Option<PathBuf>,
     id: TabId,
     /// `None` when the program could not start: the tab shows `failure`.
@@ -95,6 +112,17 @@ pub struct TerminalTabs {
     /// Why the last tab could not start, shown while no tab is open.
     last_error: Option<String>,
     focus_handle: FocusHandle,
+    /// What the switcher offers besides a shell.
+    launchers: Vec<Launcher>,
+    /// What "+" starts; `None` for a shell.
+    chosen: Option<String>,
+    on_launch: Option<OnLaunch>,
+    on_choose: Option<OnChoose>,
+    menu_open: bool,
+    /// When a press outside the menu closed it.
+    menu_closed: Option<std::time::Instant>,
+    /// The tabs scroll sideways when they do not all fit.
+    strip_scroll: ScrollHandle,
 }
 
 impl EventEmitter<TerminalTabsEvent> for TerminalTabs {}
@@ -119,6 +147,13 @@ impl TerminalTabs {
             prefs: TerminalPrefs::default(),
             last_error: None,
             focus_handle: cx.focus_handle(),
+            launchers: Vec::new(),
+            chosen: None,
+            on_launch: None,
+            on_choose: None,
+            menu_open: false,
+            menu_closed: None,
+            strip_scroll: ScrollHandle::new(),
         }
     }
 
@@ -135,6 +170,77 @@ impl TerminalTabs {
         }
         self.prefs = prefs;
         cx.notify();
+    }
+
+    /// What the switcher starts and who hears of a new choice.
+    pub fn on_launch(&mut self, launch: OnLaunch, choose: OnChoose) {
+        self.on_launch = Some(launch);
+        self.on_choose = Some(choose);
+    }
+
+    /// The programs the switcher offers besides a shell, and which of them
+    /// "+" starts. One that is no longer offered gives way to the shell.
+    pub fn set_launchers(
+        &mut self,
+        launchers: Vec<Launcher>,
+        chosen: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let chosen = chosen.filter(|id| launchers.iter().any(|l| l.id == *id));
+        if self.launchers != launchers || self.chosen != chosen {
+            self.launchers = launchers;
+            self.chosen = chosen;
+            cx.notify();
+        }
+    }
+
+    pub fn launchers(&self) -> &[Launcher] {
+        &self.launchers
+    }
+
+    /// What "+" starts; `None` for a shell.
+    pub fn chosen(&self) -> Option<&str> {
+        self.chosen.as_deref()
+    }
+
+    /// Opens or closes the switcher's menu.
+    pub fn set_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.menu_open = open;
+        cx.notify();
+    }
+
+    /// Marks `id` as the CLI of `agent`: its tab shows the agent's mark.
+    pub fn set_agent(&mut self, id: TabId, agent: &str, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.agent = Some(agent.to_string());
+            cx.notify();
+        }
+    }
+
+    /// Starts a shell (`None`) or a launcher's program.
+    fn start(&mut self, launcher: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        match (launcher, self.on_launch.clone()) {
+            // After this update: starting it updates these tabs.
+            (Some(id), Some(launch)) => {
+                let id = id.to_string();
+                window.defer(cx, move |window, cx| launch(&id, window, cx));
+            }
+            _ => self.new_default_shell(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// The menu's choice: it starts, and "+" starts it from now on.
+    fn choose(&mut self, launcher: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chosen != launcher
+            && let Some(choose) = self.on_choose.clone()
+        {
+            let id = launcher.clone().unwrap_or_default();
+            window.defer(cx, move |window, cx| choose(&id, window, cx));
+        }
+        self.start(launcher.as_deref(), window, cx);
+        self.chosen = launcher;
     }
 
     pub fn prefs(&self) -> &TerminalPrefs {
@@ -234,6 +340,7 @@ impl TerminalTabs {
             this.on_view_event(id, event, cx);
         });
         self.tabs.push(Tab {
+            agent: None,
             cwd,
             id,
             view: Some(view),
@@ -301,6 +408,9 @@ impl TerminalTabs {
         match &tab.view {
             Some(view) => view.read(cx).focus(window),
             None => self.focus_handle.focus(window),
+        }
+        if let Some(ix) = self.tabs.iter().position(|tab| tab.id == id) {
+            self.strip_scroll.scroll_to_item(ix);
         }
         if self.active != Some(id) {
             self.active = Some(id);
@@ -485,22 +595,18 @@ impl Render for TerminalTabs {
         let tabs = self.tabs.iter().map(|tab| {
             let id = tab.id;
             let is_active = active == Some(id);
-            // Running, exited cleanly, or failed.
-            let dot = match tab.exit {
-                _ if tab.failure.is_some() => theme.danger,
-                None => theme.success,
-                Some(status) if status.success() => theme.text_faint,
-                Some(_) => theme.danger,
-            };
+            let dot = tab.dot(&theme);
+            let group: SharedString = format!("terminal-tab-{}", id.0).into();
             div()
                 .id(("terminal-tab", id.0))
+                .group(group.clone())
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap_1p5()
                 .h(px(TAB_H))
-                .max_w(px(200.))
-                .pl_2p5()
+                .max_w(px(180.))
+                .pl_2()
                 .pr_1()
                 .rounded(px(RADIUS_SM))
                 .border_1()
@@ -510,7 +616,7 @@ impl Render for TerminalTabs {
                         .border_color(theme.window_border)
                         .text_color(theme.text)
                 })
-                .tooltip(bhippi_ui::kit::tooltip(tab.title.clone()))
+                .tooltip(kit::tooltip(tab.title.clone()))
                 .when(!is_active, |this| {
                     this.text_color(theme.text_muted).hover(|style| style.bg(theme.bg_hover))
                 })
@@ -522,7 +628,7 @@ impl Render for TerminalTabs {
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close(id, window, cx)),
                 )
-                .child(div().flex_none().size(px(7.)).rounded_full().bg(dot))
+                .child(tab.mark(&theme))
                 .child(
                     div()
                         .min_w_0()
@@ -532,22 +638,43 @@ impl Render for TerminalTabs {
                         .when(tab.exit.is_some(), |this| this.text_color(theme.text_faint))
                         .child(tab.title.clone()),
                 )
+                // Its state, and in the same place the button that closes it.
                 .child(
                     div()
-                        .id(("terminal-tab-close", id.0))
-                        .tooltip(bhippi_ui::kit::tooltip("Close terminal"))
+                        .relative()
                         .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
                         .size(px(18.))
-                        .rounded(px(4.))
-                        .hover(|style| style.bg(theme.bg_hover))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.close(id, window, cx);
-                        }))
-                        .child(icon(Icon::Close).size(px(12.)).text_color(theme.text_faint)),
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .group_hover(group.clone(), |s| s.opacity(0.))
+                                .child(div().size(px(6.)).rounded_full().bg(dot)),
+                        )
+                        .child(
+                            div()
+                                .id(("terminal-tab-close", id.0))
+                                .tooltip(kit::tooltip("Close terminal"))
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .opacity(0.)
+                                .group_hover(group, |s| s.opacity(1.))
+                                .hover(|style| style.bg(theme.bg_hover))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.close(id, window, cx);
+                                }))
+                                .child(
+                                    icon(Icon::Close).size(px(12.)).text_color(theme.text_faint),
+                                ),
+                        ),
                 )
         });
 
@@ -555,31 +682,26 @@ impl Render for TerminalTabs {
             .flex()
             .flex_none()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .h(px(TOOLBAR_H))
             .px_1p5()
             .border_b_1()
             .border_color(theme.border)
+            .bg(theme.panel)
             .font_family(FONT_UI)
             .text_size(px(TEXT_UI))
-            .children(tabs)
             .child(
                 div()
-                    .id("terminal-new-tab")
-                    .tooltip(bhippi_ui::kit::tooltip("New shell in this project"))
+                    .id("terminal-tabs")
                     .flex()
-                    .flex_none()
                     .items_center()
-                    .justify_center()
-                    .size(px(24.))
-                    .rounded(px(RADIUS_SM))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.bg_active))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.new_default_shell(window, cx);
-                    }))
-                    .child(icon(Icon::Plus).size(px(15.)).text_color(theme.text_muted)),
-            );
+                    .gap_1()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.strip_scroll)
+                    .children(tabs),
+            )
+            .child(self.render_switcher(&theme, cx));
 
         let failure = self.active.and_then(|id| self.failure(id));
         let body = match (self.active_view(), failure) {
@@ -621,6 +743,194 @@ impl Render for TerminalTabs {
         };
 
         div().track_focus(&self.focus_handle).size_full().flex().flex_col().child(strip).child(body)
+    }
+}
+
+impl Tab {
+    /// Running, exited cleanly, or failed.
+    fn dot(&self, theme: &Theme) -> gpui::Rgba {
+        match self.exit {
+            _ if self.failure.is_some() => theme.danger,
+            None => theme.success,
+            Some(status) if status.success() => theme.text_faint,
+            Some(_) => theme.danger,
+        }
+    }
+
+    /// The agent's mark, or a shell's.
+    fn mark(&self, theme: &Theme) -> AnyElement {
+        launcher_mark(self.agent.as_deref(), theme)
+    }
+}
+
+fn launcher_mark(agent: Option<&str>, theme: &Theme) -> AnyElement {
+    match agent {
+        Some(agent) => div()
+            .flex_none()
+            .child(bhippi_ui::chat_view::provider_mark(agent, 14., theme))
+            .into_any_element(),
+        None => icon(Icon::Terminal)
+            .flex_none()
+            .size(px(14.))
+            .text_color(theme.text_muted)
+            .into_any_element(),
+    }
+}
+
+impl TerminalTabs {
+    fn shell_name(&self) -> &'static str {
+        self.prefs.shell.as_ref().map_or("PowerShell", |s| s.title())
+    }
+
+    /// One small pill: "+" with the mark of what it starts, and an arrow
+    /// that lists the shell, the agents in use and the open terminals.
+    fn render_switcher(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover = theme.bg_active;
+        let chosen =
+            self.chosen.as_ref().and_then(|id| self.launchers.iter().find(|l| l.id == *id));
+        let name = chosen.map_or_else(|| self.shell_name().into(), |l| l.name.clone());
+        let half = |id: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .h(px(24.))
+                .rounded(px(RADIUS_SM))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(RADIUS_SM))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg_raised)
+            .child(
+                half("terminal-new-tab")
+                    .gap_1()
+                    .px_1p5()
+                    .tooltip(kit::tooltip(format!("New {name} terminal")))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        let chosen = this.chosen.clone();
+                        this.start(chosen.as_deref(), window, cx);
+                    }))
+                    .child(icon(Icon::Plus).size(px(14.)).text_color(theme.text_muted))
+                    .child(launcher_mark(chosen.map(|l| l.id.as_str()), theme)),
+            )
+            .child(div().flex_none().w(px(1.)).h(px(14.)).bg(theme.border))
+            .child(
+                half("terminal-switcher")
+                    .w(px(20.))
+                    .when(!self.menu_open, |b| b.tooltip(kit::tooltip("Choose or switch terminal")))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        // The press that began this click may have closed it.
+                        let closed = this.menu_closed.take();
+                        let just = closed.is_some_and(|t| t.elapsed().as_millis() < 400);
+                        this.set_menu_open(!this.menu_open && !just, cx);
+                    }))
+                    .child(icon(Icon::ChevronDown).size(px(12.)).text_color(theme.text_muted)),
+            )
+            .when(self.menu_open, |d| {
+                d.child(bhippi_ui::layer(
+                    div().absolute().top(px(30.)).left_0().child(
+                        gpui::anchored()
+                            .snap_to_window_with_margin(px(8.))
+                            .child(self.render_menu(theme, cx)),
+                    ),
+                ))
+            })
+            .into_any_element()
+    }
+
+    fn render_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let row = |id: String, mark: AnyElement, name: SharedString| {
+            let hover = theme.bg_hover;
+            div()
+                .id(SharedString::from(id))
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(28.))
+                .px_2()
+                .rounded(px(RADIUS_SM))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(mark)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(name),
+                )
+        };
+        let tick = || icon(Icon::Check).flex_none().size(px(14.)).text_color(theme.accent_green);
+        let mut menu = kit::popover("terminal-menu", theme)
+            .w(px(220.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu_closed = Some(std::time::Instant::now());
+                this.set_menu_open(false, cx);
+            }))
+            .child(kit::popover_title("New terminal", theme))
+            .child(
+                row(
+                    "terminal-start-shell".into(),
+                    launcher_mark(None, theme),
+                    self.shell_name().into(),
+                )
+                .when(self.chosen.is_none(), |r| r.child(tick()))
+                .on_click(cx.listener(|this, _, window, cx| this.choose(None, window, cx))),
+            );
+        for launcher in &self.launchers {
+            let id = launcher.id.clone();
+            menu = menu.child(
+                row(
+                    format!("terminal-start-{id}"),
+                    launcher_mark(Some(&id), theme),
+                    launcher.name.clone(),
+                )
+                .when(self.chosen.as_ref() == Some(&id), |r| r.child(tick()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.choose(Some(id.clone()), window, cx);
+                })),
+            );
+        }
+        if self.tabs.len() > 1 {
+            menu = menu
+                .child(kit::menu_separator(theme))
+                .child(kit::popover_title("Open terminals", theme));
+            for tab in &self.tabs {
+                let id = tab.id;
+                menu = menu.child(
+                    row(format!("terminal-go-{}", id.0), tab.mark(theme), tab.title.clone())
+                        .child(if self.active == Some(id) {
+                            tick().into_any_element()
+                        } else {
+                            div()
+                                .flex_none()
+                                .size(px(6.))
+                                .mx(px(4.))
+                                .rounded_full()
+                                .bg(tab.dot(theme))
+                                .into_any_element()
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.menu_open = false;
+                            this.activate(id, window, cx);
+                        })),
+                );
+            }
+        }
+        menu.into_any_element()
     }
 }
 

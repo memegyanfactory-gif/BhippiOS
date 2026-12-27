@@ -700,3 +700,38 @@ Found in the owner's own chat log of 2026-12-26 (v0.1.43):
 - [x] **U38.6** "/qp" was underlined as a spelling mistake. Commands, paths, mentions and file names are no prose: never marked, never corrected. (Test `commands_paths_and_file_names_are_no_prose`; typed by hand in the app: no line under `/qp 6`.)
 - [x] **U38.7** "Kind: ui Benchmark:" ran into one line in every first quality pass. The agent is asked for a heading of its own (`**Benchmark**`), which the engine already reads. (Quality pass by hand with the demo agent: the benchmark stands under its own heading.)
 - [x] **U38.8** Looked at in pictures: narrow and wide, dark and light; lint, tests, smoke. (Numbers in U37.6.)
+
+## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")
+
+Read from the code: every frame laid out every line of every changed file again and coloured it again, and opening ran one git process for each file. A spinner anywhere (a working chat, Background tasks) draws the whole window 30 times a second, so the panel's cost was paid 30 times a second.
+
+- [x] **U40.1** Measured before and after with `BHIPPI_PERF_WHAT=diff bhippi --perf` (60 changed files): time to open, and frame time still, scrolling and with Background tasks beside it. (Debug build, before → after: longest frame while opening 2,472 → 21 ms; everything ready 1,460 → 858 ms, the list of files after 157 ms; open and still, median frame 141.6 → 8.3 ms; scrolling 85 → 9 ms; with Background tasks beside it 96 → 15 ms.)
+- [x] **U40.2** One `git diff` for all files; new files are read from disk; the list of files shows before their contents. (Tests `one_git_process_reads_every_kind_of_change`, `a_patch_is_cut_at_each_file`; list at 157 ms in U40.1.)
+- [x] **U40.3** Only the lines near the screen are made; layout and colours are kept until the file changes. (Frame times of U40.1; tests in `diff_model.rs`.)
+- [x] **U40.4** Names, folders, counts and line numbers stand in straight columns; in the split view new and deleted files use the full width; open and undo are icon buttons with tooltips. (Tests `a_new_file_has_one_side_only`, `wrapped_lines_break_between_words`; pictures.)
+- [x] **U40.5** Looked at in pictures (one column, two columns, narrow, light); lint, tests, smoke. (2026-12-27: one and two columns, narrow beside Background tasks, dark and light. Checks: U43.7.)
+
+## U41 Mission Control shows everything (owner, 2026-12-27: "improve it until it shows everything which is not even running … actually serves a good purpose")
+
+- [x] **U41.1** The counts at the top (needs you, failed, working, finished, idle) are filters. (Test `every_kind_of_chat_has_a_lane`; pictures. "All" is first.)
+- [x] **U41.2** Chats that need the user, failed, work or have finished are cards with what they do now; a working one can be stopped there. (Test `cards_fill_the_width`; pictures.)
+- [x] **U41.3** Terminals and running background tasks are listed and open with a click. (Picture with an open terminal.)
+- [x] **U41.4** Every project is listed with its idle chats, also those without a chat, each with its own New chat button. (Picture: three projects, one of them without a chat.)
+- [x] **U41.5** Looked at in pictures (wide, narrow, light); lint, tests, smoke. (2026-12-27: wide, narrow, light, with a terminal. Checks: U43.7.)
+
+## U42 The terminal's switcher (owner, 2026-12-27: "I am not even using Grok and Kimi … add a switcher … it should be compact")
+
+- [x] **U42.1** Agents switched off in Settings › Providers are not offered in the terminal. (Test `agents_switched_off_are_not_offered`; smoke screen `pane-terminal-off` with Grok and Kimi off: neither is there.)
+- [x] **U42.2** The row of logos is one small button in the tab strip: "+" starts the chosen one, the arrow lists the shell, the agents in use and the open terminals. The choice is remembered. (Picture of the button and its open menu; the choice is saved in `prefs.rs`.)
+- [x] **U42.3** Tabs show the agent's mark and scroll sideways when there are many. (Pictures; tests of `bhippi-terminal`.)
+- [x] **U42.4** Looked at in pictures; lint, tests, smoke. (2026-12-27: dark and light. Checks: U43.7.)
+
+## U43 A browser that reads the web well (owner, 2026-12-27: "very good in terms of how it scrapes the internet … all the things that a good browser for AI has")
+
+- [x] **U43.1** Pages are read as clean Markdown (headings, links, lists, tables, code), the main content first; long pages in parts; `find` gives only the parts with some words. (Tests in `reader.rs`; Wikipedia, GitHub, Rust docs and MDN read in the app.)
+- [x] **U43.2** Lists, tables, links and metadata of a page on their own; `browser_extract` turns repeated elements into rows of data. (Test `extract_and_act_answer_shortly_and_check_their_input`; tables of Wikipedia, stories of Hacker News, rows of books.toscrape.com. `browser_extract` and `browser_network` are listed once a chat has used them and are one `more_tools` call away before.)
+- [x] **U43.3** Up to five pages in one call; a page that builds itself with scripts is waited for. (Test `several_pages_are_read_in_tabs_that_close_after`; three documentation sites in one call.)
+- [x] **U43.4** `browser_act`: scroll (also to the end of a list that loads more), keys, hover, drop-downs, waiting for words, back, forward, reload, close. (Tried in the real browser: scrolled quotes.toscrape.com/scroll to its end, hover, Control+K, a drop-down, waiting for words, back, forward and reload. Close: unit test only.)
+- [x] **U43.5** Pictures of the whole page or one element; controls inside frames of the same site work. (Smoke: full-page picture; a button inside a frame clicked and pictured in the real browser. Frames of other sites are only named.)
+- [x] **U43.6** A page that asks for a person or a sign-in is reported to the user, never got round. (Test `a_page_cannot_speak_for_bhippi`; a real sign-in page and a made-up "Just a moment" page. Not seen on a real bot check.)
+- [x] **U43.7** Tried on real sites and in the app; the tools' cost in tokens is measured; lint, tests, smoke. (2026-12-27: Wikipedia, GitHub, Hacker News, books/quotes.toscrape, Google and docs sites; coding chat 2,293 est. tokens of 2,300, see `docs/token-audit.md`; fmt and clippy clean, 3,002 tests passed, 0 failed, 54 ignored, `--smoke` exit 0.)

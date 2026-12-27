@@ -20,7 +20,7 @@ pub mod tabs;
 pub mod view;
 
 pub use shells::{ShellKind, ShellSpec, detect_shells};
-pub use tabs::{TabId, TerminalPrefs, TerminalTabs, TerminalTabsEvent};
+pub use tabs::{Launcher, TabId, TerminalPrefs, TerminalTabs, TerminalTabsEvent};
 pub use view::{TerminalView, TerminalViewEvent, palette_for};
 
 /// Registers the terminal key bindings. Call once at startup.

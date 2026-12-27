@@ -274,3 +274,17 @@ read and Opus about $2.1 (from `cost_usd`), so the same work on Opus costs about
 
 To check after the release: run `D:/bt/tools/tok.py`-style totals on the next 7 days and compare
 the average context per request (133k before) [unverified].
+
+## The browser's new tools (U43, 2026-12-27)
+
+`browser_read_text` learned formats, `find`, paging and several pages at once, and
+`browser_extract`, `browser_act` and `browser_network` are new. The two rare ones,
+`browser_extract` and `browser_network`, are not listed at first: a chat reaches them through
+`more_tools`, and they are listed once used. Measured with `cargo test -p bhippi-mcp token_budget
+-- --nocapture` and `cargo test -p bhippi-game --test tool_budget -- --nocapture`:
+
+- Coding chat: 23 tools, 2,293 est. tokens in all (limits 24 and 2,300, unchanged).
+- Project chat, Bhippi's own part: schemas 1,663 + instructions 270 = 1,933.
+  `PROJECT_CHAT_BUDGET` went from 1,900 to 1,950 on purpose.
+
+`find`, `items` and `extract` return the wanted part of a page instead of all its text.

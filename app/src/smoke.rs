@@ -14,6 +14,8 @@
 //!   display at 150% leaves), to check layouts at higher display scales.
 //! - `BHIPPI_SMOKE_THEME`: `light` or `dark` instead of the system's look;
 //!   `BHIPPI_SMOKE_STILL=1`: as with Windows' animation effects off.
+//! - `BHIPPI_SMOKE_WEB`: a JSON file of browser tool calls to try on real
+//!   pages, `[["browser_navigate", {"url": "…"}], …]`; the answers are printed.
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
 //!   `overview`, `agents`, or a side pane on Mercury's worktree:
 //!   `pane-session`, `pane-diff`, `pane-files` (README.md rendered:
@@ -83,6 +85,7 @@
 //!   Bhippi OS row. Empty and error states: `bypass-confirm`,
 //!   `chat-signed-out` (Codex), `chat-not-installed` (Gemini),
 //!   `pane-terminal-missing` (a shell that does not exist),
+//!   `pane-terminal-off` (two providers switched off: not in its list),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
 //!   `sidebar-empty` (the first-start look, in memory only).
 //!   Pictures (U14): `picture-png`, `picture-zoom`, `picture-alpha`,
@@ -971,6 +974,17 @@ pub fn run(
                             ..Default::default()
                         };
                         workspace.set_terminal_prefs(prefs, cx);
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "terminal", window, cx);
+                        }
+                    }
+                    // Grok and Kimi switched off in Settings: the terminal's
+                    // list of what to start leaves them out.
+                    "pane-terminal-off" => {
+                        for agent in ["grok", "kimi"] {
+                            let _ = crate::prefs::set_provider_on(&store, agent, false);
+                        }
+                        workspace.providers_changed(cx);
                         if let Some(id) = &mercury {
                             workspace.show_alone_with_tab(id, "terminal", window, cx);
                         }
@@ -1935,6 +1949,14 @@ async fn check(
         None => failures.push("the built-in browser or its MCP server did not start".into()),
         Some((host, token)) => {
             let chat = chat_ids.first().cloned().unwrap_or_default();
+            if std::env::var_os("BHIPPI_SMOKE_WEB").is_some() {
+                // Real sites: nobody is there to allow each one. Only the
+                // run's own throwaway chat is changed.
+                let mode = Some(bhippi_protocol::PermissionMode::FullAuto);
+                let _ = ws(window, cx, |workspace, _, cx| {
+                    workspace.choose(&chat, None, None, None, mode, None, cx);
+                });
+            }
             let task =
                 cx.background_executor().spawn(async move { mcp_check(&host, &token, &chat) });
             match task.await {
@@ -3072,6 +3094,21 @@ input{font:inherit;padding:8px 10px;border:1px solid #ccc;border-radius:8px;widt
 with element refs, click, type and screenshot through Bhippi's MCP server.</p>\
 <input placeholder=\"Search the docs\"><button>Search</button></div></main></body></html>";
 
+/// What the reading tools are tried on.
+const SHOP_PAGE: &str = "<!doctype html><html><head><title>Shop</title></head><body>\
+<main><h1>Shop</h1><p>All of it is <b>good</b> and fresh, from the farms around the town.</p>\
+<ul><li class='item'><a href='https://shop.test/apple'>Apple</a> for <b>1</b> euro a piece</li>\
+<li class='item'><a href='https://shop.test/pear'>Pear</a> for <b>2</b> euro a piece</li>\
+<li class='item'><a href='https://shop.test/plum'>Plum</a> for <b>3</b> euro a piece</li>\
+<li class='item'><a href='https://shop.test/fig'>Fig</a> for <b>4</b> euro a piece</li></ul>\
+<table><tr><th>Size</th><th>Price</th></tr><tr><td>Small</td><td>4</td></tr>\
+<tr><td>Big</td><td>9</td></tr></table>\
+<select onchange=\"document.querySelector('#say').textContent='Chosen '+this.value\">\
+<option value='red'>Red</option><option value='blue'>Blue</option></select><p id='say'></p>\
+<p id='late'></p><div style='height:1600px'></div></main>\
+<script>setTimeout(()=>{document.querySelector('#late').textContent='Later words'},400)</script>\
+</body></html>";
+
 /// Talks to the MCP server over HTTP like an agent: initialize, tools/list,
 /// browser_navigate to a local page, browser_read_text, browser_snapshot.
 fn mcp_check(host: &str, token: &str, chat: &str) -> Result<serde_json::Value, String> {
@@ -3112,7 +3149,13 @@ fn mcp_check(host: &str, token: &str, chat: &str) -> Result<serde_json::Value, S
         .as_array()
         .map(|t| t.iter().filter_map(|t| t["name"].as_str().map(String::from)).collect())
         .unwrap_or_default();
-    for needed in ["browser_navigate", "browser_read_text", "browser_snapshot", "browser_click"] {
+    for needed in [
+        "browser_navigate",
+        "browser_read_text",
+        "browser_act",
+        "browser_snapshot",
+        "browser_click",
+    ] {
         if !tools.iter().any(|t| t == needed) {
             return Err(format!("tools/list lacks {needed}: {tools:?}"));
         }
@@ -3141,8 +3184,72 @@ fn mcp_check(host: &str, token: &str, chat: &str) -> Result<serde_json::Value, S
         Err(err) => err,
     };
     let excerpt: String = read.lines().find(|l| l.contains("Read by")).unwrap_or_default().into();
+    // The reading tools on a page with a list, a table and a drop-down.
+    let shop = bhippi_browser::data_url(SHOP_PAGE);
+    let main = text(&call(9, "browser_navigate", json!({ "url": shop, "read": true }))?);
+    for part in ["# Shop", "**good**", "| Size | Price |", "| Big | 9 |", "Later words"] {
+        if !main.contains(part) {
+            return Err(format!("browser_navigate with read lacks {part:?}: {main}"));
+        }
+    }
+    let found = text(&call(10, "browser_read_text", json!({ "find": "Big" }))?);
+    let part = found.split("<<<").nth(1).unwrap_or_default();
+    if !part.contains("| Big | 9 |") || part.contains("Pear") {
+        return Err(format!("browser_read_text with find: {found}"));
+    }
+    let items = text(&call(11, "browser_read_text", json!({ "format": "items" }))?);
+    if !items.contains("li.item") || !items.contains("4 items") {
+        return Err(format!("browser_read_text items: {items}"));
+    }
+    let ask =
+        json!({ "rows": "li.item", "fields": { "name": "a", "link": "a@href", "price": "b" } });
+    let ask = json!({ "name": "browser_extract", "arguments": ask });
+    let rows = text(&call(12, "more_tools", ask)?);
+    if !rows.contains(r#"{"name":"Pear","link":"https://shop.test/pear","price":"2"}"#) {
+        return Err(format!("browser_extract: {rows}"));
+    }
+    let tree = text(&call(13, "browser_snapshot", json!({ "find": "combobox" }))?);
+    let choice = tree
+        .split("[ref=")
+        .nth(1)
+        .and_then(|r| r.split(']').next())
+        .ok_or_else(|| format!("browser_snapshot with find: {tree}"))?
+        .to_string();
+    call(14, "browser_act", json!({ "action": "select", "ref": choice, "value": "Blue" }))?;
+    call(15, "browser_act", json!({ "action": "wait", "value": "Chosen blue" }))?;
+    let end = text(&call(16, "browser_act", json!({ "action": "scroll", "value": "end" }))?);
+    if !end.contains(" 0 px below") {
+        return Err(format!("browser_act scroll: {end}"));
+    }
+    let both = json!({ "urls": [bhippi_browser::data_url(SMOKE_PAGE), shop], "max_chars": 4000 });
+    let both = text(&call(17, "browser_read_text", both)?);
+    if !both.contains("Read by an agent through MCP.") || !both.contains("Page 2 of 2") {
+        return Err(format!("browser_read_text with urls: {both}"));
+    }
+    // Reported, not required, like the picture above.
+    let full = match call(18, "browser_screenshot", json!({ "full": true })) {
+        Ok(result) => {
+            format!("{} base64 bytes", result["content"][0]["data"].as_str().map_or(0, str::len))
+        }
+        Err(err) => err,
+    };
+    // Calls to try by hand on real pages: [["browser_navigate", {…}], …].
+    if let Ok(file) = std::env::var("BHIPPI_SMOKE_WEB") {
+        let calls = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let calls: Vec<(String, Value)> =
+            serde_json::from_str(&calls).map_err(|e| format!("{file}: {e}"))?;
+        for (n, (name, args)) in calls.into_iter().enumerate() {
+            let started = std::time::Instant::now();
+            let said = match call(100 + n as u64, &name, args.clone()) {
+                Ok(result) => text(&result),
+                Err(err) => format!("ERROR {err}"),
+            };
+            println!("SMOKE_WEB {name} {args} ({} ms)\n{said}\n", started.elapsed().as_millis());
+        }
+    }
     Ok(json!({
         "tools": tools.len(),
+        "fullScreenshot": full,
         "read": excerpt,
         "clicked": clicked.lines().next(),
         "consoleSawClick": console.contains("[log] pressed"),

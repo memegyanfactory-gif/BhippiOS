@@ -4,8 +4,14 @@
 //! bottom scrollbar) while the line numbers stay put, or wrapping ("Wrap
 //! lines", remembered), a file list with line counts, search (Ctrl+F, see
 //! `diff_search`), and reverting a file.
+//!
+//! The window is drawn again up to 30 times a second while an agent works, so
+//! a frame here costs one screenful, however long the diffs are: each file's
+//! rows are laid out once and kept ([`FileRows`]), and only the rows near the
+//! screen become elements.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use bhippi_git::{Change, FileChange};
 use bhippi_ui::dialog::{self, ButtonKind};
@@ -20,9 +26,7 @@ use gpui::{
 };
 
 use super::Workspace;
-use super::diff_model::{
-    FileDiff, LineKind, Row, SplitRow, columns, fold_rows, overlay, split_rows,
-};
+use super::diff_model::{FileDiff, FileRows, LineKind, Row, RowsKey, SplitRow, fold_rows, overlay};
 
 /// Size of the code text.
 const CODE_TEXT: f32 = 12.;
@@ -38,8 +42,6 @@ const TEXT_PAD_R: f32 = 16.;
 const CONTEXT: usize = 3;
 /// Shorter unchanged runs are shown rather than folded.
 const MIN_FOLD: usize = 4;
-/// Rows drawn across all files; past this a note says the rest is not shown.
-const MAX_ROWS: usize = 4000;
 /// Line height of diff rows.
 pub(super) const ROW_H: f32 = 20.;
 /// Height of an "N unmodified lines" row.
@@ -50,6 +52,49 @@ pub(super) const FILE_HEADER_H: f32 = 36.;
 const LIST_BESIDE_MIN_WIDTH: f32 = 640.;
 /// Below this pane width the header shows one view toggle, not two labels.
 const COMPACT_HEADER_WIDTH: f32 = 560.;
+/// Below this width of the lines' area two halves are too narrow to read:
+/// side by side shows as unified until there is room.
+const SPLIT_MIN_WIDTH: f32 = 520.;
+/// Height of a row in the file list, and of the totals above it.
+const LIST_ROW_H: f32 = 28.;
+/// Most files the list above the diffs shows before it scrolls.
+const LIST_ABOVE_ROWS: usize = 6;
+/// Height of a one-line note in place of a file's lines.
+const NOTE_H: f32 = 34.;
+/// Height of the question before a file is reverted.
+const CONFIRM_H: f32 = 96.;
+/// The pane's height taken before its first layout.
+const FIRST_HEIGHT: f32 = 900.;
+
+/// What stands under a file's header.
+enum FileBody {
+    Folded,
+    Note(SharedString),
+    Rows(Rc<FileRows>),
+}
+
+/// Where a file's block stands in the scrolled content.
+struct FilePlace {
+    top: f32,
+    confirm: bool,
+    body: FileBody,
+}
+
+impl FilePlace {
+    /// Top of the lines (or the note).
+    fn body_top(&self) -> f32 {
+        self.top + FILE_HEADER_H + if self.confirm { CONFIRM_H } else { 0. }
+    }
+
+    fn bottom(&self) -> f32 {
+        self.body_top()
+            + match &self.body {
+                FileBody::Folded => 0.,
+                FileBody::Note(_) => NOTE_H,
+                FileBody::Rows(rows) => rows.height(),
+            }
+    }
+}
 
 impl Workspace {
     /// "main → working tree", for the Diff pane's header.
@@ -90,7 +135,7 @@ impl Workspace {
             bhippi_ui::kit::icon_button_sm("diff-split-toggle", Icon::Columns, theme)
                 .when(split, |b| b.bg(theme.bg_active))
                 .tooltip(bhippi_ui::kit::tooltip(if split {
-                    "Side by side: on"
+                    "Side by side: on (needs a wide panel)"
                 } else {
                     "Side by side"
                 }))
@@ -266,6 +311,14 @@ impl Workspace {
         };
 
         let geo = self.diff_geometry(window, cx);
+        let places = self.diff_places(&files, &geo);
+        let total = places.last().map_or(0., FilePlace::bottom);
+        let mut height = f32::from(self.diff_scroll.bounds().size.height);
+        if height <= 1. {
+            height = FIRST_HEIGHT;
+        }
+        // A shorter diff than last time: the place it scrolls back to.
+        let top = (-f32::from(self.diff_scroll.offset().y)).clamp(0., (total - height).max(0.));
         let mut body = div()
             .id("diff-scroll")
             .flex()
@@ -280,12 +333,57 @@ impl Workspace {
                 this.diff_wheel(event, window, cx)
             }));
         body.style().restrict_scroll_to_axis = Some(true);
-        let mut budget = MAX_ROWS;
-        let shown = self.diff_window(files.len(), &geo, window);
-        for (ix, file) in files.iter().enumerate() {
-            let cull = shown.as_ref().and_then(|w| w.get(ix).copied().flatten());
-            body = body.child(self.render_file_diff(ix, file, &mut budget, cull, &geo, theme, cx));
+        // Half a screen above and below, so a fast wheel never shows a gap.
+        let (from, to) = (top - height * 0.5, top + height * 1.5);
+        let near = |a: f32, b: f32| b > from && a < to;
+        let mut gap = 0.;
+        let fill = |body: gpui::Stateful<gpui::Div>, gap: &mut f32| {
+            let h = std::mem::take(gap);
+            if h > 0. { body.child(div().flex_none().w_full().h(px(h))) } else { body }
+        };
+        for (ix, (file, place)) in files.iter().zip(&places).enumerate() {
+            if !near(place.top, place.bottom()) {
+                gap += place.bottom() - place.top;
+                continue;
+            }
+            body = fill(body, &mut gap).child(self.render_file_header(ix, file, false, theme, cx));
+            if place.confirm {
+                body = body.child(self.render_revert_confirm(file.clone(), theme, cx));
+            }
+            match &place.body {
+                FileBody::Folded => {}
+                FileBody::Note(text) => body = body.child(note_row(text.clone(), theme)),
+                FileBody::Rows(rows) => {
+                    let Some(Ok(diff)) = self.changes.diffs.get(&file.path) else { continue };
+                    let shown = rows.visible(from - place.body_top(), to - place.body_top());
+                    gap += rows.tops[shown.start];
+                    if !shown.is_empty() {
+                        body = fill(body, &mut gap).child(self.render_rows(
+                            &file.path,
+                            diff,
+                            &rows.rows[shown.clone()],
+                            &geo,
+                            theme,
+                            cx,
+                        ));
+                    }
+                    gap += rows.height() - rows.tops[shown.end];
+                }
+            }
         }
+        let body = fill(body, &mut gap);
+        // The file being read keeps its header in sight; the next one's
+        // pushes it out.
+        let reading = places.iter().rposition(|p| p.top <= top + 0.5);
+        let pinned = reading.filter(|ix| top > places[*ix].top + 0.5).map(|ix| {
+            let push = (places[ix].bottom() - top - FILE_HEADER_H).min(0.);
+            div()
+                .absolute()
+                .top(px(push))
+                .left_0()
+                .w_full()
+                .child(self.render_file_header(ix, &files[ix], true, theme, cx))
+        });
         let vbar = bhippi_ui::scrollbar::for_handle(
             "diff-vbar",
             bhippi_ui::scrollbar::Axis::Vertical,
@@ -326,14 +424,16 @@ impl Workspace {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .child(body)
+            .children(pinned)
             .children(vbar)
             .children(hbar);
 
         if self.changes.hide_list {
             return body.into_any_element();
         }
-        let list = self.render_diff_list(&files, theme, cx);
+        let list = self.render_diff_list(files.len(), reading, theme, window, cx);
         if self.tool_width(super::PaneTab::Diff) >= LIST_BESIDE_MIN_WIDTH {
             div()
                 .flex()
@@ -342,19 +442,19 @@ impl Workspace {
                 .child(body)
                 .child(
                     div()
-                        .id("diff-files-beside")
                         .flex()
                         .flex_col()
                         .flex_none()
-                        .w(px(240.))
+                        .w(px(260.))
                         .h_full()
-                        .overflow_y_scroll()
                         .border_l_1()
                         .border_color(theme.border)
                         .child(list),
                 )
                 .into_any_element()
         } else {
+            // Whole rows only, so the last one is never cut in half.
+            let rows = files.len().min(LIST_ABOVE_ROWS) as f32;
             div()
                 .flex()
                 .flex_col()
@@ -362,12 +462,10 @@ impl Workspace {
                 .min_h_0()
                 .child(
                     div()
-                        .id("diff-files-above")
                         .flex()
                         .flex_col()
                         .flex_none()
-                        .max_h(px(168.))
-                        .overflow_y_scroll()
+                        .h(px((rows + 1.) * LIST_ROW_H + 5.))
                         .border_b_1()
                         .border_color(theme.border)
                         .child(list),
@@ -375,6 +473,75 @@ impl Workspace {
                 .child(body)
                 .into_any_element()
         }
+    }
+
+    /// Where every file's block stands, top to bottom.
+    fn diff_places(&self, files: &[FileChange], geo: &Geometry) -> Vec<FilePlace> {
+        let mut top = 0.;
+        files
+            .iter()
+            .map(|file| {
+                let confirm =
+                    self.changes.confirm_revert.as_ref().is_some_and(|f| f.path == file.path);
+                let body = if self.changes.collapsed.contains(&file.path) {
+                    FileBody::Folded
+                } else {
+                    match self.changes.diffs.get(&file.path) {
+                        None if self.changes.loading => FileBody::Note("Reading…".into()),
+                        None => FileBody::Note("Too many files: diff not loaded".into()),
+                        Some(Err(message)) => FileBody::Note(message.clone().into()),
+                        Some(Ok(diff)) => match (&diff.note, diff.binary) {
+                            (Some(note), _) => FileBody::Note(note.clone().into()),
+                            (None, true) => FileBody::Note("Binary file".into()),
+                            _ if diff.lines.is_empty() => FileBody::Note("No line changes".into()),
+                            _ => FileBody::Rows(self.file_rows(&file.path, diff, geo)),
+                        },
+                    }
+                };
+                let place = FilePlace { top, confirm, body };
+                top = place.bottom();
+                place
+            })
+            .collect()
+    }
+
+    /// The file's rows laid out for how the pane is viewed now.
+    pub(super) fn file_rows(&self, path: &str, diff: &FileDiff, geo: &Geometry) -> Rc<FileRows> {
+        let key = RowsKey {
+            split: geo.split,
+            unfolded: self.changes.unfolded.iter().filter(|(p, _)| p == path).count(),
+            wrap: geo.wrap.then(|| (geo.text_width(diff) / geo.char_w).floor().max(1.) as usize),
+        };
+        if let Some(kept) = self.changes.rows.borrow().get(path).filter(|r| r.key == key) {
+            return kept.clone();
+        }
+        let rows = Rc::new(FileRows::new(diff, &self.diff_rows(path, diff), key, ROW_H, FOLD_H));
+        self.changes.rows.borrow_mut().insert(path.to_string(), rows.clone());
+        rows
+    }
+
+    /// Top of a file's lines in the scrolled content, and the whole height.
+    pub(super) fn diff_file_top(&self, path: &str, geo: &Geometry) -> Option<(f32, f32)> {
+        let files = self.changes.files();
+        let ix = files.iter().position(|f| f.path == path)?;
+        let places = self.diff_places(files, geo);
+        Some((places[ix].body_top(), places.last()?.bottom()))
+    }
+
+    /// Scrolls to a file's header (a click in the list).
+    fn show_diff_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.changes.collapsed.remove(path);
+        let geo = self.diff_geometry(window, cx);
+        let files = self.changes.files();
+        let places = self.diff_places(files, &geo);
+        if let Some(ix) = files.iter().position(|f| f.path == path) {
+            let height = f32::from(self.diff_scroll.bounds().size.height);
+            let room = bhippi_ui::scrollbar::BAR;
+            let max = places.last().map_or(0., FilePlace::bottom) + room - height;
+            let y = places[ix].top.min(max.max(0.));
+            self.diff_scroll.set_offset(gpui::point(px(0.), px(-y)));
+        }
+        cx.notify();
     }
 
     /// Widths the rows are laid out with this frame: the monospace character,
@@ -389,40 +556,39 @@ impl Workspace {
             .ok()
             .filter(|w| *w > 0.)
             .unwrap_or(7.2);
-        let (mut widest, mut last_line) = (0usize, 0u32);
-        for file in self.changes.files() {
-            if self.changes.collapsed.contains(&file.path) {
-                continue;
-            }
-            if let Some(Ok(diff)) = self.changes.diffs.get(&file.path) {
-                widest = widest.max(diff.widest);
-                let last = |f: fn(&super::diff_model::DiffLine) -> Option<u32>| {
-                    diff.lines.iter().rev().find_map(f).unwrap_or(0)
-                };
-                last_line = last_line.max(last(|l| l.old)).max(last(|l| l.new));
-            }
-        }
+        let shown = || {
+            self.changes
+                .files()
+                .iter()
+                .filter(|f| !self.changes.collapsed.contains(&f.path))
+                .filter_map(|f| self.changes.diffs.get(&f.path)?.as_ref().ok())
+        };
+        let last_line = shown().map(|d| d.last_line).max().unwrap_or(0);
         let digits = last_line.max(1).ilog10() as f32 + 1.;
-        let num_w = (digits * char_w + 12.).max(NUM_W);
+        let num_w = (digits * char_w + 16.).max(NUM_W);
         let mut body_w = f32::from(self.diff_scroll.bounds().size.width);
         if body_w <= 1. {
             body_w = self.tool_width(super::PaneTab::Diff).max(320.);
         }
-        let split = self.changes.split;
-        let (column_w, gutter) =
-            if split { ((body_w - 1.) / 2., BAR_W + num_w) } else { (body_w, BAR_W + 2. * num_w) };
-        let text_w = (column_w - gutter - TEXT_PAD_L - TEXT_PAD_R).max(char_w * 8.);
-        let max_hx = (widest as f32 * char_w - text_w).max(0.);
         let wrap = self.changes.wrap;
-        Geometry {
+        let mut geo = Geometry {
             mono,
             char_w,
             num_w,
-            text_w,
-            max_hx,
-            hx: if wrap { 0. } else { self.changes.hx.clamp(0., max_hx) },
+            body_w,
+            text_w: 0.,
+            max_hx: 0.,
+            hx: 0.,
             wrap,
+            split: self.changes.split && body_w >= SPLIT_MIN_WIDTH,
+        };
+        geo.text_w = geo.text_width(&FileDiff::default());
+        geo.max_hx =
+            shown().map(|d| d.widest as f32 * char_w - geo.text_width(d)).fold(0., f32::max);
+        if !wrap {
+            geo.hx = self.changes.hx.clamp(0., geo.max_hx);
         }
+        geo
     }
 
     /// Sideways wheel turns (Shift+wheel, a trackpad swipe) scroll the lines.
@@ -502,141 +668,160 @@ impl Workspace {
         cx.notify();
     }
 
-    /// One row per changed file: icon, name (new files green), folder, counts.
+    /// The totals, then one row per changed file: icon, name (new files
+    /// green), folder, counts. Only the rows on screen are built.
     fn render_diff_list(
         &self,
-        files: &[FileChange],
+        count: usize,
+        reading: Option<usize>,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (added, removed) = self.changes.totals();
+        let bar = bhippi_ui::scrollbar::for_handle(
+            "diff-list-vbar",
+            bhippi_ui::scrollbar::Axis::Vertical,
+            &self.diff_list_scroll.0.borrow().base_handle.clone(),
+            theme,
+            window,
+            cx,
+        );
+        let list = gpui::uniform_list(
+            "diff-files",
+            count,
+            cx.processor(move |this, range: Range<usize>, window, cx| {
+                let theme = bhippi_ui::theme::active_theme(window, cx);
+                range
+                    .filter_map(|ix| {
+                        let file = this.changes.files().get(ix)?.clone();
+                        Some(this.render_diff_list_row(ix, &file, reading == Some(ix), &theme, cx))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(self.diff_list_scroll.clone())
+        .size_full();
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .h(px(LIST_ROW_H))
+                    .px_3()
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .child(if count == 1 {
+                        "1 changed file".to_string()
+                    } else {
+                        format!("{count} changed files")
+                    })
+                    .child(counts(added, removed, theme, cx)),
+            )
+            .child(div().relative().flex_1().min_h_0().pb(px(4.)).child(list).children(bar))
+            .into_any_element()
+    }
+
+    fn render_diff_list_row(
+        &self,
+        ix: usize,
+        file: &FileChange,
+        reading: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut list = div().flex().flex_col().w_full().py_1();
-        for (ix, file) in files.iter().enumerate() {
-            let (dir, name) = split_path(&file.path);
-            let hover = theme.bg_hover;
-            let path = file.path.clone();
-            list = list.child(
+    ) -> AnyElement {
+        let (dir, name) = split_path(&file.path);
+        let hover = theme.bg_hover;
+        let path = file.path.clone();
+        // One line height for both sizes of text, so they stand level.
+        let line = px(20.);
+        div()
+            .id(("diff-list-row", ix))
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .h(px(LIST_ROW_H))
+            .px_3()
+            .cursor_pointer()
+            .when(reading, |d| d.bg(theme.bg_active))
+            .when(!reading, |d| d.hover(move |s| s.bg(hover)))
+            .tooltip(bhippi_ui::kit::tooltip(file.path.clone()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.show_diff_file(&path, window, cx);
+            }))
+            .child(icon(Icon::FileCode).flex_none().size(px(14.)).text_color(theme.text_faint))
+            .child(
                 div()
-                    .id(("diff-list-row", ix))
                     .flex()
+                    .flex_1()
+                    .min_w_0()
                     .items_center()
                     .gap_2()
-                    .h(px(28.))
-                    .px_3()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .tooltip(bhippi_ui::kit::tooltip(file.path.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.changes.collapsed.remove(&path);
-                        this.diff_scroll.scroll_to_top_of_item(ix);
-                        cx.notify();
-                    }))
-                    .child(icon(Icon::FileCode).size(px(14.)).text_color(theme.text_faint))
+                    .line_height(line)
                     .child(
                         div()
-                            .flex()
+                            .flex_shrink_0()
+                            .max_w(relative(0.7))
+                            .ellipsis()
+                            .text_size(px(TEXT_UI))
+                            .text_color(name_colour(file.change, theme))
+                            .child(name.to_string()),
+                    )
+                    .child(
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .items_baseline()
-                            .gap_1p5()
-                            .text_size(px(TEXT_UI))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .max_w(relative(0.7))
-                                    .ellipsis()
-                                    .text_color(name_colour(file.change, theme))
-                                    .child(name.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .ellipsis()
-                                    .text_size(px(TEXT_META))
-                                    .text_color(theme.text_faint)
-                                    .child(dir.to_string()),
-                            ),
-                    )
-                    .child(self.counts(&file.path, theme, cx)),
-            );
-        }
-        list
+                            .ellipsis()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(dir.trim_end_matches('/').to_string()),
+                    ),
+            )
+            .child(self.file_counts(&file.path, theme, cx))
+            .into_any_element()
     }
 
     /// `+N −M` for a file, in green and red.
-    fn counts(&self, path: &str, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn file_counts(&self, path: &str, theme: &Theme, cx: &App) -> gpui::Div {
         let (added, removed) = match self.changes.diffs.get(path) {
             Some(Ok(diff)) => (diff.added, diff.removed),
             _ => (0, 0),
         };
-        div()
-            .flex()
-            .flex_none()
-            .gap_1()
-            .font_family(mono_family(cx))
-            .text_size(px(TEXT_META))
-            .when(added > 0, |d| {
-                d.child(div().text_color(theme.diff_add).child(format!("+{added}")))
-            })
-            .when(removed > 0, |d| {
-                d.child(div().text_color(theme.diff_del).child(format!("−{removed}")))
-            })
+        counts(added, removed, theme, cx)
     }
 
-    /// A file's header row and, unless collapsed, its lines.
-    /// The part of each file's rows worth building now: from the files'
-    /// places in the last layout and the scroll, the band (in px from the
-    /// top of the file's block) around what is on screen. Rows outside it
-    /// become one empty spacer of the same height, so a long diff costs
-    /// a screenful per redraw. `None`: build everything (wrapped lines have
-    /// no fixed height; the first layout is not known yet).
-    fn diff_window(
-        &self,
-        files: usize,
-        geo: &Geometry,
-        window: &mut Window,
-    ) -> Option<Vec<Option<(f32, f32)>>> {
-        if geo.wrap {
-            return None;
-        }
-        let pane = self.diff_scroll.bounds();
-        let height = f32::from(pane.size.height);
-        if height <= 0. {
-            return None;
-        }
-        let top = -f32::from(self.diff_scroll.offset().y);
-        let tops: Vec<Option<f32>> = (0..files)
-            .map(|ix| self.diff_scroll.bounds_for_item(ix).map(|b| f32::from(b.top() - pane.top())))
-            .collect();
-        // Files moved since the last frame (a fold opened, a file collapsed):
-        // draw once more so the band matches where they are now.
-        if *self.changes.cull_tops.borrow() != tops {
-            self.changes.cull_tops.replace(tops.clone());
-            window.request_animation_frame();
-        }
-        // A screen above and below, so fast scrolling never shows a gap.
-        let (from, to) = (top - height, top + 2. * height);
-        Some(tops.into_iter().map(|t| t.map(|t| (from - t, to - t))).collect())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_file_diff(
+    /// A file's header row; `pinned`: the copy that stays at the top of the
+    /// pane while the file's lines scroll under it.
+    fn render_file_header(
         &self,
         ix: usize,
         file: &FileChange,
-        budget: &mut usize,
-        cull: Option<(f32, f32)>,
-        geo: &Geometry,
+        pinned: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let id = |name: &str| {
+            SharedString::from(format!("{name}{}-{ix}", if pinned { "-pinned" } else { "" }))
+        };
         let collapsed = self.changes.collapsed.contains(&file.path);
         let (dir, name) = split_path(&file.path);
-        let group = SharedString::from(format!("diff-file-{ix}"));
+        let group = id("diff-file-group");
         let hover = theme.bg_hover;
-        let (toggle_path, revert_file) = (file.path.clone(), file.clone());
+        let (toggle_path, open_path, revert_file) =
+            (file.path.clone(), file.path.clone(), file.clone());
+        let gone = file.change == Change::Deleted;
+        let on_hover = |button: gpui::Stateful<gpui::Div>| {
+            button.invisible().group_hover(group.clone(), |s| s.visible())
+        };
 
-        let header = div()
-            .id(("diff-file", ix))
+        div()
+            .id(id("diff-file"))
             .group(group.clone())
             .flex()
             .flex_none()
@@ -644,16 +829,21 @@ impl Workspace {
             .gap_2()
             .h(px(FILE_HEADER_H))
             .pl_2()
-            .pr_2()
+            // Under the list's counts, and clear of the scrollbar.
+            .pr(px(bhippi_ui::scrollbar::BAR + 4.))
             .bg(theme.panel)
             .border_b_1()
             .border_color(theme.border)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .tooltip(bhippi_ui::kit::tooltip(file.path.clone()))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 if !this.changes.collapsed.remove(&toggle_path) {
                     this.changes.collapsed.insert(toggle_path.clone());
+                    // Folded from half-way down: its header stays in sight.
+                    if pinned {
+                        this.show_folded_file(&toggle_path, window, cx);
+                    }
                 }
                 cx.notify();
             }))
@@ -686,75 +876,75 @@ impl Workspace {
                             .child(name.to_string()),
                     ),
             )
-            .child(self.counts(&file.path, theme, cx))
             .child(
                 div()
-                    .id(("diff-revert", ix))
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .h(px(22.))
-                    .px_1p5()
-                    .rounded(px(RADIUS_SM))
-                    .invisible()
-                    .group_hover(group, |s| s.visible())
-                    .text_size(px(TEXT_META))
-                    .text_color(theme.text_muted)
-                    .hover(|s| s.bg(theme.bg_active))
-                    .child("Revert")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.changes.confirm_revert = Some(revert_file.clone());
-                        cx.notify();
-                    })),
-            );
-
-        let mut block = div().flex().flex_col().flex_none().w_full().child(header);
-        // The rows start under the header (the band is from the block's top).
-        let mut cull = cull.map(|(a, b)| (a - FILE_HEADER_H, b - FILE_HEADER_H));
-        if self.changes.confirm_revert.as_ref().is_some_and(|f| f.path == file.path) {
-            block = block.child(self.render_revert_confirm(file.clone(), theme, cx));
-            cull = None;
-        }
-        if collapsed {
-            return block.into_any_element();
-        }
-        let lines = match self.changes.diffs.get(&file.path) {
-            None => {
-                return block
-                    .child(note_row("Too many files: diff not loaded.", theme))
-                    .into_any_element();
-            }
-            Some(Err(message)) => return block.child(note_row(message, theme)).into_any_element(),
-            Some(Ok(diff)) if diff.binary => {
-                return block.child(note_row("Binary file", theme)).into_any_element();
-            }
-            Some(Ok(diff)) if diff.lines.is_empty() => {
-                return block.child(note_row("No line changes", theme)).into_any_element();
-            }
-            Some(Ok(diff)) => diff,
-        };
-        block
-            .child(self.render_lines(&file.path, lines, budget, cull, geo, theme, cx))
+                    .when(!gone, |d| {
+                        d.child(
+                            on_hover(bhippi_ui::kit::icon_button_sm(
+                                id("diff-open"),
+                                Icon::ExternalLink,
+                                theme,
+                            ))
+                            .tooltip(bhippi_ui::kit::tooltip("Open the file"))
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.show_panel(super::PaneTab::Files, window, cx);
+                                    this.open_file(&open_path, window, cx);
+                                },
+                            )),
+                        )
+                    })
+                    .child(
+                        on_hover(bhippi_ui::kit::icon_button_sm(
+                            id("diff-revert"),
+                            Icon::Undo,
+                            theme,
+                        ))
+                        .tooltip(bhippi_ui::kit::tooltip("Revert this file…"))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.changes.confirm_revert = Some(revert_file.clone());
+                                // The question stands under the real header.
+                                if pinned {
+                                    this.show_diff_file(&revert_file.path, window, cx);
+                                }
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+            .child(self.file_counts(&file.path, theme, cx))
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn render_lines(
+    /// Scrolls so that the header of a file just folded is at the top.
+    fn show_folded_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let geo = self.diff_geometry(window, cx);
+        if let Some((top, _)) = self.diff_file_top(path, &geo) {
+            let y = (top - FILE_HEADER_H).max(0.);
+            self.diff_scroll.set_offset(gpui::point(px(0.), px(-y)));
+        }
+    }
+
+    /// The given rows of one file.
+    fn render_rows(
         &self,
         path: &str,
         diff: &FileDiff,
-        budget: &mut usize,
-        cull: Option<(f32, f32)>,
+        rows: &[SplitRow],
         geo: &Geometry,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows = self.diff_rows(path, diff);
         let hits = self.hits_in(path);
-        let language = bhippi_ui::syntax::Language::from_path(path);
         let paint = LinePaint {
             hits: &hits,
-            language,
+            language: bhippi_ui::syntax::Language::from_path(path),
             add_bg: tint(theme.diff_add, 0.11),
             del_bg: tint(theme.diff_del, 0.11),
             hit_bg: tint(theme.warn, 0.35),
@@ -762,78 +952,23 @@ impl Workspace {
             geo,
             theme,
         };
-        let mut column = div()
+        let paired = geo.split && !diff.one_sided();
+        div()
             .flex()
             .flex_col()
             .flex_none()
             .w_full()
             .font_family(geo.mono.clone())
             .text_size(px(CODE_TEXT))
-            .line_height(px(ROW_H));
-        // Rows outside the band are skipped (one spacer per run of them);
-        // their syntax state still carries on.
-        let mut band = Band { cull, y: 0., gap: 0. };
-        let skip = |ix: Option<usize>, state: &mut bhippi_ui::syntax::LineState| {
-            if let (Some(ix), Some(lang)) = (ix, language) {
-                bhippi_ui::syntax::highlight_line(&expand_tabs(&diff.lines[ix].text), lang, state);
-            }
-        };
-        if self.changes.split {
-            let split = split_rows(&diff.lines, &rows);
-            let (mut left_state, mut right_state) = Default::default();
-            for (shown, row) in split.iter().enumerate() {
-                if *budget == 0 {
-                    column = band.flush(column);
-                    let rest = split.len() - shown;
-                    column = column.child(note_row(&format!("{rest} more rows not shown"), theme));
-                    break;
+            .line_height(px(ROW_H))
+            .children(rows.iter().map(|row| match *row {
+                SplitRow::Pair { left, right } if paired => paint.split_row(diff, left, right),
+                SplitRow::Pair { left, right } => {
+                    paint.unified_row(diff, left.or(right).unwrap_or_default())
                 }
-                *budget -= 1;
-                let h = if matches!(row, SplitRow::Fold { .. }) { FOLD_H } else { ROW_H };
-                if band.skip(h) {
-                    if let SplitRow::Pair { left, right } = *row {
-                        skip(left, &mut left_state);
-                        skip(right, &mut right_state);
-                    }
-                    continue;
-                }
-                column = band.flush(column);
-                column = column.child(match *row {
-                    SplitRow::Pair { left, right } => {
-                        paint.split_row(diff, left, right, &mut left_state, &mut right_state)
-                    }
-                    SplitRow::Fold { start, len } => {
-                        self.fold_row(path, start, len, geo, theme, cx)
-                    }
-                });
-            }
-            return band.flush(column).into_any_element();
-        }
-
-        // Comments and strings that span lines carry on across shown rows.
-        let mut syntax_state = bhippi_ui::syntax::LineState::default();
-        for (shown, row) in rows.iter().enumerate() {
-            if *budget == 0 {
-                column = band.flush(column);
-                let rest = rows.len() - shown;
-                column = column.child(note_row(&format!("{rest} more rows not shown"), theme));
-                break;
-            }
-            *budget -= 1;
-            let h = if matches!(row, Row::Fold { .. }) { FOLD_H } else { ROW_H };
-            if band.skip(h) {
-                if let Row::Line(ix) = *row {
-                    skip(Some(ix), &mut syntax_state);
-                }
-                continue;
-            }
-            column = band.flush(column);
-            column = column.child(match *row {
-                Row::Line(ix) => paint.unified_row(diff, ix, &mut syntax_state),
-                Row::Fold { start, len } => self.fold_row(path, start, len, geo, theme, cx),
-            });
-        }
-        band.flush(column).into_any_element()
+                SplitRow::Fold { start, len } => self.fold_row(path, start, len, geo, theme, cx),
+            }))
+            .into_any_element()
     }
 
     /// The rows a file's diff shows now (folds the user opened stay open).
@@ -907,15 +1042,29 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
+            .flex_none()
+            .justify_center()
             .gap_1()
+            .w_full()
+            .h(px(CONFIRM_H))
+            .overflow_hidden()
             .px_3()
-            .py_2p5()
             .bg(theme.warn_soft)
             .border_b_1()
             .border_color(theme.border)
             .text_size(px(TEXT_UI))
-            .child(div().font_weight(FontWeight::MEDIUM).child(format!("Revert {}?", file.path)))
-            .child(div().text_color(theme.text_muted).child(format!("{what} It cannot be undone.")))
+            .child(
+                div()
+                    .ellipsis()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(format!("Revert {}?", file.path)),
+            )
+            .child(
+                div()
+                    .ellipsis()
+                    .text_color(theme.text_muted)
+                    .child(format!("{what} It cannot be undone.")),
+            )
             .child(
                 div()
                     .flex()
@@ -948,6 +1097,10 @@ pub(super) struct Geometry {
     pub char_w: f32,
     /// Width of one line-number column.
     pub num_w: f32,
+    /// Width of the lines' area.
+    pub body_w: f32,
+    /// Side by side, and wide enough for it.
+    pub split: bool,
     /// Room for text in one column (the whole row, or one half), in pixels.
     pub text_w: f32,
     /// How far the lines can scroll sideways, and how far they are.
@@ -957,51 +1110,23 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    /// Height of a diff line: one row, or as many as it wraps onto.
-    pub fn line_h(&self, text: &str) -> f32 {
-        if !self.wrap {
-            return ROW_H;
-        }
-        let width = columns(text) as f32 * self.char_w;
-        (width / self.text_w.max(1.)).ceil().max(1.) * ROW_H
+    /// Room for the text of one of a file's lines. Below each other every
+    /// file has both columns of numbers, so all text starts at the same
+    /// place; side by side a new or deleted file has the whole width.
+    pub fn text_width(&self, diff: &FileDiff) -> f32 {
+        let (column, numbers) = match (diff.one_sided(), self.split) {
+            (true, true) => (self.body_w, 1.),
+            (false, true) => ((self.body_w - 1.) / 2., 1.),
+            (_, false) => (self.body_w, 2.),
+        };
+        let gutter = BAR_W + numbers * self.num_w + TEXT_PAD_L + TEXT_PAD_R;
+        (column - gutter).max(self.char_w * 8.)
     }
 
     /// Where a character column starts, from the left of the text area
     /// (before sideways scrolling).
     pub fn column_x(&self, col: usize) -> f32 {
         TEXT_PAD_L + col as f32 * self.char_w
-    }
-}
-
-/// Which rows of a file are built: those inside `cull` (px from the top
-/// of the rows); the rest add up into spacers of the same height.
-struct Band {
-    cull: Option<(f32, f32)>,
-    /// Top of the next row.
-    y: f32,
-    /// Height of the skipped rows not yet put in as a spacer.
-    gap: f32,
-}
-
-impl Band {
-    /// Moves past a row `h` tall; true when it is outside the band.
-    fn skip(&mut self, h: f32) -> bool {
-        let top = self.y;
-        self.y += h;
-        let out = self.cull.is_some_and(|(from, to)| top + h < from || top > to);
-        if out {
-            self.gap += h;
-        }
-        out
-    }
-
-    /// Puts in the spacer for the rows skipped so far.
-    fn flush(&mut self, column: gpui::Div) -> gpui::Div {
-        if self.gap <= 0. {
-            return column;
-        }
-        let gap = std::mem::take(&mut self.gap);
-        column.child(div().flex_none().w_full().h(px(gap)))
     }
 }
 
@@ -1019,14 +1144,10 @@ struct LinePaint<'a> {
 }
 
 impl LinePaint<'_> {
-    fn text(
-        &self,
-        ix: usize,
-        raw: &str,
-        state: &mut bhippi_ui::syntax::LineState,
-    ) -> gpui::StyledText {
-        let text = expand_tabs(raw);
-        let syntax = bhippi_ui::syntax::highlights(&text, self.language, state, self.theme);
+    fn text(&self, diff: &FileDiff, ix: usize) -> gpui::StyledText {
+        let text = expand_tabs(&diff.lines[ix].text);
+        let mut state = diff.state_at(ix);
+        let syntax = bhippi_ui::syntax::highlights(&text, self.language, &mut state, self.theme);
         let in_line = |current: bool| -> Vec<Range<usize>> {
             self.hits
                 .iter()
@@ -1094,12 +1215,7 @@ impl LinePaint<'_> {
     }
 
     /// Old and new numbers, then the line.
-    fn unified_row(
-        &self,
-        diff: &FileDiff,
-        ix: usize,
-        state: &mut bhippi_ui::syntax::LineState,
-    ) -> AnyElement {
+    fn unified_row(&self, diff: &FileDiff, ix: usize) -> AnyElement {
         let line = &diff.lines[ix];
         let (bg, bar) = self.colours(line.kind);
         div()
@@ -1109,41 +1225,34 @@ impl LinePaint<'_> {
             .min_h(px(ROW_H))
             .when_some(bg, |d, bg| d.bg(bg))
             .child(self.bar(bar))
-            .child(self.number(line.old))
-            .child(self.number(line.new))
-            .child(self.text_cell(self.text(ix, &line.text, state)))
+            .map(|d| {
+                if self.geo.split {
+                    // A new or deleted file beside files in two halves.
+                    d.child(self.number(line.new.or(line.old)))
+                } else {
+                    d.child(self.number(line.old)).child(self.number(line.new))
+                }
+            })
+            .child(self.text_cell(self.text(diff, ix)))
             .into_any_element()
     }
 
     /// Both halves of a side-by-side row, drawn as one row so they stay
     /// level when lines wrap.
-    fn split_row(
-        &self,
-        diff: &FileDiff,
-        left: Option<usize>,
-        right: Option<usize>,
-        left_state: &mut bhippi_ui::syntax::LineState,
-        right_state: &mut bhippi_ui::syntax::LineState,
-    ) -> AnyElement {
+    fn split_row(&self, diff: &FileDiff, left: Option<usize>, right: Option<usize>) -> AnyElement {
         div()
             .flex()
             .flex_none()
             .w_full()
             .min_h(px(ROW_H))
-            .child(self.half(diff, left, Side::Old, left_state))
+            .child(self.half(diff, left, Side::Old))
             .child(div().flex_none().w(px(1.)).bg(self.theme.border))
-            .child(self.half(diff, right, Side::New, right_state))
+            .child(self.half(diff, right, Side::New))
             .into_any_element()
     }
 
     /// One half of a side-by-side row; an empty half is a shaded gap.
-    fn half(
-        &self,
-        diff: &FileDiff,
-        ix: Option<usize>,
-        side: Side,
-        state: &mut bhippi_ui::syntax::LineState,
-    ) -> gpui::Div {
+    fn half(&self, diff: &FileDiff, ix: Option<usize>, side: Side) -> gpui::Div {
         let half = div().flex().flex_1().flex_basis(relative(0.)).min_w_0();
         let Some(ix) = ix else {
             return half.bg(tint(self.theme.bg_raised, 0.45));
@@ -1154,7 +1263,7 @@ impl LinePaint<'_> {
         half.when_some(bg, |d, bg| d.bg(bg))
             .child(self.bar(bar))
             .child(self.number(number))
-            .child(self.text_cell(self.text(ix, &line.text, state)))
+            .child(self.text_cell(self.text(diff, ix)))
     }
 }
 
@@ -1187,13 +1296,32 @@ pub(super) fn expand_tabs(text: &str) -> String {
     text.replace('\t', "    ")
 }
 
-fn note_row(text: &str, theme: &Theme) -> AnyElement {
+/// `+N −M`, in green and red, digits of one width.
+fn counts(added: usize, removed: usize, theme: &Theme, cx: &App) -> gpui::Div {
     div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .font_family(mono_family(cx))
+        .text_size(px(TEXT_META))
+        .when(added > 0, |d| d.child(div().text_color(theme.diff_add).child(format!("+{added}"))))
+        .when(removed > 0, |d| {
+            d.child(div().text_color(theme.diff_del).child(format!("−{removed}")))
+        })
+}
+
+fn note_row(text: SharedString, theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .w_full()
+        .h(px(NOTE_H))
         .px_4()
-        .py_2()
         .text_size(px(TEXT_META))
         .text_color(theme.text_muted)
-        .child(text.to_string())
+        .child(div().min_w_0().ellipsis().child(text))
         .into_any_element()
 }
 

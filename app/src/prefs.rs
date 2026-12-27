@@ -40,6 +40,10 @@ pub const TERMINAL_FONT_KEY: &str = "terminal.font_size";
 pub const TERMINAL_SCROLLBACK_KEY: &str = "terminal.scrollback";
 pub const TERMINAL_CURSOR_KEY: &str = "terminal.cursor_shape";
 pub const TERMINAL_BLINK_KEY: &str = "terminal.cursor_blink";
+/// What the terminal's "+" starts: an agent's id, empty for a shell.
+pub const TERMINAL_LAUNCHER_KEY: &str = "terminal.launcher";
+/// "off" once the dictation hint was closed.
+pub const TERMINAL_VOICE_HINT_KEY: &str = "terminal.voice_hint";
 pub const BROWSER_HOMEPAGE_KEY: &str = "browser.homepage";
 pub const BROWSER_ALLOWED_SITES_KEY: &str = "browser.allowed_sites";
 pub const BROWSER_DOWNLOADS_DIR_KEY: &str = "browser.downloads_dir";

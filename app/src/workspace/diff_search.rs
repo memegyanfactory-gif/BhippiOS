@@ -10,10 +10,8 @@ use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{AnyElement, AppContext as _, Context, Entity, Window, div, point, prelude::*, px};
 
 use super::Workspace;
-use super::diff_model::{
-    Match, find_matches, fold_hiding, split_offset, split_rows, unified_offset,
-};
-use super::diff_pane::{FILE_HEADER_H, FOLD_H, expand_tabs};
+use super::diff_model::{Match, find_matches, fold_hiding};
+use super::diff_pane::expand_tabs;
 
 /// The open search box and what it found.
 pub struct DiffSearch {
@@ -148,25 +146,15 @@ impl Workspace {
         else {
             return;
         };
-        let Some(file_ix) = self.changes.files().iter().position(|f| f.path == path) else {
-            return;
-        };
         let geo = self.diff_geometry(window, cx);
         let Some(Ok(diff)) = self.changes.diffs.get(&path) else { return };
-        let rows = self.diff_rows(&path, diff);
-        let line_h = |ix: usize| geo.line_h(&diff.lines[ix].text);
-        let offset = if self.changes.split {
-            split_offset(&split_rows(&diff.lines, &rows), hit.line, line_h, FOLD_H)
-        } else {
-            unified_offset(&rows, hit.line, line_h, FOLD_H)
-        };
-        let (Some(offset), Some(item)) = (offset, self.diff_scroll.bounds_for_item(file_ix)) else {
+        let offset = self.file_rows(&path, diff, &geo).top_of(hit.line);
+        let (Some(offset), Some((lines, total))) = (offset, self.diff_file_top(&path, &geo)) else {
             return;
         };
-        let pane = self.diff_scroll.bounds();
-        let top = f32::from(item.top() - pane.top()) + FILE_HEADER_H + offset;
-        let height = f32::from(pane.size.height);
-        let max = f32::from(self.diff_scroll.max_offset().height);
+        let top = lines + offset;
+        let height = f32::from(self.diff_scroll.bounds().size.height);
+        let max = total + bhippi_ui::scrollbar::BAR - height;
         let y = (top - height / 3.).clamp(0., max.max(0.));
         let x = self.diff_scroll.offset().x;
         self.diff_scroll.set_offset(point(x, px(-y)));
@@ -180,7 +168,7 @@ impl Workspace {
         let start = shown[..hit.range.start.min(shown.len())].chars().count();
         let end = shown[..hit.range.end.min(shown.len())].chars().count();
         let (left, right) = (geo.column_x(start), geo.column_x(end));
-        let view = geo.text_w;
+        let view = geo.text_width(diff);
         if left < geo.hx + 8. || right > geo.hx + view - 8. {
             self.changes.hx = (left - view / 3.).clamp(0., geo.max_hx);
         }

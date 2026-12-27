@@ -1692,9 +1692,9 @@ impl AllTools {
 impl AllTools {
     /// The tools listed for the caller and the ones it may use but are left
     /// out as not relevant now (harness plan H4.1). The Orchestrator gets
-    /// everything it may use. A project chat gets computer use and the app
-    /// tools once it has used them, and the phone tools once it has used
-    /// them or its project is a phone app; the game tools decide for
+    /// everything it may use. A project chat gets computer use, the app
+    /// tools, `browser_extract` and `browser_network` once it has used them,
+    /// and the phone tools once it has used them or its project is a phone app; the game tools decide for
     /// themselves (all of them in a game's folder).
     fn split(&self, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
         let chat = caller.chat_id.as_deref().unwrap_or_default();
@@ -1707,7 +1707,15 @@ impl AllTools {
         let mut hidden = Vec::new();
         let widgets = self.chats.unlisted(caller);
         if let Some(browser) = self.browser.as_ref().filter(|_| (self.browser_enabled)()) {
-            listed.extend(browser.list(caller));
+            // Collecting rows and reading requests are rarer than reading:
+            // they are listed once a chat has used them.
+            for tool in browser.list(caller) {
+                let rare = tool["name"].as_str().and_then(crate::more_tools::group);
+                match rare.is_none_or(|g| chat.is_empty() || relevant(g)) {
+                    true => listed.push(tool),
+                    false => hidden.push(tool),
+                }
+            }
         }
         let mut place = |defs: Vec<Value>, show: bool| match show {
             true => listed.extend(defs),
@@ -4482,8 +4490,9 @@ mod tests {
     /// instructions may take, with sub-chats and the browser on (the
     /// defaults). Raise it only on purpose: every request pays it.
     // Raised from 1,600 for the peers, apps and chat-command tools (0.1.10),
-    // and from 1,700 for the read-only chat tools every chat gets (U12).
-    const PROJECT_CHAT_BUDGET: usize = 1_900;
+    // and from 1,700 for the read-only chat tools every chat gets (U12),
+    // and from 1,900 for the browser's reading and acting (U43).
+    const PROJECT_CHAT_BUDGET: usize = 1_950;
 
     /// What each kind of chat gets from Bhippi's server, in estimated
     /// tokens: (tool schemas, instructions). Printed for `docs/token-audit.md`

@@ -15,7 +15,7 @@ use crate::rpc::{ToolOutput, tool_def};
 pub const NAME: &str = "more_tools";
 
 /// The one line of server instructions while anything is unlisted.
-pub const RULE: &str = "Call unlisted tools via more_tools: video_frames for videos; chat_timer, chat_table, chat_checklist for live chat widgets.";
+pub const RULE: &str = "Call unlisted tools via more_tools: video_frames for videos; browser_extract (rows of data), browser_network; chat_timer, chat_table, chat_checklist for live chat widgets.";
 
 /// The `more_tools` definition. Its text never changes (H4.4).
 pub fn definition() -> Value {
@@ -32,6 +32,10 @@ pub fn definition() -> Value {
 pub fn group(tool: &str) -> Option<&'static str> {
     if tool == "video_frames" {
         Some("video")
+    } else if tool == "browser_extract" {
+        Some("rows")
+    } else if tool == "browser_network" {
+        Some("network")
     } else if tool.starts_with("computer_") {
         Some("computer")
     } else if tool.starts_with("mobile_") {
