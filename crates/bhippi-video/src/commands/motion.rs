@@ -754,7 +754,8 @@ pub fn effect_add(w: &mut Work<'_>, a: &Args) -> Out {
     if had > 0 {
         w.note(format!("{had} had {} already; it got these numbers", e.name));
     }
-    Told::both(ids, format!("{} on {on} {}", e.name, if on == 1 { "clip" } else { "clips" }))
+    let text = format!("{} on {on} {}", e.name, if on == 1 { "clip" } else { "clips" });
+    Ok(Told { did: Some(e.name), ..Told::both(ids, text)? })
 }
 
 pub fn effect_set(w: &mut Work<'_>, a: &Args) -> Out {
@@ -832,10 +833,8 @@ pub fn effect_set(w: &mut Work<'_>, a: &Args) -> Out {
             format!("effect_add kind={} puts it on", e.id),
         ));
     }
-    Told::both(
-        ids,
-        format!("Changed {} on {has} {}", e.name, if has == 1 { "clip" } else { "clips" }),
-    )
+    let text = format!("Changed {} on {has} {}", e.name, if has == 1 { "clip" } else { "clips" });
+    Ok(Told { did: Some(e.name), ..Told::both(ids, text)? })
 }
 
 pub fn effect_remove(w: &mut Work<'_>, a: &Args) -> Out {

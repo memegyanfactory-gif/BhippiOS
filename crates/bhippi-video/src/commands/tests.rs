@@ -591,6 +591,51 @@ fn a_list_moves() {
 }
 
 #[test]
+fn steps_are_called_by_what_changed() {
+    let v = go(&film(), "effect_add canoe blur").video;
+    for (text, label) in [
+        ("clip_set lake opacity=0.5", "Opacity: lake"),
+        ("clip_set lake x=0.1 y=0.2", "Place: lake"),
+        ("clip_set lake scale=[1, 1.2]", "Size: lake"),
+        ("clip_set lake look=ember", "Look: lake"),
+        ("clip_set lake glow=0.4", "Glow: lake"),
+        ("clip_set lake look=ember amount=0.5", "Look: lake"),
+        ("clip_set lake look=ember light=0.5", "Changed: lake"),
+        ("clip_set lake speed=2", "Speed: lake"),
+        ("clip_set lake fade_in=6f", "Fade in: lake"),
+        ("clip_set lake fade_in=6f opacity=0.5", "Changed: lake"),
+        ("clip_set hello text=BYE", "Text: BYE"),
+        ("clip_set hello style=pop weight=0 spacing=0", "Style: HELLO"),
+        ("effect_add lake glow", "Glow: lake"),
+        ("effect_set canoe blur amount=0.2", "Blur: canoe"),
+        ("clip_set lake opacity=0.5\nclip_remove canoe", "Changed: lake and one more"),
+    ] {
+        assert_eq!(go(&v, text).label, label, "{text}");
+    }
+}
+
+#[test]
+fn a_name_with_a_line_stands_low_at_the_left() {
+    let v = film();
+    let place = |v: &Video, id: &str| {
+        let c = clip(v, id);
+        [Prop::X, Prop::Y, Prop::Size].map(|p| c.value(p, 0.0))
+    };
+    let w = go(
+        &v,
+        "title_add Mira sub=Guide style=lower at=0 length=1s id=a\n\
+                    title_add Tom style=lower y=0.2 at=2s length=1s id=b",
+    )
+    .video;
+    assert_eq!((place(&w, "a"), place(&w, "b")), ([0.07, 0.8, 5.5], [0.07, 0.2, 5.5]));
+    // Another style, and it stands where titles stand; what was chosen stays.
+    let w = go(&w, "clip_set [a, b] style=rise").video;
+    assert_eq!((place(&w, "a"), place(&w, "b")), ([0.5, 0.45, 8.0], [0.5, 0.2, 8.0]));
+    let w = go(&w, "clip_set a x=0.3\nclip_set a style=lower").video;
+    assert_eq!(place(&w, "a"), [0.3, 0.8, 5.5]);
+}
+
+#[test]
 fn effects_and_layers() {
     let v = film();
     let w = go(&v, "effect_add where=\"track=picture\" kind=spot x=0.2+0.1*n radius=0.5").video;

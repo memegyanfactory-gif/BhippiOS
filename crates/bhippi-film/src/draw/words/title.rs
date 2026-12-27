@@ -3,30 +3,10 @@
 use std::sync::Arc;
 
 use bhippi_video::doc::Clip;
-use bhippi_video::table::{Prop, Say};
+use bhippi_video::table::{self, Prop, Say};
 
 use super::letters::{Hand, Line, line};
 use super::{Colour, Drawing, Part, Shadow, Stamp, colour, out, part, unit};
-
-/// How a style writes when nothing else is said.
-struct Style {
-    weight: f64,
-    spacing: f64,
-    mono: bool,
-}
-
-fn style(id: &str) -> Style {
-    let (weight, spacing, mono) = match id {
-        "rise" => (700.0, 0.03, false),
-        "track" => (300.0, 0.26, false),
-        "type" => (600.0, 0.0, true),
-        "lower" => (700.0, 0.0, false),
-        "pop" => (800.0, -0.01, false),
-        "still" => (600.0, 0.0, false),
-        _ => (400.0, 0.01, false),
-    };
-    Style { weight, spacing, mono }
-}
 
 /// Between two lines, in letter heights.
 const LINE: f32 = 1.12;
@@ -34,7 +14,7 @@ const LINE: f32 = 1.12;
 pub fn drawing(c: &Clip, now: f64, pace: f64, [w, h]: [f32; 2]) -> Drawing {
     let num = |p: Prop| c.value(p, now) as f32;
     let id = c.say(Say::Style).unwrap_or("fade");
-    let style = style(id);
+    let style = table::letters(id);
     let or = |v: f32, usual: f64| if v == 0.0 { usual as f32 } else { v };
     let (asked, spacing) = (num(Prop::Weight), or(num(Prop::Spacing), style.spacing));
     let weight = or(asked, style.weight).round().clamp(100.0, 900.0) as u16;

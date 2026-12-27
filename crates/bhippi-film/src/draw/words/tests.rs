@@ -115,7 +115,8 @@ fn titles_come_and_go() {
 
 #[test]
 fn a_name_with_its_line() {
-    let d = drawn("title_add \"Mira Dass\" sub=Guide at=0 length=4s style=lower x=0.1 y=0.8", 60.0);
+    let text = "title_add \"Mira Dass\" sub=Guide at=0 length=4s style=lower x=0.1 y=0.8 size=8";
+    let d = drawn(text, 60.0);
     let Part::Plate { at, colour, .. } = &d.parts[0] else { panic!("no line") };
     assert_eq!(*colour, [1.0, 180.0 / 255.0, 94.0 / 255.0, 1.0]);
     assert!(at[2] < 96.0 && at[3] - at[1] > 70.0, "{at:?}");

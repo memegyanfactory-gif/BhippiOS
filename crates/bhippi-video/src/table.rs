@@ -71,7 +71,7 @@ pub const PROPS: &[PropInfo] = &[
     prop(
         Prop::X,
         "x",
-        "Across",
+        "Left, right",
         (-4.0, 4.0, 0.0),
         SEEN,
         "Pictures: how far right of the middle, in widths of the video (0). Titles: where their middle is, 0 left to 1 right (0.5)",
@@ -79,7 +79,7 @@ pub const PROPS: &[PropInfo] = &[
     prop(
         Prop::Y,
         "y",
-        "Down",
+        "Up, down",
         (-4.0, 4.0, 0.0),
         SEEN,
         "Pictures: how far below the middle, in heights of the video (0). Titles: 0 top to 1 bottom (0.45)",
@@ -130,9 +130,9 @@ pub const PROPS: &[PropInfo] = &[
         Prop::Weight,
         "weight",
         "Weight",
-        (100.0, 900.0, 0.0),
+        (0.0, 900.0, 0.0),
         TEXT,
-        "100 thin to 900 black (0: as its style has it)",
+        "100 thin to 900 black, 0 as its style has it",
     ),
     prop(
         Prop::Spacing,
@@ -360,6 +360,30 @@ pub const TITLES: &[Named] = &[
     named("pop", "Pop", "Bouncy, for phones"),
     named("still", "Still", "Simply there"),
 ];
+
+/// How a style of titles writes when nothing else is said.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Letters {
+    /// 100 thin to 900 black.
+    pub weight: f64,
+    /// Room between letters, in letter heights.
+    pub spacing: f64,
+    /// All letters are equally wide.
+    pub mono: bool,
+}
+
+pub fn letters(style: &str) -> Letters {
+    let (weight, spacing, mono) = match style {
+        "rise" => (700.0, 0.03, false),
+        "track" => (300.0, 0.26, false),
+        "type" => (600.0, 0.0, true),
+        "lower" => (700.0, 0.0, false),
+        "pop" => (800.0, -0.01, false),
+        "still" => (600.0, 0.0, false),
+        _ => (400.0, 0.01, false),
+    };
+    Letters { weight, spacing, mono }
+}
 
 pub const SUBTITLES: &[Named] = &[
     named("clean", "Clean", "White with a soft shadow"),

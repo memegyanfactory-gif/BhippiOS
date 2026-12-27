@@ -723,6 +723,7 @@ pub fn set(w: &mut Work<'_>, a: &Args) -> Out {
     if stopped {
         w.note("Keyframes of these values were replaced by one value");
     }
+    let speeds = speed.is_some();
     if let Some(s) = speed {
         let mut fits = 0;
         // From the last to the first, so what moves up is not counted twice.
@@ -745,7 +746,19 @@ pub fn set(w: &mut Work<'_>, a: &Args) -> Out {
             ));
         }
     }
-    Told::clips(ids)
+    let others = [
+        (text.is_some(), "Text"),
+        (speeds, "Speed"),
+        (fade_in.is_some(), "Fade in"),
+        (fade_out.is_some(), "Fade out"),
+    ];
+    let mut others = others.iter().filter(|(on, _)| *on).map(|(_, name)| *name);
+    let did = match (set.is_empty(), others.next(), others.next()) {
+        (true, one, None) => one,
+        (false, None, _) => set.about(),
+        _ => None,
+    };
+    Ok(Told { count: ids.len(), clips: ids, did, ..Told::default() })
 }
 
 /// The chosen clips and those that are linked with them.

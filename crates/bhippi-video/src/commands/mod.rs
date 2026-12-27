@@ -93,6 +93,9 @@ pub(crate) struct Told {
     pub gone: Vec<Id>,
     pub count: usize,
     pub text: Option<String>,
+    /// What the history calls it, when there is a better word than that of
+    /// the command: `Opacity` and not `Changed`.
+    pub did: Option<&'static str>,
 }
 
 impl Told {
@@ -937,6 +940,7 @@ pub fn run(v: &Arc<Video>, world: &dyn World, text: &str) -> Result<Done, Comman
         shifts: Vec::new(),
     };
     let mut said: Vec<Said> = Vec::with_capacity(lines.len());
+    let mut did = None;
     for line in lines {
         let a = Args::check(line, COMMANDS.iter().map(|c| &c.spec))?;
         w.here = w.place_for(&a)?;
@@ -956,6 +960,8 @@ pub fn run(v: &Arc<Video>, world: &dyn World, text: &str) -> Result<Done, Comman
             text.push_str(". ");
             text.push_str(&n);
         }
+        // Several commands are more than one thing.
+        did = told.did.filter(|_| said.is_empty());
         said.push(Said {
             command: a.spec.name,
             line: a.line.number,
@@ -968,13 +974,13 @@ pub fn run(v: &Arc<Video>, world: &dyn World, text: &str) -> Result<Done, Comman
     }
     w.v.next = w.ids.next;
     let changed = !w.v.same(v);
-    let label = label(&said, &w.v, v);
+    let label = label(&said, did, &w.v, v);
     let video = if changed { Arc::new(w.v) } else { Arc::clone(v) };
     Ok(Done { video, changed, said, label, open: w.open, shifts: w.shifts })
 }
 
-/// "Added: 3 clips and 5 more".
-fn label(said: &[Said], v: &Video, before: &Video) -> String {
+/// "Added: 3 clips and 5 more". `own`: a better word for the only command.
+fn label(said: &[Said], own: Option<&str>, v: &Video, before: &Video) -> String {
     let Some(first) = said.iter().find(|s| !s.command.starts_with("comp_open")).or(said.first())
     else {
         return String::new();
@@ -983,6 +989,7 @@ fn label(said: &[Said], v: &Video, before: &Video) -> String {
         .iter()
         .find(|c| c.spec.name == first.command)
         .map_or(first.command, |c| c.spec.did);
+    let did = own.unwrap_or(did);
     let (which, v) = if first.clips.is_empty() { (&first.gone, before) } else { (&first.clips, v) };
     let mut out = match &which[..] {
         [] => did.to_string(),
@@ -1767,6 +1774,13 @@ impl Settings {
                     let Set::Say(s, _) = set else { continue };
                     c.set_say(*s, "");
                 }
+                Set::Say(Say::Style, t) => {
+                    let was = c.say(Say::Style) == Some("lower");
+                    c.set_say(Say::Style, t);
+                    if kind == Kind::Titles && was != (t == "lower") {
+                        self.stand(c, t == "lower");
+                    }
+                }
                 Set::Say(s, t) => c.set_say(*s, &t.replace("{n}", &(here.n + 1).to_string())),
                 Set::Effect(e, knob, None) => {
                     let _ = knob;
@@ -1784,6 +1798,50 @@ impl Settings {
             }
         }
         Ok(())
+    }
+
+    /// A name with a line beside it stands low at the left and is small, all
+    /// other titles stand in the middle. What somebody chose stays.
+    fn stand(&self, c: &mut Clip, low: bool) {
+        const LOW: [(Prop, f64); 3] = [(Prop::X, 0.07), (Prop::Y, 0.8), (Prop::Size, 5.5)];
+        for (p, v) in LOW {
+            let said = self.list.iter().any(|(_, s)| matches!(s, Set::Num(q, _) if *q == p));
+            if said {
+                continue;
+            }
+            if low && c.num(p).is_none() {
+                c.set(p, Num::Still(v));
+            } else if !low && matches!(c.num(p), Some(Num::Still(x)) if *x == v) {
+                c.set(p, Num::Still(c.usual(p)));
+            }
+        }
+    }
+
+    /// What it is about, when it is about one thing.
+    pub fn about(&self) -> Option<&'static str> {
+        let name = |s: &Set| match s {
+            Set::Num(Prop::X | Prop::Y, _) => "Place",
+            Set::Num(p, _) | Set::Keys(motion::Target::Prop(p), _) => p.info().label,
+            Set::Say(Say::Colour, _) => "Letter colour",
+            Set::Say(Say::Accent, _) => "Colour of its line",
+            Set::Say(Say::Sub, _) => "Second line",
+            Set::Say(s, _) => match s {
+                Say::Name => "Name",
+                Say::Style => "Style",
+                Say::Font => "Font",
+                Say::Align => "Side",
+                Say::Look => "Look",
+                Say::Blend => "Mix",
+                _ => "Fit",
+            },
+            Set::Effect(e, ..) | Set::Keys(motion::Target::Knob(e, _), _) => e.name,
+        };
+        // Another style comes with letters of its own.
+        let letters = |s: &Set| matches!(s, Set::Num(Prop::Weight | Prop::Spacing, _));
+        let style = self.list.iter().find(|(_, s)| matches!(s, Set::Say(Say::Style, _)));
+        let first = name(&style.or(self.list.first())?.1);
+        let same = |s: &Set| name(s) == first || (style.is_some() && letters(s));
+        self.list.iter().all(|(_, s)| same(s)).then_some(first)
     }
 
     /// An error for the first setting that fitted no clip at all.
