@@ -19,6 +19,9 @@ What differs, each marked `Bhippi:` in the source:
   (the QP button; QP plan QP28).
 - `src/window.rs`, `src/app.rs`, `src/elements/div.rs`: a tooltip lay over the
   button it explains. It now stands under or above anything up to 48 px high.
+- `src/platform/windows/util.rs`: Windows has cursors for pulling a corner and
+  for moving something; both came as a plain arrow (moving things in the
+  picture, video plan VE2.10).
 
 And what is new:
 
