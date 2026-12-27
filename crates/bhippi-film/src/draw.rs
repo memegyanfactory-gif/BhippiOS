@@ -33,6 +33,11 @@ use self::sheet::{over, strength, toward};
 use self::stretch::stretched;
 use crate::picture::Planes;
 
+/// Another number for every other way of drawing the same thing. Whoever
+/// changes how something looks counts it up: finished pieces of films that
+/// are kept from before are made anew then.
+pub const VERSION: u32 = 1;
+
 /// Gives the pictures of files.
 pub trait Pictures {
     /// The picture of a source, upright. `at` counts pictures of the video

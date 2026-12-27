@@ -1,0 +1,130 @@
+//! The files an export needs. Each is looked at once, by whoever needs it
+//! first; one that is missing or cannot be read is said with its name before
+//! anything is made. And they have to stay the same until the end: a clip
+//! that is made anew in the middle must not be kept as the old one.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
+
+use bhippi_geom::CommandError;
+use bhippi_video::doc::Source;
+use bhippi_video::seen::Files;
+
+use super::pieces::{Key, Pieces};
+use crate::copy::{Cache, Entry};
+use crate::reader::{By, Facts, Film, is_sound, name_of, trouble};
+
+/// One file as it was when it was needed first.
+pub struct One {
+    pub path: PathBuf,
+    /// Another one for every other content.
+    pub key: String,
+    /// What is kept of it for editing: its sound may be there.
+    pub entry: Entry,
+    size: Option<[u32; 2]>,
+    /// Nothing can be seen through it.
+    solid: bool,
+    stamp: Stamp,
+}
+
+type Stamp = (u64, Option<SystemTime>);
+
+pub struct Known {
+    base: PathBuf,
+    cache: Cache,
+    pieces: Arc<Pieces>,
+    all: Mutex<HashMap<String, Result<Arc<One>, CommandError>>>,
+}
+
+fn stamp(path: &Path) -> std::io::Result<Stamp> {
+    let about = path.metadata()?;
+    Ok((about.len(), about.modified().ok()))
+}
+
+impl Known {
+    /// `pieces`: what is found out is remembered there.
+    pub fn new(base: &Path, cache: &Path, pieces: Arc<Pieces>) -> Self {
+        let cache = Cache::new(cache, u64::MAX);
+        Self { base: base.into(), cache, pieces, all: Mutex::default() }
+    }
+
+    fn all(&self) -> MutexGuard<'_, HashMap<String, Result<Arc<One>, CommandError>>> {
+        self.all.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn one(&self, source: &Source) -> Result<Arc<One>, CommandError> {
+        let name = source.origin.path();
+        let mut all = self.all();
+        if let Some(found) = all.get(name) {
+            return found.clone();
+        }
+        let found = self.look(&self.base.join(name), source).map(Arc::new);
+        all.insert(name.into(), found.clone());
+        found
+    }
+
+    fn look(&self, path: &Path, source: &Source) -> Result<One, CommandError> {
+        let name = name_of(path);
+        let gone = |_| {
+            let fix = "Put it back, or another file in its place.";
+            trouble("source_missing", path, format!("{name} is not there any more."), fix)
+        };
+        let no = |e: std::io::Error| {
+            trouble("cannot_read", path, format!("{name} cannot be read: {e}."), "")
+        };
+        let stamp = stamp(path).map_err(gone)?;
+        let entry = self.cache.entry(path).map_err(no)?;
+        let key = entry.key();
+        let facts = if source.has_picture() && !is_sound(path) {
+            Some(self.facts(path, &entry)?)
+        } else {
+            None
+        };
+        let solid = |f: &Facts| f.by == By::Windows || matches!(&*f.codec, "JPEG" | "BMP");
+        Ok(One {
+            path: path.into(),
+            key,
+            size: facts.as_ref().map(|f| f.size),
+            solid: facts.as_ref().is_some_and(solid),
+            entry,
+            stamp,
+        })
+    }
+
+    /// What its copy says, or an earlier export, or the file itself.
+    fn facts(&self, path: &Path, entry: &Entry) -> Result<Facts, CommandError> {
+        let key = Key::of(&("facts", entry.key()));
+        if let Some(facts) = entry.facts().or_else(|| self.pieces.about(key)) {
+            return Ok(facts);
+        }
+        let facts = Film::open(path)?.facts;
+        // Without this the next export looks once more.
+        let _ = self.pieces.put(key, &facts, &[]);
+        Ok(facts)
+    }
+
+    /// Whether every file is what it was. The first that is not is said.
+    pub fn same(&self) -> Result<(), CommandError> {
+        for one in self.all().values().flatten() {
+            if stamp(&one.path).ok() != Some(one.stamp) {
+                let message =
+                    format!("{} changed in the middle of the export.", name_of(&one.path));
+                let fix = "Export it again. What did not change is not made again.";
+                return Err(trouble("source_changed", &one.path, message, fix));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Files for Known {
+    fn is_solid(&self, source: &Source) -> bool {
+        self.one(source).is_ok_and(|o| o.solid)
+    }
+
+    fn size(&self, source: &Source) -> Option<[u32; 2]> {
+        self.one(source).ok().and_then(|o| o.size).or(source.facts.picture)
+    }
+}

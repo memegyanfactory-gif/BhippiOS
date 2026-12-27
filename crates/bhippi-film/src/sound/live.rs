@@ -49,6 +49,12 @@ impl Live {
         }
     }
 
+    /// Whether there is any sound to be had from it.
+    pub fn is_open(&mut self) -> bool {
+        self.prepare();
+        self.from.is_some()
+    }
+
     /// Fills `out` from this sample on; quiet where there is nothing.
     pub fn read(&mut self, from: i64, out: &mut [Stereo]) {
         self.prepare();

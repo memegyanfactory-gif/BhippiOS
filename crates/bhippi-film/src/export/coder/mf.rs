@@ -1,0 +1,474 @@
+//! The encoders of Windows and of the graphics card's maker, through Media
+//! Foundation. They are driven directly and not through its sink writer:
+//! every piece needs its own full picture at the right place, and every
+//! picture its own time.
+
+use std::mem::ManuallyDrop;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::Duration;
+
+use windows::Win32::Foundation::{E_POINTER, E_UNEXPECTED};
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Variant::VARIANT;
+use windows::core::{Error, GUID, Interface, PWSTR, Result, implement};
+
+use super::super::nv12::Nv12;
+use super::super::stream::Codec;
+use super::{Care, Coder, Packet, SLOW, Way, Wish, whole};
+use crate::reader::begin;
+
+/// Windows counts so many in a second.
+const SECOND: i64 = 10_000_000;
+/// A chip that says nothing for so long has stopped.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// Only the pictures that are asked for are full: no other in so many.
+const FAR: u32 = 1_000;
+
+fn kind(codec: Codec) -> GUID {
+    match codec {
+        Codec::H264 => MFVideoFormat_H264,
+        Codec::Hevc => MFVideoFormat_HEVC,
+        Codec::Av1 => MFVideoFormat_AV1,
+    }
+}
+
+/// Those that can be had for this codec, with their names.
+fn found(codec: Codec, chip: bool) -> Vec<(String, IMFActivate)> {
+    let flags = if chip {
+        MFT_ENUM_FLAG_HARDWARE.0
+    } else {
+        MFT_ENUM_FLAG_SYNCMFT.0 | MFT_ENUM_FLAG_ASYNCMFT.0
+    };
+    let flags = MFT_ENUM_FLAG(flags | MFT_ENUM_FLAG_SORTANDFILTER.0);
+    let gives =
+        MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: kind(codec) };
+    if begin().is_err() {
+        return Vec::new();
+    }
+    // SAFETY: the list is Windows' own until it is freed here, after every
+    // object in it was taken out.
+    unsafe {
+        let (mut all, mut n) = (std::ptr::null_mut(), 0);
+        let category = MFT_CATEGORY_VIDEO_ENCODER;
+        if MFTEnumEx(category, flags, None, Some(&gives), &mut all, &mut n).is_err() {
+            return Vec::new();
+        }
+        let taken = (0..n as usize).filter_map(|i| (*all.add(i)).take()).collect::<Vec<_>>();
+        CoTaskMemFree(Some(all as _));
+        taken.into_iter().map(|a| (name(&a), a)).collect()
+    }
+}
+
+fn name(of: &IMFActivate) -> String {
+    // SAFETY: the text is freed after it was copied.
+    unsafe {
+        let (mut text, mut n) = (PWSTR::null(), 0);
+        if of.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut text, &mut n).is_err() {
+            return "Encoder".into();
+        }
+        let name = text.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(text.0 as _));
+        name
+    }
+}
+
+pub fn encoders() -> Vec<super::Encoder> {
+    let mut all = Vec::new();
+    for chip in [true, false] {
+        for codec in [Codec::H264, Codec::Hevc, Codec::Av1] {
+            let some = found(codec, chip).into_iter();
+            all.extend(some.map(|(name, _)| super::Encoder { codec, name, chip }));
+        }
+    }
+    all
+}
+
+/// What a chip says while it works.
+enum Word {
+    /// It wants another picture.
+    More,
+    /// It has something ready.
+    Ready,
+    /// Everything is out.
+    Empty,
+    Trouble(String),
+}
+
+pub struct Encoder {
+    made: IMFActivate,
+    does: IMFTransform,
+    how: Option<ICodecAPI>,
+    /// Of a chip, which works by itself. Windows' own one works while it is
+    /// spoken to.
+    says: Option<Receiver<Word>>,
+    /// So many pictures it wants now.
+    wants: usize,
+    /// It has memory of its own for what it gives. Otherwise so much of ours
+    /// is needed.
+    own: bool,
+    room: u32,
+    /// Length of one picture, and how many went in.
+    rate: (u32, u32),
+    count: i64,
+    came: Vec<Packet>,
+}
+
+// SAFETY: Windows' film parts belong to no thread (`begin` puts every one of
+// ours into the multithreaded apartment), and this is only used through
+// `&mut`.
+unsafe impl Send for Encoder {}
+
+fn say(e: &Error) -> String {
+    let text = e.message();
+    let text = text.trim().trim_end_matches('.');
+    if text.is_empty() {
+        return format!("Error {:#x}", e.code().0);
+    }
+    format!("{text} ({:#x})", e.code().0)
+}
+
+fn two(a: u32, b: u32) -> u64 {
+    u64::from(a) << 32 | u64::from(b)
+}
+
+impl Encoder {
+    pub fn new(way: &Way, wish: &Wish) -> std::result::Result<Self, String> {
+        let found = found(way.codec, way.chip).into_iter().find(|(name, _)| *name == way.by);
+        let (_, made) = found.ok_or_else(|| format!("{} is not here any more", way.by))?;
+        Self::open(made, way, wish).map_err(|e| say(&e))
+    }
+
+    fn open(made: IMFActivate, way: &Way, wish: &Wish) -> Result<Self> {
+        begin()?;
+        let (num, den) = wish.rate.parts();
+        let (rate, bits) = if way.care == Care::Slow {
+            let part = f64::from(SLOW) / wish.rate.per_second();
+            ((SLOW, 1), (f64::from(wish.bits) * part) as u32)
+        } else {
+            ((num, den), wish.bits)
+        };
+        let size = whole(way, wish.size);
+        // SAFETY: plain calls on objects this function owns; the outputs
+        // live until the calls return.
+        unsafe {
+            let does: IMFTransform = made.ActivateObject()?;
+            // From here on it is put away, whatever happens.
+            let mut all = Self {
+                how: does.cast().ok(),
+                made,
+                does,
+                says: None,
+                wants: 0,
+                own: false,
+                room: 0,
+                rate,
+                count: 0,
+                came: Vec::new(),
+            };
+            let facts = all.does.GetAttributes().ok();
+            let alone = facts.as_ref().and_then(|f| f.GetUINT32(&MF_TRANSFORM_ASYNC).ok());
+            let alone = alone == Some(1);
+            if let (true, Some(f)) = (alone, &facts) {
+                f.SetUINT32(&MF_TRANSFORM_ASYNC_UNLOCK, 1)?;
+            }
+            if way.care == Care::Full {
+                all.careful(way.codec, bits);
+            }
+            let gives = all.picture(&kind(way.codec), size)?;
+            gives.SetUINT32(&MF_MT_AVG_BITRATE, bits)?;
+            if way.codec == Codec::H264 {
+                gives.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+            }
+            all.does.SetOutputType(0, &gives, 0)?;
+            let takes = all.picture(&MFVideoFormat_NV12, size)?;
+            takes.SetUINT32(&MF_MT_DEFAULT_STRIDE, size[0])?;
+            all.does.SetInputType(0, &takes, 0)?;
+            let info = all.does.GetOutputStreamInfo(0)?;
+            let own =
+                MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES.0;
+            all.own = info.dwFlags & own as u32 != 0;
+            all.room = info.cbSize.max(size[0] * size[1] * 2);
+            if alone {
+                all.says = Some(listen(all.does.cast()?)?);
+            }
+            all.does.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+            all.does.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+            Ok(all)
+        }
+    }
+
+    /// The finer settings. Whoever does not know one goes without it.
+    fn careful(&self, codec: Codec, bits: u32) {
+        let more = bits.saturating_mul(2);
+        self.set(
+            &CODECAPI_AVEncCommonRateControlMode,
+            eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32,
+        );
+        self.set(&CODECAPI_AVEncCommonMeanBitRate, bits);
+        self.set(&CODECAPI_AVEncCommonMaxBitRate, more);
+        self.set(&CODECAPI_AVEncMPVGOPSize, FAR);
+        if codec == Codec::H264
+            && let Some(how) = &self.how
+        {
+            // SAFETY: a plain call with a value of our own.
+            let _ = unsafe { how.SetValue(&CODECAPI_AVEncH264CABACEnable, &VARIANT::from(true)) };
+        }
+    }
+
+    fn set(&self, what: &GUID, to: u32) -> bool {
+        // SAFETY: a plain call with a value of our own.
+        self.how.as_ref().is_some_and(|h| unsafe { h.SetValue(what, &VARIANT::from(to)) }.is_ok())
+    }
+
+    /// How pictures look, on both sides.
+    fn picture(&self, kind: &GUID, size: [u32; 2]) -> Result<IMFMediaType> {
+        // SAFETY: plain calls on an object of our own.
+        unsafe {
+            let t = MFCreateMediaType()?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            t.SetGUID(&MF_MT_SUBTYPE, kind)?;
+            t.SetUINT64(&MF_MT_FRAME_SIZE, two(size[0], size[1]))?;
+            t.SetUINT64(&MF_MT_FRAME_RATE, two(self.rate.0, self.rate.1))?;
+            t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, two(1, 1))?;
+            t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+            t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
+            t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
+            t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
+            t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
+            Ok(t)
+        }
+    }
+
+    /// Waits for what a chip says next.
+    fn hear(&mut self) -> Result<bool> {
+        let Some(says) = &self.says else { return Ok(false) };
+        match says.recv_timeout(PATIENCE) {
+            Ok(Word::More) => self.wants += 1,
+            Ok(Word::Ready) => {
+                self.fetch()?;
+            }
+            Ok(Word::Empty) => return Ok(false),
+            Ok(Word::Trouble(why)) => return Err(Error::new(E_UNEXPECTED, why)),
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(Error::new(E_UNEXPECTED, "It does not answer any more"));
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Error::new(E_UNEXPECTED, "It ended by itself"));
+            }
+        }
+        Ok(true)
+    }
+
+    /// Takes out what is ready. False: nothing is.
+    fn fetch(&mut self) -> Result<bool> {
+        let mut out = [MFT_OUTPUT_DATA_BUFFER::default()];
+        // SAFETY: the sample in `out` is taken out again whatever the call
+        // says; the buffer is locked while it is copied.
+        unsafe {
+            if !self.own {
+                let sample = MFCreateSample()?;
+                sample.AddBuffer(&MFCreateMemoryBuffer(self.room)?)?;
+                out[0].pSample = ManuallyDrop::new(Some(sample));
+            }
+            let mut state = 0;
+            let said = self.does.ProcessOutput(0, &mut out, &mut state);
+            let sample = ManuallyDrop::take(&mut out[0].pSample);
+            drop(ManuallyDrop::take(&mut out[0].pEvents));
+            match said {
+                Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(false),
+                // It says once more what it gives. Nothing changes with that.
+                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    let now = self.does.GetOutputAvailableType(0, 0)?;
+                    self.does.SetOutputType(0, &now, 0)?;
+                    return Ok(true);
+                }
+                said => said?,
+            }
+            let sample = sample.ok_or(E_POINTER)?;
+            let buffer = sample.ConvertToContiguousBuffer()?;
+            let (mut from, mut n) = (std::ptr::null_mut(), 0);
+            buffer.Lock(&mut from, None, Some(&mut n))?;
+            let data = if n == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(from, n as usize).to_vec()
+            };
+            buffer.Unlock()?;
+            if !data.is_empty() {
+                self.came.push(Packet { at: sample.GetSampleTime()?, data });
+            }
+        }
+        Ok(true)
+    }
+
+    /// When this picture begins.
+    fn time(&self, i: i64) -> i64 {
+        let (num, den) = self.rate;
+        (i128::from(i) * i128::from(SECOND) * i128::from(den) / i128::from(num)) as i64
+    }
+
+    fn put(&mut self, picture: Arc<Nv12>, full: bool) -> Result<()> {
+        begin()?;
+        while self.says.is_some() && self.wants == 0 {
+            self.hear()?;
+        }
+        let at = self.time(self.count);
+        let long = self.time(self.count + 1) - at;
+        self.count += 1;
+        let bytes = picture.all.len() as u32;
+        let buffer: IMFMediaBuffer = Memory(AtomicU32::new(bytes), picture).into();
+        // SAFETY: plain calls on objects this function owns.
+        unsafe {
+            let sample = MFCreateSample()?;
+            sample.AddBuffer(&buffer)?;
+            sample.SetSampleTime(at)?;
+            sample.SetSampleDuration(long)?;
+            if full && self.count > 1 && !self.set(&CODECAPI_AVEncVideoForceKeyFrame, 1) {
+                return Err(Error::new(E_UNEXPECTED, "It does not begin anew when it is asked to"));
+            }
+            self.does.ProcessInput(0, &sample, 0)?;
+        }
+        if self.says.is_some() {
+            self.wants -= 1;
+        } else {
+            while self.fetch()? {}
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        begin()?;
+        // SAFETY: plain messages to an object of our own.
+        unsafe {
+            self.does.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)?;
+            self.does.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)?;
+        }
+        if self.says.is_some() {
+            while self.hear()? {}
+        } else {
+            while self.fetch()? {}
+        }
+        Ok(())
+    }
+}
+
+impl Coder for Encoder {
+    fn give(&mut self, picture: Arc<Nv12>, full: bool) -> std::result::Result<(), String> {
+        self.put(picture, full).map_err(|e| say(&e))
+    }
+
+    fn end(&mut self) -> std::result::Result<(), String> {
+        self.finish().map_err(|e| say(&e))
+    }
+
+    fn take(&mut self) -> Vec<Packet> {
+        std::mem::take(&mut self.came)
+    }
+
+    fn sets(&self) -> Vec<u8> {
+        // SAFETY: the memory is as large as it was said to be.
+        unsafe {
+            let Ok(now) = self.does.GetOutputCurrentType(0) else { return Vec::new() };
+            let n = now.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER).unwrap_or(0);
+            let mut all = vec![0; n as usize];
+            match now.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut all, None) {
+                Ok(()) => all,
+                Err(_) => Vec::new(),
+            }
+        }
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        // SAFETY: plain calls on objects of our own. This also ends the
+        // thread that listens to a chip.
+        unsafe {
+            let _ = self.does.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            let _ = self.made.ShutdownObject();
+        }
+    }
+}
+
+struct Speaks(IMFMediaEventGenerator);
+// SAFETY: as for the encoder: it belongs to no thread, and only one listens.
+unsafe impl Send for Speaks {}
+
+/// Hears what a chip says, on a thread of its own: Windows only waits for
+/// ever, or not at all.
+fn listen(speaks: IMFMediaEventGenerator) -> Result<Receiver<Word>> {
+    let (to, from) = channel();
+    let speaks = Speaks(speaks);
+    let run = move || {
+        let speaks = speaks;
+        let _ = begin();
+        loop {
+            // SAFETY: plain calls on an object this thread holds.
+            let word = unsafe {
+                let next = speaks.0.GetEvent(MEDIA_EVENT_GENERATOR_GET_EVENT_FLAGS(0));
+                next.and_then(|e| {
+                    e.GetStatus()?.ok()?;
+                    e.GetType()
+                })
+            };
+            let word = match word.map(|t| MF_EVENT_TYPE(t as i32)) {
+                Ok(t) if t == METransformNeedInput => Word::More,
+                Ok(t) if t == METransformHaveOutput => Word::Ready,
+                Ok(t) if t == METransformDrainComplete => Word::Empty,
+                Ok(_) => continue,
+                Err(e) => Word::Trouble(say(&e)),
+            };
+            let over = matches!(word, Word::Trouble(_));
+            if to.send(word).is_err() || over {
+                return;
+            }
+        }
+    };
+    std::thread::Builder::new().name("chip".into()).spawn(run).map_err(Error::from)?;
+    Ok(from)
+}
+
+/// A picture as Windows' parts see it: our own memory, and nobody copies it.
+/// It goes back to the pool when the last of them lets go of it.
+#[implement(IMFMediaBuffer)]
+struct Memory(AtomicU32, Arc<Nv12>);
+
+impl IMFMediaBuffer_Impl for Memory_Impl {
+    fn Lock(&self, at: *mut *mut u8, most: *mut u32, now: *mut u32) -> Result<()> {
+        if at.is_null() {
+            return Err(E_POINTER.into());
+        }
+        // SAFETY: the places are given by whoever calls, null or good. An
+        // encoder only reads what it was given, as Windows says it must.
+        unsafe {
+            *at = self.1.all.as_ptr().cast_mut();
+            if !most.is_null() {
+                *most = self.1.all.len() as u32;
+            }
+            if !now.is_null() {
+                *now = self.0.load(Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    }
+
+    fn Unlock(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn GetCurrentLength(&self) -> Result<u32> {
+        Ok(self.0.load(Ordering::Relaxed))
+    }
+
+    fn SetCurrentLength(&self, n: u32) -> Result<()> {
+        self.0.store(n.min(self.1.all.len() as u32), Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn GetMaxLength(&self) -> Result<u32> {
+        Ok(self.1.all.len() as u32)
+    }
+}

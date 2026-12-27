@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use bhippi_geom::CommandError;
 use bhippi_video::doc::Source;
 use bhippi_video::seen::{Files, Seen};
 use bhippi_video::time::Rate;
@@ -98,6 +99,8 @@ struct Open {
     /// What the file itself said when it was opened.
     own: OnceLock<Own>,
     broken: AtomicBool,
+    /// Why it cannot be read.
+    why: OnceLock<CommandError>,
 }
 
 struct Own {
@@ -232,7 +235,7 @@ impl Stock {
         stop: &'a (dyn Fn() -> bool + 'a),
     ) -> View<'a> {
         let [small, close, gone, own] = [false; 4];
-        View { all: &self.all, rate, want, along, stop, small, close, gone, own }
+        View { all: &self.all, rate, want, along, stop, small, close, gone, own, lost: None }
     }
 
     pub fn reels(&self) -> Box<dyn Reels> {
@@ -313,7 +316,8 @@ impl All {
         }
         #[cfg(test)]
         crate::host::deadly(&slot.path);
-        let film = Film::open_for(&slot.path, &|f| sized(f.size, need)).map_err(|_| {
+        let film = Film::open_for(&slot.path, &|f| sized(f.size, need)).map_err(|e| {
+            let _ = open.why.set(e);
             open.broken.store(true, Ordering::Relaxed);
         })?;
         let size = film.facts.size;
@@ -399,6 +403,8 @@ pub struct View<'a> {
     pub gone: bool,
     /// A file itself had to be read.
     pub own: bool,
+    /// The first file that gave no picture, and why when it is known.
+    pub lost: Option<(PathBuf, Option<CommandError>)>,
 }
 
 /// When in its file that is: `at` counts pictures of the video.
@@ -461,6 +467,9 @@ impl View<'_> {
             Want::Close => film.key(at),
             _ => film.held(at, self.stop),
         };
+        let found = found.map_err(|e| {
+            let _ = open.why.set(e);
+        });
         let (begun, held) = found.ok()??;
         reader.at.store(begun, Ordering::Relaxed);
         if self.want != Want::Close && (self.stop)() {
@@ -479,22 +488,31 @@ impl Pictures for View<'_> {
     fn picture(&mut self, source: &Arc<Source>, at: f64, need: [f64; 2]) -> Option<Arc<Planes>> {
         let slot = self.all.slot(source);
         let open = slot.opened(self.all);
-        let at = time(at, self.rate);
+        let found = self.find(&slot, open, time(at, self.rate), need);
+        if found.is_none() && !self.gone && self.lost.is_none() {
+            self.lost = Some((slot.path.clone(), open.why.get().cloned()));
+        }
+        found
+    }
+}
+
+impl View<'_> {
+    fn find(&mut self, slot: &Slot, open: &Open, at: i64, need: [f64; 2]) -> Option<Arc<Planes>> {
         let strip = open.strip.as_ref().filter(|_| self.want != Want::Own);
         let Some(strip) = strip else {
-            return self.slow(&slot, open, at, need);
+            return self.slow(slot, open, at, need);
         };
         // The file may have more to show than its copy.
         let own = open.facts.as_ref().map_or(strip.size, |f| f.size);
         let small = need[0].min(own[0].into()) > f64::from(strip.size[0]) * 1.05;
         if small && self.want == Want::Sharp {
-            let found = self.slow(&slot, open, at, need);
+            let found = self.slow(slot, open, at, need);
             if found.is_some() || self.gone {
                 return found;
             }
         }
         self.small |= small;
-        self.quick(&slot, strip, at)
+        self.quick(slot, strip, at)
     }
 }
 

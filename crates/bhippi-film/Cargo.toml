@@ -18,6 +18,8 @@ symphonia = { version = "0.6", default-features = false, features = ["ogg", "vor
 zune-core = "0.5"
 zune-jpeg = "0.5.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+# Writing GIFs. `image` has the same one for reading them.
+gif = { version = "0.14", default-features = false, features = ["std", "raii_no_panic"] }
 # Words: the fonts of the PC, letters in every script, their outlines and
 # emojis. All of them are in the app through `resvg` and `swash` already.
 fontdb = "0.23"
@@ -38,6 +40,7 @@ windows = { version = "0.62", features = [
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",
