@@ -250,6 +250,7 @@ pub enum Say {
     Align,
     Look,
     Blend,
+    Fit,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -327,6 +328,13 @@ pub const SAYS: &[SayInfo] = &[
         one_of: BLENDS,
         about: "How it mixes with what is under it",
     },
+    SayInfo {
+        say: Say::Fit,
+        name: "fit",
+        on: PICTURE,
+        one_of: FITS,
+        about: "When its shape is another one than the video's",
+    },
 ];
 
 impl Say {
@@ -379,6 +387,11 @@ pub const BLENDS: &[Named] = &[
     named("screen", "Screen", "Brightens softly"),
     named("multiply", "Multiply", "Darkens: shadows, paper"),
     named("overlay", "Overlay", "More contrast"),
+];
+
+pub const FITS: &[Named] = &[
+    named("fill", "Fill", "Fills the video, what is too much is cut off"),
+    named("whole", "Whole", "All of it is seen, with room beside it"),
 ];
 
 pub const TRANSITIONS: &[Named] = &[

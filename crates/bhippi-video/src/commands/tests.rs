@@ -613,6 +613,13 @@ fn effects_and_layers() {
     let s = seen(&w);
     assert!(s.contains("overlay 2:layer-1@30+240 overlay:warm@0+180"), "{s}");
     assert_eq!(clip(&w, "warm").value(Prop::Amount, 0.0), 0.35);
+    let w =
+        go(&v, "layer_add vignette length=2s; layer_add \"Film grain\" amount=0.6 blur=0.1").video;
+    assert_eq!(clip(&w, "vignette-1").effect("vignette").unwrap().value("amount", 0.0), 0.4);
+    let c = clip(&w, "grain-2");
+    assert_eq!((c.effects.len(), c.effect("grain").unwrap().value("amount", 0.0)), (2, 0.6));
+    assert_eq!(c.num(Prop::Amount), None);
+    assert_eq!(no(&v, "layer_add vignete").code, "bad_value");
 }
 
 #[test]

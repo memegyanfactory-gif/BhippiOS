@@ -18,6 +18,7 @@
 //! - [`patch`] a step as the few lines it changed
 //! - [`store`] the file and its history on disk
 //! - [`outline`] the timeline in words, for agents
+//! - [`seen`] what is seen at a moment, for the preview and exports
 //! - [`subtitles`] `.srt` in and out
 //!
 //! Nothing here knows a screen, a graphics card or a media file.
@@ -36,6 +37,7 @@ pub mod json;
 pub mod merge;
 pub mod outline;
 pub mod patch;
+pub mod seen;
 pub mod store;
 pub mod subtitles;
 pub mod sum;

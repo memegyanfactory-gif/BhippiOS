@@ -641,9 +641,14 @@ pub fn motion_add(w: &mut Work<'_>, a: &Args) -> Out {
 
 // ----- effects -----
 
-fn effect_named(a: &Args, t: &str) -> Res<&'static EffectInfo> {
+/// One of ours, by its id or its name.
+fn effect_like(t: &str) -> Option<&'static EffectInfo> {
     let by_name = |t: &str| table::EFFECTS.iter().find(|e| e.name.eq_ignore_ascii_case(t));
-    if let Some(e) = table::effect(t.trim()).or_else(|| by_name(t.trim())) {
+    table::effect(t.trim()).or_else(|| by_name(t.trim()))
+}
+
+fn effect_named(a: &Args, t: &str) -> Res<&'static EffectInfo> {
+    if let Some(e) = effect_like(t) {
         return Ok(e);
     }
     let ids = table::EFFECTS.iter().map(|e| e.id);
@@ -658,39 +663,41 @@ fn effect_named(a: &Args, t: &str) -> Res<&'static EffectInfo> {
 }
 
 /// The numbers of an effect as they were written, each one checked.
-fn knobs<'a>(a: &'a Args, e: &'static EffectInfo) -> Res<Vec<(&'a str, Knob, Sum)>> {
-    let mut out = Vec::new();
-    for (key, raw) in a.rest() {
-        // `effect_set glow glow=0.4` means its first number.
-        let name = if key == e.id { e.knobs[0].name } else { key };
-        let Some(k) = e.knobs.iter().find(|k| k.name == name) else {
-            let all: Vec<&str> = e.knobs.iter().map(|k| k.name).collect();
-            let mut x = a.wrong(
-                "unknown_setting",
-                key,
-                format!("{} has no `{key}`.", e.name),
-                format!("It has: {}.", all.join(", ")),
-            );
-            x.did_you_mean = crate::args::near(key, all);
-            return Err(x);
-        };
-        let s =
-            Sum::read(&raw.text(), Unit::Plain).map_err(|e| a.wrong("bad_value", key, e, ""))?;
-        if s.still() && !s.builds_on() && !(k.min..=k.max).contains(&s.at(&Here::default())) {
-            return Err(a.wrong(
-                "out_of_range",
-                key,
-                format!(
-                    "{key} goes from {} to {}.",
-                    crate::json::number(k.min),
-                    crate::json::number(k.max)
-                ),
-                k.about,
-            ));
-        }
-        out.push((key, *k, s));
+fn knobs<'a>(a: &'a Args, e: &'static EffectInfo) -> Res<Vec<Set<'a>>> {
+    a.rest().map(|(key, raw)| knob(a, e, key, raw)).collect()
+}
+
+/// A number of an effect: the word that was used, the knob, the sum.
+type Set<'a> = (&'a str, Knob, Sum);
+
+fn knob<'a>(a: &Args, e: &'static EffectInfo, key: &'a str, raw: &Raw) -> Res<Set<'a>> {
+    // `effect_set glow glow=0.4` means its first number.
+    let name = if key == e.id { e.knobs[0].name } else { key };
+    let Some(k) = e.knobs.iter().find(|k| k.name == name) else {
+        let all: Vec<&str> = e.knobs.iter().map(|k| k.name).collect();
+        let mut x = a.wrong(
+            "unknown_setting",
+            key,
+            format!("{} has no `{key}`.", e.name),
+            format!("It has: {}.", all.join(", ")),
+        );
+        x.did_you_mean = crate::args::near(key, all);
+        return Err(x);
+    };
+    let s = Sum::read(&raw.text(), Unit::Plain).map_err(|e| a.wrong("bad_value", key, e, ""))?;
+    if s.still() && !s.builds_on() && !(k.min..=k.max).contains(&s.at(&Here::default())) {
+        return Err(a.wrong(
+            "out_of_range",
+            key,
+            format!(
+                "{key} goes from {} to {}.",
+                crate::json::number(k.min),
+                crate::json::number(k.max)
+            ),
+            k.about,
+        ));
     }
-    Ok(out)
+    Ok((key, *k, s))
 }
 
 fn knob_value(a: &Args, key: &str, k: &Knob, s: &Sum, here: Here<'_>) -> Res<f64> {
@@ -868,9 +875,20 @@ pub fn effect_remove(w: &mut Work<'_>, a: &Args) -> Out {
 }
 
 pub fn layer_add(w: &mut Work<'_>, a: &Args) -> Out {
-    let look = a.named("look", table::LOOKS)?.filter(|l| *l != "none");
-    let set = Settings::read(w, a, &[])?;
-    if look.is_none() && set.is_empty() {
+    // The word may be an effect as well: `layer_add vignette`.
+    let word = a.text("look").filter(|t| table::by_name(table::LOOKS, t).is_none());
+    let effect = word.and_then(|t| effect_like(&t));
+    let look = match effect {
+        Some(_) => None,
+        None => a.named("look", table::LOOKS)?.filter(|l| *l != "none"),
+    };
+    // Then its own numbers are meant: `layer_add grain amount=0.6`.
+    let own: Vec<&str> = effect.iter().flat_map(|e| e.knobs).map(|k| k.name).collect();
+    let mine = effect.iter().flat_map(|e| a.rest().map(move |(k, raw)| (e, k, raw)));
+    let mine = mine.filter(|(_, k, _)| own.contains(k)).map(|(e, k, raw)| knob(a, e, k, raw));
+    let mine = mine.collect::<Res<Vec<_>>>()?;
+    let set = Settings::read(w, a, &own)?;
+    if look.is_none() && effect.is_none() && set.is_empty() {
         return Err(a.wrong(
             "missing",
             "look",
@@ -895,10 +913,18 @@ pub fn layer_add(w: &mut Work<'_>, a: &Args) -> Out {
         return Err(a.wrong("bad_value", "length", "length has to be longer than nothing.", ""));
     }
     let wish = a.text("id");
-    let id = w.new_id(a, wish.as_deref(), look.unwrap_or("layer"))?;
+    let name = look.or(effect.map(|e| e.id)).unwrap_or("layer");
+    let id = w.new_id(a, wish.as_deref(), name)?;
     let mut c = Clip::new(Arc::clone(&id), What::Layer, at, length);
     if let Some(l) = look {
         c.set_say(table::Say::Look, l);
+    }
+    if let Some(e) = effect {
+        let q = c.effect_mut(e.id);
+        e.knobs.iter().for_each(|k| q.set(k.name, Num::Still(k.usual)));
+        for (key, k, s) in &mine {
+            q.set(k.name, Num::Still(knob_value(a, key, k, s, Here::default())?));
+        }
     }
     let mut fitted = vec![false; set.len()];
     set.apply(a, &mut c, Kind::Overlay, Here::default(), &mut fitted)?;

@@ -19,6 +19,8 @@ struct Item {
     what: What,
     /// Its length in pictures; none when it never ends.
     all: Option<f64>,
+    /// Its picture has another shape than the video.
+    odd: bool,
     seen: bool,
     heard: bool,
     /// For its ID.
@@ -44,7 +46,12 @@ fn item(w: &Work<'_>, what: What) -> Item {
             None => (None, true, true, s.to_string()),
         },
     };
-    Item { what, all, seen, heard, word }
+    let odd = match &what {
+        What::Source(s) => w.v.source(s).and_then(|s| s.facts.picture),
+        _ => None,
+    };
+    let odd = odd.is_some_and(|s| !crate::seen::same_shape(s, w.v.size));
+    Item { what, all, odd, seen, heard, word }
 }
 
 /// `"one|two|three"` are three texts; `\|` is the sign itself.
@@ -387,6 +394,10 @@ pub fn add(w: &mut Work<'_>, a: &Args) -> Out {
             _ => w.ids.make(&i.word),
         };
         let mut c = Clip::new(id, what, 0, 1);
+        if i.odd && kind == Kind::Overlay {
+            // A logo or a phone video over the picture keeps its shape.
+            c.set_say(Say::Fit, "whole");
+        }
         if let Some((cs, rs)) = grid {
             let (x, y) = ((col as f64 + 0.5) / cs as f64, (row as f64 + 0.5) / rs as f64);
             if c.is_text() {

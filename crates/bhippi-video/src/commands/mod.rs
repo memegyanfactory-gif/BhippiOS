@@ -609,7 +609,11 @@ pub static COMMANDS: &[Command] = &[
         Settings,
         "A layer of its own that changes everything under it: a look, light, an effect.",
         [
-            p("look", Takes::Name, "ember, moonlit, faded, mono, teal, clear"),
+            p(
+                "look",
+                Takes::Name,
+                "ember, moonlit, faded, mono, teal, clear, or an effect: vignette"
+            ),
             p("at", Takes::Time, "When; left out: from the start"),
             p("length", Takes::Time, "How long; left out: to the end"),
             p("fade_in", Takes::Time, "Appears softly"),
@@ -1754,7 +1758,9 @@ impl Settings {
                         c.set(*p, Num::Still(fit(number(s.at(&here))?)));
                     }
                 }
-                Set::Say(Say::Look | Say::Blend, t) if matches!(t.as_str(), "none" | "normal") => {
+                Set::Say(Say::Look | Say::Blend | Say::Fit, t)
+                    if matches!(t.as_str(), "none" | "normal" | "fill") =>
+                {
                     let Set::Say(s, _) = set else { continue };
                     c.set_say(*s, "");
                 }
