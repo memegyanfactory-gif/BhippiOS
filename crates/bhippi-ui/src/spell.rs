@@ -26,7 +26,10 @@ pub fn check(text: &str) -> Vec<Mistake> {
     if text.trim().is_empty() {
         return Vec::new();
     }
-    imp::check(text).into_iter().filter(|m| !skipped(&text[m.range.clone()])).collect()
+    imp::check(text)
+        .into_iter()
+        .filter(|m| !skipped(&text[m.range.clone()]) && !in_a_name(text, &m.range))
+        .collect()
 }
 
 /// Spellings to offer for `word`, best first (at most `max`).
@@ -51,6 +54,20 @@ fn skipped(word: &str) -> bool {
     word.len() < 2
         || word.chars().any(|c| c.is_ascii_digit() || "/\\_.@#:`<>{}[]=".contains(c))
         || word.chars().skip(1).any(char::is_uppercase)
+}
+
+/// Whether the word at `range` is a part of something longer that is no
+/// prose: a command ("/qp"), a path, a mention, a file's name ("notes.md").
+/// The checker sees only its parts.
+pub fn in_a_name(text: &str, range: &Range<usize>) -> bool {
+    let mut before = text[..range.start].chars().rev();
+    let mut after = text[range.end..].chars();
+    let joined = |c: Option<char>, next: Option<char>| match c {
+        Some('/' | '\\' | '@' | '#' | '_' | '~' | '$') => true,
+        Some('.') => next.is_some_and(char::is_alphanumeric),
+        _ => false,
+    };
+    joined(before.next(), before.next()) || joined(after.next(), after.next())
 }
 
 /// The word right before the last character, which may be a space or stop of
@@ -236,6 +253,22 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_paths_and_file_names_are_no_prose() {
+        let named = |text: &str, word: &str| {
+            let at = text.find(word).unwrap();
+            in_a_name(text, &(at..at + word.len()))
+        };
+        assert!(named("/qp 6", "qp"));
+        assert!(named("see src/chatt/mod.rs", "chatt"));
+        assert!(named("C:\\Useers\\me", "Useers"));
+        assert!(named("ask @redme about it", "redme"));
+        assert!(named("open notess.md", "notess") && named("open a.mdd now", "mdd"));
+        assert!(!named("say teh word", "teh"));
+        assert!(!named("this is teh. And", "teh") && !named("(teh)", "teh"));
+        assert!(!named("teh", "teh") && !named("a … teh", "teh"));
+    }
 
     #[test]
     fn wide_spaces_end_a_word_like_any_other() {

@@ -64,6 +64,15 @@ pub(crate) fn tool_title(name: &str, input: &Value) -> String {
     title.unwrap_or_else(|| name.to_owned())
 }
 
+/// What a shell call or a monitor would run, whole: what the user decides on.
+/// A monitor can also listen at an address instead of running a command.
+pub(crate) fn runs<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
+    let text = |at: &str| {
+        input.pointer(at).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+    };
+    text("/command").or_else(|| text("/ws/url").filter(|_| name == "Monitor"))
+}
+
 /// First line, at most 200 characters.
 fn one_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
@@ -902,6 +911,12 @@ mod tests {
         assert_eq!(tool_title("Grep", &json!({ "pattern": "fn main" })), "Search for fn main");
         assert_eq!(tool_title("mcp__bhippi__open", &json!({})), "bhippi: open");
         assert_eq!(tool_title("Mystery", &json!({})), "Mystery");
+
+        let watch = json!({ "command": " tail -f a.log\n", "description": "errors" });
+        assert_eq!(runs("Monitor", &watch), Some("tail -f a.log"));
+        let listen = json!({ "ws": { "url": "wss://example.com/feed" }, "description": "feed" });
+        assert_eq!(runs("Monitor", &listen), Some("wss://example.com/feed"));
+        assert_eq!(runs("Bash", &json!({ "description": "Run the tests" })), None);
     }
 
     #[test]

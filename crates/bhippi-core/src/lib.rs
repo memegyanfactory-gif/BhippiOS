@@ -1975,6 +1975,14 @@ impl Inner {
         self.record(chat_id, AgentEvent::Status { status });
     }
 
+    /// Says that the chat works, unless it said so already.
+    fn works(&self, chat_id: &str) {
+        let chat = lock(&self.store).chat(chat_id).ok().flatten();
+        if chat.is_none_or(|chat| chat.status != ChatStatus::Running) {
+            self.status(chat_id, ChatStatus::Running);
+        }
+    }
+
     fn checkpoints(&self) -> Option<checkpoints::Checkpoints> {
         lock(&self.checkpoints).clone()
     }
@@ -2890,6 +2898,9 @@ impl ChatActor {
             self.release();
             return;
         };
+        // Said at once: the code snapshot, the account's check and the
+        // agent's start take up to seconds, with nothing to see and no Stop.
+        self.inner.works(self.chat_id());
         self.switch_to(&next.target).await;
         if let Some(message_id) = &next.message_id {
             if next.waited {
@@ -3030,7 +3041,7 @@ impl ChatActor {
             }
             if self.session.is_none() {
                 self.warm = None;
-                self.inner.status(self.chat_id(), ChatStatus::Running);
+                self.inner.works(self.chat_id());
                 if !self.inner.can_resume_on(self.chat_id(), account.as_ref())
                     && !self.inner.carry_session(
                         self.chat_id(),

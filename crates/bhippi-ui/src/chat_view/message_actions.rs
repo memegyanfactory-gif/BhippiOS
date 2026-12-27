@@ -1044,6 +1044,7 @@ impl ChatView {
         }
         if newest
             && !self.busy()
+            && !self.qp.at_work()
             && user.brief_from.is_none()
             && !user.text.is_empty()
             && !self.earlier.is_past(&user.message_id)

@@ -13,7 +13,7 @@ use std::time::Duration;
 use bhippi_adapters::{AcpAdapter, AcpAgentConfig, ClaudeAdapter, CodexAdapter};
 use bhippi_protocol::{
     AgentAdapter, AgentEvent, ChatStatus, PermissionMode, SessionCommand, SessionHandle,
-    StartOptions, UserInput,
+    StartOptions, ToolKind, UserInput,
 };
 use serde_json::{Value, json};
 
@@ -84,6 +84,14 @@ fn claude(message: &Value) {
                 "subtype": "can_use_tool", "tool_name": "Bash", "title": "Run the tests",
                 "input": { "command": JOINED, "description": "Run the tests" },
                 "tool_use_id": "t-1"
+            }}));
+        }
+        Some("user") if message.to_string().contains("watch") => {
+            say(json!({ "type": "control_request", "request_id": "ask-2", "request": {
+                "subtype": "can_use_tool", "tool_name": "Monitor", "title": "Monitor",
+                "description": "errors in the log",
+                "input": { "command": JOINED, "description": "errors in the log" },
+                "tool_use_id": "t-2"
             }}));
         }
         Some("control_response") => note("answers", &message.to_string()),
@@ -261,6 +269,21 @@ async fn stop_answers_background_work() {
     while handle.events.recv().await.is_ok() {}
 }
 
+/// A monitor runs a command: its card shows it like any other's, and the
+/// allow rules for commands count.
+async fn a_monitors_card_shows_its_command() {
+    let stub = Stub::new("monitor");
+    let options = StartOptions { mode: PermissionMode::Ask, ..stub.options() };
+    let handle = claude_adapter().start(options).await.unwrap();
+    send(&handle, "watch").await;
+    let ask = until(&handle, |e| matches!(e, AgentEvent::ApprovalRequest { .. })).await;
+    let AgentEvent::ApprovalRequest { kind, title, detail, .. } = ask else { unreachable!() };
+    assert_eq!((kind, title.as_str()), (ToolKind::Bash, JOINED));
+    assert_eq!(detail.as_deref(), Some("errors in the log"));
+    let _ = handle.commands.send(SessionCommand::Dispose).await;
+    while handle.events.recv().await.is_ok() {}
+}
+
 /// An ACP command's card shows what will run, or that it is not all known.
 async fn acp_cards_show_the_whole_command() {
     let stub = Stub::new("ask");
@@ -295,11 +318,12 @@ async fn checks() {
             an_unconfirmed_stop_ends_the_agent(&codex, "codex"),
             an_unconfirmed_stop_ends_the_agent(&acp, "acp"),
             stop_answers_background_work(),
+            a_monitors_card_shows_its_command(),
             acp_cards_show_the_whole_command(),
             a_refused_acp_resume_is_an_error(),
         );
     })
     .await
     .expect("timed out");
-    println!("stubborn_agent: 6 checks passed");
+    println!("stubborn_agent: 7 checks passed");
 }

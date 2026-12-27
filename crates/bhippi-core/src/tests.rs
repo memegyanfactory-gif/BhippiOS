@@ -4072,6 +4072,24 @@ fn a_checkpoint_that_takes_too_long_is_given_up_and_the_chat_says_so() {
 }
 
 #[test]
+fn a_chat_says_it_works_before_its_code_is_saved() {
+    let (root, work) = (TempDir::new("ckpt-first"), TempDir::new("work-first"));
+    let mut h = harness(ScriptedAdapter::new(Script::Reply));
+    h.target.cwd = work.0.clone();
+    h.core.set_checkpoints_root(Some(root.0.clone()));
+    // The snapshot is given up at once and leaves a line in the chat.
+    *lock(&h.core.inner.checkpoint_wait) = Duration::ZERO;
+    h.send("one");
+    h.collect_within(GIT_WAIT, is_status(ChatStatus::Idle));
+    let events = h.stored_events();
+    let at = |wanted: fn(&AgentEvent) -> bool| events.iter().position(wanted).unwrap();
+    let message = at(|e| matches!(e, AgentEvent::UserMessage { .. }));
+    let snapshot = at(|e| matches!(e, AgentEvent::Error { fatal: false, .. }));
+    assert!(is_status(ChatStatus::Running)(&events[message + 1]), "{:?}", type_names(&events));
+    assert!(message + 1 < snapshot);
+}
+
+#[test]
 fn restoring_code_without_checkpoints_is_refused() {
     let h = harness(ScriptedAdapter::new(Script::Reply));
     h.send("one");

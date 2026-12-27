@@ -580,6 +580,8 @@ pub struct ChatView {
     /// The composer box's width at the last paint (its controls collapse
     /// to fit).
     composer_w: Rc<Cell<f32>>,
+    /// The composer block's height at the last paint, its margins included.
+    composer_block_h: Rc<Cell<f32>>,
     /// The whole view's height at the last paint (the composer's text is
     /// capped to a share of it).
     pane_h: composer_height::PaneHeight,
@@ -817,6 +819,7 @@ impl ChatView {
             float_gap: false,
             home_size: Rc::new(Cell::new((0., 0.))),
             composer_w: Rc::new(Cell::new(0.)),
+            composer_block_h: Rc::new(Cell::new(0.)),
             pane_h: Rc::new(Cell::new(0.)),
             input,
             list_state,

@@ -497,8 +497,8 @@ fn first(run: &Run, proof: &str) -> String {
          looking, running or measuring.\n\
          3. Fix what does not match the request, the biggest gap first. Keep what already works.\n\
          Decide yourself, do not ask. End your reply with:\n\
-         Kind: one of {kinds}\n\
-         Benchmark:\n\
+         **Kind:** one of {kinds}\n\n\
+         **Benchmark**\n\
          - [x] check · proof you saw\n\
          - [ ] check · what is missing"
     ));
@@ -555,8 +555,8 @@ fn later(run: &Run, pass: u32, proof: &str) -> String {
         text.push_str("Show before and after.\n");
     }
     text.push_str(&format!(
-        "End with the whole \"Benchmark:\" list, ticked only with proof from this pass. If you \
-         would truly change nothing more, make the last line: {NOTHING_LEFT}"
+        "End with the whole list under \"**Benchmark**\", ticked only with proof from this pass. \
+         If you would truly change nothing more, make the last line: {NOTHING_LEFT}"
     ));
     text
 }

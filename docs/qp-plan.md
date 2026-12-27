@@ -155,18 +155,27 @@ the demo agent, 21 tests, all passed (22 s). Unit tests are in the files named i
   `a_sub_chats_result_waits_for_its_last_pass`)
 
 ### In the app
-State 2026-12-26: written, and the whole app compiles (`cargo check` of `bhippi`, `bhippi-game`, `bhippi-phone`,
-exit 0). Not yet run: the tests since these changes, clippy, the smoke run, any screenshot, `cargo xtask codemap`.
-The owner wants to test everything in one go when the other chats' work is done.
+Evidence: 2026-12-26, all with the demo agent. "Pictures" are smoke runs of the screens in §7, each looked at; "by
+hand" are real clicks and keys in the running app (`BHIPPI_SMOKE_DO`, screen `right-cards`), a picture after each step.
 
-- [ ] QP10 Button: every state of §3, always there, small form when narrow
-- [ ] QP11 Animation in its own small view; still with motion off; no work when off
-- [ ] QP12 Right-click menu with keyboard
-- [ ] QP13 Chip per pass, live line with stage and checks met, one line when it ends or pauses
-- [ ] QP14 `/qp`, `/qp 6`, `/qp 12`, `/qp off`; `/qa` still works
-- [ ] QP15 Settings: passes per click, by itself after big tasks; old settings carry over
-- [ ] QP16 One notification at the end instead of one per pass
-- [ ] QP17 Game gate follows QP
+- [x] QP10 Button: every state of §3, always there, small form when narrow (pictures of all eight states; by hand: on,
+  off, stopped at 2/3, on again, finished 3/3, 6/6 and 12/12; unit test `the_button_says_where_it_is`)
+- [x] QP11 Animation in its own small view; still with motion off; no work when off (pictures with
+  `BHIPPI_SMOKE_STILL=1`; unit tests `it_moves_only_while_it_is_on`, `the_node_goes_round_and_comes_back_to_the_top`,
+  `every_state_has_a_picture_of_its_own_without_motion`)
+- [x] QP12 Right-click menu with keyboard (by hand: arrows and Enter chose 12x and "Switch off", key 2 chose 6x, Esc
+  closed it)
+- [x] QP13 Chip per pass, live line with stage, checks met in the button's tooltip, one line when it ends or an error
+  pauses it (by hand: "Quality pass 2 of 6 · Flow", "Quality pass finished: 12 of 12 passes, all 5 checks met."; tooltip
+  looked at with the real pointer; full run `an_error_pauses_and_a_click_goes_on`). After your own Stop only the button
+  says so
+- [x] QP14 `/qp`, `/qp 6`, `/qp 12`, `/qp off`; `/qa` still works (by hand: `/qp 6`, `/qp off`, `/qa`; unit test
+  `slash_qp_takes_a_number_or_off`)
+- [x] QP15 Settings: passes per click, by itself after big tasks; old settings carry over (picture `settings-projects`;
+  unit test `the_quality_pass_settings_carry_over_from_qa`)
+- [x] QP16 One notification at the end instead of one per pass (unit test
+  `a_quality_pass_tells_once_when_all_its_passes_are_done`; the Windows notification itself was not looked at)
+- [x] QP17 Game gate follows QP (`the_qp_button_makes_the_gate_thorough`)
 
 ### Proof
 - [x] QP18 Demo agent plays passes and reviews (`bhippi-fake-agent/src/quality.rs`); tests for every row of "What
@@ -187,7 +196,7 @@ The owner wants to test everything in one go when the other chats' work is done.
 
   Pictures: `docs/qp/chair-before-after.jpg`, `docs/qp/chair-close-before-after.jpg`. One trial of one kind of work:
   other kinds, 6x and 12x on real work and other providers are [unverified].
-- [ ] QP21 Screenshots looked at: every state, message box of a chat and shared one under the grid, empty chat, narrow, light and dark, motion off
+- [x] QP21 Screenshots looked at: every state, message box of a chat and shared one under the grid, empty chat, narrow, light and dark, motion off (2026-12-26: 18 pictures; what they showed is mended in `ui-fixes-plan.md` U38)
 - [ ] QP22 Guides: `USER-GUIDE.md`, `README.md`, `token-audit.md`, `chat-plan.md` §3.3a, `mac-plan.md`, `CODEMAP.md`
 - [ ] QP23 fmt, clippy, tests, smoke run
 

@@ -405,7 +405,7 @@ pub struct Workspace {
     /// working too, also between two of their turns.
     passes_working: HashSet<String>,
     /// Of those, the ones whose "finished" waits for the last pass.
-    held_news: HashSet<String>,
+    held_news: crate::notify::HeldNews,
     /// What [`OPEN_CHATS_KEY`] holds now (so it is written only on a change).
     open_chats_saved: Option<String>,
     /// Models and update notices per agent, filled in after detection.
@@ -675,7 +675,7 @@ impl Workspace {
             installs_saved,
             background_working: std::collections::HashSet::new(),
             passes_working: HashSet::new(),
-            held_news: HashSet::new(),
+            held_news: crate::notify::HeldNews::default(),
             open_chats_saved: None,
             extras: HashMap::new(),
             agent_menu_open: false,
@@ -2513,7 +2513,7 @@ impl Workspace {
     /// The chat's quality pass moved on: its button, its live line and its
     /// dots show it.
     fn show_qp(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        use bhippi_protocol::qp::{QpPause, QpState};
+        use bhippi_protocol::qp::QpState;
         let qp = self.hub().qp(chat_id);
         if matches!(qp.state, QpState::Working | QpState::Reviewing) {
             self.passes_working.insert(chat_id.to_string());
@@ -2529,16 +2529,8 @@ impl Workspace {
             .chats
             .iter()
             .any(|c| c.id == chat_id && c.status == bhippi_protocol::ChatStatus::Running);
-        if !qp.is_on() && !turn_runs && self.held_news.remove(chat_id) {
-            let news = match qp.state {
-                QpState::Done { .. } => Some(bhippi_protocol::ChatStatus::Done),
-                QpState::Paused(QpPause::Failed) => Some(bhippi_protocol::ChatStatus::Error),
-                // Stopped or switched off by the user, who knows.
-                _ => None,
-            };
-            if let Some(after) = news {
-                self.notify_status(chat_id, bhippi_protocol::ChatStatus::Running, after, cx);
-            }
+        if !turn_runs && let Some(after) = self.held_news.passes_at(chat_id, qp.state) {
+            self.notify_status(chat_id, bhippi_protocol::ChatStatus::Running, after, cx);
         }
         cx.notify();
     }
@@ -2561,18 +2553,9 @@ impl Workspace {
             _ => return,
         };
         let hub = self.hub();
-        if hub.qp_goes_on(chat_id) {
-            // Else a fresh reviewer, whose requests answer themselves.
-            let passes = hub.qp(chat_id).is_on();
-            if kind == NotifyKind::ChatDone || !passes {
-                if passes {
-                    // One notification, when all passes are done.
-                    self.held_news.insert(chat_id.to_string());
-                }
-                return;
-            }
-        } else if kind == NotifyKind::ChatDone {
-            self.held_news.remove(chat_id);
+        let (goes_on, passes) = (hub.qp_goes_on(chat_id), hub.qp(chat_id).is_on());
+        if !self.held_news.tell(chat_id, kind, goes_on, passes) {
+            return;
         }
         let Some((chat, project)) = self.chat_and_project(chat_id) else { return };
         let name = chat.display_name().to_string();

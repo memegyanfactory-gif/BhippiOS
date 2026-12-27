@@ -1,6 +1,7 @@
 //! "Archived <chat> · Undo" (the owner's mix, docs/ui-mix-plan.md M4.2): a
-//! small note at the foot of the working surface for a few seconds after a
-//! chat is archived, so a slip is one click to take back.
+//! small note at the foot of the working surface, above the message box, for
+//! a few seconds after a chat is archived, so a slip is one click to take
+//! back.
 
 use std::time::Duration;
 
@@ -9,9 +10,9 @@ use bhippi_ui::kit;
 use bhippi_ui::theme::{
     ICON_SM, RADIUS_LG, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, TEXT_UI, Theme,
 };
-use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
-use super::Workspace;
+use super::{PanelKey, Workspace};
 
 /// How long the note stays.
 const STAY: Duration = Duration::from_secs(7);
@@ -67,6 +68,22 @@ impl Workspace {
             self.restore_chat(&note.chat_id, false, window, cx);
             cx.notify();
         }
+    }
+
+    /// The note's distance from the surface's foot: above the message box of
+    /// the chats on screen, which stays free to use.
+    fn note_bottom(&self, cx: &App) -> f32 {
+        let foot = if self.dense_shown() {
+            self.panels.shared_box_h.get()
+        } else {
+            let filled = self.filled();
+            self.panes
+                .iter()
+                .filter(|p| filled.as_ref().is_none_or(|key| *key == PanelKey::Chat(p.uid)))
+                .map(|p| p.view.read(cx).foot_height(cx))
+                .fold(0., f32::max)
+        };
+        if foot > 0. { foot + SPACE_SM } else { SPACE_XL }
     }
 
     /// The note, centred at the foot of the working surface (its parent
@@ -138,7 +155,7 @@ impl Workspace {
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(SPACE_XL))
+                .bottom(px(self.note_bottom(cx)))
                 .flex()
                 .justify_center()
                 .child(pill)

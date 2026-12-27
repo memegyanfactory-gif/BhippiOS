@@ -28,6 +28,14 @@ const SEND_SIZE: f32 = 28.;
 /// The header's chat name and agent name at most, before "…".
 const MAX_TITLE_W: f32 = 280.;
 const MAX_AGENT_W: f32 = 200.;
+/// The project's and the branch's name under them, the same.
+const MAX_PROJECT_W: f32 = 220.;
+const MAX_BRANCH_W: f32 = 180.;
+/// How far the project's line stands in, and the space round its "·".
+const PROJECT_INDENT: f32 = 20.;
+const DOT_PAD: f32 = 2.;
+/// A name with less room than this is not shown.
+const LEAST_NAME_W: f32 = 28.;
 /// Room kept in the header for the close button and the usage chip.
 const ICON_BUTTON_W: f32 = 28.;
 const USAGE_CHIP_W: f32 = 120.;
@@ -93,6 +101,23 @@ fn elide(cx: &App, text: &str, font: &gpui::Font, size: f32, max_w: f32) -> Shar
     if cut.is_empty() { SharedString::default() } else { SharedString::from(format!("{cut}…")) }
 }
 
+/// How `room` px are shared by the project's and the branch's name: both
+/// whole when they fit, else the shorter one whole (up to half) and the
+/// longer one with the rest. `None`: hardly any room is left for a branch.
+fn share_line(room: f32, project: f32, branch: f32) -> Option<(f32, f32)> {
+    let half = room / 2.;
+    let (project_w, branch_w) = if project + branch <= room {
+        (project, branch)
+    } else if project <= half {
+        (project, room - project)
+    } else if branch <= half {
+        (room - branch, branch)
+    } else {
+        (half, half)
+    };
+    (branch_w >= branch.min(LEAST_NAME_W)).then_some((project_w, branch_w))
+}
+
 fn png(cell: &OnceLock<Arc<Image>>, bytes: &'static [u8]) -> Arc<Image> {
     cell.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))).clone()
 }
@@ -137,10 +162,12 @@ impl ChatView {
         let mut agent_font = font(FONT_UI);
         agent_font.weight = FontWeight::MEDIUM;
         let pane_w = if self.transcript_w > 0. { self.transcript_w } else { f32::INFINITY };
-        let reserved = SPACE_XL
+        // The paddings, the usage chip and the close button.
+        let sides = SPACE_XL
             + SPACE_MD
             + if self.closable { ICON_BUTTON_W + SPACE_MD } else { 0. }
-            + if usage.is_some() { USAGE_CHIP_W + SPACE_MD } else { 0. }
+            + if usage.is_some() { USAGE_CHIP_W + SPACE_MD } else { 0. };
+        let reserved = sides
             + if agent_id.is_empty() { 0. } else { 14. + SPACE_SM }
             + if dot.is_some() { STATUS_DOT + SPACE_SM } else { 0. }
             + ICON_XS
@@ -149,7 +176,7 @@ impl ChatView {
         let name_w = text_width(cx, &name, &name_font, TEXT_UI).min(MAX_TITLE_W).min(room);
         let shown_name = elide(cx, &name, &name_font, TEXT_UI, name_w);
         let agent_room = (room - name_w - SPACE_SM).min(MAX_AGENT_W);
-        let shown_agent = (agent_room >= 28.)
+        let shown_agent = (agent_room >= LEAST_NAME_W)
             .then(|| elide(cx, &self.agent_name, &agent_font, TEXT_UI, agent_room))
             .filter(|a| !a.is_empty());
         let title: AnyElement = match &self.rename {
@@ -230,27 +257,40 @@ impl ChatView {
             .child(title);
 
         let project_line = (!self.project_name.is_empty()).then(|| {
+            // Cut to fit like the names above, and for the same reason.
+            let small = font(FONT_UI);
+            let width = |cx: &App, text: &str| text_width(cx, text, &small, TEXT_META);
+            let room = (pane_w - sides - PROJECT_INDENT - ICON_XS - SPACE_XS).max(LEAST_NAME_W);
+            let between = 3. * SPACE_XS + 2. * DOT_PAD + width(cx, "·") + ICON_XS;
+            let project_w = width(cx, &self.project_name).min(MAX_PROJECT_W);
+            let branch = self.branch.as_ref().and_then(|name| {
+                let branch_w = width(cx, name).min(MAX_BRANCH_W);
+                let (project_w, branch_w) = share_line(room - between, project_w, branch_w)?;
+                Some((project_w, elide(cx, name, &small, TEXT_META, branch_w)))
+            });
+            let project_w = branch.as_ref().map_or(project_w.min(room), |(width, _)| *width);
+            let project = elide(cx, &self.project_name, &small, TEXT_META, project_w);
             div()
                 .flex()
                 .items_center()
                 .gap(px(SPACE_XS))
-                .pl(px(20.))
+                .pl(px(PROJECT_INDENT))
                 .min_w_0()
                 .text_size(px(TEXT_META))
                 .text_color(theme.text_faint)
                 .child(
                     icon(Icon::Folder).flex_none().size(px(ICON_XS)).text_color(theme.text_faint),
                 )
-                .child(div().truncate().max_w(px(220.)).child(self.project_name.clone()))
-                .when_some(self.branch.clone(), |row, branch| {
-                    row.child(div().flex_none().px(px(2.)).child("·"))
+                .child(div().flex_none().whitespace_nowrap().child(project))
+                .when_some(branch, |row, (_, branch)| {
+                    row.child(div().flex_none().px(px(DOT_PAD)).child("·"))
                         .child(
                             icon(Icon::Branch)
                                 .flex_none()
                                 .size(px(ICON_XS))
                                 .text_color(theme.text_faint),
                         )
-                        .child(div().truncate().max_w(px(180.)).child(branch))
+                        .child(div().flex_none().whitespace_nowrap().child(branch))
                 })
         });
 
@@ -848,11 +888,13 @@ impl ChatView {
                 .child(queue)
         });
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_none()
             .items_center()
             .w_full()
+            .child(self.measure_composer())
             .when(pane_h > 0., |d| {
                 d.max_h(px(pane_h * super::composer_height::COMPOSER_BLOCK_MAX_SHARE))
             })
@@ -1297,6 +1339,17 @@ pub fn is_busy(status: ChatStatus) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_project_and_the_branch_share_their_line() {
+        assert_eq!(share_line(f32::INFINITY, 80., 120.), Some((80., 120.)));
+        assert_eq!(share_line(200., 80., 120.), Some((80., 120.)), "both whole");
+        assert_eq!(share_line(180., 80., 120.), Some((80., 100.)), "the longer one gives way");
+        assert_eq!(share_line(180., 120., 80.), Some((100., 80.)));
+        assert_eq!(share_line(180., 200., 160.), Some((90., 90.)), "both long: half each");
+        assert_eq!(share_line(40., 80., 120.), None, "no room for a branch");
+        assert_eq!(share_line(200., 80., 14.), Some((80., 14.)), "a short name needs less");
+    }
 
     #[test]
     fn the_composer_row_collapses_in_order() {

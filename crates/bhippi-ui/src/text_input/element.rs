@@ -331,9 +331,24 @@ impl TextElement {
     }
 
     fn shape(&self, width: Option<Pixels>, window: &mut Window, cx: &App) -> InputLayout {
-        let (text, runs, is_placeholder, mask, completion_at) = self.display(window, cx);
+        let (mut text, mut runs, is_placeholder, mask, completion_at) = self.display(window, cx);
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
+        // A hint never wraps: a narrow field shows a shorter one.
+        if let Some(width) = width.filter(|_| is_placeholder && completion_at.is_none())
+            && let Some(run) = runs.first().cloned()
+            && !text.contains('\n')
+        {
+            let system = window.text_system();
+            let shown = fit_hint(&text, |hint| {
+                let run = TextRun { len: hint.len(), ..run.clone() };
+                system.layout_line(hint, font_size, &[run], None).width <= width
+            });
+            if shown != text {
+                runs = vec![TextRun { len: shown.len(), ..run }];
+                text = shown;
+            }
+        }
         let lines = window
             .text_system()
             .shape_text(text.into(), font_size, &runs, width, None)
@@ -343,6 +358,29 @@ impl TextElement {
         layout.completion_at = completion_at;
         layout
     }
+}
+
+/// The longest form of a hint that `fits` on one line: whole, else without
+/// its parts after a " · ", else cut after a word with "…".
+fn fit_hint(hint: &str, fits: impl Fn(&str) -> bool) -> String {
+    let mut short = hint;
+    loop {
+        if short.is_empty() || fits(short) {
+            return short.to_string();
+        }
+        match short.rfind(" · ") {
+            Some(at) => short = &short[..at],
+            None => break,
+        }
+    }
+    while let Some(at) = short.rfind(' ') {
+        short = short[..at].trim_end_matches([' ', ',', ':', ';']);
+        let cut = format!("{short}…");
+        if fits(&cut) {
+            return cut;
+        }
+    }
+    hint.split(' ').next().unwrap_or_default().to_string()
 }
 
 pub(super) struct PrepaintState {
@@ -518,6 +556,21 @@ impl Element for TextElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hint_stays_on_one_line() {
+        let hint = "Message the agent while it works · Alt+Enter to queue";
+        let shown = |room: usize| fit_hint(hint, |text| text.chars().count() <= room);
+        assert_eq!(shown(60), hint);
+        assert_eq!(shown(40), "Message the agent while it works");
+        assert_eq!(shown(31), "Message the agent while it…");
+        assert_eq!(shown(18), "Message the agent…");
+        assert_eq!(shown(3), "Message", "one word is clipped, never empty");
+        let after = "This agent reads messages after its turn: Enter queues · Tab to steer";
+        let shown = |room: usize| fit_hint(after, |text| text.chars().count() <= room);
+        assert_eq!(shown(45), "This agent reads messages after its turn…");
+        assert_eq!(fit_hint("", |_| false), "");
+    }
 
     #[test]
     fn masked_offsets_map_both_ways() {

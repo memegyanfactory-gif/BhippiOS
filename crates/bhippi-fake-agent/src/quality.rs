@@ -72,7 +72,7 @@ impl Quality {
             if flawless { CHECKS.len() } else { (CHECKS.len() * pass).div_ceil(total.max(1)) };
         let mut reply = format!(
             "Before: {} of {} checks met. After: {met}. I looked at the real result, took its \
-             weakest points and improved them.\n\nKind: ui\nBenchmark:\n",
+             weakest points and improved them.\n\n**Kind:** ui\n\n**Benchmark**\n",
             if pass > 1 { (CHECKS.len() * (pass - 1)).div_ceil(total.max(1)) } else { 0 },
             CHECKS.len(),
         );

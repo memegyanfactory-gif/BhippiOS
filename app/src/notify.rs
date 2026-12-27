@@ -2,7 +2,11 @@
 //! a chat needs an approval, an update is ready. Only when Bhippi is not
 //! already showing that chat to the user.
 
+use std::collections::HashSet;
+
 use bhippi_core::SharedStore;
+use bhippi_protocol::ChatStatus;
+use bhippi_protocol::qp::{QpPause, QpState};
 
 /// What a notification is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +71,44 @@ pub fn should_notify(kind: NotifyKind, enabled: bool, seen: Visibility) -> bool 
             !(seen.app_active && seen.chats_shown && seen.chat_on_screen)
         }
         NotifyKind::UpdateReady => !seen.app_active,
+    }
+}
+
+/// Chats whose "finished" waits for their quality pass: one notification when
+/// all its passes are done, not one after each of them.
+#[derive(Debug, Default)]
+pub struct HeldNews(HashSet<String>);
+
+impl HeldNews {
+    /// Whether to tell the user about `kind` now. `goes_on`: the chat works on
+    /// by itself, through its `passes`, or else as a fresh reviewer, whose
+    /// requests answer themselves.
+    pub fn tell(&mut self, chat: &str, kind: NotifyKind, goes_on: bool, passes: bool) -> bool {
+        let done = kind == NotifyKind::ChatDone;
+        if goes_on && (done || !passes) {
+            if passes {
+                self.0.insert(chat.into());
+            }
+            return false;
+        }
+        if done {
+            self.0.remove(chat);
+        }
+        true
+    }
+
+    /// The chat's quality pass came to `state` and no turn of it runs: how the
+    /// chat ended, if that was held back until now.
+    pub fn passes_at(&mut self, chat: &str, state: QpState) -> Option<ChatStatus> {
+        if state.is_on() || !self.0.remove(chat) {
+            return None;
+        }
+        match state {
+            QpState::Done { .. } => Some(ChatStatus::Done),
+            QpState::Paused(QpPause::Failed) => Some(ChatStatus::Error),
+            // Stopped or switched off by the user, who knows.
+            _ => None,
+        }
     }
 }
 
@@ -218,6 +260,42 @@ mod tests {
         assert!(!should_notify(NotifyKind::UpdateReady, true, LOOKING));
         let away = Visibility { app_active: false, ..LOOKING };
         assert!(should_notify(NotifyKind::UpdateReady, true, away));
+    }
+
+    #[test]
+    fn a_quality_pass_tells_once_when_all_its_passes_are_done() {
+        const DONE: NotifyKind = NotifyKind::ChatDone;
+        const FINISHED: QpState = QpState::Done { early: false };
+        // The first version and two passes: nothing yet, except what waits
+        // for the user.
+        let started = || {
+            let mut held = HeldNews::default();
+            for _ in 0..3 {
+                assert!(!held.tell("a", DONE, true, true));
+                assert_eq!(held.passes_at("a", QpState::Working), None);
+            }
+            assert!(held.tell("a", NotifyKind::Approval, true, true));
+            held
+        };
+        // The last turn's end is told, whichever comes first: the turn ...
+        let mut held = started();
+        assert!(!held.tell("a", DONE, true, true));
+        assert_eq!(held.passes_at("a", FINISHED), Some(ChatStatus::Done));
+        assert_eq!(held.passes_at("a", FINISHED), None);
+        // ... or the quality pass.
+        let mut held = started();
+        assert!(held.tell("a", DONE, false, false));
+        assert_eq!(held.passes_at("a", FINISHED), None);
+        // An error is news, the user's own Stop is not.
+        let failed = started().passes_at("a", QpState::Paused(QpPause::Failed));
+        assert_eq!(failed, Some(ChatStatus::Error));
+        assert_eq!(started().passes_at("a", QpState::Paused(QpPause::Stopped)), None);
+        assert_eq!(started().passes_at("a", QpState::Off), None);
+        // Other chats tell as ever; a fresh reviewer never does.
+        assert!(held.tell("b", DONE, false, false));
+        assert!(!held.tell("c", DONE, true, false));
+        assert!(!held.tell("c", NotifyKind::Approval, true, false));
+        assert_eq!(held.passes_at("c", QpState::Off), None);
     }
 
     #[test]

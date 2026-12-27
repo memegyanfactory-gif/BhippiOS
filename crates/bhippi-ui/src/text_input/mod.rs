@@ -310,6 +310,9 @@ impl TextInput {
             return;
         }
         let Some(range) = crate::spell::word_before_last(&self.content[..at]) else { return };
+        if crate::spell::in_a_name(&self.content, &range) {
+            return;
+        }
         let word = &self.content[range.clone()];
         let Some(fix) = crate::spell::check(word).into_iter().find_map(|m| m.replace) else {
             return;

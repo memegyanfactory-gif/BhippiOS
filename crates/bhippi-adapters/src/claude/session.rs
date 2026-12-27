@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use bhippi_protocol::{
     AgentEvent, ApprovalDecision, ChatStatus, PermissionMode, PlanDecision, SessionCommand,
-    UserInput,
+    ToolKind, UserInput,
 };
 use serde_json::{Value, json};
 use tokio::process::Child;
@@ -542,11 +542,15 @@ impl Session {
         let asked = tool_call_id.as_deref().and_then(|id| self.shortened.remove(id));
         let shown = asked.as_ref().unwrap_or(&input);
         let known = tool_call_id.as_deref().and_then(|id| self.tr.tool(id));
-        let kind = known.map_or_else(|| map::tool_kind(tool_name), |t| t.kind);
+        // A monitor runs a command as well, under the same rules.
+        let kind = match tool_name {
+            "Monitor" => ToolKind::Bash,
+            _ => known.map_or_else(|| map::tool_kind(tool_name), |t| t.kind),
+        };
         // A command's title is all of it: the user (and their allow rules)
         // decide on what will run, not on its first line or a description.
-        let command = (kind == bhippi_protocol::ToolKind::Bash).then(|| {
-            shown.get("command").and_then(Value::as_str).map(str::trim).map_or_else(
+        let command = (kind == ToolKind::Bash).then(|| {
+            map::runs(tool_name, shown).map_or_else(
                 || process::unknown_command(&map::tool_title(tool_name, shown)),
                 str::to_owned,
             )

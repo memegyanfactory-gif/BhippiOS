@@ -5,9 +5,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Context, IntoElement, Styled, canvas};
+use gpui::{App, Context, IntoElement, Styled, canvas};
 
-use super::ChatView;
+use super::{ChatView, status_line};
 
 /// The composer never takes more than this share of its pane.
 pub const COMPOSER_MAX_SHARE: f32 = 0.4;
@@ -23,6 +23,9 @@ const LINE_H: f32 = 22.;
 const CHROME_H: f32 = 96.;
 /// The small host's box (the bubble) is tighter.
 const CHROME_H_COMPACT: f32 = 62.;
+
+/// The whole block with one line of text, for a chat not painted yet.
+const USUAL_H: f32 = 94.;
 
 /// How many lines of text the composer shows before it scrolls inside, in a
 /// pane `pane_h` high (0: not measured yet): the composer stays within
@@ -43,6 +46,30 @@ impl ChatView {
         if self.input.read(cx).max_lines() != lines {
             self.input.update(cx, |input, cx| input.set_max_lines(lines, cx));
         }
+    }
+
+    /// How much of the view's foot its message box takes, with the live line
+    /// over it: a note over the chat stays above that. 0 where the foot is
+    /// free (the home screen, a chat beside the one in focus).
+    pub fn foot_height(&self, cx: &App) -> f32 {
+        if self.read_only || self.is_home() || self.composer_hidden(cx) {
+            return 0.;
+        }
+        let block = match self.composer_block_h.get() {
+            h if h > 0. => h,
+            _ => USUAL_H,
+        };
+        block + if self.status_line.read(cx).is_shown() { status_line::LINE_H } else { 0. }
+    }
+
+    /// Measures the composer block as it is painted (for `foot_height`).
+    pub(super) fn measure_composer(&self) -> impl IntoElement + use<> {
+        let height = self.composer_block_h.clone();
+        canvas(move |bounds, _, _| height.set(f32::from(bounds.size.height)), |_, _, _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
     }
 
     /// Measures the pane's height; a change that moves the composer's cap

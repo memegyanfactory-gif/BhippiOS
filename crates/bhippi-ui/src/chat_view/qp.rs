@@ -49,8 +49,8 @@ const BREATH_STEP: Duration = Duration::from_millis(80);
 /// The sweep of light round the loop when it is switched on.
 const SWEEP: motion::Spec =
     motion::Spec { duration: Duration::from_millis(620), ease: motion::ease_out_cubic };
-/// The menu's width.
-const MENU_W: f32 = 304.;
+/// The menu's width: each line about a number of passes stays one line.
+const MENU_W: f32 = 348.;
 /// The button's words are at least this wide, so "QP", "3x" and "2/3" do
 /// not move what stands beside them.
 const LABEL_W: f32 = 20.;
