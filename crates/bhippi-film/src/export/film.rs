@@ -196,15 +196,7 @@ impl Film {
 /// A file that is written, but not yet safe on the disk.
 pub struct Joined {
     pub bytes: u64,
-    file: File,
-}
-
-impl Joined {
-    /// Only then it may get its name: what is written last is lost first when
-    /// the PC goes off.
-    pub fn safe(&self, to: &Path) -> Result<(), Stop> {
-        self.file.sync_all().map_err(|e| unwritten(to, &e).into())
-    }
+    pub file: File,
 }
 
 /// Puts pictures and sound into one file. `most`: if it had more bytes than

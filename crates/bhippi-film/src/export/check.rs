@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::mp4::PACKET;
 use super::nv12::Nv12;
 use crate::draw::Sheet;
-use crate::reader::{Film, trouble};
+use crate::reader::{Facts, Film, trouble};
 use crate::sound::{self, RATE};
 use crate::{table, ticks};
 
@@ -23,7 +23,9 @@ const FIELDS: usize = 16;
 /// So far from what was drawn they may be on the whole. Packing changes a
 /// picture a little; another picture, or wrong colours, is further away.
 const FAR: f64 = 9.0;
-/// Two films of this many pixels can be open at a time.
+/// So many readers look at a film together, unless it is larger than this.
+/// More of them take longer to open it than they save.
+const READERS: usize = 2;
 const SMALL: u32 = 4_096 * 2_304;
 /// GIFs have few colours.
 const FAR_GIF: f64 = 18.0;
@@ -119,40 +121,72 @@ pub fn lists(path: &Path, w: &Wanted) -> Result<(), CommandError> {
     }
 }
 
-/// Opened by the reader every film goes through. `lists`: they were looked at
-/// and are right. Then a kind of film this PC cannot show is good as well.
-pub fn film(path: &Path, w: &Wanted, lists: bool) -> Result<(), CommandError> {
-    let no = |what: String| Err(wrong(path, what));
-    let mut film = match Film::open(path) {
-        Err(e) if lists && e.code == "no_codec" => return Ok(()),
-        film => film?,
-    };
-    let f = &film.facts;
-    if f.size != w.size {
-        return no(format!("{:?} instead of {:?} pixels", f.size, w.size));
+/// A finished film, opened by the reader every film goes through.
+pub struct Opened<'a> {
+    path: &'a Path,
+    films: Vec<Film>,
+}
+
+impl<'a> Opened<'a> {
+    /// `lists`: they were looked at and are right. Then a kind of film this
+    /// PC cannot show is good as well.
+    pub fn new(path: &'a Path, w: &Wanted, lists: bool) -> Result<Self, CommandError> {
+        // The last picture needs many that are packed before it. Somebody
+        // else looks at it in the meantime.
+        let large = w.size.iter().product::<u32>() > SMALL;
+        let n = if large || w.some.len() < 2 { 1 } else { READERS };
+        let films = std::thread::scope(|s| {
+            let all: Vec<_> = (0..n).map(|_| s.spawn(|| Film::open(path))).collect();
+            all.into_iter().map(|t| t.join().unwrap_or_else(|e| resume_unwind(e))).collect()
+        });
+        match films {
+            Err(CommandError { code, .. }) if lists && code == "no_codec" => {
+                Ok(Self { path, films: Vec::new() })
+            }
+            films => Ok(Self { path, films: films? }),
+        }
     }
-    if let Some(n) = f.pictures.filter(|n| *n != w.pictures) {
-        return no(format!("{n} pictures instead of {}", w.pictures));
+
+    pub fn look(mut self, w: &Wanted) -> Result<(), CommandError> {
+        let Some(first) = self.films.first() else { return Ok(()) };
+        self.facts(&first.facts, w)?;
+        let parts = shares(&w.some, self.films.len());
+        let path = self.path;
+        let look = |film: &mut Film, some: &[(u32, Fields)]| {
+            some.iter().try_for_each(|(n, want)| picture(film, path, w.rate, *n, want))
+        };
+        std::thread::scope(|s| {
+            let films = self.films.iter_mut().zip(parts);
+            let all: Vec<_> = films.map(|(f, some)| s.spawn(move || look(f, some))).collect();
+            all.into_iter().try_for_each(|t| t.join().unwrap_or_else(|e| resume_unwind(e)))
+        })
     }
-    let long = w.rate.seconds(w.pictures.into());
-    let one = 1.0 / w.rate.per_second();
-    if (ticks::seconds(f.end) - long).abs() > one * 1.01 {
-        return no(format!("{:.3} s instead of {long:.3} s", ticks::seconds(f.end)));
+
+    fn facts(&self, f: &Facts, w: &Wanted) -> Result<(), CommandError> {
+        let no = |what: String| Err(wrong(self.path, what));
+        if f.size != w.size {
+            return no(format!("{:?} instead of {:?} pixels", f.size, w.size));
+        }
+        if let Some(n) = f.pictures.filter(|n| *n != w.pictures) {
+            return no(format!("{n} pictures instead of {}", w.pictures));
+        }
+        let long = w.rate.seconds(w.pictures.into());
+        let one = 1.0 / w.rate.per_second();
+        if (ticks::seconds(f.end) - long).abs() > one * 1.01 {
+            return no(format!("{:.3} s instead of {long:.3} s", ticks::seconds(f.end)));
+        }
+        Ok(())
     }
-    let look = |film: &mut Film, some: &[(u32, Fields)]| {
-        some.iter().try_for_each(|(n, want)| picture(film, path, w.rate, *n, want))
-    };
-    // The last picture needs many that are packed before it. Somebody else
-    // looks at it in the meantime, but two large films are too much at once.
-    if w.size.iter().product::<u32>() > SMALL || w.some.len() < 2 {
-        return look(&mut film, &w.some);
+}
+
+/// So many readers share these pictures: one has the last one, the others all
+/// before it.
+fn shares(some: &[(u32, Fields)], n: usize) -> Vec<&[(u32, Fields)]> {
+    if n < 2 || some.len() < 2 {
+        return vec![some];
     }
-    let (some, last) = w.some.split_at(w.some.len() - 1);
-    std::thread::scope(|s| {
-        let last = s.spawn(|| look(&mut Film::open(path)?, last));
-        look(&mut film, some)?;
-        last.join().unwrap_or_else(|e| resume_unwind(e))
-    })
+    let (before, last) = some.split_at(some.len() - 1);
+    before.chunks(before.len().div_ceil(n - 1)).chain([last]).collect()
 }
 
 /// Whether this picture of a film is there at its time and looks as it was

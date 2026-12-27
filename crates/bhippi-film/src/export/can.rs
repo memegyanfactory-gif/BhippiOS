@@ -10,7 +10,7 @@ use bhippi_video::time::Rate;
 use serde::{Deserialize, Serialize};
 
 use super::Format;
-use super::check::{self, Wanted};
+use super::check::{self, Opened, Wanted};
 use super::coder::{Encoder, Way, Wish, encoders, ways, whole};
 use super::film::{Film, join};
 use super::known::Known;
@@ -178,7 +178,7 @@ fn trial(way: &Way, folder: &Path) -> Result<bool, Stop> {
     let some = film.some(1);
     let wanted = Wanted { size: SIZE, rate: wish.rate, pictures: COUNT, some, sound: None };
     check::lists(&to, &wanted)?;
-    check::film(&to, &wanted, true)?;
+    Opened::new(&to, &wanted, true)?.look(&wanted)?;
     Ok(reader::Film::open_by(&to, By::Windows).is_ok())
 }
 

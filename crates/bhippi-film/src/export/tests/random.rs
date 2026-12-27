@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::draw::Painter;
-use crate::export::check::{Fields, Wanted, film};
+use crate::export::check::{Fields, Opened, Wanted};
 use crate::export::hear::Part;
 use crate::export::known::Known;
 use crate::export::order::shaped;
@@ -127,7 +127,9 @@ fn same_pictures(here: &Folder, video: &Arc<Video>, file: &File, made: &Done) {
     };
     let some: Vec<(u32, Fields)> = (0..made.pictures).map(one).collect();
     let wanted = Wanted { size: file.size, rate, pictures: made.pictures, some, sound: None };
-    film(&made.path, &wanted, false).unwrap_or_else(|e| panic!("{e}"));
+    Opened::new(&made.path, &wanted, false)
+        .and_then(|f| f.look(&wanted))
+        .unwrap_or_else(|e| panic!("{e}"));
 }
 
 fn known(here: &Folder) -> Arc<Known> {

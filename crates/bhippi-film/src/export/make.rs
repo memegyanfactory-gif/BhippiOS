@@ -9,7 +9,7 @@ use bhippi_geom::CommandError;
 use gif::EncodingError;
 
 use super::belt::{Drawn, Form, Lane, Steps};
-use super::check::{self, Fields, Wanted};
+use super::check::{self, Fields, Opened, Wanted};
 use super::coder::Wish;
 use super::film::{Film, join};
 use super::gif::{Gif, Palette, SAMPLES};
@@ -147,7 +147,7 @@ impl Run<'_> {
                 let far = |part| self.count.part(job.i, part);
                 let sound = self.packets(&Sound::of(job), &far)?.ok_or_else(|| silent(job))?;
                 let file = join(None, Some(&*sound), job.most(), &self.pieces, &job.path)?;
-                file.safe(&job.path)?;
+                safe(&file.file, &job.path)?;
                 check::heard(&job.path, job.length, PACKET)?;
                 Made { bytes: file.bytes, ..Made::default() }
             }
@@ -169,14 +169,9 @@ impl Run<'_> {
             some.truncate(1);
         }
         let wanted = wanted(job, some, sound.is_some());
-        // A disk takes its time: meanwhile it is looked at.
-        let (safe, right) = std::thread::scope(|s| {
-            let safe = s.spawn(|| file.safe(&job.path));
-            let right = check::lists(&job.path, &wanted);
-            let right = right.and_then(|()| check::film(&job.path, &wanted, true));
-            (safe.join().unwrap_or_else(|e| resume_unwind(e)), right)
-        });
-        safe?;
+        let there =
+            check::lists(&job.path, &wanted).and_then(|()| Opened::new(&job.path, &wanted, true));
+        let right = meanwhile(&file.file, &job.path, || there?.look(&wanted))?;
         if let Err(e) = right {
             // Nobody knows which one is wrong. From this encoder there is
             // nothing better to come, unless they were old ones.
@@ -283,13 +278,18 @@ impl Run<'_> {
             pipe.give(&drawn)?;
         }
         pipe.end(&|| self.gate.stopped())?;
-        let bytes = fs::metadata(&job.path).map_err(|e| unwritten(&job.path, &e))?.len();
+        let io = |e: io::Error| unwritten(&job.path, &e);
+        let file = File::options().append(true).open(&job.path).map_err(io)?;
+        let bytes = file.metadata().map_err(io)?.len();
         if job.most().is_some_and(|m| bytes > m) {
             return Err(Stop::Large(bytes));
         }
         if job.count > 0 {
-            check::film(&job.path, &wanted(job, some.1, voice.is_some()), false)?;
+            let wanted = wanted(job, some.1, voice.is_some());
+            let there = Opened::new(&job.path, &wanted, false)?;
+            meanwhile(&file, &job.path, || there.look(&wanted))??;
         } else {
+            safe(&file, &job.path)?;
             // MP3 begins and ends with packets nobody hears.
             let more = if job.file.format == Format::Mp3 { 4_800 } else { 0 };
             check::heard(&job.path, job.length, more)?;
@@ -321,6 +321,23 @@ impl Run<'_> {
             kept,
         })
     }
+}
+
+/// Only then a file may get its name: what is written last is lost first when
+/// the PC goes off.
+fn safe(file: &File, to: &Path) -> Result<(), Stop> {
+    file.sync_all().map_err(|e| unwritten(to, &e).into())
+}
+
+/// Nobody can open a file while the disk writes it down, but who has it open
+/// already can read it: so it is looked at in the meantime.
+fn meanwhile<T>(file: &File, to: &Path, look: impl FnOnce() -> T) -> Result<T, Stop> {
+    std::thread::scope(|s| {
+        let safe = s.spawn(|| safe(file, to));
+        let seen = look();
+        safe.join().unwrap_or_else(|e| resume_unwind(e))?;
+        Ok(seen)
+    })
 }
 
 /// Everything goes to the disk, and says how much it is.

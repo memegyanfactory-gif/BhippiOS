@@ -80,8 +80,9 @@ fn what_comes_again_is_made_once() {
     let all: Vec<Done> = all.into_iter().map(done).collect();
     assert_eq!((all[0].kept, all[1].kept), ([0, 5], [5, 5]));
     all.iter().for_each(|d| assert_eq!(numbers(&d.path, Rate::USUAL), five()));
-    // One for the pictures, two sounds, how much louder, and the facts.
-    assert_eq!(here.list("cache/pieces").len(), 5);
+    // One for the pictures and that they were right in a finished film, two
+    // sounds, how much louder, and the facts.
+    assert_eq!(here.list("cache/pieces").len(), 6);
 }
 
 #[test]
