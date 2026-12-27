@@ -86,16 +86,8 @@ impl Map {
     pub fn back(self) -> Option<Map> {
         let [a, b, c, d, e, f] = self.0;
         let k = a * d - b * c;
-        (k.abs() > 1e-12).then(|| {
-            Map([
-                d / k,
-                -b / k,
-                -c / k,
-                a / k,
-                (c * f - d * e) / k,
-                (b * e - a * f) / k,
-            ])
-        })
+        (k.abs() > 1e-12)
+            .then(|| Map([d / k, -b / k, -c / k, a / k, (c * f - d * e) / k, (b * e - a * f) / k]))
     }
 }
 
@@ -160,7 +152,8 @@ impl Part {
         };
         // A part shows as at the pose before; in a cycle that may be the last.
         let before = self.poses.range(..=frame).next_back();
-        let old = if self.cycle { self.poses.last_key_value() } else { self.poses.first_key_value() };
+        let old =
+            if self.cycle { self.poses.last_key_value() } else { self.poses.first_key_value() };
         Pose {
             turn: way(|p| p.turn),
             by: [way(|p| p.by[0]), way(|p| p.by[1])],

@@ -1,11 +1,17 @@
 //! What a voice does: its pitch from moment to moment, faults inside words,
 //! and how far it stands above the rest of a mix.
 
+use std::borrow::Cow;
 use std::f64::consts::PI;
+
+use rayon::prelude::*;
 
 use crate::hear::{Biquad, Fft, Heard, db, window};
 
-/// Brings a sound down to about 16,000 samples a second. Nothing above that
+/// Samples a second that are enough for what a voice does, about.
+pub const SPOKEN: f64 = 16_000.0;
+
+/// Brings a sound down to about so many samples a second. Nothing above that
 /// is folded back into it.
 pub struct Lower {
     every: usize,
@@ -18,8 +24,8 @@ pub struct Lower {
 }
 
 impl Lower {
-    pub fn new(rate: f64) -> Self {
-        let every = (rate / 16_000.0).round().max(1.0) as usize;
+    pub fn new(rate: f64, about: f64) -> Self {
+        let every = (rate / about).round().max(1.0) as usize;
         let long = if every == 1 { 1 } else { 24 * every + 1 };
         let middle = (long / 2) as f64;
         let cut = 0.45 / every as f64;
@@ -57,6 +63,31 @@ impl Lower {
     }
 }
 
+/// The same sound at another number of samples a second.
+pub fn at_rate(v: &[f32], from: f64, to: f64) -> Cow<'_, [f32]> {
+    const REACH: i64 = 12;
+    if (from / to - 1.0).abs() < 1e-9 || v.is_empty() {
+        return v.into();
+    }
+    // Nothing above what both can hold.
+    let cut = (to / from).min(1.0);
+    let many = (v.len() as f64 * to / from) as usize;
+    let one = |i: usize| -> f32 {
+        let at = i as f64 * from / to;
+        let first = at.floor() as i64;
+        let (mut sum, mut all) = (0.0, 0.0);
+        for k in first - REACH + 1..=first + REACH {
+            let x = k as f64 - at;
+            let wave = if x.abs() < 1e-9 { cut } else { (PI * cut * x).sin() / (PI * x) };
+            let w = wave * (0.5 + 0.5 * (PI * x / (REACH as f64 + 0.5)).cos());
+            let s = usize::try_from(k).ok().and_then(|k| v.get(k)).copied().unwrap_or(0.0);
+            (sum, all) = (sum + w * f64::from(s), all + w);
+        }
+        (sum / all) as f32
+    };
+    (0..many).into_par_iter().map(one).collect::<Vec<_>>().into()
+}
+
 /// The pitch of a voice or a single instrument, step by step.
 #[derive(Debug, Clone, Default)]
 pub struct Pitch {
@@ -81,7 +112,8 @@ pub fn pitch(v: &[f32], rate: f64, least: f64, most: f64) -> Pitch {
     // How well two rows lie on themselves, for each shift: the transform of
     // their powers.
     let again = |two: &[Vec<f32>; 2]| -> Vec<[f32; 2]> {
-        let mut c: Vec<[f32; 2]> = (0..size).map(|k| [0, 1].map(|j| two[j][k.min(size - k)])).collect();
+        let mut c: Vec<[f32; 2]> =
+            (0..size).map(|k| [0, 1].map(|j| two[j][k.min(size - k)])).collect();
         fft.run(&mut c);
         c
     };
@@ -91,10 +123,13 @@ pub fn pitch(v: &[f32], rate: f64, least: f64, most: f64) -> Pitch {
         fft.powers(&ones, &ones, &shape, &mut two);
         again(&two)
     };
-    let (short, long) = ((rate / most).floor().max(2.0) as usize, ((rate / least).ceil() as usize).min(n * 3 / 4));
+    let (short, long) =
+        ((rate / most).floor().max(2.0) as usize, ((rate / least).ceil() as usize).min(n * 3 / 4));
     let part = |step: usize| -> (Vec<f32>, f32) {
         let from = (step as f64 * hop * rate) as i64 - n as i64 / 2;
-        let mut row: Vec<f32> = (0..n as i64).map(|i| usize::try_from(from + i).ok().and_then(|i| v.get(i)).copied().unwrap_or(0.0)).collect();
+        let mut row: Vec<f32> = (0..n as i64)
+            .map(|i| usize::try_from(from + i).ok().and_then(|i| v.get(i)).copied().unwrap_or(0.0))
+            .collect();
         let mean = row.iter().sum::<f32>() / n as f32;
         row.iter_mut().for_each(|x| *x -= mean);
         let level = (row.iter().map(|x| x * x).sum::<f32>() / n as f32).sqrt();
@@ -109,7 +144,9 @@ pub fn pitch(v: &[f32], rate: f64, least: f64, most: f64) -> Pitch {
         let c = again(&two);
         for (k, level) in [a.1, b.1].into_iter().enumerate() {
             let own = c[0][k];
-            let fit = |lag: usize| f64::from(c[lag][k] / own.max(1e-12) * full[0][k] / full[lag][k].max(1e-6));
+            let fit = |lag: usize| {
+                f64::from(c[lag][k] / own.max(1e-12) * full[0][k] / full[lag][k].max(1e-6))
+            };
             let mut all: Vec<(f64, f64)> = Vec::new();
             if own > 1e-12 {
                 for lag in short.max(1)..long {
@@ -118,7 +155,10 @@ pub fn pitch(v: &[f32], rate: f64, least: f64, most: f64) -> Pitch {
                         let off = ((x - z) / (2.0 * (x - 2.0 * y + z)).min(-1e-9)).clamp(-1.0, 1.0);
                         let hz = rate / (lag as f64 + off);
                         // Of two that fit alike the higher one is meant.
-                        all.push((hz, (y - (x - z) * off / 4.0).min(1.0) - 0.015 * (most / hz).log2()));
+                        all.push((
+                            hz,
+                            (y - (x - z) * off / 4.0).min(1.0) - 0.015 * (most / hz).log2(),
+                        ));
                     }
                 }
             }
@@ -162,7 +202,10 @@ pub fn pitch(v: &[f32], rate: f64, least: f64, most: f64) -> Pitch {
         cost.push(row);
     }
     let mut hz = vec![0.0; steps];
-    let mut at = cost.last().and_then(|r| (0..r.len()).min_by(|a, b| r[*a].0.total_cmp(&r[*b].0))).unwrap_or(0);
+    let mut at = cost
+        .last()
+        .and_then(|r| (0..r.len()).min_by(|a, b| r[*a].0.total_cmp(&r[*b].0)))
+        .unwrap_or(0);
     for i in (0..steps).rev() {
         hz[i] = found[i].1.get(at).map_or(0.0, |c| c.0);
         at = cost[i][at].1;
@@ -219,7 +262,16 @@ pub fn faults(h: &Heard) -> Faults {
         }
         let end = (i..n).find(|j| !still(*j)).unwrap_or(n);
         // Words fade; a hole has full sound right before and right after it.
-        if (2..=60).contains(&(end - i)) && mean(i - 9, i - 1) > top - 18.0 && mean(end + 1, end + 9) > top - 18.0 {
+        let before = mean(i - 9, i - 1);
+        // Between two beats of a deep voice it is quiet too, but not dead,
+        // and the sound sinks towards it.
+        let dead = h.fine[i..end].iter().all(|f| f[1] - f[0] < 2e-4);
+        let cut = level[i - 1].max(level[i - 2]) > before - 14.0;
+        if (2..=60).contains(&(end - i))
+            && before > top - 18.0
+            && mean(end + 1, end + 9) > top - 18.0
+            && (dead || (cut && end - i > 4))
+        {
             out.holes.push((i as f64 / 1000.0, end - i));
         }
         i = end + 1;
@@ -232,64 +284,221 @@ pub fn faults(h: &Heard) -> Faults {
 
 /// Only what carries words: 300 to 4000 Hz.
 fn words(v: &[f32], rate: f64) -> Vec<f32> {
-    let mut a = [Biquad::high(300.0, 0.7071, rate), Biquad::low(4000.0f64.min(rate * 0.45), 0.7071, rate)];
+    const Q: f64 = std::f64::consts::FRAC_1_SQRT_2;
+    let mut a = [Biquad::high(300.0, Q, rate), Biquad::low(4000.0f64.min(rate * 0.45), Q, rate)];
     v.iter().map(|x| a.iter_mut().fold(f64::from(*x), |x, f| f.step(x)) as f32).collect()
+}
+
+/// By how many samples later a voice lies in a mix than in its own file, or
+/// None when it is not in there. Both as [`Lower`] gives them.
+pub fn laid(mix: &[f32], voice: &[f32], rate: f64) -> Option<i64> {
+    let (m, v) = (words(mix, rate), words(voice, rate));
+    let power = |x: &[f32]| x.iter().map(|x| f64::from(x * x)).sum::<f64>();
+    // The loudest second and a half of the voice is looked for everywhere.
+    let step = (rate / 10.0) as usize;
+    let each: Vec<f64> = v.chunks(step).map(power).collect();
+    let wide = 15.min(each.len());
+    let loud = |i: usize| each[i..i + wide].iter().sum::<f64>();
+    let first = (0..(each.len() + 1).checked_sub(wide)?)
+        .max_by(|a, b| loud(*a).total_cmp(&loud(*b)))?
+        * step;
+    let own = &v[first..v.len().min(first + wide * step)];
+    let strong = power(own);
+    let long = own.len();
+    if strong < 1e-9 || long < step || m.len() < step {
+        return None;
+    }
+    // Half of it may lie outside of the mix.
+    let over = long / 2;
+    let n = (4 * long).next_power_of_two();
+    let fast = Fft::new(n);
+    let mut key: Vec<[f32; 2]> =
+        own.iter().map(|x| [*x, 0.0]).chain(std::iter::repeat([0.0; 2])).take(n).collect();
+    fast.run(&mut key);
+    let at = |i: usize| i.checked_sub(over).and_then(|i| m.get(i)).copied().unwrap_or(0.0);
+    let hop = n - long;
+    let places = m.len() + 2 * over - long.min(m.len() + 2 * over) + 1;
+    // Where the mix is as good as silent, chance would look like a find.
+    let least = power(&m) / m.len() as f64 * long as f64 * 0.05;
+    // Two stretches at once: one is the real, one the imaginary part.
+    let blocks: Vec<usize> = (0..places).step_by(2 * hop).collect();
+    // The best place in each stretch of 30 ms: how alike, and where.
+    let near = (rate * 0.03) as usize;
+    let mut found: Vec<(f64, usize)> = blocks
+        .par_iter()
+        .flat_map_iter(|from| {
+            let mut x: Vec<[f32; 2]> = (0..n).map(|i| [at(from + i), at(from + hop + i)]).collect();
+            fast.run(&mut x);
+            // Turned over, so that the same transform leads back.
+            x.iter_mut()
+                .zip(&key)
+                .for_each(|(x, k)| *x = [x[0] * k[0] + x[1] * k[1], -(x[1] * k[0] - x[0] * k[1])]);
+            fast.run(&mut x);
+            let mut best = Vec::new();
+            for side in 0..2 {
+                let begins = from + side * hop;
+                let mut sum: f64 = (0..long).map(|i| f64::from(at(begins + i)).powi(2)).sum();
+                let many = hop.min(places.saturating_sub(begins));
+                for (i, x) in x.iter().enumerate().take(many) {
+                    let alike =
+                        f64::from(x[side]).abs() / n as f64 / (strong * sum.max(least)).sqrt();
+                    if i % near == 0 {
+                        best.push((0.0, 0));
+                    }
+                    if let Some(b) = best.last_mut().filter(|b| alike > b.0) {
+                        *b = (alike, begins + i);
+                    }
+                    sum += f64::from(at(begins + i + long)).powi(2)
+                        - f64::from(at(begins + i)).powi(2);
+                }
+            }
+            best
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (alike, place) = *found.first()?;
+    let next = found.iter().find(|f| f.1.abs_diff(place) > 2 * near).map_or(0.0, |f| f.0);
+    // A voice that is in there is equally loud in it all along; one that fits
+    // by chance does so for a moment.
+    let part = (long / 8).max(1);
+    let mut gains: Vec<f64> = own
+        .chunks(part)
+        .enumerate()
+        .filter(|(k, c)| {
+            power(c) > 0.02 * strong
+                && (over..over + m.len()).contains(&(place + (k + 1) * part))
+                && place + k * part >= over
+        })
+        .map(|(k, c)| {
+            c.iter()
+                .enumerate()
+                .map(|(i, x)| f64::from(*x) * f64::from(at(place + k * part + i)))
+                .sum::<f64>()
+                / power(c)
+        })
+        .collect();
+    gains.sort_by(f64::total_cmp);
+    let usual = gains.get(gains.len() / 2)?;
+    let even = gains.iter().filter(|g| (*g - usual).abs() < 0.5 * usual.abs()).count() * 5
+        >= gains.len() * 3;
+    // Chance fits nearly as well in many places.
+    (even && (alike > 0.35 || (alike > 0.05 && alike > 1.5 * next)))
+        .then_some(place as i64 - over as i64 - first as i64)
+}
+
+/// A sound read `part` of a sample further on, by a windowed sinc.
+pub fn moved(v: &[f32], part: f64) -> Vec<f32> {
+    const HALF: usize = 12;
+    let tap = |k: usize| {
+        let x = k as f64 - HALF as f64 - part;
+        let bell =
+            0.5 + 0.5 * (std::f64::consts::PI * (x / (HALF + 1) as f64).clamp(-1.0, 1.0)).cos();
+        let turn = std::f64::consts::PI * x;
+        (bell * if turn.abs() < 1e-9 { 1.0 } else { turn.sin() / turn }) as f32
+    };
+    let taps: Vec<f32> = (0..=2 * HALF).map(tap).collect();
+    let at = |i: usize| i.checked_sub(HALF).and_then(|i| v.get(i)).copied().unwrap_or(0.0);
+    (0..v.len()).map(|i| taps.iter().enumerate().map(|(k, t)| t * at(i + k)).sum()).collect()
+}
+
+/// By which part of a sample a voice lies later still than `m`, in which it
+/// begins at the same sample: half a sample off, its high tones already count
+/// as something else.
+pub fn finer(m: &[f32], v: &[f32], rate: f64) -> f64 {
+    // Its loudest second says it.
+    let long = (rate as usize).min(v.len()).max(1);
+    let power = |v: &[f32]| v.iter().map(|x| f64::from(x * x)).sum::<f64>();
+    let from = (0..=v.len() - long)
+        .step_by((long / 4).max(1))
+        .max_by(|a, b| power(&v[*a..a + long]).total_cmp(&power(&v[*b..b + long])))
+        .unwrap_or(0);
+    let (m, v) = (&m[from..from + long], &v[from..from + long]);
+    let fit: Vec<f64> = (-7..=7)
+        .map(|k| {
+            moved(m, f64::from(k) / 10.0)
+                .iter()
+                .zip(v)
+                .map(|(a, b)| f64::from(a * b))
+                .sum::<f64>()
+                .abs()
+        })
+        .collect();
+    let k = (1..14).max_by(|a, b| fit[*a].total_cmp(&fit[*b])).unwrap_or(7);
+    let (a, b, c) = (fit[k - 1], fit[k], fit[k + 1]);
+    let top = if a - 2.0 * b + c < 0.0 {
+        ((a - c) / (2.0 * (a - 2.0 * b + c))).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    (k as f64 - 7.0 + top) / 10.0
 }
 
 /// How far a voice stands above the rest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Above {
-    /// The mix has this voice in it; else the whole of it is the rest.
-    pub inside: bool,
-    /// Seconds the voice begins later in the mix than in its own file.
-    pub later: f64,
-    /// For each part, in dB.
-    pub db: Vec<f64>,
+    /// The part of a sample by which it lies later than `lag` says.
+    pub part: f64,
+    /// How loud it was laid into the mix, in dB against its own file.
+    pub laid_in: Option<f64>,
+    /// For each part, in dB; None where the voice is silent.
+    pub db: Vec<Option<f64>>,
 }
 
-/// How far the voice stands above the rest of a mix in each part, where it
-/// sounds, in the band that carries words. Both as [`Lower`] gives them.
-pub fn above(mix: &[f32], voice: &[f32], rate: f64, parts: &[[f64; 2]]) -> Above {
+/// How far a voice stands above the rest of a mix in each part (in its own
+/// seconds), in the band that carries words. `lag` as [`laid`] gives it; None
+/// when the voice is no part of the mix, which then is the rest.
+pub fn above(mix: &[f32], voice: &[f32], rate: f64, lag: Option<i64>, parts: &[[f64; 2]]) -> Above {
     let (m, v) = (words(mix, rate), words(voice, rate));
     let place = |t: f64| ((t * rate) as usize).min(v.len());
     let power = |x: &[f32]| x.iter().map(|x| f64::from(x * x)).sum::<f64>();
-    let at = |i: usize, lag: i64| usize::try_from(i as i64 + lag).ok().and_then(|i| m.get(i)).copied().unwrap_or(0.0);
-    // Where in the mix it is, by the loudest second of the loudest part.
-    let loudest = parts.iter().max_by(|a, b| {
-        let of = |p: &[f64; 2]| power(&v[place(p[0])..place(p[1].min(p[0] + 3.0))]);
-        of(a).total_cmp(&of(b))
-    });
-    let together = |a: usize, b: usize, lag: i64| -> f64 { (a..b).map(|i| f64::from(v[i] * at(i, lag))).sum() };
-    let (mut lag, mut inside) = (0i64, false);
-    if let Some(p) = loudest {
-        let (a, b) = (place(p[0]), place(p[1].min(p[0] + 1.5)));
-        let most = (rate * 0.06) as i64;
-        if let Some((l, fit)) = (-most..=most).map(|l| (l, together(a, b, l))).max_by(|a, b| a.1.total_cmp(&b.1)) {
-            let other: f64 = (a..b).map(|i| f64::from(at(i, l)).powi(2)).sum();
-            inside = fit / (power(&v[a..b]) * other).sqrt().max(1e-12) > 0.06;
-            lag = if inside { l } else { 0 };
-        }
+    // The stretch of the mix in which the voice lies, sample for sample.
+    let mut m: Vec<f32> = (0..v.len())
+        .map(|i| {
+            usize::try_from(i as i64 + lag.unwrap_or(0))
+                .ok()
+                .and_then(|i| m.get(i))
+                .copied()
+                .unwrap_or(0.0)
+        })
+        .collect();
+    let part = if lag.is_some() && !v.is_empty() { finer(&m, &v, rate) } else { 0.0 };
+    if part.abs() > 0.01 {
+        m = moved(&m, part);
     }
+    let at = |i: usize| m.get(i).copied().map_or(0.0, f64::from);
     let step = (rate * 0.02) as usize;
-    let out = parts
+    let mut loudest = (0.0, None);
+    let db = parts
         .iter()
         .map(|p| {
             let (a, b) = (place(p[0]), place(p[1]));
-            let loud = v[a..b].chunks(step).map(power).fold(0.0, f64::max);
-            // How loud it was laid into the mix.
-            let gain = if inside { together(a, b, lag) / power(&v[a..b]).max(1e-12) } else { 1.0 };
+            let v = v.get(a..b)?;
+            let all = power(v);
+            let loud = v.chunks(step).map(power).fold(0.0, f64::max);
+            if loud < 1e-9 * step as f64 {
+                return None;
+            }
+            // How loud it was laid into the mix here.
+            let gain = if lag.is_some() {
+                v.iter().enumerate().map(|(i, x)| f64::from(*x) * at(a + i)).sum::<f64>() / all
+            } else {
+                1.0
+            };
+            if lag.is_some() && all > loudest.0 {
+                loudest = (all, Some(20.0 * gain.abs().max(1e-6).log10()));
+            }
             let (mut own, mut rest) = (0.0, 0.0);
-            for (k, part) in v[a..b].chunks(step).enumerate().filter(|(_, c)| power(c) > loud * 0.004) {
+            for (k, part) in v.chunks(step).enumerate().filter(|(_, c)| power(c) > loud * 0.004) {
                 for (i, x) in part.iter().enumerate() {
-                    let (x, y) = (f64::from(*x) * gain, f64::from(at(a + k * step + i, lag)));
+                    let (x, y) = (f64::from(*x) * gain, at(a + k * step + i));
                     own += x * x;
-                    rest += if inside { (y - x) * (y - x) } else { y * y };
+                    rest += if lag.is_some() { (y - x) * (y - x) } else { y * y };
                 }
             }
-            (db(own) - db(rest)).clamp(-60.0, 60.0)
+            Some((db(own) - db(rest)).clamp(-60.0, 60.0))
         })
         .collect();
-    Above { inside, later: lag as f64 / rate, db: out }
+    Above { part, laid_in: loudest.1, db }
 }
 
 #[cfg(test)]
@@ -304,7 +513,13 @@ mod tests {
             .map(|i| {
                 let f = hz(i as f64 / rate);
                 turn += f / rate;
-                if f <= 0.0 { 0.0 } else { (1..12).map(|k| (TAU * turn * f64::from(k)).sin() / f64::from(k)).sum::<f64>() as f32 * 0.2 }
+                if f <= 0.0 {
+                    0.0
+                } else {
+                    (1..12).map(|k| (TAU * turn * f64::from(k)).sin() / f64::from(k)).sum::<f64>()
+                        as f32
+                        * 0.2
+                }
             })
             .collect()
     }
@@ -324,7 +539,15 @@ mod tests {
     #[test]
     fn a_voice_is_followed_and_silence_has_no_pitch() {
         // From 120 up to 240 Hz, then a pause, then 300 Hz.
-        let of = |t: f64| if t < 1.0 { 120.0 * 2f64.powf(t) } else if t < 1.4 { 0.0 } else { 300.0 };
+        let of = |t: f64| {
+            if t < 1.0 {
+                120.0 * 2f64.powf(t)
+            } else if t < 1.4 {
+                0.0
+            } else {
+                300.0
+            }
+        };
         let mut v = voice(2.0, 16000.0, of);
         v.iter_mut().zip(noise(32000, 0.004)).for_each(|(a, b)| *a += b);
         let p = pitch(&v, 16000.0, 60.0, 900.0);
@@ -342,7 +565,7 @@ mod tests {
     #[test]
     fn lower_keeps_what_it_can_carry() {
         for (hz, kept) in [(1000.0, 1.0), (6000.0, 1.0), (11000.0, 0.0)] {
-            let mut l = Lower::new(48000.0);
+            let mut l = Lower::new(48000.0, SPOKEN);
             (0..48000).for_each(|i| l.hear((TAU * hz * f64::from(i) / 48000.0).sin() as f32));
             assert_eq!(l.rate, 16000.0);
             let v = l.done();
@@ -360,7 +583,8 @@ mod tests {
     #[test]
     fn holes_and_cut_ends_are_found_and_pauses_are_not() {
         let both = |v: &[f32]| -> Vec<[f32; 2]> { v.iter().map(|x| [*x; 2]).collect() };
-        let shape = |t: f64| ((t - 0.1) / 0.05).clamp(0.0, 1.0).min((1.8 - t) / 0.1).clamp(0.0, 1.0) as f32;
+        let shape =
+            |t: f64| ((t - 0.1) / 0.05).clamp(0.0, 1.0).min((1.8 - t) / 0.1).clamp(0.0, 1.0) as f32;
         let mut v = voice(2.0, 48000.0, |_| 200.0);
         v.iter_mut().enumerate().for_each(|(i, x)| *x *= shape(i as f64 / 48000.0));
         assert_eq!(faults(&Heard::samples(48000.0, &both(&v))), Faults::default());
@@ -375,18 +599,63 @@ mod tests {
     #[test]
     fn a_voice_is_measured_against_the_rest() {
         let rate = 16000.0;
-        let own = voice(3.0, rate, |t| if (0.5..2.5).contains(&t) { 180.0 + 40.0 * (t * 3.0).sin() } else { 0.0 });
+        let own = voice(3.0, rate, |t| {
+            if (0.5..2.5).contains(&t) { 180.0 + 40.0 * (t * 3.0).sin() } else { 0.0 }
+        });
         let rest = noise(own.len(), 0.12);
         let part = [[0.5, 2.5]];
-        let level = |v: &[f32]| db(words(v, rate)[8000..40000].iter().map(|x| f64::from(x * x)).sum::<f64>());
+        let level = |v: &[f32]| {
+            db(words(v, rate)[8000..40000].iter().map(|x| f64::from(x * x)).sum::<f64>())
+        };
         for (gain, late) in [(1.0f32, 0usize), (0.3, 160), (2.0, 0)] {
-            let mix: Vec<f32> = (0..own.len()).map(|i| rest[i] + gain * i.checked_sub(late).map_or(0.0, |i| own[i])).collect();
-            let want = level(&own) + 20.0 * f64::from(gain).log10() - level(&rest);
-            let a = above(&mix, &own, rate, &part);
-            assert!(a.inside && (a.later - late as f64 / rate).abs() < 1e-3, "{a:?}");
-            assert!((a.db[0] - want).abs() < 1.0, "{a:?} should be {want}");
+            let mix: Vec<f32> = (0..own.len())
+                .map(|i| rest[i] + gain * i.checked_sub(late).map_or(0.0, |i| own[i]))
+                .collect();
+            let want = f64::from(gain).log10() * 20.0;
+            let lag = laid(&mix, &own, rate);
+            assert_eq!(lag, Some(late as i64));
+            let a = above(&mix, &own, rate, lag, &part);
+            assert!((a.laid_in.unwrap() - want).abs() < 0.3, "{a:?}");
+            assert!((a.db[0].unwrap() - (level(&own) + want - level(&rest))).abs() < 1.0, "{a:?}");
         }
-        let a = above(&rest, &own, rate, &part);
-        assert!(!a.inside && (a.db[0] - (level(&own) - level(&rest))).abs() < 1.0, "{a:?}");
+        // Between two samples, and loud: what is off must not count as rest.
+        let mix: Vec<f32> = moved(&own, -0.4).iter().zip(&rest).map(|(v, r)| v + 0.1 * r).collect();
+        let a = above(&mix, &own, rate, laid(&mix, &own, rate), &part);
+        assert!((a.part - 0.4).abs() < 0.02 && a.laid_in.unwrap().abs() < 0.05, "{a:?}");
+        assert!((a.db[0].unwrap() - (level(&own) + 20.0 - level(&rest))).abs() < 1.0, "{a:?}");
+        assert_eq!(laid(&rest, &own, rate), None);
+        let a = above(&rest, &own, rate, None, &part);
+        assert!((a.db[0].unwrap() - (level(&own) - level(&rest))).abs() < 1.0, "{a:?}");
+        // Where the voice is silent there is nothing to compare.
+        assert_eq!(above(&rest, &own, rate, None, &[[0.0, 0.4]]).db, [None]);
+    }
+
+    #[test]
+    fn a_line_is_found_wherever_it_lies() {
+        let rate = 16000.0;
+        // Four lines of a voice that also speaks two others like them.
+        let line = |k: f64| {
+            voice(1.4, rate, move |t| {
+                if t > 0.1 {
+                    150.0 + 40.0 * (t * (3.0 + k)).sin() + 15.0 * (t * 9.0 * (1.0 + k)).cos()
+                } else {
+                    0.0
+                }
+            })
+        };
+        let mut mix = noise(60 * 16000, 0.03);
+        for (k, at) in [(0.0, 3.0), (0.7, 21.37), (1.3, 44.0)] {
+            let from = (at * rate) as usize;
+            line(k).iter().enumerate().for_each(|(i, x)| mix[from + i] += x * 0.4);
+        }
+        for (k, at) in [(0.0, 3.0), (0.7, 21.37), (1.3, 44.0)] {
+            assert_eq!(laid(&mix, &line(k), rate), Some((at * rate) as i64), "{k}");
+        }
+        assert_eq!(laid(&mix, &line(2.1), rate), None);
+        // One that began before the mix does.
+        assert_eq!(
+            laid(&mix[4 * 16000 / 5 * 4..], &line(0.0), rate),
+            Some(3 * 16000 - 4 * 16000 / 5 * 4)
+        );
     }
 }

@@ -43,7 +43,14 @@ struct Card<'a> {
 }
 
 impl<'a> Marks<'a> {
-    pub fn new(known: &'a [Known], many: &'a [Many], ink: &'a [Option<Written>], draws: &'a [[usize; 2]], fps: Option<f64>, size: [usize; 2]) -> Self {
+    pub fn new(
+        known: &'a [Known],
+        many: &'a [Many],
+        ink: &'a [Option<Written>],
+        draws: &'a [[usize; 2]],
+        fps: Option<f64>,
+        size: [usize; 2],
+    ) -> Self {
         let k = (size[0].max(size[1]) as f32 / 1280.0).clamp(0.55, 3.0);
         let mut cards = Vec::new();
         for (of, one) in known.iter().enumerate().filter(|(_, k)| !k.said.flat).take(2) {
@@ -51,10 +58,18 @@ impl<'a> Marks<'a> {
             let speed = one.speed(ink, fps);
             let mut all: Vec<f64> = speed.iter().flatten().copied().collect();
             all.sort_by(f64::total_cmp);
-            let most = all.get(all.len().saturating_sub(1) * 98 / 100).copied().unwrap_or(1.0).max(1e-6);
+            let most =
+                all.get(all.len().saturating_sub(1) * 98 / 100).copied().unwrap_or(1.0).max(1e-6);
             let rows = if ink.is_some() { 4.0 } else { 3.0 };
             let sheet = if ink.is_some() { SHEET + 10.0 } else { 0.0 };
-            cards.push(Card { of, ink, speed, most, at: [0.0; 2], tall: (2.0 * RIM + 24.0 + rows * ROW + 8.0 + GRAPH + sheet) * k });
+            cards.push(Card {
+                of,
+                ink,
+                speed,
+                most,
+                at: [0.0; 2],
+                tall: (2.0 * RIM + 24.0 + rows * ROW + 8.0 + GRAPH + sheet) * k,
+            });
         }
         let mut out = Self { known, many, ink, draws, fps, cards, k, wide: size[0] };
         out.settle(size);
@@ -65,13 +80,37 @@ impl<'a> Marks<'a> {
     fn settle(&mut self, size: [usize; 2]) {
         let [w, h] = size.map(|v| v as f32);
         let gap = 16.0 * self.k;
-        let ways: Vec<P> = self.known.iter().flat_map(|o| (0..o.way.steps.len()).step_by(3).flat_map(|i| o.places(i).into_iter().chain(o.far_end(i)))).collect();
+        let ways: Vec<P> = self
+            .known
+            .iter()
+            .flat_map(|o| {
+                (0..o.way.steps.len())
+                    .step_by(3)
+                    .flat_map(|i| o.places(i).into_iter().chain(o.far_end(i)))
+            })
+            .collect();
         let mut taken: Vec<[f32; 2]> = Vec::new();
         for c in &mut self.cards {
             let wide = WIDE * self.k;
-            let spots = [[gap, gap], [w - gap - wide, gap], [gap, h - gap - c.tall], [w - gap - wide, h - gap - c.tall]];
-            let inside = |s: &[f32; 2]| ways.iter().filter(|p| p[0] as f32 > s[0] - gap && p[1] as f32 > s[1] - gap && (p[0] as f32) < s[0] + wide + gap && (p[1] as f32) < s[1] + c.tall + gap).count();
-            if let Some(best) = spots.iter().filter(|s| !taken.contains(s)).min_by_key(|s| inside(s)) {
+            let spots = [
+                [gap, gap],
+                [w - gap - wide, gap],
+                [gap, h - gap - c.tall],
+                [w - gap - wide, h - gap - c.tall],
+            ];
+            let inside = |s: &[f32; 2]| {
+                ways.iter()
+                    .filter(|p| {
+                        p[0] as f32 > s[0] - gap
+                            && p[1] as f32 > s[1] - gap
+                            && (p[0] as f32) < s[0] + wide + gap
+                            && (p[1] as f32) < s[1] + c.tall + gap
+                    })
+                    .count()
+            };
+            if let Some(best) =
+                spots.iter().filter(|s| !taken.contains(s)).min_by_key(|s| inside(s))
+            {
                 c.at = *best;
                 taken.push(*best);
             }
@@ -88,7 +127,8 @@ impl<'a> Marks<'a> {
         for m in self.many {
             for t in &m.points.tracks {
                 let Some(now) = t.on(i) else { continue };
-                let tail: Vec<[f32; 2]> = (i.saturating_sub(10)..=i).filter_map(|j| t.on(j)).map(at).collect();
+                let tail: Vec<[f32; 2]> =
+                    (i.saturating_sub(10)..=i).filter_map(|j| t.on(j)).map(at).collect();
                 canvas::line(p, &tail, false, 1.1 * k, [98, 226, 255, 120]);
                 canvas::dot(p, at(now), 1.8 * k, FOUND);
             }
@@ -96,7 +136,8 @@ impl<'a> Marks<'a> {
         for (d, w) in self.draws.iter().zip(self.ink) {
             let (Some(w), on) = (w, &self.known[d[1]]) else { continue };
             for s in w.lines(i) {
-                let line: Vec<[f32; 2]> = s.iter().filter_map(|q| on.way.other(*q, i)).map(at).collect();
+                let line: Vec<[f32; 2]> =
+                    s.iter().filter_map(|q| on.way.other(*q, i)).map(at).collect();
                 canvas::line(p, &line, false, 5.0 * k, [0, 0, 0, 70]);
                 canvas::line(p, &line, false, 2.6 * k, PEN);
             }
@@ -116,7 +157,8 @@ impl<'a> Marks<'a> {
             if let (Some(end), Some(tip)) = (one.far_end(i), one.way.at(i)) {
                 axis(p, at(tip), at(end), c, k);
             }
-            let tail: Vec<[f32; 2]> = (i.saturating_sub(9)..=i).filter_map(|j| one.way.at(j)).map(at).collect();
+            let tail: Vec<[f32; 2]> =
+                (i.saturating_sub(9)..=i).filter_map(|j| one.way.at(j)).map(at).collect();
             if self.draws.iter().all(|d| !std::ptr::eq(one, &self.known[d[0]])) {
                 canvas::line(p, &tail, false, 1.6 * k, [c[0], c[1], c[2], 150]);
             }
@@ -134,7 +176,15 @@ impl<'a> Marks<'a> {
         let one = &self.known[c.of];
         let [x, y] = c.at;
         let wide = WIDE * k;
-        canvas::plate(p, [x, y], [wide, c.tall], 10.0 * k, [16, 17, 20, 214], [255, 255, 255, 34], 1.0 * k);
+        canvas::plate(
+            p,
+            [x, y],
+            [wide, c.tall],
+            10.0 * k,
+            [16, 17, 20, 214],
+            [255, 255, 255, 34],
+            1.0 * k,
+        );
         let (left, right) = (x + RIM * k, x + wide - RIM * k);
         let sure = one.way.steps[i].is_some_and(|s| s.sure);
         let down = c.ink.and_then(|w| w.down.get(i).copied().flatten());
@@ -146,7 +196,13 @@ impl<'a> Marks<'a> {
         };
         let mut row = y + (RIM + 12.0) * k;
         let size = 15.0 * k;
-        canvas::text(p, [left, row], size, &canvas::fitting(&one.said.name, wide * 0.5, size), TEXT);
+        canvas::text(
+            p,
+            [left, row],
+            size,
+            &canvas::fitting(&one.said.name, wide * 0.5, size),
+            TEXT,
+        );
         let small = 12.5 * k;
         let long = text_width(word, small);
         canvas::text(p, [right - long, row], small, word, colour);
@@ -157,7 +213,8 @@ impl<'a> Marks<'a> {
             canvas::text(p, [right - text_width(&value, small), row], small, &value, TEXT);
             row += ROW * k;
         };
-        let place = one.way.at(i).map_or("not seen".into(), |q| format!("{:.1}, {:.1}", q[0], q[1]));
+        let place =
+            one.way.at(i).map_or("not seen".into(), |q| format!("{:.1}, {:.1}", q[0], q[1]));
         fact("place", place);
         match one.angle(i) {
             Some(a) => fact("angle", format!("{a:.1}°")),
@@ -166,23 +223,56 @@ impl<'a> Marks<'a> {
         let unit = one_unit(self.known, self.draws, c.of);
         if let Some(w) = c.ink {
             let (long, strokes) = w.so_far(i);
-            fact("drawn", format!("{long:.1} {unit}, {strokes} stroke{}", if strokes == 1 { "" } else { "s" }));
+            fact(
+                "drawn",
+                format!(
+                    "{long:.1} {unit}, {strokes} stroke{}",
+                    if strokes == 1 { "" } else { "s" }
+                ),
+            );
         }
         let each = if self.fps.is_some() { "/s" } else { "/frame" };
-        fact("speed", c.speed[i].map_or("–".into(), |v| format!("{} {unit}{each}", if v < 100.0 { format!("{v:.1}") } else { format!("{v:.0}") })));
+        fact(
+            "speed",
+            c.speed[i].map_or("–".into(), |v| {
+                format!(
+                    "{} {unit}{each}",
+                    if v < 100.0 { format!("{v:.1}") } else { format!("{v:.0}") }
+                )
+            }),
+        );
         // How fast it went over the last while.
         let (top, tall) = (row - 6.0 * k, GRAPH * k);
-        canvas::line(p, &[[left, top + tall], [right, top + tall]], false, 1.0 * k, [255, 255, 255, 40]);
+        canvas::line(
+            p,
+            &[[left, top + tall], [right, top + tall]],
+            false,
+            1.0 * k,
+            [255, 255, 255, 40],
+        );
         const LAST: usize = 60;
         let from = i.saturating_sub(LAST);
-        let line: Vec<[f32; 2]> = (from..=i).filter_map(|j| Some((j, c.speed[j]?))).map(|(j, v)| [right - (i - j) as f32 / LAST as f32 * (right - left), top + tall - (v / c.most).min(1.0) as f32 * (tall - 3.0 * k)]).collect();
+        let line: Vec<[f32; 2]> = (from..=i)
+            .filter_map(|j| Some((j, c.speed[j]?)))
+            .map(|(j, v)| {
+                [
+                    right - (i - j) as f32 / LAST as f32 * (right - left),
+                    top + tall - (v / c.most).min(1.0) as f32 * (tall - 3.0 * k),
+                ]
+            })
+            .collect();
         canvas::line(p, &line, false, 1.6 * k, chart::BLUE);
         if let Some(end) = line.last() {
             canvas::dot(p, *end, 2.4 * k, chart::BLUE);
         }
         if let Some(w) = c.ink {
             let (sw, sh) = ((right - left) as usize, (SHEET * k) as usize);
-            p.lay(&w.sheet(i, sw, sh), [left as i32, (top + tall + 10.0 * k) as i32], 1.0, Blend::Normal);
+            p.lay(
+                &w.sheet(i, sw, sh),
+                [left as i32, (top + tall + 10.0 * k) as i32],
+                1.0,
+                Blend::Normal,
+            );
         }
     }
 }
@@ -203,7 +293,13 @@ fn axis(p: &mut Pic, tip: [f32; 2], end: [f32; 2], c: Colour, k: f32) {
     for n in 1..=(long / step) as usize {
         let at = add(tip, mul(along, n as f64 * step));
         let half = if n % 5 == 0 { 7.0 } else { 4.0 } * size;
-        canvas::line(p, &[to(add(at, mul(across, -half))), to(add(at, mul(across, half)))], false, 1.2 * k, soft);
+        canvas::line(
+            p,
+            &[to(add(at, mul(across, -half))), to(add(at, mul(across, half)))],
+            false,
+            1.2 * k,
+            soft,
+        );
     }
     canvas::ring(p, to(end), 13.0 * k, 3.2 * k, [0, 0, 0, 90]);
     canvas::ring(p, to(end), 13.0 * k, 1.4 * k, soft);

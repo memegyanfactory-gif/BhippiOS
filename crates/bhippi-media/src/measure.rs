@@ -12,18 +12,32 @@ use crate::canvas::{self, CYAN, RED, View, YELLOW, with_rulers};
 use crate::field::{Edges, Field, bright};
 use crate::files::picture;
 use crate::geo::{self, P, add, dot, far, mul, sub, unit};
+use crate::planes::shared;
 use crate::trace::cut_to;
 use crate::{Answer, Place, Problem, short};
 
 pub const TOOL: Tool = Tool {
     name: "picture_measure",
+    family: "pictures",
     about: "Measures a picture and shows where. By itself: box, middle, margins, symmetry and main colours of the thing in it. With points: colours, lengths, angles. With line: every edge along it and the widths between. With circle: the exact circle there and how round it is. With `with` or `find`: how far a second picture is moved and scaled, or where a small one lies in it.",
     params: &[
         must("file", Kind::Text, "The picture"),
         may("area", Kind::Numbers, "Only this part: [left, top, width, height]"),
-        may("points", Kind::Numbers, "[x, y, x, y, …]: the colour at each, the way from each to the next"),
-        may("line", Kind::Numbers, "[x0, y0, x1, y1]: the edges met on the way from one to the other"),
-        may("circle", Kind::Numbers, "[x, y] about the middle of something round, or [x, y, radius]"),
+        may(
+            "points",
+            Kind::Numbers,
+            "[x, y, x, y, …]: the colour at each, the way from each to the next",
+        ),
+        may(
+            "line",
+            Kind::Numbers,
+            "[x0, y0, x1, y1]: the edges met on the way from one to the other",
+        ),
+        may(
+            "circle",
+            Kind::Numbers,
+            "[x, y] about the middle of something round, or [x, y, radius]",
+        ),
         may("with", Kind::Text, "A second picture of the same thing"),
         may("find", Kind::Text, "A small picture to look for in this one"),
     ],
@@ -79,11 +93,12 @@ fn near(points: &[P], size: [usize; 2], area: Option<[f64; 4]>) -> [f64; 4] {
 }
 
 fn inside(a: &Args, name: &str, points: &[P], size: [usize; 2]) -> Result<(), Problem> {
-    let out = points.iter().find(|q| {
-        q[0] < 0.0 || q[1] < 0.0 || q[0] > size[0] as f64 || q[1] > size[1] as f64
-    });
+    let out = points
+        .iter()
+        .find(|q| q[0] < 0.0 || q[1] < 0.0 || q[0] > size[0] as f64 || q[1] > size[1] as f64);
     out.map_or(Ok(()), |q| {
-        let m = format!("[{}, {}] is outside the picture of {} by {}.", q[0], q[1], size[0], size[1]);
+        let m =
+            format!("[{}, {}] is outside the picture of {} by {}.", q[0], q[1], size[0], size[1]);
         Err(a.wrong(name, m, "Use the picture's own pixels, as picture_look's rulers show them."))
     })
 }
@@ -122,7 +137,12 @@ fn points(a: &Args, p: &Pic, area: Option<[f64; 4]>, out: &mut Answer) -> Result
     canvas::line(&mut shown, &put, false, 1.6, YELLOW);
     for (i, (q, c)) in put.iter().zip(&colours).enumerate() {
         canvas::ring(&mut shown, *q, 5.0, 2.0, YELLOW);
-        canvas::label(&mut shown, [q[0] + 10.0, q[1] - 12.0], &format!("{} {c}", i + 1), canvas::TEXT);
+        canvas::label(
+            &mut shown,
+            [q[0] + 10.0, q[1] - 12.0],
+            &format!("{} {c}", i + 1),
+            canvas::TEXT,
+        );
     }
     out.show(format!("The points. {}", view.said([p.w, p.h])), with_rulers(&shown, &view, None));
     Ok(())
@@ -145,9 +165,7 @@ fn line(a: &Args, p: &Pic, area: Option<[f64; 4]>, out: &mut Answer) -> Result<(
     let top = all.iter().map(|m| m.1).fold(0.0, f32::max);
     let met: Vec<(f64, f32)> = all.into_iter().filter(|m| m.1 > top * 0.15).take(60).collect();
     let places: Vec<P> = met.iter().map(|m| add(from, mul(way, m.0))).collect();
-    let one = |(q, m): (&P, &(f64, f32))| {
-        json!({ "at": at(*q), "along": short(m.0, 1), "strength_percent": short(f64::from(m.1 / top) * 100.0, 0) })
-    };
+    let one = |(q, m): (&P, &(f64, f32))| json!({ "at": at(*q), "along": short(m.0, 1), "strength_percent": short(f64::from(m.1 / top) * 100.0, 0) });
     out.fact("long", short(long, 1));
     out.fact("edges", places.iter().zip(&met).map(one).collect::<Vec<_>>());
     let widths: Vec<f64> = met.windows(2).map(|w| w[1].0 - w[0].0).collect();
@@ -239,7 +257,10 @@ fn circle(a: &Args, p: &Pic, area: Option<[f64; 4]>, out: &mut Answer) -> Result
     out.fact("radius", short(r, 2));
     out.fact("outline_found_percent", short(near_.len() as f64 / 2.4, 0));
     out.fact("off_the_circle", json!({ "mean": short(mean, 2), "worst": short(off[worst], 2), "worst_at": at(near_[worst]) }));
-    out.fact("widest_and_narrowest", json!([short((r + flat) * 2.0, 1), short((r - flat) * 2.0, 1)]));
+    out.fact(
+        "widest_and_narrowest",
+        json!([short((r + flat) * 2.0, 1), short((r - flat) * 2.0, 1)]),
+    );
     if flat > 0.4 {
         out.fact("widest_way_degrees", short(v.atan2(u).to_degrees() / 2.0, 0));
     }
@@ -254,7 +275,10 @@ fn circle(a: &Args, p: &Pic, area: Option<[f64; 4]>, out: &mut Answer) -> Result
     canvas::line(&mut shown, &[[m[0] - 8.0, m[1]], [m[0] + 8.0, m[1]]], false, 1.6, YELLOW);
     canvas::line(&mut shown, &[[m[0], m[1] - 8.0], [m[0], m[1] + 8.0]], false, 1.6, YELLOW);
     out.show(
-        format!("Yellow: the exact circle; red: where the outline leaves it by more than a pixel. {}", view.said([p.w, p.h])),
+        format!(
+            "Yellow: the exact circle; red: where the outline leaves it by more than a pixel. {}",
+            view.said([p.w, p.h])
+        ),
         with_rulers(&shown, &view, None),
     );
     Ok(())
@@ -300,7 +324,9 @@ fn main_colours(p: &Pic, on: &[bool]) -> Vec<(Colour, f64)> {
     let mut out: Vec<([f64; 3], f64)> = Vec::new();
     for (sum, n) in bins {
         let c = sum.map(|v| v / n);
-        let like = |o: &([f64; 3], f64)| (0..3).map(|k| (o.0[k] / o.1 - c[k]).powi(2)).sum::<f64>() < 900.0;
+        let like = |o: &([f64; 3], f64)| {
+            (0..3).map(|k| (o.0[k] / o.1 - c[k]).powi(2)).sum::<f64>() < 900.0
+        };
         match out.iter_mut().find(|o| like(o)) {
             Some(o) => {
                 (0..3).for_each(|k| o.0[k] += sum[k]);
@@ -326,8 +352,7 @@ fn thing(p: &Pic, area: Option<[f64; 4]>, out: &mut Answer) {
     let back = ground(&part);
     let on: Vec<bool> = part.px.iter().map(|c| back.is_none_or(|b| apart(*c, b))).collect();
     let colours = main_colours(&part, &on);
-    let said: Vec<Value> =
-        colours.iter().map(|(c, n)| json!([hex_of(*c), short(*n, 1)])).collect();
+    let said: Vec<Value> = colours.iter().map(|(c, n)| json!([hex_of(*c), short(*n, 1)])).collect();
     out.fact("main_colors_percent", said);
     let view = View::new([p.w, p.h], area, None);
     let mut shown = view.of(p);
@@ -359,7 +384,10 @@ fn thing(p: &Pic, area: Option<[f64; 4]>, out: &mut Answer) {
     out.fact("box", json!([l, t, tw, th]));
     out.fact("middle", at(middle));
     out.fact("middle_of_weight", at(weight));
-    out.fact("margins_left_top_right_bottom", json!([l - x0, t - y0, x0 + w - l - tw, y0 + h - t - th]));
+    out.fact(
+        "margins_left_top_right_bottom",
+        json!([l - x0, t - y0, x0 + w - l - tw, y0 + h - t - th]),
+    );
     out.fact("off_the_middle", at(sub(middle, whole)));
     out.fact("covers_percent", short(n / on.len() as f64 * 100.0, 1));
     // The same on both sides of the box's middle?
@@ -385,7 +413,10 @@ fn thing(p: &Pic, area: Option<[f64; 4]>, out: &mut Answer) {
     canvas::ring(&mut shown, view.put(weight), 5.0, 2.0, CYAN);
     canvas::label(&mut shown, [top[0] + 6.0, top[1] + 14.0], &format!("{tw} × {th}"), canvas::TEXT);
     out.show(
-        format!("Yellow: the thing's box and its middle; blue ring: the middle of its weight. {}", view.said([p.w, p.h])),
+        format!(
+            "Yellow: the thing's box and its middle; blue ring: the middle of its weight. {}",
+            view.said([p.w, p.h])
+        ),
         with_rulers(&shown, &view, None),
     );
 }
@@ -439,13 +470,24 @@ impl<'a> Laid<'a> {
 impl Laid<'_> {
     /// From a place that is nearly right to the best one near it: shift and
     /// scale, in ever smaller steps.
-    fn climbed(&self, from: (P, f64), middle: P, mut step: (f64, f64), least: f64) -> (P, f64, f64) {
+    fn climbed(
+        &self,
+        from: (P, f64),
+        middle: P,
+        mut step: (f64, f64),
+        least: f64,
+    ) -> (P, f64, f64) {
         let mut now = (from.0, from.1, f64::MIN);
         while step.0 > 0.04 {
             let old = now;
             for (dx, dy, ds) in [
-                (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0),
-                (0.0, 0.0, 1.0), (0.0, 0.0, -1.0),
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (-1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, -1.0, 0.0),
+                (0.0, 0.0, 1.0),
+                (0.0, 0.0, -1.0),
             ] {
                 let s = old.1 + ds * step.1;
                 // Growing about the middle does not move it.
@@ -522,25 +564,25 @@ fn lies(first: &Pic, second: &Pic, free: Option<f64>, scales: &[f64]) -> (P, f64
     let mut best = ([0.0; 2], 1.0, f64::MIN);
     let (sa, sb) = (shrunk(&a, k), shrunk(&b, k));
     let clear = solid(second, k);
-    let laid = Laid::new(&sa, &sb, |i| clear((i % sb.w) as f64 + 0.5, (i / sb.w) as f64 + 0.5), 900);
-    for &s in scales {
-        let (w, h) = (sb.w as f64 * s, sb.h as f64 * s);
-        let range = |long: usize, own: f64| match free {
-            Some(f) => {
-                let (m, r) = ((long as f64 - own) / 2.0, long as f64 * f);
-                ((m - r).round() as i64, (m + r).round() as i64)
-            }
-            None => (0, (long as f64 - own).floor().max(0.0) as i64),
-        };
-        let ((x0, x1), (y0, y1)) = (range(sa.w, w), range(sa.h, h));
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let shift = [x as f64, y as f64];
-                let good = laid.alike(shift, s, least);
-                if good > best.2 {
-                    best = (shift, s, good);
-                }
-            }
+    let laid =
+        Laid::new(&sa, &sb, |i| clear((i % sb.w) as f64 + 0.5, (i / sb.w) as f64 + 0.5), 900);
+    let range = |long: usize, own: f64| match free {
+        Some(f) => {
+            let (m, r) = ((long as f64 - own) / 2.0, long as f64 * f);
+            (m - r).round() as i64..=(m + r).round() as i64
+        }
+        None => 0..=(long as f64 - own).floor().max(0.0) as i64,
+    };
+    let rows: Vec<(f64, i64)> =
+        scales.iter().flat_map(|s| range(sa.h, sb.h as f64 * s).map(move |y| (*s, y))).collect();
+    let found = shared(rows.len(), |n| {
+        let (s, y) = rows[n];
+        let one = |x: i64| ([x as f64, y as f64], s, laid.alike([x as f64, y as f64], s, least));
+        range(sa.w, sb.w as f64 * s).map(one).reduce(|a, b| if b.2 > a.2 { b } else { a })
+    });
+    for one in found.into_iter().flatten() {
+        if one.2 > best.2 {
+            best = one;
         }
     }
     // Then finer and finer round the best place.
@@ -549,7 +591,8 @@ fn lies(first: &Pic, second: &Pic, free: Option<f64>, scales: &[f64]) -> (P, f64
         k = (k / 2.0).max(1.0);
         let (sa, sb) = (shrunk(&a, k), shrunk(&b, k));
         let clear = solid(second, k);
-        let laid = Laid::new(&sa, &sb, |i| clear((i % sb.w) as f64 + 0.5, (i / sb.w) as f64 + 0.5), 4000);
+        let laid =
+            Laid::new(&sa, &sb, |i| clear((i % sb.w) as f64 + 0.5, (i / sb.w) as f64 + 0.5), 4000);
         let middle = [sb.w as f64 / 2.0, sb.h as f64 / 2.0];
         let grow = if scales.len() > 1 { 1.5 / sb.w.max(sb.h) as f64 } else { 0.0 };
         let from = (mul(at.0, 1.0 / k), at.1);
@@ -570,12 +613,16 @@ fn moved(p: &Pic, other: &Pic, out: &mut Answer) {
     out.fact("second_size", json!([other.w, other.h]));
     out.fact("alike_percent", short(alike.max(0.0) * 100.0, 1));
     if alike < 0.35 {
-        out.fact("second_lies", "The two are too different to say how one is moved against the other.");
+        out.fact(
+            "second_lies",
+            "The two are too different to say how one is moved against the other.",
+        );
     } else {
         // Read about the middle, where growing and moving do not mix.
         let m = [other.w as f64 / 2.0, other.h as f64 / 2.0];
         let by = sub(add(mul(m, scale), shift), mul(m, fit));
-        let rest = [(p.w as f64 - other.w as f64 * fit) / 2.0, (p.h as f64 - other.h as f64 * fit) / 2.0];
+        let rest =
+            [(p.w as f64 - other.w as f64 * fit) / 2.0, (p.h as f64 - other.h as f64 * fit) / 2.0];
         out.fact("move_the_second_by", at(sub(by, rest)));
         out.fact("then_scale_it_about_its_middle_by", short(scale, 4));
     }
@@ -610,8 +657,13 @@ fn view_laid(p: &Pic, shift: P, scale: f64, view: &View, [w, h]: [usize; 2]) -> 
 
 fn find(a: &Args, p: &Pic, small: &Pic, out: &mut Answer) -> Result<(), Problem> {
     if small.w > p.w || small.h > p.h || small.w.min(small.h) < 6 {
-        let m = format!("It has {} by {} pixels, the picture {} by {}.", small.w, small.h, p.w, p.h);
-        return Err(a.wrong("find", m, "Give a picture of at least 6 by 6 pixels that fits into this one."));
+        let m =
+            format!("It has {} by {} pixels, the picture {} by {}.", small.w, small.h, p.w, p.h);
+        return Err(a.wrong(
+            "find",
+            m,
+            "Give a picture of at least 6 by 6 pixels that fits into this one.",
+        ));
     }
     let (at_, _, alike) = lies(p, small, None, &[1.0]);
     let (w, h) = (small.w as f64, small.h as f64);
@@ -624,7 +676,10 @@ fn find(a: &Args, p: &Pic, small: &Pic, out: &mut Answer) -> Result<(), Problem>
     let mut shown = view.of(p);
     let ring = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|d| view.put(add(at_, d)));
     canvas::line(&mut shown, &ring, true, 2.0, YELLOW);
-    out.show(format!("Yellow: where it lies. {}", view.said([p.w, p.h])), with_rulers(&shown, &view, None));
+    out.show(
+        format!("Yellow: where it lies. {}", view.said([p.w, p.h])),
+        with_rulers(&shown, &view, None),
+    );
     Ok(())
 }
 
@@ -646,7 +701,12 @@ pub fn silhouette(p: &Pic) -> Option<Vec<bool>> {
             part.push(i);
             let (x, y) = (i % p.w, i / p.w);
             rim |= x == 0 || y == 0 || x == p.w - 1 || y == p.h - 1;
-            let next = [(x > 0, i.wrapping_sub(1)), (x + 1 < p.w, i + 1), (y > 0, i.wrapping_sub(p.w)), (y + 1 < p.h, i + p.w)];
+            let next = [
+                (x > 0, i.wrapping_sub(1)),
+                (x + 1 < p.w, i + 1),
+                (y > 0, i.wrapping_sub(p.w)),
+                (y + 1 < p.h, i + p.w),
+            ];
             for (_, j) in next.into_iter().filter(|n| n.0) {
                 if !std::mem::replace(&mut seen[j], true) {
                     todo.push(j);

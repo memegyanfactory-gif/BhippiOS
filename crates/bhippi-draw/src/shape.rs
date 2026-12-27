@@ -69,9 +69,8 @@ const FLAT: f32 = 0.01;
 /// when it is drawn at `scale`.
 pub fn flat(path: &Path, scale: f32) -> Path {
     let pieces = |bend: f32| ((bend * scale / FLAT).sqrt().ceil() as usize).clamp(1, 512);
-    let mix = |a: Point, b: Point, t: f32| {
-        Point::from_xy(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-    };
+    let mix =
+        |a: Point, b: Point, t: f32| Point::from_xy(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
     // How far the middle point stands off the line between the others.
     let off = |a: Point, b: Point, c: Point| (a.x - 2.0 * b.x + c.x).hypot(a.y - 2.0 * b.y + c.y);
     let (mut b, mut at, mut start) = (PathBuilder::new(), Point::zero(), Point::zero());
@@ -113,6 +112,22 @@ pub fn flat(path: &Path, scale: f32) -> Path {
         }
     }
     b.finish().unwrap_or_else(|| path.clone())
+}
+
+/// A path as rows of points, each with whether it comes back to its start.
+pub fn rows(path: &Path) -> Vec<(Vec<[f32; 2]>, bool)> {
+    let mut out: Vec<(Vec<[f32; 2]>, bool)> = Vec::new();
+    for s in flat(path, 1.0).segments() {
+        match s {
+            PathSegment::MoveTo(p) => out.push((vec![[p.x, p.y]], false)),
+            PathSegment::Close => out.iter_mut().last().into_iter().for_each(|r| r.1 = true),
+            PathSegment::LineTo(p) | PathSegment::QuadTo(_, p) | PathSegment::CubicTo(_, _, p) => {
+                out.iter_mut().last().into_iter().for_each(|r| r.0.push([p.x, p.y]));
+            }
+        }
+    }
+    out.retain(|r| r.0.len() > 1);
+    out
 }
 
 /// The band a line of this width covers, as a shape; round ends and corners.

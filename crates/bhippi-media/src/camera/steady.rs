@@ -36,7 +36,8 @@ fn gone(points: &Points, how: How) -> Option<(Vec<Pose>, Vec<usize>)> {
     let mut lost: Vec<usize> = Vec::new();
     for i in 1..points.count {
         let step = |key: usize| {
-            let pairs: Vec<(P, P)> = points.tracks.iter().filter_map(|t| Some((t.on(key)?, t.on(i)?))).collect();
+            let pairs: Vec<(P, P)> =
+                points.tracks.iter().filter_map(|t| Some((t.on(key)?, t.on(i)?))).collect();
             let found = agreed(&pairs, &vec![1.0; pairs.len()], how, near)?;
             Some((pairs.len(), found))
         };
@@ -44,8 +45,15 @@ fn gone(points: &Points, how: How) -> Option<(Vec<Pose>, Vec<usize>)> {
         let mut now = step(key).filter(good);
         if now.is_none() {
             // The frame before it that shares most with it.
-            let some = (0..i).rev().filter(|k| !lost.contains(k)).take(40).filter_map(|k| Some((k, step(k)?))).filter(|f| f.1.0 >= 8 && f.1.1.covers > 0.3);
-            if let Some((k, f)) = some.max_by(|a, b| (a.1.0 as f64 * a.1.1.covers).total_cmp(&(b.1.0 as f64 * b.1.1.covers))) {
+            let some = (0..i)
+                .rev()
+                .filter(|k| !lost.contains(k))
+                .take(40)
+                .filter_map(|k| Some((k, step(k)?)))
+                .filter(|f| f.1.0 >= 8 && f.1.1.covers > 0.3);
+            if let Some((k, f)) = some.max_by(|a, b| {
+                (a.1.0 as f64 * a.1.1.covers).total_cmp(&(b.1.0 as f64 * b.1.1.covers))
+            }) {
                 (key, now) = (k, Some(f));
             }
         }
@@ -77,8 +85,11 @@ fn gone(points: &Points, how: How) -> Option<(Vec<Pose>, Vec<usize>)> {
         }
         let end = (i..points.count).find(known).unwrap_or(points.count);
         let near_one = |a: usize, b: usize| -> Option<Pose> {
-            let pairs: Vec<(P, P)> = points.tracks.iter().filter_map(|t| Some((t.on(a)?, t.on(b)?))).collect();
-            let found = agreed(&pairs, &vec![1.0; pairs.len()], how, near).filter(|f| pairs.len() >= 8 && f.covers > 0.3).map(|f| f.pose);
+            let pairs: Vec<(P, P)> =
+                points.tracks.iter().filter_map(|t| Some((t.on(a)?, t.on(b)?))).collect();
+            let found = agreed(&pairs, &vec![1.0; pairs.len()], how, near)
+                .filter(|f| pairs.len() >= 8 && f.covers > 0.3)
+                .map(|f| f.pose);
             found.or_else(|| points.leaps[b].map(shifted))
         };
         let mut way = vec![out[i - 1]];
@@ -88,13 +99,24 @@ fn gone(points: &Points, how: How) -> Option<(Vec<Pose>, Vec<usize>)> {
         }
         let (a, whole) = (parts(&out[i - 1], mid), way.len() == end - i + 2);
         let b = if end < points.count { parts(&out[end], mid) } else { a };
-        let miss: [f64; 4] = if whole { let w = parts(&way[way.len() - 1], mid); std::array::from_fn(|k| b[k] - w[k]) } else { [f64::INFINITY; 4] };
-        let good = miss[0].hypot(miss[1]) < 0.08 * mid[0].max(mid[1]) || end == points.count && way.len() > end - i;
+        let miss: [f64; 4] = if whole {
+            let w = parts(&way[way.len() - 1], mid);
+            std::array::from_fn(|k| b[k] - w[k])
+        } else {
+            [f64::INFINITY; 4]
+        };
+        let good = miss[0].hypot(miss[1]) < 0.08 * mid[0].max(mid[1])
+            || end == points.count && way.len() > end - i;
         for k in i..end {
             let t = (k + 1 - i) as f64 / (end + 1 - i) as f64;
             out[k] = if good {
                 let w = parts(&way[k + 1 - i], mid);
-                put_together(std::array::from_fn(|n| w[n] + if end < points.count { t * miss[n] } else { 0.0 }), mid)
+                put_together(
+                    std::array::from_fn(|n| {
+                        w[n] + if end < points.count { t * miss[n] } else { 0.0 }
+                    }),
+                    mid,
+                )
             } else {
                 put_together(std::array::from_fn(|n| a[n] * (1.0 - t) + b[n] * t), mid)
             };
@@ -113,7 +135,11 @@ fn parts(p: &Pose, mid: P) -> [f64; 4] {
 
 fn put_together([x, y, turn, size]: [f64; 4], mid: P) -> Pose {
     let (s, c) = (turn.sin() * size.exp(), turn.cos() * size.exp());
-    Pose([[c, -s, mid[0] + x - c * mid[0] + s * mid[1]], [s, c, mid[1] + y - s * mid[0] - c * mid[1]], [0.0, 0.0, 1.0]])
+    Pose([
+        [c, -s, mid[0] + x - c * mid[0] + s * mid[1]],
+        [s, c, mid[1] + y - s * mid[0] - c * mid[1]],
+        [0.0, 0.0, 1.0],
+    ])
 }
 
 /// Evened by a bell curve; past the ends the way goes on as it went.
@@ -140,12 +166,92 @@ fn evened(v: &[f64], wide: f64) -> Vec<f64> {
         .collect()
 }
 
+/// How each frame lies against the first one when also the perspective is
+/// taken away that a turning camera gives the picture's rims; only where that
+/// brings the points clearly nearer to their places. `ways` is what is known
+/// without it.
+fn straightened(points: &Points, ways: &[Pose], lost: &[usize]) -> Vec<Pose> {
+    let near = (points.size[0].max(points.size[1]) as f64 / 640.0).max(1.0);
+    let back: Vec<Option<Pose>> = ways.iter().map(Pose::back).collect();
+    // Where each point belongs: the middle of all places it is seen at.
+    let home: Vec<Option<P>> = points
+        .tracks
+        .iter()
+        .map(|t| {
+            let all: Vec<P> = t
+                .seen()
+                .filter(|s| !lost.contains(&s.0))
+                .filter_map(|(i, p, _)| Some(back[i].as_ref()?.put(p)))
+                .collect();
+            (all.len() >= 5).then(|| {
+                std::array::from_fn(|k| {
+                    let mut v: Vec<f64> = all.iter().map(|p| p[k]).collect();
+                    let h = v.len() / 2;
+                    *v.select_nth_unstable_by(h, f64::total_cmp).1
+                })
+            })
+        })
+        .collect();
+    let mut out = ways.to_vec();
+    let mut home = home;
+    for _ in 0..3 {
+        let found = shared(points.count, |i| {
+            if lost.contains(&i) {
+                return None;
+            }
+            let pairs: Vec<(P, P)> = points
+                .tracks
+                .iter()
+                .zip(&home)
+                .filter_map(|(t, h)| Some(((*h)?, t.on(i)?)))
+                .collect();
+            if pairs.len() < 40 {
+                return None;
+            }
+            let flat = agreed(&pairs, &vec![1.0; pairs.len()], How::Flat, 1.5 * near)?;
+            let off = |m: &Pose| {
+                let mut v: Vec<f64> = pairs.iter().map(|(a, b)| far(m.put(*a), *b)).collect();
+                let k = v.len() / 2;
+                *v.select_nth_unstable_by(k, f64::total_cmp).1
+            };
+            (flat.covers > 0.45 && off(&flat.pose) < 0.8 * off(&ways[i])).then_some(flat.pose)
+        });
+        // Only when it holds for most frames: else the picture would jump
+        // from one way of seeing it to the other.
+        if found.iter().flatten().count() * 4 < 3 * (points.count - lost.len()) {
+            return ways.to_vec();
+        }
+        for (o, f) in out.iter_mut().zip(found) {
+            if let Some(f) = f {
+                *o = f;
+            }
+        }
+        let back: Vec<Option<Pose>> = out.iter().map(Pose::back).collect();
+        for (h, t) in home.iter_mut().zip(&points.tracks).filter(|(h, _)| h.is_some()) {
+            let all: Vec<P> = t
+                .seen()
+                .filter(|s| !lost.contains(&s.0))
+                .filter_map(|(i, p, _)| Some(back[i].as_ref()?.put(p)))
+                .collect();
+            *h = Some(std::array::from_fn(|k| {
+                all.iter().map(|p| p[k]).sum::<f64>() / all.len() as f64
+            }));
+        }
+    }
+    // The first frame stays as it is.
+    let Some(first) = out[0].back() else { return ways.to_vec() };
+    out.iter().map(|p| p.of(&first)).collect()
+}
+
 /// For each frame: where a pixel of the steadied picture lies in the old one.
-pub(super) fn steadied(points: &Points, smooth: Option<f64>) -> Option<(Vec<Pose>, f64, Vec<usize>)> {
+pub(super) fn steadied(
+    points: &Points,
+    smooth: Option<f64>,
+) -> Option<(Vec<Pose>, f64, Vec<usize>)> {
     let mid = points.size.map(|v| (v as f64 - 1.0) / 2.0);
     let (ways, lost) = gone(points, How::Size)?;
     let from: Vec<Pose> = match smooth {
-        None => ways,
+        None => straightened(points, &ways, &lost),
         Some(wide) => {
             let mut all: Vec<[f64; 4]> = ways.iter().map(|p| parts(p, mid)).collect();
             // Turns past half a circle go on counting.
@@ -153,18 +259,46 @@ pub(super) fn steadied(points: &Points, smooth: Option<f64>) -> Option<(Vec<Pose
                 let d = all[i][2] - all[i - 1][2];
                 all[i][2] -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
             }
-            let calm: Vec<Vec<f64>> = (0..4).map(|k| evened(&all.iter().map(|p| p[k]).collect::<Vec<_>>(), wide)).collect();
+            let calm: Vec<Vec<f64>> = (0..4)
+                .map(|k| evened(&all.iter().map(|p| p[k]).collect::<Vec<_>>(), wide))
+                .collect();
             all.iter()
                 .enumerate()
-                .map(|(i, p)| Some(put_together(*p, mid).of(&put_together(std::array::from_fn(|k| calm[k][i]), mid).back()?)))
+                .map(|(i, p)| {
+                    Some(
+                        put_together(*p, mid).of(&put_together(
+                            std::array::from_fn(|k| calm[k][i]),
+                            mid,
+                        )
+                        .back()?),
+                    )
+                })
                 .collect::<Option<Vec<_>>>()?
         }
     };
     // Enlarged so much that no edge comes into the picture.
     let [w, h] = points.size.map(|v| v as f64 - 1.0);
-    let rim: Vec<P> = (0..=8).flat_map(|k| { let t = f64::from(k) / 8.0; [[t * w, 0.0], [t * w, h], [0.0, t * h], [w, t * h]] }).collect();
-    let small = |size: f64| Pose([[1.0 / size, 0.0, mid[0] * (1.0 - 1.0 / size)], [0.0, 1.0 / size, mid[1] * (1.0 - 1.0 / size)], [0.0, 0.0, 1.0]]);
-    let fits = |size: f64| from.iter().all(|p| rim.iter().all(|r| { let q = p.of(&small(size)).put(*r); q[0] >= -0.5 && q[1] >= -0.5 && q[0] <= w + 0.5 && q[1] <= h + 0.5 }));
+    let rim: Vec<P> = (0..=8)
+        .flat_map(|k| {
+            let t = f64::from(k) / 8.0;
+            [[t * w, 0.0], [t * w, h], [0.0, t * h], [w, t * h]]
+        })
+        .collect();
+    let small = |size: f64| {
+        Pose([
+            [1.0 / size, 0.0, mid[0] * (1.0 - 1.0 / size)],
+            [0.0, 1.0 / size, mid[1] * (1.0 - 1.0 / size)],
+            [0.0, 0.0, 1.0],
+        ])
+    };
+    let fits = |size: f64| {
+        from.iter().all(|p| {
+            rim.iter().all(|r| {
+                let q = p.of(&small(size)).put(*r);
+                q[0] >= -0.5 && q[1] >= -0.5 && q[0] <= w + 0.5 && q[1] <= h + 0.5
+            })
+        })
+    };
     let (mut lo, mut hi) = (1.0, LARGEST);
     if fits(1.0) {
         hi = 1.0;
@@ -225,7 +359,13 @@ pub(super) fn run(a: &Args, place: &Place, shot: &Shot) -> Result<Answer, Proble
     let seconds = a.within("seconds", 0.1, 5.0, 0.7)?;
     let wide = seconds * f.fps.unwrap_or(24.0) / 2.0;
     let found = steadied(&shot.points, (!still).then_some(wide));
-    let (from, size, lost) = found.ok_or_else(|| Problem::new("not_found", "The movement of the picture could not be followed through all frames.", "Try a shorter part, or leave out what moves by itself (leave_out)."))?;
+    let (from, size, lost) = found.ok_or_else(|| {
+        Problem::new(
+            "not_found",
+            "The movement of the picture could not be followed through all frames.",
+            "Try a shorter part, or leave out what moves by itself (leave_out).",
+        )
+    })?;
     let mut out = Answer::default();
     let number = |i: usize| f.first + i;
     out.fact("frames", json!({ "from": f.first, "to": number(f.count - 1), "size": f.size }));
@@ -234,7 +374,10 @@ pub(super) fn run(a: &Args, place: &Place, shot: &Shot) -> Result<Answer, Proble
     }
     out.fact("trembles_px", json!({ "before": short(trembles(&shot.points, None), 3), "after": short(trembles(&shot.points, Some(&from)) / size, 3), "about": "how much the ground jerks from frame to frame" }));
     if !lost.is_empty() {
-        out.fact("nothing_to_follow_in", json!(lost.iter().map(|i| number(*i)).collect::<Vec<_>>()));
+        out.fact(
+            "nothing_to_follow_in",
+            json!(lost.iter().map(|i| number(*i)).collect::<Vec<_>>()),
+        );
     }
     if still {
         let [usual, most] = wanders(&shot.points, &from);
@@ -245,7 +388,10 @@ pub(super) fn run(a: &Args, place: &Place, shot: &Shot) -> Result<Answer, Proble
         out.fact("edges", "The camera moves so far that the edges of some frames would be empty even when enlarged by 35 %; there the edge of the picture goes on. Use steady=smooth, fewer seconds, or a shorter part.");
     }
     out.show("Before and after: one upright and one level line of pixels through all frames, side by side in time. Steady things make straight lines", slices(shot, &from)?);
-    out.show("How the middle of the picture goes, before (blue) and after (orange), in pixels", ways(shot, &from));
+    out.show(
+        "How the middle of the picture goes, before (blue) and after (orange), in pixels",
+        ways(shot, &from),
+    );
     if let Some(name) = a.text("out") {
         let mut film = Film::begin(place, name, a.flag("replace"), f, shot.video)?;
         for (i, from) in from.iter().enumerate() {
@@ -268,30 +414,39 @@ fn slices(shot: &Shot, from: &[Pose]) -> Result<Pic, Problem> {
         let p = f.get(i)?;
         let at = |q: P| -> [u8; 4] {
             let (k, s) = crate::planes::corners(w, h, q[0] as f32, q[1] as f32);
-            let c: [f32; 3] = std::array::from_fn(|c| (0..4).map(|n| f32::from(p.px[k[n]][c]) * s[n]).sum());
+            let c: [f32; 3] =
+                std::array::from_fn(|c| (0..4).map(|n| f32::from(p.px[k[n]][c]) * s[n]).sum());
             [c[0].round() as u8, c[1].round() as u8, c[2].round() as u8, 255]
         };
         // A part of the picture as tall as the slice, at its own size.
         let off = |all: usize| (all.saturating_sub(TALL) / 2) as f64;
         let up = |k: usize| [w as f64 * 0.5, off(h) + k as f64];
         let across = |k: usize| [off(w) + k as f64, h as f64 * 0.5];
-        let line = |g: &dyn Fn(usize) -> P, m: Option<&Pose>| (0..TALL).map(|k| at(m.map_or(g(k), |m| m.put(g(k))))).collect();
-        Ok([line(&up, None), line(&up, Some(&from[i])), line(&across, None), line(&across, Some(&from[i]))])
+        let line = |g: &dyn Fn(usize) -> P, m: Option<&Pose>| {
+            (0..TALL).map(|k| at(m.map_or(g(k), |m| m.put(g(k))))).collect()
+        };
+        Ok([
+            line(&up, None),
+            line(&up, Some(&from[i])),
+            line(&across, None),
+            line(&across, Some(&from[i])),
+        ])
     })
     .into_iter()
     .collect::<Result<Vec<_>, _>>()?;
-    let tiles: Vec<(String, Pic)> = ["before, upright line", "after", "before, level line", "after"]
-        .iter()
-        .enumerate()
-        .map(|(which, name)| {
-            let mut p = canvas::blank(long, TALL, canvas::GROUND);
-            for x in 0..long {
-                let i = x * f.count / long;
-                (0..TALL).for_each(|y| p.px[y * long + x] = read[i][which][y]);
-            }
-            (name.to_string(), p)
-        })
-        .collect();
+    let tiles: Vec<(String, Pic)> =
+        ["before, upright line", "after", "before, level line", "after"]
+            .iter()
+            .enumerate()
+            .map(|(which, name)| {
+                let mut p = canvas::blank(long, TALL, canvas::GROUND);
+                for x in 0..long {
+                    let i = x * f.count / long;
+                    (0..TALL).for_each(|y| p.px[y * long + x] = read[i][which][y]);
+                }
+                (name.to_string(), p)
+            })
+            .collect();
     Ok(canvas::sheet(&tiles, 2))
 }
 
@@ -302,15 +457,25 @@ fn ways(shot: &Shot, from: &[Pose]) -> Pic {
     let (wide, tall) = (440i32, 130i32);
     let mut out = canvas::blank(2 * (wide as usize + 70), tall as usize + 62, canvas::GROUND);
     for (k, name) in ["to the right", "downward"].iter().enumerate() {
-        let line = |p: &dyn Fn(usize) -> Option<Pose>| -> Vec<[f64; 2]> { (0..f.count).filter_map(|i| Some([(f.first + i) as f64, p(i)?.put(mid)[k] - mid[k]])).collect() };
+        let line = |p: &dyn Fn(usize) -> Option<Pose>| -> Vec<[f64; 2]> {
+            (0..f.count)
+                .filter_map(|i| Some([(f.first + i) as f64, p(i)?.put(mid)[k] - mid[k]]))
+                .collect()
+        };
         // Where a place of the first frame lies, before and after.
         let old = line(&|i| before.get(i).copied());
         let new = line(&|i| Some(from.get(i)?.back()?.of(before.get(i)?)));
         let shift = new.first().map_or(0.0, |p| p[1]);
         let new: Vec<[f64; 2]> = new.iter().map(|p| [p[0], p[1] - shift]).collect();
-        let (lo, hi) = old.iter().chain(&new).fold((-1.0f64, 1.0f64), |(a, b), p| (a.min(p[1]), b.max(p[1])));
-        let plot = Plot { at: [chart::BESIDE + k as i32 * (wide + 70), chart::ABOVE + 6, wide, tall], x: [f.first as f64, (f.first + f.count - 1) as f64], y: [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)], ratio: false };
-        plot.frame(&mut out, name, true, None);
+        let (lo, hi) =
+            old.iter().chain(&new).fold((-1.0f64, 1.0f64), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+        let plot = Plot {
+            at: [chart::BESIDE + k as i32 * (wide + 70), chart::ABOVE + 6, wide, tall],
+            x: [f.first as f64, (f.first + f.count - 1) as f64],
+            y: [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)],
+            kind: Default::default(),
+        };
+        plot.frame(&mut out, name, true);
         plot.line(&mut out, &old, 1.4, chart::BLUE);
         plot.line(&mut out, &new, 1.8, chart::ORANGE);
     }
@@ -338,10 +503,20 @@ mod tests {
         let tracks = (0..200)
             .map(|k| {
                 let p = [f64::from(k % 20) * 32.0, f64::from(k / 20) * 36.0];
-                Track { from: 0, at: ways.iter().map(|w| w.put(p)).collect(), off: vec![0.05; count] }
+                Track {
+                    from: 0,
+                    at: ways.iter().map(|w| w.put(p)).collect(),
+                    off: vec![0.05; count],
+                }
             })
             .collect();
-        let points = Points { count, size: [640, 360], tracks, leaps: vec![None; count], bridges: Vec::new() };
+        let points = Points {
+            count,
+            size: [640, 360],
+            tracks,
+            leaps: vec![None; count],
+            bridges: Vec::new(),
+        };
         let (still, _, _) = steadied(&points, None).unwrap();
         assert!(wanders(&points, &still)[1] < 0.02);
         let (calm, size, _) = steadied(&points, Some(6.0)).unwrap();

@@ -20,11 +20,20 @@ use crate::{Answer, Place, Problem, short};
 
 pub const TOOL: Tool = Tool {
     name: "picture_choose",
+    family: "pictures",
     about: "Checks which version is better: your own, or a proposed one such as pose_guide's frames. Lays each onto a reference (a pose, a source picture, frames of a film), measures outline, shape, colours and steadiness, shows them side by side and names the one to keep. Yours is kept when it is at least as good. Your eye has the last word.",
     params: &[
-        must("own", Kind::Texts, "Your versions, 1 to 5: each a picture, a folder of frames, or a pattern such as walk/*.png"),
+        must(
+            "own",
+            Kind::Texts,
+            "Your versions, 1 to 5: each a picture, a folder of frames, or a pattern such as walk/*.png",
+        ),
         may("ours", Kind::Text, "The proposed version, used when none of yours is as good"),
-        may("reference", Kind::Text, "What they should match: a picture, or a folder or video with frames"),
+        may(
+            "reference",
+            Kind::Text,
+            "What they should match: a picture, or a folder or video with frames",
+        ),
         may(
             "match",
             Kind::Word(&["shape", "all"]),
@@ -153,14 +162,20 @@ impl Lie {
         };
         let put = |scale: f64, by: P| Self {
             scale,
-            shift: add([middle[1][0] - middle[0][0] * scale, middle[1][1] - middle[0][1] * scale], by),
+            shift: add(
+                [middle[1][0] - middle[0][0] * scale, middle[1][1] - middle[0][1] * scale],
+                by,
+            ),
         };
         let long = SIDE;
         let mut best = (put(fit, [0.0; 2]), f64::MIN, (fit, [0.0f64; 2]));
         for k in -3i32..=3 {
             for y in -5i32..=5 {
                 for x in -5i32..=5 {
-                    let (s, by) = (fit * 1.06f64.powi(k), [f64::from(x), f64::from(y)].map(|v| v * long * 0.018));
+                    let (s, by) = (
+                        fit * 1.06f64.powi(k),
+                        [f64::from(x), f64::from(y)].map(|v| v * long * 0.018),
+                    );
                     let l = put(s, by);
                     // As it is, unless another place is clearly better.
                     let own = f64::from(k.abs()) * 0.006 + f64::from(x.abs() + y.abs()) * 0.002;
@@ -177,7 +192,14 @@ impl Lie {
         let mut now = good(&best.0, near);
         while step > 0.1 {
             let mut moved = false;
-            for (dx, dy, ds) in [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, -1.0)] {
+            for (dx, dy, ds) in [
+                (1.0, 0.0, 0.0),
+                (-1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, -1.0, 0.0),
+                (0.0, 0.0, 1.0),
+                (0.0, 0.0, -1.0),
+            ] {
                 let t = (s * (1.0 + ds * step * 2.0 / long), add(by, [dx * step, dy * step]));
                 let g = good(&put(t.0, t.1), near);
                 if g > now + 1e-6 {
@@ -247,7 +269,8 @@ fn measured(r: &Reference, v: &Row) -> (Lie, Vec<Found>) {
     let middle = [[a.w as f64 / 2.0, a.h as f64 / 2.0], [b.w as f64 / 2.0, b.h as f64 / 2.0]];
     // One place for the whole row: a frame that is off stays off.
     let few: Vec<usize> = if n <= 3 { (0..n).collect() } else { vec![0, n / 3, n * 2 / 3] };
-    let pairs: Vec<(&Outline, &Near)> = few.iter().map(|i| pair(*i)).map(|(x, y)| (&r.outlines[x], &near[y])).collect();
+    let pairs: Vec<(&Outline, &Near)> =
+        few.iter().map(|i| pair(*i)).map(|(x, y)| (&r.outlines[x], &near[y])).collect();
     let lie = Lie::best(&pairs, fit, middle);
     let found = (0..n)
         .map(|i| {
@@ -271,7 +294,8 @@ fn measured(r: &Reference, v: &Row) -> (Lie, Vec<Found>) {
                 (q[0] >= 0.0 && q[1] >= 0.0 && q[0] < b.w as f64 && q[1] < b.h as f64)
                     .then(|| q[1] as usize * b.w + q[0] as usize)
             };
-            let each = (0..a.px.len()).map(|i| back([(i % a.w) as f64 + 0.5, (i / a.w) as f64 + 0.5]));
+            let each =
+                (0..a.px.len()).map(|i| back([(i % a.w) as f64 + 0.5, (i / a.w) as f64 + 0.5]));
             let body = r.bodies[x].as_ref().zip(silhouette(b)).map(|(on, other)| {
                 let (mut both, mut any) = (0usize, 0usize);
                 for (i, j) in each.clone().enumerate() {
@@ -281,8 +305,11 @@ fn measured(r: &Reference, v: &Row) -> (Lie, Vec<Found>) {
                 }
                 both as f64 / any.max(1) as f64
             });
-            let laid = Pic { w: a.w, h: a.h, px: each.map(|j| j.map_or([0; 4], |j| b.px[j])).collect() };
-            let colours = apart(a, &laid).v.iter().map(|v| f64::from(*v)).sum::<f64>() / a.px.len() as f64 / 2.55;
+            let laid =
+                Pic { w: a.w, h: a.h, px: each.map(|j| j.map_or([0; 4], |j| b.px[j])).collect() };
+            let colours = apart(a, &laid).v.iter().map(|v| f64::from(*v)).sum::<f64>()
+                / a.px.len() as f64
+                / 2.55;
             Found { line, chance, body, colours }
         })
         .collect();
@@ -306,7 +333,11 @@ fn marked(p: &Pic, tile: &mut Pic, o: &Outline, lie: &Lie) {
 fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let own = a.texts("own");
     if own.is_empty() || own.len() > 5 {
-        return Err(a.wrong("own", "It takes 1 to 5 versions.", "Give each as a picture or a folder of frames."));
+        return Err(a.wrong(
+            "own",
+            "It takes 1 to 5 versions.",
+            "Give each as a picture or a folder of frames.",
+        ));
     }
     let colours = a.text("match") == Some("all");
     let want = Want { from: None, to: None, most: MOST, moments: MOST / 2, long: SHOWN };
@@ -317,15 +348,21 @@ fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
             let row = read(name)?;
             let tiny: Vec<Pic> = row.frames.iter().map(|f| small(&f.1, SIDE)).collect();
             let bodies: Vec<Option<Vec<bool>>> = tiny.iter().map(silhouette).collect();
-            let outlines: Vec<Outline> = tiny.iter().zip(&bodies).map(|(p, b)| outline(p, b.as_ref())).collect();
+            let outlines: Vec<Outline> =
+                tiny.iter().zip(&bodies).map(|(p, b)| outline(p, b.as_ref())).collect();
             if outlines.iter().any(|o| o.len() < 12) {
-                return Err(a.wrong("reference", format!("{name} has no clear edges."), "Give a picture that shows the thing clearly."));
+                return Err(a.wrong(
+                    "reference",
+                    format!("{name} has no clear edges."),
+                    "Give a picture that shows the thing clearly.",
+                ));
             }
             let moves = Moves::of(&tiny, row.fps.is_some());
             Some(Reference { row, outlines, bodies, tiny, moves })
         }
     };
-    let names: Vec<(&str, bool)> = own.iter().map(|n| (*n, false)).chain(a.text("ours").map(|n| (n, true))).collect();
+    let names: Vec<(&str, bool)> =
+        own.iter().map(|n| (*n, false)).chain(a.text("ours").map(|n| (n, true))).collect();
     let mut versions = Vec::new();
     for (name, ours) in names {
         let row = read(name)?;
@@ -347,12 +384,16 @@ fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
             Some(r) => measured(r, &row),
             None => (Lie { shift: [0.0; 2], scale: 1.0 }, Vec::new()),
         };
-        let mut v = Version { name: name.into(), ours, row, lie, found, moves, jumps, points: None };
+        let mut v =
+            Version { name: name.into(), ours, row, lie, found, moves, jumps, points: None };
         if let Some(r) = &reference {
             let mut points = mean(v.found.iter().map(|f| f.points(colours)));
             points -= (v.jumps.len() as f64 * 2.0).min(20.0);
             // A loop that no longer closes.
-            if r.moves.seam > 0.0 && r.moves.seam < 1.6 && v.moves.seam > r.moves.seam.max(0.8) * 2.0 {
+            if r.moves.seam > 0.0
+                && r.moves.seam < 1.6
+                && v.moves.seam > r.moves.seam.max(0.8) * 2.0
+            {
                 points -= 5.0;
             }
             v.points = Some(points.max(0.0));
@@ -370,7 +411,10 @@ fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
     if reference.is_some() {
         let said = |v: &Version| {
             let n = v.points.unwrap_or(0.0);
-            format!("{} has {n:.0} of 100 points", if v.ours { "the proposed one" } else { &v.name })
+            format!(
+                "{} has {n:.0} of 100 points",
+                if v.ours { "the proposed one" } else { &v.name }
+            )
         };
         // The proposed one may be the reference itself: it always matches, so
         // yours only has to be close.
@@ -379,12 +423,22 @@ fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
             (Some(m), Some(t)) if itself => {
                 let close = score(&m) >= 85.0;
                 let more = "The proposed one is the reference itself and always matches; a third picture, such as a frame of a film, would judge both";
-                (if close { m } else { t }, format!("{}, which is {}. {more}.", said(m), if close { "close" } else { "not close enough" }))
+                (
+                    if close { m } else { t },
+                    format!(
+                        "{}, which is {}. {more}.",
+                        said(m),
+                        if close { "close" } else { "not close enough" }
+                    ),
+                )
             }
             (Some(m), Some(t)) if score(&m) + CLOSE >= score(&t) => {
                 (m, format!("Yours is at least as good: {}, {}.", said(m), said(t)))
             }
-            (Some(m), Some(t)) => (t, format!("The proposed one is closer to the reference: {}, {}.", said(t), said(m))),
+            (Some(m), Some(t)) => (
+                t,
+                format!("The proposed one is closer to the reference: {}, {}.", said(t), said(m)),
+            ),
             (Some(m), None) => {
                 let low = if score(&m) < 60.0 {
                     " That is not close; a proposed one from pose_guide, picture_trace or draw_run may be."
@@ -402,7 +456,9 @@ fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
     } else {
         out.fact("keep", "Decide by eye: without a reference there is nothing to measure against. A reference can be the source picture, a frame of a film, or a frame of pose_guide.");
     }
-    let k = |v: &Version| v.row.size[0].max(v.row.size[1]) as f64 / SIDE.min(v.row.size[0].max(v.row.size[1]) as f64);
+    let k = |v: &Version| {
+        v.row.size[0].max(v.row.size[1]) as f64 / SIDE.min(v.row.size[0].max(v.row.size[1]) as f64)
+    };
     let facts = |v: &Version| {
         let mut f = json!({ "name": v.name });
         if let Some(p) = v.points {
@@ -410,7 +466,8 @@ fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
             f["outline_met_percent"] = short(mean(v.found.iter().map(|f| f.line)) * 100.0, 1);
             f["met_by_chance_percent"] = short(mean(v.found.iter().map(|f| f.chance)) * 100.0, 1);
             if v.found.iter().all(|f| f.body.is_some()) {
-                f["shape_in_common_percent"] = short(mean(v.found.iter().filter_map(|f| f.body)) * 100.0, 1);
+                f["shape_in_common_percent"] =
+                    short(mean(v.found.iter().filter_map(|f| f.body)) * 100.0, 1);
             }
             f["colours_off_percent"] = short(mean(v.found.iter().map(|f| f.colours)), 1);
             if let Some(r) = &reference {
@@ -418,20 +475,32 @@ fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
                 let (a, b) = (&r.tiny[0], small(&v.row.frames[0].1, SIDE));
                 let fit = (b.w as f64 / a.w as f64).min(b.h as f64 / a.h as f64);
                 let at = v.lie.of([a.w as f64 / 2.0, a.h as f64 / 2.0]);
-                f["moved_px"] = json!([short((at[0] - b.w as f64 / 2.0) * k(v), 1), short((at[1] - b.h as f64 / 2.0) * k(v), 1)]);
+                f["moved_px"] = json!([
+                    short((at[0] - b.w as f64 / 2.0) * k(v), 1),
+                    short((at[1] - b.h as f64 / 2.0) * k(v), 1)
+                ]);
                 f["size_times"] = short(v.lie.scale / fit, 3);
             }
         }
         if v.row.frames.len() > 1 {
             f["frames"] = json!(v.row.all);
             let mut worst: Vec<usize> = (0..v.found.len()).collect();
-            worst.sort_by(|a, b| v.found[*a].points(colours).total_cmp(&v.found[*b].points(colours)));
+            worst.sort_by(|a, b| {
+                v.found[*a].points(colours).total_cmp(&v.found[*b].points(colours))
+            });
             let n = v.found.len();
             if n > 0 {
-                let named = |i: &usize| json!([v.row.number(same(*i, n, v.row.frames.len())), short(v.found[*i].points(colours), 0)]);
-                f["worst_frames_and_points"] = worst.iter().take(3).map(named).collect::<Vec<Value>>().into();
+                let named = |i: &usize| {
+                    json!([
+                        v.row.number(same(*i, n, v.row.frames.len())),
+                        short(v.found[*i].points(colours), 0)
+                    ])
+                };
+                f["worst_frames_and_points"] =
+                    worst.iter().take(3).map(named).collect::<Vec<Value>>().into();
             }
-            f["jumps_at_frames"] = json!(v.jumps.iter().map(|i| v.row.number(i + 1)).collect::<Vec<_>>());
+            f["jumps_at_frames"] =
+                json!(v.jumps.iter().map(|i| v.row.number(i + 1)).collect::<Vec<_>>());
             f["last_to_first_times_usual"] = short(v.moves.seam, 2);
         }
         f
@@ -455,7 +524,12 @@ fn choose(a: &Args, place: &Place) -> Result<Answer, Problem> {
 }
 
 fn sheet(reference: Option<&Reference>, versions: &[Version], kept: Option<&str>) -> Pic {
-    let rows = versions.iter().map(|v| v.row.frames.len()).chain(reference.map(|r| r.tiny.len())).max().unwrap_or(1);
+    let rows = versions
+        .iter()
+        .map(|v| v.row.frames.len())
+        .chain(reference.map(|r| r.tiny.len()))
+        .max()
+        .unwrap_or(1);
     let all = versions.len() + usize::from(reference.is_some());
     let named = |v: &Version, more: &str| {
         let own = if v.ours { "ours" } else { "own" };
@@ -470,8 +544,11 @@ fn sheet(reference: Option<&Reference>, versions: &[Version], kept: Option<&str>
     let shape = &versions[0].row.frames[0].1;
     // Moving rows: one line for each version, frames across. Pictures: one
     // column for each, below it with the outline.
-    let (columns, lines) = if rows > 1 { (rows.min(6), all) } else { (all, if reference.is_some() { 2 } else { 1 }) };
-    let z = ((1480.0 / columns as f64 - 12.0) / shape.w as f64).min((1180.0 / lines as f64 - 36.0) / shape.h as f64).min(1.6);
+    let (columns, lines) =
+        if rows > 1 { (rows.min(6), all) } else { (all, if reference.is_some() { 2 } else { 1 }) };
+    let z = ((1480.0 / columns as f64 - 12.0) / shape.w as f64)
+        .min((1180.0 / lines as f64 - 36.0) / shape.h as f64)
+        .min(1.6);
     let (w, h) = (shape.w as f64 * z, shape.h as f64 * z);
     let tile = |p: &Pic| {
         let z = (w / p.w as f64).min(h / p.h as f64);
@@ -483,7 +560,9 @@ fn sheet(reference: Option<&Reference>, versions: &[Version], kept: Option<&str>
     let mut tiles: Vec<(String, Pic)> = Vec::new();
     if rows > 1 {
         let n = versions.iter().map(|v| v.found.len().max(v.row.frames.len())).max().unwrap_or(1);
-        let picks: Vec<usize> = (0..columns).map(|c| if columns == 1 { 0 } else { c * (n - 1) / (columns - 1) }).collect();
+        let picks: Vec<usize> = (0..columns)
+            .map(|c| if columns == 1 { 0 } else { c * (n - 1) / (columns - 1) })
+            .collect();
         if let Some(r) = reference {
             for i in &picks {
                 let j = same(*i, n, r.row.frames.len());

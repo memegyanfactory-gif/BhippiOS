@@ -74,7 +74,11 @@ pub fn from_line(at: P, p: &[P], closed: bool) -> (f64, P) {
     pieces(p, closed)
         .map(|(a, b)| {
             let d = sub(b, a);
-            let t = if dot(d, d) > 0.0 { (dot(sub(at, a), d) / dot(d, d)).clamp(0.0, 1.0) } else { 0.0 };
+            let t = if dot(d, d) > 0.0 {
+                (dot(sub(at, a), d) / dot(d, d)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             let q = add(a, mul(d, t));
             (far(at, q), q)
         })
@@ -152,7 +156,8 @@ pub fn circle(points: &[P]) -> Option<(P, f64)> {
         let mut off: Vec<f64> = left.iter().map(|p| (far(*p, c) - r).abs()).collect();
         off.sort_by(f64::total_cmp);
         let most = (off[off.len() / 2] * 3.7).max(0.3);
-        let kept: Vec<P> = left.iter().copied().filter(|p| (far(*p, c) - r).abs() <= most).collect();
+        let kept: Vec<P> =
+            left.iter().copied().filter(|p| (far(*p, c) - r).abs() <= most).collect();
         if kept.len() == left.len() || kept.len() * 2 < points.len() {
             break;
         }
@@ -215,9 +220,8 @@ pub fn corners(p: &[P], closed: bool, reach: f64) -> Vec<usize> {
             if closed && d.abs() > all / 2.0 { d - all * d.signum() } else { d }
         };
         let like = found.iter().filter(|(u, j)| *u > t * 0.9 && apart(*j, i) < reach);
-        let (lo, hi) = like.fold((0.0f64, 0.0f64), |(lo, hi), (_, j)| {
-            (lo.min(ahead(*j)), hi.max(ahead(*j)))
-        });
+        let (lo, hi) =
+            like.fold((0.0f64, 0.0f64), |(lo, hi), (_, j)| (lo.min(ahead(*j)), hi.max(ahead(*j))));
         let middle = (lo + hi) / 2.0;
         let near = |j: &usize| (ahead(*j) - middle).abs();
         out.push((0..n).min_by(|a, b| near(a).total_cmp(&near(b))).unwrap_or(i));
@@ -270,7 +274,7 @@ pub fn calmed(p: &[P], closed: bool, k: usize) -> Vec<P> {
 }
 
 /// The straight line through points: a place on it and its way.
-fn straightest(p: &[P]) -> (P, P) {
+pub fn straightest(p: &[P]) -> (P, P) {
     let n = p.len().max(1) as f64;
     let m = mul(p.iter().fold([0.0; 2], |a, b| add(a, *b)), 1.0 / n);
     let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
@@ -309,9 +313,8 @@ pub fn sharpened(p: &[P], closed: bool, step: f64, fits: impl Fn(P, P) -> bool) 
             let all: Vec<P> = (a..=b).map(|i| p[i % n]).collect();
             let (first, last) = (all[0], all[all.len() - 1]);
             let (from, to) = (closed || r > 0, closed || r + 1 < ends.len());
-            let clear = |q: &&P| {
-                (!from || far(**q, first) > SOFT) && (!to || far(**q, last) > SOFT)
-            };
+            let clear =
+                |q: &&P| (!from || far(**q, first) > SOFT) && (!to || far(**q, last) > SOFT);
             let left: Vec<P> = all.iter().filter(clear).copied().collect();
             // A side too short for that is kept as it was found.
             if left.len() < 4 { Vec::new() } else { calmed(&left, false, wide) }
@@ -617,8 +620,14 @@ mod tests {
         }
         // A box as a soft picture shows it: its corners cut off.
         let soft = [
-            [12.5, 10.0], [87.5, 10.0], [90.0, 12.5], [90.0, 47.5], [87.5, 50.0], [12.5, 50.0],
-            [10.0, 47.5], [10.0, 12.5],
+            [12.5, 10.0],
+            [87.5, 10.0],
+            [90.0, 12.5],
+            [90.0, 47.5],
+            [87.5, 50.0],
+            [12.5, 50.0],
+            [10.0, 47.5],
+            [10.0, 12.5],
         ];
         let line = sharpened(&stepped(&soft, true, 1.5), true, 1.5, |_, _| true);
         for c in [[10.0, 10.0], [90.0, 10.0], [90.0, 50.0], [10.0, 50.0]] {

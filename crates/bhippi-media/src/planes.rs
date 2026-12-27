@@ -12,11 +12,18 @@ pub fn shared<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     use std::sync::OnceLock;
     static CREW: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     let crew = CREW.get_or_init(|| {
-        let hands = std::thread::available_parallelism().map_or(1, |p| p.get().div_ceil(2)).clamp(1, HANDS);
-        rayon::ThreadPoolBuilder::new().num_threads(hands).thread_name(|i| format!("media-{i}")).build().ok()
+        let hands =
+            std::thread::available_parallelism().map_or(1, |p| p.get().div_ceil(2)).clamp(1, HANDS);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(hands)
+            .thread_name(|i| format!("media-{i}"))
+            .build()
+            .ok()
     });
     match crew {
-        Some(crew) if n > 1 => crew.install(|| (0..n).into_par_iter().with_max_len(1).map(&work).collect()),
+        Some(crew) if n > 1 => {
+            crew.install(|| (0..n).into_par_iter().with_max_len(1).map(&work).collect())
+        }
         _ => (0..n).map(work).collect(),
     }
 }
@@ -35,7 +42,11 @@ impl Planes {
     }
 
     pub fn of(p: &Pic) -> Self {
-        Self { w: p.w, h: p.h, c: std::array::from_fn(|k| p.px.iter().map(|c| f32::from(c[k])).collect()) }
+        Self {
+            w: p.w,
+            h: p.h,
+            c: std::array::from_fn(|k| p.px.iter().map(|c| f32::from(c[k])).collect()),
+        }
     }
 
     pub fn px(&self, i: usize) -> [f32; 3] {
@@ -46,7 +57,14 @@ impl Planes {
         (0..3).for_each(|k| self.c[k][i] = v[k]);
     }
 
-    /// `k` times smaller, each pixel the mean of `k` × `k`.
+    /// The same at a larger size, its last column and row carried on.
+    pub fn carried_on(&self, w: usize, h: usize) -> Self {
+        let from = |i: usize| (i / w).min(self.h - 1) * self.w + (i % w).min(self.w - 1);
+        Self { w, h, c: std::array::from_fn(|n| (0..w * h).map(|i| self.c[n][from(i)]).collect()) }
+    }
+
+    /// `k` times smaller, each pixel the mean of `k` × `k`; what is left over
+    /// at the right and at the bottom is left out.
     pub fn smaller(&self, k: usize) -> Self {
         let [w, h] = [self.w, self.h].map(|v| (v / k).max(1));
         let one = |c: &Vec<f32>| {
@@ -54,7 +72,9 @@ impl Planes {
             for (y, row) in out.chunks_mut(w).enumerate() {
                 for from in c.chunks(self.w).skip(y * k).take(k) {
                     for (x, o) in row.iter_mut().enumerate() {
-                        *o += from[(x * k).min(self.w - 1)..((x + 1) * k).min(self.w)].iter().sum::<f32>();
+                        *o += from[(x * k).min(self.w - 1)..((x + 1) * k).min(self.w)]
+                            .iter()
+                            .sum::<f32>();
                     }
                 }
                 row.iter_mut().for_each(|o| *o /= (k * k) as f32);
@@ -82,7 +102,8 @@ impl Planes {
             }
             let line = |y: i64| &rows[y.clamp(0, h as i64 - 1) as usize * w..][..w];
             let mut sum = vec![0f32; w];
-            (-(r as i64)..=r as i64).for_each(|y| sum.iter_mut().zip(line(y)).for_each(|(s, v)| *s += v));
+            (-(r as i64)..=r as i64)
+                .for_each(|y| sum.iter_mut().zip(line(y)).for_each(|(s, v)| *s += v));
             let mut out = vec![0f32; w * h];
             for (y, (o, v)) in (0i64..).zip(out.chunks_exact_mut(w).zip(c.chunks_exact(w))) {
                 o.iter_mut().zip(v).zip(&sum).for_each(|((o, v), s)| *o = v - s / (n * n) + 128.0);
@@ -136,8 +157,10 @@ pub fn along<const N: usize>(v: &mut [Vec<f32>; N], guide: &Planes, far: f32, ti
     };
     const ROUNDS: i32 = 3;
     // To the next in the row, and to the one under it.
-    let across: Vec<f32> = (0..w * h).map(|i| if i % w + 1 < w { step(i, i + 1) } else { 0.0 }).collect();
-    let down: Vec<f32> = (0..w * h).map(|i| if i + w < w * h { step(i, i + w) } else { 0.0 }).collect();
+    let across: Vec<f32> =
+        (0..w * h).map(|i| if i % w + 1 < w { step(i, i + 1) } else { 0.0 }).collect();
+    let down: Vec<f32> =
+        (0..w * h).map(|i| if i + w < w * h { step(i, i + w) } else { 0.0 }).collect();
     let mut c = vec![0f32; w * h];
     for t in 1..=ROUNDS {
         let l = 1.5 * 4f32.powi(ROUNDS - t) / (4f32.powi(ROUNDS) - 1.0) * far;
@@ -303,6 +326,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_picture_of_any_size_is_made_smaller() {
+        let mut p = Planes::new(7, 5);
+        (0..35).for_each(|i| p.put(i, [(i % 7) as f32, (i / 7) as f32, 1.0]));
+        let q = p.carried_on(9, 6).smaller(3);
+        assert_eq!((q.w, q.h, q.c[2][5]), (3, 2, 1.0));
+        assert!(
+            (q.c[0][0] - 1.0).abs() < 1e-5
+                && (q.c[0][2] - 6.0).abs() < 1e-5
+                && (q.c[1][3] - 11.0 / 3.0).abs() < 1e-5,
+            "{q:?}"
+        );
+    }
+
+    #[test]
     fn distances_are_exact() {
         let (w, h) = (37, 23);
         let on = |i: usize| i == 5 * w + 7 || i == 20 * w + 30 || i == 20 * w + 31;
@@ -330,17 +367,29 @@ mod tests {
         along(&mut v, &guide, 4000.0, 6.0);
         for i in 0..w * h {
             let told = v[0][i] / v[1][i];
-            assert!((told - if i % w < 25 { 1.0 } else { -1.0 }).abs() < 0.05, "{} {}: {told}", i % w, i / w);
+            assert!(
+                (told - if i % w < 25 { 1.0 } else { -1.0 }).abs() < 0.05,
+                "{} {}: {told}",
+                i % w,
+                i / w
+            );
         }
     }
 
     #[test]
     fn known_values_stay_and_go_on_between() {
         let (w, h) = (33, 20);
-        let mut v: Vec<([f32; 1], f32)> = (0..w * h).map(|i| ([(i % w) as f32], if i % w % 8 == 0 { 1.0 } else { 0.0 })).collect();
+        let mut v: Vec<([f32; 1], f32)> = (0..w * h)
+            .map(|i| ([(i % w) as f32], if i % w % 8 == 0 { 1.0 } else { 0.0 }))
+            .collect();
         spread(&mut v, w, h);
         for (i, (v, _)) in v.iter().enumerate() {
-            assert!((v[0] - (i % w) as f32).abs() < if i % w % 8 == 0 { 1e-6 } else { 3.6 }, "{} {}", i % w, v[0]);
+            assert!(
+                (v[0] - (i % w) as f32).abs() < if i % w % 8 == 0 { 1e-6 } else { 3.6 },
+                "{} {}",
+                i % w,
+                v[0]
+            );
         }
         let flat = mean_near(&vec![2.0; w * h], w, h, 4);
         assert!(flat.iter().all(|v| (v - 2.0).abs() < 1e-5));

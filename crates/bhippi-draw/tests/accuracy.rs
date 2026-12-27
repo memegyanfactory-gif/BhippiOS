@@ -26,17 +26,14 @@ fn uneven(p: &Pic) -> [usize; 3] {
         }
         n
     };
-    [
-        differ(&|x, y| [p.w - 1 - x, y]),
-        differ(&|x, y| [x, p.h - 1 - y]),
-        differ(&|x, y| [y, x]),
-    ]
+    [differ(&|x, y| [p.w - 1 - x, y]), differ(&|x, y| [x, p.h - 1 - y]), differ(&|x, y| [y, x])]
 }
 
 /// Pixels on the wrong side of a circle (or between two).
 fn wrong(p: &Pic, c: f64, r: [f64; 2]) -> usize {
     let cell = |i: usize| {
-        let d = (((i % p.w) as f64 + 0.5 - c).powi(2) + ((i / p.w) as f64 + 0.5 - c).powi(2)).sqrt();
+        let d =
+            (((i % p.w) as f64 + 0.5 - c).powi(2) + ((i / p.w) as f64 + 0.5 - c).powi(2)).sqrt();
         d <= r[0] + 1e-9 && d > r[1] - 1e-9
     };
     (0..p.px.len()).filter(|i| (p.px[*i][3] > 0) != cell(*i)).count()
@@ -179,8 +176,9 @@ fn arcs_run_clockwise_between_their_angles() {
     assert!(far(at, [middle; 2]) < 0.05, "{at:?}");
     assert!((area - std::f64::consts::PI * 225.0).abs() < 2.0, "{area}");
     // From above over the right to below: the end is the smaller number.
-    let half = doc("canvas size=[80, 80]\narc center=[40, 40] radius=30 start=270 end=90 stroke=#f00")
-        .frame(0, 1.0);
+    let half =
+        doc("canvas size=[80, 80]\narc center=[40, 40] radius=30 start=270 end=90 stroke=#f00")
+            .frame(0, 1.0);
     let b = half.bounds().unwrap();
     assert!(b[0] >= 39 && b[0] + b[2] >= 69 && b[1] <= 10 && b[1] + b[3] >= 70, "{b:?}");
     // The arc of SVG draws the same circle: two halves, written short.
@@ -207,8 +205,7 @@ fn stars_and_even_shapes_have_their_points_on_the_circle() {
         let b = p.bounds().unwrap();
         (b, mass(&p, drawn))
     };
-    let (b, (at, _)) =
-        far_out("star center=[100, 100] radius=80 points=5 inner=32 color=#f00");
+    let (b, (at, _)) = far_out("star center=[100, 100] radius=80 points=5 inner=32 color=#f00");
     assert!(b[1] == 20 && far(at, [100.0, 100.0]) < 0.1, "{b:?} {at:?}");
     let (b, (_, area)) = far_out("star center=[100, 100] radius=80 points=6 turn=0 color=#f00");
     assert!((b[0], b[2]) == (20, 160), "{b:?}");
@@ -333,9 +330,9 @@ fn a_hand_reaches_the_point_it_is_given() {
             let elbow = d.placed(f)[0].joint.map(f64::from);
             // The side of the line from shoulder to hand the elbow lies on.
             let on = |t: f64| [150.0 + (to[0] - 150.0) * t, 150.0 + (to[1] - 150.0) * t];
-            let near = (0..=100).map(|i| on(f64::from(i) / 100.0)).min_by(|a, b| {
-                far(*a, elbow).total_cmp(&far(*b, elbow))
-            });
+            let near = (0..=100)
+                .map(|i| on(f64::from(i) / 100.0))
+                .min_by(|a, b| far(*a, elbow).total_cmp(&far(*b, elbow)));
             let [x, y] = near.unwrap();
             assert!(
                 match side {
@@ -372,8 +369,8 @@ fn frames_between_two_poses_run_smoothly() {
     // The other leg, half a walk later, is the same half a cycle on.
     d.run("part layer=forearm joint=[150, 195] cycle=true").unwrap();
     d.run("poses layer=forearm turns=[-30, 0, 30, 0] from=12").unwrap();
-    for f in 0..24 {
-        let (a, b) = (d.placed((f + 12) % 24)[0].turn, turns[f]);
+    for (f, b) in turns.iter().enumerate() {
+        let a = d.placed((f + 12) % 24)[0].turn;
         assert!((a - b).abs() < 1e-3, "{f}: {a} {b}");
     }
     // One pose changed later keeps what it does not name.
@@ -399,9 +396,8 @@ fn a_part_has_one_drawing_and_keeps_its_place_in_the_body() {
     d.run("part layer=body joint=[150, 220]").unwrap();
     d.run("part layer=upper joint=[150, 150] on=body").unwrap();
     d.run("layer_set layer=upper name=arm").unwrap();
-    let on = |d: &DrawDoc, n: &str| {
-        d.placed(0).into_iter().find(|p| p.name == n).and_then(|p| p.on)
-    };
+    let on =
+        |d: &DrawDoc, n: &str| d.placed(0).into_iter().find(|p| p.name == n).and_then(|p| p.on);
     assert_eq!(on(&d, "forearm").as_deref(), Some("arm"));
     d.run("layer_remove layer=arm").unwrap();
     assert_eq!(on(&d, "forearm").as_deref(), Some("body"));
@@ -437,8 +433,11 @@ fn a_joint_beside_its_drawing_is_reported() {
     let mut d = fine.clone();
     d.run("part layer=forearm joint=[90, 195] on=upper").unwrap();
     let (facts, problems) = sheet::facts(&d);
-    assert!(problems.iter().any(|p| p.starts_with("loose_joint: the joint of `forearm`")
-        && p.contains("55 pixels beside its own drawing")), "{problems:?}");
+    assert!(
+        problems.iter().any(|p| p.starts_with("loose_joint: the joint of `forearm`")
+            && p.contains("55 pixels beside its own drawing")),
+        "{problems:?}"
+    );
     assert_eq!(facts["parts"]["standing"][0]["on"], "upper");
     let svg = {
         let mut d = doc(&arm("vector"));

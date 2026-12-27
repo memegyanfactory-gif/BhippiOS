@@ -57,13 +57,16 @@ impl Pose {
     }
 
     pub fn of(&self, o: &Self) -> Self {
-        Self(std::array::from_fn(|r| std::array::from_fn(|c| (0..3).map(|k| self.0[r][k] * o.0[k][c]).sum())))
+        Self(std::array::from_fn(|r| {
+            std::array::from_fn(|c| (0..3).map(|k| self.0[r][k] * o.0[k][c]).sum())
+        }))
     }
 
     pub fn back(&self) -> Option<Self> {
         let m = &self.0;
         let part = |a: usize, b: usize, c: usize, d: usize| m[a][c] * m[b][d] - m[a][d] * m[b][c];
-        let det = m[0][0] * part(1, 2, 1, 2) - m[0][1] * part(1, 2, 0, 2) + m[0][2] * part(1, 2, 0, 1);
+        let det =
+            m[0][0] * part(1, 2, 1, 2) - m[0][1] * part(1, 2, 0, 2) + m[0][2] * part(1, 2, 0, 1);
         if det.abs() < 1e-15 {
             return None;
         }
@@ -141,14 +144,19 @@ impl Patch {
     /// All samples of a small patch, for what moves is smeared with what lies
     /// round it; of a large one those that count.
     fn everywhere(&self) -> Vec<u32> {
-        if self.on.len() <= 40_000 { (0..self.on.len()).map(|i| i as u32).collect() } else { self.wanted() }
+        if self.on.len() <= 40_000 {
+            (0..self.on.len()).map(|i| i as u32).collect()
+        } else {
+            self.wanted()
+        }
     }
 
     /// Lets those count that are known, with all their neighbours.
     fn counted(&mut self) {
         let w = self.w;
         for i in 0..self.on.len() {
-            let whole = self.want[i] > 0.0 && [i, i - 1, i + 1, i - w, i + w].iter().all(|j| self.known[*j]);
+            let whole = self.want[i] > 0.0
+                && [i, i - 1, i + 1, i - w, i + w].iter().all(|j| self.known[*j]);
             self.on[i] = if whole { self.want[i] } else { 0.0 };
         }
         self.need = self.wanted();
@@ -157,7 +165,12 @@ impl Patch {
     /// The samples that count and those beside them.
     fn wanted(&self) -> Vec<u32> {
         let (w, n) = (self.w, self.on.len());
-        let near = |i: usize| self.on[i] > 0.0 || [1, w].iter().any(|d| (i >= *d && self.on[i - d] > 0.0) || (i + d < n && self.on[i + d] > 0.0));
+        let near = |i: usize| {
+            self.on[i] > 0.0
+                || [1, w].iter().any(|d| {
+                    (i >= *d && self.on[i - d] > 0.0) || (i + d < n && self.on[i + d] > 0.0)
+                })
+        };
         (0..n).filter(|i| near(*i)).map(|i| i as u32).collect()
     }
 
@@ -172,7 +185,11 @@ impl Patch {
         }
         let (c, _) = under(is, pose, self);
         let (w, h) = (self.w, self.h);
-        let clear = |i: usize| -> f32 { (0..3).map(|k| (c[k][i + 1] - c[k][i - 1]).abs() + (c[k][i + w] - c[k][i - w]).abs()).sum() };
+        let clear = |i: usize| -> f32 {
+            (0..3)
+                .map(|k| (c[k][i + 1] - c[k][i - 1]).abs() + (c[k][i + w] - c[k][i - w]).abs())
+                .sum()
+        };
         let cells = w.div_ceil(CELL) * h.div_ceil(CELL);
         let each = (2 * MOST).div_ceil(cells).max(2);
         let mut best: Vec<(f32, usize)> = Vec::new();
@@ -180,7 +197,12 @@ impl Patch {
             for cx in (0..w).step_by(CELL) {
                 let mut own: Vec<(f32, usize)> = Vec::new();
                 for y in cy.max(1)..(cy + CELL).min(h - 1) {
-                    own.extend((cx.max(1)..(cx + CELL).min(w - 1)).map(|x| y * w + x).filter(|i| self.on[*i] > 0.0).map(|i| (clear(i), i)));
+                    own.extend(
+                        (cx.max(1)..(cx + CELL).min(w - 1))
+                            .map(|x| y * w + x)
+                            .filter(|i| self.on[*i] > 0.0)
+                            .map(|i| (clear(i), i)),
+                    );
                 }
                 own.sort_by(|a, b| b.0.total_cmp(&a.0));
                 best.extend(own.into_iter().take(each));
@@ -200,7 +222,11 @@ impl Patch {
             if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
                 return 0.0;
             }
-            let sum: f32 = self.c.iter().map(|c| (c[i + 1] - c[i - 1]).powi(2) + (c[i + w] - c[i - w]).powi(2)).sum();
+            let sum: f32 = self
+                .c
+                .iter()
+                .map(|c| (c[i + 1] - c[i - 1]).powi(2) + (c[i + w] - c[i - w]).powi(2))
+                .sum();
             (sum / 12.0).sqrt()
         };
         at.iter().map(one).collect()
@@ -245,8 +271,11 @@ impl<'a> Part<'a> {
             }
         }
         let size = [p.w, p.h];
-        let a: [usize; 2] = std::array::from_fn(|j| lo[j].floor().clamp(0.0, size[j] as f64 - 1.0) as usize);
-        let b: [usize; 2] = std::array::from_fn(|j| (hi[j].ceil().clamp(0.0, size[j] as f64 - 1.0) as usize).max(a[j]) + 1);
+        let a: [usize; 2] =
+            std::array::from_fn(|j| lo[j].floor().clamp(0.0, size[j] as f64 - 1.0) as usize);
+        let b: [usize; 2] = std::array::from_fn(|j| {
+            (hi[j].ceil().clamp(0.0, size[j] as f64 - 1.0) as usize).max(a[j]) + 1
+        });
         let mut out = Planes::new(b[0] - a[0], b[1] - a[1]);
         for (o, c) in out.c.iter_mut().zip(&p.c) {
             for (y, row) in o.chunks_exact_mut(b[0] - a[0]).enumerate() {
@@ -282,24 +311,35 @@ impl Kept {
 /// What the four samples round a place weigh, by Catmull and Rom's cubic.
 pub fn cubic(t: f32) -> [f32; 4] {
     let (a, b) = (t * t, t * t * t);
-    [-0.5 * b + a - 0.5 * t, 1.5 * b - 2.5 * a + 1.0, -1.5 * b + 2.0 * a + 0.5 * t, 0.5 * b - 0.5 * a]
+    [
+        -0.5 * b + a - 0.5 * t,
+        1.5 * b - 2.5 * a + 1.0,
+        -1.5 * b + 2.0 * a + 0.5 * t,
+        0.5 * b - 0.5 * a,
+    ]
 }
 
 /// Smooth between pixels, and whether the place lies in the picture: outside
 /// of it the colours of its rim go on.
 fn read(p: &Planes, x: f64, y: f64) -> ([f32; 3], bool) {
     let inside = x >= -0.5 && y >= -0.5 && x <= p.w as f64 - 0.5 && y <= p.h as f64 - 0.5;
-    let (x, y) = if inside { (x, y) } else { (x.clamp(-0.5, p.w as f64 - 0.5), y.clamp(-0.5, p.h as f64 - 0.5)) };
+    let (x, y) = if inside {
+        (x, y)
+    } else {
+        (x.clamp(-0.5, p.w as f64 - 0.5), y.clamp(-0.5, p.h as f64 - 0.5))
+    };
     let (x0, y0) = (x.floor(), y.floor());
     let (kx, ky) = (cubic((x - x0) as f32), cubic((y - y0) as f32));
     let (x0, y0) = (x0 as i64, y0 as i64);
-    let col: [usize; 4] = std::array::from_fn(|i| (x0 - 1 + i as i64).clamp(0, p.w as i64 - 1) as usize);
+    let col: [usize; 4] =
+        std::array::from_fn(|i| (x0 - 1 + i as i64).clamp(0, p.w as i64 - 1) as usize);
     let mut out = [0f32; 3];
     for (j, ky) in ky.iter().enumerate() {
         let row = (y0 - 1 + j as i64).clamp(0, p.h as i64 - 1) as usize * p.w;
         for (o, c) in out.iter_mut().zip(&p.c) {
             let c = &c[row..row + p.w];
-            *o += ky * (kx[0] * c[col[0]] + kx[1] * c[col[1]] + kx[2] * c[col[2]] + kx[3] * c[col[3]]);
+            *o += ky
+                * (kx[0] * c[col[0]] + kx[1] * c[col[1]] + kx[2] * c[col[2]] + kx[3] * c[col[3]]);
         }
     }
     (out, inside)
@@ -314,7 +354,8 @@ fn under(is: &Part, pose: &Pose, t: &Patch) -> ([Vec<f32>; 3], Vec<bool>) {
     for i in &t.need {
         let i = *i as usize;
         let [x, y] = pose.put(t.place(i));
-        let (v, inside) = read(&is.p, (x + 0.5) / k - 0.5 - is.from[0], (y + 0.5) / k - 0.5 - is.from[1]);
+        let (v, inside) =
+            read(&is.p, (x + 0.5) / k - 0.5 - is.from[0], (y + 0.5) / k - 0.5 - is.from[1]);
         (0..3).for_each(|j| c[j][i] = v[j]);
         seen[i] = inside;
     }
@@ -423,7 +464,8 @@ const USUAL: [f64; 6] = [0.05, 0.015, 0.012, 0.012, 0.006, 0.006];
 fn laid(is: &Part, t: &Patch, how: How, start: Pose, rounds: usize) -> Fit {
     let n = how.many();
     let mut pose = start;
-    let mut out = Fit { pose, alike: 0.0, seen: 0.0, off: f64::MAX, wide: [f64::MAX; 2], told: 0.0 };
+    let mut out =
+        Fit { pose, alike: 0.0, seen: 0.0, off: f64::MAX, wide: [f64::MAX; 2], told: 0.0 };
     let whole: f64 = t.on.iter().map(|v| f64::from(*v)).sum();
     let used: Vec<usize> = t.need.iter().map(|i| *i as usize).filter(|i| t.on[*i] > 0.0).collect();
     if whole <= 0.0 {
@@ -440,7 +482,8 @@ fn laid(is: &Part, t: &Patch, how: How, start: Pose, rounds: usize) -> Fit {
     let mut parts: Vec<f32> = Vec::with_capacity(used.len());
     for round in 0..=rounds {
         let (p, seen) = under(is, &pose, t);
-        let weight = |i: usize, firm: &[f32]| if seen[i] { f64::from(t.on[i] * firm[i]) } else { 0.0 };
+        let weight =
+            |i: usize, firm: &[f32]| if seen[i] { f64::from(t.on[i] * firm[i]) } else { 0.0 };
         // The light: a gain for all, and for each colour how much is added.
         let (mut sum, mut mt, mut mp) = (0.0, [0.0; 3], [0.0; 3]);
         for i in &used {
@@ -452,7 +495,14 @@ fn laid(is: &Part, t: &Patch, how: How, start: Pose, rounds: usize) -> Fit {
             }
         }
         if sum < whole * 0.08 {
-            return Fit { pose, alike: 0.0, seen: sum / whole, off: f64::MAX, wide: [f64::MAX; 2], told: 0.0 };
+            return Fit {
+                pose,
+                alike: 0.0,
+                seen: sum / whole,
+                off: f64::MAX,
+                wide: [f64::MAX; 2],
+                told: 0.0,
+            };
         }
         (0..3).for_each(|c| (mt[c], mp[c]) = (mt[c] / sum, mp[c] / sum));
         let (mut tt, mut tp, mut pp) = (0.0, 0.0, 0.0);
@@ -464,9 +514,11 @@ fn laid(is: &Part, t: &Patch, how: How, start: Pose, rounds: usize) -> Fit {
             }
         }
         let gain = (tp / tt.max(1e-9)).clamp(0.25, 4.0);
-        let left = |i: usize, c: usize| f64::from(p[c][i]) - mp[c] - gain * (f64::from(t.c[c][i]) - mt[c]);
+        let left =
+            |i: usize, c: usize| f64::from(p[c][i]) - mp[c] - gain * (f64::from(t.c[c][i]) - mt[c]);
         // What lies far off is something else, in front of the thing.
-        let far = |i: usize| (((0..3).map(|c| left(i, c).powi(2)).sum::<f64>() / 3.0).sqrt()) as f32;
+        let far =
+            |i: usize| (((0..3).map(|c| left(i, c).powi(2)).sum::<f64>() / 3.0).sqrt()) as f32;
         parts.clear();
         parts.extend(used.iter().filter(|i| seen[**i]).map(|i| far(*i)));
         let mid = parts.len() / 2;
@@ -484,7 +536,12 @@ fn laid(is: &Part, t: &Patch, how: How, start: Pose, rounds: usize) -> Fit {
                 kept += if firm[*i] > 0.3 { f64::from(t.on[*i]) } else { 0.0 };
             }
         }
-        out = Fit { pose, alike: tp / (tt * pp).sqrt().max(1e-9), seen: kept / (0.8 * inside + 0.2 * whole), ..out };
+        out = Fit {
+            pose,
+            alike: tp / (tt * pp).sqrt().max(1e-9),
+            seen: kept / (0.8 * inside + 0.2 * whole),
+            ..out
+        };
         if round == rounds {
             out.told = told(t, &used, &|i| if seen[i] { f64::from(firm[i]) } else { 0.0 });
             break;
@@ -499,13 +556,20 @@ fn laid(is: &Part, t: &Patch, how: How, start: Pose, rounds: usize) -> Fit {
                 continue;
             }
             let (x, y) = (i % t.w, i / t.w);
-            if x == 0 || y == 0 || x + 1 == t.w || y + 1 == t.h || !(seen[i - 1] && seen[i + 1] && seen[i - t.w] && seen[i + t.w]) {
+            if x == 0
+                || y == 0
+                || x + 1 == t.w
+                || y + 1 == t.h
+                || !(seen[i - 1] && seen[i + 1] && seen[i - t.w] && seen[i + t.w])
+            {
                 continue;
             }
             let ways = ways(t.place(*i));
             for c in 0..3 {
                 let slope = |a: usize, b: usize| {
-                    (f64::from(p[c][b]) - f64::from(p[c][a]) + gain * (f64::from(t.c[c][b]) - f64::from(t.c[c][a]))) * half
+                    (f64::from(p[c][b]) - f64::from(p[c][a])
+                        + gain * (f64::from(t.c[c][b]) - f64::from(t.c[c][a])))
+                        * half
                 };
                 let g = [slope(i - 1, i + 1), slope(i - t.w, i + t.w)];
                 let mut j = [0.0; 12];
@@ -513,7 +577,9 @@ fn laid(is: &Part, t: &Patch, how: How, start: Pose, rounds: usize) -> Fit {
                 j[n] = -(f64::from(t.c[c][*i]) - mt[c]);
                 j[n + 1 + c] = -1.0;
                 let r = left(*i, c);
-                for (k, a) in a.iter_mut().enumerate().take(all).filter(|(k, _)| *k <= n || *k == n + 1 + c) {
+                for (k, a) in
+                    a.iter_mut().enumerate().take(all).filter(|(k, _)| *k <= n || *k == n + 1 + c)
+                {
                     let v = w * j[k];
                     for (l, a) in a.iter_mut().enumerate().take(all).skip(k) {
                         *a += v * j[l];
@@ -539,7 +605,8 @@ fn laid(is: &Part, t: &Patch, how: How, start: Pose, rounds: usize) -> Fit {
             for (k, wide) in out.wide.iter_mut().enumerate().filter(|(k, _)| k + 2 < n) {
                 let mut b = a;
                 (0..all).for_each(|r| b[r][all] = f64::from(u8::from(r == k + 2)));
-                *wide = solve(&mut b, all).map_or(f64::MAX, |x| x[k + 2].max(0.0).sqrt() * grain.max(0.3));
+                *wide = solve(&mut b, all)
+                    .map_or(f64::MAX, |x| x[k + 2].max(0.0).sqrt() * grain.max(0.3));
             }
         }
         let Some(mut d) = solve(&mut a, all) else { break };
@@ -564,7 +631,14 @@ const ROUND: usize = 10;
 
 impl Look {
     /// How the thing inside an outline looks, given in its own places.
-    fn new(is: &Sizes, pose: &Pose, half: P, unit: f64, point: P, inside: &dyn Fn(P) -> f32) -> Self {
+    fn new(
+        is: &Sizes,
+        pose: &Pose,
+        half: P,
+        unit: f64,
+        point: P,
+        inside: &dyn Fn(P) -> f32,
+    ) -> Self {
         let area = 4.0 * half[0] * half[1] * unit * unit;
         let finest = (0..2).find(|l| area / f64::from(1 << (2 * l)) <= 200_000.0).unwrap_or(2);
         let mut all = Vec::new();
@@ -575,7 +649,18 @@ impl Look {
             if level > finest && bare[0].min(bare[1]) < 6 {
                 break;
             }
-            let mut t = Patch { w, h, level, step, want: Vec::new(), known: Vec::new(), on: vec![0.0; w * h], need: Vec::new(), c: Default::default(), point };
+            let mut t = Patch {
+                w,
+                h,
+                level,
+                step,
+                want: Vec::new(),
+                known: Vec::new(),
+                on: vec![0.0; w * h],
+                need: Vec::new(),
+                c: Default::default(),
+                point,
+            };
             for y in 1..h - 1 {
                 for x in 1..w - 1 {
                     t.on[y * w + x] = inside(t.place(y * w + x));
@@ -638,10 +723,21 @@ impl Look {
 
     /// From coarse to fine.
     fn laid(&self, is: &Sizes, how: How, start: Pose, from: usize, to: usize) -> Fit {
-        let mut fit = Fit { pose: start, alike: 0.0, seen: 0.0, off: f64::MAX, wide: [f64::MAX; 2], told: 0.0 };
+        let mut fit = Fit {
+            pose: start,
+            alike: 0.0,
+            seen: 0.0,
+            off: f64::MAX,
+            wide: [f64::MAX; 2],
+            told: 0.0,
+        };
         for (l, t) in self.all.iter().enumerate().rev().filter(|(l, _)| (to..=from).contains(l)) {
             // Few samples cannot tell a lean from a turn.
-            let how = if l > 0 && t.w.min(t.h) < 14 { if how == How::Move { How::Move } else { How::Turn } } else { how };
+            let how = if l > 0 && t.w.min(t.h) < 14 {
+                if how == How::Move { How::Move } else { How::Turn }
+            } else {
+                how
+            };
             fit = laid(&Part::whole(is, t.level), t, how, fit.pose, if l == 0 { 14 } else { 10 });
         }
         fit
@@ -659,8 +755,13 @@ impl Look {
         let last = self.all.len() - 1;
         let fits = shared(all.len(), |i| self.laid(is, How::Move, all[i], last, 0));
         let away = |f: &Fit| crate::geo::far(f.pose.put([0.0, 0.0]), from);
-        let others = fits.iter().filter(|f| away(f) > 5.0 && f.alike > 0.72 && f.seen > 0.7 && f.told > TOLD);
-        others.map(|f| (away(f), f.alike * f.seen)).filter(|t| t.1 > 0.7).max_by(|a, b| a.1.total_cmp(&b.1))
+        let others = fits
+            .iter()
+            .filter(|f| away(f) > 5.0 && f.alike > 0.72 && f.seen > 0.7 && f.told > TOLD);
+        others
+            .map(|f| (away(f), f.alike * f.seen))
+            .filter(|t| t.1 > 0.7)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Places near a guess that look like it, best first.
@@ -679,13 +780,15 @@ impl Look {
         if sum <= 0.0 {
             return Vec::new();
         }
-        let mean: [f32; 3] = std::array::from_fn(|c| own.iter().map(|o| o.2[c] * o.3).sum::<f32>() / sum);
+        let mean: [f32; 3] =
+            std::array::from_fn(|c| own.iter().map(|o| o.2[c] * o.3).sum::<f32>() / sum);
         own.iter_mut().for_each(|o| (0..3).for_each(|c| o.2[c] -= mean[c]));
         let tt: f32 = own.iter().map(|o| o.3 * o.2.iter().map(|v| v * v).sum::<f32>()).sum();
         let [mx, my] = middle.map(|v| ((v + 0.5) / k - 0.5).round() as i32);
         let r = (reach / k).ceil() as i32;
         let (w, h) = (p.w as i32, p.h as i32);
-        let (x0, x1, y0, y1) = ((mx - r).max(0), (mx + r).min(w - 1), (my - r).max(0), (my + r).min(h - 1));
+        let (x0, x1, y0, y1) =
+            ((mx - r).max(0), (mx + r).min(w - 1), (my - r).max(0), (my + r).min(h - 1));
         if x1 < x0 || y1 < y0 {
             return Vec::new();
         }
@@ -719,8 +822,10 @@ impl Look {
                     let spread = pp - m.iter().map(|v| v * v / n).sum::<f32>();
                     let own = vv - vs.iter().map(|v| v * v / n).sum::<f32>();
                     let same = tp - m.iter().zip(&vs).map(|(m, v)| m * v / n).sum::<f32>();
-                    let away = (f64::from((x - mx).pow(2) + (y - my).pow(2)).sqrt() * k / reach.max(1.0)) as f32;
-                    same / (own.max(0.1 * tt) * spread.max(0.05 * tt).max(1.0)).sqrt() - 0.12 * away * away
+                    let away = (f64::from((x - mx).pow(2) + (y - my).pow(2)).sqrt() * k
+                        / reach.max(1.0)) as f32;
+                    same / (own.max(0.1 * tt) * spread.max(0.05 * tt).max(1.0)).sqrt()
+                        - 0.12 * away * away
                 })
                 .collect::<Vec<f32>>()
         });
@@ -731,20 +836,22 @@ impl Look {
                 let (x, y) = (i % wide, i / wide);
                 let near = |dx: i32, dy: i32| {
                     let (x, y) = (x as i32 + dx, y as i32 + dy);
-                    if x < 0 || y < 0 || x >= wide as i32 || y >= high as i32 { -2.0 } else { v[y as usize * wide + x as usize] }
+                    if x < 0 || y < 0 || x >= wide as i32 || y >= high as i32 {
+                        -2.0
+                    } else {
+                        v[y as usize * wide + x as usize]
+                    }
                 };
                 v[*i] > 0.2 && (-1..=1).all(|dy| (-1..=1).all(|dx| near(dx, dy) <= v[*i]))
             })
             .map(|i| (v[i], i))
             .collect();
         tops.sort_by(|a, b| b.0.total_cmp(&a.0));
-        if std::env::var("TRACK_TALK").is_ok() && reach > 100.0 {
-            eprintln!("looked level {} step {} of {} levels, own {} samples, {} tops: {:?}", t.level, t.step, self.all.len(), own.len(), tops.len(), tops.iter().take(8).map(|(v, i)| ((v * 1000.0).round(), guess.moved([(f64::from(x0 + (i % wide) as i32) + 0.5) * k - 0.5 - middle[0], (f64::from(y0 + (i / wide) as i32) + 0.5) * k - 0.5 - middle[1]]).put([0.0, 0.0]).map(f64::round))).collect::<Vec<_>>());
-        }
         tops.truncate(most);
         tops.iter()
             .map(|(_, i)| {
-                let to = [x0 + (i % wide) as i32, y0 + (i / wide) as i32].map(|v| (f64::from(v) + 0.5) * k - 0.5);
+                let to = [x0 + (i % wide) as i32, y0 + (i / wide) as i32]
+                    .map(|v| (f64::from(v) + 0.5) * k - 0.5);
                 guess.moved([to[0] - middle[0], to[1] - middle[1]])
             })
             .collect()
@@ -840,7 +947,12 @@ impl Followed {
 /// frames are gone through one after another, away from each key and back.
 /// `ground` are points followed all over the picture: with them a large thing
 /// is told from what moves in front of it.
-pub fn follow(count: usize, get: &(dyn Fn(usize) -> Option<Sizes> + Sync), thing: &Thing, ground: Option<&Points>) -> Option<Followed> {
+pub fn follow(
+    count: usize,
+    get: &(dyn Fn(usize) -> Option<Sizes> + Sync),
+    thing: &Thing,
+    ground: Option<&Points>,
+) -> Option<Followed> {
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in &thing.outline {
         (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k])));
@@ -849,7 +961,11 @@ pub fn follow(count: usize, get: &(dyn Fn(usize) -> Option<Sizes> + Sync), thing
     let half = [0, 1].map(|k| (hi[k] - lo[k]) / 2.0);
     let unit = crate::geo::long(half).max(2.0);
     let first = Pose([[unit, 0.0, middle[0]], [0.0, unit, middle[1]], [0.0, 0.0, 1.0]]);
-    let own: Vec<P> = thing.outline.iter().map(|p| [(p[0] - middle[0]) / unit, (p[1] - middle[1]) / unit]).collect();
+    let own: Vec<P> = thing
+        .outline
+        .iter()
+        .map(|p| [(p[0] - middle[0]) / unit, (p[1] - middle[1]) / unit])
+        .collect();
     // The outline is drawn by hand: a rim outside of it counts too, what does
     // not move along is left out later.
     let rim = 2.5 / unit;
@@ -858,7 +974,8 @@ pub fn follow(count: usize, get: &(dyn Fn(usize) -> Option<Sizes> + Sync), thing
         if contains(&edge, p) {
             return 1.0;
         }
-        let off = crate::geo::pieces(&edge, true).map(|(a, b)| beside(p, a, b)).fold(f64::MAX, f64::min);
+        let off =
+            crate::geo::pieces(&edge, true).map(|(a, b)| beside(p, a, b)).fold(f64::MAX, f64::min);
         if off < rim { 0.5 } else { 0.0 }
     };
     let start = get(thing.from)?;
@@ -884,7 +1001,8 @@ pub fn follow(count: usize, get: &(dyn Fn(usize) -> Option<Sizes> + Sync), thing
     };
     run.steps[thing.from] = Some(Step::known(first));
     run.keep(thing.from, &start);
-    let mut keys: Vec<(usize, P)> = thing.keys.iter().filter(|k| k.0 != thing.from && k.0 < count).copied().collect();
+    let mut keys: Vec<(usize, P)> =
+        thing.keys.iter().filter(|k| k.0 != thing.from && k.0 < count).copied().collect();
     keys.sort_by_key(|k| k.0);
     // Forward from key to key, then on to the end; the same backward.
     for way in [1i64, -1] {
@@ -907,7 +1025,16 @@ pub fn follow(count: usize, get: &(dyn Fn(usize) -> Option<Sizes> + Sync), thing
     let by = run.polished();
     run.bridged();
     run.honest();
-    Some(Followed { steps: run.steps, point, missed: run.missed, first, first_frame: 0, how: run.how, shutter: (by.open, by.ghosts), twin })
+    Some(Followed {
+        steps: run.steps,
+        point,
+        missed: run.missed,
+        first,
+        first_frame: 0,
+        how: run.how,
+        shutter: (by.open, by.ghosts),
+        twin,
+    })
 }
 
 /// By how much a thing turned and grew from one pose to another; the size as a
@@ -920,7 +1047,8 @@ fn changed(from: &Pose, to: &Pose) -> (f64, f64) {
     let ((ax, ay), (bx, by)) = (ends(from), ends(to));
     let cross = |a: P, b: P| a[0] * b[1] - a[1] * b[0];
     let size = (cross(bx, by) / cross(ax, ay)).abs().sqrt();
-    let turn = (cross(ax, bx) + cross(ay, by)).atan2(crate::geo::dot(ax, bx) + crate::geo::dot(ay, by));
+    let turn =
+        (cross(ax, bx) + cross(ay, by)).atan2(crate::geo::dot(ax, bx) + crate::geo::dot(ay, by));
     (turn, size.max(1e-9).ln())
 }
 
@@ -940,7 +1068,8 @@ fn beside(p: P, a: P, b: P) -> f64 {
 
 pub fn contains(outline: &[P], p: P) -> bool {
     crate::geo::pieces(outline, true).fold(false, |on, (a, b)| {
-        let cross = (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0];
+        let cross = (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0];
         on != cross
     })
 }
@@ -978,7 +1107,10 @@ impl Grows {
         let (p, s) = (self.p, self.p[0][0] + doubt * doubt);
         let k = [p[0][0] / s, p[1][0] / s];
         self.x = [self.x[0] + k[0] * more, self.x[1] + k[1] * more];
-        self.p = [[p[0][0] * (1.0 - k[0]), p[0][1] * (1.0 - k[0])], [p[1][0] - k[1] * p[0][0], p[1][1] - k[1] * p[0][1]]];
+        self.p = [
+            [p[0][0] * (1.0 - k[0]), p[0][1] * (1.0 - k[0])],
+            [p[1][0] - k[1] * p[0][0], p[1][1] - k[1] * p[0][1]],
+        ];
         k[0] * more
     }
 }
@@ -1080,9 +1212,12 @@ impl Run<'_> {
     fn go(&mut self, from: usize, to: usize, way: i64) {
         let Some(start) = self.steps[from] else { return };
         let key = self.looks.iter().min_by_key(|l| l.0.abs_diff(from)).map_or(0, |l| l.0);
-        let Some(mut strong) = self.looks.iter().find(|l| l.0 == key).map(|l| l.1.clone()) else { return };
+        let Some(mut strong) = self.looks.iter().find(|l| l.0 == key).map(|l| l.1.clone()) else {
+            return;
+        };
         let mut recent = strong.clone();
-        let mut ready: std::collections::VecDeque<Option<Sizes>> = std::collections::VecDeque::new();
+        let mut ready: std::collections::VecDeque<Option<Sizes>> =
+            std::collections::VecDeque::new();
         let (mut was, mut before) = (start.pose, None::<Pose>);
         let mut lost = 0usize;
         let mut at = from;
@@ -1100,7 +1235,11 @@ impl Run<'_> {
                 }
                 _ => was,
             };
-            let guess = if self.how == How::Size { guess.of(&Pose::small(&[0.0, 0.0, 0.0, grows.on()])) } else { guess };
+            let guess = if self.how == How::Size {
+                guess.of(&Pose::small(&[0.0, 0.0, 0.0, grows.on()]))
+            } else {
+                guess
+            };
             if ready.is_empty() {
                 let many = at.abs_diff(to).min(5) + 1;
                 ready.extend(shared(many, |k| {
@@ -1114,9 +1253,14 @@ impl Run<'_> {
                 (was, before, lost) = (guess, None, lost + 1);
                 continue;
             };
-            let speed = before.map_or(0.0, |b| crate::geo::far(was.put([0.0, 0.0]), b.put([0.0, 0.0])));
+            let speed =
+                before.map_or(0.0, |b| crate::geo::far(was.put([0.0, 0.0]), b.put([0.0, 0.0])));
             // Right after a key nothing is known of its speed yet.
-            let new = if before.is_none() && lost == 0 { 0.04 * is.0[0].w.max(is.0[0].h) as f64 } else { 0.0 };
+            let new = if before.is_none() && lost == 0 {
+                0.04 * is.0[0].w.max(is.0[0].h) as f64
+            } else {
+                0.0
+            };
             let mut reach = 18.0 + 1.5 * speed + 40.0 * lost as f64 + new;
             if let Some((far, _)) = self.twin.filter(|_| lost == 0) {
                 // Not over to what looks the same.
@@ -1126,10 +1270,18 @@ impl Run<'_> {
             if let Some(led) = self.led(seen, at) {
                 // The points lead; how it looked on the key says it exactly.
                 let f = strong.exact(&is, how, led);
-                let best = if f.alike > 0.5 && self.apart(&f.pose, &led) < 2.5 { f } else { Fit { pose: led, ..f } };
-                self.steps[at] = Some(Step { seen: best.seen.max(0.3), ..Step::found(Fit { off: best.off.min(1.0), ..best }) });
+                let best = if f.alike > 0.5 && self.apart(&f.pose, &led) < 2.5 {
+                    f
+                } else {
+                    Fit { pose: led, ..f }
+                };
+                self.steps[at] = Some(Step {
+                    seen: best.seen.max(0.3),
+                    ..Step::found(Fit { off: best.off.min(1.0), ..best })
+                });
                 self.keep(at, &is);
-                (before, was, lost, seen) = (if lost == 0 { Some(was) } else { None }, best.pose, 0, (at, best.pose));
+                (before, was, lost, seen) =
+                    (if lost == 0 { Some(was) } else { None }, best.pose, 0, (at, best.pose));
                 continue;
             }
             let coarse = strong.all.len() - 1;
@@ -1146,7 +1298,8 @@ impl Run<'_> {
             };
             // All of them roughly, then the best few exactly.
             let best = if before.is_none() { 4 } else { 2 };
-            let mut rough = shared(tries.len(), |i| by.laid(&is, how, tries[i], coarse, 1.min(coarse)));
+            let mut rough =
+                shared(tries.len(), |i| by.laid(&is, how, tries[i], coarse, 1.min(coarse)));
             rough.sort_by(|a, b| worth(b).total_cmp(&worth(a)));
             let mut few: Vec<Pose> = Vec::new();
             for f in &rough {
@@ -1155,28 +1308,40 @@ impl Run<'_> {
                 }
             }
             let found = shared(few.len(), |i| by.exact(&is, how, few[i]));
-            let Some(one) = found.into_iter().max_by(|a, b| worth(a).total_cmp(&worth(b))) else { return };
+            let Some(one) = found.into_iter().max_by(|a, b| worth(a).total_cmp(&worth(b))) else {
+                return;
+            };
             // Laid on once more with how it looked where it is known, so that
             // small mistakes do not add up.
             let last = was;
-            let sure = |f: &Fit| f.alike > 0.72 && f.seen > 0.4 && f.told > TOLD && usual(&last, &f.pose, lost);
-            let two = strong.exact(&is, how, strong.laid(&is, how, one.pose, 1.min(coarse), 1.min(coarse)).pose);
+            let sure = |f: &Fit| {
+                f.alike > 0.72 && f.seen > 0.4 && f.told > TOLD && usual(&last, &f.pose, lost)
+            };
+            let two = strong.exact(
+                &is,
+                how,
+                strong.laid(&is, how, one.pose, 1.min(coarse), 1.min(coarse)).pose,
+            );
             let same = self.apart(&two.pose, &one.pose) < 1.5 + 0.02 * lost as f64;
-            let mut best = if sure(&two) && same && two.worth() > one.worth() - 0.2 { two } else { one };
-            if std::env::var("TRACK_TALK").is_ok() {
-                eprintln!("go {at} way {way} lost {lost} guess {:.1?} one {:.1?} alike {:.3} seen {:.2} two {:.1?} alike {:.3} seen {:.2} told {:.2} sure {} usual {} reach {reach:.0}", guess.put(self.point), one.pose.put(self.point), one.alike, one.seen, two.pose.put(self.point), two.alike, two.seen, two.told, sure(&best), usual(&last, &best.pose, lost));
-            }
+            let mut best =
+                if sure(&two) && same && two.worth() > one.worth() - 0.2 { two } else { one };
             if lost > 0 && !(sure(&two) && same) || !sure(&best) {
-                self.steps[at] = Some(Step { alike: best.alike, seen: best.seen, ..Step::guess(guess) });
+                self.steps[at] =
+                    Some(Step { alike: best.alike, seen: best.seen, ..Step::guess(guess) });
                 (was, before, lost) = (guess, None, lost + 1);
                 continue;
             }
             if self.how == How::Size {
                 let free = strong.exact(&is, How::Size, best.pose);
                 let clear = 1.0 - free.alike < 0.7 * (1.0 - best.alike);
-                let more = grows.seen(changed(&best.pose, &free.pose).1, 0.004 + 4.0 * free.wide[1], clear);
+                let more = grows.seen(
+                    changed(&best.pose, &free.pose).1,
+                    0.004 + 4.0 * free.wide[1],
+                    clear,
+                );
                 if more.abs() > 1e-4 {
-                    let sized = strong.exact(&is, how, best.pose.of(&Pose::small(&[0.0, 0.0, 0.0, more])));
+                    let sized =
+                        strong.exact(&is, how, best.pose.of(&Pose::small(&[0.0, 0.0, 0.0, more])));
                     if sized.worth() > best.worth() - 0.05 {
                         best = sized;
                     }
@@ -1194,7 +1359,8 @@ impl Run<'_> {
                     self.looks[0].1.grown(&is, &best.pose);
                 }
             }
-            (before, was, lost, seen) = (if lost == 0 { Some(was) } else { None }, best.pose, 0, (at, best.pose));
+            (before, was, lost, seen) =
+                (if lost == 0 { Some(was) } else { None }, best.pose, 0, (at, best.pose));
             // The recent look goes slowly with the thing.
             if best.seen > 0.8 {
                 let now = strong.again(&is, &best.pose);
@@ -1269,27 +1435,38 @@ impl Run<'_> {
     /// Where it was not found it goes evenly from where it was last seen to
     /// where it is seen again, as fast at both ends as it was going there.
     fn bridged(&mut self) {
-        let sure: Vec<usize> = (0..self.steps.len()).filter(|i| self.steps[*i].is_some_and(|s| s.sure)).collect();
+        let sure: Vec<usize> =
+            (0..self.steps.len()).filter(|i| self.steps[*i].is_some_and(|s| s.sure)).collect();
         for pair in sure.windows(2).filter(|p| p[1] - p[0] > 1) {
             let [a, b] = [pair[0], pair[1]];
-            let pose = |i: usize| self.steps.get(i).copied().flatten().filter(|s| s.sure).map(|s| s.pose);
+            let pose =
+                |i: usize| self.steps.get(i).copied().flatten().filter(|s| s.sure).map(|s| s.pose);
             let (Some(from), Some(to)) = (pose(a), pose(b)) else { continue };
             let middle = |p: Pose| p.put([0.0, 0.0]);
             let speed = |x: Option<Pose>, y: Option<Pose>| match (x, y) {
                 (Some(x), Some(y)) => crate::geo::sub(middle(y), middle(x)),
-                _ => crate::geo::mul(crate::geo::sub(middle(to), middle(from)), 1.0 / (b - a) as f64),
+                _ => {
+                    crate::geo::mul(crate::geo::sub(middle(to), middle(from)), 1.0 / (b - a) as f64)
+                }
             };
-            let (go, come) = (speed(a.checked_sub(1).and_then(pose), Some(from)), speed(Some(to), pose(b + 1)));
+            let (go, come) =
+                (speed(a.checked_sub(1).and_then(pose), Some(from)), speed(Some(to), pose(b + 1)));
             let long = (b - a) as f64;
-            for i in a + 1..b {
+            for (i, step) in self.steps.iter_mut().enumerate().take(b).skip(a + 1) {
                 let t = (i - a) as f64 / long;
                 let even = from.toward(&to, t);
                 let (t2, t3) = (t * t, t * t * t);
-                let k = [2.0 * t3 - 3.0 * t2 + 1.0, (t3 - 2.0 * t2 + t) * long, 3.0 * t2 - 2.0 * t3, (t3 - t2) * long];
+                let k = [
+                    2.0 * t3 - 3.0 * t2 + 1.0,
+                    (t3 - 2.0 * t2 + t) * long,
+                    3.0 * t2 - 2.0 * t3,
+                    (t3 - t2) * long,
+                ];
                 let (p, q) = (middle(from), middle(to));
-                let want = [0, 1].map(|j| k[0] * p[j] + k[1] * go[j] + k[2] * q[j] + k[3] * come[j]);
+                let want =
+                    [0, 1].map(|j| k[0] * p[j] + k[1] * go[j] + k[2] * q[j] + k[3] * come[j]);
                 let by = crate::geo::sub(want, middle(even));
-                if let Some(s) = &mut self.steps[i] {
+                if let Some(s) = step {
                     s.pose = even.moved(by);
                 }
             }

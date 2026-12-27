@@ -134,8 +134,9 @@ pub fn matte(is: &Planes, deep: &Field, sides: &Sides, edge: Edge, strands: &[St
                 let one = |a: f32| {
                     let r: [f32; 3] = std::array::from_fn(|k| c[k] - a * f[k] - (1.0 - a) * b[k]);
                     let (p, q) = (a * a, (1.0 - a) * (1.0 - a));
-                    let s: [f32; 6] =
-                        std::array::from_fn(|k| p * cf[k] + q * cb[k] + if k < 3 { edge.grain } else { 0.0 });
+                    let s: [f32; 6] = std::array::from_fn(|k| {
+                        p * cf[k] + q * cb[k] + if k < 3 { edge.grain } else { 0.0 }
+                    });
                     let (s, size) = turned(s);
                     let v = times(s, r);
                     let far: f32 = (0..3).map(|k| r[k] * v[k]).sum();
@@ -147,12 +148,17 @@ pub fn matte(is: &Planes, deep: &Field, sides: &Sides, edge: Edge, strands: &[St
                 if at > 0 && at < N {
                     let bow = costs[at - 1] + costs[at + 1] - 2.0 * costs[at];
                     if bow > 1e-6 {
-                        a += ((costs[at - 1] - costs[at + 1]) / (2.0 * bow)).clamp(-0.5, 0.5) / N as f32;
+                        a += ((costs[at - 1] - costs[at + 1]) / (2.0 * bow)).clamp(-0.5, 0.5)
+                            / N as f32;
                     }
                 }
                 // How much worse a quarter more or less would be.
                 let off = costs[at.saturating_sub(N / 4)].min(costs[(at + N / 4).min(N)]);
-                let side = if at < N / 4 || at > N * 3 / 4 { costs[if at < N / 2 { at + N / 4 } else { at - N / 4 }] } else { off };
+                let side = if !(N / 4..=N * 3 / 4).contains(&at) {
+                    costs[if at < N / 2 { at + N / 4 } else { at - N / 4 }]
+                } else {
+                    off
+                };
                 let sure = ((side - costs[at]) / 3.0).clamp(0.02, 1.0);
                 (a, sure)
             })
@@ -180,7 +186,8 @@ pub fn matte(is: &Planes, deep: &Field, sides: &Sides, edge: Edge, strands: &[St
         let (cf, cb) = (wide(&f), wide(&b));
         let r: [f32; 3] = std::array::from_fn(|k| c[k] - a * f[k] - (1.0 - a) * b[k]);
         let (p, q) = (a * a, (1.0 - a) * (1.0 - a));
-        let s = std::array::from_fn(|k| p * cf[k] + q * cb[k] + if k < 3 { edge.grain } else { 0.0 });
+        let s =
+            std::array::from_fn(|k| p * cf[k] + q * cb[k] + if k < 3 { edge.grain } else { 0.0 });
         let more = times(cf, times(turned(s).0, r));
         colour.put(*i, std::array::from_fn(|k| (f[k] + a * more[k]).clamp(0.0, 255.0)));
     }
@@ -207,7 +214,10 @@ pub fn matte(is: &Planes, deep: &Field, sides: &Sides, edge: Edge, strands: &[St
         let all = 1.0 - (1.0 - a) * (1.0 - s);
         if all > 0.0 {
             let c = colour.px(i);
-            colour.put(i, std::array::from_fn(|n| (c[n] * a + mixed[i][n] / mixed[i][3] * s) / (a + s)));
+            colour.put(
+                i,
+                std::array::from_fn(|n| (c[n] * a + mixed[i][n] / mixed[i][3] * s) / (a + s)),
+            );
         }
         on[i] = all;
     }
@@ -260,7 +270,9 @@ impl Ends {
             let n = v.len() * 12 / 100;
             let mean = |part: &[(f32, usize)]| {
                 let mut m = [0f32; 3];
-                part.iter().for_each(|(_, i)| (0..3).for_each(|k| m[k] += is.px(*i)[k] / part.len() as f32));
+                part.iter().for_each(|(_, i)| {
+                    (0..3).for_each(|k| m[k] += is.px(*i)[k] / part.len() as f32)
+                });
                 (m, if part.len() > 6 { 1.0 } else { 0.0 })
             };
             of[0].push(mean(&v[..n]));
@@ -287,12 +299,17 @@ impl Look {
         let value = move |c: [f32; 3]| (0..3).map(|k| of[k] * c[k]).sum::<f32>();
         let (iw, ih) = (is.w, is.h);
         let zone = |i: usize| deep.v[i] > -reach - 12.0 && deep.v[i] < 14.0;
-        let off = |i: usize| if zone(i) { value(is.px(i)) - value(sides.colour(1, i % iw, i / iw)) } else { 0.0 };
-        let off: Vec<f32> = shared(ih, |y| (y * iw..(y + 1) * iw).map(off).collect::<Vec<_>>()).concat();
+        let off = |i: usize| {
+            if zone(i) { value(is.px(i)) - value(sides.colour(1, i % iw, i / iw)) } else { 0.0 }
+        };
+        let off: Vec<f32> =
+            shared(ih, |y| (y * iw..(y + 1) * iw).map(off).collect::<Vec<_>>()).concat();
         // Lines are what is left when the calm part is taken away; they lean to
         // one side, the light or the dark one.
-        let out: Vec<f32> = (0..iw * ih).map(|i| f32::from(u8::from(zone(i) && deep.v[i] < -1.5))).collect();
-        let near = Field { w: iw, h: ih, v: off.iter().zip(&out).map(|(v, o)| v * o).collect() }.blurred(3.0);
+        let out: Vec<f32> =
+            (0..iw * ih).map(|i| f32::from(u8::from(zone(i) && deep.v[i] < -1.5))).collect();
+        let near = Field { w: iw, h: ih, v: off.iter().zip(&out).map(|(v, o)| v * o).collect() }
+            .blurred(3.0);
         let many = Field { w: iw, h: ih, v: out }.blurred(3.0);
         let (w, h) = (iw.div_ceil(PLACE), ih.div_ceil(PLACE));
         let mut lean = vec![([0f32; 2], 0f32); w * h];
@@ -338,7 +355,11 @@ impl Look {
             let ends = [0, 1].map(|e| value(ends.at(e, x, y)) - ground);
             // How lopsided what is left is, from about -3 to 3.
             let leans = sum[1] / sum[0].max(1e-6).powf(1.5);
-            let end = if leans.abs() > 0.25 { usize::from(leans < 0.0) } else { usize::from(usual < 0.0) };
+            let end = if leans.abs() > 0.25 {
+                usize::from(leans < 0.0)
+            } else {
+                usize::from(usual < 0.0)
+            };
             let same = usual * [1.0, -1.0][end];
             let most = ends[end] * [1.0, -1.0][end];
             // Between many dark hairs a bright wall looks like light lines, but
@@ -371,16 +392,23 @@ impl Look {
         look.seen.part = strand::flattened(&look.seen.part, &Zone { deep, reach, only: None });
         look.seen.plain = look.seen.plain.lines(4);
         // Inside the thing are its own strands: those outside run straight in.
-        look.seen.plain.v.iter_mut().zip(&deep.v).filter(|(_, d)| **d > 0.5).for_each(|(v, _)| *v = 0.0);
+        look.seen
+            .plain
+            .v
+            .iter_mut()
+            .zip(&deep.v)
+            .filter(|(_, d)| **d > 0.5)
+            .for_each(|(v, _)| *v = 0.0);
         look
     }
 
     /// The colour strands have at a pixel.
     pub fn colour(&self, sides: &Sides, x: usize, y: usize) -> [f32; 3] {
-        let own = match self.which[(y / PLACE).min(self.h - 1) * self.w + (x / PLACE).min(self.w - 1)] {
-            0 => sides.colour(0, x, y),
-            e => self.ends.at(usize::from(e) - 1, x, y),
-        };
+        let own =
+            match self.which[(y / PLACE).min(self.h - 1) * self.w + (x / PLACE).min(self.w - 1)] {
+                0 => sides.colour(0, x, y),
+                e => self.ends.at(usize::from(e) - 1, x, y),
+            };
         let to = |v: usize| (v as f32 + 0.5) / PLACE as f32 - 0.5;
         let more = crate::planes::between(&self.more, self.w, self.h, to(x), to(y));
         let ground = sides.colour(1, x, y);
@@ -414,11 +442,17 @@ pub fn coloured(strands: &mut [Strand], is: &Planes, sides: &Sides, look: &Look,
         // ground behind it is never known that well.
         let part = full / all.max(1e-6);
         let k = part / (part + 0.04) * all / (all + 3.0);
-        let now: [f32; 3] = std::array::from_fn(|n| ((b[n] + sum[n] / all.max(1e-3)) * k + own[n] * (1.0 - k)).clamp(0.0, 255.0));
+        let now: [f32; 3] = std::array::from_fn(|n| {
+            ((b[n] + sum[n] / all.max(1e-3)) * k + own[n] * (1.0 - k)).clamp(0.0, 255.0)
+        });
         // One that lies a little beside its line looks paler than it is.
-        let (far, way) = ((0..3).map(|n| (own[n] - b[n]).powi(2)).sum::<f32>(), (0..3).map(|n| (own[n] - b[n]) * (now[n] - b[n])).sum::<f32>());
+        let (far, way) = (
+            (0..3).map(|n| (own[n] - b[n]).powi(2)).sum::<f32>(),
+            (0..3).map(|n| (own[n] - b[n]) * (now[n] - b[n])).sum::<f32>(),
+        );
         let less = (0.8 - way / far.max(1.0)).max(0.0);
-        let now: [f32; 3] = std::array::from_fn(|n| (now[n] + (own[n] - b[n]) * less).clamp(0.0, 255.0));
+        let now: [f32; 3] =
+            std::array::from_fn(|n| (now[n] + (own[n] - b[n]) * less).clamp(0.0, 255.0));
         let stay = if s.colour == [0.0; 3] { 0.0 } else { 0.75 };
         s.colour = std::array::from_fn(|n| s.colour[n] * stay + now[n] * (1.0 - stay));
     }

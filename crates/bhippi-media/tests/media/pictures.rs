@@ -102,8 +102,16 @@ fn a_rough_line_is_laid_onto_the_edge() {
     d.put("lamp.png", &worn(&p, 6));
     // As an agent guesses it: few points, each some pixels off.
     let rough: Vec<f64> = [
-        [345.0, 335.0], [312.0, 290.0], [316.0, 230.0], [350.0, 186.0], [398.0, 166.0],
-        [455.0, 182.0], [484.0, 226.0], [492.0, 280.0], [452.0, 334.0], [507.0, 474.0],
+        [345.0, 335.0],
+        [312.0, 290.0],
+        [316.0, 230.0],
+        [350.0, 186.0],
+        [398.0, 166.0],
+        [455.0, 182.0],
+        [484.0, 226.0],
+        [492.0, 280.0],
+        [452.0, 334.0],
+        [507.0, 474.0],
         [306.0, 486.0],
     ]
     .concat();
@@ -135,11 +143,126 @@ fn a_rough_line_is_laid_onto_the_edge() {
     assert!(differ < 60, "{differ} pixels");
 }
 
+/// A shape made larger (or smaller) by moving each side out, corners sharp.
+fn grown(p: &[P], by: f64) -> Vec<P> {
+    let n = p.len();
+    let side = |i: usize| -> (P, P) {
+        let (a, b) = (p[i % n], p[(i + 1) % n]);
+        let l = far(a, b);
+        let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+        ([a[0] + u[1] * by, a[1] - u[0] * by], u)
+    };
+    (0..n)
+        .map(|i| {
+            let ((a, u), (b, v)) = (side(i + n - 1), side(i));
+            let k = ((b[0] - a[0]) * v[1] - (b[1] - a[1]) * v[0]) / (u[0] * v[1] - u[1] * v[0]);
+            [a[0] + u[0] * k, a[1] + u[1] * k]
+        })
+        .collect()
+}
+
+/// Corners, tips and gaps are reached, a drawn outline is taken at its outer
+/// side, and the shadow of a thing is not taken for the thing.
+#[test]
+fn corners_and_tips_are_reached() {
+    let star: Vec<P> = (0..10)
+        .map(|i| {
+            let (s, c) = (f64::from(i) * 36.0).to_radians().sin_cos();
+            let r = if i % 2 == 0 { 180.0 } else { 80.0 };
+            [260.0 + r * s, 260.0 - r * c]
+        })
+        .collect();
+    let stand: Vec<P> = vec![[120.0, 140.0], [400.0, 120.0], [420.0, 380.0], [140.0, 400.0]];
+    let hand: Vec<P> = [
+        [150, 430],
+        [150, 250],
+        [130, 150],
+        [150, 146],
+        [178, 235],
+        [182, 110],
+        [206, 108],
+        [212, 232],
+        [232, 104],
+        [256, 106],
+        [246, 236],
+        [286, 130],
+        [308, 138],
+        [282, 256],
+        [300, 280],
+        [352, 250],
+        [366, 266],
+        [306, 340],
+        [290, 430],
+    ]
+    .map(|p| p.map(f64::from))
+    .to_vec();
+    // As an agent guesses them: each corner some pixels off.
+    const BY: [P; 7] =
+        [[3.0, -4.0], [-4.0, 1.0], [2.0, 4.0], [-3.0, -3.0], [4.0, 1.0], [-1.0, 4.0], [1.0, -4.0]];
+    let list = |p: &[P]| {
+        p.iter().map(|p| format!("{:.3}, {:.3}", p[0], p[1])).collect::<Vec<_>>().join(", ")
+    };
+    let d = Dir::new();
+    let run = |name: &str,
+               shape: &[P],
+               ground: &str,
+               colour: &str,
+               ink: Option<&str>,
+               shadow: bool,
+               most: [f64; 3]| {
+        let mut text = format!(
+            "canvas size=[520, 520] kind=paint\nrect at=[0, 0] size=[520, 520] color={ground}\n"
+        );
+        if shadow {
+            let fallen: Vec<P> = shape.iter().map(|p| [p[0] + 26.0, p[1] + 16.0]).collect();
+            text += &format!("polygon points=[{}] color=#80705299\n", list(&fallen));
+        }
+        // The drawn line lies inside of the shape's outline.
+        text += &format!("polygon points=[{}] color={}\n", list(shape), ink.unwrap_or(colour));
+        if ink.is_some() {
+            text += &format!("polygon points=[{}] color={colour}\n", list(&grown(shape, -4.0)));
+        }
+        d.put(&format!("{name}.png"), &worn(&paint(&text), 6));
+        let rough: Vec<f64> = shape
+            .iter()
+            .zip(BY.iter().cycle())
+            .flat_map(|(p, o)| [p[0] + o[0], p[1] + o[1]])
+            .collect();
+        let r = d.run("picture_trace", json!({ "file": format!("{name}.png"), "points": rough }));
+        let line = pairs(&r.facts["points"]);
+        let off: Vec<f64> = line.iter().map(|q| from_line(*q, shape, true).0).collect();
+        let mean = off.iter().sum::<f64>() / off.len() as f64;
+        let worst = off.iter().copied().fold(0.0, f64::max);
+        let missed = shape.iter().map(|q| from_line(*q, &line, true).0).fold(0.0, f64::max);
+        println!("{name}: mean {mean:.2}, worst {worst:.2}, corners missed by {missed:.2}");
+        assert!(
+            mean < most[0] && worst < most[1] && missed < most[2],
+            "{name}: mean {mean}, worst {worst}, corners missed by {missed}"
+        );
+    };
+    run("star", &star, "#d6ccb4", "#c43c32", None, false, [0.4, 1.8, 1.8]);
+    run("drawn star", &star, "#d6ccb4", "#c43c32", Some("#1e1414"), false, [0.5, 1.8, 2.5]);
+    run("box with a shadow", &stand, "#e8cc96", "#8c5428", None, true, [0.4, 1.8, 1.8]);
+    run(
+        "drawn box with a shadow",
+        &stand,
+        "#e8cc96",
+        "#8c5428",
+        Some("#1a100a"),
+        true,
+        [0.8, 1.8, 2.5],
+    );
+    // The last bit of the gaps between its fingers is closed by the line.
+    run("drawn hand", &hand, "#5a6878", "#e0ac8c", Some("#281814"), false, [0.8, 3.5, 20.0]);
+}
+
 #[test]
 fn a_line_is_told_how_far_off_it_is() {
     let d = Dir::new();
-    let p = paint("canvas size=[400, 400] kind=paint\nrect at=[0, 0] size=[400, 400] color=#222\n\
-                   circle center=[200, 200] radius=80 color=#ccc");
+    let p = paint(
+        "canvas size=[400, 400] kind=paint\nrect at=[0, 0] size=[400, 400] color=#222\n\
+                   circle center=[200, 200] radius=80 color=#ccc",
+    );
     d.put("a.png", &p);
     let ring = |r: f64, dx: f64| -> Vec<f64> {
         (0..36)
@@ -149,8 +272,11 @@ fn a_line_is_told_how_far_off_it_is() {
             })
             .collect()
     };
-    for (r, dx, mean, worst) in [(80.0, 0.0, 0.2, 0.4), (84.0, 0.0, 4.0, 4.0), (80.0, 5.0, 3.2, 5.0)] {
-        let a = d.run("picture_trace", json!({ "file": "a.png", "points": ring(r, dx), "check": true }));
+    for (r, dx, mean, worst) in
+        [(80.0, 0.0, 0.2, 0.4), (84.0, 0.0, 4.0, 4.0), (80.0, 5.0, 3.2, 5.0)]
+    {
+        let a = d
+            .run("picture_trace", json!({ "file": "a.png", "points": ring(r, dx), "check": true }));
         let off = &a.facts["given_line_off_by_pixels"];
         let (m, w) = (off["mean"].as_f64().unwrap(), off["worst"].as_f64().unwrap());
         assert!((m - mean).abs() < 0.35 && (w - worst).abs() < 0.6, "{r} {dx}: {off}");
@@ -162,10 +288,12 @@ fn a_line_is_told_how_far_off_it_is() {
 #[test]
 fn patches_and_drawn_lines_are_found() {
     let d = Dir::new();
-    let p = paint("canvas size=[500, 400] kind=paint\nrect at=[0, 0] size=[500, 400] color=#fff\n\
+    let p = paint(
+        "canvas size=[500, 400] kind=paint\nrect at=[0, 0] size=[500, 400] color=#fff\n\
                    star center=[250, 200] radius=120 points=5 inner=60 color=#c0392b\n\
                    circle center=[250, 200] radius=20 color=#fff\n\
-                   curve points=[20, 380, 140, 330, 260, 372, 380, 320, 480, 360] stroke=#111 width=5");
+                   curve points=[20, 380, 140, 330, 260, 372, 380, 320, 480, 360] stroke=#111 width=5",
+    );
     d.put("a.png", &p);
     let r = d.run("picture_trace", json!({ "file": "a.png", "at": [250, 120] }));
     let line = pairs(&r.facts["points"]);
@@ -226,9 +354,11 @@ fn a_thing_is_measured() {
 #[test]
 fn circles_are_found_exactly() {
     let d = Dir::new();
-    let p = paint("canvas size=[500, 500] kind=paint\nrect at=[0, 0] size=[500, 500] color=#3a3a3a\n\
+    let p = paint(
+        "canvas size=[500, 500] kind=paint\nrect at=[0, 0] size=[500, 500] color=#3a3a3a\n\
                    circle center=[231.4, 262.7] radius=101.3 color=#d9c27a\n\
-                   rect at=[120, 250] size=[200, 14] color=#6b4b2a");
+                   rect at=[120, 250] size=[200, 14] color=#6b4b2a",
+    );
     d.put("a.png", &worn(&p, 8));
     for args in [json!([240, 250]), json!([225, 270, 95])] {
         let r = d.run("picture_measure", json!({ "file": "a.png", "circle": args })).facts;
@@ -236,8 +366,13 @@ fn circles_are_found_exactly() {
         near(&r["radius"], &[101.3], 0.15);
         assert!(r["off_the_circle"]["mean"].as_f64().unwrap() < 0.35, "{r:?}");
     }
-    d.put("egg.png", &paint("canvas size=[500, 500] kind=paint\nrect at=[0, 0] size=[500, 500] color=#fff\n\
-                             ellipse center=[250, 250] radius=[120, 110] color=#111"));
+    d.put(
+        "egg.png",
+        &paint(
+            "canvas size=[500, 500] kind=paint\nrect at=[0, 0] size=[500, 500] color=#fff\n\
+                             ellipse center=[250, 250] radius=[120, 110] color=#111",
+        ),
+    );
     let r = d.run("picture_measure", json!({ "file": "egg.png", "circle": [250, 250] })).facts;
     near(&r["widest_and_narrowest"], &[240.0, 220.0], 0.6);
     near(&r["widest_way_degrees"], &[0.0], 1.0);
@@ -280,15 +415,23 @@ fn a_picture_is_seen_in_other_ways() {
     let logo = "canvas size=[300, 200] kind=paint\nrect at=[0, 0] size=[300, 200] color=#ded6c4\n\
                 circle center=[110, 100] radius=60 color=#1c2f4a";
     d.put("a.png", &worn(&paint(logo), 6));
-    d.put("b.png", &worn(&paint(&format!("{logo}\nrect at=[240, 40] size=[6, 5] color=#b03030")), 6));
-    let r = d.run("picture_look", json!({ "file": "a.png", "view": "black_white", "save": "bw.png" }));
+    d.put(
+        "b.png",
+        &worn(&paint(&format!("{logo}\nrect at=[240, 40] size=[6, 5] color=#b03030")), 6),
+    );
+    let r =
+        d.run("picture_look", json!({ "file": "a.png", "view": "black_white", "save": "bw.png" }));
     let black = d.get("bw.png").px.iter().filter(|c| c[0] == 0).count() as f64;
     let round = std::f64::consts::PI * 3600.0;
     assert!((black - round).abs() < round * 0.005, "{black} {round}");
     near(&r.facts["white_percent"], &[100.0 - round / 600.0], 0.2);
-    let r = d.run("picture_look", json!({ "file": "a.png", "with": "b.png", "mode": "difference" })).facts;
+    let r = d
+        .run("picture_look", json!({ "file": "a.png", "with": "b.png", "mode": "difference" }))
+        .facts;
     near(&r["changed_area"], &[240.0, 40.0, 6.0, 5.0], 0.0);
-    let same = d.run("picture_look", json!({ "file": "a.png", "with": "a.png", "mode": "difference" })).facts;
+    let same = d
+        .run("picture_look", json!({ "file": "a.png", "with": "a.png", "mode": "difference" }))
+        .facts;
     near(&same["difference_percent"], &[0.0], 0.0);
     assert!(!same.contains_key("changed_area"));
     for view in ["gray", "lines", "saturation", "contrast", "alpha", "mirror"] {
@@ -299,6 +442,64 @@ fn a_picture_is_seen_in_other_ways() {
     for mode in ["side", "over", "outline"] {
         d.run("picture_look", json!({ "file": "a.png", "with": "b.png", "mode": mode }));
     }
+}
+
+/// Hairs that only one colour shows are found in that colour, and their
+/// ground, however bright, is gone.
+#[test]
+fn each_colour_alone_shows_what_hides_in_the_others() {
+    let dir = Dir::new();
+    let mut p = Pic::new(160, 120);
+    for (i, c) in p.px.iter_mut().enumerate() {
+        let (x, y) = (i % 160, i / 160);
+        // A light and a dark half; hairs in the dark one, 12 % more blue.
+        *c = if x < 80 { [190, 170, 150, 255] } else { [70, 60, 50, 255] };
+        if x >= 90 && x % 10 == 5 && y > 10 {
+            c[2] += 30;
+        }
+    }
+    dir.put("hair.png", &worn(&p, 3));
+    let a = dir.run(
+        "picture_look",
+        json!({"file": "hair.png", "view": "thin_lines", "save": "lines.png"}),
+    );
+    assert_eq!(a.facts["thin_lines_show_best_in"], "blue", "{:?}", a.facts);
+    let lines = dir.get("lines.png");
+    let mean =
+        |x: usize| (20..110).map(|y| f64::from(lines.px[y * 160 + x][0])).sum::<f64>() / 90.0;
+    // At the picture's own rim a line cannot be told from a slope.
+    for x in (95..150).step_by(10) {
+        assert!(mean(x) > 200.0, "the hair at {x} is only {:.0} bright", mean(x));
+    }
+    // The step between the halves is no line, and what lies between is plain.
+    for x in [30, 60, 77, 78, 79, 80, 81, 82, 100, 120] {
+        assert!((mean(x) - 128.0).abs() < 20.0, "at {x} it is {:.0}", mean(x));
+    }
+    // One colour on its own is that colour's numbers.
+    dir.run("picture_look", json!({"file": "hair.png", "view": "blue", "save": "blue.png"}));
+    let (of, blue) = (dir.get("hair.png"), dir.get("blue.png"));
+    assert!(of.px.iter().zip(&blue.px).all(|(a, b)| a[2] == b[0]));
+    let a = dir.run(
+        "picture_look",
+        json!({"file": "hair.png", "view": "channels", "area": [80, 0, 80, 60]}),
+    );
+    assert!(
+        a.shown[0].pic.w > 1000 && a.shown[0].caption.contains("each on its own"),
+        "{}",
+        a.shown[0].caption
+    );
+    // The difference in heat: black where they are alike.
+    dir.put("plain.png", &p);
+    let mut other = p.clone();
+    (0..400).for_each(|i| other.px[(40 + i / 20) * 160 + 20 + i % 20] = [255, 255, 255, 255]);
+    dir.put("other.png", &other);
+    dir.run(
+        "picture_look",
+        json!({"file": "plain.png", "with": "other.png", "mode": "heat", "save": "heat.png"}),
+    );
+    let heat = dir.get("heat.png");
+    let at = |x: usize, y: usize| heat.px[y * 160 + x];
+    assert!(at(30, 50)[1] > 240 && at(100, 50)[0] < 5, "{:?} {:?}", at(30, 50), at(100, 50));
 }
 
 #[test]

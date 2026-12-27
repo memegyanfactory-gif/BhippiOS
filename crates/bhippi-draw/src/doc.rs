@@ -368,7 +368,8 @@ impl DrawDoc {
         let r = self.reference(frame)?;
         let [w, h] = self.now.size.map(|s| ((s as f32 * scale).round() as usize).max(1));
         let size = [r.size[0] / r.pic.w as f32, r.size[1] / r.pic.h as f32];
-        let put = Map::about([0.0; 2], wide(r.at.map(|v| v * scale)), 0.0, wide(size.map(|v| v * scale)));
+        let put =
+            Map::about([0.0; 2], wide(r.at.map(|v| v * scale)), 0.0, wide(size.map(|v| v * scale)));
         let mut out = Pic::new(w, h);
         out.lay(&r.pic.warped(put, w, h, false), [0, 0], r.opacity, Blend::Normal);
         out.lay(&self.frame(frame, scale), [0, 0], drawn, Blend::Normal);
@@ -694,7 +695,10 @@ impl DrawDoc {
                 return Err(error(
                     "many_drawings",
                     a.place("layer"),
-                    format!("`{}` is drawn differently in some frames; a part has one drawing.", l.name),
+                    format!(
+                        "`{}` is drawn differently in some frames; a part has one drawing.",
+                        l.name
+                    ),
                     "Draw the part on a layer of its own, in its resting place.",
                 ));
             }
@@ -1269,7 +1273,10 @@ impl DrawDoc {
             "line" if soft => {
                 let c = self.colour(a, "color")?.unwrap_or_default();
                 let width = a.within("width", 0.01, 1000.0, 1.0)?;
-                shape::brush(p, &Shape { path: self.path(a)?, fill: None, stroke: Some((c, width)) });
+                shape::brush(
+                    p,
+                    &Shape { path: self.path(a)?, fill: None, stroke: Some((c, width)) },
+                );
             }
             "line" => {
                 let c = self.colour(a, "color")?.unwrap_or_default();

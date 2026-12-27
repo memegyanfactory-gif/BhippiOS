@@ -21,7 +21,11 @@ pub struct Gray {
 
 impl Gray {
     pub fn of(p: &Pic) -> Self {
-        let first: Vec<f32> = p.px.iter().map(|c| 0.299 * f32::from(c[0]) + 0.587 * f32::from(c[1]) + 0.114 * f32::from(c[2])).collect();
+        let first: Vec<f32> = p
+            .px
+            .iter()
+            .map(|c| 0.299 * f32::from(c[0]) + 0.587 * f32::from(c[1]) + 0.114 * f32::from(c[2]))
+            .collect();
         let mut all = vec![(p.w, p.h, first)];
         while all.len() < 6 {
             let (w, h, v) = &all[all.len() - 1];
@@ -74,7 +78,7 @@ fn square<const N: usize>(v: &[f32], w: usize, h: usize, at: P, out: &mut [f32])
     let (x0, y0) = (x as usize, y as usize);
     let (fx, fy) = ((x - x0 as f64) as f32, (y - y0 as f64) as f32);
     let k = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy];
-    for (j, o) in out.chunks_exact_mut(N).enumerate() {
+    for (j, o) in out.as_chunks_mut::<N>().0.iter_mut().enumerate() {
         let a = &v[(y0 + j) * w + x0..][..=N];
         let b = &v[(y0 + j + 1) * w + x0..][..=N];
         for i in 0..N {
@@ -170,17 +174,32 @@ struct Own {
 
 /// Reads the patch as it lies in a frame, smoothly between pixels, evened in
 /// light. Also gives its contrast.
-fn seen(v: &[f32], w: usize, h: usize, at: P, a: &[[f64; 2]; 2], side: usize, out: &mut [f32]) -> Option<f32> {
+fn seen(
+    v: &[f32],
+    w: usize,
+    h: usize,
+    at: P,
+    a: &[[f64; 2]; 2],
+    side: usize,
+    out: &mut [f32],
+) -> Option<f32> {
     let r = (side / 2) as f64;
     let reach = |k: usize| r * (a[k][0].abs() + a[k][1].abs()) + 2.0;
-    if at[0] - reach(0) < 0.0 || at[1] - reach(1) < 0.0 || at[0] + reach(0) > (w - 1) as f64 || at[1] + reach(1) > (h - 1) as f64 {
+    if at[0] - reach(0) < 0.0
+        || at[1] - reach(1) < 0.0
+        || at[0] + reach(0) > (w - 1) as f64
+        || at[1] + reach(1) > (h - 1) as f64
+    {
         return None;
     }
     for (i, o) in out.iter_mut().enumerate() {
         let (x, y) = ((i % side) as f64 - r, (i / side) as f64 - r);
         let (x, y) = (at[0] + a[0][0] * x + a[0][1] * y, at[1] + a[1][0] * x + a[1][1] * y);
         let (x0, y0) = (x as usize, y as usize);
-        let (kx, ky) = (crate::point::cubic((x - x0 as f64) as f32), crate::point::cubic((y - y0 as f64) as f32));
+        let (kx, ky) = (
+            crate::point::cubic((x - x0 as f64) as f32),
+            crate::point::cubic((y - y0 as f64) as f32),
+        );
         let mut sum = 0.0;
         for (j, ky) in ky.iter().enumerate() {
             let row = &v[(y0 + j - 1) * w + x0 - 1..][..4];
@@ -270,7 +289,12 @@ impl Own {
 
     /// Lays it on a frame from a place that is nearly right: where it lies, how
     /// it is stretched, how alike it is, and how far off it may be.
-    fn laid(&self, g: &Gray, mut at: P, mut a: [[f64; 2]; 2]) -> Option<(P, [[f64; 2]; 2], f64, f64)> {
+    fn laid(
+        &self,
+        g: &Gray,
+        mut at: P,
+        mut a: [[f64; 2]; 2],
+    ) -> Option<(P, [[f64; 2]; 2], f64, f64)> {
         let (w, h, v) = &g.all[0];
         let mut s = vec![0f32; SIDE * SIDE];
         let mut left = 2.0;
@@ -293,7 +317,9 @@ impl Own {
                 return None;
             }
             let back = [[m[1][1] / det, -m[0][1] / det], [-m[1][0] / det, m[0][0] / det]];
-            a = std::array::from_fn(|r| std::array::from_fn(|c| a[r][0] * back[0][c] + a[r][1] * back[1][c]));
+            a = std::array::from_fn(|r| {
+                std::array::from_fn(|c| a[r][0] * back[0][c] + a[r][1] * back[1][c])
+            });
             at = [at[0] - a[0][0] * d[0] - a[0][1] * d[1], at[1] - a[1][0] * d[0] - a[1][1] * d[1]];
             if d[0].hypot(d[1]) < 0.003 {
                 break;
@@ -380,7 +406,13 @@ fn clear(g: &Gray, cell: f64, taken: &[(P, f64)], on: &dyn Fn(P) -> bool) -> Vec
         out
     });
     let n = ((2 * R + 1) * (2 * R + 1)) as f32;
-    let least: Vec<f32> = (0..w * h).map(|i| (0.5 * (rows[0][i] + rows[2][i]) - (0.25 * (rows[0][i] - rows[2][i]).powi(2) + rows[1][i].powi(2)).sqrt()) / n).collect();
+    let least: Vec<f32> = (0..w * h)
+        .map(|i| {
+            (0.5 * (rows[0][i] + rows[2][i])
+                - (0.25 * (rows[0][i] - rows[2][i]).powi(2) + rows[1][i].powi(2)).sqrt())
+                / n
+        })
+        .collect();
     let mut some: Vec<f32> = least.iter().step_by(37).copied().collect();
     let mid = some.len() / 2;
     let usual = *some.select_nth_unstable_by(mid, f32::total_cmp).1;
@@ -439,7 +471,12 @@ impl Track {
 
     /// The frames in which it was seen, with its place and its doubt.
     pub fn seen(&self) -> impl Iterator<Item = (usize, P, f64)> + '_ {
-        self.at.iter().zip(&self.off).enumerate().filter(|(_, (p, _))| p[0].is_finite()).map(|(k, (p, off))| (self.from + k, *p, f64::from(*off)))
+        self.at
+            .iter()
+            .zip(&self.off)
+            .enumerate()
+            .filter(|(_, (p, _))| p[0].is_finite())
+            .map(|(k, (p, off))| (self.from + k, *p, f64::from(*off)))
     }
 }
 
@@ -481,8 +518,20 @@ struct Live {
 /// whether another shot begins at a frame; `on` where points may be found.
 /// Points that something hides, that leave the picture, or that a leap of the
 /// whole picture loses are found again when they come back.
-pub fn points(count: usize, get: &(dyn Fn(usize) -> Option<Gray> + Sync), most: usize, cut: &dyn Fn(usize) -> bool, on: &dyn Fn(usize, P) -> bool) -> Points {
-    let mut out = Points { count, size: [0; 2], tracks: Vec::new(), leaps: vec![None; count], bridges: Vec::new() };
+pub fn points(
+    count: usize,
+    get: &(dyn Fn(usize) -> Option<Gray> + Sync),
+    most: usize,
+    cut: &dyn Fn(usize) -> bool,
+    on: &dyn Fn(usize, P) -> bool,
+) -> Points {
+    let mut out = Points {
+        count,
+        size: [0; 2],
+        tracks: Vec::new(),
+        leaps: vec![None; count],
+        bridges: Vec::new(),
+    };
     let mut live: Vec<Live> = Vec::new();
     let mut gone: Vec<Gone> = Vec::new();
     // The last frame of which the lost points' places are known, when the
@@ -530,10 +579,16 @@ pub fn points(count: usize, get: &(dyn Fn(usize) -> Option<Gray> + Sync), most: 
                 }
             }
             // What was not found is looked for again where its neighbours went.
-            let moves = |found: &[Option<Found>]| -> Vec<(P, P)> { live.iter().zip(found).filter_map(|(l, f)| Some((l.at, sub(f.as_ref()?.at, l.at)))).collect() };
+            let moves = |found: &[Option<Found>]| -> Vec<(P, P)> {
+                live.iter()
+                    .zip(found)
+                    .filter_map(|(l, f)| Some((l.at, sub(f.as_ref()?.at, l.at))))
+                    .collect()
+            };
             let some = moves(&found);
             if some.len() > 4 && some.len() < live.len() {
-                let again = all(&live, &was, &is, &|k| found[k].is_none().then(|| near(&some, live[k].at)));
+                let again =
+                    all(&live, &was, &is, &|k| found[k].is_none().then(|| near(&some, live[k].at)));
                 found.iter_mut().zip(again).for_each(|(f, a)| *f = f.take().or(a));
             }
             // Where a near thing's edge crosses something behind it there is
@@ -564,7 +619,8 @@ pub fn points(count: usize, get: &(dyn Fn(usize) -> Option<Gray> + Sync), most: 
                     // what was found after the thread was torn.
                     let lived = out.tracks[l.track].at.len();
                     let long = lived > 4;
-                    if lived > 0 && torn.as_ref().map_or(long || tears, |t| long && l.since <= t.0) {
+                    if lived > 0 && torn.as_ref().map_or(long || tears, |t| long && l.since <= t.0)
+                    {
                         gone.push(Gone { since: i - 1, guess: l.at, live: l });
                     }
                     continue;
@@ -582,7 +638,9 @@ pub fn points(count: usize, get: &(dyn Fn(usize) -> Option<Gray> + Sync), most: 
                     torn = Some((i - 1, was));
                 } else {
                     gone.iter_mut().for_each(|g| g.guess = add(g.guess, near(&some, g.guess)));
-                    odd.iter_mut().filter(|o| o.0 < i).for_each(|o| o.1 = add(o.1, near(&some, o.1)));
+                    odd.iter_mut()
+                        .filter(|o| o.0 < i)
+                        .for_each(|o| o.1 = add(o.1, near(&some, o.1)));
                 }
             }
         }
@@ -595,12 +653,16 @@ pub fn points(count: usize, get: &(dyn Fn(usize) -> Option<Gray> + Sync), most: 
             let lost: Vec<usize> = (0..gone.len()).filter(|k| gone[*k].since == at).collect();
             let each: Vec<Live> = lost.iter().map(|k| gone[*k].live.clone()).collect();
             let found = all(&each, before, &is, &|_| Some(shift));
-            let some: Vec<(usize, Found)> = lost.iter().zip(found).filter_map(|(k, f)| Some((*k, f?))).collect();
+            let some: Vec<(usize, Found)> =
+                lost.iter().zip(found).filter_map(|(k, f)| Some((*k, f?))).collect();
             let pairs: Vec<(P, P)> = some.iter().map(|(k, f)| (gone[*k].live.at, f.at)).collect();
             let long = out.size[0].max(out.size[1]) as f64;
             let mid = mul(out.size.map(|v| v as f64), 0.5);
             let same = agreed(&pairs, &vec![1.0; pairs.len()], How::Size, (long / 640.0).max(1.0));
-            let same = same.filter(|a| a.own.iter().filter(|o| **o).count() >= 6 && far(sub(a.pose.put(mid), mid), shift) < 0.02 * long);
+            let same = same.filter(|a| {
+                a.own.iter().filter(|o| **o).count() >= 6
+                    && far(sub(a.pose.put(mid), mid), shift) < 0.02 * long
+            });
             if let Some(same) = same {
                 gone.iter_mut().for_each(|g| g.guess = same.pose.put(g.guess));
                 for ((k, f), _) in some.into_iter().zip(&same.own).filter(|(_, own)| **own) {
@@ -620,21 +682,48 @@ pub fn points(count: usize, get: &(dyn Fn(usize) -> Option<Gray> + Sync), most: 
         }
         if torn.is_none() && !gone.is_empty() {
             let [w, h] = out.size.map(|v| v as f64);
-            gone.retain(|g| g.since + WAITED > i && g.guess[0] > -0.8 * w && g.guess[0] < 1.8 * w && g.guess[1] > -0.8 * h && g.guess[1] < 1.8 * h);
+            gone.retain(|g| {
+                g.since + WAITED > i
+                    && g.guess[0] > -0.8 * w
+                    && g.guess[0] < 1.8 * w
+                    && g.guess[1] > -0.8 * h
+                    && g.guess[1] < 1.8 * h
+            });
             if gone.len() > 500 {
                 gone.drain(..gone.len() - 500);
             }
-            back(&mut gone, &mut live, &mut out.tracks, &is, i, cell, limit.min(0.08), &|k| (i + k) % 3 == 0, &|p| on(i, p));
+            back(
+                &mut gone,
+                &mut live,
+                &mut out.tracks,
+                &is,
+                i,
+                cell,
+                limit.min(0.08),
+                &|k| (i + k) % 3 == 0,
+                &|p| on(i, p),
+            );
         }
         if live.is_empty() || i % 4 == 0 {
             odd.retain(|o| o.0 + 60 > i);
-            let taken: Vec<(P, f64)> = live.iter().map(|l| (l.at, 0.6 * cell)).chain(odd.iter().map(|o| (o.1, 7.0))).collect();
+            let taken: Vec<(P, f64)> = live
+                .iter()
+                .map(|l| (l.at, 0.6 * cell))
+                .chain(odd.iter().map(|o| (o.1, 7.0)))
+                .collect();
             let new = clear(&is, cell, &taken, &|p| on(i, p));
             let moves: Vec<(P, P)> = live.iter().map(|l| (l.at, l.go)).collect();
             for at in new.into_iter().take((most + most / 4).saturating_sub(live.len())) {
                 let Some(own) = Own::new(&is, at) else { continue };
                 out.tracks.push(Track { from: i, at: vec![at], off: vec![0.0] });
-                live.push(Live { track: out.tracks.len() - 1, since: i, at, go: if moves.len() > 4 { near(&moves, at) } else { [0.0; 2] }, own, a: STILL });
+                live.push(Live {
+                    track: out.tracks.len() - 1,
+                    since: i,
+                    at,
+                    go: if moves.len() > 4 { near(&moves, at) } else { [0.0; 2] },
+                    own,
+                    a: STILL,
+                });
             }
         }
         was = Some(is);
@@ -644,28 +733,60 @@ pub fn points(count: usize, get: &(dyn Fn(usize) -> Option<Gray> + Sync), most: 
 }
 
 /// Each point's place in the next frame, from where it is thought to have gone.
-fn all(live: &[Live], was: &Gray, is: &Gray, start: &(dyn Fn(usize) -> Option<P> + Sync)) -> Vec<Option<Found>> {
+fn all(
+    live: &[Live],
+    was: &Gray,
+    is: &Gray,
+    start: &(dyn Fn(usize) -> Option<P> + Sync),
+) -> Vec<Option<Found>> {
     const EACH: usize = 24;
-    shared(live.len().div_ceil(EACH), |c| live.iter().enumerate().skip(c * EACH).take(EACH).map(|(k, l)| one(was, is, l, start(k)?)).collect::<Vec<_>>()).concat()
+    shared(live.len().div_ceil(EACH), |c| {
+        live.iter()
+            .enumerate()
+            .skip(c * EACH)
+            .take(EACH)
+            .map(|(k, l)| one(was, is, l, start(k)?))
+            .collect::<Vec<_>>()
+    })
+    .concat()
 }
 
 /// Looks for points out of sight where they should be by now.
 #[allow(clippy::too_many_arguments)]
-fn back(gone: &mut Vec<Gone>, live: &mut Vec<Live>, tracks: &mut [Track], is: &Gray, i: usize, cell: f64, limit: f64, now: &(dyn Fn(usize) -> bool + Sync), on: &dyn Fn(P) -> bool) {
+fn back(
+    gone: &mut Vec<Gone>,
+    live: &mut Vec<Live>,
+    tracks: &mut [Track],
+    is: &Gray,
+    i: usize,
+    cell: f64,
+    limit: f64,
+    now: &(dyn Fn(usize) -> bool + Sync),
+    on: &dyn Fn(P) -> bool,
+) {
     let [w, h] = is.size().map(|v| v as f64);
     let list: &[Gone] = gone;
     const EACH: usize = 24;
     let found = shared(list.len().div_ceil(EACH), |c| {
         let try_one = |(k, g): (usize, &Gone)| -> Option<Found> {
             let rim = (SIDE / 2) as f64;
-            if !now(k) || g.since >= i || g.guess[0] < rim || g.guess[1] < rim || g.guess[0] > w - rim || g.guess[1] > h - rim {
+            if !now(k)
+                || g.since >= i
+                || g.guess[0] < rim
+                || g.guess[1] < rim
+                || g.guess[0] > w - rim
+                || g.guess[1] > h - rim
+            {
                 return None;
             }
             let reach = (4.0 + 0.3 * (i - g.since) as f64).min(14.0);
             let from = g.live.own.sought(is, g.guess, reach)?;
             let (at, a, alike, off) = g.live.own.laid(is, from, g.live.a)?;
-            let changed = (0..4).map(|k| (a[k / 2][k % 2] - g.live.a[k / 2][k % 2]).abs()).fold(0.0, f64::max);
-            (1.0 - alike < limit && changed < 0.35 && far(at, g.guess) < reach + 2.0).then_some(Found { at, a, off, left: 1.0 - alike })
+            let changed = (0..4)
+                .map(|k| (a[k / 2][k % 2] - g.live.a[k / 2][k % 2]).abs())
+                .fold(0.0, f64::max);
+            (1.0 - alike < limit && changed < 0.35 && far(at, g.guess) < reach + 2.0)
+                .then_some(Found { at, a, off, left: 1.0 - alike })
         };
         list.iter().enumerate().skip(c * EACH).take(EACH).map(try_one).collect::<Vec<_>>()
     })
@@ -727,7 +848,11 @@ pub fn leapt(was: &Gray, is: &Gray) -> Option<(P, bool)> {
     let drawn: Vec<f32> = (0..across * down)
         .map(|t| {
             let (x, y) = ((t % across) * PART, (t / across) * PART);
-            (y..y + PART).map(|y| a[(y * w + x) as usize..][..PART as usize].iter().map(|v| v * v).sum::<f32>()).sum()
+            (y..y + PART)
+                .map(|y| {
+                    a[(y * w + x) as usize..][..PART as usize].iter().map(|v| v * v).sum::<f32>()
+                })
+                .sum()
         })
         .collect();
     let usual = drawn.iter().sum::<f32>() / drawn.len().max(1) as f32;
@@ -754,7 +879,8 @@ pub fn leapt(was: &Gray, is: &Gray) -> Option<(P, bool)> {
                     }
                 }
                 all += weight[k];
-                sum += weight[k] * ((ab / (drawn[k] * bb).sqrt().max(1e-6) - 0.25) / 0.6).clamp(0.0, 1.0);
+                sum += weight[k]
+                    * ((ab / (drawn[k] * bb).sqrt().max(1e-6) - 0.25) / 0.6).clamp(0.0, 1.0);
             }
         }
         f64::from(sum / all.max(1e-6))
@@ -762,7 +888,8 @@ pub fn leapt(was: &Gray, is: &Gray) -> Option<(P, bool)> {
     // The best three of each row, well apart: one of them is the runner-up.
     let rows = shared((2 * reach_y + 1) as usize, |r| {
         let dy = r as i64 - reach_y;
-        let mut row: Vec<(f64, i64, i64)> = (-reach_x..=reach_x).map(|dx| (alike(dx, dy), dx, dy)).collect();
+        let mut row: Vec<(f64, i64, i64)> =
+            (-reach_x..=reach_x).map(|dx| (alike(dx, dy), dx, dy)).collect();
         row.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut some: Vec<(f64, i64, i64)> = Vec::new();
         for one in row {
@@ -777,11 +904,20 @@ pub fn leapt(was: &Gray, is: &Gray) -> Option<(P, bool)> {
     })
     .concat();
     let (best, dx, dy) = rows.iter().copied().max_by(|a, b| a.0.total_cmp(&b.0))?;
-    let other = rows.iter().filter(|o| (o.1 - dx).abs().max((o.2 - dy).abs()) > 4).map(|o| o.0).fold(0.0, f64::max);
+    let other = rows
+        .iter()
+        .filter(|o| (o.1 - dx).abs().max((o.2 - dy).abs()) > 4)
+        .map(|o| o.0)
+        .fold(0.0, f64::max);
     // Between the steps: the top of the hill.
-    let top = |a: f64, b: f64, c: f64| if a + c < 2.0 * b { ((a - c) / (2.0 * (a - 2.0 * b + c))).clamp(-0.5, 0.5) } else { 0.0 };
+    let top = |a: f64, b: f64, c: f64| {
+        if a + c < 2.0 * b { ((a - c) / (2.0 * (a - 2.0 * b + c))).clamp(-0.5, 0.5) } else { 0.0 }
+    };
     let k = f64::from(1u32 << l);
-    let fine = [dx as f64 + top(alike(dx - 1, dy), best, alike(dx + 1, dy)), dy as f64 + top(alike(dx, dy - 1), best, alike(dx, dy + 1))];
+    let fine = [
+        dx as f64 + top(alike(dx - 1, dy), best, alike(dx + 1, dy)),
+        dy as f64 + top(alike(dx, dy - 1), best, alike(dx, dy + 1)),
+    ];
     Some((mul(fine, k), best > 0.35 || best > 0.1 && best > 1.5 * other))
 }
 
@@ -816,7 +952,12 @@ fn one(was: &Gray, is: &Gray, l: &Live, go: P) -> Option<Found> {
     }
     let (at, a, alike, off) = l.own.laid(is, to, l.a)?;
     let size = (a[0][0] * a[1][1] - a[0][1] * a[1][0]).abs().sqrt();
-    (alike > 0.8 && far(at, to) < 2.5 && (0.6..1.7).contains(&size)).then_some(Found { at, a, off, left: 1.0 - alike })
+    (alike > 0.8 && far(at, to) < 2.5 && (0.6..1.7).contains(&size)).then_some(Found {
+        at,
+        a,
+        off,
+        left: 1.0 - alike,
+    })
 }
 
 /// What most pairs of places agree on.
@@ -850,7 +991,9 @@ pub fn agreed(pairs: &[(P, P)], weight: &[f64], how: How, near: f64) -> Option<A
         (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k])));
     }
     let cell = |p: P| -> usize {
-        let at = |k: usize| (((p[k] - lo[k]) / (hi[k] - lo[k]).max(1e-9) * GRID as f64) as usize).min(GRID - 1);
+        let at = |k: usize| {
+            (((p[k] - lo[k]) / (hi[k] - lo[k]).max(1e-9) * GRID as f64) as usize).min(GRID - 1)
+        };
         at(1) * GRID + at(0)
     };
     let cells: Vec<usize> = pairs.iter().map(|p| cell(p.0)).collect();
@@ -935,7 +1078,8 @@ pub fn fitted(pairs: &[(P, P, f64)], how: How) -> Option<Pose> {
     // Both sides evened out, so that no large numbers swallow small ones.
     let even = |of: &dyn Fn(&(P, P, f64)) -> P| {
         let m = pairs.iter().fold([0.0; 2], |m, p| add(m, mul(of(p), p.2 / sum)));
-        let r = (pairs.iter().map(|p| p.2 * far(of(p), m).powi(2)).sum::<f64>() / sum).sqrt().max(1e-6);
+        let r =
+            (pairs.iter().map(|p| p.2 * far(of(p), m).powi(2)).sum::<f64>() / sum).sqrt().max(1e-6);
         (m, r)
     };
     let ((ma, ra), (mb, rb)) = (even(&|p| p.0), even(&|p| p.1));
@@ -953,7 +1097,8 @@ pub fn fitted(pairs: &[(P, P, f64)], how: How) -> Option<Pose> {
                 s += w * (a[0] * b[1] - a[1] * b[0]);
                 n += w * (a[0] * a[0] + a[1] * a[1]);
             }
-            let k = if how == How::Turn { ra / rb / c.hypot(s).max(1e-12) } else { 1.0 / n.max(1e-12) };
+            let k =
+                if how == How::Turn { ra / rb / c.hypot(s).max(1e-12) } else { 1.0 / n.max(1e-12) };
             let (c, s) = (c * k, s * k);
             [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
         }
@@ -967,7 +1112,10 @@ pub fn fitted(pairs: &[(P, P, f64)], how: How) -> Option<Pose> {
                 for ((p, q, w), deep) in pairs.iter().zip(&far_off) {
                     let ([x, y], [u, v]) = (to(*p, ma, ra), to(*q, mb, rb));
                     let w = w / (deep * deep);
-                    let rows = [[x, y, 1.0, 0.0, 0.0, 0.0, -x * u, -y * u, u], [0.0, 0.0, 0.0, x, y, 1.0, -x * v, -y * v, v]];
+                    let rows = [
+                        [x, y, 1.0, 0.0, 0.0, 0.0, -x * u, -y * u, u],
+                        [0.0, 0.0, 0.0, x, y, 1.0, -x * v, -y * v, v],
+                    ];
                     for r in rows {
                         for i in 0..many {
                             for j in 0..many {
@@ -994,7 +1142,8 @@ pub fn fitted(pairs: &[(P, P, f64)], how: How) -> Option<Pose> {
     let back = Pose([[rb, 0.0, mb[0]], [0.0, rb, mb[1]], [0.0, 0.0, 1.0]]);
     let all = back.of(&Pose(m)).of(&from);
     let k = all.0[2][2];
-    (k.abs() > 1e-9 && all.0.iter().flatten().all(|v| v.is_finite())).then(|| Pose(all.0.map(|r| r.map(|v| v / k))))
+    (k.abs() > 1e-9 && all.0.iter().flatten().all(|v| v.is_finite()))
+        .then(|| Pose(all.0.map(|r| r.map(|v| v / k))))
 }
 
 #[cfg(test)]
@@ -1009,10 +1158,15 @@ mod tests {
         let spot = |p: P| -> f64 {
             let (cx, cy) = ((p[0] / 14.0).floor(), (p[1] / 14.0).floor());
             let mut v = 128.0;
-            for (dx, dy) in (-1..=1).flat_map(|y| (-1..=1).map(move |x| (f64::from(x), f64::from(y)))) {
+            for (dx, dy) in
+                (-1..=1).flat_map(|y| (-1..=1).map(move |x| (f64::from(x), f64::from(y))))
+            {
                 let (ix, iy) = (cx + dx, cy + dy);
                 let hash = |a: f64, b: f64| ((ix * a + iy * b).sin() * 43758.5453).rem_euclid(1.0);
-                let c = [(ix + 0.2 + 0.6 * hash(12.99, 78.23)) * 14.0, (iy + 0.2 + 0.6 * hash(39.35, 11.14)) * 14.0];
+                let c = [
+                    (ix + 0.2 + 0.6 * hash(12.99, 78.23)) * 14.0,
+                    (iy + 0.2 + 0.6 * hash(39.35, 11.14)) * 14.0,
+                ];
                 v += 100.0 * (hash(73.16, 52.24) - 0.5) * (-far(p, c).powi(2) / 30.0).exp();
             }
             v
@@ -1022,7 +1176,9 @@ mod tests {
             for x in 0..w {
                 let at = [x as f64, y as f64];
                 let v = match cover {
-                    Some(c) if far(at, c) < 45.0 => spot([at[0] - c[0] + 900.0, at[1] - c[1] + 900.0]),
+                    Some(c) if far(at, c) < 45.0 => {
+                        spot([at[0] - c[0] + 900.0, at[1] - c[1] + 900.0])
+                    }
                     _ => spot(back.put(at)),
                 };
                 let v = v.clamp(0.0, 255.0) as u8;
@@ -1044,7 +1200,8 @@ mod tests {
         let cover = |i: usize| [100.0 + 6.0 * i as f64, 120.0];
         let get = |i: usize| Some(frame(&view(i), Some(cover(i))));
         let all = points(20, &get, 150, &|_| false, &|_, _| true);
-        let pairs: Vec<(P, P)> = all.tracks.iter().filter_map(|t| Some((t.on(0)?, t.on(12)?))).collect();
+        let pairs: Vec<(P, P)> =
+            all.tracks.iter().filter_map(|t| Some((t.on(0)?, t.on(12)?))).collect();
         assert!(pairs.len() > 45, "{} points", pairs.len());
         let found = agreed(&pairs, &vec![1.0; pairs.len()], How::Flat, 1.5).unwrap();
         let true_move = view(12).of(&view(0).back().unwrap());
@@ -1056,7 +1213,11 @@ mod tests {
             .tracks
             .iter()
             .filter(|t| t.from == 0)
-            .flat_map(|t| t.at.iter().enumerate().map(|(i, p)| (i, far(*p, view(i).put(t.at[0])), far(*p, add(t.at[0], [6.0 * i as f64, 0.0])))))
+            .flat_map(|t| {
+                t.at.iter().enumerate().map(|(i, p)| {
+                    (i, far(*p, view(i).put(t.at[0])), far(*p, add(t.at[0], [6.0 * i as f64, 0.0])))
+                })
+            })
             .map(|(_, ground, other)| ground.min(other))
             .collect();
         off.sort_by(f64::total_cmp);
@@ -1067,10 +1228,17 @@ mod tests {
     #[test]
     fn a_leap_of_the_whole_picture_is_followed() {
         // From one frame to the next the picture jumps by a third of itself.
-        let jump = |i: usize| Pose([[1.0, 0.0, if i % 2 == 1 { 96.0 } else { 0.0 }], [0.0, 1.0, if i % 2 == 1 { -61.0 } else { 0.0 }], [0.0, 0.0, 1.0]]);
+        let jump = |i: usize| {
+            Pose([
+                [1.0, 0.0, if i % 2 == 1 { 96.0 } else { 0.0 }],
+                [0.0, 1.0, if i % 2 == 1 { -61.0 } else { 0.0 }],
+                [0.0, 0.0, 1.0],
+            ])
+        };
         let get = |i: usize| Some(frame(&jump(i), None));
         let all = points(4, &get, 150, &|_| false, &|_, _| true);
-        let long: Vec<&Track> = all.tracks.iter().filter(|t| t.from == 0 && t.at.len() == 4).collect();
+        let long: Vec<&Track> =
+            all.tracks.iter().filter(|t| t.from == 0 && t.at.len() == 4).collect();
         assert!(long.len() > 15, "{} points stayed", long.len());
         assert!(long.iter().all(|t| far(t.at[1], add(t.at[0], [96.0, -61.0])) < 0.3));
     }
@@ -1081,7 +1249,11 @@ mod tests {
         // show nothing at all.
         let get = |i: usize| {
             if i == 14 || i == 15 {
-                return Some(Gray::of(&Pic { w: 320, h: 240, px: vec![[90, 90, 90, 255]; 320 * 240] }));
+                return Some(Gray::of(&Pic {
+                    w: 320,
+                    h: 240,
+                    px: vec![[90, 90, 90, 255]; 320 * 240],
+                }));
             }
             Some(frame(&view(i), Some([-60.0 + 20.0 * i as f64, 120.0])))
         };
@@ -1089,7 +1261,10 @@ mod tests {
         let own: Vec<&Track> = all.tracks.iter().filter(|t| t.from == 0).collect();
         let whole = own.iter().filter(|t| t.last() == 29 && t.on(15).is_none()).count();
         assert!(whole * 2 > own.len(), "{whole} of {} came back", own.len());
-        let mut off: Vec<f64> = own.iter().flat_map(|t| t.seen().map(|(i, p, _)| far(p, view(i).put(t.at[0])))).collect();
+        let mut off: Vec<f64> = own
+            .iter()
+            .flat_map(|t| t.seen().map(|(i, p, _)| far(p, view(i).put(t.at[0]))))
+            .collect();
         off.sort_by(f64::total_cmp);
         assert!(off[off.len() * 9 / 10] < 0.3, "{}", off[off.len() * 9 / 10]);
     }
@@ -1097,12 +1272,16 @@ mod tests {
     #[test]
     fn moves_are_fitted_exactly() {
         let true_move = Pose([[1.05, -0.08, 14.0], [0.06, 0.97, -9.0], [0.0002, -0.0001, 1.0]]);
-        let pairs: Vec<(P, P, f64)> = (0..30).map(|i| [f64::from(i % 6) * 100.0, f64::from(i / 6) * 90.0]).map(|p| (p, true_move.put(p), 1.0)).collect();
+        let pairs: Vec<(P, P, f64)> = (0..30)
+            .map(|i| [f64::from(i % 6) * 100.0, f64::from(i / 6) * 90.0])
+            .map(|p| (p, true_move.put(p), 1.0))
+            .collect();
         let m = fitted(&pairs, How::Flat).unwrap();
         assert!(pairs.iter().all(|(p, q, _)| far(m.put(*p), *q) < 1e-6));
         let (s, c) = (0.2f64.sin(), 0.2f64.cos());
         let turn = Pose([[c, -s, 3.0], [s, c, 8.0], [0.0, 0.0, 1.0]]);
-        let pairs: Vec<(P, P, f64)> = pairs.iter().map(|(p, _, w)| (*p, turn.put(*p), *w)).collect();
+        let pairs: Vec<(P, P, f64)> =
+            pairs.iter().map(|(p, _, w)| (*p, turn.put(*p), *w)).collect();
         for how in [How::Turn, How::Size, How::Tilt, How::Flat] {
             let m = fitted(&pairs, how).unwrap();
             assert!(pairs.iter().all(|(p, q, _)| far(m.put(*p), *q) < 1e-6), "{how:?}");

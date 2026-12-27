@@ -34,11 +34,19 @@ const UP: V = [0.0, 0.0, 1.0];
 
 /// What can be set in a pose, in degrees; `lift` and `sway` in body heights.
 /// The first ten exist for the left and the right side.
-pub const LIMBS: [&str; 10] = [
-    "hip", "hip_out", "knee", "leg_turn", "foot", "arm", "arm_out", "arm_turn", "elbow", "hand",
-];
+pub const LIMBS: [&str; 10] =
+    ["hip", "hip_out", "knee", "leg_turn", "foot", "arm", "arm_out", "arm_turn", "elbow", "hand"];
 pub const WHOLE: [&str; 11] = [
-    "lean", "side_lean", "twist", "turn", "pitch", "nod", "head_turn", "head_tilt", "sway", "lift",
+    "lean",
+    "side_lean",
+    "twist",
+    "turn",
+    "pitch",
+    "nod",
+    "head_turn",
+    "head_tilt",
+    "sway",
+    "lift",
     "belly",
 ];
 
@@ -198,7 +206,8 @@ pub fn joints(b: &Build, a: &Angles) -> Joints {
         trunk.map(turn)
     };
     let chin = add(neck, mul(unit(add(trunk[2], mul(look[2], 0.6))), b.neck));
-    let head = |up: f64, fwd: f64| add(chin, add(mul(look[2], up * b.head), mul(look[0], fwd * b.head)));
+    let head =
+        |up: f64, fwd: f64| add(chin, add(mul(look[2], up * b.head), mul(look[0], fwd * b.head)));
     let one = |k: usize| {
         let [hip, hip_out, knee, leg_turn, foot, arm, arm_out, arm_turn, elbow, hand] = a.side[k];
         let sign = if k == 0 { 1.0 } else { -1.0 };
@@ -224,7 +233,8 @@ pub fn joints(b: &Build, a: &Angles) -> Joints {
         // An arm the same way, from the trunk. Leaning takes it half along.
         let open = |v: V| turned(v, trunk[0], sign * arm_out);
         let hang = turned([0.0, 0.0, -1.0], trunk[1], -arm - lean * 0.5);
-        let hang = if arm_out.abs() > 45.0 { turned(mul(trunk[2], -1.0), trunk[1], -arm) } else { hang };
+        let hang =
+            if arm_out.abs() > 45.0 { turned(mul(trunk[2], -1.0), trunk[1], -arm) } else { hang };
         let down = open(hang);
         let sh = add(add(neck, mul(trunk[2], -0.012)), mul(trunk[1], sign * b.shoulder));
         let el = add(sh, mul(down, b.upper));
@@ -234,10 +244,22 @@ pub fn joints(b: &Build, a: &Angles) -> Joints {
         let palm = turned(fore, hinge, -hand - 8.0);
         let ha = add(wr, mul(palm, b.hand * 0.72));
         let inward = mul(hinge, -sign);
-        let thumb = add(add(wr, mul(palm, b.hand * 0.42)), add(mul(unit(cross(hinge, palm)), -0.022 * b.thick), mul(inward, 0.012)));
+        let thumb = add(
+            add(wr, mul(palm, b.hand * 0.42)),
+            add(mul(unit(cross(hinge, palm)), -0.022 * b.thick), mul(inward, 0.012)),
+        );
         Side {
-            shoulder: sh, elbow: el, wrist: wr, hand: ha, thumb,
-            hip: h, knee: kn, ankle: an, heel, ball, toe,
+            shoulder: sh,
+            elbow: el,
+            wrist: wr,
+            hand: ha,
+            thumb,
+            hip: h,
+            knee: kn,
+            ankle: an,
+            heel,
+            ball,
+            toe,
         }
     };
     let mut j = Joints {
@@ -268,15 +290,29 @@ impl Joints {
     pub fn each(&mut self, f: impl Fn(V) -> V) {
         for s in &mut self.side {
             for p in [
-                &mut s.shoulder, &mut s.elbow, &mut s.wrist, &mut s.hand, &mut s.thumb, &mut s.hip,
-                &mut s.knee, &mut s.ankle, &mut s.heel, &mut s.ball, &mut s.toe,
+                &mut s.shoulder,
+                &mut s.elbow,
+                &mut s.wrist,
+                &mut s.hand,
+                &mut s.thumb,
+                &mut s.hip,
+                &mut s.knee,
+                &mut s.ankle,
+                &mut s.heel,
+                &mut s.ball,
+                &mut s.toe,
             ] {
                 *p = f(*p);
             }
         }
         for p in [
-            &mut self.hips, &mut self.belly, &mut self.chest, &mut self.neck, &mut self.chin,
-            &mut self.skull, &mut self.jaw,
+            &mut self.hips,
+            &mut self.belly,
+            &mut self.chest,
+            &mut self.neck,
+            &mut self.chin,
+            &mut self.skull,
+            &mut self.jaw,
         ] {
             *p = f(*p);
         }
@@ -285,15 +321,25 @@ impl Joints {
     /// Every joint an agent may want to know, by name.
     pub fn named(&self) -> Vec<(String, V)> {
         let mut out: Vec<(String, V)> = [
-            ("head", self.skull), ("chin", self.chin), ("neck", self.neck), ("chest", self.chest),
+            ("head", self.skull),
+            ("chin", self.chin),
+            ("neck", self.neck),
+            ("chest", self.chest),
             ("hips", self.hips),
         ]
         .map(|(n, p)| (n.to_string(), p))
         .to_vec();
         for (s, side) in self.side.iter().zip(["left", "right"]) {
             for (n, p) in [
-                ("shoulder", s.shoulder), ("elbow", s.elbow), ("wrist", s.wrist), ("hand", s.hand),
-                ("hip", s.hip), ("knee", s.knee), ("ankle", s.ankle), ("heel", s.heel), ("toe", s.toe),
+                ("shoulder", s.shoulder),
+                ("elbow", s.elbow),
+                ("wrist", s.wrist),
+                ("hand", s.hand),
+                ("hip", s.hip),
+                ("knee", s.knee),
+                ("ankle", s.ankle),
+                ("heel", s.heel),
+                ("toe", s.toe),
             ] {
                 out.push((format!("{side}_{n}"), p));
             }
@@ -304,8 +350,14 @@ impl Joints {
     /// The balls and shapes the body is made of.
     pub fn limbs(&self, b: &Build, belly: f64) -> Vec<Limb> {
         let (t, w) = (b.thick, b.trunk);
-        let limb = |a: V, ra: f64, b: V, rb: f64, side: u8, part: u8| {
-            Limb { a, ra, b, rb, side, part, flat: None }
+        let limb = |a: V, ra: f64, b: V, rb: f64, side: u8, part: u8| Limb {
+            a,
+            ra,
+            b,
+            rb,
+            side,
+            part,
+            flat: None,
         };
         let mut out = Vec::new();
         let [fwd, left, up] = self.trunk;
@@ -333,7 +385,9 @@ impl Joints {
         out.push(limb(self.neck, 0.031 * t, self.chin, 0.03 * t, 0, 2));
         // The head: a round skull, a face that narrows to the chin, a nose.
         let h = b.head;
-        let face = |f: f64, u: f64| add(self.skull, add(mul(self.look[0], f * h), mul(self.look[2], u * h)));
+        let face = |f: f64, u: f64| {
+            add(self.skull, add(mul(self.look[0], f * h), mul(self.look[2], u * h)))
+        };
         let part = |a: V, [wa, da]: [f64; 2], b: V, [wb, db]: [f64; 2], round: f64| Limb {
             flat: Some(Flat { ways: [self.look[1], self.look[0]], deep: [da * h, db * h], round }),
             ..limb(a, wa * h, b, wb * h, 0, 3)
@@ -351,7 +405,14 @@ impl Joints {
             out.push(limb(s.shoulder, 0.035 * t, s.elbow, 0.026 * t, side, part + 3));
             out.push(limb(s.elbow, 0.026 * t, s.wrist, 0.018 * t, side, part + 4));
             out.push(limb(s.wrist, 0.018 * t, s.hand, 0.019 * t, side, part + 5));
-            out.push(limb(add(s.wrist, mul(sub(s.hand, s.wrist), 0.3)), 0.010 * t, s.thumb, 0.009 * t, side, part + 5));
+            out.push(limb(
+                add(s.wrist, mul(sub(s.hand, s.wrist), 0.3)),
+                0.010 * t,
+                s.thumb,
+                0.009 * t,
+                side,
+                part + 5,
+            ));
         }
         out
     }
@@ -362,7 +423,11 @@ impl Joints {
         let mut out = Vec::new();
         for (k, s) in self.side.iter().enumerate() {
             for (p, r) in [
-                (s.shoulder, 0.03), (s.elbow, 0.023), (s.wrist, 0.016), (s.hip, 0.04), (s.knee, 0.032),
+                (s.shoulder, 0.03),
+                (s.elbow, 0.023),
+                (s.wrist, 0.016),
+                (s.hip, 0.04),
+                (s.knee, 0.032),
                 (s.ankle, 0.02),
             ] {
                 out.push((p, r * t, k as u8 + 1));
@@ -456,8 +521,12 @@ mod tests {
             (a.whole[8], a.whole[9]) = (0.02, 0.0);
             for s in joints(&b, &a).side {
                 for (p, q, long) in [
-                    (s.hip, s.knee, b.thigh), (s.knee, s.ankle, b.shin), (s.shoulder, s.elbow, b.upper),
-                    (s.elbow, s.wrist, b.fore), (s.heel, s.ball, b.foot), (s.ball, s.toe, b.toe),
+                    (s.hip, s.knee, b.thigh),
+                    (s.knee, s.ankle, b.shin),
+                    (s.shoulder, s.elbow, b.upper),
+                    (s.elbow, s.wrist, b.fore),
+                    (s.heel, s.ball, b.foot),
+                    (s.ball, s.toe, b.toe),
                 ] {
                     assert!((far(p, q) - long).abs() < 1e-9, "{i}");
                 }
@@ -474,21 +543,33 @@ mod tests {
         let j = joints(&b, &a);
         let [l, r] = j.side;
         assert!(l.knee[0] > 0.1, "the left thigh forward");
-        assert!((l.elbow[0] - b.upper).abs() < 1e-9 && (l.elbow[2] - l.shoulder[2]).abs() < 1e-9, "the arm straight ahead");
-        assert!((r.elbow[1] - r.shoulder[1] + b.upper).abs() < 1e-9, "the right arm out to the right");
+        assert!(
+            (l.elbow[0] - b.upper).abs() < 1e-9 && (l.elbow[2] - l.shoulder[2]).abs() < 1e-9,
+            "the arm straight ahead"
+        );
+        assert!(
+            (r.elbow[1] - r.shoulder[1] + b.upper).abs() < 1e-9,
+            "the right arm out to the right"
+        );
         assert!(r.knee[1] < r.hip[1] - 0.05, "the right leg out to the right");
         assert!(r.ankle[0] < r.knee[0] - 0.2, "a knee bends backwards");
         a.whole[2] = 30.0;
         let j = joints(&b, &a);
-        assert!(j.side[0].shoulder[0] < -0.03 && j.side[1].shoulder[0] > 0.03, "turned to the left");
+        assert!(
+            j.side[0].shoulder[0] < -0.03 && j.side[1].shoulder[0] > 0.03,
+            "turned to the left"
+        );
         a.whole[0] = 40.0;
         assert!(joints(&b, &a).neck[0] > 0.15, "leaning forward");
         // The head is as tall as it should be, and the body one body height.
-        for (name, heads) in [("average", None), ("child", None), ("slim", Some(6.0)), ("strong", Some(3.0))] {
+        for (name, heads) in
+            [("average", None), ("child", None), ("slim", Some(6.0)), ("strong", Some(3.0))]
+        {
             let b = Build::new(name, heads);
             let j = joints(&b, &Angles::default());
             let limbs = j.limbs(&b, 0.0);
-            let top = limbs.iter().map(|l| (l.a[2] + l.ra).max(l.b[2] + l.rb)).fold(f64::MIN, f64::max);
+            let top =
+                limbs.iter().map(|l| (l.a[2] + l.ra).max(l.b[2] + l.rb)).fold(f64::MIN, f64::max);
             let tall = top - lowest(&limbs).0;
             assert!((tall - 1.0).abs() < 0.02, "{name}: {tall}");
         }
@@ -499,7 +580,10 @@ mod tests {
         let side = Camera { scale: 100.0, ..Camera::new(90.0, 0.0, 4.2, 0.6) };
         // Seen from its right side the figure faces to the right.
         assert!(side.see([0.2, 0.0, 0.5])[0] > 0.0);
-        assert!(side.grow([0.0, -0.1, 0.5]) > side.grow([0.0, 0.1, 0.5]), "its right arm is nearer");
+        assert!(
+            side.grow([0.0, -0.1, 0.5]) > side.grow([0.0, 0.1, 0.5]),
+            "its right arm is nearer"
+        );
         let front = Camera { scale: 100.0, ..Camera::new(0.0, 0.0, 4.2, 0.6) };
         assert!(front.see([0.0, 0.2, 0.5])[0] > 0.0, "its left hand is on our right");
         assert_eq!(front.see([0.0, 0.0, 0.6]), [0.0, 0.0, 420.0]);

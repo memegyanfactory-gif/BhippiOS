@@ -12,18 +12,27 @@ use crate::chart::{ABOVE, BESIDE, BLUE, CRITICAL, Plot, UNDER, WARNING};
 use crate::clip::{Frames, Row, Want, small};
 use crate::field::Field;
 use crate::files::{png, store};
-use crate::planes::{Planes, shared};
 use crate::geo::{self, P, add, far, mul, sub};
 use crate::look::apart;
 use crate::measure::follow;
+use crate::planes::{Planes, shared};
 use crate::{Answer, Place, Problem, short};
 
 pub const TOOL: Tool = Tool {
     name: "motion_look",
+    family: "film",
     about: "Shows a video, a folder of frames or pictures in a row on one numbered sheet, and measures how it moves: jumps, cuts, held frames, drift of the whole picture, the seam of a loop, what stands still. Follows one thing from frame to frame. With a second row (a reference): both together, moment by moment.",
     params: &[
-        must("files", Kind::Texts, "A video, a folder, a pattern such as walk/walk-*.png, or the pictures in order"),
-        may("with", Kind::Texts, "A second row, such as a reference video or a pose guide's frames"),
+        must(
+            "files",
+            Kind::Texts,
+            "A video, a folder, a pattern such as walk/walk-*.png, or the pictures in order",
+        ),
+        may(
+            "with",
+            Kind::Texts,
+            "A second row, such as a reference video or a pose guide's frames",
+        ),
         may("from", Kind::Number, "Start: seconds of a video, or the number of a picture"),
         may("to", Kind::Number, "End, counted the same way"),
         may("frames", Kind::Whole, "How many to show (16; 8 for onion)"),
@@ -32,7 +41,11 @@ pub const TOOL: Tool = Tool {
             Kind::Word(&["sheet", "motion", "onion"]),
             "sheet (default): the frames; motion: where it moves, laid over the first frame; onion: frames over each other, first blue, last orange",
         ),
-        may("track", Kind::Numbers, "A thing to follow: [left, top, width, height] in the first frame's own pixels"),
+        may(
+            "track",
+            Kind::Numbers,
+            "A thing to follow: [left, top, width, height] in the first frame's own pixels",
+        ),
         may("area", Kind::Numbers, "Look only at this part: [left, top, width, height]"),
         may("save", Kind::Text, "Also write the picture shown: a .png"),
         may("replace", Kind::Flag, "`save` may write over a file that is there"),
@@ -64,7 +77,9 @@ pub struct Moves {
 /// it, also where nothing moves, does not count.
 fn changed(f: &Field) -> f64 {
     let grain = (f.part(0.5) * 2.5).min(8.0);
-    f.v.iter().map(|v| f64::from((v - grain).max(0.0))).sum::<f64>() / f.v.len().max(1) as f64 / 2.55
+    f.v.iter().map(|v| f64::from((v - grain).max(0.0))).sum::<f64>()
+        / f.v.len().max(1) as f64
+        / 2.55
 }
 
 fn middle(v: &mut [f64]) -> f64 {
@@ -87,13 +102,16 @@ fn unlike(a: &[Planes; 2], b: &[Planes; 2]) -> (f32, f32) {
             return (f32::MAX, 0.0);
         }
         let n = part * (w * h) as f32;
-        let row = |c: &[f32], y: i32, from: i32| ((y * w + from) as usize)..((y * w + from + x1 - x0) as usize).min(c.len());
+        let row = |c: &[f32], y: i32, from: i32| {
+            ((y * w + from) as usize)..((y * w + from + x1 - x0) as usize).min(c.len())
+        };
         // Light that changes on all of it is no other picture.
         let light: [f32; 3] = std::array::from_fn(|k| {
             let sum: f32 = (y0..y1)
                 .map(|y| {
                     let (p, q) = (&a.c[k], &b.c[k]);
-                    p[row(p, y - dy, x0 - dx)].iter().sum::<f32>() - q[row(q, y, x0)].iter().sum::<f32>()
+                    p[row(p, y - dy, x0 - dx)].iter().sum::<f32>()
+                        - q[row(q, y, x0)].iter().sum::<f32>()
                 })
                 .sum();
             sum / n * 0.7
@@ -106,7 +124,8 @@ fn unlike(a: &[Planes; 2], b: &[Planes; 2]) -> (f32, f32) {
         for y in y0..y1 {
             let (i, j) = (((y - dy) * w + x0 - dx) as usize, (y * w + x0) as usize);
             for x in 0..(x1 - x0) as usize {
-                let one: f32 = (0..3).map(|k| (a.c[k][i + x] - b.c[k][j + x] - light[k]).abs()).sum();
+                let one: f32 =
+                    (0..3).map(|k| (a.c[k][i + x] - b.c[k][j + x] - light[k]).abs()).sum();
                 sum += one.min(180.0);
                 if let Some(p) = place.get_mut(x / SIDE) {
                     let v: f32 = (0..3).map(|k| b.c[k][j + x]).sum();
@@ -139,7 +158,9 @@ fn unlike(a: &[Planes; 2], b: &[Planes; 2]) -> (f32, f32) {
         }
     }
     let from = best.1.map(|v| v * 4);
-    (0..81).map(|i| off(&a[0], &b[0], [from[0] + i % 9 - 4, from[1] + i / 9 - 4])).fold((f32::MAX, 0.0), |a, b| if b.0 < a.0 { b } else { a })
+    (0..81)
+        .map(|i| off(&a[0], &b[0], [from[0] + i % 9 - 4, from[1] + i / 9 - 4]))
+        .fold((f32::MAX, 0.0), |a, b| if b.0 < a.0 { b } else { a })
 }
 
 /// Where another picture altogether begins. A jolt of the camera changes as
@@ -148,7 +169,9 @@ fn unlike(a: &[Planes; 2], b: &[Planes; 2]) -> (f32, f32) {
 /// leaves half of the picture as it was.
 fn cuts(tiny: &[Pic], change: &[f64], usual: f64) -> Vec<usize> {
     const MOST: usize = 60;
-    let mut much: Vec<usize> = (0..change.len()).filter(|i| change[*i] > usual.clamp(8.0, 20.0) && change.len() > 2).collect();
+    let mut much: Vec<usize> = (0..change.len())
+        .filter(|i| change[*i] > usual.clamp(8.0, 20.0) && change.len() > 2)
+        .collect();
     much.sort_by(|a, b| change[*b].total_cmp(&change[*a]));
     much.truncate(MOST);
     much.sort_unstable();
@@ -178,7 +201,8 @@ fn cuts(tiny: &[Pic], change: &[f64], usual: f64) -> Vec<usize> {
 impl Moves {
     pub fn of(frames: &[Pic], video: bool) -> Self {
         let tiny: Vec<Pic> = frames.iter().map(|p| small(p, 160.0)).collect();
-        let step = |a: &Pic, b: &Pic| if (a.w, a.h) == (b.w, b.h) { changed(&apart(a, b)) } else { 100.0 };
+        let step =
+            |a: &Pic, b: &Pic| if (a.w, a.h) == (b.w, b.h) { changed(&apart(a, b)) } else { 100.0 };
         let change: Vec<f64> = tiny.windows(2).map(|w| step(&w[0], &w[1])).collect();
         // A video never repeats a picture to the last bit.
         let mut sorted = change.clone();
@@ -193,13 +217,18 @@ impl Moves {
         // action takes more than one frame to begin and to end.
         let moves = |k: &usize| change[*k] > still && !cuts.contains(k);
         let much = (0..change.len()).filter(moves).map(|k| change[k]).collect::<Vec<_>>();
-        let much = { let mut m = much; m.sort_by(f64::total_cmp); m.get(m.len() * 19 / 20).copied().unwrap_or(0.0) };
+        let much = {
+            let mut m = much;
+            m.sort_by(f64::total_cmp);
+            m.get(m.len() * 19 / 20).copied().unwrap_or(0.0)
+        };
         let jumps = (0..change.len())
             .filter(|i| moves(i) && change[*i] > (usual * 1.5).max(much * 0.3))
             .filter(|i| {
                 let before = (0..*i).rev().find(moves);
                 let after = (i + 1..change.len()).find(moves);
-                let most = [before, after].into_iter().flatten().map(|k| change[k]).fold(0.0, f64::max);
+                let most =
+                    [before, after].into_iter().flatten().map(|k| change[k]).fold(0.0, f64::max);
                 most > 0.0 && change[*i] > most * 1.8
             })
             .collect();
@@ -284,7 +313,10 @@ fn heat(frames: &[Pic], m: &Moves) -> Field {
     let tiny: Vec<Pic> = frames.iter().map(|p| small(p, 240.0)).collect();
     let mut sum = Field::new(tiny[0].w, tiny[0].h);
     for (i, w) in tiny.windows(2).enumerate() {
-        if m.cuts.contains(&i) || (w[0].w, w[0].h) != (sum.w, sum.h) || (w[1].w, w[1].h) != (sum.w, sum.h) {
+        if m.cuts.contains(&i)
+            || (w[0].w, w[0].h) != (sum.w, sum.h)
+            || (w[1].w, w[1].h) != (sum.w, sum.h)
+        {
             continue;
         }
         for (s, v) in sum.v.iter_mut().zip(apart(&w[0], &w[1]).v) {
@@ -315,6 +347,9 @@ fn camera(a: &Field, b: &Field, before: Camera) -> Option<Camera> {
     let at = |f: &Field, x: i32, y: i32| f.v[(y * w + x) as usize];
     let guess = before.by.map(|v| (v * long).round() as i32);
     let edge = HALF + 1;
+    if w.min(h) < 2 * edge + 1 {
+        return None;
+    }
     let (cols, rows) = if w >= h { (7, 5) } else { (5, 7) };
     let mut found: Vec<(P, P)> = Vec::new();
     for r in 0..rows {
@@ -424,7 +459,9 @@ fn camera(a: &Field, b: &Field, before: Camera) -> Option<Camera> {
         return None;
     }
     let n = held.len() as f64;
-    let mean = |k: usize| mul(held.iter().fold([0.0; 2], |s, f| add(s, if k == 0 { f.0 } else { f.1 })), 1.0 / n);
+    let mean = |k: usize| {
+        mul(held.iter().fold([0.0; 2], |s, f| add(s, if k == 0 { f.0 } else { f.1 })), 1.0 / n)
+    };
     let (ma, mb) = (mean(0), mean(1));
     let grown = if best.1.grown == 0.0 {
         0.0
@@ -467,7 +504,15 @@ fn moving(h: &Field) -> Vec<[f64; 4]> {
         }
         if n * 2000 > h.v.len() {
             let share = |v: usize, all: usize| v as f64 / all as f64;
-            out.push((n, [share(lo[0], h.w), share(lo[1], h.h), share(hi[0] + 1 - lo[0], h.w), share(hi[1] + 1 - lo[1], h.h)]));
+            out.push((
+                n,
+                [
+                    share(lo[0], h.w),
+                    share(lo[1], h.h),
+                    share(hi[0] + 1 - lo[0], h.w),
+                    share(hi[1] + 1 - lo[1], h.h),
+                ],
+            ));
         }
     }
     out.sort_by_key(|o| std::cmp::Reverse(o.0));
@@ -478,7 +523,13 @@ fn moving(h: &Field) -> Vec<[f64; 4]> {
 fn bars(row: &Row, m: &Moves, wide: i32) -> Pic {
     let tall = 74;
     let mut p = canvas::blank(wide as usize, (tall + ABOVE + UNDER) as usize, canvas::GROUND);
-    let top = m.change.iter().enumerate().filter(|(i, _)| !m.cuts.contains(i)).map(|c| *c.1).fold(0.0, f64::max);
+    let top = m
+        .change
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !m.cuts.contains(i))
+        .map(|c| *c.1)
+        .fold(0.0, f64::max);
     let n = m.change.len();
     let first = row.number(1) as f64;
     let e = row.every as f64;
@@ -486,24 +537,37 @@ fn bars(row: &Row, m: &Moves, wide: i32) -> Pic {
         at: [BESIDE, ABOVE, wide - BESIDE - 14, tall],
         x: [first - e / 2.0, first + (n as f64 - 0.5) * e],
         y: [0.0, (top * 1.15).max(0.1)],
-        ratio: false,
+        kind: Default::default(),
     };
     let title = "How much of the picture changes at each frame, in percent";
-    plot.frame(&mut p, title, true, None);
+    plot.frame(&mut p, title, true);
     for (i, c) in m.change.iter().enumerate() {
-        let color = if m.cuts.contains(&i) { CRITICAL } else if m.jumps.contains(&i) { WARNING } else { BLUE };
+        let color = if m.cuts.contains(&i) {
+            CRITICAL
+        } else if m.jumps.contains(&i) {
+            WARNING
+        } else {
+            BLUE
+        };
         let x = first + i as f64 * e;
         plot.bar(&mut p, x - e / 2.0, x + e / 2.0, *c, color);
     }
     // Named where there is room; all are in the numbers.
     let mut named: Vec<f32> = Vec::new();
-    for (what, list) in [("cut", &m.cuts), (if row.every == 1 { "jump" } else { "change" }, &m.jumps)] {
+    for (what, list) in
+        [("cut", &m.cuts), (if row.every == 1 { "jump" } else { "change" }, &m.jumps)]
+    {
         for i in list {
             let at = plot.put(first + *i as f64 * e, m.change[*i]);
             if named.iter().all(|x| (x - at[0]).abs() > 88.0) && at[0] < wide as f32 - 90.0 {
                 named.push(at[0]);
                 let y = at[1].max(ABOVE as f32 + 9.0);
-                canvas::label(&mut p, [at[0] + 6.0, y], &format!("{what} {}", row.number(i + 1)), canvas::TEXT);
+                canvas::label(
+                    &mut p,
+                    [at[0] + 6.0, y],
+                    &format!("{what} {}", row.number(i + 1)),
+                    canvas::TEXT,
+                );
             }
         }
     }
@@ -536,7 +600,8 @@ fn onion(frames: &[&Pic]) -> Pic {
     let last = (frames.len() - 1).max(1) as f32;
     for (n, f) in frames.iter().enumerate().filter(|(_, f)| f.px.len() == ground.px.len()) {
         let t = n as f32 / last;
-        let tint = [0, 1, 2].map(|k| f32::from(BLUE[k]) * (1.0 - t) + f32::from(crate::chart::ORANGE[k]) * t);
+        let tint = [0, 1, 2]
+            .map(|k| f32::from(BLUE[k]) * (1.0 - t) + f32::from(crate::chart::ORANGE[k]) * t);
         let far = apart(f, &ground);
         for ((o, c), d) in out.px.iter_mut().zip(&f.px).zip(&far.v) {
             let a = ((d - 14.0) / 40.0).clamp(0.0, 1.0) * 0.62;
@@ -578,7 +643,8 @@ fn followed(frames: &[Pic], at: [f64; 4], cuts: &[usize]) -> Vec<(P, f64)> {
         let (a, good) = follow(f, &last, sub(near, left), reach);
         let a = add(a, left);
         let (b, also) = follow(f, &first, sub(a, rest), 3.0);
-        let (place, sure) = if also > 0.8 || also > good { (add(b, rest), also) } else { (a, good) };
+        let (place, sure) =
+            if also > 0.8 || also > good { (add(b, rest), also) } else { (a, good) };
         if sure < 0.4 {
             out.push((add(now, half), sure.max(0.0)));
             continue;
@@ -611,7 +677,12 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let area = a.area("area", own)?;
     if let Some([x, y, w, h]) = area.map(|r| r.map(|v| v * k)) {
         for (_, p) in &mut row.frames {
-            *p = p.cut(x.round() as i32, y.round() as i32, (w.round() as usize).max(1), (h.round() as usize).max(1));
+            *p = p.cut(
+                x.round() as i32,
+                y.round() as i32,
+                (w.round() as usize).max(1),
+                (h.round() as usize).max(1),
+            );
         }
     }
     let from = area.map_or([0.0; 2], |r| [r[0], r[1]]);
@@ -640,11 +711,18 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
         }
         out.fact("camera", filmed(&frames, &m, own));
         if n > 2 && m.cuts.is_empty() {
-            out.fact("loop_seam", format!("last to first changes {} times as much as usual{}", crate::chart::said(m.seam), match m.seam {
-                s if s < 1.6 => ": it can loop",
-                s if s < 2.2 => ": the loop shows a small jump",
-                _ => ": it does not loop",
-            }));
+            out.fact(
+                "loop_seam",
+                format!(
+                    "last to first changes {} times as much as usual{}",
+                    crate::chart::said(m.seam),
+                    match m.seam {
+                        s if s < 1.6 => ": it can loop",
+                        s if s < 2.2 => ": the loop shows a small jump",
+                        _ => ": it does not loop",
+                    }
+                ),
+            );
         }
     }
 
@@ -652,19 +730,35 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let usual = if view == "onion" { 8 } else { 16 };
     let many = a.whole("frames", 1, 48, usual)?.min(n);
     // Evenly from the first to the last.
-    let picked: Vec<usize> = (0..many).map(|i| if many == 1 { 0 } else { (i * (n - 1) + (many - 1) / 2) / (many - 1) }).collect();
+    let picked: Vec<usize> = (0..many)
+        .map(|i| if many == 1 { 0 } else { (i * (n - 1) + (many - 1) / 2) / (many - 1) })
+        .collect();
     let other = if a.has("with") { Some(load(a, place, "with")?) } else { None };
 
     let tracked = match a.numbers("track")[..] {
         [] => None,
         [x, y, w, h] if w >= 4.0 && h >= 4.0 => {
             let at = [x - from[0], y - from[1], w, h].map(|v| v * k);
-            if at[0] < 0.0 || at[1] < 0.0 || at[0] + at[2] > frames[0].w as f64 + 1.0 || at[1] + at[3] > frames[0].h as f64 + 1.0 {
-                return Err(a.wrong("track", "It is not inside the first frame.", "Look at the first frame and give its place there."));
+            if at[0] < 0.0
+                || at[1] < 0.0
+                || at[0] + at[2] > frames[0].w as f64 + 1.0
+                || at[1] + at[3] > frames[0].h as f64 + 1.0
+            {
+                return Err(a.wrong(
+                    "track",
+                    "It is not inside the first frame.",
+                    "Look at the first frame and give its place there.",
+                ));
             }
             Some(followed(&frames, at, &m.cuts))
         }
-        _ => return Err(a.wrong("track", "It needs four numbers.", "Write [left, top, width, height].")),
+        _ => {
+            return Err(a.wrong(
+                "track",
+                "It needs four numbers.",
+                "Write [left, top, width, height].",
+            ));
+        }
     };
     if let Some(t) = &tracked {
         let real = |p: P| add(mul(p, 1.0 / k), from);
@@ -709,25 +803,42 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
             let up = (900.0 / p.w.max(p.h) as f64).max(1.0);
             let (w, h) = ((p.w as f64 * up) as usize, (p.h as f64 * up) as usize);
             let mut p = resized(&p, [0.0, 0.0, p.w as f64, p.h as f64], w, h);
-            let mut said = format!("Frames {}: the first blue, the last orange", listed(&picked.iter().map(|i| number(*i)).collect::<Vec<_>>()));
+            let mut said = format!(
+                "Frames {}: the first blue, the last orange",
+                listed(&picked.iter().map(|i| number(*i)).collect::<Vec<_>>())
+            );
             if n > 1 && !row.moments {
                 let hot = heat(&frames, &m);
-                let still = hot.v.iter().filter(|v| **v <= 0.08).count() as f64 / hot.v.len() as f64;
+                let still =
+                    hot.v.iter().filter(|v| **v <= 0.08).count() as f64 / hot.v.len() as f64;
                 out.fact("stands_still_percent", short(still * 100.0, 0));
                 let boxes = moving(&hot);
                 let real = |b: &[f64; 4]| {
                     let s = [frames[0].w as f64 / k, frames[0].h as f64 / k];
-                    json!([short(b[0] * s[0] + from[0], 0), short(b[1] * s[1] + from[1], 0), short(b[2] * s[0], 0), short(b[3] * s[1], 0)])
+                    json!([
+                        short(b[0] * s[0] + from[0], 0),
+                        short(b[1] * s[1] + from[1], 0),
+                        short(b[2] * s[0], 0),
+                        short(b[3] * s[1], 0)
+                    ])
                 };
                 out.fact("moving_boxes", boxes.iter().map(real).collect::<Vec<_>>());
                 if view == "motion" {
-                    said = "The first frame in grey; orange: where it moves, brighter where more".into();
+                    said = "The first frame in grey; orange: where it moves, brighter where more"
+                        .into();
                     for (i, c) in p.px.iter_mut().enumerate() {
                         let at = [(i % w) as f64 + 0.5, (i / w) as f64 + 0.5];
-                        let v = hot.at(at[0] / w as f64 * hot.w as f64, at[1] / h as f64 * hot.h as f64);
+                        let v = hot
+                            .at(at[0] / w as f64 * hot.w as f64, at[1] / h as f64 * hot.h as f64);
                         let g = crate::field::bright(*c) * 0.55 + 14.0;
                         let v = (v * 1.15).min(1.0);
-                        *c = [0, 1, 2, 3].map(|k| if k == 3 { 255 } else { (g * (1.0 - v) + f32::from([255u8, 150, 46][k]) * v) as u8 });
+                        *c = [0, 1, 2, 3].map(|k| {
+                            if k == 3 {
+                                255
+                            } else {
+                                (g * (1.0 - v) + f32::from([255u8, 150, 46][k]) * v) as u8
+                            }
+                        });
                     }
                 }
             }
@@ -736,12 +847,14 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
         }
         _ => {
             let every = other.as_ref().map(|o| o.frames.len());
-            let (tw, th) = (frames[0].w as f64, frames[0].h as f64 * if every.is_some() { 2.0 } else { 1.0 });
+            let (tw, th) =
+                (frames[0].w as f64, frames[0].h as f64 * if every.is_some() { 2.0 } else { 1.0 });
             let fit = |c: usize| {
                 let rows = many.div_ceil(c) as f64;
                 ((1400.0 / c as f64 - 12.0) / tw).min((1050.0 / rows - 36.0) / th)
             };
-            let columns = (1..=many).max_by(|a, b| fit(*a).total_cmp(&fit(*b)).then(b.cmp(a))).unwrap_or(1);
+            let columns =
+                (1..=many).max_by(|a, b| fit(*a).total_cmp(&fit(*b)).then(b.cmp(a))).unwrap_or(1);
             let z = fit(columns).clamp(0.05, 1.5);
             let fitted = |p: &Pic, w: f64, h: f64| {
                 let z = (w / p.w as f64).min(h / p.h as f64);
@@ -764,20 +877,36 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
                         Some(c) if m.jumps.contains(&c) && row.every == 1 => "  jump",
                         _ => "",
                     };
-                    let time = if row.fps.is_some() { format!("  {}", row.frames[i].0) } else { String::new() };
+                    let time = if row.fps.is_some() {
+                        format!("  {}", row.frames[i].0)
+                    } else {
+                        String::new()
+                    };
                     if let Some(o) = &other {
                         let last = o.frames.len() - 1;
-                        let q = if many == 1 { 0 } else { (j * last + (many - 1) / 2) / (many - 1) };
-                        p = above(&p, &fitted(&o.frames[q].1, frames[0].w as f64 * z, frames[0].h as f64 * z));
+                        let q =
+                            if many == 1 { 0 } else { (j * last + (many - 1) / 2) / (many - 1) };
+                        p = above(
+                            &p,
+                            &fitted(&o.frames[q].1, frames[0].w as f64 * z, frames[0].h as f64 * z),
+                        );
                     }
                     (format!("{}{time}{mark}", number(i)), p)
                 })
                 .collect();
-            let said = if other.is_some() { "Above: the row; below it: the second row at the same share of its way" } else { "The frames in order" };
+            let said = if other.is_some() {
+                "Above: the row; below it: the second row at the same share of its way"
+            } else {
+                "The frames in order"
+            };
             (canvas::sheet(&tiles, columns), said.to_string())
         }
     };
-    let pic = if n > 2 && !row.moments { above(&pic, &bars(&row, &m, pic.w.clamp(420, 1400) as i32)) } else { pic };
+    let pic = if n > 2 && !row.moments {
+        above(&pic, &bars(&row, &m, pic.w.clamp(420, 1400) as i32))
+    } else {
+        pic
+    };
     if let Some(save) = a.text("save") {
         let path = place.write(save, &[".png"], a.flag("replace"))?;
         store(&path, &png(&pic)?)?;
@@ -788,8 +917,11 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
 }
 /// The number of the first frame of each shot.
 pub fn shots(frames: &Frames) -> Result<Vec<usize>, Problem> {
-    let tiny = shared(frames.count, |i| frames.get(i).map(|p| small(&p, 160.0))).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let tiny = shared(frames.count, |i| frames.get(i).map(|p| small(&p, 160.0)))
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
     let cuts = Moves::of(&tiny, frames.fps.is_some()).cuts;
-    Ok(std::iter::once(frames.first).chain(cuts.into_iter().map(|c| frames.first + c + 1)).collect())
+    Ok(std::iter::once(frames.first)
+        .chain(cuts.into_iter().map(|c| frames.first + c + 1))
+        .collect())
 }
-

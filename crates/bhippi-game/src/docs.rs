@@ -349,6 +349,40 @@ autotile base=main edge=grass
 A tile that lies next to its own copies should have a seam near 0; `move by=[8, 8] wrap=true` brings
 its borders to the middle, where they can be drawn over.
 
+Smooth and exact: kind=vector (shapes, sharp at any size) or kind=paint (pixels with soft edges, for
+paintings and photos). circle, arc, curve (goes through every point), path and text land where you
+say. Read places off the picture instead of guessing: the answer has rulers; `area` enlarges a part,
+`grid` draws lines. After another picture: `reference file=…` shows it under the drawing and never
+gets into the result; the answer then tells how many pixels the outlines are off, for each layer. For
+the exact outline of a thing in a picture, picture_trace gives a `path` to use here.
+
+A figure that moves: one layer for each part, drawn at rest. `part` gives it a joint and what it hangs
+on; `pose` or `poses` turn it, and the frames between are filled in. Nothing comes off when the joint
+lies on both parts. Here an arm waves and the hand follows; `reach` brings a tip to a place instead:
+```figure
+canvas size=[256, 256] kind=vector
+layer_add name=body
+rect at=[100, 104] size=[56, 92] radius=22 color=#3a5a9c stroke=#1d2b53 width=3
+layer_add name=head
+circle center=[128, 72] radius=28 color=#f2c9a0 stroke=#1d2b53 width=3
+layer_add name=arm
+curve points=[150, 118, 172, 130, 190, 146] stroke=#1d2b53 width=20
+curve points=[150, 118, 172, 130, 190, 146] stroke=#5c93d1 width=14
+layer_add name=forearm
+line points=[190, 146, 214, 120] color=#1d2b53 width=17
+line points=[190, 146, 214, 120] color=#f2c9a0 width=11
+part layer=arm joint=[150, 118] on=body tip=[190, 146]
+part layer=forearm joint=[190, 146] on=arm tip=[214, 120]
+frame_add count=11 copy=0
+poses layer=arm turns=[0, -30, -34, 0]
+poses layer=forearm turns=[0, -20, 35, -20, 35, 0]
+part layer=head joint=[128, 100] on=body
+pose layer=head turn=-5 frame=5
+clip name=wave from=0 to=11 fps=12
+```
+`export` writes a picture at any `scale`, or each frame as its own .png, such as poses for a picture
+maker. Two layers for a cel look: the flat colour, and a shadow with layer_set blend=multiply.
+
 Icons and HUD art as smooth shapes, sharp at any size:
 ```icon
 canvas size=[64, 64] kind=vector
@@ -364,7 +398,8 @@ Pictures from outside (image generators, scans): image file=… size=[32, 32], t
 Messages and fixes:
 - off_palette: a colour that is no palette colour; write p0, p1 and so on, or run quantize.
 - empty_frame, still_clip: a frame was added and not drawn; frame_add copy=0, then change it.
-- pixel_only: the canvas is kind=vector; pour, speckle, outline and pixels need kind=pixel.
+- pixel_only: the canvas is kind=vector; fill, speckle, outline and pixels need kind=pixel.
+- loose_joint: a joint lies beside its part or beside what it hangs on, so it comes off; move it.
 
 Commands (parameters in round brackets may be left out; drawing commands marked * also take layer,
 frame and every=true for all frames):

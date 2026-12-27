@@ -72,9 +72,20 @@ pub fn text(p: &mut Pic, at: [f32; 2], size: f32, words: &str, c: Colour) {
 }
 
 /// A box with round corners and a thin border.
-pub fn plate(p: &mut Pic, at: [f32; 2], size: [f32; 2], round: f32, fill: Colour, border: Colour, width: f32) {
+pub fn plate(
+    p: &mut Pic,
+    at: [f32; 2],
+    size: [f32; 2],
+    round: f32,
+    fill: Colour,
+    border: Colour,
+    width: f32,
+) {
     if let Some(path) = shape::rounded_box(at, size, round) {
-        shape::brush(p, &Shape { path, fill: Some(Fill::plain(fill)), stroke: Some((border, width)) });
+        shape::brush(
+            p,
+            &Shape { path, fill: Some(Fill::plain(fill)), stroke: Some((border, width)) },
+        );
     }
 }
 
@@ -85,10 +96,7 @@ pub fn label(p: &mut Pic, at: [f32; 2], words: &str, c: Colour) {
     let x = at[0].min(p.w as f32 - w - 1.0).max(1.0).round();
     let y = (at[1] - h / 2.0).min(p.h as f32 - h - 1.0).max(1.0).round();
     if let Some(path) = shape::rounded_box([x, y], [w, h], 4.0) {
-        shape::brush(
-            p,
-            &Shape { path, fill: Some(Fill::plain([16, 17, 20, 225])), stroke: None },
-        );
+        shape::brush(p, &Shape { path, fill: Some(Fill::plain([16, 17, 20, 225])), stroke: None });
     }
     text(p, [x + 5.0, y + 14.0], SMALL, words, c);
 }
@@ -291,7 +299,8 @@ pub fn with_rulers(shown: &Pic, view: &View, grid: Option<f64>) -> Pic {
             let last = ((view.area[k] + view.area[k + 2]) / step).floor() as i64;
             (first..=last).map(move |i| i as f64 * step)
         };
-        let shown = |v: f64| (((v - view.area[k]) * view.scale).round() as i32).min(long as i32 - 1);
+        let shown =
+            |v: f64| (((v - view.area[k]) * view.scale).round() as i32).min(long as i32 - 1);
         for v in small.into_iter().flat_map(places) {
             tick(&mut out, shown(v), 3, LINE);
         }
@@ -318,13 +327,13 @@ const GAP: usize = 8;
 
 /// The same part of a picture shown in several ways, side by side: a ruler
 /// above each and one on the left for all.
-pub fn beside(shown: &[Pic], view: &View) -> Pic {
+pub fn beside(shown: &[Pic], view: &View, grid: Option<f64>) -> Pic {
     let tall = shown.iter().map(|p| p.h).max().unwrap_or(0) + BESIDE_TALL;
     let wide: usize = shown.iter().map(|p| p.w + GAP).sum::<usize>() - GAP;
     let mut out = blank(wide + LEFT + REST, tall, GROUND);
     let mut x = 0;
     for (n, p) in shown.iter().enumerate() {
-        let one = with_rulers(p, view, None);
+        let one = with_rulers(p, view, grid);
         // Only the first keeps what stands on its left.
         let off = if n == 0 { 0 } else { LEFT };
         let part = one.cut(off as i32, 0, one.w - off, one.h);
@@ -343,8 +352,7 @@ pub fn sheet(tiles: &[(String, Pic)], columns: usize) -> Pic {
         .chunks(columns)
         .map(|r| r.iter().map(|t| t.1.h).max().unwrap_or(1) + head + gap)
         .collect();
-    let mut out =
-        blank((cell_w + gap) * columns + gap, rows.iter().sum::<usize>() + gap, GROUND);
+    let mut out = blank((cell_w + gap) * columns + gap, rows.iter().sum::<usize>() + gap, GROUND);
     let mut y = gap;
     for (r, row) in tiles.chunks(columns).enumerate() {
         for (c, (name, pic)) in row.iter().enumerate() {

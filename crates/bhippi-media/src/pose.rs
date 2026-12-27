@@ -22,32 +22,73 @@ const STYLES: &[&str] = &["mannequin", "gray", "lines", "openpose", "depth"];
 
 pub const TOOL: Tool = Tool {
     name: "pose_guide",
+    family: "pictures",
     about: "Draws a jointed figure of balls and simple shapes, frame by frame, in the perspective you choose: a walk in 24 frames, a run, a jump, or your own poses. Shows all frames on one sheet to check; with `folder` it writes one ordinary PNG per frame, to hand to any picture maker as the pose, and poses.json with every joint in pixels.",
     params: &[
-        may("action", Kind::Word(ACTIONS), "A ready action (stand). walk, run, sneak, limp and heavy are one cycle of two steps"),
+        may(
+            "action",
+            Kind::Word(ACTIONS),
+            "A ready action (stand). walk, run, sneak, limp and heavy are one cycle of two steps",
+        ),
         may(
             "poses",
             Kind::Texts,
             "Own poses, each at a frame: \"frame=1 right_arm=150 right_elbow=30 lean=10\". They replace those angles of the action; between two poses the way is filled in. Without left_ or right_ both sides are meant. All names come with `action`: stand and no folder",
         ),
         may("frames", Kind::Whole, "How many frames (24; 1 for stand)"),
-        may("view", Kind::Word(VIEWS), "side (default), front, back, three_quarter, three_quarter_back"),
-        may("turn", Kind::Number, "Instead of view: 0 sees the face, 90 the side, 180 the back; any number between"),
-        may("above", Kind::Number, "Camera above the figure, in degrees: 0 level (default), 45 looks down, 90 from the top, below 0 from under"),
-        may("distance", Kind::Number, "Camera distance in body heights: 2 strong perspective, 4.2 (default), 20 flat"),
-        may("horizon", Kind::Number, "The eye line of the picture it goes into, in pixels from the top; sets the perspective by itself"),
+        may(
+            "view",
+            Kind::Word(VIEWS),
+            "side (default), front, back, three_quarter, three_quarter_back",
+        ),
+        may(
+            "turn",
+            Kind::Number,
+            "Instead of view: 0 sees the face, 90 the side, 180 the back; any number between",
+        ),
+        may(
+            "above",
+            Kind::Number,
+            "Camera above the figure, in degrees: 0 level (default), 45 looks down, 90 from the top, below 0 from under",
+        ),
+        may(
+            "distance",
+            Kind::Number,
+            "Camera distance in body heights: 2 strong perspective, 4.2 (default), 20 flat",
+        ),
+        may(
+            "horizon",
+            Kind::Number,
+            "The eye line of the picture it goes into, in pixels from the top; sets the perspective by itself",
+        ),
         may("facing", Kind::Word(&["right", "left"]), "Which way it goes (right)"),
         may("size", Kind::Numbers, "[width, height] of each frame ([1024, 1024])"),
-        may("stand", Kind::Numbers, "Where it stands in the frame: [x, y of the ground, body height] in pixels (fitted)"),
-        may("travel", Kind::Flag, "It moves on through the picture; false (default) walks on the spot"),
+        may(
+            "stand",
+            Kind::Numbers,
+            "Where it stands in the frame: [x, y of the ground, body height] in pixels (fitted)",
+        ),
+        may(
+            "travel",
+            Kind::Flag,
+            "It moves on through the picture; false (default) walks on the spot",
+        ),
         may("body", Kind::Word(Build::NAMES), "average, slim, strong, heavy, child"),
-        may("heads", Kind::Number, "How many heads tall: 7.4 is real, 6 to 7 anime, 3 a small cute figure"),
+        may(
+            "heads",
+            Kind::Number,
+            "How many heads tall: 7.4 is real, 6 to 7 anime, 3 a small cute figure",
+        ),
         may(
             "style",
             Kind::Word(STYLES),
             "mannequin (left side blue, right side orange); gray; lines (bones and joints); openpose or depth (for pose or depth control in ComfyUI)",
         ),
-        may("floor", Kind::Word(&["line", "grid", "none"]), "line under the feet (default), a grid in perspective, none"),
+        may(
+            "floor",
+            Kind::Word(&["line", "grid", "none"]),
+            "line under the feet (default), a grid in perspective, none",
+        ),
         may("behind", Kind::Text, "A picture to stand in; its size is used"),
         may("background", Kind::Text, "Colour behind the figure (#ececec)"),
         may("folder", Kind::Text, "Write the frames here, as <action>-01.png and so on"),
@@ -310,9 +351,10 @@ impl Way {
             }
             let now = all(i + 1);
             // The same place of the same foot before and after.
-            let low = before.iter().zip(&now).min_by(|a, b| {
-                (a.0[1] + a.1[1]).total_cmp(&(b.0[1] + b.1[1]))
-            });
+            let low = before
+                .iter()
+                .zip(&now)
+                .min_by(|a, b| (a.0[1] + a.1[1]).total_cmp(&(b.0[1] + b.1[1])));
             let Some((a, b)) = low else { break };
             let step = (a[0] - b[0]).max(0.0);
             // In the air it goes on as fast as before.
@@ -350,7 +392,13 @@ fn tint(side: u8, part: u8, style: &str) -> [f32; 3] {
 
 impl Clay {
     fn new(w: usize, h: usize) -> Self {
-        Self { w, h, deep: vec![f32::MAX; w * h], part: vec![0; w * h], color: vec![[0.0; 3]; w * h] }
+        Self {
+            w,
+            h,
+            deep: vec![f32::MAX; w * h],
+            part: vec![0; w * h],
+            color: vec![[0.0; 3]; w * h],
+        }
     }
 
     /// Lays on two balls and what lies between them, each pixel at its depth.
@@ -387,7 +435,15 @@ impl Clay {
 
     /// Lays on a trunk: at each place along it the cut is an ellipse, `wide`
     /// along `left` and `deep` along `fwd` (both as the camera sees them).
-    fn lay_flat(&mut self, [a, b]: [V; 2], wide: [f64; 2], deep: [f64; 2], ([left, fwd], round): ([V; 2], f64), part: u8, color: [f32; 3]) {
+    fn lay_flat(
+        &mut self,
+        [a, b]: [V; 2],
+        wide: [f64; 2],
+        deep: [f64; 2],
+        ([left, fwd], round): ([V; 2], f64),
+        part: u8,
+        color: [f32; 3],
+    ) {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let long = dx.hypot(dy);
         let r = wide[0].max(wide[1]).max(deep[0]).max(deep[1]);
@@ -395,13 +451,15 @@ impl Clay {
         let along = if long > 1e-6 { [dx / long, dy / long] } else { [0.0, 1.0] };
         let across = [-along[1], along[0]];
         let on = |v: V, w: [f64; 2]| v[0] * w[0] + v[1] * w[1];
-        let (ln, fn_, la, fa) = (on(left, across), on(fwd, across), on(left, along), on(fwd, along));
+        let (ln, fn_, la, fa) =
+            (on(left, across), on(fwd, across), on(left, along), on(fwd, along));
         let lo = |k: usize| (a[k].min(b[k]) - r).floor().max(0.0) as usize;
         let hi = |k: usize, most: usize| ((a[k].max(b[k]) + r).ceil().max(0.0) as usize).min(most);
         for y in lo(1)..hi(1, self.h) {
             for x in lo(0)..hi(0, self.w) {
                 let p = [x as f64 + 0.5 - a[0], y as f64 + 0.5 - a[1]];
-                let (u, s) = (p[0] * along[0] + p[1] * along[1], p[0] * across[0] + p[1] * across[1]);
+                let (u, s) =
+                    (p[0] * along[0] + p[1] * along[1], p[0] * across[0] + p[1] * across[1]);
                 let t = if long > 1e-6 { (u / long).clamp(0.0, 1.0) } else { 0.0 };
                 let beyond = u - t * long;
                 let w2 = (wide[0] + (wide[1] - wide[0]) * t).powi(2);
@@ -425,7 +483,8 @@ impl Clay {
                 let c = left_over.sqrt() / thick.max(1e-6);
                 let n = [s / nn - nv / nn * c, beyond / cap, c];
                 let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
-                let (nx, ny) = (n[0] * across[0] + n[1] * along[0], n[0] * across[1] + n[1] * along[1]);
+                let (nx, ny) =
+                    (n[0] * across[0] + n[1] * along[0], n[0] * across[1] + n[1] * along[1]);
                 let light = ((-0.42 * nx - 0.62 * ny + 0.66 * n[2]) / l).max(0.0) as f32;
                 self.deep[i] = z;
                 self.part[i] = part;
@@ -456,7 +515,8 @@ impl Clay {
                     }
                     let j = y as usize * self.w + x as usize;
                     let gap = self.deep[j] - self.deep[i];
-                    self.part[j] == 0 || (gap > step && (self.part[j] != self.part[i] || gap > step * 2.0))
+                    self.part[j] == 0
+                        || (gap > step && (self.part[j] != self.part[i] || gap > step * 2.0))
                 });
             }
         }
@@ -467,7 +527,14 @@ impl Clay {
 const INK: Colour = [38, 40, 46, 255];
 
 /// Draws one frame's figure on a picture. `sees` gives a place in pixels.
-fn draw(on: &mut Pic, (j, limbs): &(Joints, Vec<Limb>), cam: &Camera, b: &Build, style: &str, range: (f64, f64)) {
+fn draw(
+    on: &mut Pic,
+    (j, limbs): &(Joints, Vec<Limb>),
+    cam: &Camera,
+    b: &Build,
+    style: &str,
+    range: (f64, f64),
+) {
     match style {
         "openpose" => return openpose(on, j, cam, b),
         "lines" => return bones(on, j, cam, b),
@@ -560,7 +627,8 @@ fn draw(on: &mut Pic, (j, limbs): &(Joints, Vec<Limb>), cam: &Camera, b: &Build,
     };
     let mut path = |points: Vec<(V, V)>| {
         for w in points.windows(2) {
-            let clear = |(p, way): &(V, V)| figure::dot(cam.toward(*p), *way) > 0.12 && open(*p, 0.03);
+            let clear =
+                |(p, way): &(V, V)| figure::dot(cam.toward(*p), *way) > 0.12 && open(*p, 0.03);
             if w.iter().all(clear) {
                 let q = [cam.see(w[0].0), cam.see(w[1].0)].map(|q| [q[0] as f32, q[1] as f32]);
                 canvas::line(on, &q, false, thin, soft);
@@ -613,19 +681,52 @@ fn bones(on: &mut Pic, j: &Joints, cam: &Camera, b: &Build) {
 /// (as ControlNet's own drawing of them).
 fn openpose(on: &mut Pic, j: &Joints, cam: &Camera, b: &Build) {
     const LINES: [[usize; 2]; 17] = [
-        [2, 3], [2, 6], [3, 4], [4, 5], [6, 7], [7, 8], [2, 9], [9, 10], [10, 11], [2, 12], [12, 13],
-        [13, 14], [2, 1], [1, 15], [15, 17], [1, 16], [16, 18],
+        [2, 3],
+        [2, 6],
+        [3, 4],
+        [4, 5],
+        [6, 7],
+        [7, 8],
+        [2, 9],
+        [9, 10],
+        [10, 11],
+        [2, 12],
+        [12, 13],
+        [13, 14],
+        [2, 1],
+        [1, 15],
+        [15, 17],
+        [1, 16],
+        [16, 18],
     ];
     const COLOURS: [[u8; 3]; 18] = [
-        [255, 0, 0], [255, 85, 0], [255, 170, 0], [255, 255, 0], [170, 255, 0], [85, 255, 0],
-        [0, 255, 0], [0, 255, 85], [0, 255, 170], [0, 255, 255], [0, 170, 255], [0, 85, 255],
-        [0, 0, 255], [85, 0, 255], [170, 0, 255], [255, 0, 255], [255, 0, 170], [255, 0, 85],
+        [255, 0, 0],
+        [255, 85, 0],
+        [255, 170, 0],
+        [255, 255, 0],
+        [170, 255, 0],
+        [85, 255, 0],
+        [0, 255, 0],
+        [0, 255, 85],
+        [0, 255, 170],
+        [0, 255, 255],
+        [0, 170, 255],
+        [0, 85, 255],
+        [0, 0, 255],
+        [85, 0, 255],
+        [170, 0, 255],
+        [255, 0, 255],
+        [255, 0, 170],
+        [255, 0, 85],
     ];
     let [l, r] = &j.side;
     let [f, left, up] = j.look;
     let face = |fwd: f64, side: f64, high: f64| {
         let part = |v: V, k: f64| figure::mul(v, k * b.head);
-        figure::add(j.skull, figure::add(part(f, fwd), figure::add(part(left, side), part(up, high))))
+        figure::add(
+            j.skull,
+            figure::add(part(f, fwd), figure::add(part(left, side), part(up, high))),
+        )
     };
     // An eye or ear is left out when the head hides it.
     let seen = |p: V| {
@@ -634,10 +735,24 @@ fn openpose(on: &mut Pic, j: &Joints, cam: &Camera, b: &Build) {
     };
     let neck = figure::mul(figure::add(l.shoulder, r.shoulder), 0.5);
     let points = [
-        seen(face(0.44, 0.0, -0.1)), Some(neck), Some(r.shoulder), Some(r.elbow), Some(r.wrist),
-        Some(l.shoulder), Some(l.elbow), Some(l.wrist), Some(r.hip), Some(r.knee), Some(r.ankle),
-        Some(l.hip), Some(l.knee), Some(l.ankle), seen(face(0.36, -0.16, 0.0)), seen(face(0.36, 0.16, 0.0)),
-        seen(face(0.0, -0.41, -0.03)), seen(face(0.0, 0.41, -0.03)),
+        seen(face(0.44, 0.0, -0.1)),
+        Some(neck),
+        Some(r.shoulder),
+        Some(r.elbow),
+        Some(r.wrist),
+        Some(l.shoulder),
+        Some(l.elbow),
+        Some(l.wrist),
+        Some(r.hip),
+        Some(r.knee),
+        Some(r.ankle),
+        Some(l.hip),
+        Some(l.knee),
+        Some(l.ankle),
+        seen(face(0.36, -0.16, 0.0)),
+        seen(face(0.36, 0.16, 0.0)),
+        seen(face(0.0, -0.41, -0.03)),
+        seen(face(0.0, 0.41, -0.03)),
     ];
     let see = |p: V| {
         let q = cam.see(p);
@@ -681,7 +796,8 @@ fn floor(on: &mut Pic, kind: &str, cam: &Camera, at: f64, soft: Colour) {
             let (step, n) = (0.25, 12);
             let mut line = |a: V, b: V| {
                 // In short pieces, so that none passes behind the camera.
-                let q = |i: i32| figure::add(a, figure::mul(figure::sub(b, a), f64::from(i) / 12.0));
+                let q =
+                    |i: i32| figure::add(a, figure::mul(figure::sub(b, a), f64::from(i) / 12.0));
                 for i in 0..12 {
                     if ahead(q(i)) && ahead(q(i + 1)) {
                         canvas::line(on, &[see(q(i)), see(q(i + 1))], false, 1.2, soft);
@@ -716,11 +832,20 @@ fn plan(a: &Args, behind: Option<&Pic>) -> Result<Plan, Problem> {
     let mut last = 0f32;
     for (i, line) in poses.iter().enumerate() {
         let at = if i == 0 { 1.0 } else { last + 6.0 };
-        let set = read_pose(line, at, &mut own)
-            .map_err(|m| a.wrong("poses", format!("Pose {}: {m}", i + 1), "Write \"frame=1 left_arm=40 knee=20\"."))?;
+        let set = read_pose(line, at, &mut own).map_err(|m| {
+            a.wrong(
+                "poses",
+                format!("Pose {}: {m}", i + 1),
+                "Write \"frame=1 left_arm=40 knee=20\".",
+            )
+        })?;
         last = set.unwrap_or(at);
         if !(1.0..=240.0).contains(&last) {
-            return Err(a.wrong("poses", format!("Pose {} is at frame {last}.", i + 1), "Frames count from 1 to 240."));
+            return Err(a.wrong(
+                "poses",
+                format!("Pose {} is at frame {last}.", i + 1),
+                "Frames count from 1 to 240.",
+            ));
         }
     }
     let steps = cycle(&action).is_some();
@@ -741,14 +866,25 @@ fn plan(a: &Args, behind: Option<&Pic>) -> Result<Plan, Problem> {
             read_pose(line, at as f32, &mut jump).map_err(|m| Problem::new("bad_value", m, ""))?;
         }
     }
-    let build = Build::new(a.text("body").unwrap_or("average"), a.number("heads").map(|_| a.within("heads", 2.0, 10.0, 7.4)).transpose()?);
+    let build = Build::new(
+        a.text("body").unwrap_or("average"),
+        a.number("heads").map(|_| a.within("heads", 2.0, 10.0, 7.4)).transpose()?,
+    );
     let way = Way { action, jump, own, frames, again: steps, build };
 
     let size = match (a.numbers("size")[..].to_vec().as_slice(), behind) {
         ([], Some(p)) => [p.w, p.h],
         ([], None) => [1024, 1024],
-        ([w, h], _) if [w, h].iter().all(|v| (64.0..=2048.0).contains(*v)) => [*w as usize, *h as usize],
-        _ => return Err(a.wrong("size", "It must be two numbers from 64 to 2048.", "Write [1024, 1024].")),
+        ([w, h], _) if [w, h].iter().all(|v| (64.0..=2048.0).contains(*v)) => {
+            [*w as usize, *h as usize]
+        }
+        _ => {
+            return Err(a.wrong(
+                "size",
+                "It must be two numbers from 64 to 2048.",
+                "Write [1024, 1024].",
+            ));
+        }
     };
     let turn = match a.text("view").unwrap_or("side") {
         "front" => 0.0,
@@ -767,11 +903,21 @@ fn plan(a: &Args, behind: Option<&Pic>) -> Result<Plan, Problem> {
     let stand = match stand[..] {
         [] => None,
         [x, y, tall] if tall >= 16.0 => Some([x, y, tall]),
-        _ => return Err(a.wrong("stand", "It needs three numbers.", "Write [x, y of the ground, body height in pixels].")),
+        _ => {
+            return Err(a.wrong(
+                "stand",
+                "It needs three numbers.",
+                "Write [x, y of the ground, body height in pixels].",
+            ));
+        }
     };
     let horizon = a.number("horizon");
     if horizon.is_some() && above != 0.0 {
-        return Err(a.wrong("horizon", "It cannot go with `above`.", "Give the horizon alone: it sets how high the camera is."));
+        return Err(a.wrong(
+            "horizon",
+            "It cannot go with `above`.",
+            "Give the horizon alone: it sets how high the camera is.",
+        ));
     }
     let mirrored = a.text("facing") == Some("left");
     let eye = match (horizon, stand) {
@@ -790,12 +936,13 @@ fn plan(a: &Args, behind: Option<&Pic>) -> Result<Plan, Problem> {
         cam.middle = [x - foot[0], y - foot[1]];
     } else {
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-        for f in 0..frames {
+        for (f, gone) in gone.iter().enumerate().take(frames) {
             for l in way.body(way.share(f)).1 {
                 for (p, r) in [(l.a, l.ra), (l.b, l.rb)] {
-                    let p = [p[0] + gone[f], p[1], p[2]];
+                    let p = [p[0] + gone, p[1], p[2]];
                     let (q, r) = (cam.see(p), r * cam.grow(p));
-                    (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(q[k] - r), hi[k].max(q[k] + r)));
+                    (0..2)
+                        .for_each(|k| (lo[k], hi[k]) = (lo[k].min(q[k] - r), hi[k].max(q[k] + r)));
                 }
             }
         }
@@ -823,16 +970,20 @@ fn guide(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let style = a.text("style").unwrap_or("mannequin");
     let dark = matches!(style, "openpose" | "depth");
     let back = match a.text("background") {
-        Some(c) => hex(c).ok_or_else(|| a.wrong("background", format!("{c} is no colour."), "Write it as #ececec."))?,
+        Some(c) => hex(c).ok_or_else(|| {
+            a.wrong("background", format!("{c} is no colour."), "Write it as #ececec.")
+        })?,
         None if dark => [0, 0, 0, 255],
         None => [236, 236, 236, 255],
     };
-    let line = if crate::field::bright(back) < 110.0 { [92, 95, 104, 255] } else { [186, 188, 194, 255] };
+    let line =
+        if crate::field::bright(back) < 110.0 { [92, 95, 104, 255] } else { [186, 188, 194, 255] };
     let kind = a.text("floor").unwrap_or(if dark || behind.is_some() { "none" } else { "line" });
     let ground = {
-        let mut p = behind.as_ref().map_or_else(|| canvas::blank(size[0], size[1], back), |b| {
-            resized(b, [0.0, 0.0, b.w as f64, b.h as f64], size[0], size[1])
-        });
+        let mut p = behind.as_ref().map_or_else(
+            || canvas::blank(size[0], size[1], back),
+            |b| resized(b, [0.0, 0.0, b.w as f64, b.h as f64], size[0], size[1]),
+        );
         if plan.mirrored {
             p = p.flipped(true);
         }
@@ -905,12 +1056,18 @@ fn guide(a: &Args, place: &Place) -> Result<Answer, Problem> {
     if let Some(folder) = a.text("folder") {
         let replace = a.flag("replace");
         let wide = way.frames.to_string().len().max(2);
-        let file = |i: usize| format!("{}/{name}-{:0wide$}.png", folder.trim_end_matches(['/', '\\']), i + 1);
+        let file = |i: usize| {
+            format!("{}/{name}-{:0wide$}.png", folder.trim_end_matches(['/', '\\']), i + 1)
+        };
         // All names are checked before the first file is written.
         let paths = (0..way.frames)
             .map(|i| place.write(&file(i), &[".png"], replace))
             .collect::<Result<Vec<_>, _>>()?;
-        let list = place.write(&format!("{}/poses.json", folder.trim_end_matches(['/', '\\'])), &[".json"], replace)?;
+        let list = place.write(
+            &format!("{}/poses.json", folder.trim_end_matches(['/', '\\'])),
+            &[".json"],
+            replace,
+        )?;
         for (p, path) in pics.iter().zip(&paths) {
             store(path, &png(p)?)?;
         }
@@ -950,7 +1107,10 @@ fn guide(a: &Args, place: &Place) -> Result<Answer, Problem> {
         let long = p.w.max(p.h) as f64;
         let k = (900.0 / long).min(1.0);
         let [w, h] = [p.w, p.h].map(|v| ((v as f64 * k).round() as usize).max(1));
-        out.show(format!("{name}, {}.", said(a)), resized(p, [0.0, 0.0, p.w as f64, p.h as f64], w, h));
+        out.show(
+            format!("{name}, {}.", said(a)),
+            resized(p, [0.0, 0.0, p.w as f64, p.h as f64], w, h),
+        );
         return Ok(out);
     }
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
@@ -962,7 +1122,10 @@ fn guide(a: &Args, place: &Place) -> Result<Answer, Problem> {
         }
     }
     let room = cam.scale * 0.06;
-    let area = crate::trace::cut_to([lo[0] - room, lo[1] - room, hi[0] - lo[0] + room * 2.0, hi[1] - lo[1] + room * 2.0], *size);
+    let area = crate::trace::cut_to(
+        [lo[0] - room, lo[1] - room, hi[0] - lo[0] + room * 2.0, hi[1] - lo[1] + room * 2.0],
+        *size,
+    );
     // At most 48 on a sheet; more would be too small to judge.
     let every = count.div_ceil(48);
     let shown: Vec<usize> = (0..count).step_by(every).collect();
@@ -973,7 +1136,8 @@ fn guide(a: &Args, place: &Place) -> Result<Answer, Problem> {
         let rows = shown.len().div_ceil(c) as f64;
         ((sheet_w / c as f64 - 12.0) / aw).min((sheet_h / rows - 36.0) / ah)
     };
-    let columns = (1..=shown.len()).max_by(|a, b| fit(*a).total_cmp(&fit(*b)).then(b.cmp(a))).unwrap_or(1);
+    let columns =
+        (1..=shown.len()).max_by(|a, b| fit(*a).total_cmp(&fit(*b)).then(b.cmp(a))).unwrap_or(1);
     let k = fit(columns).clamp(0.02, 1.0);
     let [w, h] = [aw, ah].map(|v| ((v * k).round() as usize).max(1));
     let tiles: Vec<(String, Pic)> = shown
@@ -981,7 +1145,11 @@ fn guide(a: &Args, place: &Place) -> Result<Answer, Problem> {
         .map(|&i| (format!("{}  {}", i + 1, on_ground[i]), resized(&pics[i], area, w, h)))
         .collect();
     out.show(
-        format!("{name}, {}: {} frames. Beside each number: the foot on the ground.", said(a), shown.len()),
+        format!(
+            "{name}, {}: {} frames. Beside each number: the foot on the ground.",
+            said(a),
+            shown.len()
+        ),
         canvas::sheet(&tiles, columns),
     );
     Ok(out)
@@ -1005,7 +1173,11 @@ fn runs(v: &[&str]) -> String {
     let mut from = 0;
     for i in 1..=v.len() {
         if i == v.len() || v[i] != v[from] {
-            out.push(if i - from == 1 { format!("{} {}", v[from], i) } else { format!("{} {}-{i}", v[from], from + 1) });
+            out.push(if i - from == 1 {
+                format!("{} {}", v[from], i)
+            } else {
+                format!("{} {}-{i}", v[from], from + 1)
+            });
             from = i;
         }
     }
@@ -1051,7 +1223,8 @@ mod tests {
 
     #[test]
     fn own_poses_replace_only_what_they_name() {
-        let w = way("walk", 24, &["frame=1 right_arm=150 right_elbow=20", "frame=13 right_arm=120"]);
+        let w =
+            way("walk", 24, &["frame=1 right_arm=150 right_elbow=20", "frame=13 right_arm=120"]);
         let plain = way("walk", 24, &[]);
         for f in 0..24 {
             let (a, b) = (w.angles(w.share(f)), plain.angles(plain.share(f)));

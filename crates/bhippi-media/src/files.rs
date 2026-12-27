@@ -2,9 +2,9 @@
 //!
 //! Read: the chat's folder and what is attached to the chat; a chat that may
 //! use the whole computer (mode Bypass) also reads elsewhere on it. Written:
-//! only in the folder, or elsewhere in Bypass. Never network shares or
-//! devices, and never over a file these tools did not make, unless the agent
-//! says `replace`.
+//! only in the folder, or elsewhere in Bypass, and nothing at all in Plan
+//! mode. Never network shares or devices, and never over a file these tools
+//! did not make, unless the agent says `replace`.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -40,6 +40,8 @@ pub struct Place {
     pub attached: Vec<PathBuf>,
     /// The chat may use the whole computer.
     pub open: bool,
+    /// The chat plans: it looks, and writes nothing.
+    pub look_only: bool,
 }
 
 fn shared(path: &Path) -> bool {
@@ -120,7 +122,8 @@ impl Place {
         let fits = |file: &str| {
             let file = file.to_lowercase();
             const KINDS: [&str; 7] = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".jfif"];
-            KINDS.iter().any(|k| file.ends_with(k)) && ends.as_deref().is_none_or(|e| like(e, &file))
+            KINDS.iter().any(|k| file.ends_with(k))
+                && ends.as_deref().is_none_or(|e| like(e, &file))
         };
         let mut out: Vec<(Vec<(String, u64)>, PathBuf)> = std::fs::read_dir(&dir)
             .map_err(|e| Problem::new("no_file", format!("{name}: {e}."), ""))?
@@ -172,6 +175,13 @@ impl Place {
     /// A file to write, its folder made; `ends` lists the endings it may have.
     pub fn write(&self, name: &str, ends: &[&str], replace: bool) -> Result<PathBuf, Problem> {
         let name = name.trim();
+        if self.look_only {
+            return Err(Problem::new(
+                "plan_mode",
+                format!("{name} is not written: this chat is in Plan mode."),
+                "Leave out what is to be saved; looking and measuring work. Or ask the user for another mode.",
+            ));
+        }
         let asked = self.folder.join(name);
         let fits = |e: &&str| name.to_lowercase().ends_with(*e) && name.len() > e.len();
         if !ends.iter().any(fits) {
@@ -210,7 +220,9 @@ impl Place {
         if path.exists() && !replace && !made() {
             return Err(Problem::new(
                 "file_exists",
-                format!("There is already a file {name} that these tools did not make, or that was changed since."),
+                format!(
+                    "There is already a file {name} that these tools did not make, or that was changed since."
+                ),
                 "Use another name, or replace=true when it may be lost.",
             ));
         }
@@ -236,8 +248,17 @@ impl Place {
 
 /// Writes a file and remembers that it may be written again.
 pub fn store(path: &Path, bytes: &[u8]) -> Result<(), Problem> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    std::fs::write(path, bytes).map_err(|e| {
+    kept(path, std::fs::write(path, bytes))
+}
+
+/// The same with a file that another program made, such as a film.
+pub fn bring(from: &Path, to: &Path) -> Result<(), Problem> {
+    kept(to, std::fs::copy(from, to).map(drop))
+}
+
+fn kept(path: &Path, how: std::io::Result<()>) -> Result<(), Problem> {
+    how.map_err(|e| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
         Problem::new("write_failed", format!("{name} cannot be written: {e}."), "Is it open?")
     })?;
     if let Some(l) = left(path) {
@@ -248,6 +269,23 @@ pub fn store(path: &Path, bytes: &[u8]) -> Result<(), Problem> {
 
 pub fn png(p: &Pic) -> Result<Vec<u8>, Problem> {
     bhippi_draw::sheet::png(p).map_err(|e| Problem::new("write_failed", e, ""))
+}
+
+/// A picture as it is sent in an answer, and what kind of file that is. PNG,
+/// so that lines and letters stay sharp; a large one without holes as JPEG.
+pub fn sent(p: &Pic) -> Result<(Vec<u8>, &'static str), Problem> {
+    const LARGE: usize = 700 << 10;
+    let whole = png(p)?;
+    if whole.len() <= LARGE || p.px.iter().any(|c| c[3] < 255) {
+        return Ok((whole, "image/png"));
+    }
+    let rgb = p.px.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
+    let mut out = Vec::new();
+    let made = image::RgbImage::from_raw(p.w as u32, p.h as u32, rgb).map(|i| {
+        let jpeg = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 93);
+        i.write_with_encoder(jpeg)
+    });
+    Ok(if matches!(made, Some(Ok(()))) { (out, "image/jpeg") } else { (whole, "image/png") })
 }
 
 /// Reads a picture as it is meant to be seen: turned as the camera says, the
@@ -262,10 +300,8 @@ pub fn picture(path: &Path) -> Result<Pic, Problem> {
         )
     };
     let reader = ImageReader::open(path).and_then(ImageReader::with_guessed_format);
-    let mut decoder = reader
-        .map_err(|e| bad(e.to_string()))?
-        .into_decoder()
-        .map_err(|e| bad(e.to_string()))?;
+    let mut decoder =
+        reader.map_err(|e| bad(e.to_string()))?.into_decoder().map_err(|e| bad(e.to_string()))?;
     let (w, h) = decoder.dimensions();
     if w == 0 || h == 0 || w > SIDE || h > SIDE || u64::from(w) * u64::from(h) > PIXELS {
         return Err(Problem::new(
@@ -342,6 +378,12 @@ mod tests {
         let again = place.write("out/a.png", &[".png"], false).unwrap();
         store(&again, b"two").unwrap();
         assert_eq!(place.named(&again), "out/a.png");
+        // A film that FFmpeg made elsewhere is one of its own as well.
+        let made = dir.path().join("film.tmp");
+        std::fs::write(&made, "film").unwrap();
+        for _ in 0..2 {
+            bring(&made, &place.write("out/a.mp4", &[".mp4"], false).unwrap()).unwrap();
+        }
         std::fs::write(dir.path().join("mine.png"), "x").unwrap();
         assert_eq!(place.write("mine.png", &[".png"], false).unwrap_err().code, "file_exists");
         assert!(place.write("mine.png", &[".png"], true).is_ok());

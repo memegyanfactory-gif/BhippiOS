@@ -192,7 +192,9 @@ impl<'a> Lines<'a> {
                 let q = SIZES[k].1 as usize;
                 let f = &soft[k];
                 let mut near: Vec<Vec<f32>> = vec![Vec::new(); cw * ch];
-                for i in (0..w * h).filter(|i| zone.deep.v[*i] < -2.0 && zone.deep.v[*i] > -zone.reach - 12.0) {
+                for i in (0..w * h)
+                    .filter(|i| zone.deep.v[*i] < -2.0 && zone.deep.v[*i] > -zone.reach - 12.0)
+                {
                     let (x, y) = (i % w, i / w);
                     if x < q || y < q || x + q >= w || y + q >= h || (x + y) % 2 == 1 {
                         continue;
@@ -217,15 +219,17 @@ impl<'a> Lines<'a> {
                 // restlessness: the calmest place nearby tells that.
                 let calmest = |i: usize| {
                     let (x, y) = (i % cw, i / cw);
-                    let near = (y.saturating_sub(1)..(y + 2).min(ch))
-                        .flat_map(|y| (x.saturating_sub(1)..(x + 2).min(cw)).map(move |x| y * cw + x));
+                    let near = (y.saturating_sub(1)..(y + 2).min(ch)).flat_map(|y| {
+                        (x.saturating_sub(1)..(x + 2).min(cw)).map(move |x| y * cw + x)
+                    });
                     near.map(|i| cells[i].0[0]).fold(f32::MAX, f32::min)
                 };
                 let far = |i: usize| {
                     let at = |v: usize, n: usize| (v * CELL + CELL / 2).min(n - 1);
                     seen.away.v[at(i / cw, h) * w + at(i % cw, w)].abs()
                 };
-                let v = (0..cw * ch).map(|i| (cells[i].0[0].min(calmest(i) * 2.5)).max(FAINT * far(i)).max(GRAIN));
+                let v = (0..cw * ch)
+                    .map(|i| (cells[i].0[0].min(calmest(i) * 2.5)).max(FAINT * far(i)).max(GRAIN));
                 Field { w: cw, h: ch, v: v.collect() }
             })
             .collect();
@@ -278,12 +282,21 @@ impl<'a> Lines<'a> {
             let from = n % parts * ROWS;
             for i in (from * w..(from + ROWS).min(h) * w).filter(|i| zone.has(*i)) {
                 let (x, y) = (i % w, i / w);
-                if x < 2 * s || y < 2 * s || x + 2 * s >= w || y + 2 * s >= h || (k > 0 && (x + y) % 2 == 1) {
+                if x < 2 * s
+                    || y < 2 * s
+                    || x + 2 * s >= w
+                    || y + 2 * s >= h
+                    || (k > 0 && (x + y) % 2 == 1)
+                {
                     continue;
                 }
                 let turn = if self.seen.away.v[i] < 0.0 { -1.0 } else { 1.0 };
-                let v = |dx: i32, dy: i32| turn * f.v[((y as i32 + dy * s as i32) as usize) * w + (x as i32 + dx * s as i32) as usize];
-                let (xx, yy) = (v(1, 0) - 2.0 * v(0, 0) + v(-1, 0), v(0, 1) - 2.0 * v(0, 0) + v(0, -1));
+                let v = |dx: i32, dy: i32| {
+                    turn * f.v[((y as i32 + dy * s as i32) as usize) * w
+                        + (x as i32 + dx * s as i32) as usize]
+                };
+                let (xx, yy) =
+                    (v(1, 0) - 2.0 * v(0, 0) + v(-1, 0), v(0, 1) - 2.0 * v(0, 0) + v(0, -1));
                 let xy = (v(1, 1) + v(-1, -1) - v(1, -1) - v(-1, 1)) / 4.0;
                 let half = ((xx - yy) / 2.0).hypot(xy);
                 let bow = -((xx + yy) / 2.0 - half);
@@ -293,7 +306,8 @@ impl<'a> Lines<'a> {
                     continue;
                 }
                 // Across the line, where the light bends most.
-                let across = 0.5 * f64::from((2.0 * xy).atan2(xx - yy)) + std::f64::consts::FRAC_PI_2;
+                let across =
+                    0.5 * f64::from((2.0 * xy).atan2(xx - yy)) + std::f64::consts::FRAC_PI_2;
                 let n = [across.cos(), across.sin()];
                 let near = |t: f64| turn * f.at(p[0] + n[0] * t, p[1] + n[1] * t);
                 if v(0, 0) < near(s as f64) || v(0, 0) < near(-(s as f64)) {
@@ -301,7 +315,8 @@ impl<'a> Lines<'a> {
                 }
                 let turn = across + std::f64::consts::FRAC_PI_2;
                 let best = [-0.21, 0.0, 0.21].map(|d| (self.piece(k, p, turn + d), turn + d));
-                let best = best.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, turn));
+                let best =
+                    best.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, turn));
                 if best.0 > calm * LEAST[1] {
                     out.push((best.0 / calm, p, best.1, k));
                 }
@@ -315,11 +330,19 @@ impl<'a> Lines<'a> {
 
     /// Follows a line from a place in one direction. `taken` says that a place
     /// belongs to another strand that runs the same way.
-    fn walk(&self, k: usize, from: P, turn: f64, zone: &Zone, taken: &dyn Fn(P, P) -> Option<bool>) -> (Vec<P>, bool) {
+    fn walk(
+        &self,
+        k: usize,
+        from: P,
+        turn: f64,
+        zone: &Zone,
+        taken: &dyn Fn(P, P) -> Option<bool>,
+    ) -> (Vec<P>, bool) {
         let (mut p, mut turn, mut bend) = (from, turn, 0.0f64);
         let mut line = Vec::new();
         let (mut good, mut gone, mut with) = (0usize, 0.0, 0);
-        const AHEAD: [(f64, f32); 6] = [(1.5, 1.0), (3.0, 1.0), (4.5, 0.9), (6.0, 0.7), (8.0, 0.5), (10.0, 0.35)];
+        const AHEAD: [(f64, f32); 6] =
+            [(1.5, 1.0), (3.0, 1.0), (4.5, 0.9), (6.0, 0.7), (8.0, 0.5), (10.0, 0.35)];
         let inside = |p: P| {
             let (x, y) = (p[0], p[1]);
             x >= 0.0 && y >= 0.0 && x < self.seen.plain.w as f64 && y < self.seen.plain.h as f64
@@ -331,7 +354,13 @@ impl<'a> Lines<'a> {
                 let b = (bend * 0.9 + f64::from(db) * 0.022).clamp(-BEND, BEND);
                 for dt in -1i32..=1 {
                     let t = turn + f64::from(dt) * 0.09;
-                    let c = self.clear(k, AHEAD.iter().map(|(s, w)| { let (q, d) = bow(p, t, b, *s); (q, d, *w) }));
+                    let c = self.clear(
+                        k,
+                        AHEAD.iter().map(|(s, w)| {
+                            let (q, d) = bow(p, t, b, *s);
+                            (q, d, *w)
+                        }),
+                    );
                     // A strand bends evenly.
                     let c = c - calm * (0.10 * db.abs() as f32 + 0.10 * dt.abs() as f32);
                     if c > best.0 {
@@ -409,7 +438,9 @@ impl<'a> Lines<'a> {
         let mark = |used: &mut Vec<(u8, bool)>, line: &[P], rooted: bool| {
             for v in line.windows(2) {
                 let d = unit(sub(v[1], v[0]));
-                let t = (d[1].atan2(d[0]).rem_euclid(std::f64::consts::PI) / std::f64::consts::PI * 254.0) as u8 + 1;
+                let t = (d[1].atan2(d[0]).rem_euclid(std::f64::consts::PI) / std::f64::consts::PI
+                    * 254.0) as u8
+                    + 1;
                 for i in 0..=2 {
                     let p = mix(v[0], v[1], f64::from(i) / 2.0);
                     for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
@@ -435,7 +466,9 @@ impl<'a> Lines<'a> {
                 if t == 0 {
                     return None;
                 }
-                let own = d[1].atan2(d[0]).rem_euclid(std::f64::consts::PI) / std::f64::consts::PI * 254.0 + 1.0;
+                let own = d[1].atan2(d[0]).rem_euclid(std::f64::consts::PI) / std::f64::consts::PI
+                    * 254.0
+                    + 1.0;
                 let off = (own - f64::from(t)).abs();
                 (off.min(254.0 - off) < 254.0 * 20.0 / 180.0).then_some(rooted)
             };
@@ -468,13 +501,23 @@ impl<'a> Lines<'a> {
                 let clear = self.seen(k, &line);
                 let out_there = line.iter().map(|p| -deep(p)).fold(f32::MIN, f32::max);
                 // One that hangs in the air has to be long and clear.
-                let fine = if rooted { long >= 9.0 && clear > 2.4 } else { long >= 20.0 && clear > 3.6 };
+                let fine =
+                    if rooted { long >= 9.0 && clear > 2.4 } else { long >= 20.0 && clear > 3.6 };
                 if !fine || out_there < 2.0 {
                     continue;
                 }
                 mark(&mut used, &line, rooted);
                 let (wide, soft) = thick(&self.seen.part, &line, SIZES[k].1);
-                out.push(Strand { id: 0, wide: tapered(&wide, long), rest: line.clone(), line, soft, colour: [0.0; 3], clear, rooted });
+                out.push(Strand {
+                    id: 0,
+                    wide: tapered(&wide, long),
+                    rest: line.clone(),
+                    line,
+                    soft,
+                    colour: [0.0; 3],
+                    clear,
+                    rooted,
+                });
             }
         }
         // What is far thicker or softer than all others is a fold or a shadow.
@@ -499,7 +542,9 @@ impl<'a> Lines<'a> {
         let (cw, ch) = (w.div_ceil(C), h.div_ceil(C));
         // Which way the picture changes in each place, and how much.
         let mut way = vec![[0f32; 3]; cw * ch];
-        for i in (0..w * h).filter(|i| zone.deep.v[*i] < 16.0 && zone.deep.v[*i] > -zone.reach - 4.0) {
+        for i in
+            (0..w * h).filter(|i| zone.deep.v[*i] < 16.0 && zone.deep.v[*i] > -zone.reach - 4.0)
+        {
             let (x, y) = (i % w, i / w);
             if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
                 continue;
@@ -512,7 +557,8 @@ impl<'a> Lines<'a> {
             .map(|i| {
                 let (x, y) = (i % cw, i / cw);
                 let mut sum = [0f32; 3];
-                for (v, down) in (y.saturating_sub(2)..(y + 3).min(ch)).map(|v| (v, v.abs_diff(y))) {
+                for (v, down) in (y.saturating_sub(2)..(y + 3).min(ch)).map(|v| (v, v.abs_diff(y)))
+                {
                     for u in x.saturating_sub(2)..(x + 3).min(cw) {
                         let k = [1.0, 0.7, 0.3][down] * [1.0, 0.7, 0.3][u.abs_diff(x)];
                         (0..3).for_each(|n| sum[n] += way[v * cw + u][n] * k);
@@ -560,7 +606,11 @@ impl<'a> Lines<'a> {
         let end = |l: &[P], tip: bool| {
             let n = l.len();
             let k = 4.min(n - 1);
-            if tip { (l[n - 1], unit(sub(l[n - 1], l[n - 1 - k]))) } else { (l[0], unit(sub(l[k], l[0]))) }
+            if tip {
+                (l[n - 1], unit(sub(l[n - 1], l[n - 1 - k])))
+            } else {
+                (l[0], unit(sub(l[k], l[0])))
+            }
         };
         // The best next piece for each: near, straight on, in the same light.
         let mut pairs = Vec::new();
@@ -569,7 +619,8 @@ impl<'a> Lines<'a> {
             for (b, t) in all.iter().enumerate().filter(|(b, t)| *b != a && !t.rooted) {
                 let (q, e) = end(&t.line, false);
                 let (gap, way) = (far(p, q), unit(sub(q, p)));
-                let straight = if gap < 2.5 { dot(d, e) } else { dot(d, e).min(dot(d, way)).min(dot(way, e)) };
+                let straight =
+                    if gap < 2.5 { dot(d, e) } else { dot(d, e).min(dot(d, way)).min(dot(way, e)) };
                 let like = (s.thick() / t.thick().max(1e-3)).clamp(1e-3, 1e3).ln().abs();
                 if gap < GAP && straight > 0.88 && like < 1.4 {
                     pairs.push((gap + (1.0 - straight) * 60.0 + f64::from(like) * 3.0, a, b));
@@ -619,7 +670,13 @@ impl<'a> Lines<'a> {
 
     /// The known strands and all others, the faintest too: what is found is
     /// taken away, and what is left is searched again. New ones have no number.
-    pub fn every(seen: &Seen, zone: &Zone, known: Vec<Strand>, rounds: usize, thickest: f32) -> Vec<Strand> {
+    pub fn every(
+        seen: &Seen,
+        zone: &Zone,
+        known: Vec<Strand>,
+        rounds: usize,
+        thickest: f32,
+    ) -> Vec<Strand> {
         let mut all = known;
         let mut left = std::borrow::Cow::Borrowed(seen);
         // Hairs do not come from nowhere: beside known ones only a long and
@@ -635,13 +692,19 @@ impl<'a> Lines<'a> {
                     left.plain.v[i] = seen.plain.v[i] - on * seen.away.v[i];
                 }
             }
-            let more = Lines::of(&left, zone).strands(zone, &all, if fresh { LEAST[1] } else { 6.0 });
+            let more =
+                Lines::of(&left, zone).strands(zone, &all, if fresh { LEAST[1] } else { 6.0 });
             let bent = |s: &Strand| {
-                let turn = |v: &[P]| dot(unit(sub(v[2], v[0])), unit(sub(v[4], v[2]))).clamp(-1.0, 1.0).acos();
+                let turn = |v: &[P]| {
+                    dot(unit(sub(v[2], v[0])), unit(sub(v[4], v[2]))).clamp(-1.0, 1.0).acos()
+                };
                 s.line.windows(5).step_by(2).map(turn).sum::<f64>() / s.long()
             };
             let good = |s: &Strand| {
-                s.thick() <= thickest && s.long() >= least.0 && s.clear >= least.1 && (least.0 < 20.0 || bent(s) < 0.03)
+                s.thick() <= thickest
+                    && s.long() >= least.0
+                    && s.clear >= least.1
+                    && (least.0 < 20.0 || bent(s) < 0.03)
             };
             let more: Vec<Strand> = more.into_iter().filter(good).collect();
             // The second look also meets what the first one drew a little off.
@@ -658,13 +721,15 @@ impl<'a> Lines<'a> {
         }
         // Where much more lies beside a strand than all strands explain, there
         // is a fold or a shadow and no strand.
-        let rest = |i: usize| if zone.deep.v[i] > -2.0 { 0.0 } else { (seen.part.v[i] - on[i]).max(0.0) };
+        let rest =
+            |i: usize| if zone.deep.v[i] > -2.0 { 0.0 } else { (seen.part.v[i] - on[i]).max(0.0) };
         let left = Field { w: zone.deep.w, h: zone.deep.h, v: (0..on.len()).map(rest).collect() };
         let left = left.blurred(1.5);
         let alone = |s: &Strand, i: usize| {
             let n = s.line.len();
             let d = unit(sub(s.line[(i + 1).min(n - 1)], s.line[i.saturating_sub(1)]));
-            let near = [-3.5, 3.5].map(|t| add(s.line[i], mul(side(d), t))).map(|p| left.at(p[0], p[1]));
+            let near =
+                [-3.5, 3.5].map(|t| add(s.line[i], mul(side(d), t))).map(|p| left.at(p[0], p[1]));
             near[0].max(near[1]) * 0.6 < (s.wide[i] / (s.soft.hypot(0.29) * 2.5)).min(1.0)
         };
         // Nor is one a strand that is far thicker than all others.
@@ -682,13 +747,16 @@ impl<'a> Lines<'a> {
             }
             // The longest part that is a strand; a few points may be unsure.
             let runs = runs((0..s.line.len()).map(|i| alone(&s, i)), 3);
-            let Some(r) = runs.into_iter().max_by_key(|r| r.end - r.start).filter(|r| r.end - r.start >= 6) else {
+            let Some(r) =
+                runs.into_iter().max_by_key(|r| r.end - r.start).filter(|r| r.end - r.start >= 6)
+            else {
                 continue;
             };
             s.rooted &= r.start < 3;
             let whole = r.len() + 3 >= s.line.len();
             if !whole {
-                (s.line, s.rest, s.wide) = (s.line[r.clone()].to_vec(), s.rest[r.clone()].to_vec(), s.wide[r].to_vec());
+                (s.line, s.rest, s.wide) =
+                    (s.line[r.clone()].to_vec(), s.rest[r.clone()].to_vec(), s.wide[r].to_vec());
                 s.wide = tapered(&s.wide, s.long());
             }
             out.push(s);
@@ -725,7 +793,8 @@ impl<'a> Lines<'a> {
                 let calm = self.calm(k, line[i]);
                 std::array::from_fn(|j| {
                     let t = off(j);
-                    ((at(t) - at(t - q).max(at(t + q))) / calm).clamp(-2.0, 5.0) - 0.05 * (t * t) as f32
+                    ((at(t) - at(t - q).max(at(t + q))) / calm).clamp(-2.0, 5.0)
+                        - 0.05 * (t * t) as f32
                 })
             })
             .collect();
@@ -742,7 +811,8 @@ impl<'a> Lines<'a> {
                 (best[i][j], from[i][j]) = (most + seen[i][j], at);
             }
         }
-        let mut j = (0..N).max_by(|a, b| best[n - 1][*a].total_cmp(&best[n - 1][*b])).unwrap_or(SIDE);
+        let mut j =
+            (0..N).max_by(|a, b| best[n - 1][*a].total_cmp(&best[n - 1][*b])).unwrap_or(SIDE);
         let mut out = line.clone();
         for i in (0..n).rev() {
             out[i] = add(line[i], mul(side(way(i)), off(j)));
@@ -751,7 +821,9 @@ impl<'a> Lines<'a> {
         for _ in 0..2 {
             let old = out.clone();
             for i in 1..n - 1 {
-                out[i] = std::array::from_fn(|k| (old[i - 1][k] + 2.0 * old[i][k] + old[i + 1][k]) / 4.0);
+                out[i] = std::array::from_fn(|k| {
+                    (old[i - 1][k] + 2.0 * old[i][k] + old[i + 1][k]) / 4.0
+                });
             }
         }
         let clear = self.seen(k, &out);
@@ -803,7 +875,13 @@ fn runs(on: impl Iterator<Item = bool>, gap: usize) -> Vec<std::ops::Range<usize
 /// hair lies: in one even bow, however restless the picture is.
 /// `f` says what is seen at a place beside a point. From the shape of `rest`
 /// the line moves and bends only as a whole.
-fn centred(f: &dyn Fn(P, P) -> f32, calm: &dyn Fn(P) -> f32, line: &[P], rounds: usize, rest: Option<&[P]>) -> Vec<P> {
+fn centred(
+    f: &dyn Fn(P, P) -> f32,
+    calm: &dyn Fn(P) -> f32,
+    line: &[P],
+    rounds: usize,
+    rest: Option<&[P]>,
+) -> Vec<P> {
     const SIDE: i32 = 5;
     let n = line.len();
     let mut out = line.to_vec();
@@ -821,13 +899,19 @@ fn centred(f: &dyn Fn(P, P) -> f32, calm: &dyn Fn(P) -> f32, line: &[P], rounds:
         let (mut to, mut sure) = (Vec::with_capacity(n), Vec::with_capacity(n));
         for i in 0..n {
             let near = &across[i.saturating_sub(2)..(i + 3).min(n)];
-            let v: Vec<f32> = (0..across[0].len()).map(|t| near.iter().map(|a| a[t]).sum::<f32>() / near.len() as f32).collect();
+            let v: Vec<f32> = (0..across[0].len())
+                .map(|t| near.iter().map(|a| a[t]).sum::<f32>() / near.len() as f32)
+                .collect();
             let (m, calm) = (SIDE as usize, calm(out[i]));
             // The nearest top; a higher one further off is another strand.
             let score = |t: usize| v[t] - 0.06 * calm * (t as f32 - m as f32).powi(2);
             let b = (1..v.len() - 1).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap_or(m);
             let bow = v[b - 1] + v[b + 1] - 2.0 * v[b];
-            let more = if bow < -1e-6 { f64::from((v[b - 1] - v[b + 1]) / (2.0 * bow)).clamp(-0.5, 0.5) } else { 0.0 };
+            let more = if bow < -1e-6 {
+                f64::from((v[b - 1] - v[b + 1]) / (2.0 * bow)).clamp(-0.5, 0.5)
+            } else {
+                0.0
+            };
             let off = if bow < -1e-6 { (b as f64 - m as f64 + more) * 0.5 } else { 0.0 };
             to.push(add(out[i], mul(side(way(i)), off)));
             // The clearer it is, the closer the line keeps to it.
@@ -850,7 +934,9 @@ fn refined(all: &mut [Strand], raw: &Field, on: &[f32]) {
         let s = &all[n];
         const MORE: f64 = 7.0;
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-        s.line.iter().for_each(|p| (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k]))));
+        s.line
+            .iter()
+            .for_each(|p| (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k]))));
         let x0 = [0, 1].map(|k| (lo[k] - MORE).max(0.0) as usize);
         let x1 = [(hi[0] + MORE).max(0.0) as usize + 1, (hi[1] + MORE).max(0.0) as usize + 1];
         let (x1, y1) = (x1[0].min(w), x1[1].min(h));
@@ -871,10 +957,14 @@ fn refined(all: &mut [Strand], raw: &Field, on: &[f32]) {
         });
         let own = own.blurred(0.5);
         let from = x0.map(|v| v as f64);
-        let [line, rest] = [&s.line, &s.rest].map(|l| l.iter().map(|p| sub(*p, from)).collect::<Vec<P>>());
+        let [line, rest] =
+            [&s.line, &s.rest].map(|l| l.iter().map(|p| sub(*p, from)).collect::<Vec<P>>());
         // What is calm for a strand is a small part of itself.
         let calm = (s.thick() / (s.soft.hypot(0.6) * 2.5) * 0.12).max(FAINT);
-        centred(&|q, _| own.at(q[0], q[1]), &|_| calm, &line, 2, Some(&rest)).into_iter().map(|p| add(p, from)).collect()
+        centred(&|q, _| own.at(q[0], q[1]), &|_| calm, &line, 2, Some(&rest))
+            .into_iter()
+            .map(|p| add(p, from))
+            .collect()
     });
     for (s, line) in all.iter_mut().zip(new) {
         s.line = line;
@@ -944,7 +1034,9 @@ fn evenly(line: &[P], wide: &[f32]) -> (Vec<P>, Vec<f32>) {
 /// Strands that came to lie on one another are one: the clearest stays.
 pub fn apart(all: Vec<Strand>, w: usize, h: usize) -> Vec<Strand> {
     let mut order: Vec<usize> = (0..all.len()).collect();
-    order.sort_by(|a, b| (all[*b].clear * all[*b].long() as f32).total_cmp(&(all[*a].clear * all[*a].long() as f32)));
+    order.sort_by(|a, b| {
+        (all[*b].clear * all[*b].long() as f32).total_cmp(&(all[*a].clear * all[*a].long() as f32))
+    });
     let mut used = vec![[0f32; 2]; w * h];
     let mut stays = vec![false; all.len()];
     for i in order {
@@ -952,8 +1044,11 @@ pub fn apart(all: Vec<Strand>, w: usize, h: usize) -> Vec<Strand> {
         let pieces = || {
             l.windows(2).filter_map(|v| {
                 let p = mix(v[0], v[1], 0.5);
-                let here = p[0] >= 1.0 && p[1] >= 1.0 && p[0] + 1.0 < w as f64 && p[1] + 1.0 < h as f64;
-                here.then(|| (p[1] as usize * w + p[0] as usize, unit(sub(v[1], v[0])).map(|v| v as f32)))
+                let here =
+                    p[0] >= 1.0 && p[1] >= 1.0 && p[0] + 1.0 < w as f64 && p[1] + 1.0 < h as f64;
+                here.then(|| {
+                    (p[1] as usize * w + p[0] as usize, unit(sub(v[1], v[0])).map(|v| v as f32))
+                })
             })
         };
         let along = |i: usize, d: [f32; 2]| (used[i][0] * d[0] + used[i][1] * d[1]).abs() > 0.94;
@@ -999,7 +1094,9 @@ pub fn flattened(raw: &Field, zone: &Zone) -> Field {
     spread(&mut cells, cw, ch);
     let low = Field { w: cw, h: ch, v: cells.into_iter().map(|c| c.0[0]).collect() };
     let at = |v: usize| (v as f64 + 0.5) / C as f64;
-    let one = |i: usize| if zone.deep.v[i] > 0.0 { raw.v[i] } else { raw.v[i] - low.at(at(i % w), at(i / w)) };
+    let one = |i: usize| {
+        if zone.deep.v[i] > 0.0 { raw.v[i] } else { raw.v[i] - low.at(at(i % w), at(i / w)) }
+    };
     Field { w, h, v: (0..w * h).map(one).collect() }
 }
 
@@ -1022,7 +1119,9 @@ fn thick(raw: &Field, line: &[P], q: f64) -> (Vec<f32>, f32) {
     let (mut wide, mut blurs) = (Vec::with_capacity(n), Vec::with_capacity(n));
     for i in 0..n {
         let near = &across[i.saturating_sub(3)..(i + 4).min(n)];
-        let v: Vec<f32> = (0..2 * m + 1).map(|j| near.iter().map(|r| r[j]).sum::<f32>() / near.len() as f32).collect();
+        let v: Vec<f32> = (0..2 * m + 1)
+            .map(|j| near.iter().map(|r| r[j]).sum::<f32>() / near.len() as f32)
+            .collect();
         // The ground beside it: the darkest near either side.
         let low = |r: std::ops::Range<usize>| v[r].iter().copied().fold(f32::MAX, f32::min);
         let (a, b) = (low(0..m - edge + 3), low(m + edge - 2..v.len()));
@@ -1109,7 +1208,10 @@ fn sharpened(all: &mut [Strand], raw: &Field, on: &[f32]) {
                 }
             });
             // Pixels it does not reach when it is that sharp.
-            sum + own.into_iter().map(|(i, r)| (1.0 - r - raw.v[i].clamp(-0.3, 1.2)).powi(2)).sum::<f32>()
+            sum + own
+                .into_iter()
+                .map(|(i, r)| (1.0 - r - raw.v[i].clamp(-0.3, 1.2)).powi(2))
+                .sum::<f32>()
         };
         SOFT.map(off)
     });
@@ -1157,7 +1259,8 @@ fn tapered(wide: &[f32], long: f64) -> Vec<f32> {
 fn below(v: f32) -> f32 {
     let x = v.abs() / std::f32::consts::SQRT_2;
     let t = 1.0 / (1.0 + 0.47047 * x);
-    let e = 1.0 - (0.347_985_6 * t - 0.095_879_8 * t * t + 0.747_855_6 * t * t * t) * (-x * x).exp();
+    let e =
+        1.0 - (0.347_985_6 * t - 0.095_879_8 * t * t + 0.747_855_6 * t * t * t) * (-x * x).exp();
     if v >= 0.0 { 0.5 + e / 2.0 } else { 0.5 - e / 2.0 }
 }
 
@@ -1188,7 +1291,10 @@ fn placed(s: &Strand, w: usize, h: usize, blur: Option<f32>, mut put: impl FnMut
         (0..2).for_each(|k| (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k])));
     }
     let (x0, y0) = ((lo[0] - reach).max(0.0) as usize, (lo[1] - reach).max(0.0) as usize);
-    let (x1, y1) = (((hi[0] + reach).max(0.0) as usize + 1).min(w), ((hi[1] + reach).max(0.0) as usize + 1).min(h));
+    let (x1, y1) = (
+        ((hi[0] + reach).max(0.0) as usize + 1).min(w),
+        ((hi[1] + reach).max(0.0) as usize + 1).min(h),
+    );
     if x0 >= x1 || y0 >= y1 {
         return;
     }
@@ -1201,7 +1307,10 @@ fn placed(s: &Strand, w: usize, h: usize, blur: Option<f32>, mut put: impl FnMut
         let d = sub(v[1], v[0]);
         let l = dot(d, d).max(1e-9);
         let a = [0, 1].map(|k| (v[0][k].min(v[1][k]) - reach).max(0.0) as usize);
-        let b = [((v[0][0].max(v[1][0]) + reach).max(0.0) as usize + 1).min(w), ((v[0][1].max(v[1][1]) + reach).max(0.0) as usize + 1).min(h)];
+        let b = [
+            ((v[0][0].max(v[1][0]) + reach).max(0.0) as usize + 1).min(w),
+            ((v[0][1].max(v[1][1]) + reach).max(0.0) as usize + 1).min(h),
+        ];
         for y in a[1]..b[1] {
             for x in a[0]..b[0] {
                 let p = [x as f64 + 0.5, y as f64 + 0.5];
@@ -1216,7 +1325,11 @@ fn placed(s: &Strand, w: usize, h: usize, blur: Option<f32>, mut put: impl FnMut
                     met.push(here);
                 }
                 if r < o.0 {
-                    *o = (r, s.wide[i] + (s.wide[i + 1] - s.wide[i]) * t as f32, i as f32 + t as f32);
+                    *o = (
+                        r,
+                        s.wide[i] + (s.wide[i + 1] - s.wide[i]) * t as f32,
+                        i as f32 + t as f32,
+                    );
                 }
             }
         }

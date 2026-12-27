@@ -58,7 +58,10 @@ impl Saved<'_> {
             let way: Vec<Value> = (0..self.shot.frames.count)
                 .filter_map(|i| self.shot.seen(self.scene, i, *x).map(|p| json!({ "frame": self.number(i), "x": short(p[0], 3), "y": short(p[1], 3) })))
                 .collect();
-            pins.insert(name.clone(), json!({ "at": self.world.out(*x).map(|v| short(v, 5)), "in_the_picture": way }));
+            pins.insert(
+                name.clone(),
+                json!({ "at": self.world.out(*x).map(|v| short(v, 5)), "in_the_picture": way }),
+            );
         }
         let first = &self.scene.lens[0];
         let all = json!({
@@ -77,7 +80,15 @@ impl Saved<'_> {
         for (i, at, m) in self.all() {
             let [pan, tilt, roll] = angles(&m);
             let time = self.shot.seconds(i).map_or(String::new(), |t| format!("{t:.5}"));
-            out += &format!("{},{time},{:.6},{:.6},{:.6},{pan:.5},{tilt:.5},{roll:.5},{:.3},{:.3}\n", self.number(i), at[0], at[1], at[2], self.scene.lens[i].f, self.scene.off[i]);
+            out += &format!(
+                "{},{time},{:.6},{:.6},{:.6},{pan:.5},{tilt:.5},{roll:.5},{:.3},{:.3}\n",
+                self.number(i),
+                at[0],
+                at[1],
+                at[2],
+                self.scene.lens[i].f,
+                self.scene.off[i]
+            );
         }
         out
     }
@@ -92,7 +103,14 @@ impl Saved<'_> {
         self.all()
             .map(|(i, at, m)| {
                 let [pan, tilt, roll] = angles(&m);
-                format!("{}\t{:.6}\t{:.6}\t{:.6}\t{tilt:.6}\t{pan:.6}\t{roll:.6}\t{:.6}\n", self.number(i), at[0], at[1], at[2], self.tall(i))
+                format!(
+                    "{}\t{:.6}\t{:.6}\t{:.6}\t{tilt:.6}\t{pan:.6}\t{roll:.6}\t{:.6}\n",
+                    self.number(i),
+                    at[0],
+                    at[1],
+                    at[2],
+                    self.tall(i)
+                )
             })
             .collect()
     }
@@ -109,12 +127,28 @@ impl Saved<'_> {
             .map(|(i, at, m)| {
                 let c: [V; 3] = std::array::from_fn(|c| up([m[0][c], m[1][c], m[2][c]]));
                 let at = up(at);
-                let rows: Vec<String> = (0..3).map(|r| format!("({})", list(&[c[0][r], c[1][r], c[2][r], at[r]]))).collect();
-                format!("({},({},(0,0,0,1)),{:.5})", self.number(i), rows.join(","), self.scene.lens[i].f / w as f64 * 36.0)
+                let rows: Vec<String> = (0..3)
+                    .map(|r| format!("({})", list(&[c[0][r], c[1][r], c[2][r], at[r]])))
+                    .collect();
+                format!(
+                    "({},({},(0,0,0,1)),{:.5})",
+                    self.number(i),
+                    rows.join(","),
+                    self.scene.lens[i].f / w as f64 * 36.0
+                )
             })
             .collect();
-        let points: Vec<String> = self.scene.spots.iter().map(|s| format!("({})", list(&up(self.world.out(s.at))))).collect();
-        let pins: Vec<String> = self.pins.iter().map(|(n, x)| format!("({:?},({}))", n, list(&up(self.world.out(*x))))).collect();
+        let points: Vec<String> = self
+            .scene
+            .spots
+            .iter()
+            .map(|s| format!("({})", list(&up(self.world.out(s.at)))))
+            .collect();
+        let pins: Vec<String> = self
+            .pins
+            .iter()
+            .map(|(n, x)| format!("({:?},({}))", n, list(&up(self.world.out(*x)))))
+            .collect();
         let fps = self.shot.frames.fps.unwrap_or(24.0);
         format!(
             "# The camera of a film, worked out by Bhippi. Open Blender's Scripting tab, load this file and run it.\nimport bpy\nfrom mathutils import Matrix\n\nFRAMES = [\n{}\n]\nPOINTS = [{}]\nPINS = [{}]\n\nscene = bpy.context.scene\nscene.render.resolution_x, scene.render.resolution_y = {w}, {h}\nscene.render.fps = max(1, round({fps:.4}))\nscene.render.fps_base = scene.render.fps / {fps:.6}\nscene.frame_start, scene.frame_end = FRAMES[0][0], FRAMES[-1][0]\ndata = bpy.data.cameras.new('Film camera')\ncamera = bpy.data.objects.new('Film camera', data)\nscene.collection.objects.link(camera)\nscene.camera = camera\ndata.sensor_fit, data.sensor_width = 'HORIZONTAL', 36.0\ncamera.rotation_mode = 'QUATERNION'\nbefore = None\nfor number, table, lens in FRAMES:\n    camera.matrix_world = Matrix(table)\n    if before is not None and camera.rotation_quaternion.dot(before) < 0:\n        camera.rotation_quaternion.negate()\n    before = camera.rotation_quaternion.copy()\n    camera.keyframe_insert('location', frame=number)\n    camera.keyframe_insert('rotation_quaternion', frame=number)\n    data.lens = lens\n    data.keyframe_insert('lens', frame=number)\nif POINTS:\n    mesh = bpy.data.meshes.new('Film points')\n    mesh.from_pydata(POINTS, [], [])\n    scene.collection.objects.link(bpy.data.objects.new('Film points', mesh))\nfor name, at in PINS:\n    pin = bpy.data.objects.new(name, None)\n    pin.location = at\n    scene.collection.objects.link(pin)\n",
@@ -134,10 +168,15 @@ impl Saved<'_> {
         let mut add = |v: &[f32], each: usize, kind: &str, ends: bool| {
             let from = bytes.len();
             v.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
-            views.push(json!({ "buffer": 0, "byteOffset": from, "byteLength": bytes.len() - from }));
+            views
+                .push(json!({ "buffer": 0, "byteOffset": from, "byteLength": bytes.len() - from }));
             let mut one = json!({ "bufferView": views.len() - 1, "componentType": 5126, "count": v.len() / each, "type": kind });
             if ends && let Some(o) = one.as_object_mut() {
-                let of = |f: fn(f32, f32) -> f32| -> Vec<f32> { (0..each).map(|k| v.iter().skip(k).step_by(each).copied().reduce(f).unwrap_or(0.0)).collect() };
+                let of = |f: fn(f32, f32) -> f32| -> Vec<f32> {
+                    (0..each)
+                        .map(|k| v.iter().skip(k).step_by(each).copied().reduce(f).unwrap_or(0.0))
+                        .collect()
+                };
                 o.insert("min".into(), json!(of(f32::min)));
                 o.insert("max".into(), json!(of(f32::max)));
             }
@@ -159,17 +198,25 @@ impl Saved<'_> {
                 q.map(|v| v as f32)
             })
             .collect();
-        let (t, p, r) = (add(&times, 1, "SCALAR", true), add(&at, 3, "VEC3", false), add(&turns, 4, "VEC4", false));
-        let points: Vec<f32> = self.scene.spots.iter().flat_map(|s| self.world.out(s.at).map(|v| v as f32)).collect();
+        let (t, p, r) = (
+            add(&times, 1, "SCALAR", true),
+            add(&at, 3, "VEC3", false),
+            add(&turns, 4, "VEC4", false),
+        );
+        let points: Vec<f32> =
+            self.scene.spots.iter().flat_map(|s| self.world.out(s.at).map(|v| v as f32)).collect();
         let own = (!points.is_empty()).then(|| add(&points, 3, "VEC3", true));
-        let mut nodes = vec![json!({ "name": "Film camera", "camera": 0, "translation": at.get(..3).unwrap_or(&[0.0; 3]), "rotation": turns.get(..4).unwrap_or(&[0.0, 0.0, 0.0, 1.0]) })];
+        let mut nodes = vec![
+            json!({ "name": "Film camera", "camera": 0, "translation": at.get(..3).unwrap_or(&[0.0; 3]), "rotation": turns.get(..4).unwrap_or(&[0.0, 0.0, 0.0, 1.0]) }),
+        ];
         let mut meshes = Vec::new();
         if let Some(own) = own {
             meshes.push(json!({ "name": "Film points", "primitives": [{ "attributes": { "POSITION": own }, "mode": 0 }] }));
             nodes.push(json!({ "name": "Film points", "mesh": 0 }));
         }
         for (name, x) in self.pins {
-            nodes.push(json!({ "name": name, "translation": self.world.out(*x).map(|v| v as f32) }));
+            nodes
+                .push(json!({ "name": name, "translation": self.world.out(*x).map(|v| v as f32) }));
         }
         let [w, h] = self.shot.frames.size.map(|v| v as f64);
         let mut out = json!({
@@ -193,9 +240,15 @@ pub(super) fn in_letters(bytes: &[u8]) -> String {
     const ALL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for c in bytes.chunks(3) {
-        let v = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
+        let v = u32::from(c[0]) << 16
+            | u32::from(*c.get(1).unwrap_or(&0)) << 8
+            | u32::from(*c.get(2).unwrap_or(&0));
         for k in 0..4 {
-            out.push(if k <= c.len() { ALL[(v >> (18 - 6 * k)) as usize & 63] as char } else { '=' });
+            out.push(if k <= c.len() {
+                ALL[(v >> (18 - 6 * k)) as usize & 63] as char
+            } else {
+                '='
+            });
         }
     }
     out
@@ -207,7 +260,9 @@ mod tests {
 
     #[test]
     fn bytes_become_letters() {
-        for (a, b) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg==")] {
+        for (a, b) in
+            [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg==")]
+        {
             assert_eq!(in_letters(a.as_bytes()), b);
         }
     }

@@ -173,12 +173,13 @@ pub fn facts(doc: &DrawDoc) -> (Value, Vec<String>) {
     });
     let (parts, at) = (doc.placed(doc.place().1), doc.place().1);
     if !parts.is_empty() {
-        let round = |p: [f32; 2]| p.map(|v| (v * 10.0).round() / 10.0);
+        let tenths = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
+        let round = |p: [f32; 2]| p.map(tenths);
         let parts: Vec<Value> = parts
             .iter()
             .map(|p| {
                 let mut one = json!({
-                    "name": p.name, "joint": round(p.joint), "turn": (p.turn * 10.0).round() / 10.0,
+                    "name": p.name, "joint": round(p.joint), "turn": tenths(p.turn),
                 });
                 if let Some(on) = &p.on {
                     one["on"] = json!(on);

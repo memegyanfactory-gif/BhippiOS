@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         loop {
             let start = std::time::Instant::now();
             let answer = call(tool, &args, &place).ok_or("no such tool")??;
-            println!("{}", serde_json::to_string_pretty(&answer.facts)?);
+            println!("{}{}", answer.words, serde_json::to_string_pretty(&answer.facts)?);
             for s in &answer.shown {
                 let path = format!("{out}-{n}.png");
                 std::fs::write(&path, files::png(&s.pic)?)?;

@@ -36,6 +36,8 @@ pub const fn may(name: &'static str, kind: Kind, about: &'static str) -> Param {
 
 pub struct Tool {
     pub name: &'static str,
+    /// Tools an agent uses together: pictures, film or sound; empty for none.
+    pub family: &'static str,
     pub about: &'static str,
     pub params: &'static [Param],
     pub run: fn(&Args, &Place) -> Result<Answer, Problem>,
@@ -249,6 +251,7 @@ mod tests {
 
     const T: Tool = Tool {
         name: "t",
+        family: "",
         about: "",
         params: &[
             must("file", Kind::Text, "A picture"),

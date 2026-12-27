@@ -192,7 +192,7 @@ Open **More > Library** to search by name or kind. The plus button copies an ite
 
 Ask for `library_fetch` with a [Poly Haven](https://polyhaven.com) asset ID to add a free (CC0) asset to your library: kind `model` (such as `boulder_01`), `texture` (such as `rock_wall_02`, with colour, normal, roughness, occlusion and height at 1K) or `hdri` (a sky for lighting, such as `studio_small_09`). The item keeps its source and licence. Scanned models are set on the ground; open edges or shared texture space are noted on the item, as scans often have them.
 
-For 2D work, open a `.draw.txt` command list in Files. Use `draw_run` to edit and export pictures. Ask for `engine_docs` topics `drawing`, `graphs` and `nodes` for examples.
+For 2D work, open a `.draw.txt` command list in Files. Use `draw_run` to edit and export pictures; it can show the result with rulers and measure it against a picture it is drawn over. Ask for `engine_docs` topics `drawing`, `graphs` and `nodes` for examples.
 
 **Lighting** can be live, baked or off. Ask for `environment_set` with mode `live` or `none`, or `lighting_bake` to compute and activate a CPU probe grid. List script-driven objects in `moving` to exclude them. Bake again after changing lights or static objects.
 
@@ -272,6 +272,19 @@ Chats and the Orchestrator can use the other apps on this PC while Settings › 
 - **app_run_headless** runs an app's command-line or headless mode, waits (10 minutes by default, at most an hour; then the app and everything it started are ended), and answers with the exit code, the end of its output and the files it made. The full output is kept under Bhippi's data folder (`app-runs\<date>-<app>\stdout.txt` and `stderr.txt`). No window opens and the app cannot wait for input. A chat in **Bypass** runs it at once; otherwise Bhippi shows a card with the exact command first (Allow once, Always for this chat, Deny).
 - Built-in recipes: **Blender** (`-b <file> -P <script> --python-exit-code 1 -- …`), **ffmpeg** and ffprobe, **ImageMagick**, **LibreOffice** (`--headless --convert-to`, with its own profile so an open LibreOffice does not get in the way), **Inkscape**, **7-Zip**, **Python** and **Node** scripts.
 - **Blender never uses the GPU** (this PC's power supply): every run gets `--cycles-device CPU`, a small prelude script that sets Cycles to the CPU (and, for renders, switches EEVEE or Workbench scenes to Cycles), and the GPU hidden from it; GPU devices and engines are refused, and Blender renders cannot be started through app_launch. ffmpeg's GPU encoders and decoders (NVENC, QSV, AMF, `-hwaccel` …) are refused too.
+
+## Pictures, film and sound
+
+Every agent has a set of tools for exact work on pictures, drawings, film and sound. You need not do anything for them, and nothing is forced: an agent uses them when they help, or does it its own way. They run on this PC and send nothing out. You can ask for them in plain words:
+
+- **Look closely**: a picture enlarged with rulers, in black and white, only its edges, or the difference between two pictures. Sizes, angles, colours and the exact circle of a wheel are measured, and a logo can be checked against the true one.
+- **Draw exactly**: a rough line is laid onto the real edge, and the agent is told by how many pixels a line is off. Arms and legs of a drawn figure turn about their joints.
+- **Poses for picture makers**: a jointed figure in the perspective you want, frame by frame, for example 24 frames of a walk. The frames are ordinary pictures for ComfyUI, a connected tool or anything else that makes pictures. When the agent has a way of its own, both are measured against the pose and the better one is kept.
+- **Film**: all frames of a clip on one sheet, with jumps, cuts and frozen frames named. A person or a thing can be cut out of a film from one rough outline, with single hairs.
+- **Follow things**: a pen tip, a sign or hundreds of points, also while something hides them for a moment, and what a pen writes. The camera's path is worked out from the film alone, for Blender and Nuke, and a shaky film can be steadied.
+- **Sound**: the wave, the frequencies over time, loudness as for broadcast, a voice's pitch, and faults such as clipping, hum and gaps, each with its time. A song is written down with its beats, bars, chords, tune and parts, also as a MIDI file.
+
+Film needs ffmpeg on the PC. In Plan mode these tools look but write no files. An agent whose model cannot see pictures gets the numbers without them.
 
 ## Updates and releases
 

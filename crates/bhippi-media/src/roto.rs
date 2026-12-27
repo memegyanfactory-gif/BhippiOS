@@ -28,6 +28,7 @@ use crate::{Answer, Place, Problem, short};
 
 pub const TOOL: Tool = Tool {
     name: "roto",
+    family: "film",
     about: "Cuts a thing out of a film or a row of pictures. Draw it roughly on one frame: the line is laid onto the thing and followed through all frames, with soft edges, clean colours and single hairs. Shows picture, mask and result side by side and says which frames to look at. Correct any frame with a new outline or a short stroke. Long shots go on with the next call.",
     params: &[
         must("list", Kind::Text, "The text list kept for this cut, such as hair.roto.txt"),
@@ -40,7 +41,11 @@ pub const TOOL: Tool = Tool {
         may("to", Kind::Whole, "Last frame"),
         may("show", Kind::Numbers, "Frames to show, up to 6; else those most in doubt"),
         may("area", Kind::Numbers, "Show only this part: [left, top, width, height]"),
-        may("out", Kind::Text, "Folder for the result: mask/0001.png and cut/0001.png for each frame"),
+        may(
+            "out",
+            Kind::Text,
+            "Folder for the result: mask/0001.png and cut/0001.png for each frame",
+        ),
         may("replace", Kind::Flag, "Files that are there may be written over"),
     ],
     run,
@@ -64,8 +69,14 @@ enum Word {
     Fine,
 }
 
-const WORDS: [(&str, Word); 6] =
-    [("key", Word::Key), ("add", Word::Add), ("hole", Word::Hole), ("in", Word::In), ("out", Word::Out), ("fine", Word::Fine)];
+const WORDS: [(&str, Word); 6] = [
+    ("key", Word::Key),
+    ("add", Word::Add),
+    ("hole", Word::Hole),
+    ("in", Word::In),
+    ("out", Word::Out),
+    ("fine", Word::Fine),
+];
 
 impl Word {
     fn name(self) -> &'static str {
@@ -111,7 +122,10 @@ impl List {
     fn take(&mut self, text: &str) -> Result<(), Problem> {
         let mut at = self.shapes.first().map(|s| s.name.clone()).unwrap_or_else(|| "main".into());
         let mut new: Vec<(String, Word, usize)> = Vec::new();
-        let said = text.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| l.split([';', '|']));
+        let said = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .flat_map(|l| l.split([';', '|']));
         for line in said.map(str::trim).filter(|l| !l.is_empty()) {
             let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
             let rest = rest.trim();
@@ -120,18 +134,32 @@ impl List {
                 "clear" => self.shapes.clear(),
                 "shape" => {
                     let mut words = rest.split_whitespace();
-                    at = words.next().ok_or_else(|| wrong(line, "a shape needs a name."))?.to_string();
-                    let minus = words.next() == Some("minus");
-                    self.shape(&at).minus = minus;
+                    at = words
+                        .next()
+                        .ok_or_else(|| wrong(line, "a shape needs a name."))?
+                        .to_string();
+                    let own = self.shape(&at);
+                    // Named again to say more about it, it stays what it was.
+                    match words.next() {
+                        Some("minus") => own.minus = true,
+                        Some("plus") => own.minus = false,
+                        _ => {}
+                    }
                 }
                 "edge" => {
-                    let n: f64 = rest.parse().map_err(|_| wrong(line, "edge needs a number of pixels."))?;
+                    let n: f64 =
+                        rest.parse().map_err(|_| wrong(line, "edge needs a number of pixels."))?;
                     self.shape(&at).edge = Some(n.clamp(0.5, 40.0));
                 }
-                "drop" => self.drop(&at, rest).ok_or_else(|| wrong(line, "there is no such line in the list."))?,
+                "drop" => self
+                    .drop(&at, rest)
+                    .ok_or_else(|| wrong(line, "there is no such line in the list."))?,
                 word => {
                     let Some(word) = WORDS.iter().find(|w| w.0 == word).map(|w| w.1) else {
-                        return Err(wrong(line, "this word is not known. Words: film, key, add, hole, in, out, fine, edge, shape, drop, clear."));
+                        return Err(wrong(
+                            line,
+                            "this word is not known. Words: film, key, add, hole, in, out, fine, edge, shape, drop, clear.",
+                        ));
                     };
                     let drawn = Self::drawn(line, word, rest)?;
                     let own = (at.clone(), word, drawn.frame);
@@ -149,19 +177,37 @@ impl List {
     }
 
     fn drawn(line: &str, word: Word, rest: &str) -> Result<Drawn, Problem> {
-        let (frame, points) = rest.split_once(':').ok_or_else(|| wrong(line, "after the frame number a colon and points are missing."))?;
-        let frame: usize = frame.trim().parse().ok().filter(|f| *f > 0).ok_or_else(|| wrong(line, "the frame must be a number from 1 on."))?;
+        let (frame, points) = rest
+            .split_once(':')
+            .ok_or_else(|| wrong(line, "after the frame number a colon and points are missing."))?;
+        let frame: usize = frame
+            .trim()
+            .parse()
+            .ok()
+            .filter(|f| *f > 0)
+            .ok_or_else(|| wrong(line, "the frame must be a number from 1 on."))?;
         let mut reach = None;
         let mut n = Vec::new();
         for part in points.split([',', ' ', '\t', '[', ']', '(', ')']).filter(|p| !p.is_empty()) {
             if let Some((name, value)) = part.split_once('=') {
-                let known = matches!((name, word), ("reach" | "width", Word::Fine) | ("rough", Word::Key));
+                let known =
+                    matches!((name, word), ("reach" | "width", Word::Fine) | ("rough", Word::Key));
                 match value.parse::<f64>() {
                     Ok(v) if known && v > 0.0 => reach = Some(v),
-                    _ => return Err(wrong(line, "only reach=60 (fine) and rough=20 (key) can be set here.")),
+                    _ => {
+                        return Err(wrong(
+                            line,
+                            "only reach=60 (fine) and rough=20 (key) can be set here.",
+                        ));
+                    }
                 }
             } else {
-                n.push(part.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| wrong(line, "points must be numbers: x,y x,y."))?);
+                n.push(
+                    part.parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .ok_or_else(|| wrong(line, "points must be numbers: x,y x,y."))?,
+                );
             }
         }
         let least = match word {
@@ -170,14 +216,22 @@ impl List {
             Word::In | Word::Out => 1,
         };
         if n.len() % 2 == 1 || n.len() / 2 < least {
-            return Err(wrong(line, &format!("{} needs at least {least} points, each an x and a y.", word.name())));
+            return Err(wrong(
+                line,
+                &format!("{} needs at least {least} points, each an x and a y.", word.name()),
+            ));
         }
         Ok(Drawn { word, frame, line: n.chunks(2).map(|c| [c[0], c[1]]).collect(), reach })
     }
 
     fn shape(&mut self, name: &str) -> &mut Shape {
         let i = self.shapes.iter().position(|s| s.name == name).unwrap_or_else(|| {
-            self.shapes.push(Shape { name: name.into(), minus: false, edge: None, drawn: Vec::new() });
+            self.shapes.push(Shape {
+                name: name.into(),
+                minus: false,
+                edge: None,
+                drawn: Vec::new(),
+            });
             self.shapes.len() - 1
         });
         &mut self.shapes[i]
@@ -199,16 +253,27 @@ impl List {
     }
 
     fn text(&self) -> String {
-        let mut out = format!("# made by the roto tool; frames count from 1, points are x,y in the picture's own pixels\nfilm {}\n", self.film);
+        let mut out = format!(
+            "# made by the roto tool; frames count from 1, points are x,y in the picture's own pixels\nfilm {}\n",
+            self.film
+        );
         for s in &self.shapes {
             out += &format!("shape {}{}\n", s.name, if s.minus { " minus" } else { "" });
             if let Some(e) = s.edge {
                 out += &format!("edge {}\n", short(e, 2));
             }
             for d in &s.drawn {
-                let points: Vec<String> = d.line.iter().map(|p| format!("{},{}", short(p[0], 1), short(p[1], 1))).collect();
+                let points: Vec<String> = d
+                    .line
+                    .iter()
+                    .map(|p| format!("{},{}", short(p[0], 1), short(p[1], 1)))
+                    .collect();
                 let set = d.reach.map_or(String::new(), |r| {
-                    format!(" {}={}", if d.word == Word::Fine { "reach" } else { "rough" }, short(r, 1))
+                    format!(
+                        " {}={}",
+                        if d.word == Word::Fine { "reach" } else { "rough" },
+                        short(r, 1)
+                    )
                 });
                 out += &format!("{} {}: {}{set}\n", d.word.name(), d.frame, points.join(" "));
             }
@@ -282,14 +347,23 @@ impl Reel<'_> {
     /// The first and the last frame of the shot a frame lies in.
     fn shot(&self, f: usize) -> [usize; 2] {
         let i = self.shots.partition_point(|s| *s <= f);
-        [i.checked_sub(1).map_or(self.from, |i| self.shots[i]), self.shots.get(i).map_or(self.to, |n| n - 1)]
+        [
+            i.checked_sub(1).map_or(self.from, |i| self.shots[i]),
+            self.shots.get(i).map_or(self.to, |n| n - 1),
+        ]
     }
     fn large(&self, f: usize) -> Result<Pic, Problem> {
         self.frames.get(f - self.frames.first)
     }
     fn small(&self, f: usize) -> Planes {
-        let p = self.large(f).unwrap_or_else(|_| Pic::new(self.frames.size[0], self.frames.size[1]));
-        Planes::of(&p).smaller(self.times)
+        let p =
+            self.large(f).unwrap_or_else(|_| Pic::new(self.frames.size[0], self.frames.size[1]));
+        let ([w, h], p) = (self.size().map(|v| v * self.times), Planes::of(&p));
+        if [p.w, p.h] == [w, h] {
+            p.smaller(self.times)
+        } else {
+            p.carried_on(w, h).smaller(self.times)
+        }
     }
     fn size(&self) -> [usize; 2] {
         self.frames.size.map(|v| v.div_ceil(self.times))
@@ -315,14 +389,17 @@ impl Followed {
         let mut out = Vec::new();
         for i in 0..n {
             let [from, to] = reel.shot(at(i));
-            let (onward, end) = match (i + 1 < n && at(i + 1) <= to).then(|| (at(i) + at(i + 1)) / 2 + OVER) {
-                Some(m) => (i..i + 2, m.min(at(i + 1) - 1)),
-                None => (i..i + 1, to),
-            };
+            let (onward, end) =
+                match (i + 1 < n && at(i + 1) <= to).then(|| (at(i) + at(i + 1)) / 2 + OVER) {
+                    Some(m) => (i..i + 2, m.min(at(i + 1) - 1)),
+                    None => (i..i + 1, to),
+                };
             if end > at(i) {
                 out.push((i, onward, true, end));
             }
-            let (back, end) = match (i > 0 && at(i - 1) >= from).then(|| (at(i - 1) + at(i)) / 2 + 1 - OVER.min((at(i - 1) + at(i)) / 2)) {
+            let (back, end) = match (i > 0 && at(i - 1) >= from)
+                .then(|| (at(i - 1) + at(i)) / 2 + 1 - OVER.min((at(i - 1) + at(i)) / 2))
+            {
                 Some(m) => (i - 1..i + 1, m.max(at(i - 1) + 1)),
                 None => (i..i + 1, from),
             };
@@ -333,7 +410,12 @@ impl Followed {
         out
     }
 
-    fn name(&self, i: usize, near: &std::ops::Range<usize>, onward: bool) -> (usize, Option<usize>, bool) {
+    fn name(
+        &self,
+        i: usize,
+        near: &std::ops::Range<usize>,
+        onward: bool,
+    ) -> (usize, Option<usize>, bool) {
         let other = if onward { near.end - 1 } else { near.start };
         (self.keys[i].frame, (other != i).then(|| self.keys[other].frame), onward)
     }
@@ -342,7 +424,8 @@ impl Followed {
     fn follow(&mut self, reel: &Reel, until: Instant) -> bool {
         let get = |f: usize| Sizes::of(reel.small(f));
         let plan = self.plan(reel);
-        let names: Vec<_> = plan.iter().map(|(i, near, onward, _)| self.name(*i, near, *onward)).collect();
+        let names: Vec<_> =
+            plan.iter().map(|(i, near, onward, _)| self.name(*i, near, *onward)).collect();
         self.ways.retain(|n, _| names.contains(n));
         for ((i, near, _, end), name) in plan.into_iter().zip(names) {
             let own = mark((&self.marks[near.clone()], name));
@@ -367,7 +450,10 @@ impl Followed {
         }
         let mut found = Vec::new();
         for (i, near, onward, end) in self.plan(reel) {
-            let Some(s) = self.ways.get(&self.name(i, &near, onward)).and_then(|w| w.1.0.get(&f)) else { continue };
+            let Some(s) = self.ways.get(&self.name(i, &near, onward)).and_then(|w| w.1.0.get(&f))
+            else {
+                continue;
+            };
             if (onward && f <= end) || (!onward && f >= end) {
                 // How much it counts: less where the other way takes over.
                 let left = if near.len() == 1 { 9 } else { f.abs_diff(end) };
@@ -398,7 +484,10 @@ impl Followed {
             }
         };
         self.ways.iter().find_map(|((_, _, onward), (_, way))| {
-            let (s, _) = (way.0.get(if *onward { &b } else { &a })?, way.0.get(if *onward { &a } else { &b })?);
+            let (s, _) = (
+                way.0.get(if *onward { &b } else { &a })?,
+                way.0.get(if *onward { &a } else { &b })?,
+            );
             // The step into a frame says how it came there.
             Some(own(&s.drift, *onward == (g > f)))
         })
@@ -416,7 +505,13 @@ impl Followed {
         let k = reel.times as f32;
         for d in &said {
             let [from, to] = reel.shot(d.frame);
-            let next = said.iter().map(|o| o.frame).filter(|f| *f > d.frame).min().unwrap_or(to + 1).min(to + 1);
+            let next = said
+                .iter()
+                .map(|o| o.frame)
+                .filter(|f| *f > d.frame)
+                .min()
+                .unwrap_or(to + 1)
+                .min(to + 1);
             let first = said.iter().all(|o| o.frame >= d.frame || o.frame < from);
             let reach = d.reach.unwrap_or(f64::from(85.0 * reel.scale()));
             let mut go = |to: usize| {
@@ -481,7 +576,12 @@ struct Looked {
 }
 
 impl Scene {
-    fn of(reel: &Reel, f: usize, on: &[bool], fine: Option<&Vec<(Vec<P>, f64)>>) -> Result<Self, Problem> {
+    fn of(
+        reel: &Reel,
+        f: usize,
+        on: &[bool],
+        fine: Option<&Vec<(Vec<P>, f64)>>,
+    ) -> Result<Self, Problem> {
         let is = Planes::of(&reel.large(f)?);
         let [w, h] = reel.size();
         let deep = enlarged(&depth(on, w, h), [w, h], reel.times, [is.w, is.h]);
@@ -492,7 +592,12 @@ impl Scene {
                     return 0.0;
                 }
                 let p = [(i % is.w) as f64 + 0.5, (i / is.w) as f64 + 0.5];
-                lines.iter().map(|(l, r)| ((r * 1.15 - from_line(p, l, false).0) / (r * 0.3)).clamp(0.0, 1.0) as f32).fold(0.0, f32::max)
+                lines
+                    .iter()
+                    .map(|(l, r)| {
+                        ((r * 1.15 - from_line(p, l, false).0) / (r * 0.3)).clamp(0.0, 1.0) as f32
+                    })
+                    .fold(0.0, f32::max)
             };
             (0..is.w * is.h).map(one).collect()
         });
@@ -506,7 +611,9 @@ impl Scene {
         let sides = Sides::of(&self.is, &self.deep, 3.0, 3.0);
         let (mix, shown) = match mix {
             Some(m) => (m, Vec::new()),
-            None => self.best(&Zone { deep: &self.deep, reach: self.reach, only: Some(&only) }, &sides),
+            None => {
+                self.best(&Zone { deep: &self.deep, reach: self.reach, only: Some(&only) }, &sides)
+            }
         };
         let look = Look::of(&self.is, &self.deep, &sides, mix.of, self.reach);
         Some(Looked { only, sides, mix, shown, look })
@@ -514,7 +621,14 @@ impl Scene {
 
     /// Strands of this frame: those of the frame before, laid on again, and
     /// new ones.
-    fn strands(&self, l: &Looked, hairs: &mut Hairs, known: &[Strand], to: &(dyn Fn(P) -> P + Sync), scale: f32) -> Vec<Strand> {
+    fn strands(
+        &self,
+        l: &Looked,
+        hairs: &mut Hairs,
+        known: &[Strand],
+        to: &(dyn Fn(P) -> P + Sync),
+        scale: f32,
+    ) -> Vec<Strand> {
         let Looked { sides, look, .. } = l;
         let zone = Zone { deep: &self.deep, reach: self.reach, only: Some(&l.only) };
         let first = hairs.mix.is_none();
@@ -524,10 +638,12 @@ impl Scene {
         let mut stay = Vec::new();
         if !known.is_empty() {
             let lines = Lines::of(&look.seen, &zone);
-            for (s, new) in known.iter().zip(shared(known.len(), |i| lines.carried(&known[i], to))) {
+            for (s, new) in known.iter().zip(shared(known.len(), |i| lines.carried(&known[i], to)))
+            {
                 let gone = hairs.missed.entry(s.id).or_default();
                 *gone = if new.clear > strand::LEAST[0] { 0 } else { *gone + 1 };
-                let out = new.line.iter().filter(|p| self.deep.at(p[0], p[1]) < -1.0).count() * 3 > new.line.len();
+                let out = new.line.iter().filter(|p| self.deep.at(p[0], p[1]) < -1.0).count() * 3
+                    > new.line.len();
                 if *gone <= 2 && out {
                     stay.push(new);
                 }
@@ -548,7 +664,8 @@ impl Scene {
     /// one the most strands show.
     fn best(&self, zone: &Zone, sides: &Sides) -> (Mix, Vec<(&'static str, usize)>) {
         let grain = strand::grain(&self.is, |i| self.deep.v[i] < -4.0);
-        let near: Vec<usize> = (0..self.is.w * self.is.h).filter(|i| zone.has(*i)).step_by(7).collect();
+        let near: Vec<usize> =
+            (0..self.is.w * self.is.h).filter(|i| zone.has(*i)).step_by(7).collect();
         let mean = |side: usize| {
             let mut m = [0f32; 3];
             for i in &near {
@@ -575,7 +692,12 @@ impl Scene {
             let k = near(i);
             [edge + (inner - edge).max(0.0) * k, edge + (outer - edge).max(0.0) * k, edge]
         };
-        let sides = Sides::of(&self.is, &self.deep, 3.0, if self.fine.is_some() { outer } else { edge + 1.0 });
+        let sides = Sides::of(
+            &self.is,
+            &self.deep,
+            3.0,
+            if self.fine.is_some() { outer } else { edge + 1.0 },
+        );
         matte::matte(&self.is, &self.deep, &sides, Edge { at: &at, grain: 9.0 }, strands)
     }
 }
@@ -585,7 +707,8 @@ impl Hairs {
     /// thickness is calm over time, and they come and go softly.
     fn drawn(&self, f: usize, from: usize, to: usize) -> Vec<Strand> {
         let Some(now) = self.all.get(&f) else { return Vec::new() };
-        let has = |g: usize, id: usize| self.all.get(&g).and_then(|v| v.iter().find(|s| s.id == id));
+        let has =
+            |g: usize, id: usize| self.all.get(&g).and_then(|v| v.iter().find(|s| s.id == id));
         let whole = to - from >= 5;
         now.iter()
             .filter_map(|s| {
@@ -612,7 +735,11 @@ impl Hairs {
                 let k = if whole { [0.4, 0.75, 1.0, 1.0][before.min(after)] } else { 1.0 };
                 let mut out = s.clone();
                 let n = s.line.len();
-                let sides: Vec<&Strand> = [f.checked_sub(1), Some(f + 1)].into_iter().flatten().filter_map(|g| has(g, s.id)).collect();
+                let sides: Vec<&Strand> = [f.checked_sub(1), Some(f + 1)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|g| has(g, s.id))
+                    .collect();
                 for (i, w) in out.wide.iter_mut().enumerate() {
                     let t = i as f64 / (n - 1) as f64;
                     let sum = *w * 2.0 + sides.iter().map(|o| o.at(t).2).sum::<f32>();
@@ -638,7 +765,13 @@ struct Cut {
 type Shapes = HashMap<String, Followed>;
 
 /// Cuts out one frame; `None` while it is not followed that far.
-fn cut(shapes: &Shapes, list: &List, reel: &Reel, f: usize, fine: &[Fine]) -> Result<Option<Cut>, Problem> {
+fn cut(
+    shapes: &Shapes,
+    list: &List,
+    reel: &Reel,
+    f: usize,
+    fine: &[Fine],
+) -> Result<Option<Cut>, Problem> {
     let mut out: Option<Cut> = None;
     let mut order: Vec<usize> = (0..list.shapes.len()).collect();
     order.sort_by_key(|i| list.shapes[*i].minus);
@@ -660,7 +793,8 @@ fn cut(shapes: &Shapes, list: &List, reel: &Reel, f: usize, fine: &[Fine]) -> Re
         } else if scene.fine.is_some() {
             // Only looked at: found in this frame alone.
             let mut once = Hairs { next: 1, ..Hairs::default() };
-            let all = scene.looked(None).map(|l| scene.strands(&l, &mut once, &[], &|p| p, reel.scale()));
+            let all =
+                scene.looked(None).map(|l| scene.strands(&l, &mut once, &[], &|p| p, reel.scale()));
             looked = once.looked;
             all.unwrap_or_default()
         } else {
@@ -671,7 +805,9 @@ fn cut(shapes: &Shapes, list: &List, reel: &Reel, f: usize, fine: &[Fine]) -> Re
         let lines = strands.into_iter().map(|s| s.line);
         match &mut out {
             None if shape.minus => {}
-            None => out = Some(Cut { on: m.on, colour: m.colour, strands: lines.collect(), looked }),
+            None => {
+                out = Some(Cut { on: m.on, colour: m.colour, strands: lines.collect(), looked })
+            }
             Some(o) if shape.minus => o.on.iter_mut().zip(&m.on).for_each(|(a, b)| *a *= 1.0 - b),
             Some(o) => {
                 for i in 0..o.on.len() {
@@ -687,7 +823,12 @@ fn cut(shapes: &Shapes, list: &List, reel: &Reel, f: usize, fine: &[Fine]) -> Re
         }
     }
     let [w, h] = reel.frames.size;
-    let nothing = || Cut { on: vec![0.0; w * h], colour: Planes::new(w, h), strands: Vec::new(), looked: Vec::new() };
+    let nothing = || Cut {
+        on: vec![0.0; w * h],
+        colour: Planes::new(w, h),
+        strands: Vec::new(),
+        looked: Vec::new(),
+    };
     Ok(Some(out.unwrap_or_else(nothing)))
 }
 
@@ -697,32 +838,56 @@ fn keys(own: &mut Followed, shape: &Shape, reel: &Reel, until: Instant) -> Resul
     let [w, h] = reel.size();
     let k = reel.times as f64;
     let at = |l: &[P]| l.iter().map(|p| [p[0] / k, p[1] / k]).collect::<Vec<P>>();
-    let on_frame = |f: usize, word: Word| shape.drawn.iter().filter(move |d| d.frame == f && d.word == word);
+    let on_frame =
+        |f: usize, word: Word| shape.drawn.iter().filter(move |d| d.frame == f && d.word == word);
     let strokes = |f: usize| -> Vec<(usize, bool)> {
-        let one = |word: Word, yes: bool| on_frame(f, word).flat_map(|d| follow::stroke(&at(&d.line), w, h)).map(move |i| (i, yes)).collect::<Vec<_>>();
+        let one = |word: Word, yes: bool| {
+            on_frame(f, word)
+                .flat_map(|d| follow::stroke(&at(&d.line), w, h))
+                .map(move |i| (i, yes))
+                .collect::<Vec<_>>()
+        };
         let mut all = one(Word::In, true);
         all.extend(one(Word::Out, false));
         all
     };
-    let mut frames: Vec<usize> = shape.drawn.iter().filter(|d| d.word == Word::Key).map(|d| d.frame).collect();
+    let mut frames: Vec<usize> =
+        shape.drawn.iter().filter(|d| d.word == Word::Key).map(|d| d.frame).collect();
     frames.dedup();
-    let place = |own: &mut Followed, f: usize, said: u64, make: &mut dyn FnMut(&Planes) -> Vec<bool>| {
-        let i = own.keys.partition_point(|k| k.frame < f);
-        let there = own.keys.get(i).is_some_and(|k| k.frame == f);
-        if there && own.marks[i] == said {
-            return;
-        }
-        if there {
-            own.keys.remove(i);
-            own.marks.remove(i);
-        }
-        let is = reel.small(f);
-        let on = make(&is);
-        own.keys.insert(i, Key::new(f, Sizes::of(is), on));
-        own.marks.insert(i, said);
+    let place =
+        |own: &mut Followed, f: usize, said: u64, make: &mut dyn FnMut(&Sizes) -> Vec<bool>| {
+            let i = own.keys.partition_point(|k| k.frame < f);
+            let there = own.keys.get(i).is_some_and(|k| k.frame == f);
+            if there && own.marks[i] == said {
+                return;
+            }
+            if there {
+                own.keys.remove(i);
+                own.marks.remove(i);
+            }
+            let is = Sizes::of(reel.small(f));
+            let on = make(&is);
+            own.keys.insert(i, Key::new(f, is, on));
+            own.marks.insert(i, said);
+        };
+    // The frames that show what goes along with a thing: some just after and
+    // some just before.
+    let round = |f: usize| -> Vec<Sizes> {
+        let [from, to] = reel.shot(f);
+        [f + 1, f + 3, f.wrapping_sub(1), f.wrapping_sub(3)]
+            .into_iter()
+            .filter(|k| (from..=to).contains(k))
+            .map(|k| Sizes::of(reel.small(k)))
+            .collect()
     };
     let mended: Vec<usize> = {
-        let mut m: Vec<usize> = shape.drawn.iter().filter(|d| matches!(d.word, Word::In | Word::Out)).map(|d| d.frame).filter(|f| !frames.contains(f)).collect();
+        let mut m: Vec<usize> = shape
+            .drawn
+            .iter()
+            .filter(|d| matches!(d.word, Word::In | Word::Out))
+            .map(|d| d.frame)
+            .filter(|f| !frames.contains(f))
+            .collect();
         m.dedup();
         m
     };
@@ -738,22 +903,36 @@ fn keys(own: &mut Followed, shape: &Shape, reel: &Reel, until: Instant) -> Resul
         }
     }
     for f in &frames {
-        let said: Vec<&Drawn> = shape.drawn.iter().filter(|d| d.frame == *f && d.word != Word::Fine).collect();
-        let rough = on_frame(*f, Word::Key).find_map(|d| d.reach).unwrap_or(0.0155 * reel.frames.size[0].max(reel.frames.size[1]) as f64);
+        let said: Vec<&Drawn> =
+            shape.drawn.iter().filter(|d| d.frame == *f && d.word != Word::Fine).collect();
+        let rough = on_frame(*f, Word::Key)
+            .find_map(|d| d.reach)
+            .unwrap_or(0.0155 * reel.frames.size[0].max(reel.frames.size[1]) as f64);
         place(own, *f, mark(&said), &mut |is| {
             let mut on = vec![false; w * h];
             for (word, yes) in [(Word::Key, true), (Word::Add, true), (Word::Hole, false)] {
                 for d in on_frame(*f, word) {
-                    follow::held(&at(&d.line), w, h).iter().zip(&mut on).filter(|(i, _)| **i).for_each(|(_, o)| *o = yes);
+                    follow::held(&at(&d.line), w, h)
+                        .iter()
+                        .zip(&mut on)
+                        .filter(|(i, _)| **i)
+                        .for_each(|(_, o)| *o = yes);
                 }
             }
-            follow::keyed(is, &on, (rough / k).max(2.0) as f32, &strokes(*f))
+            follow::keyed(is, &on, (rough / k).max(2.0) as f32, &strokes(*f), &|| round(*f))
         });
     }
     for f in &mended {
-        let said: Vec<&Drawn> = shape.drawn.iter().filter(|d| d.frame == *f && d.word != Word::Fine).collect();
+        let said: Vec<&Drawn> =
+            shape.drawn.iter().filter(|d| d.frame == *f && d.word != Word::Fine).collect();
         // It rests on what the other keys say, so it changes with them.
-        let others: Vec<u64> = own.keys.iter().zip(&own.marks).filter(|(k, _)| k.frame != *f && !mended.contains(&k.frame)).map(|k| *k.1).collect();
+        let others: Vec<u64> = own
+            .keys
+            .iter()
+            .zip(&own.marks)
+            .filter(|(k, _)| k.frame != *f && !mended.contains(&k.frame))
+            .map(|k| *k.1)
+            .collect();
         let said = mark((&said, &others));
         if own.keys.iter().zip(&own.marks).any(|(k, m)| k.frame == *f && *m == said) {
             continue;
@@ -763,22 +942,34 @@ fn keys(own: &mut Followed, shape: &Shape, reel: &Reel, until: Instant) -> Resul
             own.marks.remove(i);
         }
         if !own.known(*f, reel) {
-            let why = "this frame lies in another shot than every outline; give it a key of its own.";
+            let why =
+                "this frame lies in another shot than every outline; give it a key of its own.";
             return Err(wrong(&format!("in or out {f}"), why));
         }
         if !own.follow(reel, until) {
             return Ok(false);
         }
         let Some(seen) = own.at(*f, reel) else {
-            return Err(wrong(&format!("frame {f}"), "strokes lie outside the frames that are looked at."));
+            return Err(wrong(
+                &format!("frame {f}"),
+                "strokes lie outside the frames that are looked at.",
+            ));
         };
-        place(own, *f, said, &mut |is| follow::keyed(is, &seen.on, 2.5, &strokes(*f)));
+        place(own, *f, said, &mut |is| {
+            follow::keyed(is, &seen.on, 2.5, &strokes(*f), &|| round(*f))
+        });
     }
     Ok(true)
 }
 
 /// Strands through all frames, as far as time allows.
-fn hairs(own: &mut Followed, shape: &Shape, reel: &Reel, fine: &Fine, until: Instant) -> Result<bool, Problem> {
+fn hairs(
+    own: &mut Followed,
+    shape: &Shape,
+    reel: &Reel,
+    fine: &Fine,
+    until: Instant,
+) -> Result<bool, Problem> {
     let own_mark = own.said(shape, reel);
     let mut state = std::mem::take(&mut own.hairs);
     if state.mark != own_mark {
@@ -802,11 +993,13 @@ fn hairs(own: &mut Followed, shape: &Shape, reel: &Reel, fine: &Fine, until: Ins
         for r in ready {
             let f = next;
             let now = if let Some((scene, looked)) = r? {
-                let known = state.all.get(&(f - 1)).filter(|_| f > shot[0]).cloned().unwrap_or_default();
+                let known =
+                    state.all.get(&(f - 1)).filter(|_| f > shot[0]).cloned().unwrap_or_default();
                 let k = reel.times as f32;
                 let to = |p: P| {
                     let small = p.map(|v| v as f32 / k - 0.5);
-                    own.carry(f - 1, f, small).map_or(p, |q| add(p, [0, 1].map(|n| f64::from((q[n] - small[n]) * k))))
+                    own.carry(f - 1, f, small)
+                        .map_or(p, |q| add(p, [0, 1].map(|n| f64::from((q[n] - small[n]) * k))))
                 };
                 scene.strands(&looked, &mut state, &known, &to, reel.scale())
             } else {
@@ -832,8 +1025,13 @@ fn apart_from(cut: &Cut, is: &Pic) -> [f32; 3] {
         m[3] += 1.0;
     }
     let mean = mean.map(|m| [0, 1, 2].map(|k| m[k] / m[3].max(1.0)));
-    let far = |c: &[f32; 3]| mean.iter().map(|m| (0..3).map(|k| (m[k] - c[k]).powi(2)).sum::<f32>()).fold(f32::MAX, f32::min);
-    let all = [[70.0, 150.0, 90.0], [190.0, 80.0, 170.0], [70.0, 110.0, 200.0], [225.0, 150.0, 60.0]];
+    let far = |c: &[f32; 3]| {
+        mean.iter()
+            .map(|m| (0..3).map(|k| (m[k] - c[k]).powi(2)).sum::<f32>())
+            .fold(f32::MAX, f32::min)
+    };
+    let all =
+        [[70.0, 150.0, 90.0], [190.0, 80.0, 170.0], [70.0, 110.0, 200.0], [225.0, 150.0, 60.0]];
     all.into_iter().max_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(all[0])
 }
 
@@ -854,7 +1052,12 @@ fn three(is: &Pic, cut: &Cut, ground: [f32; 3], view: &View) -> [Pic; 3] {
         }
         c[3] = 255;
         let other = |j: usize| cut.on[j] < 0.5;
-        if a >= 0.5 && ((x > 0 && other(i - 1)) || (x + 1 < w && other(i + 1)) || (y > 0 && other(i - w)) || (y + 1 < h && other(i + w))) {
+        if a >= 0.5
+            && ((x > 0 && other(i - 1))
+                || (x + 1 < w && other(i + 1))
+                || (y > 0 && other(i - w))
+                || (y + 1 < h && other(i + w)))
+        {
             *v = EDGE;
         }
     }
@@ -869,7 +1072,8 @@ fn three(is: &Pic, cut: &Cut, ground: [f32; 3], view: &View) -> [Pic; 3] {
 /// Which frames deserve a look, and why, the worst first.
 fn doubtful(own: &Followed, reel: &Reel) -> Vec<(usize, f32, String)> {
     let k = reel.times as f32;
-    let seen: Vec<(usize, Seen)> = (reel.from..=reel.to).filter_map(|f| own.at(f, reel).map(|s| (f, s))).collect();
+    let seen: Vec<(usize, Seen)> =
+        (reel.from..=reel.to).filter_map(|f| own.at(f, reel).map(|s| (f, s))).collect();
     let mut sure: Vec<f32> = seen.iter().filter(|s| s.1.sure < 1.0).map(|s| s.1.sure).collect();
     sure.sort_by(f32::total_cmp);
     let usual = sure.get(sure.len() / 2).copied().unwrap_or(1.0);
@@ -880,13 +1084,30 @@ fn doubtful(own: &Followed, reel: &Reel) -> Vec<(usize, f32, String)> {
         let grown = many(s) / before.max(1.0) - 1.0;
         let mut why = Vec::new();
         if let Some((at, share)) = s.odd.filter(|o| o.1 > 0.006) {
-            why.push((1.0 + share * 20.0, format!("something new came in at {:.0},{:.0}", (at[0] + 0.5) * k, (at[1] + 0.5) * k)));
+            why.push((
+                1.0 + share * 20.0,
+                format!(
+                    "something new came in at {:.0},{:.0}",
+                    (at[0] + 0.5) * k,
+                    (at[1] + 0.5) * k
+                ),
+            ));
         }
         if grown.abs() > 0.10 {
-            why.push((grown.abs() * 8.0, format!("the shape {} by {:.0} % at once", if grown > 0.0 { "grows" } else { "shrinks" }, grown.abs() * 100.0)));
+            why.push((
+                grown.abs() * 8.0,
+                format!(
+                    "the shape {} by {:.0} % at once",
+                    if grown > 0.0 { "grows" } else { "shrinks" },
+                    grown.abs() * 100.0
+                ),
+            ));
         }
         if s.apart > 0.05 {
-            why.push((s.apart * 12.0, format!("the ways from the two keys differ by {:.0} %", s.apart * 100.0)));
+            why.push((
+                s.apart * 12.0,
+                format!("the ways from the two keys differ by {:.0} %", s.apart * 100.0),
+            ));
         }
         if s.sure < usual * 0.7 {
             why.push(((usual - s.sure) * 3.0, "the edge is hard to tell here".into()));
@@ -918,12 +1139,17 @@ fn run(a: &Args, place: &Place) -> Result<Answer, Problem> {
         list.take(new)?;
     }
     if list.film.is_empty() {
-        return Err(Problem::new("bad_command", "The list does not name a film yet.", "Add a line `film clip.mp4`, or a folder or pattern of pictures."));
+        return Err(Problem::new(
+            "bad_command",
+            "The list does not name a film yet.",
+            "Add a line `film clip.mp4`, or a folder or pattern of pictures.",
+        ));
     }
     list.shapes.retain(|s| !s.drawn.is_empty());
     let bare = list.shapes.iter().find(|s| !s.drawn.iter().any(|d| d.word == Word::Key));
     if list.shapes.is_empty() || bare.is_some() {
-        let which = bare.map_or("There is no shape yet: it".into(), |s| format!("Shape {}", s.name));
+        let which =
+            bare.map_or("There is no shape yet: it".into(), |s| format!("Shape {}", s.name));
         return Err(Problem::new(
             "bad_command",
             format!("{which} needs a rough outline on one frame."),
@@ -934,7 +1160,11 @@ fn run(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let whole = |n: &str| a.number(n).map(|v| v.max(1.0) as usize);
     let (from, to) = (whole("from").unwrap_or(1), whole("to"));
     let film = {
-        let age = place.read(&list.film).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| (m.len(), m.modified().ok()));
+        let age = place
+            .read(&list.film)
+            .ok()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| (m.len(), m.modified().ok()));
         mark((&place.folder, name, &list.film, from, to, age))
     };
     let kept = {
@@ -964,21 +1194,47 @@ fn too_many(frames: &Frames) -> Result<(), Problem> {
         return Ok(());
     }
     let m = format!("{} frames are too many at once.", frames.count);
-    Err(Problem::new("too_long", m, format!("Give from and to: at most {MOST} frames, best one shot without a cut.")))
+    Err(Problem::new(
+        "too_long",
+        m,
+        format!("Give from and to: at most {MOST} frames, best one shot without a cut."),
+    ))
 }
 
-fn work(a: &Args, place: &Place, list: &List, path: &Path, job: &mut Job, until: Instant) -> Result<Answer, Problem> {
+fn work(
+    a: &Args,
+    place: &Place,
+    list: &List,
+    path: &Path,
+    job: &mut Job,
+    until: Instant,
+) -> Result<Answer, Problem> {
     let size = job.frames.size;
     let (from, to) = (job.frames.first, job.frames.first + job.frames.count - 1);
     let drawn = || list.shapes.iter().flat_map(|s| &s.drawn);
     if let Some(d) = drawn().find(|d| !(from..=to).contains(&d.frame)) {
         let m = format!("`{} {}` lies outside the frames {from} to {to}.", d.word.name(), d.frame);
-        return Err(Problem::new("bad_value", m, "Give from and to so that every line of the list lies within, or drop it."));
+        return Err(Problem::new(
+            "bad_value",
+            m,
+            "Give from and to so that every line of the list lies within, or drop it.",
+        ));
     }
-    let outside = |p: &&P| (0..2).any(|k| p[k] < -0.2 * size[k] as f64 || p[k] > 1.2 * size[k] as f64);
+    let outside =
+        |p: &&P| (0..2).any(|k| p[k] < -0.2 * size[k] as f64 || p[k] > 1.2 * size[k] as f64);
     if let Some(p) = drawn().flat_map(|d| &d.line).find(outside) {
-        let m = format!("{},{} lies far outside the picture of {} by {}.", short(p[0], 0), short(p[1], 0), size[0], size[1]);
-        return Err(Problem::new("bad_value", m, "Points are in the picture's own pixels, as the rulers show them."));
+        let m = format!(
+            "{},{} lies far outside the picture of {} by {}.",
+            short(p[0], 0),
+            short(p[1], 0),
+            size[0],
+            size[1]
+        );
+        return Err(Problem::new(
+            "bad_value",
+            m,
+            "Points are in the picture's own pixels, as the rulers show them.",
+        ));
     }
     store(path, list.text().as_bytes())?;
     let Job { frames, shapes, written, shots, .. } = job;
@@ -989,7 +1245,11 @@ fn work(a: &Args, place: &Place, list: &List, path: &Path, job: &mut Job, until:
         let own = shapes.entry(s.name.clone()).or_default();
         through = through && keys(own, s, &reel, until)? && own.follow(&reel, until);
     }
-    let fine: Vec<Fine> = list.shapes.iter().map(|s| shapes.get(&s.name).map(|o| o.fine(s, &reel)).unwrap_or_default()).collect();
+    let fine: Vec<Fine> = list
+        .shapes
+        .iter()
+        .map(|s| shapes.get(&s.name).map(|o| o.fine(s, &reel)).unwrap_or_default())
+        .collect();
     let out = a.text("out").map(|o| o.trim().trim_end_matches(['/', '\\']).to_string());
     let mut hairy = true;
     if out.is_some() && through {
@@ -1006,19 +1266,36 @@ fn work(a: &Args, place: &Place, list: &List, path: &Path, job: &mut Job, until:
         && !more.is_empty()
     {
         answer.fact("other_shots_begin_at", json!(more));
-        let bare: Vec<usize> = reel.shots.iter().copied().filter(|f| !shapes.values().any(|o| o.known(*f, &reel))).collect();
+        let bare: Vec<usize> = reel
+            .shots
+            .iter()
+            .copied()
+            .filter(|f| !shapes.values().any(|o| o.known(*f, &reel)))
+            .collect();
         if !bare.is_empty() && through {
-            let m = format!("Nothing is cut out in the shot from frame {}: it has no outline. Give it a key of its own, or leave it out with from and to.", bare[0]);
+            let m = format!(
+                "Nothing is cut out in the shot from frame {}: it has no outline. Give it a key of its own, or leave it out with from and to.",
+                bare[0]
+            );
             answer.fact("note", m);
         }
     }
     let all = to + 1 - from;
     let so_far = |answer: &mut Answer, what: &str, n: usize| {
         answer.fact("so_far", format!("{what} {n} of {all} frames"));
-        answer.fact("go_on", "Not finished: call roto again with the same values but without commands to go on.");
+        answer.fact(
+            "go_on",
+            "Not finished: call roto again with the same values but without commands to go on.",
+        );
     };
     if !through {
-        let n = (from..=to).filter(|f| list.shapes.iter().all(|s| shapes.get(&s.name).is_some_and(|o| o.at(*f, &reel).is_some()))).count();
+        let n = (from..=to)
+            .filter(|f| {
+                list.shapes
+                    .iter()
+                    .all(|s| shapes.get(&s.name).is_some_and(|o| o.at(*f, &reel).is_some()))
+            })
+            .count();
         so_far(&mut answer, "followed through", n);
     } else if !hairy {
         let n = shapes.values().map(|o| o.hairs.all.len()).filter(|n| *n > 0).min().unwrap_or(0);
@@ -1032,7 +1309,9 @@ fn work(a: &Args, place: &Place, list: &List, path: &Path, job: &mut Job, until:
         let until = until.max(Instant::now() + Duration::from_secs(10));
         while written.1 < all && Instant::now() < until {
             let some = (all - written.1).min(HANDS * 2);
-            let done = shared(some, |i| saved(a, place, list, &reel, shapes, from + written.1 + i, &fine, &out));
+            let done = shared(some, |i| {
+                saved(a, place, list, &reel, shapes, from + written.1 + i, &fine, &out)
+            });
             done.into_iter().collect::<Result<Vec<_>, _>>()?;
             written.1 += some;
         }
@@ -1047,7 +1326,16 @@ fn work(a: &Args, place: &Place, list: &List, path: &Path, job: &mut Job, until:
 
 /// Writes one frame's mask and cut-out.
 #[allow(clippy::too_many_arguments)]
-fn saved(a: &Args, place: &Place, list: &List, reel: &Reel, shapes: &Shapes, f: usize, fine: &[Fine], out: &str) -> Result<(), Problem> {
+fn saved(
+    a: &Args,
+    place: &Place,
+    list: &List,
+    reel: &Reel,
+    shapes: &Shapes,
+    f: usize,
+    fine: &[Fine],
+    out: &str,
+) -> Result<(), Problem> {
     let Some(cut) = cut(shapes, list, reel, f, fine)? else { return Ok(()) };
     let [w, h] = reel.frames.size;
     let solid = |i: usize| (cut.on[i] * 255.0).round() as u8;
@@ -1064,18 +1352,32 @@ fn saved(a: &Args, place: &Place, list: &List, reel: &Reel, shapes: &Shapes, f: 
 }
 
 /// The frames that were asked for, or those most in doubt, side by side.
-fn shown(a: &Args, list: &List, reel: &Reel, shapes: &Shapes, fine: &[Fine]) -> Result<Answer, Problem> {
+fn shown(
+    a: &Args,
+    list: &List,
+    reel: &Reel,
+    shapes: &Shapes,
+    fine: &[Fine],
+) -> Result<Answer, Problem> {
     let mut answer = Answer::default();
     // While hairs are followed only what is through is shown.
     let done = |s: &Shape, f: usize| {
-        let last = shapes.get(&s.name).filter(|o| o.hairs.mark == o.said(s, reel)).and_then(|o| o.hairs.all.keys().next_back().copied());
+        let last = shapes
+            .get(&s.name)
+            .filter(|o| o.hairs.mark == o.said(s, reel))
+            .and_then(|o| o.hairs.all.keys().next_back().copied());
         last.is_none_or(|l| f <= l)
     };
     let there: Vec<usize> = (reel.from..=reel.to)
-        .filter(|f| list.shapes.iter().all(|s| done(s, *f) && shapes.get(&s.name).is_some_and(|o| o.at(*f, reel).is_some())))
+        .filter(|f| {
+            list.shapes.iter().all(|s| {
+                done(s, *f) && shapes.get(&s.name).is_some_and(|o| o.at(*f, reel).is_some())
+            })
+        })
         .collect();
     // Shots without an outline are only shown when they are asked for.
-    let with: Vec<usize> = there.iter().copied().filter(|f| shapes.values().any(|o| o.known(*f, reel))).collect();
+    let with: Vec<usize> =
+        there.iter().copied().filter(|f| shapes.values().any(|o| o.known(*f, reel))).collect();
     let mut doubt: Vec<(usize, f32, String)> = Vec::new();
     for s in &list.shapes {
         for (f, much, why) in shapes.get(&s.name).map(|o| doubtful(o, reel)).unwrap_or_default() {
@@ -1090,7 +1392,11 @@ fn shown(a: &Args, list: &List, reel: &Reel, shapes: &Shapes, fine: &[Fine]) -> 
     doubt.truncate(8);
     let mut frames: Vec<usize> = a.numbers("show").iter().map(|v| v.max(0.0) as usize).collect();
     if let Some(f) = frames.iter().find(|f| !(reel.from..=reel.to).contains(f)) {
-        return Err(a.wrong("show", format!("Frame {f} is not among {} to {}.", reel.from, reel.to), "Name frames within from and to."));
+        return Err(a.wrong(
+            "show",
+            format!("Frame {f} is not among {} to {}.", reel.from, reel.to),
+            "Name frames within from and to.",
+        ));
     }
     let asked = !frames.is_empty();
     if !asked {
@@ -1127,19 +1433,33 @@ fn shown(a: &Args, list: &List, reel: &Reel, shapes: &Shapes, fine: &[Fine]) -> 
         let view = fitting(area, cuts.len());
         cuts.iter()
             .map(|(f, is, c)| {
-                let why = doubt.iter().find(|d| d.0 == *f).map_or(String::new(), |d| format!(": {}", d.2));
-                (format!("frame {f}{why}"), canvas::beside(&three(is, c, apart_from(c, is), &view), &view))
+                let why = doubt
+                    .iter()
+                    .find(|d| d.0 == *f)
+                    .map_or(String::new(), |d| format!(": {}", d.2));
+                (
+                    format!("frame {f}{why}"),
+                    canvas::beside(&three(is, c, apart_from(c, is), &view), &view, None),
+                )
             })
             .collect()
     };
     let columns = columns(area, cuts.len());
-    let share: f32 = cuts.iter().map(|c| c.2.on.iter().sum::<f32>() / c.2.on.len() as f32).sum::<f32>() / cuts.len() as f32;
+    let share: f32 =
+        cuts.iter().map(|c| c.2.on.iter().sum::<f32>() / c.2.on.len() as f32).sum::<f32>()
+            / cuts.len() as f32;
     answer.fact("share_of_picture_percent", short(f64::from(share) * 100.0, 1));
     if cuts.iter().any(|c| !c.2.strands.is_empty()) {
-        answer.fact("hairs", cuts.iter().map(|c| (c.0.to_string(), Value::from(c.2.strands.len()))).collect::<serde_json::Map<_, _>>());
+        answer.fact(
+            "hairs",
+            cuts.iter()
+                .map(|c| (c.0.to_string(), Value::from(c.2.strands.len())))
+                .collect::<serde_json::Map<_, _>>(),
+        );
     }
     if let Some(c) = cuts.iter().find(|c| !c.2.looked.is_empty()) {
-        let all: serde_json::Map<_, _> = c.2.looked.iter().map(|(n, many)| (n.to_string(), Value::from(*many))).collect();
+        let all: serde_json::Map<_, _> =
+            c.2.looked.iter().map(|(n, many)| (n.to_string(), Value::from(*many))).collect();
         answer.fact("hairs_seen_in", all);
     }
     let named = |d: &(usize, f32, String)| json!({ "frame": d.0, "why": d.2 });
@@ -1176,10 +1496,59 @@ fn room([_, _, w, h]: [f64; 4], n: usize, across: usize) -> f64 {
 }
 
 fn columns(area: [f64; 4], n: usize) -> usize {
-    (1..=n).max_by(|a, b| room(area, n, *a).total_cmp(&room(area, n, *b)).then(b.cmp(a))).unwrap_or(1)
+    (1..=n)
+        .max_by(|a, b| room(area, n, *a).total_cmp(&room(area, n, *b)).then(b.cmp(a)))
+        .unwrap_or(1)
 }
 
 fn fitting(area: [f64; 4], n: usize) -> View {
     let k = room(area, n, columns(area, n)).clamp(0.05, 12.0);
     View::new([0, 0], Some(area), Some(k * area[2].max(area[3])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_is_kept_as_text_and_changed_line_by_line() {
+        let mut l = List::default();
+        l.take("film clip.mp4\nkey 1: 10,20 30,20 30,40\nadd 1: 50,20 60,20 60,30\nedge 3")
+            .unwrap();
+        l.take("shape hand minus; key 3: [1, 1] [9, 1] [9, 9] rough=20 | in 4: 5,5\nfine 3: 1,1 9,9 reach=60").unwrap();
+        let mut again = List::default();
+        again.take(&l.text()).unwrap();
+        assert_eq!(l, again, "{}", l.text());
+        assert_eq!(
+            (l.shapes[0].edge, l.shapes[1].drawn[0].reach, l.shapes[1].drawn[1].reach),
+            (Some(3.0), Some(20.0), Some(60.0))
+        );
+
+        // The same word and frame again takes the old one's place, and a shape
+        // that is only named stays what it was.
+        l.take("key 1: 0,0 5,0 5,5\nshape hand\nin 4: 6,6 7,7\ndrop key 3").unwrap();
+        assert_eq!(l.shapes[0].drawn.len(), 2);
+        assert_eq!(l.shapes[0].drawn[0].line, [[0.0, 0.0], [5.0, 0.0], [5.0, 5.0]]);
+        assert!(l.shapes[1].minus);
+        assert_eq!(
+            l.shapes[1].drawn.iter().map(|d| (d.word, d.frame, d.line.len())).collect::<Vec<_>>(),
+            [(Word::Fine, 3, 2), (Word::In, 4, 2)]
+        );
+        l.take("shape hand plus\nclear").unwrap();
+        assert_eq!((l.film.as_str(), l.shapes.len()), ("clip.mp4", 0));
+
+        for (line, why) in [
+            ("key 1 10,20 30,20 30,40", "colon"),
+            ("key 0: 1,1 2,2 3,3", "from 1 on"),
+            ("key 1: 1,1 2,2", "at least 3"),
+            ("key 1: 1,1 2,2 3", "at least 3"),
+            ("key 1: a,b", "numbers"),
+            ("in 1: 4,4 reach=3", "reach"),
+            ("paint 1: 1,1", "not known"),
+            ("drop key 9", "no such line"),
+        ] {
+            let e = List::default().take(line).unwrap_err();
+            assert!(e.message.contains(why) && e.message.contains(line), "{line}: {}", e.message);
+        }
+    }
 }

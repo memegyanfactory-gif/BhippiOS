@@ -86,20 +86,32 @@ fn middle(v: &mut [(f32, f32)]) -> f32 {
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     let half = v.iter().map(|v| v.1).sum::<f32>() / 2.0;
     let mut sum = 0.0;
-    v.iter().find(|v| {
-        sum += v.1;
-        sum >= half
-    })
-    .map_or(0.0, |v| v.0)
+    v.iter()
+        .find(|v| {
+            sum += v.1;
+            sum >= half
+        })
+        .map_or(0.0, |v| v.0)
 }
 
 /// The movement most clear places share: moved, turned, sized and sheared as
 /// one piece. Places that do something else do not pull on it.
-fn common(found: &[([f32; 2], f32)], across: usize, first: [f32; 2]) -> impl Fn([f32; 2]) -> [f32; 2] + Sync + use<> {
+fn common(
+    found: &[([f32; 2], f32)],
+    across: usize,
+    first: [f32; 2],
+) -> impl Fn([f32; 2]) -> [f32; 2] + Sync + use<> {
     let place = |n: usize| [(n % across) as f32, (n / across) as f32];
     let all: f32 = found.iter().map(|f| f.1).sum::<f32>().max(1e-6);
-    let mean: [f32; 2] = std::array::from_fn(|k| found.iter().enumerate().map(|(n, f)| place(n)[k] * f.1).sum::<f32>() / all);
-    let wide = found.iter().enumerate().map(|(n, f)| (0..2).map(|k| (place(n)[k] - mean[k]).powi(2)).sum::<f32>() * f.1).sum::<f32>() / all;
+    let mean: [f32; 2] = std::array::from_fn(|k| {
+        found.iter().enumerate().map(|(n, f)| place(n)[k] * f.1).sum::<f32>() / all
+    });
+    let wide = found
+        .iter()
+        .enumerate()
+        .map(|(n, f)| (0..2).map(|k| (place(n)[k] - mean[k]).powi(2)).sum::<f32>() * f.1)
+        .sum::<f32>()
+        / all;
     // Per direction: how far, and how much more per place across and down.
     let mut m = [[first[0], 0.0, 0.0], [first[1], 0.0, 0.0]];
     for far in [32.0f32, 24.0, 16.0, 12.0, 8.0, 8.0, 8.0] {
@@ -108,7 +120,8 @@ fn common(found: &[([f32; 2], f32)], across: usize, first: [f32; 2]) -> impl Fn(
         for (n, (d, k)) in found.iter().enumerate().filter(|f| f.1.1 > 0.0) {
             let p = place(n);
             let x = [1.0, p[0] - mean[0], p[1] - mean[1]];
-            let off: f32 = (0..2).map(|c| ((0..3).map(|i| m[c][i] * x[i]).sum::<f32>() - d[c]).powi(2)).sum();
+            let off: f32 =
+                (0..2).map(|c| ((0..3).map(|i| m[c][i] * x[i]).sum::<f32>() - d[c]).powi(2)).sum();
             let k = k / (1.0 + off / (far * far)).powi(2);
             for i in 0..3 {
                 (0..3).for_each(|j| a[i][j] += k * x[i] * x[j]);
@@ -127,19 +140,28 @@ fn common(found: &[([f32; 2], f32)], across: usize, first: [f32; 2]) -> impl Fn(
             }
         }
     }
-    move |p| std::array::from_fn(|c| m[c][0] + m[c][1] * (p[0] - mean[0]) + m[c][2] * (p[1] - mean[1]))
+    move |p| {
+        std::array::from_fn(|c| m[c][0] + m[c][1] * (p[0] - mean[0]) + m[c][2] * (p[1] - mean[1]))
+    }
 }
 
 /// How both layers move: the first where `on` is 1, the second where it is 0.
 /// A shaken camera moves them together, so each believes a little in what the
 /// other one sees.
-pub fn drifts(was: &Sizes, on: &[f32], is: &Sizes, guess: [Option<&Drift>; 2], close: bool) -> [Drift; 2] {
+pub fn drifts(
+    was: &Sizes,
+    on: &[f32],
+    is: &Sizes,
+    guess: [Option<&Drift>; 2],
+    close: bool,
+) -> [Drift; 2] {
     let rest: Vec<f32> = on.iter().map(|k| 1.0 - k).collect();
     let both = shared(2, |l| {
         let on = if l == 0 { on } else { &rest };
         drift(was, on, is, guess[l], close, Err(()))
     });
-    let [a, b]: [(Drift, Vec<(f32, [i32; 2])>); 2] = both.try_into().unwrap_or_else(|_| unreachable!("two layers"));
+    type Way = (Drift, Vec<(f32, [i32; 2])>);
+    let [a, b]: [Way; 2] = both.try_into().unwrap_or_else(|_| unreachable!("two layers"));
     if close || a.1.is_empty() || b.1.is_empty() {
         return [a.0, b.0];
     }
@@ -161,10 +183,14 @@ pub fn drifts(was: &Sizes, on: &[f32], is: &Sizes, guess: [Option<&Drift>; 2], c
     let mut done = [Some(a.0), Some(b.0)];
     let again = shared(2, |l| {
         let far = (first[l][0] - own[l][0]).abs().max((first[l][1] - own[l][1]).abs());
-        (far > 1).then(|| drift(was, if l == 0 { on } else { &rest }, is, guess[l], close, Ok(first[l])).0)
+        (far > 1).then(|| {
+            drift(was, if l == 0 { on } else { &rest }, is, guess[l], close, Ok(first[l])).0
+        })
     });
     let mut again = again.into_iter();
-    std::array::from_fn(|l| again.next().flatten().or_else(|| done[l].take()).unwrap_or_else(|| Drift::still(&was.0[0])))
+    std::array::from_fn(|l| {
+        again.next().flatten().or_else(|| done[l].take()).unwrap_or_else(|| Drift::still(&was.0[0]))
+    })
 }
 
 /// How the layer whose share of each pixel is `on` moves from one frame to
@@ -172,7 +198,14 @@ pub fn drifts(was: &Sizes, on: &[f32], is: &Sizes, guess: [Option<&Drift>; 2], c
 /// `guess` is one more start; with `close` it is right but for a little. When
 /// it is known how it moves as a whole (in eighths), `first` says so. Also
 /// returns how well each shift as a whole fits, the best first.
-fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool, first: Result<[i32; 2], ()>) -> (Drift, Vec<(f32, [i32; 2])>) {
+fn drift(
+    was: &Sizes,
+    on: &[f32],
+    is: &Sizes,
+    guess: Option<&Drift>,
+    close: bool,
+    first: Result<[i32; 2], ()>,
+) -> (Drift, Vec<(f32, [i32; 2])>) {
     let full = &was.0[0];
     let mut out = Drift::still(full);
     let half = |v: &[f32], w: usize, h: usize| {
@@ -209,7 +242,10 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
             pairs.push((off, *k));
         }
         let shared = shared.map(|v| v / f32::max(many, 1e-6));
-        let sum: f32 = pairs.iter().map(|(o, k)| (0..3).map(|c| (o[c] - shared[c]).abs()).sum::<f32>().min(110.0) * k).sum();
+        let sum: f32 = pairs
+            .iter()
+            .map(|(o, k)| (0..3).map(|c| (o[c] - shared[c]).abs()).sum::<f32>().min(110.0) * k)
+            .sum();
         (sum / many.max(1e-6) + 0.35 * shared.iter().map(|v| v.abs()).sum::<f32>().min(90.0), many)
     };
     // As a whole: a shaken camera moves everything by half a picture.
@@ -218,8 +254,11 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
     if all.is_empty() {
         return (out, Vec::new());
     }
-    let some: Vec<(i32, i32, f32)> =
-        all.iter().step_by((all.len() / 700).max(1)).map(|i| ((i % w) as i32, (i / w) as i32, 1.0)).collect();
+    let some: Vec<(i32, i32, f32)> = all
+        .iter()
+        .step_by((all.len() / 700).max(1))
+        .map(|i| ((i % w) as i32, (i / w) as i32, 1.0))
+        .collect();
     let (fx, fy) = if close { (4, 4) } else { (w as i32 / 2, h as i32 / 2) };
     let from = guess.filter(|_| close).map_or([0; 2], |g| {
         let mut v = [Vec::new(), Vec::new()];
@@ -229,7 +268,8 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
         }
         v.map(|mut v| (middle(&mut v) / 8.0).round() as i32)
     });
-    let mut whole: Vec<(f32, [i32; 2])> = Vec::with_capacity(((2 * fx + 1) * (2 * fy + 1)) as usize);
+    let mut whole: Vec<(f32, [i32; 2])> =
+        Vec::with_capacity(((2 * fx + 1) * (2 * fy + 1)) as usize);
     for dy in -fy..=fy {
         for dx in -fx..=fx {
             let [dx, dy] = [dx + from[0], dy + from[1]];
@@ -264,7 +304,8 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
             nodes[part * 16..((part + 1) * 16).min(nodes.len())]
                 .iter()
                 .map(|n| {
-                    let middle = [n % out.w, n / out.w].map(|v| ((v as f32 + 0.5) * STEP as f32 - 0.5) / scale as f32);
+                    let middle = [n % out.w, n / out.w]
+                        .map(|v| ((v as f32 + 0.5) * STEP as f32 - 0.5) / scale as f32);
                     let (cx, cy) = (middle[0].round() as i32, middle[1].round() as i32);
                     let mut places = Vec::with_capacity(230);
                     for y in (cy - near).max(0)..=(cy + near).min(h - 1) {
@@ -297,12 +338,16 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
                                 let off = (d[0] as f32 - now[0]).hypot(d[1] as f32 - now[1]);
                                 if many >= places.len() as f32 * 0.4 {
                                     // One leaves the whole only for something better.
-                                    tried.push((d, c + if l == 2 { (off * 0.4).min(4.0) } else { off }));
+                                    tried.push((
+                                        d,
+                                        c + if l == 2 { (off * 0.4).min(4.0) } else { off },
+                                    ));
                                 }
                             }
                         }
                     }
-                    let Some(best) = tried.iter().min_by(|a, b| a.1.total_cmp(&b.1)).copied() else {
+                    let Some(best) = tried.iter().min_by(|a, b| a.1.total_cmp(&b.1)).copied()
+                    else {
                         return ([0.0; 2], 0.0);
                     };
                     // Flat places fit almost anywhere: only what fits clearly
@@ -310,7 +355,9 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
                     let apart = if l == 0 { 1 } else { 2 };
                     let other = tried
                         .iter()
-                        .filter(|t| (t.0[0] - best.0[0]).abs().max((t.0[1] - best.0[1]).abs()) >= apart)
+                        .filter(|t| {
+                            (t.0[0] - best.0[0]).abs().max((t.0[1] - best.0[1]).abs()) >= apart
+                        })
                         .map(|t| t.1)
                         .fold(f32::MAX, f32::min);
                     let clear = ((other.min(300.0) - best.1) / (best.1 + 6.0)).max(0.001);
@@ -332,7 +379,10 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
                             }
                         }
                     }
-                    (d.map(|v| v * scale as f32), clear * places.len() as f32 / (2 * near * (near + 1) + 1) as f32)
+                    (
+                        d.map(|v| v * scale as f32),
+                        clear * places.len() as f32 / (2 * near * (near + 1) + 1) as f32,
+                    )
                 })
                 .collect::<Vec<_>>()
         })
@@ -351,7 +401,8 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
                         if k == 0.0 || (d[0] - c[0]).hypot(d[1] - c[1]) < 3.0 {
                             return (if k == 0.0 { c } else { d }, k);
                         }
-                        let middle = [n % out.w, n / out.w].map(|v| ((v as f32 + 0.5) * STEP as f32 - 0.5) / scale as f32);
+                        let middle = [n % out.w, n / out.w]
+                            .map(|v| ((v as f32 + 0.5) * STEP as f32 - 0.5) / scale as f32);
                         let (cx, cy) = (middle[0].round() as i32, middle[1].round() as i32);
                         let mut places = Vec::with_capacity(230);
                         for y in (cy - near).max(0)..=(cy + near).min(h - 1) {
@@ -362,12 +413,18 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
                                 }
                             }
                         }
-                        let at = |d: [f32; 2]| cost(l, &places, d.map(|v| (v / scale as f32).round() as i32));
+                        let at = |d: [f32; 2]| {
+                            cost(l, &places, d.map(|v| (v / scale as f32).round() as i32))
+                        };
                         let ((here, _), (there, many)) = (at(d), at(c));
                         // A plain place only shows a shade, and light can stay
                         // on the screen while things move through it.
                         let more = (26.0 - 2.0 * marks(&was.0[l], &places)).max(5.0);
-                        if many < places.len() as f32 * 0.4 || there < here * 1.35 + more { (c, k.min(0.05)) } else { (d, k) }
+                        if many < places.len() as f32 * 0.4 || there < here * 1.35 + more {
+                            (c, k.min(0.05))
+                        } else {
+                            (d, k)
+                        }
                     })
                     .collect::<Vec<_>>()
             });
@@ -402,7 +459,14 @@ fn drift(was: &Sizes, on: &[f32], is: &Sizes, guess: Option<&Drift>, close: bool
         let at = [n % out.w, n / out.w].map(|v| v * STEP + STEP / 2);
         on[0][at[1].min(full.h - 1) * full.w + at[0].min(full.w - 1)] > 0.5
     };
-    let of = |k: usize| middle(&mut (0..out.v.len()).filter(|n| near(*n)).map(|n| (out.v[n][k], 1.0)).collect::<Vec<_>>());
+    let of = |k: usize| {
+        middle(
+            &mut (0..out.v.len())
+                .filter(|n| near(*n))
+                .map(|n| (out.v[n][k], 1.0))
+                .collect::<Vec<_>>(),
+        )
+    };
     out.whole = [of(0), of(1)];
     (out, whole)
 }
@@ -432,15 +496,19 @@ pub fn told(is: &Planes, known: &[Known], zone: &[bool]) -> [Vec<f32>; 3] {
     let (across, down) = (w.div_ceil(T), h.div_ceil(T));
     let tiles: Vec<[usize; 2]> = (0..across * down)
         .map(|i| [i % across * T, i / across * T])
-        .filter(|[x, y]| (*y..(y + T).min(h)).any(|y| zone[y * w + x..y * w + (x + T).min(w)].iter().any(|z| *z)))
+        .filter(|[x, y]| {
+            (*y..(y + T).min(h)).any(|y| zone[y * w + x..y * w + (x + T).min(w)].iter().any(|z| *z))
+        })
         .collect();
     let done = shared(tiles.len(), |i| {
         let [x0, y0] = tiles[i].map(|v| v as i32 - PAD as i32);
         let mut here = [const { [0f32; A * A] }; 3];
-        for i in 0..A * A {
-            let x = (x0 + (i % A) as i32).clamp(0, w as i32 - 1) as usize;
-            let y = (y0 + (i / A) as i32).clamp(0, h as i32 - 1) as usize;
-            (0..3).for_each(|c| here[c][i] = is.c[c][y * w + x]);
+        for (here, is) in here.iter_mut().zip(&is.c) {
+            for (i, v) in here.iter_mut().enumerate() {
+                let x = (x0 + (i % A) as i32).clamp(0, w as i32 - 1) as usize;
+                let y = (y0 + (i / A) as i32).clamp(0, h as i32 - 1) as usize;
+                *v = is[y * w + x];
+            }
         }
         let mut best = [[MOST * 1.5; T * T]; 2];
         for k in known {
@@ -452,7 +520,10 @@ pub fn told(is: &Planes, known: &[Known], zone: &[bool]) -> [Vec<f32>; 3] {
                 let mut m = vec![0f32; b * b];
                 let mut any = false;
                 for i in 0..b * b {
-                    let (x, y) = ((x0 + (i % b) as i32 - k.reach) as f32, (y0 + (i / b) as i32 - k.reach) as f32);
+                    let (x, y) = (
+                        (x0 + (i % b) as i32 - k.reach) as f32,
+                        (y0 + (i / b) as i32 - k.reach) as f32,
+                    );
                     if x < 0.0 || y < 0.0 || x >= w as f32 || y >= h as f32 {
                         continue;
                     }
@@ -485,8 +556,13 @@ pub fn told(is: &Planes, known: &[Known], zone: &[bool]) -> [Vec<f32>; 3] {
                         for y in 0..A {
                             let at = shift + y * b;
                             let m = &m[at..at + A];
-                            let [p, q, s] = [&c[0][at..at + A], &c[1][at..at + A], &c[2][at..at + A]];
-                            let [t, u, v] = [&here[0][y * A..][..A], &here[1][y * A..][..A], &here[2][y * A..][..A]];
+                            let [p, q, s] =
+                                [&c[0][at..at + A], &c[1][at..at + A], &c[2][at..at + A]];
+                            let [t, u, v] = [
+                                &here[0][y * A..][..A],
+                                &here[1][y * A..][..A],
+                                &here[2][y * A..][..A],
+                            ];
                             let o = &mut off[y * A..][..A];
                             for x in 0..A {
                                 let (d, e, f) = (p[x] - t[x], q[x] - u[x], s[x] - v[x]);
@@ -511,10 +587,16 @@ pub fn told(is: &Planes, known: &[Known], zone: &[bool]) -> [Vec<f32>; 3] {
                             let best = &mut best[y * T..][..T];
                             for x in 0..T {
                                 let i = y * T + x;
-                                let sum = |v: &[f32; A * T]| v[i] + v[i + T] + v[i + 2 * T] + v[i + 3 * T] + v[i + 4 * T];
+                                let sum = |v: &[f32; A * T]| {
+                                    v[i] + v[i + T] + v[i + 2 * T] + v[i + 3 * T] + v[i + 4 * T]
+                                };
                                 let (n, m) = (sum(&many), sum(&rows));
                                 // Few like neighbours say little.
-                                let v = m / n.max(1.0) + far + k.doubt + (25.0 - n) * 3.0 + (1.0 - own[x]) * 1e6;
+                                let v = m / n.max(1.0)
+                                    + far
+                                    + k.doubt
+                                    + (25.0 - n) * 3.0
+                                    + (1.0 - own[x]) * 1e6;
                                 best[x] = best[x].min(v);
                             }
                         }
@@ -557,7 +639,12 @@ pub fn patches(on: &[bool], w: usize) -> (Vec<u32>, Vec<usize>) {
         while let Some(i) = todo.pop() {
             n += 1;
             let x = i % w;
-            for (ok, j) in [(x > 0, i.wrapping_sub(1)), (x + 1 < w, i + 1), (i >= w, i.wrapping_sub(w)), (i + w < on.len(), i + w)] {
+            for (ok, j) in [
+                (x > 0, i.wrapping_sub(1)),
+                (x + 1 < w, i + 1),
+                (i >= w, i.wrapping_sub(w)),
+                (i + w < on.len(), i + w),
+            ] {
                 if ok && own[j] == u32::MAX && on[j] == on[i] {
                     own[j] = id;
                     todo.push(j);
@@ -576,7 +663,8 @@ pub fn settled(is: &Planes, said: [&[f32]; 2], zone: &[bool], expected: &[f32]) 
     let n = is.w * is.h;
     for i in 0..n {
         // Outside the zone it is known; inside, what was expected counts a little.
-        let (u, k) = if zone[i] { (said[0][i], said[1][i] + 0.01) } else { (expected[i].signum(), 1.0) };
+        let (u, k) =
+            if zone[i] { (said[0][i], said[1][i] + 0.01) } else { (expected[i].signum(), 1.0) };
         let (e, l) = (expected[i].clamp(-1.0, 1.0), if zone[i] { 0.02 } else { 0.0 });
         said[0][i] = u * k + e * l;
         said[1][i] = k + l;
@@ -619,23 +707,31 @@ impl Colours {
                 let old = m.clone();
                 for (i, v) in m.iter_mut().enumerate() {
                     let at = i / step % N;
-                    let (a, b) = (if at > 0 { old[i - step] } else { 0.0 }, if at + 1 < N { old[i + step] } else { 0.0 });
+                    let (a, b) = (
+                        if at > 0 { old[i - step] } else { 0.0 },
+                        if at + 1 < N { old[i + step] } else { 0.0 },
+                    );
                     *v = old[i] * 0.5 + (a + b) * 0.25;
                 }
             }
         }
         let part = |l: usize, c: usize| many[l][c] / all[l].max(1.0) + 2e-5;
-        Self((0..N * N * N).map(|c| ((part(0, c) / part(1, c)).ln() / 3.0).clamp(-1.0, 1.0)).collect())
+        Self(
+            (0..N * N * N)
+                .map(|c| ((part(0, c) / part(1, c)).ln() / 3.0).clamp(-1.0, 1.0))
+                .collect(),
+        )
     }
 
     /// Pixels by the edge whose colour says that they are on its other side say
     /// nothing any more: a line that is a little off must not vouch for itself.
-    /// Colours of several frames must all say so; `of` is how many there are.
     pub fn doubted(&self, is: &Planes, deep: &[f32], known: &mut [f32]) {
         const NEAR: f32 = 7.0;
         let told = self.told(is);
         for (i, k) in known.iter_mut().enumerate() {
-            if (deep[i] > 0.0 && deep[i] < NEAR && told[i] < -0.25) || (deep[i] < 0.0 && deep[i] > -NEAR && told[i] > 0.5) {
+            if (deep[i] > 0.0 && deep[i] < NEAR && told[i] < -0.25)
+                || (deep[i] < 0.0 && deep[i] > -NEAR && told[i] > 0.5)
+            {
                 *k = 0.5;
             }
         }
@@ -644,7 +740,12 @@ impl Colours {
     /// How much more common each pixel's colour is in the thing than in its
     /// ground (above 0) or the other way round, from -1 to 1.
     pub fn told(&self, is: &Planes) -> Vec<f32> {
-        crate::planes::mean_near(&(0..is.w * is.h).map(|i| self.0[cell(is, i)]).collect::<Vec<_>>(), is.w, is.h, 1)
+        crate::planes::mean_near(
+            &(0..is.w * is.h).map(|i| self.0[cell(is, i)]).collect::<Vec<_>>(),
+            is.w,
+            is.h,
+            1,
+        )
     }
 }
 

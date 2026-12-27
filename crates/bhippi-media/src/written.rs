@@ -68,12 +68,24 @@ fn part(v: &mut [f32], t: f64) -> f32 {
     *v.select_nth_unstable_by(i, f32::total_cmp).1
 }
 
-pub fn written(frames: &Frames, tip: &Followed, surface: &Followed, corners: &[P], real: Option<[f64; 2]>) -> Option<Written> {
+pub fn written(
+    frames: &Frames,
+    tip: &Followed,
+    surface: &Followed,
+    corners: &[P],
+    real: Option<[f64; 2]>,
+) -> Option<Written> {
     // From the surface as on its first frame to its straightened picture.
     let (straight, unit) = match (real, corners) {
         (Some([w, h]), [a, b, c, d, ..]) => {
             let k = LONG / w.max(h);
-            (corners_to([*a, *b, *c, *d], [[0.0, 0.0], [w * k, 0.0], [w * k, h * k], [0.0, h * k]])?, Some(k))
+            (
+                corners_to(
+                    [*a, *b, *c, *d],
+                    [[0.0, 0.0], [w * k, 0.0], [w * k, h * k], [0.0, h * k]],
+                )?,
+                Some(k),
+            )
         }
         _ => (Pose([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]), None),
     };
@@ -100,7 +112,9 @@ pub fn written(frames: &Frames, tip: &Followed, surface: &Followed, corners: &[P
     const ROUND: usize = 12;
     let middle: Vec<P> = known.iter().map(|i| place(*i, [0.0; 2]).unwrap_or_default()).collect();
     let round: Vec<Vec<[f32; 3]>> = shared(n, |t| {
-        let (Some((_, back)), Ok(p)) = (&onto[t], frames.get(t)) else { return vec![[f32::NAN; 3]; m] };
+        let (Some((_, back)), Ok(p)) = (&onto[t], frames.get(t)) else {
+            return vec![[f32::NAN; 3]; m];
+        };
         middle
             .iter()
             .map(|s| {
@@ -117,38 +131,78 @@ pub fn written(frames: &Frames, tip: &Followed, surface: &Followed, corners: &[P
     });
     // What covers a place looks different from what is there most often.
     let ground: Vec<[f32; 3]> = {
-        let mut all: Vec<[f32; 3]> = round.iter().step_by((n / 40).max(1)).flatten().copied().filter(|c| c[0].is_finite()).collect();
+        let mut all: Vec<[f32; 3]> = round
+            .iter()
+            .step_by((n / 40).max(1))
+            .flatten()
+            .copied()
+            .filter(|c| c[0].is_finite())
+            .collect();
         all.dedup();
-        let whole = most(&all.iter().step_by((all.len() / 900).max(1)).copied().collect::<Vec<_>>());
+        let whole =
+            most(&all.iter().step_by((all.len() / 900).max(1)).copied().collect::<Vec<_>>());
         shared(m, |k| {
-            let own: Vec<[f32; 3]> = round.iter().map(|r| r[k]).filter(|c| c[0].is_finite() && apart(c, &whole) < 60.0).collect();
+            let own: Vec<[f32; 3]> = round
+                .iter()
+                .map(|r| r[k])
+                .filter(|c| c[0].is_finite() && apart(c, &whole) < 60.0)
+                .collect();
             if own.len() < 4 { whole } else { most(&own) }
         })
     };
-    let free = |t: usize, k: usize| round[t][k][0].is_finite() && apart(&round[t][k], &ground[k]) < 24.0;
+    let free =
+        |t: usize, k: usize| round[t][k][0].is_finite() && apart(&round[t][k], &ground[k]) < 24.0;
     // Some frames shortly before the point came there and after it left.
+    let away = |t: usize, k: usize| match (&onto[t], tips[t]) {
+        (Some((_, back)), Some(tip)) => far(back.put(middle[k]), tip) > 1.5 * ring,
+        _ => t.abs_diff(known[k]) > 2,
+    };
     const EACH: usize = 9;
     let around: Vec<[Vec<usize>; 2]> = known
         .iter()
         .enumerate()
-        .map(|(k, i)| [(0..i.saturating_sub(1)).rev().filter(|t| free(*t, k)).take(EACH).collect(), (i + 3..n).filter(|t| free(*t, k)).take(EACH).collect()])
+        .map(|(k, i)| {
+            let open = |t: &usize| away(*t, k) && free(*t, k);
+            [
+                (0..*i).rev().filter(open).take(EACH).collect(),
+                (i + 1..n).filter(open).take(EACH).collect(),
+            ]
+        })
         .collect();
     // How much the colour there changed, for some small moves of the way.
     const STEPS: i32 = 6;
     const STEP: f64 = 0.6;
     let side = (2 * STEPS + 1) as usize;
-    let offs: Vec<P> = (0..side * side).map(|k| [(k % side) as f64, (k / side) as f64].map(|v| (v - f64::from(STEPS)) * STEP)).collect();
+    let offs: Vec<P> = (0..side * side)
+        .map(|k| [(k % side) as f64, (k / side) as f64].map(|v| (v - f64::from(STEPS)) * STEP))
+        .collect();
     let zero = side * side / 2;
-    let spots: Vec<Vec<P>> = offs.iter().map(|o| known.iter().map(|i| place(*i, *o).unwrap_or_default()).collect()).collect();
+    let spots: Vec<Vec<P>> = offs
+        .iter()
+        .map(|o| known.iter().map(|i| place(*i, *o).unwrap_or_default()).collect())
+        .collect();
     let mut asked: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
     for (k, a) in around.iter().enumerate() {
-        a.iter().enumerate().for_each(|(which, a)| a.iter().for_each(|t| asked[*t].push((k, which))));
+        a.iter()
+            .enumerate()
+            .for_each(|(which, a)| a.iter().for_each(|t| asked[*t].push((k, which))));
     }
     let read: Vec<Vec<[f32; 3]>> = shared(n, |t| {
         let (Some((_, back)), Ok(p)) = (&onto[t], frames.get(t)) else { return Vec::new() };
         // Shade that lies over the place is taken out by the ground round it.
-        let shade = |k: usize| -> [f32; 3] { std::array::from_fn(|c| ground[k][c] - round[t][k][c]) };
-        asked[t].iter().flat_map(|(k, _)| spots.iter().map(|s| colour(&p, back.put(s[*k])).map_or([f32::NAN; 3], |c| plus(c, shade(*k)))).collect::<Vec<_>>()).collect()
+        let shade =
+            |k: usize| -> [f32; 3] { std::array::from_fn(|c| ground[k][c] - round[t][k][c]) };
+        asked[t]
+            .iter()
+            .flat_map(|(k, _)| {
+                spots
+                    .iter()
+                    .map(|s| {
+                        colour(&p, back.put(s[*k])).map_or([f32::NAN; 3], |c| plus(c, shade(*k)))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     });
     let mut sums = vec![[[0f32; 4]; 2]; offs.len() * m];
     for (a, r) in asked.iter().zip(&read) {
@@ -165,7 +219,8 @@ pub fn written(frames: &Frames, tip: &Followed, surface: &Followed, corners: &[P
         if after[3] < 2.0 {
             return None;
         }
-        let was = if before[3] < 2.0 { ground[k] } else { [0, 1, 2].map(|j| before[j] / before[3]) };
+        let was =
+            if before[3] < 2.0 { ground[k] } else { [0, 1, 2].map(|j| before[j] / before[3]) };
         Some([0, 1, 2].map(|j| after[j] / after[3] - was[j]))
     };
     // The ink's own colour against the surface: where most changed most.
@@ -177,27 +232,53 @@ pub fn written(frames: &Frames, tip: &Followed, surface: &Followed, corners: &[P
         let long = size(&sum).max(1e-6);
         sum.map(|v| v / long)
     };
-    let drops: Vec<Vec<Option<f32>>> = (0..offs.len()).map(|o| (0..m).map(|k| change(o, k).map(|c| (0..3).map(|j| c[j] * ink_way[j]).sum())).collect()).collect();
+    let drops: Vec<Vec<Option<f32>>> = (0..offs.len())
+        .map(|o| {
+            (0..m).map(|k| change(o, k).map(|c| (0..3).map(|j| c[j] * ink_way[j]).sum())).collect()
+        })
+        .collect();
     let mut strong: Vec<f32> = drops[zero].iter().flatten().copied().collect();
     let most_ink = part(&mut strong, 0.9).max(1.0);
-    let sum = |d: &[Option<f32>]| d.iter().flatten().map(|v| v.clamp(0.0, 1.3 * most_ink)).sum::<f32>();
-    let score: Vec<f32> = drops.iter().zip(&offs).map(|(d, o)| sum(d) * (1.0 - 0.012 * (o[0] * o[0] + o[1] * o[1]) as f32)).collect();
+    let sum =
+        |d: &[Option<f32>]| d.iter().flatten().map(|v| v.clamp(0.0, 1.3 * most_ink)).sum::<f32>();
+    let score: Vec<f32> = drops
+        .iter()
+        .zip(&offs)
+        .map(|(d, o)| sum(d) * (1.0 - 0.012 * (o[0] * o[0] + o[1] * o[1]) as f32))
+        .collect();
     let best = (0..offs.len()).max_by(|a, b| score[*a].total_cmp(&score[*b]))?;
     let mut strong: Vec<f32> = drops[best].iter().flatten().copied().collect();
     let ink = part(&mut strong, 0.8);
+    // How far a place is from the ground round it before the point came there.
     let grain = {
-        let mut v: Vec<f32> = drops[best].iter().flatten().map(|v| v.abs()).collect();
-        part(&mut v, 0.15)
+        let along = |b: &[f32; 4], k: usize| {
+            (0..3).map(|j| (b[j] / b[3] - ground[k][j]) * ink_way[j]).sum::<f32>().abs()
+        };
+        let mut v: Vec<f32> = (0..m)
+            .filter_map(|k| {
+                Some(&sums[best * m + k][0]).filter(|b| b[3] > 1.0).map(|b| along(b, k))
+            })
+            .collect();
+        // Not once seen before: then by what changed least.
+        if v.len() < 4 {
+            part(&mut drops[best].iter().flatten().map(|v| v.abs()).collect::<Vec<_>>(), 0.15) * 1.5
+        } else {
+            part(&mut v, 0.5)
+        }
     };
-    let seen = ink > 12.0 && ink > 2.0 * grain;
+    let seen = ink > 12.0 && ink > 3.0 * grain;
     // Between the steps: the top of the hill over its neighbours.
     let beside = seen.then(|| {
         let (x, y) = (best % side, best / side);
         let top = |a: Option<f32>, b: f32, c: Option<f32>| match (a, c) {
-            (Some(a), Some(c)) if a + c < 2.0 * b => f64::from((a - c) / (2.0 * (a - 2.0 * b + c))).clamp(-0.5, 0.5),
+            (Some(a), Some(c)) if a + c < 2.0 * b => {
+                f64::from((a - c) / (2.0 * (a - 2.0 * b + c))).clamp(-0.5, 0.5)
+            }
             _ => 0.0,
         };
-        let at = |x: Option<usize>, y: Option<usize>| x.zip(y).filter(|(x, y)| *x < side && *y < side).map(|(x, y)| score[y * side + x]);
+        let at = |x: Option<usize>, y: Option<usize>| {
+            x.zip(y).filter(|(x, y)| *x < side && *y < side).map(|(x, y)| score[y * side + x])
+        };
         let dx = top(at(x.checked_sub(1), Some(y)), score[best], at(Some(x + 1), Some(y)));
         let dy = top(at(Some(x), y.checked_sub(1)), score[best], at(Some(x), Some(y + 1)));
         add(offs[best], [dx * STEP, dy * STEP])
@@ -208,7 +289,9 @@ pub fn written(frames: &Frames, tip: &Followed, surface: &Followed, corners: &[P
             // Going over an old line changes nothing: there the frames round
             // it decide.
             let was = &sums[best * m + k][0];
-            let old = was[3] > 1.0 && (0..3).map(|j| (was[j] / was[3] - ground[k][j]) * ink_way[j]).sum::<f32>() > 0.42 * ink;
+            let old = was[3] > 1.0
+                && (0..3).map(|j| (was[j] / was[3] - ground[k][j]) * ink_way[j]).sum::<f32>()
+                    > 0.42 * ink;
             down[*i] = drops[best][k].map(|v| v > 0.42 * ink).filter(|d| *d || !old);
         }
         settle(&mut down);
@@ -243,7 +326,8 @@ fn settle(down: &mut [Option<bool>]) {
         let off = gap.iter().filter(|d| **d == Some(false)).count();
         // Two touching frames on each side make a stroke that goes on.
         let on = |k: Option<usize>| k.is_some_and(|k| down.get(k).copied().flatten() == Some(true));
-        let held = on(i.checked_sub(1)) && on(i.checked_sub(2)) && on(Some(end)) && on(Some(end + 1));
+        let held =
+            on(i.checked_sub(1)) && on(i.checked_sub(2)) && on(Some(end)) && on(Some(end + 1));
         if held && (off == 0 && gap.len() < 12 || gap.len() < 3) {
             down[i..end].fill(Some(true));
         } else if off > 0 {
@@ -255,19 +339,28 @@ fn settle(down: &mut [Option<bool>]) {
 
 /// The surface at the end of the film with nothing in front of it, as far as
 /// it was ever seen: of the late frames what looks like the surface or its ink.
-fn uncovered(frames: &Frames, onto: &[Option<(Pose, Pose)>], [x, y, w, h]: [f64; 4], [paper, ink]: [[f32; 3]; 2]) -> Pic {
+fn uncovered(
+    frames: &Frames,
+    onto: &[Option<(Pose, Pose)>],
+    [x, y, w, h]: [f64; 4],
+    [paper, ink]: [[f32; 3]; 2],
+) -> Pic {
     let scale = (560.0 / w.max(h)).min(3.0);
     let (pw, ph) = (((w * scale) as usize).max(1), ((h * scale) as usize).max(1));
     let n = onto.len();
     let known: Vec<usize> = (0..n).rev().filter(|i| onto[*i].is_some()).collect();
     // The last ones all, the earlier ones more and more sparsely.
-    let some: Vec<usize> = (0..36).map(|k| k + k * k / 9).map_while(|k| known.get(k).copied()).collect();
+    let some: Vec<usize> =
+        (0..36).map(|k| k + k * k / 9).map_while(|k| known.get(k).copied()).collect();
     let seen: Vec<Vec<[f32; 3]>> = shared(some.len(), |k| {
         let i = some[k];
         let (Some((_, back)), Ok(p)) = (&onto[i], frames.get(i)) else { return Vec::new() };
         (0..pw * ph)
             .map(|j| {
-                let at = back.put([x + ((j % pw) as f64 + 0.5) / scale, y + ((j / pw) as f64 + 0.5) / scale]);
+                let at = back.put([
+                    x + ((j % pw) as f64 + 0.5) / scale,
+                    y + ((j / pw) as f64 + 0.5) / scale,
+                ]);
                 colour(&p, at).unwrap_or([f32::NAN; 3])
             })
             .collect()
@@ -286,13 +379,25 @@ fn uncovered(frames: &Frames, onto: &[Option<(Pose, Pose)>], [x, y, w, h]: [f64;
     for (j, o) in out.px.iter_mut().enumerate() {
         v.clear();
         // The latest frames say most: that is how it looks in the end.
-        v.extend(seen.iter().enumerate().filter_map(|(k, s)| Some((s.get(j)?, k))).filter(|c| c.0[0].is_finite()).map(|(c, k)| (*c, foreign(c), 0.8f32.powi(k as i32))));
+        v.extend(
+            seen.iter()
+                .enumerate()
+                .filter_map(|(k, s)| Some((s.get(j)?, k)))
+                .filter(|c| c.0[0].is_finite())
+                .map(|(c, k)| (*c, foreign(c), 0.8f32.powi(k as i32))),
+        );
         let Some(least) = v.iter().map(|c| c.1).min_by(f32::total_cmp) else { continue };
         v.iter_mut().for_each(|c| c.2 *= (-0.5 * ((c.1 - least) / 7.0).powi(2)).exp());
         v.sort_by(|a, b| bright(&a.0).total_cmp(&bright(&b.0)));
         let half = 0.5 * v.iter().map(|c| c.2).sum::<f32>();
         let mut sum = 0.0;
-        let c = v.iter().find(|c| { sum += c.2; sum >= half }).map_or(v[0].0, |c| c.0);
+        let c = v
+            .iter()
+            .find(|c| {
+                sum += c.2;
+                sum >= half
+            })
+            .map_or(v[0].0, |c| c.0);
         *o = [c[0] as u8, c[1] as u8, c[2] as u8, 255];
     }
     out
@@ -322,8 +427,13 @@ fn colour(p: &Pic, [x, y]: P) -> Option<[f32; 3]> {
 
 /// The colour that most of these are near to.
 fn most(all: &[[f32; 3]]) -> [f32; 3] {
-    let near = |c: &[f32; 3]| all.iter().filter(|o| apart(c, o) < 16.0).fold(([0f32; 3], 0f32), |(s, n), o| (plus(s, *o), n + 1.0));
-    let (sum, n) = all.iter().map(near).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or(([0.0; 3], 1.0));
+    let near = |c: &[f32; 3]| {
+        all.iter()
+            .filter(|o| apart(c, o) < 16.0)
+            .fold(([0f32; 3], 0f32), |(s, n), o| (plus(s, *o), n + 1.0))
+    };
+    let (sum, n) =
+        all.iter().map(near).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or(([0.0; 3], 1.0));
     sum.map(|v| v / n.max(1.0))
 }
 
@@ -358,13 +468,35 @@ impl Written {
         });
         let Some(o) = out.as_object_mut() else { return out };
         if seen {
-            o.insert("strokes".into(), json!(strokes.iter().map(|s| format!("{}-{}", s[0] + first, s[1] + first)).collect::<Vec<_>>()));
+            let one = |s: &[usize; 2]| json!({ "frames": format!("{}-{}", s[0] + first, s[1] + first), "length": short(self.length(s[0], s[1]) / unit, 2) });
+            // Of a long text the first ones; all are in the saved file.
+            const SHOWN: usize = 40;
+            o.insert("strokes".into(), strokes.iter().take(SHOWN).map(one).collect());
+            if strokes.len() > SHOWN {
+                o.insert("strokes_in_all".into(), strokes.len().into());
+            }
             o.insert("length".into(), short(long / unit, 2));
             if let Some(f) = fps {
                 let time: usize = strokes.iter().map(|s| s[1] - s[0]).sum();
                 if time > 0 {
-                    o.insert("mean_speed_each_second".into(), short(long / unit / (time as f64 / f), 2));
+                    o.insert(
+                        "mean_speed_each_second".into(),
+                        short(long / unit / (time as f64 / f), 2),
+                    );
                 }
+            }
+            let open: Vec<usize> = (0..self.down.len())
+                .filter(|i| self.way[*i].is_some() && self.down[*i].is_none())
+                .collect();
+            if !open.is_empty() {
+                o.insert(
+                    "touch_not_known_in".into(),
+                    format!(
+                        "{}: what it left there is not seen again",
+                        crate::camera::runs(&open, first)
+                    )
+                    .into(),
+                );
             }
             if let Some(b) = self.beside {
                 o.insert("ink_lies_beside_the_point".into(), json!({ "px": [short(b[0], 2), short(b[1], 2)], "about": "the drawing is already moved onto the ink; for the point itself, move its key by this much" }));
@@ -391,16 +523,24 @@ impl Written {
 
     pub fn caption(&self, name: &str, on: &str) -> String {
         if self.down.iter().any(Option::is_some) {
-            format!("What {name} draws on {on}, from its way alone; beside it {on} itself at the end, for comparison")
+            format!(
+                "What {name} draws on {on}, from its way alone; beside it {on} itself at the end, for comparison"
+            )
         } else {
-            format!("The way of {name} on {on}, dark to light in time; whether it touches cannot be seen")
+            format!(
+                "The way of {name} on {on}, dark to light in time; whether it touches cannot be seen"
+            )
         }
     }
 
     /// The strokes up to a frame; the whole way when touching is not known.
     fn until(&self, i: usize) -> Vec<Vec<P>> {
         if self.down.iter().any(Option::is_some) {
-            self.strokes().into_iter().filter(|s| s[0] <= i).map(|s| (s[0]..=s[1].min(i)).filter_map(|j| self.way[j]).collect()).collect()
+            self.strokes()
+                .into_iter()
+                .filter(|s| s[0] <= i)
+                .map(|s| (s[0]..=s[1].min(i)).filter_map(|j| self.way[j]).collect())
+                .collect()
         } else {
             vec![self.way.iter().take(i + 1).flatten().copied().collect()]
         }
@@ -408,13 +548,17 @@ impl Written {
 
     /// The same as smooth lines, in places of the surface on its first frame.
     pub fn lines(&self, i: usize) -> Vec<Vec<P>> {
-        self.until(i).iter().map(|s| curved(s).into_iter().map(|p| self.back.put(p)).collect()).collect()
+        self.until(i)
+            .iter()
+            .map(|s| curved(s).into_iter().map(|p| self.back.put(p)).collect())
+            .collect()
     }
 
     /// How long all strokes are up to a frame, and how many there are.
     pub fn so_far(&self, i: usize) -> (f64, usize) {
         let all = self.until(i);
-        let long: f64 = all.iter().map(|s| s.windows(2).map(|w| far(w[0], w[1])).sum::<f64>()).sum();
+        let long: f64 =
+            all.iter().map(|s| s.windows(2).map(|w| far(w[0], w[1])).sum::<f64>()).sum();
         (long / self.unit.unwrap_or(1.0), all.len())
     }
 
@@ -431,7 +575,10 @@ impl Written {
         let off = [(w as f64 - k * aw) / 2.0, (h as f64 - k * ah) / 2.0];
         let wide = (h as f32 / 42.0).clamp(1.4, 4.0);
         for s in self.until(i) {
-            let line: Vec<[f32; 2]> = curved(&s).into_iter().map(|p| [(off[0] + k * (p[0] - x)) as f32, (off[1] + k * (p[1] - y)) as f32]).collect();
+            let line: Vec<[f32; 2]> = curved(&s)
+                .into_iter()
+                .map(|p| [(off[0] + k * (p[0] - x)) as f32, (off[1] + k * (p[1] - y)) as f32])
+                .collect();
             if let [one] = line[..] {
                 canvas::dot(&mut out, one, wide, [24, 26, 32, 255]);
             }
@@ -454,7 +601,9 @@ impl Written {
                 let line: Vec<P> = (s[0]..=s[1]).filter_map(|i| self.way[i]).collect();
                 let line: Vec<[f32; 2]> = curved(&line).into_iter().map(put).collect();
                 if line.len() < 2 {
-                    line.first().iter().for_each(|p| canvas::dot(&mut drawn, **p, wide, [24, 26, 32, 255]));
+                    line.first()
+                        .iter()
+                        .for_each(|p| canvas::dot(&mut drawn, **p, wide, [24, 26, 32, 255]));
                 }
                 canvas::line(&mut drawn, &line, false, wide, [24, 26, 32, 255]);
             }
@@ -463,18 +612,29 @@ impl Written {
             let line = curved(&line);
             for (k, w) in line.windows(2).enumerate() {
                 let t = 0.95 - 0.72 * k as f32 / line.len() as f32;
-                canvas::line(&mut drawn, &[put(w[0]), put(w[1])], false, wide, crate::chart::ramp(1.05 - t));
+                canvas::line(
+                    &mut drawn,
+                    &[put(w[0]), put(w[1])],
+                    false,
+                    wide,
+                    crate::chart::ramp(1.05 - t),
+                );
             }
         }
         let head = 26i32;
         let mut out = canvas::blank(2 * pw + 14, ph + head as usize, GROUND);
         canvas::text(&mut out, [2.0, 17.0], 13.5, "from the followed way", TEXT);
-        canvas::text(&mut out, [(pw + 16) as f32, 17.0], 13.5, "the surface itself, late in the film", MUTED);
+        canvas::text(
+            &mut out,
+            [(pw + 16) as f32, 17.0],
+            13.5,
+            "the surface itself, late in the film",
+            MUTED,
+        );
         out.lay(&drawn, [0, head], 1.0, Blend::Normal);
         out.lay(&self.left, [pw as i32 + 14, head], 1.0, Blend::Normal);
         out
     }
-
 }
 
 /// A smooth line through all points (Catmull and Rom).
@@ -489,7 +649,10 @@ fn curved(p: &[P]) -> Vec<P> {
         for k in 0..6 {
             let t = f64::from(k) / 6.0;
             out.push([0, 1].map(|j| {
-                0.5 * (2.0 * b[j] + (c[j] - a[j]) * t + (2.0 * a[j] - 5.0 * b[j] + 4.0 * c[j] - d[j]) * t * t + (3.0 * b[j] - a[j] - 3.0 * c[j] + d[j]) * t * t * t)
+                0.5 * (2.0 * b[j]
+                    + (c[j] - a[j]) * t
+                    + (2.0 * a[j] - 5.0 * b[j] + 4.0 * c[j] - d[j]) * t * t
+                    + (3.0 * b[j] - a[j] - 3.0 * c[j] + d[j]) * t * t * t)
             }));
         }
     }

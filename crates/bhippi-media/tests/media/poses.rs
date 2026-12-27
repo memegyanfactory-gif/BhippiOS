@@ -26,14 +26,22 @@ fn bounds(p: &Pic, ground: [u8; 4]) -> [usize; 4] {
 #[test]
 fn a_walk_is_24_ordinary_pictures() {
     let dir = tempfile::tempdir().unwrap();
-    let args = json!({ "action": "walk", "view": "three_quarter", "size": [320, 448], "folder": "walk" });
+    let args =
+        json!({ "action": "walk", "view": "three_quarter", "size": [320, 448], "folder": "walk" });
     let r = run(dir.path(), args.clone()).unwrap();
     assert_eq!(r.shown.len(), 1, "one sheet to check");
     assert_eq!(r.facts["frames"], 24);
-    assert_eq!(r.facts["foot_on_the_ground"], "both 1, left 2-11, both 12-13, right 14-23, both 24");
-    assert_eq!((&r.facts["first"], &r.facts["last"]), (&json!("walk/walk-01.png"), &json!("walk/walk-24.png")));
+    assert_eq!(
+        r.facts["foot_on_the_ground"],
+        "both 1, left 2-11, both 12-13, right 14-23, both 24"
+    );
+    assert_eq!(
+        (&r.facts["first"], &r.facts["last"]),
+        (&json!("walk/walk-01.png"), &json!("walk/walk-24.png"))
+    );
     let list: Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join("walk/poses.json")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(dir.path().join("walk/poses.json")).unwrap())
+            .unwrap();
     let frames = list["frames"].as_array().unwrap();
     assert_eq!(frames.len(), 24);
     let mut before = None;
@@ -73,7 +81,11 @@ fn it_stands_where_it_is_told() {
             let [l, t, r, b] = bounds(&p, [236, 236, 236, 255]).map(|v| v as f64);
             assert!((b - ground).abs() <= tall * 0.02 + 1.0, "{view}: feet at {b}, not {ground}");
             assert!((b - t - tall).abs() <= tall * 0.03, "{view}: {} tall, not {tall}", b - t);
-            assert!(((l + r) / 2.0 - x).abs() < tall * 0.08, "{view}: at {}, not {x}", (l + r) / 2.0);
+            assert!(
+                ((l + r) / 2.0 - x).abs() < tall * 0.08,
+                "{view}: at {}, not {x}",
+                (l + r) / 2.0
+            );
         }
     }
 }
@@ -89,7 +101,8 @@ fn the_eye_line_sets_the_perspective() {
         let args = json!({ "size": [800, 800], "stand": [400, ground, tall], "horizon": horizon, "folder": "out", "view": "front" });
         run(dir.path(), args).unwrap();
         let list: Value =
-            serde_json::from_slice(&std::fs::read(dir.path().join("out/poses.json")).unwrap()).unwrap();
+            serde_json::from_slice(&std::fs::read(dir.path().join("out/poses.json")).unwrap())
+                .unwrap();
         let head = list["frames"][0]["joints"]["head"][1].as_f64().unwrap();
         assert!((head - horizon).abs() < tall * 0.04, "{head} {horizon}");
     }
@@ -105,18 +118,27 @@ fn left_and_right_are_told_apart() {
         files::picture(&dir.path().join("out/stand-01.png")).unwrap()
     };
     let middle = |p: &Pic, of: fn(&[u8; 4]) -> bool| {
-        let (sum, n) = p.px.iter().enumerate().filter(|(_, c)| of(c)).fold((0, 0), |a, (i, _)| (a.0 + i % p.w, a.1 + 1));
+        let (sum, n) =
+            p.px.iter()
+                .enumerate()
+                .filter(|(_, c)| of(c))
+                .fold((0, 0), |a, (i, _)| (a.0 + i % p.w, a.1 + 1));
         sum as f64 / f64::from(n)
     };
     let blue = |c: &[u8; 4]| c[2] > c[0].saturating_add(60);
     let orange = |c: &[u8; 4]| c[0] > c[2].saturating_add(60);
     let pose = json!(["arm_out=80"]);
     let p = shot(json!({ "poses": pose, "view": "front", "size": [300, 300], "folder": "out" }));
-    assert!(middle(&p, blue) > middle(&p, orange) + 40.0, "facing us, its left hand is on our right");
+    assert!(
+        middle(&p, blue) > middle(&p, orange) + 40.0,
+        "facing us, its left hand is on our right"
+    );
     let p = shot(json!({ "poses": pose, "view": "back", "size": [300, 300], "folder": "out" }));
     assert!(middle(&p, blue) < middle(&p, orange) - 40.0);
     // Points of a pose picture have the colours pose control expects.
-    let p = shot(json!({ "poses": pose, "view": "front", "style": "openpose", "size": [512, 512], "folder": "out" }));
+    let p = shot(
+        json!({ "poses": pose, "view": "front", "style": "openpose", "size": [512, 512], "folder": "out" }),
+    );
     let list: Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("out/poses.json")).unwrap()).unwrap();
     for (joint, color) in [("right_wrist", [170, 255, 0]), ("left_wrist", [0, 255, 0])] {

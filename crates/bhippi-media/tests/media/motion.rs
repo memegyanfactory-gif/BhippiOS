@@ -19,7 +19,9 @@ fn scene(from: [f64; 2], zoom: f64, thing: [f64; 2], grain: u32) -> Pic {
     for (i, c) in p.px.iter_mut().enumerate() {
         let at = [(i % w) as f64 + 0.5, (i / w) as f64 + 0.5];
         let (x, y) = ((at[0] - 160.0) / zoom + from[0], (at[1] - 100.0) / zoom + from[1]);
-        let v = (x * 0.11).sin() * (y * 0.13).cos() + (x * 0.047 + y * 0.071).sin() + (x * 0.21 - y * 0.17).sin() * 0.5;
+        let v = (x * 0.11).sin() * (y * 0.13).cos()
+            + (x * 0.047 + y * 0.071).sin()
+            + (x * 0.21 - y * 0.17).sin() * 0.5;
         dice ^= dice << 13;
         dice ^= dice >> 17;
         dice ^= dice << 5;
@@ -28,7 +30,9 @@ fn scene(from: [f64; 2], zoom: f64, thing: [f64; 2], grain: u32) -> Pic {
         let round = (14.5 - far).clamp(0.0, 1.0);
         let stripe = if (at[1] - thing[1]).abs() < 4.0 { 60.0 } else { 235.0 };
         let ground = 128.0 + v * 38.0;
-        *c = [0.9, 1.0, 1.1].map(|k| ((ground * (1.0 - round) + stripe * round) * k + g).clamp(0.0, 255.0) as u8).to_vec()[..]
+        *c = [0.9, 1.0, 1.1]
+            .map(|k| ((ground * (1.0 - round) + stripe * round) * k + g).clamp(0.0, 255.0) as u8)
+            .to_vec()[..]
             .try_into()
             .map(|c: [u8; 3]| [c[0], c[1], c[2], 255])
             .unwrap();
@@ -39,7 +43,11 @@ fn scene(from: [f64; 2], zoom: f64, thing: [f64; 2], grain: u32) -> Pic {
 fn save(dir: &Path, name: &str, frames: &[Pic]) {
     std::fs::create_dir_all(dir.join(name)).unwrap();
     for (i, p) in frames.iter().enumerate() {
-        std::fs::write(dir.join(name).join(format!("{name}-{}.png", i + 1)), files::png(p).unwrap()).unwrap();
+        std::fs::write(
+            dir.join(name).join(format!("{name}-{}.png", i + 1)),
+            files::png(p).unwrap(),
+        )
+        .unwrap();
     }
 }
 
@@ -71,7 +79,10 @@ fn a_still_ground_and_a_moving_thing_are_told_apart() {
     assert_eq!(r.facts["camera"], "stands still");
     assert_eq!(r.facts["jumps_at_frames"], json!([8]));
     assert_eq!(r.facts["same_as_the_frame_before"], "11");
-    assert!(r.facts["loop_seam"].as_str().unwrap().contains("does not loop") || r.facts["loop_seam"].as_str().unwrap().contains("jump"));
+    assert!(
+        r.facts["loop_seam"].as_str().unwrap().contains("does not loop")
+            || r.facts["loop_seam"].as_str().unwrap().contains("jump")
+    );
     let way = r.facts["followed_frame_x_y"].as_array().unwrap();
     assert_eq!(way.len(), 14);
     for (f, t) in way.iter().zip(&truth) {
@@ -85,11 +96,21 @@ fn a_still_ground_and_a_moving_thing_are_told_apart() {
     let boxes: Vec<Vec<f64>> = serde_json::from_value(r.facts["moving_boxes"].clone()).unwrap();
     assert_eq!(boxes.len(), 2, "before the leap and after it: {boxes:?}");
     for (x, t) in [(0, &truth[0]), (1, &truth[13])] {
-        let b = boxes.iter().min_by(|a, b| if x == 0 { a[0].total_cmp(&b[0]) } else { b[0].total_cmp(&a[0]) }).unwrap();
-        assert!(b[0] < t[0] && b[0] + b[2] > t[0] && b[1] < t[1] && b[1] + b[3] > t[1], "{b:?} {t:?}");
+        let b = boxes
+            .iter()
+            .min_by(|a, b| if x == 0 { a[0].total_cmp(&b[0]) } else { b[0].total_cmp(&a[0]) })
+            .unwrap();
+        assert!(
+            b[0] < t[0] && b[0] + b[2] > t[0] && b[1] < t[1] && b[1] + b[3] > t[1],
+            "{b:?} {t:?}"
+        );
         assert!(b[1] > t[1] - 60.0 && b[3] < 70.0, "{b:?}");
     }
-    let r = run(dir.path(), json!({ "files": ["ball"], "view": "onion", "from": 3, "to": 9, "frames": 4 })).unwrap();
+    let r = run(
+        dir.path(),
+        json!({ "files": ["ball"], "view": "onion", "from": 3, "to": 9, "frames": 4 }),
+    )
+    .unwrap();
     assert!(r.shown[0].caption.starts_with("Frames 3, 5, 7, 9"), "{}", r.shown[0].caption);
 }
 
@@ -97,8 +118,9 @@ fn a_still_ground_and_a_moving_thing_are_told_apart() {
 fn a_moving_camera_is_measured() {
     let dir = tempfile::tempdir().unwrap();
     // The camera goes right and down, so the ground goes left and up.
-    let pan: Vec<Pic> =
-        (0..10u32).map(|i| scene([f64::from(i) * 3.3, f64::from(i) * 1.2], 1.0, [160.0, 100.0], i)).collect();
+    let pan: Vec<Pic> = (0..10u32)
+        .map(|i| scene([f64::from(i) * 3.3, f64::from(i) * 1.2], 1.0, [160.0, 100.0], i))
+        .collect();
     save(dir.path(), "pan", &pan);
     let r = run(dir.path(), json!({ "files": ["pan"] })).unwrap();
     let by = &r.facts["camera"]["ground_moves_px"];
@@ -106,7 +128,8 @@ fn a_moving_camera_is_measured() {
     assert!(number(&r.facts["camera"]["unsteady_px"]) < 0.5);
     assert!(number(&r.facts["camera"]["grows_percent"]).abs() < 0.5);
     // Going closer: everything grows from the middle.
-    let push: Vec<Pic> = (0..10i32).map(|i| scene([0.0; 2], 1.015f64.powi(i), [160.0, 100.0], i as u32)).collect();
+    let push: Vec<Pic> =
+        (0..10i32).map(|i| scene([0.0; 2], 1.015f64.powi(i), [160.0, 100.0], i as u32)).collect();
     save(dir.path(), "push", &push);
     let r = run(dir.path(), json!({ "files": ["push"] })).unwrap();
     let grown = number(&r.facts["camera"]["grows_percent"]);
@@ -133,11 +156,16 @@ fn a_video_is_read_as_its_frames() {
     make.current_dir(dir.path()).args(["-framerate", "12", "-i", "row/row-%d.png"]);
     make.args(["-c:v", "mpeg4", "-q:v", "2", "-threads", "1", "row.mp4"]);
     assert!(make.status().unwrap().success());
-    let r = run(dir.path(), json!({ "files": ["row.mp4"], "track": [24, 84, 32, 32], "frames": 12 })).unwrap();
+    let r =
+        run(dir.path(), json!({ "files": ["row.mp4"], "track": [24, 84, 32, 32], "frames": 12 }))
+            .unwrap();
     assert_eq!((&r.facts["fps"], &r.facts["frames"]), (&json!(12), &json!(12)));
     assert_eq!(r.facts["size"], json!([320, 200]));
     let last = &r.facts["followed_frame_x_y"][11];
-    assert!((number(&last[1]) - 128.0).abs() < 1.0 && (number(&last[2]) - 100.0).abs() < 1.0, "{last}");
+    assert!(
+        (number(&last[1]) - 128.0).abs() < 1.0 && (number(&last[2]) - 100.0).abs() < 1.0,
+        "{last}"
+    );
     // A part of it, beside the pictures it was made from.
     let part = json!({ "files": ["row.mp4"], "from": 0.5, "to": 1.0, "with": ["row"] });
     let r = run(dir.path(), part).unwrap();

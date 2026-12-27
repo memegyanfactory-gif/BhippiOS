@@ -1,7 +1,7 @@
 //! What a sound is like, as numbers: how loud the ear hears it, its peaks,
-//! which frequencies it has at which moment, where things begin, its beat, its
-//! key, what it is made of. Read once from beginning to end, so a film of an
-//! hour needs no more memory than its measurements.
+//! which frequencies it has at which moment, where things begin, what it is
+//! made of. Read once from beginning to end, so a film of an hour needs no
+//! more memory than its measurements.
 
 use std::f64::consts::{PI, TAU};
 
@@ -13,13 +13,12 @@ pub const STEP: f64 = 0.01;
 pub const BANDS: usize = 128;
 pub const LOW: f64 = 30.0;
 pub const HIGH: f64 = 20_000.0;
-/// The notes a sound is read into: seven octaves from C1 on.
-pub const NOTES: usize = 84;
-pub const NOTE_ONE: i32 = 24;
 /// Samples of one long look, for exact frequencies.
 const LOOK: usize = 8192;
 /// What counts as silence.
 const NOTHING: f64 = 1e-12;
+/// Up to this frequency a hum is looked for.
+const HUMS: f64 = 400.0;
 
 pub fn db(power: f64) -> f64 {
     10.0 * power.max(NOTHING).log10()
@@ -179,13 +178,18 @@ impl Biquad {
         let vb = vh.powf(0.4996667741545416);
         let a0 = 1.0 + k / q + k * k;
         let shelf = Self::new(
-            [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
+            [
+                (vh + vb * k / q + k * k) / a0,
+                2.0 * (k * k - vh) / a0,
+                (vh - vb * k / q + k * k) / a0,
+            ],
             [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
         );
         let k = (PI * 38.13547087602444 / rate).tan();
         let q = 0.5003270373238773;
         let a0 = 1.0 + k / q + k * k;
-        let high = Self::new([1.0, -2.0, 1.0], [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0]);
+        let high =
+            Self::new([1.0, -2.0, 1.0], [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0]);
         [shelf, high]
     }
 }
@@ -202,12 +206,9 @@ pub struct Heard {
     /// hundredth.
     pub weighed: Vec<f64>,
     pub close: Vec<f32>,
-    /// Power of each note from C1 (see [`NOTE_ONE`]), for every `notes_hop`
-    /// seconds.
-    pub notes: Vec<[f32; NOTES]>,
-    pub notes_hop: f64,
-    /// For each millisecond: lowest and highest sample, and power.
-    pub fine: Vec<[f32; 3]>,
+    /// For each millisecond: lowest and highest sample, power, and the power
+    /// of its changes, which a slow deep wave hardly has.
+    pub fine: Vec<[f32; 4]>,
     /// For each [`STEP`] (or longer, see `hop`): power in each band.
     pub bands: Vec<[f32; BANDS]>,
     /// Seconds between two rows of `bands`.
@@ -225,8 +226,17 @@ pub struct Heard {
     pub spectrum: Vec<f64>,
     pub even: Vec<f64>,
     pub each: f64,
+    /// The sum over the looks that lie wholly in the sound: there a tone is as
+    /// narrow as it can be, and says its frequency to a hundredth of a step.
+    whole: Vec<f64>,
+    /// Of each look the middle of its frequencies, and how loud it is.
+    middles: Vec<(f32, f32)>,
     /// Power left, right, and of both together.
     pub sides: [f64; 3],
+    /// How far the wave's middle lies from zero.
+    pub offset: f64,
+    /// The lowest frequencies of each long look, up to [`HUMS`].
+    low: Vec<Vec<f32>>,
 }
 
 /// Between two samples a wave can rise higher than both: values of the exact
@@ -249,33 +259,17 @@ impl Heard {
     /// Listens to a sound from a moment to a moment of its file. Each frame of
     /// samples goes to `also` too, so that one reading is enough for all.
     pub fn of(sound: &mut Sound, from: f64, to: Option<f64>, mut also: impl FnMut(&[f32])) -> Self {
-        let begins = sound.begins;
-        let reader = &mut sound.reader;
-        let rate = f64::from(reader.rate);
-        let first = ((from - begins).max(0.0) * rate).round() as u64;
-        let last = to.map(|t| ((t - begins).max(0.0) * rate).round() as u64);
-        let said = reader.said.unwrap_or(0);
-        let mut at = 0u64;
-        // Far ahead: go there rather than read all of it.
-        if first as f64 > rate * 5.0 {
-            at = reader.seek(first).unwrap_or(0);
-        }
-        let many = last.unwrap_or(said.max(first)).saturating_sub(first) as f64 / rate;
+        let rate = f64::from(sound.reader.rate);
+        let all = sound.reader.said.unwrap_or(0) as f64 / rate + sound.begins;
+        let many = (to.unwrap_or(all).min(all.max(from)) - from).max(0.0);
         // An hour is looked at in wider steps than a word.
         let hop = STEP * (many / 720.0).ceil().max(1.0);
         let mut e = Ears::new(rate, hop, many);
-        'all: while let Some((samples, n)) = reader.next() {
-            for frame in samples.chunks_exact(n) {
-                if last.is_some_and(|l| at >= l) {
-                    break 'all;
-                }
-                if at >= first {
-                    e.hear(frame);
-                    also(frame);
-                }
-                at += 1;
-            }
-        }
+        e.cut = [from > 0.0, to.is_some_and(|t| all <= sound.begins || t < all - 1e-3)];
+        sound.each(from, to, |frame| {
+            e.hear(frame);
+            also(frame);
+        });
         let mut out = e.finish();
         out.from = from;
         out
@@ -299,9 +293,13 @@ impl Heard {
     /// count (EBU R 128). None for silence.
     pub fn loudness(&self) -> Option<f64> {
         let n = 4.min(self.weighed.len()).max(1);
-        let blocks: Vec<f64> = self.weighed.windows(n).map(|w| w.iter().sum::<f64>() / n as f64).collect();
+        let blocks: Vec<f64> =
+            self.weighed.windows(n).map(|w| w.iter().sum::<f64>() / n as f64).collect();
         let mean = |least: f64| {
-            let (s, n) = blocks.iter().filter(|b| lufs(**b) > least).fold((0.0, 0), |(s, n), b| (s + b, n + 1));
+            let (s, n) = blocks
+                .iter()
+                .filter(|b| lufs(**b) > least)
+                .fold((0.0, 0), |(s, n), b| (s + b, n + 1));
             (n > 0).then(|| s / f64::from(n))
         };
         mean((lufs(mean(-70.0)?) - 10.0).max(-70.0)).map(lufs)
@@ -312,10 +310,12 @@ impl Heard {
         if self.weighed.len() < 60 {
             return None;
         }
-        let power: Vec<f64> = self.weighed.windows(30).map(|w| w.iter().sum::<f64>() / 30.0).collect();
+        let power: Vec<f64> =
+            self.weighed.windows(30).map(|w| w.iter().sum::<f64>() / 30.0).collect();
         let heard: Vec<f64> = power.into_iter().filter(|p| lufs(*p) > -70.0).collect();
         let mean = heard.iter().sum::<f64>() / heard.len().max(1) as f64;
-        let mut v: Vec<f64> = heard.into_iter().map(lufs).filter(|l| *l > lufs(mean) - 20.0).collect();
+        let mut v: Vec<f64> =
+            heard.into_iter().map(lufs).filter(|l| *l > lufs(mean) - 20.0).collect();
         v.sort_by(f64::total_cmp);
         let part = |k: f64| v[((v.len() - 1) as f64 * k).round() as usize];
         (v.len() > 1).then(|| part(0.95) - part(0.1))
@@ -379,6 +379,11 @@ impl Heard {
                 continue;
             }
             let at = self.exactly(i as f64 * self.hop);
+            // What ends hard does not begin: it is no louder than before.
+            let near_end = i as f64 * self.hop > self.seconds - 0.03;
+            if (at > self.seconds - 0.01 || near_end && !self.rises(at)) && self.seconds > 0.02 {
+                continue;
+            }
             if out.last().is_none_or(|o| at - o.0 > 0.045) {
                 out.push((at, news[i] / top));
             }
@@ -386,156 +391,191 @@ impl Heard {
         out
     }
 
-    /// The millisecond near a moment at which the level rises most.
+    /// Is it at least twice as loud after a moment as in the 40 thousandths of
+    /// a second before?
+    fn rises(&self, at: f64) -> bool {
+        let k = ((at * 1000.0) as usize).min(self.fine.len());
+        let (before, after) = self.fine.split_at(k);
+        let mean =
+            |f: &[[f32; 4]]| f.iter().map(|v| f64::from(v[2])).sum::<f64>() / f.len().max(1) as f64;
+        mean(after) > 2.0 * mean(&before[k.saturating_sub(40)..])
+    }
+
+    /// The millisecond near a moment at which the quick part of the wave rises
+    /// most.
     fn exactly(&self, at: f64) -> f64 {
         let n = self.fine.len() as i64;
         let i = (at * 1000.0) as i64;
         let level = |i: i64| -> f64 {
             let (a, b) = (i.clamp(0, n), (i + 6).clamp(0, n));
-            let s: f64 = self.fine[a as usize..b as usize].iter().map(|f| f64::from(f[2])).sum();
-            (s / 6.0 + 1e-9).log10()
+            let s: f64 = self.fine[a as usize..b as usize].iter().map(|f| f64::from(f[3])).sum();
+            (s / 6.0 + 1e-10).log10()
         };
-        let best = (i - 35..=i + 25).max_by(|a, b| (level(*a) - level(a - 6)).total_cmp(&(level(*b) - level(b - 6))));
+        let best = (i - 35..=i + 25)
+            .max_by(|a, b| (level(*a) - level(a - 6)).total_cmp(&(level(*b) - level(b - 6))));
         best.unwrap_or(i).clamp(0, n) as f64 / 1000.0
     }
 
-    /// Beats in a minute, how steady they are (0 to 1), and the first beat.
-    pub fn tempo(&self) -> Option<(f64, f64, f64)> {
-        if self.seconds < 4.0 {
-            return None;
-        }
-        let news = self.news();
-        let wide = (0.5 / self.hop) as usize;
-        // What stands out from its surroundings.
-        let mut sums = vec![0.0];
-        for v in &news {
-            sums.push(sums[sums.len() - 1] + v);
-        }
-        let v: Vec<f64> = (0..news.len())
-            .map(|i| {
-                let (a, b) = (i.saturating_sub(wide), (i + wide + 1).min(news.len()));
-                (news[i] - (sums[b] - sums[a]) / (b - a) as f64).max(0.0)
-            })
-            .collect();
-        let own = v.iter().map(|x| x * x).sum::<f64>();
-        if own < 1e-6 {
-            return None;
-        }
-        // How well it lies on itself, moved by a time.
-        let again = |lag: f64| -> f64 {
-            let (whole, part) = (lag.floor() as usize, lag.fract());
-            let sum: f64 = (0..v.len().saturating_sub(whole + 1))
-                .map(|i| v[i] * (v[i + whole] * (1.0 - part) + v[i + whole + 1] * part))
-                .sum();
-            sum / own * v.len() as f64 / (v.len().saturating_sub(whole)).max(1) as f64
-        };
-        let most = (v.len() as f64 * 0.6) as usize;
-        let mut best = (0.0, 0.0);
-        let mut bpm = 48.0;
-        while bpm <= 220.0 {
-            let lag = 60.0 / bpm / self.hop;
-            let far: Vec<f64> = [1.0, 2.0, 3.0, 4.0].iter().map(|k| lag * k).filter(|l| *l < most as f64).collect();
-            if !far.is_empty() {
-                let fit = far.iter().map(|l| again(*l)).sum::<f64>() / far.len() as f64;
-                // People tap along near two beats a second.
-                let liked = (-0.5 * ((bpm / 115.0f64).log2() / 0.9).powi(2)).exp();
-                if fit * liked > best.0 {
-                    best = (fit * liked, bpm);
-                }
-            }
-            bpm *= 1.004;
-        }
-        let steady = again(60.0 / best.1 / self.hop);
-        if steady < 0.2 {
-            return None;
-        }
-        // Many beats further a small error shows.
-        let mut lag = 60.0 / best.1 / self.hop;
-        for k in [2.0f64, 4.0, 8.0, 16.0, 32.0] {
-            if lag * k > most as f64 {
-                break;
-            }
-            let near = (-20..=20).map(|d| lag * k + f64::from(d) * 0.1);
-            lag = near.max_by(|a, b| again(*a).total_cmp(&again(*b))).unwrap_or(lag * k) / k;
-        }
-        let sum = |first: f64| -> f64 {
-            let mut at = first;
-            let mut s = 0.0;
-            while (at as usize) < v.len() {
-                s += v[at as usize];
-                at += lag;
-            }
-            s
-        };
-        let first = (0..lag.ceil() as usize).max_by(|a, b| sum(*a as f64).total_cmp(&sum(*b as f64)))?;
-        Some((60.0 / (lag * self.hop), steady.min(1.0), self.exactly(first as f64 * self.hop)))
-    }
-
-    /// The middle of its frequencies by their power, as one hears how bright
-    /// it is, and the share of power under 150, 2000, 8000 Hz and above.
+    /// How bright one hears it: the middle of its frequencies that half of it
+    /// lies above and half below, by loudness, and the share of power under
+    /// 150, 2000, 8000 Hz and above.
     pub fn brightness(&self) -> (f64, [f64; 4]) {
-        let (mut sum, mut at, mut parts) = (0.0, 0.0, [0.0; 4]);
+        let mut parts = [0.0; 4];
         for (i, p) in self.spectrum.iter().enumerate().skip(1) {
             let hz = i as f64 * self.each;
-            // By amplitude: quiet high parts are heard clearly.
-            (sum, at) = (sum + p.sqrt(), at + p.sqrt() * hz);
             parts[[150.0, 2000.0, 8000.0].iter().filter(|l| hz >= **l).count()] += p;
         }
         let all = parts.iter().sum::<f64>().max(NOTHING);
-        (at / sum.max(NOTHING), parts.map(|p| p / all))
+        let mut looks = self.middles.clone();
+        looks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let half = looks.iter().map(|l| f64::from(l.1)).sum::<f64>() / 2.0;
+        let mut sum = 0.0;
+        let middle = looks.iter().find(|l| {
+            sum += f64::from(l.1);
+            sum >= half
+        });
+        (middle.map_or(0.0, |l| f64::from(l.0)), parts.map(|p| p / all))
     }
 
     /// The tones it is made of, strongest first.
     pub fn tones(&self, most: usize) -> Vec<Tone> {
-        tones(&self.spectrum, self.each, most)
+        tones(&self.spectrum, &self.whole, self.each, most)
     }
 
-    /// The key by its notes: name and how clear it is (0 to 1).
-    pub fn key(&self) -> Option<(String, f64)> {
-        let mut notes = [0f64; 12];
-        for t in tones(&self.even, self.each, 60) {
-            if (55.0..2100.0).contains(&t.hz) {
-                notes[t.note().rem_euclid(12) as usize] += 10f64.powf(t.db / 20.0);
-            }
-        }
-        if notes.iter().filter(|n| **n > 0.0).count() < 4 {
+    /// The level of its quietest tenths of a second: its noise, where there
+    /// are pauses. Stretches without any sample but zero do not count.
+    pub fn quiet(&self) -> Option<f64> {
+        let tenth =
+            |f: &[[f32; 4]]| f.iter().map(|v| f64::from(v[2])).sum::<f64>() / f.len() as f64;
+        let mut v: Vec<f64> = self
+            .fine
+            .chunks(100)
+            .filter(|f| f.len() > 50)
+            .map(tenth)
+            .filter(|p| *p > 1e-10)
+            .collect();
+        v.sort_by(f64::total_cmp);
+        (v.len() > 9).then(|| v[v.len() / 20])
+    }
+
+    /// The hum of the mains: 50 or 60 Hz and its power, when it goes on
+    /// beneath everything, with its overtones.
+    pub fn hum(&self) -> Option<(f64, f64)> {
+        let n = self.low.first()?.len();
+        if self.low.len() < 8 {
             return None;
         }
-        // How much each step of a scale is used in music (Krumhansl).
-        const MAJOR: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-        const MINOR: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
-        let alike = |of: &[f64; 12], from: usize| {
-            let (ma, mb) = (notes.iter().sum::<f64>() / 12.0, of.iter().sum::<f64>() / 12.0);
-            let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
-            for i in 0..12 {
-                let (a, b) = (notes[(i + from) % 12] - ma, of[i] - mb);
-                (ab, aa, bb) = (ab + a * b, aa + a * a, bb + b * b);
-            }
-            ab / (aa * bb).sqrt().max(1e-12)
-        };
-        let mut all: Vec<(f64, String)> = (0..12)
-            .flat_map(|k| {
-                [(alike(&MAJOR, k), format!("{} major", NAMES[k])), (alike(&MINOR, k), format!("{} minor", NAMES[k]))]
+        // What each frequency does not fall below for long.
+        let still: Vec<f64> = (0..n)
+            .map(|i| {
+                let mut v: Vec<f32> = self.low.iter().map(|r| r[i]).collect();
+                let k = v.len() / 10;
+                f64::from(*v.select_nth_unstable_by(k, f32::total_cmp).1)
             })
             .collect();
-        all.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let clear = ((all[0].0 - all[1].0) * 4.0).clamp(0.0, 1.0) * all[0].0.max(0.0);
-        Some((all[0].1.clone(), clear))
+        let found = tones(&still, &[], self.each, 20);
+        let of = |hz: f64| {
+            let own = |k: u32| {
+                found
+                    .iter()
+                    .find(|t| (t.hz - hz * f64::from(k)).abs() < self.each * 0.35)
+                    .map(|t| t.power)
+            };
+            let there: Vec<f64> = (1..=5).filter_map(own).collect();
+            (there.len() > 1).then(|| (hz, there.iter().sum::<f64>()))
+        };
+        [50.0, 60.0]
+            .into_iter()
+            .filter_map(of)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|h| h.1 > 1e-9)
+    }
+
+    /// The frequency above which there is nothing more, when it ends there as
+    /// if cut off, as MP3 does it, or a sound brought up from a lower rate.
+    pub fn cut_off(&self) -> Option<f64> {
+        let part = (200.0 / self.each).ceil() as usize;
+        let v: Vec<f64> = self
+            .spectrum
+            .chunks(part)
+            .map(|p| db(p.iter().sum::<f64>() / p.len() as f64))
+            .collect();
+        // Every sound ends at half its rate.
+        let last = ((self.rate * 0.48 / self.each) as usize / part).min(v.len());
+        let mut above = f64::MIN;
+        let mut best = (30.0, None);
+        for i in (4..last.saturating_sub(3)).rev() {
+            above = v[i + 3].max(above);
+            let falls = v[i - 4..i].iter().sum::<f64>() / 4.0 - above;
+            if falls > best.0 {
+                best = (falls, Some(i as f64 * part as f64 * self.each));
+            }
+        }
+        best.1
+    }
+
+    /// Seconds in which a sound dies away by 60 dB when it stops, as a room
+    /// lets it ring: the usual one of at least three.
+    pub fn rings(&self) -> Option<f64> {
+        // Five hundredths of a second at a time: what rings trembles.
+        let v: Vec<f64> = self
+            .close
+            .windows(5)
+            .map(|w| lufs(w.iter().map(|p| f64::from(*p)).sum::<f64>() / 5.0))
+            .collect();
+        let loud = self.loudness()? - 8.0;
+        let mut all = Vec::new();
+        let mut i = 5;
+        while i + 5 < v.len() {
+            if v[i] < loud || v[i - 5..i + 5].iter().any(|x| *x > v[i]) {
+                i += 1;
+                continue;
+            }
+            // Down from here for as long as nothing new begins.
+            let (mut least, mut k) = (v[i], i + 1);
+            let mut fell: [Option<usize>; 2] = [None; 2];
+            while k < v.len() && v[k] < least + 4.0 && fell[1].is_none() {
+                least = least.min(v[k]);
+                for (f, by) in fell.iter_mut().zip([5.0, 25.0]) {
+                    if f.is_none() && v[k] < v[i] - by {
+                        *f = Some(k);
+                    }
+                }
+                k += 1;
+            }
+            if let [Some(a), Some(b)] = fell {
+                all.push((b - a).max(1) as f64 * 0.01 * 3.0);
+            }
+            i = k.max(i + 1);
+        }
+        all.sort_by(f64::total_cmp);
+        (all.len() > 2).then(|| all[all.len() / 2])
     }
 
     /// How a band dies away after its loudest moment: seconds until it is 60
     /// dB quieter. None when it does not.
     pub fn fades(&self, hz: f64) -> Option<f64> {
-        let i = ((hz / LOW).ln() / (HIGH / LOW).ln() * (BANDS - 1) as f64).round().clamp(0.0, (BANDS - 1) as f64) as usize;
+        let i = ((hz / LOW).ln() / (HIGH / LOW).ln() * (BANDS - 1) as f64)
+            .round()
+            .clamp(0.0, (BANDS - 1) as f64) as usize;
         let row: Vec<f64> = self.bands.iter().map(|b| db(f64::from(b[i]))).collect();
         falls(&row, self.hop)
     }
 
     /// Power in a band of frequencies over time.
     pub fn along(&self, low: f64, high: f64) -> Vec<f64> {
-        let of = |hz: f64| ((hz / LOW).ln() / (HIGH / LOW).ln() * (BANDS - 1) as f64).clamp(0.0, (BANDS - 1) as f64);
+        let of = |hz: f64| {
+            ((hz / LOW).ln() / (HIGH / LOW).ln() * (BANDS - 1) as f64)
+                .clamp(0.0, (BANDS - 1) as f64)
+        };
         let (a, b) = (of(low).round() as usize, of(high).round() as usize);
-        self.bands.iter().map(|r| r[a..=b.max(a)].iter().map(|v| f64::from(*v)).sum::<f64>() / (b.max(a) - a + 1) as f64).collect()
+        self.bands
+            .iter()
+            .map(|r| {
+                r[a..=b.max(a)].iter().map(|v| f64::from(*v)).sum::<f64>()
+                    / (b.max(a) - a + 1) as f64
+            })
+            .collect()
     }
 }
 
@@ -600,28 +640,27 @@ impl Tone {
     }
 }
 
-/// The power of each note: every sharp top goes to the note next to it.
-fn notes(power: &[f32], each: f64) -> [f32; NOTES] {
-    let mut out = [0f32; NOTES];
-    let least = power.iter().copied().fold(0f32, f32::max) * 1e-5;
-    let last = ((note_hz(NOTE_ONE + NOTES as i32) / each) as usize).min(power.len() - 2);
-    for i in (28.0 / each) as usize + 1..last {
-        let [a, b, c] = [power[i - 1], power[i], power[i + 1]];
-        if b <= least.max(1e-12) || b < a || b <= c {
-            continue;
-        }
-        let [a, b, c] = [a, b, c].map(|v| f64::from(v.max(1e-30)).ln());
-        let off = ((a - c) / (2.0 * (a - 2.0 * b + c)).min(-1e-9)).clamp(-0.5, 0.5);
-        let note = note_of((i as f64 + off) * each).round() as i32 - NOTE_ONE;
-        if let Some(o) = usize::try_from(note).ok().and_then(|n| out.get_mut(n)) {
-            *o += (b - (a - c) * off / 4.0).exp() as f32;
-        }
-    }
-    out
+/// How far from its middle step the top of three lies, and its power there. A
+/// tone that goes on evenly is as sharp as the window makes it, and these three
+/// say both exactly; a wider top is a curve through three points in dB.
+fn top_of(three: [f64; 3]) -> (f64, f64) {
+    let [a, b, c] = three.map(|v| v.max(1e-30).sqrt());
+    let even = (2.0 * (c - a) / (a + 2.0 * b + c)).clamp(-0.5, 0.5);
+    let lost = if even.abs() < 1e-6 { 1.0 } else { (PI * even).sin() / (PI * even) };
+    let even_power = three[1] * ((1.0 - even * even) / lost).powi(2);
+    let [a, b, c] = [a, b, c].map(|v| 2.0 * v.ln());
+    let bend = (a - 2.0 * b + c).min(-1e-9);
+    let curve = ((a - c) / (2.0 * bend)).clamp(-0.5, 0.5);
+    let curve_power = (b - (a - c) * curve / 4.0).exp();
+    let sharpest = 2.0 * ((1.0 - even * even) / (4.0 - even * even)).ln();
+    let how = ((bend / sharpest - 0.75) * 5.0).clamp(0.0, 1.0);
+    let mix = |a: f64, b: f64| a * how + b * (1.0 - how);
+    (mix(even, curve), mix(even_power, curve_power))
 }
 
-/// Tones stand out of the noise beside them as sharp tops.
-fn tones(spectrum: &[f64], each: f64, most: usize) -> Vec<Tone> {
+/// Tones stand out of the noise beside them as sharp tops. `whole` is the part
+/// of the spectrum that shows them sharpest, where there is one.
+fn tones(spectrum: &[f64], whole: &[f64], each: f64, most: usize) -> Vec<Tone> {
     let n = spectrum.len();
     let top = spectrum.iter().skip(2).copied().fold(0.0, f64::max);
     if top < NOTHING || n < 16 {
@@ -636,16 +675,23 @@ fn tones(spectrum: &[f64], each: f64, most: usize) -> Vec<Tone> {
         }
         let wide = (i / 12).clamp(8, 200);
         near.clear();
-        near.extend((i.saturating_sub(wide)..(i + wide + 1).min(n)).filter(|k| k.abs_diff(i) > 3).map(|k| spectrum[k]));
+        near.extend(
+            (i.saturating_sub(wide)..(i + wide + 1).min(n))
+                .filter(|k| k.abs_diff(i) > 3)
+                .map(|k| spectrum[k]),
+        );
         near.sort_by(f64::total_cmp);
         let ground = near.get(near.len() / 2).copied().unwrap_or(0.0);
         if p < ground * 12.0 {
             continue;
         }
-        // The top of the curve through three points, in dB.
-        let [a, b, c] = [spectrum[i - 1], p, spectrum[i + 1]].map(|v| v.max(1e-30).ln());
-        let off = ((a - c) / (2.0 * (a - 2.0 * b + c)).min(-1e-9)).clamp(-0.5, 0.5);
-        let power = (b - (a - c) * off / 4.0).exp();
+        let (mut off, power) = top_of([spectrum[i - 1], p, spectrum[i + 1]]);
+        if let Some(&[a, b, c]) = whole.get(i - 1..i + 2)
+            && b > p * 0.3
+            && b >= a.max(c) * 0.99
+        {
+            off = top_of([a, b, c]).0;
+        }
         out.push(Tone { hz: (i as f64 + off) * each, db: 0.0, power });
     }
     out.sort_by(|a, b| b.power.total_cmp(&a.power));
@@ -659,10 +705,39 @@ pub fn lufs(power: f64) -> f64 {
     -0.691 + db(power)
 }
 
+/// A wave that stays where it is: at which height, for how many samples, how
+/// it came there, and how much it still moves.
+#[derive(Debug, Clone, Copy, Default)]
+struct Stuck {
+    at: f32,
+    many: usize,
+    came: f32,
+    moves: f32,
+}
+
+/// A leap of the wave: is it a click? How rough the wave was before it, and
+/// the sum of how rough it is after it.
+#[derive(Debug, Clone, Copy)]
+struct Wait {
+    begin: u64,
+    channel: usize,
+    before: f32,
+    sum: f32,
+    n: u32,
+}
+
+impl Wait {
+    fn is_click(&self) -> bool {
+        self.n > 0 && self.sum / (self.n as f32) < 2.0 * self.before + 1e-4
+    }
+}
+
 /// Listens sample by sample.
 struct Ears {
     out: Heard,
     ear: Vec<[Biquad; 2]>,
+    /// The sum of all samples.
+    middle: f64,
     /// Power as the ear weighs it, in this tenth of a second.
     sum: f64,
     held: usize,
@@ -672,15 +747,18 @@ struct Ears {
     near_held: usize,
     /// The present millisecond.
     now: [f32; 2],
-    power: f64,
+    power: [f64; 2],
     n: usize,
     count: u64,
     /// The last twelve samples of each channel, for the wave between them.
     last: Vec<[f32; 12]>,
     taps: [[f32; 12]; 3],
-    stuck: Vec<(f32, usize)>,
-    /// The usual bend of the wave, for each channel.
+    stuck: Vec<Stuck>,
+    /// The usual bend of the wave, for each channel, and what it was at the
+    /// end of each of the last eight thousandths of a second.
     bend: Vec<f32>,
+    calm: Vec<[f32; 8]>,
+    waits: Vec<Wait>,
     mono: Vec<f32>,
     /// The first sample of `mono`, counted from half a window before the sound.
     begins: usize,
@@ -693,9 +771,38 @@ struct Ears {
     looked: usize,
     every: usize,
     map: Vec<(usize, usize, f32)>,
+    /// Is the beginning, is the end a cut made for this look only?
+    cut: [bool; 2],
 }
 
 impl Ears {
+    /// Follows each leap for a hundredth of a second. After a click the wave
+    /// is as smooth as before; where a drum begins it is far rougher.
+    fn judge(&mut self, channel: usize, bent: f32) {
+        let (from, to) = ((self.out.rate * 0.002) as u64, (self.out.rate * 0.012) as u64);
+        let mut heard = Vec::new();
+        self.waits.retain_mut(|w| {
+            let age = self.count - w.begin;
+            if w.channel != channel || age < from {
+                return true;
+            }
+            (w.sum, w.n) = (w.sum + bent, w.n + 1);
+            if age >= to && w.is_click() {
+                heard.push(w.begin);
+            }
+            age < to
+        });
+        heard.into_iter().for_each(|b| self.click(b));
+    }
+
+    fn click(&mut self, begin: u64) {
+        let at = begin as f64 / self.out.rate;
+        let far = |l: &f64| (at - l).abs() > 0.02;
+        if at > 0.002 && self.out.leaps.len() < 200 && self.out.leaps.iter().all(far) {
+            self.out.leaps.push(at);
+        }
+    }
+
     fn new(rate: f64, hop: f64, many: f64) -> Self {
         // About 43 thousandths of a second, whatever the rate.
         let n = (rate * 0.036).max(64.0) as usize;
@@ -708,8 +815,9 @@ impl Ears {
                     let at = (band(i as f64) / each).min(n as f64 / 2.0 - 1.001);
                     (at as usize, 0, at.fract() as f32)
                 } else {
-                    let last = n / 2;
-                    ((lo.ceil() as usize).min(last), (hi.floor() as usize).clamp(lo.ceil() as usize, last.max(lo.ceil() as usize)), 0.0)
+                    // Rows above half the rate show its last frequency.
+                    let (last, from) = (n / 2, (lo.ceil() as usize).min(n / 2));
+                    (from, (hi.floor() as usize).clamp(from, last), 0.0)
                 }
             })
             .collect();
@@ -718,22 +826,26 @@ impl Ears {
         Self {
             out: Heard { rate, hop, each: rate / LOOK as f64, ..Heard::default() },
             ear: Vec::new(),
+            middle: 0.0,
             sum: 0.0,
             held: 0,
             tenth: (rate / 10.0).round() as usize,
             near: 0.0,
             near_held: 0,
             now: [f32::MAX, f32::MIN],
-            power: 0.0,
+            power: [0.0; 2],
             n: 0,
             count: 0,
             last: Vec::new(),
             taps: between(),
             stuck: Vec::new(),
             bend: Vec::new(),
+            calm: Vec::new(),
+            waits: Vec::new(),
             mono: vec![0.0; LOOK / 2],
             begins: 0,
             rows: 0,
+            cut: [false; 2],
             shape: window(n),
             fft: Fft::new(n),
             long_shape: window(LOOK),
@@ -749,11 +861,13 @@ impl Ears {
         let n = frame.len().clamp(1, 8);
         if self.ear.is_empty() {
             self.ear = vec![Biquad::ear(self.out.rate); n];
-            (self.last, self.stuck, self.bend) = (vec![[0.0; 12]; n], vec![(0.0, 0); n], vec![0.0; n]);
+            (self.last, self.stuck, self.bend) =
+                (vec![[0.0; 12]; n], vec![Stuck::default(); n], vec![0.0; n]);
+            self.calm = vec![[0.0; 8]; n];
             self.out.channels = n;
         }
         let at = self.count as f64 / self.out.rate;
-        let (mut mono, mut leap, mut flat) = (0.0, false, false);
+        let (mut mono, mut flat) = (0.0, false);
         for c in 0..n {
             let x = if frame[c].is_finite() { frame[c] } else { 0.0 };
             mono += x / n as f32;
@@ -762,41 +876,59 @@ impl Ears {
             self.sum += y * y;
             self.near += y * y;
             self.now = [self.now[0].min(x), self.now[1].max(x)];
-            self.power += f64::from(x * x) / n as f64;
             self.out.peak = self.out.peak.max(f64::from(x.abs()));
             // The exact wave is only worth its work where it is high.
             let l = &mut self.last[c];
             l.rotate_left(1);
             l[11] = x;
+            let change = l[11] - l[10];
+            self.power[0] += f64::from(x * x) / n as f64;
+            self.power[1] += f64::from(change * change) / n as f64;
             let high = l[5].abs().max(l[6].abs());
             if f64::from(high) > self.out.true_peak * 0.7 {
-                let most = self.taps.iter().map(|t| t.iter().zip(l.iter()).map(|(t, v)| t * v).sum::<f32>().abs());
+                let most = self
+                    .taps
+                    .iter()
+                    .map(|t| t.iter().zip(l.iter()).map(|(t, v)| t * v).sum::<f32>().abs());
                 self.out.true_peak = self.out.true_peak.max(f64::from(most.fold(high, f32::max)));
             }
-            // Three and more samples alike at the top were cut off there.
-            let (v, many) = &mut self.stuck[c];
-            if x.abs() > 0.5 && (x - *v).abs() < 2e-4 {
-                *many += 1;
-                flat |= *many == 2;
+            // Samples that stay alike at the top were cut off there, when the
+            // wave came straight up to it; one that slows down has its top.
+            let s = &mut self.stuck[c];
+            if x.abs() > 0.3 && (x - s.at).abs() < 2e-4 {
+                (s.many, s.moves) = (s.many + 1, s.moves.max(change.abs()));
             } else {
-                (*v, *many) = (x, 0);
+                let straight = s.came.min(change.abs());
+                flat |= s.many >= 2
+                    && straight > 10.0 * s.moves.max(3.1e-5)
+                    && f64::from(s.at.abs()) > self.out.peak * 0.97;
+                *s = Stuck { at: x, many: 0, came: change.abs(), moves: 0.0 };
             }
             // A leap goes on neither before nor after; a sound that starts hard
             // goes on.
             let step = [l[9] - l[8], l[10] - l[9], l[11] - l[10]];
             let bent = (step[1] - step[0]).abs();
             let alone = bent.min((step[1] - step[2]).abs());
-            leap |= step[1].abs() > 0.06 && alone > 0.06 && alone > self.bend[c] * 14.0;
+            if !self.waits.is_empty() {
+                self.judge(c, bent);
+            }
+            if step[1].abs() > 0.06
+                && alone > 0.06
+                && alone > self.bend[c] * 14.0
+                && self.waits.len() < 64
+            {
+                // A drum may have begun a moment ago.
+                let before = self.calm[c].iter().copied().fold(self.bend[c], f32::min);
+                self.waits.push(Wait { begin: self.count, channel: c, before, sum: 0.0, n: 0 });
+            }
             self.bend[c] = self.bend[c] * 0.997 + bent * 0.003;
         }
-        if flat && f64::from(self.now[0].abs().max(self.now[1].abs())) > self.out.peak * 0.97 {
+        self.middle += f64::from(mono);
+        if flat {
             self.out.flat_count += 1;
             if self.out.flat.len() < 40 {
                 self.out.flat.push(at);
             }
-        }
-        if leap && self.out.leaps.last().is_none_or(|l| at - l > 0.02) && self.out.leaps.len() < 200 {
-            self.out.leaps.push(at);
         }
         let (l, r) = (f64::from(frame[0]), f64::from(frame[n.min(2) - 1]));
         let s = &mut self.out.sides;
@@ -824,9 +956,65 @@ impl Ears {
 
     fn end_of_millisecond(&mut self) {
         if self.n > 0 {
-            self.out.fine.push([self.now[0], self.now[1], (self.power / self.n as f64) as f32]);
+            let [own, quick] = self.power.map(|p| (p / self.n as f64) as f32);
+            self.out.fine.push([self.now[0], self.now[1], own, quick]);
+            for (c, b) in self.calm.iter_mut().zip(&self.bend) {
+                c.rotate_left(1);
+                c[7] = *b;
+            }
         }
-        (self.now, self.power, self.n) = ([f32::MAX, f32::MIN], 0.0, 0);
+        (self.now, self.power, self.n) = ([f32::MAX, f32::MIN], [0.0; 2], 0);
+    }
+
+    /// The samples of a long look. A cut made for this look only is made soft
+    /// in it: a hard edge would sound of every frequency there is.
+    fn long_look(&self, at: usize, last: bool) -> Vec<f32> {
+        let from = at - self.begins;
+        let mut v = self.mono.get(from..from + LOOK).map_or(vec![0.0; LOOK], <[f32]>::to_vec);
+        let (soft, count) = ((self.out.rate * 0.005) as usize, self.count as usize);
+        if count < soft * 4 {
+            return v;
+        }
+        for k in 0..soft {
+            let by = (0.5 - 0.5 * (PI * (k as f64 + 0.5) / soft as f64).cos()) as f32;
+            let begin = self.cut[0].then_some(LOOK / 2 + k);
+            let end = (self.cut[1] && last).then_some(LOOK / 2 + count - 1 - k);
+            for i in [begin, end].into_iter().flatten() {
+                if let Some(s) = i.checked_sub(at).and_then(|i| v.get_mut(i)) {
+                    *s *= by;
+                }
+            }
+        }
+        v
+    }
+
+    /// Adds what a long look has found to the whole.
+    fn add(&mut self, power: &[f32], at: usize) {
+        let out = &mut self.out;
+        let all: f64 = power.iter().map(|p| f64::from(*p)).sum();
+        out.low.push(power[..((HUMS / out.each) as usize + 2).min(power.len())].to_vec());
+        if all < 1e-9 {
+            return;
+        }
+        self.looked += 1;
+        for ((s, e), p) in out.spectrum.iter_mut().zip(&mut out.even).zip(power) {
+            *s += f64::from(*p);
+            *e += f64::from(*p) / all;
+        }
+        if at >= LOOK / 2 && at + LOOK / 2 <= self.count as usize {
+            out.whole.iter_mut().zip(power).for_each(|(s, p)| *s += f64::from(*p));
+        }
+        // By amplitude: quiet high parts are heard clearly. What lies 90 dB
+        // under its strongest tone is not heard beside it.
+        let least = power.iter().skip(1).copied().fold(0.0, f32::max) * 1e-9;
+        let (mut sum, mut middle) = (0.0, 0.0);
+        for (i, p) in power.iter().enumerate().skip(1).filter(|(_, p)| **p > least) {
+            let p = f64::from(*p).sqrt();
+            (sum, middle) = (sum + p, middle + p * i as f64);
+        }
+        if sum > 0.0 {
+            out.middles.push(((middle / sum * out.each) as f32, all.sqrt() as f32));
+        }
     }
 
     /// Looks at the frequencies of what has come so far.
@@ -836,7 +1024,9 @@ impl Ears {
         let end = self.begins + self.mono.len();
         let most = (self.count as f64 / self.out.rate / self.out.hop).ceil() as usize;
         let n = self.fft.len();
-        let place = |row: usize| (row as f64 * self.out.hop * self.out.rate).round() as usize + LEAD - n / 2;
+        let place = |row: usize| {
+            (row as f64 * self.out.hop * self.out.rate).round() as usize + LEAD - n / 2
+        };
         let mut two: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         while if last { self.rows < most } else { place(self.rows + 1) + n <= end } {
             let (a, b) = (place(self.rows) - self.begins, place(self.rows + 1) - self.begins);
@@ -858,30 +1048,21 @@ impl Ears {
             self.rows = self.out.bands.len();
         }
         // The long looks, two at once.
-        let place = |look: usize| look * (LOOK / 2) * self.every;
+        let every = self.every;
+        let place = |look: usize| look * (LOOK / 2) * every;
         while place(self.looks + 1) + LOOK <= end || (last && place(self.looks) + LOOK / 2 < end) {
-            let nothing = vec![0.0; LOOK];
-            let of = |at: usize| self.mono.get(at - self.begins..at - self.begins + LOOK);
-            let (a, b) = (of(place(self.looks)).unwrap_or(&nothing), of(place(self.looks + 1)).unwrap_or(&nothing));
-            self.long.powers(a, b, &self.long_shape, &mut two);
+            let at = [place(self.looks), place(self.looks + 1)];
+            let [a, b] = at.map(|at| self.long_look(at, last));
+            self.long.powers(&a, &b, &self.long_shape, &mut two);
             let out = &mut self.out;
-            out.spectrum.resize(LOOK / 2 + 1, 0.0);
-            out.even.resize(LOOK / 2 + 1, 0.0);
-            for power in &two {
-                let all: f64 = power.iter().map(|p| f64::from(*p)).sum();
-                out.notes.push(notes(power, out.each));
-                if all < 1e-9 {
-                    continue;
-                }
-                self.looked += 1;
-                for ((s, e), p) in out.spectrum.iter_mut().zip(&mut out.even).zip(power) {
-                    *s += f64::from(*p);
-                    *e += f64::from(*p) / all;
-                }
-            }
+            [&mut out.spectrum, &mut out.even, &mut out.whole]
+                .into_iter()
+                .for_each(|s| s.resize(LOOK / 2 + 1, 0.0));
+            two.iter().zip(at).for_each(|(power, at)| self.add(power, at));
             self.looks += 2;
         }
-        let keep = place(self.looks).min((self.rows as f64 * self.out.hop * self.out.rate) as usize + LEAD - n / 2);
+        let keep = place(self.looks)
+            .min((self.rows as f64 * self.out.hop * self.out.rate) as usize + LEAD - n / 2);
         let drop = keep.saturating_sub(self.begins).min(self.mono.len());
         self.mono.drain(..drop);
         self.begins += drop;
@@ -892,24 +1073,23 @@ impl Ears {
         self.end_of_millisecond();
         if self.held > 0 {
             // A short sound is as loud as what there is of it.
-            if self.out.weighed.is_empty() {
-                self.out.weighed.push(self.sum / self.held as f64);
-            } else if self.held * 2 > self.tenth {
+            if self.out.weighed.is_empty() || self.held * 2 > self.tenth {
                 self.out.weighed.push(self.sum / self.held as f64);
             }
         }
         self.mono.resize(self.mono.len() + LOOK * 2, 0.0);
         self.look(true);
+        let late: Vec<u64> = self.waits.drain(..).filter(Wait::is_click).map(|w| w.begin).collect();
+        late.into_iter().for_each(|b| self.click(b));
+        self.out.leaps.sort_by(f64::total_cmp);
         let n = self.count.max(1) as f64;
         self.out.sides = self.out.sides.map(|s| s / n);
+        self.out.offset = self.middle / n;
         let looks = self.looked.max(1) as f64;
-        self.out.spectrum.iter_mut().for_each(|p| *p /= looks);
+        self.out.spectrum.iter_mut().chain(&mut self.out.whole).for_each(|p| *p /= looks);
         if self.near_held > 0 {
             self.out.close.push((self.near / self.near_held as f64) as f32);
         }
-        self.out.notes_hop = (LOOK / 2 * self.every) as f64 / self.out.rate;
-        let heard = (self.out.seconds / self.out.notes_hop).ceil() as usize;
-        self.out.notes.truncate(heard.max(1));
         self.out
     }
 }
@@ -919,7 +1099,8 @@ mod tests {
     use super::*;
 
     fn made(seconds: f64, f: impl Fn(f64) -> f64) -> Heard {
-        let v: Vec<[f32; 2]> = (0..(seconds * 48000.0) as usize).map(|i| [f(i as f64 / 48000.0) as f32; 2]).collect();
+        let v: Vec<[f32; 2]> =
+            (0..(seconds * 48000.0) as usize).map(|i| [f(i as f64 / 48000.0) as f32; 2]).collect();
         Heard::samples(48000.0, &v)
     }
 
@@ -929,15 +1110,24 @@ mod tests {
 
     #[test]
     fn a_tone_has_its_frequency_and_loudness() {
-        for hz in [55.0, 440.0, 1234.5, 9876.5] {
+        for hz in [27.5, 55.0, 440.0, 441.7, 1234.5, 9876.5] {
             let h = made(2.0, |t| sine(t, hz) * 0.5);
             let tones = h.tones(3);
-            assert!((tones[0].hz - hz).abs() < hz * 0.0008 + 0.15, "{hz}: {:?}", tones[0]);
+            assert!((tones[0].hz - hz).abs() < 0.005, "{hz}: {:?}", tones[0]);
             assert!(tones.len() == 1 || tones[1].db < -55.0, "one tone only: {tones:?}");
+            // That it begins and ends hard makes it no brighter, and nothing
+            // begins at its end.
+            let middle = h.brightness().0;
+            assert!((middle - hz).abs() < 0.5, "{hz}: {middle}");
+            assert!(h.starts().iter().all(|s| s.0 < 0.01), "{hz}: {:?}", h.starts());
             // Its row in the picture is the brightest.
             let row = &h.bands[100];
             let best = (0..BANDS).max_by(|a, b| row[*a].total_cmp(&row[*b])).unwrap();
-            assert!((band(best as f64) / hz).log2().abs() < if hz < 200.0 { 0.35 } else { 0.06 }, "{hz}: {}", band(best as f64));
+            assert!(
+                (band(best as f64) / hz).log2().abs() < if hz < 200.0 { 0.35 } else { 0.06 },
+                "{hz}: {}",
+                band(best as f64)
+            );
         }
         // 1 kHz at -23 dB in both ears is -23 LUFS (EBU Tech 3341, test 1).
         let h = made(6.0, |t| sine(t, 1000.0) * 10f64.powf(-23.0 / 20.0));
@@ -960,7 +1150,7 @@ mod tests {
     }
 
     #[test]
-    fn beginnings_beats_and_joins_are_found() {
+    fn beginnings_and_joins_are_found() {
         // A tick every half second, 120 in a minute, from 0.25 s on.
         let tick = |t: f64| {
             let on = (t - 0.25).rem_euclid(0.5);
@@ -973,15 +1163,16 @@ mod tests {
             let want = 0.25 + i as f64 * 0.5;
             assert!((at - want).abs() < 0.004, "{at} should be {want}");
         }
-        let (bpm, steady, first) = h.tempo().unwrap();
-        assert!((bpm - 120.0).abs() < 0.3 && steady > 0.8, "{bpm} {steady}");
-        assert!((first - 0.25).abs() < 0.006, "{first}");
         assert!(h.leaps.is_empty(), "{:?}", h.leaps);
         // The tone breaks off and goes on elsewhere at 1.0 s.
-        let h = made(2.0, |t| if t < 1.0 { sine(t, 200.0) * 0.5 } else { sine(t + 0.00125, 200.0) * 0.5 });
+        let h =
+            made(
+                2.0,
+                |t| if t < 1.0 { sine(t, 200.0) * 0.5 } else { sine(t + 0.00125, 200.0) * 0.5 },
+            );
         assert_eq!(h.leaps.len(), 1, "{:?}", h.leaps);
         assert!((h.leaps[0] - 1.0).abs() < 0.001);
-        // Noise of the same loudness has no beat.
+        // Noise is made of no tones.
         let mut seed = 9u32;
         let v: Vec<[f32; 2]> = (0..48000 * 8)
             .map(|_| {
@@ -992,16 +1183,11 @@ mod tests {
             })
             .collect();
         let h = Heard::samples(48000.0, &v);
-        assert_eq!(h.tempo().map(|t| t.1 > 0.5), None, "{:?}", h.tempo());
         assert!(h.tones(5).is_empty(), "{:?}", h.tones(5));
     }
 
     #[test]
-    fn a_chord_has_its_key_and_a_bell_its_fading() {
-        // A minor: A C E, then D F A, then E G B, then A C E.
-        let chords = [[220.0, 261.63, 329.63], [293.66, 349.23, 440.0], [329.63, 392.0, 493.88], [220.0, 261.63, 329.63]];
-        let h = made(8.0, |t| chords[(t / 2.0) as usize].iter().map(|hz| sine(t, *hz) + sine(t, hz * 2.0) * 0.3).sum::<f64>() * 0.15);
-        assert_eq!(h.key().unwrap().0, "A minor", "{:?}", h.key());
+    fn a_bell_has_its_fading_and_a_tone_its_name() {
         // 60 dB in 0.8 seconds.
         let h = made(1.5, |t| sine(t, 1500.0) * 0.8 * 10f64.powf(-3.0 * t / 0.8));
         assert!((h.fades(1500.0).unwrap() - 0.8).abs() < 0.05, "{:?}", h.fades(1500.0));
@@ -1011,12 +1197,131 @@ mod tests {
     }
 
     #[test]
+    fn every_rate_is_heard() {
+        for rate in [8000.0, 11_025.0, 16_000.0, 22_050.0, 32_000.0, 44_100.0, 96_000.0] {
+            let v: Vec<[f32; 2]> = (0..rate as usize)
+                .map(|i| [(sine(i as f64 / rate, 1000.0) * 0.5) as f32; 2])
+                .collect();
+            let h = Heard::samples(rate, &v);
+            assert!((h.tones(1)[0].hz - 1000.0).abs() < 1.0, "{rate}: {:?}", h.tones(1));
+            assert!((h.loudness().unwrap() + 6.0).abs() < 0.15, "{rate}: {:?}", h.loudness());
+            let row = &h.bands[50];
+            let best = (0..BANDS).max_by(|a, b| row[*a].total_cmp(&row[*b])).unwrap();
+            assert!(
+                (band(best as f64) / 1000.0).log2().abs() < 0.06,
+                "{rate}: {}",
+                band(best as f64)
+            );
+        }
+    }
+
+    #[test]
+    fn a_click_is_no_drum() {
+        // A tone with one sample beside its way, then with a hard hit: noise
+        // that begins at once and dies away.
+        let mut seed = 5u32;
+        let mut noise = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            f64::from(seed) / f64::from(u32::MAX) * 2.0 - 1.0
+        };
+        let hits = [0.5, 1.1, 1.7];
+        let v: Vec<[f32; 2]> = (0..48_000 * 5 / 2)
+            .map(|i| {
+                let t = f64::from(i) / 48000.0;
+                let hit: f64 = hits
+                    .iter()
+                    .filter(|h| t >= **h)
+                    .map(|h| (-(t - h) * 90.0).exp() * 0.5)
+                    .sum::<f64>()
+                    * noise();
+                let click = if i == 48_000 * 2 { 0.3 } else { 0.0 };
+                [(sine(t, 220.0) * 0.3 + hit + click) as f32; 2]
+            })
+            .collect();
+        let h = Heard::samples(48000.0, &v);
+        assert_eq!(h.leaps.len(), 1, "{:?}", h.leaps);
+        assert!((h.leaps[0] - 2.0).abs() < 0.0005, "{:?}", h.leaps);
+    }
+
+    #[test]
+    fn hum_noise_and_the_ring_of_a_room_are_measured() {
+        let mut seed = 11u32;
+        let mut noise = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            f64::from(seed) / f64::from(u32::MAX) * 2.0 - 1.0
+        };
+        // Tones of half a second with pauses; the room lets them ring.
+        let ring = 0.8;
+        let level = |t: f64| {
+            let t = t.rem_euclid(1.5);
+            if t < 0.5 { 1.0 } else { 10f64.powf(-3.0 * (t - 0.5) / ring) }
+        };
+        let mut make = |hum: f64, hiss: f64| -> Heard {
+            let v: Vec<[f32; 2]> = (0..48_000 * 12)
+                .map(|i| {
+                    let t = f64::from(i) / 48000.0;
+                    let own =
+                        (1..12).map(|k| sine(t, 170.0 * f64::from(k)) / f64::from(k)).sum::<f64>()
+                            * 0.2
+                            * level(t);
+                    let hums = (sine(t, 50.0) + 0.6 * sine(t, 100.0) + 0.3 * sine(t, 150.0)) * hum;
+                    [(own + hums + noise() * hiss) as f32; 2]
+                })
+                .collect();
+            Heard::samples(48000.0, &v)
+        };
+        let clean = make(0.0, 1e-4);
+        assert!((clean.rings().unwrap() - ring).abs() < 0.08, "{:?}", clean.rings());
+        assert_eq!(clean.hum(), None);
+        assert!(clean.offset.abs() < 1e-3);
+        let hums = make(0.004, 1e-4);
+        let (hz, power) = hums.hum().unwrap();
+        // 0.004 high: half of its square, and its overtones.
+        assert!(
+            hz == 50.0 && (db(power) - db(0.004f64.powi(2) / 2.0 * 1.45)).abs() < 1.5,
+            "{hz} {}",
+            db(power)
+        );
+        // Noise 0.01 high to each side has a power of a third of its square.
+        let hiss = make(0.0, 0.01);
+        assert!(
+            (db(hiss.quiet().unwrap()) - db(1e-4 / 3.0)).abs() < 1.0,
+            "{}",
+            db(hiss.quiet().unwrap())
+        );
+    }
+
+    #[test]
+    fn the_end_of_the_frequencies_is_found() {
+        // Tones up to 11 kHz, and up to the top.
+        let of = |top: u32| {
+            made(2.0, |t| {
+                (1..top)
+                    .map(|k| sine(t + f64::from(k * k) * 0.13, 97.0 * f64::from(k)))
+                    .sum::<f64>()
+                    * 0.02
+            })
+        };
+        let cut = of(114).cut_off().unwrap();
+        assert!((cut - 11_000.0).abs() < 300.0, "{cut}");
+        assert_eq!(of(240).cut_off(), None);
+    }
+
+    #[test]
     fn long_and_short_sounds_are_heard_whole() {
         for seconds in [0.003, 0.05, 0.4, 3.217] {
             let h = made(seconds, |t| sine(t, 700.0) * 0.4);
             assert!((h.seconds - seconds).abs() < 1e-4);
             assert_eq!(h.bands.len(), (h.seconds / STEP - 1e-9).ceil() as usize, "{seconds}");
-            assert!(h.fine.len().abs_diff((seconds * 1000.0).round() as usize) <= 1, "{}", h.fine.len());
+            assert!(
+                h.fine.len().abs_diff((seconds * 1000.0).round() as usize) <= 1,
+                "{}",
+                h.fine.len()
+            );
             assert!(h.loudness().is_some() && h.bands.iter().all(|r| r[60] > 0.0), "{seconds}");
         }
         assert_eq!(made(1.0, |_| 0.0).loudness(), None);

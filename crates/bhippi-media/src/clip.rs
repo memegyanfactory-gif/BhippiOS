@@ -90,9 +90,12 @@ const LONGEST: Duration = Duration::from_secs(40);
 /// Whether a file is opened as a video.
 pub fn is_video(name: &str) -> bool {
     let name = name.to_lowercase();
-    [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpg", ".mpeg", ".ts", ".flv", ".wmv", ".ogv", ".gif"]
-        .iter()
-        .any(|e| name.ends_with(e))
+    [
+        ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpg", ".mpeg", ".ts", ".flv", ".wmv",
+        ".ogv", ".gif",
+    ]
+    .iter()
+    .any(|e| name.ends_with(e))
 }
 
 /// Pictures in a row.
@@ -160,11 +163,15 @@ fn about(path: &Path) -> Result<(f64, f64, [usize; 2]), Stopped> {
         .map_err(|_| Stopped::Missing)?;
     let said = String::from_utf8_lossy(&out.stderr);
     let time = said.split("Duration: ").nth(1).and_then(|s| s.split(',').next()).unwrap_or("");
-    let seconds = time.split(':').filter_map(|v| v.trim().parse::<f64>().ok()).fold(0.0, |a, v| a * 60.0 + v);
+    let seconds =
+        time.split(':').filter_map(|v| v.trim().parse::<f64>().ok()).fold(0.0, |a, v| a * 60.0 + v);
     let line = said.lines().find(|l| l.contains(" Video: ")).ok_or(Stopped::Failed)?;
     let parts: Vec<&str> = line.split(',').map(str::trim).collect();
     let rate = |unit: &str| {
-        parts.iter().find_map(|p| p.strip_suffix(unit)?.trim().parse::<f64>().ok()).filter(|v| *v > 0.0)
+        parts
+            .iter()
+            .find_map(|p| p.strip_suffix(unit)?.trim().parse::<f64>().ok())
+            .filter(|v| *v > 0.0)
     };
     let fps = rate(" fps").or_else(|| rate(" tbr")).unwrap_or(24.0);
     let size = parts.iter().find_map(|p| {
@@ -178,7 +185,11 @@ impl Row {
     /// Reads pictures or a part of a video.
     pub fn read(place: &Place, names: &[&str], want: Want) -> Result<Self, Problem> {
         match names {
-            [] => Err(Problem::new("bad_value", "There is nothing to look at.", "Give a video, a folder or pictures.")),
+            [] => Err(Problem::new(
+                "bad_value",
+                "There is nothing to look at.",
+                "Give a video, a folder or pictures.",
+            )),
             [one] if is_video(one) => Self::video(&place.read(one)?, one, want),
             _ => {
                 let mut paths: Vec<PathBuf> = Vec::new();
@@ -224,7 +235,8 @@ impl Row {
         }
         let count = ((to - from).min(3600.0) * fps).round().max(1.0) as usize;
         let long = long as usize;
-        let dir = tempfile::tempdir().map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
+        let dir =
+            tempfile::tempdir().map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
         let scale = format!(
             "scale='min({long},iw)':'min({long},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
         );
@@ -233,7 +245,8 @@ impl Row {
             // Too long to go through: single moments, each found on its own.
             let every = count / moments.max(1);
             let first = (from * fps).round() as usize + 1;
-            let mut out = Self { size, fps: Some(fps), first, all, every, moments: true, ..Self::default() };
+            let mut out =
+                Self { size, fps: Some(fps), first, all, every, moments: true, ..Self::default() };
             let end = Instant::now() + LONGEST;
             for i in 0..moments {
                 let at = from + (i * every) as f64 / fps;
@@ -262,7 +275,17 @@ impl Row {
             cmd.args(["-t", &(to - from).to_string()]);
         }
         cmd.arg("-i").arg(path);
-        cmd.args(["-map", "0:V:0", "-an", "-sn", "-dn", "-vf", &filter, "-fps_mode", "passthrough"]);
+        cmd.args([
+            "-map",
+            "0:V:0",
+            "-an",
+            "-sn",
+            "-dn",
+            "-vf",
+            &filter,
+            "-fps_mode",
+            "passthrough",
+        ]);
         cmd.args(["-frames:v", &most.to_string(), "-threads", "1", "-c:v", "bmp", "%05d.bmp"]);
         run(&mut cmd, LONGEST).map_err(problem)?;
         let mut out = Self {
@@ -320,10 +343,22 @@ const KEPT: usize = 1_800_000_000;
 
 impl Frames {
     /// Frames `from` to `to`, counted from 1, both included.
-    pub fn open(place: &Place, names: &[&str], from: Option<usize>, to: Option<usize>) -> Result<Self, Problem> {
+    pub fn open(
+        place: &Place,
+        names: &[&str],
+        from: Option<usize>,
+        to: Option<usize>,
+    ) -> Result<Self, Problem> {
         let first = from.unwrap_or(1).max(1);
         let few = |all: usize| {
-            Problem::new("bad_value", format!("There are {all} frames; {first} to {} is not among them.", to.unwrap_or(all)), "Give frame numbers from 1 on, as motion_look names them.")
+            Problem::new(
+                "bad_value",
+                format!(
+                    "There are {all} frames; {first} to {} is not among them.",
+                    to.unwrap_or(all)
+                ),
+                "Give frame numbers from 1 on, as motion_look names them.",
+            )
         };
         if let [one] = names
             && is_video(one)
@@ -341,10 +376,23 @@ impl Frames {
         }
         let paths = paths[first - 1..last].to_vec();
         let p = picture(&paths[0])?;
-        Ok(Self { size: [p.w, p.h], count: paths.len(), first, all, fps: None, from: From::Files(paths) })
+        Ok(Self {
+            size: [p.w, p.h],
+            count: paths.len(),
+            first,
+            all,
+            fps: None,
+            from: From::Files(paths),
+        })
     }
 
-    fn film(path: &Path, name: &str, first: usize, to: Option<usize>, few: impl Fn(usize) -> Problem) -> Result<Self, Problem> {
+    fn film(
+        path: &Path,
+        name: &str,
+        first: usize,
+        to: Option<usize>,
+        few: impl Fn(usize) -> Problem,
+    ) -> Result<Self, Problem> {
         let problem = |s: Stopped| s.problem(name);
         let (seconds, fps, size) = about(path).map_err(problem)?;
         let all = (seconds * fps).round() as usize;
@@ -353,14 +401,23 @@ impl Frames {
             return Err(few(all));
         }
         // Turned films (phones) come out turned; ask one frame for its size.
-        let dir = tempfile::tempdir().map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
+        let dir =
+            tempfile::tempdir().map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
         let start = (first as f64 - 1.5).max(0.0) / fps;
         let input = |cmd: &mut Command| {
             cmd.current_dir(dir.path()).args(ONLY_VIDEO);
             if first > 1 {
                 cmd.args(["-ss", &format!("{start:.6}")]);
             }
-            cmd.arg("-i").arg(path).args(["-map", "0:V:0", "-an", "-sn", "-dn", "-fps_mode", "passthrough"]);
+            cmd.arg("-i").arg(path).args([
+                "-map",
+                "0:V:0",
+                "-an",
+                "-sn",
+                "-dn",
+                "-fps_mode",
+                "passthrough",
+            ]);
         };
         let mut cmd = ffmpeg();
         input(&mut cmd);
@@ -371,19 +428,44 @@ impl Frames {
         let want = last - first + 1;
         if each == 0 || want.saturating_mul(each) > KEPT {
             let most = KEPT / each.max(1);
-            let m = format!("{} frames of {} by {} are too many at once.", if want > 1 << 40 { "All".into() } else { want.to_string() }, size[0], size[1]);
-            return Err(Problem::new("too_long", m, format!("Give from and to: at most {most} frames.")));
+            let m = format!(
+                "{} frames of {} by {} are too many at once.",
+                if want > 1 << 40 { "All".into() } else { want.to_string() },
+                size[0],
+                size[1]
+            );
+            return Err(Problem::new(
+                "too_long",
+                m,
+                format!("Give from and to: at most {most} frames."),
+            ));
         }
         let mut cmd = ffmpeg();
         input(&mut cmd);
-        cmd.args(["-frames:v", &want.to_string(), "-f", "rawvideo", "-pix_fmt", "rgb24", "all.raw"]);
+        cmd.args([
+            "-frames:v",
+            &want.to_string(),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "all.raw",
+        ]);
         run(&mut cmd, LONGEST).map_err(problem)?;
-        let file = std::fs::File::open(dir.path().join("all.raw")).map_err(|_| problem(Stopped::Failed))?;
+        let file = std::fs::File::open(dir.path().join("all.raw"))
+            .map_err(|_| problem(Stopped::Failed))?;
         let count = file.metadata().map_or(0, |m| m.len() as usize) / each;
         if count == 0 {
             return Err(problem(Stopped::Failed));
         }
-        Ok(Self { from: From::Raw(std::sync::Mutex::new(file), dir), size, count, first, all: all.max(first + count - 1), fps: Some(fps) })
+        Ok(Self {
+            from: From::Raw(std::sync::Mutex::new(file), dir),
+            size,
+            count,
+            first,
+            all: all.max(first + count - 1),
+            fps: Some(fps),
+        })
     }
 
     /// A frame, counted from 0 among those at hand.
@@ -395,7 +477,10 @@ impl Frames {
                     return Ok(p);
                 }
                 let name = all[i].file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let m = format!("{name} has {} by {} pixels, the first frame {} by {}.", p.w, p.h, self.size[0], self.size[1]);
+                let m = format!(
+                    "{name} has {} by {} pixels, the first frame {} by {}.",
+                    p.w, p.h, self.size[0], self.size[1]
+                );
                 Err(Problem::new("bad_value", m, "All frames of a row must have the same size."))
             }
             From::Raw(file, _) => {
@@ -404,8 +489,15 @@ impl Frames {
                 let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
                 file.seek(SeekFrom::Start((i * bytes.len()) as u64))
                     .and_then(|_| file.read_exact(&mut bytes))
-                    .map_err(|e| Problem::new("bad_video", format!("Frame {} cannot be read: {e}.", self.first + i), ""))?;
-                let px = bytes.as_chunks::<3>().0.iter().map(|[r, g, b]| [*r, *g, *b, 255]).collect();
+                    .map_err(|e| {
+                        Problem::new(
+                            "bad_video",
+                            format!("Frame {} cannot be read: {e}.", self.first + i),
+                            "",
+                        )
+                    })?;
+                let px =
+                    bytes.as_chunks::<3>().0.iter().map(|[r, g, b]| [*r, *g, *b, 255]).collect();
                 Ok(Pic { w: self.size[0], h: self.size[1], px })
             }
         }

@@ -5,7 +5,8 @@
 //! A picture is `hero.draw.txt`. Beside it, made again after each change:
 //! `hero.png` (the frames or tiles in one sheet), `hero.sheet.json` (its
 //! grid and clips as scene components) when there is more than one cell,
-//! and `hero.svg` for a vector picture.
+//! and `hero.svg` for a vector picture. On request also at any other size,
+//! or each frame as a file of its own, such as for a picture maker.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,7 @@ use bhippi_engine::viewer::{View, Viewer};
 use bhippi_engine::world::EngineError;
 use bhippi_geom::CommandError;
 use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
+use bhippi_media::{Place, Problem, drawing, files};
 use image::{Rgba, RgbaImage};
 use serde_json::{Value, json};
 
@@ -34,13 +36,19 @@ pub(crate) fn definitions() -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     vec![tool(
         "draw_run",
-        "Draws 2D art with a list of commands: pixel sprites, vector pictures, animation frames, tilesets, sprites made from 3D models. Writes the .png sheet (and .svg), returns a picture and numbers. Read engine_docs `drawing` first.",
+        "Draws 2D art with a list of commands: pixel sprites, smooth pictures, exact curves and circles, figures with joints, animation frames, tilesets, sprites made from 3D models. Writes the .png sheet (and .svg), returns a picture with rulers and numbers; over a `reference` also how far off the lines are. Read engine_docs `drawing` first.",
         json!({
             "file": s("assets/sprites/hero.draw.txt"),
             "commands": { "type": "array", "items": { "type": "string" }, "description": "[\"canvas size=[32, 32]\", …]; none just shows it" },
             "keep_steps": { "type": "integer", "description": "Keep only this many steps of the list, then run the commands" },
             "map": { "type": "array", "items": { "type": "string" }, "description": "With a 16-tile ground: rows of # (ground) and . ; returns the tilemap component and a picture of it" },
             "dry_run": { "type": "boolean", "description": "Show the result, write nothing" },
+            "frame": { "type": "integer", "description": "Show this frame large, with rulers and joints (from 0)" },
+            "area": { "type": "array", "items": { "type": "number" }, "description": "Show only this part: [left, top, width, height] in its pixels" },
+            "grid": { "type": "number", "description": "Show lines every so many pixels" },
+            "export": s("Also write it to this .png, or each frame as a .png into this folder"),
+            "scale": { "type": "number", "description": "Size of the export (1); smooth shapes stay sharp" },
+            "replace": { "type": "boolean", "description": "The export may take the place of other files" },
         }),
         &["file"],
     )]
@@ -54,6 +62,94 @@ fn named(file: &str, e: CommandError) -> EngineError {
 
 fn failed(file: &str, e: impl ToString) -> EngineError {
     EngineError::new("write_failed", file, e.to_string())
+}
+
+fn refused(p: Problem) -> EngineError {
+    EngineError::new(p.code, "export", p.message).fix(p.fix)
+}
+
+/// What an agent asks to look at: a frame, a part of it, lines.
+fn wanted(args: &Value, doc: &DrawDoc) -> Result<Option<drawing::Look>, EngineError> {
+    let given = |key: &str| args.get(key).filter(|v| !v.is_null());
+    let bad = |key: &str, why: String| Err(EngineError::new("bad_argument", key, why));
+    if doc.frames() == 0 {
+        return Ok(None);
+    }
+    let mut look = drawing::Look { frame: doc.place().1, ..Default::default() };
+    if let Some(v) = given("frame") {
+        match v.as_u64().map(|n| n as usize).filter(|n| *n < doc.frames()) {
+            Some(n) => look.frame = n,
+            None => {
+                return bad("frame", format!("The picture has frames 0 to {}.", doc.frames() - 1));
+            }
+        }
+    }
+    if let Some(v) = given("area") {
+        let n: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+        let [w, h] = doc.size().map(|v| v as f64);
+        let Ok([x, y, aw, ah]) = <[f64; 4]>::try_from(n) else {
+            return bad("area", "Four numbers: [left, top, width, height].".into());
+        };
+        let (l, t) = (x.max(0.0).floor(), y.max(0.0).floor());
+        let (r, b) = ((x + aw).min(w).ceil(), (y + ah).min(h).ceil());
+        if r <= l || b <= t {
+            return bad("area", format!("That is beside the picture, which is {w} by {h}."));
+        }
+        look.area = Some([l, t, r - l, b - t]);
+    }
+    look.grid = given("grid").and_then(Value::as_f64).filter(|g| *g > 0.0);
+    let asked = ["frame", "area", "grid"].iter().any(|k| given(k).is_some());
+    let more = !doc.placed(look.frame).is_empty() || doc.reference(look.frame).is_some();
+    let one = doc.frames() == 1 && doc.tile().is_none();
+    Ok((asked || more || one).then_some(look))
+}
+
+/// The picture at another size: one file, or one for each frame.
+fn export(
+    doc: &DrawDoc,
+    root: &Path,
+    args: &Value,
+    name: &str,
+) -> Result<Vec<String>, EngineError> {
+    let Some(to) = args.get("export").and_then(Value::as_str).map(str::trim) else {
+        return Ok(Vec::new());
+    };
+    let scale = args.get("scale").and_then(Value::as_f64).unwrap_or(1.0);
+    let long = doc.size().into_iter().max().unwrap_or(1) as f64;
+    if !(scale > 0.0 && scale * long <= 8192.0) {
+        let most = (8192.0 / long).floor();
+        return Err(EngineError::new(
+            "bad_argument",
+            "scale",
+            "The export is at most 8192 pixels long.",
+        )
+        .fix(format!("Give a scale from 0.1 to {most}.")));
+    }
+    let place = Place::new(root);
+    let replace = args.get("replace").and_then(Value::as_bool).unwrap_or(false);
+    let one = to.to_lowercase().ends_with(".png");
+    let asked = args.get("frame").and_then(Value::as_u64).map(|n| n as usize);
+    let digits = doc.frames().to_string().len().max(2);
+    let pics = match (one, asked) {
+        (true, Some(f)) => vec![(to.to_string(), Some(f))],
+        (true, None) => vec![(to.to_string(), None)],
+        (false, _) => (0..doc.frames())
+            .map(|f| {
+                (format!("{}/{name}-{:0digits$}.png", to.trim_end_matches('/'), f + 1), Some(f))
+            })
+            .collect(),
+    };
+    // Every name is checked before the first file is written.
+    let paths = pics.iter().map(|(n, _)| place.write(n, &[".png"], replace));
+    let paths = paths.collect::<Result<Vec<_>, _>>().map_err(refused)?;
+    for ((_, f), path) in pics.iter().zip(&paths) {
+        let pic = match f {
+            Some(f) => doc.frame(*f, scale as f32),
+            None => sheet::sheet(doc, scale as f32),
+        };
+        files::store(path, &files::png(&pic).map_err(refused)?).map_err(refused)?;
+    }
+    Ok(pics.into_iter().map(|(n, _)| n).collect())
 }
 
 /// Reads the project's files for draw lists, keeping the last few.
@@ -273,16 +369,19 @@ impl DrawTools {
                 .fix(format!("Give a number from 0 to {have}."))
             })?,
         };
-        while doc.steps() > keep {
-            doc.undo();
-        }
+        doc.keep(keep);
         for line in new.iter().flat_map(|l| steps(l)) {
             let step = doc.steps() + 1;
             doc.run(line).map_err(|e| named(&shown, e.at_step(step)))?;
         }
+        let look = wanted(args, &doc)?;
         let dry = args.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
-        let files = if dry { Vec::new() } else { save(&doc, &path, &shown)? };
         let image = format!("{}.png", shown.strip_suffix(SUFFIX).unwrap_or(&shown));
+        let name = image.rsplit('/').next().unwrap_or(&image).to_string();
+        let mut files = if dry { Vec::new() } else { save(&doc, &path, &shown)? };
+        if !dry {
+            files.extend(export(&doc, root, args, name.trim_end_matches(".png"))?);
+        }
         let (facts, problems) = sheet::facts(&doc);
         let mut report = json!({
             "file": shown, "written": !dry, "files": files, "steps": doc.steps(),
@@ -298,17 +397,28 @@ impl DrawTools {
         if let Some((component, _)) = &drawn_map {
             report["tilemap"] = component.clone();
         }
+        let seen = look.map(|l| drawing::seen(&doc, l));
+        for (k, v) in seen.iter().flat_map(|s| &s.facts) {
+            report[k] = v.clone();
+        }
         let mut out = ok(report);
-        let (pic, factor) = enlarged(&doc);
-        let [columns, rows] = sheet::grid(&doc);
-        let what = match (doc.tile(), columns * rows) {
-            (Some(_), n) => format!("its {n} tiles, {columns} in a row"),
-            (None, 1) => "one frame".into(),
-            (None, _) => format!("its {} frames, {columns} in a row", doc.frames()),
-        };
-        let name = image.rsplit('/').next().unwrap_or(&image).to_string();
-        let caption = format!("{name}, {factor} times its size: {what}. The checks are empty.");
-        show(&mut out, &on_checks(&pic), caption)?;
+        for s in seen.iter().flat_map(|s| &s.shown) {
+            let raw = s.pic.px.as_flattened().to_vec();
+            if let Some(img) = RgbaImage::from_raw(s.pic.w as u32, s.pic.h as u32, raw) {
+                show(&mut out, &img, format!("{name}. {}", s.caption))?;
+            }
+        }
+        // A single frame was just shown, larger than in a sheet.
+        if doc.frames() != 1 || doc.tile().is_some() {
+            let (pic, factor) = enlarged(&doc);
+            let [columns, rows] = sheet::grid(&doc);
+            let what = match doc.tile() {
+                Some(_) => format!("its {} tiles, {columns} in a row", columns * rows),
+                None => format!("its {} frames, {columns} in a row", doc.frames()),
+            };
+            let caption = format!("{name}, {factor} times its size: {what}. The checks are empty.");
+            show(&mut out, &on_checks(&pic), caption)?;
+        }
         if let Some((_, pic)) = drawn_map {
             show(&mut out, &on_checks(&pic), format!("The map drawn with {name}."))?;
         }
@@ -436,7 +546,7 @@ mod tests {
         let d = Dir::new("docs");
         let docs = crate::docs::topic("drawing");
         let tools = DrawTools::default();
-        for name in ["sprite", "ground", "icon"] {
+        for name in ["sprite", "ground", "figure", "icon"] {
             let block = docs.split(&format!("```{name}\n")).nth(1).expect(name);
             let lines: Vec<&str> = block.split("```").next().unwrap().lines().collect();
             let file = format!("assets/sprites/{name}.draw.txt");
@@ -470,6 +580,26 @@ mod tests {
                     t.check().unwrap();
                     assert_eq!(t.solid_boxes().len(), 6, "22 tiles joined into few boxes");
                 }
+                "figure" => {
+                    // Twelve frames, in which the hand goes and the shoulder stays.
+                    let clip = &r["use"]["sprite-animation"]["clips"]["wave"];
+                    assert_eq!(clip["cells"].as_array().map(Vec::len), Some(12), "{r}");
+                    let doc = DrawDoc::from_text(&lines.join("\n"), None).unwrap();
+                    let at = |f: usize, part: &str| {
+                        let p = doc.placed(f).into_iter().find(|p| p.name == part).unwrap();
+                        (p.joint, p.tip.unwrap())
+                    };
+                    for f in 0..12 {
+                        let ((shoulder, elbow), (hangs, _)) = (at(f, "arm"), at(f, "forearm"));
+                        let apart = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+                        assert!(
+                            apart(shoulder, [150.0, 118.0]) < 0.01 && apart(elbow, hangs) < 0.01,
+                            "frame {f}"
+                        );
+                    }
+                    let (a, b) = (at(0, "forearm").1, at(5, "forearm").1);
+                    assert!((a[0] - b[0]).hypot(a[1] - b[1]) > 15.0, "{a:?} {b:?}");
+                }
                 _ => assert!(d.0.join("assets/sprites/icon.svg").is_file()),
             }
         }
@@ -497,6 +627,93 @@ mod tests {
         let e = run(json!({ "file": "b.draw.txt", "commands": ["canvas size=[8, 8]"] }));
         assert_eq!(e.unwrap_err().code, "file_exists");
         assert_eq!(run(json!({ "file": "../a.draw.txt" })).unwrap_err().code, "bad_path");
+    }
+
+    /// Media tools plan M13 to M15: a drawing over a picture says how far it
+    /// is off it, shows a part of itself, and is written at another size, with
+    /// neither the reference nor the rulers in it.
+    #[test]
+    fn a_drawing_is_checked_against_a_picture_and_written_larger() {
+        let d = Dir::new("reference");
+        let t = DrawTools::default();
+        let run = |v: Value| t.call(&d.0, &v);
+        // The picture to draw after: a dark disc on a light ground.
+        let there = json!([
+            "canvas size=[200, 160] kind=vector",
+            "rect at=[0, 0] size=[200, 160] color=#e9e4da",
+            "circle center=[110, 70] radius=40 color=#7a3b2e"
+        ]);
+        run(json!({ "file": "there.draw.txt", "commands": there })).unwrap();
+        let lines = |x: f64| {
+            json!([
+                "canvas size=[200, 160] kind=vector",
+                "reference file=there.png",
+                format!("circle center=[{x}, 70] radius=40 stroke=#ffd400 width=2")
+            ])
+        };
+        let off = run(json!({ "file": "own.draw.txt", "commands": lines(114.0), "dry_run": true }))
+            .unwrap();
+        assert!(
+            (said(&off)["against_reference"]["outlines_off_px"]["worst"].as_f64().unwrap() - 4.0)
+                .abs()
+                < 0.5,
+            "{}",
+            said(&off)
+        );
+        let out = run(json!({ "file": "own.draw.txt", "commands": lines(110.0), "export": "big.png", "scale": 3 })).unwrap();
+        keep(&out, "reference");
+        let r = said(&out);
+        assert!(r["against_reference"]["outlines_off_px"]["mean"].as_f64().unwrap() < 0.2, "{r}");
+        assert!(r["files"].as_array().unwrap().contains(&json!("big.png")), "{r}");
+        // Three times as large, with only the ring in it.
+        let big = image::open(d.0.join("big.png")).unwrap().to_rgba8();
+        assert_eq!(big.dimensions(), (600, 480));
+        assert_eq!((big.get_pixel(330, 210)[3], big.get_pixel(5, 5)[3]), (0, 0));
+        assert_eq!(big.get_pixel(330 + 120, 210).0, [255, 212, 0, 255]);
+        // A part, large; and mistakes with a way out.
+        let part =
+            run(json!({ "file": "own.draw.txt", "area": [140, 60, 20, 20], "grid": 5 })).unwrap();
+        assert!(
+            part.content
+                .iter()
+                .any(|c| c["text"].as_str().is_some_and(|t| t.contains("own.png. Frame 0"))),
+            "{:?}",
+            said(&part)
+        );
+        let wrong = |v: Value| run(v).unwrap_err();
+        assert_eq!(wrong(json!({ "file": "own.draw.txt", "frame": 3 })).location, "frame");
+        assert_eq!(
+            wrong(json!({ "file": "own.draw.txt", "area": [900, 0, 10, 10] })).location,
+            "area"
+        );
+        // Its own export may be made anew; a file of someone else's stays.
+        run(json!({ "file": "own.draw.txt", "export": "big.png" })).unwrap();
+        std::fs::write(d.0.join("mine.png"), b"mine").unwrap();
+        assert_eq!(
+            wrong(json!({ "file": "own.draw.txt", "export": "mine.png" })).code,
+            "file_exists"
+        );
+        assert_eq!(
+            wrong(json!({ "file": "own.draw.txt", "export": "x.png", "scale": 100 })).location,
+            "scale"
+        );
+        assert!(!d.0.join("x.png").exists());
+        // Each frame as a picture of its own, for a picture maker.
+        let more = json!(["frame_add count=2 copy=0"]);
+        let r = said(
+            &run(json!({ "file": "own.draw.txt", "commands": more, "export": "poses" })).unwrap(),
+        );
+        assert_eq!(
+            r["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|f| f.as_str().unwrap().starts_with("poses/own-"))
+                .count(),
+            3,
+            "{r}"
+        );
+        assert!(d.0.join("poses/own-01.png").is_file());
     }
 
     /// A 3D model as sprites (G3.21): its feet on the bottom row, every view

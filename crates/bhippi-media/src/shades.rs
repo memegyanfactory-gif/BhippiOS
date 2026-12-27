@@ -158,7 +158,9 @@ impl Shader {
             if self.next.is_multiple_of(self.per) {
                 for (k, out) in self.out.v.iter_mut().enumerate() {
                     for r in 0..self.out.h {
-                        let one = |s: &Size| 10.0 * (2.0 * s.sum[k][r] / self.per as f32).max(1e-14).log10();
+                        let one = |s: &Size| {
+                            10.0 * (2.0 * s.sum[k][r] / self.per as f32).max(1e-14).log10()
+                        };
                         let mean = self.sizes.iter().map(one).sum::<f32>();
                         out.push(mean / self.sizes.len() as f32);
                     }
@@ -166,7 +168,8 @@ impl Shader {
                 self.sizes.iter_mut().for_each(|s| s.sum.iter_mut().for_each(|v| v.fill(0.0)));
             }
         }
-        let keep = (at(self.next.min(all - 1)) - self.longest as i64 / 2 - self.first).max(0) as usize;
+        let keep =
+            (at(self.next.min(all - 1)) - self.longest as i64 / 2 - self.first).max(0) as usize;
         for k in &mut self.kept {
             k.drain(..keep.min(k.len()));
         }
@@ -190,7 +193,13 @@ mod tests {
     use super::*;
     use std::f64::consts::TAU;
 
-    fn made(seconds: f64, w: usize, rows: &[[f64; 2]], sharp: Sharp, f: impl Fn(f64) -> [f64; 2]) -> Shades {
+    fn made(
+        seconds: f64,
+        w: usize,
+        rows: &[[f64; 2]],
+        sharp: Sharp,
+        f: impl Fn(f64) -> [f64; 2],
+    ) -> Shades {
         let mut s = Shader::new(48000.0, seconds, w, rows, sharp);
         for i in 0..(seconds * 48000.0) as usize {
             let [l, r] = f(i as f64 / 48000.0);
@@ -227,7 +236,9 @@ mod tests {
     #[test]
     fn long_sounds_fill_every_column() {
         let rows = rows(30.0, 16000.0, 40, true);
-        let s = made(70.0, 100, &rows, Sharp::Both, |t| [if t < 35.0 { (TAU * 440.0 * t).sin() } else { 0.0 }; 2]);
+        let s = made(70.0, 100, &rows, Sharp::Both, |t| {
+            [if t < 35.0 { (TAU * 440.0 * t).sin() } else { 0.0 }; 2]
+        });
         let both = s.both();
         let most = |c: usize| both[c * 40..(c + 1) * 40].iter().copied().fold(f32::MIN, f32::max);
         assert!((most(10)).abs() < 1.5 && (most(48)).abs() < 1.5, "{} {}", most(10), most(48));

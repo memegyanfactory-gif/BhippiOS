@@ -249,10 +249,13 @@ fn every_tool_a_chat_gets_fits_the_budget() {
         )),
         apps: Some(bhippi_mcp::AppTools::new(Arc::new(IdleApps), None)),
         mobile: Some(bhippi_mcp::MobileTools::new(Arc::new(IdlePhone(store.clone())), None)),
-        extra: vec![Arc::new(bhippi_game::agent::GameTools::new(
-            Arc::new(move |chat: &str| folder(&folders, chat)),
-            Arc::new(|| unreachable!("listing starts no player")),
-        ))],
+        extra: vec![
+            Arc::new(bhippi_mcp::MediaTools::for_chats(hub.clone(), ops)),
+            Arc::new(bhippi_game::agent::GameTools::new(
+                Arc::new(move |chat: &str| folder(&folders, chat)),
+                Arc::new(|| unreachable!("listing starts no player")),
+            )),
+        ],
         used: Default::default(),
     };
 

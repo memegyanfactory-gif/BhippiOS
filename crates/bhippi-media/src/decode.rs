@@ -2,7 +2,7 @@
 //! reader for the game's sounds and for the sound tools. Films and other
 //! kinds of files give their sound through ffmpeg, when it is installed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use symphonia::core::codecs::{CodecParameters, audio::AudioDecoder};
@@ -61,6 +61,7 @@ impl Decoder {
 
     /// The next samples, one channel after another, and how many channels
     /// there are. `None` at the end, also where a damaged file breaks off.
+    #[expect(clippy::should_implement_trait, reason = "it lends its samples, an iterator cannot")]
     pub fn next(&mut self) -> Option<(&[f32], usize)> {
         loop {
             let packet = match self.format.next_packet() {
@@ -118,7 +119,44 @@ pub struct Sound {
     pub reader: Decoder,
     /// The reader begins this many seconds into the file.
     pub begins: f64,
+    path: PathBuf,
     _folder: Option<tempfile::TempDir>,
+}
+
+impl Sound {
+    /// Every frame of samples from a moment to a moment of the file, one
+    /// value for each channel.
+    pub fn each(&mut self, from: f64, to: Option<f64>, mut f: impl FnMut(&[f32])) {
+        let rate = f64::from(self.reader.rate);
+        let place = |t: f64| ((t - self.begins).max(0.0) * rate).round() as u64;
+        let (first, last) = (place(from), to.map(place));
+        let mut at = 0u64;
+        // Far ahead: go there rather than read all of it.
+        if first as f64 > rate * 5.0 {
+            at = self.reader.seek(first).unwrap_or(0);
+        }
+        while let Some((samples, n)) = self.reader.next() {
+            for frame in samples.chunks_exact(n) {
+                if last.is_some_and(|l| at >= l) {
+                    return;
+                }
+                if at >= first {
+                    f(frame);
+                }
+                at += 1;
+            }
+        }
+    }
+
+    /// Ready to be read from its beginning once more.
+    pub fn again(&mut self) -> Result<(), Problem> {
+        self.reader = Decoder::open(&self.path).map_err(bad)?;
+        Ok(())
+    }
+}
+
+fn bad(message: String) -> Problem {
+    Problem::new("bad_sound", message, "Use a WAV, OGG, MP3 or FLAC file, or a film with sound.")
 }
 
 /// Opens a sound, or the sound of a film from a moment on.
@@ -126,10 +164,11 @@ pub fn open(path: &Path, from: f64, to: Option<f64>) -> Result<Sound, Problem> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let own = if is_sound(&name) { Decoder::open(path).map_err(Some) } else { Err(None) };
     let why = match own {
-        Ok(reader) => return Ok(Sound { reader, begins: 0.0, _folder: None }),
+        Ok(reader) => return Ok(Sound { reader, begins: 0.0, path: path.into(), _folder: None }),
         Err(why) => why,
     };
-    let folder = tempfile::tempdir().map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
+    let folder =
+        tempfile::tempdir().map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
     let mut cmd = ffmpeg();
     cmd.current_dir(folder.path()).args(ONLY_VIDEO);
     if from > 0.0 {
@@ -140,15 +179,13 @@ pub fn open(path: &Path, from: f64, to: Option<f64>) -> Result<Sound, Problem> {
     }
     cmd.arg("-i").arg(path);
     cmd.args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-c:a", "pcm_f32le", "sound.wav"]);
-    let bad = |message: String| {
-        Problem::new("bad_sound", message, "Use a WAV, OGG, MP3 or FLAC file, or a film with sound.")
-    };
     run(&mut cmd, Duration::from_secs(40)).map_err(|s| match (s, why) {
         (Stopped::TooLong, _) => s.problem(&name),
         (_, Some(why)) => bad(why),
         (Stopped::Missing, None) => s.problem(&name),
         (Stopped::Failed, None) => bad(format!("{name} has no sound that can be read.")),
     })?;
-    let reader = Decoder::open(&folder.path().join("sound.wav")).map_err(bad)?;
-    Ok(Sound { reader, begins: from, _folder: Some(folder) })
+    let path = folder.path().join("sound.wav");
+    let reader = Decoder::open(&path).map_err(bad)?;
+    Ok(Sound { reader, begins: from, path, _folder: Some(folder) })
 }

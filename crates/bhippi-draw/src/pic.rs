@@ -271,9 +271,8 @@ impl Pic {
         let corners = [[x, y], [x + bw, y], [x, y + bh], [x + bw, y + bh]]
             .map(|p| map.put(p.map(|v| v as f64)));
         let ends = |k: usize, far: usize| {
-            let (lo, hi) = corners
-                .iter()
-                .fold((f64::MAX, f64::MIN), |(l, h), c| (c[k].min(l), c[k].max(h)));
+            let (lo, hi) =
+                corners.iter().fold((f64::MAX, f64::MIN), |(l, h), c| (c[k].min(l), c[k].max(h)));
             let cell = |v: f64| v.clamp(0.0, far as f64) as usize;
             cell(lo.floor() - 1.0)..cell(hi.ceil() + 1.0)
         };

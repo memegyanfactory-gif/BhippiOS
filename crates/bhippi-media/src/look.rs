@@ -1,6 +1,6 @@
-//! `picture_look`: a picture as it is, enlarged, in grey, in black and white
-//! or as lines, with rulers in its own pixels; and two pictures side by side,
-//! over each other or one minus the other.
+//! `picture_look`: a picture as it is, enlarged, in grey, in black and white,
+//! in one of its colours or as lines, with rulers in its own pixels; and two
+//! pictures side by side, over each other or one minus the other.
 
 use bhippi_draw::Pic;
 use bhippi_draw::pic::Blend;
@@ -17,38 +17,84 @@ pub const VIEWS: &[&str] = &[
     "gray",
     "black_white",
     "lines",
+    "thin_lines",
+    "red",
+    "green",
+    "blue",
+    "channels",
     "saturation",
     "contrast",
     "alpha",
     "mirror",
 ];
-pub const MODES: &[&str] = &["side", "over", "difference", "outline"];
+pub const MODES: &[&str] = &["side", "over", "difference", "heat", "outline"];
 
 pub const TOOL: Tool = Tool {
     name: "picture_look",
+    family: "pictures",
     about: "Shows a picture, or a part of it enlarged, with rulers in its own pixels; as it is, or in a view that brings out faults. With a second picture: beside it, over it, the difference, or its outlines on the first. Returns the picture and numbers.",
     params: &[
         must("file", Kind::Text, "The picture: a path from the chat's folder, or a full path"),
-        may("area", Kind::Numbers, "The part to enlarge: [left, top, width, height] in its own pixels"),
+        may(
+            "area",
+            Kind::Numbers,
+            "The part to enlarge: [left, top, width, height] in its own pixels",
+        ),
         may(
             "view",
             Kind::Word(VIEWS),
-            "plain; gray (light and dark only); black_white (cut at `level`); lines (its edges); saturation (how strong colours are: leftovers show); contrast (faint things made plain); alpha; mirror (faults of symmetry show)",
+            "plain; gray (light and dark only); black_white (cut at `level`); lines (its edges); thin_lines (hairs, wires, scratches without their ground, in the colour that shows them best); red, green or blue alone; channels (all three and the light, side by side); saturation (how strong colours are: leftovers show); contrast (faint things made plain); alpha; mirror (faults of symmetry show)",
         ),
-        may("level", Kind::Number, "For black_white: white from this brightness, 0 to 100 (found by itself)"),
+        may(
+            "level",
+            Kind::Number,
+            "For black_white: white from this brightness, 0 to 100 (found by itself)",
+        ),
         may("with", Kind::Text, "A second picture; it is fitted onto the first"),
         may(
             "mode",
             Kind::Word(MODES),
-            "With a second picture: side (default), over (half and half), difference (made stronger), outline (the edges of the second in yellow on the first)",
+            "With a second picture: side (default), over (half and half), difference (made stronger), heat (the same in heat colours beside the first), outline (the edges of the second in yellow on the first)",
         ),
         may("grid", Kind::Number, "Lines every so many pixels"),
         may("size", Kind::Number, "Longest side of what is shown, 64 to 1568 (1000)"),
-        may("save", Kind::Text, "Also write this view without rulers, at the picture's own size: a .png"),
+        may(
+            "save",
+            Kind::Text,
+            "Also write this view without rulers, at the picture's own size: a .png",
+        ),
         may("replace", Kind::Flag, "`save` may write over a file that is there"),
     ],
     run: look,
 };
+
+type Shade = fn([u8; 4]) -> f32;
+
+/// The colours a picture is made of, and how light it is.
+const COLOURS: [(&str, Shade); 4] = [
+    ("red", |c| c[0] as f32),
+    ("green", |c| c[1] as f32),
+    ("blue", |c| c[2] as f32),
+    ("light", bright),
+];
+
+/// Hairs, wires and scratches without their ground, light ones above and dark
+/// ones below 0, in the colour in which they stand out most from the grain.
+fn thin_lines(p: &Pic, out: &mut Answer) -> Field {
+    /// Lines up to twice this many pixels thick.
+    const THICK: usize = 4;
+    let mut all = crate::planes::shared(COLOURS.len(), |k| {
+        let lines = Field::of(p, COLOURS[k].1).lines(THICK);
+        let size = Field { v: lines.v.iter().map(|v| v.abs()).collect(), ..lines };
+        (f64::from(size.part(0.99) / size.part(0.5).max(0.7)), lines)
+    });
+    let clear: Vec<f64> = all.iter().map(|a| a.0).collect();
+    let best = (0..clear.len()).fold(3, |b, k| if clear[k] > 1.02 * clear[b] { k } else { b });
+    out.fact("thin_lines_show_best_in", COLOURS[best].0);
+    let each = COLOURS.iter().zip(&clear).map(|(c, v)| (c.0.to_string(), short(*v, 1)));
+    out.fact("times_stronger_than_the_grain", serde_json::Value::Object(each.collect()));
+    all.swap_remove(best).1
+}
 
 /// The picture with one view applied, and what it took.
 fn viewed(p: &Pic, view: &str, level: Option<f64>, out: &mut Answer) -> Pic {
@@ -64,7 +110,10 @@ fn viewed(p: &Pic, view: &str, level: Option<f64>, out: &mut Answer) -> Pic {
         "black_white" => {
             let f = Field::of(p, |c| bright(c) * f32::from(c[3]) / 255.0);
             let level = level.map_or_else(|| f.divide(), |l| (l * 2.55) as f32);
-            let cut = Field { v: f.v.iter().map(|v| if *v >= level { 255.0 } else { 0.0 }).collect(), ..f };
+            let cut = Field {
+                v: f.v.iter().map(|v| if *v >= level { 255.0 } else { 0.0 }).collect(),
+                ..f
+            };
             let white = cut.v.iter().filter(|v| **v > 0.0).count() as f64 / cut.v.len() as f64;
             out.fact("level", short(f64::from(level) / 2.55, 1));
             out.fact("white_percent", short(white * 100.0, 1));
@@ -75,13 +124,39 @@ fn viewed(p: &Pic, view: &str, level: Option<f64>, out: &mut Answer) -> Pic {
             let top = s.part(0.995).max(4.0);
             grey(&Field { v: s.v.iter().map(|v| 255.0 - v / top * 255.0).collect(), ..s })
         }
+        "thin_lines" => {
+            let f = thin_lines(p, out);
+            let top = Field { v: f.v.iter().map(|v| v.abs()).collect(), ..f }.part(0.995).max(4.0);
+            grey(&Field { v: f.v.iter().map(|v| 128.0 + v / top * 127.0).collect(), ..f })
+        }
+        "red" | "green" | "blue" => {
+            let of =
+                COLOURS.iter().find(|c| c.0 == view).map_or(bright as fn([u8; 4]) -> f32, |c| c.1);
+            grey(&Field::of(p, of))
+        }
+        // One picture out of four, in rows of two.
+        "channels" => {
+            let mut all = canvas::blank(2 * p.w, 2 * p.h, canvas::GROUND);
+            for (k, (_, of)) in COLOURS.iter().enumerate() {
+                all.lay(
+                    &grey(&Field::of(p, of)),
+                    [(k % 2 * p.w) as i32, (k / 2 * p.h) as i32],
+                    1.0,
+                    Blend::Normal,
+                );
+            }
+            all
+        }
         "saturation" => {
             grey(&Field::of(p, |c| strong(c) * bright([c[0].max(c[1]).max(c[2]); 4]).min(255.0)))
         }
         "contrast" => {
             let f = Field::of(p, bright);
             let (lo, hi) = (f.part(0.01), f.part(0.99).max(f.part(0.01) + 4.0));
-            out.fact("brightness_percent", json!([short(f64::from(lo) / 2.55, 1), short(f64::from(hi) / 2.55, 1)]));
+            out.fact(
+                "brightness_percent",
+                json!([short(f64::from(lo) / 2.55, 1), short(f64::from(hi) / 2.55, 1)]),
+            );
             let one = |c: &[u8; 4]| {
                 let up = |v: u8| ((f32::from(v) - lo) / (hi - lo) * 255.0).clamp(0.0, 255.0) as u8;
                 [up(c[0]), up(c[1]), up(c[2]), c[3]]
@@ -144,7 +219,10 @@ pub fn tell_difference(f: &Field, from: [f64; 2], out: &mut Answer) {
     }
     if lo[0] != usize::MAX {
         let x = |k: usize, v: usize| from[k] + v as f64;
-        out.fact("changed_area", json!([x(0, lo[0]), x(1, lo[1]), hi[0] - lo[0] + 1, hi[1] - lo[1] + 1]));
+        out.fact(
+            "changed_area",
+            json!([x(0, lo[0]), x(1, lo[1]), hi[0] - lo[0] + 1, hi[1] - lo[1] + 1]),
+        );
         out.fact("most_at", json!([x(0, best.1[0]), x(1, best.1[1])]));
     }
 }
@@ -175,6 +253,30 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let looks = if view == "plain" { String::new() } else { format!(", view {view}") };
 
     let (kept, caption, pic) = match a.text("with") {
+        None if view == "channels" => {
+            if long.is_none() {
+                let wide = whole[2] > whole[3] * 1.2;
+                said = View::new(size, area, Some(canvas::LONG * if wide { 0.75 } else { 0.62 }));
+            }
+            let (w, h) = (whole[2] as usize, whole[3] as usize);
+            let tile = |k: usize| {
+                let part = first.cut((k % 2 * w) as i32, (k / 2 * h) as i32, w, h);
+                (COLOURS[k].0.to_string(), with_rulers(&shown_of(&part, &said), &said, grid))
+            };
+            let sheet = canvas::sheet(&[0, 1, 2, 3].map(tile), 2);
+            (
+                first,
+                format!("{}, its colours each on its own: {}.", name(file), said.said(size)),
+                sheet,
+            )
+        }
+        Some(_) if view == "channels" => {
+            return Err(Problem::new(
+                "bad_view",
+                "`channels` shows one picture.",
+                "Leave out `with`, or take view red, green or blue for both pictures.",
+            ));
+        }
         None => {
             let ruled = with_rulers(&shown_of(&first, &said), &said, grid);
             (first, format!("{}{looks}: {}.", name(file), said.said(size)), ruled)
@@ -199,12 +301,24 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
                         [v, v, v, 255]
                     };
                     let px = f.v.iter().map(one).collect();
-                    (Pic { w: f.w, h: f.h, px }, format!("their difference, {up:.1} times as strong"))
+                    (
+                        Pic { w: f.w, h: f.h, px },
+                        format!("their difference, {up:.1} times as strong"),
+                    )
+                }
+                "heat" => {
+                    let top = f.part(0.999).clamp(8.0, 255.0);
+                    let px = f.v.iter().map(|v| crate::chart::heat(v / top)).collect();
+                    let what = format!(
+                        "how far they are apart (black: the same, white: {:.0} % and more)",
+                        top / 2.55
+                    );
+                    (Pic { w: f.w, h: f.h, px }, what)
                 }
                 "outline" => (first.clone(), "its outlines in yellow".to_string()),
                 _ => (first.clone(), String::new()),
             };
-            if mode == "side" {
+            if mode == "side" || mode == "heat" {
                 let wide = whole[2] * 2.0 > whole[3] * 2.4;
                 if long.is_none() && !wide {
                     said = View::new(size, area, Some((canvas::LONG * 0.62).min(LONGEST)));
@@ -213,10 +327,18 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
                     said = View::new(size, area, Some(canvas::LONG * 0.9));
                 }
                 let one = |p: &Pic| with_rulers(&shown_of(p, &said), &said, grid);
-                let tiles = [(name(file), one(&first)), (name(with), one(&second))];
-                let sheet = canvas::sheet(&tiles, if wide { 1 } else { 2 });
-                let c = format!("{} and {}{looks}: {}.", name(file), name(with), said.said(size));
-                (first, c, sheet)
+                let heat = mode == "heat";
+                let other = if heat {
+                    ("how far apart".to_string(), one(&made))
+                } else {
+                    (name(with), one(&second))
+                };
+                let sheet =
+                    canvas::sheet(&[(name(file), one(&first)), other], if wide { 1 } else { 2 });
+                let what = if heat { format!(", {what}") } else { String::new() };
+                let c =
+                    format!("{} and {}{what}{looks}: {}.", name(file), name(with), said.said(size));
+                (if heat { made } else { first }, c, sheet)
             } else {
                 let mut shown = shown_of(&made, &said);
                 if mode == "outline" {
@@ -229,7 +351,12 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
                         }
                     }
                 }
-                let c = format!("{} with {}, {what}{looks}: {}.", name(file), name(with), said.said(size));
+                let c = format!(
+                    "{} with {}, {what}{looks}: {}.",
+                    name(file),
+                    name(with),
+                    said.said(size)
+                );
                 (made, c, with_rulers(&shown, &said, grid))
             }
         }

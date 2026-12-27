@@ -27,10 +27,17 @@ fn painted(dir: &Path, from: &str, to: &str, by: [f64; 2], times: f64) {
     let mut out = Pic::new(p.w, p.h);
     for (i, c) in out.px.iter_mut().enumerate() {
         let (x, y) = ((i % p.w) as f64, (i / p.w) as f64);
-        let ground = 90.0 + 30.0 * (x * 0.05).sin() * (y * 0.04).cos() + if y > h * 0.7 { 25.0 } else { 0.0 };
+        let ground = 90.0
+            + 30.0 * (x * 0.05).sin() * (y * 0.04).cos()
+            + if y > h * 0.7 { 25.0 } else { 0.0 };
         *c = [ground as u8, (ground * 1.1) as u8, (ground * 1.3) as u8, 255];
-        let at = [((x - w / 2.0) - by[0] + big.w as f64 / 2.0) as i32, ((y - h / 2.0) - by[1] + big.h as f64 / 2.0) as i32];
-        if let Some(q) = big.get(at[0], at[1]).filter(|q| q[0].abs_diff(236) > 24 || q[2].abs_diff(236) > 24) {
+        let at = [
+            ((x - w / 2.0) - by[0] + big.w as f64 / 2.0) as i32,
+            ((y - h / 2.0) - by[1] + big.h as f64 / 2.0) as i32,
+        ];
+        if let Some(q) =
+            big.get(at[0], at[1]).filter(|q| q[0].abs_diff(236) > 24 || q[2].abs_diff(236) > 24)
+        {
             *c = [230 - q[0] / 3, 180 - q[1] / 4, 120 - q[2] / 4, 255];
         }
     }
@@ -54,11 +61,19 @@ fn the_better_one_is_kept() {
         tool(at, "picture_choose", a).unwrap()
     };
     let r = ask(&["good.png"], Some("wrong.png"));
-    assert_eq!((&r.facts["keep"], &r.facts["kept_is"]), (&json!("good.png"), &json!("own")), "{:#?}", r.facts);
+    assert_eq!(
+        (&r.facts["keep"], &r.facts["kept_is"]),
+        (&json!("good.png"), &json!("own")),
+        "{:#?}",
+        r.facts
+    );
     // It is found where it was put, and as large as it was made.
     let one = &r.facts["versions"][0];
     let n = |v: &Value| v.as_f64().unwrap();
-    assert!((n(&one["moved_px"][0]) - 9.0).abs() < 1.5 && (n(&one["moved_px"][1]) + 6.0).abs() < 1.5, "{one}");
+    assert!(
+        (n(&one["moved_px"][0]) - 9.0).abs() < 1.5 && (n(&one["moved_px"][1]) + 6.0).abs() < 1.5,
+        "{one}"
+    );
     assert!((n(&one["size_times"]) - 1.05).abs() < 0.012, "{one}");
     assert!(n(&one["points"]) > 85.0, "{one}");
     assert!(n(&r.facts["versions"][1]["points"]) < 70.0, "{}", r.facts["versions"][1]);
@@ -79,7 +94,8 @@ fn rows_are_judged_frame_by_frame() {
     poses(at, "ours", json!({ "action": "walk", "body": "slim" }));
     let own = |i: usize| at.join(format!("own/walk-{i:02}.png"));
     let ask = |ours: &str| {
-        tool(at, "picture_choose", json!({ "own": ["own"], "ours": ours, "reference": "walk" })).unwrap()
+        tool(at, "picture_choose", json!({ "own": ["own"], "ours": ours, "reference": "walk" }))
+            .unwrap()
     };
     let r = ask("ours");
     assert_eq!(r.facts["kept_is"], "own", "{:#?}", r.facts);
@@ -103,10 +119,15 @@ fn without_a_reference_the_eye_decides() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     poses(at, "walk", json!({ "action": "walk" }));
-    let r = tool(at, "picture_choose", json!({ "own": ["walk/walk-01.png", "walk/walk-02.png"] })).unwrap();
+    let r = tool(at, "picture_choose", json!({ "own": ["walk/walk-01.png", "walk/walk-02.png"] }))
+        .unwrap();
     assert!(r.facts["keep"].as_str().unwrap().starts_with("Decide by eye"));
     assert!(r.facts["versions"][0].get("points").is_none());
     std::fs::write(at.join("plain.png"), files::png(&Pic::new(64, 64)).unwrap()).unwrap();
-    let e = tool(at, "picture_choose", json!({ "own": ["walk/walk-01.png"], "reference": "plain.png" }));
+    let e = tool(
+        at,
+        "picture_choose",
+        json!({ "own": ["walk/walk-01.png"], "reference": "plain.png" }),
+    );
     assert_eq!(e.unwrap_err().code, "bad_value");
 }

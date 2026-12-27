@@ -4,7 +4,8 @@
 //!
 //! - numbers, integers and booleans given as strings (`"5"`, `" 3.5 "`, `"yes"`);
 //! - arrays and objects given as a JSON string, trailing commas allowed;
-//! - a single scalar where an array of scalars is wanted;
+//! - a single scalar where an array of scalars is wanted, and pairs in a list
+//!   (`[[1, 2], [3, 4]]`) or numbers in a text (`"1, 2"`) where plain ones are;
 //! - enum values in the wrong case or with stray spaces;
 //! - numbers or booleans where a string is wanted.
 //!
@@ -230,6 +231,25 @@ fn scalar_items(schema: &Value) -> bool {
     tys.iter().all(|t| matches!(*t, "string" | "number" | "integer" | "boolean"))
 }
 
+/// Several numbers written as one text: "10, 20 30".
+fn numbers(schema: &Value, text: &str) -> Option<Value> {
+    let tys = types(&schema["items"]);
+    if tys.is_empty() || !tys.iter().all(|t| matches!(*t, "number" | "integer")) {
+        return None;
+    }
+    let parts = text.split([',', ';', ' ', '\n']).filter(|p| !p.is_empty());
+    let all: Vec<Value> = parts.map(parse_number).collect::<Option<_>>()?;
+    (all.len() > 1).then_some(Value::Array(all))
+}
+
+/// Lists of scalars in a list, where only scalars belong: pairs of places.
+fn flat(schema: &Value, value: &Value) -> Option<Value> {
+    let rows = value.as_array().filter(|a| !a.is_empty() && scalar_items(schema))?;
+    let row = |r: &Value| r.as_array().is_some_and(|r| r.iter().all(is_scalar));
+    let all = || rows.iter().filter_map(Value::as_array).flatten().cloned().collect();
+    rows.iter().all(row).then(all)
+}
+
 /// One repair of `value` towards type `ty`: the new value and what was done.
 fn coerce(value: &Value, ty: &str, schema: &Value) -> Option<(Value, String)> {
     let fixed = match (ty, value) {
@@ -250,6 +270,9 @@ fn coerce(value: &Value, ty: &str, schema: &Value) -> Option<(Value, String)> {
                 "JSON string to array"
             };
             (v, what)
+        }
+        ("array", Value::String(s)) if numbers(schema, s).is_some() => {
+            (numbers(schema, s)?, "text to a list of numbers")
         }
         ("array", v) if is_scalar(v) && scalar_items(schema) => {
             (Value::Array(vec![v.clone()]), "single value wrapped in an array")
@@ -284,6 +307,11 @@ fn repair_node(schema: &Value, value: &mut Value, path: &str, out: &mut Vec<Repa
     {
         *value = new;
         out.push(Repair { path: shown(path), what });
+    }
+    if let Some(all) = flat(schema, value) {
+        let what = format!("lists in a list to one list: {} → {}", compact(value), compact(&all));
+        out.push(Repair { path: shown(path), what });
+        *value = all;
     }
     match value {
         Value::Object(map) => {
@@ -486,6 +514,25 @@ mod tests {
         // Arrays of objects are not wrapped from a scalar.
         let (args, _) = fixed(json!({ "name": "n", "items": "box" }));
         assert_eq!(args["items"], json!("box"));
+    }
+
+    #[test]
+    fn places_in_pairs_or_as_text_become_one_list_of_numbers() {
+        let pairs = json!({ "name": "n", "sizes": [[1, 2], ["3", 4]], "tags": [["a"], ["b"]] });
+        let (args, repairs) = fixed(pairs);
+        assert_eq!(args["sizes"], json!([1, 2, 3, 4]));
+        assert_eq!(args["tags"], json!(["a", "b"]));
+        assert!(repairs.iter().any(|r| r.what.starts_with("lists in a list")));
+        for text in ["1, 2,3", "1 2 3", "1;2; 3"] {
+            assert_eq!(fixed(json!({ "name": "n", "sizes": text })).0["sizes"], json!([1, 2, 3]));
+        }
+        // Words stay words, and a list of objects stays as it is.
+        assert_eq!(fixed(json!({ "name": "n", "tags": "1, 2" })).0["tags"], json!(["1, 2"]));
+        let (args, _) = fixed(json!({ "name": "n", "items": [[{ "kind": "box" }]] }));
+        assert_eq!(args["items"], json!([[{ "kind": "box" }]]));
+        // A mix is not guessed at.
+        let (args, _) = fixed(json!({ "name": "n", "sizes": [[1, 2], 3] }));
+        assert!(!validate(&schema(), &args).is_empty());
     }
 
     #[test]

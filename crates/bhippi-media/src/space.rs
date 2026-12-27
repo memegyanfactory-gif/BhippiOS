@@ -177,12 +177,26 @@ fn counted(e2: f64) -> (f64, f64) {
 
 impl All {
     fn cost(&self) -> f64 {
-        self.seen.iter().map(|s| self.lens[s.eye].put(self.eyes[s.eye].see(self.spots[s.spot])).map_or(60.0, |p| counted(((p[0] - s.at[0]).powi(2) + (p[1] - s.at[1]).powi(2)) * s.sure).0)).sum()
+        self.seen
+            .iter()
+            .map(|s| {
+                self.lens[s.eye].put(self.eyes[s.eye].see(self.spots[s.spot])).map_or(60.0, |p| {
+                    counted(((p[0] - s.at[0]).powi(2) + (p[1] - s.at[1]).powi(2)) * s.sure).0
+                })
+            })
+            .sum()
     }
 
     /// How far each place lies from where it was seen, in pixels.
     fn off(&self) -> Vec<f64> {
-        self.seen.iter().map(|s| self.lens[s.eye].put(self.eyes[s.eye].see(self.spots[s.spot])).map_or(999.0, |p| (p[0] - s.at[0]).hypot(p[1] - s.at[1]))).collect()
+        self.seen
+            .iter()
+            .map(|s| {
+                self.lens[s.eye]
+                    .put(self.eyes[s.eye].see(self.spots[s.spot]))
+                    .map_or(999.0, |p| (p[0] - s.at[0]).hypot(p[1] - s.at[1]))
+            })
+            .collect()
     }
 
     /// Moves everything together. Gives the cost, and how unsure the lens is,
@@ -287,9 +301,19 @@ impl All {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn part(&self, by_spot: &[Vec<usize>], part: usize, parts: usize, free: Free, b: usize, n: usize, damp: f64) -> Share {
+    fn part(
+        &self,
+        by_spot: &[Vec<usize>],
+        part: usize,
+        parts: usize,
+        free: Free,
+        b: usize,
+        n: usize,
+        damp: f64,
+    ) -> Share {
         const G: usize = 2;
-        let mut out = Share { a: vec![0.0; n * n], rhs: vec![0.0; n], own: vec![0.0; n], spots: Vec::new() };
+        let mut out =
+            Share { a: vec![0.0; n * n], rhs: vec![0.0; n], own: vec![0.0; n], spots: Vec::new() };
         for (spot, list) in by_spot.iter().enumerate().skip(part).step_by(parts) {
             let mut v = [[0f64; 3]; 3];
             let mut vb = [0f64; 3];
@@ -307,10 +331,17 @@ impl All {
                 let r2 = px * px + py * py;
                 let (f, k) = (lens.f, lens.bend);
                 let d = 1.0 + k * r2;
-                let xy = [[f * (d + 2.0 * k * px * px), 2.0 * f * k * px * py], [2.0 * f * k * px * py, f * (d + 2.0 * k * py * py)]];
+                let xy = [
+                    [f * (d + 2.0 * k * px * px), 2.0 * f * k * px * py],
+                    [2.0 * f * k * px * py, f * (d + 2.0 * k * py * py)],
+                ];
                 // The picture's change with the place in the camera's view.
-                let on: [V; 2] = std::array::from_fn(|r| [xy[r][0] / c[2], xy[r][1] / c[2], -(xy[r][0] * px + xy[r][1] * py) / c[2]]);
-                let to_spot: [V; 2] = std::array::from_fn(|r| std::array::from_fn(|c| (0..3).map(|k| on[r][k] * eye.r[k][c]).sum()));
+                let on: [V; 2] = std::array::from_fn(|r| {
+                    [xy[r][0] / c[2], xy[r][1] / c[2], -(xy[r][0] * px + xy[r][1] * py) / c[2]]
+                });
+                let to_spot: [V; 2] = std::array::from_fn(|r| {
+                    std::array::from_fn(|c| (0..3).map(|k| on[r][k] * eye.r[k][c]).sum())
+                });
                 let to_turn: [V; 2] = std::array::from_fn(|r| cross(y, on[r]));
                 let mut to_eye = [[0f64; 9]; 2];
                 for r in 0..2 {
@@ -326,11 +357,14 @@ impl All {
                 for x in 0..G + b {
                     let i = at(x);
                     for y in 0..G + b {
-                        out.a[i * n + at(y)] += w * (to_eye[0][x] * to_eye[0][y] + to_eye[1][x] * to_eye[1][y]);
+                        out.a[i * n + at(y)] +=
+                            w * (to_eye[0][x] * to_eye[0][y] + to_eye[1][x] * to_eye[1][y]);
                     }
                     out.own[i] += w * (to_eye[0][x].powi(2) + to_eye[1][x].powi(2));
                     out.rhs[i] += w * (to_eye[0][x] * e[0] + to_eye[1][x] * e[1]);
-                    let h: V = std::array::from_fn(|c| w * (to_eye[0][x] * to_spot[0][c] + to_eye[1][x] * to_spot[1][c]));
+                    let h: V = std::array::from_fn(|c| {
+                        w * (to_eye[0][x] * to_spot[0][c] + to_eye[1][x] * to_spot[1][c])
+                    });
                     if x < G {
                         hang[x].1 = plus(hang[x].1, h);
                     } else {
@@ -338,7 +372,10 @@ impl All {
                     }
                 }
                 for r in 0..3 {
-                    (0..3).for_each(|c| v[r][c] += w * (to_spot[0][r] * to_spot[0][c] + to_spot[1][r] * to_spot[1][c]));
+                    (0..3).for_each(|c| {
+                        v[r][c] +=
+                            w * (to_spot[0][r] * to_spot[0][c] + to_spot[1][r] * to_spot[1][c])
+                    });
                     vb[r] += w * (to_spot[0][r] * e[0] + to_spot[1][r] * e[1]);
                 }
             }
@@ -384,20 +421,33 @@ impl All {
                 }
             }
             at = turn(&inverse(&a)?, b);
-            deep.iter_mut().zip(&looks).for_each(|(z, (c, d, _))| *z = dot(less(at, *c), *d).abs().max(1e-6));
+            deep.iter_mut()
+                .zip(&looks)
+                .for_each(|(z, (c, d, _))| *z = dot(less(at, *c), *d).abs().max(1e-6));
         }
         // It must lie ahead of all of them.
         if looks.iter().any(|(c, d, _)| dot(less(at, *c), *d) <= 0.0) {
             return None;
         }
-        let widest = looks.iter().flat_map(|a| looks.iter().step_by(looks.len().div_ceil(8)).map(|b| dot(a.1, b.1))).fold(1.0, f64::min);
+        let widest = looks
+            .iter()
+            .flat_map(|a| looks.iter().step_by(looks.len().div_ceil(8)).map(|b| dot(a.1, b.1)))
+            .fold(1.0, f64::min);
         Some((at, widest.clamp(-1.0, 1.0).acos().to_degrees()))
     }
 
     /// Where one camera stands, from the points that are known already.
     fn stood(&self, eye: usize, start: Eye, list: &[(V, P, f64)]) -> Option<(Eye, f64)> {
         let lens = self.lens[eye];
-        let cost = |e: &Eye| -> f64 { list.iter().map(|(x, at, sure)| lens.put(e.see(*x)).map_or(60.0, |p| counted(((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)) * sure).0)).sum() };
+        let cost = |e: &Eye| -> f64 {
+            list.iter()
+                .map(|(x, at, sure)| {
+                    lens.put(e.see(*x)).map_or(60.0, |p| {
+                        counted(((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)) * sure).0
+                    })
+                })
+                .sum()
+        };
         let mut now = start;
         let mut own = cost(&now);
         let mut damp = 1e-3;
@@ -410,7 +460,10 @@ impl All {
                 let e = [at[0] - p[0], at[1] - p[1]];
                 let w = sure * counted((e[0] * e[0] + e[1] * e[1]) * sure).1;
                 let (px, py) = (c[0] / c[2], c[1] / c[2]);
-                let on = [[lens.f / c[2], 0.0, -lens.f * px / c[2]], [0.0, lens.f / c[2], -lens.f * py / c[2]]];
+                let on = [
+                    [lens.f / c[2], 0.0, -lens.f * px / c[2]],
+                    [0.0, lens.f / c[2], -lens.f * py / c[2]],
+                ];
                 for r in 0..2 {
                     let w3 = cross(y, on[r]);
                     let j = [w3[0], w3[1], w3[2], on[r][0], on[r][1], on[r][2]];
@@ -421,7 +474,10 @@ impl All {
                 }
             }
             (0..6).for_each(|i| a[i][i] *= 1.0 + damp);
-            let Some(d) = crate::point::solve(&mut a, 6) else { damp *= 10.0; continue };
+            let Some(d) = crate::point::solve(&mut a, 6) else {
+                damp *= 10.0;
+                continue;
+            };
             let next = now.moved(&d[..6]);
             let new = cost(&next);
             if new < own {
@@ -441,12 +497,14 @@ impl All {
     }
 }
 
+/// A point's own step, and how it hangs on each camera.
+type Hung = (V, Vec<(usize, V)>);
+
 struct Share {
     a: Vec<f64>,
     rhs: Vec<f64>,
     own: Vec<f64>,
-    /// Each point's own step, and how it hangs on the others.
-    spots: Vec<(usize, (V, Vec<(usize, V)>))>,
+    spots: Vec<(usize, Hung)>,
 }
 
 fn inverse(m: &M) -> Option<M> {
@@ -517,7 +575,10 @@ impl Two {
                 let c = if round < 8 { 0.02 } else { 1.0 };
                 let w = w / (1.0 + (e[0] * e[0] + e[1] * e[1]) * w * c / 9.0);
                 let (px, py) = (y[0] / y[2], y[1] / y[2]);
-                let on = [[self.f / y[2], 0.0, -self.f * px / y[2]], [0.0, self.f / y[2], -self.f * py / y[2]]];
+                let on = [
+                    [self.f / y[2], 0.0, -self.f * px / y[2]],
+                    [0.0, self.f / y[2], -self.f * py / y[2]],
+                ];
                 for k in 0..2 {
                     let j = cross(y, on[k]);
                     for i in 0..3 {
@@ -530,7 +591,13 @@ impl Two {
             let Some(d) = crate::point::solve(&mut a, 3) else { break };
             r = squared(&both(&turned([d[0], d[1], d[2]]), &r));
         }
-        let mut off: Vec<f64> = self.pairs.iter().map(|(p, q, _)| lens.put(turn(&r, lens.way(*p))).map_or(999.0, |a| (a[0] - q[0]).hypot(a[1] - q[1]))).collect();
+        let mut off: Vec<f64> = self
+            .pairs
+            .iter()
+            .map(|(p, q, _)| {
+                lens.put(turn(&r, lens.way(*p))).map_or(999.0, |a| (a[0] - q[0]).hypot(a[1] - q[1]))
+            })
+            .collect();
         (r, middle(&mut off))
     }
 
@@ -539,34 +606,51 @@ impl Two {
         let (a, b) = ([p[0] / self.f, p[1] / self.f, 1.0], [q[0] / self.f, q[1] / self.f, 1.0]);
         let ea = cross(t, turn(r, a));
         let eb = turn(&over(r), cross(b, t));
-        let e = dot(b, ea) / (ea[0] * ea[0] + ea[1] * ea[1] + eb[0] * eb[0] + eb[1] * eb[1]).max(1e-18).sqrt();
+        let e = dot(b, ea)
+            / (ea[0] * ea[0] + ea[1] * ea[1] + eb[0] * eb[0] + eb[1] * eb[1]).max(1e-18).sqrt();
         e * self.f * w.sqrt()
     }
 
     fn climbed(&self, mut r: M, mut t: V) -> (f64, M, V) {
-        let cost = |r: &M, t: V| -> f64 { self.pairs.iter().map(|p| counted(self.beside(r, t, p).powi(2)).0).sum() };
+        let cost = |r: &M, t: V| -> f64 {
+            self.pairs.iter().map(|p| counted(self.beside(r, t, p).powi(2)).0).sum()
+        };
         let changed = |r: &M, t: V, d: &[f64]| -> (M, V) {
-            let side = unit(cross(t, if t[0].abs() < 0.7 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }));
+            let side =
+                unit(cross(t, if t[0].abs() < 0.7 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }));
             let up = cross(t, side);
-            (squared(&both(&turned([d[0], d[1], d[2]]), r)), unit(plus(t, plus(times(side, d[3]), times(up, d[4])))))
+            (
+                squared(&both(&turned([d[0], d[1], d[2]]), r)),
+                unit(plus(t, plus(times(side, d[3]), times(up, d[4])))),
+            )
         };
         let mut own = cost(&r, t);
         let mut damp = 1e-2;
         for _ in 0..30 {
             const STEP: f64 = 1e-6;
-            let others: Vec<(M, V)> = (0..5).map(|k| { let mut d = [0f64; 5]; d[k] = STEP; changed(&r, t, &d) }).collect();
+            let others: Vec<(M, V)> = (0..5)
+                .map(|k| {
+                    let mut d = [0f64; 5];
+                    d[k] = STEP;
+                    changed(&r, t, &d)
+                })
+                .collect();
             let mut a = [[0f64; 13]; 12];
             for p in &self.pairs {
                 let e = self.beside(&r, t, p);
                 let w = counted(e * e).1;
-                let j: [f64; 5] = std::array::from_fn(|k| (self.beside(&others[k].0, others[k].1, p) - e) / STEP);
+                let j: [f64; 5] =
+                    std::array::from_fn(|k| (self.beside(&others[k].0, others[k].1, p) - e) / STEP);
                 for i in 0..5 {
                     (0..5).for_each(|c| a[i][c] += w * j[i] * j[c]);
                     a[i][5] -= w * j[i] * e;
                 }
             }
             (0..5).for_each(|i| a[i][i] = a[i][i] * (1.0 + damp) + 1e-9);
-            let Some(d) = crate::point::solve(&mut a, 5) else { damp *= 10.0; continue };
+            let Some(d) = crate::point::solve(&mut a, 5) else {
+                damp *= 10.0;
+                continue;
+            };
             if d[..3].iter().any(|v| v.abs() > 1.0) {
                 damp *= 10.0;
                 continue;
@@ -592,8 +676,13 @@ impl Two {
     /// The likeliest moves, best first, no two alike.
     fn moves(&self, most: usize) -> Vec<(f64, Eye)> {
         let (r, _) = self.turning();
-        let ways: Vec<V> = (0..27).map(|k| [f64::from(k % 3) - 1.0, f64::from(k / 3 % 3) - 1.0, f64::from(k / 9) - 1.0]).filter(|v| *v > [0.0; 3]).map(unit).collect();
-        let starts: Vec<(M, V)> = [r, LEVEL].iter().flat_map(|r| ways.iter().map(|w| (*r, *w))).collect();
+        let ways: Vec<V> = (0..27)
+            .map(|k| [f64::from(k % 3) - 1.0, f64::from(k / 3 % 3) - 1.0, f64::from(k / 9) - 1.0])
+            .filter(|v| *v > [0.0; 3])
+            .map(unit)
+            .collect();
+        let starts: Vec<(M, V)> =
+            [r, LEVEL].iter().flat_map(|r| ways.iter().map(|w| (*r, *w))).collect();
         let mut all = shared(starts.len(), |k| self.climbed(starts[k].0, starts[k].1));
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut out: Vec<(f64, Eye)> = Vec::new();
@@ -605,11 +694,17 @@ impl Two {
                 self.pairs
                     .iter()
                     .filter(|(p, q, _)| {
-                        let (a, b) = ([p[0] / self.f, p[1] / self.f, 1.0], turn(&over(&r), [q[0] / self.f, q[1] / self.f, 1.0]));
+                        let (a, b) = (
+                            [p[0] / self.f, p[1] / self.f, 1.0],
+                            turn(&over(&r), [q[0] / self.f, q[1] / self.f, 1.0]),
+                        );
                         // Where the two looks come nearest.
-                        let (aa, ab, bb, ac, bc) = (dot(a, a), dot(a, b), dot(b, b), dot(a, c), dot(b, c));
+                        let (aa, ab, bb, ac, bc) =
+                            (dot(a, a), dot(a, b), dot(b, b), dot(a, c), dot(b, c));
                         let det = aa * bb - ab * ab;
-                        det > 1e-12 && (bb * ac - ab * bc) / det > 0.0 && (ab * ac - aa * bc) / det > 0.0
+                        det > 1e-12
+                            && (bb * ac - ab * bc) / det > 0.0
+                            && (ab * ac - aa * bc) / det > 0.0
                     })
                     .count()
             };
@@ -618,7 +713,8 @@ impl Two {
             if 2 * n.max(m) < self.pairs.len() {
                 continue;
             }
-            let other = |o: &Eye| long(axis(&both(&o.r, &over(&eye.r)))) > 0.02 || dot(o.t, eye.t) < 0.97;
+            let other =
+                |o: &Eye| long(axis(&both(&o.r, &over(&eye.r)))) > 0.02 || dot(o.t, eye.t) < 0.97;
             if out.iter().all(|o| other(&o.1)) {
                 out.push((cost, eye));
             }
@@ -693,15 +789,32 @@ impl Looks {
     }
 
     fn two(&self, a: usize, b: usize, f: f64) -> Two {
-        Two { pairs: (0..self.all.len()).filter_map(|t| Some((self.at(t, a)?.0, self.at(t, b)?.0, self.at(t, b)?.1))).collect(), f }
+        Two {
+            pairs: (0..self.all.len())
+                .filter_map(|t| Some((self.at(t, a)?.0, self.at(t, b)?.0, self.at(t, b)?.1)))
+                .collect(),
+            f,
+        }
     }
 }
 
 /// Everything built up from two frames, over some of the frames.
-fn grown(looks: &Looks, set: &[usize], pair: [usize; 2], eye: Eye, f: f64, free: Free) -> Option<(f64, All, Vec<usize>)> {
+fn grown(
+    looks: &Looks,
+    set: &[usize],
+    pair: [usize; 2],
+    eye: Eye,
+    f: f64,
+    free: Free,
+) -> Option<(f64, All, Vec<usize>)> {
     let place = |frame: usize| set.iter().position(|s| *s == frame);
     let (a, b) = (place(pair[0])?, place(pair[1])?);
-    let mut all = All { eyes: vec![Eye::FIRST; set.len()], lens: vec![Lens { f, bend: 0.0 }; set.len()], spots: vec![[0.0; 3]; looks.all.len()], seen: Vec::new() };
+    let mut all = All {
+        eyes: vec![Eye::FIRST; set.len()],
+        lens: vec![Lens { f, bend: 0.0 }; set.len()],
+        spots: vec![[0.0; 3]; looks.all.len()],
+        seen: Vec::new(),
+    };
     all.eyes[b] = eye;
     let mut known = vec![false; set.len()];
     (known[a], known[b]) = (true, true);
@@ -711,9 +824,17 @@ fn grown(looks: &Looks, set: &[usize], pair: [usize; 2], eye: Eye, f: f64, free:
         all.seen.clear();
         for t in 0..looks.all.len() {
             let from = all.seen.len();
-            all.seen.extend(set.iter().enumerate().filter(|(e, _)| known[*e]).filter_map(|(e, frame)| looks.at(t, *frame).map(|(at, sure)| Seen { eye: e, spot: t, at, sure })));
+            all.seen.extend(set.iter().enumerate().filter(|(e, _)| known[*e]).filter_map(
+                |(e, frame)| {
+                    looks.at(t, *frame).map(|(at, sure)| Seen { eye: e, spot: t, at, sure })
+                },
+            ));
             let list: Vec<usize> = (from..all.seen.len()).collect();
-            if !spot[t] && list.len() > 1 && let Some((at, angle)) = all.placed(&list) && angle > least {
+            if !spot[t]
+                && list.len() > 1
+                && let Some((at, angle)) = all.placed(&list)
+                && angle > least
+            {
                 (all.spots[t], spot[t]) = (at, true);
             }
             if !spot[t] {
@@ -729,11 +850,16 @@ fn grown(looks: &Looks, set: &[usize], pair: [usize; 2], eye: Eye, f: f64, free:
     let mut order: Vec<usize> = (0..set.len()).filter(|e| !known[*e]).collect();
     let mut since = 0;
     while !order.is_empty() {
-        let near = |e: usize| known.iter().enumerate().filter(|k| *k.1).map(|k| k.0.abs_diff(e)).min().unwrap_or(0);
+        let near = |e: usize| {
+            known.iter().enumerate().filter(|k| *k.1).map(|k| k.0.abs_diff(e)).min().unwrap_or(0)
+        };
         let k = (0..order.len()).min_by_key(|k| near(order[*k]))?;
         let e = order.remove(k);
         let from = (0..set.len()).filter(|k| known[*k]).min_by_key(|k| k.abs_diff(e))?;
-        let list: Vec<(V, P, f64)> = (0..looks.all.len()).filter(|t| spot[*t]).filter_map(|t| looks.at(t, set[e]).map(|(p, s)| (all.spots[t], p, s))).collect();
+        let list: Vec<(V, P, f64)> = (0..looks.all.len())
+            .filter(|t| spot[*t])
+            .filter_map(|t| looks.at(t, set[e]).map(|(p, s)| (all.spots[t], p, s)))
+            .collect();
         let (eye, _) = all.stood(e, all.eyes[from], &list)?;
         (all.eyes[e], known[e]) = (eye, true);
         add(&mut all, &known, &mut spot, 0.8);
@@ -746,7 +872,10 @@ fn grown(looks: &Looks, set: &[usize], pair: [usize; 2], eye: Eye, f: f64, free:
     let (_, _) = all.settle(free, 25);
     add(&mut all, &known, &mut spot, 0.3);
     let (cost, _) = all.settle(free, 25);
-    let all_seen: usize = (0..looks.all.len()).map(|t| set.iter().filter(|f| looks.at(t, **f).is_some()).count()).filter(|n| *n > 1).sum();
+    let all_seen: usize = (0..looks.all.len())
+        .map(|t| set.iter().filter(|f| looks.at(t, **f).is_some()).count())
+        .filter(|n| *n > 1)
+        .sum();
     let lost = all_seen.saturating_sub(all.seen.len());
     // What it leaves out counts against it.
     let each = (cost + 6.0 * lost as f64) / all_seen.max(1) as f64;
@@ -756,15 +885,28 @@ fn grown(looks: &Looks, set: &[usize], pair: [usize; 2], eye: Eye, f: f64, free:
 
 /// The same with a camera that only turns.
 fn turning(looks: &Looks, set: &[usize], f: f64, free: Free) -> (f64, All) {
-    let mut all = All { eyes: vec![Eye::FIRST; set.len()], lens: vec![Lens { f, bend: 0.0 }; set.len()], spots: vec![[0.0, 0.0, 10.0]; looks.all.len()], seen: Vec::new() };
+    let mut all = All {
+        eyes: vec![Eye::FIRST; set.len()],
+        lens: vec![Lens { f, bend: 0.0 }; set.len()],
+        spots: vec![[0.0, 0.0, 10.0]; looks.all.len()],
+        seen: Vec::new(),
+    };
     for e in 1..set.len() {
         let (r, _) = looks.two(set[e - 1], set[e], f).turning();
         all.eyes[e] = Eye { r: both(&r, &all.eyes[e - 1].r), t: [0.0; 3] };
     }
     for t in 0..looks.all.len() {
-        let list: Vec<Seen> = set.iter().enumerate().filter_map(|(e, frame)| looks.at(t, *frame).map(|(at, sure)| Seen { eye: e, spot: t, at, sure })).collect();
+        let list: Vec<Seen> = set
+            .iter()
+            .enumerate()
+            .filter_map(|(e, frame)| {
+                looks.at(t, *frame).map(|(at, sure)| Seen { eye: e, spot: t, at, sure })
+            })
+            .collect();
         if list.len() > 1 {
-            let sum = list.iter().fold([0.0; 3], |s, l| plus(s, unit(turn(&over(&all.eyes[l.eye].r), all.lens[0].way(l.at)))));
+            let sum = list.iter().fold([0.0; 3], |s, l| {
+                plus(s, unit(turn(&over(&all.eyes[l.eye].r), all.lens[0].way(l.at))))
+            });
             all.spots[t] = times(unit(sum), 10.0);
             all.seen.extend(list);
         }
@@ -783,7 +925,9 @@ pub fn solved(points: &Points, lens: Option<f64>, zoom: bool) -> Option<Scene> {
     let wide = w.max(h);
     let n = points.count;
     // The longest ones, spread over the film.
-    let mut order: Vec<usize> = (0..points.tracks.len()).filter(|t| points.tracks[*t].seen().count() >= (n / 12).clamp(4, 12)).collect();
+    let mut order: Vec<usize> = (0..points.tracks.len())
+        .filter(|t| points.tracks[*t].seen().count() >= (n / 12).clamp(4, 12))
+        .collect();
     order.sort_by_key(|t| std::cmp::Reverse(points.tracks[*t].at.len()));
     order.truncate(1400);
     let looks = Looks {
@@ -791,7 +935,15 @@ pub fn solved(points: &Points, lens: Option<f64>, zoom: bool) -> Option<Scene> {
             .iter()
             .map(|t| {
                 let t = &points.tracks[*t];
-                t.seen().map(|(i, p, off)| (i, [p[0] - mid[0], p[1] - mid[1]], 1.0 / (0.2f64.powi(2) + 4.0 * off.powi(2)))).collect()
+                t.seen()
+                    .map(|(i, p, off)| {
+                        (
+                            i,
+                            [p[0] - mid[0], p[1] - mid[1]],
+                            1.0 / (0.2f64.powi(2) + 4.0 * off.powi(2)),
+                        )
+                    })
+                    .collect()
             })
             .collect(),
         count: n,
@@ -800,7 +952,13 @@ pub fn solved(points: &Points, lens: Option<f64>, zoom: bool) -> Option<Scene> {
         return None;
     }
     // Does anything move at all?
-    let gone: Vec<f64> = looks.all.iter().map(|t| t.iter().map(|s| (s.1[0] - t[0].1[0]).hypot(s.1[1] - t[0].1[1])).fold(0.0, f64::max)).collect();
+    let gone: Vec<f64> = looks
+        .all
+        .iter()
+        .map(|t| {
+            t.iter().map(|s| (s.1[0] - t[0].1[0]).hypot(s.1[1] - t[0].1[1])).fold(0.0, f64::max)
+        })
+        .collect();
     let usual = middle(&mut gone.clone());
     if usual < 0.6 {
         let f = lens.unwrap_or(1.2 * wide);
@@ -817,7 +975,10 @@ pub fn solved(points: &Points, lens: Option<f64>, zoom: bool) -> Option<Scene> {
     }
     let few = few(&looks);
     let set: Vec<usize> = (0..few.min(n)).map(|k| k * (n - 1) / (few.min(n) - 1)).collect();
-    let lenses: Vec<f64> = lens.map_or_else(|| [0.55, 0.75, 1.0, 1.35, 1.9, 2.8].iter().map(|k| k * wide).collect(), |f| vec![f]);
+    let lenses: Vec<f64> = lens.map_or_else(
+        || [0.55, 0.75, 1.0, 1.35, 1.9, 2.8].iter().map(|k| k * wide).collect(),
+        |f| vec![f],
+    );
     let free = Free { lens: lens.is_none(), zoom, ..Free::default() };
     // Only turning: the simpler of the two.
     let turns = shared(lenses.len(), |k| turning(&looks, &set, lenses[k], free));
@@ -833,7 +994,9 @@ pub fn solved(points: &Points, lens: Option<f64>, zoom: bool) -> Option<Scene> {
     let rms = |all: &All| middle(&mut all.off());
     let still = rms(&turned_only.1);
     let through = moving.as_ref().map_or(f64::MAX, |m| rms(&m.1));
-    let only = moving.as_ref().is_none_or(|m| turned_only.0 < 1.25 * m.0 || (still < 0.25 && still < 2.0 * through));
+    let only = moving
+        .as_ref()
+        .is_none_or(|m| turned_only.0 < 1.25 * m.0 || (still < 0.25 && still < 2.0 * through));
     let free = Free { bend: true, turning: only, ..free };
     let start = if only { turned_only.1 } else { moving?.1 };
     let mut out = filled(&looks, &set, start, free, &order)?;
@@ -842,14 +1005,20 @@ pub fn solved(points: &Points, lens: Option<f64>, zoom: bool) -> Option<Scene> {
     Some(out)
 }
 
-
 /// How many frames are enough to begin with: so many that two neighbours still
 /// see many of the same points.
 fn few(looks: &Looks) -> usize {
     let mut n = 9usize;
     while n < 40 {
         let at = |k: usize| k * (looks.count - 1) / (n - 1);
-        let least = (1..n).map(|k| (0..looks.all.len()).filter(|t| looks.at(*t, at(k - 1)).is_some() && looks.at(*t, at(k)).is_some()).count()).min().unwrap_or(0);
+        let least = (1..n)
+            .map(|k| {
+                (0..looks.all.len())
+                    .filter(|t| looks.at(*t, at(k - 1)).is_some() && looks.at(*t, at(k)).is_some())
+                    .count()
+            })
+            .min()
+            .unwrap_or(0);
         if least >= 60 {
             break;
         }
@@ -860,7 +1029,10 @@ fn few(looks: &Looks) -> usize {
 
 /// The two frames that show most of how the camera moved.
 fn apart(looks: &Looks, set: &[usize], f: f64) -> Option<[usize; 2]> {
-    let pairs: Vec<[usize; 2]> = (0..set.len()).flat_map(|a| (a + 1..set.len()).map(move |b| [a, b])).map(|p| p.map(|k| set[k])).collect();
+    let pairs: Vec<[usize; 2]> = (0..set.len())
+        .flat_map(|a| (a + 1..set.len()).map(move |b| [a, b]))
+        .map(|p| p.map(|k| set[k]))
+        .collect();
     let worth = shared(pairs.len(), |k| {
         let two = looks.two(pairs[k][0], pairs[k][1], f);
         if two.pairs.len() < 24 {
@@ -885,7 +1057,10 @@ fn filled(looks: &Looks, set: &[usize], start: All, free: Free, order: &[usize])
         let k = set.partition_point(|s| *s <= frame).clamp(1, set.len() - 1);
         let (a, b) = (set[k - 1], set[k]);
         let t = (frame - a) as f64 / (b - a) as f64;
-        let lens = Lens { f: start.lens[k - 1].f.powf(1.0 - t) * start.lens[k].f.powf(t), bend: start.lens[k].bend };
+        let lens = Lens {
+            f: start.lens[k - 1].f.powf(1.0 - t) * start.lens[k].f.powf(t),
+            bend: start.lens[k].bend,
+        };
         (Eye::between(&start.eyes[k - 1], &start.eyes[k], t.clamp(0.0, 1.0)), lens)
     };
     let known: Vec<bool> = {
@@ -893,12 +1068,16 @@ fn filled(looks: &Looks, set: &[usize], start: All, free: Free, order: &[usize])
         start.seen.iter().for_each(|s| v[s.spot] = true);
         v
     };
-    let mut all = All { eyes: Vec::new(), lens: Vec::new(), spots: start.spots.clone(), seen: Vec::new() };
+    let mut all =
+        All { eyes: Vec::new(), lens: Vec::new(), spots: start.spots.clone(), seen: Vec::new() };
     (all.eyes, all.lens) = keys.iter().map(|k| between(*k)).unzip();
     if !free.turning {
         // Each frame on its own first, against the points known so far.
         let eyes = shared(keys.len(), |e| {
-            let list: Vec<(V, P, f64)> = (0..looks.all.len()).filter(|t| known[*t]).filter_map(|t| looks.at(t, keys[e]).map(|(p, s)| (all.spots[t], p, s))).collect();
+            let list: Vec<(V, P, f64)> = (0..looks.all.len())
+                .filter(|t| known[*t])
+                .filter_map(|t| looks.at(t, keys[e]).map(|(p, s)| (all.spots[t], p, s)))
+                .collect();
             all.stood(e, all.eyes[e], &list).map(|e| e.0)
         });
         all.eyes.iter_mut().zip(eyes).for_each(|(e, n)| *e = n.unwrap_or(*e));
@@ -911,11 +1090,23 @@ fn filled(looks: &Looks, set: &[usize], start: All, free: Free, order: &[usize])
         all.seen.clear();
         for t in (0..looks.all.len()).filter(|t| !left_out[*t]) {
             let from = all.seen.len();
-            all.seen.extend(keys.iter().enumerate().filter(|(e, _)| !bad.contains(&(t, *e))).filter_map(|(e, frame)| looks.at(t, *frame).map(|(at, sure)| Seen { eye: e, spot: t, at, sure })));
+            all.seen.extend(
+                keys.iter().enumerate().filter(|(e, _)| !bad.contains(&(t, *e))).filter_map(
+                    |(e, frame)| {
+                        looks.at(t, *frame).map(|(at, sure)| Seen { eye: e, spot: t, at, sure })
+                    },
+                ),
+            );
             let list: Vec<usize> = (from..all.seen.len()).collect();
             let ok = if free.turning {
-                if !known[t] && round == 0 && let Some(s) = list.first().map(|i| all.seen[*i]) {
-                    all.spots[t] = times(unit(turn(&over(&all.eyes[s.eye].r), all.lens[s.eye].way(s.at))), 10.0);
+                if !known[t]
+                    && round == 0
+                    && let Some(s) = list.first().map(|i| all.seen[*i])
+                {
+                    all.spots[t] = times(
+                        unit(turn(&over(&all.eyes[s.eye].r), all.lens[s.eye].way(s.at))),
+                        10.0,
+                    );
                 }
                 list.len() > 1
             } else {
@@ -964,8 +1155,19 @@ fn filled(looks: &Looks, set: &[usize], start: All, free: Free, order: &[usize])
             return Some((all.eyes[k - 1], all.lens[k - 1]));
         }
         let t = (frame - keys[k - 1]) as f64 / (keys[k] - keys[k - 1]) as f64;
-        let list: Vec<(V, P, f64)> = spots.iter().filter_map(|(t, x)| looks.at(*t, frame).map(|(p, s)| (*x, p, s))).collect();
-        let one = All { eyes: Vec::new(), lens: vec![Lens { f: all.lens[k - 1].f.powf(1.0 - t) * all.lens[k].f.powf(t), bend: all.lens[k].bend }], spots: Vec::new(), seen: Vec::new() };
+        let list: Vec<(V, P, f64)> = spots
+            .iter()
+            .filter_map(|(t, x)| looks.at(*t, frame).map(|(p, s)| (*x, p, s)))
+            .collect();
+        let one = All {
+            eyes: Vec::new(),
+            lens: vec![Lens {
+                f: all.lens[k - 1].f.powf(1.0 - t) * all.lens[k].f.powf(t),
+                bend: all.lens[k].bend,
+            }],
+            spots: Vec::new(),
+            seen: Vec::new(),
+        };
         Some((one.stood(0, Eye::between(&all.eyes[k - 1], &all.eyes[k], t), &list)?.0, one.lens[0]))
     });
     let mut off = vec![Vec::new(); n];
@@ -986,7 +1188,15 @@ fn filled(looks: &Looks, set: &[usize], start: All, free: Free, order: &[usize])
         eyes: frames.iter().map(|f| f.map(|f| f.0)).collect(),
         // The doubt was worked out for places 0.2 px off.
         unsure: doubt * (usual / 0.2).max(0.3),
-        spots: spots.iter().map(|(t, x)| Spot { track: order[*t], at: *x, off: middle(&mut own[*t]), angle: angle[*t] }).collect(),
+        spots: spots
+            .iter()
+            .map(|(t, x)| Spot {
+                track: order[*t],
+                at: *x,
+                off: middle(&mut own[*t]),
+                angle: angle[*t],
+            })
+            .collect(),
         others: (0..left_out.len()).filter(|t| left_out[*t]).map(|t| order[t]).collect(),
         off: off.iter_mut().map(|o| middle(o)).collect(),
         tried: [0.0; 2],
@@ -1013,15 +1223,28 @@ mod tests {
         let mut tracks = Vec::new();
         for k in 0..260 {
             let own = k % 13 == 0;
-            let x = [9.0 * (chance(&mut seed) - 0.5), if flat { 1.4 } else { 4.0 * (chance(&mut seed) - 0.5) }, 3.0 + 7.0 * chance(&mut seed)];
+            let x = [
+                9.0 * (chance(&mut seed) - 0.5),
+                if flat { 1.4 } else { 4.0 * (chance(&mut seed) - 0.5) },
+                3.0 + 7.0 * chance(&mut seed),
+            ];
             let mut run: Option<Track> = None;
             for i in 0..count {
                 let t = i as f64 / (count - 1) as f64;
                 let x = if own { plus(x, [1.5 * t, 0.0, 0.4 * (6.0 * t).sin()]) } else { x };
-                let at = Lens { f, bend: 0.0 }.put(eye(t).see(x)).map(|p| [p[0] + 639.5 + 0.2 * (chance(&mut seed) - 0.5), p[1] + 359.5 + 0.2 * (chance(&mut seed) - 0.5)]);
+                let at = Lens { f, bend: 0.0 }.put(eye(t).see(x)).map(|p| {
+                    [
+                        p[0] + 639.5 + 0.2 * (chance(&mut seed) - 0.5),
+                        p[1] + 359.5 + 0.2 * (chance(&mut seed) - 0.5),
+                    ]
+                });
                 match at.filter(|p| p[0] > 12.0 && p[1] > 12.0 && p[0] < 1267.0 && p[1] < 707.0) {
                     Some(p) => {
-                        let r = run.get_or_insert_with(|| Track { from: i, at: Vec::new(), off: Vec::new() });
+                        let r = run.get_or_insert_with(|| Track {
+                            from: i,
+                            at: Vec::new(),
+                            off: Vec::new(),
+                        });
                         r.at.push(p);
                         r.off.push(0.04);
                     }
@@ -1040,11 +1263,20 @@ mod tests {
         let truth: Vec<Eye> = (0..n).map(|i| eye(i as f64 / (n - 1) as f64)).collect();
         let own: Vec<Eye> = found.eyes.iter().map(|e| e.unwrap()).collect();
         let turn_to = both(&over(&truth[0].r), &own[0].r);
-        let (a, b): (Vec<V>, Vec<V>) = (truth.iter().map(|e| less(e.place(), truth[0].place())).collect(), own.iter().map(|e| turn(&turn_to, less(e.place(), own[0].place()))).collect());
-        let k = a.iter().zip(&b).map(|(a, b)| dot(*a, *b)).sum::<f64>() / b.iter().map(|b| dot(*b, *b)).sum::<f64>();
+        let (a, b): (Vec<V>, Vec<V>) = (
+            truth.iter().map(|e| less(e.place(), truth[0].place())).collect(),
+            own.iter().map(|e| turn(&turn_to, less(e.place(), own[0].place()))).collect(),
+        );
+        let k = a.iter().zip(&b).map(|(a, b)| dot(*a, *b)).sum::<f64>()
+            / b.iter().map(|b| dot(*b, *b)).sum::<f64>();
         let whole = a.iter().map(|a| long(*a)).fold(0.0, f64::max);
-        let off = a.iter().zip(&b).map(|(a, b)| long(less(*a, times(*b, k)))).fold(0.0, f64::max) / whole.max(1e-9);
-        let angle = truth.iter().zip(&own).map(|(t, o)| long(axis(&both(&both(&t.r, &turn_to), &over(&o.r)))).to_degrees()).fold(0.0, f64::max);
+        let off = a.iter().zip(&b).map(|(a, b)| long(less(*a, times(*b, k)))).fold(0.0, f64::max)
+            / whole.max(1e-9);
+        let angle = truth
+            .iter()
+            .zip(&own)
+            .map(|(t, o)| long(axis(&both(&both(&t.r, &turn_to), &over(&o.r)))).to_degrees())
+            .fold(0.0, f64::max);
         (off, angle)
     }
 
@@ -1063,12 +1295,17 @@ mod tests {
         assert!((found.lens[0].f / 1100.0 - 1.0).abs() < 0.01, "lens {}", found.lens[0].f);
         assert!(off < 0.01 && angle < 0.1, "off {off}, turned {angle}");
         // The points that move by themselves are told apart.
-        assert!(found.others.len() >= 8 && found.others.len() < 30, "{} others", found.others.len());
+        assert!(
+            found.others.len() >= 8 && found.others.len() < 30,
+            "{} others",
+            found.others.len()
+        );
     }
 
     #[test]
     fn a_camera_on_a_tripod_only_turns() {
-        let pan = |t: f64| Eye { r: turned([0.03 * (4.0 * t).sin(), 0.6 * t - 0.3, 0.0]), t: [0.0; 3] };
+        let pan =
+            |t: f64| Eye { r: turned([0.03 * (4.0 * t).sin(), 0.6 * t - 0.3, 0.0]), t: [0.0; 3] };
         let found = solved(&seen(&pan, 900.0, false), None, false).unwrap();
         assert_eq!(found.way, Way::Turning);
         assert!((found.lens[0].f / 900.0 - 1.0).abs() < 0.01, "lens {}", found.lens[0].f);
