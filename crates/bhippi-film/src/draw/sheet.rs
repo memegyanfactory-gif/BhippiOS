@@ -56,16 +56,21 @@ impl Sheet {
         &self.bgra[y * w..(y + 1) * w]
     }
 
-    /// All of another one of the same size on top of this one.
-    pub fn put(&mut self, top: &Sheet, much: f64, blend: Blend) {
+    /// Another one on top of this one, its corner at `at`.
+    pub fn put(&mut self, top: &Sheet, at: [i32; 2], much: f64, blend: Blend) {
         let much = strength(much);
-        if top.size != self.size || much == 0 {
+        let [w, h] = self.size.map(|n| n as i32);
+        let [tw, th] = top.size.map(|n| n as i32);
+        let (left, right) = (at[0].max(0), (at[0] + tw).min(w));
+        if much == 0 || right <= left {
             return;
         }
-        let w = self.size[0] as usize;
-        let cover = vec![much; w];
-        for (to, from) in self.bgra.chunks_exact_mut(w * 4).zip(top.bgra.chunks_exact(w * 4)) {
-            over(to, from, &cover, blend);
+        let (n, from) = ((right - left) as usize, (left - at[0]) as usize * 4);
+        let cover = vec![much; n];
+        for y in at[1].max(0)..(at[1] + th).min(h) {
+            let to = (y * w + left) as usize * 4;
+            let row = &top.row((y - at[1]) as usize)[from..from + n * 4];
+            over(&mut self.bgra[to..to + n * 4], row, &cover, blend);
         }
     }
 }
@@ -79,23 +84,45 @@ pub fn strength(much: f64) -> u16 {
 pub fn over(to: &mut [u8], from: &[u8], cover: &[u16], blend: Blend) {
     match blend {
         Blend::Normal => normal(to, from, cover),
-        // Light covers nothing: a flare in a comp has no dark box around it.
-        Blend::Add => mixed(to, from, cover, false, |s, d, _, _| s + d),
-        Blend::Screen => mixed(to, from, cover, false, |s, d, _, _| s + d - part(s * d)),
-        Blend::Multiply => {
-            mixed(to, from, cover, true, |s, d, a, b| part(s * d + s * (255 - b) + d * (255 - a)))
-        }
-        Blend::Overlay => mixed(to, from, cover, true, |s, d, a, b| {
-            let both = if 2 * d <= b { 2 * s * d } else { a * b - 2 * (a - s) * (b - d) };
-            part(both + s * (255 - b) + d * (255 - a))
-        }),
+        Blend::Add => add(to, from, cover),
+        Blend::Screen => screen(to, from, cover),
+        Blend::Multiply => multiply(to, from, cover),
+        Blend::Overlay => overlay(to, from, cover),
     }
 }
 
-/// A 255th of it, rounded.
+// Light covers nothing: a flare in a comp has no dark box around it.
+wide! {
+fn add(to: &mut [u8], from: &[u8], cover: &[u16]) {
+    mixed(to, from, cover, false, |s, d, _, _| s + d)
+}
+}
+
+wide! {
+fn screen(to: &mut [u8], from: &[u8], cover: &[u16]) {
+    mixed(to, from, cover, false, |s, d, _, _| s + d - part(s * d))
+}
+}
+
+wide! {
+fn multiply(to: &mut [u8], from: &[u8], cover: &[u16]) {
+    mixed(to, from, cover, true, |s, d, a, b| part(s * d + s * (255 - b) + d * (255 - a)))
+}
+}
+
+wide! {
+fn overlay(to: &mut [u8], from: &[u8], cover: &[u16]) {
+    mixed(to, from, cover, true, |s, d, a, b| {
+        let both = if 2 * d <= b { 2 * s * d } else { a * b - 2 * (a - s) * (b - d) };
+        part(both + s * (255 - b) + d * (255 - a))
+    })
+}
+}
+
+/// A 255th of it, rounded: exact for all that two bytes can be together.
 #[inline(always)]
 fn part(v: i32) -> i32 {
-    (v + 127) / 255
+    ((v + 128) * 257) >> 16
 }
 
 wide! {
@@ -122,17 +149,18 @@ fn mixed(
     covers: bool,
     with: impl Fn(i32, i32, i32, i32) -> i32,
 ) {
+    // Four bytes as one number: so eight pixels go at once.
     for ((d, s), k) in to.as_chunks_mut::<4>().0.iter_mut().zip(from.as_chunks::<4>().0).zip(cover)
     {
-        let k = i32::from(*k);
-        let s = s.map(|v| (i32::from(v) * k + 128) >> 8);
-        let (a, b) = (s[3], i32::from(d[3]));
-        for i in 0..3 {
-            d[i] = with(s[i], i32::from(d[i]), a, b).clamp(0, 255) as u8;
-        }
-        if covers {
-            d[3] = (a + b - part(a * b)) as u8;
-        }
+        let (s, p, k) = (u32::from_le_bytes(*s), u32::from_le_bytes(*d), i32::from(*k));
+        let top = |at: u32| ((s >> at & 255) as i32 * k + 128) >> 8;
+        let (a, b) = (top(24), (p >> 24) as i32);
+        let one = |at: u32| {
+            let new = with(top(at), (p >> at & 255) as i32, a, b);
+            (new.clamp(0, 255) as u32) << at
+        };
+        let all = if covers { (a + b - part(a * b)) as u32 } else { b as u32 };
+        *d = (one(0) | one(8) | one(16) | all << 24).to_le_bytes();
     }
 }
 

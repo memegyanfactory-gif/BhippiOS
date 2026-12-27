@@ -18,6 +18,13 @@ symphonia = { version = "0.6", default-features = false, features = ["ogg", "vor
 zune-core = "0.5"
 zune-jpeg = "0.5.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+# Words: the fonts of the PC, letters in every script, their outlines and
+# emojis. All of them are in the app through `resvg` and `swash` already.
+fontdb = "0.23"
+rustybuzz = "0.20"
+unicode-bidi = "0.3"
+zeno = "0.3"
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 # The speakers: both are in the tree through the engine's `kira`.
 cpal = "0.18"
 rtrb = "0.4"

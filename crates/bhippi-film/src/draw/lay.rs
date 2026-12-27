@@ -203,12 +203,23 @@ fn done(line: &mut [u8], sum: &[i32]) {
 }
 }
 
+/// Turned: every new pixel looks where it comes from.
 fn turned(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
+    let step = [0, 1]
+        .map(|i| (at.part[i + 2] - at.part[i]) * f64::from(from.size[i]) / (2.0 * at.half[i]));
+    if step[0].max(step[1]) > 1.25 {
+        // First to the size it will have, so that nothing is skipped.
+        let size = at.whole().map(|n| (n.round() as u32).max(1));
+        let mut small = Sheet::new(size, None);
+        let half = size.map(|n| f64::from(n) / 2.0);
+        let all = Place { mid: half, half, part: [0.0, 0.0, 1.0, 1.0], cut: [0.0; 4], turn: 0.0 };
+        straight(&mut small, from, &all, 1.0, Blend::Normal);
+        return turned(to, &small, at, much, blend);
+    }
     let new = to.size.map(|n| n as usize);
     let (s, c) = at.turn.sin_cos();
-    let edges = [at.edges(0), at.edges(1)];
     // Measured from the middle it turns around.
-    let edges = [0, 1].map(|i| edges[i].map(|e| e - at.mid[i]));
+    let edges = [0, 1].map(|i| at.edges(i).map(|e| e - at.mid[i]));
     let corners = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, k)| {
         let (x, y) = (edges[0][i], edges[1][k]);
         [at.mid[0] + x * c - y * s, at.mid[1] + x * s + y * c]
@@ -217,64 +228,99 @@ fn turned(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
         let all = corners.map(|p| p[side]);
         let low = all.iter().copied().fold(f64::MAX, f64::min) - 1.0;
         let high = all.iter().copied().fold(f64::MIN, f64::max) + 1.0;
-        let [low, high] = [low, high].map(|v| v.clamp(0.0, new[side] as f64) as usize);
-        (low, high)
+        [low, high].map(|v| v.clamp(0.0, new[side] as f64) as usize)
     };
-    let ((left, right), (top, bottom)) = (range(0), range(1));
-    let old = from.size.map(f64::from);
-    let step = [0, 1].map(|i| (at.part[i + 2] - at.part[i]) * old[i] / (2.0 * at.half[i]));
-    let from_mid = [0, 1].map(|i| (at.part[i] + at.part[i + 2]) / 2.0 * old[i] - 0.5);
-    // Smaller than it is: four places for each new pixel.
-    let apart = if step[0].max(step[1]) > 1.25 { 0.25 } else { 0.0 };
-    let mut line = vec![0u8; right.saturating_sub(left) * 4];
-    let mut cover = vec![0u16; right.saturating_sub(left)];
+    let ([left, right], [top, bottom]) = (range(0), range(1));
+    if right <= left {
+        return;
+    }
+    let mut line = vec![0u8; (right - left) * 4];
+    let mut cover = vec![0u16; right - left];
     for y in top..bottom {
         let dy = y as f64 + 0.5 - at.mid[1];
-        let mut any = false;
-        for (i, (p, k)) in line.as_chunks_mut::<4>().0.iter_mut().zip(&mut cover).enumerate() {
-            let dx = (left + i) as f64 + 0.5 - at.mid[0];
-            // Turned back, it lies straight.
-            let q = [dx * c + dy * s, dy * c - dx * s];
-            let inside =
-                |i: usize| ((q[i] - edges[i][0]).min(edges[i][1] - q[i]) + 0.5).clamp(0.0, 1.0);
-            *k = strength(inside(0) * inside(1) * much);
-            if *k == 0 {
-                continue;
+        // Turned back, the first pixel of this row lies here, and each next
+        // one a step of (c, −s) further.
+        let dx = left as f64 + 0.5 - at.mid[0];
+        let first = [dx * c + dy * s, dy * c - dx * s];
+        let way = [c, -s];
+        let span = |out: f64| {
+            // Where the row is inside of both pairs of edges.
+            let (mut a, mut b) = (0.0f64, (right - left) as f64);
+            for i in 0..2 {
+                let [low, high] = [edges[i][0] - out - first[i], edges[i][1] + out - first[i]];
+                if way[i].abs() < 1e-9 {
+                    if low > 0.0 || high < 0.0 {
+                        b = a;
+                    }
+                } else {
+                    let (p, q) = (low / way[i], high / way[i]);
+                    (a, b) = (a.max(p.min(q)), b.min(p.max(q)));
+                }
             }
-            any = true;
-            let at = |x: f64, y: f64| {
-                [from_mid[0] + (q[0] + x) * step[0], from_mid[1] + (q[1] + y) * step[1]]
-            };
-            *p = if apart == 0.0 {
-                near(from, at(0.0, 0.0)).map(|v| (v + 0.5) as u8)
+            let a = (a.ceil() as usize).min(right - left);
+            a..(b.floor().max(-1.0) as isize + 1).max(a as isize).min((right - left) as isize)
+                as usize
+        };
+        let some = span(0.5);
+        if some.is_empty() {
+            continue;
+        }
+        // Inside all of a pixel counts, at the edge a part of it.
+        let full = span(-0.5);
+        let inside = |x: usize, i: usize| {
+            let q = first[i] + way[i] * x as f64;
+            ((q - edges[i][0]).min(edges[i][1] - q) + 0.5).clamp(0.0, 1.0)
+        };
+        for x in some.clone() {
+            cover[x] = if full.contains(&x) {
+                strength(much)
             } else {
-                let four = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
-                    .map(|(x, y)| near(from, at(x * apart, y * apart)));
-                [0, 1, 2, 3].map(|i| (four.iter().map(|p| p[i]).sum::<f32>() / 4.0 + 0.5) as u8)
+                strength(inside(x, 0) * inside(x, 1) * much)
             };
         }
-        if any {
-            let row = (y * new[0] + left) * 4;
-            over(&mut to.bgra[row..row + line.len()], &line, &cover, blend);
-        }
+        let old = [0, 1].map(|i| {
+            let mid = (at.part[i] + at.part[i + 2]) / 2.0 * f64::from(from.size[i]) - 0.5;
+            let q = first[i] + way[i] * some.start as f64;
+            (mid + q * step[i], way[i] * step[i])
+        });
+        let line = &mut line[some.start * 4..some.end * 4];
+        pick(line, from, old);
+        let row = (y * new[0] + left + some.start) * 4;
+        over(&mut to.bgra[row..row + line.len()], line, &cover[some], blend);
     }
 }
 
-/// Between the four pixels around a place.
-#[inline(always)]
-fn near(from: &Sheet, at: [f64; 2]) -> [f32; 4] {
+/// Fills a row with what lies along a line through `from`: where it begins
+/// and how far each pixel is from the last, across and down.
+fn pick(line: &mut [u8], from: &Sheet, [(x, dx), (y, dy)]: [(f64, f64); 2]) {
+    // Counted in parts of a pixel, 65536 to one.
+    let fine = |v: f64| (v * 65536.0).round() as i64;
+    let (mut x, mut y, dx, dy) = (fine(x), fine(y), fine(dx), fine(dy));
     let [w, h] = from.size.map(|n| n as usize);
-    let (x, y) = (at[0].clamp(0.0, (w - 1) as f64), at[1].clamp(0.0, (h - 1) as f64));
-    let (l, t) = (x as usize, y as usize);
-    let (r, b) = ((l + 1).min(w - 1), (t + 1).min(h - 1));
-    let (fx, fy) = ((x - l as f64) as f32, (y - t as f64) as f32);
+    let (right, bottom) = (((w - 1) as i64) << 16, ((h - 1) as i64) << 16);
     let pixels = from.bgra.as_chunks::<4>().0;
-    let p = |x: usize, y: usize| pixels[y * w + x].map(f32::from);
-    let (a, b, c, d) = (p(l, t), p(r, t), p(l, b), p(r, b));
-    [0, 1, 2, 3].map(|i| {
-        let (up, down) = (a[i] + (b[i] - a[i]) * fx, c[i] + (d[i] - c[i]) * fx);
-        up + (down - up) * fy
-    })
+    let p = |i: usize| u32::from_le_bytes(pixels[i]);
+    for to in line.as_chunks_mut::<4>().0 {
+        let (cx, cy) = (x.clamp(0, right), y.clamp(0, bottom));
+        let (l, t) = ((cx >> 16) as usize, (cy >> 16) as usize);
+        let (fx, fy) = ((cx >> 8 & 255) as u32, (cy >> 8 & 255) as u32);
+        let r = usize::from(l + 1 < w);
+        let b = if t + 1 < h { w } else { 0 };
+        let i = t * w + l;
+        let up = halfway(p(i), p(i + r), fx);
+        let down = halfway(p(i + b), p(i + b + r), fx);
+        *to = halfway(up, down, fy).to_le_bytes();
+        x += dx;
+        y += dy;
+    }
+}
+
+/// Four bytes at once from one to the other, `t` up to 256.
+#[inline(always)]
+fn halfway(a: u32, b: u32, t: u32) -> u32 {
+    const TWO: u32 = 0x00ff_00ff;
+    let mix = |a: u32, b: u32| ((a * (256 - t) + b * t + 0x0080_0080) >> 8) & TWO;
+    mix(a & TWO, b & TWO) | mix(a >> 8 & TWO, b >> 8 & TWO) << 8
 }
 
 #[cfg(test)]

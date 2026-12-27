@@ -10,13 +10,14 @@ mod lay;
 mod sheet;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 use std::sync::Arc;
 
 use bhippi_video::doc::{Source, Video};
 use bhippi_video::seen::{Blend, Change, Layer, Seen, Shot, Show, Thing, Turn, Words};
 
-use self::colour::{Grade, Table};
+use self::colour::Grade;
 use self::lay::{Place, halved, lay};
 pub use self::sheet::Sheet;
 use self::sheet::{between, over};
@@ -30,7 +31,7 @@ pub trait Pictures {
     fn picture(&mut self, source: &Arc<Source>, at: f64, need: [f64; 2]) -> Option<Arc<Planes>>;
 }
 
-/// Kept from one moment to the next: stills and looks do not change.
+/// Kept from one moment to the next: stills do not change.
 const KEPT: usize = 6;
 
 struct Ink {
@@ -43,7 +44,7 @@ struct Ink {
 #[derive(Default)]
 pub struct Painter {
     inks: Vec<Ink>,
-    tables: Vec<(Grade, Arc<Table>)>,
+    texts: words::Texts,
     missing: usize,
 }
 
@@ -78,8 +79,8 @@ impl Painter {
             match t {
                 Thing::Shot(s) => self.shot(to, s, w),
                 Thing::Turn(t) => self.turn(to, t, w),
-                Thing::Words(t) => self.words(to, t),
-                Thing::Layer(l) => self.layer(to, l),
+                Thing::Words(t) => self.words(to, t, w.video.rate.per_second()),
+                Thing::Layer(l) => Self::layer(to, l),
             }
         }
     }
@@ -107,7 +108,7 @@ impl Painter {
                 let size = if full { to.size } else { halved(p.size, spot.whole()) };
                 let ink = self.ink(&p, size, &grade);
                 if full {
-                    to.put(&ink, s.opacity, s.blend);
+                    to.put(&ink, [0, 0], s.opacity, s.blend);
                 } else {
                     lay(to, &ink, &spot, s.opacity, s.blend);
                 }
@@ -121,7 +122,7 @@ impl Painter {
                 let mut inner = Sheet::new(comp_size(to.size, s.spot.scale), None);
                 self.all(&mut inner, seen, w);
                 if !grade.is_nothing() {
-                    self.table(&grade).on(&mut inner.bgra, inner.clear, 1.0);
+                    grade.on(&mut inner.bgra, inner.clear, 1.0);
                 }
                 lay(to, &inner, &spot, s.opacity, s.blend);
             }
@@ -140,44 +141,35 @@ impl Painter {
         }
         let mut sheet = Sheet::of(p, size);
         if !grade.is_nothing() {
-            self.table(grade).on(&mut sheet.bgra, sheet.clear, 1.0);
+            grade.on(&mut sheet.bgra, sheet.clear, 1.0);
         }
         let sheet = Arc::new(sheet);
         if self.inks.len() >= KEPT {
             self.inks.remove(0);
         }
-        self.inks.push(Ink { from: p.clone(), size, grade: grade.clone(), sheet: sheet.clone() });
+        self.inks.push(Ink { from: p.clone(), size, grade: *grade, sheet: sheet.clone() });
         sheet
     }
 
-    fn table(&mut self, grade: &Grade) -> Arc<Table> {
-        let table = match self.tables.iter().position(|(g, _)| g == grade) {
-            Some(i) => self.tables.remove(i).1,
-            None => Arc::new(Table::new(grade)),
-        };
-        if self.tables.len() >= KEPT {
-            self.tables.remove(0);
-        }
-        self.tables.push((grade.clone(), table.clone()));
-        table
-    }
-
-    fn layer(&mut self, to: &mut Sheet, l: &Layer) {
+    fn layer(to: &mut Sheet, l: &Layer) {
         let grade = Grade::of(&l.change);
         if grade.is_nothing() {
             return;
         }
-        let table = self.table(&grade);
         if l.blend == Blend::Normal {
-            table.on(&mut to.bgra, to.clear, l.opacity as f32);
+            grade.on(&mut to.bgra, to.clear, l.opacity);
         } else {
             let mut top = to.clone();
-            table.on(&mut top.bgra, top.clear, 1.0);
-            to.put(&top, l.opacity, l.blend);
+            grade.on(&mut top.bgra, top.clear, 1.0);
+            to.put(&top, [0, 0], l.opacity, l.blend);
         }
     }
 
-    fn words(&mut self, _: &mut Sheet, _: &Words) {}
+    fn words(&mut self, to: &mut Sheet, w: &Words, per_second: f64) {
+        if let Some(ink) = self.texts.ink(w, per_second, to.size) {
+            to.put(&ink.sheet, ink.at, w.opacity, w.blend);
+        }
+    }
 
     fn turn(&mut self, to: &mut Sheet, t: &Turn, w: &mut Work<'_>) {
         let [a, b] = [0, 1].map(|i| match &t.shots[i] {

@@ -113,10 +113,13 @@ opt-level = 2
 [profile.dev.package.bhippi-character]
 opt-level = 2
 
-# Goes over every point of every picture of a film, and over its sound.
+# Goes over every point of every picture of a film, and over its sound. In
+# one piece, as in the finished app: in many, small helpers are not melted
+# into the loops and everything takes ten times as long.
 [profile.dev.package.bhippi-film]
 opt-level = 2
 overflow-checks = false
+codegen-units = 1
 
 [profile.release]
 lto = "thin"
