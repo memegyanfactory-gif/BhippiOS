@@ -582,7 +582,8 @@ With a trained model, only after the owner's yes:
   (`guess::tests::it_sees_what_the_original_sees`, §5)
 - [x] A picture cut into layers from near to far, what lies behind filled in;
   laid on each other they are the picture again (the test of the haze; §5)
-- [x] A small camera move out of one still picture (the same test)
+- [x] A small camera move out of one still picture (the same test; a long one
+  in several calls, `depth::tests::a_long_move_goes_on_where_it_stopped`)
 - [ ] Depth measured from a camera that moves (from `camera_track`), in true
   proportions
 - [x] Heat map of where a film flickers, the worst places enlarged, with
@@ -803,6 +804,13 @@ Laid onto the picture's own edges the map is 3.4 % off within three pixels of a
 step (before 4.0 %). A room and a classroom cut into three layers and laid
 together again differ from the picture by 0.01 levels of 255 on average; 0.02 %
 of the pixels by more than three.
+
+A camera move of 48 pictures of 1664 × 928 takes 12 s, the look at the picture
+among it (49 s at first, the pictures the same to the last pixel): it begins to
+search where something is, and frames are packed in 27 ms instead of 607 at the
+same size. That packing serves every tool that writes a folder of frames. A
+longer move, or one in 4K, goes on with the next call
+(`depth::tests::a_long_move_goes_on_where_it_stopped`).
 
 The movement of every pixel between two frames (`flow`), which the film and the
 flicker map need, against OpenCV's DIS, half under / mean, in pixels:

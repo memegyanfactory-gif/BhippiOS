@@ -298,6 +298,18 @@ pub fn png(p: &Pic) -> Result<Vec<u8>, Problem> {
     bhippi_draw::sheet::png(p).map_err(|e| Problem::new("write_failed", e, ""))
 }
 
+/// One picture of many, as a film in a folder has them: packed in a twentieth
+/// of the time, to about the same size.
+pub fn frame(p: &Pic) -> Result<Vec<u8>, Problem> {
+    use image::ImageEncoder as _;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    let mut out = Vec::new();
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Adaptive)
+        .write_image(p.px.as_flattened(), p.w as u32, p.h as u32, image::ExtendedColorType::Rgba8)
+        .map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
+    Ok(out)
+}
+
 /// A picture as it is sent in an answer, and what kind of file that is. PNG,
 /// so that lines and letters stay sharp; a large one without holes as JPEG.
 pub fn sent(p: &Pic) -> Result<(Vec<u8>, &'static str), Problem> {

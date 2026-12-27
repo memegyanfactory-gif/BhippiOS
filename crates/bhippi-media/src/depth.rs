@@ -6,7 +6,10 @@ mod lens;
 mod near;
 mod reel;
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use bhippi_draw::Pic;
 use bhippi_draw::args::hex;
@@ -528,6 +531,37 @@ fn layers(
     Ok(())
 }
 
+/// A camera move that is being written, over several calls when it is long.
+struct Moving {
+    key: u64,
+    film: Film,
+    done: usize,
+}
+
+/// How long one call writes at a move.
+const WRITES: Duration = Duration::from_secs(25);
+static MOVING: Mutex<Vec<Moving>> = Mutex::new(Vec::new());
+
+impl Moving {
+    /// Writes frames until the time is up, at least one; says whether all are
+    /// written.
+    fn go_on(
+        &mut self,
+        count: usize,
+        until: Instant,
+        at: impl Fn(usize) -> Pic,
+    ) -> Result<bool, Problem> {
+        while self.done < count {
+            self.film.add(&at(self.done))?;
+            self.done += 1;
+            if Instant::now() > until {
+                break;
+            }
+        }
+        Ok(self.done == count)
+    }
+}
+
 fn moved(
     a: &Args,
     place: &Place,
@@ -569,11 +603,35 @@ fn moved(
         ready.seen([-part(go[0]) * p.w as f32, -part(go[1]) * p.w as f32, part(go[2]) * 2.0])
     };
     if let Some(out) = out {
-        let mut film = Film::silent(place, out, a.flag("replace"), [p.w, p.h], 24.0)?;
-        for i in 0..count {
-            film.add(&at(i))?;
+        let key = {
+            let mut h = DefaultHasher::new();
+            (&place.folder, out, go.map(f64::to_bits), count, still.to_bits()).hash(&mut h);
+            (p.w, &p.px).hash(&mut h);
+            map.v.iter().for_each(|v| v.to_bits().hash(&mut h));
+            h.finish()
+        };
+        let kept = {
+            let mut all = MOVING.lock().unwrap_or_else(|e| e.into_inner());
+            all.iter().position(|m| m.key == key).map(|i| all.remove(i))
+        };
+        let mut now = match kept {
+            Some(m) => m,
+            None => {
+                let film = Film::silent(place, out, a.flag("replace"), [p.w, p.h], 24.0)?;
+                Moving { key, film, done: 0 }
+            }
+        };
+        if now.go_on(count, Instant::now() + WRITES, at)? {
+            answer.fact("made", now.film.done()?);
+        } else {
+            answer.fact("so_far", format!("written {} of {count} frames", now.done));
+            answer.fact("go_on", "Not finished: call depth_map again with the same values.");
+            let mut all = MOVING.lock().unwrap_or_else(|e| e.into_inner());
+            all.push(now);
+            if all.len() > 2 {
+                all.remove(0);
+            }
         }
-        answer.fact("made", film.done()?);
     }
     let view = View::new([p.w, p.h], None, Some(480.0));
     let tiles: Vec<(String, Pic)> = [0, (count - 1) / 2, count - 1]
@@ -582,4 +640,27 @@ fn moved(
         .collect();
     answer.show(format!("The move{}", unsaved(out)), canvas::sheet(&tiles, 3));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_move_goes_on_where_it_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = Place::new(dir.path());
+        let film = Film::silent(&place, "move", false, [5, 4], 24.0).unwrap();
+        let mut m = Moving { key: 0, film, done: 0 };
+        let frame = |i: usize| Pic { w: 5, h: 4, px: vec![[10 * i as u8, 20, 30, 255]; 20] };
+        // No time is left: one frame a call.
+        for all in [false, false, true] {
+            assert_eq!(m.go_on(3, Instant::now(), frame).unwrap(), all);
+        }
+        assert_eq!(m.film.done().unwrap(), "move/ (3 pictures)");
+        for i in 0..3 {
+            let p = picture(&dir.path().join(format!("move/{:04}.png", i + 1))).unwrap();
+            assert_eq!(p.px, frame(i).px);
+        }
+    }
 }

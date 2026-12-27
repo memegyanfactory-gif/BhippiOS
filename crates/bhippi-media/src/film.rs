@@ -10,7 +10,7 @@ use bhippi_draw::Pic;
 use bhippi_draw::pic::{Blend, over};
 
 use crate::clip::{Frames, ONLY_VIDEO, Stopped, ffmpeg, is_video};
-use crate::files::{bring, png, store};
+use crate::files::{bring, frame, store};
 use crate::geo::{P, pieces};
 use crate::point::Pose;
 use crate::written::corners_to;
@@ -174,7 +174,7 @@ impl Film {
                     &[".png"],
                     self.replace,
                 )?;
-                store(&to, &png(p)?)?;
+                store(&to, &frame(p)?)?;
             }
             Way::Film { ffmpeg: Running(child), .. } => {
                 let bytes: Vec<u8> = p.px.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();

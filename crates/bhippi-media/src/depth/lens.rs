@@ -13,6 +13,8 @@ use crate::planes::{shared, spread};
 const ROWS: usize = 32;
 /// Places looked at for one blurred pixel at most.
 const LOOKS: usize = 220;
+/// The side of the tiles that say how near anything in them is at most.
+const TILE: usize = 8;
 
 /// A picture made pixel by pixel on a few threads.
 fn painted(w: usize, h: usize, of: impl Fn(usize, usize) -> [u8; 4] + Sync) -> Pic {
@@ -366,6 +368,8 @@ pub struct Still {
     front: Pic,
     back: Pic,
     near: [Field; 2],
+    /// Tile by tile the nearest there is, of both.
+    most: [Field; 2],
     focus: f32,
 }
 
@@ -377,7 +381,15 @@ impl Still {
         let small = stretched(&near, p.w.div_ceil(4), p.h.div_ceil(4));
         let limit = limits(&small, 2).first().copied().unwrap_or(0.5);
         let (back, far) = behind(p, &near, limit);
-        Self { front: p.clone(), back, near: [near, far], focus }
+        let near = [near, far];
+        let most = near.each_ref().map(|f| {
+            made(f.w.div_ceil(TILE), f.h.div_ceil(TILE), |x, y| {
+                let (x, y) = (x * TILE, y * TILE);
+                let row = |r: usize| &f.v[r * f.w + x..r * f.w + (x + TILE).min(f.w)];
+                (y..(y + TILE).min(f.h)).flat_map(row).copied().fold(0.0, f32::max)
+            })
+        });
+        Self { front: p.clone(), back, near, most, focus }
     }
 
     /// Seen from a camera moved by `go`: how far the nearest place moves
@@ -396,7 +408,17 @@ impl Still {
                 (y - middle[1] - go[1] * k) / zoom + middle[1],
             ]
         };
+        // How far a place can have come at most, a little more for safety.
+        let reach = [-self.focus - 0.05, 1.05 - self.focus].map(|k| {
+            let zoom = 1.0 + go[2] * k;
+            let own = go[0].abs().max(go[1].abs()) * k.abs() / zoom;
+            own + (1.0 / zoom - 1.0).abs() * middle[0].max(middle[1])
+        });
+        let tiles = ((reach[0].max(reach[1]) + 2.0) / TILE as f32).ceil() as usize;
+        let most = self.most.each_ref().map(|f| most_near(f, tiles, f32::max));
         painted(w, h, |x, y| {
+            // Nothing that is nearer than this can be seen here.
+            let most = most.each_ref().map(|f| f.v[y / TILE * f.w + x / TILE]);
             let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
             let near = |s: usize, d: f32| {
                 let [u, v] = from(x, y, d);
@@ -405,8 +427,9 @@ impl Still {
             };
             // From near to far until the surface is met.
             let met = |s: usize| {
-                let mut before = 1.0 + 1.0 / STEPS as f32;
-                for i in 0..=STEPS + 1 {
+                let first = ((1.0 - most[s]) * STEPS as f32).max(0.0) as usize;
+                let mut before = 1.0 - (first as f32 - 1.0) / STEPS as f32;
+                for i in first..=STEPS + 1 {
                     let d = 1.0 - i as f32 / STEPS as f32;
                     if near(s, d) >= d {
                         let (mut lo, mut hi) = (d, before);

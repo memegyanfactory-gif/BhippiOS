@@ -16,7 +16,7 @@ use crate::args::{Args, Kind, Tool, may, must};
 use crate::canvas::{self, View};
 use crate::clip::Frames;
 use crate::field::Field;
-use crate::files::{png, store};
+use crate::files::{frame, store};
 use crate::follow::{self, Key, Way, blended, enlarged};
 use crate::geo::{P, add, from_line};
 use crate::layer::{Drift, Sizes};
@@ -1346,7 +1346,7 @@ fn saved(
     });
     for (what, px) in [("mask", mask), ("cut", alone.collect::<Vec<_>>())] {
         let to = place.write(&format!("{out}/{what}/{f:04}.png"), &[".png"], a.flag("replace"))?;
-        store(&to, &png(&Pic { w, h, px })?)?;
+        store(&to, &frame(&Pic { w, h, px })?)?;
     }
     Ok(())
 }
