@@ -5,8 +5,7 @@
 //! gives up, its file goes into the next round with the next one, while the
 //! others go on.
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::hash::Hash;
+use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
@@ -28,6 +27,7 @@ use super::hear::{Part, stopped};
 use super::known::Known;
 use super::make::Work;
 use super::names;
+use super::once::Once;
 use super::order::shaped;
 use super::other;
 use super::pieces::{Key, Pieces, Sum};
@@ -134,24 +134,6 @@ pub struct Run<'a> {
 
 /// The pieces of a film, each with a number for all that is seen in it.
 type Cut = Arc<Vec<(Range<u32>, Key)>>;
-
-/// Everything is made once, by whoever needs it first; others wait for it.
-struct Once<K, T>(Mutex<HashMap<K, Arc<OnceLock<T>>>>);
-
-impl<K: Hash + Eq, T: Clone> Once<K, T> {
-    fn new() -> Self {
-        Self(Mutex::new(HashMap::new()))
-    }
-
-    fn all(&self) -> MutexGuard<'_, HashMap<K, Arc<OnceLock<T>>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn get(&self, key: K, make: impl FnOnce() -> T) -> T {
-        let one = self.all().entry(key).or_default().clone();
-        one.get_or_init(make).clone()
-    }
-}
 
 /// Who makes a file.
 #[derive(Debug, Clone, PartialEq)]
@@ -442,7 +424,9 @@ impl<'a> Run<'a> {
                 }
             };
             std::thread::scope(|s| {
-                (1..self.threads.min(all.len() / 8 + 1)).for_each(|_| drop(s.spawn(some)));
+                // Films that nobody opened before take a while. No more than
+                // four at a time: they can be large.
+                (1..self.threads.min(4).min(all.len())).for_each(|_| drop(s.spawn(some)));
                 some();
             });
             let keys = keys.into_iter().map(|k| k.into_inner().unwrap_or_else(|| Err(stopped())));

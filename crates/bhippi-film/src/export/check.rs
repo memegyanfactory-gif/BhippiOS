@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::BufReader;
+use std::panic::resume_unwind;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -22,6 +23,8 @@ const FIELDS: usize = 16;
 /// So far from what was drawn they may be on the whole. Packing changes a
 /// picture a little; another picture, or wrong colours, is further away.
 const FAR: f64 = 9.0;
+/// Two films of this many pixels can be open at a time.
+const SMALL: u32 = 4_096 * 2_304;
 /// GIFs have few colours.
 const FAR_GIF: f64 = 18.0;
 
@@ -136,24 +139,42 @@ pub fn film(path: &Path, w: &Wanted, lists: bool) -> Result<(), CommandError> {
     if (ticks::seconds(f.end) - long).abs() > one * 1.01 {
         return no(format!("{:.3} s instead of {long:.3} s", ticks::seconds(f.end)));
     }
-    for (n, want) in &w.some {
-        let at = ticks::begin((*n).into(), w.rate);
-        let Some((begun, picture)) = film.at(at)? else {
-            return no(format!("there is no picture {}", n + 1));
-        };
-        if (begun - at).abs() > ticks::from_seconds(one / 2.0) {
-            let (begun, at) = (ticks::seconds(begun), ticks::seconds(at));
-            return no(format!("picture {} begins at {begun:.3} s, not {at:.3} s", n + 1));
-        }
-        let size = picture.upright();
-        let small = picture.small(size);
-        let is = Fields::of_sheet(&Sheet { size: small.size, bgra: small.bgra, clear: false });
-        let far = is.far(want);
-        if far > FAR {
-            return no(format!("picture {} looks different ({far:.0})", n + 1));
-        }
+    let look = |film: &mut Film, some: &[(u32, Fields)]| {
+        some.iter().try_for_each(|(n, want)| picture(film, path, w.rate, *n, want))
+    };
+    // The last picture needs many that are packed before it. Somebody else
+    // looks at it in the meantime, but two large films are too much at once.
+    if w.size.iter().product::<u32>() > SMALL || w.some.len() < 2 {
+        return look(&mut film, &w.some);
     }
-    Ok(())
+    let (some, last) = w.some.split_at(w.some.len() - 1);
+    std::thread::scope(|s| {
+        let last = s.spawn(|| look(&mut Film::open(path)?, last));
+        look(&mut film, some)?;
+        last.join().unwrap_or_else(|e| resume_unwind(e))
+    })
+}
+
+/// Whether this picture of a film is there at its time and looks as it was
+/// drawn.
+fn picture(
+    film: &mut Film,
+    path: &Path,
+    rate: Rate,
+    n: u32,
+    want: &Fields,
+) -> Result<(), CommandError> {
+    let no = |what: String| Err(wrong(path, format!("picture {} {what}", n + 1)));
+    let at = ticks::begin(n.into(), rate);
+    let Some((begun, picture)) = film.at(at)? else { return no("is not there".into()) };
+    if (begun - at).abs() > ticks::from_seconds(0.5 / rate.per_second()) {
+        let (begun, at) = (ticks::seconds(begun), ticks::seconds(at));
+        return no(format!("begins at {begun:.3} s, not {at:.3} s"));
+    }
+    let small = picture.small(picture.upright());
+    let is = Fields::of_sheet(&Sheet { size: small.size, bgra: small.bgra, clear: false });
+    let far = is.far(want);
+    if far > FAR { no(format!("looks different ({far:.0})")) } else { Ok(()) }
 }
 
 /// Its sound is as long as it should be, to a thousandth of a second. So many

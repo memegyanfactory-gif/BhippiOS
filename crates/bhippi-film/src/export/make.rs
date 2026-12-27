@@ -2,6 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 
 use bhippi_geom::CommandError;
@@ -145,9 +146,10 @@ impl Run<'_> {
             Work::Packets => {
                 let far = |part| self.count.part(job.i, part);
                 let sound = self.packets(&Sound::of(job), &far)?.ok_or_else(|| silent(job))?;
-                let bytes = join(None, Some(&*sound), job.most(), &self.pieces, &job.path)?;
+                let file = join(None, Some(&*sound), job.most(), &self.pieces, &job.path)?;
+                file.safe(&job.path)?;
                 check::heard(&job.path, job.length, PACKET)?;
-                Made { bytes, ..Made::default() }
+                Made { bytes: file.bytes, ..Made::default() }
             }
         };
         self.finish(job, made)
@@ -160,17 +162,24 @@ impl Run<'_> {
             _ => None,
         })?;
         let sound = self.packets(&Sound::of(job), &|_| {})?;
-        let bytes = join(Some(&film), sound.as_deref(), job.most(), &self.pieces, &job.path)?;
+        let file = join(Some(&film), sound.as_deref(), job.most(), &self.pieces, &job.path)?;
         let wanted = wanted(job, film.some(BETWEEN), sound.is_some());
-        let right = check::lists(&job.path, &wanted);
-        if let Err(e) = right.and_then(|()| check::film(&job.path, &wanted, true)) {
+        // A disk takes its time: meanwhile it is looked at.
+        let (safe, right) = std::thread::scope(|s| {
+            let safe = s.spawn(|| file.safe(&job.path));
+            let right = check::lists(&job.path, &wanted);
+            let right = right.and_then(|()| check::film(&job.path, &wanted, true));
+            (safe.join().unwrap_or_else(|e| resume_unwind(e)), right)
+        });
+        safe?;
+        if let Err(e) = right {
             // Nobody knows which one is wrong. From this encoder there is
             // nothing better to come, unless they were old ones.
             film.forget(&self.pieces);
             return Err(if kept > 0 { Stop::Again } else { Stop::Refused(e.message) });
         }
         let kept = [kept, film.heads.len()].map(|n| n as u32);
-        Ok(Made { bytes, by: film.way.by, chip: film.way.chip, kept })
+        Ok(Made { bytes: file.bytes, by: film.way.by, chip: film.way.chip, kept })
     }
 
     fn gif(&self, job: &Job, palette: Palette, next: Next) -> Result<Made, Stop> {

@@ -1,17 +1,17 @@
 //! The files an export needs. Each is looked at once, by whoever needs it
-//! first; one that is missing or cannot be read is said with its name before
+//! first, and several at a time; one that is missing or cannot be read is said with its name before
 //! anything is made. And they have to stay the same until the end: a clip
 //! that is made anew in the middle must not be kept as the old one.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use bhippi_geom::CommandError;
 use bhippi_video::doc::Source;
 use bhippi_video::seen::Files;
 
+use super::once::Once;
 use super::pieces::{Key, Pieces};
 use super::reads::Reads;
 use crate::copy::{Cache, Entry};
@@ -37,7 +37,7 @@ pub struct Known {
     cache: Cache,
     pieces: Arc<Pieces>,
     pub reads: Arc<Reads>,
-    all: Mutex<HashMap<String, Result<Arc<One>, CommandError>>>,
+    all: Once<String, Result<Arc<One>, CommandError>>,
 }
 
 fn stamp(path: &Path) -> std::io::Result<Stamp> {
@@ -49,22 +49,16 @@ impl Known {
     /// `pieces`: what is found out is remembered there.
     pub fn new(base: &Path, cache: &Path, pieces: Arc<Pieces>, reads: Arc<Reads>) -> Self {
         let cache = Cache::new(cache, u64::MAX);
-        Self { base: base.into(), cache, pieces, reads, all: Mutex::default() }
-    }
-
-    fn all(&self) -> MutexGuard<'_, HashMap<String, Result<Arc<One>, CommandError>>> {
-        self.all.lock().unwrap_or_else(PoisonError::into_inner)
+        Self { base: base.into(), cache, pieces, reads, all: Once::new() }
     }
 
     pub fn one(&self, source: &Source) -> Result<Arc<One>, CommandError> {
         let name = source.origin.path();
-        let mut all = self.all();
-        if let Some(found) = all.get(name) {
+        // Asked for with every picture.
+        if let Some(found) = self.all.all().get(name).and_then(|one| one.get()) {
             return found.clone();
         }
-        let found = self.look(&self.base.join(name), source).map(Arc::new);
-        all.insert(name.into(), found.clone());
-        found
+        self.all.get(name.into(), || self.look(&self.base.join(name), source).map(Arc::new))
     }
 
     fn look(&self, path: &Path, source: &Source) -> Result<One, CommandError> {
@@ -112,7 +106,8 @@ impl Known {
 
     /// Whether every file is what it was. The first that is not is said.
     pub fn same(&self) -> Result<(), CommandError> {
-        for one in self.all().values().flatten() {
+        let all: Vec<_> = self.all.all().values().filter_map(|one| one.get().cloned()).collect();
+        for one in all.into_iter().flatten() {
             if stamp(&one.path).ok() != Some(one.stamp) {
                 let message =
                     format!("{} changed in the middle of the export.", name_of(&one.path));

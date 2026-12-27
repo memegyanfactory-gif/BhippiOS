@@ -176,15 +176,29 @@ impl Film {
     }
 }
 
-/// Puts pictures and sound into one file, and says how large it is. `most`:
-/// if it had more bytes than this, nothing is written.
+/// A file that is written, but not yet safe on the disk.
+pub struct Joined {
+    pub bytes: u64,
+    file: File,
+}
+
+impl Joined {
+    /// Only then it may get its name: what is written last is lost first when
+    /// the PC goes off.
+    pub fn safe(&self, to: &Path) -> Result<(), Stop> {
+        self.file.sync_all().map_err(|e| unwritten(to, &e).into())
+    }
+}
+
+/// Puts pictures and sound into one file. `most`: if it had more bytes than
+/// this, nothing is written.
 pub fn join(
     film: Option<&Film>,
     sound: Option<&Packets>,
     most: Option<u64>,
     all: &Pieces,
     to: &Path,
-) -> Result<u64, Stop> {
+) -> Result<Joined, Stop> {
     let ones = film.map(|f| f.table(all)).transpose()?;
     let pictures = film.zip(ones.as_ref()).map(|(f, (sets, ones))| Pictures {
         size: f.wish.size,
@@ -213,9 +227,7 @@ pub fn join(
         };
         parts[usize::from(run.sound)].copy(bytes, &mut file, to)?;
     }
-    // Only then it may get its name: what is written last is lost first.
-    file.sync_all().map_err(|e| unwritten(to, &e))?;
-    Ok(plan.bytes)
+    Ok(Joined { bytes: plan.bytes, file })
 }
 
 /// Reads pieces as if they were one.
