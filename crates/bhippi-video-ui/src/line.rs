@@ -659,6 +659,18 @@ impl Line {
         self.comp.as_ref()
     }
 
+    /// The note that is open.
+    pub fn note(&self) -> Option<&Id> {
+        self.note.as_ref()
+    }
+
+    pub fn open_note(&mut self, note: Option<Id>, cx: &mut Context<Self>) {
+        if self.note != note {
+            self.note = note;
+            cx.notify();
+        }
+    }
+
     pub fn tool(&self) -> Tool {
         self.tool
     }

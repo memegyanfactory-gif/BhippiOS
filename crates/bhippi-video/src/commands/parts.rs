@@ -1160,8 +1160,11 @@ pub fn marker_remove(w: &mut Work<'_>, a: &Args) -> Out {
         return Told::say(n, format!("Removed {n} markers"));
     }
     let id = w.marker(a, "marker", t.trim())?;
+    let name = w.place().markers.iter().find(|m| m.id == id).map(|m| m.name.clone());
+    let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| t.trim().to_string());
     w.place_mut().markers.retain(|m| m.id != id);
-    Told::say(1, format!("Removed the marker \"{}\"", t.trim()))
+    let text = format!("Removed the marker \"{name}\"");
+    Ok(Told { did: Some("Marker removed"), ..Told::named(name, text)? })
 }
 
 // ----- notes -----
@@ -1304,14 +1307,12 @@ pub fn note_done(w: &mut Work<'_>, a: &Args) -> Out {
 
 pub fn note_remove(w: &mut Work<'_>, a: &Args) -> Out {
     let which = notes(w, a)?;
+    let first = w.place().notes.iter().find(|n| which.contains(&n.id));
+    let say = first.map(|n| n.say.clone()).unwrap_or_default();
     w.place_mut().notes.retain(|n| !which.contains(&n.id));
-    let n = which.len();
-    Told::say(
-        n,
-        if n == 1 {
-            format!("Removed the note {}", which[0])
-        } else {
-            format!("Removed {n} notes")
-        },
-    )
+    let [one] = &which[..] else {
+        return Told::say(which.len(), format!("Removed {} notes", which.len()));
+    };
+    let told = Told::named(say, format!("Removed the note {one}"))?;
+    Ok(Told { did: Some("Note removed"), ..told })
 }

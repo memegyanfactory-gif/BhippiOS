@@ -408,7 +408,7 @@ impl Touch {
 
 impl Desk {
     /// The mouse in the picture, and how large that is.
-    fn in_picture(&self, at: Point<Pixels>) -> (Spot2, Spot2) {
+    pub(super) fn in_picture(&self, at: Point<Pixels>) -> (Spot2, Spot2) {
         let b = self.frame.get();
         let p = at - b.origin;
         ([p.x.into(), p.y.into()], [b.size.width.into(), b.size.height.into()])
@@ -417,7 +417,7 @@ impl Desk {
     /// Not while it plays, in full screen, or while another moment is looked
     /// at.
     fn can_touch(&self) -> bool {
-        let away = self.full || self.player.plays || self.player.peek.is_some();
+        let away = self.full || self.draws() || self.player.plays || self.player.peek.is_some();
         !away && self.morph.is_none() && self.player.trouble.is_none()
     }
 
@@ -558,7 +558,7 @@ impl Desk {
     }
 
     pub(super) fn touch_click(&mut self, _: &ClickEvent, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.touch.took) {
+        if !std::mem::take(&mut self.touch.took) && !self.draws() {
             self.keys = true;
             self.play(!self.player.plays, cx);
         }

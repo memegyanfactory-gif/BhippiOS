@@ -139,7 +139,7 @@ impl Desk {
         let all = laid([w, h], Shelf::ALL.len(), parts);
         let [left, wide] = all.stage;
         let inner = [all.beside[0], wide - all.beside[0] - all.beside[1]];
-        let stage = self.stage(h, inner, theme, window, cx);
+        let stage = self.stage([wide, h], inner, theme, window, cx);
         let stage = div()
             .absolute()
             .left(px(left))
@@ -178,7 +178,7 @@ impl Desk {
             .h(px(h))
             .children(under)
             .child(stage)
-            .child(self.rail(h, all.cols, theme, cx))
+            .child(self.rail(h, all.cols, theme, window, cx))
             .children(over)
     }
 
@@ -188,8 +188,19 @@ impl Desk {
         self.sides.seen([library, self.settings.read(cx).is_open()])
     }
 
-    /// The buttons that open the shelves.
-    fn rail(&self, h: f32, cols: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The buttons that open the shelves. While one draws they step back.
+    fn rail(
+        &mut self,
+        h: f32,
+        cols: usize,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (seen, draws) = (self.notes.others(motion(cx)), self.draws());
+        if self.notes.others_move() {
+            window.request_animation_frame();
+        }
         let open = self.library.read(cx).shelf().filter(|_| self.sides(cx)[0]);
         let one = |shelf: Shelf, cx: &mut Context<Self>| {
             let on = open == Some(shelf);
@@ -244,6 +255,8 @@ impl Desk {
                 spread_radius: px(0.),
             }])
             .children(rows)
+            .when(seen < 1., |d| d.opacity(seen))
+            .when(draws, |d| d.child(div().absolute().inset_0().occlude()))
             .into_any_element()
     }
 

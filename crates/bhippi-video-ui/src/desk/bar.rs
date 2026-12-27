@@ -7,8 +7,8 @@ use bhippi_ui::text_input::{TextInput, TextInputEvent};
 use bhippi_ui::theme::{RADIUS_SM, SPACE_XS, TEXT_META, Theme, mix};
 use bhippi_video::Rate;
 use gpui::{
-    BorderStyle, Bounds, Context, Div, Focusable as _, FontWeight, IntoElement, Rgba, Window,
-    canvas, div, fill, point, prelude::*, px, quad, rgb, size,
+    AnyElement, BorderStyle, Bounds, Context, Div, Focusable as _, FontWeight, IntoElement, Rgba,
+    Window, canvas, div, fill, point, prelude::*, px, quad, rgb, size,
 };
 
 use super::{BAR, Desk, DeskEvent};
@@ -23,7 +23,7 @@ const LEVELS: f32 = 34.;
 
 /// `02:12:05`: minutes, seconds and pictures; hours before them when the
 /// video is that long.
-fn time_text(rate: Rate, at: i64, end: i64) -> String {
+pub(super) fn time_text(rate: Rate, at: i64, end: i64) -> String {
     let code = rate.code(at);
     if rate.code(end).starts_with("00:") { code[3..].into() } else { code }
 }
@@ -65,7 +65,10 @@ impl Desk {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> AnyElement {
+        if self.draws() {
+            return self.draw_bar(wide, theme, window, cx);
+        }
         let empty = self.line.read(cx).end() == 0;
         let left =
             div().flex_1().min_w_0().flex().items_center().overflow_hidden().child(self.time(
@@ -146,6 +149,15 @@ impl Desk {
                         })),
                 )
             })
+            .when(wide >= 520., |d| {
+                d.child(
+                    dim(
+                        toggle("video-draw", Icon::Pencil, false, "Draw on the picture", "D"),
+                        empty,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.draw(true, cx))),
+                )
+            })
             .child(self.shape_button(wide >= 400., theme, cx))
             .when(!self.full, |d| {
                 d.child(
@@ -168,6 +180,7 @@ impl Desk {
             .child(left)
             .child(middle)
             .child(right)
+            .into_any_element()
     }
 
     // ------------------------------------------------------------- the time

@@ -381,7 +381,7 @@ impl Board<'_> {
                 }
             }
             for n in &self.scene.place.notes {
-                let x = at(self.scene.when(n) as f64);
+                let x = at(self.scene.place.when(n) as f64);
                 if !(-10.0..=wide + 10.0).contains(&x) {
                     continue;
                 }

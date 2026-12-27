@@ -167,10 +167,17 @@ impl Mark {
     pub fn shapes(&self, size: [f32; 2]) -> Vec<Shape> {
         let on = |p: &Spot| [p[0] as f32 * size[0], p[1] as f32 * size[1]];
         match &self.drawn {
-            Drawn::Pen(l) if l.len() < 3 => {
-                l.first().map(|p| Shape::Dot(on(p))).into_iter().collect()
+            Drawn::Pen(l) => {
+                let l: Vec<_> = l.iter().map(on).collect();
+                let Some(first) = l.first().copied() else { return Vec::new() };
+                let far = l.iter().map(|p| (p[0] - first[0]).hypot(p[1] - first[1]));
+                // A click, or hardly more. A straight stroke has two places too.
+                if far.fold(0.0, f32::max) < thick(size) {
+                    vec![Shape::Dot(first)]
+                } else {
+                    vec![Shape::Line(smooth(&l))]
+                }
             }
-            Drawn::Pen(l) => vec![Shape::Line(smooth(&l.iter().map(on).collect::<Vec<_>>()))],
             Drawn::Arrow(a, b) => {
                 let (a, b) = (on(a), on(b));
                 let long = (b[0] - a[0]).hypot(b[1] - a[1]);
@@ -387,6 +394,12 @@ mod tests {
         let dot = Mark::new(0, Drawn::Pen(vec![[0.123456, 0.5]])).tidy(1.0).unwrap();
         assert_eq!(dot.drawn, Drawn::Pen(vec![[0.1235, 0.5]]));
         assert_eq!(dot.shapes([1000.0, 1000.0]), [Shape::Dot([123.5, 500.0])]);
+        // A straight stroke needs only two places, and is still a line.
+        let line = Drawn::Pen((0..9).map(|i| [0.1 * f64::from(i), 0.5]).collect());
+        let line = Mark::new(0, line).tidy(1.0).unwrap();
+        assert_eq!(line.drawn, Drawn::Pen(vec![[0.0, 0.5], [0.8, 0.5]]));
+        let ends = vec![[0.0, 500.0], [800.0, 500.0]];
+        assert_eq!(line.shapes([1000.0, 1000.0]), [Shape::Line(ends)]);
     }
 
     #[test]

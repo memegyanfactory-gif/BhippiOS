@@ -18,6 +18,8 @@ serde.workspace = true
 serde_json.workspace = true
 # What a painted picture is made of (the version GPUI uses).
 image = { version = "0.25", default-features = false }
+# Drawn lines with round ends: GPUI paints its lines with it.
+lyon = "1.0"
 
 [target.'cfg(windows)'.dependencies]
 # How much is free on the disk the copies go to.

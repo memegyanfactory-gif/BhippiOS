@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use bhippi_video::{Clip, Id, Kind, Place, Track, Transition};
+use bhippi_video::{Clip, Id, Kind, Note, Place, Track, Transition};
 
 use super::lanes::Lanes;
 use super::rows::{KEYS, RULER, Rows};
@@ -203,9 +203,11 @@ impl<'a> Scene<'a> {
 
     fn in_ruler(&self, x: f64, y: f32) -> Under {
         let far = |at: i64| (self.span.x(at as f64) - x).abs();
-        let notes = self.place.notes.iter().filter(|n| !n.done);
-        let note = notes.map(|n| (far(self.when(n)), n)).filter(|(far, _)| *far < 8.0);
-        if let Some((_, n)) = note.min_by(|a, b| a.0.total_cmp(&b.0)) {
+        // Of two in one place it is the one that is not done.
+        let notes = self.place.notes.iter().map(|n| (far(self.place.when(n)), n));
+        let note = notes.filter(|(far, _)| *far < 8.0);
+        let first = |(far, n): &(f64, &std::sync::Arc<Note>)| far + if n.done { 2.0 } else { 0.0 };
+        if let Some((_, n)) = note.min_by(|a, b| first(a).total_cmp(&first(b))) {
             return Under::Note(n.id.clone());
         }
         let marks = self.place.markers.iter().filter(|_| y > RULER - 14.0);
@@ -214,12 +216,6 @@ impl<'a> Scene<'a> {
             Some((_, m)) => Under::Marker(m.id.clone()),
             None => Under::Ruler,
         }
-    }
-
-    /// When a note is meant to be seen.
-    pub fn when(&self, n: &bhippi_video::Note) -> i64 {
-        let clip = n.clip.as_ref().and_then(|c| self.place.clip(c));
-        clip.map_or(0, |c| c.at) + n.at
     }
 
     /// Where the rows of keyframes begin.

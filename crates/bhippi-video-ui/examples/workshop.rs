@@ -42,6 +42,9 @@ impl Workshop {
             cx.subscribe(&desk, |_, _, event: &DeskEvent, _| match event {
                 DeskEvent::Full(on) => println!("TOLD full {on}"),
                 DeskEvent::Ask(id) => println!("TOLD ask {id}"),
+                DeskEvent::Notes { ids, send } => {
+                    println!("TOLD notes {} send {send}", ids.join(" "));
+                }
                 DeskEvent::Wall => println!("TOLD wall"),
                 DeskEvent::Loud => println!("TOLD loud"),
                 DeskEvent::Kept => println!("TOLD kept"),

@@ -1305,6 +1305,7 @@ dependencies = [
  "chrono",
  "gpui",
  "image",
+ "lyon",
  "serde",
  "serde_json",
  "windows 0.62.2",

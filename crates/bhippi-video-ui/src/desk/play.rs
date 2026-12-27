@@ -304,7 +304,7 @@ impl Desk {
     pub(super) fn follow(&mut self, cx: &mut Context<Self>) -> bool {
         let (at, plays) = (self.player.now(self.rate(cx)), self.player.plays);
         self.line.update(cx, |line, cx| {
-            line.go(at.clamp(0.0, line.last_moment() as f64 + 0.999), plays, cx);
+            line.go(at.clamp(0.0, line.last_moment() as f64 + 0.99), plays, cx);
         });
         let at = self.at(cx);
         self.library.update(cx, |l, cx| l.moved(at, plays, cx));
@@ -346,6 +346,10 @@ impl Desk {
         if p.trouble.is_some() || p.plays == on {
             return;
         }
+        if on {
+            self.leaves_picture(None, cx);
+        }
+        let p = &mut self.player;
         let rate = self.cut.read(cx).video().rate;
         let line = self.line.read(cx);
         let at = p.now(rate);
@@ -381,6 +385,7 @@ impl Desk {
     /// To this picture. `drag`: more of these are coming.
     pub fn go_to(&mut self, at: i64, drag: bool, cx: &mut Context<Self>) {
         let at = at.clamp(0, self.line.read(cx).last_moment());
+        self.leaves_picture(Some(at), cx);
         self.cut_off = None;
         let rate = self.rate(cx);
         let p = &mut self.player;

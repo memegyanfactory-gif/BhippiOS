@@ -85,6 +85,8 @@ pub enum Icon {
     /// Dock a popped-out panel back into the window.
     Dock,
     Pencil,
+    /// An arrow that is drawn, up to the right.
+    InkArrow,
     More,
     Zap,
     Key,
@@ -457,7 +459,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 276] = [
+    pub const ALL: [Self; 277] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -526,6 +528,7 @@ impl Icon {
         Self::Tiles,
         Self::Dock,
         Self::Pencil,
+        Self::InkArrow,
         Self::More,
         Self::Zap,
         Self::Key,
@@ -878,6 +881,7 @@ impl Icon {
             Self::Tiles => "tiles",
             Self::Dock => "dock",
             Self::Pencil => "pencil",
+            Self::InkArrow => "ink-arrow",
             Self::More => "more",
             Self::Zap => "zap",
             Self::Key => "key",
@@ -1392,6 +1396,7 @@ impl Icon {
             Self::Pencil => {
                 r#"<path d="M16.9 3.6a2.1 2.1 0 0 1 3 3L8.5 18 4 19.5 5.5 15Z"/><path d="m14.5 6 3 3"/>"#
             }
+            Self::InkArrow => r#"<path d="M5 19 19 5"/><path d="M10 5h9v9"/>"#,
             Self::Zap => r#"<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>"#,
             Self::Key => {
                 r#"<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m16 7 3 3"/><path d="m18.5 4.5 2 2"/>"#

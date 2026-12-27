@@ -154,6 +154,8 @@ pub struct TextInput {
     compact: bool,
     /// Letters of another size: how high they and their lines are.
     letters: Option<[f32; 2]>,
+    /// Letters of another colour.
+    ink: Option<gpui::Rgba>,
     /// Marks misspelt words and fixes them as you type (see
     /// [`crate::spell`]), when the person's settings allow it.
     spell_check: bool,
@@ -198,6 +200,7 @@ impl TextInput {
             image_paste: false,
             compact: false,
             letters: None,
+            ink: None,
             spell_check: false,
             mistakes: Vec::new(),
             checked: String::new(),
@@ -214,6 +217,11 @@ impl TextInput {
     /// text of that size was.
     pub fn set_letters(&mut self, size: f32, line: f32) {
         self.letters = Some([size, line]);
+    }
+
+    /// Letters of this colour, for a field on a ground of its own.
+    pub fn set_ink(&mut self, ink: gpui::Rgba) {
+        self.ink = Some(ink);
     }
 
     /// Offers `completion` after the text (or nothing). See the field.
@@ -1262,7 +1270,7 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
-            .child(TextElement::new(cx.entity(), &theme, self.disabled))
+            .child(TextElement::new(cx.entity(), &theme, self.disabled, self.ink))
             .children(menu)
     }
 }

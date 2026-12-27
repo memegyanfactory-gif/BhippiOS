@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use super::Desk;
+use super::notes::EDGE;
 use crate::film_view::draw::{action, checks, fitted};
 use crate::library::Shelf;
 use crate::parts::lifted;
@@ -26,7 +27,7 @@ use crate::thing::Thing;
 
 /// Over and under the picture together.
 const OVER: f32 = 30.;
-const ROUND: f32 = 5.;
+pub(super) const ROUND: f32 = 5.;
 /// Another shape comes in so long, in seconds.
 const MORPHS: f32 = 0.36;
 
@@ -50,11 +51,11 @@ pub(super) fn covering(image: Size<DevicePixels>, frame: Size<Pixels>) -> Bounds
 }
 
 impl Desk {
-    /// The picture on a ground of this height. `inner`: from where on it may
-    /// be from the left, and how wide.
+    /// The picture on a ground of this size. `inner`: from where on it may be
+    /// from the left, and how wide.
     pub(super) fn stage(
         &mut self,
-        h: f32,
+        [wide, h]: [f32; 2],
         inner: [f32; 2],
         theme: &Theme,
         window: &mut Window,
@@ -99,8 +100,12 @@ impl Desk {
         let over = if self.full { 0. } else { OVER };
         let [fw, fh] = self.frame_now([inner[1], h - over], window, cx);
         let [left, top] = [inner[0] + (inner[1] - fw) / 2., (h - fh) / 2.];
-        let wide = inner[0] + inner[1] + inner[0].min(24.);
-        let touch = open.then(|| self.touch_layer([left, top, fw, fh], [wide, h], cx));
+        let place = [left, top, fw, fh];
+        let touch = open.then(|| self.touch_layer(place, [wide, h], cx));
+        // A card does not stand on the buttons at the left.
+        let from = (inner[0] - 10.).max(EDGE);
+        let room = [from, EDGE, wide - EDGE, h - EDGE];
+        let notes = open.then(|| self.notes_layer(place, room, theme, window, cx));
         let falls = self.falling(None, window);
         let frame = open.then(|| {
             div()
@@ -160,6 +165,7 @@ impl Desk {
             .when_some(self.touch.cursor(), |d, cursor| d.cursor(cursor))
             .children(frame)
             .children(touch.into_iter().flatten())
+            .children(notes.into_iter().flatten())
             .children(tag)
             .children(trouble)
             .children(self.pill(theme))
@@ -285,7 +291,7 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let stage = self.stage(room[1], [0., room[0]], theme, window, cx);
+        let stage = self.stage(room, [0., room[0]], theme, window, cx);
         let bar = (!self.rests).then(|| {
             let wide = (room[0] - SPACE_XL * 2.).min(1_120.);
             let card = div()

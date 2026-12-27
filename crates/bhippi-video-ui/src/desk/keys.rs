@@ -11,6 +11,8 @@ impl Desk {
         let (key, with) = (e.keystroke.key.as_str(), e.keystroke.modifiers);
         let done = if key == "escape" {
             self.back_out(window, cx)
+        } else if let Some(done) = self.draw_key(e, window, cx) {
+            done
         } else if !self.focus.is_focused(window) {
             // Somebody types.
             false
@@ -34,12 +36,15 @@ impl Desk {
             cx.notify();
             return true;
         }
+        if self.drop_mark(cx) {
+            return true;
+        }
         let picture = self.touch_give_up(cx);
         if picture || self.give_up_naming(cx) || self.close_tab_menu(cx) || self.close(cx) {
             return true;
         }
         let held = self.line.update(cx, |line, cx| line.close_menu(cx) || line.give_up(cx));
-        if held {
+        if held || self.leave_notes(cx) {
             return true;
         }
         let left = self.settings.update(cx, |s, cx| s.give_up(window, cx))
@@ -128,6 +133,7 @@ impl Desk {
                 let on = !self.line.read(cx).snaps();
                 self.snap(on, cx);
             }
+            "d" => self.draw(true, cx),
             "h" => self.switch_low(cx),
             "enter" => self.ask_settings(cx),
             "u" => {
@@ -160,6 +166,6 @@ impl Desk {
 
 /// Keys that do something here, once.
 fn is_ours(key: &str) -> bool {
-    let one = key.len() == 1 && "jklsqwvcbyiomnhurzf?/".contains(key);
+    let one = key.len() == 1 && "jklsqwvcbyiomndhurzf?/".contains(key);
     one || matches!(key, "space" | "delete" | "backspace" | "enter" | "f2")
 }

@@ -254,6 +254,7 @@ impl Desk {
             return;
         }
         self.play(false, cx);
+        self.leaves_picture(None, cx);
         let video = self.cut.read(cx).video().clone();
         let by = |id: &Id| Some(self.tab(id)?.from.as_ref()?.1.clone());
         let same = same_moment(&video, here.as_ref(), self.at(cx), to.as_ref(), by);

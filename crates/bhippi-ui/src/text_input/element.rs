@@ -218,10 +218,16 @@ pub(super) struct TextElement {
 }
 
 impl TextElement {
-    pub fn new(input: Entity<TextInput>, theme: &Theme, disabled: bool) -> Self {
+    pub fn new(
+        input: Entity<TextInput>,
+        theme: &Theme,
+        disabled: bool,
+        ink: Option<gpui::Rgba>,
+    ) -> Self {
+        let ink = ink.unwrap_or(theme.text);
         Self {
             input,
-            text_color: if disabled { theme.text_faint.into() } else { theme.text.into() },
+            text_color: if disabled { theme.text_faint.into() } else { ink.into() },
             placeholder_color: theme.text_faint.into(),
             ghost_color: theme.text_muted.into(),
             selection_color: theme.selection.into(),

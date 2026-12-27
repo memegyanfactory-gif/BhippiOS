@@ -5,6 +5,7 @@
 //! - [`picture`]: the picture with what lies over it;
 //! - [`touch`]: moving and sizing things right in it;
 //! - [`fall`]: what is deleted falls to dust in it;
+//! - [`notes`]: drawing on it, and saying what should change;
 //! - [`bar`], [`tools`], [`head`]: the buttons;
 //! - [`sides`]: what is open beside the picture;
 //! - [`shapes`]: how wide and high the video is;
@@ -19,6 +20,7 @@ mod fall;
 mod head;
 mod keys;
 mod low;
+mod notes;
 mod past;
 mod picture;
 mod play;
@@ -82,6 +84,9 @@ pub enum DeskEvent {
     Full(bool),
     /// Put this clip into the chat.
     Ask(Id),
+    /// Put these notes, with their drawings, into the message box. `send`:
+    /// they go to the agent at once.
+    Notes { ids: Vec<Id>, send: bool },
     /// All videos of the project.
     Wall,
     /// Louder or quieter from now on.
@@ -121,6 +126,7 @@ pub struct Desk {
     morph: Option<([f32; 2], Instant)>,
     guides: bool,
     touch: Touch,
+    notes: notes::Notes,
     /// What was deleted a moment ago, while it falls apart.
     falls: fall::Falls,
     /// The video became too short for where the needle stood: there, and
@@ -217,6 +223,7 @@ impl Desk {
             morph: None,
             guides: false,
             touch: Touch::default(),
+            notes: Default::default(),
             low: Low::default(),
             tabs: Tabs::default(),
             switched: None,
@@ -261,8 +268,11 @@ impl Desk {
         self.full
     }
 
-    /// The pane is put away: what is being typed is put into the video.
+    /// The pane is put away: what is being typed or drawn is put into the
+    /// video.
     pub fn put_away(&mut self, cx: &mut Context<Self>) {
+        self.leave_drawing(cx);
+        self.keys = false;
         self.library.update(cx, |l, cx| l.written(cx));
         self.settings.update(cx, |s, cx| s.let_go(cx));
     }
@@ -284,6 +294,7 @@ impl Desk {
             "line" => Some(self.line.read(cx).is_whole(cx)),
             "shelf" => Some(self.library.read(cx).is_whole(cx) && !self.sides.move_now()),
             "settings" => Some(self.settings.read(cx).is_whole(cx) && !self.sides.move_now()),
+            "draws" => Some(self.draws()),
             "plays" => Some(self.player.plays),
             "stands" => Some(!self.player.plays),
             _ => None,
@@ -298,13 +309,15 @@ impl Desk {
         let history = self.cut.read(cx).history();
         let step = history.and_then(|h| h.path().next()).map_or("", |s| &s.label);
         format!(
-            "at {} of {} in {comp}, plays {}, speed {}, {clips} clips, {} chosen, late {}, last \"{step}\"",
+            "at {} of {} in {comp}, plays {}, speed {}, {clips} clips, {} chosen, {} notes, late {}, draws {}, last \"{step}\"",
             line.needle(),
             line.end(),
             self.player.plays,
             self.speed(),
             line.picked().clips.len(),
+            line.place().notes.len(),
             self.player.late,
+            self.notes.state(),
         )
     }
 
@@ -319,6 +332,9 @@ impl Desk {
                 self.deleted(gone, cx);
                 self.is_it_late(cx);
                 self.keep_tabs(cx);
+                if self.line.read(cx).place().is_empty() {
+                    self.leave_drawing(cx);
+                }
                 // It may be shorter now.
                 let (at, last) = (self.at(cx), self.line.read(cx).last_moment());
                 if at > last {
@@ -368,7 +384,11 @@ impl Desk {
             LineEvent::Say(text) => self.say(text.clone(), cx),
             LineEvent::Touched => self.keys = true,
             LineEvent::Settings => self.ask_settings(cx),
-            LineEvent::Picked | LineEvent::Note(_) => {}
+            LineEvent::Note(id) if self.line.read(cx).note() == Some(id) => {
+                self.close_note(cx);
+            }
+            LineEvent::Note(id) => self.open_note(id, cx),
+            LineEvent::Picked => {}
         }
         cx.notify();
     }
@@ -706,8 +726,12 @@ impl Render for Desk {
         for image in self.player.old.drain(..) {
             cx.drop_image(image, Some(window));
         }
-        if std::mem::take(&mut self.keys) {
+        let field = self.notes.takes_keys();
+        if std::mem::take(&mut self.keys) && field.is_none() {
             window.focus(&self.focus);
+        }
+        if let Some(field) = field {
+            window.focus(&field.focus_handle(cx));
         }
         if self.open != Some(Open::Past) {
             self.past = None;

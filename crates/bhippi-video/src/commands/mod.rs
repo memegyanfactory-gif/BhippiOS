@@ -1015,7 +1015,6 @@ fn label(
         .map_or(first.command, |c| c.spec.did);
     let did = own.unwrap_or(did);
     let (which, v) = if first.clips.is_empty() { (&first.gone, before) } else { (&first.clips, v) };
-    let short = |name: &str| name.trim().chars().take(28).collect::<String>();
     let mut out = match (&which[..], name) {
         (_, Some(name)) if !name.trim().is_empty() => format!("{did}: {}", short(name)),
         ([], _) => did.to_string(),
@@ -1031,6 +1030,18 @@ fn label(
         n => out.push_str(&format!(" and {} more", n - 1)),
     }
     out
+}
+
+/// The first words of a name, for a list of steps.
+fn short(name: &str) -> String {
+    const MOST: usize = 28;
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((at, next)) = name.char_indices().nth(MOST) else { return name };
+    let cut = &name[..at];
+    // Not in the middle of a word, unless there is only one.
+    let word = cut.rfind(' ').filter(|i| next != ' ' && *i > at / 2);
+    let cut = word.map_or(cut, |i| &cut[..i]);
+    format!("{}\u{2026}", cut.trim_end_matches([' ', ',', '.', ';', ':', '-']))
 }
 
 // ----- what all commands share -----

@@ -14,7 +14,7 @@ use crate::words;
 const ROW: f32 = 40.;
 
 /// All keys, in the order they are read in two columns.
-const KEYS: [(&str, &str); 30] = [
+const KEYS: [(&str, &str); 32] = [
     ("Play, stop", "Space"),
     ("Back, stop, forward", "J K L"),
     ("One frame", "\u{2190} \u{2192}"),
@@ -31,6 +31,8 @@ const KEYS: [(&str, &str); 30] = [
     ("Copy, paste", "Ctrl+C V"),
     ("Choose everything", "Ctrl+A"),
     ("Range start, end", "I O"),
+    ("Settings", "Enter"),
+    ("Draw on the picture", "D"),
     ("Marker", "M"),
     ("Snapping", "N"),
     ("Hide the timeline", "H"),

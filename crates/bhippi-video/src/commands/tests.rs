@@ -953,7 +953,9 @@ fn markers_and_notes() {
     assert_eq!(d.label, "Note open again: Brighter here");
     let n = &d.video.main.notes[0];
     assert_eq!((n.done, &*n.answer), (false, ""));
-    let w = go(&w, "note_remove done").video;
+    let d = go(&w, "note_remove done");
+    assert_eq!(d.label, "Note removed: Brighter here");
+    let w = d.video;
     assert_eq!(w.main.notes.len(), 1);
     // It goes with its clip.
     let w = go(&go(&v, "note_add x clip=canoe").video, "clip_remove canoe").video;
@@ -964,8 +966,25 @@ fn markers_and_notes() {
     )
     .video;
     assert_eq!(w.main.markers.len(), 1);
-    assert_eq!(go(&v, "marker_add at=1s name=Drop").label, "Marker: Drop");
+    let d = go(&v, "marker_add at=1s name=Drop");
+    assert_eq!(d.label, "Marker: Drop");
+    assert_eq!(go(&d.video, "marker_remove Drop").label, "Marker removed: Drop");
     assert_eq!((w.main.markers[0].at, w.main.markers[0].name.as_str()), (120, "First"));
+}
+
+#[test]
+fn a_step_is_named_with_whole_words() {
+    let v = film();
+    let label = |say: &str| go(&v, &format!("note_add \"{say}\" at=5s")).label;
+    let long = "Bring the canoe closer and make the water calmer";
+    assert_eq!(label(long), "Note: Bring the canoe closer and\u{2026}");
+    // One end of a word is as good as another when there is only one.
+    assert_eq!(label(&"o".repeat(40)), format!("Note: {}\u{2026}", "o".repeat(28)));
+    assert_eq!(
+        label("Bring the canoe,  closer, now it is"),
+        "Note: Bring the canoe, closer, now\u{2026}"
+    );
+    assert_eq!(label("exactly twenty-eight letters"), "Note: exactly twenty-eight letters");
 }
 
 #[test]
