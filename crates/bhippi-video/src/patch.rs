@@ -3,6 +3,7 @@
 //! kept, so shifting two thousand clips stays small too.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::json::{Json, Node, quote};
 
@@ -178,6 +179,17 @@ impl Patch {
         self.0.is_empty()
     }
 
+    /// Where it changes something: the lines that go, and those that stand
+    /// there instead, each counted in its own text.
+    pub fn parts(&self) -> impl Iterator<Item = [Range<usize>; 2]> + '_ {
+        let (mut old, mut new) = (0, 0);
+        self.0.iter().map(move |h| {
+            let (a, b) = (old + h.skip, new + h.skip);
+            (old, new) = (a + h.out, b + h.lines.len());
+            [a..old, b..new]
+        })
+    }
+
     /// About how many bytes it takes.
     pub(crate) fn size(&self) -> usize {
         let line = |l: &Line| match l {
@@ -244,6 +256,16 @@ impl Patch {
 mod tests {
     use super::*;
     use crate::json;
+
+    #[test]
+    fn it_says_which_lines_are_others() {
+        let old = "a\nb\nc\nd\ne\nf";
+        let parts = |new: &str| Patch::between(old, new).parts().collect::<Vec<_>>();
+        assert!(parts(old).is_empty());
+        assert_eq!(parts("a\nB\nc\nd\ne\nf"), [[1..2, 1..2]]);
+        assert_eq!(parts("a\nc\nd\nx\ny\ne\nf"), [[1..2, 1..1], [4..4, 3..5]]);
+        assert_eq!(parts("z\na\nb\nc\nd\ne"), [[0..0, 0..1], [5..6, 6..6]]);
+    }
 
     fn there(old: &str, new: &str) -> Patch {
         let p = Patch::between(old, new);

@@ -605,46 +605,67 @@ impl History {
 
     // ----- the file, changed by somebody else -----
 
-    /// The file was changed as text. `base` is the step it was saved at. What
-    /// was changed there is done to the video as it is now. None: nothing is
-    /// different.
-    pub fn outside(&mut self, base: StepId, mut mine: Video, time: i64) -> Res<Option<Moved>> {
+    /// The file was changed as text. `base` is the step it was saved at.
+    pub fn outside(&mut self, base: StepId, mine: Video, time: i64) -> Res<Option<Moved>> {
+        let from = match base == self.head {
+            true => Arc::clone(&self.now),
+            false => self.at(base).ok_or_else(|| gone(base))?,
+        };
+        let moved = self.typed(&Who::text(), (base, &from), mine, None, time);
+        self.open = false;
+        moved
+    }
+
+    /// The video as somebody wrote it. `base` is what they began with, the
+    /// step and the video: what they changed there is done to the video as it
+    /// is now. `join` as in [`History::run`]. None: nothing is different.
+    pub fn typed(
+        &mut self,
+        who: &Who,
+        (base, from): (StepId, &Arc<Video>),
+        mut mine: Video,
+        join: Option<&str>,
+        time: i64,
+    ) -> Res<Option<Moved>> {
         let was = Arc::clone(&self.now);
-        let later = self.since(base, was.rate);
-        let v = if base == self.head {
-            merge::share(&mut mine, &was);
+        merge::share(&mut mine, from);
+        let v = if Arc::ptr_eq(from, &was) {
             mine.next = mine.next.max(self.next);
             mine
         } else {
-            let base = self.at(base).ok_or_else(|| gone(base))?;
-            merge::share(&mut mine, &base);
-            let mine = merge::apart(&base, mine, &was, self.next);
+            let later = self.since(base, was.rate);
+            let mine = merge::apart(from, mine, &was, self.next);
             let ours = Time { shifts: &[], counted: mine.rate };
-            merge::merge(&base, &mine, &was, ours, Time { shifts: &later, counted: was.rate })
+            merge::merge(from, &mine, &was, ours, Time { shifts: &later, counted: was.rate })
         };
         let v = sound(v)?;
         if v.same(&was) {
             return Ok(None);
         }
         let clips = merge::different(&was, &v);
-        let label = match clips.len() {
-            0 => "Changed as text".to_string(),
-            1 => "Changed as text: 1 clip".to_string(),
-            n => format!("Changed as text: {n} clips"),
-        };
         let new = New {
-            who: Who::text(),
+            who: who.clone(),
             video: Arc::new(v),
-            label: label.clone(),
+            label: String::new(),
             commands: String::new(),
             clips: clips.iter().take(500).cloned().collect(),
             undoes: Vec::new(),
             quiet: false,
             shifts: Vec::new(),
-            join: None,
+            join: join.map(str::to_string),
         };
         let id = self.push(new, time);
-        self.open = false;
+        self.again.remove(&who.key);
+        let mut label = String::from("Changed as text");
+        if let Some(step) = self.steps.get_mut(&id) {
+            // Of all that is in this step by now.
+            match step.clips.len().max(clips.len()) {
+                0 => {}
+                1 => label.push_str(": 1 clip"),
+                n => label.push_str(&format!(": {n} clips")),
+            }
+            step.label.clone_from(&label);
+        }
         Ok(Some(Moved { label, steps: vec![id], clips }))
     }
 }
@@ -1023,6 +1044,53 @@ mod tests {
         assert_eq!(v.clip("hers").unwrap().1.text(), Some("THEIRS"));
         assert!(v.main.clips().any(|(_, c)| c.text() == Some("OTHER") && c.at == 300));
         assert!(v.clip("lake").unwrap().1.num(crate::table::Prop::Scale).is_some());
+    }
+
+    #[test]
+    fn what_is_typed_is_a_step_of_the_one_who_typed() {
+        let (you, venus) = (Who::you(), venus());
+        let mut h = of(&film());
+        go(&mut h, &venus, "title_add \"HERS\" id=hers at=8s length=1s");
+        let read = |t: &str| file::read(t).unwrap().video;
+        let mut base = (h.head(), Arc::clone(h.video()));
+        let text = file::write(h.video());
+        let steps = h.steps().count();
+        // One run of typing is one step, whatever is read on the way.
+        let mut now = 50_000;
+        let mut write = |h: &mut History, base: &mut (StepId, Arc<Video>), text: &str| {
+            now += 700;
+            let m = h.typed(&you, (base.0, &base.1), read(text), Some("text"), now).unwrap();
+            *base = (h.head(), Arc::clone(h.video()));
+            m.map(|m| m.label)
+        };
+        assert_eq!(write(&mut h, &mut base, &text), None);
+        for word in ["O", "OU", "OUR", "OURS"] {
+            let text = text.replace("\"HERS\"", &format!("\"{word}\""));
+            let label = write(&mut h, &mut base, &text);
+            assert_eq!(label.as_deref(), Some("Changed as text: 1 clip"));
+        }
+        assert_eq!(h.steps().count(), steps + 1);
+        let more = text.replace("\"HERS\"", "\"OURS\"").replace("\"at\": 240", "\"at\": 250");
+        let more = more.replacen("\"length\": ", "\"opacity\": 0.5, \"length\": ", 1);
+        assert_eq!(write(&mut h, &mut base, &more).as_deref(), Some("Changed as text: 2 clips"));
+        assert_eq!(h.steps().count(), steps + 1);
+        assert_eq!(undo(&mut h, &you).unwrap().label, "\"Changed as text: 2 clips\"");
+        assert_eq!(h.video().clip("hers").unwrap().1.text(), Some("HERS"));
+        assert_eq!(redo(&mut h, &you).unwrap().label, "\"Changed as text: 2 clips\"");
+
+        // Somebody else goes on while it is typed: both stay.
+        let (base, text) = ((h.head(), Arc::clone(h.video())), file::write(h.video()));
+        go(&mut h, &venus, "clip_set lake scale=2");
+        let text = text.replace("\"OURS\"", "\"MINE\"");
+        h.typed(&you, (base.0, &base.1), read(&text), Some("text"), 1 << 40).unwrap().unwrap();
+        assert_eq!(h.video().clip("hers").unwrap().1.text(), Some("MINE"));
+        assert!(h.video().clip("lake").unwrap().1.num(crate::table::Prop::Scale).is_some());
+        // What came next by hand can not be done again after typing.
+        undo(&mut h, &you);
+        let base = (h.head(), Arc::clone(h.video()));
+        let text = file::write(h.video()).replace("\"OURS\"", "\"LAST\"");
+        h.typed(&you, (base.0, &base.1), read(&text), Some("text"), 1 << 41).unwrap().unwrap();
+        assert_eq!(redo(&mut h, &you), None);
     }
 
     /// A list of commands by chance that fits what comes before each of them.

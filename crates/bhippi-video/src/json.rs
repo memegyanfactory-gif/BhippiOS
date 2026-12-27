@@ -180,6 +180,10 @@ pub fn read(text: &str) -> Result<Node, Wrong> {
     Ok(node)
 }
 
+fn open(line: usize, message: &str) -> Wrong {
+    Wrong { line, message: message.into() }
+}
+
 struct Reader<'a> {
     bytes: &'a [u8],
     text: &'a str,
@@ -276,16 +280,17 @@ impl Reader<'_> {
                     self.at += 1;
                     return Ok(Json::List(out));
                 }
-                None => return Err(Wrong { line: from, message: "This [ has no ]".into() }),
+                None | Some(b'}') => return Err(open(from, "This [ has no ]")),
                 _ => {}
             }
             out.push(self.value(deep + 1)?);
+            let line = self.line;
             self.space();
             match self.peek() {
                 Some(b',') => self.at += 1,
                 Some(b']') => {}
-                None => return Err(Wrong { line: from, message: "This [ has no ]".into() }),
-                Some(_) => return Err(self.wrong("A comma is missing before this")),
+                None | Some(b'}') => return Err(open(from, "This [ has no ]")),
+                Some(_) => return Err(self.between(line)),
             }
         }
     }
@@ -301,7 +306,7 @@ impl Reader<'_> {
                     self.at += 1;
                     return Ok(Json::Map(out));
                 }
-                None => return Err(Wrong { line: from, message: "This { has no }".into() }),
+                None | Some(b'{' | b']') => return Err(open(from, "This { has no }")),
                 Some(b'"') => {}
                 Some(_) => return Err(self.wrong("A name in \"quotes\" is expected here")),
             }
@@ -318,14 +323,38 @@ impl Reader<'_> {
                 return Err(Wrong { line, message: format!("\"{key}\" is there twice") });
             }
             out.push((key, value));
+            let line = self.line;
             self.space();
             match self.peek() {
                 Some(b',') => self.at += 1,
                 Some(b'}') => {}
-                None => return Err(Wrong { line: from, message: "This { has no }".into() }),
-                Some(_) => return Err(self.wrong("A comma is missing before this")),
+                None | Some(b'{' | b']') => return Err(open(from, "This { has no }")),
+                Some(_) => return Err(self.between(line)),
             }
         }
+    }
+
+    /// Neither a comma nor the end stands behind a value, which ended on
+    /// `line`.
+    fn between(&self, line: usize) -> Wrong {
+        let rest = &self.text[self.at..];
+        let first = rest.chars().next().unwrap_or(' ');
+        let begins = matches!(first, '"' | '{' | '[' | '-' | '0'..='9');
+        if begins && self.line > line {
+            return open(line, "A comma is missing at the end");
+        }
+        let many = match first {
+            '"' => rest[1..].find(['"', '\n']).map_or(rest.len(), |n| n + 2),
+            c => {
+                let word = |c: char| !(c.is_alphanumeric() || c == '_');
+                rest.find(word).unwrap_or(rest.len()).max(c.len_utf8())
+            }
+        };
+        let word: String = rest[..many.min(rest.len())].trim_end().chars().take(24).collect();
+        self.wrong(match begins {
+            true => format!("A comma is missing before {word}"),
+            false => format!("`{word}` is not expected here"),
+        })
     }
 
     fn string(&mut self) -> Result<String, Wrong> {
@@ -414,7 +443,19 @@ mod tests {
         assert_eq!(n.get("a").unwrap().list().unwrap().len(), 2);
         assert_eq!(n.get("a").unwrap().line, 2);
         for (text, line, part) in [
-            ("{\n \"a\": 1\n \"b\": 2 }", 3, "comma"),
+            // The line that has to be mended, not the one where it is noticed.
+            ("{\n \"a\": 1\n \"b\": 2 }", 2, "A comma is missing at the end"),
+            ("[\n { \"a\": 1 }\n { \"b\": 2 } ]", 2, "A comma is missing at the end"),
+            ("{ \"a\": 1 \"fade_in\": 2 }", 1, "A comma is missing before \"fade_in\""),
+            ("{ \"a\": [1 {}] }", 1, "A comma is missing before {"),
+            ("{ \"a\": [1 12] }", 1, "A comma is missing before 12"),
+            ("{ \"a\": 0.49x, }", 1, "`x` is not expected here"),
+            ("{ \"a\": 1 \u{e9}t\u{e9} }", 1, "`\u{e9}t\u{e9}` is not expected here"),
+            ("{ \"a\": 1 \"b", 1, "A comma is missing before \"b"),
+            ("[\n { \"a\": 1,\n { \"b\": 2 }\n]", 2, "This { has no }"),
+            ("[\n { \"a\": 1\n]", 2, "This { has no }"),
+            ("{ \"a\": [\n 1, 2 }", 1, "This [ has no ]"),
+            ("{ \"a\": [1, 2, }", 1, "This [ has no ]"),
             ("{\n \"a\": ember }", 2, "quotes"),
             ("{\n\n \"a\": [1, 2", 3, "no ]"),
             ("{ \"a\": 1,\n \"a\": 2 }", 2, "twice"),

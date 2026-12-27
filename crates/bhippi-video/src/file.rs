@@ -27,15 +27,15 @@ pub const FORMAT: &str = "bhippi.video/1";
 // ----- writing -----
 
 /// One thing on one line: `{ "id": "lake", … }`.
-struct Row<'a> {
+struct Fields<'a> {
     out: &'a mut String,
     first: bool,
 }
 
-impl<'a> Row<'a> {
+impl<'a> Fields<'a> {
     fn new(out: &'a mut String) -> Self {
         out.push_str("{ ");
-        Row { out, first: true }
+        Fields { out, first: true }
     }
     fn key(&mut self, k: &str) -> &mut String {
         if !std::mem::take(&mut self.first) {
@@ -101,7 +101,7 @@ fn num_text(n: &Num) -> String {
 }
 
 fn tie_row(out: &mut String, t: &Tie) {
-    let mut r = Row::new(out);
+    let mut r = Fields::new(out);
     match t {
         Tie::After { clip, .. } => r.text("after", clip),
         Tie::With { clip, .. } => r.text("with", clip),
@@ -122,7 +122,7 @@ fn tie_row(out: &mut String, t: &Tie) {
 
 /// A clip as one line of the file, with the layer it is on.
 pub fn write_clip(out: &mut String, track: TrackId, c: &Clip) {
-    let mut r = Row::new(out);
+    let mut r = Fields::new(out);
     r.text("id", &c.id);
     r.text("track", &track.to_string());
     match &c.what {
@@ -157,7 +157,7 @@ pub fn write_clip(out: &mut String, track: TrackId, c: &Clip) {
             if i > 0 {
                 out.push_str(", ");
             }
-            let mut r = Row::new(out);
+            let mut r = Fields::new(out);
             r.text("kind", &e.kind);
             r.yes("off", e.off);
             for (k, v) in &e.nums {
@@ -189,7 +189,7 @@ pub fn write_clip(out: &mut String, track: TrackId, c: &Clip) {
 }
 
 pub fn write_source(out: &mut String, s: &Source) {
-    let mut r = Row::new(out);
+    let mut r = Fields::new(out);
     r.text("id", &s.id);
     r.text(s.origin.word(), s.origin.path());
     if let Some(n) = &s.name {
@@ -210,7 +210,7 @@ pub fn write_source(out: &mut String, s: &Source) {
 }
 
 pub fn write_transition(out: &mut String, x: &Transition) {
-    let mut r = Row::new(out);
+    let mut r = Fields::new(out);
     r.text("id", &x.id);
     let b = r.key("between");
     b.push('[');
@@ -225,7 +225,7 @@ pub fn write_transition(out: &mut String, x: &Transition) {
 }
 
 pub fn write_marker(out: &mut String, m: &Marker) {
-    let mut r = Row::new(out);
+    let mut r = Fields::new(out);
     r.text("id", &m.id);
     r.whole("at", m.at);
     r.text("name", &m.name);
@@ -237,7 +237,7 @@ pub fn write_marker(out: &mut String, m: &Marker) {
 }
 
 pub fn write_note(out: &mut String, n: &Note) {
-    let mut r = Row::new(out);
+    let mut r = Fields::new(out);
     r.text("id", &n.id);
     if let Some(c) = &n.clip {
         r.text("clip", c);
@@ -262,7 +262,7 @@ pub fn write_track(out: &mut String, id: TrackId, h: &Head) {
         quote(out, &id.to_string());
         return;
     }
-    let mut r = Row::new(out);
+    let mut r = Fields::new(out);
     r.text("id", &id.to_string());
     if let Some(n) = &h.name {
         r.text("name", n);
@@ -398,12 +398,80 @@ fn wrong<T>(line: usize, message: impl Into<String>) -> Res<T> {
 pub struct Read {
     pub video: Video,
     pub hints: Vec<Wrong>,
+    /// Some of it is not in the text: a file was looked into.
+    pub looked: bool,
 }
 
-struct Reader {
+/// Looks into a file that a video names as `written`: what is in it, or why
+/// that cannot be said. Whoever writes a video by hand does not have to know.
+pub type LookInto = dyn Fn(&str) -> Result<Facts, String> + Send + Sync;
+
+/// What stands on a line of the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// Counted from 0.
+    pub line: usize,
+    /// The comp it is in; the line where a comp begins is in it too.
+    pub comp: Option<Id>,
+    pub what: About,
+    pub id: Id,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    Source,
+    Clip,
+    Transition,
+    Marker,
+    Note,
+    Comp,
+}
+
+/// What stands where in a text, from the top down. Nothing as long as it is
+/// not right.
+pub fn rows(text: &str) -> Vec<Row> {
+    json::read(text).map_or_else(|_| Vec::new(), |root| rows_of(&root))
+}
+
+fn rows_of(root: &Node) -> Vec<Row> {
+    fn row(n: &Node, what: About, comp: Option<&Id>) -> Option<Row> {
+        let node = n.get("id")?;
+        let id: Id = node.text()?.into();
+        let comp = if what == About::Comp { Some(Arc::clone(&id)) } else { comp.cloned() };
+        Some(Row { line: node.line.saturating_sub(1), comp, what, id })
+    }
+    fn all<'a>(n: &'a Node, key: &str) -> &'a [Node] {
+        n.get(key).and_then(Node::list).unwrap_or(&[])
+    }
+    fn place(n: &Node, comp: Option<&Id>, out: &mut Vec<Row>) {
+        for (key, what) in [
+            ("clips", About::Clip),
+            ("transitions", About::Transition),
+            ("markers", About::Marker),
+            ("notes", About::Note),
+        ] {
+            out.extend(all(n, key).iter().filter_map(|n| row(n, what, comp)));
+        }
+    }
+    let mut out: Vec<Row> =
+        all(root, "sources").iter().filter_map(|n| row(n, About::Source, None)).collect();
+    place(root, None, &mut out);
+    for n in all(root, "comps") {
+        let Some(comp) = row(n, About::Comp, None) else { continue };
+        let id = Arc::clone(&comp.id);
+        out.push(comp);
+        place(n, Some(&id), &mut out);
+    }
+    out.sort_by_key(|r| r.line);
+    out
+}
+
+struct Reader<'a> {
     rate: Rate,
     ids: Ids,
     hints: Vec<Wrong>,
+    into: Option<&'a LookInto>,
+    looked: bool,
 }
 
 /// The words of a file, for a hint when one is misspelt.
@@ -412,7 +480,7 @@ const CLIP_WORDS: &[&str] = &[
     "fade_in", "fade_out", "effects", "words", "link", "tied",
 ];
 
-impl Reader {
+impl Reader<'_> {
     fn hint(&mut self, line: usize, message: impl Into<String>) {
         if self.hints.len() < 200 {
             self.hints.push(Wrong { line, message: message.into() });
@@ -829,6 +897,12 @@ impl Reader {
         if s.origin.path().is_empty() {
             return wrong(n.line, "A source needs its `file`");
         }
+        if let (Origin::File(path), Some(into)) = (&s.origin, self.into)
+            && s.facts == Facts::default()
+        {
+            s.facts = into(path).or_else(|why| wrong(n.line, why))?;
+            self.looked = true;
+        }
         if s.id.is_empty() {
             s.id = self.ids.make(&s.label());
         }
@@ -1172,7 +1246,17 @@ impl Clip {
 
 /// Reads a file. Hints name what is odd in it and does no harm.
 pub fn read(text: &str) -> Result<Read, Wrong> {
+    read_root(&json::read(text)?, None)
+}
+
+/// The same for a text that somebody wrote: files it says nothing about are
+/// looked into, and it is told what stands on which line.
+pub fn read_written(text: &str, into: &LookInto) -> Result<(Read, Vec<Row>), Wrong> {
     let root = json::read(text)?;
+    Ok((read_root(&root, Some(into))?, rows_of(&root)))
+}
+
+fn read_root(root: &Node, into: Option<&LookInto>) -> Result<Read, Wrong> {
     let Some(m) = root.map() else {
         return wrong(root.line, "A video file starts with {");
     };
@@ -1210,7 +1294,7 @@ pub fn read(text: &str) -> Result<Read, Wrong> {
             }
         }
     };
-    let mut r = Reader { rate, ids: Ids { next: 1 }, hints: Vec::new() };
+    let mut r = Reader { rate, ids: Ids { next: 1 }, hints: Vec::new(), into, looked: false };
     let mut v = Video::new("Video", [1920, 1080], rate);
     let known = [
         "name",
@@ -1318,18 +1402,18 @@ pub fn read(text: &str) -> Result<Read, Wrong> {
             comps.push((n.line, c, n));
         }
     }
-    v.main = r.place(&root, &frames)?;
+    v.main = r.place(root, &frames)?;
     for (_, c, n) in &mut comps {
         c.place = r.place(n, &frames)?;
     }
     let lines: Vec<(usize, Id)> = comps.iter().map(|(l, c, _)| (*l, Arc::clone(&c.id))).collect();
     v.comps = comps.into_iter().map(|(_, c, _)| Arc::new(c)).collect();
-    check(&v, &root, &lines)?;
+    check(&v, root, &lines)?;
     v.next = r.ids.next;
     if let Some(e) = v.broken() {
         return wrong(root.line, e);
     }
-    Ok(Read { video: v, hints: r.hints })
+    Ok(Read { video: v, hints: r.hints, looked: r.looked })
 }
 
 /// What has to be right between the parts of a file, each with its line.
@@ -1396,8 +1480,8 @@ pub fn read_source(n: &Node, rate: Rate) -> Result<Source, Wrong> {
 pub fn read_track(n: &Node, rate: Rate) -> Result<(TrackId, Head), Wrong> {
     plain(rate).track(n).map(|t| (t.id, t.head))
 }
-fn plain(rate: Rate) -> Reader {
-    Reader { rate, ids: Ids { next: 1 }, hints: Vec::new() }
+fn plain(rate: Rate) -> Reader<'static> {
+    Reader { rate, ids: Ids { next: 1 }, hints: Vec::new(), into: None, looked: false }
 }
 
 #[cfg(test)]
@@ -1457,6 +1541,63 @@ mod tests {
         );
         // What this version does not know is still there.
         assert!(text.contains(r#""camera": "turntable""#) && text.contains(r#""effects_in_code""#));
+    }
+
+    #[test]
+    fn it_says_what_stands_on_which_line() {
+        let v = ok(PLAN).video;
+        for text in [PLAN.to_string(), write(&v)] {
+            let (lines, rows) = (text.lines().collect::<Vec<_>>(), rows(&text));
+            for r in &rows {
+                assert!(lines[r.line].contains(&format!("\"id\": \"{}\"", r.id)), "{r:?}");
+            }
+            let names = |what: About| {
+                let of = rows.iter().filter(|r| r.what == what);
+                of.map(|r| (&*r.id, r.comp.as_deref())).collect::<Vec<_>>()
+            };
+            assert_eq!(names(About::Source), [("lake", None), ("canoe", None), ("lantern", None)]);
+            let clips = names(About::Clip);
+            assert_eq!((clips.len(), clips[6]), (7, ("fire-7", Some("fireside"))));
+            assert!(clips[..6].iter().all(|(_, comp)| comp.is_none()));
+            assert_eq!(names(About::Comp), [("fireside", Some("fireside"))]);
+            assert_eq!(names(About::Transition), [("t-4", None)]);
+            assert_eq!(names(About::Marker), [("m-5", None)]);
+            assert_eq!(names(About::Note), [("n1", None)]);
+        }
+        assert_eq!(rows("{ \"clips\": ["), []);
+    }
+
+    #[test]
+    fn a_file_that_nothing_is_said_about_is_looked_into() {
+        let text = r#"{ "format": "bhippi.video/1",
+          "sources": [{ "id": "boat", "file": "boat.mp4" }, { "id": "sea", "file": "sea.wav" },
+            { "id": "lake", "file": "lake.mp4", "seconds": 9, "picture": [1920, 1080] }],
+          "clips": [{ "id": "a", "track": "picture", "source": "boat", "at": 0, "length": 30 },
+            { "id": "b", "track": "music", "source": "sea", "at": 0, "length": 300 }] }"#;
+        let into = |file: &str| match file {
+            "boat.mp4" => Ok(Facts { seconds: Some(4.0), picture: Some([640, 360]), sound: false }),
+            "sea.wav" => Ok(Facts { seconds: Some(5.0), picture: None, sound: true }),
+            // This one says so itself.
+            "lake.mp4" => Err("looked into for nothing".to_string()),
+            _ => Err(format!("There is no file {file}")),
+        };
+        // Nobody looks: then nothing is known of it.
+        let plain = read(text).unwrap();
+        assert_eq!(plain.video.source("boat").unwrap().facts, Facts::default());
+        assert_eq!((plain.video.clip("b").unwrap().1.length, plain.looked), (300, false));
+        let (read, rows) = read_written(text, &into).unwrap();
+        assert_eq!((read.video.main.count(), rows.len(), read.looked), (2, 5, true));
+        let known = |id: &str| read.video.source(id).unwrap().facts;
+        assert_eq!(known("boat").picture, Some([640, 360]));
+        // Longer than it is it cannot be, now that this is known.
+        assert_eq!(read.video.clip("b").unwrap().1.length, 150);
+        let e = read_written(&text.replace("boat.mp4", "bo"), &into).unwrap_err();
+        assert_eq!((e.line, &*e.message), (2, "There is no file bo"));
+        let e = read_written(
+            &text.replace("\"picture\", \"source\": \"boat", "\"picture\", \"source\": \"sea"),
+            &into,
+        );
+        assert_eq!(e.unwrap_err().message, "This cannot be on \"picture\"");
     }
 
     #[test]

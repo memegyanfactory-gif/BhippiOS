@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use crate::doc::{Id, Video};
-use crate::file;
+use crate::file::{self, LookInto};
 use crate::history::{History, Moved, Step, StepId, Who, hash};
 use crate::json::{self, Json, Node, Wrong, quote};
 use crate::merge::Shift;
@@ -68,9 +68,18 @@ impl std::fmt::Display for Trouble {
 }
 impl std::error::Error for Trouble {}
 
+/// A text on the disk that cannot be used, and why. It was made from the
+/// video as it was after a step.
+#[derive(Debug, Clone)]
+pub struct Unread {
+    pub text: Arc<str>,
+    pub from: StepId,
+    pub why: Wrong,
+}
+
 /// Enough of a file to see that somebody has written it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
+pub struct Stamp {
     time: Option<SystemTime>,
     len: u64,
 }
@@ -105,18 +114,29 @@ struct Lines {
     aside: bool,
 }
 
-#[derive(Debug)]
 pub struct Store {
     path: PathBuf,
     history: History,
     holds: Option<Holds>,
     lines: Lines,
     busy: bool,
-    wrong: Option<Wrong>,
+    unread: Option<Unread>,
     /// The text of a broken file has to be kept before it is written over.
     aside: bool,
     /// What is odd in the text without doing harm.
     pub hints: Vec<Wrong>,
+    /// Looks into files that the text says nothing about.
+    into: Option<Arc<LookInto>>,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let head = self.history.head();
+        f.debug_struct("Store")
+            .field("path", &self.path)
+            .field("head", &head)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `trailer.history.jsonl` for `trailer.video.json`.
@@ -528,14 +548,30 @@ impl Store {
             holds: None,
             lines: Lines { len: None, head: None, saved: None, aside: false },
             busy: false,
-            wrong: None,
+            unread: None,
             aside: false,
             hints: Vec::new(),
+            into: None,
         }
+    }
+
+    /// Files that somebody names in the text without saying what is in them
+    /// are looked into with this from now on.
+    pub fn look_into(&mut self, into: Arc<LookInto>) {
+        self.into = Some(into);
     }
 
     /// Reads a video and its history. Best done on another thread.
     pub fn open(path: &Path, time: i64) -> Result<(Self, Look), Trouble> {
+        Self::open_with(path, None, time)
+    }
+
+    /// The same with what [`Store::look_into`] takes.
+    pub fn open_with(
+        path: &Path,
+        into: Option<Arc<LookInto>>,
+        time: i64,
+    ) -> Result<(Self, Look), Trouble> {
         let disk = |e: io::Error| Trouble::Disk(format!("{}: {e}", path.display()));
         let there = read_file(path).map_err(disk)?;
         let old = match fs::read(history_path(path)) {
@@ -543,7 +579,7 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(disk(e)),
         };
-        let read = there.as_ref().map(|(text, _)| file::read(text));
+        let read = there.as_ref().map(|(text, _)| read(text, into.as_deref()));
         let told = old.as_deref().and_then(read_history);
         if let Some((mut store, look)) = told.and_then(|told| {
             let len = old.as_ref().map_or(0, |b| b.len() as u64);
@@ -552,6 +588,7 @@ impl Store {
             if let Some(Ok(r)) = read {
                 store.hints = r.hints;
             }
+            store.into = into;
             return Ok((store, look));
         }
         // No history, or one that does not hold together: it begins now.
@@ -561,9 +598,13 @@ impl Store {
             Some(Ok(r)) => r,
         };
         let mut store = Self::of(path, History::new(r.video, time));
-        store.hints = r.hints;
+        (store.hints, store.into) = (r.hints, into);
         store.lines.aside = old.is_some();
         store.holds = there.map(|(text, stamp)| store.holding(0, hash(&text), stamp));
+        if let Some(h) = store.holds.as_mut().filter(|_| r.looked) {
+            // What was found out belongs into it.
+            h.video = None;
+        }
         Ok((store, Look::New))
     }
 
@@ -607,7 +648,7 @@ impl Store {
             store.holds = Some(store.holding(head, hash, stamp));
             return Some((store, Look::Same));
         }
-        let look = store.changed(read?.clone(), hash, stamp, saved.map(|s| s.0), time);
+        let look = store.changed(read?.clone(), text, hash, stamp, saved.map(|s| s.0), time);
         Some((store, look))
     }
 
@@ -626,7 +667,11 @@ impl Store {
     }
     /// What is wrong in the text on the disk, as long as it is.
     pub fn wrong(&self) -> Option<&Wrong> {
-        self.wrong.as_ref()
+        self.unread.as_ref().map(|u| &u.why)
+    }
+    /// All of that text, for whoever mends it.
+    pub fn unread(&self) -> Option<&Unread> {
+        self.unread.as_ref()
     }
 
     // ----- writing -----
@@ -652,7 +697,7 @@ impl Store {
             && self.lines.len.is_some()
             && self.lines.head == Some(self.history.head())
             && self.holds_now()
-            && (self.wrong.is_some() || said())
+            && (self.unread.is_some() || said())
             && self.history.steps().all(|s| s.kept)
     }
 
@@ -692,8 +737,25 @@ impl Store {
             holds: self.holds.clone(),
             lines: self.lines,
             aside: self.aside,
-            wrong: self.wrong.is_some(),
+            wrong: self.unread.is_some(),
         })
+    }
+
+    /// The next job writes the file, also when nothing has changed: it is
+    /// gone, or its text is of no use. That one is kept beside it.
+    pub fn write_again(&mut self) {
+        self.unread = None;
+        if let Some(h) = &mut self.holds {
+            h.video = None;
+        }
+    }
+
+    /// Somebody has mended this text: it does not have to be kept.
+    pub fn mended(&mut self, text: &Arc<str>) {
+        if self.unread.as_ref().is_some_and(|u| Arc::ptr_eq(&u.text, text)) {
+            self.aside = false;
+            self.write_again();
+        }
     }
 
     /// Takes note of what a job did.
@@ -711,7 +773,7 @@ impl Store {
             }
         }
         if w.holds.as_ref().map(|h| h.hash) != self.holds.as_ref().map(|h| h.hash) {
-            self.wrong = None;
+            self.unread = None;
         }
         (self.lines, self.holds, self.aside) = (w.lines, w.holds, w.aside);
         w.error.map_or(Ok(()), |e| Err(Trouble::Disk(e)))
@@ -759,7 +821,11 @@ impl Store {
     }
 
     pub fn peek(&self) -> Peek {
-        Peek { path: self.path.clone(), stamp: self.holds.as_ref().map(|h| h.stamp) }
+        Peek {
+            path: self.path.clone(),
+            holds: self.holds.as_ref().map(|h| (h.hash, h.stamp)),
+            into: self.into.clone(),
+        }
     }
 
     pub fn seen(&mut self, seen: Seen, time: i64) -> Look {
@@ -767,30 +833,36 @@ impl Store {
         if self.busy {
             return Look::Same;
         }
-        let (text, stamp) = match seen {
+        let (since, text) = match seen {
             Seen::Same => return Look::Same,
-            Seen::Gone => return Look::Gone,
-            Seen::Text(Text(text, stamp)) => (text, stamp),
+            Seen::Gone(since) => (since, None),
+            Seen::Text(Text { since, text, hash, stamp, read }) => {
+                (since, Some((text, hash, stamp, read)))
+            }
         };
-        let new = hash(&text);
-        if let Some(h) = &mut self.holds
-            && h.hash == new
-        {
-            h.stamp = stamp;
+        // It was written by a job of our own after somebody looked.
+        if since != self.holds.as_ref().map(|h| h.stamp) {
             return Look::Same;
         }
-        let read = file::read(&text);
-        if let Ok(r) = &read {
+        let Some((text, new, stamp, read)) = text else { return Look::Gone };
+        let Some(read) = read else {
+            if let Some(h) = &mut self.holds {
+                h.stamp = stamp;
+            }
+            return Look::Same;
+        };
+        if let Ok(r) = &*read {
             self.hints.clone_from(&r.hints);
         }
         let base = self.holds.as_ref().map(|h| h.step);
-        self.changed(read, new, stamp, base, time)
+        self.changed(*read, &text, new, stamp, base, time)
     }
 
     /// The file says something else than the step it was saved at.
     fn changed(
         &mut self,
         read: Result<file::Read, Wrong>,
+        text: &str,
         hash: u64,
         stamp: Stamp,
         base: Option<StepId>,
@@ -800,26 +872,27 @@ impl Store {
         let base = base.filter(|b| self.history.step(*b).is_some()).unwrap_or(head);
         // Whatever it is: it has been seen, and the file does not hold our head.
         self.holds = Some(self.holding(base, hash, stamp));
-        let video = match read {
-            Ok(r) => r.video,
+        let unread = |why| Some(Unread { text: text.into(), from: base, why });
+        let (video, looked) = match read {
+            Ok(r) => (r.video, r.looked),
             Err(wrong) => {
                 self.aside = true;
-                self.wrong = Some(wrong.clone());
+                self.unread = unread(wrong.clone());
                 return Look::Broken(wrong);
             }
         };
-        self.wrong = None;
+        self.unread = None;
         self.aside = false;
         let theirs = video.clone();
         match self.history.outside(base, video, time) {
             Err(e) => {
                 self.aside = true;
-                self.wrong = Some(Wrong { line: 0, message: e.to_string() });
+                self.unread = unread(Wrong { line: 0, message: e.to_string() });
                 Look::Refused(e.to_string())
             }
             Ok(moved) => {
                 // Says the file all there is now, it is left as they wrote it.
-                if self.history.video().same(&theirs) {
+                if !looked && self.history.video().same(&theirs) {
                     self.holds = Some(self.holding(self.history.head(), hash, stamp));
                 }
                 moved.map_or(Look::Same, Look::Changed)
@@ -828,32 +901,55 @@ impl Store {
     }
 }
 
+/// Reads a text that somebody wrote.
+fn read(text: &str, into: Option<&LookInto>) -> Result<file::Read, Wrong> {
+    match into {
+        Some(into) => file::read_written(text, into).map(|(read, _)| read),
+        None => file::read(text),
+    }
+}
+
 /// A look at the file, for another thread.
 pub struct Peek {
     path: PathBuf,
-    stamp: Option<Stamp>,
+    /// What the file held when we last knew.
+    holds: Option<(u64, Stamp)>,
+    into: Option<Arc<LookInto>>,
 }
 
-/// What a [`Peek`] saw.
+/// What a [`Peek`] saw. The stamp is the one that was known until then.
 pub enum Seen {
     Same,
-    Gone,
+    Gone(Option<Stamp>),
     Text(Text),
 }
 
-/// The text of a file, and when it was written.
-pub struct Text(String, Stamp);
+/// Somebody has written the file.
+pub struct Text {
+    since: Option<Stamp>,
+    text: String,
+    hash: u64,
+    stamp: Stamp,
+    /// None: it says the same as before.
+    read: Option<Box<Result<file::Read, Wrong>>>,
+}
 
 impl Peek {
     pub fn run(self) -> Seen {
-        if self.stamp.is_some() && Stamp::of(&self.path) == self.stamp {
+        let since = self.holds.map(|(_, stamp)| stamp);
+        if since.is_some() && Stamp::of(&self.path) == since {
             return Seen::Same;
         }
         match read_file(&self.path) {
-            Ok(Some((text, stamp))) => Seen::Text(Text(text, stamp)),
+            Ok(Some((text, stamp))) => {
+                let hash = hash(&text);
+                let new = self.holds.is_none_or(|(old, _)| old != hash);
+                let read = new.then(|| Box::new(read(&text, self.into.as_deref())));
+                Seen::Text(Text { since, text, hash, stamp, read })
+            }
             // It was never written.
-            Ok(None) if self.stamp.is_none() => Seen::Same,
-            Ok(None) => Seen::Gone,
+            Ok(None) if since.is_none() => Seen::Same,
+            Ok(None) => Seen::Gone(since),
             // Somebody is writing it right now: the next look sees it.
             Err(_) => Seen::Same,
         }
@@ -864,6 +960,7 @@ impl Peek {
 mod tests {
     use super::*;
     use crate::commands::tests::{At, Dice, by_chance, empty, film, many, rounds, unlike};
+    use crate::doc::Facts;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Instant;
 
@@ -1120,6 +1217,91 @@ mod tests {
         fs::write(dir.0.join("other.video.json"), "{ \"clips\": [ }").unwrap();
         let e = Store::open(&dir.0.join("other.video.json"), 9).unwrap_err();
         assert!(matches!(e, Trouble::Text(_)), "{e}");
+    }
+
+    #[test]
+    fn a_text_with_a_mistake_can_be_mended_or_dropped() {
+        let dir = Folder::new();
+        let mut s = new(&dir);
+        run(&mut s, &Who::you(), "title_add \"DUSK\" at=0");
+        s.save(6).unwrap();
+        let [film, kept] = [dir.film(), dir.0.join("trailer.broken.json")];
+        let good = fs::read_to_string(&film).unwrap();
+        let spoil = |s: &mut Store, word: &str| {
+            swap(&film, "\"text\": \"DUSK\"", &format!("\"text\": {word}"));
+            assert!(matches!(s.look(7), Look::Broken(_)));
+            assert!(s.is_saved());
+        };
+
+        // All of it is there for whoever mends it, and what it was made from.
+        spoil(&mut s, "DUSK");
+        let u = s.unread().unwrap().clone();
+        assert_eq!(*u.text, *fs::read_to_string(&film).unwrap());
+        assert_eq!((u.from, Some(&u.why)), (s.history().head(), s.wrong()));
+        // Mended to what it was: no step, but the file is right again.
+        s.mended(&u.text);
+        s.save(8).unwrap();
+        assert_eq!((fs::read_to_string(&film).unwrap(), kept.exists()), (good.clone(), false));
+        assert!(s.wrong().is_none() && s.is_saved());
+
+        // Another mistake came in since: that one was not mended.
+        spoil(&mut s, "DAWN");
+        s.mended(&u.text);
+        assert!(s.wrong().is_some());
+        // Dropped: the video is written again, and the text is kept.
+        s.write_again();
+        s.save(9).unwrap();
+        assert_eq!(fs::read_to_string(&film).unwrap(), good);
+        assert!(fs::read_to_string(&kept).unwrap().contains("DAWN"));
+
+        // Taken away: it is written again as well.
+        fs::remove_file(&film).unwrap();
+        assert_eq!((s.look(10), s.is_saved()), (Look::Gone, true));
+        s.write_again();
+        s.save(11).unwrap();
+        assert_eq!(fs::read_to_string(&film).unwrap(), good);
+        assert_eq!((s.look(12), s.history().steps().count()), (Look::Same, 2));
+    }
+
+    #[test]
+    fn whoever_writes_it_by_hand_does_not_have_to_know_the_files() {
+        let dir = Folder::new();
+        let into: Arc<LookInto> = Arc::new(|file: &str| match file {
+            "boat.mp4" => Ok(Facts { seconds: Some(4.0), picture: Some([640, 360]), sound: false }),
+            "sea.wav" => Ok(Facts { seconds: Some(5.0), picture: None, sound: true }),
+            _ => Err(format!("There is no file {file}")),
+        });
+        let open =
+            |into: Option<&Arc<LookInto>>| Store::open_with(&dir.film(), into.map(Arc::clone), 9);
+        let clip = r#"{ "track": "picture", "source": "boat", "at": 0, "length": 60 }"#;
+        let text = format!(
+            r#"{{ "format": "bhippi.video/1", "sources": [{{ "id": "boat", "file": "boat.mp4" }}],
+            "clips": [{clip}] }}"#
+        );
+        fs::write(dir.film(), &text).unwrap();
+        let (mut s, look) = open(Some(&into)).unwrap();
+        assert_eq!((look, s.is_saved()), (Look::New, false));
+        assert_eq!(s.video().main.count(), 1);
+        s.save(9).unwrap();
+        let written = fs::read_to_string(dir.film()).unwrap();
+        assert!(written.contains(r#""seconds": 4, "picture": [640, 360]"#), "{written}");
+        assert_eq!(open(None).unwrap().1, Look::Same);
+
+        // More of it while it is open here.
+        let boat = written.lines().find(|l| l.contains("boat.mp4")).unwrap();
+        let sea = |file: &str| {
+            let more = format!("{boat},\n    {{ \"id\": \"sea\", \"file\": \"{file}\" }}");
+            fs::write(dir.film(), written.replace(boat, &more)).unwrap();
+        };
+        sea("see.wav");
+        let Look::Broken(w) = s.look(10) else { panic!() };
+        assert_eq!(w.message, "There is no file see.wav");
+        sea("sea.wav");
+        assert!(matches!(s.look(11), Look::Changed(_)));
+        assert!(!s.is_saved());
+        s.save(12).unwrap();
+        assert!(fs::read_to_string(dir.film()).unwrap().contains(r#""seconds": 5, "sound": true"#));
+        assert_eq!(s.look(13), Look::Same);
     }
 
     #[test]
