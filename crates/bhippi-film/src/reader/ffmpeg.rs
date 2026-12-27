@@ -270,7 +270,7 @@ impl Out {
 }
 
 /// Its pictures come at the size `small` asks for, if that is less.
-pub fn open(path: &Path, small: fn(&Facts) -> [u32; 2]) -> Result<Open, CommandError> {
+pub fn open(path: &Path, small: &dyn Fn(&Facts) -> [u32; 2]) -> Result<Open, CommandError> {
     let said = probe(path)?;
     let v = &said.video;
     let number = |k: &str| get(v, k).parse::<u32>().unwrap_or(0);

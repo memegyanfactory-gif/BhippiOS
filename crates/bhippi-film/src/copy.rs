@@ -7,6 +7,7 @@
 //! from the sound its samples and its wave.
 
 mod cache;
+mod look;
 mod strip;
 mod tape;
 
@@ -23,6 +24,7 @@ use crate::sound;
 use crate::ticks;
 
 pub use cache::{Cache, Entry};
+pub use look::look;
 pub use strip::Strip;
 pub use tape::{Tape, Waves};
 
@@ -75,7 +77,17 @@ pub fn size(facts: &Facts) -> ([u32; 2], u32) {
 /// Makes the copy of a film and its thumbnails. Neither is there before all
 /// of it is.
 pub fn pictures(path: &Path, to: &Entry, wish: &Wish) -> Result<Facts, CommandError> {
-    let mut film = Film::open_for(path, |f| size(f).0)?;
+    pictures_at(path, to, wish, &size)
+}
+
+/// The same at a size of its own.
+pub(crate) fn pictures_at(
+    path: &Path,
+    to: &Entry,
+    wish: &Wish,
+    size: &dyn Fn(&Facts) -> ([u32; 2], u32),
+) -> Result<Facts, CommandError> {
+    let mut film = Film::open_for(path, &|f| size(f).0)?;
     let facts = film.facts.clone();
     let (size, quality) = size(&facts);
     let little = fitted(facts.size, THUMB);

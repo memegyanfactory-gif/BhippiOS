@@ -1,19 +1,22 @@
 //! Sound that nobody else here can read, through FFmpeg.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout};
 
 use bhippi_geom::CommandError;
 
 use super::{Packet, Packets, RATE};
 use crate::reader::{ONLY, command, input, sound_of, trouble};
+use crate::ticks;
 
 pub struct Reader {
+    path: PathBuf,
     child: Child,
     pipe: ChildStdout,
     channels: usize,
-    first: bool,
+    /// Where it begins, for its first packet.
+    from: Option<i64>,
     /// Bytes of a sample that is not complete yet.
     rest: Vec<u8>,
 }
@@ -30,8 +33,17 @@ pub fn open(path: &Path) -> Result<Reader, CommandError> {
     let Some(channels) = facts.map(|f| f.channels.clamp(1, 16) as usize) else {
         return Err(trouble("no_sound", path, "There is no sound in it.", ""));
     };
+    let (child, pipe) = start(path, 0)?;
+    let path = path.to_path_buf();
+    Ok(Reader { path, child, pipe, channels, from: Some(0), rest: Vec::new() })
+}
+
+fn start(path: &Path, from: i64) -> Result<(Child, ChildStdout), CommandError> {
     let mut cmd = command("ffmpeg", path)?;
     cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2"]).args(ONLY);
+    if from > 0 {
+        cmd.args(["-ss", &format!("{:.6}", ticks::seconds(from))]);
+    }
     cmd.arg("-i").arg(input(path));
     // Holes become silence, and the first sample is the film's beginning.
     let even = format!("aresample={RATE}:async=1:first_pts=0");
@@ -39,7 +51,7 @@ pub fn open(path: &Path) -> Result<Reader, CommandError> {
     let failed = || trouble("cannot_read", path, "FFmpeg cannot read its sound.", "");
     let mut child = cmd.spawn().map_err(|_| failed())?;
     let Some(pipe) = child.stdout.take() else { return Err(failed()) };
-    Ok(Reader { child, pipe, channels, first: true, rest: Vec::new() })
+    Ok((child, pipe))
 }
 
 impl Packets for Reader {
@@ -57,8 +69,18 @@ impl Packets for Reader {
             let bytes = self.rest[..end].as_chunks::<4>().0;
             out.extend(bytes.iter().map(|b| f32::from_le_bytes(*b)));
             self.rest.drain(..end);
-            let at = std::mem::take(&mut self.first).then_some(0);
-            return Some(Packet { at, rate: RATE, channels: self.channels });
+            return Some(Packet { at: self.from.take(), rate: RATE, channels: self.channels });
         }
+    }
+
+    fn go(&mut self, at: i64) -> Option<()> {
+        // Thousandths of a second can be written exactly.
+        let at = at.max(0) / (ticks::SECOND / 1000) * (ticks::SECOND / 1000);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        (self.child, self.pipe) = start(&self.path, at).ok()?;
+        self.from = Some(at);
+        self.rest.clear();
+        Some(())
     }
 }

@@ -152,12 +152,12 @@ impl Film {
     /// Opens it with whoever can read it. A sound has no pictures: see
     /// [`look`].
     pub fn open(path: &Path) -> Result<Self, CommandError> {
-        Self::open_for(path, |f| f.size)
+        Self::open_for(path, &|f| f.size)
     }
 
     /// The same when its pictures are only wanted at another size: a reader
     /// that can make them smaller by itself gives them like that.
-    pub fn open_for(path: &Path, size: fn(&Facts) -> [u32; 2]) -> Result<Self, CommandError> {
+    pub fn open_for(path: &Path, size: &dyn Fn(&Facts) -> [u32; 2]) -> Result<Self, CommandError> {
         exists(path)?;
         if still::is_picture(path) {
             return Ok(Self::new(path, still::open(path)?));
@@ -193,7 +193,7 @@ impl Film {
     pub fn open_by(path: &Path, by: By) -> Result<Self, CommandError> {
         match by {
             By::Windows => Self::system(path, table::read(path).ok().flatten().as_ref()),
-            By::Ffmpeg => Self::new(path, ffmpeg::open(path, |f| f.size)?).tried(),
+            By::Ffmpeg => Self::new(path, ffmpeg::open(path, &|f| f.size)?).tried(),
             By::Bhippi => Self::new(path, still::open(path)?).tried(),
         }
     }
@@ -228,9 +228,53 @@ impl Film {
     /// The picture shown at this time, and when it begins. Before the first
     /// one it is the first, after the end the last.
     pub fn at(&mut self, at: i64) -> Result<Option<(i64, Picture<'static>)>, CommandError> {
-        self.find(at)?;
+        self.find(at, &|| false)?;
         let Some((at, held)) = &self.now else { return Ok(None) };
         Ok(Some((*at, held.picture()?)))
+    }
+
+    /// The same without copying its pixels yet, and given up as soon as
+    /// `stop` says so: then it is the one that was reached.
+    pub(crate) fn held(&mut self, at: i64, stop: &dyn Fn() -> bool) -> Shown {
+        self.find(at, stop)?;
+        Ok(self.now.clone())
+    }
+
+    /// The closest one that can be read by itself, at or before this time.
+    pub(crate) fn key(&mut self, at: i64) -> Shown {
+        let known = self.times.as_ref().and_then(|t| {
+            let want = t.at.partition_point(|x| *x <= at + self.slack).saturating_sub(1);
+            let key = t.keys.partition_point(|k| *k as usize <= want).checked_sub(1)?;
+            t.at.get(t.keys[key] as usize).copied()
+        });
+        if let (Some(k), Some((at, _))) = (known, &self.now)
+            && k == *at
+        {
+            return Ok(self.now.clone());
+        }
+        (self.now, self.ahead, self.ended) = (None, None, false);
+        self.frames.go(known.unwrap_or(at))?;
+        self.now = self.read()?;
+        self.ended = self.now.is_none();
+        Ok(self.now.clone())
+    }
+
+    /// Which picture is shown at this time, when it begins and when the next
+    /// one does. None when the file does not say it for all of them.
+    pub(crate) fn span(&self, at: i64) -> Option<(usize, i64, i64)> {
+        let all = &self.times.as_ref()?.at;
+        let i = all.partition_point(|x| *x <= at + self.slack).saturating_sub(1);
+        Some((i, *all.get(i)?, all.get(i + 1).copied().unwrap_or(i64::MAX)))
+    }
+
+    /// When each picture begins, when the file says it for all of them.
+    pub(crate) fn all_times(&self) -> Option<&[i64]> {
+        self.times.as_ref().map(|t| &*t.at)
+    }
+
+    /// When the picture begins that was given last.
+    pub(crate) fn place(&self) -> Option<i64> {
+        self.now.as_ref().map(|n| n.0)
     }
 
     /// The one after the last one given; the first at the beginning.
@@ -276,18 +320,18 @@ impl Film {
         self.frames.go(0)
     }
 
-    fn find(&mut self, at: i64) -> Result<(), CommandError> {
+    fn find(&mut self, at: i64, stop: &dyn Fn() -> bool) -> Result<(), CommandError> {
         match self.times.as_ref().filter(|t| !t.at.is_empty()) {
             Some(t) => {
                 let want = t.at.partition_point(|x| *x <= at + self.slack).saturating_sub(1);
-                self.known(want)
+                self.known(want, stop)
             }
-            None => self.unknown(at + self.slack),
+            None => self.unknown(at + self.slack, stop),
         }
     }
 
     /// The times are known: exactly this one, with nothing read after it.
-    fn known(&mut self, want: usize) -> Result<(), CommandError> {
+    fn known(&mut self, want: usize, stop: &dyn Fn() -> bool) -> Result<(), CommandError> {
         let Some(t) = &self.times else { return Ok(()) };
         let here = self.now.as_ref().map(|(at, _)| nearest(&t.at, *at));
         if here == Some(want) {
@@ -317,14 +361,14 @@ impl Film {
                 return Ok(());
             }
             self.now = Some(next);
-            if i >= want {
+            if i >= want || stop() {
                 return Ok(());
             }
         }
     }
 
     /// The times are not known: read until the next one is too late.
-    fn unknown(&mut self, at: i64) -> Result<(), CommandError> {
+    fn unknown(&mut self, at: i64, stop: &dyn Fn() -> bool) -> Result<(), CommandError> {
         let from = self.now.as_ref().map(|n| n.0);
         if from.is_some_and(|f| at < f || (at - f > NEAR && !self.ended)) {
             (self.now, self.ahead, self.ended) = (None, None, false);
@@ -338,6 +382,9 @@ impl Film {
                 None => self.ended = true,
                 Some((next, _)) if *next > at && self.now.is_some() => break,
                 Some(_) => self.now = self.ahead.take(),
+            }
+            if self.now.is_some() && stop() {
+                break;
             }
         }
         Ok(())

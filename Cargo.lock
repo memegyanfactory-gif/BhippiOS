@@ -942,7 +942,10 @@ name = "bhippi-film"
 version = "0.1.44"
 dependencies = [
  "bhippi-geom",
+ "bhippi-governor",
+ "cpal",
  "image",
+ "rtrb",
  "serde",
  "serde_json",
  "symphonia",

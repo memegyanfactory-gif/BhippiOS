@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use windows::Win32::Media::MediaFoundation::*;
-use windows::core::{HSTRING, Result};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::core::{GUID, HSTRING, Result};
 
 use super::{Packet, Packets};
 use crate::reader::begin;
@@ -93,5 +94,16 @@ impl Packets for Reader {
             let at = Some(at - self.shift + left_out);
             return Some(Packet { at, rate: self.rate, channels: self.channels });
         }
+    }
+
+    fn go(&mut self, at: i64) -> Option<()> {
+        // How Windows counts is only seen at the beginning.
+        if self.first.is_some() {
+            self.next(&mut Vec::new())?;
+        }
+        begin().ok()?;
+        let at = ticks::to((at + self.shift).max(0), WINDOWS);
+        // SAFETY: the position is a plain number inside its own variant.
+        unsafe { self.reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(at)) }.ok()
     }
 }

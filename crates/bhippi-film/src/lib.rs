@@ -8,14 +8,22 @@
 //! - [`jpeg`]: the pictures of editing copies;
 //! - [`copy`]: the small copies themselves, thumbnails, sound and waves;
 //! - [`reader`]: films, stills and GIFs, the exact picture at any time;
-//! - [`sound`]: the sound of anything as 48 kHz stereo, in its place.
+//! - [`sound`]: the sound of anything as 48 kHz stereo, in its place;
+//! - [`play`]: plays a film, the sound leading and the pictures with it;
+//! - [`talk`]: what a window and its player say to each other;
+//! - [`work`]: looks and copies made in the background;
+//! - [`host`]: the other process, started, kept alive and spoken to.
 
 pub mod copy;
+pub mod host;
 pub mod jpeg;
 pub mod picture;
+pub mod play;
 mod pool;
 pub mod reader;
 pub mod sound;
 pub mod table;
+pub mod talk;
 pub mod ticks;
 mod wide;
+pub mod work;

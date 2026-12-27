@@ -6,6 +6,7 @@
 //! there: what begins later gets silence in front, what an encoder put
 //! before the beginning is left out, holes stay holes.
 
+mod live;
 #[cfg(windows)]
 mod mf;
 mod pipe;
@@ -20,6 +21,7 @@ use crate::reader::{name_of, trouble};
 use crate::table;
 use crate::ticks;
 
+pub use live::Live;
 use resample::Resampler;
 
 /// Samples a second, everywhere.
@@ -41,6 +43,10 @@ struct Packet {
 trait Packets: Send {
     /// The next ones, one channel beside the other in `out`. None at the end.
     fn next(&mut self, out: &mut Vec<f32>) -> Option<Packet>;
+
+    /// To this time or a little before it. The next packet says where that
+    /// is. None when it cannot.
+    fn go(&mut self, at: i64) -> Option<()>;
 }
 
 /// Decodes all of it, a piece at a time, however long it is. `out` gets the
@@ -101,6 +107,8 @@ fn open(path: &Path) -> Result<Box<dyn Packets>, CommandError> {
 /// Puts packets in their places, one after the other.
 #[derive(Default)]
 struct Line {
+    /// Where it begins, in [`ticks`].
+    begin: i64,
     /// Samples of the source so far, counted from the start of the film.
     at: i64,
     rate: u32,
@@ -115,11 +123,17 @@ impl Line {
         if p.rate == 0 || p.channels == 0 {
             return;
         }
+        let half = ticks::SECOND / i64::from(p.rate) / 2;
+        let fresh = self.rate == 0;
+        if fresh {
+            self.at = ticks::to(self.begin + half, p.rate);
+        }
         if self.rate != p.rate {
             // Another rate in the middle: rare, and only the count changes.
             self.finish();
-            self.at =
-                (i128::from(self.at) * i128::from(p.rate) / i128::from(self.rate.max(1))) as i64;
+            if !fresh {
+                self.at = (i128::from(self.at) * i128::from(p.rate) / i128::from(self.rate)) as i64;
+            }
             self.rate = p.rate;
             self.change = (p.rate != RATE).then(|| Resampler::new(p.rate, RATE));
         }
@@ -127,9 +141,9 @@ impl Line {
         stereo(raw, p.channels, &mut self.pair);
         let mut skip = 0;
         if let Some(at) = p.at {
-            let gap = ticks::to(at + ticks::SECOND / i64::from(p.rate) / 2, p.rate) - self.at;
+            let gap = ticks::to(at + half, p.rate) - self.at;
             // Times are rounded; only a real hole counts, or the beginning.
-            let small = if self.at == 0 { 0 } else { i64::from(p.rate) / 50 };
+            let small = if fresh || self.at == 0 { 0 } else { i64::from(p.rate) / 50 };
             if gap > small {
                 // At most an hour: a wrong time must not fill the disk.
                 let gap = gap.min(3_600 * i64::from(p.rate)) as usize;
@@ -274,6 +288,48 @@ mod tests {
         for name in ["ten.mp4", "uneven.mp4"] {
             assert_eq!(decode(&film(name), |_, _| true).unwrap_err().code, "no_sound", "{name}");
         }
+    }
+
+    /// Read from anywhere it is the same as read from the front.
+    #[test]
+    fn any_place_has_its_sound() {
+        let mut names: Vec<_> = std::fs::read_dir(film("")).unwrap().flatten().collect();
+        names.sort_by_key(|e| e.file_name());
+        let mut tried = 0;
+        for e in names {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let sounds = open(&e.path()).is_ok();
+            if name.ends_with(".py") || !sounds {
+                continue;
+            }
+            let all = all(&e.path());
+            let mut live = Live::new(&e.path());
+            let end = all.len() as i64;
+            let mut worst = 0f32;
+            // On, back, far back, over the end, and on in small steps.
+            let places = [0.0, 0.4, 0.42, 0.1, 0.7, 0.05, 0.99, 0.5, 0.51, 0.52];
+            for (i, part) in places.into_iter().enumerate() {
+                let from = (end as f64 * part) as i64 - 3;
+                let mut out = vec![[9.0; 2]; 2_000];
+                live.read(from, &mut out);
+                for (k, s) in out.iter().enumerate() {
+                    let at = from + k as i64;
+                    let want =
+                        usize::try_from(at).ok().and_then(|i| all.get(i)).unwrap_or(&[0.0; 2]);
+                    worst = worst.max((s[0] - want[0]).abs());
+                    assert!(
+                        (s[0] - want[0]).abs() < 0.02,
+                        "{name}, place {i}, {at}: {s:?} {want:?}"
+                    );
+                }
+            }
+            tried += 1;
+            println!("{name}: {worst}");
+        }
+        assert!(tried >= 8, "{tried}");
+        let mut out = vec![[1.0; 2]; 10];
+        Live::new(&film("make.py")).read(5, &mut out);
+        assert_eq!(out, [[0.0; 2]; 10], "nothing to hear: quiet");
     }
 
     #[test]

@@ -171,6 +171,19 @@ impl Job {
     /// and `cpu_rate` hundredths of a percent of the CPU (if given).
     #[cfg(windows)]
     pub fn hold(pid: u32, memory: Option<u64>, cpu_rate: Option<u32>) -> Option<Self> {
+        Self::made(pid, memory, cpu_rate, false)
+    }
+
+    /// The same for something the user listens to or watches right now: it is
+    /// not put behind other programs, and what those use is not taken off its
+    /// share, or it would stutter whenever the PC is busy.
+    #[cfg(windows)]
+    pub fn hold_front(pid: u32, memory: Option<u64>, cpu_rate: Option<u32>) -> Option<Self> {
+        Self::made(pid, memory, cpu_rate, true)
+    }
+
+    #[cfg(windows)]
+    fn made(pid: u32, memory: Option<u64>, cpu_rate: Option<u32>, front: bool) -> Option<Self> {
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -190,10 +203,12 @@ impl Job {
                 set: AtomicU32::new(10_000),
             };
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            info.BasicLimitInformation.LimitFlags =
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
-            // Other programs come first.
-            info.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS.0;
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if !front {
+                // Other programs come first.
+                info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+                info.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS.0;
+            }
             if let Some(m) = memory {
                 info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
                 info.ProcessMemoryLimit = usize::try_from(m).unwrap_or(usize::MAX);
@@ -213,7 +228,7 @@ impl Job {
             let _ = CloseHandle(process);
             assigned.ok()?;
             let job = Job { inner: Arc::new(job) };
-            if cpu_rate.is_some_and(|r| r < 10_000) {
+            if !front && cpu_rate.is_some_and(|r| r < 10_000) {
                 work::add_job(&job.inner);
             }
             Some(job)
@@ -223,6 +238,11 @@ impl Job {
     /// No job objects on this system yet: the process runs without limits.
     #[cfg(not(windows))]
     pub fn hold(_pid: u32, _memory: Option<u64>, _cpu_rate: Option<u32>) -> Option<Self> {
+        None
+    }
+
+    #[cfg(not(windows))]
+    pub fn hold_front(_pid: u32, _memory: Option<u64>, _cpu_rate: Option<u32>) -> Option<Self> {
         None
     }
 

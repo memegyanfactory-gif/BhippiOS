@@ -34,6 +34,42 @@ fn number(p: &Planes) -> usize {
     (0..8).filter(|i| at(*i) > 128).map(|i| 1 << i).sum()
 }
 
+/// A few pictures of each film, from all over it, each the right one.
+#[test]
+fn a_look_at_every_film() {
+    let f = Folder::new("looks");
+    let cache = Cache::new(&f.0, u64::MAX);
+    for name in ["numbers.mp4", "uneven.mp4", "late.mkv", "cut.mp4", "numbers.webm"] {
+        let to = cache.entry(&film(name)).unwrap();
+        assert!(to.look().is_none());
+        let mut facts = None;
+        all(1, &AtomicBool::new(false), |w| facts = look(&film(name), &to, w).ok());
+        let (facts, looks) = (facts.unwrap(), to.look().unwrap());
+        // A number like 25.42… can change in its last digit on the way.
+        let noted = to.facts().unwrap();
+        assert!((noted.rate - facts.rate).abs() < 1e-9);
+        assert_eq!(Facts { rate: facts.rate, ..noted }, facts);
+        assert!((12..=32).contains(&looks.count()), "{name}: {}", looks.count());
+        assert!(to.poster() < looks.count());
+        let mut film = Film::open(&film(name)).unwrap();
+        for i in 0..looks.count() {
+            let (at, there) = film.at(looks.time(i)).unwrap().unwrap();
+            assert_eq!(at, looks.time(i), "{name} {i}");
+            let there = there.planes(looks.size);
+            assert_eq!(number(&looks.picture(i).unwrap()), number(&there), "{name} {i}");
+        }
+        // From the front to the end.
+        let (first, last) = (looks.time(0), looks.time(looks.count() - 1));
+        let begin = film.at(0).unwrap().unwrap().0;
+        assert!(first - begin < facts.end / 8, "{name}: from {first}, the film from {begin}");
+        assert!(last > facts.end / 8 * 7, "{name}: until {last} of {}", facts.end);
+        // A copy made afterwards leaves the best one what it is.
+        let best = to.poster();
+        to.note(&self::film(name), &facts).unwrap();
+        assert_eq!(to.poster(), best);
+    }
+}
+
 #[test]
 fn every_picture_is_in_the_copy_at_its_time() {
     let f = Folder::new("pictures");

@@ -5,10 +5,12 @@ use std::path::Path;
 use symphonia::core::codecs::{CodecParameters, audio::AudioDecoder};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatReader, TrackType};
+use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
+use symphonia::core::units::Timestamp;
 
 use super::{Packet, Packets};
+use crate::ticks;
 
 struct Reader {
     format: Box<dyn FormatReader>,
@@ -16,6 +18,10 @@ struct Reader {
     track: u32,
     rate: u32,
     channels: usize,
+    /// Where the first sample is, as the file counts.
+    begin: i64,
+    /// Where the next packet lies after a jump.
+    at: Option<i64>,
 }
 
 pub fn open(path: &Path) -> Result<Box<dyn Packets>, String> {
@@ -32,8 +38,8 @@ pub fn open(path: &Path) -> Result<Box<dyn Packets>, String> {
     let codec = symphonia::default::get_codecs()
         .make_audio_decoder(sound, &Default::default())
         .map_err(|e| e.to_string())?;
-    let track = track.id;
-    Ok(Box::new(Reader { format, codec, track, rate, channels: 0 }))
+    let (track, begin) = (track.id, track.start_ts.get());
+    Ok(Box::new(Reader { format, codec, track, rate, channels: 0, begin, at: None }))
 }
 
 impl Packets for Reader {
@@ -61,7 +67,16 @@ impl Packets for Reader {
                 Err(_) => return None,
             }
             // These files have no holes: one after the other.
-            return Some(Packet { at: None, rate: self.rate, channels: self.channels });
+            return Some(Packet { at: self.at.take(), rate: self.rate, channels: self.channels });
         }
+    }
+
+    fn go(&mut self, at: i64) -> Option<()> {
+        let ts = Timestamp::new(ticks::to(at.max(0), self.rate) + self.begin);
+        let to = SeekTo::Timestamp { ts, track_id: self.track };
+        let there = self.format.seek(SeekMode::Accurate, to).ok()?;
+        self.codec.reset();
+        self.at = Some(ticks::of(there.actual_ts.get() - self.begin, self.rate));
+        Some(())
     }
 }

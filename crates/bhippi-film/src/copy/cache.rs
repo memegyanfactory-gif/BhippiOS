@@ -36,6 +36,9 @@ pub struct Entry {
 struct Note {
     source: PathBuf,
     facts: Facts,
+    /// The best of its looks.
+    #[serde(default)]
+    poster: usize,
 }
 
 impl Cache {
@@ -106,6 +109,11 @@ impl Entry {
         self.folder.join("thumbs.film")
     }
 
+    /// A few pictures of all of it, a little larger.
+    pub fn looks(&self) -> PathBuf {
+        self.folder.join("looks.film")
+    }
+
     pub fn sound(&self) -> PathBuf {
         self.folder.join("sound.tape")
     }
@@ -120,8 +128,18 @@ impl Entry {
 
     /// Notes what is in the source, so that it need not be opened again.
     pub fn note(&self, source: &Path, facts: &Facts) -> io::Result<()> {
+        self.note_poster(source, facts, self.poster())
+    }
+
+    /// The same, and which of its looks is the best.
+    pub(super) fn note_poster(
+        &self,
+        source: &Path,
+        facts: &Facts,
+        poster: usize,
+    ) -> io::Result<()> {
         self.begin()?;
-        let note = Note { source: source.to_path_buf(), facts: facts.clone() };
+        let note = Note { source: source.to_path_buf(), facts: facts.clone(), poster };
         let text = serde_json::to_vec_pretty(&note).map_err(io::Error::other)?;
         // Never half a note: another one may be reading.
         let part = self.folder.join(format!("{NOTE}.{}.part", std::process::id()));
@@ -129,9 +147,17 @@ impl Entry {
         fs::rename(part, self.folder.join(NOTE))
     }
 
+    fn noted(&self) -> Option<Note> {
+        serde_json::from_slice(&fs::read(self.folder.join(NOTE)).ok()?).ok()
+    }
+
     pub fn facts(&self) -> Option<Facts> {
-        let text = fs::read(self.folder.join(NOTE)).ok()?;
-        serde_json::from_slice::<Note>(&text).ok().map(|n| n.facts)
+        self.noted().map(|n| n.facts)
+    }
+
+    /// Which of its [`looks`](Self::looks) stands for the film.
+    pub fn poster(&self) -> usize {
+        self.noted().map_or(0, |n| n.poster)
     }
 
     /// Says that it is needed, so that it is not among the first to go.
