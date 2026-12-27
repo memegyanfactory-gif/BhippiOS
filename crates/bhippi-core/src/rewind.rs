@@ -18,7 +18,9 @@ use std::time::Duration;
 use bhippi_protocol::{AgentEvent, Chat, ChatStatus, SessionCommand, visible_events};
 
 use crate::checkpoints::{Checkpoints, RestoreOutcome};
-use crate::{ChatActor, ChatCommand, ChatHub, ChatTarget, Core, Route, StartError, accounts, lock};
+use crate::{
+    ChatActor, ChatCommand, ChatHub, ChatTarget, Core, Route, StartError, accounts, lock, read_long,
+};
 
 /// How long the agent gets to answer a rewind before the core falls back.
 const NATIVE_REWIND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -120,12 +122,11 @@ impl ChatHub {
         };
         let store_err = |e: bhippi_store::StoreError| ForkError::Store(e.to_string());
         // What the chat shows, without the running tools' old reports (they
-        // can be gigabytes). The store is free again while the copy is made.
-        let (chat, stored) = {
-            let store = lock(&self.inner.store);
-            let chat = store.chat(chat_id).map_err(store_err)?.ok_or(ForkError::NoChat)?;
-            (chat, store.list_events_timed_from(chat_id, 0).map_err(store_err)?)
-        };
+        // can be gigabytes). The store is free meanwhile.
+        let chat = lock(&self.inner.store).chat(chat_id).map_err(store_err)?;
+        let chat = chat.ok_or(ForkError::NoChat)?;
+        let stored = read_long(&self.inner.store, |s| s.list_events_timed_from(chat_id, 0))
+            .map_err(store_err)?;
         let events: Vec<AgentEvent> = stored.into_iter().map(|(event, _)| event).collect();
         let events = visible_events(events);
         let (copy, next) = fork_events(&events, message_id).ok_or(ForkError::NoMessage)?;
@@ -268,11 +269,10 @@ impl ChatActor {
             }
         }
         if scope.conversation() {
-            // Without the running tools' old reports: reading gigabytes of
-            // them held the store, and the window waited for it.
-            let stored = lock(&self.inner.store)
-                .list_events_timed_from(self.chat_id(), 0)
-                .unwrap_or_default();
+            // Without the running tools' old reports, which can be gigabytes.
+            let stored =
+                read_long(&self.inner.store, |s| s.list_events_timed_from(self.chat_id(), 0))
+                    .unwrap_or_default();
             let events = stored.into_iter().map(|(event, _)| event);
             outcome.prefill = message_input(&visible_events(events), &message_id);
             outcome.native = self.rewind_conversation(&message_id).await;

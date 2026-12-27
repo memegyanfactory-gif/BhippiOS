@@ -395,6 +395,13 @@ impl Store {
         Ok(Self { conn, reports: HashMap::new() })
     }
 
+    /// The same file on a connection of its own ([`Self::open_to_read`]).
+    /// `None` when this store is only in memory.
+    pub fn reader(&self) -> Option<Self> {
+        let path = self.conn.path().filter(|path| !path.is_empty())?;
+        Self::open_to_read(Path::new(path)).ok()
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -2155,7 +2162,11 @@ mod tests {
         assert!(reader.set_setting("k", "changed").is_err());
         store.set_setting("k", "after").unwrap();
         assert_eq!(reader.get_setting("k").unwrap().as_deref(), Some("after"));
-        drop((store, reader));
+        let another = store.reader().expect("a store in a file has readers");
+        assert_eq!(another.get_setting("k").unwrap().as_deref(), Some("after"));
+        assert!(another.set_setting("k", "changed").is_err());
+        assert!(Store::open_in_memory().unwrap().reader().is_none());
+        drop((store, reader, another));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

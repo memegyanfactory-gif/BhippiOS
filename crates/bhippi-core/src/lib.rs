@@ -1240,6 +1240,7 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         self.inner.qp.close();
+        qp::keep_all(&self.inner);
         for (_, sender) in lock(&self.inner.chats).drain() {
             let _ = sender.try_send(ChatCommand::Close);
         }
@@ -1553,6 +1554,18 @@ async fn deliver_results(inner: Arc<Inner>, runtime: tokio::runtime::Handle) {
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A long read, such as a whole conversation, on a connection of its own: the
+/// window needs the store all the time and must not wait for it. Reading a
+/// chat of 28,000 events with the store locked stopped the app at every end of
+/// a turn and at the press of QP.
+pub(crate) fn read_long<T>(store: &Mutex<Store>, read: impl FnOnce(&Store) -> T) -> T {
+    let own = lock(store).reader();
+    match own {
+        Some(own) => read(&own),
+        None => read(&lock(store)),
+    }
 }
 
 impl Inner {
@@ -3162,8 +3175,10 @@ impl ChatActor {
             let Some(turn) = &self.turn else { return };
             let history = || {
                 let mut history = match turn.seq.filter(|_| !turn.handed) {
-                    Some(seq) => lock(&self.inner.store).events_before(self.chat_id(), seq),
-                    None => lock(&self.inner.store).conversation_events(self.chat_id()),
+                    Some(seq) => {
+                        read_long(&self.inner.store, |s| s.events_before(self.chat_id(), seq))
+                    }
+                    None => read_long(&self.inner.store, |s| s.conversation_events(self.chat_id())),
                 };
                 if turn.handed
                     && let Ok(events) = &mut history

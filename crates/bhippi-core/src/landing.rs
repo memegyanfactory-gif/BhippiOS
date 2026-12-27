@@ -802,7 +802,7 @@ pub(crate) fn after_turn(
     cwd: PathBuf,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let runtime = tokio::runtime::Handle::try_current().ok()?;
-    let (facts, cargo_mode, follow_ups) = {
+    let (cargo_mode, follow_ups) = {
         let store = crate::lock(&inner.store);
         let on = |key: &str| store.get_setting(key).ok().flatten().as_deref() != Some("off");
         if !on(ENABLED_KEY) {
@@ -812,20 +812,20 @@ pub(crate) fn after_turn(
         if chat.archived || store.is_hidden_project(&chat.project_id).unwrap_or(true) {
             return None;
         }
-        let timed = store.list_events_timed_from(&chat_id, 0).ok()?;
-        let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
-        let turn = last_turn(&events);
-        let facts = landing_facts(&events);
-        // A long turn that edited files makes this a long task: it gets
-        // working notes (harness H3.1).
-        let start = events.len() - turn.len();
-        let took_ms = times.last().zip(times.get(start)).map_or(0, |(end, begin)| end - begin);
-        if !facts.edited.is_empty() && took_ms >= crate::notes::LONG_TURN_SECS * 1000 {
-            crate::notes::ensure(&store, &chat_id);
-        }
         let mode = CargoCheck::parse(store.get_setting(CARGO_CHECK_KEY).ok().flatten().as_deref());
-        (facts, mode, on(FOLLOW_UP_KEY))
+        (mode, on(FOLLOW_UP_KEY))
     };
+    let timed = crate::read_long(&inner.store, |s| s.list_events_timed_from(&chat_id, 0)).ok()?;
+    let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
+    let turn = last_turn(&events);
+    let facts = landing_facts(&events);
+    // A long turn that edited files makes this a long task: it gets
+    // working notes (harness H3.1).
+    let start = events.len() - turn.len();
+    let took_ms = times.last().zip(times.get(start)).map_or(0, |(end, begin)| end - begin);
+    if !facts.edited.is_empty() && took_ms >= crate::notes::LONG_TURN_SECS * 1000 {
+        crate::notes::ensure(&crate::lock(&inner.store), &chat_id);
+    }
     if facts.reply.is_empty() && facts.edited.is_empty() {
         return None;
     }

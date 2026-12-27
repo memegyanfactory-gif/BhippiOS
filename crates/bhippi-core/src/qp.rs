@@ -34,7 +34,7 @@ use bhippi_store::Store;
 pub use run::{Check, Phase, Run, Step, TurnEnd, own_words, request_of};
 
 use crate::hub::{ChatHub, HubError, HubNotice, NewChat, Placement, is_settled};
-use crate::{Inner, lock};
+use crate::{Inner, lock, read_long};
 
 /// `3`, `6` or `12`: the passes a plain click runs.
 pub const PASSES_KEY: &str = "chats.qp_passes";
@@ -122,6 +122,10 @@ struct Chats {
     requests: HashSet<String>,
     /// Subagents still at work after their chat's turn, by chat.
     helpers: HashMap<String, HashSet<String>>,
+    /// Chats whose agent works, or is about to.
+    busy: HashSet<String>,
+    /// Chats whose run changed since it was stored ([`keep`]).
+    unsaved: HashSet<String>,
 }
 
 /// Work that needs the core itself, asked for from inside [`observe`].
@@ -146,6 +150,8 @@ enum Ask {
 
 /// The core's part of QP.
 pub(crate) struct Qp {
+    /// Held for moments only, and never while waiting for the store: the
+    /// window reads it with every button it draws.
     chats: Mutex<Chats>,
     jobs: (async_channel::Sender<Job>, async_channel::Receiver<Job>),
     timing: Mutex<Timing>,
@@ -212,6 +218,11 @@ impl Qp {
             || chats.runs.get(chat_id).is_some_and(|e| e.run.goes_on())
     }
 
+    /// A message for the chat's agent is on its way.
+    pub(crate) fn queued(&self, chat_id: &str) {
+        lock(&self.chats).busy.insert(chat_id.to_string());
+    }
+
     /// Whether the chat is a fresh reviewer at work.
     pub(crate) fn is_reviewer(&self, chat_id: &str) -> bool {
         lock(&self.chats).reviewers.contains_key(chat_id)
@@ -243,10 +254,43 @@ fn save(store: &Store, chat_id: &str, run: Option<&Run>) {
     }
 }
 
+/// Stores a chat's run as it is now, if it changed since. Several may do so
+/// for one chat: whoever has the store last has seen every change.
+fn keep(inner: &Inner, chat_id: &str) {
+    if !lock(&inner.qp.chats).unsaved.contains(chat_id) {
+        return;
+    }
+    let store = lock(&inner.store);
+    let run = {
+        let mut chats = lock(&inner.qp.chats);
+        if !chats.unsaved.remove(chat_id) {
+            return;
+        }
+        chats.runs.get(chat_id).map(|e| e.run.clone())
+    };
+    save(&store, chat_id, run.as_ref());
+}
+
+/// Bhippi closes: what was pressed a moment ago is stored too.
+pub(crate) fn keep_all(inner: &Inner) {
+    let unsaved: Vec<String> = lock(&inner.qp.chats).unsaved.iter().cloned().collect();
+    for chat_id in unsaved {
+        keep(inner, &chat_id);
+    }
+}
+
 /// Changes the chat's run, stores it, and tells the UI when the button has
 /// something new to show. Not with the store locked, and `f` must not record
 /// events.
 fn change<T>(inner: &Inner, chat_id: &str, f: impl FnOnce(&mut Option<Entry>) -> T) -> T {
+    let out = change_now(inner, chat_id, f);
+    keep(inner, chat_id);
+    out
+}
+
+/// [`change`] without storing it, for the window, which must not wait for
+/// the store: [`keep`] follows on another thread.
+fn change_now<T>(inner: &Inner, chat_id: &str, f: impl FnOnce(&mut Option<Entry>) -> T) -> T {
     let mut chats = lock(&inner.qp.chats);
     let mut entry = chats.runs.remove(chat_id);
     let before = entry.as_ref().map(|e| e.run.clone());
@@ -258,7 +302,7 @@ fn change<T>(inner: &Inner, chat_id: &str, f: impl FnOnce(&mut Option<Entry>) ->
     }
     let after = entry.as_ref().map(|e| e.run.clone());
     if before != after {
-        save(&lock(&inner.store), chat_id, after.as_ref());
+        chats.unsaved.insert(chat_id.to_string());
     }
     if let Some(entry) = entry {
         chats.runs.insert(chat_id.to_string(), entry);
@@ -346,6 +390,7 @@ pub(crate) fn observe(inner: &Inner, chat_id: &str, event: &AgentEvent) -> Seen 
             }
             let someone_waits = {
                 let mut chats = lock(&inner.qp.chats);
+                chats.busy.remove(chat_id);
                 if let Some(entry) = chats.runs.get_mut(chat_id) {
                     entry.held = entry.run.goes_on();
                     seen.quiet = entry.held;
@@ -361,6 +406,7 @@ pub(crate) fn observe(inner: &Inner, chat_id: &str, event: &AgentEvent) -> Seen 
                 inner.qp.ask(Job::StepParent(chat_id.to_string()));
             }
         }
+        AgentEvent::Status { .. } => inner.qp.queued(chat_id),
         AgentEvent::TurnInterrupted => {
             if inner.qp.is_reviewer(chat_id) {
                 inner.qp.ask(Job::Reviewed(chat_id.to_string()));
@@ -524,7 +570,8 @@ pub(crate) fn after_turn(
     if !has_run && by_itself.is_none() {
         return;
     }
-    let Ok(timed) = lock(&inner.store).list_events_timed_from(chat_id, 0) else { return };
+    let timed = read_long(&inner.store, |s| s.list_events_timed_from(chat_id, 0));
+    let Ok(timed) = timed else { return };
     let Timing { grace, big_turn, .. } = inner.qp.timing();
     let turn = TurnEnd::read(answered, &timed, cwd, big_turn);
     let next = change(inner, chat_id, |entry| {
@@ -833,7 +880,8 @@ fn refuse(hub: &ChatHub, reviewer: &str, ask: Ask) {
 /// the chat was free at that moment.
 fn begin(hub: &ChatHub, chat_id: &str, free: bool) {
     let Ok(chat) = hub.chat(chat_id) else { return };
-    let events = lock(&hub.inner.store).conversation_events(chat_id).unwrap_or_default();
+    let events = read_long(&hub.inner.store, |s| s.conversation_events(chat_id));
+    let events = events.unwrap_or_default();
     let events = bhippi_protocol::since_last_clear(bhippi_protocol::visible_events(events));
     let request = request_of(&events);
     let cwd = hub
@@ -877,10 +925,14 @@ impl ChatHub {
     /// their number, or goes on with a run that stands still; `None`
     /// switches it off. Never refused: while the agent works (or before
     /// anything was asked) the passes start by themselves later.
+    ///
+    /// For the window's own thread: [`Self::qp`] says the new state at once,
+    /// and whatever takes time (the store, reading the chat) happens on
+    /// another one.
     pub fn set_qp(&self, chat_id: &str, passes: Option<u32>) {
-        let Some(total) = passes else { return self.switch_qp_off(chat_id) };
-        let free = self.status(chat_id).is_ok_and(is_settled);
-        let (new, resumed) = change(&self.inner, chat_id, |entry| match entry {
+        let free = !lock(&self.inner.qp.chats).busy.contains(chat_id);
+        let Some(total) = passes else { return self.switch_qp_off(chat_id, free) };
+        let (new, resumed) = change_now(&self.inner, chat_id, |entry| match entry {
             Some(e) if !matches!(e.run.phase, Phase::Done { .. }) => {
                 let paused = matches!(e.run.phase, Phase::Paused(_));
                 e.run.resume();
@@ -894,33 +946,38 @@ impl ChatHub {
             }
         });
         let (hub, chat_id) = (self.clone(), chat_id.to_string());
-        if new {
-            self.runtime.spawn_blocking(move || begin(&hub, &chat_id, free));
-        } else if resumed {
-            self.runtime.spawn_blocking(move || step(&hub, &chat_id, None));
-        }
+        self.runtime.spawn_blocking(move || {
+            keep(&hub.inner, &chat_id);
+            if new {
+                begin(&hub, &chat_id, free);
+            } else if resumed {
+                step(&hub, &chat_id, None);
+            }
+        });
     }
 
-    fn switch_qp_off(&self, chat_id: &str) {
-        let inner = &self.inner;
-        let busy = self.status(chat_id).is_ok_and(|s| !is_settled(s));
-        let (reviewer, held) = change(inner, chat_id, |entry| {
+    fn switch_qp_off(&self, chat_id: &str, free: bool) {
+        let (reviewer, held) = change_now(&self.inner, chat_id, |entry| {
             let Some(e) = entry else { return (None, false) };
-            if busy && e.run.phase == Phase::Working {
+            if !free && e.run.phase == Phase::Working {
                 // The running pass finishes what it began; switched on
                 // again before that, nothing is lost.
                 e.run.phase = Phase::Paused(QpPause::SwitchedOff);
                 return (None, false);
             }
-            let left = (e.run.reviewer.take(), e.held && !busy);
+            let left = (e.run.reviewer.take(), e.held && free);
             *entry = None;
             left
         });
-        if held {
-            deliver(inner, chat_id);
-        }
         if let Some(reviewer) = reviewer {
-            inner.qp.ask(Job::PutAway(reviewer));
+            self.inner.qp.ask(Job::PutAway(reviewer));
         }
+        let (hub, chat_id) = (self.clone(), chat_id.to_string());
+        self.runtime.spawn_blocking(move || {
+            keep(&hub.inner, &chat_id);
+            if held {
+                deliver(&hub.inner, &chat_id);
+            }
+        });
     }
 }

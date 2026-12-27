@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use bhippi_protocol::{AgentCommand, AgentEvent, ChatAction, agent_commands_key, visible_events};
 
-use crate::{ChatActor, ChatCommand, ChatTarget, Core, lock};
+use crate::{ChatActor, ChatCommand, ChatTarget, Core, lock, read_long};
 
 /// Settings key of a chat's added folders (one per line).
 const DIRS_KEY: &str = "chat-dirs:";
@@ -58,12 +58,9 @@ pub(crate) fn export_chat(
     chat_id: &str,
     path: Option<PathBuf>,
 ) -> Result<PathBuf, String> {
-    let (title, events) = {
-        let store = lock(store);
-        let chat = store.chat(chat_id).map_err(|e| e.to_string())?.ok_or("the chat is gone")?;
-        let events = store.conversation_events(chat_id).map_err(|e| e.to_string())?;
-        (chat.display_name().to_string(), visible_events(events))
-    };
+    let chat = lock(store).chat(chat_id).map_err(|e| e.to_string())?.ok_or("the chat is gone")?;
+    let events = read_long(store, |s| s.conversation_events(chat_id)).map_err(|e| e.to_string())?;
+    let (title, events) = (chat.display_name().to_string(), visible_events(events));
     let path = path.unwrap_or_else(|| default_export_path(&title));
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)

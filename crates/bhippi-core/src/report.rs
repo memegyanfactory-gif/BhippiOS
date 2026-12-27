@@ -170,7 +170,7 @@ pub fn needs_ask(store: &bhippi_store::Store, chat_id: &str) -> Option<Vec<Part>
 /// report lacks (its result goes to the parent after the answer).
 pub(crate) fn after_turn(inner: std::sync::Arc<crate::Inner>, chat_id: &str) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
-    let Some(missing) = needs_ask(&crate::lock(&inner.store), chat_id) else { return };
+    let Some(missing) = crate::read_long(&inner.store, |s| needs_ask(s, chat_id)) else { return };
     let hub = crate::ChatHub { inner, runtime };
     if let Err(err) = hub.send(chat_id, &ask(&missing)) {
         log_line!("could not ask {chat_id} for its report: {err}");

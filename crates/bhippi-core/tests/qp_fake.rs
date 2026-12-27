@@ -80,13 +80,25 @@ impl Harness {
     }
 
     fn with_agent(name: &str, agent: &str) -> Self {
+        Self::make(name, agent, None)
+    }
+
+    /// With the store in a file, as the app has it.
+    fn on_disk(name: &str) -> Self {
+        Self::make(name, "claude", Some("bhippi.db"))
+    }
+
+    fn make(name: &str, agent: &str, file: Option<&str>) -> Self {
         let root =
             std::env::temp_dir().join(format!("bhippi-qp-fake-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let work = root.join("work");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join("README.md"), "# Readme\nhello\n").unwrap();
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = match file {
+            Some(file) => Store::open(&root.join(file)).unwrap(),
+            None => Store::open_in_memory().unwrap(),
+        };
         let project = store.add_project(&work.to_string_lossy()).unwrap();
         let chat = store.create_chat(&project.id, agent).unwrap().id;
         let store = Arc::new(Mutex::new(store));
@@ -261,6 +273,82 @@ fn a_click_after_a_finished_turn_runs_three_passes() {
     h.wait_done();
     assert_eq!(h.passes(), [1, 2, 3, 1, 2, 3]);
     assert!(h.pass(1).contains("and a second page"));
+}
+
+/// A press comes from the window's own thread. While something else has the
+/// store, the button must not wait for it.
+#[test]
+fn a_press_never_waits_for_the_store() {
+    let h = Harness::new("instant");
+    h.ask("build a small page");
+    let (store, (held, is_held)) = (h.store.clone(), std::sync::mpsc::channel());
+    let other = std::thread::spawn(move || {
+        let store = store.lock().unwrap();
+        held.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        drop(store);
+    });
+    is_held.recv().unwrap();
+    let began = Instant::now();
+    let mut seen = Vec::new();
+    for passes in [Some(6), None, Some(12), Some(3)] {
+        h.hub.set_qp(&h.chat, passes);
+        seen.push(h.view().count());
+    }
+    let took = began.elapsed();
+    println!("four presses with the store in use: {took:?}");
+    other.join().unwrap();
+    assert!(took < Duration::from_millis(100), "{took:?}");
+    assert_eq!(seen, [Some("6x".into()), None, Some("12x".into()), Some("3x".into())]);
+    // All of it counts, and the last press wins.
+    h.wait_done();
+    assert_eq!(h.passes(), [1, 2, 3]);
+}
+
+/// A press in a chat with a long past reads that past, and so does the end of
+/// every turn. The window needs the store all the time meanwhile.
+#[test]
+fn a_long_chat_keeps_nobody_waiting() {
+    let h = Harness::on_disk("long");
+    h.ask("build a small page");
+    let words = "word ".repeat(400);
+    let past: Vec<AgentEvent> = (0..12_000)
+        .map(|n| AgentEvent::MessageDone {
+            message_id: format!("old-{n}"),
+            text: format!("{n} {words}"),
+        })
+        .collect();
+    h.store.lock().unwrap().append_events(&h.chat, &past).unwrap();
+    let began = Instant::now();
+    let reader = Store::open_to_read(&h.root.join("bhippi.db")).unwrap();
+    assert!(reader.conversation_events(&h.chat).unwrap().len() > 12_000);
+    let reading = began.elapsed();
+
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let window = std::thread::spawn({
+        let (store, done) = (h.store.clone(), done.clone());
+        move || {
+            let mut longest = Duration::ZERO;
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                let began = Instant::now();
+                drop(store.lock().unwrap());
+                longest = longest.max(began.elapsed());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            longest
+        }
+    });
+    let began = Instant::now();
+    h.qp(3);
+    let press = began.elapsed();
+    while !matches!(h.state(), QpState::Done { .. }) {
+        assert!(began.elapsed() < TIMEOUT, "{:?}", h.view());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    let longest = window.join().unwrap();
+    println!("one read {reading:?}, the press {press:?}, the longest wait {longest:?}");
+    assert!(longest * 4 < reading, "waited {longest:?}, one read takes {reading:?}");
 }
 
 #[test]
