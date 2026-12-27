@@ -5,6 +5,8 @@ mod aac;
 mod belt;
 mod check;
 mod coder;
+mod count;
+mod cut;
 mod gate;
 mod gif;
 mod hear;
@@ -20,6 +22,7 @@ mod png;
 mod stream;
 mod wave;
 mod weight;
+mod words;
 
 pub use names::name;
 pub use order::{File, Format, Order, Quality, ROOM, SIDES, Subtitles};

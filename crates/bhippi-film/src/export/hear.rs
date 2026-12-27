@@ -38,14 +38,14 @@ pub struct Part {
 
 impl Part {
     /// A number for all that is heard in it. Moved to another place in the
-    /// video it is the same.
-    pub fn key(&self, known: &Known) -> Result<Key, CommandError> {
+    /// video it is the same. None: nothing at all is heard.
+    pub fn key(&self, known: &Known) -> Result<Option<Key>, CommandError> {
         // A block of the mixer is a hundredth of a second.
         const BLOCK: u64 = 480;
         let ear = Ear::new(self.eye.clone(), None);
         let (num, den) = ear.rate().parts();
         let per = f64::from(RATE) * f64::from(den) / f64::from(num);
-        let mut all = Sum::default();
+        let (mut all, mut any) = (Sum::default(), false);
         // Its blocks begin at certain places: that can be heard, a little.
         let begin = self.from.rem_euclid(BLOCK as i64);
         all.add(&("sound", VERSION, begin, self.length));
@@ -56,28 +56,30 @@ impl Part {
                 let on = s.on.map(|on| on * per - from);
                 let nums = [on, s.at, s.loud[0], s.loud[1]];
                 all.add(&(i, &one.key, nums.map(|n| n.map(|v| (v * 1e6).round() as i64))));
+                any = true;
             }
         }
-        Ok(all.key())
+        Ok(any.then(|| all.key()))
     }
 
-    pub fn mixed<'a>(&self, known: &Arc<Known>, gate: &'a Gate) -> Mixed<'a> {
+    /// All of it. `louder`: by this factor, with no peak above -1 dB.
+    pub fn mixed<'a>(&self, known: &Arc<Known>, gate: &'a Gate, louder: Option<f64>) -> Mixed<'a> {
         let lost = Lost::default();
         let ear = Arc::new(Ear::new(self.eye.clone(), None));
         let (pool, tapes) = (Arc::new(Pool::default()), HashMap::new());
         let reels = Files { known: known.clone(), pool, tapes, lost: lost.clone() };
         let mixer = Mixer::new(ear, Box::new(reels), Arc::new(Next::default()));
-        Mixed { mixer, at: self.from, end: self.from + self.length as i64, lost, gate }
+        let (at, left) = (self.from, self.length);
+        let end = at + left as i64;
+        Mixed { mixer, at, end, left, late: 0, level: louder.map(Level::new), lost, gate }
     }
 
     /// How much louder everything has to be for this loudness, found by
     /// listening to all of it, more than once when it has to be held back.
     pub fn gain(&self, known: &Arc<Known>, gate: &Gate, wanted: f64) -> Result<f64, CommandError> {
-        let listen = |by: Option<f64>| -> Result<Option<f64>, CommandError> {
-            let (mut meter, mut level) = (Meter::default(), by.map(Level::new));
-            let mut all = self.mixed(known, gate);
-            while let Some(mut some) = all.next()? {
-                level.iter_mut().for_each(|l| l.on(&mut some));
+        let listen = |louder: Option<f64>| -> Result<Option<f64>, CommandError> {
+            let (mut meter, mut all) = (Meter::default(), self.mixed(known, gate, louder));
+            while let Some(some) = all.next()? {
                 meter.hear(&some);
             }
             Ok(meter.loudness())
@@ -101,8 +103,14 @@ impl Part {
 /// The samples of a part, one piece after the other.
 pub struct Mixed<'a> {
     mixer: Mixer,
+    /// What is mixed next, and where the part ends.
     at: i64,
     end: i64,
+    /// So many are still to come out.
+    left: u64,
+    level: Option<Level>,
+    /// How many samples it gives later than it got them; known once it began.
+    late: usize,
     lost: Lost,
     gate: &'a Gate,
 }
@@ -110,16 +118,26 @@ pub struct Mixed<'a> {
 impl Mixed<'_> {
     /// None at the end.
     pub fn next(&mut self) -> Result<Option<Vec<Stereo>>, CommandError> {
-        let n = (self.end - self.at).clamp(0, SOME as i64) as usize;
+        let n = self.left.min(SOME as u64) as usize;
         if n == 0 {
             return Ok(None);
         }
         if !self.gate.pass(0) {
             return Err(stopped());
         }
-        let mut some = vec![[0.0; 2]; n];
-        self.mixer.read(self.at, &mut some);
-        self.at += n as i64;
+        self.left -= n as u64;
+        // The limiter hears a little of what comes before it lets go of the
+        // first sample.
+        let more = if self.level.is_some() { Level::LATE - self.late } else { 0 };
+        let mut some = vec![[0.0; 2]; n + more];
+        let there = (self.end - self.at).clamp(0, some.len() as i64) as usize;
+        self.mixer.read(self.at, &mut some[..there]);
+        self.at += there as i64;
+        if let Some(level) = &mut self.level {
+            level.on(&mut some);
+            some.drain(..more);
+            self.late = Level::LATE;
+        }
         match self.lost.get().take() {
             Some(e) => Err(e),
             None => Ok(Some(some)),

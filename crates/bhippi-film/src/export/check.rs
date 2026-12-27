@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::Arc;
 
 use bhippi_geom::CommandError;
 use bhippi_video::time::Rate;
@@ -13,7 +14,7 @@ use super::nv12::Nv12;
 use crate::draw::Sheet;
 use crate::reader::{Film, trouble};
 use crate::sound::{self, RATE};
-use crate::ticks;
+use crate::{table, ticks};
 
 /// So many fields across a picture and down.
 const FIELDS: usize = 16;
@@ -67,12 +68,13 @@ impl Fields {
 }
 
 /// What a finished file has to be.
-pub struct Wanted<'a> {
+pub struct Wanted {
     pub size: [u32; 2],
     pub rate: Rate,
     pub pictures: u32,
-    /// The first and the last one.
-    pub ends: &'a [Fields; 2],
+    /// Some of its pictures as they were drawn, in their order: the first,
+    /// the last and maybe a few between them.
+    pub some: Vec<(u32, Fields)>,
     /// Samples of sound.
     pub sound: Option<u64>,
 }
@@ -82,10 +84,44 @@ fn wrong(path: &Path, what: String) -> CommandError {
     trouble("not_right", path, format!("The finished file is not right: {what}."), fix)
 }
 
-/// Opened by the reader every film goes through.
-pub fn film(path: &Path, w: &Wanted) -> Result<(), CommandError> {
+/// The lists of an MP4 file: every picture has to be there, at its time.
+pub fn lists(path: &Path, w: &Wanted) -> Result<(), CommandError> {
     let no = |what: String| Err(wrong(path, what));
-    let mut film = Film::open(path)?;
+    let Some(all) = table::read(path).map_err(|e| wrong(path, e.to_string()))? else {
+        return no("its lists cannot be read".into());
+    };
+    // A hundredth of a thousandth of a second.
+    let near = |a: i64, b: i64| (a - b).abs() <= ticks::SECOND / 100_000;
+    let Some(film) = all.video else { return no("there are no pictures in it".into()) };
+    if film.times.len() != w.pictures as usize || film.size != w.size {
+        let ([a, b], n) = (film.size, film.times.len());
+        let [c, d] = w.size;
+        return no(format!("{n} pictures of {a} × {b} instead of {} of {c} × {d}", w.pictures));
+    }
+    let late = |(n, at): &(usize, &i64)| !near(**at, ticks::begin(*n as i64, w.rate));
+    if let Some((n, _)) = film.times.iter().enumerate().find(late) {
+        return no(format!("picture {} is not at its time", n + 1));
+    }
+    let end = ticks::begin(w.pictures.into(), w.rate);
+    if !near(film.end, end) {
+        return no("the last picture does not stay as long as it should".into());
+    }
+    let sound = all.sound.map(|s| s.end);
+    match (sound, w.sound) {
+        (Some(is), Some(n)) if near(is, ticks::of(n as i64, RATE)) => Ok(()),
+        (None, None) => Ok(()),
+        _ => no("its sound does not end with it".into()),
+    }
+}
+
+/// Opened by the reader every film goes through. `lists`: they were looked at
+/// and are right. Then a kind of film this PC cannot show is good as well.
+pub fn film(path: &Path, w: &Wanted, lists: bool) -> Result<(), CommandError> {
+    let no = |what: String| Err(wrong(path, what));
+    let mut film = match Film::open(path) {
+        Err(e) if lists && e.code == "no_codec" => return Ok(()),
+        film => film?,
+    };
     let f = &film.facts;
     if f.size != w.size {
         return no(format!("{:?} instead of {:?} pixels", f.size, w.size));
@@ -98,9 +134,8 @@ pub fn film(path: &Path, w: &Wanted) -> Result<(), CommandError> {
     if (ticks::seconds(f.end) - long).abs() > one * 1.01 {
         return no(format!("{:.3} s instead of {long:.3} s", ticks::seconds(f.end)));
     }
-    let last = i64::from(w.pictures) - 1;
-    for (n, want) in [(0, &w.ends[0]), (last, &w.ends[1])] {
-        let at = ticks::begin(n, w.rate);
+    for (n, want) in &w.some {
+        let at = ticks::begin((*n).into(), w.rate);
         let Some((begun, picture)) = film.at(at)? else {
             return no(format!("there is no picture {}", n + 1));
         };
@@ -116,17 +151,14 @@ pub fn film(path: &Path, w: &Wanted) -> Result<(), CommandError> {
             return no(format!("picture {} looks different ({far:.0})", n + 1));
         }
     }
-    if let Some(samples) = w.sound {
-        heard(path, samples)?;
-    }
     Ok(())
 }
 
-/// Its sound is as long as it should be, to a thousandth of a second. Some
-/// kinds of files round to that, and some decoders to a packet.
-pub fn heard(path: &Path, samples: u64) -> Result<(), CommandError> {
+/// Its sound is as long as it should be, to a thousandth of a second. `loose`:
+/// to a few packets, for kinds of files that know it no better.
+pub fn heard(path: &Path, samples: u64, loose: bool) -> Result<(), CommandError> {
     let is = ticks::to(sound::look(path)?.end, RATE);
-    if (is - samples as i64).abs() > 48 + 1_024 {
+    if (is - samples as i64).abs() > if loose { 4_800 } else { 48 } {
         let [is, want] = [is, samples as i64].map(|n| n as f64 / f64::from(RATE));
         return Err(wrong(path, format!("{is:.3} s of sound instead of {want:.3} s")));
     }
@@ -160,8 +192,7 @@ pub fn gif(path: &Path, w: &Wanted) -> Result<(), CommandError> {
         }
         n += 1;
         long += u64::from(f.delay);
-        let want = [(1, &w.ends[0]), (w.pictures, &w.ends[1])].into_iter().find(|e| e.0 == n);
-        if let Some((_, want)) = want {
+        if let Some((_, want)) = w.some.iter().find(|s| s.0 + 1 == n) {
             let far = Fields::of_sheet(&seen).far(want);
             if far > FAR_GIF {
                 return Err(wrong(path, format!("picture {n} looks different ({far:.0})")));
@@ -177,22 +208,18 @@ pub fn gif(path: &Path, w: &Wanted) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// A folder of pictures.
-pub fn pictures(folder: &Path, w: &Wanted) -> Result<(), CommandError> {
+/// A folder of pictures. `ends` are the files of the first and the last one.
+pub fn pictures(folder: &Path, w: &Wanted, ends: &[Arc<Vec<u8>>; 2]) -> Result<(), CommandError> {
     let there = std::fs::read_dir(folder).map_or(0, |all| all.flatten().count());
     if there != w.pictures as usize {
         return Err(wrong(folder, format!("{there} pictures instead of {}", w.pictures)));
     }
-    for (n, want) in [(0, &w.ends[0]), (w.pictures - 1, &w.ends[1])] {
+    for (n, want) in [(0, &ends[0]), (w.pictures - 1, &ends[1])] {
         let path = folder.join(super::png::name(n, w.pictures));
-        let read = image::open(&path).map_err(|e| wrong(&path, e.to_string()))?.to_rgb8();
-        let size = [read.width(), read.height()];
-        let mut is = Sheet::raw(size, false);
-        for (to, p) in is.bgra.as_chunks_mut::<4>().0.iter_mut().zip(read.pixels()) {
-            *to = [p.0[2], p.0[1], p.0[0], 255];
-        }
-        if size != w.size || Fields::of_sheet(&is).far(want) > 0.5 {
-            return Err(wrong(&path, "it looks different".into()));
+        let is = std::fs::read(&path).map_err(|e| wrong(&path, e.to_string()))?;
+        let size = image::load_from_memory(&is).map(|p| [p.width(), p.height()]);
+        if is != **want || size.ok() != Some(w.size) {
+            return Err(wrong(&path, "it is not what was drawn".into()));
         }
     }
     Ok(())
