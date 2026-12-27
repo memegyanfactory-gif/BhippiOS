@@ -6,6 +6,7 @@
 //! others go on.
 
 use std::collections::{HashSet, VecDeque};
+use std::ops::ControlFlow::{self, Break, Continue};
 use std::ops::Range;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
@@ -279,8 +280,8 @@ impl<'a> Run<'a> {
                 for (job, end) in self.round(now, steps) {
                     let i = job.i;
                     match self.after(job, end) {
-                        Ok(again) => jobs.push(again),
-                        Err(end) => over(i, end),
+                        Continue(again) => jobs.push(again),
+                        Break(end) => over(i, end),
                     }
                 }
             }
@@ -398,12 +399,12 @@ impl<'a> Run<'a> {
         &self,
         mut job: Job<'a>,
         end: Result<Done, Stop>,
-    ) -> Result<Job<'a>, Result<Done, CommandError>> {
+    ) -> ControlFlow<Result<Done, CommandError>, Job<'a>> {
         let to = &job.file.to;
         match end {
-            Ok(done) => return Err(Ok(done)),
-            Err(Stop::Failed(e)) => return Err(Err(e)),
-            Err(Stop::End) => return Err(Err(stopped())),
+            Ok(done) => return Break(Ok(done)),
+            Err(Stop::Failed(e)) => return Break(Err(e)),
+            Err(Stop::End) => return Break(Err(stopped())),
             Err(Stop::Refused(why)) => {
                 let last = job.by.pop_front();
                 // Nobody else is left: only now it is worth asking.
@@ -411,11 +412,11 @@ impl<'a> Run<'a> {
                     job.by.push_back(By::Ffmpeg);
                 }
                 if job.by.is_empty() {
-                    return Err(Err(refused(&job, &why)));
+                    return Break(Err(refused(&job, &why)));
                 }
-                return Ok(job);
+                return Continue(job);
             }
-            Err(Stop::Later) => return Ok(job),
+            Err(Stop::Later) => return Continue(job),
             // What is damaged is found again as missing.
             Err(Stop::Again) => self.packets.all().clear(),
             Err(Stop::Large(bytes)) => {
@@ -425,17 +426,17 @@ impl<'a> Run<'a> {
                     let mb = |n: f64| format!("{:.1}", n / 1e6);
                     let message = format!("It needs {} MB at least.", mb(bytes as f64));
                     let fix = "Allow more, or choose a smaller size or a shorter part.";
-                    return Err(Err(trouble("too_large", to, message, fix)));
+                    return Break(Err(trouble("too_large", to, message, fix)));
                 }
             }
         }
         job.tries += 1;
         if job.tries < TRIES {
-            return Ok(job);
+            return Continue(job);
         }
         let message = "Its pieces do not stay as they are written.";
         let fix = "Is the disk with the project all right? Clear the cache and try again.";
-        Err(Err(trouble("bad_pieces", to, message, fix)))
+        Break(Err(trouble("bad_pieces", to, message, fix)))
     }
 
     /// So much of what it had may be left. False: it does not get smaller.

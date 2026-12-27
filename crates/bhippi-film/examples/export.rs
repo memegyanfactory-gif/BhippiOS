@@ -49,7 +49,7 @@ fn video(path: &Path) -> Result<(Arc<Video>, PathBuf), String> {
         return Ok((Arc::new(read.video), base));
     }
     let empty = Arc::new(Video::new(
-        &*path.file_stem().unwrap_or_default().to_string_lossy(),
+        &path.file_stem().unwrap_or_default().to_string_lossy(),
         [1920, 1080],
         Rate::USUAL,
     ));

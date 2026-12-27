@@ -10,11 +10,6 @@ pub use windows_one::Aac;
 /// hundredth of a second of whatever it gets, so it gets this first.
 pub const SKIP: u32 = 1_024;
 
-/// From -1..1 to whole numbers, all of them possible.
-fn whole(v: f32) -> i16 {
-    (v * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
-}
-
 #[cfg(windows)]
 mod windows_one {
     use std::mem::ManuallyDrop;
@@ -23,7 +18,7 @@ mod windows_one {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::core::Result;
 
-    use super::{SKIP, Stereo, whole};
+    use super::{SKIP, Stereo};
     use crate::export::mp4::PACKET;
     use crate::reader::begin;
     use crate::sound::RATE;
@@ -31,6 +26,11 @@ mod windows_one {
     /// What stands in front of the facts about the stream in Windows' type.
     const BEFORE: usize = 12;
     const SECOND: i64 = 10_000_000;
+
+    /// From -1..1 to whole numbers, all of them possible.
+    fn whole(v: f32) -> i16 {
+        (v * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
+    }
 
     pub struct Aac {
         does: IMFTransform,

@@ -143,11 +143,8 @@ fn offered(tried: &[(Encoder, Trial)], others: &[Format]) -> Vec<Offer> {
         };
         let (chip, plain) = (works(true), works(false));
         let other = others.contains(&format);
-        let own = match format {
-            Format::Gif | Format::Png | Format::Wav | Format::Wav16 => true,
-            Format::M4a => cfg!(windows),
-            _ => false,
-        };
+        let own = [Format::Gif, Format::Png, Format::Wav, Format::Wav16].contains(&format)
+            || (format == Format::M4a && cfg!(windows));
         let plays = match format {
             Format::H264 | Format::Hevc | Format::Av1 => chip == Some(true) || plain == Some(true),
             // Windows shows neither of them.

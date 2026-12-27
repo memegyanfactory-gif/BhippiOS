@@ -274,7 +274,7 @@ mod tests {
         let p = Palette::of(&[Arc::new(s)]);
         assert_eq!(p.colours.len(), 4);
         for c in colours {
-            assert_eq!(p.colours[usize::from(p.near(c.map(i32::from)))], c.map(|v| v as u8));
+            assert_eq!(p.colours[usize::from(p.near(c.map(i32::from)))], c);
         }
         let mut dots = dots();
         dots.sort_unstable();

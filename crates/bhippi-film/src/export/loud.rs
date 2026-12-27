@@ -230,6 +230,8 @@ impl Level {
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+
     use super::*;
 
     fn tone(hertz: f32, much: f32, seconds: f32) -> Vec<Stereo> {
@@ -278,7 +280,7 @@ mod tests {
     #[test]
     fn a_peak_between_two_samples_is_found() {
         // A tone at a quarter of the rate, always read beside its tops.
-        let one = |i: usize| (i as f32 * std::f32::consts::FRAC_PI_2 + 0.785_4).sin() * 0.9;
+        let one = |i: usize| (i as f32 * FRAC_PI_2 + FRAC_PI_4).sin() * 0.9;
         let all: Vec<Stereo> = (0..4_800).map(|i| [one(i); 2]).collect();
         let mut m = Meter::default();
         m.hear(&all);

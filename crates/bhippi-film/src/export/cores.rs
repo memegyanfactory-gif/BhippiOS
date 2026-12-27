@@ -5,6 +5,11 @@
 //! together hand it to each other all the time, and are quicker when they sit
 //! side by side. The other half is left to whoever works here meanwhile.
 
+use windows::Win32::System::SystemInformation::{
+    CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+};
+use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessDefaultCpuSets};
+
 /// Halves of six cores with two threads each are still quicker alone. Smaller
 /// ones were never tried.
 const ENOUGH: usize = 12;
@@ -25,47 +30,32 @@ fn half(all: &[Core]) -> Option<Vec<u32>> {
 
 /// From now on this process stays in one half, where that helps.
 pub fn keep_together() {
-    #[cfg(windows)]
-    if let Some(half) = half(&windows::cores()) {
-        windows::keep(&half);
+    if let Some(half) = half(&all()) {
+        // SAFETY: this process's own handle. When it is refused, all of the
+        // processor is used, as before.
+        let _ = unsafe { SetProcessDefaultCpuSets(GetCurrentProcess(), Some(&half)) };
     }
 }
 
-#[cfg(windows)]
-mod windows {
-    use ::windows::Win32::System::SystemInformation::{
-        CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
-    };
-    use ::windows::Win32::System::Threading::{GetCurrentProcess, SetProcessDefaultCpuSets};
-
-    use super::Core;
-
-    pub fn cores() -> Vec<Core> {
-        const ONE: usize = size_of::<SYSTEM_CPU_SET_INFORMATION>();
-        let mut bytes = 0;
-        // SAFETY: with no room it only says how much there must be.
-        let _ = unsafe { GetSystemCpuSetInformation(None, 0, &mut bytes, None, None) };
-        let mut all = vec![SYSTEM_CPU_SET_INFORMATION::default(); bytes as usize / ONE];
-        let room = (all.len() * ONE) as u32;
-        // SAFETY: there is so much room.
-        let went = unsafe {
-            GetSystemCpuSetInformation(Some(all.as_mut_ptr()), room, &mut bytes, None, None)
-        };
-        // Entries of another length are from a Windows that is not known here.
-        if !went.as_bool() || all.iter().any(|c| c.Size as usize != ONE) {
-            return Vec::new();
-        }
-        let known = all.iter().filter(|c| c.Type == CpuSetInformation);
-        // SAFETY: its type says which part of the union it is.
-        let known = known.map(|c| unsafe { c.Anonymous.CpuSet });
-        known.map(|c| (c.Id, (c.Group, c.LastLevelCacheIndex))).collect()
+/// Every thread this processor has.
+fn all() -> Vec<Core> {
+    const ONE: usize = size_of::<SYSTEM_CPU_SET_INFORMATION>();
+    let mut bytes = 0;
+    // SAFETY: with no room it only says how much there must be.
+    let _ = unsafe { GetSystemCpuSetInformation(None, 0, &mut bytes, None, None) };
+    let mut all = vec![SYSTEM_CPU_SET_INFORMATION::default(); bytes as usize / ONE];
+    let room = (all.len() * ONE) as u32;
+    // SAFETY: there is so much room.
+    let went =
+        unsafe { GetSystemCpuSetInformation(Some(all.as_mut_ptr()), room, &mut bytes, None, None) };
+    // Entries of another length are from a Windows that is not known here.
+    if !went.as_bool() || all.iter().any(|c| c.Size as usize != ONE) {
+        return Vec::new();
     }
-
-    pub fn keep(cores: &[u32]) {
-        // SAFETY: this process's own handle. When it is refused, all of the
-        // processor is used, as before.
-        let _ = unsafe { SetProcessDefaultCpuSets(GetCurrentProcess(), Some(cores)) };
-    }
+    let known = all.iter().filter(|c| c.Type == CpuSetInformation);
+    // SAFETY: its type says which part of the union it is.
+    let known = known.map(|c| unsafe { c.Anonymous.CpuSet });
+    known.map(|c| (c.Id, (c.Group, c.LastLevelCacheIndex))).collect()
 }
 
 #[cfg(test)]
@@ -89,10 +79,9 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     #[test]
     fn this_processor_says_what_it_is() {
-        let all = windows::cores();
+        let all = all();
         assert!(all.len() >= std::thread::available_parallelism().unwrap().get());
         println!("{} threads, half: {:x?}", all.len(), half(&all));
     }

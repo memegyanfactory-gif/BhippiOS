@@ -252,6 +252,10 @@ fn between(from: usize, to: usize) -> Vec<(usize, u16)> {
     (0..to).map(one).collect()
 }
 
+/// The old column or row before each new one, and how much of the next one
+/// is in it.
+type Between<'a> = &'a [(usize, u16)];
+
 wide! {
 /// Larger: every old row is stretched once, and each new one lies between two
 /// of them. In 256ths, so that it is rounded only at the end.
@@ -259,7 +263,7 @@ fn larger<const N: usize>(
     from: &[u8],
     stride: usize,
     size: [usize; 2],
-    places: (&[(usize, u16)], &[(usize, u16)]),
+    places: (Between, Between),
     out: &mut [u8],
 ) {
     let ([fw, fh], (xs, ys)) = (size, places);

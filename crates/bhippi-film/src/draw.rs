@@ -323,14 +323,12 @@ fn apart(s: &Shot, seen: &Seen, spot: &Place, to: [u32; 2]) -> Option<[u32; 2]> 
     (!there).then(|| grown(to.map(f64::from), s.spot.scale))
 }
 
+/// Hears of a picture that is needed: the source, when, and how large.
+pub type Found<'a> = dyn FnMut(&Arc<Source>, f64, [f64; 2]) + 'a;
+
 /// Every picture a [`Painter`] asks for when it draws this moment at this
-/// size: the source, when, and how large. So they can be read before.
-pub fn asked(
-    video: &Video,
-    seen: &Seen,
-    size: [u32; 2],
-    found: &mut dyn FnMut(&Arc<Source>, f64, [f64; 2]),
-) {
+/// size. So they can be read before.
+pub fn asked(video: &Video, seen: &Seen, size: [u32; 2], found: &mut Found) {
     let mut shot = |s: &Shot| {
         if s.spot.scale <= 0.0 {
             return;

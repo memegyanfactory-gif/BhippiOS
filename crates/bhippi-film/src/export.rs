@@ -6,6 +6,7 @@ mod belt;
 mod can;
 mod check;
 mod coder;
+#[cfg(windows)]
 mod cores;
 mod count;
 mod cut;

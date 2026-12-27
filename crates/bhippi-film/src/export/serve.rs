@@ -10,7 +10,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 
 use super::can::{self, Offer};
-use super::cores::keep_together;
 use super::run::{Step, Tell, make, threads};
 use super::{Ended, Gate, Now, Order};
 use crate::host::Word;
@@ -110,7 +109,8 @@ impl Hands {
 /// not finished by then goes on the next time it is asked for.
 pub fn serve(input: impl BufRead, output: impl Write + Send + 'static) {
     behind(false);
-    keep_together();
+    #[cfg(windows)]
+    super::cores::keep_together();
     let output = Mutex::new(output);
     let say: Arc<dyn Fn(Say) + Send + Sync> = Arc::new(move |s| {
         let mut out = output.lock().unwrap_or_else(PoisonError::into_inner);

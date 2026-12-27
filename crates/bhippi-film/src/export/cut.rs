@@ -48,8 +48,10 @@ mod tests {
     #[test]
     fn pieces_begin_where_clips_do() {
         assert!(pieces(0, 30.0, &[]).is_empty());
-        assert_eq!(pieces(1, 30.0, &[]), [0..1]);
-        assert_eq!(pieces(90, 30.0, &[]), [0..90], "three seconds are one piece");
+        // Three seconds are one piece.
+        for n in [1, 90] {
+            assert_eq!(pieces(n, 30.0, &[]), std::slice::from_ref(&(0..n)));
+        }
         assert_eq!(pieces(100, 30.0, &[]), [0..60, 60..100]);
         assert_eq!(pieces(200, 30.0, &[10, 75, 80, 130]), [0..75, 75..130, 130..200]);
         // Slower than one a second there is a picture in each all the same.
