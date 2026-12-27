@@ -4,6 +4,7 @@
 //! them, and two that look the same are drawn once.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use bhippi_geom::CommandError;
@@ -19,6 +20,7 @@ use crate::stock::{Stock, Want};
 
 /// One way the video is drawn: its shape, with subtitles or without, at one
 /// size.
+#[derive(Clone)]
 pub struct Look {
     pub eye: Arc<Eye>,
     pub size: [u32; 2],
@@ -151,6 +153,11 @@ impl<'a> Belt<'a> {
         self.bell.notify_all();
     }
 
+    /// Nobody needs any more.
+    pub fn leave_all(&self) {
+        (0..self.lanes.len()).for_each(|lane| self.leave(lane));
+    }
+
     /// Why there are no more pictures.
     pub fn trouble(&self) -> Option<CommandError> {
         self.state().trouble.clone()
@@ -159,6 +166,7 @@ impl<'a> Belt<'a> {
     /// Draws until everything is drawn. `i` says which of the threads that do
     /// this it is.
     pub fn draw(&self, i: usize) {
+        let _fall = Fall(self);
         let mut painter = Painter::default();
         while self.gate.pass(i) {
             let Some(job) = self.job() else { return };
@@ -241,3 +249,17 @@ impl<'a> Belt<'a> {
 }
 
 type Made = Result<Option<Vec<(usize, Drawn)>>, CommandError>;
+
+/// When a drawing thread falls over, nobody waits for its picture.
+struct Fall<'a, 'b>(&'a Belt<'b>);
+
+impl Drop for Fall<'_, '_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let message = "Something in Bhippi went wrong while a picture was drawn.";
+            let e = trouble("fell_over", Path::new("export"), message, "Try it once more.");
+            self.0.state().trouble.get_or_insert(e);
+            self.0.bell.notify_all();
+        }
+    }
+}

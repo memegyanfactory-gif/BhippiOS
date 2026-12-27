@@ -10,6 +10,7 @@ use bhippi_geom::CommandError;
 use bhippi_video::time::Rate;
 use serde::{Deserialize, Serialize};
 
+use super::mp4::PACKET;
 use super::nv12::Nv12;
 use crate::draw::Sheet;
 use crate::reader::{Film, trouble};
@@ -25,7 +26,7 @@ const FAR: f64 = 9.0;
 const FAR_GIF: f64 = 18.0;
 
 /// A picture as a few fields: how bright each is, and its two colours.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Fields(Vec<u8>);
 
 impl Fields {
@@ -106,9 +107,10 @@ pub fn lists(path: &Path, w: &Wanted) -> Result<(), CommandError> {
     if !near(film.end, end) {
         return no("the last picture does not stay as long as it should".into());
     }
-    let sound = all.sound.map(|s| s.end);
-    match (sound, w.sound) {
-        (Some(is), Some(n)) if near(is, ticks::of(n as i64, RATE)) => Ok(()),
+    // The last packet may hold more than is heard of it.
+    let packets = all.sound.map(|s| ticks::to(s.end, RATE));
+    match (packets, w.sound.map(|n| n as i64)) {
+        (Some(is), Some(n)) if (n - 1..=n + i64::from(PACKET)).contains(&is) => Ok(()),
         (None, None) => Ok(()),
         _ => no("its sound does not end with it".into()),
     }
@@ -208,14 +210,18 @@ pub fn gif(path: &Path, w: &Wanted) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// A folder of pictures. `ends` are the files of the first and the last one.
-pub fn pictures(folder: &Path, w: &Wanted, ends: &[Arc<Vec<u8>>; 2]) -> Result<(), CommandError> {
+/// A folder of pictures. `some` are files as they have to be in it.
+pub fn pictures(
+    folder: &Path,
+    w: &Wanted,
+    some: &[(u32, Arc<Vec<u8>>)],
+) -> Result<(), CommandError> {
     let there = std::fs::read_dir(folder).map_or(0, |all| all.flatten().count());
     if there != w.pictures as usize {
         return Err(wrong(folder, format!("{there} pictures instead of {}", w.pictures)));
     }
-    for (n, want) in [(0, &ends[0]), (w.pictures - 1, &ends[1])] {
-        let path = folder.join(super::png::name(n, w.pictures));
+    for (n, want) in some {
+        let path = folder.join(super::png::name(*n, w.pictures));
         let is = std::fs::read(&path).map_err(|e| wrong(&path, e.to_string()))?;
         let size = image::load_from_memory(&is).map(|p| [p.width(), p.height()]);
         if is != **want || size.ok() != Some(w.size) {

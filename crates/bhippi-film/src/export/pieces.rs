@@ -78,8 +78,18 @@ impl Pieces {
         Self { folder: cache.join(FOLDER), used: Mutex::default() }
     }
 
-    fn path(&self, key: Key) -> PathBuf {
+    pub fn path(&self, key: Key) -> PathBuf {
         self.folder.join(format!("{key}.{ENDING}"))
+    }
+
+    /// A place for something that is needed only while it is made.
+    pub fn beside(&self, name: &str) -> PathBuf {
+        self.folder.join(format!("{name}.{}.part", std::process::id()))
+    }
+
+    /// The folder is there.
+    pub fn ready(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.folder)
     }
 
     fn uses(&self, key: Key) {
@@ -117,7 +127,7 @@ impl Pieces {
 
     pub fn put(&self, key: Key, about: &impl Serialize, data: &[u8]) -> io::Result<()> {
         self.uses(key);
-        fs::create_dir_all(&self.folder)?;
+        self.ready()?;
         let about = serde_json::to_vec(about)?;
         let to = self.path(key);
         let part = to.with_extension(format!("{}.part", std::process::id()));

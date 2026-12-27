@@ -6,11 +6,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use bhippi_geom::CommandError;
 use bhippi_video::time::Rate;
 
 use super::belt::{Drawn, Form};
+use super::hear::stopped;
 use super::weight::Bits;
 use super::{Format, Quality};
 use crate::reader::{command, input, trouble};
@@ -119,7 +121,6 @@ pub struct Wanted<'a> {
     pub rate: Rate,
     /// A WAV file.
     pub sound: Option<&'a Path>,
-    pub threads: usize,
 }
 
 impl Pipe {
@@ -163,7 +164,7 @@ impl Pipe {
                 run.args(words(COLOURS));
             }
         }
-        run.args(["-threads", &w.threads.max(1).to_string(), "-map_metadata", "-1"]);
+        run.args(["-map_metadata", "-1"]);
         run.args(["-f", recipe.kind]).arg(input(to));
         run.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = run.spawn().map_err(|e| named(format!("FFmpeg does not start: {e}.")))?;
@@ -188,12 +189,17 @@ impl Pipe {
         if gone { Err(self.why()) } else { Ok(()) }
     }
 
-    /// Nothing more comes: waits until the file is written.
-    pub fn end(mut self) -> Result<(), CommandError> {
+    /// Nothing more comes: waits until the file is written, or until `stop`
+    /// says that nobody needs it.
+    pub fn end(mut self, stop: &dyn Fn() -> bool) -> Result<(), CommandError> {
         self.to = None;
-        match self.child.wait() {
-            Ok(status) if status.success() => Ok(()),
-            _ => Err(self.why()),
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(None) if stop() => return Err(stopped()),
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                _ => return Err(self.why()),
+            }
         }
     }
 
