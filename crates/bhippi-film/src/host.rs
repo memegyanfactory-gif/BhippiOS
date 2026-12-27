@@ -10,10 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
-
-use crate::talk::line;
 
 /// So often after another it is started again.
 const DEATHS: u32 = 4;
@@ -47,12 +44,16 @@ pub enum Heard<S> {
 }
 
 /// Something that is said to it.
-pub trait Word: Serialize + Send + 'static {
+pub trait Word: Send + 'static {
     /// Whether this makes the one before it worthless, so that only this one
     /// is said when both wait.
     fn replaces(&self, _before: &Self) -> bool {
         false
     }
+
+    /// One line with its end, or nothing. Asked for once, in the order in
+    /// which they are said, by the thread that writes them.
+    fn line(self) -> String;
 }
 
 /// The process. It ends with this.
@@ -119,7 +120,7 @@ fn write<A: Word>(next: &mpsc::Receiver<A>, to: &Pipe) {
             }
             all.push(word);
         }
-        let text: String = all.iter().map(line).collect();
+        let text: String = all.into_iter().map(A::line).collect();
         // What it does not hear while it is down is said again by its owner.
         if let Some(pipe) = &mut *locked(to) {
             let _ = pipe.write_all(text.as_bytes()).and_then(|()| pipe.flush());

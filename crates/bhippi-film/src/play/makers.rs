@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::run::{Run, Side};
-use super::{All, Made, Opened, Rank, State, within};
+use super::{All, Image, Made, Opened, Rank, State, within};
 use crate::copy::Strip;
+use crate::picture::Planes;
 use crate::reader::{Film, Held};
 use crate::sound;
 use crate::talk::Say;
@@ -17,7 +18,7 @@ const AHEAD: (usize, usize) = (4, 8);
 /// picture.
 const REST: i64 = SECOND * 3 / 20;
 /// No screen shows more than so many pictures a second.
-const MOST: f64 = 75.0;
+pub(super) const MOST: f64 = 75.0;
 /// To be on time, reading the film begins so much later than the moment that
 /// is seen now: jumping there takes a while.
 const LEAD: i64 = SECOND * 3 / 10;
@@ -52,14 +53,9 @@ pub fn copy(all: &All) {
         s = all.lock();
         match planes {
             Some(planes) if s.turn == q.turn => {
-                s.ready.push(Made {
-                    from: q.from,
-                    to: q.to,
-                    film: q.strip.time(q.i),
-                    number: Some(q.i as u32),
-                    rank: Rank::Copy,
-                    planes,
-                });
+                let (film, number) = (q.strip.time(q.i), Some(q.i as u32));
+                let made = s.made([q.from, q.to], film, number, Rank::Copy, planes);
+                s.ready.push(made);
                 all.bell.notify_all();
             }
             // Damaged: without it the film itself is read.
@@ -76,7 +72,7 @@ impl State {
     /// Whether one like this is there already, waiting or on the screen.
     fn has(&self, film: i64, rank: Rank, size: [u32; 2]) -> bool {
         self.seen.is_some_and(|s| s.film == film && s.rank >= rank && s.size == size)
-            || self.ready.iter().any(|m| m.film == film && m.rank >= rank && m.planes.size == size)
+            || self.ready.iter().any(|m| m.film == film && m.rank >= rank && m.image.size() == size)
     }
 
     fn quick(&mut self, now: i64) -> Option<Quick> {
@@ -93,12 +89,6 @@ impl State {
             }
             return Some(Quick { turn, strip, i, from: film, to: i64::MAX, size });
         };
-        let back = run.speed < 0.0;
-        // What is over by now nobody sees.
-        let at = if back { self.next.min(now) } else { self.next.max(now) };
-        if run.over(at) {
-            return None;
-        }
         // The film itself keeps up: these would not be seen.
         let safe = now + (SECOND as f64 / 8.0 * run.speed) as i64;
         let sharp = self.ready.iter().filter(|m| m.rank == Rank::Film);
@@ -106,15 +96,36 @@ impl State {
         if sharp.map(|m| m.to).max().is_some_and(|t| t > safe) || waiting >= AHEAD.0 {
             return None;
         }
+        let next = self.along(run, now)?;
+        self.next = next.then;
+        Some(Quick { turn, strip, i: next.i, from: next.from, to: next.to, size })
+    }
+
+    /// The next one of a run, not before this moment. None: it is over.
+    pub(super) fn along(&self, run: Run, now: i64) -> Option<Along> {
+        let back = run.speed < 0.0;
+        // What is over by now nobody sees.
+        let at = if back { self.next.min(now) } else { self.next.max(now) };
+        if run.over(at) {
+            return None;
+        }
         let side = run.side(at);
-        let i = strip.shown(at + side.shift);
-        let next = if i + 1 < strip.count() { strip.time(i + 1) } else { i64::MAX };
-        let (from, to) = place(side, if i == 0 { i64::MIN } else { strip.time(i) }, next);
+        let (i, a, b) = self.place(at + side.shift)?;
+        let (from, to) = place(side, if i == 0 { i64::MIN } else { a }, b);
         // Closer together than a screen shows them they are left out.
         let step = (SECOND as f64 * run.speed / MOST) as i64;
-        self.next = if back { from.saturating_sub(1).min(at + step) } else { to.max(at + step) };
-        Some(Quick { turn, strip, i, from, to, size })
+        let then = if back { from.saturating_sub(1).min(at + step) } else { to.max(at + step) };
+        Some(Along { i, from, to, then })
     }
+}
+
+/// A picture of a run: which one, and from when to when it is seen.
+pub(super) struct Along {
+    pub i: usize,
+    pub from: i64,
+    pub to: i64,
+    /// Where the one after it is looked for.
+    pub then: i64,
 }
 
 /// From when to when a picture is shown in the run, if in the film it is
@@ -260,12 +271,27 @@ fn give(
         let long = SECOND as f64 / reader.facts.rate.max(1.0);
         (from, to) = place(side, film, span.map_or(film + long as i64, |s| s.2));
     }
-    s.ready.push(Made { from, to, film, number, rank, planes });
+    let made = s.made([from, to], film, number, rank, planes);
+    s.ready.push(made);
     drop(s);
     all.bell.notify_all();
 }
 
 impl State {
+    /// A picture of a film that was made for now.
+    fn made(
+        &self,
+        [from, to]: [i64; 2],
+        film: i64,
+        number: Option<u32>,
+        rank: Rank,
+        planes: Planes,
+    ) -> Made {
+        // Of a film each moment looks like itself.
+        let (order, mark, image) = (self.order, film as u64, Image::Planes(planes));
+        Made { order, from, to, film, number, mark, rank, took: 0.0, image }
+    }
+
     fn wish(&self, all: &All, open: Option<&Open>) -> Wish {
         use Wish::{Exact, Next, Open, Rest, Rough};
         if self.film.is_none() || self.broken || self.only_sound() {
@@ -283,7 +309,7 @@ impl State {
                 let there = |rank| {
                     let same = |turn, r: Rank, s| turn == self.turn && r >= rank && s == size;
                     self.seen.is_some_and(|s| same(s.turn, s.rank, s.size))
-                        || self.ready.iter().any(|m| same(self.turn, m.rank, m.planes.size))
+                        || self.ready.iter().any(|m| same(self.turn, m.rank, m.image.size()))
                 };
                 // The right one may be on the screen since the turn before.
                 let film = self.place(self.at).map(|p| p.1);
@@ -405,7 +431,8 @@ impl Open {
         let number = span.map(|s| s.0 as u32);
         let mut s = all.lock();
         if s.turn == turn {
-            s.ready.push(Made { from, to, film, number, rank: Rank::Film, planes });
+            let made = s.made([from, to], film, number, Rank::Film, planes);
+            s.ready.push(made);
             drop(s);
             all.bell.notify_all();
         }

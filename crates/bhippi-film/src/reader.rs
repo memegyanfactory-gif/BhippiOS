@@ -149,6 +149,25 @@ pub struct Film {
     slack: i64,
 }
 
+/// When the pictures of a film begin, for whoever does not hold the film.
+#[derive(Debug, Clone)]
+pub(crate) struct Begins {
+    all: Arc<[i64]>,
+    slack: i64,
+}
+
+impl Begins {
+    /// Which picture is shown at this time.
+    pub fn index(&self, at: i64) -> usize {
+        self.all.partition_point(|x| *x <= at + self.slack).saturating_sub(1)
+    }
+
+    /// When this one begins.
+    pub fn time(&self, i: usize) -> Option<i64> {
+        self.all.get(i).copied()
+    }
+}
+
 /// With no list of times: read on for so long instead of going there.
 const NEAR: i64 = ticks::SECOND;
 
@@ -282,6 +301,11 @@ impl Film {
     /// When each picture begins, when the file says it for all of them.
     pub(crate) fn all_times(&self) -> Option<&[i64]> {
         self.times.as_ref().map(|t| &*t.at)
+    }
+
+    pub(crate) fn begins(&self) -> Option<Begins> {
+        let all = self.all_times().filter(|t| !t.is_empty())?;
+        Some(Begins { all: all.into(), slack: self.slack })
     }
 
     /// When the picture begins that was given last.

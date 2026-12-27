@@ -34,12 +34,21 @@ pub struct Piece {
 pub struct Shared {
     pub turn: AtomicU64,
     volume: AtomicU32,
+    /// The loudest sample since somebody asked, left and right.
+    loud: [AtomicU32; 2],
     pub clock: Arc<Clock>,
 }
 
 impl Shared {
     pub fn new(clock: Arc<Clock>) -> Self {
-        Self { turn: AtomicU64::new(0), volume: AtomicU32::new(1f32.to_bits()), clock }
+        let volume = AtomicU32::new(1f32.to_bits());
+        Self { turn: AtomicU64::new(0), volume, loud: Default::default(), clock }
+    }
+
+    /// How loud it was since the last time, left and right, whatever the
+    /// volume is.
+    pub fn loud(&self) -> Stereo {
+        self.loud.each_ref().map(|l| f32::from_bits(l.swap(0, Ordering::Relaxed)))
     }
 
     pub fn set_volume(&self, v: f32) {
@@ -133,6 +142,14 @@ impl Line {
                 n = n.min((self.loud / SOFT).ceil() as usize);
             }
             let want = if mine { volume } else { 0.0 };
+            if mine {
+                let some = &p.samples[self.used..][..n];
+                for (i, loud) in self.shared.loud.iter().enumerate() {
+                    let most = some.iter().map(|s| s[i].abs()).fold(0.0, f32::max);
+                    // Numbers from 0 on are in the same order as their bits.
+                    loud.fetch_max(most.to_bits(), Ordering::Relaxed);
+                }
+            }
             for (out, s) in out[done..][..n].iter_mut().zip(&p.samples[self.used..]) {
                 self.loud += (want - self.loud).clamp(-SOFT, SOFT);
                 *out = s.map(|v| v * self.loud);
@@ -270,8 +287,10 @@ mod tests {
         assert_eq!(clock.now(), 300 * PER);
 
         // Quieter in the middle: no knock either.
+        assert_eq!((shared.loud(), shared.loud()), ([0.8; 2], [0.0; 2]));
         shared.set_volume(0.25);
         line.fill(&mut out, 1_500 * PER);
+        assert_eq!(shared.loud(), [0.8; 2], "the volume does not count");
         assert!(loudest_step(&out) < 0.8 * SOFT * 1.01);
         assert!((out[999][1] - 0.2).abs() < 1e-6);
 

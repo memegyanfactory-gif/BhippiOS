@@ -12,8 +12,10 @@
 mod colour;
 mod effects;
 mod lay;
+mod pixel;
 mod sheet;
 mod soft;
+mod stretch;
 #[cfg(test)]
 mod tests;
 mod ways;
@@ -24,10 +26,11 @@ use std::sync::Arc;
 use bhippi_video::doc::{Source, Video};
 use bhippi_video::seen::{Blend, Change, Fx, Layer, Seen, Shot, Show, Thing, Turn, Words};
 
-use self::colour::Grade;
-use self::lay::{ALL, Place, halved, lay, stretched};
+pub use self::colour::Grade;
+use self::lay::{ALL, Place, halved, lay};
 pub use self::sheet::Sheet;
 use self::sheet::{over, strength, toward};
+use self::stretch::stretched;
 use crate::picture::Planes;
 
 /// Gives the pictures of files.

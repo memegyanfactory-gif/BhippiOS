@@ -2,6 +2,7 @@
 
 use bhippi_video::seen::Blend;
 
+use super::pixel::{HALF, TWO, full, mixed, part};
 use crate::picture::Planes;
 use crate::pool;
 use crate::wide::wide;
@@ -34,21 +35,25 @@ impl Clone for Sheet {
 impl Sheet {
     /// All of one colour: red, green, blue. None: nothing is there.
     pub fn new(size: [u32; 2], colour: Option<[u8; 3]>) -> Self {
-        let size = size.map(|n| n.max(1));
-        let mut bgra = pool::take(size[0] as usize * size[1] as usize * 4);
+        let mut to = Self::raw(size, colour.is_none());
         match colour {
-            None => bgra.fill(0),
-            Some([r, g, b]) => bgra.as_chunks_mut::<4>().0.fill([b, g, r, 255]),
+            None => to.bgra.fill(0),
+            Some([r, g, b]) => to.bgra.as_chunks_mut::<4>().0.fill([b, g, r, 255]),
         }
-        Self { size, bgra, clear: colour.is_none() }
+        to
+    }
+
+    /// With anything in it: for those who write every pixel.
+    pub fn raw(size: [u32; 2], clear: bool) -> Self {
+        let size = size.map(|n| n.max(1));
+        Self { size, bgra: pool::take(size[0] as usize * size[1] as usize * 4), clear }
     }
 
     /// A picture of a film at this size.
     pub fn of(p: &Planes, size: [u32; 2]) -> Self {
-        let size = size.map(|n| n.max(1));
-        let mut bgra = pool::take(size[0] as usize * size[1] as usize * 4);
-        p.ink(size, &mut bgra);
-        Self { size, bgra, clear: p.a.is_some() }
+        let mut to = Self::raw(size, p.a.is_some());
+        p.ink(to.size, &mut to.bgra);
+        to
     }
 
     pub fn row(&self, y: usize) -> &[u8] {
@@ -104,47 +109,47 @@ pub fn over(to: &mut [u8], from: &[u8], cover: &[u16], blend: Blend) {
 // Light covers nothing: a flare in a comp has no dark box around it.
 wide! {
 fn add(to: &mut [u8], from: &[u8], cover: &[u16]) {
-    mixed(to, from, cover, false, |s, d, _, _| s + d)
+    blended(to, from, cover, false, |s, d, _, _| s + d)
 }
 }
 
 wide! {
 fn screen(to: &mut [u8], from: &[u8], cover: &[u16]) {
-    mixed(to, from, cover, false, |s, d, _, _| s + d - part(s * d))
+    blended(to, from, cover, false, |s, d, _, _| s + d - less(s * d))
 }
 }
 
 wide! {
 fn multiply(to: &mut [u8], from: &[u8], cover: &[u16]) {
-    mixed(to, from, cover, true, |s, d, a, b| part(s * d + s * (255 - b) + d * (255 - a)))
+    blended(to, from, cover, true, |s, d, a, b| less(s * d + s * (255 - b) + d * (255 - a)))
 }
 }
 
 wide! {
 fn overlay(to: &mut [u8], from: &[u8], cover: &[u16]) {
-    mixed(to, from, cover, true, |s, d, a, b| {
+    blended(to, from, cover, true, |s, d, a, b| {
         let both = if 2 * d <= b { 2 * s * d } else { a * b - 2 * (a - s) * (b - d) };
-        part(both + s * (255 - b) + d * (255 - a))
+        less(both + s * (255 - b) + d * (255 - a))
     })
 }
 }
 
 /// A 255th of it, rounded: exact for all that two bytes can be together.
 #[inline(always)]
-fn part(v: i32) -> i32 {
+fn less(v: i32) -> i32 {
     ((v + 128) * 257) >> 16
 }
 
 wide! {
 fn normal(to: &mut [u8], from: &[u8], cover: &[u16]) {
     for ((d, s), k) in to.as_chunks_mut::<4>().0.iter_mut().zip(from.as_chunks::<4>().0).zip(cover) {
-        let k = u32::from(*k);
-        let rest = 255 * 256 - u32::from(s[3]) * k;
-        for i in 0..4 {
-            // Together at most 255 times 255 times 256.
-            let v = u32::from(s[i]) * k * 255 + u32::from(d[i]) * rest;
-            d[i] = ((v + 255 * 128) / (255 * 256)).min(255) as u8;
-        }
+        let (s, p, k) = (u32::from_le_bytes(*s), u32::from_le_bytes(*d), u32::from(*k));
+        let much = |two: u32| ((two & TWO) * k + HALF) >> 8 & TWO;
+        let (even, odd) = (much(s), much(s >> 8));
+        let rest = 255 - (odd >> 16);
+        // Light that covers nothing can be more than all.
+        let even = full(even + part(p, rest));
+        *d = (even | full(odd + part(p >> 8, rest)) << 8).to_le_bytes();
     }
 }
 }
@@ -152,7 +157,7 @@ fn normal(to: &mut [u8], from: &[u8], cover: &[u16]) {
 /// `with` gets a colour of the upper and of the lower one, and how much is
 /// there of each. `covers`: the upper one hides what is under it.
 #[inline(always)]
-fn mixed(
+fn blended(
     to: &mut [u8],
     from: &[u8],
     cover: &[u16],
@@ -169,7 +174,7 @@ fn mixed(
             let new = with(top(at), (p >> at & 255) as i32, a, b);
             (new.clamp(0, 255) as u32) << at
         };
-        let all = if covers { (a + b - part(a * b)) as u32 } else { b as u32 };
+        let all = if covers { (a + b - less(a * b)) as u32 } else { b as u32 };
         *d = (one(0) | one(8) | one(16) | all << 24).to_le_bytes();
     }
 }
@@ -179,9 +184,7 @@ wide! {
 pub fn toward(a: &mut [u8], b: &[u8], t: &[u16]) {
     for ((a, b), t) in a.as_chunks_mut::<4>().0.iter_mut().zip(b.as_chunks::<4>().0).zip(t) {
         let t = u32::from(*t);
-        for i in 0..4 {
-            a[i] = ((u32::from(a[i]) * (256 - t) + u32::from(b[i]) * t + 128) >> 8) as u8;
-        }
+        *a = mixed(u32::from_le_bytes(*a), u32::from_le_bytes(*b), 256 - t, t).to_le_bytes();
     }
 }
 }

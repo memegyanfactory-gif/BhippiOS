@@ -290,3 +290,93 @@ fn a_word_with_light_around_it() {
     }
     assert_eq!(p.inks.len(), 1);
 }
+
+/// How long each piece takes: the best and the middle of some rounds.
+/// `film.sh whole --lib -- --ignored --nocapture how_long`
+#[test]
+#[ignore = "takes the time"]
+fn how_long_everything_takes() {
+    use super::lay::Place;
+    use bhippi_video::seen::Spot;
+
+    let time = |name: &str, one: &mut dyn FnMut()| {
+        let mut all: Vec<f64> = (0..15)
+            .map(|_| {
+                let begun = std::time::Instant::now();
+                one();
+                begun.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        all.sort_by(f64::total_cmp);
+        println!("measured {name}: {:.2} best, {:.2} middle", all[0], all[7]);
+    };
+    let scene = |size| {
+        planes(size, |x, y| {
+            [255.0 * x, 255.0 * y, 128.0 + 100.0 * (x * 40.0).sin() * (y * 30.0).cos(), 1.0]
+        })
+    };
+    let copy = scene([960, 540]);
+    for size in [[800, 450], [960, 540], [1280, 720], [1600, 900], [1920, 1080]] {
+        let mut out = vec![0; (size[0] * size[1] * 4) as usize];
+        time(&format!("a copy painted at {size:?}"), &mut || copy.paint(size, &mut out));
+    }
+    let size = [1920, 1080];
+    let sheet = Sheet::of(&copy, copy.size);
+    let mut to = Sheet::new(size, Some([9, 9, 9]));
+    let mut spot = Spot {
+        x: 0.1,
+        y: 0.1,
+        scale: 0.35,
+        turn: 0.0,
+        crop: [0.0; 4],
+        focus: [0.5; 2],
+        whole: false,
+    };
+    for (scale, turn) in [(0.35, 0.0), (0.5, 0.0), (1.3, 0.0), (0.35, 8.0), (0.5, 8.0), (1.3, 8.0)]
+    {
+        (spot.scale, spot.turn) = (scale, turn);
+        let at = Place::new(&spot, copy.size, size, size);
+        time(&format!("laid at {scale}, turned by {turn}"), &mut || {
+            lay(&mut to, &sheet, &at, 0.85, Blend::Normal);
+        });
+    }
+    time("a new sheet", &mut || drop(Sheet::new(size, None)));
+    let large = Sheet::of(&copy, size);
+    for blend in [Blend::Normal, Blend::Screen, Blend::Overlay] {
+        time(&format!("put on it, {blend:?}"), &mut || to.put(&large, [0, 0], 0.7, blend));
+    }
+    for e in bhippi_video::table::EFFECTS.iter() {
+        let nums = e.knobs.iter().map(|k| k.usual).collect();
+        let fx = [Fx::Known { info: e, nums }];
+        let mut s = large.clone();
+        time(&format!("effect {}", e.id), &mut || effects::apply(&mut s, &fx, 1.25));
+    }
+    let (a, b) = (large.clone(), Sheet::new(size, Some([200, 90, 20])));
+    for w in bhippi_video::table::TRANSITIONS.iter() {
+        time(&format!("way {}", w.id), &mut || {
+            drop(ways::between(w.id, 0.4, a.clone(), b.clone()));
+        });
+    }
+    for (name, look) in [("contrast", "contrast=0.3"), ("a look", "look=ember")] {
+        let v = video(&format!("clip_add source=red at=0 length=1s {look} id=a"));
+        let eye = Eye::new(v.clone());
+        let seen = eye.seen(None, 3.0, &Solid);
+        let Some(Thing::Shot(s)) = seen.things.last() else { panic!() };
+        let (grade, mut s) = (Grade::of(&s.change), large.clone());
+        time(&format!("colours, {name}"), &mut || grade.on(&mut s.bgra, false, 1.0));
+    }
+    for words in [
+        "title_add \"NIGHT AT THE LAKE\" at=0 length=3s style=rise size=10",
+        "subtitle_add text=\"They reach the old lighthouse before the rain\" at=0 length=4s",
+    ] {
+        let v = video(words);
+        let eye = Eye::new(v.clone());
+        let mut painter = Painter::default();
+        let mut f = 0.0;
+        time(&words[..12], &mut || {
+            let seen = eye.seen(None, f % 90.0, &Solid);
+            painter.draw(&v, &seen, size, &mut Paints::default());
+            f += 1.0;
+        });
+    }
+}

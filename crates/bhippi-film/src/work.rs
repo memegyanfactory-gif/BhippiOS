@@ -54,7 +54,11 @@ enum Ask {
     },
 }
 
-impl Word for Ask {}
+impl Word for Ask {
+    fn line(self) -> String {
+        line(&self)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "say", rename_all = "snake_case")]

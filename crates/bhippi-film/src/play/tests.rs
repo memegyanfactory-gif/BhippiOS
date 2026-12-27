@@ -11,7 +11,7 @@ use super::*;
 use crate::copy::{self, Wish};
 use crate::talk::Trouble;
 
-fn film(name: &str) -> PathBuf {
+pub(super) fn film(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/films").join(name)
 }
 
@@ -19,10 +19,10 @@ fn open(name: &str, copies: Option<PathBuf>, at: i64) -> Ask {
     Ask::Open { film: 1, path: film(name), copies, at }
 }
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let f = std::env::temp_dir().join(format!("bhippi-play-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&f);
         std::fs::create_dir_all(&f).unwrap();
@@ -30,7 +30,7 @@ impl Folder {
     }
 
     /// Makes the copy of a film in it, with pictures of this width.
-    fn copy(&self, name: &str, wide: u32) {
+    pub fn copy(&self, name: &str, wide: u32) {
         let to = Cache::new(&self.0, u64::MAX).entry(&film(name)).unwrap();
         let wish = Wish { threads: 2, say: &|_| {}, stop: &AtomicBool::new(false) };
         let size = |f: &Facts| (within(f.size, [wide, 10_000]), 90);
@@ -49,7 +49,7 @@ impl Drop for Folder {
 }
 
 /// What was shown last: the number in the picture, and what was said of it.
-type Seen = Arc<Mutex<Vec<(usize, Shown)>>>;
+pub(super) type Seen = Arc<Mutex<Vec<(usize, Shown)>>>;
 
 struct Eye(Arc<Mutex<(usize, u64)>>);
 
@@ -65,16 +65,16 @@ impl Screen for Eye {
     }
 }
 
-struct Room {
-    player: Player,
-    seen: Seen,
-    said: Arc<Mutex<Vec<Say>>>,
+pub(super) struct Room {
+    pub player: Player,
+    pub seen: Seen,
+    pub said: Arc<Mutex<Vec<Say>>>,
     hand: Arc<AtomicI64>,
-    card: Arc<Mutex<Option<Line>>>,
+    pub card: Arc<Mutex<Option<Line>>>,
 }
 
 impl Room {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let (time, hand) = Time::by_hand();
         let (seen, said) = (Seen::default(), Arc::new(Mutex::new(Vec::new())));
         let eye = Arc::new(Mutex::new((0, 0)));
@@ -97,11 +97,12 @@ impl Room {
         room
     }
 
-    fn said(&self, what: impl Fn(&Say) -> bool) -> bool {
+    pub fn said(&self, what: impl Fn(&Say) -> bool) -> bool {
         self.said.lock().unwrap().iter().any(what)
     }
 
-    fn until(&self, what: &str, there: impl Fn(&Self) -> bool) {
+    #[track_caller]
+    pub fn until(&self, what: &str, there: impl Fn(&Self) -> bool) {
         let begun = Instant::now();
         while !there(self) {
             assert!(
@@ -114,23 +115,25 @@ impl Room {
         }
     }
 
-    fn last(&self) -> Option<(usize, Shown)> {
+    pub fn last(&self) -> Option<(usize, Shown)> {
         self.seen.lock().unwrap().last().cloned()
     }
 
-    fn shows(&self, number: usize) {
+    #[track_caller]
+    pub fn shows(&self, number: usize) {
         self.until(&format!("picture {number}"), |r| {
             r.last().is_some_and(|(n, s)| n == number && !s.rough)
         });
     }
 
-    fn pass(&self, long: i64) {
+    pub fn pass(&self, long: i64) {
         self.hand.fetch_add(long, Ordering::SeqCst);
     }
 
     /// Lets the sound card take a hundredth of a second, as often as it
     /// takes, and looks after each what is seen. Gives back what was heard.
-    fn play(&self, long: f64, picture: impl Fn(i64) -> usize) -> Vec<Stereo> {
+    #[track_caller]
+    pub fn play(&self, long: f64, picture: impl Fn(i64) -> usize) -> Vec<Stereo> {
         let mut heard = Vec::new();
         let seen = !self.player.all.lock().only_sound();
         // The speakers are opened when the film is, but not by this thread.
@@ -151,13 +154,22 @@ impl Room {
             let at = self.player.all.clock.now();
             let want = picture(at);
             self.until(&format!("step {i}, picture {want}"), |r| {
-                !seen || r.last().is_some_and(|l| l.0 == want)
+                !seen || r.last().is_some_and(|l| l.0 == want) && r.is_there()
             });
         }
         heard
     }
 
-    fn numbers(&self) -> Vec<usize> {
+    /// Whether a video is at the picture that belongs to this moment, also
+    /// when that looks like the one before.
+    fn is_there(&self) -> bool {
+        let s = self.player.all.lock();
+        let Some(cut) = s.draw.cut.as_ref().filter(|_| s.run.is_some()) else { return true };
+        let want = cut.place(s.now(&self.player.all)).0;
+        s.seen.is_some_and(|x| x.number == Some(want as u32))
+    }
+
+    pub fn numbers(&self) -> Vec<usize> {
         self.seen.lock().unwrap().iter().map(|s| s.0).collect()
     }
 }
@@ -214,7 +226,7 @@ fn a_sound_plays_without_pictures() {
         let end = room.player.all.lock().end();
         assert!((ticks::seconds(end) - 2.0).abs() < 0.09, "{end}");
         let is_at = |r: &Room, want: i64| {
-            r.said(|s| matches!(s, Say::Heard { at } if (at - want).abs() < SECOND / 40))
+            r.said(|s| matches!(s, Say::Heard { at, .. } if (at - want).abs() < SECOND / 40))
         };
         room.player.ask(Ask::Play { on: true });
         let heard = room.play(1.0, |_| 0);
@@ -444,6 +456,7 @@ fn words_come_through() {
         rough: false,
         clear: true,
         late: 3,
+        took: 0.25,
         sequence: 9,
     };
     for say in [Say::Opened { facts, copy: true }, Say::Shown(shown), Say::Ready] {

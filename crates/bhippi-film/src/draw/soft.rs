@@ -4,12 +4,13 @@
 //! blurred a little there and stretched again. How wide it is comes out right
 //! all the same, because every step's own softness is counted.
 
-use super::lay::stretched;
+use super::pixel::{TWO, byte, colours, full, part};
 use super::sheet::Sheet;
+use super::stretch::stretched;
 use crate::wide::wide;
 
 /// The parts of a blur together.
-const ONE: f64 = (1 << 14) as f64;
+const ONE: f64 = (1 << 16) as f64;
 
 /// A picture out of focus. `wide` is one standard deviation, in pixels.
 pub fn blurred(from: &Sheet, wide: f64) -> Sheet {
@@ -17,7 +18,10 @@ pub fn blurred(from: &Sheet, wide: f64) -> Sheet {
     let mut left = wide;
     // So many of the old pixels are one of the small ones now, each way.
     let mut times = 1.0;
-    while left > 2.4 && small.as_ref().unwrap_or(from).size.iter().all(|n| *n >= 8) {
+    // The first time saves the most; after it, being exact counts more.
+    while left > if small.is_none() { 1.9 } else { 2.4 }
+        && small.as_ref().unwrap_or(from).size.iter().all(|n| *n >= 8)
+    {
         small = Some(halved(small.as_ref().unwrap_or(from)));
         times *= 2.0;
         // Halving and stretching blur by themselves.
@@ -36,8 +40,7 @@ pub fn blurred(from: &Sheet, wide: f64) -> Sheet {
 /// Half the size: each pixel is four old ones.
 fn halved(from: &Sheet) -> Sheet {
     let size = from.size.map(|n| n.div_ceil(2));
-    let mut to = Sheet::new(size, None);
-    to.clear = from.clear;
+    let mut to = Sheet::raw(size, from.clear);
     let last = from.size[1] as usize - 1;
     for (y, row) in to.rows().enumerate() {
         pairs(row, from.row(y * 2), from.row((y * 2 + 1).min(last)));
@@ -50,10 +53,11 @@ fn pairs(to: &mut [u8], a: &[u8], b: &[u8]) {
     let (two, one) = a.as_chunks::<8>();
     let whole = two.len() * 4;
     for ((to, a), b) in to.as_chunks_mut::<4>().0.iter_mut().zip(two).zip(b.as_chunks::<8>().0) {
-        for i in 0..4 {
-            let all = u16::from(a[i]) + u16::from(a[i + 4]) + u16::from(b[i]) + u16::from(b[i + 4]);
-            to[i] = ((all + 2) >> 2) as u8;
-        }
+        let (a, b) = (u64::from_le_bytes(*a), u64::from_le_bytes(*b));
+        let (p, q, r, s) = (a as u32, (a >> 32) as u32, b as u32, (b >> 32) as u32);
+        let even = (p & TWO) + (q & TWO) + (r & TWO) + (s & TWO) + 0x0002_0002;
+        let odd = (p >> 8 & TWO) + (q >> 8 & TWO) + (r >> 8 & TWO) + (s >> 8 & TWO) + 0x0002_0002;
+        *to = (even >> 2 & TWO | (odd >> 2 & TWO) << 8).to_le_bytes();
     }
     // The last one of an odd row stands alone.
     if !one.is_empty() {
@@ -66,34 +70,33 @@ fn pairs(to: &mut [u8], a: &[u8], b: &[u8]) {
 
 /// Blurs point by point; for a few pixels.
 fn gauss(from: &Sheet, wide: f64) -> Sheet {
-    let mut to = Sheet::new(from.size, None);
-    to.clear = from.clear;
     if wide < 0.05 {
-        to.bgra.copy_from_slice(&from.bgra);
-        return to;
+        return from.clone();
     }
+    let mut to = Sheet::raw(from.size, from.clear);
     let by = parts(wide);
     let (n, reach) = (from.size[0] as usize * 4, by.len() - 1);
     let last = from.size[1] as usize - 1;
     // Rows that are blurred across already, kept as long as they are needed.
     let many = reach * 2 + 1;
-    let mut rows = vec![(usize::MAX, vec![0i16; n]); many];
+    let mut rows = vec![(usize::MAX, vec![0u16; n]); many];
     let mut long = vec![0u8; n + reach * 8];
-    let mut sum = vec![0i32; n];
+    let mut sum = vec![0u16; n];
+    // Each part is rounded down: half of them make up for it.
+    let half = by.len() as u16 / 2;
     for (y, out) in to.rows().enumerate() {
         for row in y.saturating_sub(reach)..=(y + reach).min(last) {
-            let slot = &mut rows[row % many];
-            if slot.0 != row {
-                stretch_ends(&mut long, from.row(row), reach);
-                sum.fill(128);
+            let (is, wide) = &mut rows[row % many];
+            if *is != row {
+                *is = row;
+                with_ends(&mut long, from.row(row), reach);
+                wide.fill(half);
                 for (i, by) in by.iter().enumerate() {
-                    across(&mut sum, &long[(reach - i) * 4..], &long[(reach + i) * 4..], *by);
+                    across(wide, &long[(reach - i) * 4..], &long[(reach + i) * 4..], *by);
                 }
-                fine(&mut slot.1, &sum);
-                slot.0 = row;
             }
         }
-        sum.fill(1 << 19);
+        sum.fill(half + 64);
         for (i, by) in by.iter().enumerate() {
             let [a, b] = [y.saturating_sub(i), (y + i).min(last)].map(|row| &rows[row % many].1);
             down(&mut sum, a, b, *by);
@@ -105,20 +108,21 @@ fn gauss(from: &Sheet, wide: f64) -> Sheet {
 
 /// How much of the pixel itself, and of the ones at each distance. The first
 /// is counted twice when they are added up, so it is only half.
-fn parts(wide: f64) -> Vec<i32> {
+fn parts(wide: f64) -> Vec<u16> {
     let reach = (wide * 3.0).ceil().clamp(1.0, 9.0) as usize;
     // As much as a pixel gets that is one pixel wide, not a point.
     let own = (wide * wide - 1.0 / 12.0).max(0.01);
     let far = |i: usize| (-(i as f64).powi(2) / (2.0 * own)).exp();
     let all = far(0) + 2.0 * (1..=reach).map(far).sum::<f64>();
-    let mut by: Vec<i32> = (0..=reach).map(|i| (far(i) / all * ONE).round() as i32).collect();
+    let mut by: Vec<u16> = (0..=reach).map(|i| (far(i) / all * ONE).round() as u16).collect();
     // Together exactly one, or a plain colour would change.
-    by[0] = (ONE as i32 - 2 * by[1..].iter().sum::<i32>()) / 2;
+    let others: u32 = by[1..].iter().map(|v| u32::from(*v)).sum();
+    by[0] = (ONE as u32 / 2 - others) as u16;
     by
 }
 
 /// The row with its first and last pixel repeated.
-fn stretch_ends(to: &mut [u8], row: &[u8], reach: usize) {
+pub fn with_ends(to: &mut [u8], row: &[u8], reach: usize) {
     let (n, side) = (row.len(), reach * 4);
     to[side..side + n].copy_from_slice(row);
     let (first, last) = (&row[..4], &row[n - 4..]);
@@ -126,35 +130,33 @@ fn stretch_ends(to: &mut [u8], row: &[u8], reach: usize) {
     to[side + n..].as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.copy_from_slice(last));
 }
 
+/// The upper half of a product: sixteen of them at once.
+#[inline(always)]
+fn high(v: u16, by: u16) -> u16 {
+    ((u32::from(v) * u32::from(by)) >> 16) as u16
+}
+
 wide! {
-fn across(sum: &mut [i32], a: &[u8], b: &[u8], by: i32) {
+/// So much of the two at one distance, in 128ths.
+fn across(sum: &mut [u16], a: &[u8], b: &[u8], by: u16) {
     for ((s, a), b) in sum.iter_mut().zip(a).zip(b) {
-        *s += (i32::from(*a) + i32::from(*b)) * by;
+        *s += high((u16::from(*a) + u16::from(*b)) << 7, by);
     }
 }
 }
 
 wide! {
-fn down(sum: &mut [i32], a: &[i16], b: &[i16], by: i32) {
+fn down(sum: &mut [u16], a: &[u16], b: &[u16], by: u16) {
     for ((s, a), b) in sum.iter_mut().zip(a).zip(b) {
-        *s += (i32::from(*a) + i32::from(*b)) * by;
+        *s += high(a + b, by);
     }
 }
 }
 
 wide! {
-/// In 64ths.
-fn fine(to: &mut [i16], sum: &[i32]) {
+fn done(to: &mut [u8], sum: &[u16]) {
     for (to, s) in to.iter_mut().zip(sum) {
-        *to = (*s >> 8) as i16;
-    }
-}
-}
-
-wide! {
-fn done(to: &mut [u8], sum: &[i32]) {
-    for (to, s) in to.iter_mut().zip(sum) {
-        *to = (*s >> 20).clamp(0, 255) as u8;
+        *to = (s >> 7) as u8;
     }
 }
 }
@@ -207,10 +209,9 @@ fn outside(on: &mut [u8], around: &[u8], picture: &[u8]) {
     let sides = around.as_chunks::<4>().0.iter().zip(picture.as_chunks::<4>().0);
     for (on, (around, p)) in on.as_chunks_mut::<4>().0.iter_mut().zip(sides) {
         let a = u32::from(p[3]);
-        for i in 0..4 {
-            let all = u32::from(on[i]) * a + u32::from(around[i]) * (255 - a);
-            on[i] = ((all + 127) / 255) as u8;
-        }
+        let (v, w) = (u32::from_le_bytes(*on), u32::from_le_bytes(*around));
+        let two = |v: u32, w: u32| part(v, a) + part(w, 255 - a);
+        *on = (full(two(v, w)) | full(two(v >> 8, w >> 8)) << 8).to_le_bytes();
     }
 }
 }
@@ -245,14 +246,16 @@ wide! {
 /// The shine is added; `soft` keeps the brightest places from burning out.
 fn lit(row: &mut [u8], shine: &[u8], soft: f32) {
     for (p, s) in row.as_chunks_mut::<4>().0.iter_mut().zip(shine.as_chunks::<4>().0) {
-        for i in 0..3 {
-            let v = (f32::from(p[i]) + f32::from(s[i])) / 255.0;
+        let (p4, s) = (u32::from_le_bytes(*p), u32::from_le_bytes(*s));
+        let one = |at: u32| {
+            let v = (byte(p4 >> at) + byte(s >> at)) * (1.0 / 255.0);
             // 1 − e^−x, close enough for all that can come.
             let x = v * 1.25;
             let e = 1.0 + x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x / 24.0)));
             let v = v + (1.0 - 1.0 / e - v) * soft;
-            p[i] = (v * 255.0 + 0.5).min(255.0) as u8;
-        }
+            (v * 255.0).min(255.0)
+        };
+        *p = colours(one(0), one(8), one(16), p4);
     }
 }
 }
@@ -268,12 +271,13 @@ pub fn sharpen(s: &mut Sheet, much: f32) {
 wide! {
 fn clearer(row: &mut [u8], soft: &[u8], much: f32) {
     for (p, s) in row.as_chunks_mut::<4>().0.iter_mut().zip(soft.as_chunks::<4>().0) {
-        let a = p[3];
-        for i in 0..3 {
-            let v = f32::from(p[i]);
-            let most = f32::from(p[i].max(a));
-            p[i] = ((v + (v - f32::from(s[i])) * much).max(0.0).min(most) + 0.5) as u8;
-        }
+        let (p4, s) = (u32::from_le_bytes(*p), u32::from_le_bytes(*s));
+        let a = byte(p4 >> 24);
+        let one = |at: u32| {
+            let c = byte(p4 >> at);
+            (c + (c - byte(s >> at)) * much).max(0.0).min(c.max(a))
+        };
+        *p = colours(one(0), one(8), one(16), p4);
     }
 }
 }

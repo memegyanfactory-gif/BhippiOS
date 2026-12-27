@@ -3,9 +3,10 @@
 
 use std::f64::consts::PI;
 
-use super::effects::{dice, round};
-use super::lay::stretched;
+use super::effects::{self, dice, round};
+use super::pixel::{THERE, byte, colours, mixed, whole};
 use super::sheet::{Sheet, toward};
+use super::stretch::stretched;
 use crate::wide::wide;
 
 /// Both pictures have the same size. `part` says how far it is: 0 is all of
@@ -71,7 +72,7 @@ fn dip(part: f64, a: Sheet, b: Sheet) -> Sheet {
 wide! {
 fn darker(row: &mut [u8], light: u16) {
     for v in row {
-        *v = ((u32::from(*v) * u32::from(light) + 128) >> 8) as u8;
+        *v = ((u16::from(*v) * light + 128) >> 8) as u8;
     }
 }
 }
@@ -142,21 +143,24 @@ fn dissolve_by(much: f64, mut a: Sheet, b: &Sheet) -> Sheet {
 /// larger. Eight pictures would be laid on each other for that; three times
 /// one on itself is the same.
 fn rush(from: &Sheet, large: f64, more: f64) -> Sheet {
-    let sized = |s: &Sheet, k: f64| {
+    let sized = |s: &Sheet, k: f64, size: [u32; 2]| {
         let half = 0.5 / k;
-        stretched(s, [0.5 - half, 0.5 - half, 0.5 + half, 0.5 + half], s.size)
+        stretched(s, [0.5 - half, 0.5 - half, 0.5 + half, 0.5 + half], size)
     };
-    let mut to = sized(from, large);
+    // What rushes by this far has no fine points: half the size will do.
+    let fast = more / large > 0.025;
+    let size = if fast { from.size.map(|n| n.div_ceil(2)) } else { from.size };
+    let mut to = sized(from, large, size);
     let one = ((large + more) / large).powf(1.0 / 7.0);
     for times in [1, 2, 4] {
         let k = one.powi(times);
         // Nothing moves by a quarter of a pixel, even at the edge.
-        if (k - 1.0) * f64::from(from.size[0]) > 0.5 {
-            let next = sized(&to, k);
+        if (k - 1.0) * f64::from(size[0]) > 0.5 {
+            let next = sized(&to, k, size);
             to = dissolve_by(0.5, to, &next);
         }
     }
-    to
+    if fast { sized(&to, 1.0, from.size) } else { to }
 }
 
 /// A round hole that opens.
@@ -181,9 +185,8 @@ fn iris(e: f64, mut a: Sheet, b: &Sheet) -> Sheet {
 wide! {
 fn darker_colours(row: &mut [u8], light: u16) {
     for p in row.as_chunks_mut::<4>().0 {
-        for v in &mut p[..3] {
-            *v = ((u32::from(*v) * u32::from(light) + 128) >> 8) as u8;
-        }
+        let v = u32::from_le_bytes(*p);
+        *p = (mixed(v, 0, u32::from(light), 0) & !THERE | v & THERE).to_le_bytes();
     }
 }
 }
@@ -193,20 +196,20 @@ fn glitch(part: f64, mid: f64, mut a: Sheet, b: &Sheet) -> Sheet {
     let [w, h] = a.size.map(|n| n as usize);
     let chance = |n: usize| f64::from(dice(n as u32)) / f64::from(u32::MAX);
     let apart = (0.018 * mid * w as f64).round() as usize;
-    let mut old = vec![0u8; w * 4];
+    // The row three times: what leaves it on one side comes in on the other.
+    let mut old = vec![0u8; w * 4 * 3];
     for (y, (to, b)) in both(&mut a, b).enumerate() {
         let band = |n: usize| y * n / h;
         let n = band(22) + (part * 14.0) as usize * 7;
         let by = if chance(n + 3) >= 0.45 { (chance(n) - 0.5) * 0.30 * mid } else { 0.0 };
         let second = chance(1000 + band(9) + (part * 12.0) as usize * 9) < part;
-        old.copy_from_slice(if second { b } else { to });
-        let old = old.as_chunks::<4>().0;
-        let by = (by * w as f64).round().rem_euclid(w as f64) as usize;
-        for (x, p) in to.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let at = |more: usize| old[(x + by + more) % w];
-            let (red, own, blue) = (at(apart), at(0), at(w - apart));
-            *p = [blue[0], own[1], red[2], own[3].max(red[3]).max(blue[3])];
+        for old in old.chunks_exact_mut(w * 4) {
+            old.copy_from_slice(if second { b } else { to });
         }
+        let by = (by * w as f64).round().rem_euclid(w as f64) as usize % w;
+        let at = |more: usize| &old[(by + more) * 4..][..w * 4];
+        to.copy_from_slice(at(0));
+        effects::apart(to, at(apart), at(w - apart));
     }
     a
 }
@@ -222,17 +225,19 @@ fn burn(e: f64, mid: f64, mut a: Sheet, b: &Sheet) -> Sheet {
         one.iter().zip(&two).map(|(a, b)| a * 0.65 + b * 0.35).collect()
     };
     let (mut up, mut down) = (row(0), row(1));
-    let mut line = vec![0f32; w];
+    let mut short = vec![0f32; small[0]];
+    let mut line = vec![0f32; w.next_multiple_of(4)];
     let (edge, light) = ((e * 1.5 - 0.25) as f32, (mid * 1.1 * 255.0) as f32);
     for (y, (a, b)) in both(&mut a, b).enumerate() {
         if y > 0 && y % 4 == 0 {
             up = std::mem::replace(&mut down, row(y / 4 + 1));
         }
         let part = (y % 4) as f32 / 4.0;
-        for (x, to) in line.iter_mut().enumerate() {
-            let (i, t) = (x / 4, (x % 4) as f32 / 4.0);
-            let [p, q] = [i, i + 1].map(|i| up[i] + (down[i] - up[i]) * part);
-            *to = p + (q - p) * t;
+        let both = up.iter().zip(&down);
+        short.iter_mut().zip(both).for_each(|(to, (up, down))| *to = up + (down - up) * part);
+        for (to, pq) in line.as_chunks_mut::<4>().0.iter_mut().zip(short.windows(2)) {
+            let (p, step) = (pq[0], (pq[1] - pq[0]) * 0.25);
+            *to = [p, p + step, p + step * 2.0, p + step * 3.0];
         }
         burnt(a, b, &line, edge, light);
     }
@@ -250,11 +255,12 @@ fn burnt(a: &mut [u8], b: &[u8], cloud: &[f32], edge: f32, light: f32) {
         let z = (n - edge + 0.02) * 9.0;
         let z = z * z;
         let fire = light / (1.0 + z * (1.0 + z * (0.5 + z * (1.0 / 6.0 + z / 24.0))));
-        let one = |i: usize, warm: f32| {
-            let (a, b) = (f32::from(a[i]), f32::from(b[i]));
-            (a + (b - a) * t + fire * warm + 0.5).min(255.0) as u8
+        let (p, q) = (u32::from_le_bytes(*a), u32::from_le_bytes(*b));
+        let one = |at: u32, warm: f32| {
+            let (p, q) = (byte(p >> at), byte(q >> at));
+            (p + (q - p) * t + fire * warm).min(255.0)
         };
-        *a = [one(0, 0.10), one(1, 0.42), one(2, 1.0), one(3, 0.0)];
+        *a = colours(one(0, 0.10), one(8, 0.42), one(16, 1.0), whole(one(24, 0.0)) << 24);
     }
 }
 }
@@ -299,28 +305,35 @@ fn whip(e: f64, mid: f64, mut a: Sheet, b: &Sheet) -> Sheet {
     let wide = ((0.42 * mid * w as f64).round() as usize).max(1);
     let per = (1u32 << 24) / wide as u32;
     let first = (e * w as f64 - (wide as f64 - 1.0) / 2.0).round() as i64;
-    // All of both rows added up, so any stretch of them is one subtraction.
-    let n = wide + 2 * w;
-    let mut sums = vec![[0u32; 4]; n + 1 + wide];
-    let begin = -(wide as i64);
+    let from = (first + wide as i64) as usize;
+    // Both rows beside each other, their ends repeated.
+    let mut row = vec![[0u8; 4]; 2 * (w + wide)];
     for (a, b) in both(&mut a, b) {
-        let mut sum = [0u32; 4];
-        {
-            let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
-            for (i, to) in sums.iter_mut().enumerate() {
-                *to = sum;
-                let at = (begin + i as i64).clamp(0, 2 * w as i64 - 1) as usize;
-                let p = if at < w { a[at] } else { b[at - w] };
-                (0..4).for_each(|i| sum[i] += u32::from(p[i]));
-            }
-        }
-        for (x, p) in a.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let from = (first + x as i64 - begin) as usize;
-            let (l, r) = (sums[from], sums[from + wide]);
-            *p = std::array::from_fn(|i| (((r[i] - l[i]) * per + (1 << 23)) >> 24) as u8);
-        }
+        let (a, b) = (a.as_chunks_mut::<4>().0, b.as_chunks::<4>().0);
+        row[..wide].fill(a[0]);
+        row[wide..wide + w].copy_from_slice(a);
+        row[wide + w..wide + 2 * w].copy_from_slice(b);
+        row[wide + 2 * w..].fill(b[w - 1]);
+        smeared(a, &row[from..], wide, per);
     }
     a
+}
+
+wide! {
+/// Each pixel is the mean of so many: one more comes in, one goes.
+fn smeared(to: &mut [[u8; 4]], row: &[[u8; 4]], many: usize, per: u32) {
+    let mut sum = [0u32; 4];
+    for p in &row[..many] {
+        (0..4).for_each(|i| sum[i] += u32::from(p[i]));
+    }
+    for ((to, goes), comes) in to.iter_mut().zip(row).zip(&row[many..]) {
+        let mean = [0, 1, 2, 3].map(|i: usize| (sum[i] * per + (1 << 23)) >> 24);
+        *to = [mean[0] as u8, mean[1] as u8, mean[2] as u8, mean[3] as u8];
+        for i in 0..4 {
+            sum[i] = sum[i] + u32::from(comes[i]) - u32::from(goes[i]);
+        }
+    }
+}
 }
 
 #[cfg(test)]

@@ -23,6 +23,35 @@ pub enum Ask {
     },
     /// More of its copy is there now.
     Copied,
+    /// Opens a video that is being made: `text` is what its file says, and
+    /// the paths in it begin at `base`. Shows this moment of its main
+    /// timeline or of a comp. The files `without` are not read themselves,
+    /// only their copies.
+    Video {
+        film: u64,
+        text: String,
+        base: PathBuf,
+        copies: Option<PathBuf>,
+        comp: Option<String>,
+        at: i64,
+        without: Vec<PathBuf>,
+    },
+    /// Its text changed like this (`bhippi_video::patch`). `version` counts
+    /// the changes since it was opened.
+    Change {
+        version: u64,
+        patch: String,
+    },
+    /// Another comp of it, or its main timeline.
+    Comp {
+        comp: Option<String>,
+        at: i64,
+    },
+    /// This file of it is another one now, or more of its copy is there.
+    /// None: any of them.
+    Files {
+        path: Option<PathBuf>,
+    },
     /// The room for the picture, in pixels.
     Room {
         size: [u32; 2],
@@ -87,9 +116,12 @@ pub enum Say {
         on: bool,
         at: i64,
     },
-    /// So far a sound has come. It has no pictures that would say so.
+    /// So far it has come, and the loudest it was since the last time, left
+    /// and right. Said of a sound, and of a video that is being made: there
+    /// pictures do not always change.
     Heard {
         at: i64,
+        loud: [f32; 2],
     },
     /// The picture that was to be saved is here now.
     Saved {
@@ -99,6 +131,18 @@ pub enum Say {
     Unsaved {
         error: Trouble,
     },
+    /// These pictures of a video are ready: from one to the one after the
+    /// last, several times.
+    Kept {
+        parts: Vec<[i64; 2]>,
+    },
+    /// These files are read themselves just now. When the player dies, one of
+    /// them did it.
+    Reads {
+        files: Vec<PathBuf>,
+    },
+    /// It missed a change of the video: it needs all of it once more.
+    Behind,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -110,12 +154,15 @@ pub struct Shown {
     pub size: [u32; 2],
     /// From the film itself, not from its copy.
     pub sharp: bool,
-    /// Only one close to the moment asked for; the right one follows.
+    /// Only one close to the moment asked for, or a smaller one: a better one
+    /// follows when there is time.
     pub rough: bool,
     /// Parts of it can be seen through.
     pub clear: bool,
     /// Pictures that came too late since playing began.
     pub late: u32,
+    /// Seconds it took to put it together; 0 when it was kept.
+    pub took: f32,
     /// What the screen counted it as.
     pub sequence: u64,
 }

@@ -207,6 +207,11 @@ impl Strip {
         })
     }
 
+    /// Nothing shines through any of its pictures.
+    pub fn is_solid(&self) -> bool {
+        self.all.iter().all(|p| p.long[1] == 0)
+    }
+
     /// How many pictures there are: never none.
     pub fn count(&self) -> usize {
         self.all.len()

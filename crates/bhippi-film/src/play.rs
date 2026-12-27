@@ -6,6 +6,9 @@
 //! thousandths of a second, one from the film itself, which is sharper and
 //! takes its time. A third shows whichever is best when its moment comes, so
 //! nothing that is slow can hold up what is seen.
+//!
+//! A video that is being made is played the same way; its pictures are drawn
+//! (`video`).
 
 mod clock;
 mod feed;
@@ -15,6 +18,7 @@ mod run;
 mod save;
 mod serve;
 mod speaker;
+mod video;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -23,6 +27,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::copy::{Cache, Entry, Strip, Tape};
+use crate::draw::Sheet;
+use crate::kept::Kept;
 use crate::picture::Planes;
 use crate::reader::{Facts, Kind};
 use crate::sound::{Live, Stereo};
@@ -49,7 +55,7 @@ pub trait Screen: Send {
 
 pub struct Player {
     all: Arc<All>,
-    threads: Vec<JoinHandle<()>>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// What the threads have in common.
@@ -60,10 +66,12 @@ struct All {
     clock: Arc<Clock>,
     sound: Arc<Shared>,
     feeder: Feeder,
+    /// Finished pictures of a video.
+    kept: Mutex<Kept<video::Key, video::Drawn>>,
     say: Box<dyn Fn(Said) + Send + Sync>,
 }
 
-/// A film that was asked for.
+/// A film that was asked for, or a video: then the folder its paths begin at.
 struct Opened {
     number: u64,
     path: PathBuf,
@@ -75,6 +83,9 @@ struct State {
     quit: bool,
     /// Grows with everything that makes prepared pictures worthless.
     turn: u64,
+    /// Grows with every turn, and whenever a video looks another way: what
+    /// was made later is better.
+    order: u64,
     film: Option<Arc<Opened>>,
     facts: Option<Facts>,
     /// The copy, when it is there.
@@ -102,10 +113,13 @@ struct State {
     /// Reading the film itself is too slow for this run.
     tired: bool,
     late: u32,
+    /// A video that is being made, instead of a film.
+    draw: video::Drawing,
 }
 
 /// A picture that waits for its moment.
 struct Made {
+    order: u64,
     /// From when to when it is shown, in the run's time; in the film's when
     /// it stands.
     from: i64,
@@ -113,13 +127,45 @@ struct Made {
     /// When it begins in the film, and which one it is.
     film: i64,
     number: Option<u32>,
+    /// Two with the same mark look the same.
+    mark: u64,
     rank: Rank,
-    planes: Planes,
+    /// Seconds.
+    took: f32,
+    image: Image,
+}
+
+enum Image {
+    Planes(Planes),
+    Sheet(Arc<Sheet>),
+}
+
+impl Image {
+    fn size(&self) -> [u32; 2] {
+        match self {
+            Image::Planes(p) => p.size,
+            Image::Sheet(s) => s.size,
+        }
+    }
+
+    fn is_clear(&self) -> bool {
+        match self {
+            Image::Planes(p) => p.a.is_some(),
+            Image::Sheet(s) => s.clear,
+        }
+    }
+
+    fn paint(&self, out: &mut [u8]) {
+        match self {
+            Image::Planes(p) => p.paint(p.size, out),
+            Image::Sheet(s) => out.copy_from_slice(&s.bgra),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
-    /// Only close to the one that was asked for.
+    /// Only close to the one that was asked for, or smaller.
     Rough,
     Copy,
     Film,
@@ -129,9 +175,11 @@ enum Rank {
 #[derive(Debug, Clone, Copy)]
 struct Seen {
     turn: u64,
+    order: u64,
     from: i64,
     film: i64,
     number: Option<u32>,
+    mark: u64,
     rank: Rank,
     size: [u32; 2],
 }
@@ -158,15 +206,16 @@ impl Player {
         let clock = Arc::new(Clock::new(time));
         let sound = Arc::new(Shared::new(clock.clone()));
         let feeder = Feeder::new(sound.clone(), speakers);
-        let state = Mutex::new(State::new());
-        let all = Arc::new(All { state, bell: Condvar::new(), clock, sound, feeder, say });
+        let (state, bell) = (Mutex::new(State::new()), Condvar::new());
+        let kept = Mutex::new(Kept::new(video::room()));
+        let all = Arc::new(All { state, bell, clock, sound, feeder, kept, say });
         let (a, b, c) = (all.clone(), all.clone(), all.clone());
         let threads = [
             thread("show", move || show(&a, screen)),
             thread("copy", move || makers::copy(&b)),
             thread("film", move || makers::film(&c)),
         ];
-        Self { all, threads: threads.into_iter().flatten().collect() }
+        Self { all, threads: Mutex::new(threads.into_iter().flatten().collect()) }
     }
 
     /// Does what is asked. Never waits for a file longer than for its first
@@ -176,7 +225,17 @@ impl Player {
         match ask {
             Ask::Open { film, path, copies, at } => self.open(film, path, copies, at),
             Ask::Copied => self.copied(),
-            Ask::Room { size } => all.lock().room = size.map(|n| n.max(1)),
+            Ask::Video { film, text, base, copies, comp, at, without } => {
+                self.video(video::Whole { film, text, base, copies, comp, at, without });
+            }
+            Ask::Change { version, patch } => self.change(version, &[patch]),
+            Ask::Comp { comp, at } => self.comp(comp.as_deref(), at),
+            Ask::Files { path } => self.files(path.as_deref()),
+            Ask::Room { size } => {
+                let mut s = all.lock();
+                s.room = size.map(|n| n.max(1));
+                s.resized(all);
+            }
             Ask::Seek { at, drag } => self.seek(at, drag),
             Ask::Step { by } => {
                 if all.lock().run.is_some() {
@@ -188,7 +247,7 @@ impl Player {
                 let (film, sound) = (s.number(), s.only_sound());
                 drop(s);
                 if sound {
-                    all.tell(film, Say::Heard { at });
+                    all.tell(film, Say::Heard { at, loud: [0.0; 2] });
                 }
             }
             Ask::Play { on } => self.play(on),
@@ -205,10 +264,7 @@ impl Player {
                 s.again(all);
             }
             Ask::Save { to } => self.save(to),
-            Ask::Close => {
-                let mut s = all.lock();
-                s.close(all);
-            }
+            Ask::Close => all.lock().close(all),
             Ask::Quit => all.lock().quit = true,
         }
         all.bell.notify_all();
@@ -291,7 +347,8 @@ fn thread(name: &str, work: impl FnOnce() + Send + 'static) -> Option<JoinHandle
 impl Drop for Player {
     fn drop(&mut self) {
         self.ask(Ask::Quit);
-        self.threads.drain(..).for_each(|t| drop(t.join()));
+        let threads = self.threads.get_mut().unwrap_or_else(PoisonError::into_inner);
+        threads.drain(..).for_each(|t| drop(t.join()));
     }
 }
 
@@ -330,8 +387,10 @@ impl All {
 
     /// Until something changed, or for so long.
     fn wait<'a>(&self, s: MutexGuard<'a, State>, long: Option<i64>) -> MutexGuard<'a, State> {
-        // Time that a test turns by hand rings no bell.
-        let long = if self.clock.time.is_real() { long } else { Some(ticks::of(1, 1_000)) };
+        // Time that a test turns by hand rings no bell. Whoever waits for the
+        // bell alone has to hear it in a test too.
+        let real = self.clock.time.is_real();
+        let long = long.map(|t| if real { t } else { ticks::of(1, 1_000) });
         match long {
             Some(t) => {
                 let t = Duration::from_secs_f64(ticks::seconds(t.max(0)));
@@ -373,6 +432,7 @@ impl State {
         Self {
             quit: false,
             turn: 0,
+            order: 0,
             film: None,
             facts: None,
             strip: None,
@@ -391,6 +451,7 @@ impl State {
             next: 0,
             tired: false,
             late: 0,
+            draw: video::Drawing::default(),
         }
     }
 
@@ -419,7 +480,9 @@ impl State {
 
     fn turn(&mut self, all: &All, at: i64) {
         self.turn += 1;
+        self.order += 1;
         self.ready.clear();
+        self.draw.anew();
         self.at = at;
         self.moved = all.clock.time.now();
         all.clock.stand(self.turn, at);
@@ -472,12 +535,17 @@ impl State {
         self.stand(all, 0);
         all.feeder.tell(Tell::Source(None));
         let (quit, turn, room, speed) = (self.quit, self.turn, self.room, self.speed);
-        *self = Self { quit, turn, room, speed, moved: self.moved, ..Self::new() };
+        let (order, moved) = (self.order, self.moved);
+        *self = Self { quit, turn, order, room, speed, moved, ..Self::new() };
+        all.kept.lock().unwrap_or_else(PoisonError::into_inner).keep(|_| false);
     }
 
     /// Which picture is shown at this moment of the film, when it begins and
     /// when the next one does.
     fn place(&self, at: i64) -> Option<(usize, i64, i64)> {
+        if let Some(cut) = &self.draw.cut {
+            return Some(cut.place(at));
+        }
         if let Some(s) = &self.strip {
             let i = s.shown(at);
             return Some((i, s.time(i), if i + 1 < s.count() { s.time(i + 1) } else { i64::MAX }));
@@ -495,6 +563,9 @@ impl State {
             return (at.max(0.0) as i64).min(self.end());
         };
         let to = i.saturating_add_signed(by as isize);
+        if let Some(cut) = &self.draw.cut {
+            return cut.time(to);
+        }
         let at = match (&self.strip, &self.times) {
             (Some(s), _) => s.time(to.min(s.count() - 1)),
             (_, Some(t)) => t[to.min(t.len() - 1)],
@@ -508,24 +579,26 @@ impl State {
         let back = self.run.is_some_and(|r| r.speed < 0.0);
         let plays = self.run.is_some();
         let due = |m: &Made| !plays || if back { m.to > now } else { m.from <= now };
-        let key = |m: &Made| (if back { m.from.saturating_neg() } else { m.from }, m.rank);
+        let side = |from: i64| if back { from.saturating_neg() } else { from };
+        let key = |m: &Made| (m.order, side(m.from), m.rank);
         let all = self.ready.iter().enumerate().filter(|(_, m)| due(m));
         let (best, _) = all.max_by_key(|(_, m)| key(m))?;
         let m = self.ready.swap_remove(best);
-        self.ready.retain(|r| !due(r) || key(r) > key(&m));
-        let size = m.planes.size;
+        self.ready.retain(|r| key(r) > key(&m));
+        let size = m.image.size();
         let new = Seen {
             turn: self.turn,
+            order: m.order,
             from: m.from,
             film: m.film,
             number: m.number,
+            mark: m.mark,
             rank: m.rank,
             size,
         };
         if let Some(old) = self.seen {
-            // The same one, only not better: the sharp one stays.
-            if old.film == m.film && (m.rank < old.rank || m.rank == old.rank && size == old.size) {
-                self.seen = Some(Seen { turn: new.turn, from: new.from, ..old });
+            // Several draw at the same time: one that was overtaken is late.
+            if self.draw.cut.is_some() && (old.order, side(old.from), old.rank) >= key(&m) {
                 return None;
             }
             // How many were left out. Faster than it was filmed that is meant.
@@ -533,7 +606,13 @@ impl State {
                 && self.speed.abs() <= 1.0
             {
                 let gone = if back { a.saturating_sub(b) } else { b.saturating_sub(a) };
-                self.late += gone.saturating_sub(1);
+                let rate = self.facts.as_ref().map_or(1.0, |f| f.rate);
+                self.late += gone.saturating_sub((rate / makers::MOST).ceil().max(1.0) as u32);
+            }
+            // The same one, only not better: the sharp one stays.
+            if old.mark == m.mark && (m.rank < old.rank || m.rank == old.rank && size == old.size) {
+                self.seen = Some(Seen { rank: old.rank, size: old.size, ..new });
+                return None;
             }
         }
         self.seen = Some(new);
@@ -563,6 +642,7 @@ impl State {
 /// Shows each picture when its moment comes, and stops at the end.
 fn show(all: &All, mut screen: Box<dyn Screen>) {
     let mut fine = None;
+    let mut told = i64::MIN;
     let mut s = all.lock();
     while !s.quit {
         let now = s.now(all);
@@ -581,35 +661,45 @@ fn show(all: &All, mut screen: Box<dyn Screen>) {
         if fine.is_some() != s.run.is_some() {
             fine = s.run.is_some().then(Fine::new);
         }
-        if let Some(m) = s.pick(now) {
+        let waiting = s.ready.len();
+        let new = s.pick(now);
+        if s.ready.len() < waiting {
+            // There is room for another one.
+            all.bell.notify_all();
+        }
+        if let Some(m) = new {
             let (film, late, at) = (s.number(), s.late, m.film);
             drop(s);
-            let size = m.planes.size;
-            let sequence = screen.show(size, &mut |out| m.planes.paint(size, out));
+            let size = m.image.size();
+            let sequence = screen.show(size, &mut |out| m.image.paint(out));
             let shown = Shown {
                 at,
                 number: m.number,
                 size,
                 sharp: m.rank == Rank::Film,
                 rough: m.rank == Rank::Rough,
-                clear: m.planes.a.is_some(),
+                clear: m.image.is_clear(),
                 late,
+                took: m.took,
                 sequence,
             };
             all.tell(film, Say::Shown(shown));
-            // There is room for another one.
-            all.bell.notify_all();
             s = all.lock();
             continue;
         }
-        let long = s.quiet(all, now);
-        if let Some(run) = s.run.filter(|_| s.only_sound() && all.clock.heard(s.turn)) {
-            let film = s.number();
-            drop(s);
-            all.tell(film, Say::Heard { at: run.film(now) });
-            s = all.lock();
-            s = all.wait(s, long.map(|t| t.min(SECOND / 60)));
-            continue;
+        let mut long = s.quiet(all, now);
+        let heard = s.only_sound() || s.draw.cut.is_some();
+        if let Some(run) = s.run.filter(|_| heard && all.clock.heard(s.turn)) {
+            let time = all.clock.time.now();
+            if time >= told.saturating_add(SECOND / 70) {
+                told = time;
+                let film = s.number();
+                drop(s);
+                all.tell(film, Say::Heard { at: run.film(now), loud: all.sound.loud() });
+                s = all.lock();
+                continue;
+            }
+            long = long.map(|t| t.min(told + SECOND / 70 - time));
         }
         s = all.wait(s, long);
     }

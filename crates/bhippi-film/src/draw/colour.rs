@@ -4,6 +4,7 @@
 
 use bhippi_video::seen::Change;
 
+use super::pixel::{byte, colours};
 use crate::wide::wide;
 
 /// Everything of a change that looks at one colour by itself.
@@ -37,6 +38,16 @@ impl Grade {
 
     pub fn is_nothing(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Another number for everything that looks different.
+    pub fn mark(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let nums = [self.light, self.contrast, self.saturation, self.warmth, self.tint, self.much];
+        let mut h = DefaultHasher::new();
+        nums.map(|n| (n * 200.0).round() as i32).hash(&mut h);
+        self.look.hash(&mut h);
+        h.finish()
     }
 
     /// Changes a picture. `clear`: something shines through it. `much`: how
@@ -188,24 +199,11 @@ fn through<const CLEAR: bool>(sum: &Sum, bgra: &mut [u8], much: f32) {
         let t = soft * (s * s * (3.0 - 2.0 * s)) + (1.0 - soft) * ((1.0 - l) * (1.0 - l));
         let new = |i: usize, c: f32, was: f32| {
             let v = c * (c0[i] + c1[i] * t) + l * l0[i] + one[i] + one1[i] * t;
-            whole(was + ((v * to).max(0.0).min(to) - was) * much)
+            was + ((v * to).max(0.0).min(to) - was) * much
         };
-        let new = new(0, x, r) << 16 | new(1, y, g) << 8 | new(2, z, b);
-        *pixel = (p & 0xff00_0000 | new).to_le_bytes();
+        *pixel = colours(new(2, z, b), new(1, y, g), new(0, x, r), p);
     }
 }
-}
-
-#[inline(always)]
-fn byte(v: u32) -> f32 {
-    (v & 255) as i32 as f32
-}
-
-/// Rounded. Only for numbers from 0 to 255.
-#[inline(always)]
-fn whole(v: f32) -> u32 {
-    // The last bits of a number this large count ones.
-    (v + 8_388_608.0).to_bits() & 255
 }
 
 #[cfg(test)]

@@ -451,9 +451,22 @@ impl Blend {
 }
 
 impl Change {
-    fn of(c: &Clip, now: f64) -> Self {
+    /// Only its colours, `now` pictures after its start.
+    pub fn plain(c: &Clip, now: f64) -> Self {
         let v = |p| c.value(p, now);
         let look = c.say(Say::Look).map(|l| (Arc::from(l), v(Prop::Amount)));
+        Self {
+            light: v(Prop::Light),
+            contrast: v(Prop::Contrast),
+            saturation: v(Prop::Saturation),
+            warmth: v(Prop::Warmth),
+            tint: v(Prop::Tint),
+            look: look.filter(|(_, much)| *much > 0.0),
+            effects: Vec::new(),
+        }
+    }
+
+    fn of(c: &Clip, now: f64) -> Self {
         let effects = c.effects.iter().filter(|e| !e.off).filter_map(|e| {
             let Some(info) = table::effect(&e.kind) else {
                 let nums = e.nums.iter().map(|(n, v)| (n.clone(), v.at(now))).collect();
@@ -463,15 +476,7 @@ impl Change {
             let none = info.knobs[0].name == "amount" && nums[0] == 0.0;
             (!none).then_some(Fx::Known { info, nums })
         });
-        Self {
-            light: v(Prop::Light),
-            contrast: v(Prop::Contrast),
-            saturation: v(Prop::Saturation),
-            warmth: v(Prop::Warmth),
-            tint: v(Prop::Tint),
-            look: look.filter(|(_, much)| *much > 0.0),
-            effects: effects.collect(),
-        }
+        Self { effects: effects.collect(), ..Self::plain(c, now) }
     }
 
     pub fn is_nothing(&self) -> bool {

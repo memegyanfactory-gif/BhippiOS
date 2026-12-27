@@ -3,6 +3,7 @@
 use bhippi_video::seen::{Blend, Spot, same_shape};
 
 use super::sheet::{Sheet, over, strength};
+use super::stretch::{Lines, Pairs, Takes, between, stretched};
 use crate::wide::wide;
 
 /// Where a picture lies, in pixels of the sheet it is drawn on.
@@ -65,7 +66,7 @@ impl Place {
     }
 
     /// From where to where it goes, after cutting: before it is turned.
-    fn edges(&self, side: usize) -> [f64; 2] {
+    pub fn edges(&self, side: usize) -> [f64; 2] {
         let (from, long) = (self.mid[side] - self.half[side], self.half[side] * 2.0);
         [from + long * self.cut[side * 2], from + long * (1.0 - self.cut[side * 2 + 1])]
     }
@@ -93,45 +94,6 @@ pub fn lay(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
     }
 }
 
-/// At most so many old pixels for a new one, in each direction.
-const TAPS: usize = 6;
-
-/// One new pixel: how much of it is covered, where its old ones begin, and
-/// how much it takes of each. Together that is `ONE`.
-struct Take {
-    cover: f64,
-    first: usize,
-    by: [i32; TAPS],
-}
-const ONE: i32 = 1 << 14;
-
-/// `n` new pixels from `at` on; `old` are there to take from.
-fn takes(place: &Place, side: usize, at: usize, n: usize, old: usize) -> Vec<Take> {
-    let edges = place.edges(side);
-    let from = place.mid[side] - place.half[side];
-    let (a, b) = (place.part[side], place.part[side + 2]);
-    let step = (b - a) * old as f64 / (2.0 * place.half[side]);
-    // Larger: between two of them. Smaller: all that it covers, softly.
-    let reach = step.clamp(1.0, (TAPS - 1) as f64 / 2.0);
-    let one = |i: usize| {
-        let i = i as f64;
-        let cover = ((i + 1.0).min(edges[1]) - i.max(edges[0])).clamp(0.0, 1.0);
-        let mid = (a * old as f64 + (i + 0.5 - from) * step).clamp(0.5, old as f64 - 0.5);
-        let first = (mid - reach - 0.5).ceil().max(0.0) as usize;
-        let far = |k: usize| ((first + k) as f64 + 0.5 - mid).abs();
-        let part = |k: usize| if first + k < old { (1.0 - far(k) / reach).max(0.0) } else { 0.0 };
-        let all: f64 = (0..TAPS).map(part).sum::<f64>().max(1e-9);
-        let (mut by, mut sum, mut said) = ([0; TAPS], 0.0, 0);
-        for (k, by) in by.iter_mut().enumerate() {
-            sum += part(k);
-            let now = (sum / all * f64::from(ONE)).round() as i32;
-            (*by, said) = (now - said, now);
-        }
-        Take { cover, first, by }
-    };
-    (at..at + n).map(one).collect()
-}
-
 fn straight(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
     let old = from.size.map(|n| n as usize);
     let new = to.size.map(|n| n as usize);
@@ -144,100 +106,33 @@ fn straight(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
     if w == 0 || h == 0 {
         return;
     }
-    let (xs, ys) = (takes(at, 0, left, w, old[0]), takes(at, 1, top, h, old[1]));
+    let (xs, ys) = (Takes::new(at, 0, left, w, old[0]), Takes::new(at, 1, top, h, old[1]));
     let mut lines = Lines::new(from, &xs);
     let mut line = vec![0u8; w * 4];
     let mut cover = vec![0u16; w];
-    for (y, take) in ys.iter().enumerate() {
-        if take.cover <= 0.0 {
-            continue;
-        }
-        lines.draw(take, &mut line);
-        for (c, x) in cover.iter_mut().zip(&xs) {
-            *c = strength(x.cover * take.cover * much);
+    let (mut last, mut hides) = (0.0, false);
+    for (y, seen) in ys.cover.iter().enumerate().filter(|(_, seen)| **seen > 0.0) {
+        if *seen != last {
+            // The same for all rows, but for the first and the last.
+            last = *seen;
+            cover.iter_mut().zip(&xs.cover).for_each(|(c, x)| *c = strength(x * seen * much));
+            hides = !from.clear && blend == Blend::Normal && cover.iter().all(|c| *c == 256);
         }
         let row = ((top + y) * new[0] + left) * 4;
-        over(&mut to.bgra[row..row + w * 4], &line, &cover, blend);
-    }
-}
-
-/// This part of a picture (left, top, right, bottom, from 0 to 1) at another
-/// size. Beyond its edges it goes on as its last pixels are.
-pub fn stretched(from: &Sheet, part: [f64; 4], size: [u32; 2]) -> Sheet {
-    let mut to = Sheet::new(size, None);
-    to.clear = from.clear;
-    let half = to.size.map(|n| f64::from(n) / 2.0);
-    let at = Place { mid: half, half, part, cut: [0.0; 4], turn: 0.0 };
-    let all = |side: usize| takes(&at, side, 0, to.size[side] as usize, from.size[side] as usize);
-    let (xs, ys) = (all(0), all(1));
-    let mut lines = Lines::new(from, &xs);
-    for (take, out) in ys.iter().zip(to.rows()) {
-        lines.draw(take, out);
-    }
-    to
-}
-
-/// Makes the new rows out of the old ones.
-struct Lines<'a> {
-    from: &'a Sheet,
-    xs: &'a [Take],
-    /// Old rows at their new width, as long as they are needed.
-    rows: Vec<(usize, Vec<i16>)>,
-    sum: Vec<i32>,
-}
-
-impl<'a> Lines<'a> {
-    fn new(from: &'a Sheet, xs: &'a [Take]) -> Self {
-        let n = xs.len() * 4;
-        Self { from, xs, rows: vec![(usize::MAX, vec![0; n]); TAPS], sum: vec![0; n] }
-    }
-
-    fn draw(&mut self, y: &Take, line: &mut [u8]) {
-        self.sum.fill(1 << 19);
-        for (k, by) in y.by.iter().enumerate().filter(|(_, by)| **by != 0) {
-            let row = y.first + k;
-            let slot = &mut self.rows[row % TAPS];
-            if slot.0 != row {
-                across(self.from.row(row), self.xs, &mut slot.1);
-                slot.0 = row;
-            }
-            add(&mut self.sum, &slot.1, *by);
+        let row = &mut to.bgra[row..row + w * 4];
+        if hides {
+            lines.draw(&ys, y, row);
+        } else {
+            lines.draw(&ys, y, &mut line);
+            over(row, &line, &cover, blend);
         }
-        done(line, &self.sum);
     }
 }
 
-wide! {
-/// One old row at its new width, in 64ths.
-fn across(from: &[u8], xs: &[Take], out: &mut [i16]) {
-    let from = from.as_chunks::<4>().0;
-    for (out, x) in out.as_chunks_mut::<4>().0.iter_mut().zip(xs) {
-        let mut sum = [128i32; 4];
-        for (p, by) in from[x.first..].iter().zip(&x.by) {
-            for i in 0..4 {
-                sum[i] += i32::from(p[i]) * by;
-            }
-        }
-        *out = sum.map(|v| (v >> 8) as i16);
-    }
-}
-}
-
-wide! {
-fn add(sum: &mut [i32], row: &[i16], by: i32) {
-    for (s, v) in sum.iter_mut().zip(row) {
-        *s += i32::from(*v) * by;
-    }
-}
-}
-
-wide! {
-fn done(line: &mut [u8], sum: &[i32]) {
-    for (to, s) in line.iter_mut().zip(sum) {
-        *to = (s >> 20).clamp(0, 255) as u8;
-    }
-}
-}
+/// So many pixels wide or high can a picture be that is turned: a place in it
+/// is counted in 256ths, as exactly as a small number can say. And one pixel
+/// alone has no neighbour.
+const LARGEST: u32 = 32_000;
 
 /// Turned: every new pixel looks where it comes from.
 fn turned(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
@@ -270,8 +165,14 @@ fn turned(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
     if right <= left {
         return;
     }
+    if from.size.iter().any(|n| !(2..=LARGEST).contains(n)) {
+        let from = stretched(from, ALL, from.size.map(|n| n.clamp(2, LARGEST)));
+        return turned(to, &from, at, much, blend);
+    }
     let mut line = vec![0u8; (right - left) * 4];
     let mut cover = vec![0u16; right - left];
+    let mut along = Along::new(from, right - left);
+    let whole = strength(much);
     for y in top..bottom {
         let dy = y as f64 + 0.5 - at.mid[1];
         // Turned back, the first pixel of this row lies here, and each next
@@ -307,56 +208,85 @@ fn turned(to: &mut Sheet, from: &Sheet, at: &Place, much: f64, blend: Blend) {
             let q = first[i] + way[i] * x as f64;
             ((q - edges[i][0]).min(edges[i][1] - q) + 0.5).clamp(0.0, 1.0)
         };
-        for x in some.clone() {
-            cover[x] = if full.contains(&x) {
-                strength(much)
-            } else {
-                strength(inside(x, 0) * inside(x, 1) * much)
-            };
+        cover[some.clone()].fill(whole);
+        for x in some.clone().filter(|x| !full.contains(x)) {
+            cover[x] = strength(inside(x, 0) * inside(x, 1) * much);
         }
         let old = [0, 1].map(|i| {
             let mid = (at.part[i] + at.part[i + 2]) / 2.0 * f64::from(from.size[i]) - 0.5;
             let q = first[i] + way[i] * some.start as f64;
-            (mid + q * step[i], way[i] * step[i])
+            [mid + q * step[i], way[i] * step[i]].map(|v| v as f32)
         });
         let line = &mut line[some.start * 4..some.end * 4];
-        pick(line, from, old);
+        along.draw(line, old);
         let row = (y * new[0] + left + some.start) * 4;
         over(&mut to.bgra[row..row + line.len()], line, &cover[some], blend);
     }
 }
 
-/// Fills a row with what lies along a line through `from`: where it begins
-/// and how far each pixel is from the last, across and down.
-fn pick(line: &mut [u8], from: &Sheet, [(x, dx), (y, dy)]: [(f64, f64); 2]) {
-    // Counted in parts of a pixel, 65536 to one.
-    let fine = |v: f64| (v * 65536.0).round() as i64;
-    let (mut x, mut y, dx, dy) = (fine(x), fine(y), fine(dx), fine(dy));
-    let [w, h] = from.size.map(|n| n as usize);
-    let (right, bottom) = (((w - 1) as i64) << 16, ((h - 1) as i64) << 16);
-    let pixels = from.bgra.as_chunks::<4>().0;
-    let p = |i: usize| u32::from_le_bytes(pixels[i]);
-    for to in line.as_chunks_mut::<4>().0 {
-        let (cx, cy) = (x.clamp(0, right), y.clamp(0, bottom));
-        let (l, t) = ((cx >> 16) as usize, (cy >> 16) as usize);
-        let (fx, fy) = ((cx >> 8 & 255) as u32, (cy >> 8 & 255) as u32);
-        let r = usize::from(l + 1 < w);
-        let b = if t + 1 < h { w } else { 0 };
-        let i = t * w + l;
-        let up = halfway(p(i), p(i + r), fx);
-        let down = halfway(p(i + b), p(i + b + r), fx);
-        *to = halfway(up, down, fy).to_le_bytes();
-        x += dx;
-        y += dy;
+/// Fills rows with what lies along a line through a picture.
+struct Along<'a> {
+    from: &'a Sheet,
+    /// 0, 1, 2 …
+    count: Vec<f32>,
+    /// Which old pixel lies up left of each new one.
+    at: Vec<u32>,
+    /// How much of that and of the next one, to the right and below.
+    x: Vec<u32>,
+    y: Vec<u32>,
+    two: Pairs,
+    up: Vec<u8>,
+    down: Vec<u8>,
+}
+
+impl<'a> Along<'a> {
+    fn new(from: &'a Sheet, n: usize) -> Self {
+        let count = (0..n).map(|i| i as f32).collect();
+        let [at, x, y] = [(); 3].map(|()| vec![0; n]);
+        let [up, down] = [(); 2].map(|()| vec![0; n * 4]);
+        Self { from, count, at, x, y, two: Pairs::new(n), up, down }
+    }
+
+    /// Where the line begins and how far each pixel is from the last, across
+    /// and down.
+    fn draw(&mut self, line: &mut [u8], [[x, dx], [y, dy]]: [[f32; 2]; 2]) {
+        let n = line.len() / 4;
+        let Self { from, count, at, x: xs, y: ys, two, up, down } = self;
+        let [w, h] = from.size;
+        at[..n].fill(0);
+        places(&mut at[..n], &mut xs[..n], count, x, dx, w, 1);
+        places(&mut at[..n], &mut ys[..n], count, y, dy, h, w);
+        two.pick(&from.bgra, &at[..n], 0);
+        between(&mut up[..n * 4], &two.a, &two.b, xs);
+        two.pick(&from.bgra, &at[..n], w as usize);
+        between(&mut down[..n * 4], &two.a, &two.b, xs);
+        between(line, up, down, ys);
     }
 }
 
-/// Four bytes at once from one to the other, `t` up to 256.
-#[inline(always)]
-fn halfway(a: u32, b: u32, t: u32) -> u32 {
-    const TWO: u32 = 0x00ff_00ff;
-    let mix = |a: u32, b: u32| ((a * (256 - t) + b * t + 0x0080_0080) >> 8) & TWO;
-    mix(a & TWO, b & TWO) | mix(a >> 8 & TWO, b >> 8 & TWO) << 8
+wide! {
+/// Between which two old ones each new one lies, in one direction: the first
+/// of them is added to `at`, so many `times`. `by`: how much of both.
+fn places(
+    at: &mut [u32],
+    by: &mut [u32],
+    count: &[f32],
+    from: f32,
+    step: f32,
+    many: u32,
+    times: u32,
+) {
+    let far = (many - 1) as f32;
+    for ((at, by), i) in at.iter_mut().zip(by).zip(count) {
+        // In 256ths. The last bits of a number this large count ones.
+        let v = (from + step * i).max(0.0).min(far) * 256.0;
+        let v = (v + 8_388_608.0).to_bits() & 0x7f_ffff;
+        let first = (v >> 8).min(many - 2);
+        let next = v - (first << 8);
+        *by = (256 - next) | next << 16;
+        *at += first * times;
+    }
+}
 }
 
 #[cfg(test)]

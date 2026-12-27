@@ -11,9 +11,10 @@ use std::sync::OnceLock;
 
 use bhippi_video::seen::Fx;
 
-use super::lay::stretched;
+use super::pixel::{THERE, byte, colours, part, whole};
 use super::sheet::Sheet;
 use super::soft;
+use super::stretch::{between, mix, stretched};
 use crate::wide::wide;
 
 /// Does the picture change from moment to moment although nothing else does?
@@ -115,11 +116,10 @@ fn brighter(by: &mut [f32], much: f32) {
 wide! {
 fn times(row: &mut [u8], by: &[f32]) {
     for (p, by) in row.as_chunks_mut::<4>().0.iter_mut().zip(by) {
-        let a = p[3];
-        for v in &mut p[..3] {
-            let most = f32::from((*v).max(a)) + 0.5;
-            *v = (f32::from(*v) * by + 0.5).min(most) as u8;
-        }
+        let v = u32::from_le_bytes(*p);
+        let a = byte(v >> 24);
+        let one = |c: f32| (c * by).min(c.max(a));
+        *p = colours(one(byte(v)), one(byte(v >> 8)), one(byte(v >> 16)), v);
     }
 }
 }
@@ -154,11 +154,15 @@ wide! {
 /// Light on what is there, none where nothing is.
 fn plus(row: &mut [u8], light: &[u8]) {
     for (p, l) in row.as_chunks_mut::<4>().0.iter_mut().zip(light.as_chunks::<4>().0) {
-        let a = u32::from(p[3]);
-        for i in 0..3 {
-            let v = u32::from(p[i]);
-            p[i] = (v + (u32::from(l[i]) * a + 127) / 255).min(a.max(v)) as u8;
-        }
+        let (v, l) = (u32::from_le_bytes(*p), u32::from_le_bytes(*l));
+        let a = v >> 24;
+        let (even, odd) = (part(l, a), part(l >> 8, a));
+        let one = |at: u32, more: u32| {
+            let c = v >> at & 255;
+            (c + more).min(a.max(c)) << at
+        };
+        let new = one(0, even & 255) | one(8, odd & 255) | one(16, even >> 16);
+        *p = (new | v & THERE).to_le_bytes();
     }
 }
 }
@@ -210,13 +214,13 @@ wide! {
 /// Less of it where it is bright, as on film.
 fn specks(row: &mut [u8], noise: &[f32], much: f32) {
     for (p, n) in row.as_chunks_mut::<4>().0.iter_mut().zip(noise) {
-        let [b, g, r, a] = [f32::from(p[0]), f32::from(p[1]), f32::from(p[2]), f32::from(p[3])];
+        let v = u32::from_le_bytes(*p);
+        let (b, g, r, a) = (byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24));
         let light = r * 0.3 + g * 0.59 + b * 0.11;
         // Light that covers nothing has none of it.
         let more = n * much * (a - 0.55 * light).max(0.0);
-        p[0] = ((b + more).max(0.0).min(a.max(b)) + 0.5) as u8;
-        p[1] = ((g + more).max(0.0).min(a.max(g)) + 0.5) as u8;
-        p[2] = ((r + more).max(0.0).min(a.max(r)) + 0.5) as u8;
+        let one = |c: f32| (c + more).max(0.0).min(a.max(c));
+        *p = colours(one(b), one(g), one(r), v);
     }
 }
 }
@@ -258,12 +262,12 @@ wide! {
 fn steps(row: &mut [u8], n: f32) {
     let per = 1.0 / (n - 1.0);
     for p in row.as_chunks_mut::<4>().0 {
-        let a = f32::from(p[3].max(p[0]).max(p[1]).max(p[2]));
+        let v = u32::from_le_bytes(*p);
+        let (b, g, r, a) = (byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24));
+        let a = a.max(b).max(g).max(r);
         let k = n / a.max(1.0);
-        for v in &mut p[..3] {
-            let step = (f32::from(*v) * k).min(n - 0.01) as i32 as f32;
-            *v = (step * per * a + 0.5) as u8;
-        }
+        let one = |c: f32| (c * k).min(n - 0.01).floor() * per * a;
+        *p = colours(one(b), one(g), one(r), v);
     }
 }
 }
@@ -314,11 +318,14 @@ fn split(s: &mut Sheet, much: f64) {
 }
 
 wide! {
-fn apart(row: &mut [u8], red: &[u8], blue: &[u8]) {
+/// Red from one row, blue from another.
+pub fn apart(row: &mut [u8], red: &[u8], blue: &[u8]) {
     let sides = red.as_chunks::<4>().0.iter().zip(blue.as_chunks::<4>().0);
     for (p, (r, b)) in row.as_chunks_mut::<4>().0.iter_mut().zip(sides) {
-        let all = p[3].max(r[3]).max(b[3]);
-        *p = [b[0], p[1], r[2], all];
+        let v = u32::from_le_bytes(*p);
+        let (r, b) = (u32::from_le_bytes(*r), u32::from_le_bytes(*b));
+        let all = (v >> 24).max(r >> 24).max(b >> 24) << 24;
+        *p = (b & 0xff | v & 0xff00 | r & 0xff_0000 | all).to_le_bytes();
     }
 }
 }
@@ -379,41 +386,46 @@ fn wave(s: &mut Sheet, much: f64, size: f64, turns: f64) {
         (v * 256.0).round() as i32
     };
     // First the rows.
-    let mut old = vec![0u8; w * 4];
+    let far = (0.03 * much.abs() * high).ceil() as usize + 2;
+    let mut line = vec![0u8; (w + far * 2) * 4];
     for (y, row) in s.rows().enumerate() {
-        old.copy_from_slice(row);
-        slid(row, &old, swing(y, 0.03, 1.0));
+        soft::with_ends(&mut line, row, far);
+        let by = swing(y, 0.03, 1.0);
+        let at = (far as i32 + (by >> 8)) as usize * 4;
+        mix(row, &line[at..], &line[at + 4..], (by & 255) as u32);
     }
-    // Then the columns.
+    // Then the columns: from a row and the next one, in 256ths. How much of
+    // both is the same all the way down.
     let from = s.clone();
-    let from = from.bgra.as_chunks::<4>().0;
     let downs: Vec<i32> = (0..w).map(|x| swing(x, 0.015, 0.83)).collect();
-    let last = (h as i32 - 1) * 256;
+    let part = |down: &i32| ((256 - (down & 255)) | ((down & 255) << 16)) as u32;
+    let much: Vec<u32> = downs.iter().map(part).collect();
+    let mut two = [(); 2].map(|()| vec![0u8; w * 4]);
+    let mut at = vec![0u32; w];
     for (y, row) in s.rows().enumerate() {
-        for ((x, p), down) in row.as_chunks_mut::<4>().0.iter_mut().enumerate().zip(&downs) {
-            let at = (y as i32 * 256 + down).clamp(0, last);
-            let (up, part) = ((at >> 8) as usize, (at & 255) as u32);
-            let under = (up + 1).min(h - 1);
-            *p = halfway(from[up * w + x], from[under * w + x], part);
+        for (i, two) in two.iter_mut().enumerate() {
+            rows_of(&mut at, &downs, (y + i) as i32, h as i32 - 1, w as u32);
+            gathered(two, &from.bgra, &at);
         }
+        between(row, &two[0], &two[1], &much);
     }
 }
 
-/// A row moved by so many 256ths of a pixel.
-fn slid(to: &mut [u8], from: &[u8], by: i32) {
+wide! {
+/// In which row each pixel is found: which one of the whole picture that is.
+fn rows_of(at: &mut [u32], downs: &[i32], y: i32, last: i32, w: u32) {
+    for (at, down) in at.iter_mut().zip(downs) {
+        *at = (y + (down >> 8)).max(0).min(last) as u32 * w;
+    }
+}
+}
+
+/// From each column the pixel that is `at` further.
+fn gathered(to: &mut [u8], from: &[u8], at: &[u32]) {
     let from = from.as_chunks::<4>().0;
-    let last = from.len() as i32 - 1;
-    let (whole, part) = (by >> 8, (by & 255) as u32);
-    for (x, p) in to.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let at = x as i32 + whole;
-        let [a, b] = [at, at + 1].map(|i| from[i.clamp(0, last) as usize]);
-        *p = halfway(a, b, part);
+    for ((to, at), x) in to.as_chunks_mut::<4>().0.iter_mut().zip(at).zip(0..) {
+        *to = from[*at as usize + x];
     }
-}
-
-#[inline(always)]
-fn halfway(a: [u8; 4], b: [u8; 4], t: u32) -> [u8; 4] {
-    std::array::from_fn(|i| ((u32::from(a[i]) * (256 - t) + u32::from(b[i]) * t + 128) >> 8) as u8)
 }
 
 // --------------------------------------------------------------- cut out
@@ -443,9 +455,11 @@ fn cut_out(row: &mut [u8], key: &Key) {
     // The colour itself, as red, green and blue without any light.
     let own = [kx * 2.0 / 3.0, -kx / 3.0 + ky / (2.0 * HALF), -kx / 3.0 - ky / (2.0 * HALF)];
     for p in row.as_chunks_mut::<4>().0 {
-        let a = f32::from(p[3].max(p[0]).max(p[1]).max(p[2]));
+        let v = u32::from_le_bytes(*p);
+        let (b, g, r, there) = (byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24));
+        let a = there.max(b).max(g).max(r);
         let k = 1.0 / a.max(1.0);
-        let [b, g, r] = [f32::from(p[0]) * k, f32::from(p[1]) * k, f32::from(p[2]) * k];
+        let (b, g, r) = (b * k, g * k, r * k);
         // Where in the circle of colours.
         let (x, y) = (r - 0.5 * (g + b), HALF * (g - b));
         let along = x * kx + y * ky;
@@ -457,9 +471,9 @@ fn cut_out(row: &mut [u8], key: &Key) {
         let t = ((more / light - from) * per).clamp(0.0, 1.0);
         let stays = 1.0 - t * t * (3.0 - 2.0 * t);
         let less = more * spill;
-        let one = |c: f32, own: f32| ((c - own * less).clamp(0.0, 1.0) * stays * a + 0.5) as u8;
-        let all = (stays * f32::from(p[3]) + 0.5) as u8;
-        *p = [one(b, own[2]), one(g, own[1]), one(r, own[0]), all];
+        let one = |c: f32, own: f32| (c - own * less).clamp(0.0, 1.0) * stays * a;
+        let all = whole(stays * there) << 24;
+        *p = colours(one(b, own[2]), one(g, own[1]), one(r, own[0]), all);
     }
 }
 }

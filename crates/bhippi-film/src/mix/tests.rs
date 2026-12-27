@@ -111,7 +111,8 @@ fn pitch(s: &[Stereo]) -> f64 {
 fn every_sample_in_its_place() {
     for rate in ["30", "29.97", "23.976", "25", "60", "59.94", "12.5"] {
         let rate = Rate::read(rate).unwrap();
-        let v = video(rate, "clip_add source=count at=1s length=2s from=5s fade_in=0 fade_out=0 id=a");
+        let v =
+            video(rate, "clip_add source=count at=1s length=2s from=5s fade_in=0 fade_out=0 id=a");
         let (_, a) = v.clip("a").unwrap();
         let [at, long, from] = [a.at as f64, a.length as f64, a.from]
             .map(|n| (n * S as f64 / rate.per_second()).round() as i64);
@@ -193,7 +194,10 @@ fn faster_and_slower_and_backwards() {
         }
     }
     // Exactly the same samples, from the last one to the first.
-    let v = video(Rate::USUAL, "clip_add source=count at=0 length=2s from=1s fade_out=0 id=a\nclip_reverse a");
+    let v = video(
+        Rate::USUAL,
+        "clip_add source=count at=0 length=2s from=1s fade_out=0 id=a\nclip_reverse a",
+    );
     let want: Vec<Stereo> = (0..2 * S).map(|i| sound("count", 3 * S - 1 - i)).collect();
     alike(&heard(&v, 0.0, 2.0, 480), &want);
     // Too fast to be understood.

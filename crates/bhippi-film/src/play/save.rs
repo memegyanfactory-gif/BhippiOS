@@ -10,6 +10,7 @@ use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 
 use super::{Player, thread};
+use crate::picture::Small;
 use crate::reader::{Film, trouble};
 use crate::talk::Say;
 
@@ -20,10 +21,15 @@ impl Player {
         let s = self.all.lock();
         let Some(film) = s.film.clone() else { return };
         let at = s.seen.map_or(s.at, |seen| seen.film);
+        let cut = s.draw.cut.clone();
         drop(s);
         let all = Arc::clone(&self.all);
         thread("save", move || {
-            let say = match write(&film.path, at, &to) {
+            let small = match cut {
+                Some(cut) => Ok(cut.best(at)),
+                None => picture(&film.path, at),
+            };
+            let say = match small.and_then(|p| write(p, &to)) {
                 Ok(to) => Say::Saved { to },
                 Err(e) => Say::Unsaved { error: e.into() },
             };
@@ -32,15 +38,19 @@ impl Player {
     }
 }
 
-/// Writes the picture of this moment. Says what the file is called.
-fn write(film: &Path, at: i64, to: &Path) -> Result<PathBuf, CommandError> {
+/// The picture of this moment, from the film itself.
+fn picture(film: &Path, at: i64) -> Result<Small, CommandError> {
     let mut open = Film::open(film)?;
     let size = open.facts.size;
     let Some((_, picture)) = open.at(at)? else {
         let why = "There is no picture at this moment.";
         return Err(trouble("no_picture", film, why, "Try another one."));
     };
-    let mut all = picture.small(size);
+    Ok(picture.small(size))
+}
+
+/// Says what the file is called.
+fn write(mut all: Small, to: &Path) -> Result<PathBuf, CommandError> {
     let kind = if all.clear {
         all.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
         ExtendedColorType::Rgba8

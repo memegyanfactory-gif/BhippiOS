@@ -3,14 +3,19 @@
 
 use std::io::{BufWriter, stdin, stdout};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
-use serde::Deserialize;
+use bhippi_video::commands::{World, run};
+use bhippi_video::doc::{Facts, Video};
+use bhippi_video::time::Rate;
+use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::copy::Cache;
 use crate::play::{Remote, Screen, serve};
-use crate::talk::{Ask, Said, Say};
+use crate::talk::{Ask, Said, Say, line};
+use crate::ticks::SECOND;
 use crate::work::{self, Copies, Job, Kind, State};
 
 const BE: &str = "BHIPPI_FILM_BE";
@@ -26,6 +31,10 @@ impl Word for Number {
     fn replaces(&self, before: &Self) -> bool {
         // Those over a thousand are only worth something when they are new.
         self.n > 1_000 && before.n > 1_000
+    }
+
+    fn line(self) -> String {
+        line(&self)
     }
 }
 
@@ -82,6 +91,7 @@ fn film(name: &str) -> PathBuf {
 }
 
 /// The next thing that is heard, or that nothing comes.
+#[track_caller]
 fn next<T>(all: &Receiver<T>) -> T {
     all.recv_timeout(Duration::from_secs(30)).expect("nothing more was heard")
 }
@@ -176,6 +186,56 @@ fn a_film_that_kills_the_player() {
     assert_eq!((shown.number, shown.size), (Some(0), [96, 64]));
     player.ask(Ask::Step { by: 7 });
     until(3, &|s| matches!(s, Say::Shown(s) if s.number == Some(7)));
+}
+
+/// Every file is two seconds long and looks well.
+struct Any;
+impl World for Any {
+    fn file(&self, path: &str) -> Result<(String, Facts), String> {
+        Ok((path.into(), Facts { seconds: Some(2.0), picture: Some([72, 48]), sound: false }))
+    }
+}
+
+/// In a video only the one file is missing that does it.
+#[test]
+fn a_video_with_a_film_that_kills_the_player() {
+    let (tell, all) = channel();
+    let player = Remote::start(program("player"), move |s| drop(tell.send(s)));
+    let shows = |n: u32| {
+        let there = |s: &Said| match &s.say {
+            Say::Failed { error } => panic!("{error:?}"),
+            Say::Reads { .. } | Say::Behind => panic!("nobody else is to hear that"),
+            Say::Shown(s) => s.number == Some(n),
+            _ => false,
+        };
+        until(&all, there)
+    };
+    let changed = |v: &Arc<Video>, all: &str| run(v, &Any, all).unwrap().video;
+    let v = changed(
+        &Arc::new(Video::new("t", [72, 48], Rate::USUAL)),
+        "source_add file=numbers.mp4 id=n\nsource_add file=deadly.mp4 id=d
+clip_add source=n at=0 length=1s id=a\nclip_add source=d at=1s length=1s id=b",
+    );
+    player.video(1, v.clone(), (&film(""), None), None, 0);
+    shows(0);
+    player.ask(Ask::Seek { at: SECOND * 3 / 2, drag: false });
+    // It dies, comes back and stands where it was.
+    let gone = |s: &Said| matches!(s.say, Say::Playing { on: false, at } if at == SECOND * 3 / 2);
+    until(&all, gone);
+    shows(45);
+    player.ask(Ask::Step { by: -30 });
+    shows(15);
+    // It still hears of every change, however many there are at once.
+    let mut now = v;
+    for i in 0..50 {
+        now = changed(&now, &format!("clip_trim b length={}f", 10 + i));
+        player.change(now.clone());
+    }
+    player.ask(Ask::Step { by: 1_000 });
+    shows(88);
+    // Never the same video under another number, nor one after it is closed.
+    player.video(2, now, (&film(""), None), None, SECOND / 2);
+    assert_eq!(shows(15).film, 2);
 }
 
 #[test]
