@@ -6,6 +6,9 @@
 //! - [`cut`]: a video that is open, shared by all who show or change it;
 //! - [`line`]: its timeline;
 //! - [`desk`]: the pane around it, with the picture, the buttons and the comps;
+//! - [`library`]: what can be put into a video, beside its picture;
+//! - [`thing`]: what each of these does when it is clicked or let go;
+//! - [`settings`]: how that is changed which is chosen;
 //! - [`stage`]: the player's process and its pictures;
 //! - [`copies`]: looks and editing copies, made in the background;
 //! - [`words`]: times, sizes and shapes as people read them.
@@ -30,6 +33,7 @@ mod strip;
 pub mod thing;
 mod tiles;
 pub mod wall;
+mod who;
 pub mod words;
 
 pub use bhippi_film::reader::{SOUNDS, is_sound};

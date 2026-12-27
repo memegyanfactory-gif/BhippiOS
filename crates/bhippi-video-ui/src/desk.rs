@@ -9,12 +9,14 @@
 //! - [`low`], [`short`]: how high the timeline is, and what is there when it
 //!   is away;
 //! - [`tabs`]: the comps that are open;
+//! - [`past`]: every step that was done, and back to any of them;
 //! - [`keys`]: what the keys do.
 
 mod bar;
 mod head;
 mod keys;
 mod low;
+mod past;
 mod picture;
 mod play;
 pub(crate) mod shapes;
@@ -90,6 +92,7 @@ enum Open {
     Shapes,
     Keys,
     Comps,
+    Past,
 }
 
 pub struct Desk {
@@ -121,6 +124,8 @@ pub struct Desk {
     /// What this press of the mouse has closed: its button does not open it
     /// once more.
     shut: Option<Open>,
+    /// The list of all steps, while it is open.
+    past: Option<(Entity<past::Past>, Subscription)>,
     said: Option<SharedString>,
     says: Option<Task<()>>,
     /// Something is not in the file yet, since then.
@@ -194,6 +199,7 @@ impl Desk {
             switched: None,
             open: None,
             shut: None,
+            past: None,
             said: None,
             says: None,
             unsaved: None,
@@ -659,6 +665,9 @@ impl Render for Desk {
         }
         if std::mem::take(&mut self.keys) {
             window.focus(&self.focus);
+        }
+        if self.open != Some(Open::Past) {
+            self.past = None;
         }
         let glides = self.follow(cx) && self.low.is_shown() && !self.full;
         if glides || self.player.sounds() {

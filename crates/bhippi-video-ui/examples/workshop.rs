@@ -148,15 +148,41 @@ fn cut_from(path: &Path, copies: &Path, cx: &mut App) -> Entity<Cut> {
                 println!("{} {why}", path.display());
             }
             let _ = this.update(cx, |cut, cx| {
-                let done = cut.run(&Who::you(), &Hands::default(), &text, None, cx);
-                if let Err(why) = done {
-                    println!("{} {}", why.location, why.message);
+                for (who, text) in blocks(&text) {
+                    let done = match text.strip_prefix("go ").and_then(|n| n.trim().parse().ok()) {
+                        Some(step) => cut.go(step, &who, cx).map(|_| ()),
+                        None => cut.run(&who, &Hands::default(), &text, None, cx).map(|_| ()),
+                    };
+                    if let Err(why) = done {
+                        println!("{} {}", why.location, why.message);
+                    }
                 }
             });
         })
         .detach();
     });
     cut
+}
+
+/// Each of them is one step. A line `@venus` begins one that Venus does, `@`
+/// one that is done by hand. `go 3` shows the video as it was after step 3.
+fn blocks(text: &str) -> Vec<(Who, String)> {
+    let mut all = vec![(Who::you(), String::new())];
+    for line in text.lines() {
+        let Some(name) = line.strip_prefix('@') else {
+            let (_, last) = all.last_mut().expect("there is one");
+            last.push_str(line);
+            last.push('\n');
+            continue;
+        };
+        let who = match name.trim() {
+            "" => Who::you(),
+            name => Who::new(&format!("chat-1/{}", name.to_lowercase()), name),
+        };
+        all.push((who, String::new()));
+    }
+    all.retain(|(_, text)| !text.trim().is_empty());
+    all
 }
 
 struct Shown(WindowHandle<Workshop>);

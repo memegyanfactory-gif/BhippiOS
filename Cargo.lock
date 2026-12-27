@@ -1302,6 +1302,7 @@ dependencies = [
  "bhippi-hands",
  "bhippi-ui",
  "bhippi-video",
+ "chrono",
  "gpui",
  "image",
  "serde",

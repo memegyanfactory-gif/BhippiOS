@@ -13,6 +13,7 @@ bhippi-ui.workspace = true
 bhippi-video.workspace = true
 gpui.workspace = true
 async-channel.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 # What a painted picture is made of (the version GPUI uses).

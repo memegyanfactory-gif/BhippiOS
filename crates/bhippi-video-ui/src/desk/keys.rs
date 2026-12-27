@@ -95,6 +95,7 @@ impl Desk {
         match key {
             "left" => self.step(-steps, held, cx),
             "right" => self.step(steps, held, cx),
+            "up" | "down" if self.walk_past(key == "up", cx) => {}
             "up" => line.update(cx, |line, cx| line.jump(false, cx)),
             "down" => line.update(cx, |line, cx| line.jump(true, cx)),
             "home" => self.leap(0, cx),
