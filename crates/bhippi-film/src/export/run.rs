@@ -233,11 +233,21 @@ impl<'a> Run<'a> {
             (self.tell)(Step::File(i, end.clone()));
             ended[i] = Some(end);
         };
-        let mut jobs = Vec::new();
+        let mut all = Vec::new();
         for (i, file) in self.order.files.iter().enumerate() {
             match self.job(i, file) {
-                Ok(job) => jobs.push(job),
+                Ok(job) => all.push(job),
                 Err(e) => over(i, Err(e)),
+            }
+        }
+        let mut jobs = Vec::new();
+        for (mut job, by) in self.makers(all) {
+            match by {
+                Ok(by) => {
+                    job.by = by;
+                    jobs.push(job);
+                }
+                Err(e) => over(job.i, Err(e)),
             }
         }
         // Sounds of films are mixed beside their pictures.
@@ -275,7 +285,6 @@ impl<'a> Run<'a> {
         // Sound and pictures end together.
         let seen = file.format.has_picture();
         let long = if seen { rate.seconds(count.into()) } else { seconds };
-        let by = self.by(file, rate)?;
         let part = names::Part::new(&file.to, file.format == Format::Png)
             .map_err(|e| unwritten(&file.to, &e))?;
         let step = self.video.rate.per_second() / rate.per_second();
@@ -291,9 +300,22 @@ impl<'a> Run<'a> {
             length: (long * f64::from(RATE)).round() as u64,
             look: if seen { self.look(file, file.sized()) } else { 0 },
             bits: Bits::of(file, rate, long),
-            by,
+            by: VecDeque::new(),
             tries: 0,
         })
+    }
+
+    /// Who may be able to make each of them. To find that out takes a moment,
+    /// and so does the first look at films: both at the same time.
+    fn makers(&self, all: Vec<Job<'a>>) -> Vec<(Job<'a>, Result<VecDeque<By>, CommandError>)> {
+        let by: Vec<_> = std::thread::scope(|s| {
+            let by = || all.iter().map(|j| self.by(j.file, j.rate)).collect();
+            let by = s.spawn(by);
+            // What is wrong with them is said when they are needed.
+            all.iter().filter(|j| j.count > 0).for_each(|j| drop(self.cut(j)));
+            by.join().unwrap_or_else(|e| resume_unwind(e))
+        });
+        all.into_iter().zip(by).collect()
     }
 
     /// Everybody who may be able to make it.
