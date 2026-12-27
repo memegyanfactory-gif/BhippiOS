@@ -410,6 +410,11 @@ impl TextInput {
         painted.max(self.text().lines().count()).max(1)
     }
 
+    /// Where the cursor is, in bytes from the start.
+    pub fn cursor(&self) -> usize {
+        self.cursor_offset()
+    }
+
     pub fn text(&self) -> &str {
         &self.content
     }

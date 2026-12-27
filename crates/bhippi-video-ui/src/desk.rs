@@ -4,6 +4,7 @@
 //! - [`play`]: the player behind the picture, and where it is;
 //! - [`picture`]: the picture with what lies over it;
 //! - [`bar`], [`tools`], [`head`]: the buttons;
+//! - [`sides`]: what is open beside the picture;
 //! - [`shapes`]: how wide and high the video is;
 //! - [`low`], [`short`]: how high the timeline is, and what is there when it
 //!   is away;
@@ -18,6 +19,7 @@ mod picture;
 mod play;
 mod shapes;
 mod short;
+mod sides;
 mod tabs;
 mod tools;
 
@@ -36,15 +38,17 @@ use bhippi_ui::text_input::TextInput;
 use bhippi_ui::theme::{Theme, active_theme};
 use bhippi_video::{Id, Moved, Video, Who};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, MouseButton, MouseDownEvent, Pixels, SharedString, Subscription, Task, Window,
-    anchored, div, point, prelude::*, px,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, DragMoveEvent, Entity, EventEmitter,
+    ExternalPaths, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, SharedString,
+    Subscription, Task, Window, anchored, div, point, prelude::*, px,
 };
 
 use crate::cut::{Cut, CutEvent};
+use crate::library::{Library, LibraryEvent};
 use crate::line::{Line, LineEvent, timeline};
 use crate::parts::{Slide, pulling};
 use crate::room::in_room;
+use crate::thing::Thing;
 use low::Low;
 use play::Player;
 use tabs::Tabs;
@@ -90,6 +94,8 @@ enum Open {
 pub struct Desk {
     cut: Entity<Cut>,
     line: Entity<Line>,
+    library: Entity<Library>,
+    sides: sides::Sides,
     player: Player,
     focus: FocusHandle,
     /// Takes the keys when it is drawn next.
@@ -137,7 +143,7 @@ pub struct Desk {
     /// In full screen the bar has gone, because the mouse rests.
     rests: bool,
 
-    _watch: [Subscription; 2],
+    _watch: [Subscription; 3],
 }
 
 impl EventEmitter<DeskEvent> for Desk {}
@@ -151,7 +157,9 @@ impl Focusable for Desk {
 impl Desk {
     pub fn new(cut: Entity<Cut>, cx: &mut Context<Self>) -> Self {
         let line = cx.new(|cx| Line::new(cut.clone(), cx));
+        let library = cx.new(|cx| Library::new(cut.clone(), line.clone(), cx));
         let watch = [
+            cx.subscribe(&library, |this, _, e: &LibraryEvent, cx| this.library_says(e, cx)),
             cx.subscribe(&cut, |this, _, e: &CutEvent, cx| this.cut_says(e, cx)),
             cx.subscribe(&line, |this, _, e: &LineEvent, cx| this.line_says(e, cx)),
         ];
@@ -166,6 +174,8 @@ impl Desk {
         Self {
             cut,
             line,
+            library,
+            sides: Default::default(),
             player: Player::default(),
             focus: cx.focus_handle(),
             keys: false,
@@ -232,6 +242,7 @@ impl Desk {
         match what {
             "desk" => Some(self.player.painted.is_some()),
             "line" => Some(self.line.read(cx).is_whole(cx)),
+            "shelf" => Some(self.library.read(cx).is_whole() && !self.sides.move_now()),
             "plays" => Some(self.player.plays),
             "stands" => Some(!self.player.plays),
             _ => None,
@@ -468,6 +479,18 @@ impl Desk {
         }));
     }
 
+    /// Something from the shelves is pulled down, where the timeline would be
+    /// if it were not hidden.
+    fn pulls_down(&mut self, e: &DragMoveEvent<Thing>, _: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.at.get();
+        let low = pane.contains(&e.event.position)
+            && e.event.position.y > pane.top() + pane.size.height * 0.6;
+        if low && !self.low.is_shown() {
+            self.low.need();
+            cx.notify();
+        }
+    }
+
     // ------------------------------------------------------------ laying out
 
     /// All of it, in a pane of this size.
@@ -637,6 +660,11 @@ impl Render for Desk {
             .track_focus(&self.focus)
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shut = None))
             .on_key_down(cx.listener(Self::key))
+            .on_drag_move(cx.listener(Self::pulls_down))
+            // Files from the desktop may be let go anywhere.
+            .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
+                this.put(Thing::Files(files.paths().into()), cx);
+            }))
             .child(all.size_full());
         if !self.full {
             return desk.size_full().into_any_element();

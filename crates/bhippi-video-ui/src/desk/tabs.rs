@@ -278,6 +278,7 @@ impl Desk {
         let used = self.used_part(to.as_ref(), cx);
         self.tabs.reveal = to.clone();
         self.line.update(cx, |line, cx| line.show(to.clone(), used, seen, cx));
+        self.library.update(cx, |l, cx| l.switched(cx));
         self.look_into(to, at, cx);
         self.line.update(cx, |line, cx| line.reveal(cx));
         cx.notify();
@@ -339,7 +340,7 @@ impl Desk {
     }
 
     /// Goes to the clip that shows a comp.
-    fn show_use(&mut self, id: &Id, cx: &mut Context<Self>) {
+    pub(super) fn show_use(&mut self, id: &Id, cx: &mut Context<Self>) {
         let video = self.cut.read(cx).video().clone();
         let known = self.tab(id).and_then(|t| t.from.clone()).filter(|(p, c)| {
             let clip = video.place(p.as_deref()).and_then(|p| p.clip(c));
@@ -371,7 +372,7 @@ impl Desk {
         self.line.update(cx, |line, cx| line.reveal(cx));
     }
 
-    fn new_comp(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn new_comp(&mut self, cx: &mut Context<Self>) {
         // It gets a number when there is a comp with this name already.
         let done = self.line.update(cx, |line, cx| line.run("comp_make name=\"Comp\"", None, cx));
         let Some(done) = done else { return };

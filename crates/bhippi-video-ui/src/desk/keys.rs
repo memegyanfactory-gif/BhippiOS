@@ -41,6 +41,10 @@ impl Desk {
         if held {
             return true;
         }
+        if self.library.update(cx, |l, cx| l.give_up(window, cx)) {
+            self.keys = true;
+            return true;
+        }
         if !self.focus.is_focused(window) {
             return false;
         }

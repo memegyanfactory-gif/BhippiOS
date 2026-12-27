@@ -53,7 +53,7 @@ impl Line {
     }
 
     /// The new clips of a command are chosen.
-    fn pick_new(&mut self, done: Option<Done>, cx: &mut Context<Self>) {
+    pub(super) fn pick_new(&mut self, done: Option<Done>, cx: &mut Context<Self>) {
         let Some(done) = done else { return };
         let new: Vec<Id> = done.said.iter().flat_map(|s| s.clips.iter().cloned()).collect();
         if let Some((track, _)) = new.first().and_then(|id| self.place().find(id)) {

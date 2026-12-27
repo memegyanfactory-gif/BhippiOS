@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use bhippi_ui::empty::{EmptyVisual, empty_view};
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::motion::ease_out_cubic;
 use bhippi_ui::status::motion;
 use bhippi_ui::theme::{
@@ -13,16 +12,18 @@ use bhippi_ui::theme::{
     Theme, with_alpha,
 };
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Context, Corners, CursorStyle, DevicePixels, Div, FontWeight,
-    IntoElement, Pixels, RenderImage, Rgba, SharedString, Size, Window, canvas, div, fill,
-    pattern_slash, point, prelude::*, px, relative, rgb, rgba, size,
+    AnyElement, Bounds, BoxShadow, Context, Corners, CursorStyle, DevicePixels, Div, ExternalPaths,
+    FontWeight, IntoElement, Pixels, RenderImage, Rgba, SharedString, Size, Window, canvas, div,
+    fill, pattern_slash, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
 use super::Desk;
-use crate::film_view::draw::{action, checks, fitted, ground};
+use crate::film_view::draw::{action, checks, fitted};
+use crate::library::Shelf;
+use crate::parts::lifted;
+use crate::thing::Thing;
 
-/// Beside the picture, and over and under it together.
-const SIDES: f32 = 18.;
+/// Over and under the picture together.
 const OVER: f32 = 30.;
 const ROUND: f32 = 5.;
 /// Another shape comes in so long, in seconds.
@@ -48,32 +49,11 @@ fn covering(image: Size<DevicePixels>, frame: Size<Pixels>) -> Bounds<DevicePixe
 }
 
 impl Desk {
-    /// What is over the bar: the picture on its ground.
-    pub(super) fn middle(
+    /// The picture on a ground of this height. `inner`: from where on it may
+    /// be from the left, and how wide.
+    pub(super) fn stage(
         &mut self,
-        [w, h]: [f32; 2],
-        theme: &Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let stage = [(w - 20.).max(0.), h];
-        let inner = [stage[0] - SIDES * 2., stage[1] - OVER];
-        let all = self.stage(stage, inner, theme, window, cx);
-        div().flex_none().w_full().h(px(h)).px(px(10.)).child(
-            div()
-                .size_full()
-                .relative()
-                .overflow_hidden()
-                .rounded(px(RADIUS_SURFACE - 2.))
-                .bg(ground(theme))
-                .child(all),
-        )
-    }
-
-    /// The picture in the middle of its room.
-    fn stage(
-        &mut self,
-        [w, h]: [f32; 2],
+        h: f32,
         inner: [f32; 2],
         theme: &Theme,
         window: &mut Window,
@@ -85,21 +65,36 @@ impl Desk {
         }
         let open = cut.is_open();
         let empty = open && self.line.read(cx).place().is_empty();
-        let ground = div().id("video-stage").relative().size_full();
+        let lit = lifted(theme, 0.02);
+        let ground = div()
+            .id("video-stage")
+            .relative()
+            .size_full()
+            .rounded(px(RADIUS_SURFACE - 2.))
+            .drag_over::<Thing>(move |s, _, _, _| s.bg(lit))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(lit))
+            .on_drop(cx.listener(|this, thing: &Thing, _, cx| this.put(thing.clone(), cx)));
         if empty && !self.line.read(cx).is_held() {
             let (title, text) = if self.line.read(cx).comp().is_some() {
                 ("Nothing in this comp yet", "Whatever you put on the timeline now goes into it.")
             } else {
                 ("Nothing in this video yet", "Drop clips on the timeline, or ask for a first cut.")
             };
-            let empty = empty_view(EmptyVisual::Icon(Icon::Film), title, text, None, theme);
+            let shut = self.library.read(cx).shelf().is_none();
+            let open = shut.then(|| {
+                action("video-open-media", Icon::Plus, "Add media", theme)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_shelf(Shelf::Media, cx)))
+                    .into_any_element()
+            });
+            let empty = empty_view(EmptyVisual::Icon(Icon::Film), title, text, open, theme);
             return ground.child(empty).children(self.pill(theme)).into_any_element();
         }
-        let [fw, fh] = self.frame_now(inner, window, cx);
+        let over = if self.full { 0. } else { OVER };
+        let [fw, fh] = self.frame_now([inner[1], h - over], window, cx);
         let frame = open.then(|| {
             div()
                 .absolute()
-                .left(px((w - fw) / 2.))
+                .left(px(inner[0] + (inner[1] - fw) / 2.))
                 .top(px((h - fh) / 2.))
                 .w(px(fw))
                 .h(px(fh))
@@ -269,7 +264,7 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let stage = self.stage(room, room, theme, window, cx);
+        let stage = self.stage(room[1], [0., room[0]], theme, window, cx);
         let bar = (!self.rests).then(|| {
             let wide = (room[0] - SPACE_XL * 2.).min(1_120.);
             let card = div()
@@ -402,12 +397,6 @@ fn guides(shape: f32) -> Vec<AnyElement> {
             .into_any_element(),
     );
     all
-}
-
-/// One line that is cut at its end when there is no room.
-#[allow(dead_code)]
-fn line(text: SharedString) -> Div {
-    div().min_w_0().ellipsis().child(text)
 }
 
 #[cfg(test)]

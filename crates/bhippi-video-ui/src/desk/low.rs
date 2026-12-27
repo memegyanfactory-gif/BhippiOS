@@ -2,9 +2,7 @@
 //! itself in a pane so low that the picture would get no room. What somebody
 //! does by hand wins.
 
-use std::time::Instant;
-
-use bhippi_ui::motion::ease_out_cubic;
+use crate::comes::Comes;
 
 /// It never gets lower than this.
 const LEAST: f32 = 190.;
@@ -21,10 +19,7 @@ pub(super) struct Low {
     by_hand: Option<bool>,
     /// There is no room for it by itself.
     tight: bool,
-    /// As it was when it was laid out last.
-    shown: Option<bool>,
-    /// It slides from this part of its height, since then.
-    slide: Option<(f32, Instant)>,
+    slides: Comes,
     /// While its edge is pulled: where the mouse was, and how high it was.
     pub pull: Option<[f32; 2]>,
 }
@@ -94,28 +89,12 @@ impl Low {
         (self.set, self.by_hand) = (set, by_hand);
     }
 
-    fn part(&mut self) -> f32 {
-        let goal = if self.shown == Some(true) { 1. } else { 0. };
-        let Some((from, since)) = self.slide else { return goal };
-        let t = since.elapsed().as_secs_f32() / SLIDES;
-        if t >= 1. {
-            self.slide = None;
-            return goal;
-        }
-        from + (goal - from) * ease_out_cubic(t)
-    }
-
     /// Lays it out in a pane of this size.
     pub fn lay(&mut self, pane: [f32; 2], motion: bool) -> Laid {
         self.tight = is_tight(self.tight, pane);
-        let on = self.is_shown();
-        if self.shown != Some(on) {
-            let from = self.part();
-            self.slide = (motion && self.shown.is_some()).then(|| (from, Instant::now()));
-            self.shown = Some(on);
-        }
+        let part = self.slides.part(self.is_shown(), SLIDES, motion);
         let high = self.set.map_or_else(|| usual(pane[1]), |set| clamp(set, pane[1]));
-        Laid { high, part: self.part(), moves: self.slide.is_some() }
+        Laid { high, part, moves: self.slides.moves() }
     }
 }
 
@@ -184,8 +163,7 @@ mod tests {
         low.show(false);
         let laid = low.lay([800., 700.], true);
         assert!(laid.moves && laid.part > 0.9, "{laid:?}");
-        low.slide = Some((1., Instant::now() - std::time::Duration::from_secs(1)));
-        assert_eq!(low.lay([800., 700.], true), Laid { high: 308., part: 0., moves: false });
+        assert_eq!(low.lay([800., 700.], false).high, 308.);
         low.show(true);
         assert_eq!(low.lay([800., 700.], false), Laid { high: 308., part: 1., moves: false });
     }

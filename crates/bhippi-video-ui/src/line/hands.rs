@@ -312,6 +312,14 @@ impl Line {
     // --------------------------------------------------------------- move
 
     fn moved(&mut self, e: &MouseMoveEvent, over: bool, cx: &mut Context<Self>) {
+        if self.has_over() {
+            // Something from the library hangs on the mouse. It may have been
+            // let go anywhere.
+            if !cx.has_active_drag() {
+                self.away(cx);
+            }
+            return;
+        }
         let at = self.local(e.position);
         self.with = e.modifiers;
         if self.hand.is_busy() {
@@ -569,7 +577,7 @@ impl Line {
                 Grip::End { .. } | Grip::Marker(_) => (true, false),
                 _ => (false, false),
             },
-            _ => (false, false),
+            _ => (self.over.is_some(), self.over.is_some()),
         };
         let wide = self.sight.wide() as f32;
         let high = f32::from(self.at.size.height);
@@ -638,6 +646,7 @@ impl Line {
             let at = self.cut_moment(id, x);
             out.blade = Some([self.sight.now.x(at as f64) as f32, y, h]);
         }
+        self.held_over(&mut out);
         let (Hand::Hold { hold, .. }, Some(trial)) = (&self.hand, &self.trial) else { return out };
         out.snap = trial.aim.snap;
         if let Some(Lift { onto, from, .. }) = &trial.aim.lift {

@@ -14,6 +14,7 @@ pub mod cards;
 pub mod hands;
 mod heads;
 pub mod hold;
+mod land;
 pub mod lanes;
 mod menus;
 mod mini;
@@ -32,15 +33,17 @@ use std::time::Instant;
 
 use bhippi_ui::status::motion;
 use bhippi_ui::theme::{SPACE_MD, active_theme};
-use bhippi_video::{Clip, Id, Kind, Place, Video};
+use bhippi_video::{Clip, Comp, Id, Kind, Place, Video};
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, EventEmitter, HitboxBehavior, Pixels, Point,
-    SharedString, Size, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, DragMoveEvent, Entity, EventEmitter, ExternalPaths,
+    HitboxBehavior, Pixels, Point, SharedString, Size, Subscription, Window, canvas, div,
+    prelude::*, px,
 };
 
-use crate::cut::{Cut, CutEvent, Hands};
+use crate::cut::{Cut, CutEvent, Hands, made_of};
 use crate::room::in_room;
 use crate::strip;
+use crate::thing::Thing;
 use brush::Brush;
 use cards::{Board, Film, GLIDES, Glide, Inside, Memory, Picked};
 use hands::{Hand, Mini};
@@ -188,6 +191,8 @@ pub struct Line {
     over_mini: Option<Mini>,
     hand: Hand,
     trial: Option<Trial>,
+    /// Something that is not on it yet hangs on the mouse.
+    over: Option<land::Over>,
     menu: Option<menus::Open>,
 
     glides: HashMap<Id, Glide>,
@@ -214,6 +219,7 @@ impl Line {
                 let film = this.film(id, cx);
                 this.films.insert(id.clone(), film);
                 this.memory.strips = None;
+                this.comps = this.look_at_comps();
                 cx.notify();
             }
             CutEvent::Said => {}
@@ -262,6 +268,7 @@ impl Line {
             over_mini: None,
             hand: Hand::None,
             trial: None,
+            over: None,
             menu: None,
             glides: HashMap::new(),
             ghosts: Vec::new(),
@@ -304,15 +311,6 @@ impl Line {
         let old = std::mem::replace(&mut self.video, video);
         self.memory.forget();
         let still = std::mem::take(&mut self.still);
-        self.comps = self
-            .video
-            .comps
-            .iter()
-            .map(|c| {
-                let heard = self.video.comp_is_heard(&c.id);
-                (c.id.clone(), Inside { clips: c.place.count(), heard })
-            })
-            .collect();
         if self.video.sources.len() != self.films.len() {
             self.films = self.look_at_films(cx);
             self.memory.strips = None;
@@ -323,6 +321,7 @@ impl Line {
             });
             gone.into_iter().for_each(|i| cx.drop_image(i, None));
         }
+        self.comps = self.look_at_comps();
         if !still && motion(cx) {
             let was = old.place(self.comp.as_deref()).cloned().unwrap_or_default();
             self.glide_from(&was);
@@ -333,6 +332,7 @@ impl Line {
             self.trial = None;
             self.pull(cx);
         }
+        self.aim_over(cx);
         cx.notify();
     }
 
@@ -394,6 +394,23 @@ impl Line {
     }
 
     /// What there is to show of a source by now.
+    fn look_at_comps(&self) -> HashMap<Id, Inside> {
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+        let films = |id: &Id| {
+            let mut all = DefaultHasher::new();
+            for f in made_of(&self.video, id)[1].iter() {
+                let strip = self.films.get(*f).and_then(|f| f.strip.as_ref());
+                strip.map(|(_, good)| *good).hash(&mut all);
+            }
+            all.finish()
+        };
+        let inside = |c: &Arc<Comp>| {
+            let heard = self.video.comp_is_heard(&c.id);
+            (c.id.clone(), Inside { clips: c.place.count(), heard, films: films(&c.id) })
+        };
+        self.video.comps.iter().map(inside).collect()
+    }
+
     fn film(&self, id: &Id, cx: &App) -> Film {
         let cut = self.cut.read(cx);
         let facts = cut.video().source(id).map(|s| s.facts).unwrap_or_default();
@@ -746,6 +763,7 @@ impl Line {
         }
         if dx != 0.0 || dy != 0.0 {
             self.drag(cx);
+            self.aim_over(cx);
         }
         self.glides.retain(|_, g| now.duration_since(g.since).as_secs_f32() < GLIDES);
         self.ghosts.retain(|g| now.duration_since(g.since).as_secs_f32() < FADES);
@@ -756,7 +774,7 @@ impl Line {
 
     fn lay_rows(&mut self) {
         let keys = self.lanes.as_ref().map(|l| (l.track, l.all.len()));
-        let open = self.hand.holds();
+        let open = self.hand.holds() || self.over.is_some();
         let room = Room { high: self.high, folds: self.folds.clone(), keys, open };
         let Self { rows, video, comp, .. } = self;
         match video.place(comp.as_deref()) {
@@ -815,11 +833,21 @@ impl Line {
                 },
             )
         };
-        let empty = self.place().is_empty() && self.trial.is_none();
+        let empty = self.place().is_empty() && self.trial.is_none() && self.over.is_none();
         div()
             .id("video-line")
             .size_full()
             .relative()
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<Thing>, _, cx| {
+                let thing = e.drag(cx).clone();
+                this.over(&thing, e.event.position, e.event.modifiers, cx);
+            }))
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                let files = Thing::Files(e.drag(cx).paths().into());
+                this.over(&files, e.event.position, e.event.modifiers, cx);
+            }))
+            .on_drop(cx.listener(|this, _: &Thing, _, cx| this.drop_over(cx)))
+            .on_drop(cx.listener(|this, _: &ExternalPaths, _, cx| this.drop_over(cx)))
             .child(paper.absolute().left(px(left)).top_0().w(px(wide)).h(px(high)))
             .child(self.heads(high, &theme, cx))
             .children(self.bar(w, high, &theme, cx))

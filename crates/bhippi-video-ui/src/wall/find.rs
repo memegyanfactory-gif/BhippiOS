@@ -34,7 +34,7 @@ pub fn is_film(path: &Path) -> bool {
     named(path, || fs::metadata(path).map_or(0, |m| m.len()))
 }
 
-fn named(path: &Path, weight: impl FnOnce() -> u64) -> bool {
+pub fn named(path: &Path, weight: impl FnOnce() -> u64) -> bool {
     let end = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     let end = end.as_str();
     FILMS.contains(&end)
@@ -76,6 +76,11 @@ fn newest_first(all: &mut [Found]) {
 /// Every video in this folder and those below it, the newest first. Goes
 /// through folders only, and opens next to no file.
 pub fn walk(root: &Path) -> Vec<Found> {
+    gather(root, MOST_FILMS, |path, weight| named(path, || weight))
+}
+
+/// Every file that is wanted by its name and weight, the newest first.
+pub fn gather(root: &Path, most: usize, wanted: impl Fn(&Path, u64) -> bool) -> Vec<Found> {
     let (mut all, mut seen) = (Vec::new(), 0);
     let mut open = vec![(root.to_path_buf(), String::new())];
     while let Some((folder, place)) = open.pop() {
@@ -94,13 +99,13 @@ pub fn walk(root: &Path) -> Vec<Found> {
             // On Windows this came with the name.
             let Ok(about) = entry.metadata() else { continue };
             let weight = about.len();
-            if weight == 0 || !named(&path, || weight) {
+            if weight == 0 || !wanted(&path, weight) {
                 continue;
             }
             let changed = since_1970(&about);
             all.push(Found { path, place: place.clone(), weight, changed });
         }
-        if seen > MOST_FILES || all.len() > MOST_FILMS {
+        if seen > MOST_FILES || all.len() > most {
             break;
         }
     }

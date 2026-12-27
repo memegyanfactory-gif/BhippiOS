@@ -46,6 +46,9 @@ pub struct Film {
 pub struct Inside {
     pub clips: usize,
     pub heard: bool,
+    /// Which of its films can be seen by now, as a number: its pictures are
+    /// made again when there are more.
+    pub films: u64,
 }
 
 /// What is chosen.
@@ -436,6 +439,7 @@ impl<'a> Board<'a> {
             Arc::new(strips.collect())
         });
         let strips = strips.clone();
+        let made = self.comps.get(id).map_or(0, |c| c.films);
         let of = Of::Comp(id.clone());
         let shape = video.size[0] as f32 / video.size[1].max(1) as f32;
         let last = (comp.place.end() - 1).max(0) as f64;
@@ -446,7 +450,7 @@ impl<'a> Board<'a> {
             let i = coarse((tile.source.clamp(0.0, last) / each) as usize, tile.covers / each);
             let at = (i as f64 * each).round() as u32;
             let seen = || eye.seen(Some(id), f64::from(at), &()).mark();
-            let mark = *self.memory.marks.entry((id.clone(), at)).or_insert_with(seen);
+            let mark = *self.memory.marks.entry((id.clone(), at)).or_insert_with(seen) ^ made;
             let how = || How::Comp { eye: eye.clone(), films: strips.clone() };
             match self.memory.thumbs.get(&of, at, mark, high, how) {
                 Some(image) => tile.paint(b, card, image),

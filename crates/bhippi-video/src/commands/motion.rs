@@ -896,6 +896,18 @@ pub fn layer_add(w: &mut Work<'_>, a: &Args) -> Out {
             "look=ember, glow=0.3, light=-0.5",
         ));
     }
+    let layer = w.layer(a, "track")?;
+    if let Some(l) = layer {
+        if l.kind != Kind::Overlay {
+            return Err(a.wrong(
+                "does_not_fit",
+                "track",
+                "Only overlays can be effect layers.",
+                "track=\"overlay 2\", or leave it out",
+            ));
+        }
+        w.need(a, "track", l)?;
+    }
     let end = w.place().end();
     let at = match a.text("at") {
         Some(t) => w.moment(a, "at", &t, 0)?.0.max(0),
@@ -932,6 +944,6 @@ pub fn layer_add(w: &mut Work<'_>, a: &Args) -> Out {
     set.keys(a, &mut c, Kind::Overlay, Here::default())?;
     c.fade_in = w.frames(a, "fade_in")?.unwrap_or(0).clamp(0, length);
     c.fade_out = w.frames(a, "fade_out")?.unwrap_or(0).clamp(0, length);
-    w.place_mut().add(Kind::Overlay, None, Arc::new(c));
+    super::clips::lay(w, a, Kind::Overlay, layer.and_then(|l| l.one), vec![c])?;
     Told::clips(vec![id])
 }

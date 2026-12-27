@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use bhippi_video::{Id, Kind, Num, What};
 use gpui::{SharedString, linear_color_stop, linear_gradient, rgb, rgba};
 
-use super::brush::{Brush, Pen};
+use super::brush::{Brush, Fits, Pen};
 use super::cards::Board;
 use super::rows::{KEYS, RULER};
 use super::ruler;
@@ -44,6 +44,20 @@ pub struct Held {
     pub note: Option<(SharedString, [f32; 2])>,
     /// Where the blade would cut: x, y, height.
     pub blade: Option<[f32; 3]>,
+    /// Something that does not lie there yet.
+    pub lies: Option<Lies>,
+    /// The clip something would go onto.
+    pub lit: Option<Id>,
+}
+
+/// The box of something that is brought here.
+pub struct Lies {
+    /// On this layer, or on a new one at this line.
+    pub track: Option<usize>,
+    pub line: Option<f32>,
+    pub from: i64,
+    pub to: i64,
+    pub label: SharedString,
 }
 
 /// So far beats have to stand apart to be shown.
@@ -245,6 +259,7 @@ impl Board<'_> {
         if let Some([x, y, h]) = held.blade {
             b.layer(|b| b.fill([x - 0.75, y - 2.0, 1.5, h + 4.0], self.shades.needle));
         }
+        self.brought(b, held);
         if let Some((line, kind)) = held.new {
             let y = line.round();
             b.layer(|b| {
@@ -262,6 +277,43 @@ impl Board<'_> {
             let box4 = [x, y, (x1 - x0).abs(), (y1 - y0).abs()];
             b.layer(|b| {
                 b.framed(box4, 2.0, self.shades.veil(0.07), 1.0, self.shades.veil(0.5));
+            });
+        }
+    }
+
+    /// The box of what is brought here, or the clip it goes onto.
+    fn brought(&self, b: &mut Brush, held: &Held) {
+        let scene = &self.scene;
+        if let Some(id) = &held.lit
+            && let Some((track, i)) = scene.place.find(id)
+            && let Some((y, h)) = scene.rows.slot(track)
+        {
+            let (from, to) = scene.across(&scene.place.tracks[track].clips[i]);
+            let (x, w) = (from as f32, (to - from) as f32);
+            b.layer(|b| {
+                let ground = rgba(0xffffff2e);
+                b.framed([x, y, w, h], 6.0, ground, 2.0, self.shades.chosen);
+            });
+        }
+        let Some(lies) = &held.lies else { return };
+        const THIN: f32 = 18.0;
+        let slot = lies.track.and_then(|t| scene.rows.slot(t));
+        let over = lies.line.map(|l| (l - THIN / 2.0, THIN));
+        let Some((y, h)) = slot.or(over) else { return };
+        let (from, to) = (scene.span.x(lies.from as f64), scene.span.x(lies.to as f64));
+        // Where it is further out than the screen nothing is lost.
+        let x = from.max(-20.0) as f32;
+        let w = (to.min(f64::from(b.wide()) + 20.0) as f32 - x).max(4.0);
+        b.layer(|b| {
+            b.framed([x, y, w, h], 6.0, self.shades.veil(0.13), 1.5, self.shades.chosen);
+        });
+        if h >= 15.0 {
+            b.layer(|b| {
+                let room = (w - 14.0).max(0.0);
+                let (text, _) = b.fit(&mut Fits::default(), &lies.label, Pen::Name, room);
+                if !text.is_empty() {
+                    b.words(&text, Pen::Name, [x + 8.0, y + h / 2.0], self.shades.chosen);
+                }
             });
         }
     }

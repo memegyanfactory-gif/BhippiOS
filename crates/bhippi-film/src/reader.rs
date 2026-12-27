@@ -24,6 +24,7 @@ use crate::table::{self, Table};
 use crate::{sound, ticks};
 
 pub use ffmpeg::ffmpeg;
+pub use still::is_picture;
 pub(crate) use ffmpeg::{ONLY, command, input, sound_of};
 #[cfg(windows)]
 pub(crate) use mf::{begin, long, sound_said};

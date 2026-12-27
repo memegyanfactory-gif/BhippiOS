@@ -620,6 +620,13 @@ fn effects_and_layers() {
     assert_eq!((c.effects.len(), c.effect("grain").unwrap().value("amount", 0.0)), (2, 0.6));
     assert_eq!(c.num(Prop::Amount), None);
     assert_eq!(no(&v, "layer_add vignete").code, "bad_value");
+    // On a layer that is named, as long as there is room.
+    let w = go(&v, "layer_add ember length=2s id=x\nlayer_add mono length=1s id=y").video;
+    assert!(seen(&w).contains("overlay 2:y@0+30"));
+    let w = go(&w, "layer_add faded at=3s length=1s id=z track=\"overlay 2\"").video;
+    assert!(seen(&w).contains("overlay 2:y@0+30 overlay 2:z@90+30"), "{}", seen(&w));
+    assert_eq!(no(&w, "layer_add glow length=2s track=\"overlay 2\"").code, "taken");
+    assert_eq!(no(&w, "layer_add glow track=titles").code, "does_not_fit");
 }
 
 #[test]

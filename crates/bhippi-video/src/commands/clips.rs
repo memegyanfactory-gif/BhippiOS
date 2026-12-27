@@ -99,18 +99,21 @@ fn items(w: &mut Work<'_>, a: &Args) -> Res<Vec<Item>> {
     }
 }
 
-/// Which sound layer a file belongs on, by what it is called and how long it is.
 fn sound_kind(w: &Work<'_>, what: &What) -> Kind {
     let What::Source(s) = what else { return Kind::Effects };
     let Some(s) = w.v.source(s) else { return Kind::Effects };
-    let t = format!("{} {} {}", s.origin.path(), s.notes, s.name.as_deref().unwrap_or(""))
-        .to_lowercase();
+    let t = format!("{} {} {}", s.origin.path(), s.notes, s.name.as_deref().unwrap_or(""));
+    sound_layer(&t, s.facts.seconds)
+}
+
+/// Which sound layer a file belongs on, by what it is called and how many
+/// seconds it has.
+pub fn sound_layer(called: &str, seconds: Option<f64>) -> Kind {
+    let t = called.to_lowercase();
     let has = |l: &[&str]| l.iter().any(|q| t.contains(q));
     if has(&["voice", "narrat", "speech", "dialog", "spoken"]) {
         Kind::Voice
-    } else if has(&["music", "song", "score", "soundtrack"])
-        || s.facts.seconds.is_some_and(|v| v > 45.0)
-    {
+    } else if has(&["music", "song", "score", "soundtrack"]) || seconds.is_some_and(|v| v > 45.0) {
         Kind::Music
     } else {
         Kind::Effects
@@ -541,7 +544,7 @@ pub(super) fn until_when(w: &Work<'_>, a: &Args, t: &str, kind: Kind, at: i64) -
 }
 
 /// Lays new clips down: where there is room, or as `over=` and `insert=` say.
-fn lay(
+pub(super) fn lay(
     w: &mut Work<'_>,
     a: &Args,
     kind: Kind,

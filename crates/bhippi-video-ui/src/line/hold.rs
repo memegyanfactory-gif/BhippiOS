@@ -294,12 +294,7 @@ impl Hold {
                 let id = TrackId { kind: new, no: place.top(new) + 1 };
                 let main = place.tracks.iter().position(|t| t.id == TrackId::PICTURE);
                 let beside = scene.rows.between(line, kind, main.unwrap_or(0));
-                let at = beside.map_or(0, |(_, at)| at);
-                let beside = match place.tracks.get(at) {
-                    // Sound cannot lie above the main picture, the rest not below it.
-                    Some(t) => format!("above={}", layer(t.id)),
-                    None => format!("below={}", layer(place.tracks[place.tracks.len() - 1].id)),
-                };
+                let beside = super::hold::beside(place, beside.map_or(0, |(_, at)| at));
                 let id = layer(id);
                 (&on[..], format!(" track={id}"), format!("\ntrack_move {id} {beside}"))
             }
@@ -461,6 +456,16 @@ pub fn names(ids: &[Id]) -> String {
     match ids {
         [one] => name(one),
         all => format!("[{}]", all.iter().map(|i| name(i)).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+/// Where a new layer comes that will be this one from the top, as
+/// `track_move` reads it.
+pub fn beside(place: &Place, at: usize) -> String {
+    match (place.tracks.get(at), place.tracks.last()) {
+        (Some(t), _) => format!("above={}", layer(t.id)),
+        (None, Some(last)) => format!("below={}", layer(last.id)),
+        (None, None) => String::new(),
     }
 }
 

@@ -7,7 +7,7 @@
 //! next time.
 
 mod draw;
-mod find;
+pub(crate) mod find;
 mod rows;
 
 use std::collections::HashMap;
@@ -32,7 +32,7 @@ use rows::Row;
 pub use find::{FILMS, is_film};
 
 /// The most room for one picture, in pixels.
-const ROOM: [u32; 2] = [480, 480];
+pub(crate) const ROOM: [u32; 2] = [480, 480];
 /// So many pictures are fetched at a time.
 const AT_ONCE: usize = 6;
 /// So many are kept that are not in view.
@@ -96,7 +96,7 @@ struct Peek {
 }
 
 /// What came of asking for a picture.
-enum Got {
+pub(crate) enum Got {
     Picture(Arc<RenderImage>, Option<Known>),
     /// It is being made.
     Later,
@@ -648,7 +648,7 @@ impl Picture {
 
 /// The picture that stands for this video, from where it was kept, or having
 /// it made. None when it cannot be.
-fn fetch(found: &Found, known: Option<&Known>, copies: &Path) -> Option<Got> {
+pub(crate) fn fetch(found: &Found, known: Option<&Known>, copies: &Path) -> Option<Got> {
     let cache = Cache::new(copies, u64::MAX);
     if let Some(known) = known {
         let look = cache.kept(&known.key).and_then(|e| e.look());

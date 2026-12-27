@@ -87,6 +87,22 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
+/// The comps and the films that are in a comp, itself among them, however
+/// deep.
+pub(crate) fn made_of<'a>(video: &'a Video, id: &'a str) -> [Vec<&'a Id>; 2] {
+    let (mut comps, mut films): (Vec<&Id>, Vec<&Id>) = Default::default();
+    let mut next: Vec<&Id> = video.comp(id).map(|c| &c.id).into_iter().collect();
+    while let Some(id) = next.pop() {
+        let Some(comp) = video.comp(id).filter(|_| !comps.contains(&id)) else { continue };
+        comps.push(id);
+        for (_, c) in comp.place.clips() {
+            films.extend(c.source().filter(|s| !films.contains(s)));
+            next.extend(c.comp());
+        }
+    }
+    [comps, films]
+}
+
 /// One name for one file, however it was written.
 fn key(path: &Path) -> String {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
@@ -470,6 +486,12 @@ impl Cut {
     }
 
     // -------------------------------------------------------- its films
+
+    /// What is in a file that was looked into.
+    pub fn facts(&self, path: &Path) -> Option<Facts> {
+        let there = footage::there(&self.base, &path.to_string_lossy());
+        self.files.get(&key(&there)).copied()
+    }
 
     /// Looks into these files, so that commands can name them. Says for each
     /// that could not be read why.

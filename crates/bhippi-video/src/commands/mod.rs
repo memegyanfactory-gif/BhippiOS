@@ -9,6 +9,8 @@ mod motion;
 mod parts;
 mod words;
 
+pub use clips::sound_layer;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -616,6 +618,7 @@ pub static COMMANDS: &[Command] = &[
             ),
             p("at", Takes::Time, "When; left out: from the start"),
             p("length", Takes::Time, "How long; left out: to the end"),
+            p("track", Takes::Layer, "\"overlay 2\"; left out: a free one"),
             p("fade_in", Takes::Time, "Appears softly"),
             p("fade_out", Takes::Time, "Goes softly"),
             p("id", Takes::Name, "Its name for later commands"),

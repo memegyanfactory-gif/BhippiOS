@@ -13,16 +13,20 @@
 //! The player and the maker of copies are this same program, started once
 //! more: its `main` calls [`run_if_asked`] before anything else.
 
+mod comes;
 pub mod copies;
 pub mod cut;
 pub mod desk;
 pub mod film_view;
+pub mod library;
 pub mod line;
+mod little;
 mod loud;
 mod parts;
 mod room;
 pub mod stage;
 mod strip;
+pub mod thing;
 pub mod wall;
 pub mod words;
 

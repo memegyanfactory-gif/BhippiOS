@@ -420,7 +420,7 @@ pub const EASES: &[Named] = &[
 ];
 
 /// A number of an effect.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Knob {
     pub name: &'static str,
     pub min: f64,
@@ -432,7 +432,7 @@ const fn knob(name: &'static str, (min, max, usual): (f64, f64, f64), about: &'s
     Knob { name, min, max, usual, about }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EffectInfo {
     pub id: &'static str,
     pub name: &'static str,

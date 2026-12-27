@@ -305,6 +305,8 @@ impl Desk {
         self.line.update(cx, |line, cx| {
             line.go(at.clamp(0.0, line.last_moment() as f64 + 0.999), plays, cx);
         });
+        let at = self.at(cx);
+        self.library.update(cx, |l, cx| l.moved(at, plays, cx));
         plays && motion(cx) && self.line.read(cx).each() > GLIDES
     }
 
