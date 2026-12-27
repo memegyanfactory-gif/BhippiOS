@@ -11,6 +11,7 @@ mod live;
 mod mf;
 mod pipe;
 mod resample;
+pub(crate) mod stretch;
 mod tones;
 
 use std::path::Path;

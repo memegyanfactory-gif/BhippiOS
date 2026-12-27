@@ -11,9 +11,9 @@ use super::run::Run;
 #[cfg(test)]
 use super::speaker::Line;
 use super::speaker::{PER, PIECE, Piece, Row, Shared, Speaker, row};
-use super::stretch::Stretch;
 use crate::copy::Tape;
 use crate::sound::Stereo;
+use crate::sound::stretch::Stretch;
 
 /// So many hundredths of a second are ready. Less would stutter on a busy
 /// computer; it costs nothing, as a new turn does not wait for them.
@@ -61,7 +61,7 @@ impl Feeder {
     pub fn new(shared: Arc<Shared>, speakers: Speakers) -> Self {
         let (tell, told) = channel();
         let work = move || {
-            let stretch = Stretch::new();
+            let stretch = Stretch::default();
             Feed { shared, speakers, stretch, open: None, sounds: None, go: None }.work(&told);
         };
         let thread = std::thread::Builder::new().name("sound".into()).spawn(work).ok();
@@ -239,9 +239,10 @@ impl Feed {
                 read(past, &mut samples);
             } else {
                 if g.made == 0 {
-                    self.stretch.begin(0.0, speed.abs(), &mut read);
+                    self.stretch.begin(0.0, &mut read);
                 }
-                self.stretch.next(&mut samples, &mut read);
+                let place = &mut |i: usize| (past + i as i64) as f64 * speed.abs();
+                self.stretch.next(&mut samples, place, &mut read);
             }
             let at = g.from + (past as f64 * PER as f64 * speed) as i64;
             o.row.push(Piece { turn: g.turn, at, speed, samples });

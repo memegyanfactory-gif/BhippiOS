@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::doc::{Clip, DEEPEST, Id, Kind, Place, Source, Track, What};
 use crate::seen::Eye;
 use crate::table::Prop;
+use crate::time::Rate;
 
 /// One sound during a piece of time.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +68,10 @@ impl Ear {
             None => Some(&self.eye.video().main),
             Some(id) => self.eye.comp(id).map(|c| &c.place),
         }
+    }
+
+    pub fn rate(&self) -> Rate {
+        self.eye.video().rate
     }
 
     /// When it is over, in pictures.

@@ -17,10 +17,6 @@ const MOVE: i64 = 480;
 const ROUGH: usize = 8;
 
 pub struct Stretch {
-    speed: f64,
-    /// Where the first new sample lies in the old ones.
-    start: f64,
-    pieces: u64,
     /// How the last piece goes on.
     last: Vec<Stereo>,
     /// New samples, and how many of them were given.
@@ -31,13 +27,10 @@ pub struct Stretch {
     around: Vec<Stereo>,
 }
 
-impl Stretch {
-    pub fn new() -> Self {
+impl Default for Stretch {
+    fn default() -> Self {
         let part = |i| (i as f32 + 0.5) / HOP as f32 * std::f32::consts::PI;
         Self {
-            speed: 1.0,
-            start: 0.0,
-            pieces: 0,
             last: vec![[0.0; 2]; HOP],
             ready: vec![[0.0; 2]; HOP],
             given: HOP,
@@ -45,19 +38,28 @@ impl Stretch {
             around: Vec::new(),
         }
     }
+}
 
+impl Stretch {
     /// From this old sample on. `read` gives old samples from any place on.
-    pub fn begin(&mut self, start: f64, speed: f64, read: &mut dyn FnMut(i64, &mut [Stereo])) {
-        (self.start, self.speed, self.pieces, self.given) = (start, speed.max(0.01), 0, HOP);
+    pub fn begin(&mut self, start: f64, read: &mut dyn FnMut(i64, &mut [Stereo])) {
+        self.given = HOP;
         read(start.round() as i64, &mut self.last);
     }
 
-    /// The next new samples.
-    pub fn next(&mut self, out: &mut [Stereo], read: &mut dyn FnMut(i64, &mut [Stereo])) {
+    /// The next new samples. `place` says where in the old ones a new one
+    /// belongs, counted from the first of `out`: so the speed may change.
+    pub fn next(
+        &mut self,
+        out: &mut [Stereo],
+        place: &mut dyn FnMut(usize) -> f64,
+        read: &mut dyn FnMut(i64, &mut [Stereo]),
+    ) {
         let mut done = 0;
         while done < out.len() {
             if self.given == HOP {
-                self.piece(read);
+                // Its middle lies where it belongs, however fast it goes.
+                self.piece(place(done + HOP), read);
             }
             let n = (out.len() - done).min(HOP - self.given);
             out[done..][..n].copy_from_slice(&self.ready[self.given..][..n]);
@@ -65,11 +67,8 @@ impl Stretch {
         }
     }
 
-    fn piece(&mut self, read: &mut dyn FnMut(i64, &mut [Stereo])) {
-        self.pieces += 1;
+    fn piece(&mut self, middle: f64, read: &mut dyn FnMut(i64, &mut [Stereo])) {
         self.given = 0;
-        // Its middle lies where it belongs, however fast it goes.
-        let middle = self.start + self.pieces as f64 * HOP as f64 * self.speed;
         let first = middle.round() as i64 - HOP as i64;
         let long = HOP * 2 + MOVE as usize * 2;
         self.around.resize(long, [0.0; 2]);
@@ -135,15 +134,18 @@ mod tests {
                 *s = [old(from + i as i64); 2];
             }
         };
-        let mut s = Stretch::new();
-        s.begin(0.0, speed, &mut read);
+        let mut s = Stretch::default();
+        s.begin(0.0, &mut read);
+        let mut gone = 0;
         let mut all = vec![[0.0; 2]; (seconds * 48_000.0) as usize];
         // Asked for in pieces of any length.
         for (i, part) in all.chunks_mut(701).enumerate() {
             let n = part.len();
             let (a, b) = part.split_at_mut((i * 37) % n);
-            s.next(a, &mut read);
-            s.next(b, &mut read);
+            for part in [a, b] {
+                s.next(part, &mut |i| (gone + i) as f64 * speed, &mut read);
+                gone += part.len();
+            }
         }
         all.iter().map(|s| s[0]).collect()
     }

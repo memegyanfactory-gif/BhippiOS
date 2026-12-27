@@ -15,7 +15,6 @@ mod run;
 mod save;
 mod serve;
 mod speaker;
-mod stretch;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
