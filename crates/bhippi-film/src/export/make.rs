@@ -12,6 +12,7 @@ use super::check::{self, Fields, Wanted};
 use super::coder::Wish;
 use super::film::{Film, join};
 use super::gif::{Gif, Palette, SAMPLES};
+use super::mp4::PACKET;
 use super::other::{self, Pipe};
 use super::run::{By, Done, Job, Run, Sound};
 use super::stop::{Stop, cannot, unwritten};
@@ -138,14 +139,14 @@ impl Run<'_> {
                 let voice = self.voice(&Sound::of(job))?.ok_or_else(|| silent(job))?;
                 let far = |part| self.count.part(job.i, part);
                 let bytes = self.wave(&voice, job.file.format == Format::Wav, &job.path, &far)?;
-                check::heard(&job.path, job.length, false)?;
+                check::heard(&job.path, job.length, 0)?;
                 Made { bytes, ..Made::default() }
             }
             Work::Packets => {
                 let far = |part| self.count.part(job.i, part);
                 let sound = self.packets(&Sound::of(job), &far)?.ok_or_else(|| silent(job))?;
                 let bytes = join(None, Some(&*sound), job.most(), &self.pieces, &job.path)?;
-                check::heard(&job.path, job.length, false)?;
+                check::heard(&job.path, job.length, PACKET)?;
                 Made { bytes, ..Made::default() }
             }
         };
@@ -272,7 +273,9 @@ impl Run<'_> {
         if job.count > 0 {
             check::film(&job.path, &wanted(job, some.1, voice.is_some()), false)?;
         } else {
-            check::heard(&job.path, job.length, true)?;
+            // MP3 begins and ends with packets nobody hears.
+            let more = if job.file.format == Format::Mp3 { 4_800 } else { 0 };
+            check::heard(&job.path, job.length, more)?;
         }
         Ok(Made { bytes, by: "FFmpeg".into(), ..Made::default() })
     }

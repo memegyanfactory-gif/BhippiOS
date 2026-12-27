@@ -148,14 +148,14 @@ impl Pipe {
             if !recipe.whole {
                 run.args(words(COLOURS));
             }
-            run.args(["-i", "pipe:0", "-map", "0:v"]);
+            run.args(["-i", "pipe:0"]);
         }
         if let Some(sound) = w.sound {
             run.arg("-i").arg(input(sound));
-            run.args(["-map", if seen { "1:a" } else { "0:a" }]);
-            run.args(&recipe.sound);
         }
+        // What is said from here on is about the file it makes.
         if seen {
+            run.args(["-map", "0:v"]);
             if recipe.whole && w.format != Format::Lossless {
                 run.args(["-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd"]);
             }
@@ -163,6 +163,10 @@ impl Pipe {
             if w.format != Format::Lossless {
                 run.args(words(COLOURS));
             }
+        }
+        if w.sound.is_some() {
+            run.args(["-map", if seen { "1:a" } else { "0:a" }]);
+            run.args(&recipe.sound);
         }
         run.args(["-map_metadata", "-1"]);
         run.args(["-f", recipe.kind]).arg(input(to));

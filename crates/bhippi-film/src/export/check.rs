@@ -156,11 +156,16 @@ pub fn film(path: &Path, w: &Wanted, lists: bool) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// Its sound is as long as it should be, to a thousandth of a second. `loose`:
-/// to a few packets, for kinds of files that know it no better.
-pub fn heard(path: &Path, samples: u64, loose: bool) -> Result<(), CommandError> {
-    let is = ticks::to(sound::look(path)?.end, RATE);
-    if (is - samples as i64).abs() > if loose { 4_800 } else { 48 } {
+/// Its sound is as long as it should be, to a thousandth of a second. So many
+/// samples `more` may be in packets that hold more than is heard of them.
+pub fn heard(path: &Path, samples: u64, more: u32) -> Result<(), CommandError> {
+    let right = |is: i64| (-48..=48 + i64::from(more)).contains(&(is - samples as i64));
+    let mut is = ticks::to(sound::look(path)?.end, RATE);
+    if !right(is) {
+        // What is said of a file may be rounded, FLAC to whole seconds.
+        is = sound::decode(path, |_, _| true)? as i64;
+    }
+    if !right(is) {
         let [is, want] = [is, samples as i64].map(|n| n as f64 / f64::from(RATE));
         return Err(wrong(path, format!("{is:.3} s of sound instead of {want:.3} s")));
     }
