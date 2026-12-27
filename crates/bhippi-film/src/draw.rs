@@ -188,11 +188,9 @@ impl Painter {
             }
             Show::Comp { seen, .. } => {
                 let spot = place(w.video.size);
-                let plain = s.change.is_nothing() && s.opacity > 0.999 && s.blend == Blend::Normal;
-                if plain && spot.covers(to.size) && (seen.solid || is_flat(seen)) {
+                let Some(size) = apart(s, seen, &spot, to.size) else {
                     return self.all(to, seen, w);
-                }
-                let size = grown(to.size.map(f64::from), s.spot.scale);
+                };
                 let mut inner = Sheet::new(size, None);
                 self.all(&mut inner, seen, w);
                 changed(&mut inner, &s.change, now);
@@ -260,6 +258,47 @@ impl Painter {
         let way = ways::between(&t.kind, t.part, a, b);
         let all = vec![256u16; to.size[0] as usize];
         to.each(|y, to| over(to, way.row(y), &all, Blend::Normal));
+    }
+}
+
+/// The size of the sheet of its own that a comp is drawn on. None: it is
+/// drawn right where it is seen.
+fn apart(s: &Shot, seen: &Seen, spot: &Place, to: [u32; 2]) -> Option<[u32; 2]> {
+    let plain = s.change.is_nothing() && s.opacity > 0.999 && s.blend == Blend::Normal;
+    let there = plain && spot.covers(to) && (seen.solid || is_flat(seen));
+    (!there).then(|| grown(to.map(f64::from), s.spot.scale))
+}
+
+/// Every picture a [`Painter`] asks for when it draws this moment at this
+/// size: the source, when, and how large. So they can be read before.
+pub fn asked(
+    video: &Video,
+    seen: &Seen,
+    size: [u32; 2],
+    found: &mut dyn FnMut(&Arc<Source>, f64, [f64; 2]),
+) {
+    let mut shot = |s: &Shot| {
+        if s.spot.scale <= 0.0 {
+            return;
+        }
+        let place = |shape| Place::new(&s.spot, shape, video.size, size);
+        match &s.show {
+            Show::Source { source, at } => {
+                found(source, *at, place(source.facts.picture.unwrap_or(video.size)).whole());
+            }
+            Show::Comp { seen, .. } => {
+                let inner = apart(s, seen, &place(video.size), size).unwrap_or(size);
+                asked(video, seen, inner, found);
+            }
+            Show::Code { .. } => {}
+        }
+    };
+    for t in &seen.things {
+        match t {
+            Thing::Shot(s) => shot(s),
+            Thing::Turn(t) => t.shots.iter().flatten().for_each(|s| shot(s)),
+            Thing::Words(_) | Thing::Layer(_) => {}
+        }
     }
 }
 

@@ -1,22 +1,24 @@
 //! Where pictures are drawn: by several threads, a few ahead of those who
 //! pack them, and handed out strictly one after the other. Files that show
 //! the same moments go side by side, so a source is read once for all of
-//! them, and two that look the same are drawn once.
+//! them, and two that look the same are drawn once. What will be drawn next
+//! is read by others in the meantime.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use bhippi_geom::CommandError;
+use bhippi_video::doc::Source;
 use bhippi_video::seen::Eye;
 
 use super::gate::{Gate, LOOK};
 use super::known::{Known, named};
 use super::nv12::Nv12;
 use super::png;
-use crate::draw::{Painter, Sheet};
+use crate::draw::{Painter, Pictures, Sheet, asked};
 use crate::reader::trouble;
-use crate::stock::{Stock, Want};
+use crate::stock::{ROOM, Stock, Want};
 use crate::team::Team;
 
 /// One way the video is drawn: its shape, with subtitles or without, at one
@@ -84,12 +86,30 @@ pub struct Belt<'a> {
 struct State {
     /// For each lane.
     at: Vec<At>,
+    /// To be read before it is needed.
+    reads: VecDeque<Read>,
+    /// The moments that were read and are not drawn yet: picture, look, bytes.
+    early: VecDeque<(u32, usize, usize)>,
     trouble: Option<CommandError>,
+}
+
+/// So far ahead pictures are read: so many moments, together so many bytes.
+/// The stock forgets what is too much, and to read it again takes long.
+const EARLY: (usize, usize) = (8, ROOM / 3);
+
+/// One picture of a file.
+struct Read {
+    look: usize,
+    source: Arc<Source>,
+    at: f64,
+    need: [f64; 2],
 }
 
 /// How far a lane is.
 #[derive(Default)]
 struct At {
+    /// Being read, being drawn, given away.
+    read: usize,
     begun: usize,
     taken: usize,
     ready: BTreeMap<u32, Drawn>,
@@ -112,7 +132,8 @@ impl<'a> Belt<'a> {
         ahead: usize,
     ) -> Self {
         let at = lanes.iter().map(|_| At::default()).collect();
-        let state = Mutex::new(State { at, trouble: None });
+        let state = State { at, reads: VecDeque::new(), early: VecDeque::new(), trouble: None };
+        let state = Mutex::new(state);
         let bell = Condvar::new();
         Self { stock, known, gate, looks, lanes, steps, ahead: ahead.max(1), state, bell }
     }
@@ -205,19 +226,72 @@ impl<'a> Belt<'a> {
             if s.trouble.is_some() || self.gate.stopped() {
                 return None;
             }
-            let next = |i: usize| {
-                let at = &s.at[i];
-                let n = self.lanes[i].all.get(at.begun).filter(|_| !at.left)?;
-                Some((*n, self.lanes[i].look))
-            };
-            let all = 0..self.lanes.len();
-            let first = all.clone().filter_map(next).min()?;
-            let lanes: Vec<usize> = all.filter(|i| next(*i) == Some(first)).collect();
-            if lanes.iter().all(|i| s.at[*i].begun - s.at[*i].taken < self.ahead) {
-                lanes.iter().for_each(|i| s.at[*i].begun += 1);
-                return Some(Job { n: first.0, look: first.1, lanes });
+            let job = self.first(&s, |at| at.begun)?;
+            if job.lanes.iter().all(|i| s.at[*i].begun - s.at[*i].taken < self.ahead) {
+                job.lanes.iter().for_each(|i| s.at[*i].begun += 1);
+                drop(s);
+                // Whoever reads ahead may go on.
+                self.bell.notify_all();
+                return Some(job);
             }
             s = self.wait(s);
+        }
+    }
+
+    /// The earliest one of those the lanes are at, and which lanes that are.
+    fn first(&self, s: &State, at: impl Fn(&At) -> usize) -> Option<Job> {
+        let next = |i: usize| {
+            let n = self.lanes[i].all.get(at(&s.at[i])).filter(|_| !s.at[i].left)?;
+            Some((*n, self.lanes[i].look))
+        };
+        let all = 0..self.lanes.len();
+        let (n, look) = all.clone().filter_map(next).min()?;
+        let lanes = all.filter(|i| next(*i) == Some((n, look))).collect();
+        Some(Job { n, look, lanes })
+    }
+
+    /// Reads what will be drawn next. `i` as in [`draw`](Self::draw). If
+    /// something goes wrong here the drawing thread will find it again, and
+    /// say so.
+    pub fn read(&self, i: usize) {
+        let stop = || self.gate.stopped();
+        while self.gate.pass(i) {
+            let Some(r) = self.next_read() else { return };
+            let rate = self.looks[r.look].eye.video().rate;
+            let mut files = self.stock.view(rate, Want::Own, true, &stop);
+            files.picture(&r.source, r.at, r.need);
+        }
+    }
+
+    fn next_read(&self) -> Option<Read> {
+        let mut s = self.state();
+        loop {
+            if s.trouble.is_some() || self.gate.stopped() {
+                return None;
+            }
+            if let Some(read) = s.reads.pop_front() {
+                return Some(read);
+            }
+            // What is being drawn already is read there.
+            s.at.iter_mut().for_each(|at| at.read = at.read.max(at.begun));
+            let drawn = self.first(&s, |at| at.begun).map(|j| (j.n, j.look))?;
+            while s.early.front().is_some_and(|e| (e.0, e.1) < drawn) {
+                s.early.pop_front();
+            }
+            if s.early.len() >= EARLY.0 || s.early.iter().map(|e| e.2).sum::<usize>() > EARLY.1 {
+                s = self.wait(s);
+                continue;
+            }
+            let job = self.first(&s, |at| at.read)?;
+            job.lanes.iter().for_each(|i| s.at[*i].read += 1);
+            let look = &self.looks[job.look];
+            let seen = look.eye.seen(None, self.steps.at(job.n), self.known);
+            let mut bytes = 0;
+            asked(look.eye.video(), &seen, look.size, &mut |source, at, need| {
+                bytes += (need[0] * need[1] * 1.5) as usize;
+                s.reads.push_back(Read { look: job.look, source: source.clone(), at, need });
+            });
+            s.early.push_back((job.n, job.look, bytes));
         }
     }
 

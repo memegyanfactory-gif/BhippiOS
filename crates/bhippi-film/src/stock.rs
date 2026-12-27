@@ -22,7 +22,7 @@ use crate::reader::{Begins, Facts, Film, Held};
 use crate::ticks::SECOND;
 
 /// Bytes for pictures as they come from the files.
-const ROOM: usize = 160 << 20;
+pub const ROOM: usize = 160 << 20;
 /// Files count in thousandths of a second and miss the beginning of a picture
 /// by a hair: it is looked at so much later.
 const LATER: i64 = SECOND / 500;

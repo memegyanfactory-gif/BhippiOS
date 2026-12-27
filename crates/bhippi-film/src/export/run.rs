@@ -105,6 +105,8 @@ pub fn make(order: &Order, gate: &Gate, threads: usize, tell: &Tell) -> Vec<Ende
 
 /// So often one file is begun again because something of it was of no use.
 const TRIES: u32 = 5;
+/// So many threads read ahead of the one that draws.
+const READERS: usize = 2;
 
 pub struct Run<'a> {
     order: &'a Order,
@@ -566,6 +568,11 @@ impl<'a> Run<'a> {
         std::thread::scope(|s| {
             let belt = &belt;
             s.spawn(move || belt.draw(0, threads - 1));
+            let readers =
+                std::env::var("READERS").ok().and_then(|p| p.parse().ok()).unwrap_or(READERS);
+            for i in 1..=readers {
+                s.spawn(move || belt.read(i));
+            }
             // Whatever happens, nobody waits for ever.
             let end = Ends(belt);
             let out = with(end.0);
