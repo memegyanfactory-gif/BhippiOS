@@ -32,6 +32,7 @@ pub mod doc;
 pub mod edit;
 pub mod file;
 pub mod find;
+pub mod heard;
 pub mod history;
 pub mod json;
 pub mod merge;

@@ -191,6 +191,10 @@ impl Eye {
         self.sources.get(id)
     }
 
+    pub fn comp(&self, id: &str) -> Option<&Arc<Comp>> {
+        self.comps.get(id)
+    }
+
     /// What is seen at a moment of the main timeline, or of a comp's.
     pub fn seen(&self, comp: Option<&str>, at: f64, files: &dyn Files) -> Seen {
         let place = match comp {
