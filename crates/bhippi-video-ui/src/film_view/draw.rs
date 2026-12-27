@@ -1035,7 +1035,7 @@ impl FilmView {
 pub(crate) fn action(
     id: &'static str,
     glyph: Icon,
-    label: &'static str,
+    label: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
     let hover = theme.bg_hover;
@@ -1056,7 +1056,7 @@ pub(crate) fn action(
         .text_size(px(TEXT_UI))
         .text_color(theme.text)
         .child(icon(glyph).size(px(15.)).text_color(theme.text_muted))
-        .child(label)
+        .child(label.into())
 }
 
 #[cfg(test)]

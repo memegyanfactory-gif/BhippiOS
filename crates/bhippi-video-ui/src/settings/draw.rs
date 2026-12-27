@@ -262,6 +262,51 @@ impl Settings {
             .into_any_element()
     }
 
+    /// The file of this source is not there, or cannot be used.
+    fn gone(&self, source: &Id, theme: &Theme, cx: Cx) -> Option<AnyElement> {
+        let film = self.cut.read(cx).footage(source).filter(|f| f.missing || f.why().is_some())?;
+        let path = film.path.to_string_lossy().into_owned();
+        let (text, act, more) = match film.why() {
+            Some(why) if !film.missing => ("It cannot be used", "Use another", why.to_string()),
+            _ => ("Its file is missing", "Find it", path),
+        };
+        let (id, hover) = (source.clone(), theme.bg_hover);
+        let find = div()
+            .id("video-find-file")
+            .flex_none()
+            .h(px(24.))
+            .px(px(9.))
+            .flex()
+            .items_center()
+            .rounded(px(RADIUS_SM))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg_raised)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .text_color(theme.text)
+            .child(act)
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Find(id.clone()))));
+        let strip = div()
+            .id("video-file-gone")
+            .flex_none()
+            .mb(px(SPACE_SM))
+            .pl(px(10.))
+            .pr(px(6.))
+            .py(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .rounded(px(RADIUS))
+            .bg(theme.warn_soft)
+            .text_size(px(LETTERS))
+            .child(icon(Icon::AlertTriangle).flex_none().size(px(14.)).text_color(theme.warn))
+            .child(div().flex_1().min_w_0().text_color(theme.text).child(text))
+            .child(find)
+            .tooltip(tooltip(more));
+        Some(strip.into_any_element())
+    }
+
     /// One part with its name; a click on it folds it.
     fn part(
         &mut self,
@@ -579,6 +624,7 @@ impl Settings {
         let label = video.label(c);
         let mut all =
             vec![self.who(sign, label.lines().next().unwrap_or("").to_string(), more, theme)];
+        all.extend(c.source().and_then(|s| self.gone(s, theme, cx)));
         let rate = video.rate;
         let fades = n.fades(rate.frames(if of == Sort::Sound { FADES_SOUND } else { FADES }));
         let moves = |c: &Clip| {

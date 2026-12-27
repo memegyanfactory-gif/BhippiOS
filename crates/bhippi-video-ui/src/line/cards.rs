@@ -38,7 +38,10 @@ pub struct Film {
     pub up: f32,
     /// How wide it is for its height.
     pub shape: Option<f32>,
+    /// Its file is not there, or cannot be used.
     pub missing: bool,
+    /// How often it was another file.
+    pub version: u32,
     pub copying: Option<f32>,
 }
 
@@ -380,11 +383,22 @@ impl<'a> Board<'a> {
             What::Code(_) => b.round(card.b, card.r, self.shades.code),
             _ => b.round(card.b, card.r, shade.fill),
         }
+        if self.is_missing(card) {
+            b.round(card.b, card.r, pattern_slash(part(self.shades.missing, 0.22), 2.5, 7.0));
+        }
+    }
+
+    /// Its film cannot be shown or heard.
+    fn is_missing(&self, card: &Card) -> bool {
+        self.film_of(card).is_some_and(|f| f.missing)
     }
 
     // ------------------------------------------------------- its pictures
 
     fn pictures(&mut self, b: &mut Brush, card: &Card) {
+        if self.is_missing(card) {
+            return;
+        }
         let empty = part(self.shades.of(card.kind).edge, 0.10);
         let there = self.shots(b, card, &mut |b, tile, image| match image {
             Some(image) => tile.paint(b, card, image),
@@ -411,7 +425,11 @@ impl<'a> Board<'a> {
         let Some(film) = films.get(id) else { return true };
         let Some((strip, good)) = &film.strip else { return false };
         let per_second = self.video.rate.per_second();
-        let of = Of::Film(id.clone(), u32::from(*good));
+        // A better copy comes after the first look, and another file after
+        // both of them. Until there are pictures of the newest, those before
+        // stand in.
+        let of = Of::Film(id.clone(), film.version * 2 + u32::from(*good));
+        let before = film.version.checked_sub(1).map(|v| Of::Film(id.clone(), v * 2 + 1));
         let c = card.c;
         let moves = [Prop::Light, Prop::Contrast, Prop::Saturation, Prop::Warmth, Prop::Tint]
             .into_iter()
@@ -422,7 +440,8 @@ impl<'a> Board<'a> {
         let mark = still.mark();
         let shape = film.shape.unwrap_or(16.0 / 9.0);
         let high = card.b[3] * b.scale();
-        let first = film.look.as_ref().filter(|_| *good).map(|l| (l, Of::Film(id.clone(), 0)));
+        let look = film.look.as_ref().filter(|_| *good);
+        let first = look.map(|l| (l, Of::Film(id.clone(), film.version * 2)));
         for tile in tiles(c, card.b, shape, self.scene.span.each, b.wide()) {
             let at = (tile.source.max(0.0) / per_second * SECOND as f64) as i64;
             // Two of them stand for a second.
@@ -440,6 +459,7 @@ impl<'a> Board<'a> {
                 let (look, of) = first.as_ref()?;
                 thumbs.close(of, look.shown(at) as u32)
             });
+            let image = image.or_else(|| thumbs.close(before.as_ref()?, (at * 2 / SECOND) as u32));
             put(b, tile, image);
         }
         true
@@ -486,6 +506,7 @@ impl<'a> Board<'a> {
             if h > 26.0
                 && card.name[1] > 24.0
                 && !matches!(card.c.what, What::Layer | What::Code(_))
+                && !self.is_missing(card)
             {
                 let dark =
                     |a: u32| linear_color_stop(rgba(a), if a & 0xff > 0 { 0.0 } else { 1.0 });
@@ -630,7 +651,9 @@ impl<'a> Board<'a> {
         } else {
             y + h / 2.0
         };
-        let plain = matches!(c.what, What::Layer | What::Code(_));
+        // Nothing dark lies under these names.
+        let plain = matches!(c.what, What::Layer | What::Code(_))
+            || picture && film.is_some_and(|f| f.missing);
         let ink =
             if plain && !self.shades.dark { rgb(0x2b3036) } else { self.shades.of(card.kind).text };
         Some(Word { text, pen, sign, at: [lx + beside, ly], wide, ink })
@@ -640,8 +663,7 @@ impl<'a> Board<'a> {
         let Some(word) = self.word(b, card) else { return };
         let Word { text, pen, sign, at: [lx, ly], wide, ink } = word;
         if let Some(sign) = sign {
-            let warn = self.film_of(card).is_some_and(|f| f.missing);
-            let ink = if warn { rgb(0xe0a458) } else { ink };
+            let ink = if self.is_missing(card) { self.shades.missing } else { ink };
             b.icon(sign, [lx - SIGN, ly - 6.5], 13.0, ink);
         }
         b.words(&text, pen, [lx, ly], ink);

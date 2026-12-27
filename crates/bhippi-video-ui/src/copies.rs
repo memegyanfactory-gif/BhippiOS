@@ -115,6 +115,13 @@ impl Drop for Need {
     }
 }
 
+/// What is made of this file right now is of no use: it is another one.
+pub fn forget(path: &Path, copies: &Path) {
+    for kind in [work::Kind::Look, work::Kind::Copy] {
+        shared().copies.leave(&Job { kind, path: path.into(), copies: copies.into() });
+    }
+}
+
 /// Whether a whole copy fits beside everything else that is on the disk.
 pub fn room(copies: &Path) -> bool {
     free(copies).is_none_or(|free| free > FREE)

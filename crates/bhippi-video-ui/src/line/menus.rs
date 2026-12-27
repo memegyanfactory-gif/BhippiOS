@@ -137,6 +137,15 @@ impl Line {
         let track =
             self.place().find(&id).map_or(Kind::Picture, |(t, _)| self.place().tracks[t].id.kind);
         let mut all = Vec::new();
+        if let Some((source, film)) = c.source().and_then(|s| self.films.get_key_value(s))
+            && film.missing
+        {
+            let source = source.clone();
+            all.push(entry(Icon::Search, "Find its file", "", move |_, cx| {
+                cx.emit(LineEvent::Find(source.clone()));
+            }));
+            all.push(None);
+        }
         if let Some(comp) = c.comp() {
             let (open, by) = (comp.clone(), id.clone());
             all.push(entry(Icon::Comp, "Open", "Ctrl+↓", move |_, cx| {

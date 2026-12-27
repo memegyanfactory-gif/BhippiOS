@@ -793,8 +793,18 @@ while it is open keeps its last picture, says so, and shows the new one as soon 
 
 ### 14.8 States
 
-Empty (say what you want, drop files, or pick a recipe), making editing copies (a ring on the clip), missing file (hatched
-clip, "Find it"), editor restarting, export running (Background tasks) and finished (Show in folder, Copy, Share to chat).
+Empty (say what you want, drop files, or pick a recipe), making editing copies (a line along the clip that grows, and "Preparing 3 files, 40%" beside
+the name), missing file (hatched clip, "Find it"), editor restarting, export running (Background tasks) and finished (Show in folder, Copy, Share to chat).
+
+- **Files are watched**, also while the video is open. One that was written anew, as when an agent renders a shot again, is shown by itself; is it
+  shorter now, its clips are fitted. That is a step of "The file" in the history. One that comes back is used again without a word.
+- **A file that is gone**: its clips are hatched and keep their names, the picture says which file is missing, and the header how many. "Find it" looks through the
+  project first, by name and by what is in it, and takes all it finds in one step. Only for what is not there it asks for the file, and then looks beside that one too.
+- **The video's own file**: a mistake in its text, taken away, or cannot be written. Each is said beside the name, and a click helps: shows the line, writes
+  it again, tries again. A text with a mistake can be mended or dropped in §14.15; a dropped one is kept beside it as `….broken.json`. When nobody knows a
+  version without the mistake (no history), the video opens with its text, the line marked; nothing is written until it was mended.
+- **The player** is started again by itself when it stops, and goes on where it was. Stops it several times in a row, a card in the picture says so, with
+  "Try again". A film that cannot be read says why, with "Try again" and "Use another file".
 
 ### 14.9 Keys
 
@@ -1061,6 +1071,12 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 - [ ] **VE2.11** Library: Media (drop files, folders, from Files and chat). Settings: Motion, Speed, Sound.
 - [ ] **VE2.12** Keys (§14.9) and the list behind `?`.
 - [ ] **VE2.13** States of §14.8; smoke screens `video-empty`, `video-edit`.
+  Built 2026-12-28, all but the export states (with the export sheet) and the two smoke screens (with the pane in the app). Tried in the trial window with real
+  files: three missing files found in the project with one click (one step, "New file and 2 more"), and beside a file picked outside of it; a film deleted, put
+  back, replaced by a shorter one (its clip got shorter, step "Read again: Lake at dusk") and by one with other colours while the video was open; a file that is
+  no film; the player stopped four times in a row, then "Try again"; a text with a mistake and no history. Tests: `it_is_the_film_that_would_be_seen`, the two of
+  `cut::lost`, `a_file_counts_as_new_once_nobody_writes_to_it`, `a_mistake_in_a_text_that_nobody_knows`, `two_that_finish_at_the_same_time` (a fault found on
+  the way: a small sound's look and its copy could finish in the same moment and get into each other's way).
 - [ ] **VE2.14** The random-command test and the budgets.
   (The document's part is done: `ten_thousand_commands_by_chance` and the budgets of `budgets.rs`, numbers in §20. Preview and timeline come with VE2.4 and VE2.8.)
 - [ ] **VE2.15** Any number of layers (§7.1): adding, naming, moving, folding; the sorted search, rows in view only, shared history; the stress video as a test.

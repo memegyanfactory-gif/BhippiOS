@@ -5,6 +5,7 @@
 //! - [`picture`]: the picture with what lies over it;
 //! - [`touch`]: moving and sizing things right in it;
 //! - [`fall`]: what is deleted falls to dust in it;
+//! - [`lost`]: films that are not there, and finding them;
 //! - [`notes`]: drawing on it, and saying what should change;
 //! - [`bar`], [`tools`], [`head`]: the buttons;
 //! - [`sides`]: what is open beside the picture;
@@ -20,6 +21,7 @@ mod bar;
 mod fall;
 mod head;
 mod keys;
+mod lost;
 mod low;
 mod notes;
 mod past;
@@ -152,6 +154,10 @@ pub struct Desk {
     says: Option<Task<()>>,
     /// Something is not in the file yet, since then.
     unsaved: Option<Instant>,
+    /// Films that are missing are looked for right now.
+    seeks: bool,
+    /// The text is shown with the next picture: it has to be mended first.
+    asks_text: bool,
     /// The field for a time, while one is typed.
     typed: Option<(Entity<TextInput>, [Subscription; 2])>,
     /// The field for any shape, while the menu is open.
@@ -213,6 +219,7 @@ impl Desk {
             });
         })
         .detach();
+        let asks_text = cut.read(cx).is_blank();
         Self {
             cut,
             line,
@@ -241,6 +248,8 @@ impl Desk {
             said: None,
             says: None,
             unsaved: None,
+            seeks: false,
+            asks_text,
             typed: None,
             any_shape: None,
             wrong_shape: false,
@@ -299,7 +308,10 @@ impl Desk {
     /// For trials: whether something is there by now.
     pub fn there(&self, what: &str, cx: &App) -> Option<bool> {
         match what {
-            "desk" => Some(self.player.painted.is_some()),
+            "desk" => {
+                let empty = self.cut.read(cx).is_open() && self.line.read(cx).place().is_empty();
+                Some(empty || self.player.painted.is_some())
+            }
             "line" => Some(self.line.read(cx).is_whole(cx)),
             "shelf" => Some(self.library.read(cx).is_whole(cx) && !self.sides.move_now()),
             "settings" => Some(self.settings.read(cx).is_whole(cx) && !self.sides.move_now()),
@@ -336,7 +348,7 @@ impl Desk {
 
     fn cut_says(&mut self, e: &CutEvent, cx: &mut Context<Self>) {
         match e {
-            CutEvent::Open => {}
+            CutEvent::Open => self.asks_text = self.cut.read(cx).is_blank(),
             CutEvent::Changed { gone, .. } => {
                 let video = self.cut.read(cx).video().clone();
                 self.player.change(video);
@@ -391,6 +403,7 @@ impl Desk {
             LineEvent::Try(trial) => self.try_out(trial.as_ref(), cx),
             LineEvent::Open { comp, by } => self.open_comp(comp.clone(), Some(by.clone()), cx),
             LineEvent::Ask(id) => cx.emit(DeskEvent::Ask(id.clone())),
+            LineEvent::Find(id) => self.find_files(Some(id.clone()), cx),
             LineEvent::Range => self.say_round(cx),
             LineEvent::Say(text) => self.say(text.clone(), cx),
             LineEvent::Touched => self.keys = true,
@@ -606,6 +619,9 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(why) = self.cut.read(cx).shut().cloned() {
+            return self.cannot_open(why, [w, h], theme, cx);
+        }
         if self.full {
             return self.over_all([w, h], theme, window, cx);
         }
@@ -761,6 +777,9 @@ impl Render for Desk {
         }
         if self.open != Some(Open::Past) {
             self.past = None;
+        }
+        if std::mem::take(&mut self.asks_text) {
+            self.show_text(true, window, cx);
         }
         let shown = self.low.is_shown() && !self.full && !self.text.read(cx).is_open();
         let glides = self.follow(cx) && shown;

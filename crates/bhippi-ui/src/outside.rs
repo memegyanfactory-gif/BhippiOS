@@ -25,8 +25,20 @@ pub fn open_url(cx: &App, url: &str) {
     }
 }
 
+/// The files a run with tied hands picks in the dialog of the system, with
+/// `|` between them. Without it the dialog is closed at once.
+const PICKS: &str = "BHIPPI_SMOKE_PICK";
+
 pub fn prompt_for_paths(cx: &App, options: PathPromptOptions) -> Asked<Vec<PathBuf>> {
-    if hands_tied() { no_answer() } else { cx.prompt_for_paths(options) }
+    if !hands_tied() {
+        return cx.prompt_for_paths(options);
+    }
+    let Some(picks) = std::env::var(PICKS).ok().filter(|p| !p.is_empty()) else {
+        return no_answer();
+    };
+    let (tx, rx) = oneshot::channel();
+    let _ = tx.send(Ok(Some(picks.split('|').map(PathBuf::from).collect())));
+    rx
 }
 
 pub fn prompt_for_new_path(cx: &App, folder: &Path, name: Option<&str>) -> Asked<PathBuf> {

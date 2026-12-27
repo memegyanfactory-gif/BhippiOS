@@ -20,6 +20,7 @@ use gpui::{
 
 use super::Desk;
 use super::notes::EDGE;
+use crate::cut::FileTrouble;
 use crate::film_view::draw::{action, checks, fitted};
 use crate::library::Shelf;
 use crate::parts::lifted;
@@ -61,11 +62,7 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let cut = self.cut.read(cx);
-        if let Some(why) = cut.shut().cloned() {
-            return self.cannot_open(why, theme, cx);
-        }
-        let open = cut.is_open();
+        let open = self.cut.read(cx).is_open();
         let empty = open && self.line.read(cx).place().is_empty();
         let lit = lifted(theme, 0.02);
         let ground = div()
@@ -76,11 +73,24 @@ impl Desk {
             .drag_over::<Thing>(move |s, _, _, _| s.bg(lit))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(lit))
             .on_drop(cx.listener(|this, thing: &Thing, _, cx| this.put(thing.clone(), cx)));
+        let mistake = self.cut.read(cx).unread().filter(|_| empty).map(|u| u.why.clone());
+        if let Some(why) = mistake.filter(|_| self.cut.read(cx).is_blank()) {
+            let (text, why) = (why.to_string(), FileTrouble::Mistake(why));
+            let show = action("video-show-mistake", Icon::Code, "Show the mistake", theme)
+                .on_click(cx.listener(move |this, _, w, cx| this.help_file(&why, w, cx)))
+                .into_any_element();
+            let title = "The text of this video has a mistake";
+            let card = card(title, format!("{text}."), Some(show), [inner[0], inner[1], h], theme);
+            return ground.child(card).children(self.pill(theme)).into_any_element();
+        }
         if empty && !self.line.read(cx).is_held() {
             let (title, text) = if self.line.read(cx).comp().is_some() {
                 ("Nothing in this comp yet", "Whatever you put on the timeline now goes into it.")
             } else {
-                ("Nothing in this video yet", "Drop clips on the timeline, or ask for a first cut.")
+                (
+                    "Nothing in this video yet",
+                    "Say in the chat what it should be, or begin with your own files.",
+                )
             };
             let shut = self.library.read(cx).shelf().is_none();
             let open = shut.then(|| {
@@ -90,7 +100,9 @@ impl Desk {
             });
             let empty = empty_view(EmptyVisual::Icon(Icon::Film), title, text, open, theme);
             let falls = self.falling(Some(self.frame.get()), window);
-            let empty = div().size_full().opacity(self.falls.after()).child(empty);
+            let [left, right] = [inner[0], wide - inner[0] - inner[1]].map(|n| px(n.max(0.)));
+            let empty =
+                div().size_full().pl(left).pr(right).opacity(self.falls.after()).child(empty);
             return ground
                 .child(empty)
                 .children(falls)
@@ -148,8 +160,12 @@ impl Desk {
             let text = format!("{} {}", t.message, t.fix).trim().to_string();
             let again = action("video-again", Icon::Refresh, "Try again", theme)
                 .on_click(cx.listener(|this, _, _, cx| this.try_again(cx)));
-            card("This video cannot be shown", text, Some(again.into_any_element()), theme)
+            let room = [inner[0], inner[1], h];
+            card("This video cannot be shown", text, Some(again.into_any_element()), room, theme)
         });
+        let hole = (open && trouble.is_none() && !self.draws())
+            .then(|| self.hole([inner[0], inner[1], h], theme, cx))
+            .flatten();
         ground
             .on_mouse_down(
                 MouseButton::Left,
@@ -168,6 +184,7 @@ impl Desk {
             .children(notes.into_iter().flatten())
             .children(tag)
             .children(trouble)
+            .children(hole)
             .children(self.pill(theme))
             .into_any_element()
     }
@@ -263,7 +280,13 @@ impl Desk {
         )
     }
 
-    fn cannot_open(&self, why: SharedString, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn cannot_open(
+        &self,
+        why: SharedString,
+        [wide, high]: [f32; 2],
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let path = self.cut.read(cx).path().to_path_buf();
         let show = action("video-in-folder", Icon::FolderOpen, "Show in folder", theme)
             .on_click(move |_, _, cx| cx.reveal_path(&path));
@@ -271,6 +294,7 @@ impl Desk {
             "This video cannot be opened",
             why.to_string(),
             Some(show.into_any_element()),
+            [0., wide, high],
             theme,
         );
         div().relative().size_full().child(card).into_any_element()
@@ -341,8 +365,16 @@ fn paint(
     let _ = window.paint_image_part(place, Corners::all(round), image, part);
 }
 
-/// Something is wrong, and what can be done.
-fn card(title: &str, text: String, act: Option<AnyElement>, theme: &Theme) -> Div {
+/// Something is wrong, and what can be done. In the middle of this room: from
+/// where on it is free from the left, how wide and how high. What is needed
+/// least is left out when that is little.
+pub(super) fn card(
+    title: &str,
+    text: String,
+    act: Option<AnyElement>,
+    [left, wide, high]: [f32; 3],
+    theme: &Theme,
+) -> Div {
     let sign = div()
         .flex_none()
         .size(px(40.))
@@ -352,10 +384,15 @@ fn card(title: &str, text: String, act: Option<AnyElement>, theme: &Theme) -> Di
         .items_center()
         .justify_center()
         .child(icon(Icon::AlertTriangle).size(px(18.)).text_color(theme.warn));
+    // Texts are only as high as they need to be when their width is known.
+    let small = high < 170.;
+    let (around, inside) = if small { (SPACE_SM, SPACE_LG) } else { (SPACE_XL, SPACE_XL) };
+    let own = (wide - 2. * around).min(360.);
+    let texts = px((own - 2. * inside - 2.).max(0.));
     let card = div()
         .occlude()
-        .max_w(px(400.))
-        .p(px(SPACE_XL))
+        .w(px(own))
+        .p(px(inside))
         .flex()
         .flex_col()
         .items_center()
@@ -364,24 +401,38 @@ fn card(title: &str, text: String, act: Option<AnyElement>, theme: &Theme) -> Di
         .border_1()
         .border_color(theme.border)
         .bg(theme.popover)
-        .child(sign)
+        .when(high >= 230., |d| d.child(sign))
         .child(
             div()
+                .w(texts)
+                .text_center()
                 .text_size(px(TEXT_HEADING))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(title.to_string()),
         )
-        .child(
-            div()
-                .text_center()
-                .text_size(px(TEXT_UI))
-                .line_height(relative(1.45))
-                .text_color(theme.text_muted)
-                .child(text),
-        )
+        .when(!small, |d| {
+            d.child(
+                div()
+                    .w(texts)
+                    .text_center()
+                    .text_size(px(TEXT_UI))
+                    .line_height(relative(1.45))
+                    .text_color(theme.text_muted)
+                    .child(text),
+            )
+        })
         .children(act.map(|a| div().pt(px(SPACE_SM)).child(a)));
-    div().absolute().inset_0().flex().items_center().justify_center().p(px(SPACE_XL)).child(card)
+    div()
+        .absolute()
+        .left(px(left))
+        .w(px(wide))
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(card)
 }
 
 /// Thirds and the safe area. On a phone's shape, also where its apps put

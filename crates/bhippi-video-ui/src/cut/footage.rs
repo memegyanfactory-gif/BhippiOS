@@ -3,6 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_channel::Receiver;
 use bhippi_film::reader;
@@ -14,13 +15,32 @@ use bhippi_video::file::LookInto;
 use crate::copies::{self, Need};
 use crate::strip::Reel;
 
+/// How a file lies on the disk: how large it is, and when it was written.
+/// None: it is not there.
+pub(super) type Stamp = Option<(u64, SystemTime)>;
+
+/// Reads the disk.
+pub(super) fn stamp(path: &Path) -> Stamp {
+    let about = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    Some((about.len(), about.modified().unwrap_or(UNIX_EPOCH)))
+}
+
 /// One file of the video.
 pub struct Footage {
     pub path: PathBuf,
+    /// How often it was another file since the video is open: whoever has
+    /// pictures of it knows by this that there are newer ones.
+    pub version: u32,
+    /// As it was when somebody looked into it. None: nobody did yet.
+    stamp: Option<Stamp>,
+    /// As it was a moment ago.
+    seen: Option<Stamp>,
     /// Cannot be found.
     pub missing: bool,
     /// Cannot be read, and why.
-    pub broken: Option<Arc<str>>,
+    broken: Option<Arc<str>>,
+    /// Can be read, but has not what the clips need.
+    pub(super) unfit: Option<Arc<str>>,
     /// So much of its copy is made. None: nothing is being made.
     pub copying: Option<f32>,
     pub reel: Reel,
@@ -31,7 +51,7 @@ pub struct Footage {
 
 /// What was found out about a file, away from the thread that draws.
 pub(super) struct Found {
-    pub missing: bool,
+    pub stamp: Stamp,
     pub need: Option<Need>,
     pub state: Option<State>,
     pub reel: Reel,
@@ -41,12 +61,56 @@ impl Footage {
     pub(super) fn new(path: PathBuf) -> Self {
         Self {
             path,
+            version: 0,
+            stamp: None,
+            seen: None,
             missing: false,
             broken: None,
+            unfit: None,
             copying: None,
             reel: Reel::default(),
             used: false,
             need: None,
+        }
+    }
+
+    /// Why it cannot be used, though it is there.
+    pub fn why(&self) -> Option<&Arc<str>> {
+        self.broken.as_ref().or(self.unfit.as_ref())
+    }
+
+    /// Takes note of how its file is right now. True: it is not the one that
+    /// was looked into, and nobody writes to it any more.
+    pub(super) fn sees(&mut self, now: Stamp) -> bool {
+        let rests = self.seen.replace(now) == Some(now);
+        rests && self.stamp.is_some_and(|was| was != now)
+    }
+
+    /// Its file is another one, or not there any more: nothing of what is
+    /// known of it counts from now on.
+    pub(super) fn renew(&mut self) {
+        self.version += 1;
+        self.stamp = self.seen;
+        self.missing = self.stamp == Some(None);
+        (self.need, self.copying) = (None, None);
+        (self.broken, self.unfit) = (None, None);
+        if self.missing {
+            self.reel = Reel::default();
+        }
+    }
+
+    /// Somebody looked into it.
+    pub(super) fn found(&mut self, found: Found) {
+        (self.stamp, self.seen) = (Some(found.stamp), Some(found.stamp));
+        self.missing = found.stamp.is_none();
+        self.reel = found.reel;
+        if found.need.is_some() {
+            self.need = found.need;
+        }
+        // What was heard since is newer.
+        if let Some(state) = found.state.filter(|_| self.copying.is_none()) {
+            let kind = if self.used { work::Kind::Copy } else { work::Kind::Look };
+            self.hear(kind, &state);
         }
     }
 
@@ -81,8 +145,9 @@ impl Footage {
 
 /// Looks at a file and has made of it what is not there. Reads the disk.
 pub(super) fn find(path: PathBuf, copies: PathBuf, whole: bool) -> Found {
-    if !path.exists() {
-        return Found { missing: true, need: None, state: None, reel: Reel::default() };
+    let stamp = stamp(&path);
+    if stamp.is_none() {
+        return Found { stamp, need: None, state: None, reel: Reel::default() };
     }
     let job = |kind| Job { kind, path: path.clone(), copies: copies.clone() };
     // A few pictures first: a copy of a long film takes its time.
@@ -92,7 +157,7 @@ pub(super) fn find(path: PathBuf, copies: PathBuf, whole: bool) -> Found {
         Some((need, state)) => (Some(need), Some(state)),
         None => (None, (!whole).then_some(look)),
     };
-    Found { missing: false, need, state, reel: read(&path, &copies) }
+    Found { stamp, need, state, reel: read(&path, &copies) }
 }
 
 /// What there is of its copies by now. Reads the disk.
@@ -166,8 +231,18 @@ pub(super) fn looks_into(base: &Path, copies: &Path) -> Arc<LookInto> {
     })
 }
 
+/// Whether a file is not what the video says of it. Lengths may differ by so
+/// many seconds.
+pub(super) fn differs(was: &Facts, now: &Facts, slack: f64) -> bool {
+    let long = match (was.seconds, now.seconds) {
+        (Some(a), Some(b)) => (a - b).abs() > slack,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    long || was.picture != now.picture || was.sound != now.sound
+}
+
 /// As the video keeps it.
-fn known(f: &reader::Facts) -> Facts {
+pub(super) fn known(f: &reader::Facts) -> Facts {
     let still = f.kind == reader::Kind::Still;
     Facts {
         seconds: (!still).then(|| ticks::seconds(f.end)),
@@ -230,5 +305,43 @@ mod tests {
         there_and_back("D:\\Films\\Trip\\media\\a b.mp4", "../media/a b.mp4");
         there_and_back("C:\\Music\\song.mp3", "C:/Music/song.mp3");
         assert_eq!(written(base, Path::new("d:\\films\\trip\\Lake.mp4")), "../Lake.mp4");
+    }
+
+    #[test]
+    fn a_file_counts_as_new_once_nobody_writes_to_it() {
+        let at = |weight: u64, then: u64| {
+            Some((weight, UNIX_EPOCH + std::time::Duration::from_secs(then)))
+        };
+        let mut f = Footage::new("lake.mp4".into());
+        // Nobody has looked into it yet.
+        assert!(!f.sees(at(10, 1)) && !f.sees(at(10, 1)));
+        let reel = Reel::default;
+        f.found(Found { stamp: at(10, 1), need: None, state: None, reel: reel() });
+        assert!(!f.sees(at(10, 1)) && !f.missing);
+        // It grows, and then it is whole.
+        assert!(!f.sees(at(3, 5)) && !f.sees(at(7, 6)) && !f.sees(at(12, 7)));
+        assert!(f.sees(at(12, 7)));
+        f.renew();
+        assert!(!f.sees(at(12, 7)) && !f.missing && f.version == 1);
+        // Somebody puts another one in its place: for a moment there is none.
+        assert!(!f.sees(None) && !f.sees(at(20, 9)) && f.sees(at(20, 9)));
+        f.renew();
+        // It is taken away, and comes back.
+        assert!(!f.sees(None) && f.sees(None));
+        f.renew();
+        assert!(f.missing && !f.sees(None));
+        assert!(!f.sees(at(20, 9)) && f.sees(at(20, 9)));
+        f.renew();
+        assert!(!f.missing && f.version == 4);
+    }
+
+    #[test]
+    fn a_little_longer_is_the_same() {
+        let film = Facts { seconds: Some(8.67), picture: Some([960, 540]), sound: false };
+        let now = |seconds| Facts { seconds, ..film };
+        assert!(!differs(&film, &now(Some(8.666_667)), 0.03));
+        assert!(differs(&film, &now(Some(8.0)), 0.03) && differs(&film, &now(None), 0.03));
+        assert!(differs(&film, &Facts { sound: true, ..film }, 0.03));
+        assert!(differs(&film, &Facts { picture: Some([540, 960]), ..film }, 0.03));
     }
 }

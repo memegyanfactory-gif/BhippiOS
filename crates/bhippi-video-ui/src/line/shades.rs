@@ -43,6 +43,8 @@ pub struct Shades {
     pub beat: Rgba,
     /// Something new comes here.
     pub new: Rgba,
+    /// Its film is not there.
+    pub missing: Rgba,
     /// What is made in code, and layers over everything.
     pub code: Rgba,
     pub layer: Rgba,
@@ -70,6 +72,7 @@ impl Shades {
             key: pick(0xe0a458, 0xc07f2c),
             beat: pick(0x5cbca6, 0x3a9a84),
             new: theme.accent_green,
+            missing: pick(0xe0a458, 0xb06f1a),
             code: pick(0x26313c, 0xdde7f0),
             layer: pick(0x2b3036, 0xe3e7ea),
         }

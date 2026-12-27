@@ -90,6 +90,8 @@ pub enum LineEvent {
     Note(Id),
     /// Put this clip into the chat.
     Ask(Id),
+    /// The file of this source is not there, or of no use: help with it.
+    Find(Id),
     /// Another part is to be played, or all of it.
     Range,
     /// To be said for a moment.
@@ -437,8 +439,9 @@ impl Line {
         let films = |id: &Id| {
             let mut all = DefaultHasher::new();
             for f in made_of(&self.video, id)[1].iter() {
-                let strip = self.films.get(*f).and_then(|f| f.strip.as_ref());
-                strip.map(|(_, good)| *good).hash(&mut all);
+                let film = self.films.get(*f);
+                let strip = film.and_then(|f| Some((f.version, f.strip.as_ref()?.1)));
+                strip.hash(&mut all);
             }
             all.finish()
         };
@@ -461,7 +464,8 @@ impl Line {
             waves: reel.waves.clone(),
             up: reel.waves.as_ref().map_or(1.0, |w| strip::lift(w)),
             shape,
-            missing: f.missing || f.broken.is_some(),
+            missing: f.missing || f.why().is_some(),
+            version: f.version,
             copying: f.copying,
         }
     }
@@ -877,7 +881,12 @@ impl Line {
         let left = SIDE + HEADS;
         let wide = (w - left - SIDE).max(40.0);
         let high = (h - MINI - MINI_UNDER - MINI_OVER).max(RULER);
-        self.sight.room(wide.into(), self.end() as f64);
+        // While there is nothing yet, there are some seconds to put things on.
+        let end = match self.end() {
+            0 => (self.video.rate.per_second() * span::EMPTY).round(),
+            end => end as f64,
+        };
+        self.sight.room(wide.into(), end);
         self.high = high;
         self.lay_rows();
         if self.moves() {
@@ -949,7 +958,7 @@ impl Line {
                         .text_size(px(13.))
                         .text_color(theme.text_faint)
                         .opacity(self.falls.last().map_or(1.0, |f| dust::after(f.since)))
-                        .child("Drop a clip here, or ask for a first cut"),
+                        .child("Drop a clip here"),
                 )
             })
             .children(self.menu(&theme, window, cx))

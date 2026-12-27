@@ -6,8 +6,12 @@
 //! Nothing here waits for the disk. A change is there at once and is written
 //! a moment later; if the app is stopped before that, the history brings it
 //! back.
+//!
+//! Its own file and those of its films are watched. What somebody else writes
+//! is there a moment later, as a step like any other.
 
 pub mod footage;
+mod lost;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -17,7 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bhippi_film::work::{Job, State};
 use bhippi_video::doc::{Facts, Origin};
 use bhippi_video::file::LookInto;
-use bhippi_video::json::Wrong;
+use bhippi_video::json::{Wrong, quote};
 use bhippi_video::store::{Look, Seen, Unread};
 use bhippi_video::{
     Clip, CommandError, Done, History, Id, Moved, StepId, Store, Video, Who, World,
@@ -27,12 +31,19 @@ use gpui::{
 };
 
 use crate::copies;
-use footage::Footage;
+use crate::line::hold::name;
+use footage::{Footage, Stamp};
+use lost::Lost;
 
 /// After so long without another change it is written.
 const RESTS: Duration = Duration::from_millis(350);
 /// So often it looks whether somebody else has written the file.
 const LOOKS: Duration = Duration::from_millis(1_200);
+/// So many films are looked at each time; with more of them they take turns.
+const FILMS: usize = 100;
+/// What the video says of the length of a file may be wrong by so many
+/// seconds: not every program measures the same.
+const SLACK: f64 = 0.25;
 
 pub enum CutEvent {
     /// It is open, or cannot be opened.
@@ -258,14 +269,19 @@ impl Cut {
             }
         });
         let looks = cx.spawn(async move |this, cx| {
-            loop {
+            for turn in 0.. {
                 cx.background_executor().timer(LOOKS).await;
-                let Ok(peek) = this.read_with(cx, |this, _| this.store().map(Store::peek)) else {
-                    return;
-                };
-                let Some(peek) = peek else { continue };
-                let seen = cx.background_spawn(async move { peek.run() }).await;
-                if this.update(cx, |this, cx| this.outside(seen, cx)).is_err() {
+                let look = |this: &Self, _: &App| Some((this.store()?.peek(), this.films(turn)));
+                let Ok(look) = this.read_with(cx, look) else { return };
+                let Some((peek, films)) = look else { continue };
+                let stamp = |(id, path): (Id, PathBuf)| (id, footage::stamp(&path), path);
+                let seen = async move { (peek.run(), films.into_iter().map(stamp).collect()) };
+                let (seen, films) = cx.background_spawn(seen).await;
+                let told = this.update(cx, |this, cx| {
+                    this.outside(seen, cx);
+                    this.watched(films, cx);
+                });
+                if told.is_err() {
                     return;
                 }
             }
@@ -306,6 +322,14 @@ impl Cut {
 
     pub fn copies(&self) -> &Path {
         &self.copies
+    }
+
+    /// The folder of its project. The copies lie in there; a video that
+    /// belongs to none has only its own.
+    pub fn root(&self) -> &Path {
+        let inside = self.copies.ends_with(".bhippi/cache/video");
+        let project = inside.then(|| self.copies.ancestors().nth(3)).flatten();
+        project.unwrap_or(&self.base)
     }
 
     pub fn is_open(&self) -> bool {
@@ -358,6 +382,11 @@ impl Cut {
         self.gone.then_some(FileTrouble::Gone)
     }
 
+    /// Its text has a mistake, and nobody knows a version without one.
+    pub fn is_blank(&self) -> bool {
+        self.store().is_some_and(Store::is_blank)
+    }
+
     /// The text in its file, when that is of no use.
     pub fn unread(&self) -> Option<&Unread> {
         self.store()?.unread()
@@ -381,6 +410,21 @@ impl Cut {
 
     pub fn footage(&self, source: &str) -> Option<&Footage> {
         self.footage.get(source)
+    }
+
+    /// The sources whose files are not there, and those whose files cannot be
+    /// used, as far as any clip shows them.
+    pub fn lost(&self) -> [Vec<Id>; 2] {
+        let mut out: [Vec<Id>; 2] = Default::default();
+        for s in &self.video().sources {
+            let Some(f) = self.footage.get(&s.id).filter(|f| f.used) else { continue };
+            if f.missing {
+                out[0].push(s.id.clone());
+            } else if f.why().is_some() {
+                out[1].push(s.id.clone());
+            }
+        }
+        out
     }
 
     /// How far its copies are together, and of how many films. None: nothing
@@ -479,6 +523,11 @@ impl Cut {
         cx: &mut Context<Self>,
     ) -> Result<Option<Moved>, CommandError> {
         let you = Who::you();
+        if let Some(store) = self.store_mut().filter(|s| s.is_blank()) {
+            let moved = store.begin(video, now());
+            self.changed(&you, moved.clips.clone(), Vec::new(), cx);
+            return Ok(Some(moved));
+        }
         self.moves(&you, cx, |h| h.typed(&you, base, video, Some("text"), now()))
     }
 
@@ -599,7 +648,8 @@ impl Cut {
         let mut new: Vec<PathBuf> = Vec::new();
         for path in paths {
             let path = footage::there(&self.base, &path.to_string_lossy());
-            if !self.files.contains_key(&key(&path)) && !new.contains(&path) {
+            // The others may have changed since.
+            if !self.watches(&path) && !new.contains(&path) {
                 new.push(path);
             }
         }
@@ -621,11 +671,67 @@ impl Cut {
                         };
                         let _ = this.update(cx, put);
                     }
-                    Err(why) => bad.push((path, why)),
+                    Err(why) => {
+                        let drop = |this: &mut Self, _: &mut Context<Self>| {
+                            this.files.remove(&key(&path));
+                        };
+                        let _ = this.update(cx, drop);
+                        bad.push((path, why));
+                    }
                 }
             }
             bad
         })
+    }
+
+    /// It is a file of the video, so what is known of it is always right.
+    pub fn watches(&self, path: &Path) -> bool {
+        let path = key(&footage::there(&self.base, &path.to_string_lossy()));
+        self.footage.values().any(|f| !f.missing && f.why().is_none() && key(&f.path) == path)
+    }
+
+    /// Looks for the files that are missing in this folder, and uses those it
+    /// finds from now on, as one step. Says whose they were.
+    pub fn find_lost(&mut self, folder: PathBuf, cx: &mut Context<Self>) -> Task<Vec<Id>> {
+        let video = self.video().clone();
+        let [gone, _] = self.lost();
+        let lost = gone.into_iter().filter_map(|id| {
+            let (was, facts) = (self.footage.get(&id)?.path.clone(), video.source(&id)?.facts);
+            Some(Lost { id, was, facts })
+        });
+        let looks = lost::search(folder, self.copies.clone(), lost.collect());
+        let looks = cx.background_spawn(looks);
+        cx.spawn(async move |this, cx| {
+            let found = looks.await;
+            let used = this.update(cx, |this, cx| {
+                for (_, path, facts) in &found {
+                    this.files.insert(key(path), *facts);
+                }
+                let all: Vec<_> = found.into_iter().map(|(id, path, _)| (id, path)).collect();
+                if this.relink(&all, cx).is_ok() {
+                    return all.into_iter().map(|(id, _)| id).collect();
+                }
+                // One of them does not fit: the others do.
+                let one = |a: &(Id, PathBuf)| this.relink(std::slice::from_ref(a), cx).is_ok();
+                all.into_iter().filter(one).map(|(id, _)| id).collect()
+            });
+            used.unwrap_or_default()
+        })
+    }
+
+    /// These sources come from these files from now on, which somebody has
+    /// looked into.
+    pub fn relink(
+        &mut self,
+        all: &[(Id, PathBuf)],
+        cx: &mut Context<Self>,
+    ) -> Result<(), CommandError> {
+        if all.is_empty() {
+            return Ok(());
+        }
+        let one = |(id, path): &(Id, PathBuf)| relink(id, &footage::written(&self.base, path));
+        let text: String = all.iter().map(one).collect();
+        self.run(&Who::you(), &Hands::default(), &text, None, cx).map(|_| ())
     }
 
     /// Cares for the copies of all its films: those that are new, and those
@@ -669,21 +775,86 @@ impl Cut {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(f) = this.footage.get_mut(&id).filter(|f| f.path == path) else { return };
-                f.missing = found.missing;
-                f.reel = found.reel;
-                if found.need.is_some() {
-                    f.need = found.need;
-                }
-                // What was heard since is newer.
-                if let Some(state) = found.state.filter(|_| f.copying.is_none()) {
-                    let kind = if whole { work_kind::COPY } else { work_kind::LOOK };
-                    f.hear(kind, &state);
+                let facts = match &found.state {
+                    Some(State::Done(facts)) => Some(footage::known(facts)),
+                    _ => None,
+                };
+                f.found(found);
+                if let Some(facts) = facts {
+                    this.correct(&id, facts, SLACK, cx);
                 }
                 cx.emit(CutEvent::Footage(id));
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The files to be looked at this time.
+    fn films(&self, turn: usize) -> Vec<(Id, PathBuf)> {
+        let turns = self.footage.len().div_ceil(FILMS).max(1);
+        let now = self.footage.iter().skip(turn % turns).step_by(turns);
+        now.map(|(id, f)| (id.clone(), f.path.clone())).collect()
+    }
+
+    /// How they are right now.
+    fn watched(&mut self, films: Vec<(Id, Stamp, PathBuf)>, cx: &mut Context<Self>) {
+        for (id, now, path) in films {
+            let film = self.footage.get_mut(&id).filter(|f| f.path == path);
+            if film.is_some_and(|f| f.sees(now)) {
+                self.renew(id, path, cx);
+            }
+        }
+    }
+
+    /// It could not be used before; perhaps it can be now.
+    pub fn look_again(&mut self, id: &Id, cx: &mut Context<Self>) {
+        if let Some(path) = self.footage.get(id).map(|f| f.path.clone()) {
+            self.renew(id.clone(), path, cx);
+        }
+    }
+
+    /// This file is another one now, was taken away, or has come back.
+    fn renew(&mut self, id: Id, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(f) = self.footage.get_mut(&id) else { return };
+        f.renew();
+        if f.missing {
+            cx.emit(CutEvent::Footage(id));
+            cx.notify();
+            return;
+        }
+        copies::forget(&path, &self.copies);
+        let look = cx.background_spawn(footage::facts(path.clone(), self.copies.clone()));
+        cx.spawn(async move |this, cx| {
+            let facts = look.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(facts) = facts {
+                    let frame = 1.0 / this.video().rate.per_second();
+                    this.correct(&id, facts, frame, cx);
+                }
+                this.find(id, path, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// What is in a file. When the video says something else of it, that is
+    /// put right, as a step one can see in the history.
+    fn correct(&mut self, id: &Id, facts: Facts, slack: f64, cx: &mut Context<Self>) {
+        let Some(f) = self.footage.get_mut(id) else { return };
+        f.unfit = None;
+        self.files.insert(key(&f.path), facts);
+        let Some(source) = self.video().source(id) else { return };
+        let Origin::File(file) = &source.origin else { return };
+        if !footage::differs(&source.facts, &facts, slack) {
+            return;
+        }
+        let text = relink(id, file);
+        if let Err(why) = self.run(&Who::text(), &Hands::default(), &text, None, cx)
+            && let Some(f) = self.footage.get_mut(id)
+        {
+            f.unfit = Some(why.message.as_str().into());
+        }
     }
 
     /// Something is further. It may be one of ours.
@@ -697,6 +868,9 @@ impl Cut {
             told.push((id.clone(), more));
         }
         for (id, more) in told {
+            if let State::Done(facts) = state {
+                self.correct(&id, footage::known(facts), SLACK, cx);
+            }
             if more {
                 self.read(id.clone(), cx);
             }
@@ -724,11 +898,12 @@ impl Cut {
     }
 }
 
-/// Short names for what is made of a film.
-mod work_kind {
-    use bhippi_film::work::Kind;
-    pub const LOOK: Kind = Kind::Look;
-    pub const COPY: Kind = Kind::Copy;
+/// The command that says from which file a source comes.
+fn relink(id: &Id, file: &str) -> String {
+    let mut text = format!("source_relink {} file=", name(id));
+    quote(&mut text, file);
+    text.push('\n');
+    text
 }
 
 #[cfg(test)]

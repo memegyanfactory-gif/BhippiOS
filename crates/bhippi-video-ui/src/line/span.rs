@@ -10,6 +10,8 @@ pub const WIDEST: f64 = 28.0;
 const PACE: f64 = 19.0;
 /// A video that is shorter does not fill the width.
 const SHORTEST: f64 = 60.0;
+/// So many seconds are seen while there is nothing yet.
+pub const EMPTY: f64 = 20.0;
 
 /// The picture at the left edge, and how many pictures one point stands for.
 #[derive(Debug, Clone, Copy, PartialEq)]

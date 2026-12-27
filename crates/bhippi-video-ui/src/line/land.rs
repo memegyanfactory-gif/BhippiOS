@@ -101,9 +101,10 @@ impl Line {
         .detach();
     }
 
+    /// What is known of these files is right. Of others it may be old.
     fn know(&self, all: &[PathBuf], cx: &App) -> bool {
         let cut = self.cut.read(cx);
-        all.iter().all(|p| cut.facts(p).is_some())
+        all.iter().all(|p| cut.watches(p))
     }
 
     /// Does it, chooses what is new and shows where it is.

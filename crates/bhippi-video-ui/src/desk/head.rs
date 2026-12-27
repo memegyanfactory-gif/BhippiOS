@@ -7,6 +7,7 @@ use bhippi_ui::theme::{
     ICON, ICON_SM, RADIUS_SM, SPACE_MD, SPACE_SM, TEXT_HEADING, TEXT_META, Theme,
 };
 use bhippi_video::Who;
+use bhippi_video::store::stem;
 use gpui::{
     AnyElement, App, Context, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px,
 };
@@ -17,7 +18,8 @@ use crate::parts::{dim, pill, tip, tool};
 
 impl Desk {
     pub fn name(&self, cx: &App) -> SharedString {
-        self.cut.read(cx).video().name.clone().into()
+        let cut = self.cut.read(cx);
+        if cut.is_open() { cut.video().name.clone() } else { stem(cut.path()) }.into()
     }
 
     /// The row for the header, from the name to the last button.
@@ -69,15 +71,18 @@ impl Desk {
                 .tooltip(tooltip(tip("Settings", "Enter")))
                 .on_click(cx.listener(|this, _, _, cx| this.switch_settings(cx))),
         );
-        div()
+        let row = div()
             .size_full()
             .min_w_0()
             .flex()
             .items_center()
             .gap(px(SPACE_MD))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shut = None))
-            .child(name)
-            .child(self.how_it_is(theme, cx))
+            .child(name);
+        if self.cut.read(cx).shut().is_some() {
+            return row.into_any_element();
+        }
+        row.child(self.how_it_is(theme, cx))
             .child(div().flex_1())
             .child(steps)
             .child(sides)
@@ -85,7 +90,12 @@ impl Desk {
     }
 
     /// Does what helps with its file.
-    fn help_file(&mut self, trouble: &FileTrouble, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn help_file(
+        &mut self,
+        trouble: &FileTrouble,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match trouble {
             FileTrouble::Mistake(_) => {
                 self.show_text(true, window, cx);
@@ -120,6 +130,18 @@ impl Desk {
                 .hover(move |s| s.bg(hover))
                 .tooltip(tooltip(long))
                 .on_click(cx.listener(move |this, _, w, cx| this.help_file(&trouble, w, cx)))
+                .into_any_element();
+        }
+        if let Some(films) = self.films_say(cx) {
+            let hover = theme.bg_hover;
+            return said(Some((Icon::AlertTriangle, theme.warn)), films.short, theme.warn)
+                .id("video-films-trouble")
+                .h(px(26.))
+                .px(px(SPACE_SM))
+                .rounded(px(RADIUS_SM))
+                .when(!self.seeks, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+                .tooltip(tooltip(films.long))
+                .on_click(cx.listener(|this, _, _, cx| this.find_files(None, cx)))
                 .into_any_element();
         }
         if let Some((part, films)) = cut.copying() {

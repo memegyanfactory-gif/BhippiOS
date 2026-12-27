@@ -316,6 +316,7 @@ impl Desk {
                 self.go_to(*at, false, cx);
                 self.play(true, cx);
             }
+            SettingsEvent::Find(id) => self.find_files(Some(id.clone()), cx),
             SettingsEvent::Say(text) => self.say(text.clone(), cx),
             SettingsEvent::Keys => self.keys = true,
         }

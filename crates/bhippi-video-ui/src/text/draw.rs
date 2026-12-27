@@ -57,7 +57,9 @@ impl Text {
                 _ => format!("Line {line}: {}", wrong.message),
             };
             let what = plain(&what);
-            let what = format!("{}. The video stays as it was.", what.trim_end_matches('.'));
+            let blank = self.cut.read(cx).is_blank();
+            let stays = if blank { "" } else { " The video stays as it was." };
+            let what = format!("{}.{stays}", what.trim_end_matches('.'));
             let to = div()
                 .id("video-text-wrong")
                 .flex_1()
@@ -74,14 +76,16 @@ impl Text {
                         .on_click(cx.listener(move |this, _, w, cx| this.go_to_line(line, w, cx)))
                 })
                 .tooltip(tooltip(what));
-            let back = tool("video-text-forget", Icon::Undo, false, theme)
-                .flex_none()
-                .tooltip(tooltip("Back to the last good text"))
-                .on_click(cx.listener(|this, _, _, cx| this.forget(cx)));
+            let back = (!blank).then(|| {
+                tool("video-text-forget", Icon::Undo, false, theme)
+                    .flex_none()
+                    .tooltip(tooltip("Back to the last good text"))
+                    .on_click(cx.listener(|this, _, _, cx| this.forget(cx)))
+            });
             return row
                 .when(wide >= 720., |d| d.child(file.flex_none().max_w(px(260.))))
                 .child(to)
-                .child(back)
+                .children(back)
                 .into_any_element();
         }
         let more = match &self.hint {

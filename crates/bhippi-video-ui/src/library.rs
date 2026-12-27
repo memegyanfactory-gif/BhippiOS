@@ -213,13 +213,7 @@ impl Library {
         .detach();
         let (copies, root, video) = {
             let c = cut.read(cx);
-            let copies = c.copies().to_path_buf();
-            // The copies lie in the project; without one the video's own
-            // folder is all there is.
-            let project =
-                copies.ends_with(".bhippi/cache/video").then(|| copies.ancestors().nth(3));
-            let root = project.flatten().unwrap_or(c.base()).to_path_buf();
-            (copies, root, c.video().clone())
+            (c.copies().to_path_buf(), c.root().to_path_buf(), c.video().clone())
         };
         let this = Self {
             cut,

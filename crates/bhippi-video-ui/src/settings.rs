@@ -54,6 +54,8 @@ pub enum SettingsEvent {
     Shape([u32; 2]),
     /// It plays from here on, so that one sees how something moves.
     Play(i64),
+    /// The file of this source is not there, or of no use: help with it.
+    Find(Id),
     Say(SharedString),
     /// The keys go back to the pane.
     Keys,
@@ -275,7 +277,10 @@ impl Settings {
                     cx.notify();
                 }
             }
-            CutEvent::Footage(_) if self.open => self.settle(cx),
+            CutEvent::Footage(_) if self.open => {
+                self.settle(cx);
+                cx.notify();
+            }
             _ => {}
         }
     }

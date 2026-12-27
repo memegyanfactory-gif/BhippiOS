@@ -26,9 +26,6 @@ pub fn timeline(line: &Entity<Line>) -> impl IntoElement {
 fn paint(view: &Entity<Line>, window: &mut Window, cx: &mut App) {
     let shades = Shades::new(&active_theme(window, cx));
     let line = view.read(cx);
-    if line.end() == 0 {
-        return;
-    }
     let (at, mini) = (line.at, line.mini);
     let needle = line.fine;
     let span = line.sight.now;
