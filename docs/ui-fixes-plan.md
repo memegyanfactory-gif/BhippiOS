@@ -700,3 +700,27 @@ Found in the owner's own chat log of 2026-12-26 (v0.1.43):
 - [x] **U38.6** "/qp" was underlined as a spelling mistake. Commands, paths, mentions and file names are no prose: never marked, never corrected. (Test `commands_paths_and_file_names_are_no_prose`; typed by hand in the app: no line under `/qp 6`.)
 - [x] **U38.7** "Kind: ui Benchmark:" ran into one line in every first quality pass. The agent is asked for a heading of its own (`**Benchmark**`), which the engine already reads. (Quality pass by hand with the demo agent: the benchmark stands under its own heading.)
 - [x] **U38.8** Looked at in pictures: narrow and wide, dark and light; lint, tests, smoke. (Numbers in U37.6.)
+
+## U39 The menu beside New chat (owner, 2026-12-27: "u can just add logo here instead of text", "more easy and more compact")
+
+In the owner's picture the menu took five lines, and its names were cut off ("Cl…", "OpenC…") by version texts nobody needs there.
+
+- [x] **U39.1** One strip of logos instead of the list, the chosen one raised. The name and the version's number are in the tooltip. One click picks and closes. (Pictures of the strip, dark and light; tests `the_logos_share_their_rows_evenly`, `a_logos_tooltip_says_the_name_and_only_the_number_of_the_version`.)
+- [x] **U39.2** An agent that is not installed is dimmed and opens its page in Settings. (Picture of the demo screen `agent-strip` with two of them missing: grey and dimmed. The click on one was read in the code, not tried by hand.)
+- [ ] **U39.3** Looked at in pictures (dark and light); lint, tests, smoke.
+- [x] **U39.4** Logos drawn right wherever the app shows one (found while looking at the strip). They were scaled down from a bigger picture, so small ones came out grainy, and the Antigravity logo had red and blue swapped: orange where it is blue. Now one place draws them (`Logo::on_tile`), for the size they are shown at, all with one tile shape. (Tests `a_logo_is_drawn_for_the_size_it_is_shown_at`, `marks_sit_in_the_middle_of_their_tile`; pictures of the strip, Usage, and Settings › Providers.)
+
+## U44 The card of a project without chats (owner, 2026-12-27: "The icon that is it is very bad. Improve it, make it minimalistic, but it should be nice")
+
+It had a glossy teal 3D speech bubble, a sentence that wrapped ("Start a chat to put an agent to work here.") and a grey button.
+
+- [x] **U44.1** A small speech bubble drawn in squares, like the projects' own pictures: one quiet line and one green spot. Under it three words and the main button, nothing else. (Test `every_picture_is_whole_and_has_one_green_spot`; pictures dark and light.)
+- [x] **U44.2** The same family where a whole pane is empty: four tiles (Mission Control), a folder (Editor). The three small 3D pictures they had are gone from the app. (Tests `the_pictures_fit_their_places`, `panes_pick_the_right_empty_state`; pictures of both panes.)
+- [ ] **U44.3** Looked at in pictures (dark and light); lint, tests, smoke.
+
+## U45 Tooltips beside what they explain (found with QP28, 2026-12-27)
+
+A tooltip came at the pointer, so on a small button it lay over the button itself and over its neighbour.
+
+- [x] **U45.1** For anything up to 48 px high it stands 5 px under it, or above where there is no room, in its middle; in a long row it stays at the pointer. Four pixels from the window's edge. (`beside` in our GPUI's `window.rs`, tried by itself; pictures of QP, the model picker, the logo strip and the buttons at the top.)
+- [ ] **U45.2** Lint, tests, smoke.

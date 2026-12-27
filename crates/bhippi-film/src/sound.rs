@@ -1,0 +1,315 @@
+//! The sound of a film or a sound file, from its first moment on, as 48 kHz
+//! stereo in floats. That is what everything after it works with.
+//!
+//! Films go through Windows, sound files through `symphonia`, the rest
+//! through FFmpeg. Each says when its samples are heard; [`Line`] puts them
+//! there: what begins later gets silence in front, what an encoder put
+//! before the beginning is left out, holes stay holes.
+
+#[cfg(windows)]
+mod mf;
+mod pipe;
+mod resample;
+mod tones;
+
+use std::path::Path;
+
+use bhippi_geom::CommandError;
+
+use crate::reader::{name_of, trouble};
+use crate::table;
+use crate::ticks;
+
+use resample::Resampler;
+
+/// Samples a second, everywhere.
+pub const RATE: u32 = 48_000;
+
+/// Left and right.
+pub type Stereo = [f32; 2];
+
+/// Samples that belong together, as a decoder gives them.
+struct Packet {
+    /// When the first one is heard, in [`ticks`] from the start of the film.
+    /// None: right after the one before.
+    at: Option<i64>,
+    /// Samples a second.
+    rate: u32,
+    channels: usize,
+}
+
+trait Packets: Send {
+    /// The next ones, one channel beside the other in `out`. None at the end.
+    fn next(&mut self, out: &mut Vec<f32>) -> Option<Packet>;
+}
+
+/// Decodes all of it, a piece at a time, however long it is. `out` gets the
+/// samples and how many channels the source has, and says whether to go on.
+/// Gives back how many samples there were.
+pub fn decode(
+    path: &Path,
+    mut out: impl FnMut(&[Stereo], usize) -> bool,
+) -> Result<u64, CommandError> {
+    let mut from = open(path)?;
+    let mut line = Line::default();
+    let (mut raw, mut all, mut channels) = (Vec::new(), 0u64, 2);
+    while let Some(p) = from.next(&mut raw) {
+        channels = p.channels;
+        line.push(&raw, &p);
+        if !line.out.is_empty() {
+            all += line.out.len() as u64;
+            if !out(&line.out, channels) {
+                return Ok(all);
+            }
+            line.out.clear();
+        }
+    }
+    line.finish();
+    if all == 0 && line.out.is_empty() {
+        return Err(trouble(
+            "no_sound",
+            path,
+            format!("There is no sound in {}.", name_of(path)),
+            "",
+        ));
+    }
+    all += line.out.len() as u64;
+    out(&line.out, channels);
+    Ok(all)
+}
+
+fn open(path: &Path) -> Result<Box<dyn Packets>, CommandError> {
+    let end = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if matches!(end.as_str(), "wav" | "wave" | "ogg" | "oga" | "mp3" | "flac")
+        && let Ok(s) = tones::open(path)
+    {
+        return Ok(s);
+    }
+    #[cfg(windows)]
+    {
+        let table = table::read(path).ok().flatten();
+        if table.as_ref().is_some_and(|t| t.sound.is_none()) {
+            return Err(trouble("no_sound", path, "There is no sound in it.", ""));
+        }
+        if let Ok(s) = mf::open(path, table.as_ref()) {
+            return Ok(s);
+        }
+    }
+    pipe::open(path).map(|p| Box::new(p) as Box<dyn Packets>)
+}
+
+/// Puts packets in their places, one after the other.
+#[derive(Default)]
+struct Line {
+    /// Samples of the source so far, counted from the start of the film.
+    at: i64,
+    rate: u32,
+    change: Option<Resampler>,
+    out: Vec<Stereo>,
+    /// The present packet as stereo.
+    pair: Vec<Stereo>,
+}
+
+impl Line {
+    fn push(&mut self, raw: &[f32], p: &Packet) {
+        if p.rate == 0 || p.channels == 0 {
+            return;
+        }
+        if self.rate != p.rate {
+            // Another rate in the middle: rare, and only the count changes.
+            self.finish();
+            self.at =
+                (i128::from(self.at) * i128::from(p.rate) / i128::from(self.rate.max(1))) as i64;
+            self.rate = p.rate;
+            self.change = (p.rate != RATE).then(|| Resampler::new(p.rate, RATE));
+        }
+        self.pair.clear();
+        stereo(raw, p.channels, &mut self.pair);
+        let mut skip = 0;
+        if let Some(at) = p.at {
+            let gap = ticks::to(at + ticks::SECOND / i64::from(p.rate) / 2, p.rate) - self.at;
+            // Times are rounded; only a real hole counts, or the beginning.
+            let small = if self.at == 0 { 0 } else { i64::from(p.rate) / 50 };
+            if gap > small {
+                // At most an hour: a wrong time must not fill the disk.
+                let gap = gap.min(3_600 * i64::from(p.rate)) as usize;
+                let quiet = vec![[0.0; 2]; gap.min(p.rate as usize)];
+                let mut left = gap;
+                while left > 0 {
+                    let n = left.min(quiet.len());
+                    self.give(&quiet[..n]);
+                    left -= n;
+                }
+            } else if gap < -small {
+                skip = (-gap) as usize;
+            }
+        }
+        let pair = std::mem::take(&mut self.pair);
+        if skip < pair.len() {
+            self.give(&pair[skip..]);
+        }
+        self.pair = pair;
+    }
+
+    fn give(&mut self, pair: &[Stereo]) {
+        self.at += pair.len() as i64;
+        match &mut self.change {
+            Some(r) => r.push(pair, &mut self.out),
+            None => self.out.extend_from_slice(pair),
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Some(r) = &mut self.change {
+            r.finish(&mut self.out);
+        }
+    }
+}
+
+/// Any number of channels as two. The middle and the sides go to both, a
+/// little quieter, as cinemas' own rules say; the bass channel is left out.
+fn stereo(raw: &[f32], channels: usize, out: &mut Vec<Stereo>) {
+    const PART: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    match channels {
+        1 => out.extend(raw.iter().map(|s| [*s; 2])),
+        2 => out.extend(raw.as_chunks::<2>().0),
+        3 => out.extend(
+            raw.as_chunks::<3>()
+                .0
+                .iter()
+                .map(|s| [s[0] + PART * s[2], s[1] + PART * s[2]].map(|v| v / (1.0 + PART))),
+        ),
+        4 => out.extend(
+            raw.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|s| [s[0] + PART * s[2], s[1] + PART * s[3]].map(|v| v / (1.0 + PART))),
+        ),
+        n => out.extend(raw.chunks_exact(n).map(|s| {
+            // Left, right, middle, bass, then sides in pairs.
+            let (mut l, mut r) = (s[0] + PART * s[2], s[1] + PART * s[2]);
+            let mut most = 1.0 + PART;
+            for p in s.get(4..).unwrap_or(&[]).as_chunks::<2>().0 {
+                l += PART * p[0];
+                r += PART * p[1];
+                most += PART;
+            }
+            [l / most, r / most]
+        })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn film(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/films").join(name)
+    }
+
+    fn all(path: &Path) -> Vec<Stereo> {
+        let mut out = Vec::new();
+        let n = decode(path, |s, _| {
+            out.extend_from_slice(s);
+            true
+        });
+        assert_eq!(n.unwrap(), out.len() as u64);
+        out
+    }
+
+    /// Where it becomes loud, after having been quiet.
+    fn begins(s: &[Stereo]) -> Vec<usize> {
+        let (mut quiet, mut at) = (RATE as usize, Vec::new());
+        for (i, s) in s.iter().enumerate() {
+            if s[0].abs() > 0.25 {
+                if quiet > 4_800 {
+                    at.push(i);
+                }
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+        }
+        at
+    }
+
+    /// A tone begins at every full second. Its first loud sample comes 2 or 3
+    /// samples later: it starts as a sine does.
+    #[test]
+    fn sound_is_where_it_belongs() {
+        for (name, want) in [
+            ("numbers.mp4", vec![0, 48_000]),
+            // All of it comes two pictures later. And it does not hide what the
+            // encoder put before the beginning, as the others do.
+            ("pieces.mp4", vec![679, 51_200]),
+            ("late.mp4", vec![0, 48_000]),
+            // Windows' Opus begins softly, for the first 6 ms of a file.
+            ("numbers.webm", vec![274, 48_000]),
+            ("opus.mp4", vec![274, 48_000]),
+            ("late.mkv", vec![0, 48_000]),
+            ("sound.m4a", vec![0, 48_000]),
+            ("tv.mov", vec![0, 48_000]),
+            // Cut at 0.7 s: the next full second is 0.3 s away.
+            ("cut.mp4", vec![14_400]),
+        ] {
+            let s = all(&film(name));
+            let got = begins(&s);
+            assert_eq!(got.len(), want.len(), "{name}: {got:?}");
+            for (g, w) in got.iter().zip(&want) {
+                // Codecs smear a beginning over a few samples.
+                assert!((*g as i64 - *w as i64).abs() <= 60, "{name}: {got:?}, wanted {want:?}");
+            }
+            let long = s.len() as f64 / f64::from(RATE);
+            let end = if name == "cut.mp4" { 1.3 } else { 2.03 };
+            assert!((long - end).abs() < 0.09, "{name}: {long} s");
+            // Both sides play the same, but for the noise a codec puts in.
+            let sum = |f: fn(&Stereo) -> f32| s.iter().map(|s| f(s).powi(2)).sum::<f32>();
+            let apart = (sum(|s| s[0] - s[1]) / sum(|s| s[0])).sqrt();
+            assert!(apart < 0.1, "{name}: the sides differ by {apart}");
+        }
+    }
+
+    #[test]
+    fn films_without_sound_say_so() {
+        for name in ["ten.mp4", "uneven.mp4"] {
+            assert_eq!(decode(&film(name), |_, _| true).unwrap_err().code, "no_sound", "{name}");
+        }
+    }
+
+    #[test]
+    fn holes_stay_holes() {
+        let mut line = Line::default();
+        let p = |ms: i64| Packet { at: Some(ticks::of(ms, 1000)), rate: RATE, channels: 1 };
+        // 10 ms at 20 ms, 10 ms right after, then a hole of 170 ms.
+        for ms in [20, 30, 210] {
+            line.push(&[0.5; 480], &p(ms));
+        }
+        let loud = |from: usize, to: usize| line.out[from..to].iter().all(|s| s[0] == 0.5);
+        let quiet = |from: usize, to: usize| line.out[from..to].iter().all(|s| s[0] == 0.0);
+        assert_eq!(line.out.len(), 220 * 48);
+        assert!(quiet(0, 960) && loud(960, 1920) && quiet(1920, 10_080) && loud(10_080, 10_560));
+        // A time that is off by a hair is only rounded.
+        let mut line = Line::default();
+        for ms in [0, 11, 19] {
+            line.push(&[0.5; 480], &p(ms));
+        }
+        assert_eq!(line.out.len(), 1440);
+        // What comes before the beginning is left out.
+        let mut line = Line::default();
+        line.push(&[0.25; 480], &p(-20));
+        line.push(&[0.5; 480], &p(-5));
+        assert_eq!((line.out.len(), line.out[0]), (240, [0.5; 2]));
+    }
+
+    #[test]
+    fn many_channels_become_two() {
+        let mut out = Vec::new();
+        stereo(&[1.0, 0.0, 0.0, 9.0, 0.0, 0.0], 6, &mut out);
+        stereo(&[0.0, 0.0, 1.0, 9.0, 0.0, 0.0], 6, &mut out);
+        stereo(&[1.0, 1.0, 1.0, 0.0, 1.0, 1.0], 6, &mut out);
+        assert!(out[0][0] > 0.4 && out[0][1] == 0.0);
+        assert!((out[1][0] - out[1][1]).abs() < 1e-6 && out[1][0] > 0.28);
+        assert!((out[2][0] - 1.0).abs() < 1e-6, "never louder than it can be: {out:?}");
+        assert!(out.iter().flatten().all(|v| *v <= 1.0), "no bass: {out:?}");
+    }
+}

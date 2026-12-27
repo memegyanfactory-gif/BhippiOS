@@ -1,0 +1,28 @@
+[package]
+name = "bhippi-film"
+description = "Films for the Video section (video plan §4): reading files, small editing copies, sound, putting pictures together, exporting. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-geom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Sound files; films go through the system. MPL-2.0, unmodified.
+symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "wav", "mp3", "flac", "pcm"] }
+# Pictures of editing copies: brightness and colours as they are (0.5.17).
+zune-core = "0.5"
+zune-jpeg = "0.5.17"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+
+[target.'cfg(windows)'.dependencies]
+# Reading and writing films through the system (plan D6).
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }

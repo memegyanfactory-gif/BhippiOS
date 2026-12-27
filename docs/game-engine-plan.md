@@ -1407,6 +1407,8 @@ USE = use as is. BRIDGE = use now behind our interface, replace later. WRITE = o
 | Tiled texture cache and format | **WRITE** | ours, on `exr` and `image` decoders |
 | EXR output | USE | `exr` (already listed in §9.3) |
 | Render thread pool | **WRITE** small pool sized by the governor, or USE `rayon` (MIT/Apache) | decided in RT1.13 |
+| Films (Video section, `bhippi-film`) | USE the system | `windows` 0.62 Media Foundation (MIT/Apache); FFmpeg only as a program the user has; `docs/video-plan.md` §21 |
+| Pictures of editing copies | USE to read, **WRITE** to write | `zune-jpeg` 0.5.17+ with `zune-core` (MIT/Apache/Zlib), in the tree through `image` |
 
 ---
 

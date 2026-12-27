@@ -27,6 +27,8 @@ members = [
     "crates/bhippi-texture",
     "crates/bhippi-character",
     "crates/bhippi-draw",
+    "crates/bhippi-video",
+    "crates/bhippi-film",
     "crates/bhippi-graph",
     "crates/bhippi-engine",
     "crates/bhippi-governor",
@@ -66,6 +68,8 @@ bhippi-formats = { path = "crates/bhippi-formats" }
 bhippi-geom = { path = "crates/bhippi-geom" }
 bhippi-character = { path = "crates/bhippi-character" }
 bhippi-draw = { path = "crates/bhippi-draw" }
+bhippi-video = { path = "crates/bhippi-video" }
+bhippi-film = { path = "crates/bhippi-film" }
 bhippi-graph = { path = "crates/bhippi-graph" }
 bhippi-engine = { path = "crates/bhippi-engine" }
 bhippi-governor = { path = "crates/bhippi-governor" }
@@ -102,6 +106,11 @@ opt-level = 2
 # Paints skin and grows hair: the same reason.
 [profile.dev.package.bhippi-character]
 opt-level = 2
+
+# Goes over every point of every picture of a film, and over its sound.
+[profile.dev.package.bhippi-film]
+opt-level = 2
+overflow-checks = false
 
 [profile.release]
 lto = "thin"

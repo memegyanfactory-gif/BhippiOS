@@ -938,6 +938,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-film"
+version = "0.1.44"
+dependencies = [
+ "bhippi-geom",
+ "image",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "windows 0.62.2",
+ "zune-core 0.5.6",
+ "zune-jpeg 0.5.19",
+]
+
+[[package]]
 name = "bhippi-formats"
 version = "0.1.44"
 dependencies = [
@@ -1240,6 +1254,13 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "windows-registry 0.5.3",
+]
+
+[[package]]
+name = "bhippi-video"
+version = "0.1.44"
+dependencies = [
+ "bhippi-geom",
 ]
 
 [[package]]
@@ -4513,8 +4534,8 @@ dependencies = [
  "rayon",
  "rgb",
  "tiff",
- "zune-core 0.5.3",
- "zune-jpeg 0.5.15",
+ "zune-core 0.5.6",
+ "zune-jpeg 0.5.19",
 ]
 
 [[package]]
@@ -9423,7 +9444,7 @@ dependencies = [
  "half",
  "quick-error 2.0.1",
  "weezl",
- "zune-jpeg 0.5.15",
+ "zune-jpeg 0.5.19",
 ]
 
 [[package]]
@@ -12237,9 +12258,9 @@ checksum = "3f423a2c17029964870cfaabb1f13dfab7d092a62a29a89264f4d36990ca414a"
 
 [[package]]
 name = "zune-core"
-version = "0.5.3"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
 
 [[package]]
 name = "zune-heic"
@@ -12247,7 +12268,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39779e890ffa3ff185045eee0ebcfbd0438f06ba4356340b88c90a957b7a7e69"
 dependencies = [
- "zune-core 0.5.3",
+ "zune-core 0.5.6",
  "zune-inflate",
  "zune-isobmff",
 ]
@@ -12267,7 +12288,7 @@ version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e66e17f976deba786f15863bc7431554bf6239f2166d43123df0e063a2500f2"
 dependencies = [
- "zune-core 0.5.3",
+ "zune-core 0.5.6",
 ]
 
 [[package]]
@@ -12281,11 +12302,11 @@ dependencies = [
 
 [[package]]
 name = "zune-jpeg"
-version = "0.5.15"
+version = "0.5.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
- "zune-core 0.5.3",
+ "zune-core 0.5.6",
 ]
 
 [[package]]

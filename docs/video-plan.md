@@ -1,9 +1,9 @@
 # Video section — plan
 
-**Status: plan and clickable mockup only. Nothing in this file is built in the app yet.**
+**Status: the plan, a clickable mockup, and two crates: `bhippi-video` (the file, the commands, the history: finished) and `bhippi-film` (films, their sound, editing copies: being built). Nothing of it is in the app yet.**
 Written 2026-12-26. Mockup: [`docs/video/index.html`](video/index.html) (open it in a browser; in Edge or Chrome it also writes real MP4 files).
 Pictures of it: [`docs/video/img/`](video/img/).
-The owner looks at the mockup first. Building starts with VE0 after their yes.
+The owner looked at the mockup and gave the go-ahead on 2026-12-27 ("go move forward and do whatever you want"). Being built: see §18.
 The mockup really works: it plays, cuts, mixes sound, runs code effects on the graphics card and writes real MP4 and GIF
 files in Edge or Chrome. Only the AI in it is a script. What was measured in it is in §20 and says so.
 
@@ -235,30 +235,24 @@ project's drive, has a limit (20 GB, Settings › Video) and drops what was not 
 
 ```json
 {
-  "format": "bhippi.video/1",
-  "name": "Dusk Camp trailer",
-  "size": [1920, 1080], "fps": [30, 1], "background": "#000000",
+  "format": "bhippi.video/1", "name": "Dusk Camp trailer",
+  "size": [1920, 1080], "fps": 30,
   "sources": [
-    { "id": "src-lake", "file": "media/lake.mp4", "notes": "Dusk, slow push in. Sun left. 0:02 to 0:09 is best." },
-    { "id": "src-lantern", "scene": "../game/scenes/lantern.scene.json", "camera": "turntable", "quality": "draft" }
+    { "id": "lake", "file": "media/lake.mp4", "seconds": 9.2, "picture": [1920, 1080], "sound": true, "notes": "Dusk, slow push in. 0:02 to 0:09 is best." },
+    { "id": "lantern", "scene": "../game/scenes/lantern.scene.json", "camera": "turntable" }
   ],
-  "tracks": [
-    { "id": "subs",    "kind": "subtitles", "name": "Subtitles", "style": "kit:subs.clean" },
-    { "id": "titles",  "kind": "text",      "name": "Titles" },
-    { "id": "picture", "kind": "video",     "name": "Picture" },
-    { "id": "music",   "kind": "sound",     "name": "Music", "duck": { "under": "voice", "by": -9 } }
-  ],
+  "tracks": ["subtitles", "titles", "overlay", "picture", "voice", { "id": "music", "duck": -9 }, "effects"],
   "clips": [
-    { "id": "lake", "track": "picture", "source": "src-lake", "at": 0, "length": 135, "from": 60,
-      "motion": { "scale": { "keys": [[0, 1.0], [135, 1.08, "smooth"]] } },
-      "grade": { "warmth": 0.12, "look": "kit:look.ember" } },
-    { "id": "name", "track": "titles", "text": "DUSK CAMP", "at": 903, "length": 105, "style": "kit:title.rise",
-      "tied": { "to": "after", "clip": "voice-6", "by": 55 } }
+    { "id": "lake-1", "track": "picture", "source": "lake", "at": 0, "length": 135, "from": 60, "scale": [[0, 1], [135, 1.08, "smooth"]], "warmth": 0.12, "look": "ember" },
+    { "id": "name-9", "track": "titles", "text": "DUSK CAMP", "at": 903, "length": 105, "style": "rise", "size": 12, "tied": { "after": "voice-6", "by": 55 } }
   ],
-  "transitions": [ { "id": "t1", "between": ["lake", "canoe"], "kind": "dissolve", "length": 18 } ],
-  "markers": [ { "at": 300, "name": "Music opens up" } ]
+  "transitions": [ { "id": "t-4", "between": ["lake-1", "canoe-2"], "kind": "dissolve", "length": 18 } ],
+  "markers": [ { "id": "m-5", "at": 300, "name": "Music opens up" } ]
 }
 ```
+
+One thing is one line. **The words of the file are the words of the commands**: what a clip line calls `scale`, `warmth` or `look` is what `clip_set` sets. A number that
+moves is a list of keyframes: `[frame, value, ease]`, counted from the start of the clip. What is as usual is not written at all.
 
 **Written down only when they are there:**
 
@@ -266,17 +260,17 @@ project's drive, has a limit (20 GB, Settings › Video) and drops what was not 
 {
   "effects_in_code": { "rain": { "name": "Rain", "knobs": { "amount": 0.6 }, "code": "knob amount = 0.5; // 0 to 1\nvec3 effect(vec2 p) { … }" } },
   "clips": [
-    { "id": "rain-1", "track": "overlay 2", "layer": true, "at": 150, "length": 228, "own": ["rain"], "fade_in": 12 },
-    { "id": "plough", "track": "overlay",   "code": "kit/own/star-lines.html", "at": 540, "length": 100 },
-    { "id": "fireside", "track": "picture", "comp": "fireside", "at": 430, "length": 240 }
+    { "id": "rain-1", "track": "overlay 2", "layer": true, "at": 150, "length": 228, "effects": [{ "kind": "own:rain" }], "fade_in": 12 },
+    { "id": "plough", "track": "overlay", "code": "kit/own/star-lines.html", "at": 540, "length": 100 },
+    { "id": "fireside-3", "track": "picture", "comp": "fireside", "at": 430, "length": 240 }
   ],
-  "comps":  { "fireside": { "name": "Fireside", "tracks": [], "clips": [], "transitions": [] } },
-  "tracks_order": ["subtitles", "titles", "overlay 2", "overlay", "picture"],
-  "notes":  [ { "id": "n1", "clip": "camp", "at": 452, "by": "you", "say": "Brighter here", "marks": [ { "box": [0.565, 0.672, 0.056, 0.135] } ] } ]
+  "comps": [ { "id": "fireside", "name": "Fireside", "tracks": [], "clips": [], "transitions": [] } ],
+  "notes": [ { "id": "n1", "clip": "camp", "at": 452, "by": "you", "say": "Brighter here", "marks": [ { "box": [0.565, 0.672, 0.056, 0.135] } ] } ]
 }
 ```
 
-- Layers have names with a number and no upper end: `titles`, `titles 2`, `overlay 14`. The order is written only when it is not the usual one.
+- A layer is named by its kind and a number without an upper end: `titles`, `titles 2`, `overlay 14`. `tracks` lists them from top to bottom; one without settings is just its name.
+- A video file brings its own sound along, in the same clip. "Unlink sound" makes a sound clip of its own from it.
 - A comp holds the same things as a video, comps too. A comp can never contain itself; a command that would do it fails.
 - Clips keep their IDs when they go into a comp or come out, so history, notes and ties still fit.
 - A note belongs to its clip and moves with it. Places are parts of the picture (0 to 1), so they hold in every size.
@@ -285,8 +279,8 @@ project's drive, has a limit (20 GB, Settings › Video) and drops what was not 
 
 1. Clips on one track never overlap. A transition is its own thing between two clips.
 2. Times are whole frames, never below 0. A clip's part lies inside its source; stills and drawn sources are endless.
-3. IDs are never used twice, not even after a clip is deleted.
-4. Picture and its own sound stay together until the user unlinks them.
+3. IDs given by Bhippi are never used twice, not even after a clip is deleted. Who names a clip may use the name again once that clip is gone.
+4. Picture and its own sound stay together until they are unlinked.
 5. Fields this version does not know are kept when the file is saved.
 6. A tied clip still has its place written in `at`. When the thing it is tied to moves, it moves along in the same step.
 7. A new clip never covers an old one by surprise. Is the place taken, it gets a layer of its own, made by itself and gone again when empty.
@@ -361,6 +355,18 @@ Two things turned out to matter:
 - **No setting is ever ignored.** A setting that a command does not know is refused, nothing changes, and the answer names what was probably
   meant or what the command looks at. Before that, `transition_add at=0:04.5` quietly changed every cut.
 - **A cut can be named in three ways**: by its time (`at=0:04.5`), by the clips beside it (`between=[lake, canoe]`), or by the clip before it (`after=lake`).
+
+**As built in `bhippi-video` (2026-12-27).** 59 commands: all of video, sources, layers, clips, comps, speed, motion, effects, transitions, markers and notes, and the text part of
+subtitles, sound and cutting by words. The rest needs the files read first (VE3 on). Where it differs from the table:
+
+- **One word for one thing.** `clip_set` sets everything a clip has: place, colours, look, volume, fades, simple effects (`glow=0.4`). So there is no `motion_set`,
+  `grade_set`, `title_set`, `sound_set` or `effect_move`; `clip_link` does what `clip_group` would; `key_set speed=…` is the ramp. New are `gap_close` and `subtitle_add`.
+- **A list moves**: `scale=[1, 1.2]` from the start of the clip to its end, `scale=[[0, 1], [2s, 1.2, snap]]` with times of its own, in `clip_add`, `clip_set`, `layer_add` and `key_set`.
+- `was` is the value a clip has now: `volume=was*0.5`. `where=` knows `or` beside `and` and `not`: `where="source=camp or stars"`. Times take a little more behind any word: `end-1s`, `after:lake+12f`.
+- A tie is stronger than a cut: a clip that hangs on another one moves along, also when something is pushed in between. Ties in a ring are opened at the newest one.
+- Comps lie at most 12 deep in one another. Packing clips into a comp and taking it apart again changes neither what is seen nor how loud anything is.
+- A layer that steps back for the voice (`duck`) listens to every voice that is heard at that moment, in this comp, in those inside it and around it.
+- **What `video_read` says can be written back**: a clip is told in the words of the commands, `0:04 3s canoe source=canoe scale=[[0, 1], [2s, 1.3, snap]] (dissolve 0.6s from lake)`.
 
 ---
 
@@ -948,10 +954,10 @@ A quiet mode for the export (one piece at a time, below normal priority) starts 
 | Phase | What you get at the end | Size | Done |
 |---|---|---|---|
 | VE0 | Measurements: is every plan here fast enough? | S | 0 / 8 |
-| VE1 | **Look at videos** in Files, the wall of videos, smooth scrubbing | M | 0 / 10 |
-| VE2 | **Edit by hand**: the Video pane with preview, sound and timeline, any number of layers, comps | XL | 0 / 21 |
+| VE1 | **Look at videos** in Files, the wall of videos, smooth scrubbing | M | 1 / 10 |
+| VE2 | **Edit by hand**: the Video pane with preview, sound and timeline, any number of layers, comps | XL | 3 / 21 |
 | VE3 | **Export**, first version, and fast | M | 0 / 11 |
-| VE4 | **Agents edit**, fast, with pointers, several at once; notes; panels that open | XL | 0 / 23 |
+| VE4 | **Agents edit**, fast, with pointers, several at once; notes; panels that open | XL | 1 / 23 |
 | VE5 | Titles, subtitles, transitions, colour, effects, keyframes, cutting by words, things made in code | XL | 0 / 18 |
 | VE6 | The Kit and recipes | M | 0 / 7 |
 | VE7 | Sound: ducking, cleaning, loudness, beats | M | 0 / 6 |
@@ -973,7 +979,9 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 
 ### 18.2 VE1 — Look at videos
 
-- [ ] **VE1.1** `bhippi-film`: one reader interface with Media Foundation, FFmpeg as a program, and stills behind it; facts of a file; clear errors.
+- [x] **VE1.1** `bhippi-film`: one reader interface with Media Foundation, FFmpeg as a program, and stills behind it; facts of a file; clear errors.
+  (2026-12-27, `cargo test -p bhippi-film`, 41 passed, among them `every_picture_in_its_order`, `any_moment_gives_its_picture`, `a_film_that_was_cut`, `a_phone_held_upright_is_upright`,
+  `sound_is_where_it_belongs`, `what_is_wrong_is_said`. Every test film carries the number of each picture in its picture, and tones at known times.)
 - [ ] **VE1.2** The process `bhippi.exe --video` inside the load limit: start, stop, crash and restart, frames through `frames.rs`.
 - [ ] **VE1.3** Editing copies in the background: queue, progress, pause, limit, cleaning, never on C unless the project is.
 - [ ] **VE1.4** Thumbnails and waves as strips, from the copy, kept in the cache.
@@ -986,9 +994,14 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 
 ### 18.3 VE2 — Edit by hand
 
-- [ ] **VE2.1** `bhippi-video`: the file, its rules, load, save, versions of the format.
-- [ ] **VE2.2** The commands for video, sources, tracks, clips, markers, motion and sound basics, with errors and dry run.
-- [ ] **VE2.3** History, undo per person, crash recovery, changes from outside.
+- [x] **VE2.1** `bhippi-video`: the file, its rules, load, save, versions of the format.
+  (2026-12-27, `cargo test -p bhippi-video`, 109 passed: `the_plans_example_reads_and_writes_the_same`, `mistakes_name_their_line`, `small_things_are_put_right_and_said`,
+  `saved_and_opened_by_chance`. Every random part ran 200 times over with other numbers, in the release build: no fault left.)
+- [x] **VE2.2** The commands for video, sources, tracks, clips, markers, motion and sound basics, with errors and dry run.
+  (59 commands, `every_command_is_there_once_and_explained`, `all_or_nothing_and_said_where`, `it_says_what_it_did`, `ten_thousand_commands_by_chance`; how they differ from the first table: §6 "As built".)
+- [x] **VE2.3** History, undo per person, crash recovery, changes from outside.
+  (`everybody_takes_back_their_own_last_step`, `three_writers_by_chance`, `as_if_one_had_never_been_there`, `undoing_ten_thousand_commands`, `nothing_is_lost_when_it_is_stopped_in_between`,
+  `somebody_changes_the_file`, `a_mistake_in_the_text_changes_nothing`.)
 - [ ] **VE2.4** The compositor: layers, motion, opacity, crop; frame cache and the ready line.
 - [ ] **VE2.5** The mixer: clips, tracks, fades, mute, solo, level bars.
 - [ ] **VE2.6** The Video pane in the panel system: `PaneTab::Video`, top bar, pop-out, saved with the project.
@@ -1000,12 +1013,17 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 - [ ] **VE2.12** Keys (§14.9) and the list behind `?`.
 - [ ] **VE2.13** States of §14.8; smoke screens `video-empty`, `video-edit`.
 - [ ] **VE2.14** The random-command test and the budgets.
+  (The document's part is done: `ten_thousand_commands_by_chance` and the budgets of `budgets.rs`, numbers in §20. Preview and timeline come with VE2.4 and VE2.8.)
 - [ ] **VE2.15** Any number of layers (§7.1): adding, naming, moving, folding; the sorted search, rows in view only, shared history; the stress video as a test.
+  (Done in the document: `layers_by_command`, `twenty_thousand_clips_stay_quick`, `the_stress_video_stays_quick`. Folding and rows in view come with the timeline.)
 - [ ] **VE2.16** Comps in the file and in the commands (§5, §6): make, tidy up, take apart, own copy, rename, remove; sound and transitions through them.
+  (Done in the document: `comps_from_commands`, `comps_and_undo`, `comps_lie_in_one_another_only_so_deep`, and `packing_and…`: packing and unpacking by chance changes neither what is seen nor how loud it is.
+  Hearing and seeing them comes with the mixer and the compositor.)
 - [ ] **VE2.17** Tabs for open comps (§14.12): narrow, scroll, list, close, rename, keys. Smoke `video-comps`.
 - [ ] **VE2.18** Falling to dust (§14.13), on the timeline and in the preview, off with animations off.
 - [ ] **VE2.19** Hiding the timeline (§14.14): button, H, by itself, the thin line. Smoke `video-no-timeline`.
 - [ ] **VE2.20** The video as text (§14.15), both ways.
+  (The document's part is done: `the_plans_example_reads_and_writes_the_same`, `from_one_text_to_the_other`, `a_mistake_in_the_text_changes_nothing`, `somebody_changes_the_file`. The view comes with the pane.)
 - [ ] **VE2.21** Every size of §14.16. **Done when** a 2-minute video with 60 clips can be cut without a stutter, and the stress video plays.
 
 ### 18.4 VE3 — Export, first version
@@ -1030,7 +1048,8 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 - [ ] **VE4.4** Descriptions of shots by the user's own model, once a file, cost shown first; search works without them too.
 - [ ] **VE4.5** `video_find` over footage, words, Kit, sounds, 3D and the timeline.
 - [ ] **VE4.6** `video_build` from a list, from words only, from a recipe, and `like=` another video.
-- [ ] **VE4.7** `where=`, ties and formulas in every command; the same error help as everywhere.
+- [x] **VE4.7** `where=`, ties and formulas in every command; the same error help as everywhere.
+  (`setting_one_or_many`, `ties_hold_when_things_move`, `ties_never_make_a_ring`, `a_tie_is_stronger_than_a_cut`, `words_without_a_name`, `all_or_nothing_and_said_where`, `one_line_for_five_hundred_clips`.)
 - [ ] **VE4.8** `video_try`: versions side by side as branches.
 - [ ] **VE4.9** `video_check` with every check of §13.2 and `fix=true`, and the rule that "done" needs it.
 - [ ] **VE4.10** Own commands: save a list with settings, use it, see it in the Kit.
@@ -1042,6 +1061,7 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 - [ ] **VE4.16** Three scripted agents and a scripted user on one video (§17). Smoke `video-agents`.
 - [ ] **VE4.17** The with-and-without job of §13.7, first numbers in §20.
 - [ ] **VE4.18** Commands for many at once: lists, grids, rhythms, `motion_add`, formulas; `in=` for comps; outline and parts in `video_read`.
+  (The commands and the outline are done in the document: `many_at_once`, `setting_one_or_many`, `comps_from_commands`, budgets in §20. The tool `video_read` comes with VE4.1.)
 - [ ] **VE4.19** Video work in the app's own chat (§14.10): counts, thumbnails, the checked pill, the `/` group, the + menu, Rewind for chat, video or both.
 - [ ] **VE4.20** Notes on the picture (§14.11): drawing, keeping, moving with the clip, handing over, done. Smoke `video-note`.
 - [ ] **VE4.21** Panels that open for the work at hand (§13.8), for games, phone apps, web pages and videos; the setting; the tests.
@@ -1153,6 +1173,47 @@ Owner's PC: Ryzen 9 5950X, RTX 3080, 64 GB, Windows 11, FFmpeg 9.1. **The PC was
 
 What it says: one thread cannot even play this original, but shows any frame of the copy at once. Copies are the way (D5).
 
+**The document** (`bhippi-video`, 2026-12-27, release build, the owner's PC while it compiled other things; `budgets.rs`). A video with 354 layers and 20,604 clips, and the stress video of §7.1:
+
+| What | Result |
+|---|---|
+| One change; undoing it; undoing it under a later step of somebody else | 0.07 ms; under 0.01 ms; 3.5 ms |
+| One clip more; what is there at a moment; the outline for agents | 2.3 ms; 0.46 ms; 2.6 ms |
+| `clip_set where=…` on 500 clips; a list of 100 commands; one command | 0.26 ms; 0.84 ms; 0.09 ms |
+| Stress video: one change inside a comp; all of it as text, and back | 0.28 ms; 3.4 ms, 10.1 ms |
+
+**Reading films through Windows** (VE0.1, 2026-12-27, Media Foundation on the processor, the PC busy). Every picture carried its number: none was wrong, in order and after 25 jumps to random moments in each file.
+
+| File | One picture in order | A jump, slowest | Opening |
+|---|---|---|---|
+| H.264 1080p30 | 2.5 ms | 148 ms, 395 ms | 3 to 385 ms |
+| H.264 1080p60 (screen recording, MKV) | 2.0 ms | 251 ms, 493 ms | |
+| H.264 720p | 0.9 to 2.4 ms | 255 ms, 522 ms | |
+| VP9 720p | 5.6 ms | 303 ms, 653 ms | |
+| HEVC, AV1 | not without the Store extensions (error 0xC00D5212): FFmpeg reads them | | |
+
+What it says: playing originals is no problem, jumping in them is. Scrubbing needs the copies.
+
+**Working on one picture** (2026-12-27, `bhippi-film`, one thread, `examples/parts.rs` and a loop over made-up pictures). The first version worked with fractions, one value at a time, and took new memory for every
+picture. Now whole numbers go through eight at a time (`wide.rs`, AVX2 where the processor has it) and memory is used again (`pool.rs`): Windows needs 0.3 to 1.1 ms to hand out 2 MB, more than painting them takes.
+
+| What | Before | Now |
+|---|---|---|
+| Full HD to 960×540, brightness and colours apart | 3.3 ms | 0.19 ms |
+| 720p to 960×540 | 5.3 ms | 1.4 ms |
+| 960×540 painted: colours for the screen | 11.0 ms | 0.18 ms |
+| 960×540 written for a copy (99 kB); read again | 5.7 ms; 0.9 ms | 2.5 ms; 1.4 ms |
+
+**Making editing copies** (VE0.2, not finished: made-up clips, the PC busy with two other builds; `examples/copy.rs`, 3 threads).
+
+| Clip | Copy | One picture | Reading one and painting it, anywhere |
+|---|---|---|---|
+| H.264 1080p30, 10 s | 63 kB a picture | 8.5 to 9.7 ms, nearly all of it Windows' reader (2.5 ms when the PC is quiet) | 2.6 ms, slowest 4.5 |
+| VP9 720p30 | 51 kB | 4.0 ms | 2.2 ms, slowest 3.8 |
+| AV1 720p30 (FFmpeg) | 48 kB | 7.2 ms | 2.3 ms, slowest 6.4 |
+| HEVC 4K30 from a phone (FFmpeg, which makes it small itself) | 92 kB | 72 ms, now 20 ms | 2.4 ms, slowest 4.3 |
+| Sound: 10 s | 11.5 MB a minute, half for one channel | 64 ms (157 times as fast as it plays) | a tenth of a second in 0.02 ms; the whole wave for a 2,000 px wide clip in 0.04 ms |
+
 **Measured in the mockup** (2026-12-26, Edge 159, the page's own engine in WebGL2, the owner's PC). They show what the design can do, not what the app does yet.
 
 | What | Result |
@@ -1179,8 +1240,8 @@ What it says: one thread cannot even play this original, but shows any frame of 
 |---|---|---|
 | System codecs | `windows` 0.62.2, Media Foundation (reader, writer and device manager calls are in the installed crate) | MIT/Apache |
 | GPU | `wgpu` 31.0.1 | MIT/Apache; Direct3D 12 textures can be brought in (`wgpu-hal`), plan B for R1 |
-| Sound | `symphonia` 0.6.1 with `aac`, `alac`, `isomp4`, `mkv` switched on; `cpal`, `kira` | MPL-2.0 unmodified; MIT/Apache |
-| Copies | `zune-jpeg` (already in the tree through `image`) | MIT/Apache/Zlib |
+| Sound | films through the system, sound files (WAV, FLAC, MP3, OGG) with `symphonia` 0.6, the rest through FFmpeg; our own resampler; `cpal` | MPL-2.0 unmodified; MIT/Apache |
+| Copies | reading: `zune-jpeg` 0.5.17 or newer with `zune-core` (in the tree through `image`; newer ones give brightness and colours as they are); writing: our own (`jpeg.rs`) | MIT/Apache/Zlib |
 | Text | `swash`; `cosmic-text` is in the tree through GPUI if needed | MIT/Apache |
 | Transitions | our own; ideas or ports from GL Transitions only file by file | mostly MIT, some BSD: check each file's header and credit it |
 | Interchange | our own small writer for OpenTimelineIO's JSON | open specification |
@@ -1224,6 +1285,8 @@ Portable: `bhippi-video`, the compositor, the mixer, the timeline. New per syste
 | 2026-12-26 | Measurements from the working mockup (§20); 20 new tasks, one box a line everywhere |
 | 2026-12-26 | From testing the mockup: no setting is ignored, three ways to name a cut (§6), Space and Esc (§14.9). The crate is `bhippi-film`, because the media tools use `bhippi-media` (§3) |
 | 2026-12-26 | Last round over the mockup, headless Edge: 45 test runs with 985 checks and 17 storms (§17), none bad, no errors |
+| 2026-12-27 | **Go-ahead.** The document crate (`bhippi-video`, VE2.1 to VE2.3, VE2.14 to VE2.16) is built first, before VE0: it needs neither a quiet PC nor the graphics card, and another chat is building at the same time. The file got simpler (§5): one level instead of `motion` and `grade`, the same words as the commands, layers named by kind and number in one list, a clip carries the sound of its file |
+| 2026-12-27 | The document crate is finished (VE2.1 to VE2.3, VE4.7). `bhippi-film` begun: films through Windows and FFmpeg with the exact picture at any time (VE1.1), sound in its place, editing copies. Films' sound goes through the system instead of `symphonia` (§21): one reader for picture and sound knows the file's own times |
 
 Sources (read 2026-12-26): [Supporting Direct3D 11 video decoding in Media Foundation](https://learn.microsoft.com/en-us/windows/win32/medfound/supporting-direct3d-11-video-decoding-in-media-foundation) ·
 [HEVC encoder in Media Foundation](https://learn.microsoft.com/en-us/windows/win32/medfound/h-265---hevc-video-encoder) ·

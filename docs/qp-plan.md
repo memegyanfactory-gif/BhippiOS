@@ -44,14 +44,23 @@ Read 2026-12-26. Numbers come from other models than today's: a direction, not a
 
 ### The button
 
+A pill with round ends, and small squares in it (owner, 2026-12-27: "actual like rounded corners … small square
+pixels inside … something interesting, simplistic but still interesting"). Its mark is a ring of twelve squares,
+one for each of the most passes there are.
+
 | State | Looks like | A click |
 |---|---|---|
-| Off | ring mark, "QP" | on, 3x |
-| Waiting | lit, "3x", the dot breathes slowly | off |
-| Working | ring filled as far as it is, "2/3", the dot travels round | off (the running pass finishes) |
-| Fresh reviewer looks | the same, the tooltip and the live line say so | off (the reviewer is stopped) |
-| Paused | part of the ring, pause bars, "2/6", still | goes on from there |
-| Done | full ring with a check, "3/3"; back to off with your next message | a new run |
+| Off | quiet pill, grey ring, "QP" | on, 3x |
+| Waiting | green, "3x"; a light walks round the ring, single squares glimmer behind the words | off |
+| Working | the ring is filled as far as it is, "2/3"; the light runs, a soft wave crosses the button | off (the running pass finishes) |
+| Fresh reviewer looks | the light is white and runs the other way; the tooltip and the live line say so | off (the reviewer is stopped) |
+| Paused | two bars of squares, "2/6", still | goes on from there |
+| Done | the ring becomes a check, "3/3"; back to off with your next message | a new run |
+
+A press sends squares out from the pointer through the whole button; switched off, they go out one after another.
+With Windows' animation effects off every state is a still picture.
+
+The press never waits: the button changes at once, whatever else Bhippi does (QP24, QP25).
 
 Right-click: 3x, 6x, 12x with a few words each, and "Switch off" while it is on. Picking another number
 during a run changes how many passes it has.
@@ -125,15 +134,20 @@ The guides themselves are in `crates/bhippi-core/src/qp/guides.rs`, each stage i
 - The fresh reviewer is a normal sub-chat (same provider, model and account rules), shown under the chat,
   put into the archive when it is done. It may look and run things, never waits for the user, and is told
   only the request, the checks and where the result is.
-- `bhippi-ui/src/chat_view/qp.rs`: button, menu, chip, words of the live line. The button is a small view of
-  its own with its own clock (like `status_line.rs`): no redraw of the transcript, no clock when it is off.
+- `bhippi-ui/src/chat_view/qp.rs`: button, menu, chip, words of the live line.
+- `bhippi-ui/src/chat_view/qp/squares.rs`: what moves in the button, a small view of its own with its own clock
+  (like `status_line.rs`): no redraw of the transcript, no clock when it is off. What a square shows is a function
+  of state and time; `bhippi-ui/src/pixels.rs` puts every square on whole pixels of the display.
+- The window's thread only changes the run in memory (`change_now`); storing it and reading the chat follow on
+  another thread (`keep`, `begin`). Whether the agent works is known in memory too. Long reads of a chat, here and
+  at the end of every turn, use a connection of their own (`read_long`), so nobody waits for them.
 - The game's gate reads the same state ("Thorough while QP is on", engine plan §7.6).
 
 ## 6. Checklist
 
 ### Engine
 Evidence: 2026-12-26. "Full run" means `crates/bhippi-core/tests/qp_fake.rs`: the real core and adapters with
-the demo agent, 21 tests, all passed (22 s). Unit tests are in the files named in §5 (30 passed).
+the demo agent, 21 tests, all passed (22 s); 23 since 2026-12-27 (35 s). Unit tests are in the files named in §5 (30 passed).
 
 - [x] QP1 Shared types: pass numbers, tag old and new, state (`bhippi-protocol/src/qp.rs`, 5 unit tests)
 - [x] QP2 Rules: absorb a turn, what is next, ends early only with proof (`qp/run.rs`, 17 unit tests)
@@ -161,8 +175,8 @@ hand" are real clicks and keys in the running app (`BHIPPI_SMOKE_DO`, screen `ri
 - [x] QP10 Button: every state of §3, always there, small form when narrow (pictures of all eight states; by hand: on,
   off, stopped at 2/3, on again, finished 3/3, 6/6 and 12/12; unit test `the_button_says_where_it_is`)
 - [x] QP11 Animation in its own small view; still with motion off; no work when off (pictures with
-  `BHIPPI_SMOKE_STILL=1`; unit tests `it_moves_only_while_it_is_on`, `the_node_goes_round_and_comes_back_to_the_top`,
-  `every_state_has_a_picture_of_its_own_without_motion`)
+  `BHIPPI_SMOKE_STILL=1`; unit tests `it_moves_only_while_it_is_on`,
+  `every_state_has_a_picture_of_its_own_without_motion`). The look was replaced on 2026-12-27: QP26
 - [x] QP12 Right-click menu with keyboard (by hand: arrows and Enter chose 12x and "Switch off", key 2 chose 6x, Esc
   closed it)
 - [x] QP13 Chip per pass, live line with stage, checks met in the button's tooltip, one line when it ends or an error
@@ -176,6 +190,28 @@ hand" are real clicks and keys in the running app (`BHIPPI_SMOKE_DO`, screen `ri
 - [x] QP16 One notification at the end instead of one per pass (unit test
   `a_quality_pass_tells_once_when_all_its_passes_are_done`; the Windows notification itself was not looked at)
 - [x] QP17 Game gate follows QP (`the_qp_button_makes_the_gate_thorough`)
+
+### Fast, and a better look (owner, 2026-12-27)
+
+"Pressing QP button is slow sometimes. Make sure it is fast and does everything properly, and the animation is not
+that good." The cause, found with the owner's own chats (up to 28,000 entries, 49 MB): the first press read the whole
+chat with the database locked, and so did the end of every turn; the window needs that database to draw. In a test
+with a chat like that the window waited 4.0 s, and four presses while something else had the database took 0.61 s.
+
+- [x] QP24 The press changes the button at once, whatever else goes on; storing it and reading the chat follow in the
+  background; the last of several quick presses wins; nothing is lost when Bhippi closes right after
+  (`a_press_never_waits_for_the_store`: four presses in 1.74 ms, before 610 ms; `qp_fake` 23 passed, 2026-12-27)
+- [x] QP25 Long reads of a chat keep nobody waiting: here, at the end of every turn, `/export`, going back, briefs
+  (`a_long_chat_keeps_nobody_waiting`, 28,000 entries: a press 0.42 ms, the window's longest wait 18.9 ms, before 3.97 s)
+- [x] QP26 The button of §3: pill, squares, press, walk, run, wave, check, bars; sharp at every display scale (all states
+  looked at in pictures, dark and light, in one chat, split and grid; nine tests in `squares.rs`, two in `pixels.rs`)
+- [x] QP27 Everything once more by hand with the demo agent: on, off and on again quickly, empty chat, while the agent
+  works, right-click menu, keys, `/qp` (on, off and on within 180 ms ends as on and runs to 3/3; key 2 in the menu is 6x;
+  `/qp 12` runs 2/12, `/qp off` stops; a message and a press while the agent works run to 3/3; in an empty chat the
+  button is on at once and begins with the first answer)
+- [x] QP28 Found by that: the tooltip came right after a press and covered the number and the squares. A pressed button
+  keeps its tooltip to itself until the pointer comes again, everywhere in the app (pictures 0.9 s after a press and
+  after coming back; `ActiveTooltip::Pressed` in our GPUI)
 
 ### Proof
 - [x] QP18 Demo agent plays passes and reviews (`bhippi-fake-agent/src/quality.rs`); tests for every row of "What
@@ -228,7 +264,7 @@ ignore clicks on QP.
 | `cargo test -p bhippi-core --test qp_fake` | Whole runs with the demo agent: `a_click_after_a_finished_turn_runs_three_passes`, `on_while_the_agent_works_six_passes_follow_with_one_fresh_review`, `twelve_passes_get_three_fresh_reviews`, and every row of "What happens when" |
 | `cargo test -p bhippi-core --lib qp::` | Rules, texts, reading the replies |
 | `cargo test -p bhippi-protocol qp` | Message tags, old QA messages |
-| `cargo test -p bhippi-ui qp` | Button words, tooltip, `/qp`, animation and its still form |
+| `cargo test -p bhippi-ui qp` | Button words, tooltip, `/qp`, the squares in every state and their still form |
 | `cargo test -p bhippi-ui composer` | What gives way in a narrow box |
 | `cargo test -p bhippi the_quality_pass_settings_carry_over_from_qa` | Old settings |
 | `cargo test -p bhippi-game qp_button` | The game gate |
