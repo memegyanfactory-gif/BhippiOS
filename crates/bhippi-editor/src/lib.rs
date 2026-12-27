@@ -25,4 +25,4 @@ pub use lang::Lang;
 pub use more_menu::MoreMenu;
 pub use panel::{AgentWork, EditorPanel, PanelEvent, find_lines};
 pub use settings::EditorSettings;
-pub use view::{AgentMark, CodeEditor, EditorEvent};
+pub use view::{AgentMark, CodeEditor, EditorEvent, LineLook, LineMark};

@@ -160,6 +160,19 @@ pub struct AgentMark {
     pub editing: bool,
 }
 
+/// How some lines look beside the others, for a text whose lines stand for
+/// something: on a ground of their own, or with a small bar at their number.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineLook {
+    /// 0-based, end exclusive.
+    pub lines: Range<usize>,
+    pub ground: Option<Hsla>,
+    pub bar: Option<Hsla>,
+}
+
+/// Further away than this, a line is not glided to all the way, in pixels.
+const FAR: f32 = 700.;
+
 /// The agent mark's green, flat: Bhippi green for the bar, the badge's
 /// emerald-to-forest gradient for the label pill.
 const AGENT_GREEN: u32 = 0x3be47aff;
@@ -190,6 +203,11 @@ pub struct CodeEditor {
     current_match: Option<usize>,
     marks: Vec<LineMark>,
     agents: Vec<AgentMark>,
+    looks: Vec<LineLook>,
+    /// Part of another view: calm colours, nothing about chats in its menu.
+    calm: bool,
+    /// A line to bring into sight at the next frame, wherever the caret is.
+    bring: Option<usize>,
     /// Widest line in display columns (only grows until the next reload).
     widest: usize,
     /// Soft wrap (Alt+Z), and the rows it makes for the current width.
@@ -237,6 +255,9 @@ impl CodeEditor {
             current_match: None,
             marks: Vec::new(),
             agents: Vec::new(),
+            looks: Vec::new(),
+            calm: false,
+            bring: None,
             widest,
             // Long lines wrap to the pane's width (no sideways scrolling);
             // a wrapped line keeps one number. Alt+Z turns it off.
@@ -325,6 +346,51 @@ impl CodeEditor {
         self.edited(cx);
     }
 
+    /// It is a part of another view from now on, not a file in the Editor.
+    pub fn set_calm(&mut self) {
+        self.calm = true;
+    }
+
+    /// The text has become another one without anybody typing here: see
+    /// [`Buffer::follow`]. What is seen stays where it is, and nobody is told.
+    pub fn follow(&mut self, changes: Vec<(Range<usize>, String)>, cx: &mut Context<Self>) {
+        if changes.is_empty() {
+            return;
+        }
+        // The first row that is seen, and how far it is scrolled past.
+        let top = self.geometry.filter(|_| self.scroll_y > 0.).map(|g| {
+            let row = ((self.scroll_y / g.line_h) as usize).min(self.row_count() - 1);
+            let (line, span, _) = self.row_span(row);
+            let at = self.buffer.line_start(line) + span.start;
+            (crate::buffer::map_pos(at, &changes), self.scroll_y - row as f32 * g.line_h, g.line_h)
+        });
+        let much: usize = changes.iter().map(|(_, text)| text.len()).sum();
+        self.buffer.follow(changes);
+        self.measure();
+        if much >= BACKGROUND_PARSE {
+            self.start_syntax(cx);
+        }
+        if let Some((at, past, line_h)) = top {
+            self.scroll_y = self.row_x(at.min(self.buffer.len())).0 as f32 * line_h + past;
+        }
+        self.marked = None;
+        cx.notify();
+    }
+
+    /// How some lines look beside the others (replaces what was set before).
+    pub fn set_looks(&mut self, looks: Vec<LineLook>, cx: &mut Context<Self>) {
+        if self.looks != looks {
+            self.looks = looks;
+            cx.notify();
+        }
+    }
+
+    /// Brings a line into sight; the caret stays where it is.
+    pub fn bring(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.bring = Some(line);
+        cx.notify();
+    }
+
     pub fn mark_saved(&mut self, cx: &mut Context<Self>) {
         self.buffer.mark_saved();
         cx.emit(EditorEvent::Edited);
@@ -375,8 +441,10 @@ impl CodeEditor {
     }
 
     pub fn set_marks(&mut self, marks: Vec<LineMark>, cx: &mut Context<Self>) {
-        self.marks = marks;
-        cx.notify();
+        if self.marks != marks {
+            self.marks = marks;
+            cx.notify();
+        }
     }
 
     /// The selected text when it is on one line (to seed the find box).
@@ -397,7 +465,8 @@ impl CodeEditor {
         self.edited(cx);
     }
 
-    fn edited(&mut self, cx: &mut Context<Self>) {
+    /// The widest line and the rows, after the text has changed.
+    fn measure(&mut self) {
         if let Some(lines) = self.buffer.take_touched_lines() {
             let tab = self.buffer.tab_size;
             let rope = self.buffer.rope();
@@ -409,6 +478,10 @@ impl CodeEditor {
             let cols = self.wrap_key.1;
             self.rebuild_wrap(cols, true);
         }
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.measure();
         self.marked = None;
         self.autoscroll = true;
         self.caret_on = true;
@@ -891,13 +964,15 @@ impl CodeEditor {
         let menu = kit::popover("code-editor-menu", theme)
             .w(px(236.))
             .on_mouse_down_out(close)
-            .child(row("cem-attach", "Attach as context", "", true, |this, _, cx| {
-                this.attach_context(cx)
-            }))
-            .child(row("cem-comment", "Add comment", "", true, |this, window, cx| {
-                this.open_comment(window, cx)
-            }))
-            .child(kit::menu_separator(theme))
+            .when(!self.calm, |menu| {
+                menu.child(row("cem-attach", "Attach as context", "", true, |this, _, cx| {
+                    this.attach_context(cx)
+                }))
+                .child(row("cem-comment", "Add comment", "", true, |this, window, cx| {
+                    this.open_comment(window, cx)
+                }))
+                .child(kit::menu_separator(theme))
+            })
             .child(row("cem-undo", "Undo", "Ctrl+Z", undo, |this, window, cx| {
                 this.undo(&Undo, window, cx)
             }))
@@ -1252,10 +1327,44 @@ impl CodeEditor {
         }));
     }
 
+    /// Scrolls to the line that somebody asked for, if it is not seen: the
+    /// last part of a long way is glided. `before`: it was drawn already.
+    fn bring_now(&mut self, before: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(line), Some(g)) = (self.bring.take(), self.geometry) else { return };
+        let row = self.line_first_row(line.min(self.buffer.line_count() - 1));
+        let (y, height) = (row as f32 * g.line_h, f32::from(g.bounds.size.height));
+        let room = g.line_h.min(height / 4.);
+        if y >= self.scroll_y + room && y + g.line_h <= self.scroll_y + height - room {
+            return;
+        }
+        let from = self.scroll_y;
+        self.glide.stop();
+        self.scroll_y = y - (height * 0.4).round();
+        self.clamp_scroll();
+        let way = self.scroll_y - from;
+        if !before || !bhippi_ui::status::motion(cx) || way == 0. {
+            return;
+        }
+        let way = way.clamp(-FAR, FAR);
+        self.scroll_y -= way;
+        let (this, glide) = (cx.weak_entity(), self.glide.clone());
+        window.defer(cx, move |window, cx| {
+            glide.push(way, window, cx, move |by, _, cx| {
+                this.update(cx, |this, cx| this.glide_by(by, cx)).unwrap_or(false)
+            });
+        });
+    }
+
     /// Lays out the visible rows and everything drawn with them.
-    fn frame(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Frame {
+    fn frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Frame {
         let theme = active_theme(window, cx);
-        let colors = EditorColors::new(&theme);
+        let colors = if self.calm { EditorColors::calm(&theme) } else { EditorColors::new(&theme) };
+        let before = self.geometry.is_some();
         let family = mono_family(cx);
         let mono = font(family);
         let font_size = px(self.font_size);
@@ -1320,6 +1429,7 @@ impl CodeEditor {
             self.autoscroll = false;
             self.center = false;
         }
+        self.bring_now(before, window, cx);
         self.clamp_scroll();
         let (scroll_x, scroll_y) = (self.scroll_x, self.scroll_y);
 
@@ -1340,6 +1450,28 @@ impl CodeEditor {
         let mut under: Vec<PaintQuad> = Vec::new();
         let mut over: Vec<PaintQuad> = Vec::new();
         let rope = self.buffer.rope();
+
+        // The grounds of single lines, one for all rows that belong together.
+        for (ix, look) in self.looks.iter().enumerate() {
+            let Some(ground) = look.ground else { continue };
+            // Where two of them meet, the later one is on top.
+            let mine = |line: &usize| {
+                let over = &self.looks[ix + 1..];
+                look.lines.contains(line)
+                    && !over.iter().any(|l| l.ground.is_some() && l.lines.contains(line))
+            };
+            let mut run: Option<[usize; 2]> = None;
+            for (row, line, ..) in rows.iter().chain([&(usize::MAX, usize::MAX, 0..0, true)]) {
+                if mine(line) {
+                    run = Some(run.map_or([*row; 2], |[first, _]| [first, *row]));
+                } else if let Some([first, last]) = run.take() {
+                    let top = point(px(text_x - 2.), px(row_top(first)));
+                    let high = (last + 1 - first) as f32 * line_h;
+                    let quad = fill(Bounds::new(top, size(px(text_w - 12.), px(high))), ground);
+                    under.push(quad.corner_radii(px(3.)));
+                }
+            }
+        }
 
         // The caret rows (only for carets, as VS Code).
         let primary = self.buffer.primary();
@@ -1526,10 +1658,25 @@ impl CodeEditor {
             }
             let number = (line + 1).to_string();
             let mark = self.marks.iter().filter(|m| m.line == *line).map(|m| m.severity).min();
+            let bar = self.looks.iter().filter(|l| l.lines.contains(line)).find_map(|l| l.bar);
+            if let Some(bar) = bar {
+                let high = (line_h * 0.58).round();
+                let top = row_top(*row) + ((line_h - high) / 2.).round();
+                gutter_quads.push(
+                    fill(
+                        Bounds::new(
+                            point(px(origin_x + gutter_w - 9.), px(top)),
+                            size(px(3.), px(high)),
+                        ),
+                        bar,
+                    )
+                    .corner_radii(px(1.5)),
+                );
+            }
             let color: Hsla = match mark {
                 Some(Severity::Error) => colors.error.into(),
                 Some(Severity::Warning) => colors.warning.into(),
-                _ if active_lines.contains(line) => colors.gutter_active.into(),
+                _ if bar.is_some() || active_lines.contains(line) => colors.gutter_active.into(),
                 _ => colors.gutter_text.into(),
             };
             let len = number.len();

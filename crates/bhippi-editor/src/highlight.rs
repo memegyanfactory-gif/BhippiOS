@@ -44,6 +44,7 @@ pub fn class_for_capture(name: &str) -> Option<Hl> {
     Some(match (head, name) {
         (_, "function.macro") => Hl::Macro,
         (_, "string.escape") | ("escape", _) => Hl::Escape,
+        (_, "string.special.key") => Hl::Property,
         (_, "variable.builtin") | (_, "variable.parameter.builtin") => Hl::Builtin,
         (_, "variable.parameter") => Hl::Variable,
         (_, "constant.builtin") | ("boolean", _) => Hl::Constant,
@@ -359,6 +360,19 @@ mod tests {
         let start = text.find("let y").unwrap();
         let part = s.highlights(b.rope(), start..text.len());
         assert!(part.iter().all(|(r, _)| r.start >= start));
+    }
+
+    #[test]
+    fn names_in_json_are_no_texts() {
+        let spans = classes(Lang::Json, r#"{ "id": "lake", "at": 12, "sound": true }"#);
+        for (text, class) in [
+            ("\"id\"", Hl::Property),
+            ("\"lake\"", Hl::String),
+            ("12", Hl::Number),
+            ("true", Hl::Constant),
+        ] {
+            assert!(spans.contains(&(text.into(), class)), "{text}: {spans:?}");
+        }
     }
 
     #[test]

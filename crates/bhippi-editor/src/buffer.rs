@@ -212,6 +212,26 @@ impl Buffer {
         self.mark_saved();
     }
 
+    /// The text has become another one without anybody typing here:
+    /// `changes` are ranges of the text as it is, which do not overlap.
+    /// Carets stay where they are in what is still there. What could be
+    /// undone belonged to the text as it was, so it is forgotten; the result
+    /// counts as saved.
+    pub fn follow(&mut self, mut changes: Vec<(Range<usize>, String)>) {
+        changes.sort_by_key(|(r, _)| r.start);
+        let put =
+            |s: &Selection| Selection::new(map_pos(s.anchor, &changes), map_pos(s.head, &changes));
+        let primary = self.selections.get(self.primary).map(put);
+        self.selections = self.selections.iter().map(put).collect();
+        for (range, text) in changes.iter().rev() {
+            self.replace_raw(range.start, range.end, text);
+        }
+        self.normalize(primary);
+        self.undo.clear();
+        self.redo.clear();
+        (self.saved_id, self.break_group) = (0, true);
+    }
+
     pub fn take_syntax_edits(&mut self) -> Vec<ByteEdit> {
         std::mem::take(&mut self.syntax_edits)
     }
@@ -1512,6 +1532,29 @@ mod tests {
         b.undo();
         assert_eq!(b.text(), "a");
         assert!(!b.is_dirty());
+    }
+
+    #[test]
+    fn a_text_that_somebody_else_changed() {
+        let mut b = buf("one\ntwo\nth|ree\nfour\nfi«ve»\n");
+        b.type_char('X');
+        assert!(b.is_dirty() && b.can_undo());
+        // Lines before, in and after what is seen: the carets stay with theirs.
+        let line = |b: &Buffer, n: usize| b.line_start(n)..b.line_start(n + 1);
+        let changes = vec![
+            (line(&b, 3), String::new()),
+            (line(&b, 0), "ONE\nand more\n".to_string()),
+            (b.len()..b.len(), "six\n".to_string()),
+        ];
+        b.follow(changes);
+        assert_eq!(show(&b), "ONE\nand more\ntwo\nthX|ree\nfiX|\nsix\n");
+        assert!(!b.is_dirty() && !b.can_undo() && !b.can_redo());
+        // What is typed next is a step of its own.
+        b.set_caret(0);
+        b.type_char('Y');
+        assert!(b.is_dirty());
+        b.undo();
+        assert!(b.text().starts_with("ONE\n") && !b.is_dirty());
     }
 
     #[test]

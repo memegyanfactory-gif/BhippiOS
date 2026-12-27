@@ -117,30 +117,61 @@ impl EditorColors {
         }
     }
 
+    /// The same for a text inside another view: calmer, on a deeper ground.
+    /// Only a few kinds stand out: names, texts, numbers.
+    pub fn calm(theme: &Theme) -> Self {
+        let dark = theme.is_dark();
+        let pick = |d: u32, l: u32| rgb(if dark { d } else { l });
+        let mut all = Self::new(theme);
+        let (name, text) = (pick(0x8f9bab, 0x566375), pick(0xa5cf9c, 0x3d7434));
+        let (number, rest) = (pick(0xe0b46e, 0x96570c), pick(0x8c8c8c, 0x6b6b6b));
+        all.syntax = [rest; 20];
+        for (kind, ink) in [
+            (Hl::Property, name),
+            (Hl::Variable, name),
+            (Hl::Attribute, name),
+            (Hl::String, text),
+            (Hl::Escape, text),
+            (Hl::Number, number),
+            (Hl::Constant, number),
+            (Hl::Builtin, number),
+            (Hl::Keyword, number),
+        ] {
+            all.syntax[index(kind)] = ink;
+        }
+        (all.bg, all.text) = (pick(0x161616, 0xffffff), rest);
+        (all.gutter_text, all.current_line) = (pick(0x6a6a6a, 0x949494), with_alpha(rest, 0.));
+        all
+    }
+
     pub fn syntax(&self, hl: Hl) -> Rgba {
-        let ix = match hl {
-            Hl::Keyword => 0,
-            Hl::Function => 1,
-            Hl::Type => 2,
-            Hl::String => 3,
-            Hl::Number => 4,
-            Hl::Constant => 5,
-            Hl::Comment => 6,
-            Hl::Property => 7,
-            Hl::Variable => 8,
-            Hl::Builtin => 9,
-            Hl::Operator => 10,
-            Hl::Punctuation => 11,
-            Hl::Tag => 12,
-            Hl::Attribute => 13,
-            Hl::Escape => 14,
-            Hl::Macro => 15,
-            Hl::Label => 16,
-            Hl::Heading => 17,
-            Hl::Link => 18,
-            Hl::Emphasis => 19,
-        };
-        self.syntax[ix]
+        self.syntax[index(hl)]
+    }
+}
+
+/// Where a kind stands in the list of colours.
+fn index(hl: Hl) -> usize {
+    match hl {
+        Hl::Keyword => 0,
+        Hl::Function => 1,
+        Hl::Type => 2,
+        Hl::String => 3,
+        Hl::Number => 4,
+        Hl::Constant => 5,
+        Hl::Comment => 6,
+        Hl::Property => 7,
+        Hl::Variable => 8,
+        Hl::Builtin => 9,
+        Hl::Operator => 10,
+        Hl::Punctuation => 11,
+        Hl::Tag => 12,
+        Hl::Attribute => 13,
+        Hl::Escape => 14,
+        Hl::Macro => 15,
+        Hl::Label => 16,
+        Hl::Heading => 17,
+        Hl::Link => 18,
+        Hl::Emphasis => 19,
     }
 }
 
@@ -157,6 +188,11 @@ mod tests {
                 assert!(ratio >= 3.0, "{hl:?} contrast {ratio} too low");
             }
             assert!(bhippi_ui::theme::contrast(c.text, c.bg) >= 7.0);
+            let c = EditorColors::calm(&theme);
+            for hl in [Hl::Property, Hl::String, Hl::Number, Hl::Punctuation] {
+                let ratio = bhippi_ui::theme::contrast(c.syntax(hl), c.bg);
+                assert!(ratio >= 4.5, "{hl:?} contrast {ratio} too low");
+            }
         }
     }
 }
