@@ -27,7 +27,8 @@ use bhippi_video::doc::{Source, Video};
 use bhippi_video::seen::{Blend, Change, Fx, Layer, Seen, Shot, Show, Thing, Turn, Words};
 
 pub use self::colour::Grade;
-use self::lay::{ALL, Place, halved, lay};
+pub use self::lay::Place;
+use self::lay::{ALL, halved, lay};
 pub use self::sheet::Sheet;
 use self::sheet::{over, strength, toward};
 use self::stretch::stretched;

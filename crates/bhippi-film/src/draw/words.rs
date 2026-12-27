@@ -27,6 +27,9 @@ pub struct Drawing {
     pub shadow: Option<Shadow>,
     /// Around the text when it stands still: left, top, right, bottom.
     pub frame: [f32; 4],
+    /// How large the letters of a title are, as its size counts them. What
+    /// does not fit is written smaller than it was asked for.
+    pub size: f32,
     /// Turned to the right around a point, in radians.
     pub turn: f32,
     pub around: [f32; 2],
@@ -134,9 +137,18 @@ impl Texts {
     }
 }
 
-/// Where a title stands: left, top, right, bottom, in parts of the picture.
-pub fn frame(w: &Words, per_second: f64, size: [u32; 2]) -> [f32; 4] {
-    let f = drawing(w, per_second, size).frame;
+/// Where a text stands before it is turned: left, top, right, bottom, in
+/// parts of the picture. And how large the letters of a title really are.
+pub fn frame(w: &Words, per_second: f64, size: [u32; 2]) -> ([f32; 4], f32) {
+    let d = drawing(w, per_second, size);
     let [x, y] = size.map(|n| n.max(1) as f32);
-    [f[0] / x, f[1] / y, f[2] / x, f[3] / y]
+    let f = d.frame;
+    ([f[0] / x, f[1] / y, f[2] / x, f[3] / y], d.size)
+}
+
+/// Where the lowest row of subtitles stands when nobody has said so, from 0
+/// at the top to 1 at the bottom.
+pub fn usual_height(style: &str, size: [u32; 2]) -> f64 {
+    let v = subtitle::usual(style, size.map(|n| n as f32));
+    (f64::from(v) * 1000.0).round() / 1000.0
 }

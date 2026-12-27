@@ -34,7 +34,8 @@ impl Desk {
             cx.notify();
             return true;
         }
-        if self.give_up_naming(cx) || self.close_tab_menu(cx) || self.close(cx) {
+        let picture = self.touch_give_up(cx);
+        if picture || self.give_up_naming(cx) || self.close_tab_menu(cx) || self.close(cx) {
             return true;
         }
         let held = self.line.update(cx, |line, cx| line.close_menu(cx) || line.give_up(cx));

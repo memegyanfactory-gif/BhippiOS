@@ -71,12 +71,7 @@ pub fn drawing(
         rows = vec![rows.swap_remove(i)];
     }
     let step = size * 1.28;
-    let usual = match (big, phone) {
-        (true, true) => 0.72,
-        (true, false) => 0.84,
-        _ => 0.885,
-    };
-    let y = at.map_or(usual, |a| a as f32) * h;
+    let y = at.map_or_else(|| usual(style, [w, h]), |a| a as f32) * h;
     // Below the middle they grow upwards, above it downwards.
     let top = if y > h / 2.0 { y - (rows.len() - 1) as f32 * step } else { y };
     let much = ((now * 30.0 + 1.0) / 4.0).min((long as f32 - now) * 30.0 / 4.0).clamp(0.0, 1.0);
@@ -142,6 +137,15 @@ pub fn drawing(
     let bottom = top + (rows.len() - 1) as f32 * step + size * 0.38;
     let frame = [(w - widest) / 2.0, top - size, (w + widest) / 2.0, bottom];
     Drawing { parts: plates, shadow, frame, ..Drawing::default() }
+}
+
+/// Where they stand when nobody has said so.
+pub fn usual(style: &str, [w, h]: [f32; 2]) -> f32 {
+    match (style == "big", w / h < 0.85) {
+        (true, true) => 0.72,
+        (true, false) => 0.84,
+        _ => 0.885,
+    }
 }
 
 fn width(row: &[One], gap: f32) -> f32 {

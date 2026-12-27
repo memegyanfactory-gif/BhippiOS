@@ -390,7 +390,8 @@ impl Thing {
 }
 
 impl Spot {
-    fn of(c: &Clip, now: f64) -> Self {
+    /// Where a clip's picture lies, so many pictures after it began.
+    pub fn of(c: &Clip, now: f64) -> Self {
         let v = |p| c.value(p, now);
         Self {
             x: v(Prop::X),

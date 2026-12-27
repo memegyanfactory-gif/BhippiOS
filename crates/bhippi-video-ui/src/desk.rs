@@ -3,6 +3,7 @@
 //!
 //! - [`play`]: the player behind the picture, and where it is;
 //! - [`picture`]: the picture with what lies over it;
+//! - [`touch`]: moving and sizing things right in it;
 //! - [`bar`], [`tools`], [`head`]: the buttons;
 //! - [`sides`]: what is open beside the picture;
 //! - [`shapes`]: how wide and high the video is;
@@ -24,6 +25,7 @@ mod short;
 mod sides;
 mod tabs;
 mod tools;
+mod touch;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -31,6 +33,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bhippi_film::draw::words::letters;
 use bhippi_film::talk::Ask;
 use bhippi_film::ticks;
 use bhippi_ui::layer;
@@ -55,6 +58,7 @@ use crate::thing::Thing;
 use low::Low;
 use play::Player;
 use tabs::Tabs;
+use touch::Touch;
 
 /// The bar under the picture.
 const BAR: f32 = 58.;
@@ -114,6 +118,7 @@ pub struct Desk {
     shape: ([u32; 2], [f32; 2]),
     morph: Option<([f32; 2], Instant)>,
     guides: bool,
+    touch: Touch,
 
     low: Low,
     tabs: Tabs,
@@ -180,6 +185,14 @@ impl Desk {
             }
         })
         .detach();
+        cx.spawn(async move |this, cx| {
+            cx.background_spawn(async { letters::warm() }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.touch.fonts = true;
+                cx.notify();
+            });
+        })
+        .detach();
         Self {
             cut,
             line,
@@ -194,6 +207,7 @@ impl Desk {
             shape: Default::default(),
             morph: None,
             guides: false,
+            touch: Touch::default(),
             low: Low::default(),
             tabs: Tabs::default(),
             switched: None,
@@ -351,6 +365,7 @@ impl Desk {
     /// The picture shows what it would be like if the hand let go now.
     fn try_out(&mut self, trial: Option<&(Arc<Video>, Option<i64>)>, cx: &mut Context<Self>) {
         let rate = self.rate(cx);
+        self.touch.tried = trial.map(|(video, _)| video.clone());
         let p = &mut self.player;
         match trial {
             Some((video, moment)) => {

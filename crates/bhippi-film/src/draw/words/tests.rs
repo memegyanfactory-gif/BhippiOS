@@ -127,6 +127,19 @@ fn a_name_with_its_line() {
 }
 
 #[test]
+fn what_does_not_fit_is_written_smaller() {
+    let of = |text: &str| {
+        let d = drawn(text, 30.0);
+        (d.size, d.frame[2] - d.frame[0])
+    };
+    let (size, wide) = of("title_add HI at=0 length=4s size=9");
+    assert!((size - 9.0).abs() < 0.001 && wide < 200.0, "{size} {wide}");
+    let long = "title_add \"A very long title that goes on and on until it ends\" at=0 length=4s";
+    let (size, wide) = of(&format!("{long} size=9"));
+    assert!(size < 8.0 && (wide - 960.0 * 0.88).abs() < 1.0, "{size} {wide}");
+}
+
+#[test]
 fn turned_around_its_middle() {
     let (_, flat) = light(&sheet("title_add HOOH at=0 length=4s style=still size=20", 30.0, SIZE));
     let t = "title_add HOOH at=0 length=4s style=still size=20 turn=90";

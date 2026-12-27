@@ -98,7 +98,8 @@ pub fn drawing(c: &Clip, now: f64, pace: f64, [w, h]: [f32; 2]) -> Drawing {
     }
     let shadow = Some(Shadow { much: 0.42, soft: size * 0.08, down: size * 0.025 });
     let turn = num(Prop::Turn).to_radians();
-    Drawing { parts, shadow, frame, turn, around: at }
+    let size = size / unit([w, h]) * 100.0;
+    Drawing { parts, shadow, frame, size, turn, around: at }
 }
 
 /// Letters that hold on to each other stay together.

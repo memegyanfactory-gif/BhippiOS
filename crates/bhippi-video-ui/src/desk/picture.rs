@@ -13,8 +13,9 @@ use bhippi_ui::theme::{
 };
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Corners, CursorStyle, DevicePixels, Div, ExternalPaths,
-    FontWeight, IntoElement, Pixels, RenderImage, Rgba, SharedString, Size, Window, canvas, div,
-    fill, pattern_slash, point, prelude::*, px, relative, rgb, rgba, size,
+    FontWeight, IntoElement, MouseButton, MouseDownEvent, Pixels, RenderImage, Rgba, SharedString,
+    Size, Window, canvas, div, fill, pattern_slash, point, prelude::*, px, relative, rgb, rgba,
+    size,
 };
 
 use super::Desk;
@@ -91,11 +92,14 @@ impl Desk {
         }
         let over = if self.full { 0. } else { OVER };
         let [fw, fh] = self.frame_now([inner[1], h - over], window, cx);
+        let [left, top] = [inner[0] + (inner[1] - fw) / 2., (h - fh) / 2.];
+        let wide = inner[0] + inner[1] + inner[0].min(24.);
+        let touch = open.then(|| self.touch_layer([left, top, fw, fh], [wide, h], cx));
         let frame = open.then(|| {
             div()
                 .absolute()
-                .left(px(inner[0] + (inner[1] - fw) / 2.))
-                .top(px((h - fh) / 2.))
+                .left(px(left))
+                .top(px(top))
                 .w(px(fw))
                 .h(px(fh))
                 .rounded(px(if self.full { 0. } else { ROUND }))
@@ -134,11 +138,20 @@ impl Desk {
             card("This video cannot be shown", text, Some(again.into_any_element()), theme)
         });
         ground
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.keys = true;
-                this.play(!this.player.plays, cx);
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| this.touch_down(e, cx)),
+            )
+            .on_mouse_move(cx.listener(|this, e, _, cx| this.touch_over(e, cx)))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over {
+                    this.touch_left(cx);
+                }
             }))
+            .on_click(cx.listener(|this, e, _, cx| this.touch_click(e, cx)))
+            .when_some(self.touch.cursor(), |d, cursor| d.cursor(cursor))
             .children(frame)
+            .children(touch.into_iter().flatten())
             .children(tag)
             .children(trouble)
             .children(self.pill(theme))

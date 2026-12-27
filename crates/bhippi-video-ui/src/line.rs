@@ -712,6 +712,8 @@ impl Line {
         });
         if video.is_some() || self.tried.is_some() {
             self.tried = video;
+            // Its words may be other ones.
+            self.memory.names.clear();
             cx.notify();
         }
     }

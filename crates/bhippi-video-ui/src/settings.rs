@@ -111,6 +111,8 @@ pub struct Settings {
     kind: Option<u8>,
     slides: HashMap<What, Slide>,
     trial: Option<Trial>,
+    /// The hand changes something in the picture: the numbers go along.
+    seen: Option<Arc<Video>>,
     pull: Option<Pull>,
     typed: Option<Typed>,
     fields: Vec<Field>,
@@ -146,6 +148,7 @@ impl Settings {
             kind: None,
             slides: HashMap::new(),
             trial: None,
+            seen: None,
             pull: None,
             typed: None,
             fields: Vec::new(),
@@ -368,7 +371,16 @@ impl Settings {
 
     /// The video as it would be if the hand let go now.
     fn video(&self, cx: &App) -> Arc<Video> {
-        self.trial.as_ref().map_or_else(|| self.cut.read(cx).video().clone(), |t| t.video.clone())
+        let tried = self.trial.as_ref().map(|t| &t.video).or(self.seen.as_ref());
+        tried.unwrap_or_else(|| self.cut.read(cx).video()).clone()
+    }
+
+    /// Something is pulled in the picture, and looks like this now.
+    pub fn see(&mut self, video: Option<Arc<Video>>, cx: &mut Context<Self>) {
+        self.seen = video;
+        if self.open {
+            cx.notify();
+        }
     }
 
     /// The numbers of a clip where the playhead is, or as near as it gets.
