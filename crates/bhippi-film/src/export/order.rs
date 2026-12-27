@@ -32,7 +32,8 @@ pub struct Order {
     /// The bytes finished pieces may take there. The oldest go first.
     #[serde(default = "room")]
     pub room: u64,
-    /// The encoder chip may be used.
+    /// The chips of the graphics card may be used: the one that packs films,
+    /// and for large ones the one that unpacks them.
     #[serde(default = "yes")]
     pub chip: bool,
     pub files: Vec<File>,

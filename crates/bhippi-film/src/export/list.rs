@@ -3,8 +3,9 @@
 //! long as there is something to do.
 //!
 //! When that process dies, it is started again and goes on where it was. If
-//! it dies once more it goes on without the encoder chip, whose driver may be
-//! why, and after the third time the export has failed and says so.
+//! it dies once more it goes on without the chips of the graphics card, whose
+//! driver may be why, and after the third time the export has failed and says
+//! so.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};

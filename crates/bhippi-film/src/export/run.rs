@@ -118,7 +118,8 @@ pub fn make_without(order: &Order) -> Vec<Ended> {
 
 /// So often one file is begun again because something of it was of no use.
 const TRIES: u32 = 5;
-/// So many threads read ahead of the one that draws.
+/// So many threads read ahead of the one that draws. The last one opens films
+/// before their turn.
 const READERS: usize = 2;
 
 pub struct Run<'a> {
@@ -216,13 +217,17 @@ impl<'a> Run<'a> {
         let pieces = Arc::new(Pieces::new(&order.cache));
         let [say, far] = [tell.clone(), tell.clone()];
         let reads = Reads::new(move |all| say(Step::Reads(all.into())));
-        let known = Known::new(&order.base, &order.cache, pieces.clone(), reads.clone());
+        let mut known = Known::new(&order.base, &order.cache, pieces.clone(), reads.clone());
+        let stock = Stock::new(&order.base, None, &[], Box::new(move |all| reads.seen(all)));
+        if order.chip {
+            known.use_chip();
+        }
         Self {
             order,
             eye: Arc::new(Eye::new(video.clone())),
             video,
             looks: Mutex::default(),
-            stock: Stock::new(&order.base, None, &[], Box::new(move |all| reads.seen(all))),
+            stock: stock.whole(order.chip),
             known: Arc::new(known),
             pieces,
             encoders: OnceLock::new(),
@@ -605,7 +610,7 @@ impl<'a> Run<'a> {
             let belt = &belt;
             if !none {
                 s.spawn(move || belt.draw(0, self.threads.saturating_sub(1)));
-                (1..=READERS).for_each(|i| drop(s.spawn(move || belt.read(i))));
+                (1..=READERS).for_each(|i| drop(s.spawn(move || belt.read(i, i == READERS))));
             }
             // Whatever happens, nobody waits for ever.
             let end = Ends(belt);

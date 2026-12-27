@@ -18,6 +18,8 @@
 //! - [`export`]: finished films, made in the background as well;
 //! - [`host`]: the other process, started, kept alive and spoken to.
 
+#[cfg(windows)]
+mod card;
 pub mod copy;
 pub mod draw;
 pub mod export;

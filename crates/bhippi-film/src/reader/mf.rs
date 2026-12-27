@@ -1,9 +1,12 @@
 //! Films through Windows (Media Foundation), one picture after the other.
+//! Large ones can be unpacked by the graphics card.
 
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use bhippi_geom::CommandError;
+use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
@@ -12,6 +15,7 @@ use windows::core::{GUID, HRESULT, Interface, Result};
 use super::{
     By, Facts, Frames, Held, Kind, Open, SoundFacts, Times, codec, name_of, square, trouble,
 };
+use crate::card::{Card, Fetched};
 use crate::picture::{Colours, Picture, Pixels};
 use crate::table::{Table, Video};
 use crate::ticks;
@@ -23,6 +27,9 @@ const SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 
 /// Windows counts in ten millionths of a second.
 const WINDOWS: u32 = 10_000_000;
+
+/// So many pictures the graphics card is ahead.
+const EARLY: usize = 3;
 
 /// No decoder for this, no such stream, not a film at all.
 const NO_DECODER: HRESULT = HRESULT(0xC00D_5212_u32 as i32);
@@ -49,8 +56,10 @@ struct Reader {
     /// How far Windows' times are ahead of the film's.
     shift: i64,
     end: i64,
-    /// Read when it was opened, and not given yet.
-    first: Option<(i64, Arc<dyn Held>)>,
+    /// Read already, and not given yet.
+    early: VecDeque<(i64, Arc<dyn Held>)>,
+    /// Who unpacks it. None: the processor.
+    card: Option<Arc<Card>>,
 }
 
 // SAFETY: a source reader belongs to the multithreaded apartment, so every
@@ -67,6 +76,18 @@ struct Sample {
 // only read.
 unsafe impl Send for Sample {}
 unsafe impl Sync for Sample {}
+
+/// One that the card unpacked.
+struct Far {
+    picture: Fetched,
+    shape: Shape,
+}
+
+/// The card that reads films, as long as the program runs.
+fn card() -> Option<Arc<Card>> {
+    static ONE: OnceLock<Option<Arc<Card>>> = OnceLock::new();
+    ONE.get_or_init(|| Card::new(None).ok().map(Arc::new)).clone()
+}
 
 /// Windows' film parts are ready for this thread.
 pub fn begin() -> Result<()> {
@@ -88,12 +109,17 @@ pub fn begin() -> Result<()> {
     .ok()
 }
 
-pub fn open(path: &Path, table: Option<&Table>) -> std::result::Result<Open, CommandError> {
+/// From so many pixels on the graphics card reads it, if there is one.
+pub fn open(
+    path: &Path,
+    table: Option<&Table>,
+    large: u64,
+) -> std::result::Result<Open, CommandError> {
     if table.is_some_and(|t| t.video.is_none()) {
         return Err(trouble("no_picture", path, "There is only sound in it.", ""));
     }
     let said = table.and_then(|t| t.video.as_ref()).map(|v| v.codec.as_str());
-    start(path, table).map_err(|e| explain(path, said, &e))
+    start(path, table, large).map_err(|e| explain(path, said, &e))
 }
 
 /// Why Windows cannot read it, and what helps.
@@ -133,14 +159,22 @@ fn explain(path: &Path, said: Option<&str>, e: &windows::core::Error) -> Command
     }
 }
 
-fn start(path: &Path, table: Option<&Table>) -> Result<Open> {
+fn start(path: &Path, table: Option<&Table>, large: u64) -> Result<Open> {
     begin()?;
     // SAFETY: plain calls on objects this function owns; every output is
     // checked by the `windows` crate.
     unsafe {
-        let mut a = None;
-        MFCreateAttributes(&mut a, 1)?;
-        let reader = super::shared::reader(path, a.as_ref())?;
+        let mut reader = super::shared::reader(path, None)?;
+        let size = reader.GetNativeMediaType(VIDEO, 0)?.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
+        let is_large = (size >> 32) * (size & 0xffff_ffff) >= large;
+        let card = if is_large { card() } else { None };
+        if let Some(card) = &card {
+            let mut a = None;
+            MFCreateAttributes(&mut a, 1)?;
+            let a = a.ok_or(E_POINTER)?;
+            a.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &card.manager)?;
+            reader = super::shared::reader(path, Some(&a))?;
+        }
         // Only the pictures: otherwise sound piles up that nobody takes.
         reader.SetStreamSelection(ALL, false)?;
         reader.SetStreamSelection(VIDEO, true)?;
@@ -187,14 +221,15 @@ fn start(path: &Path, table: Option<&Table>) -> Result<Open> {
             by: By::Windows,
         };
         let path = path.to_path_buf();
-        let mut frames = Reader { reader, path, shape, shift: 0, end, first: None };
+        let early = VecDeque::new();
+        let mut frames = Reader { reader, path, shape, shift: 0, end, early, card };
         // Where Windows puts the first picture depends on the file: 0, or as
         // late as others wait for it. So it is looked at, not worked out.
-        frames.first = frames.next().ok().flatten();
-        if let (Some(v), Some((at, _))) = (video, &frames.first) {
+        let first = frames.read().ok().flatten();
+        if let (Some(v), Some((at, _))) = (video, &first) {
             frames.shift = at - v.first;
-            frames.first = frames.first.take().map(|(at, p)| (at - frames.shift, p));
         }
+        frames.early.extend(first.map(|(at, p)| (at - frames.shift, p)));
         Ok(Open {
             facts,
             times: listed.map(|v| Times { at: v.times.clone(), keys: v.keys.clone() }),
@@ -294,16 +329,10 @@ unsafe fn shape(
     }
 }
 
-impl Reader {
-    fn failed(&self, e: &windows::core::Error) -> CommandError {
-        explain(&self.path, None, e)
-    }
-}
-
 impl Frames for Reader {
     fn go(&mut self, at: i64) -> std::result::Result<(), CommandError> {
         begin().map_err(|e| self.failed(&e))?;
-        self.first = None;
+        self.early.clear();
         // Past the end it refuses, so the last moment that is there.
         let at = (at + self.shift).clamp(0, (self.end - 1).max(0));
         let at = ticks::to(at, WINDOWS);
@@ -313,9 +342,40 @@ impl Frames for Reader {
     }
 
     fn next(&mut self) -> super::Shown {
-        if let Some(first) = self.first.take() {
-            return Ok(Some(first));
+        // The card unpacks these while somebody looks at the one before.
+        while self.card.is_some() && self.early.len() <= EARLY {
+            let Some(next) = self.read()? else { break };
+            self.early.push_back(next);
         }
+        if let Some(early) = self.early.pop_front() {
+            return Ok(Some(early));
+        }
+        self.read()
+    }
+
+    fn by_chip(&self) -> bool {
+        self.card.is_some()
+    }
+}
+
+impl Reader {
+    fn failed(&self, e: &windows::core::Error) -> CommandError {
+        explain(&self.path, None, e)
+    }
+
+    /// The card breaks down in the middle of a film with this name.
+    #[cfg(test)]
+    fn gives_up(&self, at: i64) -> bool {
+        let named = self.path.file_name().is_some_and(|n| n == "breaks down.mp4");
+        named && self.card.is_some() && at > i64::from(WINDOWS)
+    }
+
+    fn lost(&self) -> CommandError {
+        let name = name_of(&self.path);
+        trouble("cannot_read", &self.path, format!("The graphics card cannot read {name}."), "")
+    }
+
+    fn read(&mut self) -> super::Shown {
         begin().map_err(|e| self.failed(&e))?;
         loop {
             let (mut flags, mut at, mut sample) = (0u32, 0i64, None);
@@ -330,9 +390,12 @@ impl Frames for Reader {
                     Some(&mut sample),
                 )
             };
-            // A film that breaks off ends there.
+            #[cfg(test)]
+            let read = if self.gives_up(at) { Err(E_POINTER.into()) } else { read };
             if read.is_err() || flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
-                return Ok(None);
+                // A film that breaks off ends there. But it may be the card's
+                // fault.
+                return if self.card.is_some() { Err(self.lost()) } else { Ok(None) };
             }
             if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
                 // SAFETY: the reader has an output type, it only changed it.
@@ -346,12 +409,29 @@ impl Frames for Reader {
                 self.shape = Shape { turn, flip, colours, ..new };
             }
             if let Some(sample) = sample {
-                let at = ticks::of(at, WINDOWS) - self.shift;
-                return Ok(Some((at, Arc::new(Sample { sample, shape: self.shape }))));
+                let (at, shape) = (ticks::of(at, WINDOWS) - self.shift, self.shape);
+                let far = self.card.as_ref().and_then(|card| card.fetch(&sample).ok());
+                return Ok(Some(match far {
+                    Some(picture) => (at, Arc::new(Far { picture, shape })),
+                    // The processor unpacked it.
+                    None => (at, Arc::new(Sample { sample, shape })),
+                }));
             }
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 return Ok(None);
             }
+        }
+    }
+}
+
+impl Held for Far {
+    fn show(&self, look: &mut dyn FnMut(&Picture)) -> std::result::Result<(), CommandError> {
+        let rows = self.picture.rows as usize;
+        let seen =
+            self.picture.show(|all, pitch| lay(all, pitch, rows, &self.shape).map(|p| look(&p)));
+        match seen {
+            Ok(Some(())) => Ok(()),
+            _ => Err(trouble("damaged", Path::new("the film"), "One picture is damaged.", "")),
         }
     }
 }
@@ -374,7 +454,9 @@ impl Held for Sample {
                         &mut len,
                     )?;
                     let all = std::slice::from_raw_parts(start, len as usize);
-                    let seen = usize::try_from(pitch).ok().and_then(|p| lay(all, p, &self.shape));
+                    let rows = self.shape.whole[1] as usize;
+                    let seen = usize::try_from(pitch).ok();
+                    let seen = seen.and_then(|p| lay(all, p, rows, &self.shape));
                     let there = seen.map(|p| look(&p)).is_some();
                     b.Unlock2D()?;
                     return Ok(there);
@@ -384,7 +466,9 @@ impl Held for Sample {
                 let all = std::slice::from_raw_parts(p, len as usize);
                 let wide = self.shape.whole[0] * if self.shape.ten { 2 } else { 1 };
                 let stride = if self.shape.stride > 0 { self.shape.stride as u32 } else { wide };
-                let there = lay(all, stride as usize, &self.shape).map(|p| look(&p)).is_some();
+                let rows = self.shape.whole[1] as usize;
+                let seen = lay(all, stride as usize, rows, &self.shape);
+                let there = seen.map(|p| look(&p)).is_some();
                 b.Unlock()?;
                 Ok(there)
             })()
@@ -397,12 +481,11 @@ impl Held for Sample {
 }
 
 /// The part of the memory that is seen, eight bits for each value: lent, or
-/// copied where it has to be changed.
-fn lay<'a>(all: &'a [u8], pitch: usize, s: &Shape) -> Option<Picture<'a>> {
+/// copied where it has to be changed. The colours follow after so many rows.
+fn lay<'a>(all: &'a [u8], pitch: usize, rows: usize, s: &Shape) -> Option<Picture<'a>> {
     let [x, y, w, h] = s.seen.map(|n| n as usize);
     let (wide, bytes) = (w.next_multiple_of(2), if s.ten { 2 } else { 1 });
-    // Brightness first; the colours follow after all its rows.
-    let colours = pitch * s.whole[1] as usize;
+    let colours = pitch * rows;
     let light = (all.get(y * pitch + x * bytes..)?, h);
     let two = (all.get(colours + y / 2 * pitch + x / 2 * 2 * bytes..)?, h.div_ceil(2));
     let whole = |(part, rows): (&[u8], usize)| part.len() >= (rows - 1) * pitch + wide;

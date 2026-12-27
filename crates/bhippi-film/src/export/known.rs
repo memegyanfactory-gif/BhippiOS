@@ -1,7 +1,8 @@
 //! The files an export needs. Each is looked at once, by whoever needs it
-//! first, and several at a time; one that is missing or cannot be read is said with its name before
-//! anything is made. And they have to stay the same until the end: a clip
-//! that is made anew in the middle must not be kept as the old one.
+//! first, and several at a time; one that is missing or cannot be read is
+//! said with its name before anything is made. And they have to stay the same
+//! until the end: a clip that is made anew in the middle must not be kept as
+//! the old one.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use super::once::Once;
 use super::pieces::{Key, Pieces};
 use super::reads::Reads;
 use crate::copy::{Cache, Entry};
-use crate::reader::{By, Facts, Film, is_sound, name_of, trouble};
+use crate::reader::{By, Facts, Film, LARGE, is_sound, name_of, trouble};
 
 /// One file as it was when it was needed first.
 pub struct One {
@@ -34,6 +35,8 @@ type Stamp = (u64, Option<SystemTime>);
 
 pub struct Known {
     base: PathBuf,
+    /// From so many pixels on the graphics card looks at them.
+    large: u64,
     cache: Cache,
     pieces: Arc<Pieces>,
     pub reads: Arc<Reads>,
@@ -49,7 +52,11 @@ impl Known {
     /// `pieces`: what is found out is remembered there.
     pub fn new(base: &Path, cache: &Path, pieces: Arc<Pieces>, reads: Arc<Reads>) -> Self {
         let cache = Cache::new(cache, u64::MAX);
-        Self { base: base.into(), cache, pieces, reads, all: Once::new() }
+        Self { base: base.into(), large: u64::MAX, cache, pieces, reads, all: Once::new() }
+    }
+
+    pub fn use_chip(&mut self) {
+        self.large = LARGE;
     }
 
     pub fn one(&self, source: &Source) -> Result<Arc<One>, CommandError> {
@@ -98,7 +105,8 @@ impl Known {
         let _read = self.reads.one(path);
         #[cfg(test)]
         crate::host::deadly(path);
-        let facts = Film::open(path).map_err(|e| named(e, path))?.facts;
+        let film = Film::open_with(path, &|f| f.size, self.large);
+        let facts = film.map_err(|e| named(e, path))?.facts;
         // Without this the next export looks once more.
         let _ = self.pieces.put(key, &facts, &[]);
         Ok(facts)

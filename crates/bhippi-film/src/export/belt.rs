@@ -2,7 +2,7 @@
 //! threads together, a few ahead of those who pack them. Files that show the
 //! same moments go side by side, so a source is read once for all of them,
 //! and two that look the same are drawn once. What will be drawn next is read
-//! by others in the meantime.
+//! by others in the meantime, and before a cut the next film is opened.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
@@ -18,7 +18,7 @@ use super::nv12::Nv12;
 use super::png;
 use crate::draw::{Painter, Pictures, Sheet, asked};
 use crate::reader::trouble;
-use crate::stock::{ROOM, Stock, Want};
+use crate::stock::{ROOM, Stock, Want, goes_on};
 use crate::team::Team;
 
 /// One way the video is drawn: its shape, with subtitles or without, at one
@@ -86,34 +86,60 @@ pub struct Belt<'a> {
 struct State {
     /// For each lane.
     at: Vec<At>,
-    /// To be read before it is needed.
+    /// What the next pictures need. So many of them were read, or are being
+    /// read.
+    ahead: VecDeque<Moment>,
+    read: usize,
+    /// What is still to be read for the last one of those.
     reads: VecDeque<Read>,
-    /// The moments that were read and are not drawn yet: picture, look, bytes.
-    early: VecDeque<(u32, usize, usize)>,
+    /// Films that are to be opened for later.
+    cuts: VecDeque<Read>,
     trouble: Option<CommandError>,
+}
+
+/// What one picture needs of the files.
+struct Moment {
+    n: u32,
+    look: usize,
+    reads: Vec<Read>,
+    bytes: usize,
 }
 
 /// So far ahead pictures are read: so many moments, together so many bytes.
 /// The stock forgets what is too much, and to read it again takes long.
 const EARLY: (usize, usize) = (8, ROOM / 3);
+/// So many moments ahead a film is opened: a large one takes up to a second.
+const CUTS: usize = 60;
+/// For so many cuts of one film at the same time. It is only open at a few
+/// places.
+const PLACES: usize = 2;
 
 /// One picture of a file.
+#[derive(Clone)]
 struct Read {
+    /// For this picture.
+    n: u32,
     look: usize,
     source: Arc<Source>,
     at: f64,
     need: [f64; 2],
+    /// Here a film begins, or goes on somewhere else.
+    cut: bool,
 }
 
 /// How far a lane is.
 #[derive(Default)]
 struct At {
-    /// Being read, being drawn, given away.
-    read: usize,
+    /// Looked at, being drawn, given away.
+    seen: usize,
     begun: usize,
     taken: usize,
     ready: BTreeMap<u32, Drawn>,
     left: bool,
+}
+
+fn same(a: &Source, b: &Source) -> bool {
+    a.origin.path() == b.origin.path()
 }
 
 /// One picture to be drawn, and for whom.
@@ -132,7 +158,14 @@ impl<'a> Belt<'a> {
         ahead: usize,
     ) -> Self {
         let at = lanes.iter().map(|_| At::default()).collect();
-        let state = State { at, reads: VecDeque::new(), early: VecDeque::new(), trouble: None };
+        let state = State {
+            at,
+            ahead: VecDeque::new(),
+            read: 0,
+            reads: VecDeque::new(),
+            cuts: VecDeque::new(),
+            trouble: None,
+        };
         let state = Mutex::new(state);
         let bell = Condvar::new();
         Self { stock, known, gate, looks, lanes, steps, ahead: ahead.max(1), state, bell }
@@ -250,49 +283,80 @@ impl<'a> Belt<'a> {
         Some(Job { n, look, lanes })
     }
 
-    /// Reads what will be drawn next. `i` as in [`draw`](Self::draw). If
-    /// something goes wrong here the drawing thread will find it again, and
-    /// say so.
-    pub fn read(&self, i: usize) {
+    /// Reads what will be drawn next. `i` as in [`draw`](Self::draw), and with
+    /// `cuts` it opens films first of all. If something goes wrong here the
+    /// drawing thread will find it again, and say so.
+    pub fn read(&self, i: usize, cuts: bool) {
         let stop = || self.gate.stopped();
         while self.gate.pass(i) {
-            let Some(r) = self.next_read() else { return };
+            let Some((r, soon)) = self.next_read(cuts) else { return };
             let rate = self.looks[r.look].eye.video().rate;
             let mut files = self.stock.view(rate, Want::Own, true, &stop);
-            files.picture(&r.source, r.at, r.need);
+            if soon {
+                files.soon(&r.source, r.at, r.need);
+            } else {
+                files.picture(&r.source, r.at, r.need);
+            }
         }
     }
 
-    fn next_read(&self) -> Option<Read> {
+    /// What is to be read now, or with `true` only to be opened.
+    fn next_read(&self, cuts: bool) -> Option<(Read, bool)> {
         let mut s = self.state();
         loop {
             if s.trouble.is_some() || self.gate.stopped() {
                 return None;
             }
-            if let Some(read) = s.reads.pop_front() {
-                return Some(read);
-            }
-            // What is being drawn already is read there.
-            s.at.iter_mut().for_each(|at| at.read = at.read.max(at.begun));
+            // What is being drawn already is read there. After a quiet time
+            // that can be a lot.
             let drawn = self.first(&s, |at| at.begun).map(|j| (j.n, j.look))?;
-            while s.early.front().is_some_and(|e| (e.0, e.1) < drawn) {
-                s.early.pop_front();
+            let late = |r: &mut Read| (r.n, r.look) < drawn;
+            while s.cuts.pop_front_if(late).is_some() {}
+            while s.reads.pop_front_if(late).is_some() {}
+            if let Some(cut) = s.cuts.pop_front_if(|_| cuts) {
+                return Some((cut, true));
             }
-            if s.early.len() >= EARLY.0 || s.early.iter().map(|e| e.2).sum::<usize>() > EARLY.1 {
+            if let Some(read) = s.reads.pop_front() {
+                return Some((read, false));
+            }
+            while s.ahead.pop_front_if(|m| (m.n, m.look) < drawn).is_some() {
+                s.read = s.read.saturating_sub(1);
+            }
+            let bytes = s.ahead.iter().take(s.read).map(|m| m.bytes).sum::<usize>();
+            let full = s.read >= EARLY.0 || bytes > EARLY.1;
+            if let Some(next) = s.ahead.get(s.read).filter(|_| !full) {
+                let reads = next.reads.clone();
+                s.reads.extend(reads);
+                s.read += 1;
+            } else if s.ahead.len() >= CUTS || !self.look_on(&mut s) {
                 s = self.wait(s);
-                continue;
             }
-            let job = self.first(&s, |at| at.read)?;
-            job.lanes.iter().for_each(|i| s.at[*i].read += 1);
-            let look = &self.looks[job.look];
-            let seen = look.eye.seen(None, self.steps.at(job.n), self.known);
-            let mut bytes = 0;
-            asked(look.eye.video(), &seen, look.size, &mut |source, at, need| {
-                bytes += (need[0] * need[1] * 1.5) as usize;
-                s.reads.push_back(Read { look: job.look, source: source.clone(), at, need });
-            });
-            s.early.push_back((job.n, job.look, bytes));
         }
+    }
+
+    /// Finds out what one more picture needs. False: there are no more.
+    fn look_on(&self, s: &mut State) -> bool {
+        let Some(job) = self.first(s, |at| at.seen) else { return false };
+        job.lanes.iter().for_each(|i| s.at[*i].seen += 1);
+        let look = &self.looks[job.look];
+        let (video, at) = (look.eye.video(), self.steps.at(job.n));
+        let seen = look.eye.seen(None, at, self.known);
+        let mut reads = Vec::new();
+        let before = s.ahead.iter().rev().find(|m| m.look == job.look);
+        asked(video, &seen, look.size, &mut |source, at, need| {
+            let on = |r: &Read| same(&r.source, source) && goes_on(r.at, at, video.rate);
+            let cut = !before.is_some_and(|m| m.reads.iter().any(on));
+            reads.push(Read { n: job.n, look: job.look, source: source.clone(), at, need, cut });
+        });
+        for r in reads.iter().filter(|r| r.cut) {
+            let all = s.ahead.iter().skip(s.read).flat_map(|m| &m.reads);
+            if all.filter(|o| o.cut && same(&o.source, &r.source)).count() < PLACES {
+                s.cuts.push_back(r.clone());
+            }
+        }
+        let bytes = reads.iter().map(|r| (r.need[0] * r.need[1] * 1.5) as usize).sum();
+        s.ahead.push_back(Moment { n: job.n, look: job.look, reads, bytes });
+        true
     }
 
     /// None: it was stopped in the middle.

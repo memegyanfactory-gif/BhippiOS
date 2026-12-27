@@ -18,6 +18,8 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::names::put;
+
 const FOLDER: &str = "pieces";
 const ENDING: &str = "piece";
 const MARK: &[u8; 8] = b"BHPIECE1";
@@ -145,7 +147,7 @@ impl Pieces {
             file.write_all(&about)?;
             file.write_all(data)?;
             drop(file);
-            fs::rename(&part, &to)
+            put(&part, &to)
         };
         write().inspect_err(|_| {
             let _ = fs::remove_file(&part);

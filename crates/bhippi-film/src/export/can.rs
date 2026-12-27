@@ -14,6 +14,7 @@ use super::check::{self, Opened, Wanted};
 use super::coder::{Encoder, Way, Wish, encoders, ways, whole};
 use super::film::{Film, join};
 use super::known::Known;
+use super::names::put;
 use super::nv12::Nv12;
 use super::other;
 use super::pieces::{Key, Pieces};
@@ -75,7 +76,7 @@ impl Note {
         let text = serde_json::to_vec_pretty(self).unwrap_or_default();
         let _ = fs::create_dir_all(folder)
             .and_then(|()| fs::write(&part, text))
-            .and_then(|()| fs::rename(&part, folder.join(NOTE)));
+            .and_then(|()| put(&part, &folder.join(NOTE)));
     }
 }
 

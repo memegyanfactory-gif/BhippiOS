@@ -17,8 +17,8 @@ use windows::core::{Error, GUID, Interface, PWSTR, Result, implement};
 
 use super::super::nv12::Nv12;
 use super::super::stream::Codec;
-use super::card::Card;
 use super::{Care, Coder, Packet, SLOW, Way, Wish, whole};
+use crate::card::Card;
 use crate::reader::begin;
 
 /// Windows counts so many in a second.
@@ -151,7 +151,7 @@ impl Encoder {
         let find = || find().ok_or_else(|| format!("{} is not here any more", way.by));
         if way.chip && way.care == Care::Full {
             let (_, made) = find()?;
-            let card = maker(&made).and_then(|m| Card::new(m).ok());
+            let card = maker(&made).and_then(|m| Card::new(Some(m)).ok());
             // Without a card it only takes longer.
             if card.is_some()
                 && let Ok(all) = Self::open(made, card, way, wish)
@@ -340,8 +340,10 @@ impl Encoder {
         begin()?;
         let bytes = picture.all.len() as u32;
         let buffer = match &self.card {
-            // Before the chip wants it: it is still busy with the last one.
-            Some(card) => card.buffer(&picture)?,
+            // Before the chip wants it, which takes one at a time: it is
+            // still busy with the last one. To fetch it itself from the PC's
+            // memory takes it long, while others use that as well.
+            Some(card) => card.bring(picture.size, &picture.all)?,
             None => Memory(AtomicU32::new(bytes), picture).into(),
         };
         while self.says.is_some() && self.wants == 0 {

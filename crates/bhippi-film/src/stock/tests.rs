@@ -208,3 +208,110 @@ fn a_copy_that_comes_later_and_files_that_are_gone() {
     stock.again(Some(&films().join("numbers.mp4")));
     assert_ne!(seen(&stock), now);
 }
+
+#[test]
+fn films_are_opened_before_their_turn_and_closed_after_it() {
+    let folder = Folder::new("turns");
+    let films = ["a.mp4", "b.mp4", "c.mp4", "d.mp4"].map(|name| {
+        std::fs::copy(films().join("numbers.mp4"), folder.0.join(name)).unwrap();
+        source(name)
+    });
+    let stock = Stock::new(&folder.0, None, &[], Box::new(|_| {}));
+    // Whatever is open is too much.
+    stock.all.heavy.store(0, Ordering::Relaxed);
+    let open = || {
+        let all = locked(&stock.all.readers);
+        films.each_ref().map(|s| {
+            let slot = stock.all.slot(s).number;
+            all.iter().filter(|r| r.slot == slot).count()
+        })
+    };
+    let [a, b, c, d] = &films;
+    let mut view = stock.view(Rate::USUAL, Want::Own, true, &never);
+    // Each of its pictures twice: that is more often than one has to rest.
+    let mut whole = |s: &Arc<Source>| {
+        for n in 0..60 {
+            for size in [[64.0, 48.0], [32.0, 24.0]] {
+                assert_eq!(number(&view.picture(s, f64::from(n), size).unwrap()), n as usize);
+            }
+        }
+    };
+    whole(a);
+    assert_eq!(open(), [1, 0, 0, 0]);
+    let soon = |s: &Arc<Source>, at: f64| {
+        stock.view(Rate::USUAL, Want::Own, true, &never).soon(s, at, [64.0, 48.0]);
+    };
+    // The first one is still in use, so both are open.
+    soon(b, 40.0);
+    soon(b, 41.0);
+    assert_eq!(open(), [1, 1, 0, 0]);
+    // By now the first one rests, and the second one still waits.
+    whole(c);
+    soon(d, 0.0);
+    assert_eq!(open(), [0, 1, 1, 1]);
+    // It is where it was opened.
+    let mut view = stock.view(Rate::USUAL, Want::Own, true, &never);
+    assert_eq!(number(&view.picture(b, 40.0, [64.0, 48.0]).unwrap()), 40);
+    assert_eq!(open(), [0, 1, 1, 1]);
+    // What is light enough stays.
+    stock.all.heavy.store(usize::MAX, Ordering::Relaxed);
+    soon(a, 7.0);
+    assert_eq!(open(), [1, 1, 1, 1]);
+    // One that is not there is no trouble yet.
+    soon(&source("nothing.mp4"), 1.0);
+}
+
+#[test]
+fn what_the_graphics_card_cannot_read_the_processor_does() {
+    let folder = Folder::new("card");
+    let name = "breaks down.mp4";
+    std::fs::copy(films().join("numbers.mp4"), folder.0.join(name)).unwrap();
+    let stock = Stock::new(&folder.0, None, &[], Box::new(|_| {}));
+    stock.all.large.store(0, Ordering::Relaxed);
+    let on_card = || locked(&stock.all.readers).iter().map(|r| r.chip).collect::<Vec<_>>();
+    let mut view = stock.view(Rate::USUAL, Want::Own, true, &never);
+    let mut first = Vec::new();
+    for n in 0..60 {
+        let p = view.picture(&source(name), f64::from(n), [64.0, 48.0]);
+        assert_eq!(p.map(|p| number(&p)), Some(n as usize));
+        if n == 0 {
+            first = on_card();
+        }
+    }
+    assert!(view.lost.is_none());
+    println!("read by a graphics card first: {first:?}");
+    assert_eq!(on_card(), [false]);
+}
+
+#[test]
+fn many_films_that_are_seen_at_once_stay_open() {
+    let folder = Folder::new("many");
+    let films: Vec<_> = (0..14).map(|i| format!("{i}.mp4")).collect();
+    for name in &films {
+        std::fs::copy(self::films().join("numbers.mp4"), folder.0.join(name)).unwrap();
+    }
+    let films: Vec<_> = films.iter().map(|name| source(name)).collect();
+    let new = || Stock::new(&folder.0, None, &[], Box::new(|_| {}));
+    let opened = |stock: &Stock| {
+        let mut view = stock.view(Rate::USUAL, Want::Own, true, &never);
+        // As long as they are kept here, no other one can lie where they do.
+        let mut all: Vec<Arc<Reader>> = Vec::new();
+        for n in 0..4 {
+            for s in &films {
+                let p = view.picture(s, f64::from(n), [64.0, 48.0]).unwrap();
+                assert_eq!(number(&p), n as usize);
+                for r in locked(&stock.all.readers).iter() {
+                    if !all.iter().any(|o| Arc::ptr_eq(o, r)) {
+                        all.push(r.clone());
+                    }
+                }
+            }
+        }
+        all.len()
+    };
+    assert_eq!(opened(&new().whole(true)), films.len());
+    // Somebody who only looks at it here and there has less open.
+    let stock = new();
+    opened(&stock);
+    assert_eq!(locked(&stock.all.readers).len(), OPEN.0);
+}

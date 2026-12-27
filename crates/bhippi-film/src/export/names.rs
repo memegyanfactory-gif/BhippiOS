@@ -6,6 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use bhippi_video::seen::same_shape;
 use bhippi_video::table::SHAPES;
@@ -125,6 +126,23 @@ fn lives(_: u32) -> bool {
     true
 }
 
+/// Gives a finished file, or folder, its name. While somebody else looks at
+/// it, a virus scanner for instance, Windows refuses: a little later it works.
+pub fn put(part: &Path, to: &Path) -> io::Result<()> {
+    let mut wait = 1;
+    loop {
+        let done = fs::rename(part, to);
+        let Err(e) = &done else { return done };
+        // The place of a folder that is there is never taken.
+        let refused = cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32)) && !to.is_dir();
+        if !refused || wait > 256 {
+            return done;
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        wait *= 2;
+    }
+}
+
 /// A file that is not whole yet. It goes when this goes, unless it was
 /// [`finish`](Self::finish)ed.
 pub struct Part {
@@ -167,7 +185,7 @@ impl Part {
             for (srt, words) in srt.iter().zip(words) {
                 fs::write(srt, words)?;
             }
-            match fs::rename(&self.path, &to) {
+            match put(&self.path, &to) {
                 Ok(()) => {
                     mine.0.clear();
                     self.finished = true;
@@ -368,5 +386,36 @@ mod tests {
         assert_eq!(h264(" . ", [2560, 1080], true), "video 21x9.mp4");
         assert_eq!(name("t", [640, 640], true, Format::Png), "t 1x1");
         assert_eq!(name("t", [640, 640], true, Format::Wav), "t.wav");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn it_waits_for_whoever_looks_at_the_file() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let all = folder("looks");
+        // As long as this is there nobody may move or delete the file.
+        let look = |path: &Path| OpenOptions::new().read(true).share_mode(1).open(path).unwrap();
+        let begun = |name: &str| {
+            let part = Part::new(&all.join(name), false).unwrap();
+            fs::write(&part.path, "all of it").unwrap();
+            let looks = look(&part.path);
+            (part, looks)
+        };
+        let (part, looks) = begun("a.mp4");
+        let done = std::thread::scope(|s| {
+            s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(looks);
+            });
+            part.finish(None)
+        });
+        assert_eq!(done.unwrap().0, all.join("a.mp4"));
+        assert_eq!(fs::read(all.join("a.mp4")).unwrap(), b"all of it");
+        // Not for ever, and then there is no file with that name.
+        let (part, looks) = begun("b.mp4");
+        assert!(part.finish(None).is_err());
+        assert!(!all.join("b.mp4").exists());
+        drop(looks);
+        let _ = fs::remove_dir_all(&all);
     }
 }
