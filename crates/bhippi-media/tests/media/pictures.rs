@@ -446,6 +446,77 @@ fn a_picture_is_seen_in_other_ways() {
 
 /// Hairs that only one colour shows are found in that colour, and their
 /// ground, however bright, is gone.
+/// What someone would look for by eye: a smoothed patch, a soft one, and
+/// where two pictures are not the same.
+#[test]
+fn heat_shows_what_the_eye_misses() {
+    let d = Dir::new();
+    let mut p = worn(&lamp().0, 7);
+    let (w, h) = (p.w, p.h);
+    // A stamp-sized patch without grain, in the colour of its surroundings.
+    let [x, y] = [w - 70, h - 60];
+    let mean: [u8; 3] = std::array::from_fn(|k| {
+        let sum: u32 = (0..900).map(|i| u32::from(p.px[(y + i / 30) * w + x + i % 30][k])).sum();
+        (sum / 900) as u8
+    });
+    let clean = p.clone();
+    for i in 0..900 {
+        p.px[(y + i / 30) * w + x + i % 30] = [mean[0], mean[1], mean[2], 255];
+    }
+    d.put("clean.png", &clean);
+    d.put("patched.png", &p);
+    let inside = |v: &Value| {
+        let v = numbers(v);
+        (x as f64..x as f64 + 30.0).contains(&v[0]) && (y as f64..y as f64 + 30.0).contains(&v[1])
+    };
+    let a = d.run("picture_look", json!({ "file": "patched.png", "view": "grain" }));
+    assert!(inside(&a.facts["quietest_at"]), "{:?}", a.facts);
+    let a = d.run("picture_look", json!({ "file": "clean.png", "view": "grain" }));
+    assert!(!inside(&a.facts["quietest_at"]), "{:?}", a.facts);
+
+    // Two pictures in heat: the one place where they differ, enlarged.
+    let args = json!({ "file": "clean.png", "with": "patched.png", "mode": "heat" });
+    let a = d.run("picture_look", args);
+    let worst = a.facts["worst_places"].as_array().unwrap();
+    assert_eq!(worst.len(), 1, "{worst:?}");
+    assert!(inside(&json!([worst[0]["x"], worst[0]["y"]])), "{worst:?}");
+
+    // Soft edges are measured in pixels.
+    let soft = blurred(&clean, 3);
+    d.put("soft.png", &soft);
+    let half = |name: &str| {
+        let a = d.run("picture_look", json!({ "file": name, "view": "sharpness" }));
+        a.facts["edges_soft_px"]["half_under"].as_f64().unwrap()
+    };
+    let (sharp, soft) = (half("clean.png"), half("soft.png"));
+    assert!(sharp < 1.3 && soft > 1.8, "{sharp} {soft}");
+    let a = d.run("picture_look", json!({ "file": "clean.png", "view": "light" }));
+    assert_eq!(a.facts["burnt_out_percent"].as_f64(), Some(0.0));
+}
+
+/// Three times the mean of a square: nearly a bell.
+fn blurred(p: &Pic, r: i32) -> Pic {
+    let mut p = p.clone();
+    for _ in 0..3 {
+        let mut out = p.clone();
+        for (i, c) in out.px.iter_mut().enumerate() {
+            let (x, y) = ((i % p.w) as i32, (i / p.w) as i32);
+            let mut sum = [0u32; 3];
+            let mut n = 0;
+            for b in (y - r).max(0)..(y + r + 1).min(p.h as i32) {
+                for a in (x - r).max(0)..(x + r + 1).min(p.w as i32) {
+                    let c = p.px[b as usize * p.w + a as usize];
+                    (0..3).for_each(|k| sum[k] += u32::from(c[k]));
+                    n += 1;
+                }
+            }
+            (0..3).for_each(|k| c[k] = (sum[k] / n) as u8);
+        }
+        p = out;
+    }
+    p
+}
+
 #[test]
 fn each_colour_alone_shows_what_hides_in_the_others() {
     let dir = Dir::new();

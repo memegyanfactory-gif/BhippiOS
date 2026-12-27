@@ -8,9 +8,10 @@ use serde_json::json;
 
 use crate::args::{Args, Kind, Tool, may, must};
 use crate::canvas::{self, LONGEST, View, YELLOW, resized, with_rulers};
+use crate::chart::scaled;
 use crate::field::{Edges, Field, bright, strong};
 use crate::files::{picture, png, store};
-use crate::{Answer, Place, Problem, short};
+use crate::{Answer, Place, Problem, hot, short};
 
 pub const VIEWS: &[&str] = &[
     "plain",
@@ -26,6 +27,9 @@ pub const VIEWS: &[&str] = &[
     "contrast",
     "alpha",
     "mirror",
+    "light",
+    "sharpness",
+    "grain",
 ];
 pub const MODES: &[&str] = &["side", "over", "difference", "heat", "outline"];
 
@@ -43,7 +47,7 @@ pub const TOOL: Tool = Tool {
         may(
             "view",
             Kind::Word(VIEWS),
-            "plain; gray (light and dark only); black_white (cut at `level`); lines (its edges); thin_lines (hairs, wires, scratches without their ground, in the colour that shows them best); red, green or blue alone; channels (all three and the light, side by side); saturation (how strong colours are: leftovers show); contrast (faint things made plain); alpha; mirror (faults of symmetry show)",
+            "plain; gray (light and dark only); black_white (cut at `level`); lines (its edges); thin_lines (hairs, wires, scratches without their ground, in the colour that shows them best); red, green or blue alone; channels (all three and the light, side by side); saturation (how strong colours are: leftovers show); contrast (faint things made plain); alpha; mirror (faults of symmetry show). In heat colours, beside the picture: light (what is lost in black and white is marked), sharpness (how soft the edges are at each place), grain (patches that were pasted, painted over or smoothed show)",
         ),
         may(
             "level",
@@ -54,7 +58,7 @@ pub const TOOL: Tool = Tool {
         may(
             "mode",
             Kind::Word(MODES),
-            "With a second picture: side (default), over (half and half), difference (made stronger), heat (the same in heat colours beside the first), outline (the edges of the second in yellow on the first)",
+            "With a second picture: side (default), over (half and half), difference (made stronger), heat (the same in heat colours beside the first, the worst places enlarged), outline (the edges of the second in yellow on the first)",
         ),
         may("grid", Kind::Number, "Lines every so many pixels"),
         may("size", Kind::Number, "Longest side of what is shown, 64 to 1568 (1000)"),
@@ -165,6 +169,7 @@ fn viewed(p: &Pic, view: &str, level: Option<f64>, out: &mut Answer) -> Pic {
         }
         "alpha" => grey(&Field::of(p, |c| f32::from(c[3]))),
         "mirror" => p.flipped(true),
+        heat if hot::VIEWS.contains(&heat) => hot::of(p, heat, [0.0; 2], out).pic,
         _ => p.clone(),
     }
 }
@@ -227,6 +232,39 @@ pub fn tell_difference(f: &Field, from: [f64; 2], out: &mut Answer) {
     }
 }
 
+/// The places where two pictures are farthest apart, enlarged under a sheet.
+fn enlarged(
+    sheet: Pic,
+    f: &Field,
+    all: &[(String, &Pic); 3],
+    from: [f64; 2],
+    out: &mut Answer,
+) -> Pic {
+    let worst = hot::worst(f, 3);
+    if worst.is_empty() {
+        return sheet;
+    }
+    let wide = ((sheet.w - 48) / 3).clamp(160, 420);
+    let own = (f.w as f64 / 6.0).clamp(24.0, wide as f64);
+    let mut tiles = Vec::new();
+    let mut facts = Vec::new();
+    for (i, (at, levels)) in worst.iter().enumerate() {
+        let [x, y] = [0, 1].map(|k| short(from[k] + at[k], 0));
+        let percent = f64::from(*levels) / 2.55;
+        for (name, p) in all {
+            let words = if name.is_empty() {
+                format!("{} % apart here", crate::chart::said(percent))
+            } else {
+                format!("{}: {name} at {x}, {y}", i + 1)
+            };
+            tiles.push((words, canvas::closer(p, *at, own, [wide, wide * 9 / 16])));
+        }
+        facts.push(json!({ "x": x, "y": y, "percent": short(percent, 1) }));
+    }
+    out.fact("worst_places", facts);
+    canvas::stacked(&[&sheet, &canvas::sheet(&tiles, 3)])
+}
+
 fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let file = a.text("file").unwrap_or_default();
     let p = picture(&place.read(file)?)?;
@@ -243,7 +281,12 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
         p.cut(x as i32, y as i32, w as usize, h as usize)
     };
     let view = a.text("view").unwrap_or("plain");
-    let first = viewed(&cut(&p), view, level, &mut out);
+    let warm =
+        hot::VIEWS.contains(&view).then(|| hot::of(&cut(&p), view, [whole[0], whole[1]], &mut out));
+    let first = match &warm {
+        Some(h) => h.pic.clone(),
+        None => viewed(&cut(&p), view, level, &mut out),
+    };
     // What is shown is a picture of its own; the rulers count from its place.
     let shown_of = |part: &Pic, v: &View| {
         View { area: [0.0, 0.0, part.w as f64, part.h as f64], scale: v.scale }.of(part)
@@ -252,7 +295,28 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let name = |f: &str| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string();
     let looks = if view == "plain" { String::new() } else { format!(", view {view}") };
 
+    let wide = whole[2] * 2.0 > whole[3] * 2.4;
+    let pair = |said: &mut View| {
+        if long.is_none() {
+            let long = canvas::LONG * if wide { 0.9 } else { 0.62 };
+            *said = View::new(size, area, Some(long.min(LONGEST)));
+        }
+    };
+    // The colours of a heat view need their scale.
+    let with_scale = |sheet: Pic| match &warm {
+        Some(h) => scaled(&sheet, h.ends, &h.at),
+        None => sheet,
+    };
+
     let (kept, caption, pic) = match a.text("with") {
+        None if warm.is_some() => {
+            pair(&mut said);
+            let one = |p: &Pic| with_rulers(&shown_of(p, &said), &said, grid);
+            let tiles = [(name(file), one(&cut(&p))), (view.to_string(), one(&first))];
+            let sheet = with_scale(canvas::sheet(&tiles, if wide { 1 } else { 2 }));
+            let what = warm.as_ref().map_or("", |h| h.said);
+            (first, format!("{}, and {what}: {}.", name(file), said.said(size)), sheet)
+        }
         None if view == "channels" => {
             if long.is_none() {
                 let wide = whole[2] > whole[3] * 1.2;
@@ -284,9 +348,14 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
         Some(with) => {
             let second = fitted(&picture(&place.read(with)?)?, size, &mut out);
             let plain = cut(&second);
-            let f = apart(&cut(&p), &plain);
+            let shown = cut(&p);
+            let f = apart(&shown, &plain);
             tell_difference(&f, [whole[0], whole[1]], &mut out);
-            let second = viewed(&plain, view, level, &mut Answer::default());
+            let mut other = Answer::default();
+            let second = viewed(&plain, view, level, &mut other);
+            if warm.is_some() {
+                out.fact("second", serde_json::Value::Object(other.facts));
+            }
             let mode = a.text("mode").unwrap_or("side");
             let (made, what) = match mode {
                 "over" => {
@@ -319,13 +388,7 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
                 _ => (first.clone(), String::new()),
             };
             if mode == "side" || mode == "heat" {
-                let wide = whole[2] * 2.0 > whole[3] * 2.4;
-                if long.is_none() && !wide {
-                    said = View::new(size, area, Some((canvas::LONG * 0.62).min(LONGEST)));
-                }
-                if long.is_none() && wide {
-                    said = View::new(size, area, Some(canvas::LONG * 0.9));
-                }
+                pair(&mut said);
                 let one = |p: &Pic| with_rulers(&shown_of(p, &said), &said, grid);
                 let heat = mode == "heat";
                 let other = if heat {
@@ -335,6 +398,17 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
                 };
                 let sheet =
                     canvas::sheet(&[(name(file), one(&first)), other], if wide { 1 } else { 2 });
+                let sheet = if heat {
+                    let top = f.part(0.999).clamp(8.0, 255.0);
+                    let at = [0.0, 0.25, 0.5, 0.75, 1.0].map(|k| {
+                        (k, format!("{} %", crate::chart::said(k * f64::from(top) / 2.55)))
+                    });
+                    let sheet = scaled(&sheet, ["the same", "apart"], &at);
+                    let all = [(name(file), &shown), (name(with), &plain), (String::new(), &made)];
+                    enlarged(sheet, &f, &all, [whole[0], whole[1]], &mut out)
+                } else {
+                    with_scale(sheet)
+                };
                 let what = if heat { format!(", {what}") } else { String::new() };
                 let c =
                     format!("{} and {}{what}{looks}: {}.", name(file), name(with), said.said(size));

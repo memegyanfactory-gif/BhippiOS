@@ -59,6 +59,37 @@ pub fn heat(t: f32) -> Colour {
     [c[0], c[1], c[2], 255]
 }
 
+/// A picture with the scale of the heat colours under it: the words at its two
+/// ends, and what stands at which share of it.
+pub fn scaled(p: &Pic, ends: [&str; 2], at: &[(f64, String)]) -> Pic {
+    const TALL: usize = 46;
+    let mut out = canvas::blank(p.w, p.h + TALL, canvas::GROUND);
+    out.lay(p, [0, 0], 1.0, bhippi_draw::pic::Blend::Normal);
+    let beside = ends.map(|e| shape::text_width(e, 13.0) + 8.0);
+    let room = (beside[0].max(beside[1]) * 2.0) as usize + 16;
+    let wide = (p.w / 2).clamp(200, 640).min(p.w.saturating_sub(room)).max(40);
+    let (left, top) = (p.w.saturating_sub(wide) / 2, p.h + 4);
+    for x in 0..wide {
+        let c = heat(x as f32 / (wide - 1) as f32);
+        bar(&mut out, (left + x) as i32, top as i32, 1, 12, c);
+    }
+    let y = top as f32 + 11.0;
+    text(&mut out, [left as f32 - beside[0], y], 13.0, ends[0], MUTED);
+    text(&mut out, [(left + wide) as f32 + 8.0, y], 13.0, ends[1], MUTED);
+    // A number that would run into the one before it is left out.
+    let mut free = 0.0;
+    for (share, words) in at {
+        let x = left as f32 + *share as f32 * wide as f32;
+        let own = shape::text_width(words, 13.0);
+        let from = (x - own / 2.0).min(p.w as f32 - own - 2.0).max(2.0);
+        if from >= free {
+            text(&mut out, [from, top as f32 + 29.0], 13.0, words, TEXT);
+            free = from + own + 8.0;
+        }
+    }
+    out
+}
+
 /// A number as short as it can be read: 0.25, 3, 1200.
 pub fn said(v: f64) -> String {
     let places = if v.abs() >= 100.0 {
@@ -247,6 +278,18 @@ impl Plot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scale_stands_under_its_picture() {
+        let p = canvas::blank(400, 100, canvas::GROUND);
+        let at = [0.0, 0.5, 0.52, 1.0].map(|s| (s, said(s * 8.0)));
+        let q = scaled(&p, ["calm", "wild"], &at);
+        assert_eq!([q.w, q.h], [400, 146]);
+        let row = &q.px[110 * 400..111 * 400];
+        let scale: Vec<usize> =
+            (0..400).filter(|x| row[*x] == heat(1.0) || row[*x] == heat(0.0)).collect();
+        assert_eq!(scale, [100, 299], "from quiet to loud across half of it");
+    }
 
     #[test]
     fn numbers_are_short() {

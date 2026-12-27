@@ -2,10 +2,12 @@
 //! frequencies over time with hertz, seconds and dBFS beside them, how loud
 //! the ear hears it, the tones it is made of, a voice's pitch, the bars of
 //! music. With the numbers behind it, so that an agent, who cannot hear, can
-//! judge a sound, find what is wrong in it and compare two of them.
+//! judge a sound, find what is wrong in it, compare two of them, and choose
+//! one of many takes.
 
 mod graphs;
 mod said;
+mod takes;
 
 use serde_json::{Value, json};
 
@@ -30,7 +32,12 @@ pub const TOOL: Tool = Tool {
     family: "sound",
     about: "Shows a sound, or the sound of a film, as graphs and numbers: wave, frequencies over time (Hz, seconds, dBFS), loudness, the tones it is made of, a voice's pitch, the bars, chords and tune of music. Finds clicks, gaps, clipping, silences, beginnings, tempo and key. Compares two sounds, or a voice with the mix round it.",
     params: &[
-        must("file", Kind::Text, "WAV, OGG, MP3, FLAC, or a film"),
+        must(
+            "file",
+            Kind::Text,
+            "WAV, OGG, MP3, FLAC, or a film; a folder or takes/*.wav shows up to 24 takes on one sheet, with numbers to choose one by",
+        ),
+        may("takes", Kind::Texts, "More sounds for that sheet"),
         may("from", Kind::Number, "Second to begin at"),
         may("to", Kind::Number, "Second to end at; a short part shows finer things"),
         may(
@@ -222,15 +229,15 @@ impl Own {
     /// Its frequencies over time, one column for each pixel across.
     fn shades(
         &mut self,
+        [wide, tall]: [i32; 2],
         long: f64,
         hz: [f64; 2],
         up: Axis,
-        tall: i32,
         sharp: Sharp,
     ) -> Result<Shades, Problem> {
         let h = &self.heard;
         let rows = rows(hz[0], hz[1], tall as usize, up == Axis::Octaves);
-        let mut s = Shader::new(h.rate, long, ACROSS as usize, &rows, sharp);
+        let mut s = Shader::new(h.rate, long, wide as usize, &rows, sharp);
         if self.raw.is_empty() {
             self.sound.again()?;
             self.sound.each(h.from, Some(h.from + h.seconds), |f| {
@@ -317,13 +324,24 @@ fn cuts(a: &Args, place: &Place, name: &str, from: f64, to: f64) -> Result<Vec<S
 }
 
 fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
-    let name = a.text("file").unwrap_or_default();
     let view = a.text("view").unwrap_or("all");
     let from = a.within("from", 0.0, 1e6, 0.0)?;
     let to = a.number("to");
     if to.is_some_and(|t| t <= from) {
         return Err(a.wrong("to", "It is not after `from`.", "Give both in seconds."));
     }
+    let mut names = Vec::new();
+    for n in a.text("file").into_iter().chain(a.texts("takes")) {
+        for one in place.sounds(n)?.iter().map(|p| place.named(p)) {
+            if !names.contains(&one) {
+                names.push(one);
+            }
+        }
+    }
+    if names.len() > 1 {
+        return takes::sheet(a, place, &names, from, to);
+    }
+    let name = names.first().map_or("", String::as_str);
     let bpm = match a.number("bpm") {
         Some(v) if !(20.0..=400.0).contains(&v) => {
             return Err(a.wrong(
@@ -489,7 +507,7 @@ fn draw(
             let long = b.time[1] - b.time[0];
             let drawn = all
                 .iter_mut()
-                .map(|o| o.shades(long, hz, up, tall, sharp))
+                .map(|o| o.shades([ACROSS, tall], long, hz, up, sharp))
                 .collect::<Result<Vec<_>, _>>()?;
             b.frequencies(all, &drawn, sides, hz, up, floor);
             Ok(())
@@ -541,6 +559,8 @@ fn draw(
                 ));
             }
             out.fact("pitch", said::pitch(&lines[0], b.time[0]));
+            let hills = voice::hills(&all[0].low, all[0].low_rate, &lines[0]);
+            out.fact("syllables", said::syllables(&hills, b.time[0]));
             if let (Some(two), Some(w)) = (lines.get(1), out.facts.get_mut("with")) {
                 w["pitch"] = said::pitch(two, b.time[0]);
             }
@@ -548,7 +568,7 @@ fn draw(
             let shown = [0.0, (top * 6.0).clamp(1200.0, 5000.0).min(half)];
             let drawn = all
                 .iter_mut()
-                .map(|o| o.shades(seconds, shown, Axis::Hertz, 300 / many, sharp))
+                .map(|o| o.shades([ACROSS, 300 / many], seconds, shown, Axis::Hertz, sharp))
                 .collect::<Result<Vec<_>, _>>()?;
             for ((o, s), l) in all.iter().zip(&drawn).zip(&lines) {
                 b.pitch(o, s, shown, l, 260 / many);

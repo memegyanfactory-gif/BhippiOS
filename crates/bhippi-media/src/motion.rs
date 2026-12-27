@@ -3,7 +3,6 @@
 //! still, and one thing followed from frame to frame.
 
 use bhippi_draw::Pic;
-use bhippi_draw::pic::Blend;
 use serde_json::{Value, json};
 
 use crate::args::{Args, Kind, Tool, may, must};
@@ -35,11 +34,15 @@ pub const TOOL: Tool = Tool {
         ),
         may("from", Kind::Number, "Start: seconds of a video, or the number of a picture"),
         may("to", Kind::Number, "End, counted the same way"),
-        may("frames", Kind::Whole, "How many to show (16; 8 for onion)"),
+        may(
+            "frames",
+            Kind::Whole,
+            "How many to show (16; 8 for onion; 3 worst places for flicker)",
+        ),
         may(
             "view",
-            Kind::Word(&["sheet", "motion", "onion"]),
-            "sheet (default): the frames; motion: where it moves, laid over the first frame; onion: frames over each other, first blue, last orange",
+            Kind::Word(&["sheet", "motion", "onion", "flicker"]),
+            "sheet (default): the frames; motion: where it moves, laid over the first frame; onion: frames over each other, first blue, last orange; flicker: a heat map of what changes though nothing moves there, its worst places enlarged",
         ),
         may(
             "track",
@@ -574,14 +577,6 @@ fn bars(row: &Row, m: &Moves, wide: i32) -> Pic {
     p
 }
 
-/// One picture above another.
-fn above(a: &Pic, b: &Pic) -> Pic {
-    let mut p = canvas::blank(a.w.max(b.w), a.h + b.h, canvas::GROUND);
-    p.lay(a, [0, 0], 1.0, Blend::Normal);
-    p.lay(b, [0, a.h as i32], 1.0, Blend::Normal);
-    p
-}
-
 fn onion(frames: &[&Pic]) -> Pic {
     let first = frames[0];
     // What most frames show at a place is the ground.
@@ -659,6 +654,9 @@ fn followed(frames: &[Pic], at: [f64; 4], cuts: &[usize]) -> Vec<(P, f64)> {
 }
 
 fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
+    if a.text("view") == Some("flicker") {
+        return crate::flicker::look(a, place);
+    }
     let mut row = load(a, place, "files")?;
     let mut out = Answer::default();
     let own = row.size;
@@ -703,7 +701,7 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
         if row.every == 1 {
             let held = at(&m.held);
             if held.len() == n - 1 {
-                out.fact("note", "Nothing moves.");
+                out.say("note", "Nothing moves.");
             } else if !held.is_empty() {
                 out.fact("same_as_the_frame_before", listed(&held));
                 out.fact("new_pictures", n - held.len());
@@ -762,7 +760,7 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
     };
     if let Some(t) = &tracked {
         let real = |p: P| add(mul(p, 1.0 / k), from);
-        out.fact("note", "The place followed is its middle.");
+        out.say("note", "The place followed is its middle.");
         let one = |i: &usize| {
             let p = real(t[*i].0);
             json!([number(*i), short(p[0], 1), short(p[1], 1)])
@@ -886,10 +884,9 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
                         let last = o.frames.len() - 1;
                         let q =
                             if many == 1 { 0 } else { (j * last + (many - 1) / 2) / (many - 1) };
-                        p = above(
-                            &p,
-                            &fitted(&o.frames[q].1, frames[0].w as f64 * z, frames[0].h as f64 * z),
-                        );
+                        let q = &o.frames[q].1;
+                        let q = fitted(q, frames[0].w as f64 * z, frames[0].h as f64 * z);
+                        p = canvas::stacked(&[&p, &q]);
                     }
                     (format!("{}{time}{mark}", number(i)), p)
                 })
@@ -903,7 +900,7 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
         }
     };
     let pic = if n > 2 && !row.moments {
-        above(&pic, &bars(&row, &m, pic.w.clamp(420, 1400) as i32))
+        canvas::stacked(&[&pic, &bars(&row, &m, pic.w.clamp(420, 1400) as i32)])
     } else {
         pic
     };

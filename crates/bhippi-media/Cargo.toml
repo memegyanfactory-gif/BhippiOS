@@ -12,6 +12,8 @@ bhippi-draw.workspace = true
 # "Did you mean" for wrong names.
 bhippi-geom.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+# Fast tables of numbers for the depth model (MIT/Apache, already in the lock).
+matrixmultiply = "0.3"
 # A few threads that stay (roto).
 rayon = "1"
 serde_json.workspace = true

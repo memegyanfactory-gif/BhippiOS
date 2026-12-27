@@ -115,6 +115,21 @@ impl Planes {
         Self { w, h, c: std::array::from_fn(|i| one(&self.c[i])) }
     }
 
+    /// Grain taken off: each pixel with a little of its eight neighbours.
+    pub fn calmed(&self) -> Self {
+        let (w, h) = (self.w, self.h);
+        let one = |c: &Vec<f32>| {
+            let line = |v: &[f32], step: usize, n: usize, i: usize, at: usize| {
+                let (a, b) =
+                    (if at > 0 { i - step } else { i }, if at + 1 < n { i + step } else { i });
+                0.25 * v[a] + 0.5 * v[i] + 0.25 * v[b]
+            };
+            let rows: Vec<f32> = (0..w * h).map(|i| line(c, 1, w, i, i % w)).collect();
+            (0..w * h).map(|i| line(&rows, w, h, i, i / w)).collect()
+        };
+        Self { w, h, c: std::array::from_fn(|k| one(&self.c[k])) }
+    }
+
     /// The colour between pixels; the border goes on outside.
     pub fn at(&self, x: f32, y: f32) -> [f32; 3] {
         let (i, [a, b, c, d]) = corners(self.w, self.h, x, y);
@@ -324,6 +339,17 @@ pub fn mean_near(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grain_is_calmed_and_light_stays() {
+        let mut p = Planes::new(9, 7);
+        p.c[1].fill(80.0);
+        p.c[0][3 * 9 + 4] = 16.0;
+        let q = p.calmed();
+        assert_eq!(q.c[1], p.c[1]);
+        assert_eq!([q.c[0][3 * 9 + 4], q.c[0][3 * 9 + 5], q.c[0][2 * 9 + 3]], [4.0, 2.0, 1.0]);
+        assert_eq!(q.c[0].iter().sum::<f32>(), 16.0);
+    }
 
     #[test]
     fn a_picture_of_any_size_is_made_smaller() {

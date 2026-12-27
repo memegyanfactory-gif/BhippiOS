@@ -183,6 +183,39 @@ pub fn resized(p: &Pic, [x, y, aw, ah]: [f64; 4], w: usize, h: usize) -> Pic {
     out
 }
 
+/// A place of a picture enlarged: `wide` of its own pixels round its middle.
+pub fn closer(p: &Pic, mid: [f64; 2], wide: f64, [w, h]: [usize; 2]) -> Pic {
+    let tall = wide * h as f64 / w as f64;
+    let from = [mid[0] - wide / 2.0, mid[1] - tall / 2.0];
+    let mut out = resized(p, [from[0], from[1], wide, tall], w, h);
+    on_checks(&mut out);
+    // Beyond its rim there is nothing.
+    let k = w as f64 / wide;
+    let ends = [0, 1].map(|i| {
+        let size = [p.w, p.h][i] as f64;
+        [-from[i] * k, (size - from[i]) * k].map(|v| v.round())
+    });
+    for (i, c) in out.px.iter_mut().enumerate() {
+        let at = [(i % w) as f64, (i / w) as f64];
+        if (0..2).any(|k| at[k] < ends[k][0] || at[k] >= ends[k][1]) {
+            *c = RAISED;
+        }
+    }
+    out
+}
+
+/// Pictures one above the other.
+pub fn stacked(all: &[&Pic]) -> Pic {
+    let wide = all.iter().map(|p| p.w).max().unwrap_or(1);
+    let mut out = blank(wide, all.iter().map(|p| p.h).sum(), GROUND);
+    let mut y = 0;
+    for p in all {
+        out.lay(p, [0, y], 1.0, Blend::Normal);
+        y += p.h as i32;
+    }
+    out
+}
+
 /// See-through parts on a checkerboard, so they show as empty.
 pub fn on_checks(p: &mut Pic) {
     let w = p.w;
@@ -420,6 +453,19 @@ mod tests {
             let ruled = with_rulers(&shown, &v, Some(50.0));
             assert_eq!((ruled.w, ruled.h), (shown.w + LEFT + REST, shown.h + TOP + REST));
         }
+    }
+
+    #[test]
+    fn a_place_is_shown_closer_with_ground_beyond_the_rim() {
+        let mut p = blank(40, 30, [10, 20, 30, 255]);
+        p.px[5 * 40 + 2] = [250, 0, 0, 255];
+        let near = closer(&p, [2.5, 5.5], 10.0, [100, 80]);
+        assert_eq!([near.w, near.h], [100, 80]);
+        assert!(near.px[40 * 100 + 50][0] > 200, "the place is in the middle");
+        assert_eq!(near.px[40 * 100 + 4], RAISED, "left of the picture there is nothing");
+        let both = stacked(&[&near, &p]);
+        assert_eq!(both.w, 100);
+        assert!(both.h >= 110);
     }
 
     #[test]

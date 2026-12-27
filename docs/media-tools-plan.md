@@ -39,6 +39,21 @@ like openai cli too so we can add each thing from both codex and claude and
 from our bhippi to compare, and we might be missing something that other high
 grade softwares has, add that too" (§5, "Songs: Claude, Codex and ours").
 
+Owner, 2026-12-27 in the evening, with a picture from Claude's app (a film
+frame, beside it a heat map of where the clip flickers, below it the three worst
+places enlarged in three frames each): "see this too it might be generating heat
+map like this for images too see this also, so it can use these techniques and
+even like depth maps if possible" → M39, M40, M41. And with a second one (18
+takes of a laugh on one sheet: frequencies, loudness, the same seconds): "see
+this claude did something can we do this too?" → M42. About the depth model:
+"can you not like build our own depth map thingy in Rust so it can be used by
+every one, and it should be very small" → built in, 17.9 MB (M41). And: "can we
+somehow improve our roto with depth map too so hair and everything is good [...]
+these tools that AI made they use it according to their need, like in here they
+saw the voice, the hahaha, and according to it they adjusted the mouth of the
+character. If AI wanted to use them in Bhippi like any tool can it use it
+properly?" → M43, M44.
+
 So: separate, general tools. No fixed anime pipeline, no forced order. Each
 tool is useful by itself (a game, a video, a poster, an anime) and works the
 same for every provider. An agent may always write its own script instead.
@@ -133,6 +148,9 @@ that no agent has to write it again:
 | Turned speech into words with times | 57 | **missing → M38** |
 | Measured a sound | 50 | `sound_look` (M21) |
 | Made or mixed a sound | 20 | `sound_make` (M22) |
+| Many takes of a voice on one sheet, the same seconds for all, with pitch, range, loudness and where the voice begins and ends, to choose one (`pick.py`) | 27 Dec | `sound_look` with several files (M42) |
+| Where a clip flickers though nothing moves there: a heat map over all its frames, the worst places enlarged, one number to get under (`flick.py`) | 27 Dec | `motion_look`, view `flicker` (M39) |
+| How far away each place is, guessed from one picture, for lens blur, haze and flicker taken out along the camera's way (`prep.py`, `steady.py`, `air.py`) | 27 Dec | `depth_map` (M41); **flicker taken out is missing → M31** |
 
 The largest single tools it wrote, all general: a ground that stands perfectly
 still behind whatever moves, in equal colours (`lock.py`, `tone.py`) → **M31**;
@@ -314,6 +332,51 @@ First set (this build):
 - [ ] **M32** More to see in `motion_look`: each suspicious frame beside its
       neighbours; every different drawing once; flicker and colour drift; where
       a loop closes best.
+- [x] **M39** Where a film flickers: a heat map over all its frames of what
+      movement does not explain, the worst places enlarged from the frame
+      before, itself and the next, and two numbers (the whole picture, the worst
+      place) that say whether it looks calm. A view of `motion_look`.
+      Evidence (2026-12-27):
+      `motion::flicker_is_found_where_it_is_and_movement_is_none`,
+      `flow::tests`; on the very frames of Claude's own heat map it marks the
+      same three places (§5, "What flickers"), looked at.
+- [x] **M40** One picture in heat colours in `picture_look`: how light each place
+      is, how sharp, how grainy; two pictures: the worst places enlarged.
+      Evidence (2026-12-27): `pictures::heat_shows_what_the_eye_misses`,
+      `hot::tests`; two patches hidden in a painted room jump out, looked at.
+- [x] **M41** `depth_map`: how far away each place of a picture or film is,
+      guessed on this PC by a free model (Depth Anything V2 Small, Apache 2.0)
+      reckoned in Rust, or taken from a depth map that is there; steady from
+      frame to frame; near and far as numbers, metres when two distances are
+      known; and what it is good for: lens blur with a focus, haze, layers from
+      near to far, a depth picture for picture makers. The model comes with
+      Bhippi (17.9 MB, `crates/bhippi-media/data`): nothing is downloaded.
+      Evidence (2026-12-27): `guess::tests` (the same answers as the original
+      network), `depth::` (five tests against rooms whose distances are known
+      and against how light behaves), §5 "How near things are"; looked at on
+      pieces of anime, a painted room and a classroom. A Claude and a Codex
+      stand-in get the same answers over Bhippi's own server:
+      `media_tools::both_see_how_near_things_are_and_compare_takes`.
+- [x] **M42** Many takes on one sheet in `sound_look`: frequencies and loudness
+      of up to 24 sounds with the same seconds and the same colours, and for
+      each: how long, where it begins and ends, its syllables or strokes and
+      their rhythm, pitch and range, loudness, noise before or after it, so that
+      a take is chosen by eye and by number.
+      Evidence (2026-12-27):
+      `sound::many_takes_lie_on_one_sheet_with_their_numbers`; the 18 laughs of
+      Claude's own sheet, looked at (§5, "Many takes"); the two stand-ins as in
+      M41. One voice by itself: view `pitch` says when each syllable is loudest,
+      for a mouth that goes with it.
+- [ ] **M43** Depth helps `roto`: where a thing and what lies behind it look
+      alike, the step in distance is a witness for the edge. Tried on the
+      practice pieces of M28 with and without it; kept only where the numbers get
+      better. Single hairs are too fine for a depth map and stay with the strand
+      finder.
+- [ ] **M44** A whole job done in Bhippi by a provider's agent with these tools,
+      as Claude did it in its own app: several takes of a laugh, the one that
+      fits chosen by its syllables, a mouth that opens on each of them, the clip
+      checked for flicker. What the agent stumbles over is mended. Needs the
+      owner's yes: it runs on their account.
 - [ ] **M33** Perspective in `picture_measure`: horizon and vanishing point from
       lines that are parallel in the room, and how tall a person is at any spot
       on the ground.
@@ -493,6 +556,39 @@ With a trained model, only after the owner's yes:
 - [ ] By colour: green, blue, any even ground (M29)
 - [ ] A mask grown, shrunk, softened; how much it flickers as a number
 - [ ] A shape that goes along with a track of `motion_track`
+- [ ] Depth as a witness (M43): where a thing and what lies behind it have the
+  same colours, the step in distance says where the edge is
+
+### Depth and looking by heat (`depth_map`, `motion_look`, `picture_look`)
+
+- [x] How far away each place is, from one picture; from a film without
+  flicker (`depth::distances_in_a_known_hall_come_out_in_metres`,
+  `a_film_is_calmer_than_its_frames_and_can_be_blurred`, §5)
+- [x] Depth maps of other programs read (gray pictures or films), and written
+  with 8 and 16 bits (`depth::a_map_of_another_program_blurs_as_a_lens_does`,
+  the film test above)
+- [ ] Depth as .exr, as Blender writes it with full exactness
+- [x] Distances in metres from two known ones (the test of the hall)
+- [x] Lens blur as a real lens makes it, focus on a place, also in a film (the
+  tests above; looked at on anime)
+- [ ] The focus of a film following a thing, or set anew for every shot
+- [x] Haze by distance (`depth::haze_layers_and_a_move_keep_to_the_map`; looked
+  at on 60 frames of anime)
+- [x] The depth model built in, so that it works on every PC. Owner, 2026-12-27:
+  "so what if my system doesn't have the model for depth, then still can it do
+  it" and "build our own [...] in Rust [...] very small": the network is reckoned
+  in our own Rust, and what it has learned (Depth Anything V2 Small, Apache 2.0)
+  is packed from 99 to 17.9 MB
+  (`guess::tests::it_sees_what_the_original_sees`, §5)
+- [x] A picture cut into layers from near to far, what lies behind filled in;
+  laid on each other they are the picture again (the test of the haze; §5)
+- [x] A small camera move out of one still picture (the same test)
+- [ ] Depth measured from a camera that moves (from `camera_track`), in true
+  proportions
+- [x] Heat map of where a film flickers, the worst places enlarged, with
+  numbers (M39)
+- [x] False colours for light, sharpness and grain, as cameras show them (M40)
+- [ ] Flicker taken out along the movement (M31)
 
 ### Sound (`sound_look`, `sound_make`)
 
@@ -524,6 +620,9 @@ To see and measure:
   (`sound::two_sounds_are_laid_on_each_other`)
 - [x] A voice against everything else, and where a line lies in a mix
   (`voice::tests`, the same test)
+- [x] Many takes on one sheet with the same seconds; the syllables of each,
+  their rhythm, pitch, loudness, and what is heard before and after them
+  (`sound::many_takes_lie_on_one_sheet_with_their_numbers`, §5)
 - [ ] The words of a voice with their times (M38)
 - [ ] Width and phase for each band; hissing "s" and popping "p" sounds; the size
   of a voice (formants)
@@ -682,6 +781,65 @@ backwards):
 | half round a thing | 0.11 px, 1.0 px, 5.0 % | 0.85 px, 50 px, 46 % |
 | turning on a tripod | 0.10 px, 0.4 px, 0.5 % | 0.34 px, 1.3 px, 9 % |
 | only a floor | 0.17 px, 0.7 px, 3.2 % | 0.77 px, 4.6 px, 42 % |
+
+### How near things are (M41)
+
+Our own reckoning against the original network in Python, with all of its 99 MB:
+0.000003 off on average (values from 0 to 11). One picture takes 2.6 s on three
+threads of the processor, the original 10.8 s on four.
+
+| Learned numbers | Size | Off the full ones, in % of the range | Distances in a made-up room, middle and mean error |
+|---|---|---|---|
+| all of them | 99 MB | 0 | 2.2 %, 2.9 % |
+| five bits each, as built in | 17.9 MB | 0.5 to 0.8; six other pictures 0.2 to 2.4, one nearly black face 7.6 | 2.1 %, 2.8 % |
+| four bits each | 14.8 MB | not measured | 2.8 %, 4.2 %: too weak |
+
+A walk of 40 frames through that room, looked at quickly (378 pixels): each frame
+by itself changes by 0.46 % of the range from one to the next beyond what the
+movement explains, as written 0.21 %. Its distances are 3.5 % off in the middle,
+4.5 % on average (one by one 3.2 and 4.3 %).
+
+Laid onto the picture's own edges the map is 3.4 % off within three pixels of a
+step (before 4.0 %). A room and a classroom cut into three layers and laid
+together again differ from the picture by 0.01 levels of 255 on average; 0.02 %
+of the pixels by more than three.
+
+The movement of every pixel between two frames (`flow`), which the film and the
+flicker map need, against OpenCV's DIS, half under / mean, in pixels:
+
+| | ours | DIS |
+|---|---|---|
+| the camera turns | 0.10 / 0.16 | 0.11 / 0.15 |
+| it comes nearer | 0.11 / 0.16 | 0.15 / 0.21 |
+| things in front | 0.11 / 0.30 | 0.14 / 0.38 |
+| fast, 38 pixels | 0.11 / 0.78 | 0.12 / 1.15 |
+| thin strips | 0.06 / 0.24 | 0.07 / 0.35 |
+
+Not good: a face in the dark; what is painted on a wall is taken for real; a cut
+by distance goes through whatever reaches across it.
+
+### What flickers (M39)
+
+Clips of 24 frames, 960 by 540, whose flicker is known; in levels of 255:
+
+| Clip | mean | worst place | found |
+|---|---|---|---|
+| the camera moves, nothing flickers | 0.12 | 0.4 | |
+| two places boil, by 9 and by 3 levels up and down | 0.42 | 18 | both, 18 and 6, in the right frames |
+| one patch drawn anew | 0.26 | 11.8 | place and frame |
+| a thing passes in front | 0.11 | 2.2 | no false alarm |
+| a lamp goes down | 0.12 | 0.6 | no false alarm |
+| grain of 4 levels | 1.46 | 2.4 | |
+
+The seven frames of Claude's own heat map: ours marks the same three places, 5.3
+at the worst (its way 12.5, as it counts what movement explains too), in 5 s.
+
+### Many takes (M42)
+
+The 18 takes of a laugh that Claude laid on one sheet, in 0.6 s: 8 syllables in
+the take it chose "with eight clear HAs"; the pure laughs agree with what one
+counts on the picture. Twelve spoken texts whose syllables are known: 412 of 432
+found, each text 6 % off on average (in quick speech some run together).
 
 ### The camera
 

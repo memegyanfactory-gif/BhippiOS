@@ -214,6 +214,36 @@ fn both_hear_the_same_sound() {
     assert_eq!(hear("claude", args.clone()), hear("codex", args.to_string().into()));
 }
 
+/// What Claude had to script for itself in its own app, ready-made for both:
+/// how near things are, seen by the model that comes with Bhippi, and many
+/// takes on one sheet.
+#[test]
+fn both_see_how_near_things_are_and_compare_takes() {
+    let b = bhippi();
+    tone(&b.folder.join("tone-2.wav"));
+    let both = |tool: &str, args: Value| {
+        let sent = [("claude", args.clone()), ("codex", args.to_string().into())];
+        let [one, two] = sent.map(|(agent, sent)| {
+            let chat = b.chat(agent, PermissionMode::Auto);
+            let answer = b.tool(&chat, "more_tools", json!({ "name": tool, "arguments": sent }));
+            assert_eq!(answer["isError"], false, "{agent}: {}", text(&answer));
+            answer
+        });
+        assert_eq!(one, two, "every provider gets the same");
+        assert!(one["content"].as_array().unwrap().iter().any(|c| c["type"] == "image"));
+        serde_json::from_str::<Value>(text(&one)).unwrap()
+    };
+    let args = json!({ "files": ["disc.png"], "detail": "quick", "places": [100, 80, 12, 12] });
+    let said = both("depth_map", args);
+    let near = said["places"].as_array().unwrap().iter().map(|p| p["near"].as_f64().unwrap());
+    let near: Vec<f64> = near.collect();
+    assert!(near.len() == 2 && near.iter().all(|n| (0.0..=100.0).contains(n)), "{said}");
+    let said = both("sound_look", json!({ "file": "tone*.wav" }));
+    let names: Vec<&str> =
+        said["takes"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["tone", "tone-2"], "in the order people count");
+}
+
 #[test]
 fn a_mode_allows_what_it_allows_elsewhere() {
     let b = bhippi();

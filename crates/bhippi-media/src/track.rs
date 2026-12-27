@@ -842,15 +842,19 @@ fn told(k: &Known, frames: &Frames, ground: Option<&Points>) -> Value {
             json!({ "usual": (100.0 * usual).round(), "least": (100.0 * least).round() }),
         );
     }
+    let mut careful: Vec<String> = Vec::new();
     if let Some(other) = ground
         .filter(|_| k.said.flat)
         .and_then(|g| elsewhere(k, g, k.said.frame - frames.first))
         .filter(|v| *v > 0.2)
     {
-        out.insert("careful".into(), json!(format!("{:.0} % of the points in its outline on frame {} go another way: something else lies in it. If the wrong one was followed, give after `by` the outline of the part that can be seen", 100.0 * other, k.said.frame)));
+        careful.push(format!("{:.0} % of the points in its outline on frame {} go another way: something else lies in it. If the wrong one was followed, give after `by` the outline of the part that can be seen", 100.0 * other, k.said.frame));
     }
     if let Some((away, alike)) = k.way.twin {
-        out.insert("careful".into(), json!(format!("on frame {} a place {away:.0} px away looks {:.0} % the same as what is outlined: it can be taken for it. Outline more of the thing after `by`, with what is only there once", k.said.frame, 100.0 * alike)));
+        careful.push(format!("on frame {} a place {away:.0} px away looks {:.0} % the same as what is outlined: it can be taken for it. Outline more of the thing after `by`, with what is only there once", k.said.frame, 100.0 * alike));
+    }
+    if !careful.is_empty() {
+        out.insert("careful".into(), json!(careful.join(". ")));
     }
     if !k.way.missed.is_empty() {
         let v: Vec<Value> = k

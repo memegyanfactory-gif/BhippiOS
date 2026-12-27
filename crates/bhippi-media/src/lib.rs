@@ -19,17 +19,22 @@
 //! - [`planes`] colours as numbers, read between the pixels
 //!
 //! Pictures and poses:
-//! - [`look`] `picture_look`: rulers, zoom, black and white, difference
+//! - [`look`] `picture_look`: rulers, zoom, black and white, difference;
+//!   [`hot`] light, sharpness and grain in heat colours, the worst places
 //! - [`measure`] `picture_measure`: colours, lengths, edges, circles, moves
 //! - [`trace`] `picture_trace`: a line laid exactly onto an edge
 //! - [`drawing`] a drawing of `draw_run` with rulers, joints and its reference
 //! - [`choose`] `picture_choose`: the agent's own version or the proposed one
 //! - [`pose`] `pose_guide`: a posed figure, frame by frame
+//! - [`depth`] `depth_map`: how near each place is, and lens blur, haze, layers
+//!   and camera moves made with it; [`guess`] the network that sees it
 //! - [`field`] brightness, edges, blur of a picture
 //! - [`figure`] a jointed body, its angles and the camera
 //!
 //! Film:
 //! - [`motion`] `motion_look`: contact sheets and how a row of frames moves
+//! - [`flow`] where every pixel of one picture lies in the next; [`flicker`]
+//!   what changes though nothing moves
 //! - [`roto`] `roto`: a thing cut out of moving pictures
 //! - [`follow`] a shape followed from its key frames; [`layer`] its movement
 //!   and its colours; [`matte`] its soft edge; [`strand`] single hairs
@@ -52,15 +57,20 @@ pub mod chart;
 pub mod choose;
 pub mod clip;
 pub mod decode;
+pub mod depth;
 pub mod drawing;
 pub mod field;
 pub mod figure;
 pub mod files;
 pub mod film;
+pub mod flicker;
+pub mod flow;
 pub mod follow;
 pub mod geo;
+pub mod guess;
 pub mod guide;
 pub mod hear;
+pub mod hot;
 pub mod layer;
 pub mod look;
 pub mod matte;
@@ -131,6 +141,13 @@ impl Answer {
     pub fn fact(&mut self, name: &str, value: impl Into<Value>) {
         self.facts.insert(name.into(), value.into());
     }
+    /// Words under a name that more than one thing may be said under: they
+    /// are added to those already there, none hides another.
+    pub fn say(&mut self, name: &str, words: &str) {
+        let before = self.facts.get(name).and_then(Value::as_str);
+        let all = before.map_or(words.to_string(), |b| format!("{b} {words}"));
+        self.fact(name, all);
+    }
     pub fn show(&mut self, caption: impl Into<String>, pic: Pic) {
         self.shown.push(Shown { caption: caption.into(), pic });
     }
@@ -145,6 +162,7 @@ pub const TOOLS: &[Tool] = &[
     pose::TOOL,
     motion::TOOL,
     choose::TOOL,
+    depth::TOOL,
     roto::TOOL,
     track::TOOL,
     camera::TOOL,

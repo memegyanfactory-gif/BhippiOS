@@ -20,8 +20,8 @@ use crate::{Place, Problem};
 pub const FILMS: [&str; 2] = [".mp4", ".mov"];
 
 /// Frames on their way into a file or a folder.
-pub struct Film<'a> {
-    place: &'a Place,
+pub struct Film {
+    place: Place,
     name: String,
     replace: bool,
     size: [usize; 2],
@@ -35,22 +35,60 @@ enum Way {
         first: usize,
     },
     Film {
-        child: Child,
+        ffmpeg: Running,
         dir: tempfile::TempDir,
         to: PathBuf,
         file: &'static str,
     },
 }
 
-impl<'a> Film<'a> {
+/// FFmpeg at work; a film that is given up does not leave it running.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What a film is made with: its size, pictures a second, the number of its
+/// first frame, and a film whose sound goes along with where that begins and
+/// how long it lasts.
+struct With {
+    size: [usize; 2],
+    fps: f64,
+    first: usize,
+    sound: Option<(PathBuf, f64, f64)>,
+}
+
+impl Film {
     /// `of` is where the frames came from: its rate and its sound go along.
     pub fn begin(
-        place: &'a Place,
+        place: &Place,
         name: &str,
         replace: bool,
         of: &Frames,
         source: &str,
     ) -> Result<Self, Problem> {
+        let fps = of.fps.unwrap_or(24.0);
+        let sound = is_video(source).then(|| place.read(source)).transpose()?;
+        let sound = sound.map(|s| (s, (of.first - 1) as f64 / fps, of.count as f64 / fps));
+        Self::start(place, name, replace, With { size: of.size, fps, first: of.first, sound })
+    }
+
+    /// A film without sound that comes from no other.
+    pub fn silent(
+        place: &Place,
+        name: &str,
+        replace: bool,
+        size: [usize; 2],
+        fps: f64,
+    ) -> Result<Self, Problem> {
+        Self::start(place, name, replace, With { size, fps, first: 1, sound: None })
+    }
+
+    fn start(place: &Place, name: &str, replace: bool, of: With) -> Result<Self, Problem> {
         let low = name.to_lowercase();
         let Some(end) = FILMS.iter().find(|e| low.ends_with(**e)) else {
             if low.rsplit(['/', '\\']).next().is_some_and(|n| n.contains('.')) {
@@ -61,7 +99,7 @@ impl<'a> Film<'a> {
                 ));
             }
             return Ok(Self {
-                place,
+                place: place.clone(),
                 name: name.trim_end_matches(['/', '\\']).into(),
                 replace,
                 size: of.size,
@@ -73,7 +111,6 @@ impl<'a> Film<'a> {
         let dir =
             tempfile::tempdir().map_err(|e| Problem::new("write_failed", e.to_string(), ""))?;
         let file = if *end == ".mov" { "film.mov" } else { "film.mp4" };
-        let fps = of.fps.unwrap_or(24.0);
         let [w, h] = of.size;
         let mut cmd = ffmpeg();
         cmd.current_dir(dir.path()).stdin(Stdio::piped());
@@ -85,19 +122,13 @@ impl<'a> Film<'a> {
             "-s",
             &format!("{w}x{h}"),
             "-r",
-            &format!("{fps:.6}"),
+            &format!("{:.6}", of.fps),
             "-i",
             "pipe:0",
         ]);
-        let sound = is_video(source).then(|| place.read(source)).transpose()?;
-        if let Some(sound) = &sound {
+        if let Some((sound, from, long)) = &of.sound {
             cmd.args(ONLY_VIDEO);
-            cmd.args([
-                "-ss",
-                &format!("{:.6}", (of.first - 1) as f64 / fps),
-                "-t",
-                &format!("{:.6}", of.count as f64 / fps),
-            ]);
+            cmd.args(["-ss", &format!("{from:.6}"), "-t", &format!("{long:.6}")]);
             cmd.arg("-i")
                 .arg(sound)
                 .args(["-map", "0:v:0", "-map", "1:a:0?", "-c:a", "aac", "-b:a", "256k"]);
@@ -121,12 +152,13 @@ impl<'a> Film<'a> {
             file,
         ]);
         let child = cmd.spawn().map_err(|_| Stopped::Missing.problem(name))?;
+        let ffmpeg = Running(child);
         Ok(Self {
-            place,
+            place: place.clone(),
             name: name.into(),
             replace,
             size: of.size,
-            way: Way::Film { child, dir, to, file },
+            way: Way::Film { ffmpeg, dir, to, file },
             count: 0,
         })
     }
@@ -144,12 +176,10 @@ impl<'a> Film<'a> {
                 )?;
                 store(&to, &png(p)?)?;
             }
-            Way::Film { child, .. } => {
+            Way::Film { ffmpeg: Running(child), .. } => {
                 let bytes: Vec<u8> = p.px.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
                 let gone = child.stdin.as_mut().is_none_or(|i| i.write_all(&bytes).is_err());
                 if gone {
-                    let _ = child.kill();
-                    let _ = child.wait();
                     return Err(Problem::new(
                         "write_failed",
                         "FFmpeg stopped while the film was written.",
@@ -164,9 +194,10 @@ impl<'a> Film<'a> {
 
     /// Finishes the file and gives its name.
     pub fn done(self) -> Result<String, Problem> {
-        let Way::Film { mut child, dir, to, file } = self.way else {
+        let Way::Film { mut ffmpeg, dir, to, file } = self.way else {
             return Ok(format!("{}/ ({} pictures)", self.name, self.count));
         };
+        let child = &mut ffmpeg.0;
         drop(child.stdin.take());
         let end = Instant::now() + Duration::from_secs(60);
         loop {
@@ -174,8 +205,6 @@ impl<'a> Film<'a> {
                 Ok(Some(s)) if s.success() => break,
                 Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(15)),
                 _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
                     return Err(Problem::new(
                         "write_failed",
                         "FFmpeg could not finish the film.",

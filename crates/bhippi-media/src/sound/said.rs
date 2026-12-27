@@ -7,7 +7,7 @@ use crate::chart::said;
 use crate::hear::{Heard, Tone, db, lufs, note_name, note_of, note_word};
 use crate::music::{Note, Piece};
 use crate::short;
-use crate::voice::{self, Pitch};
+use crate::voice::{self, Hill, Pitch};
 
 /// Most moments listed at once, and most bars.
 const MANY: usize = 40;
@@ -166,7 +166,7 @@ fn series(tones: &[Tone]) -> Option<(f64, f64)> {
     best.filter(|b| b.1 > 0.6)
 }
 
-fn faults(h: &Heard, cut_from: bool, cut_to: bool) -> Value {
+pub fn faults(h: &Heard, cut_from: bool, cut_to: bool) -> Value {
     let at = |t: &f64| short(h.from + t, 3);
     let mut out = Map::new();
     let mut add = |k: &str, v: Value| {
@@ -219,6 +219,17 @@ pub fn pitch(l: &Pitch, from: f64) -> Value {
         "seconds_with_pitch": short(seconds, 2),
         "second_and_hz": voiced.iter().step_by(each).map(one).collect::<Vec<_>>(),
     })
+}
+
+/// The syllables of a voice: when each is loudest, and how loud; for a mouth
+/// that has to go with it.
+pub fn syllables(all: &[Hill], from: f64) -> Value {
+    const MOST: usize = 150;
+    if all.len() > MOST {
+        return format!("{}: a shorter part says when each one is", all.len()).into();
+    }
+    let one = |h: &Hill| json!([short(from + h.at, 2), short(-h.under, 0)]);
+    json!({ "count": all.len(), "second_and_db": all.iter().map(one).collect::<Vec<_>>() })
 }
 
 /// The key; both when two of them fit as well.

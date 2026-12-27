@@ -176,6 +176,71 @@ fn a_video_is_read_as_its_frames() {
     assert_eq!(run(dir.path(), json!({ "files": ["list.mp4"] })).unwrap_err().code, "bad_video");
 }
 
+/// The mean of a picture's square, moved up or down by so many levels.
+fn lifted(p: &mut Pic, [x, y]: [usize; 2], size: usize, by: i32) {
+    for b in y - size / 2..y + size / 2 {
+        for a in x - size / 2..x + size / 2 {
+            let c = &mut p.px[b * p.w + a];
+            (0..3).for_each(|k| c[k] = (i32::from(c[k]) + by).clamp(0, 255) as u8);
+        }
+    }
+}
+
+#[test]
+fn flicker_is_found_where_it_is_and_movement_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    // The camera goes along and nearer, and a ball passes: nothing flickers.
+    let frame = |i: usize| {
+        let t = i as f64;
+        scene([t * 2.3, t * 0.8], 1.0 + t * 0.004, [60.0 + t * 9.0, 110.0], i as u32 + 1)
+    };
+    let calm: Vec<Pic> = (0..9).map(frame).collect();
+    save(dir.path(), "calm", &calm);
+    let look = |name: &str| run(dir.path(), json!({ "files": [name], "view": "flicker" })).unwrap();
+    let a = look("calm");
+    assert_eq!(a.facts["frames"], "1 to 9");
+    let (mean, worst) = (number(&a.facts["flicker_mean"]), number(&a.facts["flicker_worst"]));
+    assert!(mean < 1.0 && worst < 5.0, "grain of two levels is all there is: {:?}", a.facts);
+    assert_eq!(a.shown.len(), 1);
+
+    // One place is lighter in one frame, another one darker in the sixth.
+    let mut wild = calm;
+    lifted(&mut wild[3], [250, 60], 30, 16);
+    lifted(&mut wild[5], [80, 150], 30, -10);
+    save(dir.path(), "wild", &wild);
+    let a = look("wild");
+    let all = a.facts["worst_places"].as_array().unwrap();
+    for (place, [frame, x, y, by]) in
+        all.iter().zip([[4.0, 250.0, 60.0, 16.0], [6.0, 80.0, 150.0, 10.0]])
+    {
+        assert_eq!(number(&place["frame"]), frame, "{all:?}");
+        assert!(
+            (number(&place["x"]) - x).abs() < 14.0 && (number(&place["y"]) - y).abs() < 14.0,
+            "{all:?}"
+        );
+        assert!((number(&place["levels"]) - by).abs() < 3.0, "{all:?}");
+    }
+    assert!(number(&a.facts["half_of_all_places_under"]) < 1.0);
+
+    // Only a part of the clip, and what this view does not take.
+    let part =
+        json!({ "files": ["wild"], "view": "flicker", "from": 7, "to": 9, "save": "heat.png" });
+    let a = run(dir.path(), part).unwrap();
+    assert!(number(&a.facts["flicker_worst"]) < 5.0);
+    assert!(dir.path().join("heat.png").is_file());
+    let code = |args: Value| run(dir.path(), args).unwrap_err().code;
+    assert_eq!(code(json!({ "files": ["wild"], "view": "flicker", "to": 2 })), "too_short");
+    assert_eq!(
+        code(json!({ "files": ["wild"], "view": "flicker", "save": "heat.txt" })),
+        "bad_name"
+    );
+    for (k, v) in
+        [("with", json!("calm")), ("track", json!([1, 2, 30, 30])), ("area", json!([0, 0, 50, 50]))]
+    {
+        assert_eq!(code(json!({ "files": ["wild"], "view": "flicker", k: v })), "bad_value", "{k}");
+    }
+}
+
 #[test]
 fn wrong_requests_are_told_what_to_do() {
     let dir = tempfile::tempdir().unwrap();

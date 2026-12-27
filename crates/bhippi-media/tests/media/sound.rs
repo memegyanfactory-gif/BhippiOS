@@ -467,6 +467,115 @@ fn what_has_no_beat_gets_no_tempo() {
     );
 }
 
+/// A laugh: each "ha" is a breath, then a voice that falls off. `at` is where
+/// each one is loudest.
+fn laugh(seconds: f64, at: &[f64], hz: f64, high: f32) -> Vec<f32> {
+    let mut v = voice(seconds, |_| hz);
+    let air = noise(v.len(), 1.0, 77);
+    for (i, s) in v.iter_mut().enumerate() {
+        let t = i as f64 / f64::from(RATE);
+        let mut sung = 0.0;
+        let mut breath = 0.0;
+        for a in at {
+            let since = t - a;
+            if (-0.02..0.0).contains(&since) {
+                sung = 1.0 + since / 0.02;
+            } else if (0.0..0.09).contains(&since) {
+                sung = (since / 0.09 * std::f64::consts::FRAC_PI_2).cos().powi(2);
+            }
+            if (-0.05..0.0).contains(&since) {
+                breath = 0.02;
+            }
+        }
+        *s = high * (*s * sung as f32 + air[i] * breath);
+    }
+    v
+}
+
+#[test]
+fn many_takes_lie_on_one_sheet_with_their_numbers() {
+    let d = Dir::new("takes");
+    std::fs::create_dir_all(d.0.path().join("takes")).unwrap();
+    let row = |from: f64, apart: f64, n: usize| -> Vec<f64> {
+        (0..n).map(|i| from + i as f64 * apart).collect()
+    };
+    let known = [
+        ("a", 2.0, row(0.35, 0.17, 8), 240.0, 1.0),
+        ("b", 1.6, row(0.1, 0.23, 5), 180.0, 1.0),
+        ("c", 2.2, row(0.2, 0.15, 11), 310.0, 0.25),
+    ];
+    for (name, long, at, hz, high) in &known {
+        let mut v = laugh(*long, at, *hz, *high);
+        if *name == "a" {
+            // A breath before it.
+            let air = noise(8000, 0.12, 5);
+            v[1000..9000].iter_mut().zip(air).for_each(|(s, n)| *s += n);
+        }
+        d.put(&format!("takes/{name}.wav"), &both(&v));
+    }
+    // Four knocks: no voice in them.
+    let mut knocks = vec![0f32; 66_150];
+    for (k, at) in [8000usize, 20_000, 33_000, 50_000].into_iter().enumerate() {
+        for (i, n) in noise(3000, 0.5, 11 + k as u32).into_iter().enumerate() {
+            knocks[at + i] = n * (1.0 - i as f32 / 3000.0);
+        }
+    }
+    d.put("takes/d.wav", &both(&knocks));
+
+    let a = d.look(json!({ "file": "takes", "save": "sheet.png" }));
+    let all = a.facts["takes"].as_array().unwrap();
+    assert_eq!(
+        all.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["a", "b", "c", "d"]
+    );
+    for ((name, _, at, hz, _), t) in known.iter().zip(all) {
+        assert_eq!(t["syllables"], at.len(), "{name}: {t}");
+        for (want, got) in at.iter().zip(t["at"].as_array().unwrap()) {
+            near(got, *want, 0.03);
+        }
+        near(&t["apart_s"]["usual"], at[1] - at[0], 0.011);
+        near(&t["pitch"]["usual_hz"], *hz, hz * 0.02);
+        let ends = &t["from_to"];
+        near(&ends[0], at[0] - 0.02, 0.05);
+        near(&ends[1], at[at.len() - 1] + 0.08, 0.05);
+    }
+    // The breath before the first one is told, and that the others have none.
+    near(&all[0]["before"]["loudest_dbfs"], -23.0, 2.5);
+    assert!(number(&all[1]["after"]["loudest_dbfs"]) < -60.0);
+    near(&all[3]["strokes"], 4.0, 0.0);
+    assert!(all[3].get("syllables").is_none() && all[3].get("pitch").is_none(), "{}", all[3]);
+    // A quarter as high is twelve decibels less.
+    let loud = |k: usize| number(&all[k]["loudness_lufs"]);
+    assert!((loud(0) - loud(2) - 12.0).abs() < 3.0, "{} {}", loud(0), loud(2));
+    assert_eq!(a.shown.len(), 1);
+    assert_eq!(a.shown[0].pic.w, 1200);
+    assert!(d.0.path().join("sheet.png").is_file());
+
+    // A list and a pattern say the same; one sound alone is no sheet.
+    let args = json!({ "file": "takes/a.wav", "takes": ["takes/b.wav", "takes/c.wav", "takes/a.wav"], "view": "pitch" });
+    assert_eq!(d.look(args).facts["takes"].as_array().unwrap().len(), 3);
+    assert_eq!(d.look(json!({ "file": "takes/*.wav", "view": "wave" })).facts["takes"][2], all[2]);
+    assert!(d.look(json!({ "file": "takes/a.wav" })).facts.get("takes").is_none());
+
+    // Of one voice alone: when each syllable is loudest, for its mouth.
+    let a = d.look(json!({ "file": "takes/b.wav", "view": "pitch" }));
+    let said = &a.facts["syllables"];
+    assert_eq!(said["count"], 5);
+    for (v, want) in said["second_and_db"].as_array().unwrap().iter().zip(&known[1].2) {
+        near(&v[0], *want, 0.03);
+        near(&v[1], 0.0, 2.0);
+    }
+
+    let wrong = |args: Value| d.ask(&args, false).unwrap_err();
+    assert_eq!(wrong(json!({ "file": "takes", "with": "takes/a.wav" })).code, "bad_value");
+    assert_eq!(wrong(json!({ "file": "takes", "view": "music" })).code, "bad_value");
+    assert_eq!(wrong(json!({ "file": "takes/x*.wav" })).code, "no_file");
+    for i in 0..25 {
+        d.put(&format!("many/{i}.wav").replace('/', "-"), &both(&[0.0; 4410]));
+    }
+    assert!(wrong(json!({ "file": "many-*.wav" })).message.contains("25"));
+}
+
 #[test]
 fn moments_are_marked_and_mistakes_explained() {
     let d = Dir::new("moments");

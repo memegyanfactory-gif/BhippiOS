@@ -277,12 +277,13 @@ Chats and the Orchestrator can use the other apps on this PC while Settings › 
 
 Every agent has a set of tools for exact work on pictures, drawings, film and sound. You need not do anything for them, and nothing is forced: an agent uses them when they help, or does it its own way. They run on this PC and send nothing out. You can ask for them in plain words:
 
-- **Look closely**: a picture enlarged with rulers, in black and white, only its edges, or the difference between two pictures. Sizes, angles, colours and the exact circle of a wheel are measured, and a logo can be checked against the true one.
+- **Look closely**: a picture enlarged with rulers, in black and white, only its edges, or the difference between two pictures; in heat colours what is soft, grainy, or was pasted in. Sizes, angles, colours and the exact circle of a wheel are measured, and a logo can be checked against the true one.
 - **Draw exactly**: a rough line is laid onto the real edge, and the agent is told by how many pixels a line is off. Arms and legs of a drawn figure turn about their joints.
 - **Poses for picture makers**: a jointed figure in the perspective you want, frame by frame, for example 24 frames of a walk. The frames are ordinary pictures for ComfyUI, a connected tool or anything else that makes pictures. When the agent has a way of its own, both are measured against the pose and the better one is kept.
-- **Film**: all frames of a clip on one sheet, with jumps, cuts and frozen frames named. A person or a thing can be cut out of a film from one rough outline, with single hairs.
+- **Near and far**: how near each place of a picture or film is, worked out in Bhippi itself: nothing to install or download. With it one thing stays sharp and the rest goes soft as with a real lens, haze grows with distance, a still picture gets a small camera move or is cut into layers, or the map goes on to ComfyUI.
+- **Film**: all frames of a clip on one sheet, with jumps, cuts and frozen frames named, and a heat map of what flickers. A person or a thing can be cut out of a film from one rough outline, with single hairs.
 - **Follow things**: a pen tip, a sign or hundreds of points, also while something hides them for a moment, and what a pen writes. The camera's path is worked out from the film alone, for Blender and Nuke, and a shaky film can be steadied.
-- **Sound**: the wave, the frequencies over time, loudness as for broadcast, a voice's pitch, and faults such as clipping, hum and gaps, each with its time. A song is written down with its beats, bars, chords, tune and parts, also as a MIDI file.
+- **Sound**: the wave, the frequencies over time, loudness as for broadcast, a voice's pitch, and faults such as clipping, hum and gaps, each with its time. Up to 24 takes of a line lie on one sheet, with the syllables, pitch and loudness of each, to choose the one that fits. A song is written down with its beats, bars, chords, tune and parts, also as a MIDI file.
 
 Film needs ffmpeg on the PC. In Plan mode these tools look but write no files. An agent whose model cannot see pictures gets the numbers without them.
 

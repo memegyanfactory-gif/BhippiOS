@@ -21,7 +21,7 @@ pub const TOOL: Tool = Tool {
 };
 
 const TOPICS: &[&str] =
-    &["pictures", "drawing", "poses", "motion", "cut_out", "tracking", "camera", "sound"];
+    &["pictures", "drawing", "poses", "motion", "depth", "cut_out", "tracking", "camera", "sound"];
 
 fn guide(args: &Args, _: &Place) -> Result<Answer, Problem> {
     let words = args
@@ -39,11 +39,13 @@ returns the parameters. Places are pixels of the file itself, from its top left 
 
 See and check
 - picture_look: a picture, or a part of it enlarged, with rulers; gray, black and white, edges, colour
-  strength; beside, over or as the difference with a second one.
+  strength; heat maps of light, sharpness and grain; beside, over or as the difference with a second one.
 - picture_measure: colours, lengths, angles, edges along a line, the exact circle, how far a second
   picture is moved or scaled, where a small one lies in a large one.
 - motion_look: a film or a row of frames on one numbered sheet; jumps, cuts, held frames, drift, a loop's
-  seam; one thing followed.
+  seam; one thing followed; what flickers, as a heat map of the whole clip.
+- depth_map: how near each place of a picture or film is; lens blur, haze, layers and small camera moves
+  made with it.
 - picture_choose: your version against a proposed one, with numbers; yours is kept when it is as good.
 Draw
 - draw_run: exact circles, curves, words, layers, parts with joints, frames (engine_docs topic drawing).
@@ -57,14 +59,15 @@ Cut out and follow
   files for Blender and Nuke.
 Hear
 - sound_look: a sound or a film's sound as graphs and numbers: wave, frequencies, loudness, tones, a voice's
-  pitch, faults; words against the mix; a song's beats, bars, chords, tune and parts.
+  pitch and syllables, faults; many takes on one sheet; words against the mix; a song's beats, bars, chords,
+  tune and parts.
 
 What helps with every one of them
 1. Look before you say it is done: at the parts, enlarged, not only at the whole.
 2. When a place matters, read it off the rulers, do it, then measure how far off it is.
 3. After a correction make the same check again. The number has to get better, not only the picture.
 
-Topics with examples: pictures, drawing, poses, motion, cut_out, tracking, camera, sound.
+Topics with examples: pictures, drawing, poses, motion, depth, cut_out, tracking, camera, sound.
 "#;
 
 const TEXTS: &[(&str, &str)] = &[
@@ -84,12 +87,15 @@ Faults that hide in colour: `saturation` shows leftovers of another picture, `co
 seams, `lines` broken outlines, `thin_lines` hairs, wires and scratches (and in which colour they show
 best), `mirror` a face that is not even:
 picture_look {"file": "shot.png", "view": "saturation"}
+In heat colours: `grain` shows a patch that was pasted, painted over or smoothed, `sharpness` how soft each
+place is in pixels, `light` what is lost in black and white:
+picture_look {"file": "shot.png", "view": "grain"}
 A logo or sign that must be exact: find where it lies, then lay its outline over it. When it is off, put
 the true one in at that place and size instead of having it painted again:
 picture_measure {"file": "shot.png", "find": "logo.png"}
 picture_look {"file": "shot.png", "with": "logo.png", "mode": "outline"}
-Is it the same room as before? What changed shines, what stands still is black:
-picture_look {"file": "shot-2.png", "with": "shot-1.png", "mode": "difference"}
+Is it the same room as before? In heat, with the places that changed most enlarged; and has all of it moved?
+picture_look {"file": "shot-2.png", "with": "shot-1.png", "mode": "heat"}
 picture_measure {"file": "shot-2.png", "with": "shot-1.png"}
 Is a wheel round, and where is its middle?
 picture_measure {"file": "bike.png", "circle": [412, 530]}
@@ -146,11 +152,37 @@ motion_look {"files": ["clip.mp4"], "from": 2.0, "to": 2.8, "area": [500, 120, 2
 The answer names jumps, cuts, held frames and drift. `motion` shows where anything moves at all: a room
 that should stand still is black there. `onion` lays frames over each other for a movement's path:
 motion_look {"files": ["clip.mp4"], "view": "motion"}
+Does something boil, flicker or change its shape though nothing moves there? All of the clip as one heat
+map, the worst places enlarged, and a number that has to get smaller:
+motion_look {"files": ["clip.mp4"], "view": "flicker"}
 A loop: does the last frame go over into the first? It is measured as `seam`.
 Beside the reference, moment by moment:
 motion_look {"files": ["mine.mp4"], "with": ["reference.mp4"]}
 The same thing over many frames: its size and place should change evenly:
 motion_look {"files": ["clip.mp4"], "track": [610, 200, 80, 80]}
+"#,
+    ),
+    (
+        "depth",
+        r#"
+# How near things are
+
+A map of distances, seen from the picture alone: white is near. It is a very good guess, no measurement;
+look whether it is right before you build on it:
+depth_map {"files": ["room.png"], "places": [640, 900, 1200, 400], "save": "room-depth.png"}
+With two or more known distances, near and far, all others come out in metres:
+depth_map {"files": ["room.png"], "known": [640, 900, 1.5, 1200, 400, 6], "places": [900, 500]}
+What it is good for:
+- one thing sharp, the rest soft, as a lens does it; in a film the focus may go from one place to another:
+depth_map {"files": ["shot.png"], "make": "blur", "focus": [820, 340], "out": "shot-lens.png"}
+- haze that grows with distance, so that what stands in front comes forward:
+depth_map {"files": ["clip.mp4"], "make": "haze", "strength": 60, "out": "clip-haze.mp4"}
+- a still picture that moves: `layers` to slide against each other, or a small camera move. 1 to 5 % look
+right; beyond that one sees what was never painted:
+depth_map {"files": ["shot.png"], "make": "move", "focus": [820, 340], "go": [3, 0, 2], "out": "shot-move.mp4"}
+- a map for a picture maker that takes one, such as a depth ControlNet: `save`, for a film a folder.
+A map of your own, from Blender or another program, goes in as `depth`. A film has one scale within a shot.
+Edges are right to a few pixels. Single hairs, and a cut-out that has to be exact, are work for roto.
 "#,
     ),
     (
@@ -225,8 +257,12 @@ sound_look {"file": "scene.mp4", "view": "loudness", "row": 26, "marks": ["cuts"
 Can the words be understood? The voice alone, all of it or one line, against the finished mix; the answer also
 says where the line lies. Under 9 dB: make the rest quieter there, not the voice louder:
 sound_look {"file": "mix.wav", "voice": "line-3.wav"}
-How a voice moves: its usual pitch, and the line it draws, also to compare two takes:
-sound_look {"file": "take-1.wav", "view": "pitch", "with": "take-2.wav"}
+Which take? All of them on one sheet with the same seconds, and for each its syllables (the ha's of a
+laugh), their rhythm, pitch and loudness, and whether something is heard before or after:
+sound_look {"file": "takes/laugh-*.wav"}
+How a voice moves: its usual pitch, and the line it draws. `syllables` says at which second each one is
+loudest: a mouth is open there and nearly shut between (frame = second x frames a second + 1):
+sound_look {"file": "take-1.wav", "view": "pitch"}
 A song: tempo, bars, key, chords, bass, tune and parts, with times to cut on. .json for scripts, .mid for music
 programs. When the beats are counted twice too fast or too slow, say so with `bpm`:
 sound_look {"file": "song.mp3", "view": "music", "notes": "song.json"}

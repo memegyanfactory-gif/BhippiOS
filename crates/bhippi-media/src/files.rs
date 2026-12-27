@@ -15,6 +15,8 @@ use bhippi_draw::Pic;
 use image::{DynamicImage, ImageDecoder as _, ImageReader, RgbaImage};
 
 use crate::Problem;
+use crate::clip::is_video;
+use crate::decode::is_sound;
 
 /// Longest side of a picture that is read.
 const SIDE: u32 = 16_384;
@@ -110,8 +112,35 @@ impl Place {
     }
 
     /// Pictures in order: one file, all in a folder, or a pattern such as
-    /// `walk/walk-*.png`. `walk-2` comes before `walk-10`.
+    /// `walk/walk-*.png`. `walk` comes before `walk-2`, that before `walk-10`.
     pub fn row(&self, name: &str) -> Result<Vec<PathBuf>, Problem> {
+        const KINDS: [&str; 7] = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".jfif"];
+        self.all(
+            name,
+            |file| KINDS.iter().any(|k| file.ends_with(k)),
+            "pictures",
+            "walk/walk-*.png",
+        )
+    }
+
+    /// Sounds in order, given in the same ways; of a folder without any sound
+    /// its films.
+    pub fn sounds(&self, name: &str) -> Result<Vec<PathBuf>, Problem> {
+        let of = |fits: fn(&str) -> bool| self.all(name, fits, "sounds", "takes/line1-*.wav");
+        match of(is_sound) {
+            Err(e) if e.code == "no_file" => of(is_video).map_err(|_| e),
+            all => all,
+        }
+    }
+
+    /// The files of a kind that a name, a folder or a pattern stands for.
+    fn all(
+        &self,
+        name: &str,
+        kind: impl Fn(&str) -> bool,
+        what: &str,
+        example: &str,
+    ) -> Result<Vec<PathBuf>, Problem> {
         let name = name.trim().trim_end_matches(['/', '\\']);
         let (dir, ends) = match name.rsplit_once(['/', '\\']).unwrap_or((".", name)) {
             (dir, file) if file.contains('*') => (dir, Some(file.to_lowercase())),
@@ -121,9 +150,7 @@ impl Place {
         let dir = self.real(dir, Path::is_dir)?;
         let fits = |file: &str| {
             let file = file.to_lowercase();
-            const KINDS: [&str; 7] = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".jfif"];
-            KINDS.iter().any(|k| file.ends_with(k))
-                && ends.as_deref().is_none_or(|e| like(e, &file))
+            kind(&file) && ends.as_deref().is_none_or(|e| like(e, &file))
         };
         let mut out: Vec<(Vec<(String, u64)>, PathBuf)> = std::fs::read_dir(&dir)
             .map_err(|e| Problem::new("no_file", format!("{name}: {e}."), ""))?
@@ -131,14 +158,14 @@ impl Place {
             .filter(|f| f.file_type().is_ok_and(|t| t.is_file()))
             .filter_map(|f| Some((f.file_name().to_str()?.to_string(), f.path())))
             .filter(|(n, _)| fits(n))
-            .map(|(n, p)| (counted(&n), plain(p)))
+            .map(|(n, p)| (counted(n.rsplit_once('.').map_or(&n, |n| n.0)), plain(p)))
             .collect();
         out.sort();
         if out.is_empty() {
             return Err(Problem::new(
                 "no_file",
-                format!("There are no pictures in {name}."),
-                "Give a folder with pictures, or a pattern such as walk/walk-*.png.",
+                format!("There are no {what} in {name}."),
+                format!("Give a folder with {what}, or a pattern such as {example}."),
             ));
         }
         Ok(out.into_iter().map(|o| o.1).collect())
@@ -330,7 +357,8 @@ mod tests {
     #[test]
     fn frames_come_in_the_order_people_count() {
         let dir = tempfile::tempdir().unwrap();
-        for n in ["walk-10.png", "walk-2.png", "walk-1.png", "run-3.png", "poses.json"] {
+        for n in ["walk-10.png", "walk-2.png", "walk-1.png", "walk.png", "run-3.png", "poses.json"]
+        {
             std::fs::write(dir.path().join(n), "x").unwrap();
         }
         let place = Place::new(dir.path());
@@ -338,11 +366,13 @@ mod tests {
             let row = place.row(of).unwrap();
             row.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
         };
-        assert_eq!(names("."), ["run-3.png", "walk-1.png", "walk-2.png", "walk-10.png"]);
+        let all = ["run-3.png", "walk.png", "walk-1.png", "walk-2.png", "walk-10.png"];
+        assert_eq!(names("."), all);
         assert_eq!(names("walk-*.png"), ["walk-1.png", "walk-2.png", "walk-10.png"]);
         assert_eq!(names("*2*"), ["walk-2.png"]);
         assert_eq!(names("run-3.png"), ["run-3.png"]);
         assert_eq!(place.row("jump*").unwrap_err().code, "no_file");
+        assert_eq!(place.sounds("walk").unwrap_err().code, "no_file", "pictures are no sounds");
         assert!(place.row("..").is_err(), "not the folder above");
     }
 

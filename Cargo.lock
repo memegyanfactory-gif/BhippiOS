@@ -1088,6 +1088,7 @@ dependencies = [
  "bhippi-draw",
  "bhippi-geom",
  "image",
+ "matrixmultiply",
  "rayon",
  "serde_json",
  "symphonia",

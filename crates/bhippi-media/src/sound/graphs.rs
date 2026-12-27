@@ -84,7 +84,7 @@ pub fn staves_of(seconds: f64, most: usize) -> f64 {
 }
 
 /// The columns of levels, brightest at `top`.
-fn paint(p: &mut Pic, plot: &Plot, v: &[f32], [floor, top]: [f32; 2]) {
+pub fn paint(p: &mut Pic, plot: &Plot, v: &[f32], [floor, top]: [f32; 2]) {
     let [l, t, w, h] = plot.at.map(|v| v as usize);
     let shades: Vec<Colour> = (0..=255).map(|i| heat(i as f32 / 255.0)).collect();
     for (x, column) in v.chunks_exact(h).take(w).enumerate() {
@@ -617,8 +617,9 @@ impl Board {
 fn note_marks(lo: i32, hi: i32, each: f64, put: impl Fn(i32) -> f64) -> Vec<(f64, String)> {
     let shown: &[i32] = match each {
         e if e >= 14.0 => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-        e if e >= 7.0 => &[0, 2, 4, 5, 7, 9, 11],
-        e if e >= 3.4 => &[0, 4, 7],
+        // E and F, B and C are only a half tone apart: not both.
+        e if e >= 7.0 => &[0, 2, 4, 7, 9],
+        e if e >= 4.3 => &[0, 4, 7],
         _ => &[0],
     };
     (lo..=hi)

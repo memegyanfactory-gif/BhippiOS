@@ -1277,7 +1277,7 @@ fn work(
                 "Nothing is cut out in the shot from frame {}: it has no outline. Give it a key of its own, or leave it out with from and to.",
                 bare[0]
             );
-            answer.fact("note", m);
+            answer.say("note", &m);
         }
     }
     let all = to + 1 - from;
@@ -1421,7 +1421,7 @@ fn shown(
         }
     }
     if cuts.is_empty() {
-        answer.fact("note", "None of the frames to show is followed yet.");
+        answer.say("note", "None of the frames to show is followed yet.");
         return Ok(answer);
     }
     let size = reel.frames.size;

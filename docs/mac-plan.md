@@ -393,6 +393,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-27 | Depth maps with a built-in model, flicker maps, sheets of takes: pure Rust on the processor; the crate `matrixmultiply` chooses the processor's own instructions, on Apple chips NEON [unverified] |
 | 2026-12-27 | Media tools for every agent (new crate `bhippi-media`): pure Rust and the installed FFmpeg; the only Windows part is hiding FFmpeg's console window |
 | 2026-12-23 | Launch splash "The Entity" and a start-up that no longer waits for the typing suggestions; the window part (`splash/window.rs`, `splash/win.rs`) is behind `cfg(windows)`, the drawing and the start-up order are portable |
 | 2026-12-22 | Provider Update works under working Claude chats (Windows move-aside), newer CLIs install by themselves hourly; no Mac-only code |

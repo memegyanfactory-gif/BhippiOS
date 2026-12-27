@@ -172,11 +172,29 @@ pub fn pitch(v: &[f32], rate: f64, least: f64, most: f64) -> Pitch {
     if top < 1e-5 {
         return Pitch { hop, hz: vec![0.0; steps] };
     }
-    // The cheapest way through; the last place of each step is "no pitch".
+    let first = smoothest(&found, top, None);
+    let mut heard: Vec<f64> = first.iter().copied().filter(|h| *h > 0.0).collect();
+    if heard.len() < 12 {
+        return Pitch { hop, hz: first };
+    }
+    // Once more, knowing the usual pitch: in a breathy voice what the mouth
+    // makes loud sounds like a much higher one.
+    heard.sort_by(f64::total_cmp);
+    Pitch { hop, hz: smoothest(&found, top, Some(heard[heard.len() / 2])) }
+}
+
+/// The cheapest way through what is likely at each step; what lies nearly an
+/// octave or more from the usual pitch has to be clearer.
+fn smoothest(found: &[(f32, Vec<(f64, f64)>)], top: f32, usual: Option<f64>) -> Vec<f64> {
+    let steps = found.len();
+    let odd =
+        |hz: f64| usual.map_or(0.0, |u| (0.5 * ((hz / u).log2().abs() - 0.9)).clamp(0.0, 0.3));
+    // The last place of each step is "no pitch".
     let mut cost: Vec<Vec<(f64, usize)>> = Vec::with_capacity(steps);
     for (i, (level, all)) in found.iter().enumerate() {
         let quiet = f64::from((level / (top * 0.025)).min(1.0));
-        let own = |j: usize| all.get(j).map_or(-0.45 - 0.6 * (1.0 - quiet), |c| -c.1 * quiet);
+        let own =
+            |j: usize| all.get(j).map_or(-0.45 - 0.6 * (1.0 - quiet), |c| (odd(c.0) - c.1) * quiet);
         let row = (0..=all.len())
             .map(|j| {
                 if i == 0 {
@@ -210,7 +228,7 @@ pub fn pitch(v: &[f32], rate: f64, least: f64, most: f64) -> Pitch {
         hz[i] = found[i].1.get(at).map_or(0.0, |c| c.0);
         at = cost[i][at].1;
     }
-    Pitch { hop, hz }
+    hz
 }
 
 impl Pitch {
@@ -225,6 +243,89 @@ impl Pitch {
         let part = |k: f64| v[((v.len() - 1) as f64 * k).round() as usize];
         Some(([part(0.5), part(0.1), part(0.9)], v.len() as f64 * self.hop))
     }
+}
+
+/// A hill of loudness: a syllable, a "ha" of a laugh, a knock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hill {
+    /// Its top, in seconds.
+    pub at: f64,
+    /// How far under the loudest one, in dB.
+    pub under: f64,
+    /// Whether it has a pitch.
+    pub voiced: bool,
+}
+
+/// The hills of a sound between 240 and 3200 Hz, where vowels are loud.
+pub fn hills(v: &[f32], rate: f64, pitch: &Pitch) -> Vec<Hill> {
+    /// Seconds of one look, and from one look to the next.
+    const LOOK: f64 = 0.032;
+    const HOP: f64 = 0.01;
+    /// How far it sinks between two of them, and how far under the loudest one
+    /// still counts, in dB. Tried on spoken texts whose syllables are known.
+    const DIP: f64 = 2.0;
+    const UNDER: f64 = 22.0;
+    /// Without a pitch only what is about as loud as the loudest: a breath
+    /// before a word is no syllable, a whispered one is.
+    const LOUD: f64 = 10.0;
+    let n = ((rate * LOOK) as usize).next_power_of_two();
+    let (fft, shape) = (Fft::new(n), window(n));
+    let steps = (v.len() as f64 / rate / HOP).ceil() as usize;
+    let row = |step: usize| -> Vec<f32> {
+        let from = (step as f64 * HOP * rate) as i64 - n as i64 / 2;
+        let one = |i| usize::try_from(from + i).ok().and_then(|i| v.get(i)).copied();
+        (0..n as i64).map(|i| one(i).unwrap_or(0.0)).collect()
+    };
+    let bins = [240.0, 3200.0].map(|hz| ((hz * n as f64 / rate) as usize).min(n / 2));
+    let mut two = [Vec::new(), Vec::new()];
+    let mut power: Vec<f64> = Vec::with_capacity(steps + 1);
+    for step in (0..steps).step_by(2) {
+        fft.powers(&row(step), &row(step + 1), &shape, &mut two);
+        power.extend(
+            two.iter().map(|t| t[bins[0]..=bins[1]].iter().map(|p| f64::from(*p)).sum::<f64>()),
+        );
+    }
+    power.truncate(steps);
+    // A little calmer, so that one odd look makes no hill.
+    let near = |i: usize, k: i64| power[(i as i64 + k).clamp(0, steps as i64 - 1) as usize];
+    let level: Vec<f64> = (0..steps)
+        .map(|i| db(0.664 * near(i, 0) + 0.166 * (near(i, -1) + near(i, 1))))
+        .map(|l| l.max(-90.0))
+        .collect();
+    let top = level.iter().copied().fold(-90.0, f64::max);
+    if top < -80.0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut tell = |i: usize| {
+        let under = top - level[i];
+        let voiced = pitch.hz.get(i.saturating_sub(3)..(i + 4).min(pitch.hz.len()));
+        let voiced = voiced.is_some_and(|p| p.iter().any(|h| *h > 0.0));
+        if under < if voiced { UNDER } else { LOUD } {
+            out.push(Hill { at: i as f64 * HOP, under, voiced });
+        }
+    };
+    // Up to a top, down by a dip, and up again.
+    let (mut climbs, mut best, mut low) = (true, 0, level[0].min(-90.0));
+    for (i, l) in level.iter().enumerate() {
+        if climbs && *l > level[best] {
+            best = i;
+        } else if climbs && *l < level[best] - DIP {
+            if level[best] - low >= DIP {
+                tell(best);
+            }
+            (climbs, low) = (false, *l);
+        } else if !climbs && *l < low {
+            low = *l;
+        } else if !climbs && *l > low + DIP {
+            (climbs, best) = (true, i);
+        }
+    }
+    // A sound that is cut off at its loudest ends on a hill too.
+    if climbs && level[best] - low >= DIP {
+        tell(best);
+    }
+    out
 }
 
 /// What is broken in a recording of words.

@@ -342,6 +342,26 @@ enum From {
 const KEPT: usize = 1_800_000_000;
 
 impl Frames {
+    /// The same with a start and an end in seconds, when it is a video; of
+    /// pictures their numbers.
+    pub fn timed(
+        place: &Place,
+        names: &[&str],
+        from: Option<f64>,
+        to: Option<f64>,
+    ) -> Result<Self, Problem> {
+        let whole = |v: f64| (v.round().max(1.0)) as usize;
+        if let [one] = names
+            && is_video(one)
+            && (from.is_some() || to.is_some())
+        {
+            let (_, fps, _) = about(&place.read(one)?).map_err(|s| s.problem(one))?;
+            let from = from.map(|v| whole(v * fps + 1.0));
+            return Self::open(place, names, from, to.map(|v| whole(v * fps)));
+        }
+        Self::open(place, names, from.map(whole), to.map(whole))
+    }
+
     /// Frames `from` to `to`, counted from 1, both included.
     pub fn open(
         place: &Place,
