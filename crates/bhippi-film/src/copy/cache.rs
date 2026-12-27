@@ -51,6 +51,13 @@ impl Cache {
         Ok(Entry { folder: self.root.join(format!("{:016x}", which(source)?)) })
     }
 
+    /// The place with this [`key`](Entry::key): for who remembered it, and
+    /// need not open the source.
+    pub fn kept(&self, key: &str) -> Option<Entry> {
+        let folder = self.root.join(key);
+        is_ours(&folder).then_some(Entry { folder })
+    }
+
     /// Takes away what was not used for longest until the rest fits, and what
     /// was left behind half-made. Gives back how many bytes became free.
     pub fn clean(&self) -> u64 {
@@ -101,6 +108,11 @@ fn weigh(folder: &Path) -> (SystemTime, u64) {
 }
 
 impl Entry {
+    /// Which source it belongs to. Another one as soon as that is changed.
+    pub fn key(&self) -> String {
+        self.folder.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
     pub fn pictures(&self) -> PathBuf {
         self.folder.join("pictures.film")
     }

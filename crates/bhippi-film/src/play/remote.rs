@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::host::{Heard, Host, Program, Word};
-use crate::talk::{Ask, Say, Trouble};
+use crate::talk::{Ask, Said, Say, Trouble};
 
 pub struct Remote {
     line: Arc<Line>,
@@ -19,6 +19,8 @@ struct Line {
 
 /// What it has to be told when it starts again.
 struct Kept {
+    /// The number of the last one that was opened.
+    number: u64,
     film: Option<(PathBuf, Option<PathBuf>)>,
     /// So often this film took it down.
     deaths: u32,
@@ -44,8 +46,8 @@ fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Remote {
     /// `hear` is called by a thread of its own.
-    pub fn start(program: Program, mut hear: impl FnMut(Say) + Send + 'static) -> Self {
-        let kept = Kept { film: None, deaths: 0, at: 0, rest: Vec::new() };
+    pub fn start(program: Program, mut hear: impl FnMut(Said) + Send + 'static) -> Self {
+        let kept = Kept { number: 0, film: None, deaths: 0, at: 0, rest: Vec::new() };
         let line = Arc::new(Line { host: Mutex::new(None), kept: Mutex::new(kept) });
         let own: Weak<Line> = Arc::downgrade(&line);
         let host = Host::start(program, move |heard| {
@@ -53,24 +55,29 @@ impl Remote {
             match heard {
                 Heard::Begun { again: false } => {}
                 Heard::Begun { again: true } => own.again(&mut hear),
-                Heard::Said(say) => {
+                Heard::Said(said) => {
+                    let said: Said = said;
                     let mut k = locked(&own.kept);
-                    match &say {
+                    match &said.say {
+                        // Not of the one that was there before.
+                        _ if said.film != k.number => {}
                         Say::Shown(s) => k.at = s.at,
-                        Say::Playing { at, .. } => k.at = *at,
+                        Say::Playing { at, .. } | Say::Heard { at } => k.at = *at,
                         _ => {}
                     }
                     drop(k);
-                    hear(say);
+                    hear(said);
                 }
-                Heard::Lost(why) => hear(Say::Failed {
-                    error: Trouble {
+                Heard::Lost(why) => {
+                    let film = locked(&own.kept).number;
+                    let error = Trouble {
                         code: "player_lost".into(),
                         message: format!("The video player does not run. {why}"),
                         fix: "Open the video once more. If that does not help, start Bhippi again."
                             .into(),
-                    },
-                }),
+                    };
+                    hear(Said { film, say: Say::Failed { error } });
+                }
             }
         });
         *locked(&line.host) = Some(host);
@@ -92,9 +99,9 @@ impl Line {
     }
 
     /// It died and runs again.
-    fn again(&self, hear: &mut impl FnMut(Say)) {
+    fn again(&self, hear: &mut impl FnMut(Said)) {
         let mut k = locked(&self.kept);
-        let at = k.at;
+        let (number, at) = (k.number, k.at);
         let mut film = k.film.clone();
         k.deaths += u32::from(film.is_some());
         if k.deaths > 1 {
@@ -105,16 +112,15 @@ impl Line {
         all.into_iter().for_each(|a| self.say(a));
         if let Some((path, copies)) = film {
             // It does not play on by itself: that may be what killed it.
-            hear(Say::Playing { on: false, at });
-            self.say(Ask::Open { path, copies, at });
+            hear(Said { film: number, say: Say::Playing { on: false, at } });
+            self.say(Ask::Open { film: number, path, copies, at });
         } else {
-            hear(Say::Failed {
-                error: Trouble {
-                    code: "player_died".into(),
-                    message: "This video stops the player.".into(),
-                    fix: "It may be damaged. Converting it to MP4 usually helps.".into(),
-                },
-            });
+            let error = Trouble {
+                code: "player_died".into(),
+                message: "This video stops the player.".into(),
+                fix: "It may be damaged. Converting it to MP4 usually helps.".into(),
+            };
+            hear(Said { film: number, say: Say::Failed { error } });
         }
     }
 }
@@ -122,8 +128,9 @@ impl Line {
 impl Kept {
     fn note(&mut self, ask: &Ask) {
         match ask {
-            Ask::Open { path, copies, at } => {
-                (self.film, self.at, self.deaths) = (Some((path.clone(), copies.clone())), *at, 0);
+            Ask::Open { film, path, copies, at } => {
+                (self.number, self.at, self.deaths) = (*film, *at, 0);
+                self.film = Some((path.clone(), copies.clone()));
                 // It belongs to the film before.
                 self.rest.retain(|a| !matches!(a, Ask::Round { .. }));
             }
@@ -134,7 +141,7 @@ impl Kept {
                 self.rest.retain(|a| !same(a));
                 self.rest.push(ask.clone());
             }
-            Ask::Copied | Ask::Step { .. } | Ask::Play { .. } => {}
+            Ask::Copied | Ask::Step { .. } | Ask::Play { .. } | Ask::Save { .. } => {}
         }
     }
 }

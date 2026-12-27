@@ -9,7 +9,8 @@ use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::units::Timestamp;
 
-use super::{Packet, Packets};
+use super::{About, Packet, Packets};
+use crate::reader::{By, SoundFacts, codec};
 use crate::ticks;
 
 struct Reader {
@@ -22,6 +23,10 @@ struct Reader {
     begin: i64,
     /// Where the next packet lies after a jump.
     at: Option<i64>,
+    name: &'static str,
+    /// In samples.
+    long: Option<u64>,
+    said: usize,
 }
 
 pub fn open(path: &Path) -> Result<Box<dyn Packets>, String> {
@@ -35,14 +40,23 @@ pub fn open(path: &Path) -> Result<Box<dyn Packets>, String> {
         return Err("no sound".into());
     };
     let rate = sound.sample_rate.filter(|r| *r > 0).ok_or("no rate")?;
-    let codec = symphonia::default::get_codecs()
-        .make_audio_decoder(sound, &Default::default())
-        .map_err(|e| e.to_string())?;
-    let (track, begin) = (track.id, track.start_ts.get());
-    Ok(Box::new(Reader { format, codec, track, rate, channels: 0, begin, at: None }))
+    let codecs = symphonia::default::get_codecs();
+    let name = codecs.get_audio_decoder(sound.codec).map_or("", |d| d.codec.info.short_name);
+    let said = sound.channels.as_ref().map_or(2, |c| c.count());
+    let codec = codecs.make_audio_decoder(sound, &Default::default()).map_err(|e| e.to_string())?;
+    let (track, begin, long) = (track.id, track.start_ts.get(), track.num_frames);
+    let (channels, at) = (0, None);
+    Ok(Box::new(Reader { format, codec, track, rate, channels, begin, at, name, long, said }))
 }
 
 impl Packets for Reader {
+    fn about(&self) -> About {
+        let sound =
+            SoundFacts { codec: codec(self.name), rate: self.rate, channels: self.said as u32 };
+        let end = self.long.map(|n| ticks::of(n as i64, self.rate));
+        About { sound, end, by: By::Bhippi }
+    }
+
     fn next(&mut self, out: &mut Vec<f32>) -> Option<Packet> {
         loop {
             let packet = match self.format.next_packet() {

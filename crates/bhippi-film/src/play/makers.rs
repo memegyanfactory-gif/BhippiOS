@@ -7,6 +7,7 @@ use super::run::{Run, Side};
 use super::{All, Made, Opened, Rank, State, within};
 use crate::copy::Strip;
 use crate::reader::{Film, Held};
+use crate::sound;
 use crate::talk::Say;
 use crate::ticks::SECOND;
 
@@ -213,6 +214,13 @@ fn start(all: &All, film: &Arc<Opened>, room: [u32; 2]) -> Option<Open> {
             Some(Open { film: film.clone(), gives, reader, way: None })
         }
         Err(e) => {
+            // Nothing to see, but something to hear.
+            if e.code == "no_picture"
+                && let Ok(facts) = sound::look(&film.path)
+            {
+                all.opened(film, &facts, None);
+                return None;
+            }
             let mut s = all.lock();
             if s.is(film) {
                 s.broken = true;
@@ -220,7 +228,7 @@ fn start(all: &All, film: &Arc<Opened>, room: [u32; 2]) -> Option<Open> {
                 let copy = s.strip.is_some();
                 drop(s);
                 if !copy {
-                    (all.say)(Say::Failed { error: e.into() });
+                    all.tell(film.number, Say::Failed { error: e.into() });
                 }
             }
             None
@@ -260,7 +268,7 @@ fn give(
 impl State {
     fn wish(&self, all: &All, open: Option<&Open>) -> Wish {
         use Wish::{Exact, Next, Open, Rest, Rough};
-        if self.film.is_none() || self.broken {
+        if self.film.is_none() || self.broken || self.only_sound() {
             return Rest(None);
         }
         let Some(facts) = &self.facts else { return Open(self.room) };

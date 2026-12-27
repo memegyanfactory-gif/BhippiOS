@@ -950,6 +950,7 @@ dependencies = [
  "serde_json",
  "symphonia",
  "windows 0.62.2",
+ "windows-core 0.62.2",
  "zune-core 0.5.6",
  "zune-jpeg 0.5.19",
 ]

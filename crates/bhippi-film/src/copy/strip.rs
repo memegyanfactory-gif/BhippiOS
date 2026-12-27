@@ -12,6 +12,7 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::jpeg;
 use crate::picture::{Colours, Matrix, Planes, half};
@@ -61,8 +62,11 @@ pub struct Whole {
 
 impl Whole {
     pub fn new(to: &Path) -> io::Result<Self> {
+        // The same may be made twice at once: by a look and by a copy.
+        static TIMES: AtomicU64 = AtomicU64::new(0);
+        let n = TIMES.fetch_add(1, Ordering::Relaxed);
         let mut part = to.as_os_str().to_owned();
-        part.push(".part");
+        part.push(format!(".{}-{n}.part", std::process::id()));
         let part = PathBuf::from(part);
         let out = Some(BufWriter::with_capacity(1 << 20, File::create(&part)?));
         Ok(Self { out, part, to: to.to_path_buf() })

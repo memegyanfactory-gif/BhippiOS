@@ -34,7 +34,8 @@ fn read_head(file: &File, mark: &[u8; 8]) -> io::Result<[u64; 2]> {
 }
 
 pub struct TapeWriter {
-    sound: Whole,
+    /// None: only the wave is wanted.
+    sound: Option<Whole>,
     wave: Whole,
     samples: u64,
     /// One when the source has only one: half the room on the disk.
@@ -69,9 +70,9 @@ impl Piece {
 }
 
 impl TapeWriter {
-    pub fn new(sound: &Path, wave: &Path) -> io::Result<Self> {
-        let (mut sound, mut wave) = (Whole::new(sound)?, Whole::new(wave)?);
-        sound.write(&[0; HEAD])?;
+    pub fn new(sound: Option<&Path>, wave: &Path) -> io::Result<Self> {
+        let (mut sound, mut wave) = (sound.map(Whole::new).transpose()?, Whole::new(wave)?);
+        sound.iter_mut().try_for_each(|s| s.write(&[0; HEAD]))?;
         wave.write(&[0; HEAD])?;
         let (piece, bytes) = (Piece::default(), Vec::new());
         Ok(Self { sound, wave, samples: 0, sides: 0, piece, bytes })
@@ -89,13 +90,14 @@ impl TapeWriter {
                 self.end_piece()?;
             }
         }
+        let Some(sound) = &mut self.sound else { return Ok(()) };
         self.bytes.clear();
         if self.sides == 1 {
             self.bytes.extend(s.iter().flat_map(|s| ((s[0] + s[1]) / 2.0).to_le_bytes()));
         } else {
             self.bytes.extend(s.iter().flatten().flat_map(|v| v.to_le_bytes()));
         }
-        self.sound.write(&self.bytes)
+        sound.write(&self.bytes)
     }
 
     fn end_piece(&mut self) -> io::Result<()> {
@@ -110,7 +112,7 @@ impl TapeWriter {
         let head = |mark| head(mark, self.samples, self.sides.max(1) as u64);
         let (sound, wave) = (head(SOUND), head(WAVE));
         self.wave.finish(Some(&wave))?;
-        self.sound.finish(Some(&sound))?;
+        self.sound.map_or(Ok(()), |s| s.finish(Some(&sound)))?;
         Ok(self.samples)
     }
 }

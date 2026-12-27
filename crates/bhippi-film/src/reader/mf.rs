@@ -7,7 +7,7 @@ use bhippi_geom::CommandError;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-use windows::core::{GUID, HRESULT, HSTRING, Interface, Result};
+use windows::core::{GUID, HRESULT, Interface, Result};
 
 use super::{
     By, Facts, Frames, Held, Kind, Open, SoundFacts, Times, codec, name_of, square, trouble,
@@ -135,13 +135,12 @@ fn explain(path: &Path, said: Option<&str>, e: &windows::core::Error) -> Command
 
 fn start(path: &Path, table: Option<&Table>) -> Result<Open> {
     begin()?;
-    let url = HSTRING::from(path.as_os_str());
     // SAFETY: plain calls on objects this function owns; every output is
     // checked by the `windows` crate.
     unsafe {
         let mut a = None;
         MFCreateAttributes(&mut a, 1)?;
-        let reader = MFCreateSourceReaderFromURL(&url, a.as_ref())?;
+        let reader = super::shared::reader(path, a.as_ref())?;
         // Only the pictures: otherwise sound piles up that nobody takes.
         reader.SetStreamSelection(ALL, false)?;
         reader.SetStreamSelection(VIDEO, true)?;
@@ -160,9 +159,7 @@ fn start(path: &Path, table: Option<&Table>) -> Result<Open> {
         let listed = video.filter(|v| v.whole);
         let shape = shape(&reader, &native, video)?;
 
-        let long = reader.GetPresentationAttribute(SOURCE, &MF_PD_DURATION).ok();
-        let long = long.and_then(|p| u64::try_from(&p).ok()).unwrap_or(0);
-        let end = ticks::of(long as i64, WINDOWS);
+        let end = long(&reader);
         let sub = native.GetGUID(&MF_MT_SUBTYPE)?;
         let rate = native.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0);
         let mut rate = (rate >> 32) as f64 / (rate & 0xffff_ffff).max(1) as f64;
@@ -175,23 +172,7 @@ fn start(path: &Path, table: Option<&Table>) -> Result<Open> {
         let par = if px > 0.0 && py > 0.0 { px / py } else { 1.0 };
         let sound = match table.and_then(|t| t.sound.as_ref()) {
             Some(s) => Some((s.codec.clone(), s.rate, s.channels)),
-            None => reader.GetNativeMediaType(AUDIO, 0).ok().map(|t| {
-                let n = |k| t.GetUINT32(k).unwrap_or(0);
-                let sub = t.GetGUID(&MF_MT_SUBTYPE).unwrap_or_default();
-                let known = [
-                    (MFAudioFormat_AAC, "aac"),
-                    (MFAudioFormat_Opus, "opus"),
-                    (MFAudioFormat_Vorbis, "vorbis"),
-                    (MFAudioFormat_MP3, "mp3"),
-                    (MFAudioFormat_FLAC, "flac"),
-                    (MFAudioFormat_PCM, "pcm"),
-                    (MFAudioFormat_Float, "pcm"),
-                    (MFAudioFormat_Dolby_AC3, "ac3"),
-                ];
-                let known = known.iter().find(|k| k.0 == sub).map_or("", |k| k.1);
-                let rate = n(&MF_MT_AUDIO_SAMPLES_PER_SECOND);
-                (known.to_string(), rate, n(&MF_MT_AUDIO_NUM_CHANNELS))
-            }),
+            None => sound_said(&reader),
         };
         let facts = Facts {
             kind: Kind::Film,
@@ -220,6 +201,38 @@ fn start(path: &Path, table: Option<&Table>) -> Result<Open> {
             frames: Box::new(frames),
         })
     }
+}
+
+/// How long Windows says a file is.
+pub fn long(reader: &IMFSourceReader) -> i64 {
+    // SAFETY: a plain question to a reader that is there.
+    let long = unsafe { reader.GetPresentationAttribute(SOURCE, &MF_PD_DURATION) }.ok();
+    ticks::of(long.and_then(|p| u64::try_from(&p).ok()).unwrap_or(0) as i64, WINDOWS)
+}
+
+/// The first sound in a file, as it lies there: codec, samples a second,
+/// channels.
+pub fn sound_said(reader: &IMFSourceReader) -> Option<(String, u32, u32)> {
+    // SAFETY: plain questions to a reader that is there.
+    let t = unsafe { reader.GetNativeMediaType(AUDIO, 0) }.ok()?;
+    let n = |k| unsafe { t.GetUINT32(k) }.unwrap_or(0);
+    let sub = unsafe { t.GetGUID(&MF_MT_SUBTYPE) }.unwrap_or_default();
+    let known = [
+        (MFAudioFormat_AAC, "aac"),
+        (MFAudioFormat_Opus, "opus"),
+        (MFAudioFormat_Vorbis, "vorbis"),
+        (MFAudioFormat_MP3, "mp3"),
+        (MFAudioFormat_FLAC, "flac"),
+        (MFAudioFormat_ALAC, "alac"),
+        (MFAudioFormat_PCM, "pcm"),
+        (MFAudioFormat_Float, "pcm"),
+        (MFAudioFormat_Dolby_AC3, "ac3"),
+        (MFAudioFormat_WMAudioV8, "wma"),
+        (MFAudioFormat_WMAudioV9, "wma"),
+        (MFAudioFormat_WMAudio_Lossless, "wma"),
+    ];
+    let known = known.iter().find(|k| k.0 == sub).map_or("", |k| k.1);
+    Some((known.into(), n(&MF_MT_AUDIO_SAMPLES_PER_SECOND), n(&MF_MT_AUDIO_NUM_CHANNELS)))
 }
 
 fn letters(sub: &GUID) -> String {

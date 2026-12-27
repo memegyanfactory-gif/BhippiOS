@@ -259,6 +259,9 @@ fn copies_follow_their_film_and_make_room() {
     assert_eq!(a.facts(), None);
     a.note(&path, &facts).unwrap();
     assert_eq!(a.facts(), Some(facts.clone()));
+    // Whoever remembered its key finds it without the film.
+    assert_eq!(cache.kept(&a.key()), Some(a.clone()));
+    assert_eq!(cache.kept("../somewhere"), None);
     // Moved: the same copy. Changed: another one.
     let moved = f.0.join("b.mp4");
     std::fs::rename(&path, &moved).unwrap();

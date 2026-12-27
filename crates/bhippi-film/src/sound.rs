@@ -17,7 +17,7 @@ use std::path::Path;
 
 use bhippi_geom::CommandError;
 
-use crate::reader::{name_of, trouble};
+use crate::reader::{By, Facts, Kind, SoundFacts, name_of, trouble};
 use crate::table;
 use crate::ticks;
 
@@ -47,6 +47,49 @@ trait Packets: Send {
     /// To this time or a little before it. The next packet says where that
     /// is. None when it cannot.
     fn go(&mut self, at: i64) -> Option<()>;
+
+    /// What is known of it before it is read.
+    fn about(&self) -> About;
+}
+
+struct About {
+    sound: SoundFacts,
+    /// In [`ticks`], when the file says so.
+    end: Option<i64>,
+    by: By,
+}
+
+/// What is in a file that holds nothing but sound. One that does not say how
+/// long it is is read once to its end.
+pub fn look(path: &Path) -> Result<Facts, CommandError> {
+    let about = open(path)?.about();
+    let end = match about.end.filter(|e| *e > 0) {
+        Some(end) => end,
+        None => ticks::of(decode(path, |_, _| true)? as i64, RATE),
+    };
+    Ok(about.facts(end))
+}
+
+/// The same when all of it was heard: then its length is known exactly.
+pub(crate) fn heard(path: &Path, samples: u64) -> Result<Facts, CommandError> {
+    Ok(open(path)?.about().facts(ticks::of(samples as i64, RATE)))
+}
+
+impl About {
+    fn facts(self, end: i64) -> Facts {
+        Facts {
+            kind: Kind::Sound,
+            size: [0, 0],
+            rate: 0.0,
+            uneven: false,
+            pictures: None,
+            end,
+            codec: String::new(),
+            bits: 0,
+            sound: Some(self.sound),
+            by: self.by,
+        }
+    }
 }
 
 /// Decodes all of it, a piece at a time, however long it is. `out` gets the
@@ -213,6 +256,12 @@ fn stereo(raw: &[f32], channels: usize, out: &mut Vec<Stereo>) {
     }
 }
 
+/// A film's sound held open, as while it is played.
+#[cfg(test)]
+pub(crate) fn held_open(path: &Path) -> Option<impl Sized + use<>> {
+    open(path).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +330,37 @@ mod tests {
             let apart = (sum(|s| s[0] - s[1]) / sum(|s| s[0])).sqrt();
             assert!(apart < 0.1, "{name}: the sides differ by {apart}");
         }
+    }
+
+    #[test]
+    fn a_file_with_only_sound_says_what_it_is() {
+        let f = look(&film("sound.m4a")).unwrap();
+        let s = f.sound.unwrap();
+        assert_eq!((f.kind, s.codec.as_str(), s.rate, s.channels), (Kind::Sound, "AAC", 48_000, 2));
+        assert!((ticks::seconds(f.end) - 2.0).abs() < 0.09);
+        // A WAV as recorders write them: one channel, 44,100 numbers a second.
+        let (rate, long) = (44_100u32, 66_150u32);
+        let mut b = b"RIFF".to_vec();
+        b.extend((36 + long * 2).to_le_bytes());
+        b.extend(b"WAVEfmt ");
+        b.extend(16u32.to_le_bytes());
+        b.extend([1u16, 1].iter().flat_map(|n| n.to_le_bytes()));
+        b.extend([rate, rate * 2].iter().flat_map(|n| n.to_le_bytes()));
+        b.extend([2u16, 16].iter().flat_map(|n| n.to_le_bytes()));
+        b.extend(b"data");
+        b.extend((long * 2).to_le_bytes());
+        b.extend((0..long).flat_map(|i| (((i % 100) as i16 - 50) * 300).to_le_bytes()));
+        let path = std::env::temp_dir().join(format!("bhippi-look-{}.wav", std::process::id()));
+        std::fs::write(&path, b).unwrap();
+        let f = look(&path);
+        let samples = decode(&path, |_, _| true).unwrap();
+        let exact = heard(&path, samples).unwrap().end;
+        let _ = std::fs::remove_file(&path);
+        let f = f.unwrap();
+        let s = f.sound.unwrap();
+        assert_eq!((s.codec.as_str(), s.rate, s.channels), ("PCM", rate, 1));
+        assert_eq!(f.end, ticks::SECOND * 3 / 2);
+        assert!((exact - f.end).abs() < ticks::SECOND / 1_000, "{exact}");
     }
 
     #[test]

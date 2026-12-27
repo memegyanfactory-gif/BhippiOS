@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::copy::{self, Cache, Entry, Strip, Tape, Wish};
 use crate::host::{Heard, Host, Program, Word};
-use crate::reader::{Facts, trouble};
+use crate::reader::{self, Facts, trouble};
+use crate::sound;
 use crate::talk::{Trouble, line};
 
 /// What can be made of a film.
@@ -85,12 +86,12 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub fn there(job: &Job) -> Option<Facts> {
     let entry = Cache::new(&job.copies, u64::MAX).entry(&job.path).ok()?;
     let facts = entry.facts()?;
-    let whole = match job.kind {
-        Kind::Look => entry.look().is_some(),
-        Kind::Copy => {
-            let sound = facts.sound.is_none() || Tape::open(&entry.sound()).is_ok();
-            sound && Strip::open(&entry.pictures()).is_ok()
-        }
+    let heard = || facts.sound.is_none() || Tape::open(&entry.sound()).is_ok();
+    let whole = match (job.kind, facts.kind) {
+        (Kind::Look, reader::Kind::Sound) => entry.waves().is_file(),
+        (Kind::Look, _) => entry.look().is_some(),
+        (Kind::Copy, reader::Kind::Sound) => heard(),
+        (Kind::Copy, _) => heard() && Strip::open(&entry.pictures()).is_ok(),
     };
     whole.then_some(facts)
 }
@@ -203,8 +204,13 @@ fn make(job: &Job, wish: &Wish, some: &dyn Fn()) -> Result<Facts, CommandError> 
         return Ok(facts);
     }
     let entry = Cache::new(&job.copies, u64::MAX).entry(path).map_err(|e| gone(path, &e))?;
+    // In some files there is nothing to see, only to hear.
+    let only_sound = |e: &CommandError| e.code == "no_picture";
     if job.kind == Kind::Look {
-        return copy::look(path, &entry, wish);
+        return match copy::look(path, &entry, wish) {
+            Err(e) if only_sound(&e) => copy::listen(path, &entry, wish).map_err(|_| e),
+            made => made,
+        };
     }
     // The sound first: it is there within seconds, and with it the wave.
     if Tape::open(&entry.sound()).is_err() {
@@ -216,7 +222,10 @@ fn make(job: &Job, wish: &Wish, some: &dyn Fn()) -> Result<Facts, CommandError> 
             Err(_) => {}
         }
     }
-    let facts = copy::pictures(path, &entry, wish)?;
+    let facts = match copy::pictures(path, &entry, wish) {
+        Err(e) if only_sound(&e) => sound::look(path).map_err(|_| e)?,
+        made => made?,
+    };
     entry.note(path, &facts).map_err(|e| gone(path, &e))?;
     Ok(facts)
 }
@@ -310,12 +319,12 @@ impl Copies {
         Self { all: Arc::new(All { program, list, tell: Box::new(tell) }) }
     }
 
-    /// Has it made, unless that is under way. Says how far it is.
+    /// Has it made, unless that is under way. Says how far it is. What was
+    /// made before may be gone, or the film be another one by now: it is
+    /// looked at again, and [`there`] says beforehand whether that is needed.
     pub fn want(&self, job: &Job) -> State {
         let mut l = locked(&self.all.list);
-        if let Some(item) = l.jobs.get(job)
-            && !matches!(item.state, State::Failed(_))
-        {
+        if let Some(item) = l.jobs.get(job).filter(|i| !i.state.over()) {
             return item.state.clone();
         }
         l.next += 1;

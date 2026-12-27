@@ -312,3 +312,28 @@ fn stills_and_moving_pictures() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An agent makes a film anew under the same name while somebody looks at
+/// it: whoever reads may not be in the way.
+#[test]
+fn a_film_in_use_can_be_written_anew() {
+    let folder = std::env::temp_dir().join(format!("bhippi-in-use-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("out.mp4");
+    std::fs::copy(film("numbers.mp4"), &path).unwrap();
+    let mut open = Film::open(&path).unwrap();
+    let sound = crate::sound::held_open(&path);
+    assert_eq!(number(&open.at(0).unwrap().unwrap().1), 0);
+
+    // Written over, as FFmpeg does it.
+    let other = std::fs::read(film("turned.mp4")).unwrap();
+    std::fs::write(&path, &other).unwrap();
+    let new = look(&path).unwrap();
+    assert_ne!(new.size, open.facts.size);
+    // And replaced by another file, as many programs do it.
+    std::fs::copy(film("uneven.mp4"), folder.join("new.mp4")).unwrap();
+    std::fs::rename(folder.join("new.mp4"), &path).unwrap();
+    assert!(look(&path).unwrap().uneven);
+    drop((open, sound));
+    std::fs::remove_dir_all(&folder).unwrap();
+}

@@ -4,10 +4,10 @@ use std::path::Path;
 
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::core::{GUID, HSTRING, Result};
+use windows::core::{GUID, Result};
 
-use super::{Packet, Packets};
-use crate::reader::begin;
+use super::{About, Packet, Packets};
+use crate::reader::{By, SoundFacts, begin, codec, long, shared_reader, sound_said};
 use crate::table::Table;
 use crate::ticks;
 
@@ -26,6 +26,8 @@ struct Reader {
     left_out: i64,
     /// How far Windows' times are ahead of the film's.
     shift: i64,
+    said: SoundFacts,
+    end: i64,
 }
 
 // SAFETY: see `reader::mf`: it lives in the multithreaded apartment and is
@@ -34,10 +36,9 @@ unsafe impl Send for Reader {}
 
 pub fn open(path: &Path, table: Option<&Table>) -> Result<Box<dyn Packets>> {
     begin()?;
-    let url = HSTRING::from(path.as_os_str());
     // SAFETY: plain calls on objects this function owns.
     unsafe {
-        let reader = MFCreateSourceReaderFromURL(&url, None)?;
+        let reader = shared_reader(path, None)?;
         reader.SetStreamSelection(ALL, false)?;
         reader.SetStreamSelection(AUDIO, true)?;
         let t = MFCreateMediaType()?;
@@ -51,11 +52,21 @@ pub fn open(path: &Path, table: Option<&Table>) -> Result<Box<dyn Packets>> {
         let first = sound.map(|s| s.first);
         let opus = sound.filter(|s| s.codec.eq_ignore_ascii_case("opus"));
         let left_out = opus.map_or(0, |s| s.delay);
-        Ok(Box::new(Reader { reader, rate, channels, first, left_out, shift: 0 }))
+        let (name, rate_said, channels_said) = match sound {
+            Some(s) => (s.codec.clone(), s.rate, s.channels),
+            None => sound_said(&reader).unwrap_or_default(),
+        };
+        let said = SoundFacts { codec: codec(&name), rate: rate_said, channels: channels_said };
+        let end = sound.map_or_else(|| long(&reader), |s| s.end);
+        Ok(Box::new(Reader { reader, rate, channels, first, left_out, shift: 0, said, end }))
     }
 }
 
 impl Packets for Reader {
+    fn about(&self) -> About {
+        About { sound: self.said.clone(), end: Some(self.end), by: By::Windows }
+    }
+
     fn next(&mut self, out: &mut Vec<f32>) -> Option<Packet> {
         begin().ok()?;
         loop {

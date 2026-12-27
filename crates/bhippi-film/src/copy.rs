@@ -183,9 +183,22 @@ pub(crate) fn pictures_at(
 /// Makes the copy of the sound and its wave. Gives back how many samples of
 /// 48 kHz there are.
 pub fn sound(path: &Path, to: &Entry, wish: &Wish) -> Result<u64, CommandError> {
+    hear(path, to, Some(&to.sound()), wish)
+}
+
+/// A look at a file that holds nothing but sound: only its wave is kept,
+/// such a file is played as it is.
+pub fn listen(path: &Path, to: &Entry, wish: &Wish) -> Result<Facts, CommandError> {
+    let samples = hear(path, to, None, wish)?;
+    let facts = sound::heard(path, samples)?;
+    to.note(path, &facts).map_err(|e| cannot_write(path, &e))?;
+    Ok(facts)
+}
+
+fn hear(path: &Path, to: &Entry, tape: Option<&Path>, wish: &Wish) -> Result<u64, CommandError> {
     let write = |e: std::io::Error| cannot_write(path, &e);
     to.begin().map_err(write)?;
-    let mut tape = TapeWriter::new(&to.sound(), &to.waves()).map_err(write)?;
+    let mut tape = TapeWriter::new(tape, &to.waves()).map_err(write)?;
     let mut wrong = None;
     sound::decode(path, |s, channels| {
         if let Err(e) = tape.push(s, channels) {

@@ -12,9 +12,11 @@ use crate::reader::Facts;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Ask {
-    /// Opens a film and shows this moment of it. `copies` is the folder where
-    /// editing copies are kept.
+    /// Opens a film and shows this moment of it. `film` is a number for it:
+    /// everything that is said about it carries it. `copies` is the folder
+    /// where editing copies are kept.
     Open {
+        film: u64,
         path: PathBuf,
         copies: Option<PathBuf>,
         at: i64,
@@ -49,11 +51,23 @@ pub enum Ask {
     Round {
         part: Option<[i64; 2]>,
     },
+    /// Writes the picture that is seen as a file, as sharp as the film has
+    /// it. A name that is taken gets a number.
+    Save {
+        to: PathBuf,
+    },
     Close,
     Quit,
 }
 
-/// From the player.
+/// From the player: what it says, and about which film. 0: about none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Said {
+    pub film: u64,
+    #[serde(flatten)]
+    pub say: Say,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "say", rename_all = "snake_case")]
 pub enum Say {
@@ -72,6 +86,18 @@ pub enum Say {
     Playing {
         on: bool,
         at: i64,
+    },
+    /// So far a sound has come. It has no pictures that would say so.
+    Heard {
+        at: i64,
+    },
+    /// The picture that was to be saved is here now.
+    Saved {
+        to: PathBuf,
+    },
+    /// Or not. The film itself goes on.
+    Unsaved {
+        error: Trouble,
     },
 }
 

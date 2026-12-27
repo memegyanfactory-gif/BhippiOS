@@ -10,7 +10,7 @@ use serde::Deserialize;
 use super::*;
 use crate::copy::Cache;
 use crate::play::{Remote, Screen, serve};
-use crate::talk::{Ask, Say};
+use crate::talk::{Ask, Said, Say};
 use crate::work::{self, Copies, Job, Kind, State};
 
 const BE: &str = "BHIPPI_FILM_BE";
@@ -157,21 +157,25 @@ fn it_ends_when_nobody_needs_it() {
 fn a_film_that_kills_the_player() {
     let (tell, all) = channel();
     let player = Remote::start(program("player"), move |s| drop(tell.send(s)));
-    let open = |name: &str| Ask::Open { path: film(name), copies: None, at: 0 };
+    let until = |film: u64, there: &dyn Fn(&Say) -> bool| {
+        until(&all, |s: &Said| s.film == film && there(&s.say)).say
+    };
+    let open =
+        |number, name: &str| Ask::Open { film: number, path: film(name), copies: None, at: 0 };
     player.ask(Ask::Room { size: [96, 64] });
-    player.ask(open("uneven.mp4"));
-    until(&all, |s| matches!(s, Say::Opened { .. }));
-    until(&all, |s| matches!(s, Say::Shown(_)));
-    player.ask(open("deadly.mp4"));
-    let Say::Failed { error } = until(&all, |s| matches!(s, Say::Failed { .. })) else { panic!() };
+    player.ask(open(1, "uneven.mp4"));
+    until(1, &|s| matches!(s, Say::Opened { .. }));
+    until(1, &|s| matches!(s, Say::Shown(_)));
+    player.ask(open(2, "deadly.mp4"));
+    let Say::Failed { error } = until(2, &|s| matches!(s, Say::Failed { .. })) else { panic!() };
     assert_eq!(error.code, "player_died");
     // Another one, as if nothing had been.
-    player.ask(open("uneven.mp4"));
-    until(&all, |s| matches!(s, Say::Opened { .. }));
-    let Say::Shown(shown) = until(&all, |s| matches!(s, Say::Shown(_))) else { panic!() };
+    player.ask(open(3, "uneven.mp4"));
+    until(3, &|s| matches!(s, Say::Opened { .. }));
+    let Say::Shown(shown) = until(3, &|s| matches!(s, Say::Shown(_))) else { panic!() };
     assert_eq!((shown.number, shown.size), (Some(0), [96, 64]));
     player.ask(Ask::Step { by: 7 });
-    until(&all, |s| matches!(s, Say::Shown(s) if s.number == Some(7)));
+    until(3, &|s| matches!(s, Say::Shown(s) if s.number == Some(7)));
 }
 
 #[test]
@@ -185,6 +189,8 @@ fn copies_one_after_the_other() {
         job(Kind::Copy, "numbers.mp4"),
         job(Kind::Look, "uneven.mp4"),
         job(Kind::Look, "numbers.mp4"),
+        job(Kind::Look, "sound.m4a"),
+        job(Kind::Copy, "sound.m4a"),
     ];
     let bad = [job(Kind::Copy, "deadly.mp4"), job(Kind::Look, "make.py")];
     for j in good.iter().chain(&bad) {
@@ -200,7 +206,8 @@ fn copies_one_after_the_other() {
         match s {
             State::Done(facts) => {
                 assert!(good.contains(&j), "{j:?}");
-                assert_eq!(facts.pictures, Some(60));
+                let seen = !j.path.ends_with("sound.m4a");
+                assert_eq!(facts.pictures, seen.then_some(60));
                 assert_eq!(work::there(&j), Some(facts));
             }
             State::Failed(e) => {
@@ -216,7 +223,8 @@ fn copies_one_after_the_other() {
     assert_eq!(entry.look().unwrap().count(), 32);
     copies.rest();
     // Once more: it is there already.
-    assert!(matches!(copies.want(&good[0]), State::Done(_)));
+    assert_eq!(copies.want(&good[0]), State::Waiting);
+    until(&all, |(j, s)| j == &good[0] && matches!(s, State::Done(_)));
     copies.clean(&root, 0);
     let begun = Instant::now();
     while Cache::new(&root, 0).entry(&film("numbers.mp4")).unwrap().facts().is_some() {

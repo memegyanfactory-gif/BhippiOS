@@ -121,11 +121,12 @@ fn probe(path: &Path) -> Result<Said, CommandError> {
     Ok(said)
 }
 
-/// What is said about the sound of a file.
-pub(crate) fn sound_of(path: &Path) -> Result<Option<SoundFacts>, CommandError> {
+/// What is said about the sound of a file, and how long that is.
+pub(crate) fn sound_of(path: &Path) -> Result<Option<(SoundFacts, i64)>, CommandError> {
     let mut said = Said::default();
     ask_sound(path, &mut said)?;
-    Ok(sound(&said))
+    let long = get(&said.film, "duration").parse().map_or(0, ticks::from_seconds);
+    Ok(sound(&said).map(|s| (s, long)))
 }
 
 fn sound(said: &Said) -> Option<SoundFacts> {
@@ -140,7 +141,9 @@ fn sound(said: &Said) -> Option<SoundFacts> {
 fn ask_sound(path: &Path, said: &mut Said) -> Result<(), CommandError> {
     let mut cmd = command("ffprobe", path)?;
     cmd.args(["-hide_banner", "-loglevel", "error"]).args(ONLY);
-    cmd.args(["-show_entries", "stream=codec_type,codec_name,sample_rate,channels"]);
+    const WANTED: &str = "stream=codec_type,codec_name,sample_rate,channels:\
+        format=duration,start_time";
+    cmd.args(["-show_entries", WANTED]);
     cmd.args(["-select_streams", "a:0", "-of", "compact=escape=none"]).arg(input(path));
     ask(cmd, path, said)
 }

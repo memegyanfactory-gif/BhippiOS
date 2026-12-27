@@ -9,6 +9,8 @@
 mod ffmpeg;
 #[cfg(windows)]
 mod mf;
+#[cfg(windows)]
+mod shared;
 mod still;
 
 use std::path::{Path, PathBuf};
@@ -19,12 +21,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::picture::Picture;
 use crate::table::{self, Table};
-use crate::ticks;
+use crate::{sound, ticks};
 
 pub use ffmpeg::ffmpeg;
 pub(crate) use ffmpeg::{ONLY, command, input, sound_of};
 #[cfg(windows)]
-pub(crate) use mf::begin;
+pub(crate) use mf::{begin, long, sound_said};
+#[cfg(windows)]
+pub(crate) use shared::reader as shared_reader;
 
 /// What is in a file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,6 +166,9 @@ impl Film {
         if still::is_picture(path) {
             return Ok(Self::new(path, still::open(path)?));
         }
+        if is_sound(path) {
+            return Err(trouble("no_picture", path, "There is only sound in it.", ""));
+        }
         // Its own tables first: they know the exact times.
         let table = table::read(path).ok().flatten();
         let through = || Self::new(path, ffmpeg::open(path, size)?).tried();
@@ -240,13 +247,18 @@ impl Film {
         Ok(self.now.clone())
     }
 
+    /// When the closest one begins that can be read by itself, at or before
+    /// this time. None when the file does not say it.
+    pub(crate) fn key_at(&self, at: i64) -> Option<i64> {
+        let t = self.times.as_ref()?;
+        let want = t.at.partition_point(|x| *x <= at + self.slack).saturating_sub(1);
+        let key = t.keys.partition_point(|k| *k as usize <= want).checked_sub(1)?;
+        t.at.get(t.keys[key] as usize).copied()
+    }
+
     /// The closest one that can be read by itself, at or before this time.
     pub(crate) fn key(&mut self, at: i64) -> Shown {
-        let known = self.times.as_ref().and_then(|t| {
-            let want = t.at.partition_point(|x| *x <= at + self.slack).saturating_sub(1);
-            let key = t.keys.partition_point(|k| *k as usize <= want).checked_sub(1)?;
-            t.at.get(t.keys[key] as usize).copied()
-        });
+        let known = self.key_at(at);
         if let (Some(k), Some((at, _))) = (known, &self.now)
             && k == *at
         {
@@ -405,9 +417,25 @@ struct Open {
     times: Option<Times>,
 }
 
+/// What files with nothing but sound are called.
+pub const SOUNDS: [&str; 16] = [
+    "mp3", "wav", "wave", "ogg", "oga", "opus", "flac", "m4a", "m4b", "aac", "wma", "aif", "aiff",
+    "ac3", "amr", "caf",
+];
+
+/// Whether a file with this name holds nothing but sound.
+pub fn is_sound(path: &Path) -> bool {
+    let end = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    SOUNDS.contains(&end.as_str())
+}
+
 /// What is in a file, without keeping it open.
 pub fn look(path: &Path) -> Result<Facts, CommandError> {
-    Film::open(path).map(|f| f.facts)
+    match Film::open(path) {
+        Ok(f) => Ok(f.facts),
+        Err(e) if e.code == "no_picture" => sound::look(path).map_err(|_| e),
+        Err(e) => Err(e),
+    }
 }
 
 fn exists(path: &Path) -> Result<(), CommandError> {
@@ -466,7 +494,7 @@ fn square([w, h]: [u32; 2], par: f64, turn: u8) -> [u32; 2] {
 }
 
 /// The usual names of codecs.
-fn codec(short: &str) -> String {
+pub(crate) fn codec(short: &str) -> String {
     match short.to_ascii_lowercase().as_str() {
         "h264" | "avc1" | "avc3" => "H.264",
         "hevc" | "hvc1" | "hev1" | "h265" => "HEVC",
@@ -487,6 +515,7 @@ fn codec(short: &str) -> String {
         "alac" => "ALAC",
         "ac3" | "ac-3" => "AC-3",
         "eac3" | "ec-3" => "E-AC-3",
+        "wma" | "wmav2" | "wmapro" => "WMA",
         s if s.starts_with("pcm_") => "PCM",
         "sowt" | "twos" | "lpcm" | "in24" | "fl32" | "pcm" => "PCM",
         _ => return short.to_uppercase(),

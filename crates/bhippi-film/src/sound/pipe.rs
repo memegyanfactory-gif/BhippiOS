@@ -6,8 +6,8 @@ use std::process::{Child, ChildStdout};
 
 use bhippi_geom::CommandError;
 
-use super::{Packet, Packets, RATE};
-use crate::reader::{ONLY, command, input, sound_of, trouble};
+use super::{About, Packet, Packets, RATE};
+use crate::reader::{By, ONLY, SoundFacts, command, input, sound_of, trouble};
 use crate::ticks;
 
 pub struct Reader {
@@ -19,6 +19,8 @@ pub struct Reader {
     from: Option<i64>,
     /// Bytes of a sample that is not complete yet.
     rest: Vec<u8>,
+    said: SoundFacts,
+    end: i64,
 }
 
 impl Drop for Reader {
@@ -29,13 +31,13 @@ impl Drop for Reader {
 }
 
 pub fn open(path: &Path) -> Result<Reader, CommandError> {
-    let facts = sound_of(path)?;
-    let Some(channels) = facts.map(|f| f.channels.clamp(1, 16) as usize) else {
+    let Some((said, end)) = sound_of(path)? else {
         return Err(trouble("no_sound", path, "There is no sound in it.", ""));
     };
+    let channels = said.channels.clamp(1, 16) as usize;
     let (child, pipe) = start(path, 0)?;
     let path = path.to_path_buf();
-    Ok(Reader { path, child, pipe, channels, from: Some(0), rest: Vec::new() })
+    Ok(Reader { path, child, pipe, channels, from: Some(0), rest: Vec::new(), said, end })
 }
 
 fn start(path: &Path, from: i64) -> Result<(Child, ChildStdout), CommandError> {
@@ -55,6 +57,10 @@ fn start(path: &Path, from: i64) -> Result<(Child, ChildStdout), CommandError> {
 }
 
 impl Packets for Reader {
+    fn about(&self) -> About {
+        About { sound: self.said.clone(), end: Some(self.end), by: By::Ffmpeg }
+    }
+
     fn next(&mut self, out: &mut Vec<f32>) -> Option<Packet> {
         let mut all = vec![0; 1 << 16];
         let whole = self.channels * 4;

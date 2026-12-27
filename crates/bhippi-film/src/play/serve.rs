@@ -4,7 +4,7 @@ use std::io::{BufRead, Write};
 use std::sync::{Mutex, PoisonError};
 
 use super::{Player, Screen};
-use crate::talk::{Ask, Say, line};
+use crate::talk::{Ask, Said, Say, line};
 
 /// Plays what is asked for, line by line, until there is nothing more to
 /// read or it is told to quit.
@@ -14,12 +14,12 @@ pub fn serve(
     output: impl Write + Send + 'static,
 ) {
     let output = Mutex::new(output);
-    let say = move |s: Say| {
+    let say = move |s: Said| {
         let mut out = output.lock().unwrap_or_else(PoisonError::into_inner);
         // Nobody listens any more: then nothing more comes in either.
         let _ = out.write_all(line(&s).as_bytes()).and_then(|()| out.flush());
     };
-    say(Say::Ready);
+    say(Said { film: 0, say: Say::Ready });
     let player = Player::new(screen, say);
     for text in input.lines() {
         let Ok(text) = text else { break };

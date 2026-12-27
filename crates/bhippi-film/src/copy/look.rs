@@ -41,12 +41,15 @@ pub fn look(path: &Path, to: &Entry, wish: &Wish) -> Result<Facts, CommandError>
         wish.stopped(path)?;
         let at = long * i64::from(i) + long / 2;
         // The key picture before it, unless that is far away: some films have
-        // a single one.
+        // a single one. Then it reads on from where it is, which is quicker
+        // than going back to that key each time.
         let stop = || wish.stop.load(Ordering::Relaxed);
-        let mut found = film.key(at)?;
-        if found.as_ref().is_none_or(|f| f.0 <= last || at - f.0 > long) {
-            found = film.held(at, &stop)?;
-        }
+        let far = |key: i64| key <= last || at - key > long;
+        let key = if film.key_at(at).is_some_and(far) { None } else { film.key(at)? };
+        let found = match key.filter(|k| !far(k.0)) {
+            Some(near) => Some(near),
+            None => film.held(at, &stop)?,
+        };
         let Some((at, held)) = found.filter(|f| f.0 > last) else { continue };
         let planes = held.with(|p| p.planes(size))?;
         // Rather from the front: the end gives things away.

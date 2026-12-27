@@ -12,6 +12,7 @@ mod feed;
 mod makers;
 mod remote;
 mod run;
+mod save;
 mod serve;
 mod speaker;
 mod stretch;
@@ -24,9 +25,9 @@ use std::time::Duration;
 
 use crate::copy::{Cache, Entry, Strip, Tape};
 use crate::picture::Planes;
-use crate::reader::Facts;
+use crate::reader::{Facts, Kind};
 use crate::sound::{Live, Stereo};
-use crate::talk::{Ask, Say, Shown};
+use crate::talk::{Ask, Said, Say, Shown};
 use crate::ticks::{self, SECOND};
 
 use clock::{Clock, Time};
@@ -60,11 +61,12 @@ struct All {
     clock: Arc<Clock>,
     sound: Arc<Shared>,
     feeder: Feeder,
-    say: Box<dyn Fn(Say) + Send + Sync>,
+    say: Box<dyn Fn(Said) + Send + Sync>,
 }
 
 /// A film that was asked for.
 struct Opened {
+    number: u64,
     path: PathBuf,
     /// Where its copy is, or will be.
     entry: Option<Entry>,
@@ -144,13 +146,13 @@ pub fn within(size: [u32; 2], room: [u32; 2]) -> [u32; 2] {
 }
 
 impl Player {
-    pub fn new(screen: impl Screen + 'static, say: impl Fn(Say) + Send + Sync + 'static) -> Self {
+    pub fn new(screen: impl Screen + 'static, say: impl Fn(Said) + Send + Sync + 'static) -> Self {
         Self::with(Box::new(screen), Box::new(say), Time::real(), Speakers::Real)
     }
 
     fn with(
         screen: Box<dyn Screen>,
-        say: Box<dyn Fn(Say) + Send + Sync>,
+        say: Box<dyn Fn(Said) + Send + Sync>,
         time: Time,
         speakers: Speakers,
     ) -> Self {
@@ -173,7 +175,7 @@ impl Player {
     pub fn ask(&self, ask: Ask) {
         let all = &*self.all;
         match ask {
-            Ask::Open { path, copies, at } => self.open(path, copies, at),
+            Ask::Open { film, path, copies, at } => self.open(film, path, copies, at),
             Ask::Copied => self.copied(),
             Ask::Room { size } => all.lock().room = size.map(|n| n.max(1)),
             Ask::Seek { at, drag } => self.seek(at, drag),
@@ -184,6 +186,11 @@ impl Player {
                 let mut s = all.lock();
                 let at = s.step(by);
                 s.stand(all, at);
+                let (film, sound) = (s.number(), s.only_sound());
+                drop(s);
+                if sound {
+                    all.tell(film, Say::Heard { at });
+                }
             }
             Ask::Play { on } => self.play(on),
             Ask::Speed { speed } => {
@@ -198,6 +205,7 @@ impl Player {
                 s.round = part;
                 s.again(all);
             }
+            Ask::Save { to } => self.save(to),
             Ask::Close => {
                 let mut s = all.lock();
                 s.close(all);
@@ -207,21 +215,21 @@ impl Player {
         all.bell.notify_all();
     }
 
-    fn open(&self, path: PathBuf, copies: Option<PathBuf>, at: i64) {
+    fn open(&self, number: u64, path: PathBuf, copies: Option<PathBuf>, at: i64) {
         let all = &*self.all;
         let entry = copies.and_then(|c| Cache::new(c, u64::MAX).entry(&path).ok());
         let facts = entry.as_ref().and_then(Entry::facts);
         // Both or neither: the film says what is in it, or its copy does.
         let strip = facts.as_ref().and(entry.as_ref()).and_then(strip);
         entry.iter().for_each(Entry::used);
-        let facts = facts.filter(|_| strip.is_some());
+        let facts = facts.filter(|f| strip.is_some() || f.kind == Kind::Sound);
         all.lock().close(all);
         if let Some(facts) = &facts {
             all.feeder.tell(Tell::Source(sounds(&path, entry.as_ref(), facts)));
-            (all.say)(Say::Opened { facts: facts.clone(), copy: true });
+            all.tell(number, Say::Opened { facts: facts.clone(), copy: true });
         }
         let mut s = all.lock();
-        s.film = Some(Arc::new(Opened { path, entry }));
+        s.film = Some(Arc::new(Opened { number, path, entry }));
         (s.strip, s.facts) = (strip, facts);
         let at = at.clamp(0, s.end());
         s.stand(all, at);
@@ -271,9 +279,9 @@ impl Player {
             let at = s.place(at).map_or(at, |p| p.1.max(0));
             s.stand(all, at);
         }
-        let (on, at) = (s.run.is_some() || s.soon, s.at);
+        let (film, on, at) = (s.number(), s.run.is_some() || s.soon, s.at);
         drop(s);
-        (all.say)(Say::Playing { on, at });
+        all.tell(film, Say::Playing { on, at });
     }
 }
 
@@ -313,6 +321,10 @@ impl Sounds for Live {
 }
 
 impl All {
+    fn tell(&self, film: u64, say: Say) {
+        (self.say)(Said { film, say });
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -349,9 +361,9 @@ impl All {
             s.go(self, at);
         }
         drop(s);
-        (self.say)(Say::Opened { facts: facts.clone(), copy });
+        self.tell(film.number, Say::Opened { facts: facts.clone(), copy });
         if soon {
-            (self.say)(Say::Playing { on: true, at });
+            self.tell(film.number, Say::Playing { on: true, at });
         }
         self.bell.notify_all();
     }
@@ -387,8 +399,18 @@ impl State {
         self.film.as_ref().is_some_and(|f| Arc::ptr_eq(f, film))
     }
 
+    /// The film's number; 0 without one.
+    fn number(&self) -> u64 {
+        self.film.as_ref().map_or(0, |f| f.number)
+    }
+
     fn end(&self) -> i64 {
         self.facts.as_ref().map_or(i64::MAX, |f| f.end)
+    }
+
+    /// There is nothing to see.
+    fn only_sound(&self) -> bool {
+        self.facts.as_ref().is_some_and(|f| f.kind == Kind::Sound)
     }
 
     /// Where it is: the run's time while it plays.
@@ -550,9 +572,10 @@ fn show(all: &All, mut screen: Box<dyn Screen>) {
         {
             let at = if run.speed < 0.0 { 0 } else { run.end };
             s.stand(all, at);
+            let film = s.number();
             drop(s);
             all.bell.notify_all();
-            (all.say)(Say::Playing { on: false, at });
+            all.tell(film, Say::Playing { on: false, at });
             s = all.lock();
             continue;
         }
@@ -560,11 +583,11 @@ fn show(all: &All, mut screen: Box<dyn Screen>) {
             fine = s.run.is_some().then(Fine::new);
         }
         if let Some(m) = s.pick(now) {
-            let (late, at) = (s.late, m.film);
+            let (film, late, at) = (s.number(), s.late, m.film);
             drop(s);
             let size = m.planes.size;
             let sequence = screen.show(size, &mut |out| m.planes.paint(size, out));
-            (all.say)(Say::Shown(Shown {
+            let shown = Shown {
                 at,
                 number: m.number,
                 size,
@@ -573,13 +596,22 @@ fn show(all: &All, mut screen: Box<dyn Screen>) {
                 clear: m.planes.a.is_some(),
                 late,
                 sequence,
-            }));
+            };
+            all.tell(film, Say::Shown(shown));
             // There is room for another one.
             all.bell.notify_all();
             s = all.lock();
             continue;
         }
         let long = s.quiet(all, now);
+        if let Some(run) = s.run.filter(|_| s.only_sound() && all.clock.heard(s.turn)) {
+            let film = s.number();
+            drop(s);
+            all.tell(film, Say::Heard { at: run.film(now) });
+            s = all.lock();
+            s = all.wait(s, long.map(|t| t.min(SECOND / 60)));
+            continue;
+        }
         s = all.wait(s, long);
     }
 }

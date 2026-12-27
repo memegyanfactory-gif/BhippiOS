@@ -15,6 +15,10 @@ fn film(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/films").join(name)
 }
 
+fn open(name: &str, copies: Option<PathBuf>, at: i64) -> Ask {
+    Ask::Open { film: 1, path: film(name), copies, at }
+}
+
 struct Folder(PathBuf);
 
 impl Folder {
@@ -76,9 +80,9 @@ impl Room {
         let eye = Arc::new(Mutex::new((0, 0)));
         let card = Arc::new(Mutex::new(None));
         let (a, b, c) = (seen.clone(), said.clone(), eye.clone());
-        let say = move |s: Say| match s {
+        let say = move |s: Said| match s.say {
             Say::Shown(s) => a.lock().unwrap().push((c.lock().unwrap().0, s)),
-            s => b.lock().unwrap().push(s),
+            other => b.lock().unwrap().push(other),
         };
         let speakers = Speakers::Test(card.clone());
         let player = Player::with(Box::new(Eye(eye)), Box::new(say), time, speakers);
@@ -88,7 +92,7 @@ impl Room {
     fn open(name: &str, copies: Option<&Folder>) -> Self {
         let room = Self::new();
         room.player.ask(Ask::Room { size: [4_000, 4_000] });
-        room.player.ask(Ask::Open { path: film(name), copies: copies.map(|c| c.0.clone()), at: 0 });
+        room.player.ask(open(name, copies.map(|c| c.0.clone()), 0));
         room.until("opened", |r| r.said(|s| matches!(s, Say::Opened { .. })));
         room
     }
@@ -128,6 +132,7 @@ impl Room {
     /// takes, and looks after each what is seen. Gives back what was heard.
     fn play(&self, long: f64, picture: impl Fn(i64) -> usize) -> Vec<Stereo> {
         let mut heard = Vec::new();
+        let seen = !self.player.all.lock().only_sound();
         // The speakers are opened when the film is, but not by this thread.
         if self.player.all.lock().facts.as_ref().is_some_and(|f| f.sound.is_some()) {
             self.until("speakers", |r| r.card.lock().unwrap().is_some());
@@ -146,7 +151,7 @@ impl Room {
             let at = self.player.all.clock.now();
             let want = picture(at);
             self.until(&format!("step {i}, picture {want}"), |r| {
-                r.last().is_some_and(|l| l.0 == want)
+                !seen || r.last().is_some_and(|l| l.0 == want)
             });
         }
         heard
@@ -190,6 +195,51 @@ fn it_shows_what_is_heard() {
         // What was heard before fades out first: 5 thousandths.
         room.play(0.12, thirty);
         room.shows(3);
+    }
+}
+
+#[test]
+fn a_sound_plays_without_pictures() {
+    let copies = Folder::new("only-sound");
+    for looked in [false, true] {
+        if looked {
+            // From then on it opens without a look into the file.
+            let to = Cache::new(&copies.0, u64::MAX).entry(&film("sound.m4a")).unwrap();
+            let wish = Wish { threads: 1, say: &|_| {}, stop: &AtomicBool::new(false) };
+            let facts = copy::listen(&film("sound.m4a"), &to, &wish).unwrap();
+            assert_eq!(facts.kind, Kind::Sound);
+            assert!(to.waves().is_file() && !to.sound().exists());
+        }
+        let room = Room::open("sound.m4a", Some(&copies));
+        let end = room.player.all.lock().end();
+        assert!((ticks::seconds(end) - 2.0).abs() < 0.09, "{end}");
+        let is_at = |r: &Room, want: i64| {
+            r.said(|s| matches!(s, Say::Heard { at } if (at - want).abs() < SECOND / 40))
+        };
+        room.player.ask(Ask::Play { on: true });
+        let heard = room.play(1.0, |_| 0);
+        let loud = heard.iter().map(|s| s[0].abs()).fold(0.0, f32::max);
+        assert!(loud > 0.1, "{loud}");
+        room.until("it says where it is", |r| is_at(r, SECOND));
+        // An arrow goes a second on, and it stands there.
+        room.player.ask(Ask::Seek { at: SECOND / 2, drag: false });
+        room.player.ask(Ask::Step { by: 1 });
+        room.until("it stands", |r| r.said(|s| matches!(s, Say::Playing { on: false, .. })));
+        room.said.lock().unwrap().clear();
+        room.player.ask(Ask::Seek { at: SECOND / 4, drag: false });
+        room.player.ask(Ask::Step { by: 1 });
+        room.until("a second on", |r| is_at(r, SECOND * 5 / 4));
+        room.player.ask(Ask::Play { on: true });
+        room.play(0.5, |_| 0);
+        room.until("the end", |r| {
+            // A sound card goes on taking, whether there is more or not.
+            if let Some(card) = &mut *r.card.lock().unwrap() {
+                card.fill(&mut [[0.0; 2]; 480], r.player.all.clock.time.now());
+            }
+            r.pass(SECOND / 100);
+            r.said(|s| matches!(s, Say::Playing { on: false, at } if *at == end))
+        });
+        assert!(room.last().is_none(), "there is nothing to see");
     }
 }
 
@@ -336,7 +386,7 @@ fn what_cannot_be_played_says_why() {
     let room = Room::new();
     for (name, code) in [("none.mp4", "missing_file"), ("make.py", "")] {
         room.said.lock().unwrap().clear();
-        room.player.ask(Ask::Open { path: film(name), copies: None, at: 0 });
+        room.player.ask(open(name, None, 0));
         // Impatient, before it is open.
         room.player.ask(Ask::Play { on: true });
         room.player.ask(Ask::Step { by: 1 });
@@ -348,7 +398,7 @@ fn what_cannot_be_played_says_why() {
     }
     // Then one that can; from its middle, and playing at once.
     let at = ticks::of(12, 30);
-    room.player.ask(Ask::Open { path: film("numbers.mp4"), copies: None, at });
+    room.player.ask(open("numbers.mp4", None, at));
     room.player.ask(Ask::Play { on: true });
     room.until("it opens", |r| r.said(|s| matches!(s, Say::Opened { .. })));
     room.play(0.3, thirty);
@@ -373,7 +423,7 @@ fn it_fits_the_room() {
 fn words_come_through() {
     let facts = crate::reader::look(&film("numbers.mp4")).unwrap();
     let asks = [
-        Ask::Open { path: film("numbers.mp4"), copies: None, at: 5 },
+        open("numbers.mp4", None, 5),
         Ask::Copied,
         Ask::Room { size: [3, 4] },
         Ask::Seek { at: i64::MAX, drag: true },
@@ -396,7 +446,72 @@ fn words_come_through() {
         late: 3,
         sequence: 9,
     };
-    for s in [Say::Opened { facts, copy: true }, Say::Shown(shown), Say::Ready] {
-        assert_eq!(serde_json::from_str::<Say>(&crate::talk::line(&s)).unwrap(), s);
+    for say in [Say::Opened { facts, copy: true }, Say::Shown(shown), Say::Ready] {
+        let said = Said { film: 7, say };
+        assert_eq!(serde_json::from_str::<Said>(&crate::talk::line(&said)).unwrap(), said);
     }
+}
+
+/// Everything that is said names the film it is about, also when another one
+/// is opened while the one before still has pictures under way.
+#[test]
+fn it_says_which_film_it_means() {
+    let all = Arc::new(Mutex::new(Vec::new()));
+    let to = all.clone();
+    let eye = Eye(Arc::default());
+    let player = Player::with(
+        Box::new(eye),
+        Box::new(move |s| to.lock().unwrap().push(s)),
+        Time::real(),
+        Speakers::Test(Arc::default()),
+    );
+    // One lies, the other stands.
+    let names = ["numbers.mp4", "turned.mp4"];
+    let sizes = names.map(|n| crate::reader::look(&film(n)).unwrap().size);
+    assert_ne!(sizes[0], sizes[1]);
+    let count = 12;
+    for n in 1..=count {
+        let path = film(names[n as usize % 2]);
+        player.ask(Ask::Open { film: n, path, copies: None, at: 0 });
+        std::thread::sleep(Duration::from_millis(n * 3));
+    }
+    let begun = Instant::now();
+    let last = |s: &Said| s.film == count && matches!(s.say, Say::Shown(_));
+    while !all.lock().unwrap().iter().any(last) {
+        assert!(begun.elapsed() < Duration::from_secs(20), "the last one never came");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for s in all.lock().unwrap().iter() {
+        let size = match &s.say {
+            Say::Opened { facts, .. } => facts.size,
+            Say::Shown(shown) => shown.size,
+            _ => continue,
+        };
+        let want = sizes[s.film as usize % 2];
+        assert_eq!(size[0] > size[1], want[0] > want[1], "{} {size:?}", s.film);
+    }
+}
+
+#[test]
+fn a_picture_is_saved_beside_others() {
+    let folder = Folder::new("save");
+    let room = Room::open("numbers.mp4", None);
+    room.player.ask(Ask::Seek { at: ticks::of(21, 30), drag: false });
+    room.shows(21);
+    let to = folder.0.join("a film.png");
+    for want in ["a film.png", "a film 2.png"] {
+        room.player.ask(Ask::Save { to: to.clone() });
+        let want = folder.0.join(want);
+        room.until("saved", |r| r.said(|s| *s == Say::Saved { to: want.clone() }));
+        let p = image::open(&want).unwrap().to_rgb8();
+        let (w, h) = p.dimensions();
+        assert_eq!([w, h], room.player.all.lock().facts.as_ref().unwrap().size);
+        let bit = |i: u32| u32::from(p.get_pixel((i * 2 + 1) * w / 16, h / 8)[1] > 128) << i;
+        assert_eq!((0..8).map(bit).sum::<u32>(), 21);
+    }
+    let nowhere = folder.0.join("no folder").join("x.png");
+    room.player.ask(Ask::Save { to: nowhere });
+    room.until("not saved", |r| {
+        r.said(|s| matches!(s, Say::Unsaved { error } if error.code == "not_saved"))
+    });
 }
