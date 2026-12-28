@@ -1,0 +1,54 @@
+# Open models on this PC — plan
+
+Approved by the owner 2026-12-28. Code: `app/src/local_models.rs` (catalogue, context, what
+OpenCode is told), `app/src/local_models/` (`server` loads and ejects, `relay` stands between
+OpenCode and the model, `others` talks to LM Studio, Ollama and added addresses),
+`crates/bhippi-ui/src/chat_view/local_glow.rs` (the effect).
+
+Rules: never stop a server the owner or another program started; always leave graphics memory
+spare (the driver has crashed when full); GPU at most 200 W, short runs; ask before installing.
+
+## 1. Where it stood
+
+- [x] Measured 2026-12-28 on the RTX 3080 10 GB with the old settings (`-ngl 6 --cpu-moe`, 16K),
+  with a build running beside it: writing 2.5 to 2.7 tokens/s, reading 71 tokens/s, 61 s for a cold
+  1,537-token request.
+- [x] The 9.1K starting tokens: OpenCode's own text and skills list 24.6K characters, its tools
+  14.1K characters; Bhippi's tools were hidden inside a script tool.
+
+## 2. Real hybrid
+
+- [ ] Every layer on the card, experts in the PC's memory, some on the card when there is room.
+- [ ] Before and after speeds of the same request.
+- [ ] Expert cache and draft tokens tried; kept only if measured faster.
+
+## 3. Context that follows the memory
+
+- [ ] 64K normally, 128K when enough is free, less with a clear message; each model its own most.
+- [ ] Bhippi, OpenCode and compaction use the context the server really has.
+
+## 4. Smarter context
+
+- [ ] Short instructions, only the needed tools, Bhippi's tools listed directly: 3K to 4K at the start.
+- [ ] Big results cut, with the full copy on disk.
+- [ ] Old tool results cleared before the chat is summarised.
+- [ ] Big reading jobs go to one sub-chat at a time.
+
+## 5. In the chat
+
+- [ ] Picking a model loads it, with a loading state; sending waits for it. Leaving ejects it.
+- [ ] An infinity sign of particles while it loads; a quiet breathing glow while it works.
+  Only for open models.
+- [ ] Short names and a logo of its own.
+- [ ] The ring shows how full the context is; the panel shows context, speeds, graphics memory, state.
+
+## 6. Settings › Providers
+
+- [ ] Download, cancel, load and eject; usable as soon as a download is complete.
+- [ ] LM Studio and Ollama found by themselves, any other address can be added.
+
+## 7. Proof
+
+- [ ] Qwen4 with files, editing, commands, browser, sub-chats, pictures and `more_tools`; a list of
+  what it cannot do.
+- [ ] All project checks.

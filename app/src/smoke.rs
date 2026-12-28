@@ -5,6 +5,7 @@
 //!
 //! - `BHIPPI_SMOKE_AGENT`: agent to talk to (default: the demo agent). A real
 //!   agent spends the signed-in account's usage, so only one chat talks then.
+//! - `BHIPPI_SMOKE_SAY`: a real talk with a model on this PC (`smoke_models.rs`).
 //! - `BHIPPI_SMOKE_HOLD_MS`: keep the window up this long at the end, for a screenshot.
 //! - `BHIPPI_SMOKE_KEYS`: keys to press once it shows, e.g. `ctrl-space`, with the
 //!   pointer over the panel `BHIPPI_SMOKE_OVER`, e.g. `Tool(Game)` or `Chat(1)`.
@@ -311,6 +312,8 @@
 //!   `reply-actions` (the reply's Copy, Retry and time under an
 //!   "Interrupted" turn). In memory only; nothing is rewound.
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
+//!   `local-home`, `local-loading`, `local-working`, `local-missing`: a chat
+//!   with a model on this PC (made up);
 //!   `settings-providers` (the Providers list; `settings-harness`: scrolled
 //!   to its "Keeping turns going" section), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -728,6 +731,7 @@ pub fn run(
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
                     | "chat-apps-headless" | "computer-stopped" | "computer-allowed" | "chat-permissions"
                     | "harness-notices"
+                    | "local-home" | "local-loading" | "local-working" | "local-missing"
                     | "chat-widgets" | "chat-widget-timer"
                     | "chat-image-generating" | "chat-images-generating"
                     | "composer-long" | "composer-long-split" | "question-long"
@@ -743,6 +747,10 @@ pub fn run(
                             "chat-permissions" => bhippi_ui::ChatDemo::Permissions,
                             "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
                             "harness-notices" => bhippi_ui::ChatDemo::HarnessNotices,
+                            "local-home" => bhippi_ui::ChatDemo::LocalHome,
+                            "local-loading" => bhippi_ui::ChatDemo::LocalLoading,
+                            "local-working" => bhippi_ui::ChatDemo::LocalWorking,
+                            "local-missing" => bhippi_ui::ChatDemo::LocalMissing,
                             "chat-widgets" => bhippi_ui::ChatDemo::Widgets,
                             "chat-widget-timer" => bhippi_ui::ChatDemo::WidgetTimer,
                             "computer-allowed" => bhippi_ui::ChatDemo::ComputerAllowed,
@@ -809,6 +817,10 @@ pub fn run(
                                 | "chat-apps-headless"
                                 | "chat-permissions"
                                 | "computer-stopped"
+                                | "local-home"
+                                | "local-loading"
+                                | "local-working"
+                                | "local-missing"
                                 | "harness-notices"
                                 | "chat-widgets"
                                 | "chat-widget-timer"
@@ -1678,6 +1690,7 @@ pub fn run(
             press(window, cx, &keys).await;
         }
         let ok = crate::smoke_drive::run(window, cx).await && ok;
+        let ok = crate::smoke_models::run(window, &store, cx).await && ok;
         #[cfg(feature = "press")]
         crate::smoke_press::run(cx).await;
         cx.background_executor().timer(Duration::from_millis(hold)).await;

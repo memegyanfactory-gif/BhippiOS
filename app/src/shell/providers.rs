@@ -110,7 +110,9 @@ const CONNECTIONS: &str = "Connections";
 
 /// What the provider page says about an agent's usage limits.
 pub fn limits_note(agent_id: &str, name: &str) -> String {
-    if bhippi_protocol::reports_usage_limits(agent_id) {
+    if agent_id == crate::local_models::AGENT {
+        "No limits: these models run on this PC.".to_string()
+    } else if bhippi_protocol::reports_usage_limits(agent_id) {
         format!(
             "{name} reports its plan limits while a chat runs: see the composer's usage ring \
              and the Usage panel."
@@ -190,6 +192,7 @@ impl Shell {
         let refresh = icon_button("providers-refresh", Icon::Refresh, "Refresh")
             .tooltip(kit::tooltip("Look for agent CLIs again and ask them for their models"))
             .on_click(cx.listener(|this, _, _, cx| {
+                std::thread::spawn(crate::local_models::others::look_at_all);
                 this.workspace.update(cx, |w, cx| w.redetect_agents(cx));
                 this.settings.notice =
                     Some((Section::Providers, "Looking for agent CLIs again…".into()));
@@ -199,7 +202,7 @@ impl Shell {
         page(Section::Providers, Some(refresh))
             .children(self.page_notice(Section::Providers))
             .child(self.open_model_catalog(cx))
-            .children(self.render_provider_terminal("open-models", cx))
+            .child(self.render_other_models(cx))
             .child(section(
                 connections_summary(&states),
                 std::iter::once(note_row(
@@ -214,114 +217,187 @@ impl Shell {
             .into_any_element()
     }
 
+    /// The models that run on this PC: download, load, eject.
     fn open_model_catalog(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::local_models::{LOCAL_MODELS, server};
+        use bhippi_ui::limits::LocalPhase;
         let mut rows = vec![note_row(
-            "Requires OpenCode. Start one server, then select Open Models in chat. Stop the server before switching modes. Hybrid uses Vulkan, CPU and memory-mapped files.",
+            "Free models that run on this PC, through OpenCode. Pick one in a chat and it loads by \
+             itself; pick another and it is ejected. The context follows the free graphics memory.",
         )];
-        let root = std::env::home_dir().unwrap_or_default().join(".cache/bhippi");
-        for m in crate::LOCAL_MODELS {
-            let path = root.join("models").join(m.source);
-            let ollama = m.source == "Ollama";
-            let installed = !ollama
-                && path.is_file()
-                && (m.id != "qwen4"
-                    || root
-                        .join("models")
-                        .join(m.source.replace("00001-of", "00002-of"))
-                        .is_file());
-            let repo = match m.id {
-                "qwen4" => "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
-                "qwen36" => "unsloth/Qwen3.6-35B-A3B-GGUF:UD-IQ4_XS",
-                _ => m.source,
-            };
-            let mut controls = div().flex().gap(px(SPACE_SM));
-            for hybrid in [false, true] {
-                if hybrid && ollama {
-                    continue;
-                }
-                let mode = if ollama {
-                    "Pull"
-                } else if hybrid {
-                    "Hybrid"
-                } else {
-                    "CPU"
-                };
-                let exe = root
-                    .join(if hybrid { "llama-vulkan" } else { "llama-cpu" })
-                    .join(format!("llama-server{}", std::env::consts::EXE_SUFFIX));
-                let program = if ollama {
-                    "ollama".into()
-                } else if exe.is_file() {
-                    exe.to_string_lossy().into_owned()
-                } else {
-                    "llama-server".into()
-                };
-                let mut args: Vec<String> = if ollama {
-                    vec!["pull".into(), m.id.into()]
-                } else if installed {
-                    vec!["-m".into(), path.to_string_lossy().into_owned()]
-                } else {
-                    vec!["-hf".into(), repo.into()]
-                };
-                if !ollama {
-                    args.extend(
-                        [
-                            "--host",
-                            "127.0.0.1",
-                            "--port",
-                            &m.port.to_string(),
-                            "-c",
-                            "16384",
-                            "-np",
-                            "1",
-                            "--cache-reuse",
-                            "128",
-                            "-ngl",
-                            if hybrid { "6" } else { "0" },
-                        ]
-                        .map(String::from),
-                    );
-                    if hybrid {
-                        args.extend(["--load-mode", "mmap", "--cpu-moe"].map(String::from));
-                    }
-                }
-                let tip = if ollama {
-                    "Download using the running Ollama service"
-                } else if hybrid {
-                    "Launch llama-server with six GPU layers and CPU experts"
-                } else {
-                    "Launch llama-server on CPU"
-                };
-                controls = controls.child(
-                    icon_button(
-                        format!("local-{}-{mode}", m.id),
-                        if installed { Icon::Play } else { Icon::Download },
-                        mode,
-                    )
+        for m in LOCAL_MODELS {
+            let facts = server::facts(m);
+            let button = |icon, label: &'static str, tip: &'static str| {
+                icon_button(format!("local-{}-{label}", m.id), icon, label)
                     .tooltip(kit::tooltip(tip))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.run_program_in_provider_terminal(
-                            "open-models",
-                            m.name.into(),
-                            program.clone(),
-                            args.clone(),
-                            vec![],
-                            window,
-                            cx,
-                        );
-                    })),
-                );
-            }
-            let status = if ollama {
-                "Ollama"
-            } else if installed {
-                "Installed"
-            } else {
-                "Hugging Face · download or reuse cache"
             };
-            rows.push(setting_row(m.name, format!("{status} · localhost:{}", m.port), controls));
+            let (status, control) = match &facts.phase {
+                LocalPhase::Missing => (
+                    "Not on this PC".to_string(),
+                    Some(
+                        button(Icon::Download, "Download", "Download it from Hugging Face")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.download_local_model(m, cx);
+                            })),
+                    ),
+                ),
+                LocalPhase::Downloading(mib) => (
+                    format!("Downloading \u{b7} {:.1} GB so far", *mib as f64 / 1024.),
+                    Some(
+                        button(Icon::Stop, "Cancel", "Stop; the next try goes on from here")
+                            .on_click(cx.listener(move |_, _, _, _| {
+                                std::thread::spawn(move || server::cancel_download(m));
+                            })),
+                    ),
+                ),
+                LocalPhase::Off => (
+                    "Ready to use".to_string(),
+                    Some(button(Icon::Play, "Load", "Load it into memory now").on_click(
+                        cx.listener(move |_, _, _, _| {
+                            std::thread::spawn(move || server::load(m));
+                        }),
+                    )),
+                ),
+                LocalPhase::Loading => ("Loading".to_string(), None),
+                LocalPhase::Ready => {
+                    let context = facts.context.map(bhippi_ui::limits::tokens_short);
+                    let parts = [
+                        Some("Loaded".to_string()),
+                        facts.mode.map(str::to_string),
+                        context.map(|c| format!("{c} context")),
+                        facts.writing.map(bhippi_ui::limits::speed_text),
+                    ];
+                    let eject = facts.mode.is_some().then(|| {
+                        button(Icon::Close, "Eject", "Take it out of memory").on_click(cx.listener(
+                            move |_, _, _, _| {
+                                std::thread::spawn(move || server::eject(m));
+                            },
+                        ))
+                    });
+                    (parts.into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} "), eject)
+                }
+                LocalPhase::Failed(why) => (
+                    why.clone(),
+                    Some(button(Icon::Refresh, "Try again", "Try again").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if crate::local_models::files(m).is_some() {
+                                std::thread::spawn(move || server::load(m));
+                            } else {
+                                this.download_local_model(m, cx);
+                            }
+                        },
+                    ))),
+                ),
+            };
+            rows.push(setting_row(
+                m.name,
+                status,
+                div().flex().gap(px(SPACE_SM)).children(control),
+            ));
         }
         section("Open Models", rows)
+    }
+
+    /// Models from LM Studio, Ollama and the user's own addresses.
+    fn render_other_models(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::local_models::others;
+        let mut rows = vec![note_row(
+            "LM Studio and Ollama are found by themselves while they run. Any other program with \
+             an OpenAI-style address can be added. Their models are in the chat's picker, under \
+             Open Models.",
+        )];
+        for server in others::servers() {
+            let place = format!("{}:{}", server.host, server.port);
+            let status = match others::offers(&server.key) {
+                None => format!("Not running \u{b7} {place}"),
+                Some(o) if o.is_empty() => format!("Running, no models yet \u{b7} {place}"),
+                Some(o) if o.len() == 1 => format!("1 model \u{b7} {place}"),
+                Some(o) => format!("{} models \u{b7} {place}", o.len()),
+            };
+            let key = server.key.clone();
+            let remove = key.starts_with("own").then(|| {
+                icon_button(format!("address-remove-{key}"), Icon::Trash, "Remove")
+                    .tooltip(kit::tooltip("Take this address out of the list"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let _ = prefs::set(&this.store, others::SETTING, &others::remove(&key));
+                        cx.notify();
+                    }))
+            });
+            rows.push(setting_row(server.name, status, div().children(remove)));
+        }
+        let add = |cx: &mut Context<Self>| {
+            icon_button("address-add", Icon::Plus, "Add")
+                .on_click(cx.listener(|this, _, _, cx| this.add_model_address(cx)))
+        };
+        match &self.settings.address_form {
+            None => rows.push(setting_row(
+                "Add an address",
+                "For example localhost:8000 or 192.168.1.5:1234",
+                icon_button("address-open", Icon::Plus, "Add address").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let input = cx.new(|cx| {
+                            let mut input = bhippi_ui::TextInput::new(cx);
+                            input.set_placeholder("localhost:1234", cx);
+                            input.set_max_lines(1, cx);
+                            input
+                        });
+                        window.focus(&gpui::Focusable::focus_handle(&input, cx));
+                        this.settings.address_form = Some((input, None));
+                        cx.notify();
+                    },
+                )),
+            )),
+            Some((input, wrong)) => {
+                let cancel =
+                    button("address-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.address_form = None;
+                        cx.notify();
+                    }));
+                rows.push(setting_row(
+                    "Add an address",
+                    wrong.clone().unwrap_or_else(|| "http only, no key needed".to_string()),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .child(input_box(input.clone(), 220.))
+                        .child(add(cx))
+                        .child(cancel),
+                ));
+            }
+        }
+        section("From other apps", rows)
+    }
+
+    fn add_model_address(&mut self, cx: &mut Context<Self>) {
+        use crate::local_models::others;
+        let Some((input, wrong)) = &mut self.settings.address_form else { return };
+        match others::add(input.read(cx).text()) {
+            Ok((server, json)) => {
+                self.settings.address_form = None;
+                if let Err(why) = prefs::set(&self.store, others::SETTING, &json) {
+                    crate::diagnostics::log(&format!("saving a model address: {why:#}"));
+                }
+                std::thread::spawn(move || others::look(&server));
+            }
+            Err(why) => *wrong = Some(why),
+        }
+        cx.notify();
+    }
+
+    /// Downloads a model; a chat that already picked it gets it loaded.
+    fn download_local_model(
+        &mut self,
+        model: &'static crate::local_models::LocalModel,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::local_models::server;
+        let wanted = self.workspace.read(cx).local_models_used().contains(&model.id);
+        server::download(model, move || {
+            if wanted {
+                let _ = server::load(model);
+            }
+        });
     }
 
     fn render_provider_row(
@@ -1166,6 +1242,7 @@ mod tests {
     #[test]
     fn limits_are_named_for_agents_that_do_not_report_them() {
         assert_eq!(limits_note("gemini", "Gemini"), "Limits not reported by Gemini.");
+        assert!(limits_note("open-models", "Open Models").starts_with("No limits"));
         assert!(limits_note("claude", "Claude Code").contains("usage ring"));
     }
 }

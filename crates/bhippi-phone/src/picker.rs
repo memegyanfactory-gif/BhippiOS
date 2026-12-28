@@ -139,10 +139,11 @@ fn meters(usage: &LimitsSnapshot, now: i64) -> Vec<Meter> {
 }
 
 /// The logos the desktop has, by the start of the provider's name.
-const LOGOS: [&str; 6] = ["claude", "codex", "gemini", "kimi", "opencode", "antigravity"];
+const LOGOS: [&str; 7] =
+    ["claude", "codex", "gemini", "kimi", "opencode", "open-models", "antigravity"];
 
 fn logo_key(name: &str) -> Option<&'static str> {
-    let name = name.to_lowercase();
+    let name = name.to_lowercase().replacen("open models", "open-models", 1);
     LOGOS.into_iter().find(|key| name.starts_with(key))
 }
 

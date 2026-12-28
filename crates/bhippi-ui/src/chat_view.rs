@@ -17,6 +17,7 @@ mod image_demo;
 mod image_thumbs;
 mod landing;
 mod limits_popover;
+mod local_glow;
 mod media;
 pub mod message_actions;
 mod picker;
@@ -34,6 +35,7 @@ pub mod turns;
 mod widget_card;
 
 use crate::kit::Ellipsis as _;
+use crate::limits::{LocalModelState, LocalPhase};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -280,6 +282,14 @@ pub enum ChatDemo {
     SlashMenu,
     /// The composer's `@` file picker open (smoke `composer-mention`).
     MentionPicker,
+    /// A model on this PC (smoke `local-…`): loading on an empty chat.
+    LocalHome,
+    /// Loading in a chat with messages.
+    LocalLoading,
+    /// Working, with the context ring's panel open.
+    LocalWorking,
+    /// Not on this PC yet.
+    LocalMissing,
 }
 
 /// What the header's menu asks the host to do with the chat.
@@ -1539,7 +1549,7 @@ impl ChatView {
         ];
         let mut events = Vec::new();
         match demo {
-            ChatDemo::Home | ChatDemo::HomeDraft => {}
+            ChatDemo::Home | ChatDemo::HomeDraft | ChatDemo::LocalHome => {}
             ChatDemo::QuestionLong => {
                 events.extend(earlier);
                 events.extend(demo::long_question(now));
@@ -1591,9 +1601,11 @@ impl ChatView {
                     (status(ChatStatus::Waiting), now - 20_000),
                 ]);
             }
-            ChatDemo::Attachments | ChatDemo::SlashMenu | ChatDemo::MentionPicker => {
-                events.extend(earlier)
-            }
+            ChatDemo::Attachments
+            | ChatDemo::SlashMenu
+            | ChatDemo::MentionPicker
+            | ChatDemo::LocalLoading
+            | ChatDemo::LocalMissing => events.extend(earlier),
             ChatDemo::Activity => {
                 events.extend(earlier);
                 events.extend(demo::running_turn(now));
@@ -1656,7 +1668,11 @@ impl ChatView {
                 events.extend(earlier);
                 events.extend(demo::actions_turn(now, demo == ChatDemo::ReplyActions));
             }
-            ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits | ChatDemo::LongDraft => {
+            ChatDemo::Working
+            | ChatDemo::Queue
+            | ChatDemo::Limits
+            | ChatDemo::LocalWorking
+            | ChatDemo::LongDraft => {
                 events.extend(earlier);
                 events.extend([
                     (user("d-u2", "Now run the tests and fix anything that fails."), now - 46_000),
@@ -1710,6 +1726,7 @@ impl ChatView {
             ChatDemo::Working
                 | ChatDemo::Queue
                 | ChatDemo::Limits
+                | ChatDemo::LocalWorking
                 | ChatDemo::Question
                 | ChatDemo::QuestionLong
                 | ChatDemo::LongDraft
@@ -1799,6 +1816,31 @@ impl ChatView {
                 input.set_text("Here is the screenshot and the log from the failed run.", cx)
             });
         }
+        let local = match demo {
+            ChatDemo::LocalHome | ChatDemo::LocalLoading => Some(LocalPhase::Loading),
+            ChatDemo::LocalWorking => Some(LocalPhase::Ready),
+            ChatDemo::LocalMissing => Some(LocalPhase::Missing),
+            _ => None,
+        };
+        if let Some(phase) = local {
+            let works = phase == LocalPhase::Ready;
+            self.limits_demo = true;
+            self.limits = crate::limits::ChatLimits {
+                local: Some(LocalModelState {
+                    name: "Qwen4 35B".into(),
+                    phase,
+                    mode: works.then_some("Hybrid"),
+                    context: Some(65_536),
+                    reading: works.then_some(312.),
+                    writing: works.then_some(18.4),
+                    gpu_mib: works.then_some(4_300),
+                }),
+                ..Default::default()
+            };
+            if works {
+                self.open_limits(window, cx);
+            }
+        }
         if demo == ChatDemo::Limits {
             let secs = now / 1000;
             let reading =
@@ -1820,6 +1862,7 @@ impl ChatView {
                     ],
                     updated_at_ms: now - 2 * min,
                 }),
+                local: None,
                 account: Some("Work \u{b7} w\u{2022}\u{2022}\u{2022}@example.com".into()),
             };
             self.sync_live(cx);
@@ -2081,6 +2124,10 @@ impl ChatView {
     /// Sends (or queues) `text` with the attachments and the files and
     /// folders its `@` mentions name.
     fn send_composed(&mut self, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        // The picked model is still loading: what was typed stays.
+        if self.waits_for_model() && !self.busy() {
+            return;
+        }
         // Enter while dictating: what is shown is sent, and listening stops.
         let dictated;
         let text = if self.is_dictating() {
@@ -2119,6 +2166,9 @@ impl ChatView {
     /// Alt+Enter: keeps the message for after the running turn (a chip
     /// above the composer); sends it when no turn runs.
     fn queue_message(&mut self, _: &QueueMessage, _: &mut Window, cx: &mut Context<Self>) {
+        if self.waits_for_model() && !self.busy() {
+            return;
+        }
         let text = self.input.read(cx).text().to_string();
         let files = self.outgoing_files(&text);
         match self.queue.submit(&text, files, self.busy()) {
@@ -2136,7 +2186,7 @@ impl ChatView {
     fn send_now_message(&mut self, _: &SendNowMessage, _: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_string();
         let files = self.outgoing_files(&text);
-        if text.is_empty() && files.is_empty() {
+        if (text.is_empty() && files.is_empty()) || (self.waits_for_model() && !self.busy()) {
             return;
         }
         if self.busy() && self.steers() {
@@ -3006,8 +3056,10 @@ impl Render for ChatView {
             .font_family(FONT_UI)
             .text_size(px(14.))
             .child(self.measure_pane(cx))
+            .children(self.render_local_glow(&theme))
             .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
             .child(self.render_middle(home, status_shown, body, &theme, window, cx))
+            .when(!quiet, |view| view.children(self.render_local_notice(home, &theme)))
             .when(!self.read_only && !home && !quiet, |view| {
                 view.child(self.render_composer(&theme, window, cx))
             })

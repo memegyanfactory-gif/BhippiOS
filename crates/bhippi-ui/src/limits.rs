@@ -24,6 +24,51 @@ pub struct ChatLimits {
     /// The account the chat runs on ("Work · w•••@example.com"), when the
     /// agent has more than one: the limits shown are that account's.
     pub account: Option<SharedString>,
+    /// The model on this PC the chat uses, when it uses one.
+    pub local: Option<LocalModelState>,
+}
+
+/// Where a model that runs on this PC stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum LocalPhase {
+    /// Not in memory; it is loaded when it is picked or written to.
+    #[default]
+    Off,
+    /// Its files are not on this PC.
+    Missing,
+    /// Being downloaded; so many MiB are here.
+    Downloading(u64),
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+/// A model that runs on this PC, as the composer shows it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LocalModelState {
+    pub name: SharedString,
+    pub phase: LocalPhase,
+    /// "Hybrid" or "CPU".
+    pub mode: Option<&'static str>,
+    /// The context it was started with, in tokens.
+    pub context: Option<u64>,
+    /// Tokens a second in the last answer: reading the prompt, writing.
+    pub reading: Option<f64>,
+    pub writing: Option<f64>,
+    /// Graphics memory it took, in MiB.
+    pub gpu_mib: Option<u32>,
+}
+
+impl LocalModelState {
+    /// A message can go out: it runs, or it is loaded on the way.
+    pub fn takes_messages(&self) -> bool {
+        matches!(self.phase, LocalPhase::Ready | LocalPhase::Off)
+    }
+}
+
+/// "2.5 tok/s", "71 tok/s".
+pub fn speed_text(speed: f64) -> String {
+    if speed < 10. { format!("{speed:.1} tok/s") } else { format!("{speed:.0} tok/s") }
 }
 
 /// The colour of a meter filled to `pct`.

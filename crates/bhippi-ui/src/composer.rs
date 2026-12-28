@@ -107,6 +107,11 @@ pub fn mode_index(mode: PermissionMode) -> usize {
 /// stands for. Falls back to the display name.
 pub fn model_label(model: &ModelInfo) -> String {
     let name = model.display_name.trim();
+    // "Open Models / Qwen4 35B": the logo beside it says the first half.
+    let name = match name.rsplit_once('/') {
+        Some((_, own)) if on_this_pc(model) => own.trim(),
+        _ => name,
+    };
     if name.chars().any(|c| c.is_ascii_digit()) {
         return name.to_string();
     }
@@ -121,6 +126,21 @@ pub fn model_label(model: &ModelInfo) -> String {
             lead
         }
         _ => name.to_string(),
+    }
+}
+
+/// A model that runs on this PC (Bhippi names them `bhippi-<port>/<id>`).
+pub fn on_this_pc(model: &ModelInfo) -> bool {
+    model.id.starts_with("bhippi-")
+}
+
+/// Where such a model comes from, for the picker's second line.
+pub fn local_source(model: &ModelInfo) -> &'static str {
+    match model.id.strip_prefix("bhippi-").and_then(|id| id.split('/').next()) {
+        Some("lmstudio") => "LM Studio",
+        Some("ollama") => "Ollama",
+        Some(own) if own.starts_with("own") => "Your address",
+        _ => "On this PC",
     }
 }
 
@@ -1226,6 +1246,10 @@ mod tests {
         // No version anywhere: the name as is.
         assert_eq!(model_label(&info("Opus", Some("Most capable, for complex work"))), "Opus");
         assert_eq!(model_label(&info("Opus", None)), "Opus");
+        let local =
+            ModelInfo { id: "bhippi-8080/qwen4".into(), ..info("Open Models / Qwen4 35B", None) };
+        assert_eq!(model_label(&local), "Qwen4 35B");
+        assert_eq!(model_label(&info("vendor/model-2", None)), "vendor/model-2");
         // A long sentence with a number is not a name.
         assert_eq!(
             model_label(&info("Big", Some("Handles 1M tokens of context for big repos"))),

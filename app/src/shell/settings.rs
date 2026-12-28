@@ -589,6 +589,8 @@ pub struct SettingsState {
     pub provider: Option<String>,
     /// The detail view's terminal (install, sign in, the CLI itself), and
     /// the agent it was opened for.
+    /// Settings › Providers' "Add address" field, and what was wrong with it.
+    pub address_form: Option<(Entity<TextInput>, Option<String>)>,
     pub provider_terminal: Option<(String, Entity<bhippi_terminal::TerminalTabs>)>,
     /// Watches that terminal for sign-in pages and finished sign-ins.
     pub provider_terminal_events: Option<gpui::Subscription>,
@@ -629,6 +631,7 @@ impl Default for SettingsState {
             rule_error: None,
             github: super::settings_extra::GitHubUi::default(),
             provider: None,
+            address_form: None,
             provider_terminal: None,
             provider_terminal_events: None,
             sign_in: None,

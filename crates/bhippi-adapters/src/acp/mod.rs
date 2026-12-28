@@ -52,7 +52,7 @@ pub const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How to launch one ACP agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct AcpAgentConfig {
     /// Stable adapter id stored with each chat, e.g. `"opencode"`.
     pub id: String,
@@ -62,6 +62,9 @@ pub struct AcpAgentConfig {
     pub args: Vec<String>,
     /// Applied before [`StartOptions::env`], which wins on conflicts.
     pub env: Vec<(String, String)>,
+    /// More environment, worked out at every start (it may block: it runs off
+    /// the async threads). Wins over `env`; [`StartOptions::env`] wins over it.
+    pub env_now: Option<fn() -> Vec<(String, String)>>,
     /// Arguments that print the version, e.g. `["--version"]`; empty to skip.
     pub version_args: Vec<String>,
 }
@@ -80,6 +83,7 @@ impl AcpAgentConfig {
             command: command.into(),
             args: args.into_iter().map(Into::into).collect(),
             env: Vec::new(),
+            env_now: None,
             version_args: vec!["--version".to_owned()],
         }
     }
@@ -145,9 +149,16 @@ impl AcpAdapter {
             )));
         }
 
+        let env_now = match self.config.env_now {
+            Some(work_out) => tokio::task::spawn_blocking(work_out)
+                .await
+                .map_err(|e| AdapterError::Spawn(format!("{name}: {e}")))?,
+            None => Vec::new(),
+        };
         let mut cmd = program.command();
         cmd.args(&self.config.args)
             .envs(self.config.env.iter().map(|(k, v)| (k, v)))
+            .envs(env_now.iter().map(|(k, v)| (k, v)))
             .envs(opts.env.iter().map(|(k, v)| (k, v)))
             .current_dir(cwd)
             .stdin(Stdio::piped())

@@ -653,6 +653,10 @@ impl Workspace {
         .detach();
 
         cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)).detach();
+        if let Some(saved) = crate::prefs::get(&store, crate::local_models::others::SETTING) {
+            crate::local_models::others::restore(&saved);
+        }
+        Self::watch_local_models(cx);
         let mut this = Self {
             store,
             core,
@@ -1550,7 +1554,93 @@ impl Workspace {
             .then_some(account)
             .flatten()
             .map(|account| account.shown_name().into());
-        bhippi_ui::ChatLimits { supported, snapshot, account }
+        let local = self
+            .local_model_of(chat_id)
+            .map(crate::local_models::server::facts)
+            .or_else(|| crate::local_models::others::facts(&self.other_model_of(chat_id)?));
+        bhippi_ui::ChatLimits { supported, snapshot, account, local }
+    }
+
+    /// The model on this PC a chat uses, when it uses one.
+    fn local_model_of(&self, chat_id: &str) -> Option<&'static crate::local_models::LocalModel> {
+        let chat = self.chats.iter().find(|c| c.id == chat_id)?;
+        (chat.agent_id == crate::local_models::AGENT)
+            .then(|| crate::local_models::chosen(chat.model.as_deref()))
+            .flatten()
+    }
+
+    /// The choice of a chat whose model another program runs.
+    fn other_model_of(&self, chat_id: &str) -> Option<String> {
+        let chat = self.chats.iter().find(|c| c.id == chat_id)?;
+        (chat.agent_id == crate::local_models::AGENT).then(|| chat.model.clone()).flatten()
+    }
+
+    /// The models on this PC that open or working chats use.
+    pub(crate) fn local_models_used(&self) -> Vec<&'static str> {
+        use bhippi_protocol::ChatStatus::{Queued, Running, Waiting};
+        self.chats
+            .iter()
+            .filter(|c| {
+                matches!(c.status, Running | Queued | Waiting)
+                    || self.panes.iter().any(|p| p.chat_id == c.id)
+            })
+            .filter_map(|c| self.local_model_of(&c.id))
+            .map(|m| m.id)
+            .collect()
+    }
+
+    /// A chat went from one model to another: the picked one is loaded at
+    /// once, and the one it left is ejected unless another chat uses it.
+    fn local_model_picked(
+        &mut self,
+        chat_id: &str,
+        before: Option<&'static crate::local_models::LocalModel>,
+    ) {
+        use crate::local_models::server;
+        let now = self.local_model_of(chat_id);
+        let used = self.local_models_used();
+        let left = before.filter(|m| !used.contains(&m.id));
+        if left.is_none() && now.is_none() {
+            return;
+        }
+        std::thread::spawn(move || {
+            if let Some(model) = left {
+                server::eject(model);
+            }
+            if let Some(model) = now {
+                // A failure is shown in the chat (`LocalPhase::Failed`).
+                let _ = server::load(model);
+            }
+        });
+    }
+
+    /// Shows what the models on this PC do, as it happens.
+    fn watch_local_models(cx: &mut Context<Self>) {
+        let changes = crate::local_models::server::changes();
+        std::thread::spawn(|| {
+            crate::local_models::LOCAL_MODELS.iter().for_each(crate::local_models::server::look);
+            crate::local_models::others::look_at_all();
+        });
+        cx.spawn(async move |this, cx| {
+            let mut listed = 0;
+            while changes.recv().await.is_ok() {
+                let version = crate::local_models::others::version();
+                let relist = std::mem::replace(&mut listed, version) != version;
+                let shown = this.update(cx, |this, cx| {
+                    this.push_limits(cx);
+                    // Another program offers other models now.
+                    if relist {
+                        this.refresh_agent_models(crate::local_models::AGENT, cx);
+                    }
+                    // Settings › Providers lists them too.
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Gives every open chat view its account's latest plan limits.
@@ -1563,6 +1653,9 @@ impl Workspace {
                 Some((pane.view.clone(), chat.id.clone(), chat.agent_id.clone()))
             })
             .collect();
+        crate::local_models::server::used(&self.local_models_used());
+        let others = open.iter().filter_map(|(_, id, _)| self.other_model_of(id)).collect();
+        crate::local_models::others::wait_for(others);
         for (view, chat_id, agent_id) in open {
             let limits = self.chat_limits(&chat_id, &agent_id);
             view.update(cx, |view, cx| view.set_limits(limits, cx));
@@ -1724,6 +1817,8 @@ impl Workspace {
         // Another agent cannot resume this one's session (or account): the
         // next message starts fresh there, with a summary of the conversation.
         let agent_changed = agent != chat.agent_id;
+        let local_before = self.local_model_of(chat_id);
+        let picked_model = agent_changed || model != chat.model;
         let saved = self.with_store(|store| {
             store.set_chat_settings(chat_id, &agent, model.as_deref(), effort.as_deref(), mode)?;
             if agent_changed {
@@ -1739,6 +1834,9 @@ impl Workspace {
             chat.model = model;
             chat.effort = effort;
             chat.mode = mode;
+        }
+        if saved.is_some() && (picked_model || agent_id.is_some()) {
+            self.local_model_picked(chat_id, local_before);
         }
         // The picked account first: the move below looks for one to run on.
         if saved.is_some() {

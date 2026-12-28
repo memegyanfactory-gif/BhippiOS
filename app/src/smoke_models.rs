@@ -1,0 +1,123 @@
+//! A real talk with a model on this PC in the smoke run's throwaway profile
+//! (`BHIPPI_SMOKE_SAY`: a JSON list of messages). The model is picked the way
+//! the picker does it, so loading, the locked composer, the relay, the tools
+//! and ejecting are all the app's own. Each turn is printed as `TURN {json}`.
+//! `BHIPPI_SMOKE_SAY_IN`: the folder the chat works in.
+
+use std::time::{Duration, Instant};
+
+use bhippi_core::SharedStore;
+use bhippi_protocol::{AgentEvent, ChatStatus, PermissionMode};
+use bhippi_ui::limits::LocalPhase;
+use gpui::{AsyncApp, WindowHandle};
+use serde_json::json;
+
+use crate::local_models::{AGENT, LOCAL_MODELS, server};
+use crate::shell::Shell;
+
+const TURN_LIMIT: Duration = Duration::from_secs(420);
+
+/// Whether everything went well; nothing asked is well too.
+pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut AsyncApp) -> bool {
+    let Some(says) = std::env::var("BHIPPI_SMOKE_SAY")
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+    else {
+        return true;
+    };
+    let model = &LOCAL_MODELS[0];
+    let pause = |cx: &AsyncApp| cx.background_executor().timer(Duration::from_millis(200));
+    let dir = std::env::var("BHIPPI_SMOKE_SAY_IN").unwrap_or_default();
+    let began = Instant::now();
+    let chat = window.update(cx, |shell, window, cx| {
+        shell.workspace().clone().update(cx, |w, cx| {
+            let project = w.add_project(&dir, window, cx)?;
+            let chat =
+                w.create_chat(&project.id, crate::workspace::OpenMode::Replace, window, cx)?;
+            w.choose(
+                &chat.id,
+                Some(AGENT),
+                Some(Some(model.choice())),
+                None,
+                Some(PermissionMode::FullAuto),
+                None,
+                cx,
+            );
+            Some(chat.id)
+        })
+    });
+    let Ok(Some(chat)) = chat else {
+        println!("TURN {}", json!({ "error": "no chat" }));
+        return false;
+    };
+    let mut locked = false;
+    loop {
+        pause(cx).await;
+        match server::facts(model).phase {
+            LocalPhase::Ready => break,
+            LocalPhase::Loading => locked = true,
+            LocalPhase::Off if began.elapsed() < Duration::from_secs(20) => {}
+            other => {
+                println!("TURN {}", json!({ "error": format!("{other:?}") }));
+                return false;
+            }
+        }
+    }
+    println!(
+        "TURN {}",
+        json!({ "loaded_s": began.elapsed().as_secs(), "loading_shown": locked,
+                "facts": format!("{:?}", server::facts(model)) })
+    );
+    let mut ok = true;
+    let mut seen = 0;
+    for say in says {
+        let since = Instant::now();
+        let sent = window.update(cx, |shell, _, cx| {
+            shell.workspace().clone().update(cx, |w, _| w.send_message(&chat, say.clone()))
+        });
+        let mut events: Vec<AgentEvent> = Vec::new();
+        loop {
+            pause(cx).await;
+            let all = store
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .list_events(&chat)
+                .unwrap_or_default();
+            let idle = window
+                .update(cx, |shell, _, cx| {
+                    let w = shell.workspace().read(cx);
+                    w.chats().iter().any(|c| c.id == chat && c.status == ChatStatus::Idle)
+                })
+                .unwrap_or(true);
+            let answered = all[seen.min(all.len())..]
+                .iter()
+                .any(|e| matches!(e, AgentEvent::MessageDone { .. } | AgentEvent::Error { .. }));
+            let late = since.elapsed() > TURN_LIMIT;
+            if (idle && answered) || late {
+                events.extend(all[seen.min(all.len())..].iter().cloned());
+                seen = all.len();
+                ok &= !late;
+                break;
+            }
+        }
+        ok &= sent == Ok(true) && !events.iter().any(|e| matches!(e, AgentEvent::Error { .. }));
+        println!(
+            "TURN {}",
+            json!({ "say": say, "took_s": since.elapsed().as_secs_f32(),
+                    "facts": format!("{:?}", server::facts(model)), "events": events })
+        );
+    }
+    // Leaving the model ejects it.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.workspace().clone().update(cx, |w, cx| {
+            w.choose(&chat, Some(crate::workspace::DEMO_AGENT), Some(None), None, None, None, cx);
+        });
+    });
+    let since = Instant::now();
+    while server::facts(model).phase != LocalPhase::Off && since.elapsed().as_secs() < 20 {
+        pause(cx).await;
+    }
+    let ejected = server::facts(model).phase == LocalPhase::Off;
+    println!("TURN {}", json!({ "ejected": ejected, "took_s": since.elapsed().as_secs_f32() }));
+    ok && ejected
+}

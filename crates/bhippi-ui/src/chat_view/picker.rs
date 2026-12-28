@@ -791,12 +791,19 @@ impl ChatView {
             }
             RowKind::Model(_) => {
                 let model = model.expect("model row");
-                let detail = model.description.clone().unwrap_or_else(|| model.id.clone());
+                let local = crate::composer::on_this_pc(model);
+                let detail = if local {
+                    crate::composer::local_source(model).to_string()
+                } else {
+                    model.description.clone().unwrap_or_else(|| model.id.clone())
+                };
                 let secondary =
                     if searching { format!("{} · {detail}", provider.name) } else { detail };
                 // "Default (recommended)": which model that is stands beside it.
                 let name = if model.is_default && model.display_name.starts_with("Default") {
                     "Default".to_string()
+                } else if local {
+                    crate::composer::model_label(model)
                 } else {
                     model.display_name.clone()
                 };

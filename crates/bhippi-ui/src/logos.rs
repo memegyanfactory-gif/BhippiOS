@@ -26,6 +26,7 @@ const LOGOS: &[(&str, &str, Option<u32>)] = &[
     ("gemini", include_str!("../assets/providers/gemini.svg"), Some(0x8E75B2)),
     ("kimi", include_str!("../assets/providers/kimi.svg"), Some(0x45464F)),
     ("opencode", include_str!("../assets/providers/opencode.svg"), Some(0x45464F)),
+    ("open-models", include_str!("../assets/providers/open-models.svg"), Some(0x2F6F8F)),
     ("antigravity", include_str!("../assets/providers/antigravity.svg"), None),
 ];
 
@@ -112,7 +113,7 @@ impl Logo {
 
 /// The logo for a provider, matched by its id or display name (case-insensitive prefix).
 pub fn provider_logo(name: &str) -> Option<&'static Logo> {
-    let lower = name.to_lowercase();
+    let lower = name.to_lowercase().replacen("open models", "open-models", 1);
     ALL.iter().find(|logo| lower.starts_with(logo.key))
 }
 
@@ -122,9 +123,17 @@ mod tests {
 
     #[test]
     fn known_providers_have_logos_and_others_do_not() {
-        for name in
-            ["claude", "Claude Code", "Codex", "Gemini CLI", "Kimi Code", "OpenCode", "Antigravity"]
-        {
+        for name in [
+            "claude",
+            "Claude Code",
+            "Codex",
+            "Gemini CLI",
+            "Kimi Code",
+            "OpenCode",
+            "Antigravity",
+            "Open Models",
+            "open-models",
+        ] {
             assert!(provider_logo(name).is_some(), "{name}");
         }
         assert!(provider_logo("Grok Build").is_none());

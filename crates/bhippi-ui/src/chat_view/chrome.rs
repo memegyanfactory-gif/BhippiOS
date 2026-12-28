@@ -940,6 +940,9 @@ impl ChatView {
             send_button("stop", Icon::Stop, theme, ButtonLook::Stop)
                 .tooltip(tooltip("Stop (Esc)"))
                 .on_click(cx.listener(|this, _, window, cx| this.stop(&Stop, window, cx)))
+        } else if self.waits_for_model() && !busy {
+            send_button("send", Icon::ArrowUp, theme, ButtonLook::Off)
+                .tooltip(tooltip("Ready as soon as the model is loaded"))
         } else if has_text {
             send_button("send", Icon::ArrowUp, theme, ButtonLook::Send)
                 .tooltip(tooltip(if busy { "Queue after this turn" } else { "Send" }))
@@ -991,6 +994,8 @@ impl ChatView {
         // last paint): the ring goes first, then the mode's word, the
         // quality pass's, the model's name; +, QP, mic and send always stay.
         let (mode_chars, model_chars) = self.chip_chars();
+        // The ring of a model on this PC has its percent beside it.
+        let model_chars = model_chars + if self.local_model().is_some() { 5 } else { 0 };
         let qp_chars = self.qp.label_chars();
         let wave = self.dictation_wave_width();
         let fits =
