@@ -8,7 +8,7 @@
 
 mod draw;
 mod fields;
-pub mod rows;
+pub(crate) mod rows;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -278,7 +278,10 @@ impl Settings {
                 }
             }
             CutEvent::Footage(_) if self.open => {
-                self.settle(cx);
+                // While films are copied this comes again and again.
+                if self.settles.is_none() {
+                    self.settle(cx);
+                }
                 cx.notify();
             }
             _ => {}

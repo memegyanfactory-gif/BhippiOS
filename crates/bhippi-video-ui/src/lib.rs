@@ -20,6 +20,7 @@
 //! The player and the maker of copies are this same program, started once
 //! more: its `main` calls [`run_if_asked`] before anything else.
 
+pub mod agents;
 mod comes;
 pub mod copies;
 pub mod cut;
@@ -34,7 +35,6 @@ pub mod line;
 mod little;
 mod loud;
 mod parts;
-mod room;
 pub mod settings;
 mod sheet;
 pub mod stage;
@@ -73,6 +73,10 @@ pub fn run_if_asked() -> Option<i32> {
         }
         exports::EXPORT => {
             exports::make();
+            Some(0)
+        }
+        agents::LOOK => {
+            agents::look();
             Some(0)
         }
         _ => None,

@@ -22,9 +22,9 @@ use super::*;
 use crate::desk::shapes::{SHAPES, shape_name, shape_tile};
 use crate::line::shades::Shades;
 use crate::parts::{bar, lifted, pulling, slider, tip};
-use crate::room::in_room;
 use crate::tiles::Key;
 use crate::words;
+use bhippi_ui::room::in_room;
 
 /// Room at the left and at the right, where there is the bar that shows how
 /// far down it is.

@@ -34,6 +34,10 @@ impl Short {
     pub fn is_held(&self) -> bool {
         self.held
     }
+
+    pub fn at(&self) -> Bounds<Pixels> {
+        self.at.get()
+    }
 }
 
 /// The pieces of the line, from 0 to 1.

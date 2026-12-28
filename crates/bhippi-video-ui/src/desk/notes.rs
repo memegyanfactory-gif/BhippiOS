@@ -136,7 +136,7 @@ impl Sheet {
 }
 
 /// `0:15`, as one speaks of it.
-fn moment(rate: Rate, at: i64) -> String {
+pub(super) fn moment(rate: Rate, at: i64) -> String {
     let s = rate.seconds(at).max(0.) as i64;
     format!("{}:{:02}", s / 60, s % 60)
 }

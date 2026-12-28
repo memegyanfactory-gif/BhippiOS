@@ -25,15 +25,22 @@ pub(crate) fn colour(who: &Who, theme: &Theme) -> Rgba {
     if !is_agent(who) {
         return if &*who.key == "you" { theme.text } else { theme.text_faint };
     }
-    let ink = rgb(ink(&who.key));
+    let ink = rgb(ink(who));
     // On a light ground they would be too pale.
     if theme.is_dark() { ink } else { mix(ink, rgb(0x000000), 0.28) }
 }
 
-/// `chat-12` leads, `chat-12/venus` was sent out by it.
-fn ink(key: &str) -> u32 {
-    let Some((_, name)) = key.rsplit_once('/') else { return LEADS };
-    let name = name.to_lowercase();
+/// The ground of their name, with dark words on it: as bright in any theme.
+pub(crate) fn fill(who: &Who, theme: &Theme) -> Rgba {
+    if is_agent(who) { rgb(ink(who)) } else { colour(who, theme) }
+}
+
+/// `chat-12` leads, `chat-12/15` was sent out by it.
+fn ink(who: &Who) -> u32 {
+    if !who.key.contains('/') {
+        return LEADS;
+    }
+    let name = who.name.to_lowercase();
     if let Some((_, ink)) = NAMED.iter().find(|(n, _)| name == *n) {
         return *ink;
     }
@@ -47,10 +54,11 @@ mod tests {
 
     #[test]
     fn everybody_keeps_a_colour() {
-        assert_eq!(ink("chat-12"), LEADS);
-        assert_eq!((ink("chat-12/venus"), ink("chat-7/Venus")), (0xb39bf5, 0xb39bf5));
-        assert_eq!(ink("chat-12/helper-3"), ink("chat-9/helper-3"));
-        assert_ne!(ink("chat-12/helper-3"), LEADS);
+        let ink = |key: &str, name: &str| ink(&Who::new(key, name));
+        assert_eq!(ink("chat-12", "Venus"), LEADS);
+        assert_eq!((ink("chat-12/3", "Venus"), ink("chat-7/venus", "venus")), (0xb39bf5, 0xb39bf5));
+        assert_eq!(ink("chat-12/4", "Helper 3"), ink("chat-9/5", "Helper 3"));
+        assert_ne!(ink("chat-12/4", "Helper 3"), LEADS);
         assert!(!is_agent(&Who::you()) && !is_agent(&Who::text()));
         assert!(is_agent(&Who::new("chat-12/venus", "Venus")));
     }

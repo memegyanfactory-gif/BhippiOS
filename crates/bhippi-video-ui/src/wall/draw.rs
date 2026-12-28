@@ -3,13 +3,15 @@
 
 use bhippi_ui::empty::{EmptyVisual, empty_view};
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::kit::{Ellipsis as _, icon_button, menu_row, popover, tooltip};
+use bhippi_ui::kit::{
+    Ellipsis as _, icon_button, icon_button_sm, menu_row, menu_separator, popover, tooltip,
+};
 use bhippi_ui::layer;
 use bhippi_ui::status::motion;
 use bhippi_ui::text_input::Down;
 use bhippi_ui::theme::{
-    ICON_SM, RADIUS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_META, TEXT_UI, Theme,
-    active_theme, with_alpha,
+    ICON_SM, MENU_ROW_H, RADIUS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, TEXT_META,
+    TEXT_UI, Theme, active_theme, with_alpha,
 };
 use gpui::{
     AnyElement, BorderStyle, ClickEvent, Corners, FontWeight, MouseButton, MouseDownEvent,
@@ -18,9 +20,12 @@ use gpui::{
 
 use super::rows::Cell;
 use super::*;
+use crate::agents::Stands;
+use crate::desk::mates::draw as pointer;
+use crate::line::brush::Brush;
 use crate::parts::bar;
-use crate::room::in_room;
 use crate::words;
+use bhippi_ui::room::in_room;
 
 /// Under each picture: its name, what it is, and the gap to the next row.
 pub(super) const BELOW: f32 = 62.;
@@ -157,17 +162,17 @@ impl Wall {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_order(order, cx)))
             });
             let rows: Vec<_> = rows.collect();
-            layer(
-                div()
-                    .absolute()
-                    .top(px(34.))
-                    .right_0()
-                    .child(popover("video-orders", theme).w(px(168.)).children(rows))
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.ordering = false;
-                        cx.notify();
-                    })),
-            )
+            let list = popover("video-orders", theme)
+                .w(px(188.))
+                .children(rows)
+                .child(menu_separator(theme))
+                .child(self.takes(theme, cx));
+            layer(div().absolute().top(px(34.)).right_0().child(list).on_mouse_down_out(
+                cx.listener(|this, _, _, cx| {
+                    this.ordering = false;
+                    cx.notify();
+                }),
+            ))
         });
         div()
             .relative()
@@ -179,10 +184,60 @@ impl Wall {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.ordering = !this.ordering;
+                        if this.ordering {
+                            this.weigh(false, cx);
+                        }
                         cx.notify();
                     })),
             )
             .children(list)
+    }
+
+    /// What previews take on the disk, and away with them.
+    fn takes(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let fact = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .gap(px(SPACE_SM))
+            .text_size(px(TEXT_META))
+            .child(div().text_color(theme.text_faint).child("Previews"))
+            .children(self.takes.map(|n| {
+                let n = if n == 0 { "none".to_string() } else { words::weight(n) };
+                div().text_color(theme.text_muted).child(n)
+            }));
+        let clear = self.takes.is_some_and(|n| n > 0).then(|| {
+            icon_button_sm("video-previews-clear", Icon::Trash, theme)
+                .tooltip(tooltip("Delete them. They are made again when needed."))
+                .on_click(cx.listener(|this, _, _, cx| this.weigh(true, cx)))
+        });
+        div()
+            .h(px(MENU_ROW_H))
+            .pl(px(SPACE_MD))
+            .pr(px(SPACE_XS))
+            .flex()
+            .items_center()
+            .child(fact)
+            .children(clear)
+    }
+
+    /// Counts what previews take, after deleting them when asked to.
+    fn weigh(&mut self, clear: bool, cx: &mut Context<Self>) {
+        let folder = self.copies.clone();
+        let count = cx.background_spawn(async move {
+            if clear {
+                copies::clear(&folder);
+            }
+            copies::takes(&folder)
+        });
+        cx.spawn(async move |this, cx| {
+            let takes = count.await;
+            let _ = this.update(cx, |this, cx| {
+                this.takes = Some(takes);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn all_rows(
@@ -313,6 +368,23 @@ impl Wall {
                 }
             },
         );
+        let works = agents::on_card(&film, cx);
+        let pointers = (!works.is_empty()).then(|| {
+            let (works, theme, moves) = (works.clone(), *theme, motion(cx));
+            let paint = move |b, (), window: &mut Window, cx: &mut App| {
+                let now = Instant::now();
+                let mut brush = Brush::new(b, window, cx);
+                let [wide, high] = [brush.wide(), brush.high()];
+                for (who, at) in &works {
+                    let [x, y] = if moves { at.now(now) } else { at.to };
+                    pointer::on_card(&mut brush, [x * wide, y * high], who, &theme);
+                }
+                if moves && works.iter().any(|(_, at)| at.moves(now)) {
+                    window.request_animation_frame();
+                }
+            };
+            canvas(|_, _, _| {}, paint).absolute().inset_0()
+        });
         let length = card.facts().filter(|f| f.end > 0).map(|f| {
             div()
                 .absolute()
@@ -345,6 +417,7 @@ impl Wall {
                 )
             })
             .children(length)
+            .children(pointers)
             .child(over.absolute().top_0().left_0().size_full())
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
                 let from = this.scroll.bounds().left() + left;
@@ -355,9 +428,14 @@ impl Wall {
                     this.peek_away(&off, cx);
                 }
             }));
-        let (about, trouble) = card.about(wide);
+        let (mut about, trouble) = card.about(wide);
         let ink = if trouble { theme.warn } else { theme.text_faint };
         let warns = trouble.then(|| icon(Icon::AlertTriangle).size(px(12.)).text_color(ink));
+        let busy = working(&works, wide).filter(|_| !trouble);
+        let dot = busy.is_some().then(|| div().size(px(6.)).rounded_full().bg(theme.accent_green));
+        if let Some(busy) = busy {
+            about = busy;
+        }
         let below = div()
             .pt(px(1.))
             .flex()
@@ -366,6 +444,7 @@ impl Wall {
             .text_size(px(TEXT_META))
             .text_color(ink)
             .children(warns.map(|w| w.flex_none()))
+            .children(dot.map(|d| d.flex_none()))
             .child(div().min_w_0().ellipsis().child(about));
         let words = match self.name_field(&film, theme) {
             Some(field) => {
@@ -404,6 +483,18 @@ impl Wall {
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(&open, cx)))
     }
+}
+
+/// Who works on it right now, in place of what it is.
+fn working(who: &[(Who, Stands)], wide: f32) -> Option<String> {
+    let name = |i: usize| &*who[i].0.name;
+    Some(match who.len() {
+        0 => return None,
+        _ if wide < NARROW[1] => "Working".into(),
+        1 => format!("{} working", name(0)),
+        2 if wide >= NARROW[0] => format!("{} and {} working", name(0), name(1)),
+        n => format!("{n} agents working"),
+    })
 }
 
 impl Card {

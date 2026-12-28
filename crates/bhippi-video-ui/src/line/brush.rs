@@ -11,9 +11,11 @@ use std::sync::Arc;
 use bhippi_ui::icons::Icon;
 use gpui::{
     App, Background, BorderStyle, Bounds, ContentMask, Corners, DevicePixels, Font, FontWeight,
-    Hsla, PathBuilder, Pixels, Point, RenderImage, ShapedLine, SharedString, Size, TextRun,
-    TransformationMatrix, Window, fill, point, px, quad, size, transparent_black,
+    Hsla, PathBuilder, PathStyle, Pixels, Point, RenderImage, ShapedLine, SharedString, Size,
+    StrokeOptions, TextRun, TransformationMatrix, Window, fill, point, px, quad, size,
+    transparent_black,
 };
+use lyon::tessellation::{LineCap, LineJoin};
 
 /// How large words are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,6 +26,8 @@ pub enum Pen {
     Small,
     /// What is said beside the mouse.
     Note,
+    /// What somebody does, beside their name.
+    Said,
 }
 
 impl Pen {
@@ -31,14 +35,14 @@ impl Pen {
         px(match self {
             Pen::Name => 11.0,
             Pen::Small => 10.5,
-            Pen::Note => 11.5,
+            Pen::Note | Pen::Said => 11.5,
         })
     }
 
     fn weight(self) -> FontWeight {
         match self {
             Pen::Name => FontWeight::MEDIUM,
-            Pen::Small => FontWeight::NORMAL,
+            Pen::Small | Pen::Said => FontWeight::NORMAL,
             Pen::Note => FontWeight::SEMIBOLD,
         }
     }
@@ -158,6 +162,27 @@ impl<'a> Brush<'a> {
     /// Fills shapes; all of them together are one thing for the card.
     pub fn shapes(&mut self, colour: impl Into<Background>, draw: impl FnOnce(&mut Shape)) {
         let mut shape = Shape { to: PathBuilder::fill(), at: self.at, some: false };
+        draw(&mut shape);
+        if shape.some
+            && let Ok(path) = shape.to.build()
+        {
+            self.window.paint_path(path, colour);
+        }
+    }
+
+    /// The edge of a shape, with round corners.
+    pub fn outline(
+        &mut self,
+        thick: f32,
+        colour: impl Into<Background>,
+        draw: impl FnOnce(&mut Shape),
+    ) {
+        let how = StrokeOptions::default()
+            .with_line_width(thick)
+            .with_line_cap(LineCap::Round)
+            .with_line_join(LineJoin::Round);
+        let to = PathBuilder::stroke(px(thick)).with_style(PathStyle::Stroke(how));
+        let mut shape = Shape { to, at: self.at, some: false };
         draw(&mut shape);
         if shape.some
             && let Ok(path) = shape.to.build()
@@ -312,6 +337,12 @@ impl Shape {
     pub fn curve(&mut self, to: [f32; 2], by: [f32; 2]) {
         self.some = true;
         self.to.curve_to(self.point(to), self.point(by));
+    }
+
+    /// The same with two points that pull it to their side.
+    pub fn bend(&mut self, to: [f32; 2], a: [f32; 2], b: [f32; 2]) {
+        self.some = true;
+        self.to.cubic_bezier_to(self.point(to), self.point(a), self.point(b));
     }
 
     pub fn close(&mut self) {

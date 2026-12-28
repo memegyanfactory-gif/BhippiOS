@@ -74,6 +74,9 @@ impl Board<'_> {
                 let on = held.onto.is_some_and(|t| row.tracks().any(|r| r == t));
                 let much = if on { 0.055 } else { 0.021 };
                 b.round([0.0, row.y, wide + 20.0, row.h], 7.0, self.shades.veil(much));
+                for (_, tint) in self.tints.iter().filter(|(kind, _)| *kind == row.kind) {
+                    b.round([0.0, row.y, wide + 20.0, row.h], 7.0, *tint);
+                }
             }
             let line = self.shades.veil(0.022);
             for (x, _) in &steps {
@@ -163,7 +166,8 @@ impl Board<'_> {
                 let (x, w) = (over.from as f32, (over.to - over.from) as f32);
                 if x < b.wide() && x + w > 0.0 {
                     let much = if t.head.hidden { 0.35 } else { 1.0 };
-                    all.push((&q.id, [x, row.y + 1.0, w, row.h - 2.0], much));
+                    let new = self.glides.get(&q.id).map_or(1.0, |g| g.pace.part(self.now));
+                    all.push((&q.id, [x, row.y + 1.0, w, row.h - 2.0], much * new));
                 }
             }
         }
@@ -343,7 +347,10 @@ impl Board<'_> {
                 let colour =
                     if from > times.end as f64 { shades.number_after } else { shades.number };
                 let text = ruler::label(self.video.rate, step, *i).into();
-                b.words(&text, Pen::Small, [x + 5.5, 9.0], colour);
+                // Never half a number: the last one needs its room.
+                if x + 5.5 + b.width(&text, Pen::Small) <= wide {
+                    b.words(&text, Pen::Small, [x + 5.5, 9.0], colour);
+                }
             }
             for (x, bar) in self.beats(times, wide) {
                 let (r, much) = if bar { (2.0, 0.95) } else { (1.4, 0.45) };

@@ -16,12 +16,15 @@ use gpui::{
 use super::{Desk, DeskEvent, LATE};
 use crate::cut::FileTrouble;
 use crate::parts::{dim, pill, tip, tool};
-use crate::room::in_room;
+use bhippi_ui::room::in_room;
 
-/// In a narrower pane the button for exports is only a sign, and in an even
-/// narrower one the steps back and forth are left to the keys.
+/// In a narrower pane the button for exports is only a sign, in an even
+/// narrower one the steps back and forth are left to the keys and nobody is
+/// told that all is well, and at last the buttons move together, so that the
+/// name can be read.
 const WORDS: f32 = 560.;
 const SHORT: f32 = 430.;
+pub(super) const TINY: f32 = 300.;
 
 impl Desk {
     pub fn name(&self, cx: &App) -> SharedString {
@@ -51,7 +54,9 @@ impl Desk {
             .rounded(px(RADIUS_SM))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .child(icon(Icon::Film).size(px(ICON)).flex_none().text_color(theme.text_muted))
+            .when(wide >= TINY, |d| {
+                d.child(icon(Icon::Film).size(px(ICON)).flex_none().text_color(theme.text_muted))
+            })
             .child(
                 div()
                     .min_w_0()
@@ -86,11 +91,9 @@ impl Desk {
                 })
                 .child(self.past_button(theme, cx));
         let open = self.sides(cx)[1];
-        let sides = pill(theme).child(
-            tool("video-settings-button", Icon::Sliders, open, theme)
-                .tooltip(tooltip(tip("Settings", "Enter")))
-                .on_click(cx.listener(|this, _, _, cx| this.switch_settings(cx))),
-        );
+        let settings = tool("video-settings-button", Icon::Sliders, open, theme)
+            .tooltip(tooltip(tip("Settings", "Enter")))
+            .on_click(cx.listener(|this, _, _, cx| this.switch_settings(cx)));
         let row = div()
             .size_full()
             .min_w_0()
@@ -102,16 +105,25 @@ impl Desk {
         if self.cut.read(cx).shut().is_some() {
             return row.into_any_element();
         }
-        let export = if wide < WORDS {
-            pill(theme).child(self.exports(tool("video-export", Icon::Upload, false, theme), cx))
-        } else {
-            div().child(self.exports(outline_button("video-export", None, "Export", theme), cx))
-        };
-        row.child(self.how_it_is(theme, cx))
+        let row = row
+            .child(self.how_it_is(wide, theme, cx))
             .child(div().flex_1())
-            .child(steps)
-            .child(sides)
-            .child(export.flex_none())
+            .children(self.faces(wide, theme, cx));
+        if wide >= WORDS {
+            let export = outline_button("video-export", None, "Export", theme);
+            return row
+                .child(steps)
+                .child(pill(theme).child(settings))
+                .child(div().flex_none().child(self.exports(export, cx)))
+                .into_any_element();
+        }
+        let export = self.exports(tool("video-export", Icon::Upload, false, theme), cx);
+        if wide < TINY {
+            return row.child(steps.child(settings).child(export)).into_any_element();
+        }
+        row.child(steps)
+            .child(pill(theme).child(settings))
+            .child(pill(theme).child(export))
             .into_any_element()
     }
 
@@ -138,8 +150,10 @@ impl Desk {
         }
     }
 
-    /// Saved, being saved, or why not. While copies are made: how far.
-    fn how_it_is(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// Saved, being saved, or why not. While copies are made: how far. In a
+    /// narrow pane only what is not as it should be.
+    fn how_it_is(&self, wide: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (short, tiny) = (wide < SHORT, wide < TINY);
         let cut = self.cut.read(cx);
         let said = |glyph: Option<(Icon, gpui::Rgba)>, text: String, ink| {
             div()
@@ -177,15 +191,29 @@ impl Desk {
                 .on_click(cx.listener(|this, _, _, cx| this.find_files(None, cx)))
                 .into_any_element();
         }
+        if tiny {
+            return div().into_any_element();
+        }
         if let Some((part, films)) = cut.copying() {
             let files = if films == 1 { "1 file".into() } else { format!("{films} files") };
-            return said(None, format!("Preparing {files}, {:.0}%", part * 100.), theme.text_faint)
+            let part = format!("{:.0}%", part * 100.);
+            let why = "Small copies are made, so that everything plays smoothly";
+            let (said_so, why) = if short {
+                (part, format!("Preparing {files}. {why}"))
+            } else {
+                (format!("Preparing {files}, {part}"), why.to_string())
+            };
+            return said(None, said_so, theme.text_faint)
+                .when(short, |d| d.flex_none())
                 .id("video-prepares")
-                .tooltip(tooltip("Small copies are made, so that everything plays smoothly"))
+                .tooltip(tooltip(why))
                 .into_any_element();
         }
         // It takes less than a second. Only when it does not, it is said.
         let late = self.unsaved.is_some_and(|since| since.elapsed() > LATE);
+        if short && !late {
+            return div().into_any_element();
+        }
         said(None, if late { "Saving" } else { "Saved" }.into(), theme.text_faint)
             .into_any_element()
     }

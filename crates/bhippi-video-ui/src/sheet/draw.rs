@@ -18,8 +18,8 @@ use gpui::{
 use super::*;
 use crate::desk::shapes::shape_name;
 use crate::parts::{bar, lifted, main_button};
-use crate::room::in_room;
 use crate::words;
+use bhippi_ui::room::in_room;
 
 /// It is no wider than this, and so far from the edges of its pane.
 const WIDEST: f32 = 880.;
@@ -174,10 +174,15 @@ impl Sheet {
             .child(head)
             .child(list)
             .child(self.foot(&theme, cx));
+        let [left, right, below_right, below_left] = self.corners.map(px);
         div()
             .id("video-export-shade")
             .occlude()
             .size_full()
+            .rounded_tl(left)
+            .rounded_tr(right)
+            .rounded_br(below_right)
+            .rounded_bl(below_left)
             .flex()
             .items_center()
             .justify_center()

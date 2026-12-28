@@ -25,6 +25,8 @@ const FEW: usize = 40;
 pub struct Fall {
     pub clip: Arc<Clip>,
     pub since: Instant,
+    /// Which change it belongs to.
+    pub act: u32,
     /// Where it lay.
     lane: Lane,
     across: [f32; 2],
@@ -54,13 +56,15 @@ impl Lay {
     }
 }
 
-/// Lets them all fall at once. What is too small to break is left out.
-pub fn falls(all: Vec<Lay>, wide: f32, since: Instant) -> Vec<Fall> {
+/// Lets them all fall at once, `since` then, as a part of this change. What
+/// is too small to break is left out.
+pub fn falls(all: Vec<Lay>, wide: f32, since: Instant, act: u32) -> Vec<Fall> {
     let all: Vec<Lay> = all.into_iter().filter(|l| l.seen(wide) >= 1.5 && l.h >= 5.0).collect();
     let each = dust::size(all.iter().map(|l| l.seen(wide) * l.h).sum());
     let fall = |l: Lay| Fall {
         clip: l.clip,
         since,
+        act,
         lane: Lane { kind: l.kind, locked: false, y: l.y, h: l.h, off: l.off },
         across: l.across,
         each,
@@ -178,15 +182,15 @@ mod tests {
     fn what_is_seen_decides_how_small_the_pieces_are() {
         let now = Instant::now();
         // A small one alone: as small as they get.
-        let one = falls(vec![lay(100.0, 60.0, 24.0)], 900.0, now);
+        let one = falls(vec![lay(100.0, 60.0, 24.0)], 900.0, now, 0);
         assert_eq!((one.len(), one[0].each), (1, dust::size(0.0)));
         // Far longer than the timeline: only what is seen counts.
-        let long = falls(vec![lay(-4_000.0, 9_000.0, 60.0)], 900.0, now);
+        let long = falls(vec![lay(-4_000.0, 9_000.0, 60.0)], 900.0, now, 0);
         assert_eq!(long[0].each, dust::size(900.0 * 60.0));
         // Beside it, or too thin to see.
         let none = vec![lay(950.0, 80.0, 24.0), lay(10.0, 1.0, 24.0), lay(10.0, 80.0, 3.0)];
-        assert!(falls(none, 900.0, now).is_empty());
-        let many = falls((0..5_000).map(|_| lay(10.0, 90.0, 24.0)).collect(), 900.0, now);
+        assert!(falls(none, 900.0, now, 0).is_empty());
+        let many = falls((0..5_000).map(|_| lay(10.0, 90.0, 24.0)).collect(), 900.0, now, 0);
         assert!(many.len() <= dust::MOST);
     }
 }

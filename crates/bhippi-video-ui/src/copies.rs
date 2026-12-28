@@ -8,16 +8,18 @@ use std::sync::{Mutex, OnceLock};
 
 use async_channel::{Receiver, Sender};
 use bhippi_film::host::Program;
+use bhippi_film::store;
 use bhippi_film::work::{self, Copies, Job, State};
 
 use crate::stage::{limit, locked};
 
 /// How the program is told to make copies.
 pub(crate) const COPY: &str = "--video-copy";
-/// All copies of a project together take no more than this.
-const LIMIT: u64 = 20 << 30;
+/// All copies of a project together take no more than this: about seven
+/// hours of film.
+const LIMIT: u64 = 6 << 30;
 /// And those of files that belong to no project: they lie with the app.
-const LOOSE: u64 = 4 << 30;
+const LOOSE: u64 = 1 << 30;
 /// So much stays free on their disk.
 const FREE: u64 = 12 << 30;
 
@@ -51,8 +53,7 @@ fn shared() -> &'static Shared {
 impl Shared {
     fn over(&'static self, job: &Job, state: &State) {
         if job.kind == work::Kind::Copy && matches!(state, State::Done(_)) {
-            let project = job.copies.ends_with(".bhippi/cache/video");
-            self.copies.clean(&job.copies, if project { LIMIT } else { LOOSE });
+            self.copies.clean(&job.copies, most(&job.copies));
         }
         let _ = std::thread::Builder::new().name("copies rest".into()).spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(60));
@@ -120,6 +121,34 @@ pub fn forget(path: &Path, copies: &Path) {
     for kind in [work::Kind::Look, work::Kind::Copy] {
         shared().copies.leave(&Job { kind, path: path.into(), copies: copies.into() });
     }
+}
+
+/// The bytes copies may take in this folder.
+fn most(copies: &Path) -> u64 {
+    if copies.ends_with(".bhippi/cache/video") { LIMIT } else { LOOSE }
+}
+
+/// The bytes that previews take in this folder, and pieces of exports. Reads
+/// it: not for the thread that draws.
+pub fn takes(copies: &Path) -> u64 {
+    store::size(copies)
+}
+
+/// Lets go what nobody needed for weeks. Reads the folder.
+pub fn tidy(copies: &Path) {
+    if copies.is_dir() {
+        store::tidy(copies, most(copies));
+    }
+}
+
+/// Deletes the previews in this folder; they are made again when somebody
+/// looks. Those of films that are open stay, and pieces an export needs.
+pub fn clear(copies: &Path) {
+    let open: Vec<PathBuf> =
+        locked(&NEEDED).iter().filter(|j| j.copies == copies).map(|j| j.path.clone()).collect();
+    let project = copies.ancestors().nth(3).unwrap_or(copies);
+    let pieces = crate::exports::running(project).is_empty();
+    store::clear(copies, open.iter().map(|p| p.as_path()), pieces);
 }
 
 /// Whether a whole copy fits beside everything else that is on the disk.

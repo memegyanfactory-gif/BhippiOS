@@ -16,8 +16,8 @@ use gpui::{
     prelude::*, px, quad, size,
 };
 
-use crate::room::in_room;
 use crate::words;
+use bhippi_ui::room::in_room;
 
 /// A button in a group, in points.
 const TOOL: [f32; 2] = [27., 26.];

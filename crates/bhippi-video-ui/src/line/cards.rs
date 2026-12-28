@@ -12,7 +12,7 @@ use bhippi_film::draw::Grade;
 use bhippi_film::ticks::SECOND;
 use bhippi_ui::icons::Icon;
 use bhippi_video::seen::{Change, Eye};
-use bhippi_video::{Clip, Id, Kind, Num, Prop, Say, Track, Video, What};
+use bhippi_video::{Clip, Id, Kind, Num, Prop, Say, Track, TrackId, Video, What};
 use gpui::{BoxShadow, Corners, RenderImage, Rgba, SharedString};
 use gpui::{linear_color_stop, linear_gradient};
 use gpui::{pattern_slash, point, px, rgb, rgba};
@@ -21,6 +21,7 @@ use super::brush::{Box4, Brush, Fits, Pen};
 use super::hold::{Lift, Onto};
 use super::rows::{RULER, usual};
 use super::shades::{Shades, part};
+use super::span::Span;
 use super::thumbs::{Films, How, Of, Thumbs, coarse};
 use super::under::{BAR, DOT, Scene, THIN};
 use crate::strip;
@@ -70,14 +71,78 @@ impl Picked {
     }
 }
 
-/// A clip on its way from where it was.
-#[derive(Debug, Clone, Copy)]
-pub struct Glide {
+/// When something that has changed is shown, and how long that takes, in
+/// seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pace {
+    /// This may be to come: an agent's pointer has to get there first.
     pub since: Instant,
-    /// From where: at, length, top, height. None: it is new.
-    pub from: Option<([f64; 2], [f32; 2])>,
+    pub lasts: f32,
 }
 
+impl Pace {
+    /// So far it is, from 0 to 1.
+    pub fn part(&self, now: Instant) -> f32 {
+        let p = now.saturating_duration_since(self.since).as_secs_f32() / self.lasts;
+        let p = p.clamp(0.0, 1.0);
+        // What a hand pulls along begins softly, too.
+        if self.lasts > GLIDES { smooth(p) } else { 1.0 - (1.0 - p).powi(3) }
+    }
+
+    pub fn has_begun(&self, now: Instant) -> bool {
+        now >= self.since
+    }
+
+    pub fn is_over(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since).as_secs_f32() >= self.lasts
+    }
+}
+
+/// Slow, fast, slow.
+pub fn smooth(t: f32) -> f32 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+/// Where a clip was: when and how long, on which layer, and where that was.
+/// No layer: it was on its way between two.
+#[derive(Debug, Clone, Copy)]
+pub struct Before {
+    pub across: [f64; 2],
+    pub layer: Option<TrackId>,
+    pub slot: (f32, f32),
+}
+
+/// A clip on its way from where it was. None: it is new.
+#[derive(Debug, Clone, Copy)]
+pub struct Glide {
+    pub pace: Pace,
+    pub from: Option<Before>,
+    /// Which change it belongs to: [`Paces::act`](super::guide::Paces).
+    pub act: u32,
+}
+
+impl Glide {
+    /// Where it is painted right now, when it belongs into `to`, and how much
+    /// of it is seen. `slot`: where a layer is, as long as it is there.
+    pub fn at(
+        &self,
+        to: Box4,
+        now: Instant,
+        span: Span,
+        slot: impl Fn(TrackId) -> Option<(f32, f32)>,
+    ) -> (Box4, f32) {
+        let p = self.pace.part(now);
+        let [x, y, w, h] = to;
+        let Some(was) = self.from else { return ([x, y + (1.0 - p) * 5.0, w, h], p) };
+        let mix = |a: f32, b: f32| a + (b - a) * p;
+        let (top, high) = was.layer.and_then(slot).unwrap_or(was.slot);
+        let [at, long] = was.across;
+        let from = [span.x(at) as f32, span.wide(long) as f32];
+        ([mix(from[0], x), mix(top, y), mix(from[1], w), mix(high, h)], 1.0)
+    }
+}
+
+/// How long clips take to where they are now, when nobody says otherwise.
 pub const GLIDES: f32 = 0.18;
 
 /// One clip where it is painted.
@@ -115,6 +180,8 @@ pub struct Board<'a> {
     pub blade: bool,
     /// Rows of keyframes are shown, so clips do not need theirs.
     pub keys: bool,
+    /// Layers somebody works on, each with a faint colour.
+    pub tints: Vec<(Kind, Rgba)>,
     pub now: Instant,
     pub memory: &'a mut Memory,
 }
@@ -249,24 +316,9 @@ impl<'a> Board<'a> {
         let mut b = [x, lane.y, w, lane.h];
         let mut much = if lane.off { 0.35 } else { 1.0 };
         if let Some(glide) = self.glides.get(&c.id) {
-            let p = self.now.saturating_duration_since(glide.since).as_secs_f32() / GLIDES;
-            let p = 1.0 - (1.0 - p.clamp(0.0, 1.0)).powi(3);
-            let mix = |a: f32, b: f32| a + (b - a) * p;
-            match glide.from {
-                None => {
-                    much *= p;
-                    b[1] += (1.0 - p) * 5.0;
-                }
-                Some(([at, long], [y, h])) => {
-                    let was = self.scene.span.x(at) as f32;
-                    b = [
-                        mix(was, x),
-                        mix(y, lane.y),
-                        mix(self.scene.span.wide(long) as f32, w),
-                        mix(h, lane.h),
-                    ];
-                }
-            }
+            let slot = |layer| self.scene.slot(layer);
+            let (now, seen) = glide.at(b, self.now, self.scene.span, slot);
+            (b, much) = (now, much * seen);
         }
         // A thin gap to the next one.
         b[2] = (b[2] - 1.0).max(2.0);
@@ -638,12 +690,14 @@ impl<'a> Board<'a> {
             What::Layer => Some(Icon::Layers),
             _ => None,
         };
-        let sign = sign.filter(|_| room > 46.0);
-        let beside = if sign.is_some() { SIGN } else { 0.0 };
+        let beside = if sign.is_some() && room > 46.0 { SIGN } else { 0.0 };
         let (text, wide) = b.fit(&mut self.memory.fits, &name, pen, room - beside);
-        if text.is_empty() {
-            return None;
-        }
+        // Too narrow for a word: its sign alone says what it is.
+        let title = card.kind == Kind::Titles && c.is_text();
+        let (sign, beside) = match text.is_empty() {
+            true => (Some(sign.or(title.then_some(Icon::Type))?), SIGN),
+            false => (sign.filter(|_| beside > 0.0), beside),
+        };
         let ly = if picture && h > 26.0 {
             y + 11.0
         } else if card.row {

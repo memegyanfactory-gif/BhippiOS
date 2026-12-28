@@ -18,7 +18,7 @@ use gpui::{
 
 use super::*;
 use crate::parts::not_the_second;
-use crate::room::in_room;
+use bhippi_ui::room::in_room;
 
 /// The strip: its pictures, and the wave below them, in points.
 pub(super) const PICTURES: f32 = 52.;

@@ -22,7 +22,7 @@ use bhippi_video::doc::Facts;
 use bhippi_video::file::{self, About, Read, Row};
 use bhippi_video::history::History;
 use bhippi_video::json::Wrong;
-use bhippi_video::store::Unread;
+use bhippi_video::store::{Draft, Unread};
 use bhippi_video::{CommandError, Id, StepId, TrackId, Video, Who};
 use gpui::{
     App, Context, Entity, EventEmitter, Focusable as _, SharedString, Subscription, Task, Window,
@@ -70,6 +70,8 @@ struct Shine {
 /// Another text for the field.
 struct Made {
     steps: Steps,
+    /// From there to what was typed the last time and is not right yet.
+    draft: Option<Steps>,
     rows: Vec<Row>,
     /// Something odd in it that does no harm.
     hint: Option<Wrong>,
@@ -199,8 +201,8 @@ impl Text {
     }
 
     /// It has a mistake, which waits while the timeline is seen.
-    pub fn is_wrong(&self) -> bool {
-        self.wrong.is_some()
+    pub fn is_wrong(&self, cx: &App) -> bool {
+        self.wrong.is_some() || self.field.is_none() && self.cut.read(cx).draft().is_some()
     }
 
     /// Somebody writes in it.
@@ -244,7 +246,9 @@ impl Text {
         let who = match e {
             CutEvent::Changed { who, .. } => Some(Who::new(who, "")),
             CutEvent::Open | CutEvent::Said => None,
-            CutEvent::Footage(_) => return,
+            CutEvent::Footage(_) | CutEvent::Act(_) | CutEvent::Does(..) | CutEvent::Works => {
+                return;
+            }
         };
         if !self.open {
             return;
@@ -348,7 +352,9 @@ impl Text {
         }
         let (now, video) = (cut.history().map_or(0, History::head), cut.video().clone());
         let unread = cut.unread().cloned();
-        let from = unread.as_ref().map(|u| u.from);
+        // What was typed when the video was closed is there again.
+        let draft = cut.draft().filter(|_| self.base.is_none()).cloned();
+        let from = draft.as_ref().map(|d| d.from).or(unread.as_ref().map(|u| u.from));
         let from = from.and_then(|step| Some((step, self.cut.update(cx, |c, _| c.at(step))?)));
         let base = from.unwrap_or((now, video));
         let Some(field) = &self.field else { return };
@@ -359,12 +365,20 @@ impl Text {
             // Nothing is looked up for that: it says what is in its files.
             let read = file::read_written(&text, &|_| Ok(Facts::default())).ok();
             let (read, rows) = read.map_or((None, Vec::new()), |(read, rows)| (Some(read), rows));
-            let Some(Unread { text, why, .. }) = unread else {
-                let hint = read.and_then(|r| r.hints.into_iter().next());
-                return Made { steps: steps(&old, &text), rows, hint, theirs: None };
-            };
-            let (steps, rows) = (steps(&old, &text), still_there(&text, &rows));
-            Made { steps, rows, hint: None, theirs: Some((text, why)) }
+            let hint = read.and_then(|r| r.hints.into_iter().next());
+            let mut made = Made { steps: Steps::default(), draft: None, rows, hint, theirs: None };
+            let mut shown = text;
+            if let Some(Unread { text, why, .. }) = unread {
+                (made.rows, made.hint) = (still_there(&text, &made.rows), None);
+                shown = text.to_string();
+                made.theirs = Some((text, why));
+            }
+            made.steps = steps(&old, &shown);
+            if let Some(draft) = draft {
+                made.rows = still_there(&draft.text, &made.rows);
+                made.draft = Some(steps(&shown, &draft.text));
+            }
+            made
         };
         if base.1.tally().clips <= MANY {
             self.writes = None;
@@ -392,9 +406,14 @@ impl Text {
     ) {
         let Some(field) = &self.field else { return };
         let first = self.rows.is_empty();
+        let drafted = made.draft.is_some();
         let (read, many) = field.editor.update(cx, |e, cx| {
             e.follow(made.steps.changes, cx);
-            (e.buffer.version(), e.buffer.line_count())
+            let read = e.buffer.version();
+            if let Some(draft) = made.draft {
+                e.follow(draft.changes, cx);
+            }
+            (read, e.buffer.line_count())
         });
         (self.read, self.many, self.base) = (read, many, Some(base));
         (self.hint, self.own, self.reads) = (made.hint, false, None);
@@ -402,6 +421,9 @@ impl Text {
         self.theirs = theirs.map(|text| Theirs { text, version: read });
         self.wrong = wrong;
         self.know(made.rows);
+        if drafted {
+            self.read_after(Duration::ZERO, cx);
+        }
         if first {
             self.see(cx);
         }
@@ -436,9 +458,13 @@ impl Text {
     /// What is wrong is thrown away: the text says again what the video is,
     /// and so does its file.
     fn forget(&mut self, cx: &mut Context<Self>) {
-        if self.theirs.is_some() {
-            self.cut.update(cx, |cut, cx| cut.write_again(cx));
-        }
+        let theirs = self.theirs.is_some();
+        self.cut.update(cx, |cut, cx| {
+            cut.keep_draft(None, cx);
+            if theirs {
+                cut.write_again(cx);
+            }
+        });
         self.write(None, cx);
     }
 
@@ -497,7 +523,10 @@ impl Text {
         let buffer = &self.field.as_ref()?.editor.read(cx).buffer;
         let (version, rope) = (buffer.version(), buffer.rope().clone());
         let into = self.cut.read(cx).looks_into();
-        Some(move || Taken { version, read: file::read_written(&rope.to_string(), &*into) })
+        Some(move || {
+            let text = rope.to_string();
+            Taken { version, read: file::read_written(&text, &*into), text }
+        })
     }
 
     /// The text was read: the video becomes what it says, or it is wrong.
@@ -505,6 +534,7 @@ impl Text {
         self.read = taken.version;
         self.stale = true;
         let saves = std::mem::take(&mut self.saves);
+        let from = self.base.as_ref().map(|(step, _)| *step);
         match taken.read {
             Err(wrong) => (self.wrong, self.hint) = (Some(wrong), None),
             Ok((read, rows)) => {
@@ -538,6 +568,12 @@ impl Text {
                 }
             }
         }
+        // What is not right yet is there again after a restart.
+        let draft = from.filter(|_| self.is_typed(cx)).map(|from| {
+            let text = taken.text.into();
+            Draft { from, text }
+        });
+        self.cut.update(cx, |cut, cx| cut.keep_draft(draft, cx));
         cx.notify();
     }
 
@@ -649,6 +685,7 @@ impl Text {
 /// What came out of a text.
 struct Taken {
     version: u64,
+    text: String,
     read: Result<(Read, Vec<Row>), Wrong>,
 }
 
@@ -657,8 +694,8 @@ fn new_field(window: &mut Window, cx: &mut Context<Text>) -> Field {
         let mut e = CodeEditor::new("", Lang::Json, cx);
         e.set_calm();
         e.set_font_size(LETTERS, cx);
-        // One clip, one line.
-        e.set_wrap(false, cx);
+        // One clip, one line, on as many rows as it takes: nobody has to
+        // scroll sideways to read it.
         e.buffer.insert_spaces = true;
         e.buffer.tab_size = 2;
         e

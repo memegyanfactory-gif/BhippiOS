@@ -1,14 +1,18 @@
 //! What was done to the video, as a small tree (`docs/video-plan.md` §14.5):
 //! the newest on top, each step in the colour of who did it. A click shows
 //! the video as it was then. Nothing is lost by it: what came after stays.
+//! One step can be taken back alone, and all that one agent did at once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use bhippi_ui::chat_view::message_actions::{exact_time, relative_time};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{Ellipsis as _, popover, tooltip};
-use bhippi_ui::theme::{SPACE_MD, SPACE_SM, TEXT_META, TEXT_UI, Theme, active_theme, mix};
+use bhippi_ui::theme::{
+    SPACE_MD, SPACE_SM, TEXT_META, TEXT_UI, Theme, active_theme, mix, with_alpha,
+};
 use bhippi_video::history::StepId;
 use bhippi_video::{History, Who};
 use gpui::{
@@ -16,6 +20,7 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Window, canvas, div, point, prelude::*, px, size,
 };
 
+use super::mates::along::{face, letters};
 use super::{Desk, Open};
 use crate::cut::{Cut, CutEvent, now};
 use crate::parts::{Side, bar, beside, dim, lifted, tip, tool};
@@ -31,6 +36,10 @@ const FIRST: f32 = 13.;
 const LANE: f32 = 11.;
 /// More lines beside each other than that lie over each other.
 const LANES: usize = 6;
+/// So many agents have a mark at the top.
+const MARKS: usize = 5;
+/// How much of a step is seen while somebody else's stand out.
+const FAINT: f32 = 0.32;
 
 pub(super) enum PastEvent {
     Say(SharedString),
@@ -135,6 +144,12 @@ pub(super) struct Past {
     cut: Entity<Cut>,
     scroll: ScrollHandle,
     knots: Rc<[Knot]>,
+    /// What can still be taken back.
+    counts: HashSet<StepId>,
+    /// The agents who did some of it, and how many steps each.
+    others: Vec<(Who, usize)>,
+    /// Whose steps stand out.
+    only: Option<Arc<str>>,
     /// The step that is shown has to be in view.
     reveal: bool,
     _watch: Subscription,
@@ -150,8 +165,16 @@ impl Past {
                 cx.notify();
             }
         });
-        let scroll = ScrollHandle::new();
-        let mut this = Self { cut, scroll, knots: Rc::new([]), reveal: true, _watch: watch };
+        let mut this = Self {
+            cut,
+            scroll: ScrollHandle::new(),
+            knots: Rc::new([]),
+            counts: HashSet::new(),
+            others: Vec::new(),
+            only: None,
+            reveal: true,
+            _watch: watch,
+        };
         this.lay(cx);
         this
     }
@@ -160,6 +183,22 @@ impl Past {
         let Some(history) = self.cut.read(cx).history() else { return };
         let steps: Vec<_> = history.steps().map(|s| (s.id, s.after)).collect();
         self.knots = knots(&steps, history.head()).into();
+        self.counts.clear();
+        self.others.clear();
+        for step in history.that_count() {
+            self.counts.insert(step.id);
+            match self.others.iter_mut().find(|(who, _)| who.key == step.who.key) {
+                Some((_, steps)) => *steps += 1,
+                None if who::is_agent(&step.who) => self.others.push((step.who.clone(), 1)),
+                None => {}
+            }
+        }
+        self.only.take_if(|key| !self.others.iter().any(|(who, _)| who.key == *key));
+    }
+
+    /// Whether it steps back while somebody's steps stand out.
+    fn is_faint(&self, id: StepId, who: &Who) -> bool {
+        self.only.as_ref().is_some_and(|key| who.key != *key || !self.counts.contains(&id))
     }
 
     fn row_now(&self) -> usize {
@@ -189,7 +228,74 @@ impl Past {
         cx.notify();
     }
 
+    /// Takes back these steps and nothing else. That is a step of its own, so
+    /// it can be taken back as well.
+    fn take_back(&mut self, steps: &[StepId], cx: &mut Context<Self>) {
+        let done = self.cut.update(cx, |c, cx| c.undo_steps(steps, &Who::you(), cx));
+        let said = match done {
+            Ok(Some(moved)) => format!("Undone: {}", moved.label),
+            Ok(None) => "Nothing of it is left".into(),
+            Err(why) => why.message,
+        };
+        self.reveal = true;
+        cx.emit(PastEvent::Say(said.into()));
+        cx.notify();
+    }
+
+    /// All that this one did and that still counts.
+    fn take_back_all(&mut self, key: &str, cx: &mut Context<Self>) {
+        let history = self.cut.read(cx).history();
+        let steps: Vec<StepId> =
+            history.map(|h| h.steps_of(key).map(|s| s.id).collect()).unwrap_or_default();
+        self.take_back(&steps, cx);
+    }
+
     // ------------------------------------------------------------- drawing
+
+    /// The agents, to see what each of them did, and how many steps there
+    /// are.
+    fn by_whom(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let all: Vec<Who> = self.others.iter().map(|(who, _)| who.clone()).collect();
+        let marks = self.others.iter().take(MARKS).enumerate().map(|(i, (who, steps))| {
+            let on = self.only.as_ref() == Some(&who.key);
+            let (ink, hover) = (who::colour(who, theme), mix(theme.popover, theme.text, 0.22));
+            let key = who.key.clone();
+            div()
+                .id(("video-history-by", i))
+                .size(px(24.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_2()
+                .border_color(if on { ink } else { with_alpha(ink, 0.) })
+                .when(!on, |d| d.hover(move |s| s.border_color(hover)))
+                .cursor_pointer()
+                .child(face(who, letters(who, &all), 18., theme))
+                .tooltip(tooltip(format!("What {} did: {}", who.name, count(*steps))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.only = (!on).then(|| key.clone());
+                    cx.notify();
+                }))
+        });
+        let marks: Vec<_> = marks.collect();
+        let only = self.only.as_ref().and_then(|k| self.others.iter().find(|(w, _)| w.key == *k));
+        let steps = only.map_or(self.knots.len().saturating_sub(1), |(_, steps)| *steps);
+        let back = only.map(|(who, _)| {
+            let key = who.key.clone();
+            tool("video-history-take-back", Icon::Undo, false, theme)
+                .tooltip(tooltip(format!("Take back all that {} did", who.name)))
+                .on_click(cx.listener(move |this, _, _, cx| this.take_back_all(&key, cx)))
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .child(div().flex().items_center().children(marks))
+            .child(div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(count(steps)))
+            .children(back)
+    }
 
     fn row(
         &self,
@@ -214,6 +320,26 @@ impl Past {
                 .child(icon(Icon::Comp).flex_none().size(px(11.)).text_color(theme.text_faint))
                 .child(div().min_w_0().ellipsis().child(name))
         });
+        let group = SharedString::from(format!("video-step-{id}"));
+        let back = self.counts.contains(&id).then(|| {
+            let button = tool(format!("video-step-back-{id}"), Icon::Undo, false, theme)
+                .tooltip(tooltip("Take back only this step"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.take_back(&[id], cx);
+                }));
+            div()
+                .absolute()
+                .right(px(4.))
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .invisible()
+                .group_hover(group.clone(), |s| s.visible())
+                .child(button)
+        });
+        let hides = back.is_some();
         let offset = words::local();
         let exact = exact_time(said.time, offset);
         let last: SharedString = if who::is_agent(&said.who) {
@@ -223,6 +349,7 @@ impl Past {
         };
         div()
             .id(("video-step", u64::from(id)))
+            .group(group.clone())
             .absolute()
             .top(px(said.row as f32 * ROW))
             .left_0()
@@ -238,6 +365,7 @@ impl Past {
             .text_size(px(12.5))
             .when(is == Is::Now, |d| d.bg(held))
             .when(is != Is::Now, |d| d.hover(move |s| s.bg(hover)))
+            .when(self.is_faint(id, &said.who), |d| d.opacity(FAINT))
             .child(
                 div()
                     .flex_1()
@@ -254,8 +382,10 @@ impl Past {
                     .text_size(px(11.5))
                     .text_color(theme.text_faint)
                     .when(faint, |d| d.opacity(0.7))
+                    .when(hides, |d| d.group_hover(group, |s| s.invisible()))
                     .child(last),
             )
+            .children(back)
             .tooltip(tooltip(format!("{}, {exact}", said.who.name)))
             .on_click(cx.listener(move |this, _, _, cx| this.go(id, cx)))
     }
@@ -362,6 +492,11 @@ impl Desk {
     }
 }
 
+/// `1 step`, `12 steps`.
+fn count(steps: usize) -> String {
+    if steps == 1 { "1 step".into() } else { format!("{steps} steps") }
+}
+
 /// How long ago, in as few letters as possible.
 fn since(then: i64, now: i64, offset: i64) -> String {
     let minutes = (now - then).max(0) / 60_000;
@@ -376,21 +511,21 @@ fn since(then: i64, now: i64, offset: i64) -> String {
 impl Render for Past {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
-        let count = self.knots.len();
+        let rows = self.knots.len();
         let most = (f32::from(window.viewport_size().height) - 110.).clamp(120., MOST);
-        let high = (count as f32 * ROW).min(most - HEAD);
+        let high = (rows as f32 * ROW).min(most - HEAD);
         if std::mem::take(&mut self.reveal) {
             let at = self.row_now() as f32 * ROW;
             let top = -f32::from(self.scroll.offset().y);
             // Not moved as long as it is in view.
             if at < top || at + ROW > top + high {
-                let to = (at - (high - ROW) / 2.).clamp(0., (count as f32 * ROW - high).max(0.));
+                let to = (at - (high - ROW) / 2.).clamp(0., (rows as f32 * ROW - high).max(0.));
                 self.scroll.set_offset(point(px(0.), px(-to)));
             }
         }
         let top = -f32::from(self.scroll.offset().y);
-        let first = ((top / ROW) as usize).min(count);
-        let seen = first..(((top + high) / ROW).ceil() as usize + 1).min(count);
+        let first = ((top / ROW) as usize).min(rows);
+        let seen = first..(((top + high) / ROW).ceil() as usize + 1).min(rows);
         let lanes = self.knots.iter().map(|k| k.lane).max().unwrap_or(0);
         let left = 26. + lanes as f32 * LANE;
 
@@ -399,11 +534,14 @@ impl Render for Past {
             .map(|h| seen.filter_map(|i| said(i, self.knots[i].id, h)).collect())
             .unwrap_or_default();
         // A dot at the edge of the list belongs to a row that is half seen.
-        let inks = told.iter().map(|s| (s.row, who::colour(&s.who, &theme))).collect();
-        let rows: Vec<_> =
+        let ink = |s: &Said| {
+            let ink = who::colour(&s.who, &theme);
+            let faint = self.is_faint(self.knots[s.row].id, &s.who);
+            (s.row, if faint { mix(theme.popover, ink, FAINT) } else { ink })
+        };
+        let inks = told.iter().map(ink).collect();
+        let told: Vec<_> =
             told.into_iter().map(|s| self.row(s, left, &theme, cx).into_any_element()).collect();
-        let steps = count.saturating_sub(1);
-        let steps = if steps == 1 { "1 step".into() } else { format!("{steps} steps") };
         div()
             .w(px(WIDE))
             .flex()
@@ -423,9 +561,7 @@ impl Render for Past {
                             .text_color(theme.text)
                             .child("History"),
                     )
-                    .child(
-                        div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(steps),
-                    ),
+                    .child(self.by_whom(&theme, cx)),
             )
             .child(
                 div()
@@ -442,8 +578,8 @@ impl Render for Past {
                                 div()
                                     .relative()
                                     .w_full()
-                                    .h(px(count as f32 * ROW))
-                                    .children(rows)
+                                    .h(px(rows as f32 * ROW))
+                                    .children(told)
                                     .child(self.graph(inks, &theme).absolute().inset_0()),
                             ),
                     )

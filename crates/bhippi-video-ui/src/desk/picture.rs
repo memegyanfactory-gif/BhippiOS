@@ -144,9 +144,6 @@ impl Desk {
         let tag = (self.plays() && speed != 1.0).then(|| {
             let sign = if speed < 0.0 { "\u{2212}" } else { "" };
             div()
-                .absolute()
-                .right(px(10.))
-                .bottom(px(10.))
                 .h(px(24.))
                 .px(px(9.))
                 .flex()
@@ -156,6 +153,17 @@ impl Desk {
                 .text_size(px(11.5))
                 .text_color(rgb(0xdddddd))
                 .child(format!("{sign}{}\u{d7}", speed.abs()))
+        });
+        let follows = self.follow_tag(theme, cx);
+        let tags = (tag.is_some() || follows.is_some()).then(|| {
+            div()
+                .absolute()
+                .right(px(10.))
+                .bottom(px(10.))
+                .flex()
+                .gap(px(6.))
+                .children(tag)
+                .children(follows)
         });
         let trouble = self.player.trouble.clone().map(|t| {
             let text = format!("{} {}", t.message, t.fix).trim().to_string();
@@ -183,7 +191,7 @@ impl Desk {
             .children(frame)
             .children(touch.into_iter().flatten())
             .children(notes.into_iter().flatten())
-            .children(tag)
+            .children(tags)
             .children(trouble)
             .children(hole)
             .children(self.pill(theme))

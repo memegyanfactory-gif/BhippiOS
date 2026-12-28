@@ -35,6 +35,7 @@ impl Desk {
         let at = if at > BLACK { at } else { LATER.min(end - 1).max(0) };
         let cut = self.cut.clone();
         let sheet = cx.new(|cx| Sheet::new(cut, at, range, in_comp, cx));
+        sheet.update(cx, |sheet, cx| sheet.set_corners(self.corners, cx));
         let watch = cx.subscribe(&sheet, |this, _, e: &SheetEvent, cx| {
             this.export = None;
             this.keys = true;

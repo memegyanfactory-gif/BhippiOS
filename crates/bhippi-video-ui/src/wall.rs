@@ -20,25 +20,25 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bhippi_film::copy::Cache;
+use bhippi_film::copy::{Cache, Entry};
 use bhippi_film::reader::Facts;
 use bhippi_film::work::{self, Job, State};
 use bhippi_ui::text_input::{TextInput, TextInputEvent};
-use bhippi_video::is_video_file;
 use bhippi_video::store::stem;
+use bhippi_video::{Who, is_video_file};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Pixels, RenderImage,
     ScrollHandle, SharedString, Task, Window, point, prelude::*, px,
 };
 
-use crate::{copies, strip};
+use crate::{agents, copies, strip};
 use find::{Found, Index, Known};
 use made::Made;
 use rows::Row;
 
+pub use bhippi_film::found::{EXPORTS, FILMS, is_film};
 pub(crate) use draw::HEAD;
 pub(crate) use find::is_shown;
-pub use find::{FILMS, is_film};
 
 /// The most room for one picture, in pixels.
 pub(crate) const ROOM: [u32; 2] = [480, 480];
@@ -55,8 +55,6 @@ const RESTS: Duration = Duration::from_millis(1_500);
 /// What a video looks like before anything is known of it.
 const USUAL: f32 = 16. / 9.;
 
-/// The folder for finished videos, beside those they were made from.
-pub const EXPORTS: &str = "exports";
 /// Under videos that can be edited, films stand in rows so much lower.
 const LOWER: f32 = 0.7;
 
@@ -180,6 +178,8 @@ pub struct Wall {
     search: Entity<TextInput>,
     order: Order,
     ordering: bool,
+    /// The bytes that previews take. None: not counted yet.
+    takes: Option<u64>,
 
     cards: Vec<Card>,
     index: Index,
@@ -250,6 +250,8 @@ impl Wall {
         })
         .detach();
         cx.on_release(Self::let_pictures_go).detach();
+        // Somebody works on one of them, or does not any more.
+        agents::watch_here(cx, |_, cx| cx.notify()).detach();
         let mut this = Self {
             root,
             copies,
@@ -258,6 +260,7 @@ impl Wall {
             search,
             order: Order::Newest,
             ordering: false,
+            takes: None,
             cards: Vec::new(),
             index: Index::new(),
             found: false,
@@ -1000,7 +1003,7 @@ fn name(found: &Found, known: Option<&Known>) -> SharedString {
 pub(crate) fn fetch(found: &Found, known: Option<&Known>, copies: &Path) -> Option<Got> {
     let cache = Cache::new(copies, u64::MAX);
     if let Some(known) = known {
-        let look = cache.kept(&known.key).and_then(|e| e.look());
+        let look = cache.kept(&known.key).inspect(Entry::used).and_then(|e| e.look());
         let image = look.and_then(|l| strip::picture(&l, known.poster, ROOM));
         if let Some(image) = image {
             return Some(Got::Picture(image, None));

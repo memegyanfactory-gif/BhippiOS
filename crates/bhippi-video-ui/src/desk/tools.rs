@@ -189,7 +189,7 @@ impl Desk {
     /// The video as a timeline, or as text.
     fn ways(&self, wide: f32, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let text = self.text.read(cx);
-        let (open, wrong) = (text.is_open(), text.is_wrong());
+        let (open, wrong) = (text.is_open(), text.is_wrong(cx));
         let way = |id: &'static str, glyph, on: bool, what: &str, to: bool| {
             tool(id, glyph, on, theme)
                 .tooltip(tooltip(tip(what, "T")))

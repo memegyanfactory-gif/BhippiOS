@@ -7,19 +7,20 @@
 //! `-- desk <file> [<copies>]` shows such a video with everything around it.
 //!
 //! `BHIPPI_SMOKE_SIZE` is the window's size (`900x700`), `BHIPPI_SMOKE_THEME`
-//! is `light` or `dark`. `BHIPPI_SMOKE_DO` holds steps for scripted hands
+//! is `light` or `dark`, `BHIPPI_SMOKE_STILL=1` is Windows with its animations
+//! switched off. `BHIPPI_SMOKE_DO` holds steps for scripted hands
 //! (`bhippi_hands`); with them the window closes when they are done, and ends
 //! with 1 when one could not be. `wait others` is when somebody else changes
-//! the video: the next step of the file `BHIPPI_SMOKE_OTHERS`, which is
-//! written like one that makes a video.
+//! the video (`agents::play`). A text file with commands is written in the
+//! same way; `go 3` in it shows the video as it was after step 3.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use bhippi_hands::Room;
 use bhippi_ui::icons::Assets;
 use bhippi_ui::theme::{FONT_UI, Theme, active_theme, set_theme_override};
-use bhippi_video::{Rate, Video, Who};
+use bhippi_video::{Rate, Video};
+use bhippi_video_ui::agents::play::{self, Others};
 use bhippi_video_ui::cut::{Cut, Hands};
 use bhippi_video_ui::line::{Line, LineEvent, timeline};
 use bhippi_video_ui::{
@@ -30,6 +31,9 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
 };
 
+/// The chat that leads the others.
+const LEAD: &str = "1";
+
 struct Workshop {
     copies: PathBuf,
     wall: Option<Entity<Wall>>,
@@ -37,17 +41,24 @@ struct Workshop {
     line: Option<Entity<Line>>,
     desk: Option<Entity<Desk>>,
     studio: Option<Entity<Studio>>,
-    /// What others will do.
-    others: VecDeque<(Who, String)>,
+    others: Others,
+    /// Where the videos lie that they name.
+    folder: PathBuf,
 }
 
 impl Workshop {
     fn new(screen: &str, path: PathBuf, copies: PathBuf, cx: &mut Context<Self>) -> Self {
-        let others = std::env::var("BHIPPI_SMOKE_OTHERS").unwrap_or_default();
-        let others = std::fs::read_to_string(others).unwrap_or_default();
-        let others = blocks(&others).into();
-        let mut this =
-            Self { copies, wall: None, film: None, line: None, desk: None, studio: None, others };
+        let inside = if path.is_dir() { path.join("videos") } else { PathBuf::new() };
+        let mut this = Self {
+            copies,
+            wall: None,
+            film: None,
+            line: None,
+            desk: None,
+            studio: None,
+            others: Others::told(LEAD),
+            folder: inside,
+        };
         if screen == "studio" {
             let studio = cx.new(|cx| Studio::new(path, this.copies.clone(), cx));
             cx.subscribe(&studio, |_, studio, event: &StudioEvent, cx| {
@@ -189,7 +200,7 @@ fn cut_from(path: &Path, copies: &Path, cx: &mut App) -> Entity<Cut> {
                 println!("{} {why}", path.display());
             }
             let _ = this.update(cx, |cut, cx| {
-                for (who, text) in blocks(&text) {
+                for (who, text) in play::steps(&text, LEAD) {
                     let done = match text.strip_prefix("go ").and_then(|n| n.trim().parse().ok()) {
                         Some(step) => cut.go(step, &who, cx).map(|_| ()),
                         None => cut.run(&who, &Hands::default(), &text, None, cx).map(|_| ()),
@@ -203,27 +214,6 @@ fn cut_from(path: &Path, copies: &Path, cx: &mut App) -> Entity<Cut> {
         .detach();
     });
     cut
-}
-
-/// Each of them is one step. A line `@venus` begins one that Venus does, `@`
-/// one that is done by hand. `go 3` shows the video as it was after step 3.
-fn blocks(text: &str) -> Vec<(Who, String)> {
-    let mut all = vec![(Who::you(), String::new())];
-    for line in text.lines() {
-        let Some(name) = line.strip_prefix('@') else {
-            let (_, last) = all.last_mut().expect("there is one");
-            last.push_str(line);
-            last.push('\n');
-            continue;
-        };
-        let who = match name.trim() {
-            "" => Who::you(),
-            name => Who::new(&format!("chat-1/{}", name.to_lowercase()), name),
-        };
-        all.push((who, String::new()));
-    }
-    all.retain(|(_, text)| !text.trim().is_empty());
-    all
 }
 
 struct Shown(WindowHandle<Workshop>);
@@ -250,13 +240,8 @@ impl Shown {
     /// Somebody else does the next of their steps.
     fn others(&self, cx: &mut AsyncApp) -> Option<bool> {
         let next = |w: &mut Workshop, _: &mut Window, cx: &mut Context<Workshop>| {
-            let (who, text) = w.others.pop_front()?;
-            let cut = w.shown_desk(cx)?.read(cx).cut().clone();
-            let done = cut.update(cx, |cut, cx| cut.run(&who, &Hands::default(), &text, None, cx));
-            if let Err(why) = &done {
-                println!("{} {}", why.location, why.message);
-            }
-            Some(done.is_ok())
+            let shown = w.shown_desk(cx).map(|desk| desk.read(cx).cut().clone());
+            w.others.next(shown, &w.folder, &w.copies, cx)
         };
         self.0.update(cx, next).ok()?
     }
@@ -302,6 +287,9 @@ fn main() {
     if let Some(code) = bhippi_video_ui::run_if_asked() {
         std::process::exit(code);
     }
+    // Whoever sits at this PC hears nothing of a trial.
+    // SAFETY: nothing else runs yet; no other thread reads the environment.
+    unsafe { bhippi_protocol::hush(true) };
     let mut args = std::env::args_os().skip(1);
     let (screen, path) = (args.next(), args.next().map(PathBuf::from));
     let screen = screen.as_deref().and_then(|s| s.to_str());
@@ -323,12 +311,16 @@ fn main() {
     });
     let (w, h) = wide.unwrap_or((1_040., 700.));
     let light = var("BHIPPI_SMOKE_THEME").is_some_and(|t| t == "light");
+    let still = var("BHIPPI_SMOKE_STILL").is_some_and(|t| t == "1");
     let steps = var("BHIPPI_SMOKE_DO");
 
     Application::new().with_assets(Assets).run(move |cx: &mut App| {
         bhippi_ui::init(cx);
         bhippi_editor::keys::init(cx);
         set_theme_override(Some(if light { Theme::light() } else { Theme::dark() }), cx);
+        if still {
+            bhippi_ui::status::set_motion(false, cx);
+        }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -351,6 +343,7 @@ fn main() {
             cx.on_window_closed(|cx| cx.quit()).detach();
             return;
         };
+        bhippi_hands::behind(window.into(), cx);
         cx.spawn(async move |cx| {
             let done = bhippi_hands::run(&steps, window.into(), &Shown(window), cx).await;
             println!("DONE {done}");

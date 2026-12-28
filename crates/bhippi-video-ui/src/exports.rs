@@ -9,8 +9,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
+pub use bhippi_film::export::Wish;
 use bhippi_film::export::{
-    Export, Exports, File, Format, Offer, Order, Quality, State, Subtitles, name, offered, tidy,
+    Export, Exports, File, Format, Offer, Order, State, name, offered, tidy,
 };
 use bhippi_film::host::Program;
 use bhippi_video::Video;
@@ -149,46 +150,6 @@ pub async fn find_out() -> Vec<Offer> {
 
 // ------------------------------------------------------ what is wanted
 
-/// How the files of an export shall be.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Wish {
-    pub quality: Quality,
-    pub format: Format,
-    /// None: as many pictures a second as the video has.
-    pub rate: Option<[u32; 2]>,
-    pub subtitles: Subtitles,
-    /// In LUFS. None: as the video says.
-    pub loudness: Option<f64>,
-    /// Only from this picture up to that one.
-    #[serde(skip)]
-    pub part: Option<[i64; 2]>,
-}
-
-impl Default for Wish {
-    fn default() -> Self {
-        Self {
-            quality: Quality::Good,
-            format: Format::H264,
-            rate: None,
-            subtitles: Subtitles::Picture,
-            loudness: None,
-            part: None,
-        }
-    }
-}
-
-impl Wish {
-    /// One file, in this size.
-    pub fn file(&self, video: &Video, size: [u32; 2], to: PathBuf) -> File {
-        let mut file = File::new(to, size, self.format);
-        (file.quality, file.rate) = (self.quality, self.rate);
-        (file.subtitles, file.part) = (self.subtitles, self.part);
-        file.loudness = self.loudness.or(video.loudness);
-        file
-    }
-}
-
 fn with_kept<T>(f: impl FnOnce(&mut Kept, &Path) -> T) -> T {
     let note = locked(&shared().notes).join(KEPT);
     let mut kept = locked(&shared().kept);
@@ -250,9 +211,15 @@ pub fn folder(cut: &Cut) -> PathBuf {
     cut.base().join(EXPORTS)
 }
 
-/// Exports a video as it is now, once in each of these sizes. Gives its
-/// number.
+/// Exports a video as it is now, once in each of these sizes, and offers the
+/// same the next time. Gives its number.
 pub fn start(cut: &Cut, sizes: &[[u32; 2]], wish: &Wish) -> u64 {
+    keep(|kept| kept.wish = wish.clone());
+    begin(cut, sizes, wish)
+}
+
+/// The same for an agent: what the user has chosen the last time stays.
+pub(crate) fn begin(cut: &Cut, sizes: &[[u32; 2]], wish: &Wish) -> u64 {
     let video = cut.video();
     let folder = folder(cut);
     let several = sizes.len() > 1;
@@ -266,7 +233,6 @@ pub fn start(cut: &Cut, sizes: &[[u32; 2]], wish: &Wish) -> u64 {
     // What was left when the app was closed in the middle of an export goes.
     std::thread::spawn(move || tidy(&folder));
     copies::prepare(cut.copies());
-    keep(|kept| kept.wish = wish.clone());
     clear();
     let id = shared().exports.start(Order::new(video, cut.base(), cut.copies(), files));
     let mut runs = locked(&shared().runs);
@@ -298,20 +264,49 @@ pub fn get(id: u64) -> Option<Export> {
 #[derive(Debug, Clone)]
 pub struct Job {
     pub one: Export,
-    /// What the video is called.
+    /// The video, and what it is called.
+    pub video: PathBuf,
     pub name: String,
     /// How long it took, as soon as it is over.
     pub took: Option<Duration>,
 }
 
+impl Job {
+    /// How far it is, in a word. None: it is over.
+    pub fn how(&self) -> Option<String> {
+        Some(match &self.one.state {
+            State::Waiting => "Waiting".into(),
+            State::Working(now) => format!("{:.0}%", now.part * 100.0),
+            State::Paused(_) => "Paused".into(),
+            State::Done | State::Failed(_) | State::Stopped => return None,
+        })
+    }
+}
+
 /// Those of the videos in this folder that somebody may want to see, the
 /// first one first.
 pub fn jobs(folder: &Path) -> Vec<Job> {
+    those(|run| !run.away && run.video.starts_with(folder))
+}
+
+/// Those that are being made, or wait, in this folder.
+pub fn running(folder: &Path) -> Vec<Job> {
+    let mut all = those(|run| run.video.starts_with(folder));
+    all.retain(|job| job.how().is_some());
+    all
+}
+
+/// All of one video, the first one first.
+pub fn of(video: &Path) -> Vec<Job> {
+    those(|run| run.video == video)
+}
+
+fn those(which: impl Fn(&Run) -> bool) -> Vec<Job> {
     let all = shared().exports.all();
     let runs = locked(&shared().runs);
     let job = |one: Export| {
-        let run = runs.get(&one.id).filter(|r| !r.away && r.video.starts_with(folder))?;
-        Some(Job { one, name: run.name.clone(), took: run.took })
+        let run = runs.get(&one.id).filter(|r| which(r))?;
+        Some(Job { one, video: run.video.clone(), name: run.name.clone(), took: run.took })
     };
     all.into_iter().filter_map(job).collect()
 }
@@ -394,6 +389,7 @@ pub fn takes(long: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
+    use bhippi_film::export::Quality;
     use bhippi_video::Rate;
 
     use super::*;

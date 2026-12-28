@@ -15,9 +15,9 @@ use bhippi_ui::{icons, layer};
 use bhippi_video::json::quote;
 use bhippi_video::{Clip, Comp, Id, Place, Prop, Rate, Video};
 use gpui::{
-    AnyElement, Context, Entity, Focusable as _, IntoElement, MouseButton, MouseDownEvent, Pixels,
-    Point, Rgba, ScrollHandle, SharedString, Subscription, Window, anchored, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, Entity, Focusable as _, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, Point, Rgba, ScrollHandle, SharedString, Subscription, Window,
+    anchored, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
 use super::{Desk, Open};
@@ -510,6 +510,25 @@ impl Desk {
         Some(row.into_any_element())
     }
 
+    /// Where the tab of a comp is in the window, or of the main video, as far
+    /// as it can be seen. None: there are no tabs, or none for this.
+    pub(super) fn tab_at(&self, comp: Option<&Id>, cx: &App) -> Option<Bounds<Pixels>> {
+        if self.tabs.all.is_empty() {
+            return None;
+        }
+        let Some(comp) = comp else {
+            return Some(self.mates.main_tab.get()).filter(|b| b.size.width > px(0.));
+        };
+        let video = self.cut.read(cx).video().clone();
+        let shown = self.tabs.all.iter().filter(|t| video.comp(&t.id).is_some());
+        let i = shown.map(|t| &t.id).position(|id| id == comp)?;
+        let (tab, all) = (self.tabs.scroll.bounds_for_item(i)?, self.tabs.scroll.bounds());
+        let mut seen = tab;
+        // One that is scrolled away is at the edge.
+        seen.origin.x = tab.left().clamp(all.left(), (all.right() - px(30.)).max(all.left()));
+        Some(seen)
+    }
+
     /// The tab that was opened last comes into view.
     fn show_open_tab(&mut self) {
         let Some(id) = &self.tabs.reveal else { return };
@@ -545,11 +564,15 @@ impl Desk {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let place = self.mates.main_tab.clone();
         tab_ground("video-tab-main", on, theme)
+            .relative()
             .flex_none()
             .max_w(px(170.))
             .child(icon(Icon::Film).size(px(ICON_SM)).text_color(theme.text_muted))
             .when(on || !narrow, |d| d.child(div().min_w_0().ellipsis().child(name)))
+            .children(self.tab_dots(None, on, theme))
+            .child(canvas(move |b, _, _| place.set(b), |_, (), _, _| {}).absolute().inset_0())
             .tooltip(tooltip("The main video"))
             .on_mouse_down(
                 MouseButton::Right,
@@ -626,6 +649,7 @@ impl Desk {
                             .child(div().min_w_0().ellipsis().child(first))
                             .children(last.map(|l| div().flex_none().child(l))),
                     )
+                    .children(self.tab_dots(Some(&id), on, theme))
                     .tooltip(tooltip(comp.name.to_string()))
             }
         };
