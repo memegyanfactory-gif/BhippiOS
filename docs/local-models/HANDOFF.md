@@ -27,7 +27,11 @@ Next, in this order:
 3. `BHIPPI_SMOKE_MODEL=mistral5nano python live.py talks/plan.json`, then `picture`, `browser-subchat`,
    `phone-film`. Mistral has not answered in the app yet, only in `bench.py`. Look at the pictures.
 4. Read every failed or wasted tool call of both models and fix the causes (owner: before the big test).
-5. The racing game comparison and its report (step 6 of the list below).
+5. A small game by each model, only as a test that both can (owner, 2026-12-28: "don't make a big game, make a
+   smaller game"). The real comparison (step 6 of the list below) waits until everything is fixed, committed, pushed
+   and installed here **and the owner says to run it**: it is for a YouTube video, so it must be fair (same prompt,
+   same follow-ups, same settings, quiet PC, each model in a folder of its own) and the screen is recorded
+   (`scripts/record-window.ps1` records a window), without sound playing.
 6. The rest of the list below.
 
 The owner paused the video chat so that this work has the PC to itself: tell them when the heavy testing is

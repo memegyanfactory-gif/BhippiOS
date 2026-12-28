@@ -5,11 +5,12 @@
 //! open leave this PC. A download goes on where it stopped and is checked
 //! against the checksum Hugging Face gives, so a model that is here works.
 
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek as _, Write};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -140,6 +141,9 @@ fn agent() -> &'static ureq::Agent {
         ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
+            // For each piece, not for the whole: a download may take hours,
+            // but one that hears nothing any more has to ask again.
+            .timeout_per_read(Some(Duration::from_secs(30)))
             .user_agent("Bhippi")
             .https_only(true)
             .http_status_as_error(false)
@@ -153,7 +157,30 @@ fn offline() -> bool {
     std::env::var_os("BHIPPI_OFFLINE").is_some_and(|v| v != "0")
 }
 
-const NO_NET: &str = "No connection to Hugging Face. Check the internet and try again.";
+/// Models come from Hugging Face, their engine from GitHub.
+fn from_hub(url: &str) -> bool {
+    url.starts_with(HUB)
+}
+
+fn no_net(url: &str) -> String {
+    let place = if from_hub(url) { "Hugging Face" } else { "GitHub" };
+    format!("No connection to {place}. Check the internet and try again.")
+}
+
+/// Why a server did not give what was asked, in plain words.
+fn refusal(url: &str, status: u16) -> String {
+    match (status, from_hub(url)) {
+        // GitHub says 403 when too much was asked from one address.
+        (403 | 429, false) => {
+            "GitHub allows no more requests for now. Try again in an hour.".into()
+        }
+        (401 | 403, true) => "Its owner wants people to sign in on Hugging Face first.".into(),
+        (404, true) => "It is not on Hugging Face any more.".into(),
+        (404, false) => "It is not on GitHub any more.".into(),
+        (429, true) => "Too many requests. Wait a minute and try again.".into(),
+        _ => format!("The server answered with an error ({status}). Try again later."),
+    }
+}
 
 /// A page as text, `most` bytes at the longest.
 fn text(url: &str, most: u64) -> Result<String, String> {
@@ -162,20 +189,15 @@ fn text(url: &str, most: u64) -> Result<String, String> {
     }
     let mut answer = agent().get(url).call().map_err(|e| {
         crate::diagnostics::log(&format!("open models: {e}"));
-        NO_NET.to_string()
+        no_net(url)
     })?;
-    match answer.status().as_u16() {
-        200 => {}
-        401 | 403 => return Err("Its owner wants people to sign in on Hugging Face first.".into()),
-        404 => return Err("It is not on Hugging Face any more.".into()),
-        429 => return Err("Too many requests. Wait a minute and try again.".into()),
-        code => {
-            return Err(format!("The server answered with an error ({code}). Try again later."));
-        }
+    let status = answer.status().as_u16();
+    if status != 200 {
+        return Err(refusal(url, status));
     }
     let mut body = Vec::new();
     let read = answer.body_mut().as_reader().take(most).read_to_end(&mut body);
-    read.map_err(|_| NO_NET.to_string())?;
+    read.map_err(|_| no_net(url))?;
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
@@ -406,8 +428,9 @@ impl Memory {
 
 /// The version to offer first: a good four-bit one, or the biggest that
 /// fits when even that is too big. `tuned`: the one Bhippi's own settings
-/// were measured with, when it has some for this model.
-pub fn best(versions: &[Version], memory: Memory, tuned: Option<&str>) -> usize {
+/// were measured with, when it has some for this model. `None`: no version
+/// fits this PC.
+pub fn best(versions: &[Version], memory: Memory, tuned: Option<&str>) -> Option<usize> {
     let wanted = ["UD-Q4_K_M", "Q4_K_M", "UD-Q4_K_XL", "UD-IQ4_XS", "Q4_K_S", "IQ4_XS", "Q4_0"];
     let fits = |v: &Version| memory.fit(v.size()) != Fit::TooBig;
     tuned
@@ -420,7 +443,6 @@ pub fn best(versions: &[Version], memory: Memory, tuned: Option<&str>) -> usize 
             versions.iter().rposition(small)
         })
         .or_else(|| versions.iter().rposition(fits))
-        .unwrap_or(0)
 }
 
 /// The model's own page, as Markdown to read here.
@@ -520,7 +542,7 @@ pub fn fetch(
         ));
     }
     let mut before = 0;
-    for part in parts {
+    for part in eyes_first(parts) {
         let url = format!("{HUB}/{id}/resolve/main/{}?download=true", escaped_path(&part.path));
         get_file(&url, &folder, part, stop, &mut |bytes| tell(before + bytes))?;
         before += part.size;
@@ -529,12 +551,49 @@ pub fn fetch(
     Ok(())
 }
 
+/// The part for pictures comes before the model: a model that is here whole
+/// counts as ready, so a download that stops must not lack only its eyes.
+fn eyes_first(parts: &[Part]) -> Vec<&Part> {
+    let mut parts: Vec<&Part> = parts.iter().collect();
+    parts.sort_by_key(|p| !p.name().to_lowercase().contains("mmproj"));
+    parts
+}
+
 fn escaped_path(path: &str) -> String {
     path.split('/').map(escaped).collect::<Vec<_>>().join("/")
 }
 
 fn part_path(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!("{name}.part"))
+}
+
+/// A file or folder only one thread writes at a time; free again when this
+/// is dropped.
+struct Turn(PathBuf);
+
+impl Turn {
+    fn taken() -> std::sync::MutexGuard<'static, HashSet<PathBuf>> {
+        static TAKEN: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+        TAKEN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until nobody else writes there. A download that was stopped can
+    /// still hold it for a moment, and two versions of a model share a part.
+    fn wait(path: &Path, stop: &AtomicBool) -> Result<Self, String> {
+        while !Self::taken().insert(path.to_path_buf()) {
+            if stop.load(Ordering::Relaxed) {
+                return Err(STOPPED.into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(Self(path.to_path_buf()))
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        Self::taken().remove(&self.0);
+    }
 }
 
 /// One file, going on where an earlier try stopped. It gets its real name
@@ -553,6 +612,8 @@ fn get_file(
         return Err("The file has a name that cannot be used here.".into());
     }
     let whole = folder.join(name);
+    // Before looking whether it is here: whoever had it may have got it.
+    let _turn = Turn::wait(&whole, stop)?;
     if std::fs::metadata(&whole).is_ok_and(|m| part.size == 0 || m.len() == part.size) {
         return Ok(());
     }
@@ -562,8 +623,14 @@ fn get_file(
     let disk = |e: std::io::Error| format!("The file could not be written: {e}");
     let half = part_path(folder, name);
     let mut hash = Sha256::new();
-    let mut file =
-        File::options().create(true).read(true).append(true).open(&half).map_err(disk)?;
+    // Not for appending: Windows does not let such a file be emptied.
+    let mut file = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&half)
+        .map_err(disk)?;
     let mut here = 0;
     let mut buffer = vec![0; 1 << 20];
     // What an earlier try got counts for the checksum too.
@@ -597,6 +664,10 @@ fn get_file(
                         if n == 0 {
                             break;
                         }
+                        // Stopped while it waited for this piece.
+                        if stop.load(Ordering::Relaxed) {
+                            return Err(STOPPED.into());
+                        }
                         file.write_all(&buffer[..n]).map_err(disk)?;
                         hash.update(&buffer[..n]);
                         here += n as u64;
@@ -606,14 +677,12 @@ fn get_file(
                         break;
                     }
                 }
-                (401 | 403, _) => {
-                    return Err("Its owner wants people to sign in on Hugging Face first.".into());
-                }
+                (status @ (401 | 403), _) => return Err(refusal(url, status)),
                 (404, _) => return Err("The file is not there any more.".into()),
                 // Longer than the file, or a server that cannot go on in the
                 // middle: from the start.
                 (200 | 416, _) => {
-                    file.set_len(0).map_err(disk)?;
+                    file.set_len(0).and_then(|()| file.rewind()).map_err(disk)?;
                     hash = Sha256::new();
                     here = 0;
                 }
@@ -636,9 +705,13 @@ fn get_file(
         }
     }
     file.sync_all().map_err(disk)?;
+    // The checksum is of what came; this is what is in the file.
+    let written = file.metadata().map_err(disk)?.len();
     drop(file);
     let sum: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if part.sha256.as_ref().is_some_and(|wanted| !wanted.eq_ignore_ascii_case(&sum)) {
+    let right_size = written == here && (part.size == 0 || here == part.size);
+    let right_sum = part.sha256.as_ref().is_none_or(|wanted| wanted.eq_ignore_ascii_case(&sum));
+    if !right_size || !right_sum {
         let _ = std::fs::remove_file(&half);
         return Err("The file came damaged and was deleted. Start the download again.".into());
     }
@@ -733,6 +806,11 @@ pub fn get_engine(newest: bool, stop: &AtomicBool) -> Result<bool, String> {
         return Err("The engine cannot be checked, so it was not downloaded.".into());
     };
     std::fs::create_dir_all(engines()).map_err(|e| format!("The folder could not be made: {e}"))?;
+    let _turn = Turn::wait(&to, stop)?;
+    if to.is_dir() {
+        // Another download got it meanwhile: new for this one too.
+        return Ok(true);
+    }
     let part = Part {
         path: asset["name"].as_str().unwrap_or_default().to_string(),
         size: asset["size"].as_u64().unwrap_or(0),
@@ -848,14 +926,15 @@ mod tests {
         assert_eq!(pc(10, 64).fit(33 << 30), Fit::Shared);
         assert_eq!(pc(10, 64).fit(5 << 30), Fit::Card);
         assert_eq!(pc(10, 64).fit(70 << 30), Fit::TooBig);
-        assert_eq!(versions[best(&versions, pc(10, 64), None)].quant, "UD-Q4_K_M");
+        assert_eq!(versions[best(&versions, pc(10, 64), None).unwrap()].quant, "UD-Q4_K_M");
         assert_eq!(
-            versions[best(&versions, pc(8, 16), None)].quant,
+            versions[best(&versions, pc(8, 16), None).unwrap()].quant,
             "UD-IQ2_XS",
             "the big one does not"
         );
-        assert_eq!(best(&versions, pc(0, 4), None), 0);
-        assert_eq!(versions[best(&versions, pc(10, 64), Some("UD-IQ2_XS"))].quant, "UD-IQ2_XS");
+        assert_eq!(best(&versions, pc(0, 4), None), None, "nothing fits: no star");
+        let tuned = best(&versions, pc(10, 64), Some("UD-IQ2_XS")).unwrap();
+        assert_eq!(versions[tuned].quant, "UD-IQ2_XS");
         assert!(best_pick(pc(10, 64)).contains("Qwen4-35B"));
         assert!(best_pick(pc(0, 32)).contains("gpt-oss"));
         assert!(best_pick(pc(12, 16)).contains("9B"));
@@ -867,6 +946,35 @@ mod tests {
         let text = "---\nlicense: mit\n---\n<div align=\"center\">\n\n![logo](https://x/y.png)\n\
                     </div>\n# Name\nSmall <b>and</b> 3 < 5\n```\n<keep>\n```\n";
         assert_eq!(plain(text), "# Name\nSmall and 3 < 5\n```\n<keep>\n```");
+    }
+
+    #[test]
+    fn the_part_for_pictures_is_fetched_first() {
+        let part = |path: &str| Part { path: path.into(), size: 1, sha256: None };
+        let parts = [part("Q/m-00001-of-00002.gguf"), part("Q/m-00002-of-00002.gguf")];
+        let parts = [&parts[..], &[part("mmproj-F16.gguf")]].concat();
+        let names: Vec<_> = eyes_first(&parts).into_iter().map(Part::name).collect();
+        assert_eq!(names, ["mmproj-F16.gguf", "m-00001-of-00002.gguf", "m-00002-of-00002.gguf"]);
+    }
+
+    #[test]
+    fn one_thread_writes_a_file_and_a_stopped_one_does_not_wait() {
+        let (go, stop) = (AtomicBool::new(false), AtomicBool::new(true));
+        let path = Path::new("bhippi-turn-test/a.gguf");
+        let turn = Turn::wait(path, &go).unwrap();
+        assert_eq!(Turn::wait(path, &stop).err().as_deref(), Some(STOPPED));
+        assert!(Turn::wait(Path::new("bhippi-turn-test/b.gguf"), &go).is_ok());
+        drop(turn);
+        assert!(Turn::wait(path, &go).is_ok(), "free again");
+    }
+
+    #[test]
+    fn an_error_names_the_place_it_came_from() {
+        let engine = format!("{ENGINE}/latest");
+        assert!(refusal(&engine, 403).starts_with("GitHub allows no more"));
+        assert!(refusal(HUB, 403).contains("sign in on Hugging Face"));
+        assert!(no_net(&engine).contains("GitHub") && no_net(HUB).contains("Hugging Face"));
+        assert!(refusal(&engine, 500).contains("(500)"));
     }
 
     #[test]

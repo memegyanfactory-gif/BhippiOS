@@ -13,10 +13,12 @@ use bhippi_adapters::AcpAgentConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod gguf;
 pub mod hub;
 pub mod others;
 pub mod relay;
 pub mod server;
+mod template;
 mod warm;
 
 /// The agent id of chats that use these models.
@@ -293,8 +295,9 @@ pub fn add(detail: &hub::Detail, version: usize) -> Option<(&'static LocalModel,
     Some((keep(&new), Some(json)))
 }
 
-/// Takes a model the user added out of the list and off the disk (only out
-/// of Bhippi's own folder); gives back what to save.
+/// Takes a model the user added out of the list; gives back what to save.
+/// Its files go off the disk (only out of Bhippi's own folder) beside that:
+/// tens of gigabytes take a while.
 pub fn remove(model: &'static LocalModel) -> Option<String> {
     let mut saved = added();
     let before = saved.len();
@@ -302,12 +305,29 @@ pub fn remove(model: &'static LocalModel) -> Option<String> {
     if saved.len() == before {
         return None;
     }
+    let json = set_added(saved);
     server::eject(model);
-    server::cancel_download(model);
+    server::stop_download(model);
+    let id = model.hub_id();
+    // Another version of it stays, and shares the folder.
+    let shared = models().iter().any(|m| m.hub_id().eq_ignore_ascii_case(id));
+    // From now on a new download of it waits.
+    server::removing(id, true);
+    std::thread::spawn(move || {
+        // A server that still runs holds the files.
+        server::ended();
+        delete_files(model, shared);
+        server::removing(id, false);
+        server::look(model);
+    });
+    Some(json)
+}
+
+fn delete_files(model: &LocalModel, shared: bool) {
     let id = model.hub_id();
     let folder = hub::folder(id);
-    if saved.iter().any(|s| hub_id(&s.repo) == id) {
-        // Another version of it stays, and shares the part for pictures.
+    if shared {
+        // The part for pictures is the other version's too.
         let mut found = Vec::new();
         walk(&folder, 0, &mut found);
         let stem =
@@ -321,7 +341,6 @@ pub fn remove(model: &'static LocalModel) -> Option<String> {
     } else if hub::valid_id(id) && folder.is_dir() {
         let _ = std::fs::remove_dir_all(&folder);
     }
-    Some(set_added(saved))
 }
 
 /// "unsloth/Qwen3.5-9B-GGUF" is "Qwen3.5 9B"; one Bhippi knows has the name
@@ -405,10 +424,28 @@ pub fn files(model: &LocalModel) -> Option<Files> {
         let studio = std::env::home_dir()?.join(".lmstudio/models").join(repo);
         return [own, hub, studio].iter().find_map(|dir| find_exactly(dir, file, model.eyes));
     }
-    let name = repo.rsplit('/').next().unwrap_or(repo).trim_end_matches("-GGUF");
+    let name = file_start(repo);
     find_in(&own, name, quant)
         .or_else(|| find_in(&hub, name, quant))
         .or_else(|| find_in(&root().join("models"), name, quant))
+}
+
+/// What the names of a repository's files start with.
+fn file_start(repo: &str) -> &str {
+    repo.rsplit('/').next().unwrap_or(repo).trim_end_matches("-GGUF")
+}
+
+/// Whether a file is this model's, by its name: a server someone else
+/// started says only that.
+fn is_file_of(model: &LocalModel, path: &str) -> bool {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path).to_ascii_lowercase();
+    if let Some(own) = model.file {
+        return file == own.to_ascii_lowercase();
+    }
+    model.repo.split_once(':').is_some_and(|(repo, quant)| {
+        file.starts_with(&file_start(repo).to_ascii_lowercase())
+            && file.contains(&quant.to_ascii_lowercase())
+    })
 }
 
 /// These files, all parts of the model and the part for pictures too.
@@ -543,9 +580,12 @@ fn threads(logical: usize) -> Option<usize> {
 
 /// Picks the context by the graphics memory that is free: `free` as the
 /// driver says, `seen` as the runtime does (it does not see what other
-/// programs hold, so the difference is left alone too).
+/// programs hold, so the difference is left alone too). Without the driver's
+/// word others are taken to hold a quarter, and no step is used: a step does
+/// not look what is free.
 pub fn plan(model: &LocalModel, free: Option<u32>, seen: Option<u32>) -> Plan {
-    let free = free.or(seen).unwrap_or(0);
+    let known = free.is_some();
+    let free = free.or(seen.map(|seen| seen - seen / 4)).unwrap_or(0);
     let hidden = seen.map_or(0, |seen| seen.saturating_sub(free));
     // What the model takes beside its context with every expert in the PC's
     // own memory, and with that the room for context.
@@ -556,7 +596,7 @@ pub fn plan(model: &LocalModel, free: Option<u32>, seen: Option<u32>) -> Plan {
         f if f >= 3_000 && !model.experts => (true, 32_768, false),
         _ => (false, 32_768, false),
     };
-    let step = model.steps.iter().find(|step| free >= step.free).copied();
+    let step = model.steps.iter().find(|step| known && free >= step.free).copied();
     let context = step.map_or(context, |step| step.context).min(model.max_context);
     let working = if context > 65_536 { WORKING.1 } else { WORKING.0 };
     Plan {
@@ -568,6 +608,60 @@ pub fn plan(model: &LocalModel, free: Option<u32>, seen: Option<u32>) -> Plan {
         step,
         keep: (own_memory() / 8).clamp(1_024, 8_192),
     }
+}
+
+/// What the engine takes for its sums, in MiB, on top of model and context.
+const SUMS: u32 = 700;
+
+/// A plan made better by what the model's own file says: a context that does
+/// not push a model off the card. Models with measured steps keep them, and
+/// so do kinds whose memory cannot be counted.
+fn fitted(mut plan: Plan, model: &LocalModel, file: &gguf::Gguf, free: u32) -> Plan {
+    let most = model.max_context.min(if file.context > 0 { file.context } else { u32::MAX });
+    plan.context = plan.context.min(most);
+    if !model.steps.is_empty() {
+        return plan;
+    }
+    // Experts may stay in the PC's memory, and so may the table.
+    let held = file.other_bytes.saturating_sub(file.table_bytes);
+    let fits = |context: u32, small: bool| {
+        let cache = file.known_cache_bytes(context, small)?;
+        let working = if context > 65_536 { WORKING.1 } else { WORKING.0 };
+        let taken = (held + cache) >> 20;
+        Some(taken + u64::from(SPARE + working + SUMS) <= u64::from(free))
+    };
+    // Not a kind that can be counted.
+    if fits(1_024, true).is_none() {
+        return plan;
+    }
+    let sizes = [131_072, 65_536, 32_768].map(|size: u32| size.min(most));
+    let best = sizes.into_iter().find(|size| fits(*size, true) == Some(true));
+    // With none that fits, a part of the model is with the processor anyway:
+    // the smallest that agents can work with.
+    plan.context = best.unwrap_or(sizes[2]);
+    plan.gpu |= best.is_some();
+    plan.small_cache = plan.gpu && fits(plan.context, false) != Some(true);
+    plan.working = if plan.context > 65_536 { WORKING.1 } else { WORKING.0 };
+    plan
+}
+
+/// What a model's file says, read once.
+fn about(file: &Path) -> Option<std::sync::Arc<gguf::Gguf>> {
+    type Known = std::collections::HashMap<PathBuf, Option<std::sync::Arc<gguf::Gguf>>>;
+    static KNOWN: LazyLock<std::sync::Mutex<Known>> = LazyLock::new(Default::default);
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(about) = known().get(file) {
+        return about.clone();
+    }
+    let about = match gguf::read(file) {
+        Ok(about) => Some(std::sync::Arc::new(about)),
+        Err(why) => {
+            crate::diagnostics::log(&format!("{}: {why}", file.display()));
+            None
+        }
+    };
+    known().insert(file.to_path_buf(), about.clone());
+    about
 }
 
 /// The PC's own memory, in MiB.
@@ -644,14 +738,17 @@ pub fn agent() -> AcpAgentConfig {
     config
 }
 
-/// What a small model is told instead of OpenCode's long text.
+/// What an open model is told instead of OpenCode's long text.
 const SYSTEM: &str = "You are a coding agent in Bhippi OS, working in the user's project folder. \
     Do what the user asks, then say briefly what you did.\n\
     - Use tools to look before you answer or change anything; never guess a file's content.\n\
     - Read only the part of a file you need, and search before reading whole files.\n\
     - Use edit for existing files and write for new ones. Keep the project's style.\n\
     - Check your change by running the project's own test or build when there is one.\n\
-    - For work with three or more steps, keep a task list with todowrite and tick steps off.\n\
+    - For work with four or more real steps, keep a task list with todowrite and tick steps off. \
+    Send it in the same answer as the next tool call, never alone.\n\
+    - Send tool calls that do not need each other's results together, in one answer.\n\
+    - Give paths from the project folder on (src/main.py); commands already run there.\n\
     - Before a group of tool calls say in one short sentence what you are doing and why.\n\
     - Answer in clear Markdown, result first: short paragraphs, lists only for lists, `code` for \
     names and paths. No filler, no repeating what tools printed.\n\
@@ -660,8 +757,11 @@ const SYSTEM: &str = "You are a coding agent in Bhippi OS, working in the user's
     - If a tool fails, read the error and try another way; do not repeat the same call.\n\
     - A new message while you work is a change of direction: follow it at once. A limit the user \
     sets holds until they lift it.\n\
-    - For any question about chats or the app call chat_list first. Call peers before editing files \
-    another chat may be working on.\n\
+    - For any question about chats or the app call chat_list first. Call peers only when other \
+    chats work in this project, before you edit files.\n\
+    - In Plan mode look and think, but change nothing and run nothing that changes anything. Answer \
+    with a plan the user can agree to: the goal in one line, then short numbered steps that name the \
+    files, then how you will check it. Ask when something important is open.\n\
     - Other Bhippi tools are reached with more_tools: give a name to see its \
     parameters, or say what you need (\"edit a film\", \"phone\", \"draw\") to \
     find one, then the name with arguments to run it. There: app_state, chat_status, chat_result, \
@@ -669,12 +769,6 @@ const SYSTEM: &str = "You are a coding agent in Bhippi OS, working in the user's
     browser_network, apps_list, app_launch, app_run_headless, video_status (Bhippi's video editor), \
     game_status (call it before making a game, 3D or 2D art: Bhippi has its own engine and tools, \
     use others only when the user names them), picture_check (look at a render before you show it).";
-
-/// What it is told besides in plan mode.
-const PLANNING: &str = "\n\
-    You are in plan mode: look and think, but change nothing and run nothing that changes \
-    anything. Answer with a plan the user can agree to: the goal in one line, then short numbered \
-    steps that name the files, then how you will check it. Ask when something important is open.";
 
 /// OpenCode tools these models do without: each costs context in every
 /// request, Bhippi has its own for most, and `execute` hides all tools in
@@ -698,11 +792,17 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
         .into_iter()
         .map(|m| {
             let context = context(m);
-            let input: &[&str] = if m.sees { &["text", "image"] } else { &["text"] };
+            // Without its part for pictures it would answer with an error.
+            let sees = m.sees && files(m).is_some_and(|f| f.eyes.is_some());
+            let input: &[&str] = if sees { &["text", "image"] } else { &["text"] };
             let provider = json!({
                 "name": "Open Models",
                 "package": "@ai-sdk/openai-compatible",
-                "settings": { "baseURL": format!("http://127.0.0.1:{relay}/m/{}/v1", m.port) },
+                "settings": {
+                    "baseURL": format!("http://127.0.0.1:{relay}/m/{}/v1", m.port),
+                    // A model may be loading for longer than its five minutes.
+                    "headerTimeout": false,
+                },
                 "models": { (m.id): {
                     "name": m.name,
                     "capabilities": { "tools": true, "input": input, "output": ["text"] },
@@ -727,7 +827,10 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
         // the chat out of the model's memory.
         "agents": {
             "build": { "system": SYSTEM },
-            "plan": { "system": format!("{SYSTEM}{PLANNING}") },
+            // The same text: OpenCode says in the chat when planning begins
+            // and ends. Another start would make the model read the whole
+            // chat again each time.
+            "plan": { "system": SYSTEM },
             "title": { "disabled": true },
         },
         // Its task list, which Bhippi shows as the chat's Tasks.
@@ -782,6 +885,9 @@ mod tests {
         assert_eq!(nano(8_000).context, 65_536);
         assert!(nano(7_400).args(1).contains(&"--no-op-offload".to_string()));
         assert!(nano(6_000).step.is_none());
+        // Nobody says what other programs hold: more is left alone.
+        let blind = plan(&OWN[1], None, Some(12_000));
+        assert_eq!((blind.gpu, blind.step, blind.leave), (true, None, SPARE + 3_000));
     }
 
     #[test]
@@ -816,6 +922,16 @@ mod tests {
         assert!(!guesses(&path));
         std::fs::remove_file(&path).unwrap();
         assert!(!guesses(&path), "no file");
+    }
+
+    #[test]
+    fn a_server_of_someone_else_is_known_by_its_file() {
+        let is = |path| is_file_of(&OWN[0], path);
+        assert!(is("C:\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"));
+        assert!(is("/home/me/qwen4-35b-a3b-ud-q4_k_m.gguf"));
+        assert!(!is("/home/me/Qwen4-35B-A3B-UD-Q2_K.gguf"), "another version");
+        assert!(!is("/qwen4-35b-a3b-ud-q4_k_m/other.gguf"));
+        assert!(!is(""));
     }
 
     #[test]

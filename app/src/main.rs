@@ -351,6 +351,12 @@ fn main() -> Result<()> {
         bhippi_terminal::init(cx);
         shell::keys::init(cx);
         shell::orchestrator::init(cx);
+        // An open model's server does not outlive the app.
+        cx.on_app_quit(|_| {
+            local_models::server::quit();
+            async {}
+        })
+        .detach();
         // Settings › Keyboard: the user's own keys replace the defaults.
         let overrides =
             if launch.smoke { shortcuts::Overrides::new() } else { shortcuts::load(&store) };

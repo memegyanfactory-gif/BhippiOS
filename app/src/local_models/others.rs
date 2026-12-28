@@ -10,6 +10,7 @@ use std::time::Duration;
 use bhippi_ui::limits::{LocalModelState, LocalPhase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 use super::server::{changed, get_at};
 
@@ -97,9 +98,8 @@ pub fn add(address: &str) -> Result<(Server, String), String> {
         return Err("That address is already in the list.".into());
     }
     let mut known = known();
-    let number = (1..).find(|n| known.own.iter().all(|s| s.key != format!("own{n}")));
     let server = Server {
-        key: format!("own{}", number.unwrap_or(1)),
+        key: key_of(&host, port, &base),
         name: format!("{host}:{port}"),
         host,
         port,
@@ -107,6 +107,22 @@ pub fn add(address: &str) -> Result<(Server, String), String> {
     };
     known.own.push(server.clone());
     Ok((server, serde_json::to_string(&known.own).unwrap_or_default()))
+}
+
+/// The key of an address the user added. It comes from the address, so a
+/// chat never goes on at another server than the one it was held with, and
+/// the same server added again has its chats back. (Keys saved before this
+/// were numbers: "own1".)
+fn key_of(host: &str, port: u16, base: &str) -> String {
+    let sum = Sha256::digest(format!("{host}:{port}{base}"));
+    let short: String = sum.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("own{short}")
+}
+
+/// What the `Host` header says for a server: proxies that serve several
+/// names go by it, and expect no port when it is the usual one.
+pub(super) fn host_header(host: &str, port: u16) -> String {
+    if port == 80 { host.to_string() } else { format!("{host}:{port}") }
 }
 
 /// Takes an address out; gives back what to save.
@@ -222,7 +238,11 @@ pub fn providers(relay: u16) -> Vec<(String, Value)> {
             let provider = json!({
                 "name": server.name,
                 "package": "@ai-sdk/openai-compatible",
-                "settings": { "baseURL": format!("http://127.0.0.1:{relay}/o/{}", server.key) },
+                "settings": {
+                    "baseURL": format!("http://127.0.0.1:{relay}/o/{}", server.key),
+                    // A model may be loading for longer than its five minutes.
+                    "headerTimeout": false,
+                },
                 "models": models,
             });
             (!models_empty(&provider)).then(|| (format!("bhippi-{}", server.key), provider))
@@ -245,7 +265,8 @@ pub fn facts(choice: &str) -> Option<LocalModelState> {
     let (server, model) = chosen(choice)?;
     let offers = offers(&server.key);
     let phase = match &offers {
-        Some(_) => LocalPhase::Ready,
+        Some(_) if has(&server, model) => LocalPhase::Ready,
+        Some(_) => LocalPhase::Failed(format!("{} does not offer {model} any more.", server.name)),
         None => LocalPhase::Failed(not_there(&server)),
     };
     let context = offers.into_iter().flatten().find(|o| o.id == model).and_then(|o| o.context);
@@ -264,25 +285,31 @@ pub fn not_there(server: &Server) -> String {
     }
 }
 
+/// Whether the program is open and has the model.
+fn has(server: &Server, model: &str) -> bool {
+    offers(&server.key).is_some_and(|all| all.iter().any(|o| o.id == model))
+}
+
 /// Looks again every few seconds while a chat on screen waits for a program
-/// that is not open; stops when none does.
+/// that is not open or does not have its model; stops when none does.
 pub fn wait_for(choices: Vec<String>) {
     static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
     static RUNS: AtomicBool = AtomicBool::new(false);
-    let silent = |choices: &[String]| -> Vec<Server> {
+    let missing = |choices: &[String]| -> Vec<Server> {
         choices
             .iter()
-            .filter_map(|c| Some(chosen(c)?.0))
-            .filter(|s| offers(&s.key).is_none())
+            .filter_map(|c| chosen(c))
+            .filter(|(server, model)| !has(server, model))
+            .map(|(server, _)| server)
             .collect()
     };
-    let any = !silent(&choices).is_empty();
+    let any = !missing(&choices).is_empty();
     *WAITING.lock().unwrap_or_else(PoisonError::into_inner) = choices;
     if any && !RUNS.swap(true, Ordering::SeqCst) {
         std::thread::spawn(move || {
             loop {
                 let choices = WAITING.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                let left = silent(&choices);
+                let left = missing(&choices);
                 if left.is_empty() {
                     break;
                 }
@@ -320,6 +347,29 @@ mod tests {
         assert_eq!(read_offers(&list, &llama), q3(Some(4096)));
         let ollama = json!({ "models": [{ "name": "qwen/q3", "context_length": 40_960 }] });
         assert_eq!(read_offers(&list, &ollama), q3(Some(40_960)));
+    }
+
+    #[test]
+    fn a_key_belongs_to_one_address_for_good() {
+        let key = key_of("box", 80, "/v1");
+        assert_eq!(key, key_of("box", 80, "/v1"));
+        assert!(key.starts_with("own") && !key.contains('/') && key.len() == 15, "{key}");
+        for other in [("office", 80, "/v1"), ("box", 81, "/v1"), ("box", 80, "/api")] {
+            assert_ne!(key, key_of(other.0, other.1, other.2));
+        }
+        assert_eq!(host_header("box", 80), "box");
+        assert_eq!(host_header("box", 8000), "box:8000");
+    }
+
+    #[test]
+    fn a_model_a_program_no_longer_has_is_not_ready() {
+        let offer = Offer { id: "here".into(), context: None };
+        known().offers.insert("lmstudio".into(), vec![offer]);
+        let phase = |choice: &str| facts(choice).unwrap().phase;
+        assert_eq!(phase("bhippi-lmstudio/here"), LocalPhase::Ready);
+        let gone = LocalPhase::Failed("LM Studio does not offer gone any more.".into());
+        assert_eq!(phase("bhippi-lmstudio/gone"), gone);
+        known().offers.remove("lmstudio");
     }
 
     #[test]

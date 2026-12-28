@@ -5,15 +5,17 @@
 //! reason in plain words, and the speed is read from the answers. When a chat
 //! grows long, its oldest tool results are left out of what the model reads.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
-use super::{LocalModel, others, server};
+use super::{LocalModel, gguf, others, server};
 
 /// Longest request head taken.
 const HEAD_LIMIT: usize = 64 * 1024;
@@ -70,13 +72,18 @@ pub(super) fn answering() -> bool {
 
 fn serve(mut client: TcpStream) {
     let Some((head, mut rest)) = read_head(&mut client) else { return };
-    let (to, head) = match route(&head) {
+    let (to, mut head) = match route(&head) {
         Ok(found) => found,
         Err((status, why)) => return refuse(&mut client, status, why),
     };
+    // Before the model is loaded: a client hears a refusal only when all it
+    // sent was read.
+    let complete = read_body(&mut client, &head, &mut rest);
     // 400 and not 503: OpenCode and Bhippi would try a 503 again and again.
     let upstream = match &to {
-        To::Own(model) => server::load(model).and_then(|()| {
+        // Right after an eject this gives the reason, so a request that was
+        // cut off and sent again ends there.
+        To::Own(model) => server::load_for_request(model).and_then(|()| {
             let gone = |_| format!("{} is not answering. Send the message again.", model.name);
             TcpStream::connect(("127.0.0.1", server::port(model))).map_err(gone)
         }),
@@ -89,10 +96,11 @@ fn serve(mut client: TcpStream) {
         Ok(upstream) => upstream,
         Err(why) => return refuse(&mut client, "400 Bad Request", &why),
     };
-    let mut head = head;
-    if read_body(&mut client, &head, &mut rest) {
+    // From here on, so the model is not taken away while this gets ready.
+    let _answering = matches!(to, To::Own(_)).then(Answering::new);
+    if complete {
         let before = rest.len();
-        if let Some(short) = lean(&rest) {
+        if let Some(short) = lean(&rest, wants_short_ids(&to)) {
             rest = short;
         }
         if let To::Own(model) = &to
@@ -109,7 +117,6 @@ fn serve(mut client: TcpStream) {
         let name = format!("{}.json", bhippi_protocol::now_ms());
         let _ = std::fs::write(std::path::Path::new(&folder).join(name), &rest);
     }
-    let _answering = matches!(to, To::Own(_)).then(Answering::new);
     if let Err(e) = pass(&mut client, upstream, &to, &head, &rest) {
         crate::diagnostics::log(&format!("local model relay: {e}"));
     }
@@ -185,9 +192,11 @@ const LATER: [&str; 12] = [
 
 /// The request without what an open model has no use for: tools it can
 /// reach another way, and standing advice that [`super::SYSTEM`] gives in
-/// a few words. The same request always comes out the same, so what the
-/// model has read already stays read.
-fn lean(body: &[u8]) -> Option<Vec<u8>> {
+/// a few words. Strict chat templates get what they ask for: no two user
+/// messages in a row and, with `short_ids`, ids of nine characters. The same
+/// request always comes out the same, so what the model has read already
+/// stays read.
+fn lean(body: &[u8], short_ids: bool) -> Option<Vec<u8>> {
     let mut request: Value = serde_json::from_slice(body).ok()?;
     let mut changed = false;
     if let Some(tools) = request["tools"].as_array_mut() {
@@ -204,11 +213,136 @@ fn lean(body: &[u8]) -> Option<Vec<u8>> {
     let messages = request["messages"].as_array_mut()?;
     for message in messages.iter_mut().filter(|m| m["role"] == "user") {
         match message["content"].as_array_mut() {
-            Some(parts) => parts.iter_mut().for_each(|p| trim(&mut p["text"])),
+            Some(parts) => {
+                for text in parts.iter_mut().filter_map(|p| p.get_mut("text")) {
+                    trim(text);
+                }
+            }
             None => trim(&mut message["content"]),
         }
     }
+    // After the trimming, which goes by how each message begins.
+    changed |= join_users(messages);
+    changed |= short_ids && shorten_ids(messages);
     changed.then(|| request.to_string().into_bytes())
+}
+
+/// Makes one message of user messages that follow each other, as after Stop:
+/// many templates raise an error when the roles do not take turns.
+fn join_users(messages: &mut Vec<Value>) -> bool {
+    let before = messages.len();
+    let mut joined: Vec<Value> = Vec::with_capacity(before);
+    for message in messages.drain(..) {
+        match joined.last_mut() {
+            Some(last) if can_join(last, &message) => {
+                let first = last["content"].take();
+                last["content"] = join(first, message["content"].clone());
+            }
+            _ => joined.push(message),
+        }
+    }
+    *messages = joined;
+    messages.len() != before
+}
+
+fn can_join(first: &Value, next: &Value) -> bool {
+    let user =
+        |m: &Value| m["role"] == "user" && (m["content"].is_string() || m["content"].is_array());
+    user(first) && user(next) && first["name"] == next["name"]
+}
+
+/// Two contents as one: text while both are, else a list of parts, with
+/// every picture in its place.
+fn join(first: Value, next: Value) -> Value {
+    if let (Some(a), Some(b)) = (first.as_str(), next.as_str()) {
+        let between = if a.is_empty() || b.is_empty() { "" } else { "\n\n" };
+        return format!("{a}{between}{b}").into();
+    }
+    let parts = |content: Value| match content {
+        Value::Array(parts) => parts,
+        Value::String(text) if text.is_empty() => Vec::new(),
+        text => vec![json!({ "type": "text", "text": text })],
+    };
+    let (mut all, next) = (parts(first), parts(next));
+    // Templates put parts side by side with nothing between them.
+    if let (Some(a), Some(b)) = (all.last_mut(), next.first())
+        && b["type"] == "text"
+        && a["type"] == "text"
+        && let Some(text) = a["text"].as_str()
+    {
+        a["text"] = format!("{text}\n\n").into();
+    }
+    all.extend(next);
+    all.into()
+}
+
+/// Gives every tool call and its result an id of nine letters and digits.
+fn shorten_ids(messages: &mut [Value]) -> bool {
+    let mut changed = false;
+    let mut shorten = |id: Option<&mut Value>| {
+        if let Some(id) = id
+            && let Some(short) = id.as_str().and_then(short_id)
+        {
+            *id = short.into();
+            changed = true;
+        }
+    };
+    for message in messages {
+        shorten(message.get_mut("tool_call_id"));
+        let calls = message.get_mut("tool_calls").and_then(Value::as_array_mut);
+        for call in calls.into_iter().flatten() {
+            shorten(call.get_mut("id"));
+        }
+    }
+    changed
+}
+
+/// Nine letters and digits that always stand for the same id. `None`: it is
+/// like that already.
+fn short_id(id: &str) -> Option<String> {
+    const SIGNS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    if id.len() == 9 && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let sum = Sha256::digest(id);
+    Some(sum.iter().take(9).map(|b| char::from(SIGNS[usize::from(*b) % SIGNS.len()])).collect())
+}
+
+/// Whether the model's chat template refuses other ids. Its file is read
+/// once; other programs prepare requests for their models themselves.
+fn wants_short_ids(to: &To) -> bool {
+    static KNOWN: LazyLock<Mutex<HashMap<&'static str, bool>>> = LazyLock::new(Mutex::default);
+    let To::Own(model) = to else { return false };
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(wants) = known().get(model.id) {
+        return *wants;
+    }
+    // No file: a server someone else started. It may come, so ask again.
+    let Some(files) = super::files(model) else { return false };
+    let wants = match gguf::read(&files.model) {
+        Ok(file) => file.template.is_some_and(|t| asks_for_nine(&t)),
+        Err(why) => {
+            crate::diagnostics::log(&format!("{}: {why}", model.name));
+            false
+        }
+    };
+    known().insert(model.id, wants);
+    wants
+}
+
+/// Mistral's older templates: `{%- if tool_call.id|length != 9 %}` and
+/// "Tool call IDs should be alphanumeric strings with length 9!".
+fn asks_for_nine(template: &str) -> bool {
+    let text: String = template.to_lowercase().split_whitespace().collect();
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let after = ["length!=9", "length==9", "length9", "lengthof9", "exactly9"];
+    let before = ["9characters", "9-character", "9alphanumeric"];
+    after
+        .iter()
+        .any(|w| text.match_indices(w).any(|(at, _)| !digit(text[at + w.len()..].chars().next())))
+        || before
+            .iter()
+            .any(|w| text.match_indices(w).any(|(at, _)| !digit(text[..at].chars().next_back())))
 }
 
 /// A message without the advice every agent gets. What was written for this
@@ -335,8 +469,17 @@ fn route(head: &str) -> Result<(To, String), (&'static str, &'static str)> {
         (To::Other(other), path)
     };
     let mut out = format!("{method} {path} HTTP/1.1\r\n");
+    // Another server gets its own name, not this door's: some go by it.
+    let host = match &to {
+        To::Own(_) => None,
+        To::Other(other) => Some(others::host_header(&other.host, other.port)),
+    };
+    if let Some(host) = &host {
+        out.push_str(&format!("Host: {host}\r\n"));
+    }
     for header in headers.lines().filter(|h| !h.is_empty()) {
-        if !header.to_ascii_lowercase().starts_with("connection:") {
+        let name = header.to_ascii_lowercase();
+        if !name.starts_with("connection:") && !(host.is_some() && name.starts_with("host:")) {
             out.push_str(header);
             out.push_str("\r\n");
         }
@@ -354,6 +497,23 @@ fn refuse(client: &mut TcpStream, status: &str, why: &str) {
          Connection: close\r\n\r\n{body}",
         body.len()
     );
+    drain(client);
+}
+
+/// Reads what the client still sends, for a moment. Windows takes an answer
+/// back when its connection is closed with something unread.
+fn drain(client: &mut TcpStream) {
+    let _ = client.shutdown(Shutdown::Write);
+    let _ = client.set_read_timeout(Some(Duration::from_millis(500)));
+    let since = Instant::now();
+    let mut buffer = [0; 64 * 1024];
+    let mut left = BODY_LIMIT;
+    while left > 0 && since.elapsed() < Duration::from_secs(5) {
+        match client.read(&mut buffer) {
+            Ok(n) if n > 0 => left = left.saturating_sub(n),
+            _ => break,
+        }
+    }
 }
 
 fn pass(
@@ -391,23 +551,51 @@ fn pass(
     };
     let _ = client.shutdown(Shutdown::Both);
     let _ = server.shutdown(Shutdown::Both);
-    if let To::Own(model) = to
-        && let Some((reading, writing)) = speeds(&String::from_utf8_lossy(&tail))
-    {
-        server::note(model, |f| {
-            f.reading = reading.or(f.reading);
-            f.writing = writing.or(f.writing);
-        });
+    if let To::Own(model) = to {
+        let tail = String::from_utf8_lossy(&tail);
+        // Before the note: that is what makes others look.
+        if let Some(tokens) = tokens(&tail) {
+            used_now().insert(model.id, tokens);
+        }
+        if let Some((reading, writing)) = speeds(&tail) {
+            server::note(model, |f| {
+                f.reading = reading.or(f.reading);
+                f.writing = writing.or(f.writing);
+            });
+        }
     }
     done
+}
+
+fn used_now() -> MutexGuard<'static, HashMap<&'static str, u64>> {
+    static USED: LazyLock<Mutex<HashMap<&'static str, u64>>> = LazyLock::new(Mutex::default);
+    USED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How many tokens a model held at the end of its last answer, the answer
+/// included. `None`: it has not answered since the app started.
+pub fn used(model: &str) -> Option<u64> {
+    used_now().get(model).copied()
+}
+
+/// The `timings` at the end of an answer.
+fn timings(tail: &str) -> Option<Value> {
+    let at = tail.rfind("\"timings\":")? + "\"timings\":".len();
+    serde_json::Deserializer::from_str(&tail[at..]).into_iter::<Value>().next()?.ok()
+}
+
+/// What was in memory already, what was read and what was written.
+fn tokens(tail: &str) -> Option<u64> {
+    let timings = timings(tail)?;
+    let count = |name: &str| timings[name].as_u64();
+    let known = count("cache_n").unwrap_or(0);
+    Some(known.saturating_add(count("prompt_n")?).saturating_add(count("predicted_n")?))
 }
 
 /// Tokens a second from the `timings` at the end of an answer: reading (only
 /// when enough was read to tell) and writing.
 fn speeds(tail: &str) -> Option<(Option<f64>, Option<f64>)> {
-    let at = tail.rfind("\"timings\":")? + "\"timings\":".len();
-    let timings = serde_json::Deserializer::from_str(&tail[at..]).into_iter::<Value>().next()?;
-    let timings = timings.ok()?;
+    let timings = timings(tail)?;
     let speed = |count: &str, speed: &str, least: u64| {
         timings[speed]
             .as_f64()
@@ -437,6 +625,9 @@ mod tests {
         let (to, out) = route("GET /o/ollama/models HTTP/1.1\r\n\r\n").unwrap();
         assert!(matches!(to, To::Other(o) if o.port == 11434));
         assert!(out.starts_with("GET /v1/models HTTP/1.1\r\n"));
+        let door = "GET /o/ollama/models HTTP/1.1\r\nhost: 127.0.0.1:53211\r\n\r\n";
+        let (_, out) = route(door).unwrap();
+        assert!(out.contains("\r\nHost: 127.0.0.1:11434\r\n") && !out.contains("53211"), "{out}");
         let status = |head: &str| route(head).err().map(|e| e.0);
         assert_eq!(status("GET /m/22/v1 HTTP/1.1\r\n\r\n"), Some("404 Not Found"));
         assert_eq!(status("GET / HTTP/1.1\r\n\r\n"), Some("404 Not Found"));
@@ -469,10 +660,79 @@ mod tests {
             "tools": [tool("read"), tool("bhippi_chat_status"), tool("bhippi_more_tools")],
         });
         let short: Value =
-            serde_json::from_slice(&lean(request.to_string().as_bytes()).unwrap()).unwrap();
+            serde_json::from_slice(&lean(request.to_string().as_bytes(), false).unwrap()).unwrap();
         assert_eq!(short["messages"][0]["content"][0]["text"], "fix it");
         assert_eq!(short["tools"], json!([tool("read"), tool("bhippi_more_tools")]));
-        assert_eq!(lean(short.to_string().as_bytes()), None, "nothing left to do");
+        assert_eq!(lean(short.to_string().as_bytes(), true), None, "nothing left to do");
+    }
+
+    #[test]
+    fn user_messages_in_a_row_become_one_with_their_pictures() {
+        let user = |content: Value| json!({ "role": "user", "content": content });
+        let text = |text: &str| json!({ "type": "text", "text": text });
+        let picture = json!({ "type": "image_url", "image_url": { "url": "data:x" } });
+        let of = |messages: Value| -> Option<Value> {
+            let short = lean(json!({ "messages": messages }).to_string().as_bytes(), false)?;
+            Some(serde_json::from_slice::<Value>(&short).unwrap()["messages"].take())
+        };
+        let answer = json!({ "role": "assistant", "content": "ok" });
+        assert_eq!(
+            of(json!([user("a".into()), user("b".into()), user("c".into()), answer])),
+            Some(json!([user("a\n\nb\n\nc".into()), answer]))
+        );
+        assert_eq!(
+            of(json!([user(json!([text("a"), picture])), user("b".into())])),
+            Some(json!([user(json!([text("a"), picture, text("b")]))]))
+        );
+        assert_eq!(
+            of(json!([user("a".into()), user(json!([text("b"), picture]))])),
+            Some(json!([user(json!([text("a\n\n"), text("b"), picture]))]))
+        );
+        assert_eq!(of(json!([user("a".into()), answer, user("b".into())])), None);
+        // A picture's part does not get a text it never had.
+        assert_eq!(of(json!([user(json!([picture])), answer])), None);
+    }
+
+    #[test]
+    fn ids_become_nine_characters_and_a_result_keeps_its_call() {
+        let request = json!({ "messages": [
+            { "role": "assistant", "tool_calls": [{ "id": "call_0123456789" }, { "id": "abcDEF123" }] },
+            { "role": "tool", "tool_call_id": "call_0123456789", "content": "x" },
+        ] })
+        .to_string();
+        assert_eq!(lean(request.as_bytes(), false), None);
+        let short = lean(request.as_bytes(), true).unwrap();
+        assert_eq!(lean(request.as_bytes(), true).unwrap(), short, "the same every time");
+        let short: Value = serde_json::from_slice(&short).unwrap();
+        let calls = &short["messages"][0]["tool_calls"];
+        let id = calls[0]["id"].as_str().unwrap();
+        assert!(id.len() == 9 && id.bytes().all(|b| b.is_ascii_alphanumeric()), "{id}");
+        assert_eq!(short["messages"][1]["tool_call_id"], id);
+        assert_eq!(calls[1]["id"], "abcDEF123", "it was right already");
+        assert_ne!(short_id("call_1"), short_id("call_2"));
+    }
+
+    #[test]
+    fn a_template_says_when_it_wants_nine_characters() {
+        assert!(asks_for_nine("{%- if tool_call.id is not defined or tool_call.id|length != 9 %}"));
+        assert!(asks_for_nine("raise('IDs should be alphanumeric strings with length 9!')"));
+        assert!(asks_for_nine("must be a 9-character id"));
+        assert!(!asks_for_nine("{% if messages|length != 90 %} 19 characters"));
+        assert!(!asks_for_nine("{% for m in messages %}{{ m.content }}"));
+    }
+
+    #[test]
+    fn a_refusal_arrives_though_its_request_was_not_read() {
+        let door = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = TcpStream::connect(door.local_addr().unwrap()).unwrap();
+        let (mut server, _) = door.accept().unwrap();
+        let refusing = std::thread::spawn(move || refuse(&mut server, "400 Bad Request", "why"));
+        client.write_all(&vec![b'x'; 256 * 1024]).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400") && answer.contains("why"), "{answer}");
+        drop(client);
+        refusing.join().unwrap();
     }
 
     #[test]
@@ -532,5 +792,9 @@ mod tests {
                      \"predicted_n\":100,\"predicted_per_second\":2.7}";
         assert_eq!(speeds(short), Some((None, Some(2.7))), "18 tokens tell nothing");
         assert_eq!(speeds("data: [DONE]"), None);
+        assert_eq!(tokens(tail), Some(1_637));
+        let kept = "\"timings\":{\"cache_n\":9000,\"prompt_n\":18,\"predicted_n\":100}";
+        assert_eq!(tokens(kept), Some(9_118));
+        assert_eq!(tokens("data: [DONE]"), None);
     }
 }

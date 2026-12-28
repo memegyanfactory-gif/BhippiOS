@@ -106,3 +106,6 @@ the others alike, without the user opening anything first and without many token
 - [ ] A table: each panel, what a user can do there, which tool does it, what is missing or switched off.
 - [ ] What is missing is built, small, behind `more_tools`.
 - [ ] Each panel used in a real chat with each open model.
+- [ ] Terminals: an agent can start, use and read them, the user's own tabs too (owner, 2026-12-28: "make sure it
+  can use the terminals and read the terminals properly"; before, their text was kept from agents on purpose). Only
+  tabs of the chat's own project; running, typing and stopping follow the chat's permission mode.
