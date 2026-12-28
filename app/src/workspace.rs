@@ -613,7 +613,12 @@ pub(crate) fn chat_file_places(
         .unwrap_or_default();
     let mut agent_homes = bhippi_adapters::locate::default_homes();
     agent_homes.extend(accounts.into_iter().filter_map(|a| a.profile_dir));
-    ChatFilePlaces { checkpoints, agent_homes, pasted: Some(bhippi_ui::chat_view::paste_dir()) }
+    ChatFilePlaces {
+        checkpoints,
+        agent_homes,
+        forget: Some(bhippi_adapters::delete_opencode_sessions),
+        pasted: Some(bhippi_ui::chat_view::paste_dir()),
+    }
 }
 
 impl Workspace {

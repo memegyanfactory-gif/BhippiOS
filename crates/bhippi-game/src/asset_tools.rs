@@ -1813,7 +1813,7 @@ bind_weights";
         for (args, code) in [
             (json!({ "pose": "big wav 0.5" }), "unknown_clip"),
             (json!({ "pose": "big wave soon" }), "bad_argument"),
-            (json!({ "pose": ["big wave"; 13].join(",") }), "bad_argument"),
+            (json!({ "pose": (["big wave"; 13].join(",")) }), "bad_argument"),
             (json!({ "angle": [10] }), "bad_argument"),
         ] {
             assert_eq!(draw(args.clone()).err().unwrap().code, code, "{args}");

@@ -29,6 +29,9 @@ pub struct ChatFilePlaces {
     pub checkpoints: Option<Checkpoints>,
     /// The agents' own folders (each account's, and the default ones).
     pub agent_homes: Vec<PathBuf>,
+    /// Deletes the conversations with these ids that an agent keeps where
+    /// only its own program reaches them (OpenCode's database).
+    pub forget: Option<fn(&[String]) -> Result<(), String>>,
     /// Where pasted images are saved. Only files right inside it are deleted.
     pub pasted: Option<PathBuf>,
 }
@@ -125,7 +128,7 @@ pub fn delete_chat_and_files(
         store.delete_chat(chat_id)?;
         let _ = store.delete_setting(&format!("{FORK_KEY}{chat_id}"));
     }
-    forget_opencode(&sessions);
+    places.forget_sessions(&sessions);
     for path in files {
         let bytes = size(&path);
         let gone = if path.is_dir() {
@@ -282,10 +285,12 @@ pub(crate) fn own_sessions(store: &SharedStore, chat_id: &str) -> Result<Vec<Str
     Ok(sessions)
 }
 
-/// OpenCode keeps its conversations in a database of its own.
-pub(crate) fn forget_opencode(sessions: &[String]) {
-    if let Err(err) = bhippi_adapters::delete_opencode_sessions(sessions) {
-        log_line!("a conversation stays in OpenCode's own files: {err}");
+impl ChatFilePlaces {
+    /// Has an agent delete what only it can (see [`Self::forget`]).
+    pub(crate) fn forget_sessions(&self, sessions: &[String]) {
+        if let Some(Err(err)) = self.forget.map(|forget| forget(sessions)) {
+            log_line!("a conversation stays in the agent's own files: {err}");
+        }
     }
 }
 
@@ -354,6 +359,7 @@ mod tests {
         let places = ChatFilePlaces {
             checkpoints: Some(Checkpoints::new(dir.join("checkpoints"))),
             agent_homes: vec![dir.join("home")],
+            forget: None,
             pasted: Some(dir.join("pasted")),
         };
         Setup { store: Arc::new(Mutex::new(store)), project, places, dir }

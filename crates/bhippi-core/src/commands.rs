@@ -392,7 +392,9 @@ impl ChatActor {
                 }
             }
             // Takes seconds, and nobody has to wait for it.
-            std::thread::spawn(move || crate::delete_chat::forget_opencode(&sessions));
+            if let Some(places) = places {
+                std::thread::spawn(move || places.forget_sessions(&sessions));
+            }
             newer
         });
         match work.await {
