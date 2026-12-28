@@ -31,6 +31,7 @@ members = [
     "crates/bhippi-film",
     "crates/bhippi-frames",
     "crates/bhippi-video-ui",
+    "crates/bhippi-video-tools",
     "crates/bhippi-hands",
     "crates/bhippi-media",
     "crates/bhippi-graph",
@@ -76,6 +77,7 @@ bhippi-video = { path = "crates/bhippi-video" }
 bhippi-film = { path = "crates/bhippi-film" }
 bhippi-frames = { path = "crates/bhippi-frames" }
 bhippi-video-ui = { path = "crates/bhippi-video-ui" }
+bhippi-video-tools = { path = "crates/bhippi-video-tools" }
 bhippi-hands = { path = "crates/bhippi-hands" }
 bhippi-media = { path = "crates/bhippi-media" }
 bhippi-graph = { path = "crates/bhippi-graph" }

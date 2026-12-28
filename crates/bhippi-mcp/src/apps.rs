@@ -180,7 +180,8 @@ listed after), cwd, timeout_s (default 600, max 3600). app_launch takes file.\n"
 /// The chat's standing guidance while the app tools are on.
 pub const GUIDANCE: &str = "You can find, start and run this PC's other apps with Bhippi's \
 apps_list, app_launch and app_run_headless (headless runs may ask the user; Blender renders on \
-the CPU only, and only when the user names it: games and 3D work use Bhippi's own engine).";
+the CPU only. For shots of a video it is yours to choose; games and other 3D work use Bhippi's \
+own engine unless the user names it).";
 
 impl AppTools {
     pub fn new(ops: Arc<dyn AppsOps>, approvals: Option<Arc<Approvals>>) -> Self {
