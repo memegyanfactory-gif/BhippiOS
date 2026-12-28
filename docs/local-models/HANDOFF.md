@@ -3,16 +3,16 @@
 For whoever continues this work. Updated after every step. The plan with its checkboxes is
 `docs/local-models-plan.md`; the project's rules are in `docs/HANDOFF.md`.
 
-## Where it stands (2026-12-28, 22:55; the owner sleeps and said: continue and complete the task)
+## Where it stands (2026-12-29, 04:45; the owner sleeps and said: continue and complete the task)
 
 - Everything is on `feat/local-models`; `feat/video-section` (b5ac304) is merged into it. Nothing is in `main`, pushed
   or installed. **Pushing, publishing and installing wait for the owner's yes.**
-- First full test run: 3,780 passed, 3 failed (token budgets, one text in a new test); changed, being tested again.
-- Left, in this order: tests; `cargo clippy --workspace --all-targets -- -D warnings`; the 4K numbers
-  (`D:/BhippiBuild/film/heavy/measure.sh` and `measure_export.sh`, results in its `out/`, into `docs/video-plan.md` §20 and
-  VE10); all talks with `talks.sh qwen4 …` and `talks.sh mistral5nano …`; a model that is in no list, downloaded with Get
-  models; a small game each; screenshots of the changed screens; `docs/HANDOFF.md` checks, codemap; `main` forward.
-- Another chat (Manga VOX) uses this PC too and cannot be messaged: run `quiet.sh` before anything heavy.
+- Clippy was clean and the changed crates' tests passed on 2026-12-28; repeat both after the last edits
+  (`bhippi-film` with `--test-threads=10`). The 4K export is measured (`docs/video-plan.md` §20).
+- Qwen4 and Mistral have done all nine talks (table at the end of the plan). Left: Gemma 3 4B
+  (`BHIPPI_SMOKE_GET=ggml-org/gemma-3-4b-it-GGUF`, a model of no list) in the same talks; screenshots of the
+  changed screens; the checks of `docs/HANDOFF.md`, codemap; `main` forward; then ask before pushing and installing.
+- Another chat (Manga VOX) uses this PC too (its builds are done): run `quiet.sh` before anything heavy.
 
 ## Start here (stopped 2026-12-28 in the evening, the owner is changing accounts)
 

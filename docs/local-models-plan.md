@@ -109,3 +109,26 @@ the others alike, without the user opening anything first and without many token
 - [ ] Terminals: an agent can start, use and read them, the user's own tabs too (owner, 2026-12-28: "make sure it
   can use the terminals and read the terminals properly"; before, their text was kept from agents on purpose). Only
   tabs of the chat's own project; running, typing and stopping follow the chat's permission mode.
+
+## Real chats with each model, 2026-12-28 and 29
+
+Nine talks each, in the app (`docs/local-models/talks`, run by `talks.sh`; every call listed by `calls.py`).
+
+| Talk | Qwen4 | Mistral 5 Nano |
+|---|---|---|
+| panels, terminals | done, 0 failed | done, 0 failed (152 s) |
+| files | done | done, 0 failed (438 s) |
+| orchestrate (sub-chats) | done | done, 0 failed (586 s) |
+| live (list, table, timer) | done | done, 0 failed (131 s) |
+| web | done | done, 0 failed (106 s) |
+| phone and film | done | done, 2 failed and put right (557 s) |
+| picture | done, 3 failed and put right | done, 0 failed (271 s) |
+| small car game | game runs; still testing it when 900 s were over | done, 1 failed (822 s) |
+| animation | done, 1 failed (876 s) | done, 2 failed (over the 900 s, finished in the next turn) |
+
+Causes put right: no limit on thinking; browser calls for one tab ran into each other; keys could not be held; a
+local file refused without saying how to serve it; a drawing's own .png refused as `export`; two false alarms of the
+check after an answer; `export` as a drawing command, `video_frames` on a video project and a dry run of a new video
+now name the right way.
+
+- [ ] A timer that counts down (`chat_timer` is a stopwatch only): both models were asked for "a timer of one minute".
