@@ -1162,7 +1162,7 @@ impl BrowserTools {
                     "key": { "type": "string" },
                     "hold_s": { "type": "number" },
                     "clear": { "type": "boolean" },
-                    "submit": { "type": "boolean", "description": "Then Enter." },
+                    "submit": { "type": "boolean" },
                     "tab": tab_arg(),
                 }),
                 &[],
