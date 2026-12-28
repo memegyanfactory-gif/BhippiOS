@@ -5,9 +5,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use bhippi_geom::CommandError;
 use bhippi_video::doc::Source;
 use bhippi_video::seen::{Files, Seen};
 use bhippi_video::time::Rate;
@@ -17,23 +18,35 @@ use crate::draw::Pictures;
 use crate::kept::Kept;
 use crate::mix::{Reel, Reels};
 use crate::picture::Planes;
-use crate::reader::{Begins, Facts, Film, Held};
+use crate::reader::{Begins, Facts, Film, Held, Kind, LARGE};
 use crate::ticks::SECOND;
 
 /// Bytes for pictures as they come from the files.
-const ROOM: usize = 160 << 20;
+pub const ROOM: usize = 160 << 20;
 /// Files count in thousandths of a second and miss the beginning of a picture
 /// by a hair: it is looked at so much later.
 const LATER: i64 = SECOND / 500;
 /// So many files are open themselves at the same time, and each at so many
 /// places. Every one of them takes memory.
 const OPEN: (usize, usize) = (10, 3);
+/// But in a [`Stock::whole`] film everything that is seen at the same time.
+const ALL: usize = 64;
 /// No further than this a file is read on instead of jumping. A little
 /// earlier is near as well: several pictures are drawn at the same time, and
 /// not always in their order.
 const NEAR: [i64; 2] = [-SECOND / 4, 2 * SECOND];
 /// So many pictures that are passed on the way are kept: others draw them.
 const PASSED: usize = 6;
+/// What a film that is open takes of the PC's memory for each of its pixels,
+/// when the processor reads it and when the graphics card does. One in 4K:
+/// 750 MB and 300 MB. And a still.
+const TAKES: [usize; 3] = [90, 36, 4];
+/// When all together take more, those that rest are closed before one more is
+/// opened.
+const HEAVY: usize = 500_000_000;
+/// One rests when others were needed so many times since. One that was opened
+/// early may wait longer for its turn.
+const RESTS: [u64; 2] = [64, 2_000];
 
 /// How pictures are wanted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -62,9 +75,17 @@ struct All {
     copies: Option<PathBuf>,
     /// Not to be read themselves: that ended badly before.
     without: Mutex<HashSet<PathBuf>>,
+    /// From so many pixels on the graphics card reads them.
+    large: AtomicU64,
+    /// So many may be open, and so many bytes they may take before one more is
+    /// opened.
+    many: AtomicUsize,
+    heavy: AtomicUsize,
     slots: Mutex<HashMap<String, Arc<Slot>>>,
     planes: Mutex<Kept<(u64, Which), Arc<Planes>>>,
     readers: Mutex<Vec<Arc<Reader>>>,
+    /// So often one of them was needed.
+    uses: AtomicU64,
     /// To be opened by a thread of its own, and whether that is over.
     line: Mutex<(VecDeque<Arc<Slot>>, bool)>,
     bell: Condvar,
@@ -88,6 +109,8 @@ struct Slot {
     number: u64,
     path: PathBuf,
     open: OnceLock<Open>,
+    /// Held by whoever opens the file itself.
+    opening: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -98,6 +121,10 @@ struct Open {
     /// What the file itself said when it was opened.
     own: OnceLock<Own>,
     broken: AtomicBool,
+    /// The graphics card could not read it, so the processor does.
+    plain: AtomicBool,
+    /// Why it cannot be read.
+    why: OnceLock<CommandError>,
 }
 
 struct Own {
@@ -111,9 +138,14 @@ struct Reader {
     film: Mutex<Film>,
     /// The size its pictures come at.
     gives: [u32; 2],
-    /// The time of the last picture it gave, and when it was needed last.
+    chip: bool,
+    /// So much memory it takes.
+    bytes: usize,
+    /// The time of the last picture it gave, and which use of all that was.
     at: AtomicI64,
     used: AtomicU64,
+    /// It was opened early, and nobody needed it yet.
+    waits: AtomicBool,
 }
 
 /// Counts whatever needs a number of its own.
@@ -129,7 +161,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Slot {
     fn new(path: PathBuf) -> Arc<Self> {
-        Arc::new(Self { number: number(), path, open: OnceLock::new() })
+        Arc::new(Self { number: number(), path, open: OnceLock::new(), opening: Mutex::default() })
     }
 
     /// Reads a little of the file the first time.
@@ -158,9 +190,13 @@ impl Stock {
             base: base.to_path_buf(),
             copies: copies.map(Path::to_path_buf),
             without: Mutex::new(without.iter().cloned().collect()),
+            large: AtomicU64::new(u64::MAX),
+            many: AtomicUsize::new(OPEN.0),
+            heavy: AtomicUsize::new(HEAVY),
             slots: Mutex::default(),
             planes: Mutex::new(Kept::new(ROOM)),
             readers: Mutex::default(),
+            uses: AtomicU64::new(0),
             line: Mutex::default(),
             bell: Condvar::new(),
             opened: AtomicU64::new(0),
@@ -179,6 +215,15 @@ impl Stock {
             sources.map(|s| self.all.slot(s)).filter(|s| s.open.get().is_none()).collect();
         locked(&self.all.line).0.extend(more);
         self.all.bell.notify_all();
+    }
+
+    /// For somebody who draws all of it, one picture after the other: whatever
+    /// is seen at the same time stays open. With `chip` the graphics card
+    /// reads large films where that goes.
+    pub fn whole(self, chip: bool) -> Self {
+        self.all.many.store(ALL, Ordering::Relaxed);
+        self.all.large.store(if chip { LARGE } else { u64::MAX }, Ordering::Relaxed);
+        self
     }
 
     /// This file is another one now, or its copy is further. None: all whose
@@ -232,7 +277,8 @@ impl Stock {
         stop: &'a (dyn Fn() -> bool + 'a),
     ) -> View<'a> {
         let [small, close, gone, own] = [false; 4];
-        View { all: &self.all, rate, want, along, stop, small, close, gone, own }
+        let (chip, lost) = (false, None);
+        View { all: &self.all, rate, want, along, stop, small, close, gone, own, chip, lost }
     }
 
     pub fn reels(&self) -> Box<dyn Reels> {
@@ -290,52 +336,121 @@ impl All {
 
     /// The file itself, open and best near this moment.
     fn reader(&self, slot: &Slot, open: &Open, at: i64, need: [f64; 2], along: bool) -> Found {
-        let mut all = locked(&self.readers);
-        let far = |r: &Arc<Reader>| at - r.at.load(Ordering::Relaxed);
-        let mine = |r: &&Arc<Reader>| r.slot == slot.number;
         // One whose pictures are too small by now is of no more use.
         let wide = open.own.get().map_or(0, |o| sized(o.size, need)[0]);
-        all.retain(|r| r.slot != slot.number || f64::from(wide) <= f64::from(r.gives[0]) * 1.05);
-        let near = |r: &&Arc<Reader>| (NEAR[0]..NEAR[1]).contains(&far(r));
-        let mut found = all.iter().filter(mine).filter(near).min_by_key(|r| far(r).abs()).cloned();
-        if found.is_none() {
-            let many = all.iter().filter(mine).count();
-            if many > 0 && (!along || many >= OPEN.1) {
-                let rests = |r: &&Arc<Reader>| r.used.load(Ordering::Relaxed);
-                found = all.iter().filter(mine).min_by_key(rests).cloned();
-            }
-        }
-        if let Some(r) = found {
-            r.used.store(number(), Ordering::Relaxed);
-            // Whoever comes next goes on from here.
-            r.at.store(at, Ordering::Relaxed);
+        let large = |r: &Reader| f64::from(wide) <= f64::from(r.gives[0]) * 1.05;
+        let close = |r: &Reader| {
+            let last = r.at.load(Ordering::Relaxed);
+            near(last, at).then(|| last.abs_diff(at))
+        };
+        if let Some(r) = self.found(slot, at, large, close) {
             return Ok(r);
         }
+        // Whoever wants the same file waits until it is open. Others go on.
+        let _one = locked(&slot.opening);
+        if let Some(r) = self.found(slot, at, large, close) {
+            return Ok(r);
+        }
+        let many = locked(&self.readers).iter().filter(|r| r.slot == slot.number).count();
+        // Those that wait for their turn come last.
+        let rests = |r: &Reader| {
+            let waits = r.waits.load(Ordering::Relaxed);
+            Some(r.used.load(Ordering::Relaxed) + if waits { u64::MAX / 2 } else { 0 })
+        };
+        if (!along || many >= OPEN.1)
+            && let Some(r) = self.found(slot, at, large, rests)
+        {
+            return Ok(r);
+        }
+        self.rest();
         #[cfg(test)]
         crate::host::deadly(&slot.path);
-        let film = Film::open_for(&slot.path, &|f| sized(f.size, need)).map_err(|_| {
+        let plain = open.plain.load(Ordering::Relaxed);
+        let large = if plain { u64::MAX } else { self.large.load(Ordering::Relaxed) };
+        let film = Film::open_with(&slot.path, &|f| sized(f.size, need), large).map_err(|e| {
+            let _ = open.why.set(e);
             open.broken.store(true, Ordering::Relaxed);
         })?;
-        let size = film.facts.size;
+        let (size, chip) = (film.facts.size, film.by_chip());
+        let takes = TAKES[if film.facts.kind == Kind::Still { 2 } else { usize::from(chip) }];
         let _ = open.own.set(Own { size, begins: film.begins() });
         let reader = Arc::new(Reader {
             slot: slot.number,
             gives: sized(size, need),
+            chip,
+            bytes: size[0] as usize * size[1] as usize * takes,
             film: Mutex::new(film),
             at: AtomicI64::new(at),
-            used: AtomicU64::new(number()),
+            used: AtomicU64::new(self.used()),
+            waits: AtomicBool::new(false),
         });
+        let mut all = locked(&self.readers);
         all.push(reader.clone());
-        if all.len() > OPEN.0
+        if all.len() > self.many.load(Ordering::Relaxed)
             && let Some(i) = (0..all.len()).min_by_key(|i| all[*i].used.load(Ordering::Relaxed))
         {
             all.swap_remove(i);
         }
         Ok(reader)
     }
+
+    /// One of them is needed once more. Says how often that was before.
+    fn used(&self) -> u64 {
+        self.uses.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Closes what rests when all that are open are too heavy.
+    fn rest(&self) {
+        let now = self.uses.load(Ordering::Relaxed);
+        let rests = |r: &Reader| {
+            let long = RESTS[usize::from(r.waits.load(Ordering::Relaxed))];
+            Some(r.used.load(Ordering::Relaxed)).filter(|used| used + long < now)
+        };
+        let mut gone = Vec::new();
+        let mut all = locked(&self.readers);
+        while all.iter().map(|r| r.bytes).sum::<usize>() > self.heavy.load(Ordering::Relaxed) {
+            let some = all.iter().enumerate().filter_map(|(i, r)| Some((rests(r)?, i)));
+            let Some((_, i)) = some.min() else { break };
+            gone.push(all.swap_remove(i));
+        }
+        // To close them takes a moment, and others need the list.
+        drop(all);
+        drop(gone);
+    }
+
+    /// Of the places at which this file is open the one with the smallest
+    /// `rank`; None there: not this one.
+    fn found(
+        &self,
+        slot: &Slot,
+        at: i64,
+        large: impl Fn(&Reader) -> bool,
+        rank: impl Fn(&Reader) -> Option<u64>,
+    ) -> Option<Arc<Reader>> {
+        let mut all = locked(&self.readers);
+        all.retain(|r| r.slot != slot.number || large(r));
+        let mine = all.iter().filter(|r| r.slot == slot.number);
+        let found = mine.filter_map(|r| Some((rank(r)?, r))).min_by_key(|r| r.0)?.1.clone();
+        found.used.store(self.used(), Ordering::Relaxed);
+        found.waits.store(false, Ordering::Relaxed);
+        // Whoever comes next goes on from here.
+        found.at.store(at, Ordering::Relaxed);
+        Some(found)
+    }
 }
 
 type Found = Result<Arc<Reader>, ()>;
+
+/// Whether a file that gave the picture of one moment is read on until the
+/// other.
+fn near(from: i64, to: i64) -> bool {
+    (NEAR[0]..NEAR[1]).contains(&(to - from))
+}
+
+/// The same for moments of a video, which count its pictures.
+pub fn goes_on(from: f64, to: f64, rate: Rate) -> bool {
+    near(time(from, rate), time(to, rate))
+}
 
 /// The size at which a picture is wanted: no larger than it is, and in its
 /// own shape, so the larger side decides.
@@ -399,6 +514,10 @@ pub struct View<'a> {
     pub gone: bool,
     /// A file itself had to be read.
     pub own: bool,
+    /// The graphics card read the last one.
+    chip: bool,
+    /// The first file that gave no picture, and why when it is known.
+    pub lost: Option<(PathBuf, Option<CommandError>)>,
 }
 
 /// When in its file that is: `at` counts pictures of the video.
@@ -418,6 +537,18 @@ impl View<'_> {
 
     /// From the file itself, not larger than needed.
     fn slow(&mut self, slot: &Slot, open: &Open, at: i64, need: [f64; 2]) -> Option<Arc<Planes>> {
+        self.chip = false;
+        let found = self.read(slot, open, at, need);
+        if found.is_some() || self.gone || !self.chip {
+            return found;
+        }
+        // What the card could not read the processor may.
+        open.plain.store(true, Ordering::Relaxed);
+        locked(&self.all.readers).retain(|r| r.slot != slot.number || !r.chip);
+        self.read(slot, open, at, need)
+    }
+
+    fn read(&mut self, slot: &Slot, open: &Open, at: i64, need: [f64; 2]) -> Option<Arc<Planes>> {
         if open.broken.load(Ordering::Relaxed) || locked(&self.all.without).contains(&slot.path) {
             return None;
         }
@@ -437,6 +568,7 @@ impl View<'_> {
         self.own = true;
         let _busy = Busy::new(self.all, &slot.path);
         let reader = self.all.reader(slot, open, at, need, self.along).ok()?;
+        self.chip = reader.chip;
         let mut film = locked(&reader.film);
         // Somebody else may have read it while this one waited.
         if let Some(p) = kept() {
@@ -461,6 +593,11 @@ impl View<'_> {
             Want::Close => film.key(at),
             _ => film.held(at, self.stop),
         };
+        let found = found.map_err(|e| {
+            if !reader.chip {
+                let _ = open.why.set(e);
+            }
+        });
         let (begun, held) = found.ok()??;
         reader.at.store(begun, Ordering::Relaxed);
         if self.want != Want::Close && (self.stop)() {
@@ -479,22 +616,53 @@ impl Pictures for View<'_> {
     fn picture(&mut self, source: &Arc<Source>, at: f64, need: [f64; 2]) -> Option<Arc<Planes>> {
         let slot = self.all.slot(source);
         let open = slot.opened(self.all);
+        let found = self.find(&slot, open, time(at, self.rate), need);
+        if found.is_none() && !self.gone && self.lost.is_none() {
+            self.lost = Some((slot.path.clone(), open.why.get().cloned()));
+        }
+        found
+    }
+}
+
+impl View<'_> {
+    /// Opens a file at a moment that comes soon: that takes longer than
+    /// reading it does. Nothing happens when it is open there already.
+    pub fn soon(&mut self, source: &Arc<Source>, at: f64, need: [f64; 2]) {
+        let slot = self.all.slot(source);
+        let open = slot.opened(self.all);
         let at = time(at, self.rate);
+        let broken = open.broken.load(Ordering::Relaxed);
+        let is = |r: &Arc<Reader>| r.slot == slot.number && near(r.at.load(Ordering::Relaxed), at);
+        if broken
+            || locked(&self.all.without).contains(&slot.path)
+            || locked(&self.all.readers).iter().any(is)
+        {
+            return;
+        }
+        let _busy = Busy::new(self.all, &slot.path);
+        if let Ok(reader) = self.all.reader(&slot, open, at, need, true) {
+            reader.waits.store(true, Ordering::Relaxed);
+            // What goes wrong here is found again by whoever needs it.
+            let _ = locked(&reader.film).held(at, self.stop);
+        }
+    }
+
+    fn find(&mut self, slot: &Slot, open: &Open, at: i64, need: [f64; 2]) -> Option<Arc<Planes>> {
         let strip = open.strip.as_ref().filter(|_| self.want != Want::Own);
         let Some(strip) = strip else {
-            return self.slow(&slot, open, at, need);
+            return self.slow(slot, open, at, need);
         };
         // The file may have more to show than its copy.
         let own = open.facts.as_ref().map_or(strip.size, |f| f.size);
         let small = need[0].min(own[0].into()) > f64::from(strip.size[0]) * 1.05;
         if small && self.want == Want::Sharp {
-            let found = self.slow(&slot, open, at, need);
+            let found = self.slow(slot, open, at, need);
             if found.is_some() || self.gone {
                 return found;
             }
         }
         self.small |= small;
-        self.quick(&slot, strip, at)
+        self.quick(slot, strip, at)
     }
 }
 

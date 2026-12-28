@@ -9,9 +9,9 @@ mod fit;
 
 use std::borrow::Cow;
 
-use self::fit::{fit, mean, row};
-use crate::pool;
+use self::fit::{Rows, fit, mean, row};
 use crate::wide::wide;
+use crate::{pool, team};
 
 /// How brightness and colour become red, green and blue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,23 +180,25 @@ impl Planes {
         let fine = small[0] >= to[0] && small[1] >= to[1];
         let ask = if fine { to } else { to_half };
         let two = if ask == small {
-            paint(&y.all, y.stride, &Two::Apart(&self.u, &self.v), ask, to, self.colours, out);
+            painted(&y, &Two::Apart(&self.u, &self.v), ask, to, self.colours, out);
             None
         } else {
             Some((colour(&self.u, ask), colour(&self.v, ask)))
         };
         if let Some((u, v)) = two {
-            paint(&y.all, y.stride, &Two::Apart(&u, &v), ask, to, self.colours, out);
+            painted(&y, &Two::Apart(&u, &v), ask, to, self.colours, out);
             pool::give(u);
             pool::give(v);
         }
         if let Some(a) = &self.a {
             let a = fit::<1>(a, from[0], from, to);
-            for (y, out) in out.chunks_exact_mut(to[0] * 4).enumerate() {
-                for (p, a) in out.as_chunks_mut::<4>().0.iter_mut().zip(a.row(y, to[0])) {
-                    *p = [p[0].min(*a), p[1].min(*a), p[2].min(*a), *a];
+            team::rows(out, to[0] * 4, |first, out| {
+                for (out, y) in out.chunks_exact_mut(to[0] * 4).zip(first..) {
+                    for (p, a) in out.as_chunks_mut::<4>().0.iter_mut().zip(a.row(y, to[0])) {
+                        *p = [p[0].min(*a), p[1].min(*a), p[2].min(*a), *a];
+                    }
                 }
-            }
+            });
         }
     }
 }
@@ -306,7 +308,7 @@ impl Picture<'_> {
                 let ask = if fine { to } else { to.map(|n| n.div_ceil(2)) };
                 let uv = fit::<2>(uv, *stride, small, ask);
                 let two = Two::Together(&uv.all, uv.stride);
-                paint(&y.all, y.stride, &two, ask, to, *colours, out);
+                painted(&y, &two, ask, to, *colours, out);
                 false
             }
             Pixels::Rgba(all) => {
@@ -352,11 +354,19 @@ fn apart(from: &[u8], u: &mut [u8], v: &mut [u8]) {
 }
 }
 
+/// Blue, green, red and 255 from brightness and colours.
+fn painted(y: &Rows, two: &Two, ask: [usize; 2], to: [usize; 2], colours: Colours, out: &mut [u8]) {
+    team::rows(out, to[0] * 4, |first, out| {
+        paint(first, &y.all, y.stride, two, ask, to, colours, out);
+    });
+}
+
 wide! {
-/// Blue, green, red and 255 from brightness and colours. These are either as
-/// many as the brightness (`ask` is `to`) or half as many in each direction;
-/// then each pixel lies between four of them.
+/// The colours are either as many as the brightness (`ask` is `to`) or half
+/// as many in each direction; then each pixel lies between four of them.
+/// `out` begins with the row `first`.
 fn paint(
+    first: usize,
     y: &[u8],
     stride: usize,
     two: &Two,
@@ -390,7 +400,7 @@ fn paint(
     let mut far = near.clone();
     let mut sum = vec![0i16; cw + 2];
     let mut wide = [(); 2].map(|()| vec![0i16; cw.max(w).next_multiple_of(2)]);
-    for (i, out) in out.chunks_exact_mut(w * 4).enumerate() {
+    for (out, i) in out.chunks_exact_mut(w * 4).zip(first..) {
         if ask == to {
             let [u, v] = &mut near;
             load(i, u, v);

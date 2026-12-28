@@ -5,6 +5,7 @@
 use bhippi_video::seen::Change;
 
 use super::pixel::{byte, colours};
+use crate::team;
 use crate::wide::wide;
 
 /// Everything of a change that looks at one colour by itself.
@@ -53,12 +54,15 @@ impl Grade {
     /// Changes a picture. `clear`: something shines through it. `much`: how
     /// much of the change.
     pub fn on(&self, bgra: &mut [u8], clear: bool, much: f64) {
-        let much = much.clamp(0.0, 1.0) as f32;
-        if clear {
-            through::<true>(&Sum::of(self), bgra, much);
-        } else {
-            through::<false>(&Sum::of(self), bgra, much);
-        }
+        let (much, sum) = (much.clamp(0.0, 1.0) as f32, Sum::of(self));
+        // Each pixel by itself: where a row begins does not matter.
+        team::rows(bgra, 4, |_, some| {
+            if clear {
+                through::<true>(&sum, some, much);
+            } else {
+                through::<false>(&sum, some, much);
+            }
+        });
     }
 }
 

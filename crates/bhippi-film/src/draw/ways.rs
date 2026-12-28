@@ -51,20 +51,18 @@ fn both<'a>(a: &'a mut Sheet, b: &'a Sheet) -> impl Iterator<Item = (&'a mut [u8
     a.rows().zip(b.bgra.chunks_exact(n))
 }
 
-fn dissolve(e: f64, mut a: Sheet, b: &Sheet) -> Sheet {
-    let much = vec![share(e); a.size[0] as usize];
-    both(&mut a, b).for_each(|(a, b)| toward(a, b, &much));
-    a
+fn dissolve(e: f64, a: Sheet, b: &Sheet) -> Sheet {
+    dissolve_by(e, a, b)
 }
 
 /// One goes into the dark, the other comes out of it.
 fn dip(part: f64, a: Sheet, b: Sheet) -> Sheet {
     let light = share(soft(0.0, 1.0, (part - 0.5).abs() * 2.0));
     let mut to = if part < 0.5 { a } else { b };
-    for row in to.rows() {
+    to.each(|_, row| {
         darker(row, light);
         row.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
-    }
+    });
     to.clear = false;
     to
 }
@@ -80,10 +78,10 @@ fn darker(row: &mut [u8], light: u16) {
 fn push(e: f64, mut a: Sheet, b: &Sheet) -> Sheet {
     let n = a.size[0] as usize * 4;
     let by = ((e * f64::from(a.size[0])).round() as usize * 4).min(n);
-    for (a, b) in both(&mut a, b) {
+    a.each(|y, a| {
         a.copy_within(by.., 0);
-        a[n - by..].copy_from_slice(&b[..by]);
-    }
+        a[n - by..].copy_from_slice(&b.row(y)[..by]);
+    });
     a
 }
 
@@ -98,15 +96,15 @@ fn slide(e: f64, mut a: Sheet, b: &Sheet) -> Sheet {
         share(1.0 - 0.55 * e - 0.35 * ((x - edge) * 14.0).exp() * edge)
     };
     let dark: Vec<u16> = (0..w).map(dark).collect();
-    for (a, b) in both(&mut a, b) {
-        let (a, b) = (a.as_chunks_mut::<4>().0, b.as_chunks::<4>().0);
+    a.each(|y, a| {
+        let (a, b) = (a.as_chunks_mut::<4>().0, b.row(y).as_chunks::<4>().0);
         for x in 0..by {
             let [b, g, r, all] = a[(x + back).min(w - 1)];
             let k = |v: u8| ((u32::from(v) * u32::from(dark[x]) + 128) >> 8) as u8;
             a[x] = [k(b), k(g), k(r), all];
         }
         a[by..].copy_from_slice(&b[..w - by]);
-    }
+    });
     a
 }
 
@@ -115,7 +113,7 @@ fn wipe(e: f64, mut a: Sheet, b: &Sheet) -> Sheet {
     let edge = e * 1.2 - 0.1;
     let one = |x: u32| share(soft(-0.1, 0.1, edge - (f64::from(x) + 0.5) / wide));
     let much: Vec<u16> = (0..a.size[0]).map(one).collect();
-    both(&mut a, b).for_each(|(a, b)| toward(a, b, &much));
+    a.each(|y, a| toward(a, b.row(y), &much));
     a
 }
 
@@ -135,7 +133,7 @@ fn zoom(part: f64, e: f64, mid: f64, a: Sheet, b: &Sheet) -> Sheet {
 
 fn dissolve_by(much: f64, mut a: Sheet, b: &Sheet) -> Sheet {
     let much = vec![share(much); a.size[0] as usize];
-    both(&mut a, b).for_each(|(a, b)| toward(a, b, &much));
+    a.each(|y, a| toward(a, b.row(y), &much));
     a
 }
 

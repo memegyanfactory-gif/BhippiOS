@@ -94,6 +94,39 @@ fn every_picture_in_its_order() {
 }
 
 #[test]
+fn the_graphics_card_gives_the_very_same_pictures() {
+    let mut by_card = Vec::new();
+    for name in FILMS {
+        let open = |large| Film::open_with(&film(name), &|f| f.size, large).unwrap();
+        let [mut card, mut plain] = [open(0), open(u64::MAX)];
+        assert!(!plain.by_chip());
+        if !card.by_chip() {
+            continue;
+        }
+        by_card.push(name);
+        assert_eq!(card.facts, plain.facts, "{name}");
+        let same = |a: Option<(i64, Picture)>, b: Option<(i64, Picture)>, n: usize| {
+            let ((at, a), (when, b)) = (a.unwrap(), b.unwrap());
+            assert_eq!((at, a.size, a.turn, a.flip), (when, b.size, b.turn, b.flip), "{name}: {n}");
+            let [a, b] = [a, b].map(|p| p.planes(p.upright()));
+            assert!(a.y == b.y && a.u == b.u && a.v == b.v, "{name}: picture {n} is another one");
+            assert_eq!(a.colours, b.colours, "{name}: {n}");
+            at
+        };
+        // One after the other, and then here and there.
+        card.rewind().unwrap();
+        plain.rewind().unwrap();
+        let all: Vec<_> =
+            (0..60).map(|n| same(card.step().unwrap(), plain.step().unwrap(), n)).collect();
+        assert!(card.step().unwrap().is_none(), "{name}");
+        for n in [30, 3, 59, 17, 18, 21, 45, 0] {
+            same(card.at(all[n]).unwrap(), plain.at(all[n]).unwrap(), n);
+        }
+    }
+    println!("read by the graphics card: {by_card:?}");
+}
+
+#[test]
 fn any_moment_gives_its_picture() {
     for by in readers() {
         for name in FILMS {

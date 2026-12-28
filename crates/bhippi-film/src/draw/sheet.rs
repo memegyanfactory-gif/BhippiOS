@@ -4,8 +4,8 @@ use bhippi_video::seen::Blend;
 
 use super::pixel::{HALF, TWO, full, mixed, part};
 use crate::picture::Planes;
-use crate::pool;
 use crate::wide::wide;
+use crate::{pool, team};
 
 /// Blue, green, red, and how much is there: four bytes a pixel, the colours
 /// multiplied with the last one. So pictures can be laid on each other
@@ -26,9 +26,9 @@ impl Drop for Sheet {
 
 impl Clone for Sheet {
     fn clone(&self) -> Self {
-        let mut bgra = pool::take(self.bgra.len());
-        bgra.copy_from_slice(&self.bgra);
-        Self { size: self.size, bgra, clear: self.clear }
+        let mut to = Self::raw(self.size, self.clear);
+        to.each(|y, row| row.copy_from_slice(self.row(y)));
+        to
     }
 }
 
@@ -36,11 +36,12 @@ impl Sheet {
     /// All of one colour: red, green, blue. None: nothing is there.
     pub fn new(size: [u32; 2], colour: Option<[u8; 3]>) -> Self {
         let mut to = Self::raw(size, colour.is_none());
-        match colour {
-            None => to.bgra.fill(0),
-            Some([r, g, b]) => to.bgra.as_chunks_mut::<4>().0.fill([b, g, r, 255]),
-        }
+        to.fill(colour.map_or([0; 4], |[r, g, b]| [b, g, r, 255]));
         to
+    }
+
+    pub fn fill(&mut self, pixel: [u8; 4]) {
+        self.some(|_, rows| rows.as_chunks_mut::<4>().0.fill(pixel));
     }
 
     /// With anything in it: for those who write every pixel.
@@ -65,6 +66,21 @@ impl Sheet {
         self.bgra.chunks_exact_mut(self.size[0] as usize * 4)
     }
 
+    /// Does something with each row, by its number: several at a time where
+    /// there is a [`team`].
+    pub fn each(&mut self, work: impl Fn(usize, &mut [u8]) + Sync) {
+        let long = self.size[0] as usize * 4;
+        self.some(|first, rows| {
+            rows.chunks_exact_mut(long).zip(first..).for_each(|(row, y)| work(y, row));
+        });
+    }
+
+    /// The same with some rows at once, from the row of this number on: for
+    /// those who need memory of their own.
+    pub fn some(&mut self, work: impl Fn(usize, &mut [u8]) + Sync) {
+        team::rows(&mut self.bgra, self.size[0] as usize * 4, work);
+    }
+
     /// Another one on top of this one, its corner at `at`.
     pub fn put(&mut self, top: &Sheet, at: [i32; 2], much: f64, blend: Blend) {
         let much = strength(much);
@@ -77,16 +93,23 @@ impl Sheet {
         let (n, from) = ((right - left) as usize, (left - at[0]) as usize * 4);
         let cover = vec![much; n];
         let hides = much == 256 && !top.clear && blend == Blend::Normal;
-        for y in at[1].max(0)..(at[1] + th).min(h) {
-            let to = (y * w + left) as usize * 4;
-            let row = &top.row((y - at[1]) as usize)[from..from + n * 4];
-            let to = &mut self.bgra[to..to + n * 4];
-            if hides {
-                to.copy_from_slice(row);
-            } else {
-                over(to, row, &cover, blend);
-            }
+        let (first, last) = (at[1].max(0), (at[1] + th).min(h));
+        if last <= first {
+            return;
         }
+        let long = w as usize * 4;
+        let rows = &mut self.bgra[first as usize * long..last as usize * long];
+        team::rows(rows, long, |more, rows| {
+            for (to, y) in rows.chunks_exact_mut(long).zip(more + (first - at[1]) as usize..) {
+                let to = &mut to[left as usize * 4..][..n * 4];
+                let row = &top.row(y)[from..from + n * 4];
+                if hides {
+                    to.copy_from_slice(row);
+                } else {
+                    over(to, row, &cover, blend);
+                }
+            }
+        });
     }
 }
 

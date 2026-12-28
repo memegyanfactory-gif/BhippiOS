@@ -15,10 +15,14 @@
 //! - [`play`]: plays a film, the sound leading and the pictures with it;
 //! - [`talk`]: what a window and its player say to each other;
 //! - [`work`]: looks and copies made in the background;
+//! - [`export`]: finished films, made in the background as well;
 //! - [`host`]: the other process, started, kept alive and spoken to.
 
+#[cfg(windows)]
+mod card;
 pub mod copy;
 pub mod draw;
+pub mod export;
 pub mod host;
 pub mod jpeg;
 mod kept;
@@ -31,6 +35,7 @@ pub mod sound;
 pub mod stock;
 pub mod table;
 pub mod talk;
+mod team;
 pub mod ticks;
 mod wide;
 pub mod work;

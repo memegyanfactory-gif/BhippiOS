@@ -25,6 +25,17 @@ pub fn moves(effects: &[Fx]) -> bool {
     })
 }
 
+/// It has no points or edges of its own: made small and shown large it looks
+/// the same.
+pub fn is_soft(effect: &Fx) -> bool {
+    match effect {
+        Fx::Known { info, .. } => {
+            matches!(info.id, "glow" | "blur" | "vignette" | "spot" | "leak" | "flip" | "mirror")
+        }
+        Fx::Own { .. } => false,
+    }
+}
+
 /// Does what the list says, from the top. `now` in seconds of the clip.
 pub fn apply(s: &mut Sheet, effects: &[Fx], now: f64) {
     for e in effects {
@@ -52,7 +63,7 @@ pub fn apply(s: &mut Sheet, effects: &[Fx], now: f64) {
             "green_screen" => {
                 let key = Key::new(much, n(1) as f32, n(2) as f32, n(3) as f32);
                 s.clear = true;
-                s.rows().for_each(|row| cut_out(row, &key));
+                s.each(|_, row| cut_out(row, &key));
             }
             _ => {}
         }
@@ -69,12 +80,14 @@ fn middles(n: u32) -> Vec<f32> {
 fn vignette(s: &mut Sheet, much: f32) {
     let [w, h] = s.size;
     let (xs, ys) = (middles(w), middles(h));
-    let mut by = vec![0f32; xs.len()];
-    for (row, y) in s.rows().zip(ys) {
-        round(&mut by, &xs, y, [0.28 / 1.32, 0.88 / 1.32]);
-        by.iter_mut().for_each(|v| *v = 1.0 - 0.92 * much * *v);
-        times(row, &by);
-    }
+    s.some(|first, rows| {
+        let mut by = vec![0f32; xs.len()];
+        for (row, y) in rows.chunks_exact_mut(xs.len() * 4).zip(&ys[first..]) {
+            round(&mut by, &xs, *y, [0.28 / 1.32, 0.88 / 1.32]);
+            by.iter_mut().for_each(|v| *v = 1.0 - 0.92 * much * *v);
+            times(row, &by);
+        }
+    });
 }
 
 fn spot(s: &mut Sheet, much: f32, at: [f64; 2], radius: f32) {
@@ -82,12 +95,15 @@ fn spot(s: &mut Sheet, much: f32, at: [f64; 2], radius: f32) {
     let shape = w as f32 / h as f32;
     let [x, y] = at.map(|v| v as f32 - 0.5);
     let xs: Vec<f32> = middles(w).into_iter().map(|v| (v - x) * shape).collect();
-    let mut by = vec![0f32; xs.len()];
-    for (row, mid) in s.rows().zip(middles(h)) {
-        round(&mut by, &xs, mid - y, [radius * 0.35, radius * 1.15]);
-        brighter(&mut by, much * 1.7);
-        times(row, &by);
-    }
+    let ys = middles(h);
+    s.some(|first, rows| {
+        let mut by = vec![0f32; xs.len()];
+        for (row, mid) in rows.chunks_exact_mut(xs.len() * 4).zip(&ys[first..]) {
+            round(&mut by, &xs, mid - y, [radius * 0.35, radius * 1.15]);
+            brighter(&mut by, much * 1.7);
+            times(row, &by);
+        }
+    });
 }
 
 wide! {
@@ -145,9 +161,7 @@ fn leak(s: &mut Sheet, much: f32, now: f64) {
         }
     }
     let light = stretched(&light, [0.0, 0.0, 1.0, 1.0], s.size);
-    for (y, row) in s.rows().enumerate() {
-        plus(row, light.row(y));
-    }
+    s.each(|y, row| plus(row, light.row(y)));
 }
 
 wide! {
@@ -197,17 +211,19 @@ fn grain(s: &mut Sheet, much: f32, now: f64) {
     let speck = (f64::from(s.size[1]) / 620.0).max(1.0);
     let at = |i: usize, side: usize| ((i as f64 / speck) as usize + from[side]) % NOISE;
     let xs: Vec<usize> = (0..s.size[0] as usize).map(|x| at(x, 0)).collect();
-    let mut line = vec![0f32; xs.len()];
-    let mut last = usize::MAX;
-    for (y, row) in s.rows().enumerate() {
-        let y = at(y, 1);
-        if y != last {
-            let noise = &noise()[y * NOISE..][..NOISE];
-            line.iter_mut().zip(&xs).for_each(|(to, x)| *to = noise[*x]);
-            last = y;
+    s.some(|first, rows| {
+        let mut line = vec![0f32; xs.len()];
+        let mut last = usize::MAX;
+        for (row, y) in rows.chunks_exact_mut(xs.len() * 4).zip(first..) {
+            let y = at(y, 1);
+            if y != last {
+                let noise = &noise()[y * NOISE..][..NOISE];
+                line.iter_mut().zip(&xs).for_each(|(to, x)| *to = noise[*x]);
+                last = y;
+            }
+            specks(row, &line, much * 0.17);
         }
-        specks(row, &line, much * 0.17);
-    }
+    });
 }
 
 wide! {
@@ -239,10 +255,10 @@ fn bars(s: &mut Sheet, ratio: f64) {
         (far.clamp(0.0, 1.0) * 256.0).round() as u32
     };
     let sides: Vec<u32> = (0..s.size[0] as usize).map(seen).collect();
-    for (y, row) in s.rows().enumerate() {
+    s.each(|y, row| {
         let all = if across { seen(y) } else { 256 };
         if across && all == 256 {
-            continue;
+            return;
         }
         for (p, side) in row.as_chunks_mut::<4>().0.iter_mut().zip(&sides) {
             let k = if across { all } else { *side };
@@ -251,7 +267,7 @@ fn bars(s: &mut Sheet, ratio: f64) {
                 *v = ((u32::from(*v) * k + bar * (256 - k) + 128) >> 8) as u8;
             }
         }
-    }
+    });
 }
 
 // ------------------------------------------------------------------ style
@@ -273,7 +289,7 @@ fn steps(row: &mut [u8], n: f32) {
 }
 
 fn posterise(s: &mut Sheet, n: f32) {
-    s.rows().for_each(|row| steps(row, n.max(2.0)));
+    s.each(|_, row| steps(row, n.max(2.0)));
 }
 
 fn pixelate(s: &mut Sheet, much: f64) {
@@ -312,9 +328,7 @@ fn split(s: &mut Sheet, much: f64) {
         [0.5 - half + k * side, 0.5 - half, 0.5 + half + k * side, 0.5 + half]
     };
     let (red, blue) = (stretched(s, part(1.0), s.size), stretched(s, part(-1.0), s.size));
-    for (y, row) in s.rows().enumerate() {
-        apart(row, red.row(y), blue.row(y));
-    }
+    s.each(|y, row| apart(row, red.row(y), blue.row(y)));
 }
 
 wide! {
@@ -335,13 +349,13 @@ pub fn apart(row: &mut [u8], red: &[u8], blue: &[u8]) {
 fn mirror(s: &mut Sheet, side: u32) {
     let [w, h] = s.size.map(|n| n as usize);
     if side < 2 {
-        for row in s.rows() {
+        s.each(|_, row| {
             let row = row.as_chunks_mut::<4>().0;
             for x in 0..w / 2 {
                 let (kept, other) = if side == 0 { (x, w - 1 - x) } else { (w - 1 - x, x) };
                 row[other] = row[kept];
             }
-        }
+        });
     } else {
         for y in 0..h / 2 {
             let (kept, other) = if side == 2 { (y, h - 1 - y) } else { (h - 1 - y, y) };
@@ -353,7 +367,7 @@ fn mirror(s: &mut Sheet, side: u32) {
 fn flip(s: &mut Sheet, way: u32) {
     let [w, h] = s.size.map(|n| n as usize);
     if way != 1 {
-        s.rows().for_each(|row| row.as_chunks_mut::<4>().0.reverse());
+        s.each(|_, row| row.as_chunks_mut::<4>().0.reverse());
     }
     if way != 0 {
         for y in 0..h / 2 {
@@ -387,28 +401,32 @@ fn wave(s: &mut Sheet, much: f64, size: f64, turns: f64) {
     };
     // First the rows.
     let far = (0.03 * much.abs() * high).ceil() as usize + 2;
-    let mut line = vec![0u8; (w + far * 2) * 4];
-    for (y, row) in s.rows().enumerate() {
-        soft::with_ends(&mut line, row, far);
-        let by = swing(y, 0.03, 1.0);
-        let at = (far as i32 + (by >> 8)) as usize * 4;
-        mix(row, &line[at..], &line[at + 4..], (by & 255) as u32);
-    }
+    s.some(|first, rows| {
+        let mut line = vec![0u8; (w + far * 2) * 4];
+        for (row, y) in rows.chunks_exact_mut(w * 4).zip(first..) {
+            soft::with_ends(&mut line, row, far);
+            let by = swing(y, 0.03, 1.0);
+            let at = (far as i32 + (by >> 8)) as usize * 4;
+            mix(row, &line[at..], &line[at + 4..], (by & 255) as u32);
+        }
+    });
     // Then the columns: from a row and the next one, in 256ths. How much of
     // both is the same all the way down.
     let from = s.clone();
     let downs: Vec<i32> = (0..w).map(|x| swing(x, 0.015, 0.83)).collect();
     let part = |down: &i32| ((256 - (down & 255)) | ((down & 255) << 16)) as u32;
     let much: Vec<u32> = downs.iter().map(part).collect();
-    let mut two = [(); 2].map(|()| vec![0u8; w * 4]);
-    let mut at = vec![0u32; w];
-    for (y, row) in s.rows().enumerate() {
-        for (i, two) in two.iter_mut().enumerate() {
-            rows_of(&mut at, &downs, (y + i) as i32, h as i32 - 1, w as u32);
-            gathered(two, &from.bgra, &at);
+    s.some(|first, rows| {
+        let mut two = [(); 2].map(|()| vec![0u8; w * 4]);
+        let mut at = vec![0u32; w];
+        for (row, y) in rows.chunks_exact_mut(w * 4).zip(first..) {
+            for (i, two) in two.iter_mut().enumerate() {
+                rows_of(&mut at, &downs, (y + i) as i32, h as i32 - 1, w as u32);
+                gathered(two, &from.bgra, &at);
+            }
+            between(row, &two[0], &two[1], &much);
         }
-        between(row, &two[0], &two[1], &much);
-    }
+    });
 }
 
 wide! {

@@ -6,7 +6,7 @@
 
 use super::pixel::{TWO, byte, colours, full, part};
 use super::sheet::Sheet;
-use super::stretch::stretched;
+use super::stretch::{Stretch, stretched};
 use crate::wide::wide;
 
 /// The parts of a blur together.
@@ -42,9 +42,7 @@ fn halved(from: &Sheet) -> Sheet {
     let size = from.size.map(|n| n.div_ceil(2));
     let mut to = Sheet::raw(size, from.clear);
     let last = from.size[1] as usize - 1;
-    for (y, row) in to.rows().enumerate() {
-        pairs(row, from.row(y * 2), from.row((y * 2 + 1).min(last)));
-    }
+    to.each(|y, row| pairs(row, from.row(y * 2), from.row((y * 2 + 1).min(last))));
     to
 }
 
@@ -77,32 +75,35 @@ fn gauss(from: &Sheet, wide: f64) -> Sheet {
     let by = parts(wide);
     let (n, reach) = (from.size[0] as usize * 4, by.len() - 1);
     let last = from.size[1] as usize - 1;
-    // Rows that are blurred across already, kept as long as they are needed.
     let many = reach * 2 + 1;
-    let mut rows = vec![(usize::MAX, vec![0u16; n]); many];
-    let mut long = vec![0u8; n + reach * 8];
-    let mut sum = vec![0u16; n];
     // Each part is rounded down: half of them make up for it.
     let half = by.len() as u16 / 2;
-    for (y, out) in to.rows().enumerate() {
-        for row in y.saturating_sub(reach)..=(y + reach).min(last) {
-            let (is, wide) = &mut rows[row % many];
-            if *is != row {
-                *is = row;
-                with_ends(&mut long, from.row(row), reach);
-                wide.fill(half);
-                for (i, by) in by.iter().enumerate() {
-                    across(wide, &long[(reach - i) * 4..], &long[(reach + i) * 4..], *by);
+    to.some(|first, out| {
+        // Rows that are blurred across already, kept as long as they are needed.
+        let mut rows = vec![(usize::MAX, vec![0u16; n]); many];
+        let mut long = vec![0u8; n + reach * 8];
+        let mut sum = vec![0u16; n];
+        for (out, y) in out.chunks_exact_mut(n).zip(first..) {
+            for row in y.saturating_sub(reach)..=(y + reach).min(last) {
+                let (is, wide) = &mut rows[row % many];
+                if *is != row {
+                    *is = row;
+                    with_ends(&mut long, from.row(row), reach);
+                    wide.fill(half);
+                    for (i, by) in by.iter().enumerate() {
+                        across(wide, &long[(reach - i) * 4..], &long[(reach + i) * 4..], *by);
+                    }
                 }
             }
+            sum.fill(half + 64);
+            for (i, by) in by.iter().enumerate() {
+                let [a, b] =
+                    [y.saturating_sub(i), (y + i).min(last)].map(|row| &rows[row % many].1);
+                down(&mut sum, a, b, *by);
+            }
+            done(out, &sum);
         }
-        sum.fill(half + 64);
-        for (i, by) in by.iter().enumerate() {
-            let [a, b] = [y.saturating_sub(i), (y + i).min(last)].map(|row| &rows[row % many].1);
-            down(&mut sum, a, b, *by);
-        }
-        done(out, &sum);
-    }
+    });
     to
 }
 
@@ -170,29 +171,49 @@ pub fn glow(s: &mut Sheet, much: f32) {
     let (size, high) = (s.size, f64::from(s.size[1]));
     // Nobody sees how fine a shine is: a quarter of the size will do.
     let small = halved(&halved(s));
-    let mut light = vec![0f32; small.bgra.len()];
-    for (wide, much) in SHINE {
-        gather(&mut light, &blurred(&small, wide * high / 4.0).bgra, much / 255.0);
-    }
+    let soft = SHINE.map(|(wide, _)| blurred(&small, wide * high / 4.0));
+    // Of one row, all of it together.
+    let light = |y: usize, to: &mut [f32]| {
+        to.fill(0.0);
+        let parts = soft.iter().zip(SHINE);
+        parts.for_each(|(s, (_, much))| gather(to, s.row(y), much / 255.0));
+    };
     let part = [0, 1].map(|i| f64::from(s.size[i]) / (4.0 * f64::from(small.size[i])));
-    let large = |s: &Sheet| stretched(s, [0.0, 0.0, part[0], part[1]], size);
     // What is hardly brighter than the picture as a whole does not shine, or
     // a sunny day would be nothing but white.
     let from = (0.9 * bright(&small.bgra)).max(0.10);
-    let mut shine = small;
-    strong(&mut shine.bgra, &light, from, 3.2 * much);
-    let mut on = large(&shine);
-    if s.clear {
-        // Where nothing is, all of the light is seen: a word gets a halo.
-        evenly(&mut shine.bgra, &light, 2.2 * much);
-        let around = large(&shine);
-        for (y, on) in on.rows().enumerate() {
-            outside(on, around.row(y), s.row(y));
+    let long = small.size[0] as usize * 4;
+    let shine = |with: &(dyn Fn(&mut [u8], &[f32]) + Sync)| {
+        let mut to = Sheet::raw(small.size, small.clear);
+        to.some(|first, rows| {
+            let mut line = vec![0f32; long];
+            for (row, y) in rows.chunks_exact_mut(long).zip(first..) {
+                light(y, &mut line);
+                with(row, &line);
+            }
+        });
+        to
+    };
+    let on = shine(&|to, light| strong(to, light, from, 3.2 * much));
+    // Where nothing is, all of the light is seen: a word gets a halo.
+    let around = s.clear.then(|| shine(&|to, light| evenly(to, light, 2.2 * much)));
+    let large = |s| Stretch::new(s, [0.0, 0.0, part[0], part[1]], size);
+    let (on, around) = (large(&on), around.as_ref().map(large));
+    // Each row of light only when it is needed: all of them are much to
+    // write and to read again.
+    let long = size[0] as usize * 4;
+    s.some(|first, rows| {
+        let (mut on, mut around) = (on.lines(), around.as_ref().map(Stretch::lines));
+        let [mut line, mut other] = [(); 2].map(|()| vec![0u8; long]);
+        for (row, y) in rows.chunks_exact_mut(long).zip(first..) {
+            on(y, &mut line);
+            if let Some(around) = &mut around {
+                around(y, &mut other);
+                outside(&mut line, &other, row);
+            }
+            lit(row, &line, 0.35 * much);
         }
-    }
-    for (y, row) in s.rows().enumerate() {
-        lit(row, on.row(y), 0.35 * much);
-    }
+    });
 }
 
 wide! {
@@ -235,11 +256,26 @@ fn strong(to: &mut [u8], light: &[f32], from: f32, much: f32) {
 /// How bright a picture is, from 0 to 1, where it is not empty.
 fn bright(bgra: &[u8]) -> f32 {
     let mut sum = [0u64; 4];
-    for p in bgra.as_chunks::<4>().0 {
-        (0..4).for_each(|i| sum[i] += u64::from(p[i]));
+    // Two in one number: 256 of them have room in it.
+    for some in bgra.chunks(1024) {
+        let [even, odd] = together(some);
+        let parts = [even & 0xffff, odd & 0xffff, even >> 16, odd >> 16];
+        sum.iter_mut().zip(parts).for_each(|(s, v)| *s += u64::from(v));
     }
     let [b, g, r, all] = sum.map(|v| v as f64);
     ((b * 0.11 + g * 0.59 + r * 0.3) / all.max(1.0)) as f32
+}
+
+wide! {
+fn together(bgra: &[u8]) -> [u32; 2] {
+    let (mut even, mut odd) = (0, 0);
+    for p in bgra.as_chunks::<4>().0 {
+        let v = u32::from_le_bytes(*p);
+        even += v & TWO;
+        odd += v >> 8 & TWO;
+    }
+    [even, odd]
+}
 }
 
 wide! {
@@ -263,9 +299,7 @@ fn lit(row: &mut [u8], shine: &[u8], soft: f32) {
 /// Edges come out clearer.
 pub fn sharpen(s: &mut Sheet, much: f32) {
     let soft = blurred(s, f64::from(s.size[1]) * 0.0018);
-    for (y, row) in s.rows().enumerate() {
-        clearer(row, soft.row(y), much * 1.8);
-    }
+    s.each(|y, row| clearer(row, soft.row(y), much * 1.8));
 }
 
 wide! {

@@ -127,6 +127,10 @@ trait Frames: Send {
     fn go(&mut self, at: i64) -> Result<(), CommandError>;
     /// The next one in the order they are shown, with its time.
     fn next(&mut self) -> Shown;
+    /// The graphics card reads it.
+    fn by_chip(&self) -> bool {
+        false
+    }
 }
 
 /// When pictures are shown and which can be read by themselves.
@@ -169,6 +173,10 @@ impl Begins {
     }
 }
 
+/// From so many pixels on the graphics card reads a film faster than the
+/// processor does, although every picture has to be fetched from there.
+pub const LARGE: u64 = 1_600 * 900;
+
 /// With no list of times: read on for so long instead of going there.
 const NEAR: i64 = ticks::SECOND;
 
@@ -182,6 +190,16 @@ impl Film {
     /// The same when its pictures are only wanted at another size: a reader
     /// that can make them smaller by itself gives them like that.
     pub fn open_for(path: &Path, size: &dyn Fn(&Facts) -> [u32; 2]) -> Result<Self, CommandError> {
+        Self::open_with(path, size, u64::MAX)
+    }
+
+    /// The same, but when it has at least so many pixels the graphics card
+    /// reads it: see [`LARGE`]. The processor is left to others then.
+    pub fn open_with(
+        path: &Path,
+        size: &dyn Fn(&Facts) -> [u32; 2],
+        large: u64,
+    ) -> Result<Self, CommandError> {
         exists(path)?;
         if still::is_picture(path) {
             return Ok(Self::new(path, still::open(path)?));
@@ -198,7 +216,7 @@ impl Film {
         {
             return Ok(f);
         }
-        Self::system(path, table.as_ref()).or_else(|e| match through() {
+        Self::system(path, table.as_ref(), large).or_else(|e| match through() {
             // Without FFmpeg the first reader knows better what is missing.
             Err(f) if f.code == "no_ffmpeg" => Err(e),
             f => f,
@@ -206,12 +224,15 @@ impl Film {
     }
 
     #[cfg(windows)]
-    fn system(path: &Path, table: Option<&Table>) -> Result<Self, CommandError> {
-        Self::new(path, mf::open(path, table)?).tried()
+    fn system(path: &Path, table: Option<&Table>, large: u64) -> Result<Self, CommandError> {
+        let open = |large| Self::new(path, mf::open(path, table, large)?).tried();
+        let plain = || open(u64::MAX);
+        // What the card cannot read the processor may.
+        if large < u64::MAX { open(large).or_else(|_| plain()) } else { plain() }
     }
 
     #[cfg(not(windows))]
-    fn system(path: &Path, _: Option<&Table>) -> Result<Self, CommandError> {
+    fn system(path: &Path, _: Option<&Table>, _: u64) -> Result<Self, CommandError> {
         Err(trouble("cannot_read", path, "This kind of film cannot be read here.", ""))
     }
 
@@ -219,7 +240,7 @@ impl Film {
     #[doc(hidden)]
     pub fn open_by(path: &Path, by: By) -> Result<Self, CommandError> {
         match by {
-            By::Windows => Self::system(path, table::read(path).ok().flatten().as_ref()),
+            By::Windows => Self::system(path, table::read(path).ok().flatten().as_ref(), u64::MAX),
             By::Ffmpeg => Self::new(path, ffmpeg::open(path, &|f| f.size)?).tried(),
             By::Bhippi => Self::new(path, still::open(path)?).tried(),
         }
@@ -239,10 +260,15 @@ impl Film {
         }
     }
 
+    /// The graphics card reads it.
+    pub fn by_chip(&self) -> bool {
+        self.frames.by_chip()
+    }
+
     /// Some files open and then give no picture. Better to know now.
     fn tried(mut self) -> Result<Self, CommandError> {
-        match self.at(0)? {
-            Some(_) => Ok(self),
+        match self.held(0, &|| false)? {
+            Some((_, held)) => held.with(|_| self),
             None => Err(trouble(
                 "no_picture",
                 &self.path,
