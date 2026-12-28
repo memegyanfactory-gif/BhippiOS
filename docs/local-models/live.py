@@ -13,6 +13,8 @@ says = json.load(open(sys.argv[1])) if len(sys.argv) > 1 else ["Say hello in fiv
 e = dict(os.environ, BHIPPI_OFFLINE="1", BHIPPI_HANDS_TIED="1", BHIPPI_MODEL_PORTS_UP="700", BHIPPI_SMOKE_HOLD_MS="300",
          BHIPPI_SMOKE_SAY=json.dumps(says), BHIPPI_SMOKE_SAY_IN=str(proj))
 import shutil
+NAME = os.environ.get("LIVE_NAME")  # keeps this run in a folder of its own, for calls.py
+if NAME: OUT = OUT / "runs" / NAME; OUT.mkdir(parents=True, exist_ok=True)
 for d in ("live-shots", "live-req"):
     shutil.rmtree(OUT / d, ignore_errors=True); (OUT / d).mkdir()
 e.update(BHIPPI_SMOKE_SAY_SHOTS=(OUT / "live-shots").as_posix(), BHIPPI_MODEL_REQUESTS=str(OUT / "live-req"), BHIPPI_SMOKE_SIZE="1100x760", BHIPPI_SMOKE_THEME="dark")

@@ -303,10 +303,6 @@ impl MobilePane {
                 }
             }
         });
-        // Opening the pane is what gives chats the phone tools.
-        if prefs::get(&store, prefs::MOBILE_USED_KEY).is_none() {
-            let _ = prefs::set(&store, prefs::MOBILE_USED_KEY, "1");
-        }
         let mobile = crate::mobile::shared(&store);
         // A running Android device saves its state before the app goes.
         let quit = cx.on_app_quit(|this, _| {

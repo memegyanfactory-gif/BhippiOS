@@ -63,9 +63,7 @@ pub const MOBILE_HOME_KEY: &str = "mobile.home";
 pub const MOBILE_PREVIEW_URL_KEY: &str = "mobile.preview_url";
 /// The folder the last screenshot or recording was saved in.
 pub const MOBILE_SAVE_DIR_KEY: &str = "mobile.save_dir";
-/// Set once the Mobile pane has been opened: from then on chats get the
-/// phone tools, unless `mobile.agent_tools` is "off".
-pub const MOBILE_USED_KEY: &str = "mobile.used";
+/// "off": chats do not get the phone tools.
 pub const MOBILE_AGENT_TOOLS_KEY: &str = "mobile.agent_tools";
 /// The id of Google's Android licence, once the user (never Bhippi or an
 /// agent) has pressed Accept on its text.

@@ -84,3 +84,25 @@ spare (the driver has crashed when full); GPU at most 200 W, short runs; ask bef
 - [ ] Qwen4 with files, editing, commands, browser, sub-chats, pictures and `more_tools`; a list of
   what it cannot do.
 - [ ] All project checks.
+
+## 8. Any model, every tool (owner, 2026-12-28)
+
+"If a user tries another local LLM and downloads it directly through our software, it should run perfectly with
+all the tool calls, very fast and token efficient ... use and interact with the chat, with the orchestration, with
+everything ... better than any Ollama or LLM chats."
+
+- [ ] Each model watched at work with every kind of tool; every failed or wasted call has its cause fixed.
+- [ ] A list of tool calls per model: tried, right at the first try, repaired, failed.
+- [ ] A model that is in no list of Bhippi's, downloaded with Get models, passes the same talks.
+- [ ] The Orchestrator and sub-chats work with open models.
+- [ ] Speed and tokens of the same request beside the engine's defaults and, where installed, Ollama or LM Studio.
+- [ ] Phone tools on from the start for every provider, not only after the Mobile pane was opened.
+
+## 9. Every panel through tool calls (owner, 2026-12-28)
+
+"The AI should be able to use any panel ... internally through tool calls", for open models and for Claude, Codex and
+the others alike, without the user opening anything first and without many tokens (unlisted tools through `more_tools`).
+
+- [ ] A table: each panel, what a user can do there, which tool does it, what is missing or switched off.
+- [ ] What is missing is built, small, behind `more_tools`.
+- [ ] Each panel used in a real chat with each open model.

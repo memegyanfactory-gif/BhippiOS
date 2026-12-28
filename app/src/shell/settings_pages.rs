@@ -1112,7 +1112,7 @@ impl Shell {
                     ),
                     setting_row(
                         "Phone tools for agents",
-                        "Chats can look at the phone, tap and type on it, install and run apps and read logs. The first action in a chat asks you. Chats get the tools once the Mobile pane has been opened; a change here applies to a chat's next session.",
+                        "Chats can look at the phone, tap and type on it, install and run apps and read logs. The first action in a chat asks you. A change here applies to a chat's next session.",
                         toggle("mobile-agent-tools", tools_on).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 let value = if tools_on { "off" } else { "on" };

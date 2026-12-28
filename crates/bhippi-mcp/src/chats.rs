@@ -1677,7 +1677,18 @@ impl AllTools {
                 .filter(|c| c.attached(chat_id))
                 .map(|_| crate::computer::GUIDANCE),
             self.apps.as_ref().filter(|a| a.attached()).map(|_| crate::apps::GUIDANCE),
-            self.mobile.as_ref().filter(|m| m.attached()).map(|_| crate::mobile::GUIDANCE),
+            // Only where the tools are listed: every other chat would read
+            // it for nothing.
+            self.mobile
+                .as_ref()
+                .filter(|m| m.attached())
+                .filter(|m| {
+                    m.relevant(chat_id)
+                        || self
+                            .used
+                            .has(chat_id, "mobile", || self.chats.saved_tool_groups(chat_id))
+                })
+                .map(|_| crate::mobile::GUIDANCE),
         ]
         .into_iter()
         .flatten()
@@ -4453,6 +4464,13 @@ mod tests {
         assert!(!listed.contains(&"screen_file".to_string()));
         let about = all.call(&user, "more_tools", &json!({ "name": "screen_file" })).unwrap();
         assert!(!about.is_error, "{:?}", about.content);
+        // Empty arguments for a tool that needs some: its parameters again.
+        let empty = json!({ "name": "screen_file", "arguments": {} });
+        assert_eq!(all.call(&user, "more_tools", &empty).unwrap().content, about.content);
+        let wrong = json!({ "name": "screen_file", "arguments": { "nonsense": 1 } });
+        let wrong = all.call(&user, "more_tools", &wrong).unwrap();
+        let text = wrong.content[0]["text"].as_str().unwrap();
+        assert!(wrong.is_error && text.contains("Its parameters:"), "{text}");
         let ran = all
             .call(&user, "more_tools", &json!({ "name": "apps_list", "arguments": {} }))
             .unwrap();

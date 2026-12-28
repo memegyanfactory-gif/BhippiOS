@@ -1481,6 +1481,40 @@ pub fn qa_level_for(settings: u32, button_on: bool) -> u32 {
 }
 
 #[cfg(test)]
+mod path_tests {
+    use super::inside;
+    use std::path::Path;
+
+    #[test]
+    fn a_full_path_in_the_project_is_as_good_as_a_short_one() {
+        let root = Path::new("C:/work/My Game");
+        let want = root.join("art/a.draw.txt");
+        let given = [
+            "art/a.draw.txt",
+            r"art\a.draw.txt",
+            "C:/work/My Game/art/a.draw.txt",
+            r"c:\work\my game\art\a.draw.txt",
+        ];
+        for path in given {
+            assert_eq!(inside(root, path).unwrap(), want, "{path}");
+        }
+        let long = Path::new(r"\\?\C:\work\My Game");
+        assert_eq!(inside(long, given[2]).unwrap(), long.join("art/a.draw.txt"));
+        for path in [
+            "C:/work/My Game 2/a.txt",
+            "C:/work/My Game/../a.txt",
+            "C:/work/My Game//../a.txt",
+            "C:/work/My Game/C:/a.txt",
+            "D:/a.txt",
+            "/a.txt",
+            "../a.txt",
+        ] {
+            assert_eq!(inside(root, path).unwrap_err().code, "bad_path", "{path}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod qp_button_tests {
     use super::qa_level_for;
 
