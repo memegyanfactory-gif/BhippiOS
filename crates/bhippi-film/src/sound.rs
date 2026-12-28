@@ -18,7 +18,7 @@ use std::path::Path;
 
 use bhippi_geom::CommandError;
 
-use crate::reader::{By, Facts, Kind, SoundFacts, name_of, trouble};
+use crate::reader::{By, Facts, Kind, SoundFacts, is_sound, is_windows, name_of, trouble};
 use crate::table;
 use crate::ticks;
 
@@ -140,6 +140,14 @@ fn open(path: &Path) -> Result<Box<dyn Packets>, CommandError> {
         let table = table::read(path).ok().flatten();
         if table.as_ref().is_some_and(|t| t.sound.is_none()) {
             return Err(trouble("no_sound", path, "There is no sound in it.", ""));
+        }
+        // As with their pictures, or the two would not fit together.
+        if table.is_none()
+            && !is_sound(path)
+            && !is_windows(path)
+            && let Ok(p) = pipe::open(path)
+        {
+            return Ok(Box::new(p));
         }
         if let Ok(s) = mf::open(path, table.as_ref()) {
             return Ok(s);

@@ -184,9 +184,9 @@ fn plus(row: &mut [u8], light: &[u8]) {
 // ------------------------------------------------------------------- film
 
 /// Side of the square of noise that is laid over a picture again and again.
-const NOISE: usize = 512;
+pub const NOISE: usize = 512;
 
-fn noise() -> &'static [f32] {
+pub fn noise() -> &'static [f32] {
     static ALL: OnceLock<Vec<f32>> = OnceLock::new();
     ALL.get_or_init(|| {
         let one = |i: usize| dice(i as u32) as f32 / u32::MAX as f32 - 0.5;
@@ -320,14 +320,18 @@ fn pixelate(s: &mut Sheet, much: f64) {
     }
 }
 
-/// Red a little larger, blue a little smaller: as through a cheap lens.
-fn split(s: &mut Sheet, much: f64) {
+/// Which part of the picture the red is, and which one the blue.
+pub fn split_parts(much: f64) -> [[f64; 4]; 2] {
     let (far, side) = (0.055 * much, 0.004 * much);
-    let part = |k: f64| {
+    [1.0, -1.0].map(|k| {
         let half = 0.5 * (1.0 + k * far);
         [0.5 - half + k * side, 0.5 - half, 0.5 + half + k * side, 0.5 + half]
-    };
-    let (red, blue) = (stretched(s, part(1.0), s.size), stretched(s, part(-1.0), s.size));
+    })
+}
+
+/// Red a little larger, blue a little smaller: as through a cheap lens.
+fn split(s: &mut Sheet, much: f64) {
+    let [red, blue] = split_parts(much).map(|part| stretched(s, part, s.size));
     s.each(|y, row| apart(row, red.row(y), blue.row(y)));
 }
 
@@ -377,17 +381,21 @@ fn flip(s: &mut Sheet, way: u32) {
     }
 }
 
-/// As if held in the hand. A little larger, so that no edge is seen.
-fn shake(s: &mut Sheet, much: f64, now: f64) {
+/// As if held in the hand: the part of the picture that is seen then. A
+/// little less than all of it, so that no edge is seen.
+pub fn shaken(much: f64, now: f64, size: [u32; 2]) -> [f64; 4] {
     let x = (now * 13.0).sin() + (now * 21.7).sin() * 0.6;
     let y = (now * 17.3 + 1.0).sin() + (now * 27.1).sin() * 0.5;
     let half = 0.5 * (1.0 - much * 0.045);
     // As far to the side as up and down, measured in the shorter side.
-    let [w, h] = s.size.map(f64::from);
+    let [w, h] = size.map(f64::from);
     let far = much * 0.014 * w.min(h);
     let mid = [0.5 + x * far / w, 0.5 + y * far / h];
-    let part = [mid[0] - half, mid[1] - half, mid[0] + half, mid[1] + half];
-    *s = stretched(s, part, s.size);
+    [mid[0] - half, mid[1] - half, mid[0] + half, mid[1] + half]
+}
+
+fn shake(s: &mut Sheet, much: f64, now: f64) {
+    *s = stretched(s, shaken(much, now, s.size), s.size);
 }
 
 /// The picture swims: rows go left and right, columns up and down.
@@ -449,17 +457,17 @@ fn gathered(to: &mut [u8], from: &[u8], at: &[u32]) {
 // --------------------------------------------------------------- cut out
 
 /// The colour that goes, and how.
-struct Key {
+pub struct Key {
     /// Its way in the circle of colours, and the way across it.
-    way: [f32; 2],
+    pub way: [f32; 2],
     /// From here on something goes, from there on all of it.
-    from: f32,
-    to: f32,
-    spill: f32,
+    pub from: f32,
+    pub to: f32,
+    pub spill: f32,
 }
 
 impl Key {
-    fn new(much: f32, soft: f32, spill: f32, hue: f32) -> Self {
+    pub fn new(much: f32, soft: f32, spill: f32, hue: f32) -> Self {
         let from = 0.42 - 0.40 * much;
         let way = [hue.to_radians().cos(), hue.to_radians().sin()];
         Self { way, from, to: from + 0.03 + 0.45 * soft, spill }

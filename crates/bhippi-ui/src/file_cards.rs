@@ -61,12 +61,9 @@ impl FileKind {
             // Keep in step with `bhippi_formats::EXTENSIONS`.
             "glb" | "gltf" | "obj" | "fbx" | "stl" | "ply" | "3mf" | "vox" | "usd" | "usda"
             | "usdc" | "usdz" | "abc" | "blend" => Self::Model3D,
-            // Keep in step with `bhippi_video_ui::{FILMS, SOUNDS}`. (`.ts`
-            // is a program nearly always.)
-            "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "wmv" | "mpg" | "mpeg" | "m2ts"
-            | "flv" | "3gp" | "3g2" | "ogv" | "mxf" | "asf" => Self::Video,
-            "mp3" | "wav" | "wave" | "ogg" | "oga" | "opus" | "flac" | "m4a" | "m4b" | "aac"
-            | "wma" | "aif" | "aiff" | "ac3" | "amr" | "caf" => Self::Sound,
+            // What the player opens. (`.ts` is a program nearly always.)
+            e if bhippi_protocol::FILM_EXTENSIONS.contains(&e) => Self::Video,
+            e if bhippi_protocol::SOUND_EXTENSIONS.contains(&e) => Self::Sound,
             "txt" | "log" | "csv" | "tsv" | "" => Self::Text,
             _ => Self::Code,
         }

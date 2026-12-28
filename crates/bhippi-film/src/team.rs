@@ -5,6 +5,9 @@
 //! rows of one picture do fit. So an export draws one picture with all of its
 //! threads, and the next one after it.
 //!
+//! Those who draw for a player do have a picture each: then all goes on while
+//! one of them waits. A few helpers make a single one be there sooner.
+//!
 //! Only a thread that has a [`Team`] gets help. For all others everything
 //! goes as it is written: from the first row to the last, by themselves.
 
@@ -39,7 +42,7 @@ impl Team {
         let shared = Arc::new(Shared::default());
         let start = |i: usize| {
             let shared = shared.clone();
-            let name = "video export helper".to_string();
+            let name = "video helper".to_string();
             std::thread::Builder::new().name(name).spawn(move || shared.help(i)).ok()
         };
         let threads: Vec<_> = (1..=helpers).map_while(start).collect();

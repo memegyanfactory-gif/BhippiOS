@@ -14,6 +14,7 @@ mod film;
 mod gate;
 mod gif;
 pub(crate) mod hear;
+mod jpg;
 pub(crate) mod known;
 mod list;
 mod loud;

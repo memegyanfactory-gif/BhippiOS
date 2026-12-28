@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::aac::Aac;
 use super::belt::{Belt, Form, Lane, Look, Steps};
-use super::coder::{Encoder, Way, encoders, ways};
+use super::coder::{Care, Encoder, Way, encoders, ways};
 use super::count::{Count, Now};
 use super::cut;
 use super::gate::Gate;
@@ -35,10 +35,10 @@ use super::other;
 use super::pieces::{Key, Pieces, Sum};
 use super::reads::Reads;
 use super::stop::{Stop, unwritten};
-use super::stream::Codec;
 use super::voice::{Hands, Packets, Voice};
 use super::weight::Bits;
 use super::{File, Format, Order, Quality, Subtitles};
+use crate::draw::card::Easel;
 use crate::reader::trouble;
 use crate::sound::RATE;
 use crate::stock::Stock;
@@ -118,9 +118,11 @@ pub fn make_without(order: &Order) -> Vec<Ended> {
 
 /// So often one file is begun again because something of it was of no use.
 const TRIES: u32 = 5;
-/// So many threads read ahead of the one that draws. The last one opens films
-/// before their turn.
-const READERS: usize = 2;
+/// So many threads read ahead of those that draw, when the processor draws and
+/// when the graphics card does. The last one opens films before their turn.
+const READERS: [usize; 2] = [2, 4];
+/// So many tell the graphics card what to draw, each a picture of its own.
+const DRAWERS: usize = 4;
 
 pub struct Run<'a> {
     order: &'a Order,
@@ -198,9 +200,15 @@ impl Job<'_> {
 
     fn form(&self) -> Form {
         match (self.by(), self.file.format) {
-            (By::Coder(way), _) => Form::Nv12(super::coder::whole(way, self.size)),
+            (By::Coder(way), _) => {
+                let size = super::coder::whole(way, self.size);
+                // Only with all its settings it looks into the card's memory.
+                let there = way.chip && way.care == Care::Full;
+                if there { Form::Chip(size) } else { Form::Nv12(size) }
+            }
             (By::Ffmpeg, format) => other::form(format),
             (By::Bhippi, Format::Png) => Form::Png,
+            (By::Bhippi, Format::Jpeg) => Form::Jpeg(super::jpg::good(self.file.quality)),
             _ => Form::Sheet,
         }
     }
@@ -219,15 +227,20 @@ impl<'a> Run<'a> {
         let reads = Reads::new(move |all| say(Step::Reads(all.into())));
         let mut known = Known::new(&order.base, &order.cache, pieces.clone(), reads.clone());
         let stock = Stock::new(&order.base, None, &[], Box::new(move |all| reads.seen(all)));
+        let stock = stock.whole(order.chip);
         if order.chip {
             known.use_chip();
+            // Without it the processor draws, as well and slower.
+            if let Ok(easel) = Easel::open() {
+                stock.on(&Arc::new(easel));
+            }
         }
         Self {
             order,
             eye: Arc::new(Eye::new(video.clone())),
             video,
             looks: Mutex::default(),
-            stock: stock.whole(order.chip),
+            stock,
             known: Arc::new(known),
             pieces,
             encoders: OnceLock::new(),
@@ -305,7 +318,7 @@ impl<'a> Run<'a> {
         // Sound and pictures end together.
         let seen = file.format.has_picture();
         let long = if seen { rate.seconds(count.into()) } else { seconds };
-        let part = names::Part::new(&file.to, file.format == Format::Png)
+        let part = names::Part::new(&file.to, file.format.is_folder())
             .map_err(|e| unwritten(&file.to, &e))?;
         let step = self.video.rate.per_second() / rate.per_second();
         Ok(Job {
@@ -340,14 +353,8 @@ impl<'a> Run<'a> {
 
     /// Everybody who may be able to make it.
     fn by(&self, file: &File, rate: Rate) -> Result<VecDeque<By>, CommandError> {
-        let codec = match file.format {
-            Format::H264 => Some(Codec::H264),
-            Format::Hevc => Some(Codec::Hevc),
-            Format::Av1 => Some(Codec::Av1),
-            _ => None,
-        };
         let own = match file.format {
-            Format::Gif | Format::Png | Format::Wav | Format::Wav16 => true,
+            Format::Gif | Format::Png | Format::Jpeg | Format::Wav | Format::Wav16 => true,
             Format::M4a => *self.packs.get_or_init(|| Aac::new(128_000).is_ok()),
             _ => false,
         };
@@ -355,7 +362,9 @@ impl<'a> Run<'a> {
             return Ok([By::Bhippi].into());
         }
         let mut all = VecDeque::new();
-        if let Some(codec) = codec {
+        // Another kind of file around it is made by FFmpeg.
+        let cased = file.format.case().is_none() || self.has_ffmpeg();
+        if let Some(codec) = file.format.codec().filter(|_| cased) {
             let encoders = self.encoders.get_or_init(encoders);
             all.extend(ways(encoders, codec, self.order.chip, rate).into_iter().map(By::Coder));
         }
@@ -369,6 +378,10 @@ impl<'a> Run<'a> {
     /// Whether FFmpeg is here and makes this.
     fn ffmpeg(&self, format: Format) -> bool {
         self.others.get_or_init(other::kinds).as_ref().is_some_and(|o| o.contains(&format))
+    }
+
+    fn has_ffmpeg(&self) -> bool {
+        self.others.get_or_init(other::kinds).is_some()
     }
 
     fn nobody(&self, file: &File) -> CommandError {
@@ -446,12 +459,15 @@ impl<'a> Run<'a> {
 
     /// So much of what it had may be left. False: it does not get smaller.
     fn smaller(&self, job: &mut Job, part: f64) -> bool {
-        if job.file.format == Format::Gif {
+        if job.file.format.most().is_some() {
             let k = (part * 0.92).sqrt();
             let size = job.size.map(|n| (f64::from(n) * k / 2.0) as u32 * 2);
             job.size = size;
             job.look = self.look(job.file, size);
             return size.iter().all(|n| *n >= 16);
+        }
+        if !job.file.format.has_rate() {
+            return false;
         }
         let before = job.bits.picture;
         // The sound stays as it is, and pictures never come out exactly.
@@ -609,8 +625,12 @@ impl<'a> Run<'a> {
         std::thread::scope(|s| {
             let belt = &belt;
             if !none {
-                s.spawn(move || belt.draw(0, self.threads.saturating_sub(1)));
-                (1..=READERS).for_each(|i| drop(s.spawn(move || belt.read(i, i == READERS))));
+                let there = self.stock.easel().is_some();
+                let (hands, helpers) =
+                    (if there { DRAWERS } else { 1 }, self.threads.saturating_sub(1));
+                (0..hands).for_each(|i| drop(s.spawn(move || belt.draw(i, helpers))));
+                let n = READERS[usize::from(there)];
+                (1..=n).for_each(|i| drop(s.spawn(move || belt.read(i, i == n))));
             }
             // Whatever happens, nobody waits for ever.
             let end = Ends(belt);
@@ -690,7 +710,8 @@ fn room(looks: &[Look], lanes: &[Lane]) -> usize {
     let half = bhippi_governor::physical_memory().unwrap_or(8 * GB) / 16;
     let half = half.clamp(GB / 2, 2 * GB);
     let area = |l: &Lane| looks[l.look].size.map(u64::from).iter().product::<u64>();
-    let ready = |l: &Lane| area(l) * if matches!(l.form, Form::Nv12(_)) { 3 } else { 8 } / 2;
+    let flat = |l: &Lane| matches!(l.form, Form::Nv12(_) | Form::Chip(_));
+    let ready = |l: &Lane| area(l) * if flat(l) { 3 } else { 8 } / 2;
     let all = lanes.iter().map(ready).sum::<u64>().max(1);
     ((half / all) as usize).clamp(2, 48)
 }

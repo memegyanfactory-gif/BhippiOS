@@ -21,14 +21,7 @@ pub const TOOL: Tool = tool(
         may("sizes", Kind::Texts, "16:9, 9:16, 4k, 1080x1350"),
         may("quality", Kind::Word(&["small", "good", "best"]), "Usual: good"),
         may("under_mb", Kind::Number, "No file larger"),
-        may(
-            "file",
-            Kind::Word(&[
-                "h264", "hevc", "av1", "webm", "prores", "lossless", "gif", "png", "wav", "m4a",
-                "mp3", "flac",
-            ]),
-            "Usual: h264",
-        ),
+        may("file", Kind::Text, KINDS),
         may("fps", Kind::Number, "Usual: the video's"),
         may("subtitles", Kind::Word(&["picture", "file", "none"]), "file: an .srt beside it"),
         may("from", Kind::Text, "Time or clip"),
@@ -40,22 +33,8 @@ pub const TOOL: Tool = tool(
 /// So long it is waited for a short one.
 const WAITS: Duration = Duration::from_secs(30);
 
-fn format(word: &str) -> Format {
-    match word {
-        "hevc" => Format::Hevc,
-        "av1" => Format::Av1,
-        "webm" => Format::Webm,
-        "prores" => Format::ProRes,
-        "lossless" => Format::Lossless,
-        "gif" => Format::Gif,
-        "png" => Format::Png,
-        "wav" => Format::Wav,
-        "m4a" => Format::M4a,
-        "mp3" => Format::Mp3,
-        "flac" => Format::Flac,
-        _ => Format::H264,
-    }
-}
+/// Every kind of file there is, by the word for it.
+const KINDS: &str = "Usual: mp4. hevc av1 mov mkv avi webm wmv mpg ts flv prores dnxhr lossless gif webp apng png jpg mp3 wav m4a aac flac ogg opus aiff wma";
 
 /// A shape in a size that fits the video: as fine as it is itself.
 fn size(text: &str, own: [u32; 2]) -> Option<[u32; 2]> {
@@ -92,7 +71,11 @@ fn run(ask: &Ask<'_>, args: &Args) -> Result<Answer, Problem> {
     if sizes.is_empty() {
         sizes.push(v.size);
     }
-    let mut wish = Wish { format: format(args.text("file").unwrap_or("h264")), ..Wish::default() };
+    let kind = args.text("file").unwrap_or("mp4");
+    let format = Format::read(kind).ok_or_else(|| {
+        args.wrong("file", format!("\"{kind}\" is no kind of file that is made here."), KINDS)
+    })?;
+    let mut wish = Wish { format, ..Wish::default() };
     wish.quality = match (args.number("under_mb"), args.text("quality")) {
         (Some(_), _) => Quality::Under(args.within("under_mb", 0.1, 100_000.0, 100.0)?),
         (_, Some("small")) => Quality::Small,
@@ -161,6 +144,13 @@ fn run(ask: &Ask<'_>, args: &Args) -> Result<Answer, Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_kind_of_file_is_named() {
+        let named: Vec<_> = KINDS.split([' ', '.']).filter_map(Format::read).collect();
+        let missing = |f: &Format| !named.contains(f) && *f != Format::Wav16;
+        assert_eq!(Format::ALL.into_iter().find(missing), None);
+    }
 
     #[test]
     fn a_shape_is_as_fine_as_the_video() {

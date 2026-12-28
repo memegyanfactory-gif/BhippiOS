@@ -39,6 +39,7 @@ use clock::{Clock, Time};
 use feed::{Feeder, Sounds, Speakers, Tell};
 use run::Run;
 use speaker::Shared;
+use video::hand::Cards;
 
 pub use remote::Remote;
 pub use serve::serve;
@@ -68,6 +69,8 @@ struct All {
     feeder: Feeder,
     /// Finished pictures of a video.
     kept: Mutex<Kept<video::Key, video::Drawn>>,
+    /// Who draws them, where there is one.
+    cards: Cards,
     say: Box<dyn Fn(Said) + Send + Sync>,
 }
 
@@ -208,7 +211,8 @@ impl Player {
         let feeder = Feeder::new(sound.clone(), speakers);
         let (state, bell) = (Mutex::new(State::new()), Condvar::new());
         let kept = Mutex::new(Kept::new(video::room()));
-        let all = Arc::new(All { state, bell, clock, sound, feeder, kept, say });
+        let cards = Cards::default();
+        let all = Arc::new(All { state, bell, clock, sound, feeder, kept, cards, say });
         let (a, b, c) = (all.clone(), all.clone(), all.clone());
         let threads = [
             thread("show", move || show(&a, screen)),
@@ -312,6 +316,7 @@ impl Player {
         let all = &*self.all;
         let mut s = all.lock();
         let at = at.clamp(0, s.end());
+        all.feeder.tell(Tell::Wake);
         // While it is dragged it stands, and plays on when it is let go.
         s.soon |= s.run.is_some();
         s.drag = drag;
@@ -507,6 +512,7 @@ impl State {
         let run = Run::new(at, self.speed, self.round, self.end());
         (self.soon, self.drag, self.tired, self.next, self.late) = (false, false, false, at, 0);
         self.run = Some(run);
+        self.draw.short = 0;
         all.feeder.tell(Tell::Go(self.turn, run));
     }
 

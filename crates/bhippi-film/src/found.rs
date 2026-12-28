@@ -12,10 +12,7 @@ use bhippi_video::is_video_file;
 /// The folder beside a video in which its finished files are.
 pub const EXPORTS: &str = "exports";
 /// What files with moving pictures are called.
-pub const FILMS: [&str; 16] = [
-    "mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "mpg", "mpeg", "m2ts", "flv", "3gp", "3g2",
-    "ogv", "mxf", "asf",
-];
+pub use bhippi_protocol::FILM_EXTENSIONS as FILMS;
 /// Television, or TypeScript.
 const DOUBTFUL: [&str; 2] = ["ts", "mts"];
 /// No program text is as long as this, and no film as short.
@@ -77,15 +74,17 @@ pub fn walk(root: &Path) -> Vec<Found> {
     gather(root, MOST_FILMS, |path, weight| is_shown(path, || weight))
 }
 
-/// Whether the wall shows this file. GIFs are pictures as a rule, but those
-/// that were exported stand beside the other exports.
+/// Whether the wall shows this file. GIFs and their like are pictures as a
+/// rule, but those that were exported stand beside the other exports.
 pub fn is_shown(path: &Path, weight: impl FnOnce() -> u64) -> bool {
     let made = || path.parent().and_then(Path::file_name).is_some_and(|n| n == EXPORTS);
     is_video_file(path) || (is_gif(path) && made()) || named(path, weight)
 }
 
+/// A picture that may move by itself.
 pub fn is_gif(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"))
+    let end = path.extension().unwrap_or_default();
+    ["gif", "webp", "apng"].iter().any(|e| end.eq_ignore_ascii_case(e))
 }
 
 /// Every file that is wanted by its name and weight, the newest first.

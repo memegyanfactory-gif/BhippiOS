@@ -15,6 +15,7 @@ mod still;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bhippi_geom::CommandError;
 use serde::{Deserialize, Serialize};
@@ -99,14 +100,35 @@ pub(crate) fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
+/// So much was read by this process: films opened, jumps to another place in
+/// them, and pictures unpacked. To see where time goes.
+pub static READ: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+fn count(what: usize) {
+    READ[what].fetch_add(1, Ordering::Relaxed);
+}
+
 /// A picture as its reader holds it. Most are only passed on the way to
 /// another one, so their pixels are not touched before they are wanted.
 pub(crate) trait Held: Send + Sync {
     /// Lends it to `look`: its pixels may lie in the reader's own memory.
     fn show(&self, look: &mut dyn FnMut(&Picture)) -> Result<(), CommandError>;
+
+    /// It lies in the graphics card's memory, where it can be drawn with.
+    #[cfg(windows)]
+    fn stays(&self) -> Option<&crate::card::Stays> {
+        None
+    }
+
+    fn is_there(&self) -> bool {
+        #[cfg(windows)]
+        return self.stays().is_some();
+        #[cfg(not(windows))]
+        false
+    }
 }
 
-impl dyn Held {
+impl dyn Held + '_ {
     pub fn with<T>(&self, look: impl FnOnce(&Picture) -> T) -> Result<T, CommandError> {
         let (mut look, mut out) = (Some(look), None);
         self.show(&mut |p| out = look.take().map(|look| look(p)))?;
@@ -131,6 +153,15 @@ trait Frames: Send {
     fn by_chip(&self) -> bool {
         false
     }
+    /// Its pictures come at this size, held upright. None: as large as the
+    /// file has them.
+    fn gives(&self) -> Option<[u32; 2]> {
+        None
+    }
+    /// So many pictures it reads in the time it takes to go somewhere else.
+    fn jump(&self) -> usize {
+        8
+    }
 }
 
 /// When pictures are shown and which can be read by themselves.
@@ -152,6 +183,10 @@ pub struct Film {
     /// How far a time may lie before its picture and still mean it: files
     /// that count in thousandths of a second are off by half of one.
     slack: i64,
+    /// It was told to go there, and gave nothing since.
+    jumped: Option<i64>,
+    /// So often it went somewhere else instead of reading on.
+    pub(crate) jumps: u32,
 }
 
 /// When the pictures of a film begin, for whoever does not hold the film.
@@ -177,6 +212,23 @@ impl Begins {
 /// processor does, although every picture has to be fetched from there.
 pub const LARGE: u64 = 1_600 * 900;
 
+/// Which films the graphics card reads, and where their pictures go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chip {
+    /// Those with at least so many pixels: see [`LARGE`].
+    pub from: u64,
+    /// They stay in its memory, for whoever draws with it. Otherwise they are
+    /// fetched as soon as they are ready.
+    pub stays: bool,
+}
+
+impl Chip {
+    /// The processor reads all of them.
+    pub const NONE: Self = Self { from: u64::MAX, stays: false };
+    /// It reads the large ones, for the processor.
+    pub const LARGE: Self = Self { from: LARGE, stays: false };
+}
+
 /// With no list of times: read on for so long instead of going there.
 const NEAR: i64 = ticks::SECOND;
 
@@ -190,15 +242,15 @@ impl Film {
     /// The same when its pictures are only wanted at another size: a reader
     /// that can make them smaller by itself gives them like that.
     pub fn open_for(path: &Path, size: &dyn Fn(&Facts) -> [u32; 2]) -> Result<Self, CommandError> {
-        Self::open_with(path, size, u64::MAX)
+        Self::open_with(path, size, Chip::NONE)
     }
 
-    /// The same, but when it has at least so many pixels the graphics card
-    /// reads it: see [`LARGE`]. The processor is left to others then.
+    /// The same, but the graphics card may read it. The processor is left to
+    /// others then.
     pub fn open_with(
         path: &Path,
         size: &dyn Fn(&Facts) -> [u32; 2],
-        large: u64,
+        chip: Chip,
     ) -> Result<Self, CommandError> {
         exists(path)?;
         if still::is_picture(path) {
@@ -216,7 +268,11 @@ impl Film {
         {
             return Ok(f);
         }
-        Self::system(path, table.as_ref(), large).or_else(|e| match through() {
+        let system = || Self::system(path, table.as_ref(), chip);
+        if table.is_none() && !is_windows(path) {
+            return through().or_else(|e| system().map_err(|_| e));
+        }
+        system().or_else(|e| match through() {
             // Without FFmpeg the first reader knows better what is missing.
             Err(f) if f.code == "no_ffmpeg" => Err(e),
             f => f,
@@ -224,29 +280,36 @@ impl Film {
     }
 
     #[cfg(windows)]
-    fn system(path: &Path, table: Option<&Table>, large: u64) -> Result<Self, CommandError> {
-        let open = |large| Self::new(path, mf::open(path, table, large)?).tried();
-        let plain = || open(u64::MAX);
+    fn system(path: &Path, table: Option<&Table>, chip: Chip) -> Result<Self, CommandError> {
+        let open = |chip| Self::new(path, mf::open(path, table, chip)?).tried();
         // What the card cannot read the processor may.
-        if large < u64::MAX { open(large).or_else(|_| plain()) } else { plain() }
+        if chip == Chip::NONE { open(chip) } else { open(chip).or_else(|_| open(Chip::NONE)) }
     }
 
     #[cfg(not(windows))]
-    fn system(path: &Path, _: Option<&Table>, _: u64) -> Result<Self, CommandError> {
+    fn system(path: &Path, _: Option<&Table>, _: Chip) -> Result<Self, CommandError> {
         Err(trouble("cannot_read", path, "This kind of film cannot be read here.", ""))
+    }
+
+    /// A picture that moves, whatever its name says.
+    pub(crate) fn moving(path: &Path) -> Result<Self, CommandError> {
+        Ok(Self::new(path, still::usual(path)?))
     }
 
     /// Opened by this reader and no other.
     #[doc(hidden)]
     pub fn open_by(path: &Path, by: By) -> Result<Self, CommandError> {
         match by {
-            By::Windows => Self::system(path, table::read(path).ok().flatten().as_ref(), u64::MAX),
+            By::Windows => {
+                Self::system(path, table::read(path).ok().flatten().as_ref(), Chip::NONE)
+            }
             By::Ffmpeg => Self::new(path, ffmpeg::open(path, &|f| f.size)?).tried(),
             By::Bhippi => Self::new(path, still::open(path)?).tried(),
         }
     }
 
     fn new(path: &Path, open: Open) -> Self {
+        count(0);
         let gap = ticks::from_seconds(1.0 / open.facts.rate.max(1.0));
         Self {
             path: path.to_path_buf(),
@@ -257,6 +320,8 @@ impl Film {
             ahead: None,
             ended: false,
             slack: (gap / 4).min(ticks::of(11, 10_000)),
+            jumped: None,
+            jumps: 0,
         }
     }
 
@@ -265,9 +330,16 @@ impl Film {
         self.frames.by_chip()
     }
 
+    /// The size its pictures come at, held upright.
+    pub(crate) fn gives(&self) -> [u32; 2] {
+        self.frames.gives().unwrap_or(self.facts.size)
+    }
+
     /// Some files open and then give no picture. Better to know now.
     fn tried(mut self) -> Result<Self, CommandError> {
         match self.held(0, &|| false)? {
+            // To fetch one from the card takes long, and says no more.
+            Some((_, held)) if held.is_there() => Ok(self),
             Some((_, held)) => held.with(|_| self),
             None => Err(trouble(
                 "no_picture",
@@ -311,7 +383,7 @@ impl Film {
             return Ok(self.now.clone());
         }
         (self.now, self.ahead, self.ended) = (None, None, false);
-        self.frames.go(known.unwrap_or(at))?;
+        self.go(known.unwrap_or(at))?;
         self.now = self.read()?;
         self.ended = self.now.is_none();
         Ok(self.now.clone())
@@ -361,12 +433,29 @@ impl Film {
         Ok(Some((at, held)))
     }
 
+    fn go(&mut self, at: i64) -> Result<(), CommandError> {
+        count(1);
+        self.jumps += 1;
+        self.jumped = Some(at);
+        self.frames.go(at)
+    }
+
     /// The next picture that belongs to the film. A film that was cut without
     /// writing it again has more in front and after.
     fn read(&mut self) -> Shown {
+        let mut jumped = self.jumped.take();
         loop {
+            count(2);
             let next = self.frames.next()?;
             let (Some((at, held)), Some(t)) = (&next, &self.times) else { return Ok(next) };
+            // On a busy PC Windows sometimes begins one picture too late.
+            if let Some(to) = jumped.take()
+                && t.at.first().is_some_and(|first| *first <= to)
+                && *at > to + self.slack
+            {
+                self.frames.go(to)?;
+                continue;
+            }
             match (t.at.first(), t.at.last()) {
                 (Some(first), _) if *at < first - self.slack => {}
                 (_, Some(last)) if *at > last + self.slack => return Ok(None),
@@ -380,7 +469,7 @@ impl Film {
     /// Back to the beginning, for [`Film::step`].
     pub fn rewind(&mut self) -> Result<(), CommandError> {
         (self.now, self.ahead, self.ended) = (None, None, false);
-        self.frames.go(0)
+        self.go(0)
     }
 
     fn find(&mut self, at: i64, stop: &dyn Fn() -> bool) -> Result<(), CommandError> {
@@ -402,11 +491,12 @@ impl Film {
         }
         let key = t.keys.partition_point(|k| *k as usize <= want);
         let key = key.checked_sub(1).map_or(0, |i| t.keys[i] as usize);
-        if here.is_none_or(|h| h > want || h < key) || self.ended {
+        let far = self.frames.jump();
+        if here.is_none_or(|h| h > want || h + far < key) || self.ended {
             // To the picture itself: the reader finds the way to it.
             let to = t.at[want];
             (self.now, self.ahead, self.ended) = (None, None, false);
-            self.frames.go(to)?;
+            self.go(to)?;
         }
         loop {
             let next = match self.ahead.take() {
@@ -435,7 +525,7 @@ impl Film {
         let from = self.now.as_ref().map(|n| n.0);
         if from.is_some_and(|f| at < f || (at - f > NEAR && !self.ended)) {
             (self.now, self.ahead, self.ended) = (None, None, false);
-            self.frames.go(at)?;
+            self.go(at)?;
         }
         while !self.ended {
             if self.ahead.is_none() {
@@ -469,10 +559,7 @@ struct Open {
 }
 
 /// What files with nothing but sound are called.
-pub const SOUNDS: [&str; 16] = [
-    "mp3", "wav", "wave", "ogg", "oga", "opus", "flac", "m4a", "m4b", "aac", "wma", "aif", "aiff",
-    "ac3", "amr", "caf",
-];
+pub use bhippi_protocol::SOUND_EXTENSIONS as SOUNDS;
 
 /// Whether a file with this name holds nothing but sound.
 pub fn is_sound(path: &Path) -> bool {
@@ -487,6 +574,13 @@ pub fn look(path: &Path) -> Result<Facts, CommandError> {
         Err(e) if e.code == "no_picture" => sound::look(path).map_err(|_| e),
         Err(e) => Err(e),
     }
+}
+
+/// Whether this kind of film is one of Windows' own. In all others that are
+/// not known here it does not jump exactly, and counts from anywhere.
+pub(crate) fn is_windows(path: &Path) -> bool {
+    let end = path.extension().unwrap_or_default();
+    ["wmv", "asf"].iter().any(|e| end.eq_ignore_ascii_case(e))
 }
 
 fn exists(path: &Path) -> Result<(), CommandError> {

@@ -599,41 +599,11 @@ impl ChatView {
 }
 
 fn video(p: &Path) -> bool {
+    // What the player opens, and a few names that others use for the same.
+    const ALSO: [&str; 5] = ["mts", "ts", "ogg", "av1", "mjpeg"];
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(
-            e.to_ascii_lowercase().as_str(),
-            "mp4"
-                | "mov"
-                | "mkv"
-                | "webm"
-                | "m4v"
-                | "avi"
-                | "mpeg"
-                | "mpg"
-                | "mts"
-                | "m2ts"
-                | "ts"
-                | "3gp"
-                | "3g2"
-                | "flv"
-                | "wmv"
-                | "asf"
-                | "ogv"
-                | "ogg"
-                | "vob"
-                | "mxf"
-                | "divx"
-                | "f4v"
-                | "m2v"
-                | "hevc"
-                | "h264"
-                | "av1"
-                | "rm"
-                | "rmvb"
-                | "dv"
-                | "mjpeg"
-                | "y4m"
-        )
+        let e = e.to_ascii_lowercase();
+        bhippi_protocol::FILM_EXTENSIONS.contains(&e.as_str()) || ALSO.contains(&e.as_str())
     })
 }
 fn local(p: &Path) -> bool {

@@ -92,7 +92,7 @@ impl Run<'_> {
         Ok(match (job.by(), format) {
             (By::Ffmpeg, _) => Work::Ffmpeg,
             (_, Format::Gif) => Work::Gif(None),
-            (_, Format::Png) => Work::Pictures,
+            (_, Format::Png | Format::Jpeg) => Work::Pictures,
             (by, _) => film(by).map_or(Work::Wave, Work::Film),
         })
     }
@@ -162,16 +162,22 @@ impl Run<'_> {
             _ => None,
         })?;
         let sound = self.packets(&Sound::of(job), &|_| {})?;
-        let file = join(Some(&film), sound.as_deref(), job.most(), &self.pieces, &job.path)?;
+        let case = job.file.format.case();
+        // It is an MP4 first, whatever there will be around it.
+        let first = case.map(|_| Temp(self.pieces.beside(&format!("film-{}", job.i))));
+        let path = first.as_ref().map_or(&job.path, |t| &t.0);
+        if first.is_some() {
+            self.pieces.ready().map_err(|e| unwritten(path, &e))?;
+        }
+        let file = join(Some(&film), sound.as_deref(), job.most(), &self.pieces, path)?;
         let mut some = film.some(BETWEEN);
         let before = film.was_right(&self.pieces);
         if before {
             some.truncate(1);
         }
         let wanted = wanted(job, some, sound.is_some());
-        let there =
-            check::lists(&job.path, &wanted).and_then(|()| Opened::new(&job.path, &wanted, true));
-        let right = meanwhile(&file.file, &job.path, || there?.look(&wanted))?;
+        let there = check::lists(path, &wanted).and_then(|()| Opened::new(path, &wanted, true));
+        let right = meanwhile(&file.file, path, || there?.look(&wanted))?;
         if let Err(e) = right {
             // Nobody knows which one is wrong. From this encoder there is
             // nothing better to come, unless they were old ones.
@@ -182,7 +188,29 @@ impl Run<'_> {
             film.is_right(&self.pieces);
         }
         let kept = [kept, film.heads.len()].map(|n| n as u32);
-        Ok(Made { bytes: file.bytes, by: film.way.by, chip: film.way.chip, kept })
+        let mut bytes = file.bytes;
+        if let Some(case) = case {
+            drop(file);
+            other::cased(path, &job.path, case, &|| self.gate.stopped())?;
+            bytes = self.written(job, &wanted)?;
+        }
+        Ok(Made { bytes, by: film.way.by, chip: film.way.chip, kept })
+    }
+
+    /// Looks at a film somebody else wrote. Says how large it is.
+    fn written(&self, job: &Job, wanted: &Wanted) -> Result<u64, Stop> {
+        let io = |e: io::Error| unwritten(&job.path, &e);
+        let file = File::options().append(true).open(&job.path).map_err(io)?;
+        let bytes = file.metadata().map_err(io)?.len();
+        if job.most().is_some_and(|m| bytes > m) {
+            return Err(Stop::Large(bytes));
+        }
+        let moves = matches!(job.file.format, Format::Webp | Format::Apng);
+        meanwhile(&file, &job.path, || match moves {
+            true => check::moving(&job.path, wanted),
+            false => Opened::new(&job.path, wanted, false)?.look(wanted),
+        })??;
+        Ok(bytes)
     }
 
     fn gif(&self, job: &Job, palette: Palette, next: Next) -> Result<Made, Stop> {
@@ -216,15 +244,17 @@ impl Run<'_> {
     fn pictures(&self, job: &Job, next: Next) -> Result<Made, Stop> {
         let mut bytes = 0;
         let mut ends = Ends(job.count, Vec::new());
+        let (by, end) =
+            if job.file.format == Format::Jpeg { ("JPEG", "jpg") } else { ("PNG", "png") };
         for n in 0..job.count {
-            let Some(Drawn::Png(file)) = next() else { return Err(Stop::End) };
-            let to = job.path.join(png::name(n, job.count));
+            let Some(Drawn::File(file)) = next() else { return Err(Stop::End) };
+            let to = job.path.join(png::name(n, job.count, end));
             fs::write(&to, &*file).map_err(|e| unwritten(&to, &e))?;
             bytes += file.len() as u64;
             ends.see(n, || file.clone());
         }
-        check::pictures(&job.path, &wanted(job, Vec::new(), false), &ends.1)?;
-        Ok(Made { bytes, by: "PNG".into(), ..Made::default() })
+        check::pictures(&job.path, &wanted(job, Vec::new(), false), end, &ends.1)?;
+        Ok(Made { bytes, by: by.into(), ..Made::default() })
     }
 
     /// Writes a WAV file and says how large it is.
@@ -271,34 +301,33 @@ impl Run<'_> {
         for n in 0..job.count {
             let drawn = next().ok_or(Stop::End)?;
             some.see(n, || match &drawn {
-                Drawn::Nv12(p) => Fields::of(p, job.size),
+                Drawn::Nv12(p) => p.here().map_or(Fields::default(), |p| Fields::of(&p, job.size)),
                 Drawn::Sheet(s) => Fields::of_sheet(s),
-                Drawn::Png(_) => Fields::default(),
+                Drawn::File(_) => Fields::default(),
             });
             pipe.give(&drawn)?;
         }
         pipe.end(&|| self.gate.stopped())?;
+        let by = "FFmpeg".into();
+        if job.count > 0 {
+            let bytes = self.written(job, &wanted(job, some.1, voice.is_some()))?;
+            return Ok(Made { bytes, by, ..Made::default() });
+        }
         let io = |e: io::Error| unwritten(&job.path, &e);
         let file = File::options().append(true).open(&job.path).map_err(io)?;
         let bytes = file.metadata().map_err(io)?.len();
         if job.most().is_some_and(|m| bytes > m) {
             return Err(Stop::Large(bytes));
         }
-        if job.count > 0 {
-            let wanted = wanted(job, some.1, voice.is_some());
-            let there = Opened::new(&job.path, &wanted, false)?;
-            meanwhile(&file, &job.path, || there.look(&wanted))??;
-        } else {
-            safe(&file, &job.path)?;
-            // They begin and end with packets nobody hears.
-            let more = match job.file.format {
-                Format::Mp3 => 4_800,
-                Format::M4a => PACKET,
-                _ => 0,
-            };
-            check::heard(&job.path, job.length, more)?;
-        }
-        Ok(Made { bytes, by: "FFmpeg".into(), ..Made::default() })
+        safe(&file, &job.path)?;
+        // They begin and end with packets nobody hears.
+        let more = match job.file.format {
+            Format::Mp3 | Format::Wma => 6_000,
+            Format::M4a | Format::Aac => PACKET * 3,
+            _ => 0,
+        };
+        check::heard(&job.path, job.length, more)?;
+        Ok(Made { bytes, by, ..Made::default() })
     }
 
     /// It gets its name, and its subtitles beside it.

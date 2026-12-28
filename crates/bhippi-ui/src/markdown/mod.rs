@@ -82,8 +82,9 @@ const FILE_EXTENSIONS: &[&str] = &[
     "tsx", "jsx", "vue", "svelte", "py", "ipynb", "rb", "go", "java", "kt", "swift", "c", "h",
     "cc", "cpp", "hpp", "cs", "php", "lua", "dart", "zig", "sql", "sh", "bash", "ps1", "psm1",
     "bat", "cmd", "wgsl", "glsl", "hlsl", "svg", "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp",
-    "mp4", "mov", "webm", "mkv", "wav", "mp3", "ogg", "flac", "pdf", "zip", "glb", "gltf", "obj",
-    "fbx", "stl", "proto", "gradle", "plist", "rst", "tex", "patch", "diff", "exe", "dll", "bak",
+    "mp4", "mov", "webm", "mkv", "avi", "wmv", "mpg", "m4v", "wav", "mp3", "ogg", "opus", "flac",
+    "m4a", "aac", "aiff", "pdf", "zip", "glb", "gltf", "obj", "fbx", "stl", "proto", "gradle",
+    "plist", "rst", "tex", "patch", "diff", "exe", "dll", "bak",
 ];
 
 /// Files commonly named without an extension.

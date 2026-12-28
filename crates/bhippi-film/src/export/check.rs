@@ -73,6 +73,10 @@ impl Fields {
     }
 }
 
+/// The sound of a film may begin so many seconds before its pictures, and end
+/// so long after them.
+const MOMENT: f64 = 0.1;
+
 /// What a finished file has to be.
 pub struct Wanted {
     pub size: [u32; 2],
@@ -125,6 +129,17 @@ pub fn lists(path: &Path, w: &Wanted) -> Result<(), CommandError> {
 pub struct Opened<'a> {
     path: &'a Path,
     films: Vec<Film>,
+    /// Pictures that are the same may have become one.
+    fewer: bool,
+}
+
+/// A picture that moves. One that is too large to be kept in memory is not
+/// looked at.
+pub fn moving(path: &Path, w: &Wanted) -> Result<(), CommandError> {
+    match Film::moving(path) {
+        Err(e) if e.code == "too_large" => Ok(()),
+        film => Opened { path, films: vec![film?], fewer: true }.look(w),
+    }
 }
 
 impl<'a> Opened<'a> {
@@ -141,19 +156,31 @@ impl<'a> Opened<'a> {
         });
         match films {
             Err(CommandError { code, .. }) if lists && code == "no_codec" => {
-                Ok(Self { path, films: Vec::new() })
+                Ok(Self { path, films: Vec::new(), fewer: false })
             }
-            films => Ok(Self { path, films: films? }),
+            films => Ok(Self { path, films: films?, fewer: false }),
         }
     }
 
     pub fn look(mut self, w: &Wanted) -> Result<(), CommandError> {
-        let Some(first) = self.films.first() else { return Ok(()) };
-        self.facts(&first.facts, w)?;
+        let Some(first) = self.films.first_mut() else { return Ok(()) };
+        let more = first.at(0)?.map_or(0, |p| p.0.max(0));
+        self.facts(&self.films[0].facts, w)?;
+        // In some kinds of files the sound begins a moment earlier, as its
+        // coder wants it, and the pictures do not wait for it.
+        let one = ticks::from_seconds(1.0 / w.rate.per_second());
+        let most = if w.sound.is_some() { ticks::from_seconds(MOMENT) } else { one / 2 };
+        if more > most {
+            let what = format!("it begins after {:.3} s", ticks::seconds(more));
+            return Err(wrong(self.path, what));
+        }
         let parts = shares(&w.some, self.films.len());
         let path = self.path;
         let look = |film: &mut Film, some: &[(u32, Fields)]| {
-            some.iter().try_for_each(|(n, want)| picture(film, path, w.rate, *n, want))
+            some.iter().try_for_each(|(n, want)| {
+                let at = ticks::begin((*n).into(), w.rate) + more;
+                picture(film, path, (at, one), *n, want)
+            })
         };
         std::thread::scope(|s| {
             let films = self.films.iter_mut().zip(parts);
@@ -167,12 +194,18 @@ impl<'a> Opened<'a> {
         if f.size != w.size {
             return no(format!("{:?} instead of {:?} pixels", f.size, w.size));
         }
+        if self.fewer {
+            return Ok(());
+        }
         if let Some(n) = f.pictures.filter(|n| *n != w.pictures) {
             return no(format!("{n} pictures instead of {}", w.pictures));
         }
         let long = w.rate.seconds(w.pictures.into());
-        let one = 1.0 / w.rate.per_second();
-        if (ticks::seconds(f.end) - long).abs() > one * 1.01 {
+        let one = 1.01 / w.rate.per_second();
+        // The sound may end a little later.
+        let more = if w.sound.is_some() { MOMENT } else { 0.0 };
+        let far = ticks::seconds(f.end) - long;
+        if far < -one || far > one + more {
             return no(format!("{:.3} s instead of {long:.3} s", ticks::seconds(f.end)));
         }
         Ok(())
@@ -194,14 +227,13 @@ fn shares(some: &[(u32, Fields)], n: usize) -> Vec<&[(u32, Fields)]> {
 fn picture(
     film: &mut Film,
     path: &Path,
-    rate: Rate,
+    (at, one): (i64, i64),
     n: u32,
     want: &Fields,
 ) -> Result<(), CommandError> {
     let no = |what: String| Err(wrong(path, format!("picture {} {what}", n + 1)));
-    let at = ticks::begin(n.into(), rate);
     let Some((begun, picture)) = film.at(at)? else { return no("is not there".into()) };
-    if (begun - at).abs() > ticks::from_seconds(0.5 / rate.per_second()) {
+    if (begun - at).abs() > one / 2 {
         let (begun, at) = (ticks::seconds(begun), ticks::seconds(at));
         return no(format!("begins at {begun:.3} s, not {at:.3} s"));
     }
@@ -274,6 +306,7 @@ pub fn gif(path: &Path, w: &Wanted) -> Result<(), CommandError> {
 pub fn pictures(
     folder: &Path,
     w: &Wanted,
+    end: &str,
     some: &[(u32, Arc<Vec<u8>>)],
 ) -> Result<(), CommandError> {
     let there = std::fs::read_dir(folder).map_or(0, |all| all.flatten().count());
@@ -281,7 +314,7 @@ pub fn pictures(
         return Err(wrong(folder, format!("{there} pictures instead of {}", w.pictures)));
     }
     for (n, want) in some {
-        let path = folder.join(super::png::name(*n, w.pictures));
+        let path = folder.join(super::png::name(*n, w.pictures, end));
         let is = std::fs::read(&path).map_err(|e| wrong(&path, e.to_string()))?;
         let size = image::load_from_memory(&is).map(|p| [p.width(), p.height()]);
         if is != **want || size.ok() != Some(w.size) {

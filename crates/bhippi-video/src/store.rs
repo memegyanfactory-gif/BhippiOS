@@ -404,9 +404,9 @@ fn read_history(bytes: &[u8]) -> Option<Told> {
             told.saved = Some((saved, hash));
         } else if let Some(way) = n.get("draft") {
             let hash = || u64::from_str_radix(n.get("hash")?.text()?, 16).ok();
-            let draft = || Some((id("from")?, hash()?, Patch::read(way)?));
+            let all = id("from").zip(hash()).zip(Patch::read(way));
             // Without all of it, it is right by now.
-            told.draft = draft();
+            told.draft = all.map(|((from, hash), patch)| (from, hash, patch));
         }
         // Anything else comes from a later version.
     }
@@ -541,7 +541,7 @@ impl Job {
                 text.push_str("{\"draft\":");
                 Patch::between(base, &draft.text).write(text);
                 let _ =
-                    writeln!(text, ",\"from\":{},\"hash\":\"{:016x}\"}}", draft.from, hash(&base));
+                    writeln!(text, ",\"from\":{},\"hash\":\"{:016x}\"}}", draft.from, hash(base));
             }
             // A new file says nothing of one anyway.
             Some(None) if self.lines.len.is_some() => text.push_str("{\"draft\":null}\n"),

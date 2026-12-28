@@ -150,10 +150,21 @@ fn by_another(order: Order, begun: Instant) -> Result<Vec<Option<Ended>>, String
     Err("Nothing more was heard.".into())
 }
 
+/// Adds what was read to the file `BHIPPI_COUNTS` names.
+fn counted() {
+    let Some(to) = std::env::var_os("BHIPPI_COUNTS") else { return };
+    let [opened, jumps, pictures] =
+        bhippi_film::reader::READ.each_ref().map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
+    let said = format!("films opened {opened}, jumps {jumps}, pictures unpacked {pictures}\n");
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(to);
+    let _ = file.and_then(|mut f| std::io::Write::write_all(&mut f, said.as_bytes()));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == PROCESS) {
-        return export::serve(stdin().lock(), BufWriter::new(stdout()));
+        export::serve(stdin().lock(), BufWriter::new(stdout()));
+        return counted();
     }
     let [from, out, words @ ..] = &args[..] else {
         return println!("export <commands file or .video.json> <out folder> <WxH[:format]>...");

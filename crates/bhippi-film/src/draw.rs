@@ -1,14 +1,20 @@
 //! Puts together what is seen at one moment of a video: pictures at their
 //! places, words, effect layers, the way from one clip to the next.
 //!
-//! The list comes from the document (`bhippi_video::seen`). The processor does
-//! all of it: the preview never waits for a graphics card that is busy with
-//! something else, and a finished video is made with the very same sums.
+//! The list comes from the document (`bhippi_video::seen`). The processor can
+//! do all of it: so the preview never waits for a graphics card that is busy
+//! with something else. Where there is a card with nothing else to do, it does
+//! the very same sums, many times faster ([`card`]).
 //!
 //! What a clip goes through, in this order: its picture, colours, effects one
 //! after the other, its place (cut, moved, sized, turned), how much of it and
 //! how it mixes, and at last the way to the next clip.
 
+#[cfg(windows)]
+pub mod card;
+#[cfg(not(windows))]
+#[path = "draw/none.rs"]
+pub mod card;
 mod colour;
 mod effects;
 mod lay;
@@ -45,6 +51,17 @@ pub trait Pictures {
     /// from its beginning; `need` is how large all of it will be seen. A
     /// larger one is fine, a smaller one is taken when there is no other.
     fn picture(&mut self, source: &Arc<Source>, at: f64, need: [f64; 2]) -> Option<Arc<Planes>>;
+
+    /// The same in the graphics card's memory. An error: the card is lost.
+    fn there(
+        &mut self,
+        easel: &card::Easel,
+        source: &Arc<Source>,
+        at: f64,
+        need: [f64; 2],
+    ) -> Result<Option<Arc<card::Lies>>, card::Error> {
+        self.picture(source, at, need).map(|p| easel.film(&p)).transpose()
+    }
 }
 
 /// Kept from one moment to the next, for stills do not change; but no more
@@ -90,6 +107,25 @@ impl How {
     fn new(size: [u32; 2], c: &Change, now: f64) -> Self {
         let now = if effects::moves(&c.effects) { now } else { 0.0 };
         Self { size, part: ALL, grade: Grade::of(c), effects: c.effects.clone(), now }
+    }
+
+    /// Effects are done to what is seen of a picture, and as large as it is
+    /// seen: `spot` is where all of that lies then. `own`: how large the
+    /// picture is.
+    fn fit(&mut self, scale: f64, spot: &mut Place, own: [u32; 2]) {
+        if self.effects.is_empty() {
+            return;
+        }
+        self.size = grown(spot.half.map(|h| h * 2.0 / scale), scale);
+        std::mem::swap(&mut self.part, &mut spot.part);
+        if self.effects.iter().all(effects::is_soft) {
+            // Larger than the picture itself nothing comes out any finer.
+            let own = [0, 1].map(|i| (self.part[i + 2] - self.part[i]) * f64::from(own[i]));
+            let own = own.map(|n| (n.round() as u32).max(1));
+            if own[0] < self.size[0] && own[1] < self.size[1] {
+                self.size = own;
+            }
+        }
     }
 
     /// First the colours, then the effects one after the other.
@@ -199,22 +235,7 @@ impl Painter {
                 }
                 let size = if full { to.size } else { halved(p.size, spot.whole()) };
                 let mut how = How::new(size, &s.change, now);
-                if !how.effects.is_empty() {
-                    // They are done to what is seen of it, and as large as it
-                    // is seen.
-                    how.size = grown(spot.half.map(|h| h * 2.0 / s.spot.scale), s.spot.scale);
-                    std::mem::swap(&mut how.part, &mut spot.part);
-                    if how.effects.iter().all(effects::is_soft) {
-                        // Larger than the picture itself nothing comes out
-                        // any finer.
-                        let own =
-                            [0, 1].map(|i| (how.part[i + 2] - how.part[i]) * f64::from(p.size[i]));
-                        let own = own.map(|n| (n.round() as u32).max(1));
-                        if own[0] < how.size[0] && own[1] < how.size[1] {
-                            how.size = own;
-                        }
-                    }
-                }
+                how.fit(s.spot.scale, &mut spot, p.size);
                 let from = From::Picture(p.clone());
                 if full && hides && how.size == to.size && !self.again(&from, &how) {
                     // The usual case by far.

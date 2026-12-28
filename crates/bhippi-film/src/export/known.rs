@@ -16,7 +16,7 @@ use super::once::Once;
 use super::pieces::{Key, Pieces};
 use super::reads::Reads;
 use crate::copy::{Cache, Entry};
-use crate::reader::{By, Facts, Film, LARGE, is_sound, name_of, trouble};
+use crate::reader::{By, Chip, Facts, Film, is_sound, name_of, trouble};
 
 /// One file as it was when it was needed first.
 pub struct One {
@@ -35,8 +35,8 @@ type Stamp = (u64, Option<SystemTime>);
 
 pub struct Known {
     base: PathBuf,
-    /// From so many pixels on the graphics card looks at them.
-    large: u64,
+    /// Which of them the graphics card looks at.
+    chip: Chip,
     cache: Cache,
     pieces: Arc<Pieces>,
     pub reads: Arc<Reads>,
@@ -54,8 +54,8 @@ impl Known {
     /// `pieces`: what is found out is remembered there.
     pub fn new(base: &Path, cache: &Path, pieces: Arc<Pieces>, reads: Arc<Reads>) -> Self {
         let cache = Cache::new(cache, u64::MAX);
-        let (large, without, all) = (u64::MAX, Vec::new(), Once::new());
-        Self { base: base.into(), large, cache, pieces, reads, without, all }
+        let (chip, without, all) = (Chip::NONE, Vec::new(), Once::new());
+        Self { base: base.into(), chip, cache, pieces, reads, without, all }
     }
 
     /// These files cannot be read, and nobody tries.
@@ -65,7 +65,7 @@ impl Known {
     }
 
     pub fn use_chip(&mut self) {
-        self.large = LARGE;
+        self.chip = Chip::LARGE;
     }
 
     pub fn one(&self, source: &Source) -> Result<Arc<One>, CommandError> {
@@ -118,7 +118,7 @@ impl Known {
         let _read = self.reads.one(path);
         #[cfg(test)]
         crate::host::deadly(path);
-        let film = Film::open_with(path, &|f| f.size, self.large);
+        let film = Film::open_with(path, &|f| f.size, self.chip);
         let facts = film.map_err(|e| named(e, path))?.facts;
         // Without this the next export looks once more.
         let _ = self.pieces.put(key, &facts, &[]);

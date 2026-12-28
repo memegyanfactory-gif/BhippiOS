@@ -7,7 +7,6 @@ use std::fs::File;
 use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +14,7 @@ use super::check::Fields;
 use super::coder::{Packer, Way, Wish};
 use super::known::Known;
 use super::mp4::{One, Pictures, plan};
-use super::nv12::Nv12;
+use super::nv12::Ready;
 use super::pieces::{Key, Pieces, sum};
 use super::stop::{Stop, cannot, unwritten};
 use super::stream::Sets;
@@ -79,7 +78,7 @@ impl Film {
         &mut self,
         known: &Known,
         all: &Pieces,
-        mut next: impl FnMut() -> Option<Arc<Nv12>>,
+        mut next: impl FnMut() -> Option<Ready>,
     ) -> Result<(), Stop> {
         let missing = self.missing();
         if missing.is_empty() {
@@ -93,11 +92,14 @@ impl Film {
             let count = self.pieces[i].len();
             for n in 1..=count {
                 let picture = next().ok_or(Stop::End)?;
-                let fields = || Fields::of(&picture, self.wish.size);
                 let begins = first.is_none().then_some(count);
-                let first = first.get_or_insert_with(fields);
-                if n == count {
-                    inside.push_back((i, [first.clone(), fields()]));
+                if n == 1 || n == count {
+                    let here = picture.here().map_err(Stop::Refused)?;
+                    let fields = Fields::of(&here, self.wish.size);
+                    let first = first.get_or_insert_with(|| fields.clone()).clone();
+                    if n == count {
+                        inside.push_back((i, [first, fields]));
+                    }
                 }
                 packer.give(picture, begins).map_err(Stop::Refused)?;
                 self.keep(&mut packer, &mut inside, known, all)?;

@@ -35,6 +35,16 @@ fn saves(f: Format) -> f64 {
     }
 }
 
+/// How much more an old one takes, and the packets around it.
+fn older(f: Format) -> f64 {
+    match f {
+        Format::Avi => 1.7,
+        Format::Wmv | Format::Mpg => 2.0,
+        Format::Ts => 1.06,
+        _ => 1.0,
+    }
+}
+
 /// What the pictures and the sound of a file get, in bits a second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bits {
@@ -94,21 +104,23 @@ pub fn weigh(file: &File, video: &Video) -> u64 {
     // The larger a picture, the less there is in each of its pixels.
     let detail = (1920.0 * 1080.0 / (w * h).max(1.0)).powf(0.3).clamp(0.5, 3.0);
     let all = match file.format {
-        Format::H264 | Format::Hevc | Format::Av1 | Format::Webm => {
-            sound(f64::from(bits.picture) + f64::from(bits.sound) + AROUND)
-        }
         Format::Gif => 1_000.0 + pixels * GIF[step(file.quality)],
+        Format::Webp => 1_000.0 + pixels * [0.02, 0.035, 0.07][step(file.quality)] * detail,
+        Format::Apng => 1_000.0 + pixels * 0.9,
         Format::Png => pixels * 0.55 * detail,
-        Format::Wav => 68.0 + sound(48_000.0 * 48.0),
+        Format::Jpeg => pixels * [0.12, 0.2, 0.4][step(file.quality)] * detail,
+        Format::Wav | Format::Aiff => 68.0 + sound(48_000.0 * 48.0),
         Format::Wav16 => 44.0 + sound(48_000.0 * 32.0),
-        Format::M4a | Format::Mp3 => sound(f64::from(bits.sound) + AROUND),
         Format::Flac => sound(48_000.0 * 48.0) * 0.6,
         // 220 million bits a second for Full HD at 30 is the most.
         Format::ProRes => pixels * 3.0 / 8.0 + sound(48_000.0 * 48.0),
+        Format::Dnxhr => pixels * [0.09, 0.29, 0.44][step(file.quality)] + sound(48_000.0 * 48.0),
         Format::Lossless => pixels * 0.35 * detail + sound(48_000.0 * 48.0) * 0.6,
+        f if f.is_sound() => sound(f64::from(bits.sound) + AROUND),
+        f => sound(f64::from(bits.picture) * older(f) + f64::from(bits.sound) + AROUND),
     };
     let all = match file.quality {
-        Quality::Under(mb) if file.format != Format::Png => all.min(mb * MB),
+        Quality::Under(mb) if !file.format.is_folder() => all.min(mb * MB),
         _ => all,
     };
     all as u64

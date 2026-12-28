@@ -4,10 +4,10 @@
 //! picture its own time.
 
 use std::mem::ManuallyDrop;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{E_POINTER, E_UNEXPECTED};
 use windows::Win32::Media::MediaFoundation::*;
@@ -15,7 +15,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{Error, GUID, Interface, PWSTR, Result, implement};
 
-use super::super::nv12::Nv12;
+use super::super::nv12::{Nv12, Ready};
 use super::super::stream::Codec;
 use super::{Care, Coder, Packet, SLOW, Way, Wish, whole};
 use crate::card::Card;
@@ -109,8 +109,8 @@ enum Word {
 pub struct Encoder {
     made: IMFActivate,
     does: IMFTransform,
-    /// Pictures go to its memory before they are asked for.
-    card: Option<Card>,
+    /// Pictures lie in its memory before they are asked for.
+    card: Option<Arc<Card>>,
     how: Option<ICodecAPI>,
     /// Of a chip, which works by itself. Windows' own one works while it is
     /// spoken to.
@@ -151,7 +151,7 @@ impl Encoder {
         let find = || find().ok_or_else(|| format!("{} is not here any more", way.by));
         if way.chip && way.care == Care::Full {
             let (_, made) = find()?;
-            let card = maker(&made).and_then(|m| Card::new(Some(m)).ok());
+            let card = maker(&made).and_then(Card::of);
             // Without a card it only takes longer.
             if card.is_some()
                 && let Ok(all) = Self::open(made, card, way, wish)
@@ -162,7 +162,7 @@ impl Encoder {
         Self::open(find()?.1, None, way, wish).map_err(|e| say(&e))
     }
 
-    fn open(made: IMFActivate, card: Option<Card>, way: &Way, wish: &Wish) -> Result<Self> {
+    fn open(made: IMFActivate, card: Option<Arc<Card>>, way: &Way, wish: &Wish) -> Result<Self> {
         begin()?;
         let (num, den) = wish.rate.parts();
         let (rate, bits) = if way.care == Care::Slow {
@@ -336,15 +336,23 @@ impl Encoder {
         (i128::from(i) * i128::from(SECOND) * i128::from(den) / i128::from(num)) as i64
     }
 
-    fn put(&mut self, picture: Arc<Nv12>, full: bool) -> Result<()> {
+    fn put(&mut self, picture: Ready, full: bool) -> Result<()> {
         begin()?;
-        let bytes = picture.all.len() as u32;
-        let buffer = match &self.card {
+        let here = || picture.here().map_err(|e| Error::new(E_UNEXPECTED, e));
+        let buffer = match (&self.card, &picture) {
+            // Where it was drawn it is packed too.
+            (Some(card), Ready::There(p)) if p.is_on(card) => p.surface()?,
             // Before the chip wants it, which takes one at a time: it is
             // still busy with the last one. To fetch it itself from the PC's
             // memory takes it long, while others use that as well.
-            Some(card) => card.bring(picture.size, &picture.all)?,
-            None => Memory(AtomicU32::new(bytes), picture).into(),
+            (Some(card), _) => {
+                let here = here()?;
+                card.bring(here.size, &here.all)?
+            }
+            (None, _) => {
+                let here = here()?;
+                Memory(AtomicU32::new(here.all.len() as u32), here).into()
+            }
         };
         while self.says.is_some() && self.wants == 0 {
             self.hear()?;
@@ -388,7 +396,7 @@ impl Encoder {
 }
 
 impl Coder for Encoder {
-    fn give(&mut self, picture: Arc<Nv12>, full: bool) -> std::result::Result<(), String> {
+    fn give(&mut self, picture: Ready, full: bool) -> std::result::Result<(), String> {
         self.put(picture, full).map_err(|e| say(&e))
     }
 
@@ -422,6 +430,34 @@ impl Drop for Encoder {
             let _ = self.does.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
             let _ = self.made.ShutdownObject();
         }
+        if self.says.is_some() {
+            Closed::keep(self.does.clone());
+        }
+    }
+}
+
+/// A chip's part that has ended. NVIDIA's still does a last thing on one of
+/// Windows' threads then, and crashes when it is gone already.
+struct Closed(Instant, #[expect(dead_code)] IMFTransform);
+// SAFETY: as for the encoder: it belongs to no thread. Nobody calls it here,
+// it is only let go of.
+unsafe impl Send for Closed {}
+
+impl Closed {
+    /// Long enough on the busiest PC. All it held of the chip it has given
+    /// back already.
+    const LONG: Duration = Duration::from_secs(5);
+
+    /// Lets go of it later, when another one ends. The last ones stay.
+    fn keep(is: IMFTransform) {
+        static ALL: Mutex<Vec<Closed>> = Mutex::new(Vec::new());
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        all.push(Self(Instant::now(), is));
+        let old = all.iter().take_while(|c| c.0.elapsed() > Self::LONG).count();
+        let old: Vec<_> = all.drain(..old).collect();
+        // First the lock: they may take a while.
+        drop(all);
+        drop(old);
     }
 }
 
@@ -511,6 +547,38 @@ mod tests {
     use crate::draw::Sheet;
     use bhippi_video::time::Rate;
 
+    /// NVIDIA's crashed about once in five hundred times.
+    #[test]
+    #[ignore = "takes a minute"]
+    fn many_are_opened_and_closed() {
+        let size = [320, 192];
+        let picture = |_| Ready::Here(Arc::new(Nv12::of(&Sheet::raw(size, false), [0, 0])));
+        let all: Vec<_> = (0..12).map(picture).collect();
+        let wish = Wish { size, rate: Rate::USUAL, bits: 1_000_000 };
+        for e in encoders().into_iter().filter(|e| e.chip) {
+            let way = Way { codec: e.codec, by: e.name.clone(), chip: true, care: Care::Full };
+            let (all, wish, way) = (&all, &wish, &way);
+            std::thread::scope(|s| {
+                for _ in 0..3 {
+                    s.spawn(move || {
+                        for i in 0..100 {
+                            let mut to = Encoder::new(way, wish).unwrap();
+                            let many = if i % 3 == 0 { 5 } else { all.len() };
+                            for (i, p) in all[..many].iter().enumerate() {
+                                to.give(p.clone(), i == 0).unwrap();
+                            }
+                            // Some end in the middle.
+                            if i % 3 != 0 {
+                                to.end().unwrap();
+                                assert_eq!(to.take().len(), many);
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    }
+
     /// Only where there is a chip.
     #[test]
     fn it_does_not_matter_where_a_chip_finds_the_pictures() {
@@ -521,7 +589,7 @@ mod tests {
                 let (x, y) = (i as u32 % size[0] + n * 3, i as u32 / size[0]);
                 *p = [(x / 16 * 40 % 251) as u8, (y / 16 * 30 % 241) as u8, (x + y) as u8, 255];
             }
-            Arc::new(Nv12::of(&s, [0, 0]))
+            Ready::Here(Arc::new(Nv12::of(&s, [0, 0])))
         };
         let all: Vec<_> = (0..30).map(picture).collect();
         let wish = Wish { size, rate: Rate::USUAL, bits: 1_000_000 };

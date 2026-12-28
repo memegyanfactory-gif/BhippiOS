@@ -368,8 +368,12 @@ pub fn make_way() {
 pub fn short(format: Format) -> &'static str {
     match format {
         Format::Png => "PNG",
+        Format::Apng => "APNG",
+        Format::Jpeg => "JPEG",
+        Format::Ts => "TS",
         Format::Wav | Format::Wav16 => "WAV",
         Format::ProRes => "ProRes",
+        Format::Dnxhr => "DNxHR",
         Format::Lossless => "Lossless",
         other => other.name(),
     }
