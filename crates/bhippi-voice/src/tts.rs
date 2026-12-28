@@ -497,7 +497,9 @@ fn start(
         shared.set_level(FALLBACK_DB);
     }
     let wav = wav.to_vec();
-    play(&wav);
+    if !bhippi_protocol::quiet() {
+        play(&wav);
+    }
     Some(Playing::Sound {
         _wav: wav,
         until: Instant::now() + Duration::from_secs_f64(seconds + 0.05),
@@ -575,17 +577,19 @@ fn open_stream(
     );
     source.cue = cue;
     let on_error = |err: cpal::Error| eprintln!("speaker: {err}");
+    // A trial run is as long as a real one, and silent.
+    let loud = if bhippi_protocol::quiet() { 0. } else { 1. };
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             config,
-            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| source.fill(out, |s| s),
+            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| source.fill(out, |s| s * loud),
             on_error,
             None,
         ),
         cpal::SampleFormat::I16 => device.build_output_stream(
             config,
             move |out: &mut [i16], _: &cpal::OutputCallbackInfo| {
-                source.fill(out, |s| (s.clamp(-1., 1.) * f32::from(i16::MAX)) as i16)
+                source.fill(out, |s| (s.clamp(-1., 1.) * loud * f32::from(i16::MAX)) as i16)
             },
             on_error,
             None,

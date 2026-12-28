@@ -86,9 +86,13 @@ fn load_one(scripts: &mut ScriptHost, project: &Path, file: &str) -> Result<(), 
     scripts.load(file, &js)
 }
 
-/// The speakers when asked for and present, else silence.
+/// The speakers when asked for and present, else silence. A trial run is
+/// always silent.
 fn backend(speakers: bool) -> Box<dyn Backend> {
-    if speakers && let Ok(k) = KiraBackend::new() {
+    if speakers
+        && !bhippi_protocol::quiet()
+        && let Ok(k) = KiraBackend::new()
+    {
         return Box::new(k);
     }
     Box::new(NullBackend::default())

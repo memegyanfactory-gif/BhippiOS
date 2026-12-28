@@ -61,10 +61,11 @@ impl Default for Listener {
 impl Listener {
     /// Costs a sleeping thread until something is played.
     pub fn new() -> Self {
-        Self::with::<DefaultBackend>()
+        Self::with::<DefaultBackend>(bhippi_protocol::quiet())
     }
 
-    fn with<B: Backend + 'static>() -> Self
+    /// `quiet`: everything goes on, and nothing is heard.
+    fn with<B: Backend + 'static>(quiet: bool) -> Self
     where
         B::Settings: Default,
         B::Error: std::fmt::Display,
@@ -73,7 +74,7 @@ impl Listener {
         let now = Arc::new(Mutex::new(Now::default()));
         let shared = now.clone();
         let _ = std::thread::Builder::new().name("listen".into()).spawn(move || {
-            Worker::<B> { asked, now: shared, output: None, sound: None, volume: 1. }.run();
+            Worker::<B> { asked, now: shared, output: None, sound: None, volume: 1., quiet }.run();
         });
         Self { ask, now }
     }
@@ -217,6 +218,7 @@ struct Worker<B: Backend> {
     output: Option<AudioManager<B>>,
     sound: Option<Sound>,
     volume: f32,
+    quiet: bool,
 }
 
 impl<B: Backend> Worker<B>
@@ -226,6 +228,10 @@ where
 {
     fn now(&self) -> std::sync::MutexGuard<'_, Now> {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn loud(&self) -> Decibels {
+        loudness(if self.quiet { 0. } else { self.volume })
     }
 
     fn run(mut self) {
@@ -315,8 +321,9 @@ where
             }
             Ask::Volume(v) => {
                 self.volume = *v;
+                let loud = self.loud();
                 if let Some(s) = &mut self.sound {
-                    s.handle.set_volume(loudness(*v), fade());
+                    s.handle.set_volume(loud, fade());
                 }
             }
         }
@@ -358,9 +365,8 @@ where
         let position = if position > length - 0.02 { 0. } else { position.max(0.) };
         let end = Arc::new(AtomicU64::new(frames));
         let feed = Feed { file: path.into(), sound, frames, at: 0, end: end.clone() };
-        let data = StreamingSoundData::from_decoder(feed)
-            .start_position(position)
-            .volume(loudness(self.volume));
+        let data =
+            StreamingSoundData::from_decoder(feed).start_position(position).volume(self.loud());
         if self.output.is_none() {
             let made = AudioManager::<B>::new(AudioManagerSettings::default());
             self.output = Some(made.map_err(|e| {
@@ -493,7 +499,7 @@ mod tests {
     #[test]
     fn what_is_heard_is_the_sound_without_gaps() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let l = Listener::with::<Tape>();
+        let l = Listener::with::<Tape>(false);
         let tone = file("tone.wav", &wav(44100, 1, 44100, |t, _| 0.5 * tone(t)));
         let samples = SAMPLES.map(|(name, b)| file(&format!("tone.{name}"), b));
         for path in std::iter::once(&tone).chain(&samples) {
@@ -521,7 +527,7 @@ mod tests {
     #[test]
     fn it_pauses_jumps_changes_and_says_what_is_wrong() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let l = Listener::with::<Tape>();
+        let l = Listener::with::<Tape>(false);
         // Louder towards the end, so the place can be heard.
         let long = file("long.wav", &wav(22050, 2, 22050 * 20, |t, _| t / 20. * tone(t)));
         l.play(&long, 0.5);
@@ -566,7 +572,7 @@ mod tests {
         assert!(began.elapsed() < Duration::from_millis(1500), "{:?}", began.elapsed());
         l.stop();
         assert_eq!(l.now(), Now::default());
-        let deaf = Listener::with::<Deaf>();
+        let deaf = Listener::with::<Deaf>(false);
         deaf.play(&long, 0.);
         let n = wait(&deaf, "no device", |n| n.error.is_some());
         assert!(n.error.unwrap().starts_with("No sound output"));

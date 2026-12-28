@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 bhippi-governor.workspace = true
 bhippi-engine.workspace = true
+bhippi-protocol.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
