@@ -147,12 +147,61 @@ fn several_at_the_same_time() {
     let slot = stock.all.slot(&s);
     let there = |n: i64| {
         let key = Which::File(crate::ticks::of(n, 30), [72, 48]);
-        stock.all.kept((slot.number, key)).is_some()
+        <Arc<Planes> as Out>::kept(&stock.all, (slot.number, key)).is_some()
     };
     assert_eq!(
         [1, 2, 3, 4, 5, 6, 7, 8].map(there),
         [true, true, true, true, true, true, true, false]
     );
+}
+
+/// Clips of one film a few pictures apart that grow and shrink: what was read
+/// for one of them the other one finds.
+#[test]
+fn clips_that_grow_share_what_was_read() {
+    let s = source("numbers.mp4");
+    let stock = stock(None).whole(false);
+    let mut view = stock.view(Rate::USUAL, Want::Own, true, &never);
+    for n in 5..60 {
+        let k = f64::from(n);
+        // Whoever reads for both of them asks for the larger one.
+        for (at, k) in [(k, 0.99 - k * 0.003), (k - 5.0, 0.3 + k * 0.004)] {
+            let p = view.picture(&s, at, [72.0 * k, 48.0 * k]).unwrap();
+            assert_eq!(number(&p), at as usize);
+            assert!(f64::from(p.size[0]) >= 72.0 * k);
+        }
+    }
+    let all = locked(&stock.all.readers);
+    let jumps: Vec<_> = all.iter().map(|r| locked(&r.film).jumps).collect();
+    assert!(jumps.len() == 1 && jumps[0] <= 2, "{jumps:?}");
+}
+
+/// Backwards, which films cannot: many of them are read at once.
+#[test]
+fn backwards_it_is_read_in_stretches() {
+    let s = source("numbers.mp4");
+    let stock = stock(None).whole(false);
+    let mut view = stock.view(Rate::USUAL, Want::Own, true, &never);
+    for n in (0..60).rev() {
+        let p = view.picture(&s, f64::from(n), [72.0, 48.0]).unwrap();
+        assert_eq!(number(&p), n as usize);
+    }
+    let jumps: Vec<_> = locked(&stock.all.readers).iter().map(|r| locked(&r.film).jumps).collect();
+    assert!(jumps.len() == 1 && jumps[0] <= 7, "{jumps:?}");
+}
+
+#[test]
+fn sizes_are_counted_in_a_whole_film() {
+    let own = [3840, 2160];
+    let all = |need: [f64; 2], n| fitting(own, need, n).collect::<Vec<_>>();
+    assert_eq!(all([1000.0, 400.0], 0), [[1000, 563]]);
+    assert_eq!(all([900.0, 400.0], 1), [[960, 540], [1920, 1080], [3840, 2160]]);
+    // Exactly one of them, and a hair more.
+    assert_eq!(sized(own, [960.0, 540.0], 1), [960, 540]);
+    assert_eq!(sized(own, [960.0001, 540.0], 1), [960, 540]);
+    assert_eq!(sized(own, [961.0, 540.0], 1), [1920, 1080]);
+    assert_eq!(sized(own, [961.0, 540.0], 4), [1142, 643]);
+    assert_eq!(all([9000.0, 1.0], 4), [own]);
 }
 
 /// While it is dragged: at once, and not always right.
@@ -217,8 +266,8 @@ fn films_are_opened_before_their_turn_and_closed_after_it() {
         source(name)
     });
     let stock = Stock::new(&folder.0, None, &[], Box::new(|_| {}));
-    // Whatever is open is too much.
-    stock.all.heavy.store(0, Ordering::Relaxed);
+    // Two at a time are too much, but not by far.
+    stock.all.heavy.store(72 * 48 * TAKES[0] * 3 / 2, Ordering::Relaxed);
     let open = || {
         let all = locked(&stock.all.readers);
         films.each_ref().map(|s| {

@@ -15,17 +15,16 @@ use super::coder::{Encoder, Way, Wish, encoders, ways, whole};
 use super::film::{Film, join};
 use super::known::Known;
 use super::names::put;
-use super::nv12::Nv12;
+use super::nv12::{Nv12, Ready};
 use super::other;
 use super::pieces::{Key, Pieces};
 use super::reads::Reads;
 use super::stop::Stop;
-use super::stream::Codec;
 use crate::draw::Sheet;
 use crate::reader::{self, By};
 
 /// Counted up when encoders are used in another way.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const NOTE: &str = "encoders.json";
 /// The trial: a size and a rate every encoder takes, in two pieces.
 const SIZE: [u32; 2] = [640, 360];
@@ -129,12 +128,8 @@ fn found(
 
 fn offered(tried: &[(Encoder, Trial)], others: &[Format]) -> Vec<Offer> {
     let of = |format: Format| {
-        let codec = match format {
-            Format::H264 => Some(Codec::H264),
-            Format::Hevc => Some(Codec::Hevc),
-            Format::Av1 => Some(Codec::Av1),
-            _ => None,
-        };
+        // Without FFmpeg there is nobody to put it into another kind of file.
+        let codec = format.codec().filter(|_| format.case().is_none() || !others.is_empty());
         let works = |chip: bool| {
             let mine = tried.iter().filter(|(e, _)| Some(e.codec) == codec && e.chip == chip);
             mine.filter_map(
@@ -144,12 +139,13 @@ fn offered(tried: &[(Encoder, Trial)], others: &[Format]) -> Vec<Offer> {
         };
         let (chip, plain) = (works(true), works(false));
         let other = others.contains(&format);
-        let own = [Format::Gif, Format::Png, Format::Wav, Format::Wav16].contains(&format)
+        let own = [Format::Gif, Format::Wav, Format::Wav16].contains(&format)
+            || format.is_folder()
             || (format == Format::M4a && cfg!(windows));
         let plays = match format {
-            Format::H264 | Format::Hevc | Format::Av1 => chip == Some(true) || plain == Some(true),
-            // Windows shows neither of them.
-            Format::ProRes | Format::Lossless => false,
+            // Windows shows none of these.
+            Format::ProRes | Format::Dnxhr | Format::Lossless | Format::Flv => false,
+            _ if codec.is_some() => chip == Some(true) || plain == Some(true) || other,
             _ => true,
         };
         let plain = own || other || plain.is_some();
@@ -169,7 +165,7 @@ fn trial(way: &Way, folder: &Path) -> Result<bool, Stop> {
     let mut film = Film::new(way.clone(), wish, &cut, &pieces);
     let mut next = 0..COUNT;
     film.pack(&known, &pieces, || {
-        next.next().map(|n| Arc::new(Nv12::of(&picture(n), whole(way, SIZE))))
+        next.next().map(|n| Ready::Here(Arc::new(Nv12::of(&picture(n), whole(way, SIZE)))))
     })?;
     let to = place.0.join("trial.mp4");
     join(Some(&film), None, None, &pieces, &to)?;
@@ -205,6 +201,7 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+    use crate::export::stream::Codec;
 
     fn folder(name: &str) -> PathBuf {
         let all = std::env::temp_dir().join(format!("bhippi-can-{name}-{}", std::process::id()));

@@ -4,6 +4,8 @@
 use super::*;
 use crate::picture::Pixels;
 
+mod kinds;
+
 fn film(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/films").join(name)
 }
@@ -97,8 +99,8 @@ fn every_picture_in_its_order() {
 fn the_graphics_card_gives_the_very_same_pictures() {
     let mut by_card = Vec::new();
     for name in FILMS {
-        let open = |large| Film::open_with(&film(name), &|f| f.size, large).unwrap();
-        let [mut card, mut plain] = [open(0), open(u64::MAX)];
+        let open = |chip| Film::open_with(&film(name), &|f| f.size, chip).unwrap();
+        let [mut card, mut plain] = [open(Chip { from: 0, stays: false }), open(Chip::NONE)];
         assert!(!plain.by_chip());
         if !card.by_chip() {
             continue;

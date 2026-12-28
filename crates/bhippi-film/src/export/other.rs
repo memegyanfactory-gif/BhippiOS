@@ -4,7 +4,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -29,6 +29,32 @@ struct Recipe {
     whole: bool,
 }
 
+/// A player on the internet can begin before all of it is there.
+const FAST: &str = "-movflags +faststart";
+
+/// Puts a finished film into another kind of file, as [`Format::case`] calls
+/// it. Nothing of it is packed again. Ends early when `stop` says so.
+pub fn cased(
+    from: &Path,
+    to: &Path,
+    case: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<(), CommandError> {
+    let mut run = command("ffmpeg", to)?;
+    run.args(["-hide_banner", "-loglevel", "error", "-nostats", "-y", "-i"]).arg(input(from));
+    run.args(["-map", "0", "-c", "copy", "-map_metadata", "-1"]);
+    if case == "mov" {
+        run.args(words(FAST));
+    }
+    run.args(["-f", case]).arg(input(to));
+    run.stdout(Stdio::null()).stderr(Stdio::piped());
+    Pipe::begin(run, to, case_name(case), false)?.end(stop)
+}
+
+fn case_name(case: &str) -> &'static str {
+    Format::ALL.into_iter().find(|f| f.case() == Some(case)).map_or("the film", Format::name)
+}
+
 fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(String::from).collect()
 }
@@ -40,31 +66,39 @@ fn recipe(format: Format, quality: Quality, bits: Bits) -> Option<Recipe> {
         Some(Recipe { needs, picture, sound, kind, whole })
     };
     let half = "-pix_fmt yuv420p";
+    // How much more an older codec needs for the same.
+    let more = |k: f64| (f64::from(b) * k).min(400e6) as u32;
+    let step = match quality {
+        Quality::Small => 0,
+        Quality::Good => 1,
+        _ => 2,
+    };
     match format {
         // For a system that has no encoder of its own.
-        Format::H264 => r(
-            &["libx264", "aac"],
-            &format!("-c:v libx264 -preset medium -b:v {b} {half} -movflags +faststart"),
-            &format!("-c:a aac -b:a {s}"),
-            "mp4",
-            false,
-        ),
+        Format::H264 | Format::Mov | Format::Mkv | Format::Ts | Format::Flv => {
+            let fast = if matches!(format, Format::H264 | Format::Mov) { FAST } else { "" };
+            r(
+                &["libx264", "aac"],
+                &format!("-c:v libx264 -preset medium -b:v {b} {half} {fast}"),
+                &format!("-c:a aac -b:a {s}"),
+                format.case().unwrap_or("mp4"),
+                false,
+            )
+        }
         Format::M4a => {
-            let sound = format!("-c:a aac -b:a {s} -movflags +faststart");
+            let sound = format!("-c:a aac -b:a {s} {FAST}");
             r(&["aac"], "", &sound, "ipod", false)
         }
         Format::Hevc => r(
             &["libx265", "aac"],
-            &format!(
-                "-c:v libx265 -preset medium -b:v {b} -tag:v hvc1 {half} -movflags +faststart"
-            ),
+            &format!("-c:v libx265 -preset medium -b:v {b} -tag:v hvc1 {half} {FAST}"),
             &format!("-c:a aac -b:a {s}"),
             "mp4",
             false,
         ),
         Format::Av1 => r(
             &["libsvtav1", "aac"],
-            &format!("-c:v libsvtav1 -preset 7 -b:v {b} {half} -movflags +faststart"),
+            &format!("-c:v libsvtav1 -preset 7 -b:v {b} {half} {FAST}"),
             &format!("-c:a aac -b:a {s}"),
             "mp4",
             false,
@@ -83,6 +117,43 @@ fn recipe(format: Format, quality: Quality, bits: Bits) -> Option<Recipe> {
                 format!("-c:v prores_ks -profile:v {step} -vendor apl0 -pix_fmt yuv422p10le");
             r(&["prores_ks"], &picture, "-c:a pcm_s24le", "mov", true)
         }
+        Format::Avi => r(
+            &["mpeg4", "libmp3lame"],
+            &format!("-c:v mpeg4 -vtag xvid -b:v {} -bf 0 -g 60 {half}", more(1.7)),
+            &format!("-c:a libmp3lame -b:a {s}"),
+            "avi",
+            false,
+        ),
+        Format::Wmv => r(
+            &["wmv2", "wmav2"],
+            &format!("-c:v wmv2 -b:v {} -g 60 {half}", more(2.0)),
+            &format!("-c:a wmav2 -b:a {s}"),
+            "asf",
+            false,
+        ),
+        Format::Mpg => {
+            let b = more(2.0);
+            let most = u64::from(b) * 3 / 2;
+            let picture =
+                format!("-c:v mpeg2video -b:v {b} -maxrate {most} -bufsize {most} {half}");
+            r(&["mpeg2video", "mp2"], &picture, "-c:a mp2 -b:a 256k", "vob", false)
+        }
+        Format::Dnxhr => {
+            let kind = ["dnxhr_lb", "dnxhr_sq", "dnxhr_hq"][step];
+            let picture = format!("-c:v dnxhd -profile:v {kind} -pix_fmt yuv422p");
+            r(&["dnxhd"], &picture, "-c:a pcm_s24le", "mov", true)
+        }
+        Format::Webp => {
+            let good = [60, 78, 92][step];
+            let picture = format!("-c:v libwebp_anim -quality {good} -loop 0 -pix_fmt yuv420p");
+            r(&["libwebp_anim"], &picture, "", "webp", true)
+        }
+        Format::Apng => r(&["apng"], "-c:v apng -plays 0 -pix_fmt rgb24", "", "apng", true),
+        Format::Aac => r(&["aac"], "", &format!("-c:a aac -b:a {s}"), "adts", false),
+        Format::Ogg => r(&["libvorbis"], "", &format!("-c:a libvorbis -b:a {s}"), "ogg", false),
+        Format::Opus => r(&["libopus"], "", &format!("-c:a libopus -b:a {s}"), "opus", false),
+        Format::Aiff => r(&["pcm_s24be"], "", "-c:a pcm_s24be", "aiff", false),
+        Format::Wma => r(&["wmav2"], "", &format!("-c:a wmav2 -b:a {s}"), "asf", false),
         Format::Lossless => {
             r(&["ffv1", "flac"], "-c:v ffv1 -level 3 -pix_fmt bgr0", "-c:a flac", "matroska", true)
         }
@@ -144,6 +215,7 @@ impl Pipe {
         let mut run = command("ffmpeg", to)?;
         run.args(["-hide_banner", "-loglevel", "error", "-nostats", "-y"]);
         let seen = w.format.has_picture();
+        let sound = w.sound.filter(|_| !recipe.sound.is_empty());
         const COLOURS: &str =
             "-color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709";
         if seen {
@@ -162,7 +234,7 @@ impl Pipe {
             }
             run.args(["-i", "pipe:0"]);
         }
-        if let Some(sound) = w.sound {
+        if let Some(sound) = sound {
             run.arg("-i").arg(input(sound));
         }
         // What is said from here on is about the file it makes.
@@ -176,13 +248,24 @@ impl Pipe {
                 run.args(words(COLOURS));
             }
         }
-        if w.sound.is_some() {
+        if sound.is_some() {
             run.args(["-map", if seen { "1:a" } else { "0:a" }]);
             run.args(&recipe.sound);
         }
         run.args(["-map_metadata", "-1"]);
         run.args(["-f", recipe.kind]).arg(input(to));
         run.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+        Self::begin(run, to, w.format.name(), seen)
+    }
+
+    /// `seen`: it gets pictures.
+    fn begin(
+        mut run: Command,
+        to: &Path,
+        name: &'static str,
+        seen: bool,
+    ) -> Result<Self, CommandError> {
+        let named = |m: String| trouble("cannot_write", to, m, "");
         let mut child = run.spawn().map_err(|e| named(format!("FFmpeg does not start: {e}.")))?;
         let listen = child.stderr.take().map(|from| {
             std::thread::spawn(move || {
@@ -191,15 +274,20 @@ impl Pipe {
             })
         });
         let to = child.stdin.take().filter(|_| seen);
-        Ok(Self { child, to, said: listen, name: w.format.name() })
+        Ok(Self { child, to, said: listen, name })
     }
 
     /// The next picture.
     pub fn give(&mut self, picture: &Drawn) -> Result<(), CommandError> {
+        let here;
         let bytes: &[u8] = match picture {
-            Drawn::Nv12(p) => &p.all,
+            Drawn::Nv12(p) => {
+                here =
+                    p.here().map_err(|e| trouble("cannot_write", Path::new(self.name), e, ""))?;
+                &here.all
+            }
             Drawn::Sheet(s) => &s.bgra,
-            Drawn::Png(_) => &[],
+            Drawn::File(_) => &[],
         };
         let gone = self.to.as_mut().is_none_or(|to| to.write_all(bytes).is_err());
         if gone { Err(self.why()) } else { Ok(()) }

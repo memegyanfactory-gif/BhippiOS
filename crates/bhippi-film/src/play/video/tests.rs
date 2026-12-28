@@ -479,3 +479,48 @@ fn whatever_is_done_by_chance() {
         assert_eq!(desk.last().unwrap().0, want as usize, "round {round}");
     }
 }
+
+/// With a graphics card (here the one that Windows acts out on every PC) all
+/// is the same, only that the film itself is seen where its copy is smaller.
+#[cfg(windows)]
+#[test]
+fn the_card_draws_and_the_film_itself_is_seen() {
+    let copies = Folder::new("video-card");
+    copies.copy("numbers.mp4", 48);
+    // Seen long enough that it is worth it.
+    let video = made("source_add file=numbers.mp4 id=n\nclip_add source=n at=0 speed=0.5 id=a");
+    let desk = Desk::new(&video, Some(&copies));
+    let card = Arc::new(crate::card::Card::none().unwrap());
+    let easel = Arc::new(crate::draw::card::Easel::new(card).unwrap());
+    // The first pictures take it long, as it gets its programs ready. Here a
+    // moment lasts until somebody says that it is over.
+    let mut painter = crate::draw::card::Painter::new(easel.clone());
+    let stock = Stock::new(&film(""), None, &[], Box::new(|_| {}));
+    for f in 0..4 {
+        let seen = Eye::new(video.clone()).seen(None, f64::from(f), &stock);
+        let mut view = stock.view(video.rate, Want::Own, false, &|| false);
+        painter.draw(&video, &seen, [72, 48], &mut view).unwrap().sheet().unwrap();
+    }
+    desk.player.all.cards.put(easel);
+    desk.shows(0);
+    desk.player.ask(Ask::Play { on: true });
+    // As slow as in the world, or it is over before the film is open.
+    desk.play(4.0, |at| {
+        std::thread::sleep(std::time::Duration::from_millis(4));
+        ticks::to(at, 30).min(119) as usize / 2
+    });
+    desk.until("the end", |r| r.said(|s| matches!(s, Say::Playing { on: false, .. })));
+    // At the end it stands, and the last one is the one before it.
+    let (is, want) = (desk.numbers(), (0..119).map(|f| f / 2).collect::<Vec<_>>());
+    assert_eq!(is[..119], want);
+    assert_eq!(desk.last().unwrap().1.late, 0);
+    // Not all: nobody waits until it is open.
+    let all = &desk.player.all;
+    let cut = all.lock().draw.cut.clone().unwrap();
+    let whole = |f: &i64| {
+        let key = (cut.mark(*f), [72, 48], false);
+        all.kept().get(&key).is_some_and(|d| !d.small)
+    };
+    let fine = (0..120).filter(whole).count();
+    assert!(fine > 30, "only {fine} of 120 come from the film itself");
+}

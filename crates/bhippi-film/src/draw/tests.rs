@@ -9,7 +9,7 @@ use super::*;
 use crate::picture::{Colours, Matrix};
 
 /// Nothing shines through any file but `logo`.
-struct Solid;
+pub(super) struct Solid;
 impl Files for Solid {
     fn is_solid(&self, s: &Source) -> bool {
         &*s.id != "logo"
@@ -19,7 +19,7 @@ impl Files for Solid {
 /// Every source is one colour, or two halves; `logo` is a disc with nothing
 /// around it.
 #[derive(Default)]
-struct Paints {
+pub(super) struct Paints {
     asked: Vec<(String, f64, [f64; 2])>,
     kept: HashMap<String, Arc<Planes>>,
 }
@@ -74,7 +74,7 @@ impl Pictures for Paints {
     }
 }
 
-fn video(commands: &str) -> Arc<Video> {
+pub(super) fn video(commands: &str) -> Arc<Video> {
     let mut v = Video::new("t", [1920, 1080], Rate::USUAL);
     for id in ["red", "blue", "green", "grey", "halves", "logo", "gone"] {
         let picture = Some(if id == "logo" { [500, 500] } else { [1920, 1080] });
@@ -292,7 +292,7 @@ fn a_word_with_light_around_it() {
 }
 
 /// Something with points and edges at any size.
-fn scene(size: [u32; 2]) -> Arc<Planes> {
+pub(super) fn scene(size: [u32; 2]) -> Arc<Planes> {
     Arc::new(planes(size, |x, y| {
         let far = (x - 0.6).hypot(y - 0.4);
         let sun = 255.0 * (1.0 - far * 6.0).max(0.0);
@@ -302,7 +302,7 @@ fn scene(size: [u32; 2]) -> Arc<Planes> {
 }
 
 /// Every film is this one picture.
-struct Still(Arc<Planes>);
+pub(super) struct Still(pub Arc<Planes>);
 impl Pictures for Still {
     fn picture(&mut self, _: &Arc<Source>, _: f64, _: [f64; 2]) -> Option<Arc<Planes>> {
         Some(self.0.clone())
@@ -310,7 +310,7 @@ impl Pictures for Still {
 }
 
 /// Every way, every effect and some places: commands, and a moment to look at.
-fn everything() -> Vec<(String, f64)> {
+pub(super) fn everything() -> Vec<(String, f64)> {
     use bhippi_video::table::{EFFECTS, TRANSITIONS};
     let two = "clip_add source=red length=2s id=a\nclip_add source=blue length=2s id=b";
     let ways = TRANSITIONS
@@ -338,7 +338,7 @@ fn everything() -> Vec<(String, f64)> {
 }
 
 /// How far two pictures are from each other: on the whole, and at most.
-fn off(a: &Sheet, b: &Sheet) -> (f64, u32) {
+pub(super) fn off(a: &Sheet, b: &Sheet) -> (f64, u32) {
     assert_eq!(a.size, b.size);
     let off = a.bgra.iter().zip(&b.bgra).map(|(a, b)| u32::from(a.abs_diff(*b)));
     let (sum, most) = off.fold((0, 0), |(s, m), v| (s + u64::from(v), m.max(v)));
@@ -400,7 +400,7 @@ fn nothing_of_an_old_sheet_is_seen() {
 }
 
 /// As [`Still`], but for one file that is not there.
-struct Gone(Arc<Planes>);
+pub(super) struct Gone(pub Arc<Planes>);
 impl Pictures for Gone {
     fn picture(&mut self, s: &Arc<Source>, _: f64, _: [f64; 2]) -> Option<Arc<Planes>> {
         (&*s.id != "gone").then(|| self.0.clone())

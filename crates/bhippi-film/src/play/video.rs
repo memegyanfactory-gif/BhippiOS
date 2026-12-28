@@ -9,21 +9,21 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-use bhippi_video::doc::{Id, Video};
+use bhippi_video::doc::{Id, Source, Video};
 use bhippi_video::heard::Ear;
 use bhippi_video::patch::Patch;
-use bhippi_video::seen::Eye;
+use bhippi_video::seen::{Eye, Seen};
 use bhippi_video::time::Rate;
 use bhippi_video::{file, json};
 
 use super::feed::{Sounds, Tell};
 use super::{All, Image, Made, Opened, Player, Rank, State, makers, thread, within};
 use crate::draw::words::letters;
-use crate::draw::{Painter, Sheet};
+use crate::draw::{Painter, Sheet, asked};
 use crate::kept::Kept;
 use crate::mix::{Mixer, Next};
 use crate::picture::Small;
@@ -31,7 +31,13 @@ use crate::reader::{By, Facts, Kind, SoundFacts};
 use crate::sound::{RATE, Stereo};
 use crate::stock::{Stock, Want};
 use crate::talk::{Say, Trouble};
+use crate::team::{self, Team};
 use crate::ticks::{self, SECOND};
+
+mod early;
+pub(super) mod hand;
+
+use hand::{Hand, Ways};
 
 /// So many pictures are ready before their moment.
 const AHEAD: usize = 12;
@@ -40,8 +46,21 @@ const REST: i64 = SECOND * 3 / 20;
 /// Longer than so many seconds for one picture, and dragging shows a smaller
 /// one first.
 const HEAVY: f64 = 0.028;
-/// A picture with a quarter of the pixels takes so many times less.
-const SMALLER: f64 = 3.0;
+/// While it plays, files themselves are read as long as all that are seen at
+/// one moment have no more pixels a second than this: eight in Full HD. A
+/// graphics card reads about twice as many.
+const FINE: f64 = 248.0 * 1_920.0 * 1_080.0;
+/// But none that is larger than this. To open one in 4K takes the card a
+/// tenth of a second and more, and all that is drawn waits for it.
+const LARGE: f64 = 2_000.0 * 1_200.0;
+/// A picture that is due sooner than this is taken as it is there.
+const DUE: i64 = SECOND / 8;
+/// When so many of them are, it is the files that take too long. Each one that
+/// is made in time makes good for a third of one.
+const SHORT: u32 = 15 * 3;
+/// So many of those that come next are made before the one that is seen
+/// becomes sharp: then playing begins at once.
+const FIRST: i64 = 6;
 /// The line of ready pictures is told this often at most, in seconds.
 const TOLD: f64 = 0.2;
 /// So many pictures are remembered as once ready.
@@ -59,6 +78,15 @@ fn hands() -> usize {
     let count = || std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 4);
     *HANDS.get_or_init(count)
 }
+
+/// So many help each of them: all cores but half, together.
+fn helpers() -> usize {
+    let all = std::thread::available_parallelism().map_or(1, |n| n.get());
+    (all / 2 / hands()).saturating_sub(1).min(3)
+}
+
+/// A picture of a file: which file, when in it, and how large it is seen.
+type Need = (Arc<Source>, f64, [f64; 2]);
 
 /// One version of the video, or of one of its comps.
 pub(super) struct Cut {
@@ -82,6 +110,8 @@ pub(super) struct Drawn {
     sheet: Arc<Sheet>,
     /// The files have more to show than is seen here.
     small: bool,
+    /// And they can be read fast enough to play it like that.
+    better: bool,
 }
 
 /// A video that is drawn, and how far that has come.
@@ -99,10 +129,16 @@ pub(super) struct Drawing {
     making: usize,
     /// At the moment it stands at the files have more to show.
     small: bool,
+    /// It was made from them.
+    sharp: bool,
     /// Smaller ones while it plays: full ones take too long.
     less: bool,
     /// Seconds that each of the last ones took, or would have in full size.
     costs: VecDeque<f64>,
+    /// How short of time this run is with the files themselves.
+    pub short: u32,
+    /// Which of the two who can draw is the faster one.
+    ways: Ways,
     /// Which pictures are ready, and what they show.
     line: BTreeMap<i64, u64>,
     /// These may be ready or not: something changed since.
@@ -125,7 +161,7 @@ pub(super) struct Drawing {
 enum Work {
     Show(Wanted),
     /// This one will be needed soon.
-    Keep(i64, [u32; 2]),
+    Keep(i64, [u32; 2], Want),
     /// Which of these are ready?
     Check(BTreeSet<i64>, [u32; 2]),
 }
@@ -187,6 +223,26 @@ impl Cut {
 
     fn ear(&self) -> Arc<Ear> {
         Arc::new(Ear::new(self.eye.clone(), self.comp.as_deref()))
+    }
+
+    /// All pictures of files that are seen here.
+    fn needs(&self, seen: &Seen, size: [u32; 2]) -> Vec<Need> {
+        let mut all = Vec::new();
+        asked(self.eye.video(), seen, size, &mut |s, at, need| all.push((s.clone(), at, need)));
+        all
+    }
+
+    /// Those of them for which the files have more to show than their copies.
+    /// None when it is too much to read all of it while it plays: a picture
+    /// that is sharp here and not there would look odd.
+    fn fine(&self, needs: &[Need]) -> Vec<Need> {
+        let view = self.stock.view(self.rate, Want::Fine, true, &|| false);
+        let more = |(s, _, need): &&Need| view.more(s, *need).map(|n| n as f64);
+        let all: Vec<(&Need, f64)> = needs.iter().filter_map(|n| Some((n, more(&n)?))).collect();
+        let rate = self.rate.per_second().min(makers::MOST);
+        let small = all.iter().all(|(_, more)| *more <= LARGE);
+        let fits = small && all.iter().map(|(_, more)| more).sum::<f64>() * rate <= FINE;
+        all.into_iter().filter(|_| fits).map(|(n, _)| n.clone()).collect()
     }
 
     /// What this picture shows.
@@ -278,6 +334,10 @@ impl Player {
             return;
         }
         threads.extend(thread("letters", letters::warm));
+        let all = self.all.clone();
+        threads.extend(thread("card", move || all.cards.open()));
+        let all = self.all.clone();
+        threads.extend(thread("early", move || early::open(&all)));
         threads.extend((0..hands()).filter_map(|_| {
             let all = self.all.clone();
             thread("draw", move || draw(&all))
@@ -401,7 +461,7 @@ impl State {
         let cost = self.draw.cost();
         // Not to and fro between the two.
         self.draw.less = cost > long * if self.draw.less { 0.5 } else { 0.8 };
-        let cost = if self.draw.less { cost / SMALLER } else { cost };
+        let cost = if self.draw.less { cost / self.draw.ways.smaller() } else { cost };
         let mut next = self.along(run, now).ok_or(None)?;
         if cost > 0.02 && !self.draw.has(next.i) {
             // Begun for a later moment, or it is over before it is there.
@@ -410,19 +470,33 @@ impl State {
         }
         self.next = next.then;
         let small = self.draw.less && !self.draw.has(next.i);
+        let mut fine = self.fine(run.speed);
+        if fine && next.from.saturating_sub(now) > DUE {
+            self.draw.short = self.draw.short.saturating_sub(1);
+        } else if fine {
+            self.draw.short += 3;
+            // The files themselves are too slow for this. Their copies are not.
+            self.tired |= self.draw.short > SHORT;
+            fine = false;
+        }
         self.draw.making += 1;
         Ok(Work::Show(Wanted {
             f: next.i as i64,
             span: [next.from, next.to],
             size: if small { half(full) } else { full },
-            want: Want::Right,
+            want: if fine { Want::Fine } else { Want::Right },
             plays: true,
             drag: false,
         }))
     }
 
-    /// What there is to do while it stands: this moment, then this moment as
-    /// sharp as can be, then the ones after it.
+    /// Whether files themselves are read while it plays at this speed.
+    fn fine(&self, speed: f64) -> bool {
+        (0.0..=1.0).contains(&speed) && !self.tired && !self.draw.less
+    }
+
+    /// What there is to do while it stands: this moment, then a few of the
+    /// ones after it, then this moment as sharp as can be, and then the rest.
     fn standing(&mut self, cut: &Cut, full: [u32; 2], rests: i64) -> Result<Work, Option<i64>> {
         let (f, drag) = (cut.place(self.at).0 as i64, self.drag);
         let d = &mut self.draw;
@@ -444,6 +518,18 @@ impl State {
         if rests < REST {
             return Err(Some(REST - rests));
         }
+        let keep = |d: &mut Drawing, far: i64, want| {
+            let new = |f: &i64| {
+                let there = want == Want::Right && d.line.contains_key(f);
+                !there && !d.taken.contains(&(*f, full, want))
+            };
+            let next = (f + 1..cut.count.min(f + 1 + far)).find(new)?;
+            d.taken.insert((next, full, want));
+            Some(Work::Keep(next, full, want))
+        };
+        if !drag && let Some(w) = keep(d, FIRST, Want::Right) {
+            return Ok(w);
+        }
         if d.small
             && let Some(w) = show(d, full, Want::Sharp)
         {
@@ -460,11 +546,13 @@ impl State {
         let bytes = full[0] as usize * full[1] as usize * 4;
         let heavy = d.cost() * cut.rate.per_second() > hands() as f64 * 0.5;
         let far = if heavy { (room() / 2 / bytes).max(AHEAD) } else { AHEAD };
-        let last = cut.count.min(f + 1 + far as i64);
-        let new = |f: &i64| !d.line.contains_key(f) && !d.taken.contains(&(*f, full, Want::Right));
-        let next = (f + 1..last).find(new).ok_or(None)?;
-        d.taken.insert((next, full, Want::Right));
-        Ok(Work::Keep(next, full))
+        if let Some(w) = keep(d, far as i64, Want::Right) {
+            return Ok(w);
+        }
+        // The files are open here now. So it is sharp from the first picture on
+        // when it plays.
+        let sharp = d.sharp.then(|| keep(d, AHEAD as i64, Want::Fine)).flatten();
+        sharp.ok_or(None)
     }
 
     fn is_cut(&self, cut: &Arc<Cut>) -> bool {
@@ -481,7 +569,7 @@ impl Drawing {
     /// Nothing is begun for the moment it is at now.
     pub fn anew(&mut self) {
         self.taken.clear();
-        (self.making, self.small) = (0, false);
+        (self.making, self.small, self.sharp) = (0, false, false);
     }
 
     fn doubt_all(&mut self) {
@@ -503,21 +591,15 @@ impl Drawing {
         Some(Work::Check(std::mem::take(&mut self.doubt), size))
     }
 
-    /// Seconds for a picture in full size: the one in the middle of the last
-    /// few.
+    /// Seconds for a picture in full size.
     fn cost(&self) -> f64 {
-        let mut all: Vec<f64> = self.costs.iter().copied().collect();
-        all.sort_by(f64::total_cmp);
-        all.get(all.len() / 2).copied().unwrap_or(0.0)
+        hand::usual(&self.costs).unwrap_or(0.0)
     }
 
     fn took(&mut self, seconds: f64) {
         #[cfg(test)]
         let seconds = seconds.max(self.least);
-        self.costs.push_back(seconds);
-        if self.costs.len() > 8 {
-            self.costs.pop_front();
-        }
+        hand::noted(&mut self.costs, seconds);
     }
 
     /// Whether this one is ready in full size.
@@ -551,44 +633,65 @@ struct Got {
     own: bool,
     /// Seconds. None: it was kept.
     took: Option<f64>,
+    /// Whether the graphics card drew it, and how long that took without the
+    /// files.
+    drew: Option<(bool, f64)>,
 }
 
 /// One picture, kept or new. `along`: others follow, one after the other.
 fn get(
     all: &All,
     cut: &Cut,
-    painter: &mut Painter,
+    (hand, card): (&mut Hand, bool),
     (f, size, want): (i64, [u32; 2], Want),
     along: bool,
-    stop: &dyn Fn() -> bool,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Got {
     let mark = cut.mark(f);
     let kept = |sharp| all.kept().get(&(mark, size, sharp));
-    let (none, own) = (None, false);
-    let got = |d, sharp| Got { mark, drawn: Some(d), sharp, close: false, own, took: none };
+    let got =
+        |drawn, sharp| Got { mark, drawn, sharp, close: false, own: false, took: None, drew: None };
     // In between others a single sharp one would only be a flash.
     if !along && let Some(d) = kept(true) {
-        return got(d, true);
+        return got(Some(d), true);
     }
     if want != Want::Sharp
-        && let Some(d) = kept(false)
+        && let Some(d) = kept(false).filter(|d| want != Want::Fine || !d.better)
     {
-        return got(d, false);
+        return got(Some(d), false);
     }
     let begun = Instant::now();
     let seen = cut.eye.seen(cut.comp.as_deref(), f as f64, &*cut.stock);
-    let mut view = cut.stock.view(cut.rate, want, along, stop);
-    let sheet = Arc::new(painter.draw(cut.eye.video(), &seen, size, &mut view));
-    let took = Some(begun.elapsed().as_secs_f64());
-    let (small, close, own, sharp) = (view.small, view.close, view.own, want == Want::Sharp);
-    if view.gone {
-        return Got { mark, drawn: None, sharp, close, own, took: None };
+    let needs = cut.needs(&seen, size);
+    let better = !cut.fine(&needs).is_empty();
+    let want = if want == Want::Fine && !better { Want::Right } else { want };
+    // All of them side by side: then there is little left to wait for. Which
+    // one is close to the right one only the one who draws has to know.
+    let read = AtomicBool::new(false);
+    if needs.len() > 1 && want != Want::Close {
+        team::each(needs.into_iter(), |(source, at, need)| {
+            let mut view = cut.stock.view(cut.rate, want, along, stop);
+            view.early(&source, at, need);
+            read.fetch_or(view.own, Ordering::Relaxed);
+        });
     }
-    let drawn = Drawn { sheet, small };
+    let files = begun.elapsed().as_secs_f64();
+    let mut view = cut.stock.view(cut.rate, want, along, stop);
+    let (what, cards) = ((&**cut.eye.video(), &seen, size), card.then_some(&all.cards));
+    let (sheet, card) = hand.draw(cards, &cut.stock, what, &mut view);
+    let sheet = Arc::new(sheet);
+    let took = begun.elapsed().as_secs_f64();
+    let drew = Some((card, took - files - view.spent));
+    let (small, close, sharp) = (view.small, view.close, want == Want::Sharp);
+    if view.gone {
+        return got(None, sharp);
+    }
+    let own = view.own || read.into_inner();
+    let drawn = Drawn { sheet, small, better: small && better };
     if !close {
         all.kept().put((mark, size, sharp), drawn.clone(), drawn.sheet.bgra.len());
     }
-    Got { mark, drawn: Some(drawn), sharp, close, own, took }
+    Got { mark, drawn: Some(drawn), sharp, close, own, took: Some(took), drew }
 }
 
 impl All {
@@ -603,7 +706,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Does whatever is needed next.
 fn draw(all: &All) {
-    let mut painter = Painter::default();
+    let _team = Team::new(helpers());
+    let mut hand = Hand::default();
     let mut s = all.lock();
     while !s.quit {
         if s.draw.news(false) {
@@ -621,6 +725,7 @@ fn draw(all: &All) {
         };
         let Some(cut) = s.draw.cut.clone() else { continue };
         let (turn, order) = (s.turn, s.order);
+        let card = all.cards.get().is_some() && s.draw.ways.card();
         drop(s);
         let stop = || all.sound.turn.load(Ordering::Acquire) != turn;
         s = match work {
@@ -638,15 +743,15 @@ fn draw(all: &All) {
                 }
                 s
             }
-            Work::Keep(f, size) => {
-                let got = get(all, &cut, &mut painter, (f, size, Want::Right), true, &stop);
+            Work::Keep(f, size, want) => {
+                let got = get(all, &cut, (&mut hand, card), (f, size, want), true, &stop);
                 let mut s = all.lock();
                 s.note(&cut, f, size, &got, false);
                 s
             }
             Work::Show(w) => {
                 let ask = (w.f, w.size, w.want);
-                let got = get(all, &cut, &mut painter, ask, w.plays, &stop);
+                let got = get(all, &cut, (&mut hand, card), ask, w.plays, &stop);
                 let mut s = all.lock();
                 if w.plays && s.order == order {
                     s.draw.making = s.draw.making.saturating_sub(1);
@@ -669,8 +774,13 @@ impl State {
         let full = self.draw.known.0;
         // To find a place in a file takes far longer than to read on in it.
         let counts = !got.sharp && !got.close && (plays || !got.own);
-        if let Some(t) = got.took.filter(|_| counts) {
-            self.draw.took(if size == full { t } else { t * SMALLER });
+        match got.took.filter(|_| counts) {
+            Some(t) if size == full => self.draw.took(t),
+            Some(t) => self.draw.took(t * self.draw.ways.smaller()),
+            None => {}
+        }
+        if let Some((card, t)) = got.drew.filter(|_| size == full) {
+            self.draw.ways.took(card, t);
         }
         if size == full && !got.sharp && !got.close && got.drawn.is_some() {
             self.draw.there(f, got.mark);
@@ -690,6 +800,7 @@ impl State {
         }
         if !w.plays && self.order == order {
             self.draw.small |= drawn.small && !got.sharp;
+            self.draw.sharp |= got.sharp;
         }
         let whole = w.size == self.draw.known.0 && !got.close;
         let rank = if got.sharp {

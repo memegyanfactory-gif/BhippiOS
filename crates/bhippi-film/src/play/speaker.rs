@@ -36,13 +36,20 @@ pub struct Shared {
     volume: AtomicU32,
     /// The loudest sample since somebody asked, left and right.
     loud: [AtomicU32; 2],
+    /// How often the sound card asked for samples so far.
+    calls: AtomicU64,
     pub clock: Arc<Clock>,
 }
 
 impl Shared {
     pub fn new(clock: Arc<Clock>) -> Self {
         let volume = AtomicU32::new(1f32.to_bits());
-        Self { turn: AtomicU64::new(0), volume, loud: Default::default(), clock }
+        let (turn, calls) = (AtomicU64::new(0), AtomicU64::new(0));
+        Self { turn, volume, loud: Default::default(), calls, clock }
+    }
+
+    pub fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Acquire)
     }
 
     /// How loud it was since the last time, left and right, whatever the
@@ -123,6 +130,7 @@ impl Line {
     /// It must never wait: no lock, no memory, no disk.
     pub fn fill(&mut self, out: &mut [Stereo], when: i64) {
         out.fill([0.0; 2]);
+        self.shared.calls.fetch_add(1, Ordering::Release);
         let turn = self.shared.turn.load(Ordering::Acquire);
         let volume = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
         let (mut done, mut first, mut to) = (0, None, 0);

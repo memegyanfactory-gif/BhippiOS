@@ -347,7 +347,7 @@ enum Two<'a> {
 
 wide! {
 /// Takes the two colours apart.
-fn apart(from: &[u8], u: &mut [u8], v: &mut [u8]) {
+pub(crate) fn apart(from: &[u8], u: &mut [u8], v: &mut [u8]) {
     for ((u, v), p) in u.iter_mut().zip(v).zip(from.as_chunks::<2>().0) {
         (*u, *v) = (p[0], p[1]);
     }

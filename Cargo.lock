@@ -945,6 +945,7 @@ dependencies = [
 name = "bhippi-film"
 version = "0.1.44"
 dependencies = [
+ "bhippi-formats",
  "bhippi-geom",
  "bhippi-governor",
  "bhippi-protocol",

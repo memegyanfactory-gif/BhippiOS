@@ -396,6 +396,74 @@ fn others_go_through_ffmpeg() {
     }
 }
 
+/// Every kind of file there is goes out, whole and at its size, and only a
+/// half of the video goes into one of each.
+#[test]
+fn every_kind_of_file_goes_out() {
+    let here = Folder::new("kinds", &["numbers.mp4"]);
+    let v = here.video(SMALL, ALL);
+    let there = crate::export::other::kinds();
+    let can = |f: Format| {
+        let own = matches!(f, Format::Gif | Format::Wav | Format::Wav16) || f.is_folder();
+        let ours = own || (cfg!(windows) && matches!(f, Format::H264 | Format::M4a));
+        let cased = f.case().is_none() || there.is_some();
+        ours || there.as_ref().is_some_and(|t| t.contains(&f)) || (cased && f.case().is_some())
+    };
+    let all: Vec<Format> = Format::ALL.into_iter().filter(|f| can(*f)).collect();
+    let files = all.iter().map(|f| {
+        let name = format!("{}.{}", f.word(), f.ending());
+        let name = if f.is_folder() { f.word() } else { &name };
+        // The smallest it takes is larger than the others here.
+        let size = if *f == Format::Dnxhr { [384, 256] } else { [192, 128] };
+        let mut file = File::new(here.at("out").join(name), size, *f);
+        file.quality = Quality::Best;
+        file
+    });
+    let ends = here.export(&v, files.collect());
+    let bad = ends.iter().zip(&all).filter_map(|(e, f)| Some((f, e.as_ref().err()?)));
+    let bad: Vec<_> = bad.map(|(f, e)| format!("{f:?}: {} {}", e.code, e.message)).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+    for (end, format) in ends.into_iter().zip(&all) {
+        let d = done(end);
+        let what = format!("{format:?} by {}", d.by);
+        if format.is_folder() {
+            assert_eq!(std::fs::read_dir(&d.path).unwrap().count(), 60, "{what}");
+            continue;
+        }
+        assert_eq!(d.path.extension().unwrap(), format.ending(), "{what}");
+        let mut late = 0.0;
+        if format.has_picture() {
+            let mut film = Film::open(&d.path).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            let rate = File::new("", [192, 128], *format).rated(Rate::USUAL);
+            let every = (30.0 / rate.per_second()).round() as usize;
+            let size = if *format == Format::Dnxhr { [384, 256] } else { [192, 128] };
+            assert_eq!(film.facts.size, size, "{what}");
+            film.rewind().unwrap();
+            let mut is = Vec::new();
+            while let Some((at, p)) = film.step().unwrap() {
+                // Where the sound begins a moment earlier, all wait for it. A
+                // GIF counts in hundredths.
+                late = ticks::seconds(at - ticks::begin(is.len() as i64, rate));
+                assert!((-0.0051..0.05).contains(&late), "{what}: {} by {late}", is.len());
+                is.push(number(&p.small([192, 128]).bgra, [192, 128]));
+            }
+            assert_eq!(is, (0..60).step_by(every).collect::<Vec<_>>(), "{what}");
+        }
+        if format.has_sound() {
+            let (is, want) = (tones(&heard(&d.path)), tones(&heard(&here.at("numbers.mp4"))));
+            assert_eq!(is.len(), 2, "{what}: {is:?}");
+            // Some begin with a little of nothing that not every reader skips.
+            // With pictures it has to be where they are.
+            let most = if format.has_picture() { 0.012 } else { 0.08 };
+            let far = is[1] - want[1] - late;
+            assert!((-0.012..most).contains(&far), "{what}: {is:?}, not {want:?}, {late}");
+            // The very first moment is soft in some.
+            let far = (is[1] - is[0]) - (want[1] - want[0]);
+            assert!(far.abs() < 0.008, "{what}: {is:?}, not {want:?}");
+        }
+    }
+}
+
 /// A Mac, or a Windows without its films: FFmpeg makes what is usual, too.
 #[test]
 fn a_system_without_encoders_exports_through_ffmpeg() {
@@ -422,7 +490,7 @@ fn a_system_without_encoders_exports_through_ffmpeg() {
 /// Every encoder this PC has, with each of its settings.
 #[test]
 fn each_way_an_encoder_is_used_gives_the_same_pictures() {
-    use crate::export::nv12::Nv12;
+    use crate::export::nv12::{Nv12, Ready};
     use crate::export::stream::Codec;
     let rate = Rate::new(50, 1).unwrap();
     let all = coder::encoders();
@@ -440,7 +508,8 @@ fn each_way_an_encoder_is_used_gives_the_same_pictures() {
                 let mut s = crate::draw::Sheet::new([320, 192], Some([i, 90, 200 - i]));
                 s.bgra[..320 * 48 * 4].fill(if i % 2 == 0 { 20 } else { 230 });
                 let first = [(0, 40), (40, 30)].iter().find(|f| f.0 == i).map(|f| f.1);
-                p.give(Arc::new(Nv12::of(&s, coder::whole(&way, [320, 192]))), first).unwrap();
+                let picture = Nv12::of(&s, coder::whole(&way, [320, 192]));
+                p.give(Ready::Here(Arc::new(picture)), first).unwrap();
             }
             p.end().unwrap();
             let all = p.take();

@@ -189,22 +189,45 @@ fn darker_colours(row: &mut [u8], light: u16) {
 }
 }
 
+/// What a broken signal does at one moment.
+pub struct Glitch {
+    /// So many pixels lie between the red and the green, and the blue.
+    pub apart: usize,
+    /// How far each of so many bands jumps to the side.
+    pub by: [usize; 22],
+    /// Which of so many others show the second picture.
+    pub second: [bool; 9],
+}
+
+impl Glitch {
+    pub fn new(part: f64, mid: f64, wide: u32) -> Self {
+        let chance = |n: usize| f64::from(dice(n as u32)) / f64::from(u32::MAX);
+        let w = f64::from(wide);
+        let by = |band: usize| {
+            let n = band + (part * 14.0) as usize * 7;
+            let by = if chance(n + 3) >= 0.45 { (chance(n) - 0.5) * 0.30 * mid } else { 0.0 };
+            (by * w).round().rem_euclid(w) as usize % wide as usize
+        };
+        let second = |band: usize| chance(1000 + band + (part * 12.0) as usize * 9) < part;
+        Self {
+            apart: (0.018 * mid * w).round() as usize,
+            by: std::array::from_fn(by),
+            second: std::array::from_fn(second),
+        }
+    }
+}
+
 /// A broken signal: bands jump aside, the colours come apart.
 fn glitch(part: f64, mid: f64, mut a: Sheet, b: &Sheet) -> Sheet {
     let [w, h] = a.size.map(|n| n as usize);
-    let chance = |n: usize| f64::from(dice(n as u32)) / f64::from(u32::MAX);
-    let apart = (0.018 * mid * w as f64).round() as usize;
+    let Glitch { apart, by, second } = Glitch::new(part, mid, a.size[0]);
     // The row three times: what leaves it on one side comes in on the other.
     let mut old = vec![0u8; w * 4 * 3];
     for (y, (to, b)) in both(&mut a, b).enumerate() {
-        let band = |n: usize| y * n / h;
-        let n = band(22) + (part * 14.0) as usize * 7;
-        let by = if chance(n + 3) >= 0.45 { (chance(n) - 0.5) * 0.30 * mid } else { 0.0 };
-        let second = chance(1000 + band(9) + (part * 12.0) as usize * 9) < part;
+        let (by, second) = (by[y * by.len() / h], second[y * second.len() / h]);
         for old in old.chunks_exact_mut(w * 4) {
             old.copy_from_slice(if second { b } else { to });
         }
-        let by = (by * w as f64).round().rem_euclid(w as f64) as usize % w;
         let at = |more: usize| &old[(by + more) * 4..][..w * 4];
         to.copy_from_slice(at(0));
         effects::apart(to, at(apart), at(w - apart));
@@ -297,12 +320,19 @@ impl Cloud {
     }
 }
 
+/// How many pixels a fast pan smears into one, and where the first of them
+/// lies for the first new one: with both pictures beside each other.
+pub fn pan(e: f64, mid: f64, wide: u32) -> (usize, i64) {
+    let w = f64::from(wide);
+    let wide = ((0.42 * mid * w).round() as usize).max(1);
+    (wide, (e * w - (wide as f64 - 1.0) / 2.0).round() as i64)
+}
+
 /// A pan so fast that everything is only stripes.
 fn whip(e: f64, mid: f64, mut a: Sheet, b: &Sheet) -> Sheet {
     let w = a.size[0] as usize;
-    let wide = ((0.42 * mid * w as f64).round() as usize).max(1);
+    let (wide, first) = pan(e, mid, a.size[0]);
     let per = (1u32 << 24) / wide as u32;
-    let first = (e * w as f64 - (wide as f64 - 1.0) / 2.0).round() as i64;
     let from = (first + wide as i64) as usize;
     // Both rows beside each other, their ends repeated.
     let mut row = vec![[0u8; 4]; 2 * (w + wide)];

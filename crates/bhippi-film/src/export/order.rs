@@ -9,12 +9,15 @@ use bhippi_video::seen::same_shape;
 use bhippi_video::time::Rate;
 use serde::{Deserialize, Serialize};
 
+use super::stream::Codec;
 use crate::reader::trouble;
 
 /// Sides of a picture, in pixels.
 pub const SIDES: [u32; 2] = [16, 8192];
 /// The longer side of a GIF, and how many pictures a second it has at most.
 pub const GIF: (u32, u32) = (640, 15);
+/// The same for a WebP that moves, which is a tenth as large.
+pub const WEBP: (u32, u32) = (1280, 30);
 /// Finished pieces may take so many bytes, unless an order says otherwise.
 pub const ROOM: u64 = 2_000_000_000;
 
@@ -65,7 +68,7 @@ impl Order {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct File {
     /// Where to. A name that is taken gets a number: nothing is written over.
-    /// For [`Format::Png`] it is a folder.
+    /// For single pictures it is a folder.
     pub to: PathBuf,
     /// Even numbers from 16 to 8192. In another shape than the video's every
     /// clip keeps its focus point in view, as `frame_to` does it. Of no
@@ -106,13 +109,11 @@ impl File {
 
     /// The size it really gets: GIFs end at 640.
     pub fn sized(&self) -> [u32; 2] {
-        if self.format != Format::Gif {
-            return self.size;
-        }
+        let Some((long, _)) = self.format.most() else { return self.size };
         let most = match self.quality {
-            Quality::Small => GIF.0 * 9 / 16,
-            Quality::Good => GIF.0 * 3 / 4,
-            _ => GIF.0,
+            Quality::Small => long * 9 / 16,
+            Quality::Good => long * 3 / 4,
+            _ => long,
         };
         smaller(self.size, most)
     }
@@ -120,8 +121,11 @@ impl File {
     /// How many pictures a second it really gets.
     pub fn rated(&self, video: Rate) -> Rate {
         let own = self.rate.and_then(|[num, den]| Rate::new(num, den)).unwrap_or(video);
-        let most = Rate::new(GIF.1, 1).filter(|m| m.per_second() < own.per_second());
-        most.filter(|_| self.format == Format::Gif).unwrap_or(own)
+        if self.format == Format::Mpg {
+            return television(own);
+        }
+        let most = self.format.most().and_then(|(_, most)| Rate::new(most, 1));
+        most.filter(|m| m.per_second() < own.per_second()).unwrap_or(own)
     }
 
     /// What is wrong with it, said before anything begins.
@@ -132,6 +136,10 @@ impl File {
         if self.format.has_picture() && !(fits(w) && fits(h)) {
             let message = format!("{w} × {h} is not a size a video can have.");
             return no("bad_size", message, "Both sides are even, from 16 to 8192.");
+        }
+        if self.format == Format::Dnxhr && (w < 256 || h < 120) {
+            let message = format!("{w} × {h} is too small for {}.", self.format.name());
+            return no("bad_size", message, "It takes 256 × 120 and more.");
         }
         if let Some([num, den]) = self.rate
             && Rate::new(num, den).is_none()
@@ -205,6 +213,16 @@ impl Wish {
     }
 }
 
+/// MPEG-2 only knows the rates of television: the closest one, or the next
+/// faster one, so that no picture is lost.
+fn television(rate: Rate) -> Rate {
+    let all = [(24_000, 1_001), (24, 1), (25, 1), (30_000, 1_001), (30, 1), (50, 1)];
+    let all = all.into_iter().chain([(60_000, 1_001), (60, 1)]);
+    let mut all = all.filter_map(|(num, den)| Rate::new(num, den));
+    let enough = |r: &Rate| r.per_second() > rate.per_second() - 1e-6;
+    all.find(enough).or_else(|| Rate::new(60, 1)).unwrap_or(rate)
+}
+
 /// No longer than `most` on its longer side, and even.
 fn smaller(size: [u32; 2], most: u32) -> [u32; 2] {
     let long = size[0].max(size[1]).max(1);
@@ -225,55 +243,170 @@ pub enum Format {
     Hevc,
     /// MP4 with AV1 and AAC: smaller still, for newer devices.
     Av1,
+    /// H.264 and AAC in Apple's kind of file.
+    Mov,
+    /// The same in Matroska.
+    Mkv,
+    /// The same as television sends it.
+    Ts,
+    /// The same in Flash's kind of file.
+    Flv,
+    /// MPEG-4 and MP3, for older players.
+    Avi,
+    /// For older programs on Windows.
+    Wmv,
+    /// MPEG-2, as on a DVD.
+    Mpg,
+    /// For websites.
+    Webm,
+    /// For other editors, very large.
+    ProRes,
+    /// The same as Avid wants it.
+    Dnxhr,
+    /// Nothing is lost: FFV1 and FLAC in Matroska.
+    Lossless,
     Gif,
+    /// A WebP that moves: as a GIF, in all colours.
+    Webp,
+    /// A PNG that moves: nothing is lost.
+    Apng,
     /// Every picture as a file, in a folder.
     Png,
+    /// The same as JPEGs.
+    Jpeg,
     /// Only the sound, 24 bits a sample.
     Wav,
     /// Only the sound, 16 bits a sample.
     Wav16,
     /// Only the sound, small.
     M4a,
-    /// For other editors, very large.
-    ProRes,
-    /// For websites.
-    Webm,
-    /// Nothing is lost: FFV1 and FLAC in Matroska.
-    Lossless,
     Mp3,
+    /// AAC with nothing around it.
+    Aac,
     Flac,
+    /// Vorbis.
+    Ogg,
+    Opus,
+    /// Apple's WAV, 24 bits a sample.
+    Aiff,
+    Wma,
 }
 
 impl Format {
-    pub const ALL: [Self; 13] = [
+    /// Films, pictures, sounds; the usual ones first.
+    pub const ALL: [Self; 29] = [
         Self::H264,
         Self::Hevc,
         Self::Av1,
+        Self::Mov,
+        Self::Mkv,
+        Self::Avi,
+        Self::Webm,
+        Self::Wmv,
+        Self::Mpg,
+        Self::Ts,
+        Self::Flv,
+        Self::ProRes,
+        Self::Dnxhr,
+        Self::Lossless,
         Self::Gif,
+        Self::Webp,
+        Self::Apng,
         Self::Png,
+        Self::Jpeg,
+        Self::Mp3,
         Self::Wav,
         Self::Wav16,
         Self::M4a,
-        Self::ProRes,
-        Self::Webm,
-        Self::Lossless,
-        Self::Mp3,
+        Self::Aac,
         Self::Flac,
+        Self::Ogg,
+        Self::Opus,
+        Self::Aiff,
+        Self::Wma,
     ];
+
+    /// What it is called where its name has to be typed.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::Hevc => "hevc",
+            Self::Av1 => "av1",
+            Self::Mov => "mov",
+            Self::Mkv => "mkv",
+            Self::Ts => "ts",
+            Self::Flv => "flv",
+            Self::Avi => "avi",
+            Self::Wmv => "wmv",
+            Self::Mpg => "mpg",
+            Self::Webm => "webm",
+            Self::ProRes => "prores",
+            Self::Dnxhr => "dnxhr",
+            Self::Lossless => "lossless",
+            Self::Gif => "gif",
+            Self::Webp => "webp",
+            Self::Apng => "apng",
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Wav => "wav",
+            Self::Wav16 => "wav16",
+            Self::M4a => "m4a",
+            Self::Mp3 => "mp3",
+            Self::Aac => "aac",
+            Self::Flac => "flac",
+            Self::Ogg => "ogg",
+            Self::Opus => "opus",
+            Self::Aiff => "aiff",
+            Self::Wma => "wma",
+        }
+    }
+
+    /// The kind somebody means: `mp4`, `.mkv`, `jpeg`, `ProRes`.
+    pub fn read(text: &str) -> Option<Self> {
+        let text = text.trim().trim_start_matches('.').to_lowercase();
+        let word = match &*text {
+            "mp4" | "m4v" | "h.264" | "avc" => "h264",
+            "h265" | "h.265" | "x265" => "hevc",
+            "matroska" => "mkv",
+            "quicktime" => "mov",
+            "mpeg" | "mpeg2" | "mpeg-2" | "vob" => "mpg",
+            "m2ts" | "mts" | "mpegts" => "ts",
+            "vp9" => "webm",
+            "dnxhd" => "dnxhr",
+            "jpeg" => "jpg",
+            "wave" => "wav",
+            "vorbis" | "oga" => "ogg",
+            "aif" => "aiff",
+            other => other,
+        };
+        Self::ALL.into_iter().find(|f| f.word() == word)
+    }
 
     /// What the name of such a file ends with; nothing for a folder.
     pub fn ending(self) -> &'static str {
         match self {
             Self::H264 | Self::Hevc | Self::Av1 => "mp4",
+            Self::Mov | Self::ProRes | Self::Dnxhr => "mov",
+            Self::Mkv | Self::Lossless => "mkv",
+            Self::Ts => "ts",
+            Self::Flv => "flv",
+            Self::Avi => "avi",
+            Self::Wmv => "wmv",
+            Self::Mpg => "mpg",
+            Self::Webm => "webm",
             Self::Gif => "gif",
-            Self::Png => "",
+            Self::Webp => "webp",
+            Self::Apng => "png",
+            Self::Png | Self::Jpeg => "",
             Self::Wav | Self::Wav16 => "wav",
             Self::M4a => "m4a",
-            Self::ProRes => "mov",
-            Self::Webm => "webm",
-            Self::Lossless => "mkv",
             Self::Mp3 => "mp3",
+            Self::Aac => "aac",
             Self::Flac => "flac",
+            Self::Ogg => "ogg",
+            Self::Opus => "opus",
+            Self::Aiff => "aiff",
+            Self::Wma => "wma",
         }
     }
 
@@ -283,25 +416,96 @@ impl Format {
             Self::H264 => "H.264",
             Self::Hevc => "HEVC",
             Self::Av1 => "AV1",
+            Self::Mov => "MOV",
+            Self::Mkv => "MKV",
+            Self::Ts => "MPEG-TS",
+            Self::Flv => "FLV",
+            Self::Avi => "AVI",
+            Self::Wmv => "WMV",
+            Self::Mpg => "MPEG-2",
+            Self::Webm => "WebM",
+            Self::ProRes => "ProRes 422 HQ",
+            Self::Dnxhr => "DNxHR HQ",
+            Self::Lossless => "Lossless (FFV1)",
             Self::Gif => "GIF",
+            Self::Webp => "WebP",
+            Self::Apng => "Animated PNG",
             Self::Png => "PNG pictures",
+            Self::Jpeg => "JPEG pictures",
             Self::Wav => "WAV, 24 bit",
             Self::Wav16 => "WAV, 16 bit",
             Self::M4a => "M4A",
-            Self::ProRes => "ProRes 422 HQ",
-            Self::Webm => "WebM",
-            Self::Lossless => "Lossless (FFV1)",
             Self::Mp3 => "MP3",
+            Self::Aac => "AAC",
             Self::Flac => "FLAC",
+            Self::Ogg => "OGG",
+            Self::Opus => "Opus",
+            Self::Aiff => "AIFF",
+            Self::Wma => "WMA",
         }
     }
 
+    /// Nothing but sound.
+    pub fn is_sound(self) -> bool {
+        !self.has_picture()
+    }
+
     pub fn has_picture(self) -> bool {
-        !matches!(self, Self::Wav | Self::Wav16 | Self::M4a | Self::Mp3 | Self::Flac)
+        use Format::*;
+        !matches!(self, Wav | Wav16 | M4a | Mp3 | Aac | Flac | Ogg | Opus | Aiff | Wma)
     }
 
     pub fn has_sound(self) -> bool {
-        !matches!(self, Self::Gif | Self::Png)
+        !matches!(self, Self::Gif | Self::Webp | Self::Apng | Self::Png | Self::Jpeg)
+    }
+
+    /// It can be better or worse. All others keep everything, or have one way.
+    pub fn has_quality(self) -> bool {
+        use Format::*;
+        !matches!(self, Png | Apng | ProRes | Lossless | Wav | Wav16 | Flac | Aiff)
+    }
+
+    /// It takes as many bits as it is told.
+    pub(super) fn has_rate(self) -> bool {
+        let steps = matches!(self, Self::Dnxhr | Self::Jpeg | Self::Gif | Self::Webp);
+        self.has_quality() && !steps
+    }
+
+    /// Every picture is a file of its own, in a folder.
+    pub fn is_folder(self) -> bool {
+        matches!(self, Self::Png | Self::Jpeg)
+    }
+
+    /// Those that play over and over in a page: how long their longer side is
+    /// at most, and how many pictures a second they have.
+    pub fn most(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Gif | Self::Apng => Some(GIF),
+            Self::Webp => Some(WEBP),
+            _ => None,
+        }
+    }
+
+    /// What packs its pictures, when an encoder of the system does it.
+    pub(super) fn codec(self) -> Option<Codec> {
+        match self {
+            Self::H264 | Self::Mov | Self::Mkv | Self::Ts | Self::Flv => Some(Codec::H264),
+            Self::Hevc => Some(Codec::Hevc),
+            Self::Av1 => Some(Codec::Av1),
+            _ => None,
+        }
+    }
+
+    /// It is made as an MP4 first, and then put into this kind of file, as
+    /// FFmpeg calls it. Nothing is packed again for that.
+    pub(super) fn case(self) -> Option<&'static str> {
+        match self {
+            Self::Mov => Some("mov"),
+            Self::Mkv => Some("matroska"),
+            Self::Ts => Some("mpegts"),
+            Self::Flv => Some("flv"),
+            _ => None,
+        }
     }
 }
 
@@ -399,5 +603,33 @@ mod tests {
         assert_eq!(gif.rated(Rate::read("12.5").unwrap()).parts(), (25, 2));
         let film = File::new("a.mp4", [64, 64], Format::H264);
         assert_eq!(film.rated(Rate::USUAL).parts(), (30, 1));
+        let webp = File::new("a.webp", [1920, 1080], Format::Webp);
+        assert_eq!(webp.sized(), [960, 540]);
+        assert_eq!(webp.rated(Rate::new(60, 1).unwrap()).parts(), (30, 1));
+    }
+
+    #[test]
+    fn television_has_few_rates() {
+        let rate = |text: &str| {
+            File::new("a.mpg", [64, 64], Format::Mpg).rated(Rate::read(text).unwrap()).parts()
+        };
+        assert_eq!(["30", "29.97", "25"].map(rate), [(30, 1), (30_000, 1_001), (25, 1)]);
+        // No picture is lost, unless there are more than anybody sees.
+        assert_eq!(["12", "48", "120"].map(rate), [(24_000, 1_001), (50, 1), (60, 1)]);
+    }
+
+    #[test]
+    fn every_kind_has_a_name_and_an_ending() {
+        for f in Format::ALL {
+            assert_eq!(f.ending().is_empty(), f.is_folder(), "{f:?}");
+            assert!(!f.name().is_empty() && f.has_picture() != f.is_sound());
+            assert!(f.has_picture() || f.has_sound(), "{f:?}");
+            assert_eq!(f.case().is_some(), f.codec().is_some() && f.ending() != "mp4", "{f:?}");
+            let known = Format::read(f.ending()).is_some_and(|o| o.ending() == f.ending());
+            // One is a PNG that moves.
+            assert!(known || f.is_folder() || f == Format::Apng, "{f:?}");
+            assert_eq!(Format::ALL.iter().filter(|o| o.name() == f.name()).count(), 1);
+            assert_eq!(Format::read(f.word()), Some(f));
+        }
     }
 }

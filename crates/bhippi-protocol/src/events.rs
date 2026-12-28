@@ -655,6 +655,20 @@ pub const PICTURE_EXTENSIONS: &[&str] = &[
     "dds", "ktx", "ktx2", "basis", "bhdr", "svg", "psd",
 ];
 
+/// Files with moving pictures, which the player and the Video panel open.
+pub const FILM_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "mov", "qt", "mkv", "mk3d", "webm", "avi", "divx", "wmv", "asf", "mpg", "mpeg",
+    "mpe", "m1v", "m2v", "vob", "m2ts", "m2t", "flv", "f4v", "3gp", "3g2", "ogv", "ogm", "mxf",
+    "dv", "rm", "rmvb", "wtv", "nut", "ivf", "y4m", "h264", "264", "hevc", "265",
+];
+
+/// Files with nothing but sound, which they open as well.
+pub const SOUND_EXTENSIONS: &[&str] = &[
+    "mp3", "mp2", "wav", "wave", "w64", "ogg", "oga", "opus", "weba", "flac", "m4a", "m4b", "m4r",
+    "aac", "mka", "wma", "aif", "aiff", "aifc", "au", "ac3", "eac3", "dts", "amr", "caf", "wv",
+    "ape", "tta",
+];
+
 /// Whether Bhippi shows the file as a picture (by its extension).
 pub fn is_picture_path(path: &std::path::Path) -> bool {
     path.extension()

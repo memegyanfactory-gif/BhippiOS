@@ -13,9 +13,9 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::{GUID, HRESULT, Interface, Result};
 
 use super::{
-    By, Facts, Frames, Held, Kind, Open, SoundFacts, Times, codec, name_of, square, trouble,
+    By, Chip, Facts, Frames, Held, Kind, Open, SoundFacts, Times, codec, name_of, square, trouble,
 };
-use crate::card::{Card, Fetched};
+use crate::card::{Card, Fetched, Stays};
 use crate::picture::{Colours, Picture, Pixels};
 use crate::table::{Table, Video};
 use crate::ticks;
@@ -28,7 +28,8 @@ const SOURCE: u32 = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
 /// Windows counts in ten millionths of a second.
 const WINDOWS: u32 = 10_000_000;
 
-/// So many pictures the graphics card is ahead.
+/// So many pictures the graphics card is ahead when they are fetched. Those
+/// that stay there are not waited for anyway.
 const EARLY: usize = 3;
 
 /// No decoder for this, no such stream, not a film at all.
@@ -60,6 +61,8 @@ struct Reader {
     early: VecDeque<(i64, Arc<dyn Held>)>,
     /// Who unpacks it. None: the processor.
     card: Option<Arc<Card>>,
+    /// The pictures stay there.
+    stays: bool,
 }
 
 // SAFETY: a source reader belongs to the multithreaded apartment, so every
@@ -83,11 +86,8 @@ struct Far {
     shape: Shape,
 }
 
-/// The card that reads films, as long as the program runs.
-fn card() -> Option<Arc<Card>> {
-    static ONE: OnceLock<Option<Arc<Card>>> = OnceLock::new();
-    ONE.get_or_init(|| Card::new(None).ok().map(Arc::new)).clone()
-}
+/// One that stays there.
+struct Lies(Stays);
 
 /// Windows' film parts are ready for this thread.
 pub fn begin() -> Result<()> {
@@ -109,17 +109,16 @@ pub fn begin() -> Result<()> {
     .ok()
 }
 
-/// From so many pixels on the graphics card reads it, if there is one.
 pub fn open(
     path: &Path,
     table: Option<&Table>,
-    large: u64,
+    chip: Chip,
 ) -> std::result::Result<Open, CommandError> {
     if table.is_some_and(|t| t.video.is_none()) {
         return Err(trouble("no_picture", path, "There is only sound in it.", ""));
     }
     let said = table.and_then(|t| t.video.as_ref()).map(|v| v.codec.as_str());
-    start(path, table, large).map_err(|e| explain(path, said, &e))
+    start(path, table, chip).map_err(|e| explain(path, said, &e))
 }
 
 /// Why Windows cannot read it, and what helps.
@@ -159,15 +158,15 @@ fn explain(path: &Path, said: Option<&str>, e: &windows::core::Error) -> Command
     }
 }
 
-fn start(path: &Path, table: Option<&Table>, large: u64) -> Result<Open> {
+fn start(path: &Path, table: Option<&Table>, chip: Chip) -> Result<Open> {
     begin()?;
     // SAFETY: plain calls on objects this function owns; every output is
     // checked by the `windows` crate.
     unsafe {
         let mut reader = super::shared::reader(path, None)?;
         let size = reader.GetNativeMediaType(VIDEO, 0)?.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
-        let is_large = (size >> 32) * (size & 0xffff_ffff) >= large;
-        let card = if is_large { card() } else { None };
+        let is_large = (size >> 32) * (size & 0xffff_ffff) >= chip.from;
+        let card = if is_large { Card::shared() } else { None };
         if let Some(card) = &card {
             let mut a = None;
             MFCreateAttributes(&mut a, 1)?;
@@ -222,7 +221,8 @@ fn start(path: &Path, table: Option<&Table>, large: u64) -> Result<Open> {
         };
         let path = path.to_path_buf();
         let early = VecDeque::new();
-        let mut frames = Reader { reader, path, shape, shift: 0, end, early, card };
+        let stays = chip.stays;
+        let mut frames = Reader { reader, path, shape, shift: 0, end, early, card, stays };
         // Where Windows puts the first picture depends on the file: 0, or as
         // late as others wait for it. So it is looked at, not worked out.
         let first = frames.read().ok().flatten();
@@ -343,7 +343,7 @@ impl Frames for Reader {
 
     fn next(&mut self) -> super::Shown {
         // The card unpacks these while somebody looks at the one before.
-        while self.card.is_some() && self.early.len() <= EARLY {
+        while self.card.is_some() && !self.stays && self.early.len() <= EARLY {
             let Some(next) = self.read()? else { break };
             self.early.push_back(next);
         }
@@ -410,12 +410,18 @@ impl Reader {
             }
             if let Some(sample) = sample {
                 let (at, shape) = (ticks::of(at, WINDOWS) - self.shift, self.shape);
-                let far = self.card.as_ref().and_then(|card| card.fetch(&sample).ok());
-                return Ok(Some(match far {
-                    Some(picture) => (at, Arc::new(Far { picture, shape })),
-                    // The processor unpacked it.
-                    None => (at, Arc::new(Sample { sample, shape })),
-                }));
+                let far = self.card.as_ref().and_then(|card| -> Option<Arc<dyn Held>> {
+                    let looks = (shape.colours, shape.turn, shape.flip);
+                    if self.stays
+                        && let Ok(there) = card.keep(&sample, shape.seen, looks)
+                    {
+                        return Some(Arc::new(Lies(there)));
+                    }
+                    let picture = card.fetch(&sample).ok()?;
+                    Some(Arc::new(Far { picture, shape }))
+                });
+                // Or else the processor unpacked it.
+                return Ok(Some((at, far.unwrap_or_else(|| Arc::new(Sample { sample, shape })))));
             }
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                 return Ok(None);
@@ -424,15 +430,37 @@ impl Reader {
     }
 }
 
+fn fetched(
+    picture: &Fetched,
+    shape: &Shape,
+    look: &mut dyn FnMut(&Picture),
+) -> std::result::Result<(), CommandError> {
+    let rows = picture.rows as usize;
+    let seen = picture.show(|all, pitch| lay(all, pitch, rows, shape).map(|p| look(&p)));
+    match seen {
+        Ok(Some(())) => Ok(()),
+        _ => Err(trouble("damaged", Path::new("the film"), "One picture is damaged.", "")),
+    }
+}
+
 impl Held for Far {
     fn show(&self, look: &mut dyn FnMut(&Picture)) -> std::result::Result<(), CommandError> {
-        let rows = self.picture.rows as usize;
-        let seen =
-            self.picture.show(|all, pitch| lay(all, pitch, rows, &self.shape).map(|p| look(&p)));
-        match seen {
-            Ok(Some(())) => Ok(()),
-            _ => Err(trouble("damaged", Path::new("the film"), "One picture is damaged.", "")),
-        }
+        fetched(&self.picture, &self.shape, look)
+    }
+}
+
+impl Held for Lies {
+    fn show(&self, look: &mut dyn FnMut(&Picture)) -> std::result::Result<(), CommandError> {
+        let gone = |_| trouble("damaged", Path::new("the film"), "The graphics card lost it.", "");
+        let (picture, whole, ten) = self.0.fetch().map_err(gone)?;
+        let [w, h] = self.0.size;
+        let (colours, turn, flip) = (self.0.colours, self.0.turn, self.0.flip);
+        let shape = Shape { whole, seen: [0, 0, w, h], stride: 0, ten, colours, turn, flip };
+        fetched(&picture, &shape, look)
+    }
+
+    fn stays(&self) -> Option<&Stays> {
+        Some(&self.0)
     }
 }
 

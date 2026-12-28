@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 bhippi-geom.workspace = true
+# Pictures beyond the usual ones: the reader of Files and the 3D viewer.
+bhippi-formats.workspace = true
 # Whether this run is a silent one.
 bhippi-protocol.workspace = true
 # The document: what is seen and heard at a moment.
@@ -46,6 +48,7 @@ windows = { version = "0.62", features = [
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
     "Win32_System_Ole",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

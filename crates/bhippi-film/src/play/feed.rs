@@ -1,11 +1,11 @@
 //! Keeps the way to the speakers filled a little ahead, at any speed,
-//! backwards and over and over, and opens the speakers only while something
-//! is played.
+//! backwards and over and over. The speakers are open only while something is
+//! played, and for a while after it: then playing begins at once.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::run::Run;
 #[cfg(test)]
@@ -14,12 +14,18 @@ use super::speaker::{PER, PIECE, Piece, Row, Shared, Speaker, row};
 use crate::copy::Tape;
 use crate::sound::Stereo;
 use crate::sound::stretch::Stretch;
+use crate::ticks;
 
 /// So many hundredths of a second are ready. Less would stutter on a busy
 /// computer; it costs nothing, as a new turn does not wait for them.
 const AHEAD: usize = 9;
+/// To wake speakers takes a tenth of a second or more. So they get silence for
+/// so long after something was played, or somebody chose another moment.
+const AWAKE: Duration = Duration::from_secs(10);
 /// Closed after nobody needed them for so long.
-const LONG: Duration = Duration::from_secs(20);
+const LONG: Duration = Duration::from_secs(300);
+/// The pictures wait no longer than this for speakers that wake up.
+const PATIENCE: Duration = Duration::from_millis(400);
 
 /// The sound of a film, from any place on.
 pub trait Sounds: Send {
@@ -42,6 +48,8 @@ pub enum Tell {
     Better(Box<dyn Sounds>),
     Go(u64, Run),
     Stop,
+    /// Something may be played soon.
+    Wake,
 }
 
 /// Where the sound goes.
@@ -85,6 +93,9 @@ struct Open {
     speaker: Option<Speaker>,
     row: Row,
     plays: bool,
+    /// They were told to play when they had asked for samples so often, and
+    /// it is not known yet whether they do.
+    wakes: Option<u64>,
 }
 
 struct Go {
@@ -95,6 +106,9 @@ struct Go {
     made: u64,
     /// The clock goes by itself: nothing to hear, or nowhere.
     free: bool,
+    begun: Instant,
+    /// The clock goes by itself until the speakers are awake.
+    alone: bool,
 }
 
 struct Feed {
@@ -111,8 +125,8 @@ impl Feed {
         loop {
             let next = match (&self.go, &self.open) {
                 (Some(g), _) if !g.free => told.recv_timeout(Duration::from_millis(8)),
-                // The last samples still have to come out.
-                (None, Some(o)) if o.plays => told.recv_timeout(Duration::from_millis(250)),
+                // To wake them takes a moment, so they stay awake for a while.
+                (None, Some(o)) if o.plays => told.recv_timeout(AWAKE),
                 (_, Some(_)) => told.recv_timeout(LONG),
                 _ => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
@@ -150,7 +164,7 @@ impl Feed {
                 // Both are slow to open and may be needed soon.
                 if let Some(s) = &mut self.sounds {
                     s.prepare();
-                    self.open();
+                    self.ready();
                 }
             }
             Tell::Better(s) => {
@@ -165,6 +179,11 @@ impl Feed {
             }
             Tell::Go(turn, run) => self.begin(turn, run, run.start),
             Tell::Stop => self.go = None,
+            Tell::Wake => {
+                if self.sounds.is_some() {
+                    self.ready();
+                }
+            }
         }
     }
 
@@ -173,7 +192,32 @@ impl Feed {
         if free {
             self.shared.clock.free(turn, run.speed);
         }
-        self.go = Some(Go { turn, run, from, made: 0, free });
+        let begun = Instant::now();
+        self.go = Some(Go { turn, run, from, made: 0, free, begun, alone: false });
+    }
+
+    /// Whether the speakers ask for samples by now. Some take seconds until
+    /// they do. The pictures do not wait for that long: they go on alone, and
+    /// the sound joins in where they are.
+    fn awake(&mut self) -> bool {
+        let (Some(o), Some(g)) = (&mut self.open, &mut self.go) else { return true };
+        let Some(calls) = o.wakes.filter(|_| !g.free) else { return true };
+        let clock = &self.shared.clock;
+        if self.shared.calls() == calls {
+            if !g.alone && g.begun.elapsed() > PATIENCE {
+                clock.free(g.turn, g.run.speed);
+                g.alone = true;
+            }
+            return false;
+        }
+        o.wakes = None;
+        if g.alone {
+            // What is made now is heard a moment later.
+            let later = ticks::of(30, 1_000) as f64 * g.run.speed;
+            let (turn, run, from) = (g.turn, g.run, clock.now() + later as i64);
+            self.begin(turn, run, from);
+        }
+        true
     }
 
     /// Whether there are speakers. They do not play yet.
@@ -194,7 +238,7 @@ impl Feed {
                     None
                 }
             };
-            self.open = Some(Open { speaker, row, plays: false });
+            self.open = Some(Open { speaker, row, plays: false, wakes: None });
         }
         true
     }
@@ -208,7 +252,10 @@ impl Feed {
             && !o.plays
         {
             o.plays = true;
-            o.speaker.as_ref().inspect(|s| s.play(true));
+            if let Some(s) = &o.speaker {
+                o.wakes = Some(self.shared.calls());
+                s.play(true);
+            }
         }
         true
     }
@@ -224,6 +271,9 @@ impl Feed {
             // Unplugged: on with the others, from where it was.
             let (turn, run) = (g.turn, g.run);
             self.begin(turn, run, self.shared.clock.now());
+        }
+        if !self.awake() {
+            return;
         }
         let (Some(g), Some(o), Some(s)) = (&mut self.go, &mut self.open, &mut self.sounds) else {
             return;

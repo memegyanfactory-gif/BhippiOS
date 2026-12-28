@@ -3,9 +3,14 @@
 //! same moments go side by side, so a source is read once for all of them,
 //! and two that look the same are drawn once. What will be drawn next is read
 //! by others in the meantime, and before a cut the next film is opened.
+//!
+//! Where a graphics card draws, each thread has it draw one picture by itself:
+//! it only says what there is to do. When the card fails, the processor goes
+//! on from there.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use bhippi_geom::CommandError;
@@ -14,11 +19,11 @@ use bhippi_video::seen::Eye;
 
 use super::gate::{Gate, LOOK};
 use super::known::{Known, named};
-use super::nv12::Nv12;
-use super::png;
-use crate::draw::{Painter, Pictures, Sheet, asked};
+use super::nv12::{Nv12, Ready};
+use super::{jpg, png};
+use crate::draw::{Painter, Sheet, asked, card};
 use crate::reader::trouble;
-use crate::stock::{ROOM, Stock, Want, goes_on};
+use crate::stock::{Stock, View, Want, goes_on};
 use crate::team::Team;
 
 /// One way the video is drawn: its shape, with subtitles or without, at one
@@ -50,16 +55,20 @@ impl Steps {
 pub enum Form {
     /// For an encoder that wants at least this size.
     Nv12([u32; 2]),
+    /// The same for one that sits on the graphics card.
+    Chip([u32; 2]),
     Sheet,
     /// A file of its own.
     Png,
+    /// The same, this good of 100.
+    Jpeg(u8),
 }
 
 #[derive(Clone)]
 pub enum Drawn {
-    Nv12(Arc<Nv12>),
+    Nv12(Ready),
     Sheet(Arc<Sheet>),
-    Png(Arc<Vec<u8>>),
+    File(Arc<Vec<u8>>),
 }
 
 /// The pictures of one file.
@@ -79,6 +88,8 @@ pub struct Belt<'a> {
     steps: Steps,
     /// So many may be ready before they are asked for.
     ahead: usize,
+    /// The graphics card does not draw any more.
+    plain: AtomicBool,
     state: Mutex<State>,
     bell: Condvar,
 }
@@ -105,11 +116,17 @@ struct Moment {
     bytes: usize,
 }
 
-/// So far ahead pictures are read: so many moments, together so many bytes.
-/// The stock forgets what is too much, and to read it again takes long.
-const EARLY: (usize, usize) = (8, ROOM / 3);
+/// So far ahead pictures are read: so many moments, and together no more than
+/// one of so many parts of what the stock has room for. It forgets what is too
+/// much, and to read that again takes long.
+const EARLY: (usize, usize) = (8, 3);
+/// So many pictures the graphics card may have waiting for an encoder.
+const THERE: usize = 8;
 /// So many moments ahead a film is opened: a large one takes up to a second.
 const CUTS: usize = 60;
+/// So many moments further than it is read everything is known: when another
+/// one needs the same picture larger, it is read as large as that.
+const KNOWN: usize = 12;
 /// For so many cuts of one film at the same time. It is only open at a few
 /// places.
 const PLACES: usize = 2;
@@ -166,9 +183,9 @@ impl<'a> Belt<'a> {
             cuts: VecDeque::new(),
             trouble: None,
         };
-        let state = Mutex::new(state);
-        let bell = Condvar::new();
-        Self { stock, known, gate, looks, lanes, steps, ahead: ahead.max(1), state, bell }
+        let (state, bell, plain) = (Mutex::new(state), Condvar::new(), AtomicBool::new(false));
+        let ahead = if stock.easel().is_some() { ahead.min(THERE) } else { ahead }.max(1);
+        Self { stock, known, gate, looks, lanes, steps, ahead, plain, state, bell }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -221,20 +238,32 @@ impl<'a> Belt<'a> {
     }
 
     /// Draws until everything is drawn. `i` says which of the threads that do
-    /// this it is, and `helpers` how many others draw its pictures with it.
+    /// this it is, and `helpers` how many others draw its pictures with it
+    /// when the processor does it: then the first one stays alone.
     pub fn draw(&self, i: usize, helpers: usize) {
         let _fall = Fall(self);
         let mut painter = Painter::default();
+        let mut there = self.stock.easel().cloned().map(card::Painter::new);
         let mut team = None;
         while self.gate.pass(i) {
+            if self.plain.load(Ordering::Relaxed) {
+                there = None;
+            }
+            if there.is_none() && i > 0 {
+                return;
+            }
             // In quiet it is all by itself.
-            if self.gate.is_quiet() {
+            if there.is_some() || self.gate.is_quiet() {
                 team = None;
             } else if helpers > 0 && team.is_none() {
                 team = Some(Team::new(helpers));
             }
             let Some(job) = self.job() else { return };
-            match self.make(&mut painter, &job) {
+            let made = there.as_mut().and_then(|p| self.make_there(p, &job).ok());
+            if there.is_some() && made.is_none() {
+                self.plain.store(true, Ordering::Relaxed);
+            }
+            match made.unwrap_or_else(|| self.make(&mut painter, &job)) {
                 Ok(Some(all)) => {
                     let mut s = self.state();
                     for (lane, drawn) in all {
@@ -295,7 +324,7 @@ impl<'a> Belt<'a> {
             if soon {
                 files.soon(&r.source, r.at, r.need);
             } else {
-                files.picture(&r.source, r.at, r.need);
+                files.early(&r.source, r.at, r.need);
             }
         }
     }
@@ -322,16 +351,30 @@ impl<'a> Belt<'a> {
             while s.ahead.pop_front_if(|m| (m.n, m.look) < drawn).is_some() {
                 s.read = s.read.saturating_sub(1);
             }
+            if s.ahead.len() < s.read + KNOWN && self.look_on(&mut s) {
+                continue;
+            }
             let bytes = s.ahead.iter().take(s.read).map(|m| m.bytes).sum::<usize>();
-            let full = s.read >= EARLY.0 || bytes > EARLY.1;
+            let full = s.read >= EARLY.0 || bytes > self.stock.room() / EARLY.1;
             if let Some(next) = s.ahead.get(s.read).filter(|_| !full) {
-                let reads = next.reads.clone();
+                let reads: Vec<_> = next.reads.iter().map(|r| self.for_all(&s, r)).collect();
                 s.reads.extend(reads);
                 s.read += 1;
             } else if s.ahead.len() >= CUTS || !self.look_on(&mut s) {
                 s = self.wait(s);
             }
         }
+    }
+
+    /// The same picture as large as anybody needs it soon.
+    fn for_all(&self, s: &State, r: &Read) -> Read {
+        let mut one = r.clone();
+        for o in s.ahead.iter().flat_map(|m| &m.reads) {
+            if (o.at - r.at).abs() < 1.0 && same(&o.source, &r.source) {
+                one.need = [0, 1].map(|i| one.need[i].max(o.need[i]));
+            }
+        }
+        one
     }
 
     /// Finds out what one more picture needs. False: there are no more.
@@ -354,7 +397,7 @@ impl<'a> Belt<'a> {
                 s.cuts.push_back(r.clone());
             }
         }
-        let bytes = reads.iter().map(|r| (r.need[0] * r.need[1] * 1.5) as usize).sum();
+        let bytes = reads.iter().map(|r| self.stock.weight(&r.source, r.need)).sum();
         s.ahead.push_back(Moment { n: job.n, look: job.look, reads, bytes });
         true
     }
@@ -370,24 +413,90 @@ impl<'a> Belt<'a> {
         if files.gone {
             return Ok(None);
         }
-        if let Some((path, why)) = files.lost.take() {
-            let nothing = || {
-                let message = "It gave no picture where one is needed.";
-                trouble("no_picture", &path, message, "Is it cut short? Try to make it anew.")
-            };
-            return Err(named(why.unwrap_or_else(nothing), &path));
-        }
+        lost(&mut files)?;
         let sheet = Arc::new(sheet);
+        self.given(job, |form| {
+            Ok(match form {
+                Form::Nv12(whole) | Form::Chip(whole) => {
+                    Drawn::Nv12(Ready::Here(Arc::new(Nv12::of(&sheet, whole))))
+                }
+                Form::Sheet => Drawn::Sheet(sheet.clone()),
+                Form::Png => Drawn::File(Arc::new(png::packed(&sheet)?)),
+                Form::Jpeg(good) => Drawn::File(Arc::new(jpg::packed(&sheet, good)?)),
+            })
+        })
+    }
+
+    /// The same by the graphics card. An error of it is not one of the files:
+    /// the processor may do it.
+    fn make_there(&self, painter: &mut card::Painter, job: &Job) -> Result<Made, card::Error> {
+        let look = &self.looks[job.look];
+        let video = look.eye.video();
+        let seen = look.eye.seen(None, self.steps.at(job.n), self.known);
+        let stop = || self.gate.stopped();
+        let mut files = self.stock.view(video.rate, Want::Own, true, &stop);
+        let mut flat = Vec::new();
+        let mut whole = false;
+        for lane in &job.lanes {
+            match self.lanes[*lane].form {
+                Form::Nv12(size) | Form::Chip(size) if flat.contains(&size) => {}
+                Form::Nv12(size) | Form::Chip(size) => flat.push(size),
+                Form::Sheet | Form::Png | Form::Jpeg(_) => whole = true,
+            }
+        }
+        let made = painter.several(video, &seen, look.size, &mut files, (&flat, whole));
+        if files.gone {
+            return Ok(Ok(None));
+        }
+        let (made, back) = made?;
+        if let Err(e) = lost(&mut files) {
+            return Ok(Err(e));
+        }
+        let made: Vec<_> = made.into_iter().map(Arc::new).collect();
+        let sheet = back.map(|b| b.sheet().map(Arc::new)).transpose()?;
+        let mut here = Vec::new();
+        for lane in &job.lanes {
+            // Those that have to be here are fetched now: this thread waits
+            // for the card, and not the one that packs.
+            if let Form::Nv12(size) = self.lanes[*lane].form
+                && let Some(i) = flat.iter().position(|f| *f == size)
+                && !here.iter().any(|(f, _)| *f == size)
+            {
+                here.push((size, Arc::new(Nv12 { size: made[i].size(), all: made[i].fetch()? })));
+            }
+        }
+        let nothing = || trouble("fell_over", Path::new("export"), "A picture was not drawn.", "");
+        Ok(self.given(job, |form| match form {
+            Form::Chip(size) => {
+                let i = flat.iter().position(|f| *f == size).ok_or_else(nothing)?;
+                Ok(Drawn::Nv12(Ready::There(made[i].clone())))
+            }
+            Form::Nv12(size) => {
+                let one = here.iter().find(|(f, _)| *f == size).ok_or_else(nothing)?;
+                Ok(Drawn::Nv12(Ready::Here(one.1.clone())))
+            }
+            Form::Sheet => Ok(Drawn::Sheet(sheet.clone().ok_or_else(nothing)?)),
+            Form::Png => {
+                let sheet = sheet.as_ref().ok_or_else(nothing)?;
+                Ok(Drawn::File(Arc::new(png::packed(sheet)?)))
+            }
+            Form::Jpeg(good) => {
+                let sheet = sheet.as_ref().ok_or_else(nothing)?;
+                Ok(Drawn::File(Arc::new(jpg::packed(sheet, good)?)))
+            }
+        }))
+    }
+
+    /// What everybody gets who needs this picture. Two who want the same
+    /// share it.
+    fn given(&self, job: &Job, make: impl Fn(Form) -> Result<Drawn, CommandError>) -> Made {
         let mut made: Vec<(Form, Drawn)> = Vec::new();
         let mut all = Vec::new();
         for lane in &job.lanes {
             let form = self.lanes[*lane].form;
-            let there = made.iter().find(|m| m.0 == form).map(|m| m.1.clone());
-            let drawn = match (there, form) {
-                (Some(drawn), _) => drawn,
-                (None, Form::Nv12(whole)) => Drawn::Nv12(Arc::new(Nv12::of(&sheet, whole))),
-                (None, Form::Sheet) => Drawn::Sheet(sheet.clone()),
-                (None, Form::Png) => Drawn::Png(Arc::new(png::packed(&sheet)?)),
+            let drawn = match made.iter().find(|m| m.0 == form) {
+                Some(m) => m.1.clone(),
+                None => make(form)?,
             };
             made.push((form, drawn.clone()));
             all.push((*lane, drawn));
@@ -397,6 +506,16 @@ impl<'a> Belt<'a> {
 }
 
 type Made = Result<Option<Vec<(usize, Drawn)>>, CommandError>;
+
+/// Why a picture that is needed was not there.
+fn lost(files: &mut View) -> Result<(), CommandError> {
+    let Some((path, why)) = files.lost.take() else { return Ok(()) };
+    let nothing = || {
+        let message = "It gave no picture where one is needed.";
+        trouble("no_picture", &path, message, "Is it cut short? Try to make it anew.")
+    };
+    Err(named(why.unwrap_or_else(nothing), &path))
+}
 
 /// When a drawing thread falls over, nobody waits for its picture.
 struct Fall<'a, 'b>(&'a Belt<'b>);

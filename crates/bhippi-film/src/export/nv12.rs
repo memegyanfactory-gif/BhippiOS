@@ -2,7 +2,10 @@
 //! colours side by side at half the size. In the range of BT.709 that every
 //! player expects: 16 is black, 235 is white.
 
+use std::sync::Arc;
+
 use crate::draw::Sheet;
+use crate::draw::card::Flat;
 use crate::wide::wide;
 use crate::{pool, team};
 
@@ -39,6 +42,28 @@ pub struct Nv12 {
     /// Even, and never less than what it was made of.
     pub size: [u32; 2],
     pub all: Vec<u8>,
+}
+
+/// One on its way to an encoder.
+#[derive(Clone)]
+pub enum Ready {
+    Here(Arc<Nv12>),
+    /// Still in the memory of the graphics card that drew it: where the
+    /// encoder sits as well it need not come here.
+    There(Arc<Flat>),
+}
+
+impl Ready {
+    /// In the PC's memory.
+    pub fn here(&self) -> Result<Arc<Nv12>, String> {
+        match self {
+            Ready::Here(p) => Ok(p.clone()),
+            Ready::There(p) => {
+                let all = p.fetch().map_err(|e| format!("The graphics card failed: {e}"))?;
+                Ok(Arc::new(Nv12 { size: p.size(), all }))
+            }
+        }
+    }
 }
 
 impl Drop for Nv12 {

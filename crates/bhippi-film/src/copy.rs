@@ -21,9 +21,10 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use bhippi_geom::CommandError;
 
+use crate::draw::card::Easel;
 use crate::jpeg::{self, Plane, Writer};
 use crate::picture::{Planes, fitted, half};
-use crate::reader::{Facts, Film, Held, Kind, trouble};
+use crate::reader::{Chip, Facts, Film, Held, Kind, LARGE, trouble};
 use crate::sound;
 use crate::ticks;
 
@@ -92,14 +93,49 @@ pub fn pictures(path: &Path, to: &Entry, wish: &Wish) -> Result<Facts, CommandEr
     pictures_at(path, to, wish, &size)
 }
 
+type Size<'a> = &'a dyn Fn(&Facts) -> ([u32; 2], u32);
+
 /// The same at a size of its own.
 pub(crate) fn pictures_at(
     path: &Path,
     to: &Entry,
     wish: &Wish,
-    size: &dyn Fn(&Facts) -> ([u32; 2], u32),
+    size: Size,
 ) -> Result<Facts, CommandError> {
-    let mut film = Film::open_for(path, &|f| size(f).0)?;
+    // The graphics card reads large films three times as fast, and makes them
+    // small too.
+    let chip = if cfg!(test) { Chip::NONE } else { Chip { from: LARGE, stays: true } };
+    let film = Film::open_with(path, &|f| size(f).0, chip)?;
+    let by_chip = film.by_chip();
+    let done = pictures_of(film, path, to, wish, size);
+    let again = |e: &CommandError| by_chip && e.code != "stopped" && e.code != "cannot_write";
+    if !done.as_ref().is_err_and(again) {
+        return done;
+    }
+    // What it cannot read the processor may.
+    pictures_of(Film::open_for(path, &|f| size(f).0)?, path, to, wish, size)
+}
+
+/// Makes a picture small: where it lies on the graphics card, that does it.
+fn small(easel: Option<&Easel>, held: &dyn Held, size: [u32; 2]) -> Result<Planes, CommandError> {
+    #[cfg(windows)]
+    if let (Some(easel), Some(there)) = (easel, held.stays())
+        && let Ok(p) = easel.small(there, size)
+    {
+        return Ok(p);
+    }
+    let _ = easel;
+    held.with(|p| p.planes(size))
+}
+
+fn pictures_of(
+    mut film: Film,
+    path: &Path,
+    to: &Entry,
+    wish: &Wish,
+    size: Size,
+) -> Result<Facts, CommandError> {
+    let easel = if film.by_chip() { Easel::shared() } else { None };
     let facts = film.facts.clone();
     let (size, quality) = size(&facts);
     let little = fitted(facts.size, THUMB);
@@ -124,12 +160,12 @@ pub(crate) fn pictures_at(
     std::thread::scope(|s| {
         for _ in 0..wish.threads.max(1) {
             let (back, work, groups) = (back.clone(), &work, &groups);
-            let (fine, rest, rough) = (&fine, &rest, &rough);
+            let (fine, rest, rough, easel) = (&fine, &rest, &rough, easel.as_deref());
             s.spawn(move || {
                 loop {
                     let next = work.lock().ok().and_then(|w| w.recv().ok());
                     let Some((i, at, thumb, held)) = next else { break };
-                    let small = held.with(|p| p.planes(size));
+                    let small = small(easel, &*held, size);
                     drop(held);
                     let group = i / GROUP;
                     let made = small.map(|p| {

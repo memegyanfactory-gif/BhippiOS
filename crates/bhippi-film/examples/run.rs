@@ -39,13 +39,16 @@ impl World for Here {
 /// Only counts, but touches every pixel as a window would.
 struct Dark(Vec<u8>, Arc<Eyes>);
 
+/// Which picture, its size and its pixels.
+type Seen = (u64, [u32; 2], Vec<u8>);
+
 /// What was seen.
 #[derive(Default)]
 struct Eyes {
     count: AtomicU64,
     /// The next picture is to be kept.
     want: AtomicBool,
-    kept: Mutex<Vec<(u64, [u32; 2], Vec<u8>)>>,
+    kept: Mutex<Vec<Seen>>,
 }
 
 impl Screen for Dark {
@@ -271,6 +274,19 @@ fn one_part(player: &Player, all: &Heard, eyes: &Eyes, rate: Rate, [from, to]: [
     );
 
     // The same pictures again, standing: that is how they are meant.
+    // Where the copies show all there is, no sharper one follows.
+    let sharp = |at: i64, n: usize| {
+        let begun = Instant::now();
+        let is = || shown(all)[n..].iter().any(|s| s.1.at == at && s.1.sharp);
+        let mut some = (n, begun);
+        while !is() && some.1.elapsed().as_secs_f64() < 1.5 {
+            sleep(Duration::from_millis(2));
+            let many = shown(all).len();
+            if many != some.0 {
+                some = (many, Instant::now());
+            }
+        }
+    };
     let kept = std::mem::take(&mut *eyes.kept.lock().unwrap());
     let mut detail = Vec::new();
     for (number, size, bgra) in kept {
@@ -279,7 +295,7 @@ fn one_part(player: &Player, all: &Heard, eyes: &Eyes, rate: Rate, [from, to]: [
         };
         let n = shown(all).len();
         player.ask(Ask::Seek { at, drag: false });
-        until(6.0, &|| shown(all)[n..].iter().any(|s| s.1.at == at && s.1.sharp));
+        sharp(at, n);
         eyes.kept.lock().unwrap().clear();
         // Asking for more room and back shows it once more.
         eyes.want.store(true, Ordering::SeqCst);
@@ -289,7 +305,7 @@ fn one_part(player: &Player, all: &Heard, eyes: &Eyes, rate: Rate, [from, to]: [
         eyes.kept.lock().unwrap().clear();
         let n = shown(all).len();
         player.ask(Ask::Seek { at, drag: false });
-        until(6.0, &|| shown(all)[n..].iter().any(|s| s.1.at == at && s.1.sharp));
+        sharp(at, n);
         sleep(Duration::from_millis(100));
         // The sharp one is kept now: a step away and back shows it at once.
         player.ask(Ask::Seek { at: at + time(1.0), drag: false });

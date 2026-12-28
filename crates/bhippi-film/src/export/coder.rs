@@ -10,13 +10,12 @@
 mod mf;
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use bhippi_video::time::Rate;
 use serde::{Deserialize, Serialize};
 
 use super::mp4::One;
-use super::nv12::Nv12;
+use super::nv12::Ready;
 use super::stream::{Codec, Sets, Truth, apart, facts, is_full, right};
 
 /// Below this encoders refuse a picture, chips and Windows' own one. A
@@ -107,7 +106,7 @@ pub struct Packet {
 trait Coder: Send {
     /// Takes the next picture, sooner or later. `full`: nothing before it may
     /// be needed for it or for what follows.
-    fn give(&mut self, picture: Arc<Nv12>, full: bool) -> Result<(), String>;
+    fn give(&mut self, picture: Ready, full: bool) -> Result<(), String>;
     /// No more pictures: everything that is left comes out.
     fn end(&mut self) -> Result<(), String>;
     /// What came out since the last time.
@@ -155,7 +154,7 @@ impl Packer {
     }
 
     /// The next picture. `first`: of a piece with so many pictures.
-    pub fn give(&mut self, picture: Arc<Nv12>, first: Option<usize>) -> Result<(), String> {
+    pub fn give(&mut self, picture: Ready, first: Option<usize>) -> Result<(), String> {
         self.wanted.extend(first);
         self.coder.give(picture, first.is_some())?;
         self.sort()
@@ -226,6 +225,9 @@ impl Packer {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use super::super::nv12::Nv12;
     use super::*;
 
     fn encoder(codec: Codec, name: &str, chip: bool) -> Encoder {
@@ -258,7 +260,7 @@ mod tests {
     struct Fake(Vec<Packet>, i64);
 
     impl Coder for Fake {
-        fn give(&mut self, _: Arc<Nv12>, full: bool) -> Result<(), String> {
+        fn give(&mut self, _: Ready, full: bool) -> Result<(), String> {
             let kind = if full { 0x65 } else { 0x41 };
             let mut data = vec![0, 0, 0, 1, kind, self.1 as u8 + 1];
             if full {
@@ -296,7 +298,7 @@ mod tests {
     fn pieces_know_which_picture_is_which() {
         let truth = Truth { size: [1920, 1080], rate: [30, 1], bits: 1_000_000 };
         let mut p = Packer::of(Box::new(Fake(Vec::new(), 0)), Codec::H264, truth);
-        let picture = || Arc::new(Nv12 { size: [2, 2], all: Vec::new() });
+        let picture = || Ready::Here(Arc::new(Nv12 { size: [2, 2], all: Vec::new() }));
         for i in 0..9 {
             p.give(
                 picture(),

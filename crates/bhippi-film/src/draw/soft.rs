@@ -12,25 +12,32 @@ use crate::wide::wide;
 /// The parts of a blur together.
 const ONE: f64 = (1 << 16) as f64;
 
-/// A picture out of focus. `wide` is one standard deviation, in pixels.
-pub fn blurred(from: &Sheet, wide: f64) -> Sheet {
-    let mut small: Option<Sheet> = None;
-    let mut left = wide;
+/// How often a picture of this size is halved before it is blurred so wide,
+/// and how wide it still has to be blurred then.
+pub fn steps(mut size: [u32; 2], wide: f64) -> (usize, f64) {
+    let (mut steps, mut left) = (0, wide);
     // So many of the old pixels are one of the small ones now, each way.
     let mut times = 1.0;
     // The first time saves the most; after it, being exact counts more.
-    while left > if small.is_none() { 1.9 } else { 2.4 }
-        && small.as_ref().unwrap_or(from).size.iter().all(|n| *n >= 8)
-    {
-        small = Some(halved(small.as_ref().unwrap_or(from)));
+    while left > if steps == 0 { 1.9 } else { 2.4 } && size.iter().all(|n| *n >= 8) {
+        size = size.map(|n| n.div_ceil(2));
+        steps += 1;
         times *= 2.0;
         // Halving and stretching blur by themselves.
         let own = (1.0 - 1.0 / (times * times)) / 12.0 + 1.0 / 6.0;
         left = ((wide / times).powi(2) - own).max(0.0).sqrt();
     }
-    match small {
+    (steps, left)
+}
+
+/// A picture out of focus. `wide` is one standard deviation, in pixels.
+pub fn blurred(from: &Sheet, wide: f64) -> Sheet {
+    let (steps, left) = steps(from.size, wide);
+    let half = |s: Option<Sheet>, _| Some(halved(s.as_ref().unwrap_or(from)));
+    match (0..steps).fold(None, half) {
         None => gauss(from, left),
         Some(s) => {
+            let times = f64::from(1u32 << steps);
             let part = [0, 1].map(|i| f64::from(from.size[i]) / (times * f64::from(s.size[i])));
             stretched(&gauss(&s, left), [0.0, 0.0, part[0], part[1]], from.size)
         }
@@ -108,8 +115,9 @@ fn gauss(from: &Sheet, wide: f64) -> Sheet {
 }
 
 /// How much of the pixel itself, and of the ones at each distance. The first
-/// is counted twice when they are added up, so it is only half.
-fn parts(wide: f64) -> Vec<u16> {
+/// is counted twice when they are added up, so it is only half. All of them
+/// in 65,536ths.
+pub fn parts(wide: f64) -> Vec<u16> {
     let reach = (wide * 3.0).ceil().clamp(1.0, 9.0) as usize;
     // As much as a pixel gets that is one pixel wide, not a point.
     let own = (wide * wide - 1.0 / 12.0).max(0.01);
@@ -162,12 +170,14 @@ fn done(to: &mut [u8], sum: &[u16]) {
 }
 }
 
+/// How wide each part of a shine is, in heights of the picture, and how
+/// strong.
+pub const SHINE: [(f64, f32); 4] =
+    [(0.0068, 0.225), (0.0146, 0.25), (0.0313, 0.275), (0.067, 0.25)];
+
 /// Bright places shine over what is around them. Everything is measured in
 /// heights of the picture, so that it is the same in every size.
 pub fn glow(s: &mut Sheet, much: f32) {
-    // How wide each part of the shine is, and how strong.
-    const SHINE: [(f64, f32); 4] =
-        [(0.0068, 0.225), (0.0146, 0.25), (0.0313, 0.275), (0.067, 0.25)];
     let (size, high) = (s.size, f64::from(s.size[1]));
     // Nobody sees how fine a shine is: a quarter of the size will do.
     let small = halved(&halved(s));
