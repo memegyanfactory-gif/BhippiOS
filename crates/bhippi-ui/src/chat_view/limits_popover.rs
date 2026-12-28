@@ -80,6 +80,27 @@ impl ChatView {
         let now = now_ms() / 1000;
         let value = self.ring_value(now);
         let hover = theme.bg_hover;
+        // The meter has a box of its own, so that a number can stand beside it.
+        let mut meter = div().relative().flex_none().size(px(RING)).child(
+            svg()
+                .path(ring_track_path())
+                .absolute()
+                .top_0()
+                .left_0()
+                .size(px(RING))
+                .text_color(theme.bg_active),
+        );
+        if let Some(pct) = value.pct() {
+            meter = meter.child(
+                svg()
+                    .path(ring_path(bhippi_protocol::percent_floor(pct)))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(px(RING))
+                    .text_color(level_color(pct, theme)),
+            );
+        }
         let mut ring = div()
             .id("context-ring")
             .relative()
@@ -93,25 +114,13 @@ impl ChatView {
             .cursor_pointer()
             .when(self.limits_open, |d| d.bg(hover))
             .when(!self.limits_open, |d| d.hover(move |s| s.bg(hover)))
-            .child(
-                svg().path(ring_track_path()).absolute().size(px(RING)).text_color(theme.bg_active),
-            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| {
                     this.chip_pressed(Popup::Limits, event, window, cx)
                 }),
             );
-        if let Some(pct) = value.pct() {
-            let percent = bhippi_protocol::percent_floor(pct);
-            ring = ring.child(
-                svg()
-                    .path(ring_path(percent))
-                    .absolute()
-                    .size(px(RING))
-                    .text_color(level_color(pct, theme)),
-            );
-        }
+        ring = ring.child(meter);
         let hint = match &value {
             RingValue::Limit { .. } => {
                 let window = self.limits.snapshot.as_ref().and_then(|s| s.most_used(now));
@@ -128,9 +137,9 @@ impl ChatView {
         if self.local_model().is_some()
             && let Some(pct) = value.pct()
         {
-            ring = ring.w_auto().gap(px(SPACE_XS)).px(px(SPACE_XS)).child(
+            ring = ring.w_auto().gap(px(SPACE_SM)).px(px(SPACE_XS)).child(
                 div()
-                    .pl(px(RING + SPACE_XS))
+                    .flex_none()
                     .text_size(px(TEXT_META))
                     .text_color(theme.text_muted)
                     .child(format!("{}%", bhippi_protocol::percent_floor(pct))),

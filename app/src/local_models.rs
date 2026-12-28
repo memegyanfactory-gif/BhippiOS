@@ -259,7 +259,7 @@ pub fn short_name(id: &str) -> String {
     let at = repo.to_lowercase().rfind("gguf").unwrap_or(repo.len());
     let name = repo[..at].trim_end_matches(['-', '_', '.', ' ']);
     let name = if name.is_empty() { repo } else { name };
-    name.replace(['-', '_'], " ")
+    name.replace(['-', '_'], " ").replace("gpt oss", "gpt-oss")
 }
 
 /// The model a chat's choice names; no choice is the first one.

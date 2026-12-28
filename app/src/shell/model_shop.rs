@@ -337,6 +337,7 @@ impl ModelShop {
                                 div()
                                     .flex()
                                     .flex_col()
+                                    .w(px(LIST_W))
                                     .gap(px(SPACE_2XS))
                                     .pr(px(SPACE_LG))
                                     .pb(px(SPACE_XL))
@@ -372,6 +373,8 @@ impl ModelShop {
             .id(SharedString::from(format!("shop-row-{id}")))
             .flex()
             .flex_none()
+            .w_full()
+            .min_w_0()
             .items_center()
             .gap(px(SPACE_LG))
             .p(px(SPACE_MD))
@@ -582,7 +585,7 @@ impl ModelShop {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(handle)
-                    .child(div().flex().flex_col().p(px(SPACE_MD)).children(rows)),
+                    .child(div().flex().flex_col().w_full().p(px(SPACE_MD)).children(rows)),
             )
             .children(bar)
     }
@@ -877,7 +880,7 @@ fn facts(detail: &Detail, theme: &Theme) -> Div {
     let found = &detail.found;
     let some = |known: bool, text: String| if known { text } else { "Not said".into() };
     let pairs = [
-        ("Size", some(found.params > 0, format!("{} numbers", short(found.params)))),
+        ("Parameters", some(found.params > 0, short(found.params))),
         ("Context", some(found.context > 0, tokens_short(found.context.into()))),
         ("Licence", some(!detail.licence.is_empty(), detail.licence.clone())),
         ("Downloads", short(found.downloads)),
