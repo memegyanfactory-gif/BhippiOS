@@ -1003,9 +1003,11 @@ impl ChatView {
         let fit = fits(self.composer_w.get());
         let measure = {
             let width = self.composer_w.clone();
+            let place = self.composer_at.clone();
             let entity = cx.entity_id();
             gpui::canvas(
                 move |bounds, _, cx| {
+                    place.set(bounds);
                     let now = f32::from(bounds.size.width);
                     if fits(width.replace(now)) != fits(now) {
                         cx.notify(entity);

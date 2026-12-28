@@ -37,8 +37,10 @@ spare (the driver has crashed when full); GPU at most 200 W, short runs; ask bef
 ## 5. In the chat
 
 - [ ] Picking a model loads it, with a loading state; sending waits for it. Leaving ejects it.
-- [ ] An infinity sign of particles while it loads; a quiet breathing glow while it works.
-  Only for open models.
+- [ ] One clean line of light in the logo's green, only for open models (owner, 2026-12-28: small,
+  minimal, but strong; mockup `docs/local-models/index.html`): a small infinity sign while it loads;
+  when ready it flattens into the message box, runs round its edge and the box glows once; while it
+  works one light glides along the edge.
 - [ ] Short names and a logo of its own.
 - [ ] The ring shows how full the context is; the panel shows context, speeds, graphics memory, state.
 

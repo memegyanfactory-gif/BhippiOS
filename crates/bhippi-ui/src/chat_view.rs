@@ -286,6 +286,8 @@ pub enum ChatDemo {
     LocalHome,
     /// Loading in a chat with messages.
     LocalLoading,
+    /// Loading, then ready after 1.5 s.
+    LocalArriving,
     /// Working, with the context ring's panel open.
     LocalWorking,
     /// Not on this PC yet.
@@ -618,6 +620,11 @@ pub struct ChatView {
     /// The transcript's width at the last layout (0 before the first).
     transcript_w: f32,
     measured_width: Rc<Cell<f32>>,
+    /// Where the message box and the loading sign were drawn last, and when
+    /// a model on this PC got ready (`local_glow`).
+    composer_at: local_glow::Place,
+    sign_at: local_glow::Place,
+    local_arrived: Option<Instant>,
     image_jobs: HashMap<String, media::Job>,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
@@ -842,6 +849,9 @@ impl ChatView {
             transcript_hovered: false,
             transcript_w: 0.,
             measured_width: Rc::new(Cell::new(0.)),
+            composer_at: Default::default(),
+            sign_at: Default::default(),
+            local_arrived: None,
             image_jobs: HashMap::new(),
             following: true,
             user_scrolled,
@@ -1605,6 +1615,7 @@ impl ChatView {
             | ChatDemo::SlashMenu
             | ChatDemo::MentionPicker
             | ChatDemo::LocalLoading
+            | ChatDemo::LocalArriving
             | ChatDemo::LocalMissing => events.extend(earlier),
             ChatDemo::Activity => {
                 events.extend(earlier);
@@ -1817,7 +1828,9 @@ impl ChatView {
             });
         }
         let local = match demo {
-            ChatDemo::LocalHome | ChatDemo::LocalLoading => Some(LocalPhase::Loading),
+            ChatDemo::LocalHome | ChatDemo::LocalLoading | ChatDemo::LocalArriving => {
+                Some(LocalPhase::Loading)
+            }
             ChatDemo::LocalWorking => Some(LocalPhase::Ready),
             ChatDemo::LocalMissing => Some(LocalPhase::Missing),
             _ => None,
@@ -1839,6 +1852,18 @@ impl ChatView {
             };
             if works {
                 self.open_limits(window, cx);
+            }
+            if demo == ChatDemo::LocalArriving {
+                self.demo_stream = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(1_500)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(local) = &mut this.limits.local {
+                            local.phase = LocalPhase::Ready;
+                        }
+                        this.note_arrival(cx);
+                        cx.notify();
+                    });
+                }));
             }
         }
         if demo == ChatDemo::Limits {
@@ -2417,6 +2442,12 @@ impl ChatView {
     pub fn set_limits(&mut self, limits: crate::limits::ChatLimits, cx: &mut Context<Self>) {
         // The smoke run's made-up reading stays put.
         if !self.limits_demo && self.limits != limits {
+            let phase = |l: &crate::limits::ChatLimits| l.local.as_ref().map(|m| m.phase.clone());
+            if phase(&self.limits) == Some(LocalPhase::Loading)
+                && phase(&limits) == Some(LocalPhase::Ready)
+            {
+                self.note_arrival(cx);
+            }
             self.limits = limits;
             cx.notify();
         }
@@ -3066,6 +3097,7 @@ impl Render for ChatView {
             .when(quiet, |view| {
                 view.child(self.render_quiet_line(status_shown, &theme, window, cx))
             })
+            .children(self.render_local_lights(&theme))
             .children(self.render_rewind_confirm(&theme, cx))
             .children(self.file_link_menu(&theme, cx))
             .children(self.cinema_view(window, cx))

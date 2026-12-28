@@ -312,7 +312,8 @@
 //!   `reply-actions` (the reply's Copy, Retry and time under an
 //!   "Interrupted" turn). In memory only; nothing is rewound.
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
-//!   `local-home`, `local-loading`, `local-working`, `local-missing`: a chat
+//!   `local-home`, `local-loading`, `local-arriving`,
+//!   `local-working`, `local-missing`: a chat
 //!   with a model on this PC (made up);
 //!   `settings-providers` (the Providers list; `settings-harness`: scrolled
 //!   to its "Keeping turns going" section), `settings-provider-detail`
@@ -731,7 +732,7 @@ pub fn run(
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
                     | "chat-apps-headless" | "computer-stopped" | "computer-allowed" | "chat-permissions"
                     | "harness-notices"
-                    | "local-home" | "local-loading" | "local-working" | "local-missing"
+                    | "local-home" | "local-loading" | "local-arriving" | "local-working" | "local-missing"
                     | "chat-widgets" | "chat-widget-timer"
                     | "chat-image-generating" | "chat-images-generating"
                     | "composer-long" | "composer-long-split" | "question-long"
@@ -749,6 +750,7 @@ pub fn run(
                             "harness-notices" => bhippi_ui::ChatDemo::HarnessNotices,
                             "local-home" => bhippi_ui::ChatDemo::LocalHome,
                             "local-loading" => bhippi_ui::ChatDemo::LocalLoading,
+                            "local-arriving" => bhippi_ui::ChatDemo::LocalArriving,
                             "local-working" => bhippi_ui::ChatDemo::LocalWorking,
                             "local-missing" => bhippi_ui::ChatDemo::LocalMissing,
                             "chat-widgets" => bhippi_ui::ChatDemo::Widgets,
@@ -819,6 +821,7 @@ pub fn run(
                                 | "computer-stopped"
                                 | "local-home"
                                 | "local-loading"
+                                | "local-arriving"
                                 | "local-working"
                                 | "local-missing"
                                 | "harness-notices"
