@@ -1,17 +1,21 @@
 //! The names of the layers at the left, and what can be done with a whole
-//! layer: not seen, not heard, only this one, locked, folded.
+//! layer: another name, not seen, not heard, only this one, locked, folded.
 
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{Ellipsis as _, tooltip};
+use bhippi_ui::text_input::{TextInput, TextInputEvent};
 use bhippi_ui::theme::{RADIUS_SM, RADIUS_XS, SPACE_2XS, SPACE_XS, Theme};
-use bhippi_video::Track;
 use bhippi_video::doc::Head;
+use bhippi_video::json::quote;
+use bhippi_video::{Track, TrackId};
 use gpui::{
-    Context, Div, ElementId, IntoElement, MouseButton, MouseDownEvent, Rgba, ScrollWheelEvent,
-    SharedString, Stateful, div, point, prelude::*, px,
+    Context, Div, ElementId, Entity, Focusable as _, IntoElement, MouseButton, MouseDownEvent,
+    Rgba, ScrollWheelEvent, SharedString, Stateful, Subscription, Window, div, point, prelude::*,
+    px,
 };
 
 use super::hands::{Hand, notches};
+use super::hold::layer;
 use super::menus::Of;
 use super::rows::{KEYS, RULER, Row};
 use super::shades::{Shades, part};
@@ -73,7 +77,66 @@ impl Flag {
     }
 }
 
+/// A layer that gets another name.
+pub(super) struct Naming {
+    track: TrackId,
+    field: Entity<TextInput>,
+    _watch: [Subscription; 2],
+}
+
+/// The command that gives a layer the name that was typed. Nothing, or what
+/// it is called by itself: it has no name of its own any more.
+fn rename(track: &Track, typed: &str) -> Option<String> {
+    let name = if typed == track.id.label() { "" } else { typed };
+    if name == track.head.name.as_deref().unwrap_or_default() {
+        return None;
+    }
+    let mut text = format!("track_set track={} name=", layer(track.id));
+    quote(&mut text, name);
+    Some(text)
+}
+
 impl Line {
+    /// The name of a layer becomes a field.
+    pub(super) fn name_layer(
+        &mut self,
+        track: TrackId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self.place().track(track).map(|t| t.label()) else { return };
+        let field = cx.new(|cx| {
+            let mut field = TextInput::new(cx);
+            field.set_max_lines(1, cx);
+            field.set_letters(12., 16.);
+            field.set_placeholder(track.label(), cx);
+            field.set_text(name, cx);
+            field.pick_all(cx);
+            field
+        });
+        let handle = field.focus_handle(cx);
+        let done = cx.subscribe(&field, |this, _, e: &TextInputEvent, cx| {
+            if let TextInputEvent::Submit(_) = e {
+                this.named(cx);
+                cx.emit(LineEvent::Touched);
+            }
+        });
+        let left = cx.on_blur(&handle, window, |this, _, cx| this.named(cx));
+        window.focus(&handle);
+        self.naming = Some(Naming { track, field, _watch: [done, left] });
+        cx.notify();
+    }
+
+    fn named(&mut self, cx: &mut Context<Self>) {
+        let Some(naming) = self.naming.take() else { return };
+        cx.notify();
+        let typed = naming.field.read(cx).text().trim().to_string();
+        let text = self.place().track(naming.track).and_then(|t| rename(t, &typed));
+        if let Some(text) = text {
+            self.run(&text, None, cx);
+        }
+    }
+
     pub(super) fn heads(&self, high: f32, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let shades = Shades::new(theme);
         let layers = self.place().tracks.len();
@@ -204,10 +267,16 @@ impl Line {
             (over || on).then(|| self.flag(row, *flag, on, shades, theme, cx))
         });
         let buttons: Vec<_> = buttons.collect();
+        let naming = self.naming.as_ref().filter(|n| !row.is_folded() && n.track == tracks[0].id);
+        let named = tracks[0].id;
+        let can_name = !row.is_folded();
+        // As high as its row, so that a click need not hit the letters.
         let label = div()
             .flex_1()
             .min_w_0()
+            .h_full()
             .flex()
+            .items_center()
             .gap(px(SPACE_XS))
             .text_size(px(if small { 10.5 } else { 12. }))
             .line_height(px(row.h.clamp(11.0, 16.0)))
@@ -216,7 +285,32 @@ impl Line {
             .when(row.is_folded(), |d| {
                 let many = SharedString::from(format!("×{}", tracks.len()));
                 d.child(div().flex_none().text_color(theme.text_faint).child(many))
-            });
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    if e.click_count == 2 && can_name {
+                        this.name_layer(named, window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }),
+            );
+        let field = naming.map(|n| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(px(20.))
+                .px(px(SPACE_XS))
+                .flex()
+                .items_center()
+                .rounded(px(RADIUS_XS + 1.0))
+                .bg(theme.bg)
+                .border_1()
+                .border_color(theme.text_faint)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(n.field.clone())
+        });
         div()
             .id(("video-line-head", first))
             .absolute()
@@ -232,8 +326,10 @@ impl Line {
             .gap(px(if row.leads > 1 { 1.0 } else { SPACE_2XS }))
             .when(over, |d| d.bg(shades.veil(0.04)))
             .child(mark)
-            .child(label)
-            .children(buttons)
+            .map(|d| match field {
+                Some(field) => d.child(field),
+                None => d.child(label).children(buttons),
+            })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 let now = over.then_some(first);
                 // The one that is left may say so after the next was entered.
@@ -333,5 +429,34 @@ impl Line {
                     }),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use bhippi_video::{NoWorld, Video, run};
+
+    use super::*;
+
+    #[test]
+    fn a_layer_gets_a_name_and_loses_it_again() {
+        let one: TrackId = TrackId::read("titles 2").unwrap();
+        let start = Arc::new(Video::default());
+        let mut v = run(&start, &NoWorld, "track_add kind=titles count=2").unwrap().video;
+        let typed = |v: &mut Arc<Video>, name: &str| {
+            let text = rename(v.main.track(one).unwrap(), name);
+            if let Some(text) = &text {
+                *v = run(v, &NoWorld, text).unwrap().video;
+            }
+            (text.is_some(), v.main.track(one).unwrap().label())
+        };
+        assert_eq!(typed(&mut v, "Titles 2"), (false, "Titles 2".into()));
+        assert_eq!(typed(&mut v, "Names \"here\""), (true, "Names \"here\"".into()));
+        assert_eq!(typed(&mut v, "Names \"here\""), (false, "Names \"here\"".into()));
+        assert_eq!(typed(&mut v, ""), (true, "Titles 2".into()));
+        assert_eq!(typed(&mut v, "Credits"), (true, "Credits".into()));
+        assert_eq!(typed(&mut v, "Titles 2"), (true, "Titles 2".into()));
     }
 }

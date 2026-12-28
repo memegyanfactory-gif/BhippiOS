@@ -134,7 +134,7 @@ pub fn folder(project: &Path) -> PathBuf {
 }
 
 /// Makes the folder, and tells Git that it is none of its business.
-fn prepare(copies: &Path) {
+pub(crate) fn prepare(copies: &Path) {
     let Some(cache) = copies.parent().filter(|_| std::fs::create_dir_all(copies).is_ok()) else {
         return;
     };

@@ -35,7 +35,7 @@ use std::time::Instant;
 
 use bhippi_ui::status::motion;
 use bhippi_ui::theme::{SPACE_MD, active_theme};
-use bhippi_video::{Clip, Comp, Id, Kind, Place, Video};
+use bhippi_video::{Clip, Comp, Id, Kind, Place, TrackId, Video};
 use gpui::{
     AnyElement, App, Bounds, Context, DragMoveEvent, Entity, EventEmitter, ExternalPaths,
     HitboxBehavior, Pixels, Point, SharedString, Size, Subscription, Window, canvas, div,
@@ -126,6 +126,19 @@ pub struct Seen {
     pub at: i64,
 }
 
+impl Seen {
+    /// The part of it that is marked. It ends there.
+    pub fn range(&self, end: i64) -> Option<[i64; 2]> {
+        marked(self.ends, end)
+    }
+}
+
+fn marked([from, to]: [Option<i64>; 2], end: i64) -> Option<[i64; 2]> {
+    (from.is_some() || to.is_some())
+        .then(|| [from.unwrap_or(0), to.unwrap_or(end)])
+        .filter(|[from, to]| from < to)
+}
+
 /// What it would be like if the hand let go now.
 struct Trial {
     video: Arc<Video>,
@@ -204,6 +217,9 @@ pub struct Line {
     /// Something that is not on it yet hangs on the mouse.
     over: Option<land::Over>,
     menu: Option<menus::Open>,
+    /// A layer gets another name, or will with the next picture.
+    naming: Option<heads::Naming>,
+    to_name: Option<TrackId>,
 
     glides: HashMap<Id, Glide>,
     ghosts: Vec<Ghost>,
@@ -286,6 +302,8 @@ impl Line {
             tried: None,
             over: None,
             menu: None,
+            naming: None,
+            to_name: None,
             glides: HashMap::new(),
             ghosts: Vec::new(),
             falls: Vec::new(),
@@ -708,10 +726,7 @@ impl Line {
 
     /// The part that is played or made. None: all of it.
     pub fn range(&self) -> Option<[i64; 2]> {
-        let [from, to] = self.ends;
-        (from.is_some() || to.is_some())
-            .then(|| [from.unwrap_or(0), to.unwrap_or(self.end())])
-            .filter(|[from, to]| from < to)
+        marked(self.ends, self.end())
     }
 
     /// Larger or smaller around the needle, or around the middle when it
@@ -887,6 +902,9 @@ impl Line {
             end => end as f64,
         };
         self.sight.room(wide.into(), end);
+        if let Some(track) = self.to_name.take() {
+            self.name_layer(track, window, cx);
+        }
         self.high = high;
         self.lay_rows();
         if self.moves() {

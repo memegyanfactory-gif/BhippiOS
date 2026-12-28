@@ -74,6 +74,13 @@ pub(super) struct Tabs {
     reveal: Option<Id>,
 }
 
+impl Tabs {
+    /// What was seen of the main timeline, while a comp is shown.
+    pub fn main_seen(&self) -> Option<&Seen> {
+        self.main.as_ref()
+    }
+}
+
 impl Default for Tabs {
     fn default() -> Self {
         Self {

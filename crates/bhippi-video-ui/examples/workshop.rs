@@ -22,7 +22,9 @@ use bhippi_ui::theme::{FONT_UI, Theme, active_theme, set_theme_override};
 use bhippi_video::{Rate, Video, Who};
 use bhippi_video_ui::cut::{Cut, Hands};
 use bhippi_video_ui::line::{Line, LineEvent, timeline};
-use bhippi_video_ui::{Desk, DeskEvent, FilmEvent, FilmView, Wall, WallEvent, copies};
+use bhippi_video_ui::{
+    Desk, DeskEvent, FilmEvent, FilmView, Studio, StudioEvent, Wall, WallEvent, copies, exports,
+};
 use gpui::{
     App, Application, AsyncApp, Bounds, Context, Entity, MouseButton, NavigationDirection,
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, size,
@@ -34,6 +36,7 @@ struct Workshop {
     film: Option<Entity<FilmView>>,
     line: Option<Entity<Line>>,
     desk: Option<Entity<Desk>>,
+    studio: Option<Entity<Studio>>,
     /// What others will do.
     others: VecDeque<(Who, String)>,
 }
@@ -43,7 +46,20 @@ impl Workshop {
         let others = std::env::var("BHIPPI_SMOKE_OTHERS").unwrap_or_default();
         let others = std::fs::read_to_string(others).unwrap_or_default();
         let others = blocks(&others).into();
-        let mut this = Self { copies, wall: None, film: None, line: None, desk: None, others };
+        let mut this =
+            Self { copies, wall: None, film: None, line: None, desk: None, studio: None, others };
+        if screen == "studio" {
+            let studio = cx.new(|cx| Studio::new(path, this.copies.clone(), cx));
+            cx.subscribe(&studio, |_, studio, event: &StudioEvent, cx| {
+                println!("TOLD {event:?} {:?}", studio.read(cx).shown(cx));
+                cx.notify();
+            })
+            .detach();
+            cx.observe(&studio, |_, _, cx| cx.notify()).detach();
+            studio.update(cx, |studio, cx| studio.take_keys(cx));
+            this.studio = Some(studio);
+            return this;
+        }
         if screen == "desk" {
             let cut = cut_from(&path, &this.copies, cx);
             let desk = cx.new(|cx| Desk::new(cut, cx));
@@ -95,6 +111,11 @@ impl Workshop {
         this
     }
 
+    fn shown_desk(&self, cx: &App) -> Option<Entity<Desk>> {
+        let inside = self.studio.as_ref().and_then(|s| s.read(cx).desk().cloned());
+        self.desk.clone().or(inside)
+    }
+
     fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let film = cx.new(|cx| FilmView::new(path, self.copies.clone(), cx));
         cx.subscribe(&film, |_, _, event: &FilmEvent, _| println!("TOLD {event:?}")).detach();
@@ -125,6 +146,15 @@ impl Render for Workshop {
                     .flex_col()
                     .child(div().flex_none().h(px(44.)).px(px(12.)).child(head))
                     .child(div().flex_1().min_h_0().child(desk))
+            })
+            .when_some(self.studio.clone(), |d, studio| {
+                let head = studio.update(cx, |studio, cx| studio.head(&theme, cx));
+                let head = head.unwrap_or_else(|| div().child("Videos").into_any_element());
+                let row = div().flex_none().h(px(44.)).px(px(12.)).flex().items_center();
+                d.flex()
+                    .flex_col()
+                    .child(row.child(div().size_full().flex().items_center().child(head)))
+                    .child(div().flex_1().min_h_0().child(studio))
             })
             .map(|d| match (&self.film, &self.wall, &self.line) {
                 (Some(film), ..) => d.child(film.clone()),
@@ -200,11 +230,19 @@ struct Shown(WindowHandle<Workshop>);
 
 impl Shown {
     fn film<T>(&self, cx: &mut AsyncApp, ask: impl Fn(&FilmView) -> T) -> Option<T> {
-        self.0.update(cx, |w, _, cx| w.film.as_ref().map(|f| ask(f.read(cx)))).ok()?
+        let ask = |w: &mut Workshop, _: &mut Window, cx: &mut Context<Workshop>| {
+            let inside = w.studio.as_ref().and_then(|s| s.read(cx).film().cloned());
+            w.film.clone().or(inside).map(|f| ask(f.read(cx)))
+        };
+        self.0.update(cx, ask).ok()?
     }
 
     fn wall<T>(&self, cx: &mut AsyncApp, ask: impl Fn(&Wall) -> T) -> Option<T> {
-        self.0.update(cx, |w, _, cx| w.wall.as_ref().map(|f| ask(f.read(cx)))).ok()?
+        let ask = |w: &mut Workshop, _: &mut Window, cx: &mut Context<Workshop>| {
+            let inside = w.studio.as_ref().map(|s| s.read(cx).wall().clone());
+            w.wall.clone().or(inside).map(|f| ask(f.read(cx)))
+        };
+        self.0.update(cx, ask).ok()?
     }
 }
 
@@ -213,7 +251,7 @@ impl Shown {
     fn others(&self, cx: &mut AsyncApp) -> Option<bool> {
         let next = |w: &mut Workshop, _: &mut Window, cx: &mut Context<Workshop>| {
             let (who, text) = w.others.pop_front()?;
-            let cut = w.desk.as_ref()?.read(cx).cut().clone();
+            let cut = w.shown_desk(cx)?.read(cx).cut().clone();
             let done = cut.update(cx, |cut, cx| cut.run(&who, &Hands::default(), &text, None, cx));
             if let Err(why) = &done {
                 println!("{} {}", why.location, why.message);
@@ -224,7 +262,7 @@ impl Shown {
     }
 
     fn desk<T>(&self, cx: &mut AsyncApp, ask: impl Fn(&Desk, &App) -> T) -> Option<T> {
-        self.0.update(cx, |w, _, cx| w.desk.as_ref().map(|d| ask(d.read(cx), cx))).ok()?
+        self.0.update(cx, |w, _, cx| w.shown_desk(cx).map(|d| ask(d.read(cx), cx))).ok()?
     }
 }
 
@@ -239,6 +277,10 @@ impl Room for Shown {
         }
         if what == "others" {
             return self.others(cx);
+        }
+        // Files are being made, and all of them are ready.
+        if ["makes", "made"].contains(&what) {
+            return Some(exports::is_busy() == (what == "makes"));
         }
         if let Some(desk) = self.desk(cx, |d, cx| d.there(what, cx)) {
             return desk;
@@ -263,14 +305,17 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let (screen, path) = (args.next(), args.next().map(PathBuf::from));
     let screen = screen.as_deref().and_then(|s| s.to_str());
-    let (Some(screen @ ("viewer" | "wall" | "line" | "desk")), Some(path)) = (screen, path) else {
-        eprintln!("workshop viewer <film> | wall <folder> | line|desk <file> [<copies>]");
+    const SCREENS: [&str; 5] = ["viewer", "wall", "line", "desk", "studio"];
+    let (Some(screen), Some(path)) = (screen.filter(|s| SCREENS.contains(s)), path) else {
+        eprintln!("workshop viewer <film> | wall|studio <folder> | line|desk <file> [<copies>]");
         std::process::exit(2);
     };
     let screen = screen.to_string();
-    let folder = if screen == "wall" { &path } else { path.parent().unwrap_or(&path) };
+    let whole = ["wall", "studio"].contains(&&*screen);
+    let folder = if whole { &path } else { path.parent().unwrap_or(&path) };
     let beside = || copies::folder(folder);
     let copies = args.next().map_or_else(beside, PathBuf::from);
+    exports::set_notes(&copies);
     let var = |name: &str| std::env::var(name).ok();
     let wide = var("BHIPPI_SMOKE_SIZE").and_then(|s| {
         let (w, h) = s.split_once('x')?;
@@ -295,6 +340,8 @@ fn main() {
                 appears_transparent: true,
                 traffic_light_position: None,
             }),
+            // Somebody may be typing something else while this is tried.
+            focus: steps.is_none(),
             ..Default::default()
         };
         let window =

@@ -10,6 +10,7 @@
 //! Its own file and those of its films are watched. What somebody else writes
 //! is there a moment later, as a step like any other.
 
+mod files;
 pub mod footage;
 mod lost;
 
@@ -22,6 +23,7 @@ use bhippi_film::work::{Job, State};
 use bhippi_video::doc::{Facts, Origin};
 use bhippi_video::file::LookInto;
 use bhippi_video::json::{Wrong, quote};
+use bhippi_video::names::plain;
 use bhippi_video::store::{Look, Seen, Unread};
 use bhippi_video::{
     Clip, CommandError, Done, History, Id, Moved, StepId, Store, Video, Who, World,
@@ -202,7 +204,7 @@ impl World for Around<'_> {
 
     fn text(&self, path: &str) -> Result<String, String> {
         let there = footage::there(&self.cut.base, path);
-        std::fs::read_to_string(there).map_err(|e| format!("{path} cannot be read: {e}"))
+        std::fs::read_to_string(there).map_err(|e| format!("{path} cannot be read: {}", plain(&e)))
     }
 }
 
@@ -271,14 +273,19 @@ impl Cut {
         let looks = cx.spawn(async move |this, cx| {
             for turn in 0.. {
                 cx.background_executor().timer(LOOKS).await;
-                let look = |this: &Self, _: &App| Some((this.store()?.peek(), this.films(turn)));
+                let look = |this: &Self, _: &App| {
+                    Some((this.store()?.peek(), this.films(turn), this.path.clone()))
+                };
                 let Ok(look) = this.read_with(cx, look) else { return };
-                let Some((peek, films)) = look else { continue };
+                let Some((peek, films, path)) = look else { continue };
                 let stamp = |(id, path): (Id, PathBuf)| (id, footage::stamp(&path), path);
                 let seen = async move { (peek.run(), films.into_iter().map(stamp).collect()) };
                 let (seen, films) = cx.background_spawn(seen).await;
                 let told = this.update(cx, |this, cx| {
-                    this.outside(seen, cx);
+                    // It got another name in the meantime.
+                    if this.path == path {
+                        this.outside(seen, cx);
+                    }
                     this.watched(films, cx);
                 });
                 if told.is_err() {

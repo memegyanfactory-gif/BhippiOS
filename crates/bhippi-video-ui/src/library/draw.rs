@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{Ellipsis as _, icon_button_sm, menu_row, menu_separator, popover, tooltip};
 use bhippi_ui::layer;
-use bhippi_ui::scrollbar::{self, Axis};
 use bhippi_ui::theme::{
     ICON_SM, RADIUS, SPACE_MD, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme, with_alpha,
 };
@@ -21,7 +20,7 @@ use super::files::Seen;
 use super::rows::{BESIDE, Row, What as In, picture};
 use super::*;
 use crate::line::shades::{Shades, part};
-use crate::parts::lifted;
+use crate::parts::{bar, lifted};
 use crate::room::in_room;
 
 /// The list has so much room at its sides: at the right there is the bar that
@@ -144,14 +143,6 @@ impl Library {
         let rows: Vec<AnyElement> =
             rows.iter().flat_map(|r| self.row(r, wide, &theme, window, cx)).collect();
         let high = self.laid.rows.high + 14.;
-        let bar = scrollbar::for_handle(
-            "video-shelf-bar",
-            Axis::Vertical,
-            self.scroll(),
-            &theme,
-            window,
-            cx,
-        );
         div()
             .relative()
             .size_full()
@@ -167,7 +158,7 @@ impl Library {
                     .pr(px(BAR))
                     .child(div().relative().w_full().h(px(high)).children(rows)),
             )
-            .children(bar)
+            .child(bar("video-shelf-bar", self.scroll()))
             .into_any_element()
     }
 

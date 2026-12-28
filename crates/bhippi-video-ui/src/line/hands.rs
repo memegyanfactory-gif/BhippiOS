@@ -540,6 +540,11 @@ impl Line {
 
     /// Lets go without doing anything. False: nothing was held.
     pub fn give_up(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.naming.take().is_some() {
+            cx.emit(LineEvent::Touched);
+            cx.notify();
+            return true;
+        }
         let held = self.hand.is_busy();
         if held {
             self.hand = Hand::None;

@@ -15,9 +15,11 @@
 //! - [`tabs`]: the comps that are open;
 //! - [`text`]: the video as text, in the place of the timeline;
 //! - [`past`]: every step that was done, and back to any of them;
+//! - [`export`]: the window for making files of it;
 //! - [`keys`]: what the keys do.
 
 mod bar;
+mod export;
 mod fall;
 mod head;
 mod keys;
@@ -51,17 +53,19 @@ use bhippi_ui::text_input::TextInput;
 use bhippi_ui::theme::{Theme, active_theme};
 use bhippi_video::{Id, Moved, Video, Who};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, DragMoveEvent, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, SharedString,
-    Subscription, Task, Window, anchored, div, point, prelude::*, px,
+    AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, DragMoveEvent, Entity,
+    EventEmitter, ExternalPaths, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels,
+    SharedString, Subscription, Task, Window, anchored, div, point, prelude::*, px,
 };
 
 use crate::cut::{Cut, CutEvent};
+use crate::exports;
 use crate::library::{Library, LibraryEvent};
 use crate::line::{Line, LineEvent, timeline};
 use crate::parts::{Slide, pulling};
 use crate::room::in_room;
 use crate::settings::{Settings, SettingsEvent};
+use crate::sheet::Sheet;
 use crate::text::{Text, TextEvent};
 use crate::thing::Thing;
 use low::Low;
@@ -84,6 +88,7 @@ const LATE: Duration = Duration::from_millis(1_500);
 /// Turning into full screen and back takes the window a moment.
 const TURNS: Duration = Duration::from_millis(300);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeskEvent {
     /// Over the whole screen, or back.
     Full(bool),
@@ -150,6 +155,10 @@ pub struct Desk {
     shut: Option<Open>,
     /// The list of all steps, while it is open.
     past: Option<(Entity<past::Past>, Subscription)>,
+    /// The window for exports, while it is open.
+    export: Option<(Entity<Sheet>, Subscription)>,
+    /// What others show in a corner of the picture.
+    corner: Option<AnyView>,
     said: Option<SharedString>,
     says: Option<Task<()>>,
     /// Something is not in the file yet, since then.
@@ -245,6 +254,8 @@ impl Desk {
             open: None,
             shut: None,
             past: None,
+            export: None,
+            corner: None,
             said: None,
             says: None,
             unsaved: None,
@@ -289,7 +300,7 @@ impl Desk {
     /// video.
     pub fn put_away(&mut self, cx: &mut Context<Self>) {
         self.leave_drawing(cx);
-        self.keys = false;
+        (self.keys, self.export) = (false, None);
         self.library.update(cx, |l, cx| l.written(cx));
         self.settings.update(cx, |s, cx| s.let_go(cx));
         self.text.update(cx, |t, cx| t.let_go(cx));
@@ -305,6 +316,11 @@ impl Desk {
         self.low.keep(kept);
     }
 
+    /// Shows this in the upper right corner of the picture.
+    pub(crate) fn set_corner(&mut self, view: AnyView) {
+        self.corner = Some(view);
+    }
+
     /// For trials: whether something is there by now.
     pub fn there(&self, what: &str, cx: &App) -> Option<bool> {
         match what {
@@ -317,6 +333,7 @@ impl Desk {
             "settings" => Some(self.settings.read(cx).is_whole(cx) && !self.sides.move_now()),
             "draws" => Some(self.draws()),
             "text" => Some(self.text.read(cx).is_whole(cx)),
+            "export" => Some(self.export.as_ref().is_some_and(|(e, _)| e.read(cx).is_whole())),
             "plays" => Some(self.player.plays),
             "stands" => Some(!self.player.plays),
             _ => None,
@@ -398,9 +415,17 @@ impl Desk {
 
     fn line_says(&mut self, e: &LineEvent, cx: &mut Context<Self>) {
         match e {
-            LineEvent::Seek { at, drag } => self.go_to(*at, *drag, cx),
+            LineEvent::Seek { at, drag } => {
+                if *drag {
+                    exports::make_way();
+                }
+                self.go_to(*at, *drag, cx);
+            }
             LineEvent::Stop => self.play(false, cx),
-            LineEvent::Try(trial) => self.try_out(trial.as_ref(), cx),
+            LineEvent::Try(trial) => {
+                exports::make_way();
+                self.try_out(trial.as_ref(), cx);
+            }
             LineEvent::Open { comp, by } => self.open_comp(comp.clone(), Some(by.clone()), cx),
             LineEvent::Ask(id) => cx.emit(DeskEvent::Ask(id.clone())),
             LineEvent::Find(id) => self.find_files(Some(id.clone()), cx),
@@ -657,6 +682,7 @@ impl Desk {
             .child(self.bar(w, theme, window, cx))
             .children(line)
             .children(grip)
+            .children(self.export_window([w, h]))
             .into_any_element()
     }
 
@@ -780,6 +806,9 @@ impl Render for Desk {
         }
         if std::mem::take(&mut self.asks_text) {
             self.show_text(true, window, cx);
+        }
+        if self.player.plays {
+            exports::make_way();
         }
         let shown = self.low.is_shown() && !self.full && !self.text.read(cx).is_open();
         let glides = self.follow(cx) && shown;

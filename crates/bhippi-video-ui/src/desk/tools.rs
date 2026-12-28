@@ -16,7 +16,7 @@ const ROW: f32 = 40.;
 const NARROW: f32 = 380.;
 
 /// All keys, in the order they are read in two columns.
-const KEYS: [(&str, &str); 34] = [
+const KEYS: [(&str, &str); 35] = [
     ("Play, stop", "Space"),
     ("Back, stop, forward", "J K L"),
     ("One frame", "\u{2190} \u{2192}"),
@@ -49,6 +49,7 @@ const KEYS: [(&str, &str); 34] = [
     ("Zoom at the mouse", "Ctrl+wheel"),
     ("Whole video", "Shift+Z"),
     ("Undo, again", "Ctrl+Z Y"),
+    ("Export", "Ctrl+E"),
     ("Full screen", "F"),
     ("This list", "?"),
 ];

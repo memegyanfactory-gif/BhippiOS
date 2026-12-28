@@ -39,7 +39,7 @@ pub(crate) fn shape_name([w, h]: [u32; 2]) -> String {
 
 /// What somebody typed: `19:6`, `1.85`, `1080x1920`. The shorter side of a
 /// shape alone is 1080.
-pub(super) fn read_shape(text: &str) -> Option<[u32; 2]> {
+pub(crate) fn read_shape(text: &str) -> Option<[u32; 2]> {
     let text: String = text.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
     let text = text.replace(',', ".");
     let even = |n: f64| ((n / 2.0).round() * 2.0) as u32;
@@ -62,7 +62,7 @@ pub(super) fn read_shape(text: &str) -> Option<[u32; 2]> {
 }
 
 /// A small outline of a shape, at most so large.
-pub(super) fn outline([w, h]: [u32; 2], most: f32, ink: Rgba) -> Div {
+pub(crate) fn outline([w, h]: [u32; 2], most: f32, ink: Rgba) -> Div {
     let shape = w as f32 / h.max(1) as f32;
     let [w, h] = if shape > 1. {
         [most, (most / shape).max(most * 0.26)]

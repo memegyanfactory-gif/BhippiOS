@@ -6,6 +6,7 @@ use std::time::Instant;
 use bhippi_ui::empty::{EmptyVisual, empty_view};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::motion::ease_out_cubic;
+use bhippi_ui::outside;
 use bhippi_ui::status::motion;
 use bhippi_ui::theme::{
     RADIUS_SURFACE, RADIUS_XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, TEXT_HEADING, TEXT_UI,
@@ -232,7 +233,7 @@ impl Desk {
         canvas(
             |_, _, _| (),
             move |b, (), window, _| {
-                seen.set(Instant::now());
+                seen.see();
                 // On whole pixels: a line stays a line.
                 let scale = window.scale_factor();
                 let whole = |n: Pixels| px((f32::from(n) * scale).round() / scale);
@@ -289,7 +290,7 @@ impl Desk {
     ) -> AnyElement {
         let path = self.cut.read(cx).path().to_path_buf();
         let show = action("video-in-folder", Icon::FolderOpen, "Show in folder", theme)
-            .on_click(move |_, _, cx| cx.reveal_path(&path));
+            .on_click(move |_, _, cx| outside::reveal(cx, &path));
         let card = card(
             "This video cannot be opened",
             why.to_string(),

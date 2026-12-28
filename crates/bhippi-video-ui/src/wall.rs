@@ -1,6 +1,7 @@
-//! All videos of a folder on one wall (`docs/video-plan.md` §14.6): rows of
-//! one height, every video in its own shape, the newest first. Moving the
-//! mouse along one shows what is in it, a click opens it.
+//! All videos of a folder on one wall (`docs/video-plan.md` §14.6): those
+//! that can be edited on top, then what came out of them, then all other
+//! films. Rows of one height, every video in its own shape, the newest first.
+//! Moving the mouse along one shows what is in it, a click opens it.
 //!
 //! Only the rows in view are drawn, and only their pictures are kept. What
 //! was found out about a video is remembered, so the wall stands at once the
@@ -8,9 +9,12 @@
 
 mod draw;
 pub(crate) mod find;
+mod made;
+mod menu;
+mod new;
 mod rows;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +24,8 @@ use bhippi_film::copy::Cache;
 use bhippi_film::reader::Facts;
 use bhippi_film::work::{self, Job, State};
 use bhippi_ui::text_input::{TextInput, TextInputEvent};
+use bhippi_video::is_video_file;
+use bhippi_video::store::stem;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Pixels, RenderImage,
     ScrollHandle, SharedString, Task, Window, point, prelude::*, px,
@@ -27,8 +33,11 @@ use gpui::{
 
 use crate::{copies, strip};
 use find::{Found, Index, Known};
+use made::Made;
 use rows::Row;
 
+pub(crate) use draw::HEAD;
+pub(crate) use find::is_shown;
 pub use find::{FILMS, is_film};
 
 /// The most room for one picture, in pixels.
@@ -46,12 +55,56 @@ const RESTS: Duration = Duration::from_millis(1_500);
 /// What a video looks like before anything is known of it.
 const USUAL: f32 = 16. / 9.;
 
+/// The folder for finished videos, beside those they were made from.
+pub const EXPORTS: &str = "exports";
+/// Under videos that can be edited, films stand in rows so much lower.
+const LOWER: f32 = 0.7;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WallEvent {
     /// There are more videos than before, or less.
     Found,
-    /// This one was chosen.
+    /// This film was chosen.
     Open(PathBuf),
+    /// This video, to go on with it.
+    Edit(PathBuf),
+    /// This film on a timeline: a new video with it.
+    Cut(PathBuf),
+    /// This file is somewhere else now, or was deleted.
+    Moved { from: PathBuf, to: Option<PathBuf> },
+    /// A new one, so wide and high.
+    New([u32; 2]),
+    /// The agents shall make one.
+    Ask,
+}
+
+/// What lies together on the wall, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    /// Videos that can be edited.
+    Made,
+    /// What came out of them.
+    Exported,
+    Films,
+}
+
+impl Group {
+    fn of(found: &Found) -> Self {
+        let last = found.place.rsplit('/').next().unwrap_or_default();
+        match () {
+            () if is_video_file(&found.path) => Self::Made,
+            () if last.eq_ignore_ascii_case(EXPORTS) => Self::Exported,
+            () => Self::Films,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Made => "Videos",
+            Self::Exported => "Exported",
+            Self::Films => "Video files",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,33 +124,48 @@ impl Order {
     ];
 }
 
-enum Picture {
+#[derive(Debug, Clone, PartialEq)]
+enum Stand {
+    /// It wants a picture, or a newer one.
     Not,
     Coming,
-    /// Since when.
-    Here(Arc<RenderImage>, Instant),
+    /// These have to be looked at first.
+    Waits(Vec<PathBuf>),
+    Here,
+    /// There is nothing in it yet.
+    Empty,
     /// Nobody can read this file.
     Never,
 }
 
 struct Card {
     found: Found,
+    group: Group,
     name: SharedString,
     known: Option<Known>,
-    picture: Picture,
+    /// Since when. While it wants a newer one, the last.
+    picture: Option<(Arc<RenderImage>, Instant)>,
+    stand: Stand,
 }
 
 /// The video the mouse is on, and where along it.
 struct Peek {
     film: PathBuf,
     part: f32,
-    /// When each of its pictures begins.
-    pictures: Vec<(i64, Arc<RenderImage>)>,
+    of: Looks,
+}
+
+enum Looks {
+    /// When each of a film's pictures begins.
+    Film(Vec<(i64, Arc<RenderImage>)>),
+    /// One that can be edited is drawn as it is needed: what was drawn last,
+    /// and for which part something is being drawn.
+    Made { made: Option<Arc<Made>>, last: Option<Arc<RenderImage>>, draws: Option<f32> },
 }
 
 /// What came of asking for a picture.
 pub(crate) enum Got {
-    Picture(Arc<RenderImage>, Option<Known>),
+    Picture(Arc<RenderImage>, Option<Box<Known>>),
     /// It is being made.
     Later,
     Never,
@@ -124,13 +192,31 @@ pub struct Wall {
     /// The cards that are shown, in order.
     shown: Vec<usize>,
     rows: Vec<Row>,
+    /// What stands over some of the rows, and where.
+    heads: Vec<(f32, &'static str)>,
     /// Counts what changes the rows, and for which width and count they are.
     version: u64,
     laid: Option<(f32, u64)>,
 
+    /// Films somebody looked at while a card was asking for its picture.
+    looked: Vec<PathBuf>,
+    /// Those that cannot be read; nobody asks for them again.
+    failed: HashSet<PathBuf>,
+
     peek: Option<Peek>,
     /// Chosen with the keys: its place among those shown.
     chosen: Option<usize>,
+    /// The one that was opened last. From there the keys go on.
+    last: Option<PathBuf>,
+    /// The chosen one while its place is found anew.
+    held: Option<PathBuf>,
+    /// This one is to be shown as soon as it is found.
+    marks: Option<PathBuf>,
+    /// The shapes for a new one are shown.
+    news: bool,
+    menu: Option<menu::Menu>,
+    naming: Option<menu::Naming>,
+    said: Option<(SharedString, Task<()>)>,
     scroll: ScrollHandle,
     old: Vec<Arc<RenderImage>>,
 }
@@ -153,11 +239,14 @@ impl Wall {
             input.set_compact(true);
             input
         });
-        cx.subscribe(&search, |this, _, event: &TextInputEvent, cx| {
-            if *event == TextInputEvent::Changed {
+        cx.subscribe(&search, |this, _, event: &TextInputEvent, cx| match event {
+            TextInputEvent::Changed => {
+                this.chosen = None;
                 this.anew(cx);
                 this.scroll.set_offset(point(px(0.), px(0.)));
             }
+            TextInputEvent::Submit(_) => this.open_found(cx),
+            TextInputEvent::PasteImage { .. } => {}
         })
         .detach();
         cx.on_release(Self::let_pictures_go).detach();
@@ -177,10 +266,20 @@ impl Wall {
             writing: None,
             shown: Vec::new(),
             rows: Vec::new(),
+            heads: Vec::new(),
             version: 0,
             laid: None,
+            looked: Vec::new(),
+            failed: HashSet::new(),
             peek: None,
             chosen: None,
+            last: None,
+            held: None,
+            marks: None,
+            news: false,
+            menu: None,
+            naming: None,
+            said: None,
             scroll: ScrollHandle::new(),
             old: Vec::new(),
         };
@@ -211,7 +310,7 @@ impl Wall {
 
     /// Every video in view has its picture.
     pub fn is_whole(&self) -> bool {
-        let done = |c: &Card| matches!(c.picture, Picture::Here(..) | Picture::Never);
+        let done = |c: &Card| matches!(c.stand, Stand::Here | Stand::Empty | Stand::Never);
         let laid = self.laid.is_some_and(|(_, version)| version == self.version);
         self.found
             && (laid || self.cards.is_empty())
@@ -220,11 +319,12 @@ impl Wall {
 
     /// How things are, for test runs.
     pub fn state(&self) -> String {
-        let has = |c: &&Card| matches!(c.picture, Picture::Here(..));
+        let has = |c: &&Card| c.picture.is_some();
         format!(
-            "{{\"found\":{},\"videos\":{},\"shown\":{},\"rows\":{},\"pictures\":{},\"known\":{},\"chosen\":{:?}}}",
+            "{{\"found\":{},\"videos\":{},\"made\":{},\"shown\":{},\"rows\":{},\"pictures\":{},\"known\":{},\"chosen\":{:?}}}",
             self.found,
             self.cards.len(),
+            self.cards.iter().filter(|c| c.group == Group::Made).count(),
             self.shown.len(),
             self.rows.len(),
             self.cards.iter().filter(has).count(),
@@ -235,7 +335,7 @@ impl Wall {
 
     fn let_pictures_go(&mut self, cx: &mut App) {
         self.unpeek();
-        let cards = self.cards.drain(..).filter_map(|c| c.picture.image());
+        let cards = self.cards.drain(..).filter_map(|c| Some(c.picture?.0));
         for image in self.old.drain(..).chain(cards) {
             cx.drop_image(image, None);
         }
@@ -303,22 +403,58 @@ impl Wall {
         if !self.cards.is_empty() && self.cards.iter().map(|c| &c.found).eq(&found) {
             return;
         }
+        let chosen = self.chosen.take().and_then(|c| self.shown.get(c));
+        let chosen = chosen.map(|i| self.cards[*i].found.path.clone());
+        // What a video shows may have come or gone with its films.
+        let film = |f: &&Found| !is_video_file(&f.path);
+        let same_films =
+            self.cards.iter().map(|c| &c.found).filter(film).eq(found.iter().filter(film));
         let mut old: HashMap<PathBuf, Card> =
             self.cards.drain(..).map(|c| (c.found.path.clone(), c)).collect();
-        let cards = found.into_iter().map(|f| {
-            if old.get(&f.path).is_some_and(|c| c.found == f)
-                && let Some(same) = old.remove(&f.path)
-            {
-                return same;
+        let cards = found.into_iter().map(|f| match old.remove(&f.path) {
+            Some(mut same) if same.found == f => {
+                if !same_films && same.group == Group::Made && same.stand == Stand::Here {
+                    same.stand = Stand::Not;
+                }
+                same
             }
-            let name = f.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let known = self.index.get(&f.path).filter(|k| k.is(&f)).cloned();
-            Card { found: f, name: name.into(), known, picture: Picture::Not }
+            was => {
+                self.failed.remove(&f.path);
+                // One that was written anew keeps its picture until there is
+                // another one.
+                let (picture, last) = was.map_or((None, None), |c| (c.picture, c.known));
+                let known = self.index.get(&f.path).filter(|k| k.is(&f)).cloned().or(last);
+                let (name, group) = (name(&f, known.as_ref()), Group::of(&f));
+                Card { found: f, group, name, known, picture, stand: Stand::Not }
+            }
         });
         self.cards = cards.collect();
-        self.old.extend(old.into_values().filter_map(|c| c.picture.image()));
-        self.chosen = None;
+        self.old.extend(old.into_values().filter_map(|c| Some(c.picture?.0)));
+        self.held = chosen;
         self.anew(cx);
+    }
+
+    /// Chooses this one and brings it into view, also when it was made only
+    /// just now and is found a moment later.
+    pub fn mark(&mut self, film: PathBuf, cx: &mut Context<Self>) {
+        self.search.update(cx, |field, cx| field.clear(cx));
+        self.marks = Some(film);
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// Does so, as soon as there is something to choose from.
+    fn find_marked(&mut self, window: &mut Window) {
+        let Some(film) = &self.marks else { return };
+        if self.scroll.bounds().size.height <= px(0.) {
+            // It was never drawn: it is known in a moment how high it is.
+            return window.request_animation_frame();
+        }
+        let is_it = |i: &usize| self.cards[*i].found.path == *film;
+        if let Some(at) = self.shown.iter().position(is_it) {
+            (self.chosen, self.marks) = (Some(at), None);
+            self.show_chosen();
+        }
     }
 
     /// Others are shown, or in another order.
@@ -333,8 +469,8 @@ impl Wall {
         self.anew(cx);
     }
 
-    /// Those that are searched for, in the order that is wanted. The cards
-    /// themselves lie the newest first.
+    /// Those that are searched for, group by group in the order that is
+    /// wanted. The cards themselves lie the newest first.
     fn sort(&mut self, cx: &App) {
         let search = self.search.read(cx).text().trim().to_lowercase();
         let fits = |c: &Card| {
@@ -352,7 +488,35 @@ impl Wall {
                 all.sort_by_key(|i| std::cmp::Reverse(self.cards[*i].found.weight));
             }
         }
+        all.sort_by_key(|i| self.cards[*i].group);
         self.shown = all;
+    }
+
+    /// The rows of each group, one group under the other. A single one needs
+    /// no name.
+    fn lay_groups(&mut self, wide: f32) {
+        let group = |i: &usize| self.cards[*i].group;
+        let groups: Vec<&[usize]> = self.shown.chunk_by(|a, b| group(a) == group(b)).collect();
+        let made = groups.first().is_some_and(|g| group(&g[0]) == Group::Made);
+        let (mut all, mut heads, mut first, mut top) = (Vec::new(), Vec::new(), 0, 0.0);
+        for (n, cards) in groups.iter().enumerate() {
+            let own = group(&cards[0]);
+            if n > 0 || (groups.len() > 1 && !made) {
+                heads.push((top, own.label()));
+                top += draw::HEADING;
+            }
+            let shapes: Vec<f32> = cards.iter().map(|i| self.cards[*i].shape()).collect();
+            let target = rows::target(wide) * if made && own != Group::Made { LOWER } else { 1.0 };
+            let mut rows = rows::rows(&shapes, wide, target, draw::BELOW);
+            for row in &mut rows {
+                row.top += top;
+                row.cells.iter_mut().for_each(|c| c.film += first);
+            }
+            top = rows.last().map_or(top, |r| r.top + r.high + draw::BELOW);
+            first += cards.len();
+            all.extend(rows);
+        }
+        (self.rows, self.heads) = (all, heads);
     }
 
     /// Lays the rows for this width if anything changed. What is at the top
@@ -368,8 +532,11 @@ impl Wall {
             Some((card.found.path.clone(), top - r.top))
         });
         self.sort(cx);
-        let shapes: Vec<f32> = self.shown.iter().map(|i| self.cards[*i].shape()).collect();
-        self.rows = rows::rows(&shapes, wide, rows::target(wide), draw::BELOW);
+        if let Some(path) = self.held.take() {
+            let is_it = |i: &usize| self.cards[*i].found.path == path;
+            self.chosen = self.shown.iter().position(is_it);
+        }
+        self.lay_groups(wide);
         self.laid = Some((wide, self.version));
         let Some((path, below)) = held else { return };
         let at =
@@ -404,14 +571,7 @@ impl Wall {
                 }
                 let failed = matches!(state, State::Failed(_));
                 let told = this.update(cx, |this, cx| {
-                    let waits = |c: &&mut Card| {
-                        c.found.path == job.path && matches!(c.picture, Picture::Coming)
-                    };
-                    if job.copies != this.copies {
-                        return;
-                    }
-                    if let Some(card) = this.cards.iter_mut().find(waits) {
-                        card.picture = if failed { Picture::Never } else { Picture::Not };
+                    if job.copies == this.copies && this.looked(&job.path, failed) {
                         cx.notify();
                     }
                 });
@@ -423,18 +583,42 @@ impl Wall {
         .detach();
     }
 
+    /// Somebody looked at this film, or tried to. True: a card has waited for
+    /// it, and asks once more.
+    fn looked(&mut self, path: &Path, failed: bool) -> bool {
+        if failed {
+            self.failed.insert(path.into());
+        }
+        if self.cards.iter().any(|c| c.stand == Stand::Coming) {
+            self.looked.push(path.into());
+        } else {
+            self.looked.clear();
+        }
+        let mut any = false;
+        for card in &mut self.cards {
+            let Stand::Waits(films) = &mut card.stand else { continue };
+            films.retain(|p| p != path);
+            if films.is_empty() {
+                card.stand = Stand::Not;
+                any = true;
+            }
+        }
+        any
+    }
+
     /// Fetches pictures for what is in view, and then for what is close.
     fn fetch(&mut self, cx: &mut Context<Self>) {
-        let coming = self.cards.iter().filter(|c| matches!(c.picture, Picture::Coming)).count();
+        let busy = |c: &&Card| matches!(c.stand, Stand::Coming | Stand::Waits(_));
+        let coming = self.cards.iter().filter(busy).count();
         let near = self.in_view(1.0);
         let of = |rows: Range<usize>| rows.flat_map(|r| self.of_row(r)).collect::<Vec<_>>();
         let mut wanted = of(self.in_view(0.0));
         wanted.extend(of(near));
-        wanted.retain(|i| matches!(self.cards[*i].picture, Picture::Not));
+        wanted.retain(|i| self.cards[*i].stand == Stand::Not);
         let mut left = AT_ONCE.saturating_sub(coming);
         for i in wanted {
             // Some are named twice: seen, and close.
-            if left > 0 && matches!(self.cards[i].picture, Picture::Not) {
+            if left > 0 && self.cards[i].stand == Stand::Not {
                 left -= 1;
                 self.fetch_one(i, cx);
             }
@@ -444,11 +628,28 @@ impl Wall {
 
     fn fetch_one(&mut self, i: usize, cx: &mut Context<Self>) {
         let card = &mut self.cards[i];
-        card.picture = Picture::Coming;
-        let (found, known) = (card.found.clone(), card.known.clone());
-        let copies = self.copies.clone();
+        card.stand = Stand::Coming;
+        let found = card.found.clone();
+        let known = card.known.clone().filter(|k| k.is(&found));
+        let (copies, made) = (self.copies.clone(), card.group == Group::Made);
+        if !made && self.failed.contains(&found.path) {
+            card.stand = Stand::Never;
+            return;
+        }
+        let failed = if made { self.failed.clone() } else { HashSet::new() };
         let work = cx.background_spawn(async move {
-            let got = fetch(&found, known.as_ref(), &copies).unwrap_or(Got::Never);
+            if made {
+                let got = made::fetch(&found, known.as_ref(), copies, failed).await;
+                return (found, got);
+            }
+            let got = match fetch(&found, known.as_ref(), &copies) {
+                Some(Got::Picture(image, new)) => match new.map(|k| *k).or(known) {
+                    Some(known) => made::Got::Picture(image, known),
+                    None => made::Got::Never,
+                },
+                Some(Got::Later) => made::Got::Later(vec![found.path.clone()]),
+                Some(Got::Never) | None => made::Got::Never,
+            };
             (found, got)
         });
         cx.spawn(async move |this, cx| {
@@ -458,41 +659,47 @@ impl Wall {
         .detach();
     }
 
-    fn got(&mut self, found: &Found, got: Got, cx: &mut Context<Self>) {
+    fn got(&mut self, found: &Found, got: made::Got, cx: &mut Context<Self>) {
         let Some(card) = self.cards.iter_mut().find(|c| c.found == *found) else { return };
-        match got {
-            Got::Picture(image, known) => {
-                if let Picture::Here(old, _) = &card.picture {
-                    self.old.push(old.clone());
-                }
-                card.picture = Picture::Here(image, Instant::now());
-                if let Some(known) = known {
-                    let shape = card.shape();
-                    card.known = Some(known.clone());
-                    if (card.shape() - shape).abs() > 0.001 || self.order == Order::Longest {
-                        self.version += 1;
-                    }
-                    self.index.insert(found.path.clone(), known);
-                    self.write_soon(cx);
-                }
+        let (image, known, stand) = match got {
+            made::Got::Picture(image, known) => (Some(image), Some(known), Stand::Here),
+            made::Got::Empty(known) => (None, Some(known), Stand::Empty),
+            made::Got::Later(mut waits) => {
+                // Some may have been looked at before this was heard of.
+                waits.retain(|p| !self.looked.contains(p));
+                card.stand = if waits.is_empty() { Stand::Not } else { Stand::Waits(waits) };
+                return cx.notify();
             }
-            Got::Later => return,
-            Got::Never => card.picture = Picture::Never,
+            made::Got::Never => (None, None, Stand::Never),
+        };
+        let since = card.picture.as_ref().map(|(_, since)| *since);
+        let fresh = image.map(|image| (image, since.unwrap_or_else(Instant::now)));
+        self.old.extend(std::mem::replace(&mut card.picture, fresh).map(|(old, _)| old));
+        card.stand = stand;
+        if let Some(known) = known.filter(|k| card.known.as_ref() != Some(k)) {
+            let shape = card.shape();
+            card.name = name(found, Some(&known));
+            card.known = Some(known.clone());
+            let order = matches!(self.order, Order::Longest | Order::Name);
+            if (card.shape() - shape).abs() > 0.001 || order {
+                self.version += 1;
+            }
+            self.index.insert(found.path.clone(), known);
+            self.write_soon(cx);
         }
         cx.notify();
     }
 
     /// Lets go of pictures that are far away.
     fn forget(&mut self) {
-        let here = |c: &Card| matches!(c.picture, Picture::Here(..));
-        if self.cards.iter().filter(|c| here(c)).count() <= KEPT {
+        if self.cards.iter().filter(|c| c.picture.is_some()).count() <= KEPT {
             return;
         }
         let near: Vec<usize> = self.in_view(3.0).flat_map(|r| self.of_row(r)).collect();
-        for i in 0..self.cards.len() {
-            if here(&self.cards[i]) && !near.contains(&i) {
-                let gone = std::mem::replace(&mut self.cards[i].picture, Picture::Not);
-                self.old.extend(gone.image());
+        for (i, card) in self.cards.iter_mut().enumerate() {
+            if card.stand == Stand::Here && !near.contains(&i) {
+                card.stand = Stand::Not;
+                self.old.extend(card.picture.take().map(|(image, _)| image));
             }
         }
     }
@@ -519,15 +726,28 @@ impl Wall {
         if let Some(p) = self.peek.as_mut().filter(|p| p.film == film) {
             if p.part != part {
                 p.part = part;
+                self.draw_peek(cx);
                 cx.notify();
             }
             return;
         }
         self.unpeek();
-        self.peek = Some(Peek { film: film.into(), part, pictures: Vec::new() });
+        let Some(card) = self.cards.iter().find(|c| c.found.path == film) else { return };
+        let made = card.group == Group::Made;
+        let known = card.known.clone();
+        let of = match made {
+            true => Looks::Made { made: None, last: None, draws: None },
+            false => Looks::Film(Vec::new()),
+        };
+        self.peek = Some(Peek { film: film.into(), part, of });
         cx.notify();
-        let card = self.cards.iter().find(|c| c.found.path == film);
-        let Some(key) = card.and_then(|c| c.known.as_ref()).map(|k| k.key.clone()) else { return };
+        if made {
+            if known.is_some_and(|k| k.facts.end > 0) {
+                self.read_peek(film, cx);
+            }
+            return;
+        }
+        let Some(key) = known.map(|k| k.key) else { return };
         let (copies, film) = (self.copies.clone(), film.to_path_buf());
         let work = cx.background_spawn(async move {
             let look = Cache::new(copies, u64::MAX).kept(&key)?.look()?;
@@ -538,7 +758,7 @@ impl Wall {
             let Some(pictures) = work.await else { return };
             this.update(cx, |this, cx| match &mut this.peek {
                 Some(p) if p.film == film => {
-                    p.pictures = pictures;
+                    p.of = Looks::Film(pictures);
                     cx.notify();
                 }
                 // Never painted: nothing holds them.
@@ -549,9 +769,64 @@ impl Wall {
         .detach();
     }
 
+    /// Reads the video under the mouse, to draw its pictures.
+    fn read_peek(&mut self, film: &Path, cx: &mut Context<Self>) {
+        let (copies, failed) = (self.copies.clone(), self.failed.clone());
+        let film = film.to_path_buf();
+        let at = film.clone();
+        let work = cx.background_spawn(async move { Made::read(&at, copies, failed) });
+        cx.spawn(async move |this, cx| {
+            let read = work.await;
+            this.update(cx, |this, cx| {
+                let Some(p) = this.peek.as_mut().filter(|p| p.film == film) else { return };
+                if let Looks::Made { made, .. } = &mut p.of {
+                    *made = read;
+                    this.draw_peek(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Draws what is under the mouse, one picture after the other.
+    fn draw_peek(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.peek else { return };
+        let Looks::Made { made: Some(made), draws, .. } = &mut p.of else { return };
+        if draws.is_some() {
+            return;
+        }
+        let (part, made, film) = (p.part, made.clone(), p.film.clone());
+        *draws = Some(part);
+        let at = (f64::from(part) * made.end() as f64) as i64;
+        let work = cx.background_spawn(async move { made.draw(at.min(made.end() - 1)).await });
+        cx.spawn(async move |this, cx| {
+            let image = work.await;
+            this.update(cx, |this, cx| {
+                let peek = this.peek.as_mut().filter(|p| p.film == film);
+                let Some(Peek { part: now, of: Looks::Made { last, draws, .. }, .. }) = peek else {
+                    return;
+                };
+                *draws = None;
+                let more = *now != part;
+                if let Some(image) = image {
+                    this.old.extend(last.replace(image));
+                    cx.notify();
+                }
+                if more {
+                    this.draw_peek(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn unpeek(&mut self) {
-        if let Some(p) = self.peek.take() {
-            self.old.extend(p.pictures.into_iter().map(|(_, image)| image));
+        match self.peek.take().map(|p| p.of) {
+            Some(Looks::Film(all)) => self.old.extend(all.into_iter().map(|(_, image)| image)),
+            Some(Looks::Made { last, .. }) => self.old.extend(last),
+            None => {}
         }
     }
 
@@ -563,20 +838,59 @@ impl Wall {
     }
 
     fn open(&mut self, film: &Path, cx: &mut Context<Self>) {
-        cx.emit(WallEvent::Open(film.into()));
+        self.unpeek();
+        (self.chosen, self.marks, self.last) = (None, None, Some(film.into()));
+        cx.emit(match is_video_file(film) {
+            true => WallEvent::Edit(film.into()),
+            false => WallEvent::Open(film.into()),
+        });
     }
 
     // ------------------------------------------------------------ the keys
 
-    fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
-        if k.modifiers.modified() {
+        if k.key == "escape" && self.naming.take().is_some() {
+            // It keeps the name it had.
+            window.focus(&self.focus);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        let searches = self.search.focus_handle(cx).is_focused(window);
+        if k.key == "escape" && searches && !(self.ordering || self.news || self.menu.is_some()) {
+            // What was typed goes first, then the field lets go of the keys.
+            if self.search.read(cx).text().is_empty() {
+                window.focus(&self.focus);
+            } else {
+                self.search.update(cx, |field, cx| field.clear(cx));
+                self.anew(cx);
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // A field has them.
+        if k.modifiers.modified() || !self.focus.is_focused(window) {
             return;
         }
         let last = self.shown.len().saturating_sub(1);
         let to = match k.key.as_str() {
+            "left" | "right" | "up" | "down" if self.chosen.is_none() => {
+                let opened = self.last.as_ref();
+                let is_it = |i: &usize| opened == Some(&self.cards[*i].found.path);
+                self.shown.iter().position(is_it).unwrap_or(0)
+            }
             "left" => self.chosen.map_or(0, |c| c.saturating_sub(1)),
             "right" => self.chosen.map_or(0, |c| (c + 1).min(last)),
+            // Above the first row is the search field.
+            "up" if Some(self.beside(-1)) == self.chosen => {
+                self.chosen = None;
+                self.search.read(cx).focus(window);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             "up" => self.beside(-1),
             "down" => self.beside(1),
             "home" => 0,
@@ -589,15 +903,46 @@ impl Wall {
                 }
                 return;
             }
-            "escape" if self.ordering => {
-                self.ordering = false;
+            "escape" if self.ordering || self.news || self.menu.is_some() => {
+                (self.ordering, self.news, self.menu) = (false, false, None);
+                cx.stop_propagation();
                 cx.notify();
+                return;
+            }
+            "f2" => {
+                let card = self.chosen.and_then(|c| self.shown.get(c)).map(|i| &self.cards[*i]);
+                let made = card.filter(|c| c.group == Group::Made);
+                if let Some(path) = made.map(|c| c.found.path.clone()) {
+                    self.name_card(&path, window, cx);
+                    cx.stop_propagation();
+                }
                 return;
             }
             _ => return,
         };
         if !self.shown.is_empty() {
-            self.chosen = Some(to);
+            (self.chosen, self.marks) = (Some(to), None);
+            self.show_chosen();
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Enter while searching: the first one that was found.
+    fn open_found(&mut self, cx: &mut Context<Self>) {
+        self.sort(cx);
+        let searches = !self.search.read(cx).text().trim().is_empty();
+        let first = self.shown.first().filter(|_| searches);
+        if let Some(path) = first.map(|i| self.cards[*i].found.path.clone()) {
+            self.open(&path, cx);
+        }
+    }
+
+    /// The down key while searching: to what was found.
+    fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus);
+        if !self.shown.is_empty() {
+            (self.chosen, self.marks) = (Some(0), None);
             self.show_chosen();
         }
         cx.stop_propagation();
@@ -640,10 +985,14 @@ impl Card {
     }
 }
 
-impl Picture {
-    fn image(self) -> Option<Arc<RenderImage>> {
-        if let Self::Here(image, _) = self { Some(image) } else { None }
+/// A film goes by its file's name, a video by its own.
+fn name(found: &Found, known: Option<&Known>) -> SharedString {
+    if !is_video_file(&found.path) {
+        let name = found.path.file_name().unwrap_or_default();
+        return name.to_string_lossy().into_owned().into();
     }
+    let own = known.and_then(|k| k.name.as_ref()).map(|n| n.name.trim().to_string());
+    own.filter(|n| !n.is_empty()).unwrap_or_else(|| stem(&found.path)).into()
 }
 
 /// The picture that stands for this video, from where it was kept, or having
@@ -663,7 +1012,8 @@ pub(crate) fn fetch(found: &Found, known: Option<&Known>, copies: &Path) -> Opti
             let entry = cache.entry(&found.path).ok()?;
             let poster = entry.poster();
             let image = strip::picture(&entry.look()?, poster, ROOM)?;
-            Some(Got::Picture(image, Some(Known::new(found, entry.key(), poster, facts))))
+            let known = Known::new(found, entry.key(), poster, facts);
+            Some(Got::Picture(image, Some(Box::new(known))))
         }
         State::Failed(_) => Some(Got::Never),
         _ => Some(Got::Later),

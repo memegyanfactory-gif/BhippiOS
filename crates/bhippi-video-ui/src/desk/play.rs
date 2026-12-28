@@ -1,8 +1,6 @@
 //! How the pane plays: the player in its own process, the newest picture it
 //! painted, and where it is right now.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,15 +11,14 @@ use bhippi_video::{Id, Rate, Video};
 use gpui::{Context, RenderImage, Task, Window};
 
 use super::Desk;
+use crate::eyes::Eyes;
 use crate::loud;
 use crate::stage::{MOST, Stage};
 
 /// The room for the picture has to rest so long before a new one is asked
 /// for: while a panel is pulled the old picture is stretched.
 const RESTS: Duration = Duration::from_millis(90);
-/// After so long without being painted a video that plays is stopped.
-const HIDDEN: Duration = Duration::from_millis(500);
-/// And after so long its player is given back.
+/// After so long without being painted its player is given back.
 const ASLEEP: Duration = Duration::from_secs(30);
 const FASTEST: f64 = 8.0;
 /// Level bars fall by so much a second.
@@ -47,7 +44,7 @@ pub(super) struct Player {
     /// Pictures that are not painted any more; let go of when it draws next.
     pub old: Vec<Arc<RenderImage>>,
     /// When it was painted last.
-    pub seen: Rc<Cell<Instant>>,
+    pub seen: Eyes,
 
     pub plays: bool,
     speed: f64,
@@ -82,7 +79,7 @@ impl Default for Player {
             clear: false,
             sharp: false,
             old: Vec::new(),
-            seen: Rc::new(Cell::new(now)),
+            seen: Eyes::new(),
             plays: false,
             speed: 1.0,
             round: false,
@@ -214,7 +211,7 @@ impl Desk {
         self.player.stage = Some(stage);
         self.say_loud();
         self.say_round(cx);
-        self.player.seen.set(Instant::now());
+        self.player.seen.see();
         self.player.hears = Some(cx.spawn_in(window, async move |this, cx| {
             while rings.recv().await.is_ok() {
                 if this.update_in(cx, |this, window, cx| this.hear(window, cx)).is_err() {
@@ -237,7 +234,7 @@ impl Desk {
     /// player. Its last picture stays. True: it sleeps.
     fn sleep(&mut self) -> bool {
         let p = &mut self.player;
-        let idle = p.seen.get().elapsed() > ASLEEP;
+        let idle = p.seen.away() > ASLEEP;
         if idle {
             (p.stage, p.hears, p.resting, p.plays) = (None, None, None, false);
         }
@@ -278,7 +275,11 @@ impl Desk {
                     (p.plays, p.trouble) = (false, Some(error));
                     told = true;
                 }
-                Say::Kept { parts } => self.line.update(cx, |line, _| line.is_ready(parts)),
+                Say::Kept { parts } => {
+                    self.line.update(cx, |line, _| line.is_ready(parts));
+                    // While it plays it is painted all the time anyway.
+                    told = true;
+                }
                 Say::Saved { to } => self.saved(Ok(to), cx),
                 Say::Unsaved { error } => self.saved(Err(error.message), cx),
                 Say::Opened { .. }
@@ -293,9 +294,12 @@ impl Desk {
             told = true;
         }
         self.follow(cx);
-        self.is_it_hidden(window, cx);
         if told || self.at(cx) != was {
             cx.notify();
+            // Its pane was closed or covered: then it stops.
+            if self.player.plays && self.player.seen.miss(window.is_window_active()) {
+                self.play(false, cx);
+            }
         }
     }
 
@@ -324,15 +328,6 @@ impl Desk {
         if p.plays && p.speed > 0.0 && now >= to as f64 && now < to as f64 + 12.0 {
             self.play(false, cx);
             self.go_to(to - 1, false, cx);
-        }
-    }
-
-    /// Its pane was closed or covered while the window is in use: then it
-    /// stops.
-    fn is_it_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let away = self.player.seen.get().elapsed() > HIDDEN;
-        if self.player.plays && away && window.is_window_active() {
-            self.play(false, cx);
         }
     }
 
@@ -376,7 +371,7 @@ impl Desk {
         }
         // Seen at once; the player says the same a moment later.
         (p.plays, p.placed, p.mark.1) = (on, false, Instant::now());
-        p.seen.set(Instant::now());
+        p.seen.see();
         p.ask(Ask::Play { on });
         self.follow(cx);
         self.stir(cx);

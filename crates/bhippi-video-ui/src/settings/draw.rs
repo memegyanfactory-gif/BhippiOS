@@ -4,7 +4,6 @@
 use bhippi_film::ticks;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{Ellipsis as _, icon_button_sm, outline_button, pill_toggle, tooltip};
-use bhippi_ui::scrollbar::{self, Axis};
 use bhippi_ui::theme::{
     ICON, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_XS, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META,
     TEXT_UI, Theme, active_theme,
@@ -22,7 +21,7 @@ use super::rows::{Keys, Numbers, way};
 use super::*;
 use crate::desk::shapes::{SHAPES, shape_name, shape_tile};
 use crate::line::shades::Shades;
-use crate::parts::{lifted, pulling, slider, tip};
+use crate::parts::{bar, lifted, pulling, slider, tip};
 use crate::room::in_room;
 use crate::tiles::Key;
 use crate::words;
@@ -190,13 +189,6 @@ impl Settings {
             About::Video => self.of_video(&theme, cx),
         };
         let handle = &self.scroll;
-        // Only after the list was laid out it is known how far down it goes.
-        let own = handle.clone();
-        let bar = in_room(move |_, window, cx| {
-            let id = "video-settings-bar";
-            let bar = scrollbar::for_handle(id, Axis::Vertical, &own, &theme, window, cx);
-            div().relative().size_full().children(bar)
-        });
         div()
             .relative()
             .size_full()
@@ -217,7 +209,7 @@ impl Settings {
                             .children(body),
                     ),
             )
-            .child(bar.absolute().inset_0())
+            .child(bar("video-settings-bar", handle))
             .into_any_element()
     }
 

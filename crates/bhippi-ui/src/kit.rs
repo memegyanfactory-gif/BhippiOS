@@ -431,6 +431,8 @@ pub struct Segment {
     pub icon: Option<Icon>,
     /// A tooltip, for icon-only segments.
     pub hint: Option<SharedString>,
+    /// It cannot be chosen now; its tooltip says why.
+    pub off: bool,
 }
 
 impl Segment {
@@ -471,6 +473,7 @@ pub fn segmented(
         let text_color = if chosen { theme.text } else { theme.text_muted };
         let hover_text = theme.text;
         let item = div().id(SharedString::from(format!("{id}-{ix}")));
+        let off = segment.off;
         let item = tab_stop(item, theme.focus_ring)
             .flex()
             .flex_1()
@@ -482,15 +485,16 @@ pub fn segmented(
             .rounded(px(RADIUS_SM))
             .text_size(px(TEXT_UI))
             .text_color(text_color)
-            .cursor_pointer()
+            .when(off, |b| b.opacity(0.38))
+            .when(!off, |b| b.cursor_pointer())
             .when(chosen, |b| b.bg(theme.bg_active).border_color(theme.window_border))
-            .when(!chosen, |b| b.hover(move |s| s.text_color(hover_text)))
+            .when(!chosen && !off, |b| b.hover(move |s| s.text_color(hover_text)))
             .when_some(segment.icon, |b, glyph| {
                 b.child(icon(glyph).size(px(ICON_SM)).text_color(text_color))
             })
             .when_some(segment.label, |b, label| b.child(label))
             .when_some(segment.hint, |b, hint| b.tooltip(tooltip(hint)))
-            .on_click(move |_, window, cx| on_select(&ix, window, cx));
+            .when(!off, |b| b.on_click(move |_, window, cx| on_select(&ix, window, cx)));
         well = well.child(item);
     }
     well

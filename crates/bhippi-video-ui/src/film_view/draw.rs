@@ -4,11 +4,11 @@ use bhippi_film::copy::Waves;
 use bhippi_film::reader::is_sound;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{Ellipsis as _, icon_button, popover, tooltip};
-use bhippi_ui::layer;
 use bhippi_ui::theme::{
     ICON_SM, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_XS, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM,
     SPACE_XL, TEXT_HEADING, TEXT_META, TEXT_UI, Theme, active_theme, mix, with_alpha,
 };
+use bhippi_ui::{layer, outside};
 use gpui::{
     App, BorderStyle, Canvas, ClickEvent, Corners, CursorStyle, DispatchPhase, Div, Entity,
     FontWeight, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use super::*;
+use crate::parts::not_the_second;
 use crate::room::in_room;
 
 /// The strip: its pictures, and the wave below them, in points.
@@ -67,6 +68,9 @@ impl Render for FilmView {
         if std::mem::take(&mut self.keys) {
             window.focus(&self.focus);
         }
+        if self.playing {
+            crate::exports::make_way();
+        }
         let view = cx.entity();
         let all = in_room(move |room, window, cx| {
             let theme = active_theme(window, cx);
@@ -81,6 +85,7 @@ impl Render for FilmView {
         let film = div()
             .id("film")
             .track_focus(&self.focus)
+            .capture_any_mouse_down(not_the_second(self.born))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(
                 MouseButton::Left,
@@ -186,7 +191,7 @@ impl FilmView {
         let picture = canvas(
             move |b, window, cx| view.update(cx, |this, cx| this.placed(b, window, cx)),
             move |b, (), window, _| {
-                seen.set(Instant::now());
+                seen.see();
                 let Some(image) = image else { return };
                 let scale = window.scale_factor();
                 let gap = if full { 0.0 } else { GROUND * 2.0 };
@@ -416,7 +421,7 @@ impl FilmView {
                 .tooltip(tooltip(tip))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(to) = &to {
-                        cx.reveal_path(to);
+                        outside::reveal(cx, to);
                     }
                     this.saved = None;
                     cx.notify();
@@ -1020,7 +1025,7 @@ impl FilmView {
                     })
                     .child(
                         action("film-folder", Icon::Folder, "Show in folder", theme)
-                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                            .on_click(move |_, _, cx| outside::reveal(cx, &path)),
                     )
                     .child(
                         action("film-ask", Icon::Message, "Ask about this", theme)

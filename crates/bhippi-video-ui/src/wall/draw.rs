@@ -1,35 +1,41 @@
-//! How the wall is drawn: a search field and the order above it, the rows,
-//! and under every picture its name and what it is.
+//! How the wall is drawn: a search field, the order and the button for a new
+//! video above it, the rows, and under every picture its name and what it is.
 
 use bhippi_ui::empty::{EmptyVisual, empty_view};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{Ellipsis as _, icon_button, menu_row, popover, tooltip};
 use bhippi_ui::layer;
-use bhippi_ui::scrollbar::{self, Axis};
 use bhippi_ui::status::motion;
+use bhippi_ui::text_input::Down;
 use bhippi_ui::theme::{
-    ICON_SM, RADIUS, SPACE_LG, SPACE_MD, SPACE_XL, TEXT_META, TEXT_UI, Theme, active_theme,
-    with_alpha,
+    ICON_SM, RADIUS, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_META, TEXT_UI, Theme,
+    active_theme, with_alpha,
 };
 use gpui::{
-    AnyElement, BorderStyle, ClickEvent, Corners, FontWeight, MouseButton, MouseMoveEvent,
-    Stateful, canvas, div, quad, rgb, transparent_black,
+    AnyElement, BorderStyle, ClickEvent, Corners, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Stateful, canvas, div, quad, rgb, transparent_black,
 };
 
 use super::rows::Cell;
 use super::*;
+use crate::parts::bar;
 use crate::room::in_room;
 use crate::words;
 
 /// Under each picture: its name, what it is, and the gap to the next row.
 pub(super) const BELOW: f32 = 62.;
-const HEAD: f32 = 54.;
+/// What stands over the rows of a group.
+pub(super) const HEADING: f32 = 32.;
+pub(crate) const HEAD: f32 = 54.;
+/// In less room the button for a new video is only its sign.
+const SHORT: f32 = 430.;
 const SIDES: f32 = SPACE_XL;
 const ROUND: f32 = 10.;
 /// So long a picture takes to appear.
 const APPEARS: f32 = 0.16;
-/// A card narrower than this says less.
-const NARROW: f32 = 150.;
+/// A card narrower than this says less, and one that is narrower still only
+/// its shape.
+const NARROW: [f32; 2] = [200., 132.];
 
 impl Render for Wall {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -41,7 +47,7 @@ impl Render for Wall {
             window.focus(&self.focus);
         }
         let body = if self.cards.is_empty() {
-            self.nothing(&theme)
+            self.nothing(&theme, cx)
         } else {
             let view = cx.entity();
             let rows = in_room(move |room, window, cx| {
@@ -49,6 +55,10 @@ impl Render for Wall {
             });
             rows.size_full().into_any_element()
         };
+        let view = cx.entity();
+        let head = in_room(move |room, window, cx| {
+            view.update(cx, |this, cx| this.head(f32::from(room.width), window, cx))
+        });
         div()
             .id("video-wall")
             .track_focus(&self.focus)
@@ -57,16 +67,19 @@ impl Render for Wall {
                 MouseButton::Left,
                 cx.listener(|this, _, window, _| window.focus(&this.focus)),
             )
+            .relative()
             .size_full()
             .flex()
             .flex_col()
-            .when(!self.cards.is_empty(), |d| d.child(self.head(&theme, window, cx)))
+            .when(!self.cards.is_empty(), |d| d.child(head.flex_none().w_full().h(px(HEAD))))
             .child(div().flex_1().min_h_0().child(body))
+            .children(self.said_card(&theme))
+            .children(self.card_menu(&theme, cx))
     }
 }
 
 impl Wall {
-    fn nothing(&self, theme: &Theme) -> AnyElement {
+    fn nothing(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if !self.found {
             // Most folders are gone through before anybody could read it.
             return div().into_any_element();
@@ -75,12 +88,21 @@ impl Wall {
             EmptyVisual::Icon(Icon::Film),
             "No videos yet",
             "Videos in this folder show up here, also those your agents make.",
-            None,
+            Some(self.new_button(false, theme, cx).into_any_element()),
             theme,
         )
     }
 
-    fn head(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn head(
+        &mut self,
+        wide: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        // What is counted here is found out there.
+        self.lay(wide - SIDES * 2., cx);
+        self.find_marked(window);
+        let theme = &active_theme(window, cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
         let (all, some) = (self.cards.len(), self.shown.len());
         let count = match (all, some) {
@@ -103,11 +125,11 @@ impl Wall {
             .border_color(if focused { theme.focus_ring } else { theme.bg_raised })
             // Pressed here, the keys go into the field.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .capture_action(cx.listener(|this, _: &Down, window, cx| this.leave_search(window, cx)))
             .child(icon(Icon::Search).flex_none().size(px(ICON_SM)).text_color(theme.text_faint))
             .child(div().flex_1().min_w_0().child(self.search.clone()));
         div()
-            .flex_none()
-            .h(px(HEAD))
+            .size_full()
             .px(px(SIDES))
             .flex()
             .items_center()
@@ -123,6 +145,7 @@ impl Wall {
                     .child(count),
             )
             .child(self.orders(theme, cx))
+            .child(self.new_button(wide < SHORT, theme, cx))
     }
 
     fn orders(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -181,6 +204,20 @@ impl Wall {
                 .into_any_element();
         }
         let chosen = self.chosen.filter(|_| self.focus.is_focused(window));
+        let heads = self.heads.iter().map(|(top, text)| {
+            div()
+                .absolute()
+                .left(px(SIDES + 2.))
+                .top(px(*top))
+                .h(px(HEADING - 8.))
+                .flex()
+                .items_center()
+                .text_size(px(TEXT_META))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
+                .child(*text)
+        });
+        let heads: Vec<_> = heads.collect();
         let mut cards = Vec::new();
         for row in &self.rows[self.in_view(0.1)] {
             for cell in &row.cells {
@@ -188,14 +225,6 @@ impl Wall {
             }
         }
         let high = self.rows.last().map_or(0.0, |r| r.top + r.high + BELOW);
-        let bar = scrollbar::for_handle(
-            "video-wall-bar",
-            Axis::Vertical,
-            &self.scroll,
-            &theme,
-            window,
-            cx,
-        );
         div()
             .relative()
             .size_full()
@@ -207,9 +236,9 @@ impl Wall {
                     .track_scroll(&self.scroll)
                     // A little room, or the ring of the first row is cut off.
                     .pt(px(2.))
-                    .child(div().relative().w_full().h(px(high)).children(cards)),
+                    .child(div().relative().w_full().h(px(high)).children(heads).children(cards)),
             )
-            .children(bar)
+            .child(bar("video-wall-bar", &self.scroll))
             .into_any_element()
     }
 
@@ -225,19 +254,21 @@ impl Wall {
         let film = card.found.path.clone();
         let peek = self.peek.as_ref().filter(|p| p.film == film);
         let end = card.facts().map_or(0, |f| f.end);
-        let ring = match (chosen, peek) {
+        let touched = peek.is_some() || self.menu_of().is_some_and(|p| p == film);
+        let ring = match (chosen, touched) {
             (true, _) => Some(theme.focus_ring),
-            (_, Some(_)) => Some(theme.text_faint),
+            (_, true) => Some(theme.text_faint),
             _ => None,
         };
         let (still, since) = match &card.picture {
-            Picture::Here(image, since) => (Some(image.clone()), since.elapsed().as_secs_f32()),
-            _ => (None, 0.0),
+            Some((image, since)) => (Some(image.clone()), since.elapsed().as_secs_f32()),
+            None => (None, 0.0),
         };
         let image = peek.and_then(|p| p.at(end)).or(still);
         let there = if motion(cx) { (since / APPEARS).min(1.0) } else { 1.0 };
-        let never = matches!(card.picture, Picture::Never);
-        let part = peek.map(|p| p.part);
+        let bare = image.is_none() && matches!(card.stand, Stand::Never | Stand::Empty);
+        let sign = if card.stand == Stand::Never { Icon::AlertTriangle } else { Icon::Film };
+        let part = peek.filter(|_| end > 0).map(|p| p.part);
 
         let picture = canvas(
             |_, _, _| {},
@@ -298,7 +329,7 @@ impl Wall {
                 .child(words::length(f.end))
         });
         let (left, wide) = (px(SIDES + cell.left), cell.wide);
-        let (on, off, open) = (film.clone(), film.clone(), film);
+        let (on, off, open, menu) = (film.clone(), film.clone(), film.clone(), film.clone());
         let frame = div()
             .id("picture")
             .relative()
@@ -308,11 +339,9 @@ impl Wall {
             .bg(theme.bg_raised)
             .cursor_pointer()
             .child(div().size_full().opacity(there).child(picture.size_full()))
-            .when(never, |d| {
+            .when(bare, |d| {
                 d.flex().items_center().justify_center().child(
-                    div()
-                        .absolute()
-                        .child(icon(Icon::Film).size(px(22.)).text_color(theme.text_faint)),
+                    div().absolute().child(icon(sign).size(px(22.)).text_color(theme.text_faint)),
                 )
             })
             .children(length)
@@ -326,9 +355,39 @@ impl Wall {
                     this.peek_away(&off, cx);
                 }
             }));
-        let place = &card.found.place;
-        let whole =
-            if place.is_empty() { card.name.to_string() } else { format!("{place}/{}", card.name) };
+        let (about, trouble) = card.about(wide);
+        let ink = if trouble { theme.warn } else { theme.text_faint };
+        let warns = trouble.then(|| icon(Icon::AlertTriangle).size(px(12.)).text_color(ink));
+        let below = div()
+            .pt(px(1.))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS + 1.))
+            .text_size(px(TEXT_META))
+            .text_color(ink)
+            .children(warns.map(|w| w.flex_none()))
+            .child(div().min_w_0().ellipsis().child(about));
+        let words = match self.name_field(&film, theme) {
+            Some(field) => {
+                div().pt(px(SPACE_MD - 1.)).child(field).child(below.px(px(2.))).into_any_element()
+            }
+            None => div()
+                .id("name")
+                .pt(px(SPACE_MD))
+                .px(px(2.))
+                .cursor_pointer()
+                .tooltip(tooltip(card.whole_place()))
+                .child(
+                    div()
+                        .ellipsis()
+                        .text_size(px(TEXT_UI))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(card.name.clone()),
+                )
+                .child(below)
+                .into_any_element(),
+        };
         div()
             .id(("video", cell.film))
             .absolute()
@@ -336,52 +395,70 @@ impl Wall {
             .top(px(row.top))
             .w(px(wide))
             .child(frame)
-            .child(
-                div()
-                    .id("name")
-                    .pt(px(SPACE_MD))
-                    .px(px(2.))
-                    .cursor_pointer()
-                    .tooltip(tooltip(whole))
-                    .child(
-                        div()
-                            .ellipsis()
-                            .text_size(px(TEXT_UI))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(card.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .pt(px(1.))
-                            .ellipsis()
-                            .text_size(px(TEXT_META))
-                            .text_color(theme.text_faint)
-                            .child(card.about(wide)),
-                    ),
+            .child(words)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.open_menu(e.position, menu.clone(), cx);
+                }),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(&open, cx)))
     }
 }
 
 impl Card {
-    /// `1920 × 1080 · 48 MB`, or less where there is no room.
-    fn about(&self, wide: f32) -> String {
-        let weight = words::weight(self.found.weight);
-        match self.facts() {
-            _ if matches!(self.picture, Picture::Never) => "Cannot be shown".into(),
-            None => weight,
-            Some(f) if wide < NARROW => words::shape(f.size),
-            Some(f) => format!("{} · {weight}", words::size(f.size)),
+    /// `1920 × 1080 · 48 MB`, or `16:9 · Today · Mercury` of a video that can
+    /// be edited; less where there is no room. And whether it is something
+    /// that is wrong with it.
+    fn about(&self, wide: f32) -> (String, bool) {
+        let made = self.group == Group::Made;
+        if self.stand == Stand::Never {
+            let why = if made { "A mistake in its text" } else { "Cannot be shown" };
+            return (why.into(), true);
         }
+        match self.known.as_ref().map_or(0, Known::missing) {
+            0 => {}
+            1 => return ("1 file missing".into(), true),
+            n => return (format!("{n} files missing"), true),
+        }
+        let size = self.facts().map(|f| f.size);
+        if let Some(size) = size.filter(|_| wide < NARROW[1]) {
+            return (words::shape(size), false);
+        }
+        let mut all: Vec<String> = Vec::new();
+        if made {
+            if self.stand == Stand::Empty {
+                all.push("Empty".into());
+            }
+            all.extend(size.map(words::shape));
+            all.push(words::day(self.found.changed, crate::cut::now() / 1_000));
+            let by = self.known.as_ref().and_then(|k| k.name.as_ref()?.by.clone());
+            all.extend(by.filter(|_| wide >= NARROW[0]));
+        } else {
+            all.extend(size.map(words::size));
+            all.push(words::weight(self.found.weight));
+        }
+        (all.join(" · "), false)
+    }
+
+    /// Its name, and where it lies.
+    fn whole_place(&self) -> String {
+        let place = &self.found.place;
+        let file = self.found.path.file_name().unwrap_or_default().to_string_lossy();
+        let file = if place.is_empty() { file.into_owned() } else { format!("{place}/{file}") };
+        if self.group == Group::Made { format!("{}\n{file}", self.name) } else { file }
     }
 }
 
 impl Peek {
-    /// What the film shows where the mouse is.
+    /// What the video shows where the mouse is.
     fn at(&self, end: i64) -> Option<Arc<RenderImage>> {
+        let pictures = match &self.of {
+            Looks::Film(pictures) => pictures,
+            Looks::Made { last, .. } => return last.clone(),
+        };
         let at = (f64::from(self.part) * end as f64) as i64;
-        let i = self.pictures.partition_point(|(from, _)| *from <= at).saturating_sub(1);
-        self.pictures.get(i).map(|(_, image)| image.clone())
+        let i = pictures.partition_point(|(from, _)| *from <= at).saturating_sub(1);
+        pictures.get(i).map(|(_, image)| image.clone())
     }
 }

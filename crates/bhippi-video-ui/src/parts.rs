@@ -3,20 +3,39 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{RADIUS, SPACE_2XS, Theme, mix};
+use bhippi_ui::scrollbar::{self, Axis};
+use bhippi_ui::theme::{RADIUS, SPACE_2XS, TEXT_UI, Theme, active_theme, mix};
 use bhippi_ui::{Layer, layer};
 use gpui::{
-    App, BorderStyle, Bounds, Canvas, Corner, CursorStyle, DispatchPhase, Div, HitboxBehavior,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, SharedString,
-    Stateful, Window, anchored, canvas, div, point, prelude::*, px, quad, size,
+    AnyElement, App, BorderStyle, Bounds, Canvas, Corner, CursorStyle, DispatchPhase, Div,
+    FontWeight, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Rgba, ScrollHandle, SharedString, Stateful, Window, anchored, canvas, div, point,
+    prelude::*, px, quad, size,
 };
 
+use crate::room::in_room;
 use crate::words;
 
 /// A button in a group, in points.
 const TOOL: [f32; 2] = [27., 26.];
+/// The second press of a double click comes in this time.
+const DOUBLE: Duration = Duration::from_millis(500);
+
+/// For `capture_any_mouse_down` of something that came at `since`: the second
+/// press of the double click that brought it here was meant for what stood
+/// there before.
+pub(crate) fn not_the_second(
+    since: Instant,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    move |e, _, cx| {
+        if e.click_count > 1 && since.elapsed() < DOUBLE {
+            cx.stop_propagation();
+        }
+    }
+}
 
 /// Buttons that belong together, on one raised ground.
 pub(crate) fn pill(theme: &Theme) -> Div {
@@ -182,6 +201,43 @@ pub(crate) fn beside(side: Side, card: impl IntoElement) -> Layer {
         Side::Under => (spot.bottom(px(-GAP)), Corner::TopRight),
     };
     layer(spot.child(anchored().anchor(corner).snap_to_window_with_margin(px(8.)).child(card)))
+}
+
+/// The bar beside a list, laid over all of it. Only after the list was laid
+/// out it is known how far down it goes, so it has to come after the list.
+pub(crate) fn bar(id: &'static str, scroll: &ScrollHandle) -> Canvas<AnyElement> {
+    let scroll = scroll.clone();
+    in_room(move |_, window, cx| {
+        let theme = active_theme(window, cx);
+        let bar = scrollbar::for_handle(id, Axis::Vertical, &scroll, &theme, window, cx);
+        div().relative().size_full().children(bar)
+    })
+    .absolute()
+    .inset_0()
+}
+
+/// The one button that does what a card is there for.
+pub(crate) fn main_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    off: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover = mix(theme.text, theme.bg, 0.14);
+    dim(div().id(id).cursor_pointer(), off)
+        .flex_none()
+        .h(px(30.))
+        .px(px(13.))
+        .flex()
+        .items_center()
+        .rounded(px(RADIUS))
+        .bg(theme.text)
+        .when(!off, |d| d.hover(move |s| s.bg(hover)))
+        .text_size(px(TEXT_UI))
+        .text_color(theme.bg)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(label.into())
 }
 
 /// While something is pulled the whole window listens: where the mouse is,

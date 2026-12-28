@@ -78,6 +78,29 @@ pub fn place_parts(at: i64, facts: &Facts) -> (String, String) {
     (head, format!(":{:0wide$}", n.min(most)))
 }
 
+/// The day of a moment, both in seconds since 1970: `Today`, `Yesterday`,
+/// `23 Dec`, `23 Dec 2025`.
+pub fn day(then: i64, now: i64) -> String {
+    day_at(then, now, local())
+}
+
+/// By how many seconds the clock here is ahead of the one of the world.
+pub(crate) fn local() -> i64 {
+    i64::from(chrono::Local::now().offset().local_minus_utc())
+}
+
+fn day_at(then: i64, now: i64, offset: i64) -> String {
+    use chrono::Datelike as _;
+    let date = |at: i64| chrono::DateTime::from_timestamp(at + offset, 0).map(|d| d.date_naive());
+    let (Some(then), Some(now)) = (date(then), date(now)) else { return String::new() };
+    match (now - then).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ if then.year() == now.year() => then.format("%-d %b").to_string(),
+        _ => then.format("%-d %b %Y").to_string(),
+    }
+}
+
 /// `48 MB`, `9.6 MB`, `640 KB`.
 pub fn weight(bytes: u64) -> String {
     let b = bytes as f64;
@@ -170,6 +193,16 @@ mod tests {
     use bhippi_film::reader::By;
 
     use super::*;
+
+    #[test]
+    fn days_as_people_say_them() {
+        // 28 December 2026, 05:30 in India.
+        let (now, there) = (1_798_416_000, 5 * 3_600 + 1_800);
+        let day = |hours: i64| day_at(now - hours * 3_600, now, there);
+        assert_eq!([day(0), day(5), day(6)], ["Today", "Today", "Yesterday"]);
+        assert_eq!([day(-3), day(29), day(30)], ["Today", "Yesterday", "26 Dec"]);
+        assert_eq!([day(24 * 27), day(24 * 370)], ["1 Dec", "23 Dec 2025"]);
+    }
 
     fn facts(rate: f64, uneven: bool) -> Facts {
         Facts {

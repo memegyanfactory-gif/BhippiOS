@@ -303,6 +303,12 @@ impl Line {
                 }));
             }
         }
+        if !folded {
+            all.push(entry(Icon::Pencil, "Rename", "", move |l, cx| {
+                l.to_name = Some(id);
+                cx.notify();
+            }));
+        }
         if same.len() > 1 {
             let (glyph, label) = if folded {
                 (Icon::ChevronRight, format!("Show {} layers", same.len()))

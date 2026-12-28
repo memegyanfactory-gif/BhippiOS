@@ -2,19 +2,26 @@
 //! back and forth. The pane around it draws its own icon, title and cross.
 
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::kit::{Ellipsis as _, tooltip};
+use bhippi_ui::kit::{Ellipsis as _, outline_button, tooltip};
 use bhippi_ui::theme::{
     ICON, ICON_SM, RADIUS_SM, SPACE_MD, SPACE_SM, TEXT_HEADING, TEXT_META, Theme,
 };
 use bhippi_video::Who;
 use bhippi_video::store::stem;
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, IntoElement, SharedString, Stateful, Window, div,
+    prelude::*, px,
 };
 
 use super::{Desk, DeskEvent, LATE};
 use crate::cut::FileTrouble;
 use crate::parts::{dim, pill, tip, tool};
+use crate::room::in_room;
+
+/// In a narrower pane the button for exports is only a sign, and in an even
+/// narrower one the steps back and forth are left to the keys.
+const WORDS: f32 = 560.;
+const SHORT: f32 = 430.;
 
 impl Desk {
     pub fn name(&self, cx: &App) -> SharedString {
@@ -24,6 +31,14 @@ impl Desk {
 
     /// The row for the header, from the name to the last button.
     pub fn head(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (view, theme) = (cx.entity(), *theme);
+        let row = in_room(move |room, _, cx| {
+            view.update(cx, |this, cx| this.head_row(room.width.into(), &theme, cx))
+        });
+        row.size_full().into_any_element()
+    }
+
+    fn head_row(&self, wide: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let hover = theme.bg_hover;
         let name = div()
             .id("video-name")
@@ -61,10 +76,15 @@ impl Desk {
                 }),
             )
         };
-        let steps = pill(theme)
-            .child(step("video-undo", Icon::Undo, "Undo", "Ctrl+Z", true, !back))
-            .child(step("video-redo", Icon::Redo, "Do it again", "Ctrl+Shift+Z", false, !on))
-            .child(self.past_button(theme, cx));
+        // In a narrow pane the name is worth more than what the keys do too.
+        let steps =
+            pill(theme)
+                .when(wide >= SHORT, |d| {
+                    d.child(step("video-undo", Icon::Undo, "Undo", "Ctrl+Z", true, !back)).child(
+                        step("video-redo", Icon::Redo, "Do it again", "Ctrl+Shift+Z", false, !on),
+                    )
+                })
+                .child(self.past_button(theme, cx));
         let open = self.sides(cx)[1];
         let sides = pill(theme).child(
             tool("video-settings-button", Icon::Sliders, open, theme)
@@ -82,11 +102,24 @@ impl Desk {
         if self.cut.read(cx).shut().is_some() {
             return row.into_any_element();
         }
+        let export = if wide < WORDS {
+            pill(theme).child(self.exports(tool("video-export", Icon::Upload, false, theme), cx))
+        } else {
+            div().child(self.exports(outline_button("video-export", None, "Export", theme), cx))
+        };
         row.child(self.how_it_is(theme, cx))
             .child(div().flex_1())
             .child(steps)
             .child(sides)
+            .child(export.flex_none())
             .into_any_element()
+    }
+
+    /// This button opens the window for exports.
+    fn exports(&self, button: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        button
+            .tooltip(tooltip(tip("Export", "Ctrl+E")))
+            .on_click(cx.listener(|this, _, window, cx| this.open_export(window, cx)))
     }
 
     /// Does what helps with its file.

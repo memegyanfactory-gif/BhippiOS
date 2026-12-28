@@ -23,7 +23,7 @@ pub struct Row {
 /// Lays videos of these shapes (width by height) into rows of about this
 /// height. `below` is what each row takes under its pictures.
 pub fn rows(shapes: &[f32], wide: f32, target: f32, below: f32) -> Vec<Row> {
-    let (mut all, mut top, mut first) = (Vec::new(), 0.0, 0);
+    let (mut all, mut top, mut first) = (Vec::<Row>::new(), 0.0, 0);
     let mut sum = 0.0;
     for i in 0..shapes.len() {
         let shape = |i: usize| shapes[i].clamp(0.4, 4.0);
@@ -33,8 +33,9 @@ pub fn rows(shapes: &[f32], wide: f32, target: f32, below: f32) -> Vec<Row> {
         if !full && i + 1 < shapes.len() {
             continue;
         }
-        // The last one is not stretched.
-        let high = if full { (wide - gaps) / sum } else { target }.max(1.0);
+        // The last one is not stretched, and not higher than those above it.
+        let like = all.last().map_or(target, |row| row.high.min(target));
+        let high = if full { (wide - gaps) / sum } else { like }.max(1.0);
         let mut left = 0.0;
         let cells = (first..=i).map(|film| {
             let cell = Cell { film, left, wide: (high * shape(film)).floor() };
@@ -85,6 +86,10 @@ mod tests {
             }
         }
         assert!(rows(&[], 500., 150., 60.).is_empty());
+        // One that is left over is not larger than the others.
+        let all = rows(&[16. / 9.; 4], 1_008., target(1_008.), 60.);
+        assert_eq!([all[0].cells.len(), all[1].cells.len()], [3, 1]);
+        assert_eq!(all[0].high, all[1].high);
     }
 
     #[test]

@@ -27,6 +27,7 @@ use gpui::{
 };
 
 use crate::copies::{self, Need};
+use crate::eyes::Eyes;
 use crate::loud;
 use crate::stage::{MOST, Stage};
 use crate::strip::{self, BAR, Reel};
@@ -34,8 +35,6 @@ use crate::words;
 
 /// Longer films get their copy only when they are used in a video.
 const LONG: f64 = 20.0 * 60.0;
-/// After so long without being painted, a film that plays is stopped.
-const HIDDEN: Duration = Duration::from_millis(500);
 /// So long a change of the width has to rest before the strip is made anew.
 const RESTS: Duration = Duration::from_millis(120);
 /// So long it says that a picture was saved.
@@ -140,7 +139,9 @@ pub struct FilmView {
     /// Pictures that are not painted any more; let go of when it draws next.
     old: Vec<Arc<RenderImage>>,
     /// When it was painted last.
-    seen: Rc<Cell<Instant>>,
+    seen: Eyes,
+    /// When it was opened.
+    born: Instant,
 
     /// Where it stands, and where the mouse holds it.
     at: i64,
@@ -214,7 +215,8 @@ impl FilmView {
             shown: false,
             clear: false,
             old: Vec::new(),
-            seen: Rc::new(Cell::new(Instant::now())),
+            seen: Eyes::new(),
+            born: Instant::now(),
             at: 0,
             drag: None,
             playing: false,
@@ -637,6 +639,10 @@ impl FilmView {
         stage.ask(Ask::Room { size: self.room });
         stage.ask(Ask::Speed { speed: self.speed });
         stage.open(&self.path, Some(self.copies.clone()), self.at);
+        // Somebody wanted that before there was a player.
+        if self.playing {
+            stage.ask(Ask::Play { on: true });
+        }
         self.stage = Some(stage);
         self.say_loud();
         self.say_round();
@@ -675,7 +681,6 @@ impl FilmView {
                     if self.drag.is_none() {
                         self.at = at;
                     }
-                    self.is_it_hidden(window, cx);
                 }
                 Say::Failed { error } => {
                     self.playing = false;
@@ -695,15 +700,10 @@ impl FilmView {
             }
             (self.late, self.clear, self.shown) = (p.shown.late, p.shown.clear, true);
             self.old.extend(self.painted.replace(p.image));
-            self.is_it_hidden(window, cx);
         }
         cx.notify();
-    }
-
-    /// Its pane was closed or covered while the window is in use: then it
-    /// stops.
-    fn is_it_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.playing && self.seen.get().elapsed() > HIDDEN && window.is_window_active() {
+        // Its pane was closed or covered: then it stops.
+        if self.playing && self.seen.miss(window.is_window_active()) {
             self.play(false, cx);
         }
     }
@@ -719,7 +719,7 @@ impl FilmView {
         }
         // Seen at once; the player says the same a moment later.
         self.playing = on;
-        self.seen.set(Instant::now());
+        self.seen.see();
         self.ask(Ask::Play { on });
         self.stir(cx);
         cx.notify();

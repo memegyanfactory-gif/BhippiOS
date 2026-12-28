@@ -17,7 +17,7 @@ impl Desk {
             // Somebody types.
             false
         } else if with.secondary() {
-            self.key_with(key, with.shift, e.is_held, cx)
+            self.key_with(key, with.shift, e.is_held, window, cx)
         } else if with.alt || with.control || with.platform {
             false
         } else {
@@ -73,7 +73,14 @@ impl Desk {
         self.line.update(cx, |line, cx| line.pick_none(cx)) || self.leave_comp(cx)
     }
 
-    fn key_with(&mut self, key: &str, shift: bool, held: bool, cx: &mut Context<Self>) -> bool {
+    fn key_with(
+        &mut self,
+        key: &str,
+        shift: bool,
+        held: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let line = self.line.clone();
         match key {
             "z" => self.undo(!shift, cx),
@@ -82,6 +89,7 @@ impl Desk {
             "c" => line.update(cx, |line, _| line.copy()),
             "v" => line.update(cx, |line, cx| line.paste(cx)),
             "a" => line.update(cx, |line, cx| line.pick_all(cx)),
+            "e" => self.open_export(window, cx),
             // Held down it would do it again and again.
             "g" if held => {}
             "g" if shift => line.update(cx, |line, cx| line.unpack(cx)),

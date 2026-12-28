@@ -8,7 +8,6 @@ use std::rc::Rc;
 use bhippi_ui::chat_view::message_actions::{exact_time, relative_time};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{Ellipsis as _, popover, tooltip};
-use bhippi_ui::scrollbar::{self, Axis};
 use bhippi_ui::theme::{SPACE_MD, SPACE_SM, TEXT_META, TEXT_UI, Theme, active_theme, mix};
 use bhippi_video::history::StepId;
 use bhippi_video::{History, Who};
@@ -19,9 +18,8 @@ use gpui::{
 
 use super::{Desk, Open};
 use crate::cut::{Cut, CutEvent, now};
-use crate::parts::{Side, beside, dim, lifted, tip, tool};
-use crate::room::in_room;
-use crate::who;
+use crate::parts::{Side, bar, beside, dim, lifted, tip, tool};
+use crate::{who, words};
 
 const WIDE: f32 = 316.;
 /// It is never higher than this.
@@ -216,7 +214,7 @@ impl Past {
                 .child(icon(Icon::Comp).flex_none().size(px(11.)).text_color(theme.text_faint))
                 .child(div().min_w_0().ellipsis().child(name))
         });
-        let offset = local();
+        let offset = words::local();
         let exact = exact_time(said.time, offset);
         let last: SharedString = if who::is_agent(&said.who) {
             said.who.name.to_string().into()
@@ -364,10 +362,6 @@ impl Desk {
     }
 }
 
-fn local() -> i64 {
-    i64::from(chrono::Local::now().offset().local_minus_utc())
-}
-
 /// How long ago, in as few letters as possible.
 fn since(then: i64, now: i64, offset: i64) -> String {
     let minutes = (now - then).max(0) / 60_000;
@@ -408,14 +402,6 @@ impl Render for Past {
         let inks = told.iter().map(|s| (s.row, who::colour(&s.who, &theme))).collect();
         let rows: Vec<_> =
             told.into_iter().map(|s| self.row(s, left, &theme, cx).into_any_element()).collect();
-        // Only after the list was laid out it is known how far down it goes.
-        let own = self.scroll.clone();
-        let bar = in_room(move |_, window, cx| {
-            let theme = active_theme(window, cx);
-            let id = "video-steps-bar";
-            let bar = scrollbar::for_handle(id, Axis::Vertical, &own, &theme, window, cx);
-            div().relative().size_full().children(bar)
-        });
         let steps = count.saturating_sub(1);
         let steps = if steps == 1 { "1 step".into() } else { format!("{steps} steps") };
         div()
@@ -461,7 +447,7 @@ impl Render for Past {
                                     .child(self.graph(inks, &theme).absolute().inset_0()),
                             ),
                     )
-                    .child(bar.absolute().inset_0()),
+                    .child(bar("video-steps-bar", &self.scroll)),
             )
     }
 }

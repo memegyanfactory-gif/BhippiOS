@@ -14,6 +14,7 @@ use gpui::{
 use super::Desk;
 use crate::comes::Comes;
 use crate::film_view::draw::ground;
+use crate::jobs;
 use crate::library::{LibraryEvent, Shelf};
 use crate::parts::lifted;
 use crate::settings::SettingsEvent;
@@ -150,6 +151,10 @@ impl Desk {
             .rounded(px(RADIUS_SURFACE - 2.))
             .bg(ground(theme))
             .child(stage);
+        let corner = self.corner.clone().map(|view| {
+            let place = div().absolute().left(px(left)).top_0().w(px(wide));
+            place.child(jobs::corner(view, jobs::AWAY))
+        });
         let views = [AnyView::from(self.library.clone()), AnyView::from(self.settings.clone())];
         let places = [all.library, all.settings];
         let mut open = Vec::new();
@@ -178,6 +183,7 @@ impl Desk {
             .h(px(h))
             .children(under)
             .child(stage)
+            .children(corner)
             .child(self.rail(h, all.cols, theme, window, cx))
             .children(over)
     }

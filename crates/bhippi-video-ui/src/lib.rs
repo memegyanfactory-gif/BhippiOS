@@ -9,7 +9,10 @@
 //! - [`library`]: what can be put into a video, beside its picture;
 //! - [`thing`]: what each of these does when it is clicked or let go;
 //! - [`settings`]: how that is changed which is chosen;
+//! - [`studio`]: wall, desk and film in one pane, as the app shows them;
 //! - [`text`]: the video as text, in the place of its timeline;
+//! - [`sheet`]: the window for exports, [`exports`]: those that are made, and
+//!   [`jobs`]: how far they are, on cards;
 //! - [`stage`]: the player's process and its pictures;
 //! - [`copies`]: looks and editing copies, made in the background;
 //! - [`words`]: times, sizes and shapes as people read them.
@@ -22,7 +25,10 @@ pub mod copies;
 pub mod cut;
 pub mod desk;
 mod dust;
+pub mod exports;
+mod eyes;
 pub mod film_view;
+mod jobs;
 pub mod library;
 pub mod line;
 mod little;
@@ -30,8 +36,10 @@ mod loud;
 mod parts;
 mod room;
 pub mod settings;
+mod sheet;
 pub mod stage;
 mod strip;
+pub mod studio;
 pub mod text;
 pub mod thing;
 mod tiles;
@@ -44,6 +52,7 @@ pub use desk::{Desk, DeskEvent};
 pub use film_view::{FilmEvent, FilmView};
 pub use loud::{loudness, set_loudness};
 pub use stage::set_limit;
+pub use studio::{Studio, StudioEvent};
 pub use wall::{FILMS, Wall, WallEvent, is_film};
 
 /// Plays, or makes copies, if this process was started for that. What comes
@@ -60,6 +69,10 @@ pub fn run_if_asked() -> Option<i32> {
         }),
         copies::COPY => {
             copies::make();
+            Some(0)
+        }
+        exports::EXPORT => {
+            exports::make();
             Some(0)
         }
         _ => None,

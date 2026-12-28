@@ -303,7 +303,7 @@ impl Library {
                 let Some(a) = this.files.about.get_mut(&path) else { return };
                 match got {
                     Got::Picture(image, known) => {
-                        a.known = known.or(was);
+                        a.known = known.map(|k| *k).or(was);
                         a.end = a.known.as_ref().map_or(0, |k| k.facts.end);
                         let old = std::mem::replace(&mut a.seen, Seen::Picture(image));
                         this.old.extend(old.image());
