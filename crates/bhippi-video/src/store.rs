@@ -10,6 +10,10 @@
 //! - Somebody may change the file as text, while it is open here or not. What
 //!   they changed becomes a step. A text with a mistake in it changes
 //!   nothing: the last good version stays, and the text is kept beside it.
+//! - A text with a mistake that is typed here waits in the history until it
+//!   is right.
+//! - A file with nothing in it, as a power cut may leave one, counts as not
+//!   there: it is written again from the history.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -72,6 +76,15 @@ pub struct Unread {
     pub why: Wrong,
 }
 
+/// What somebody types here while it has a mistake: it is not lost when the
+/// video is closed.
+#[derive(Debug, Clone)]
+pub struct Draft {
+    /// It was typed from the video as it was after this step.
+    pub from: StepId,
+    pub text: Arc<str>,
+}
+
 /// Enough of a file to see that somebody has written it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stamp {
@@ -116,6 +129,9 @@ pub struct Store {
     lines: Lines,
     busy: bool,
     unread: Option<Unread>,
+    draft: Option<Draft>,
+    /// The one that the history's file tells of.
+    drafted: Option<Arc<str>>,
     /// The text of a broken file has to be kept before it is written over.
     aside: bool,
     /// The text could not be read, and nobody knows an earlier version: the
@@ -198,14 +214,22 @@ fn plain(bytes: Vec<u8>) -> String {
     if text.contains('\r') { text.replace("\r\n", "\n") } else { text }
 }
 
+/// None: it is not there, or there is nothing in it.
 fn read_file(path: &Path) -> io::Result<Option<(String, Stamp)>> {
     // The stamp comes first: written in between, it is looked at once more.
     let Some(stamp) = Stamp::of(path) else { return Ok(None) };
     match fs::read(path) {
+        Ok(b) if is_nothing(&b) => Ok(None),
         Ok(b) => Ok(Some((plain(b), stamp))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// Without a letter in it. Zeros are what is left when the power went before
+/// the disk had written what it was given.
+fn is_nothing(bytes: &[u8]) -> bool {
+    bytes.iter().all(|b| *b == 0 || b.is_ascii_whitespace())
 }
 
 /// Writes a whole file so that there is never half of one.
@@ -336,6 +360,9 @@ struct Told {
     /// No new clip gets a number below this one.
     next: u64,
     saved: Option<(StepId, u64)>,
+    /// What was typed last and has a mistake: from which step, the hash of
+    /// that one's text, and the way from there.
+    draft: Option<(StepId, u64, Patch)>,
     /// So much of the file is good; a line that was not finished comes after it.
     good: u64,
     /// So much of it still counts.
@@ -351,8 +378,15 @@ fn read_history(bytes: &[u8]) -> Option<Told> {
     if first.get("history").and_then(Node::text) != Some(FORMAT) {
         return None;
     }
-    let mut told =
-        Told { steps: BTreeMap::new(), head: 0, next: 0, saved: None, good: good as u64, live: 0 };
+    let mut told = Told {
+        steps: BTreeMap::new(),
+        head: 0,
+        next: 0,
+        saved: None,
+        draft: None,
+        good: good as u64,
+        live: 0,
+    };
     let mut lens: HashMap<StepId, u64> = HashMap::new();
     for line in lines {
         let n = json::read(line).ok()?;
@@ -368,6 +402,11 @@ fn read_history(bytes: &[u8]) -> Option<Told> {
         } else if let Some(saved) = id("saved") {
             let hash = u64::from_str_radix(n.get("hash")?.text()?, 16).ok()?;
             told.saved = Some((saved, hash));
+        } else if let Some(way) = n.get("draft") {
+            let hash = || u64::from_str_radix(n.get("hash")?.text()?, 16).ok();
+            let draft = || Some((id("from")?, hash()?, Patch::read(way)?));
+            // Without all of it, it is right by now.
+            told.draft = draft();
         }
         // Anything else comes from a later version.
     }
@@ -399,6 +438,10 @@ pub struct Job {
     aside: bool,
     /// The file holds a text that cannot be used.
     wrong: bool,
+    /// What is typed here now, and the text it was typed from. None outside:
+    /// the history's file knows it already.
+    draft: Option<Option<(Draft, String)>>,
+    drafted: Option<Arc<str>>,
 }
 
 struct Made {
@@ -416,6 +459,7 @@ pub struct Written {
     holds: Option<Holds>,
     /// The broken text was kept, or there was none.
     aside: bool,
+    drafted: Option<Arc<str>>,
     /// Somebody else wrote one of the files in the meantime; nothing was lost.
     pub crossed: bool,
     pub error: Option<String>,
@@ -428,6 +472,7 @@ impl Job {
             lines: self.lines,
             holds: self.holds.clone(),
             aside: self.aside,
+            drafted: self.drafted.clone(),
             crossed: false,
             error: None,
         };
@@ -445,12 +490,16 @@ impl Job {
         {
             let _ = writeln!(text, "{{\"go\":{}}}", self.head);
         }
+        self.line_of_draft(&mut text);
         if !text.is_empty() {
             if !self.add_lines(&text, out)? {
                 return Ok(());
             }
             out.lines.head = Some(self.head);
             out.steps = made;
+            if let Some(draft) = &self.draft {
+                out.drafted = draft.as_ref().map(|(d, _)| Arc::clone(&d.text));
+            }
         }
         if let Some(now) = self.now.take() {
             if Stamp::of(&self.path) != self.holds.as_ref().map(|h| h.stamp) {
@@ -484,6 +533,20 @@ impl Job {
             out.lines.saved = holds;
         }
         Ok(())
+    }
+
+    fn line_of_draft(&self, text: &mut String) {
+        match &self.draft {
+            Some(Some((draft, base))) => {
+                text.push_str("{\"draft\":");
+                Patch::between(base, &draft.text).write(text);
+                let _ =
+                    writeln!(text, ",\"from\":{},\"hash\":\"{:016x}\"}}", draft.from, hash(&base));
+            }
+            // A new file says nothing of one anyway.
+            Some(None) if self.lines.len.is_some() => text.push_str("{\"draft\":null}\n"),
+            _ => {}
+        }
     }
 
     fn lines_of_steps(&self, text: &mut String) -> Vec<Made> {
@@ -572,6 +635,8 @@ impl Store {
             lines: Lines { len: None, head: None, saved: None, aside: false },
             busy: false,
             unread: None,
+            draft: None,
+            drafted: None,
             aside: false,
             blank: false,
             hints: Vec::new(),
@@ -600,7 +665,7 @@ impl Store {
         let disk = |e: io::Error| Trouble(format!("{name} cannot be read. {}.", names::plain(&e)));
         let there = read_file(path).map_err(disk)?;
         let old = match fs::read(history_path(path)) {
-            Ok(b) => Some(b),
+            Ok(b) => Some(b).filter(|b| !is_nothing(b)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(disk(e)),
         };
@@ -618,7 +683,16 @@ impl Store {
         }
         // No history, or one that does not hold together: it begins now.
         let r = match read {
-            None => return Err(Trouble(format!("{name} is not there any more."))),
+            None if !path.exists() => {
+                return Err(Trouble(format!("{name} is not there any more.")));
+            }
+            // An empty file is a video that begins now.
+            None => {
+                let empty = Video::new(&stem(path), [1920, 1080], Rate::USUAL);
+                let mut store = Self::of(path, History::new(empty, time));
+                (store.lines.aside, store.into) = (old.is_some(), into);
+                return Ok((store, Look::New));
+            }
             Some(Err(why)) => {
                 let empty = Video::new(&stem(path), [1920, 1080], Rate::USUAL);
                 let mut store = Self::of(path, History::new(empty, time));
@@ -651,7 +725,7 @@ impl Store {
         read: Option<&Result<file::Read, Wrong>>,
         time: i64,
     ) -> Option<(Self, Look)> {
-        let Told { steps, head, next, saved, good, live } = told;
+        let Told { steps, head, next, saved, draft, good, live } = told;
         let mut history = History::of(steps, head, Arc::default());
         let mut now = history.at(head)?;
         if now.next < next {
@@ -661,6 +735,11 @@ impl Store {
         // A line that was not finished, or a lot that counts no more: once more from the start.
         let tidy = good == len && !(len > 1_000_000 && live * 2 < len);
         store.lines = Lines { len: tidy.then_some(len), head: Some(head), saved, aside: false };
+        store.draft = draft.and_then(|(from, was, way)| {
+            let base = store.history.text(from).filter(|b| self::hash(b) == was)?;
+            Some(Draft { from, text: way.apply(&base)?.into() })
+        });
+        store.drafted = store.draft.as_ref().map(|d| Arc::clone(&d.text));
         let Some((text, stamp)) = there else {
             return Some((store, Look::Recovered(0)));
         };
@@ -709,6 +788,28 @@ impl Store {
         self.unread.as_ref()
     }
 
+    /// What was typed here and still has a mistake.
+    pub fn draft(&self) -> Option<&Draft> {
+        self.draft.as_ref()
+    }
+
+    /// This is typed now and has a mistake, or nothing is any more.
+    pub fn keep_draft(&mut self, draft: Option<Draft>) {
+        let same = |a: &Draft, b: &Draft| a.from == b.from && a.text == b.text;
+        if !matches!((&self.draft, &draft), (Some(a), Some(b)) if same(a, b)) {
+            self.draft = draft;
+        }
+    }
+
+    /// The history's file tells of what is typed now.
+    fn is_drafted(&self) -> bool {
+        match (&self.draft, &self.drafted) {
+            (Some(d), Some(t)) => Arc::ptr_eq(&d.text, t),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     // ----- writing -----
 
     fn holding(&self, step: StepId, hash: u64, stamp: Stamp) -> Holds {
@@ -741,6 +842,7 @@ impl Store {
             && self.lines.len.is_some()
             && self.lines.head == Some(self.history.head())
             && self.holds_now()
+            && self.is_drafted()
             && (self.unread.is_some() || said())
             && self.history.steps().all(|s| s.kept)
     }
@@ -770,6 +872,16 @@ impl Store {
                 Some((self.history.step(*id)?.clone(), before))
             })
             .collect();
+        let draft = (all || !self.is_drafted()).then(|| {
+            // The step it was typed from may be among the oldest that went.
+            let from = self.draft.as_ref()?.from;
+            let from = if self.history.step(from).is_some() { from } else { head };
+            let base = self.history.text(from);
+            // Without the text before it, it says nothing.
+            let draft = self.draft.take().filter(|_| base.is_some());
+            self.draft = draft.map(|d| Draft { from, ..d });
+            self.draft.clone().zip(base)
+        });
         self.busy = true;
         Some(Job {
             path: self.path.clone(),
@@ -782,6 +894,8 @@ impl Store {
             lines: self.lines,
             aside: self.aside,
             wrong: self.unread.is_some(),
+            draft,
+            drafted: self.drafted.clone(),
         })
     }
 
@@ -797,6 +911,7 @@ impl Store {
         let all = |p: &Place| p.clips().map(|(_, c)| c.id.clone()).collect::<Vec<_>>();
         let clips = video.places().flat_map(|(_, p)| all(p)).collect();
         self.history = History::new(video, time);
+        self.drafted = None;
         self.lines = Lines { len: None, head: None, saved: None, aside: self.lines.aside };
         self.blank = false;
         Moved { label: "Start".into(), steps: Vec::new(), clips }
@@ -837,6 +952,7 @@ impl Store {
             self.unread = None;
         }
         (self.lines, self.holds, self.aside) = (w.lines, w.holds, w.aside);
+        self.drafted = w.drafted;
         w.error.map_or(Ok(()), |e| Err(Trouble(e)))
     }
 
@@ -1015,8 +1131,8 @@ impl Peek {
                 let read = new.then(|| Box::new(read(&text, self.into.as_deref())));
                 Seen::Text(Text { since, text, hash, stamp, read })
             }
-            // It was never written.
-            Ok(None) if since.is_none() => Seen::Same,
+            // It was never written, or somebody is just about to fill it.
+            Ok(None) if since.is_none() || self.path.exists() => Seen::Same,
             Ok(None) => Seen::Gone(since),
             // Somebody is writing it right now: the next look sees it.
             Err(_) => Seen::Same,
@@ -1300,6 +1416,82 @@ mod tests {
     }
 
     #[test]
+    fn what_is_typed_and_has_a_mistake_waits() {
+        let dir = Folder::new();
+        let mut s = new(&dir);
+        run(&mut s, &Who::you(), "title_add \"DUSK\" at=0");
+        s.save(6).unwrap();
+        let long = || fs::metadata(history_path(&dir.film())).unwrap().len();
+        let was = long();
+        let from = s.history().head();
+        let text = file::write(s.video()).replace("\"text\": \"DUSK\"", "\"text\": DUSK");
+        let draft = |text: &str| Some(Draft { from, text: text.into() });
+        s.keep_draft(draft(&text));
+        assert!(!s.is_saved());
+        s.save(7).unwrap();
+        assert!(s.is_saved());
+        // Only what is new in it is written, and the same is not written twice.
+        assert!(long() - was < 160, "{}", long() - was);
+        let now = long();
+        s.keep_draft(draft(&text));
+        assert!(s.is_saved() && s.job().is_none());
+        // Others go on meanwhile. It is there the next time, as it was typed.
+        run(&mut s, &venus(), "marker_add \"One\" at=10");
+        s.save(8).unwrap();
+        assert!(long() > now);
+        let (mut back, look) = open(&dir);
+        assert_eq!(look, Look::Same);
+        assert!(back.is_saved() && back.wrong().is_none());
+        assert_eq!(back.draft().map(|d| (d.from, &*d.text)), Some((from, text.as_str())));
+        // Once it is right nobody speaks of it any more.
+        back.keep_draft(None);
+        assert!(!back.is_saved());
+        back.save(9).unwrap();
+        assert!(back.is_saved() && open(&dir).0.draft().is_none());
+        // It also survives when the whole history is written anew.
+        back.keep_draft(draft(&text));
+        back.lines.len = None;
+        back.save(10).unwrap();
+        assert_eq!(open(&dir).0.draft().map(|d| d.text.to_string()), Some(text));
+    }
+
+    #[test]
+    fn an_empty_file_is_written_again() {
+        for nothing in [Vec::new(), vec![0; 4_096], b" \n".to_vec()] {
+            let dir = Folder::new();
+            let mut s = new(&dir);
+            run(&mut s, &venus(), "title_add \"DUSK\" at=0");
+            s.save(6).unwrap();
+            let good = fs::read(dir.film()).unwrap();
+            // The power went before the disk was done with it.
+            fs::write(dir.film(), &nothing).unwrap();
+            // While it is open that may be somebody who is about to write it.
+            assert_eq!(s.look(7), Look::Same);
+            let (mut back, look) = open(&dir);
+            assert_eq!(look, Look::Recovered(0));
+            assert!(back.video().same(s.video()));
+            back.save(8).unwrap();
+            assert_eq!(fs::read(dir.film()).unwrap().len(), good.len());
+            assert_eq!(dir.names(), ["trailer.history.jsonl", "trailer.video.json"]);
+            // The history alone: the video stays, and its history begins now.
+            fs::write(history_path(&dir.film()), &nothing).unwrap();
+            let (mut back, look) = open(&dir);
+            assert_eq!(look, Look::New);
+            assert!(back.video().same(s.video()));
+            back.save(9).unwrap();
+            assert_eq!(dir.names(), ["trailer.history.jsonl", "trailer.video.json"]);
+            // Both: there is a video, and nothing is in it.
+            fs::write(history_path(&dir.film()), &nothing).unwrap();
+            fs::write(dir.film(), &nothing).unwrap();
+            let (mut back, look) = open(&dir);
+            assert_eq!((look, back.video().name.as_ref()), (Look::New, "trailer"));
+            back.save(10).unwrap();
+            assert_eq!(open(&dir).1, Look::Same);
+        }
+        assert!(Store::open(Path::new("nowhere.video.json"), 1).is_err());
+    }
+
+    #[test]
     fn a_mistake_in_the_text_changes_nothing() {
         let dir = Folder::new();
         let mut s = new(&dir);
@@ -1461,9 +1653,11 @@ mod tests {
             let more = format!("{boat},\n    {{ \"id\": \"sea\", \"file\": \"{file}\" }}");
             fs::write(dir.film(), written.replace(boat, &more)).unwrap();
         };
-        sea("see.wav");
+        // Longer than the right one: two writes in the same moment look alike
+        // when they are as long.
+        sea("ocean.wav");
         let Look::Broken(w) = s.look(10) else { panic!() };
-        assert_eq!(w.message, "There is no file see.wav");
+        assert_eq!(w.message, "There is no file ocean.wav");
         sea("sea.wav");
         assert!(matches!(s.look(11), Look::Changed(_)));
         assert!(!s.is_saved());
