@@ -3,12 +3,13 @@
 
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{
-    Segment, icon_button, menu_row, menu_separator, outline_button, popover, segmented, tooltip,
+    Segment, icon_button, menu_separator, outline_button, popover, popover_title, segmented,
+    tooltip,
 };
 use bhippi_ui::motion::ease_out_cubic;
 use bhippi_ui::status::motion;
 use bhippi_ui::theme::{
-    RADIUS, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_META, TEXT_UI, Theme, active_theme,
+    RADIUS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme,
 };
 use gpui::{
     AnyElement, Corner, Div, ExternalPaths, FontWeight, IntoElement, MouseButton, ObjectFit,
@@ -47,18 +48,52 @@ pub(super) fn tile(size: [u32; 2]) -> [f32; 2] {
 }
 
 /// Kinds of files that are wanted less often, with what they are good for.
-const OTHERS: [(Format, &str, &str); 10] = [
-    (Format::Av1, "AV1", "the smallest, for new devices"),
-    (Format::Webm, "WebM", "for websites"),
-    (Format::ProRes, "ProRes", "for other editors"),
-    (Format::Lossless, "Lossless", "very large"),
-    (Format::Png, "Pictures", "every one as a PNG"),
-    (Format::Wav, "WAV", "only the sound"),
-    (Format::M4a, "M4A", "only the sound"),
-    (Format::Mp3, "MP3", "only the sound"),
-    (Format::Flac, "FLAC", "only the sound"),
-    (Format::Wav16, "", ""),
+type Others = &'static [(Format, &'static str)];
+const OTHERS: [(&str, Others); 3] = [
+    (
+        "Video",
+        &[
+            (Format::Mov, "For Apple's programs and other editors"),
+            (Format::Mkv, "For VLC and media centres"),
+            (Format::Webm, "For websites"),
+            (Format::Av1, "The smallest, for new devices"),
+            (Format::Avi, "For older players"),
+            (Format::Wmv, "For older programs on Windows"),
+            (Format::Mpg, "For DVDs and older devices"),
+            (Format::Ts, "For television and streams"),
+            (Format::Flv, "For older websites"),
+            (Format::ProRes, "For other editors, very large"),
+            (Format::Dnxhr, "For Avid and other editors, large"),
+            (Format::Lossless, "Nothing is lost, very large"),
+        ],
+    ),
+    (
+        "Pictures",
+        &[
+            (Format::Webp, "Moves like a GIF, smaller and in all colours"),
+            (Format::Apng, "Moves like a GIF, and nothing is lost"),
+            (Format::Png, "Every picture as a file, nothing is lost"),
+            (Format::Jpeg, "Every picture as a small file"),
+        ],
+    ),
+    (
+        "Sound",
+        &[
+            (Format::Mp3, "Plays everywhere"),
+            (Format::Wav, "Nothing is lost, for other programs"),
+            (Format::M4a, "Small, for phones and Apple"),
+            (Format::Flac, "Nothing is lost, half as large as WAV"),
+            (Format::Ogg, "For games and websites"),
+            (Format::Opus, "The smallest, for voices and the web"),
+            (Format::Aac, "Small, with nothing around it"),
+            (Format::Aiff, "Nothing is lost, for Apple's programs"),
+            (Format::Wma, "For older programs on Windows"),
+        ],
+    ),
 ];
+/// So many of them lie beside each other, this high.
+const BESIDE: u16 = 3;
+const KIND: f32 = 30.;
 
 impl Render for Sheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -347,7 +382,8 @@ impl Sheet {
         let segments: Vec<Segment> = sides.iter().map(label).collect();
         let change = cx.listener(move |this, i: &usize, _, cx| this.set_side(sides[*i], cx));
         let control = segmented("video-export-size", segments, chosen, theme, change);
-        all.push(row("Resolution", control, !seen || format == Format::Gif, theme));
+        let small = format.most().is_some();
+        all.push(row("Resolution", control, !seen || small, theme));
 
         let chosen = match self.wish.quality {
             Quality::Small => 0,
@@ -390,10 +426,7 @@ impl Sheet {
                 .child(field(&self.limit, 64., theme))
                 .child(if several { "MB each" } else { "MB" })
         });
-        let same = matches!(
-            format,
-            Format::Png | Format::ProRes | Format::Lossless | Format::Wav | Format::Flac
-        );
+        let same = !format.has_quality();
         all.push(row("Quality", control, same, theme).children(limit));
         all.push(self.kinds(theme, cx));
 
@@ -416,7 +449,7 @@ impl Sheet {
             this.set(|wish| wish.rate = ((a, b) != own).then_some([a, b]), cx);
         });
         let control = segmented("video-export-rate", segments, chosen, theme, change);
-        all.push(row("Frame rate", control, !seen || format == Format::Gif, theme));
+        all.push(row("Frame rate", control, !seen || small, theme));
 
         let kinds = [Subtitles::Picture, Subtitles::Beside, Subtitles::None];
         let chosen = kinds.iter().position(|k| *k == self.wish.subtitles).unwrap_or(0);
@@ -475,6 +508,7 @@ impl Sheet {
             Some(format) => this.set(|wish| wish.format = *format, cx),
             None => {
                 this.others = !this.others && !this.shut;
+                this.points = None;
                 cx.notify();
             }
         });
@@ -486,55 +520,86 @@ impl Sheet {
 
     fn other_kinds(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let there = |f: Format| self.can(f).is_some();
-        let one = |(format, label, about): &(Format, &'static str, &'static str),
-                   cx: &mut Context<Self>| {
-            let format = *format;
-            let glyph = match format {
-                f if !f.has_picture() => Icon::Music,
-                Format::Png => Icon::Tiles,
-                _ => Icon::Film,
-            };
-            let on = format == self.wish.format;
-            menu_row(
-                format!("video-export-{label}"),
-                Some(glyph),
-                *label,
-                Some((*about).into()),
-                on,
-                theme,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.others = false;
-                this.set(|wish| wish.format = format, cx);
-            }))
+        let groups: Vec<_> = OTHERS
+            .iter()
+            .filter(|(_, all)| all.iter().any(|(f, _)| there(*f)))
+            .map(|(title, all)| {
+                let all = all.iter().filter(|(f, _)| there(*f));
+                let all: Vec<_> = all.map(|(f, _)| self.kind(*f, theme, cx)).collect();
+                div().child(popover_title(*title, theme)).child(
+                    div()
+                        .px(px(SPACE_SM))
+                        .pb(px(SPACE_SM))
+                        .grid()
+                        .grid_cols(BESIDE)
+                        .gap(px(SPACE_XS))
+                        .children(all),
+                )
+            })
+            .collect();
+        // What the one under the pointer is good for, or the chosen one.
+        let about = |f: Format| {
+            let mut all = OTHERS.iter().flat_map(|(_, all)| *all);
+            all.find(|(o, _)| *o == f).map(|(_, about)| *about)
         };
-        let shown = |seen: bool| {
-            OTHERS.iter().filter(move |(f, label, _)| f.has_picture() == seen && !label.is_empty())
-        };
-        let films: Vec<_> = shown(true).filter(|o| there(o.0)).map(|o| one(o, cx)).collect();
-        let sounds: Vec<_> = shown(false).filter(|o| there(o.0)).map(|o| one(o, cx)).collect();
-        let waits = self.offers.is_none().then_some("Finding out what this PC can make");
         let some = self.offers.is_some() && !there(Format::Webm);
-        let hint = waits.or(some.then_some("WebM, ProRes, MP3 and more need FFmpeg on this PC"));
-        let hint = hint.map(|text| {
-            div()
-                .px(px(SPACE_MD))
-                .py(px(SPACE_SM))
-                .text_size(px(TEXT_META))
-                .text_color(theme.text_faint)
-                .child(text)
-        });
-        let both = !films.is_empty() && !sounds.is_empty();
+        let text = match self.points.or(Some(self.wish.format)).and_then(about) {
+            _ if self.offers.is_none() => "Finding out what this PC can make",
+            Some(about) => about,
+            None if some => "MKV, WebM, MP3 and more need FFmpeg on this PC",
+            None => "Point at one to see what it is good for",
+        };
         popover("video-export-others", theme)
             .w(px(OPTIONS))
-            .children(films)
-            .when(both, |d| d.child(menu_separator(theme)))
-            .children(sounds)
-            .children(hint)
+            .children(groups)
+            .when(self.offers.is_some(), |d| d.child(menu_separator(theme)))
+            .child(
+                div()
+                    .px(px(SPACE_MD))
+                    .py(px(SPACE_SM))
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .child(text),
+            )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 (this.others, this.shut) = (false, true);
                 cx.notify();
+            }))
+    }
+
+    /// One of the other kinds of files, by its name.
+    fn kind(&self, format: Format, theme: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let on = format == self.wish.format;
+        let (hover, edge) = (theme.bg_hover, theme.window_border);
+        div()
+            .id(SharedString::from(format!("video-export-{}", format.word())))
+            .h(px(KIND))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(if on { theme.text_muted } else { theme.border })
+            .text_color(if on { theme.text } else { theme.text_muted })
+            .when(on, |d| d.bg(theme.bg_active))
+            .when(!on, |d| {
+                let text = theme.text;
+                d.hover(move |s| s.bg(hover).border_color(edge).text_color(text))
+            })
+            .cursor_pointer()
+            .child(exports::short(format))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.points = Some(format);
+                } else if this.points == Some(format) {
+                    this.points = None;
+                }
+                cx.notify();
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.others = false;
+                this.set(|wish| wish.format = format, cx);
             }))
     }
 
@@ -568,6 +633,8 @@ impl Sheet {
         let label = match self.wish.format {
             f if many < 2 || !f.has_picture() => "Export".to_string(),
             Format::Gif => format!("Export {many} GIFs"),
+            Format::Webp | Format::Apng => format!("Export {many} pictures"),
+            f if f.is_folder() => format!("Export {many} folders"),
             _ => format!("Export {many} videos"),
         };
         div()
@@ -602,9 +669,12 @@ impl Sheet {
         }
         let format = self.wish.format;
         let mut notes = Vec::new();
-        if format == Format::Gif {
+        if format.most().is_some() {
             let file = File { quality: self.wish.quality, ..File::new("", [4_000, 4_000], format) };
             notes.push(format!("at most {} wide, without sound", file.sized()[0]));
+        }
+        if format.is_folder() {
+            notes.push("every picture as a file, without sound".into());
         }
         if self.can(format).is_some_and(|o| !o.plays) && format == Format::Hevc {
             notes.push("Windows here cannot play HEVC, other devices can".into());

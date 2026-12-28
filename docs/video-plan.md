@@ -75,6 +75,14 @@ agents edit in it with pointers you can see, several at once, and the user can t
 | O29 | "add a toggle to hide timeline so either user can hide it or if there is small space … it can be auto hidden and everything looks clean and good" | §14.14, D24, VE2.19 |
 | O30 | "Go in a QA loop … as perfect as you can" | §17: every phase ends with a full round that turns up nothing new |
 | O31 | "Make sure you keep space for AI to do its own thing too … that's the main thing. We're not like forcing it to use these tools. We are just suggesting them" (2026-12-28) | §0 rule 11, §13.1, D12 |
+| O32 | "People don't need to scroll from left to right. They just need to go from up to down" (2026-12-28, code areas) | §14.15, VE10.1 |
+| O33 | "whenever a user makes it, it automatically gets saved. The full video project and everything" (2026-12-28) | §5, VE10.2 |
+| O34 | "make it compact so it doesn't use that much storage" (2026-12-28) | §7 point 1, §20, VE10.3 |
+| O35 | "Make sure currently it is muted so I do not get disturbed" (2026-12-28, test runs) | §17, VE10.4 |
+| O36 | "make the preview like good quality so whatever happens it stays like good viewing quality and somehow is super fast … so fluid the scrubbing of timeline is so good" (2026-12-28) | §7.2, D7, VE10.5 to VE10.8 |
+| O37 | "make the export faster very fast" (2026-12-28) | §15.2, D7, VE10.9 |
+| O38 | "make sure it can export any thing and in any output like mp3 mp4 avi mkv mov or so on … import any format and view them" (2026-12-28) | §15.3, VE10.10, VE10.11 |
+| O39 | "test like 4k videos and do a proper edit on it make it very detailed, so you can improve on it … a proper stress test" (2026-12-28) | §17, §20, VE10.12 |
 
 "19:6" is taken as said: **any ratio can be typed**. If 9:16 or 21:9 was meant, both are one click.
 
@@ -144,7 +152,7 @@ read code to change it afterwards. Opening a HyperFrames page as a code clip is 
 | D4 | A process of its own (`bhippi.exe --video`), and another for exports | A broken file cannot take the app down; exporting does not slow editing |
 | D5 | Every file gets a small **editing copy** in which every frame can be shown by itself | Measured here: seeking in the original took 1.4 to 1.9 s a frame, in a copy under 2 ms (§20) |
 | D6 | Reading and writing video through the system's codecs first (Media Foundation; VideoToolbox on Mac), FFmpeg as a separate program for the rest | No licence trouble, hardware support where the driver offers it |
-| D7 | Pictures are combined **by the processor**, effects and transitions too. The graphics card is only for effects that an agent writes itself (§8.1) and for the encoder | First planned for the card. But the owner's card is kept busy for hours by ComfyUI, and then the preview would wait for it. Measured: 1.5 to 9 ms for a Full HD picture in most cases (§20). And the finished video is made with the very same sums as the preview |
+| D7 | Pictures are combined **by the graphics card when it is there and quick, else by the processor**, and both give the same picture (on average less than 1.1 of 255 apart, tested) | Changed twice. First planned for the card, then built for the processor, because the owner's card is kept busy for hours by ComfyUI and the preview would wait for it. The 4K stress test (O39) showed where the processor ends: 400 to 1,500 ms for eight full layers, which the card draws in 4 to 14 ms. So there are both: the card is asked first, and whenever it is missing, fails or is too slow, the processor goes on in the middle of the film |
 | D8 | Sound is the clock. The picture follows it and drops frames when late | The ear notices a gap long before the eye does |
 | D9 | Agents edit through the same commands as the mouse; the pointer you see **replays real edits** | It is not a robot mouse on the screen: it cannot miss, and it never slows the agent |
 | D10 | **The Kit**: titles, looks, sounds, moves and whole recipes as small files with settings | O10. An agent looks here first and is told when it is about to make something that exists |
@@ -163,6 +171,7 @@ read code to change it afterwards. Opening a HyperFrames page as a code clip is 
 | D23 | A deleted layer **falls to dust** in under 0.9 s. The edit is done at once; the dust is only paint | O28 |
 | D24 | The timeline **can be hidden**, and hides by itself when the picture would get no room. What the user does wins | O29 |
 | D25 | **Export goes straight from the graphics card into its encoder**, in pieces, and makes again only what changed | O25. The encoder is the limit, not the drawing (§20) |
+| D26 | **No codec of our own for files that leave Bhippi**, one of our own for the editing copies | O36, asked by the owner. A file that only Bhippi can open is of no use to anybody, and the encoder chips are faster than any program. The copies nobody else opens: there each picture can be read by itself in 0.3 to 0.6 ms |
 
 ---
 
@@ -455,6 +464,17 @@ The owner wants no limit and no waiting. The rule behind it: **the cost follows 
 
 A stress video (364 layers, 2,099 clips, and the same ten times over) belongs to the tests from VE2 on. The mockup has it as its page
 "Layers and comps"; numbers in §20.
+
+### 7.2 Sharp and fluid, whatever is in it (O36)
+
+Measured before (§20, "the heavy one"): at 960×540 everything plays without a gap, but eight blended full-size layers fall to a quarter of their sharpness, and at 1440p most passages do.
+
+1. **The graphics card draws the preview too** (D7). Every thread that draws has a painter of its own and says what is to be done; the card does it. A picture that takes too long there, because something
+   else uses the card, is a sign for the processor to take over for a while.
+2. **Sharp while it plays.** Where the view is larger than the copies, the originals are read by the card's film chip as long as it keeps up (about 190 pictures of 4K a second on the owner's card), the
+   layers that are seen largest first. All others come from the copies.
+3. **While dragging** the copies answer: every picture of theirs can be read by itself. The sharp one follows when the mouse stands still.
+4. **Copies are made by the film chip** where it can read the file.
 
 ---
 
@@ -1048,6 +1068,21 @@ mockup's. Reading, drawing and packing are three rows of threads that hand pictu
 begins if there is a cut close by, so pieces behind a changed clip stay good. Each encoder has three ways to be asked, then Windows' own, then FFmpeg. The process is started again when it dies, the third
 time without the chip. Point 4 (copying untouched stretches) and point 7 (ahead of time) are open.
 
+### 15.2 Faster (O37)
+
+The 4K stress test showed three brakes: a film was opened again whenever a clip had grown by 5%; two clips of one film did not share what was read because they wanted it at slightly different sizes, so
+the reader jumped back and forth and unpacked about nineteen times as many pictures as are seen; and the processor needed up to a second for a heavy picture. So:
+
+1. **Sizes are counted**: a film's picture is kept as large as it is, half as large, a quarter …, and whoever needs it smaller takes the next larger one.
+2. **It is known ahead who needs a picture**: it is read once, as large as anybody needs it in the next moments.
+3. **The film chip unpacks, the card draws, the encoder chip packs, and the picture never leaves the card** (§15.1 point 1, now built). Without a card everything goes the old way.
+4. **Backwards** a film is read in stretches of 24 pictures.
+
+### 15.3 Any format (O38)
+
+Out: MP4, MOV, MKV, AVI, WebM, TS and others as the case, H.264, HEVC, AV1, VP9, ProRes and others in it; MP3, M4A, WAV, FLAC, OGG, Opus, AIFF; GIF, animated WebP and PNG; single pictures as PNG or JPEG.
+In: everything the system or FFmpeg can read, known by its ending and looked at by its content.
+
 **Colours**: files are written as BT.709 in the limited range players expect, and marked so. The mockup's files are full range, as browsers make them.
 
 ---
@@ -1131,6 +1166,7 @@ time without the chip. Point 4 (copying untouched stretches) and point 7 (ahead 
 | VE7 | Sound: ducking, cleaning, loudness, beats | M | 0 / 6 |
 | VE8 | 3D shots, Blender, AI clips, the director's films | L | 0 / 7 |
 | VE9 | Every shape, other editors, macOS, guide | M | 0 / 7 |
+| VE10 | Faster, sharper, any format; saves itself; small copies | L | 0 / 12 |
 
 Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner can already ask for a video and watch it being cut.
 
@@ -1377,6 +1413,23 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 
 **Later** (each gets its own section first): several cameras in sync, node compositing, camera tracking, HDR, optical-flow slow
 motion, person cut-out, live recording of the screen into a timeline, opening a HyperFrames page as a code clip, stems and comps as files to share.
+
+---
+
+### 18.11 VE10 — Faster, sharper, any format (2026-12-28)
+
+- [ ] **VE10.1** Code wraps at the edge everywhere: chat, Changes, side view, editor, the video as text. Nothing scrolls sideways unless it is asked to.
+- [ ] **VE10.2** Everything saves itself: every change, half-typed text with a mistake in it too; a file emptied by a power cut is written again from its history.
+- [ ] **VE10.3** Small copies: pictures and sound. What nobody used for two weeks goes; the wall says how much there is and can clear it.
+- [ ] **VE10.4** No test, demo or measuring run makes a sound.
+- [ ] **VE10.5** The graphics card draws all of it: every effect, transition, blend, title and subtitle, the same as the processor.
+- [ ] **VE10.6** The player draws with it, and falls back to the processor when it is missing, fails or is busy.
+- [ ] **VE10.7** Sharp while it plays: originals by the film chip where the view is larger than the copies.
+- [ ] **VE10.8** Copies made by the film chip.
+- [ ] **VE10.9** Export on the card from film to file; nothing is unpacked twice.
+- [ ] **VE10.10** Formats out (§15.3), in the export window and in `video_export`.
+- [ ] **VE10.11** Formats in (§15.3): recognised everywhere a file can be chosen, shown, dropped or named.
+- [ ] **VE10.12** The 4K stress test: eight films of 3840×2160 at 60 Mbit/s, 213 clips on 75 layers, 60 s; playing, dragging, sharpness and export measured before and after (§20).
 
 ---
 

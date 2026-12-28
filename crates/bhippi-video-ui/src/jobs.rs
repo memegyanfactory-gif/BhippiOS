@@ -347,7 +347,8 @@ impl Jobs {
 fn ready(files: &[File]) -> String {
     let what = match files.first().map(|f| f.format) {
         Some(Format::Gif) => ["GIF", "GIFs"],
-        Some(Format::Png) => return "Your pictures are ready".into(),
+        Some(f) if f.is_folder() => return "Your pictures are ready".into(),
+        Some(Format::Webp | Format::Apng) => ["picture", "pictures"],
         Some(f) if !f.has_picture() => ["sound", "sounds"],
         _ => ["video", "videos"],
     };

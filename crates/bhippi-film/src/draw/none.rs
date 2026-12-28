@@ -65,6 +65,10 @@ impl Back {
     pub fn sheet(self) -> Result<Sheet> {
         match self {}
     }
+
+    pub fn soon(self, _: f64) -> Result<Option<Sheet>> {
+        match self {}
+    }
 }
 
 /// Draws one picture after the other.

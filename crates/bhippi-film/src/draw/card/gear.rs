@@ -625,10 +625,22 @@ pub struct Back {
     both: bool,
 }
 
-/// Whoever takes longer than this for a picture does not work any more.
-const LONG: u32 = 4_000;
+/// Seconds. Whoever takes longer than this for a picture does not work any
+/// more. While others use it, a second or two can pass.
+const LONG: u32 = 20;
 
 impl Back {
+    /// Whether it is here after so many thousandths of a second.
+    fn wait(&self, long: u32) -> bool {
+        // SAFETY: the event is there for as long as this is.
+        unsafe { WaitForSingleObject(self.done.0, long) == WAIT_OBJECT_0 }
+    }
+
+    /// Waits until it is here, but no longer than so many seconds.
+    pub fn soon(self, long: f64) -> Result<Option<Sheet>> {
+        if self.wait((long * 1000.0) as u32) { self.sheet().map(Some) } else { Ok(None) }
+    }
+
     /// Waits until it is here.
     pub fn sheet(self) -> Result<Sheet> {
         let mut to = Sheet::raw(self.size, self.clear);
@@ -640,12 +652,18 @@ impl Back {
     /// Calls with every row when it is here.
     pub fn rows(self, mut each: impl FnMut(usize, &[u8])) -> Result<()> {
         let to = self.to.as_ref().ok_or(E_POINTER)?;
-        // SAFETY: the event is there; what is lent is as long as the card
-        // says, and is given back before `Unmap`.
-        unsafe {
-            if WaitForSingleObject(self.done.0, LONG) != WAIT_OBJECT_0 {
+        let mut waited = 0;
+        while !self.wait(1000) {
+            waited += 1;
+            // SAFETY: a plain question.
+            unsafe { self.card.device().GetDeviceRemovedReason()? };
+            if waited == LONG {
                 return Err(Error::new(DXGI_ERROR_DEVICE_REMOVED, "The card does not answer"));
             }
+        }
+        // SAFETY: what is lent is as long as the card says, and is given back
+        // before `Unmap`.
+        unsafe {
             self.card.device().GetDeviceRemovedReason()?;
             let mut is = D3D11_MAPPED_SUBRESOURCE::default();
             self.card.does().Map(to, 0, D3D11_MAP_READ, 0, Some(&mut is))?;

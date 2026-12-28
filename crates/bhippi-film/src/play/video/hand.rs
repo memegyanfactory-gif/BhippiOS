@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use bhippi_video::doc::Video;
 use bhippi_video::seen::Seen;
 
-use crate::draw::card::{self, Back, Easel};
+use crate::draw::card::{self, Easel};
 use crate::draw::{Painter, Sheet};
 use crate::stock::{Stock, View};
 
@@ -24,6 +24,21 @@ const SOME: usize = 8;
 const AGAIN: [u32; 2] = [30, 480];
 /// When so many came since then, the one it was to show was given up.
 const LOST: u32 = 60;
+/// Seconds. Nobody waits longer than this for the card: another program has
+/// it, such as an AI model that thinks. Enough pictures are ready to draw this
+/// one without it.
+const LATE: f64 = 0.2;
+/// After no more pictures than this it is asked again then.
+const FREE: u32 = 120;
+
+/// Who drew a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    Card,
+    Plain,
+    /// The processor, after the card did not come in time.
+    Late,
+}
 
 /// The graphics card, for all who draw for one player.
 #[derive(Default)]
@@ -91,7 +106,16 @@ impl Ways {
         if self.plain || self.took.is_empty() { 3.0 } else { 1.2 }
     }
 
-    pub fn took(&mut self, card: bool, seconds: f64) {
+    /// The card is not free at the moment.
+    pub fn is_plain(&self) -> bool {
+        self.plain
+    }
+
+    pub fn took(&mut self, who: Who, seconds: f64) {
+        let card = match who {
+            Who::Late => return self.late(),
+            who => who == Who::Card,
+        };
         if card != self.plain {
             return noted(&mut self.took, seconds);
         }
@@ -106,6 +130,17 @@ impl Ways {
             *self = Self { plain: !card, ..Self::default() };
         } else {
             self.wait = (self.wait.max(AGAIN[0]) * 2).min(AGAIN[1]);
+        }
+    }
+
+    /// From now on the processor draws. Those that waited as well say nothing
+    /// new.
+    fn late(&mut self) {
+        if !self.plain {
+            *self = Self { plain: true, ..Self::default() };
+        } else if std::mem::take(&mut self.tries) {
+            self.since = 0;
+            self.wait = (self.wait.max(AGAIN[0]) * 2).min(FREE);
         }
     }
 }
@@ -139,27 +174,30 @@ pub struct Hand {
 }
 
 impl Hand {
-    /// Draws what is seen, by the card if it is `there`. Says too whether it
-    /// was.
+    /// Draws what is seen, by the card if it is `there`. Says too who did.
     pub fn draw(
         &mut self,
         there: Option<&Cards>,
         stock: &Stock,
         (video, seen, size): (&Video, &Seen, [u32; 2]),
         view: &mut View,
-    ) -> (Sheet, bool) {
+    ) -> (Sheet, Who) {
+        let mut who = Who::Plain;
         if let Some((cards, easel)) = there.and_then(|c| Some((c, c.get()?))) {
             stock.on(easel);
             let painter = self.card.get_or_insert_with(|| card::Painter::new(easel.clone()));
-            if let Ok(sheet) = painter.draw(video, seen, size, view).and_then(Back::sheet) {
-                return (sheet, true);
+            match painter.draw(video, seen, size, view).and_then(|back| back.soon(LATE)) {
+                Ok(Some(sheet)) => return (sheet, Who::Card),
+                Ok(None) => who = Who::Late,
+                // It does not come back. Nobody has to know: the processor
+                // draws the very same.
+                Err(_) => cards.failed.store(true, Ordering::Relaxed),
             }
-            // It does not come back. Nobody has to know: the processor draws
-            // the very same.
-            cards.failed.store(true, Ordering::Relaxed);
         }
-        self.card = None;
-        (self.plain.draw(video, seen, size, view), false)
+        if who == Who::Plain {
+            self.card = None;
+        }
+        (self.plain.draw(video, seen, size, view), who)
     }
 }
 
@@ -173,7 +211,7 @@ mod tests {
         for _ in 0..many {
             let card = usize::from(ways.card());
             all[card] += 1;
-            ways.took(card == 1, costs[card]);
+            ways.took([Who::Plain, Who::Card][card], costs[card]);
         }
         all
     }
@@ -200,7 +238,7 @@ mod tests {
         // Files are opened: most of the pictures wait for that.
         for i in 0..1_000 {
             assert!(ways.card());
-            ways.took(true, if i % 6 == 0 { 0.004 } else { 0.1 });
+            ways.took(Who::Card, if i % 6 == 0 { 0.004 } else { 0.1 });
         }
         // A picture that was given up is not waited for.
         let mut ways = Ways::default();
@@ -208,5 +246,27 @@ mod tests {
         assert!(!ways.card(), "the processor shows what it can do");
         let all = (0..200).filter(|_| !ways.card()).count();
         assert!((2..=6).contains(&all), "{all}");
+    }
+
+    #[test]
+    fn nobody_waits_for_a_card_that_others_use() {
+        let mut ways = Ways::default();
+        draws(&mut ways, [0.05, 0.01], 100);
+        assert!(ways.card() && !ways.is_plain());
+        // All four that draw wait at the same moment.
+        for _ in 0..4 {
+            ways.took(Who::Late, 0.3);
+        }
+        // From the next one on nobody does, but one asks now and then.
+        let mut asked = 0;
+        for _ in 0..600 {
+            let card = ways.card();
+            asked += usize::from(card);
+            ways.took(if card { Who::Late } else { Who::Plain }, 0.05);
+        }
+        assert!((4..=7).contains(&asked), "{asked}");
+        // Free again, and it draws within four seconds.
+        let [plain, card] = draws(&mut ways, [0.05, 0.01], 600);
+        assert!(plain <= 121 && card > 470, "{plain} and {card}");
     }
 }

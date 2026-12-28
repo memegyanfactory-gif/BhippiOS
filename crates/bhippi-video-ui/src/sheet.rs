@@ -120,6 +120,8 @@ pub(crate) struct Sheet {
     /// has closed them.
     others: bool,
     shut: bool,
+    /// The kind of file that the pointer is on in that list.
+    points: Option<Format>,
     any: Entity<TextInput>,
     wrong: bool,
     limit: Entity<TextInput>,
@@ -220,6 +222,7 @@ impl Sheet {
             offers,
             others: false,
             shut: false,
+            points: None,
             any,
             wrong: false,
             limit,

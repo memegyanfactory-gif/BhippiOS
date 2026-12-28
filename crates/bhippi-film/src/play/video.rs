@@ -37,7 +37,7 @@ use crate::ticks::{self, SECOND};
 mod early;
 pub(super) mod hand;
 
-use hand::{Hand, Ways};
+use hand::{Hand, Ways, Who};
 
 /// So many pictures are ready before their moment.
 const AHEAD: usize = 12;
@@ -492,7 +492,8 @@ impl State {
 
     /// Whether files themselves are read while it plays at this speed.
     fn fine(&self, speed: f64) -> bool {
-        (0.0..=1.0).contains(&speed) && !self.tired && !self.draw.less
+        let free = !self.tired && !self.draw.less && !self.draw.ways.is_plain();
+        free && (0.0..=1.0).contains(&speed)
     }
 
     /// What there is to do while it stands: this moment, then a few of the
@@ -633,9 +634,8 @@ struct Got {
     own: bool,
     /// Seconds. None: it was kept.
     took: Option<f64>,
-    /// Whether the graphics card drew it, and how long that took without the
-    /// files.
-    drew: Option<(bool, f64)>,
+    /// Who drew it, and how long that took without the files.
+    drew: Option<(Who, f64)>,
 }
 
 /// One picture, kept or new. `along`: others follow, one after the other.
@@ -678,10 +678,10 @@ fn get(
     let files = begun.elapsed().as_secs_f64();
     let mut view = cut.stock.view(cut.rate, want, along, stop);
     let (what, cards) = ((&**cut.eye.video(), &seen, size), card.then_some(&all.cards));
-    let (sheet, card) = hand.draw(cards, &cut.stock, what, &mut view);
+    let (sheet, who) = hand.draw(cards, &cut.stock, what, &mut view);
     let sheet = Arc::new(sheet);
     let took = begun.elapsed().as_secs_f64();
-    let drew = Some((card, took - files - view.spent));
+    let drew = Some((who, took - files - view.spent));
     let (small, close, sharp) = (view.small, view.close, want == Want::Sharp);
     if view.gone {
         return got(None, sharp);
@@ -779,8 +779,8 @@ impl State {
             Some(t) => self.draw.took(t * self.draw.ways.smaller()),
             None => {}
         }
-        if let Some((card, t)) = got.drew.filter(|_| size == full) {
-            self.draw.ways.took(card, t);
+        if let Some((who, t)) = got.drew.filter(|(who, _)| size == full || *who == Who::Late) {
+            self.draw.ways.took(who, t);
         }
         if size == full && !got.sharp && !got.close && got.drawn.is_some() {
             self.draw.there(f, got.mark);
