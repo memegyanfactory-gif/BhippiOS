@@ -224,7 +224,62 @@ fn lean(body: &[u8], short_ids: bool) -> Option<Vec<u8>> {
     // After the trimming, which goes by how each message begins.
     changed |= join_users(messages);
     changed |= short_ids && shorten_ids(messages);
+    let (most, told) = tell_repeats(messages);
+    changed |= told;
+    if most >= ENOUGH {
+        request["tool_choice"] = "none".into();
+    }
     changed.then(|| request.to_string().into_bytes())
+}
+
+/// From the third time on a model hears that it did the same thing with the
+/// same result; at the tenth it has to answer. Gemma 3 ran one script 33 times
+/// (2026-12-29).
+const SAID_AGAIN: usize = 3;
+const ENOUGH: usize = 10;
+
+/// Adds a word to every result that a call has given before since the user
+/// last wrote. Gives back how often the newest one came, and whether a word
+/// was added.
+fn tell_repeats(messages: &mut [Value]) -> (usize, bool) {
+    let mut calls: HashMap<String, String> = HashMap::new();
+    let mut seen: HashMap<(String, String), usize> = HashMap::new();
+    let (mut newest, mut told) = (0, false);
+    for message in messages {
+        match message["role"].as_str() {
+            Some("user") => {
+                seen.clear();
+                newest = 0;
+            }
+            Some("assistant") => {
+                newest = 0;
+                for call in message["tool_calls"].as_array().into_iter().flatten() {
+                    if let Some(id) = call["id"].as_str() {
+                        calls.insert(id.into(), call["function"].to_string());
+                    }
+                }
+            }
+            Some("tool") => {
+                let call = message["tool_call_id"].as_str().and_then(|id| calls.get(id));
+                let (Some(call), Some(result)) = (call, message["content"].as_str()) else {
+                    continue;
+                };
+                let times = seen.entry((call.clone(), result.into())).or_default();
+                *times += 1;
+                newest = newest.max(*times);
+                if *times >= SAID_AGAIN {
+                    let note = format!(
+                        "{result}\n\n[The same call gave the same result {times} times now. Do \
+                         something else, or tell the user where you stand.]"
+                    );
+                    message["content"] = note.into();
+                    told = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    (newest, told)
 }
 
 /// Makes one message of user messages that follow each other, as after Stop:
@@ -691,6 +746,35 @@ mod tests {
         assert_eq!(of(json!([user("a".into()), answer, user("b".into())])), None);
         // A picture's part does not get a text it never had.
         assert_eq!(of(json!([user(json!([picture])), answer])), None);
+    }
+
+    #[test]
+    fn a_model_that_goes_in_circles_hears_it_and_then_has_to_answer() {
+        let chat = |times: usize, more: Option<Value>| {
+            let mut messages = vec![json!({ "role": "user", "content": "go" })];
+            for n in 0..times {
+                let call = json!({ "id": format!("call{n}"),
+                    "function": { "name": "shell", "arguments": "{\"command\":\"a\"}" } });
+                messages.push(json!({ "role": "assistant", "tool_calls": [call] }));
+                messages.push(json!({ "role": "tool", "tool_call_id": format!("call{n}"),
+                    "content": "ok" }));
+            }
+            messages.extend(more);
+            json!({ "messages": messages }).to_string().into_bytes()
+        };
+        let read = |body: Vec<u8>| lean(&body, false).map(|b| serde_json::from_slice(&b).unwrap());
+        assert_eq!(read(chat(2, None)), None::<Value>, "twice is fine");
+        let third = read(chat(3, None)).unwrap();
+        assert!(third["messages"][6]["content"].as_str().unwrap().contains("3 times"));
+        assert_eq!(
+            (&third["messages"][4]["content"], &third["tool_choice"]),
+            (&json!("ok"), &Value::Null)
+        );
+        assert_eq!(read(chat(10, None)).unwrap()["tool_choice"], "none");
+        // The user wrote: tools are there again, and what was read stays the same.
+        let on = read(chat(10, Some(json!({ "role": "user", "content": "on" })))).unwrap();
+        assert_eq!(on["tool_choice"], Value::Null);
+        assert_eq!(on["messages"][6], third["messages"][6]);
     }
 
     #[test]
