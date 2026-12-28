@@ -817,7 +817,7 @@ impl ChatView {
             }
         };
         let maker = model
-            .filter(|_| &*provider.id == "open-models")
+            .filter(|_| provider.id.as_ref() == "open-models")
             .and_then(|_| crate::logos::chat_logo("open-models", Some(&name)));
         // The model's own limit, when its provider reports one.
         let now = bhippi_protocol::now_ms() / 1000;

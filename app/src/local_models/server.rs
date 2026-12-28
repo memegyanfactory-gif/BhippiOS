@@ -37,6 +37,14 @@ const FULL: u32 = 350;
 const LOOK: Duration = Duration::from_secs(5);
 /// A model just made smaller is left alone for this long.
 const SETTLE: Duration = Duration::from_secs(60);
+/// So much more graphics memory free than right after loading, in MiB, is
+/// worth loading again: with 1.2 GB of the card instead of 5 the same model
+/// wrote 8 tokens a second, not 13 (2026-12-28).
+const ROOMIER: u32 = 1_536;
+/// The room is taken back only when nothing was asked for this long, and not
+/// again for `REST`: some programs take and leave the card all the time.
+const QUIET: Duration = Duration::from_secs(60);
+const REST: Duration = Duration::from_secs(15 * 60);
 
 /// What a model's own guessing takes of the card beyond the runtime's count.
 const GUESSING: u32 = 400;
@@ -63,6 +71,8 @@ struct State {
     no_guesses: HashSet<&'static str>,
     /// Models that would not start when held whole in the PC's memory.
     no_holding: HashSet<&'static str>,
+    /// When a model was last loaded bigger again.
+    grown: Option<Instant>,
     /// Since when no chat shows Bhippi's own model.
     unused: Option<Instant>,
 }
@@ -474,35 +484,63 @@ fn wait(model: &'static LocalModel) -> Result<(), String> {
 /// the card is nearly full, the model gives way: it is loaded again in the
 /// room that is left. A request that was under way is sent again by the
 /// agent and waits at the relay until the model is back.
+///
+/// And the other way round: when a program has left the card and nobody is
+/// waiting for the model, it is loaded again with the room that is free now.
 fn watch(model: &'static LocalModel) {
     let pid = |state: &State| state.own.as_ref().map(|own| own.child.id());
     let server = pid(&state());
     std::thread::spawn(move || {
         let since = Instant::now();
         let mut tight = 0;
-        loop {
+        // What was free once it had settled, and since when nothing is asked.
+        let mut left = None;
+        let mut quiet = Instant::now();
+        let grows = loop {
             std::thread::sleep(LOOK);
             if server.is_none() || pid(&state()) != server {
                 return;
             }
             // Twice in a row: a short peak is not worth a load.
-            let least = if super::relay::answering() { FULL } else { TIGHT };
-            tight = if driver_free().is_some_and(|free| free < least) { tight + 1 } else { 0 };
+            let answering = super::relay::answering();
+            let least = if answering { FULL } else { TIGHT };
+            let free = driver_free();
+            tight = if free.is_some_and(|free| free < least) { tight + 1 } else { 0 };
             if tight >= 2 && since.elapsed() > SETTLE {
-                break;
+                break false;
             }
-        }
-        crate::diagnostics::log("local model: the graphics card is nearly full, loading smaller");
+            let roomy = free.is_some_and(|free| free >= *left.get_or_insert(free) + ROOMIER);
+            if answering || !roomy {
+                quiet = Instant::now();
+            }
+            let rested = state().grown.is_none_or(|at| at.elapsed() > REST);
+            if quiet.elapsed() > QUIET && rested {
+                break true;
+            }
+        };
+        crate::diagnostics::log(if grows {
+            "local model: the graphics card has room again, loading bigger"
+        } else {
+            "local model: the graphics card is nearly full, loading smaller"
+        });
         {
             let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
             // Ejected or changed for another one meanwhile.
             if pid(&state()) != server {
                 return;
             }
+            // A message came in the meantime: that goes first.
+            if grows && super::relay::answering() {
+                drop(_turn);
+                return watch(model);
+            }
+            if grows {
+                state().grown = Some(Instant::now());
+            }
             stop_own();
             state().contexts.remove(model.id);
         }
-        note(model, |f| f.makes_room = true);
+        note(model, |f| f.makes_room = !grows);
         // A failure is shown in the chat.
         let _ = load(model);
         note(model, |f| f.makes_room = false);

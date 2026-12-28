@@ -121,6 +121,20 @@ pub const PICKS: &[(&str, &str)] = &[
     ("unsloth/Qwen3.8-27B-GGUF", "Strong, wants a big graphics card"),
 ];
 
+/// The pick that does the most on a PC like this one: big ones work partly
+/// from its own memory, small ones whole on the graphics card.
+pub fn best_pick(memory: Memory) -> &'static str {
+    let (card, own) = (memory.card >> 30, memory.own.div_ceil(1 << 30));
+    let named = |word: &str| PICKS.iter().find(|(id, _)| id.contains(word)).map(|(id, _)| *id);
+    let word = match (card, own) {
+        (6.., 48..) => "Qwen4-35B",
+        (_, 24..) => "gpt-oss-20b",
+        (8.., _) => "Qwen3.5-9B",
+        _ => "Qwen3.5-4B",
+    };
+    named(word).unwrap_or(PICKS[0].0)
+}
+
 fn agent() -> &'static ureq::Agent {
     static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         ureq::Agent::config_builder()
@@ -391,12 +405,14 @@ impl Memory {
 }
 
 /// The version to offer first: a good four-bit one, or the biggest that
-/// fits when even that is too big.
-pub fn best(versions: &[Version], memory: Memory) -> usize {
+/// fits when even that is too big. `tuned`: the one Bhippi's own settings
+/// were measured with, when it has some for this model.
+pub fn best(versions: &[Version], memory: Memory, tuned: Option<&str>) -> usize {
     let wanted = ["UD-Q4_K_M", "Q4_K_M", "UD-Q4_K_XL", "UD-IQ4_XS", "Q4_K_S", "IQ4_XS", "Q4_0"];
     let fits = |v: &Version| memory.fit(v.size()) != Fit::TooBig;
-    wanted
+    tuned
         .iter()
+        .chain(&wanted)
         .find_map(|w| versions.iter().position(|v| v.quant == *w && fits(v)))
         .or_else(|| {
             let small =
@@ -820,9 +836,14 @@ mod tests {
         assert_eq!(pc(10, 64).fit(33 << 30), Fit::Shared);
         assert_eq!(pc(10, 64).fit(5 << 30), Fit::Card);
         assert_eq!(pc(10, 64).fit(70 << 30), Fit::TooBig);
-        assert_eq!(versions[best(&versions, pc(10, 64))].quant, "UD-Q4_K_M");
-        assert_eq!(versions[best(&versions, pc(8, 16))].quant, "UD-IQ2_XS", "the big one does not");
-        assert_eq!(best(&versions, pc(0, 4)), 0);
+        assert_eq!(versions[best(&versions, pc(10, 64), None)].quant, "UD-Q4_K_M");
+        assert_eq!(versions[best(&versions, pc(8, 16), None)].quant, "UD-IQ2_XS", "the big one does not");
+        assert_eq!(best(&versions, pc(0, 4), None), 0);
+        assert_eq!(versions[best(&versions, pc(10, 64), Some("UD-IQ2_XS"))].quant, "UD-IQ2_XS");
+        assert!(best_pick(pc(10, 64)).contains("Qwen4-35B"));
+        assert!(best_pick(pc(0, 32)).contains("gpt-oss"));
+        assert!(best_pick(pc(12, 16)).contains("9B"));
+        assert!(best_pick(pc(0, 8)).contains("4B"));
     }
 
     #[test]

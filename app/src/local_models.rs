@@ -178,7 +178,7 @@ fn keep(saved: &Saved) -> &'static LocalModel {
         file: Some(text(&saved.file)),
         eyes: saved.eyes.as_deref().map(text),
         size: saved.size,
-        wants: &[],
+        wants: tuned(hub_id(&saved.repo)).map_or(&[], |m| m.wants),
     }));
     kept.push((saved.clone(), model));
     model
@@ -204,6 +204,16 @@ pub fn by_repo(id: &str, quant: &str) -> Option<&'static LocalModel> {
 pub fn restore(json: &str) {
     let saved: Vec<Saved> = serde_json::from_str(json).unwrap_or_default();
     set_added(saved.into_iter().filter(|s| hub::valid_id(hub_id(&s.repo))).collect());
+}
+
+/// Bhippi's own entry for a model on Hugging Face: its settings were tried.
+fn tuned(id: &str) -> Option<&'static LocalModel> {
+    OWN.iter().find(|m| m.hub_id().eq_ignore_ascii_case(id))
+}
+
+/// The version of it that was tried.
+pub fn tuned_version(id: &str) -> Option<&'static str> {
+    tuned(id).and_then(|m| m.repo.split_once(':')).map(|(_, quant)| quant)
 }
 
 fn hub_id(repo: &str) -> &str {
@@ -289,8 +299,12 @@ pub fn remove(model: &'static LocalModel) -> Option<String> {
     Some(set_added(saved))
 }
 
-/// "unsloth/Qwen3.5-9B-GGUF" is "Qwen3.5 9B".
+/// "unsloth/Qwen3.5-9B-GGUF" is "Qwen3.5 9B"; one Bhippi knows has the name
+/// people know: Mistral 5 Nano is "NemoChonk" there.
 pub fn short_name(id: &str) -> String {
+    if let Some(model) = tuned(id) {
+        return model.name.to_string();
+    }
     let repo = id.rsplit('/').next().unwrap_or(id);
     let at = repo.to_lowercase().rfind("gguf").unwrap_or(repo.len());
     let name = repo[..at].trim_end_matches(['-', '_', '.', ' ']);

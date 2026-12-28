@@ -126,12 +126,15 @@ impl ModelShop {
             let memory = memory.await;
             let _ = this.update(cx, |this, cx| {
                 this.memory = Some(memory);
+                // Unless the user opened one already.
+                if this.open.is_none() {
+                    this.show(hub::best_pick(memory).to_string(), cx);
+                }
                 cx.notify();
             });
         })
         .detach();
         this.search(Duration::ZERO, cx);
-        this.show(PICKS[0].0.to_string(), cx);
         this
     }
 
@@ -257,7 +260,11 @@ impl ModelShop {
         let mut rows: Vec<AnyElement> = Vec::new();
         if !searching {
             rows.push(caption("Good to start with", &theme));
-            for (id, why) in PICKS {
+            // The best one for this PC stands first.
+            let best = self.memory.map(hub::best_pick);
+            let mut picks: Vec<_> = PICKS.iter().collect();
+            picks.sort_by_key(|(id, _)| Some(*id) != best);
+            for (id, why) in picks {
                 rows.push(self.row(id, (*why).to_string(), None, cx));
             }
         }
@@ -360,6 +367,7 @@ impl ModelShop {
         let here = local_models::models()
             .into_iter()
             .any(|m| m.hub_id() == id && has_files(&server::facts(m).phase));
+        let best = self.memory.map(hub::best_pick) == Some(id);
         let hover = theme.bg_hover;
         let mark = |glyph, tip: &'static str, color| {
             div()
@@ -403,6 +411,13 @@ impl ModelShop {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(local_models::short_name(id)),
                             )
+                            .when(best, |r| {
+                                r.child(mark(
+                                    Icon::Star,
+                                    "Best for this PC: its memory and graphics card were looked at",
+                                    theme.warn,
+                                ))
+                            })
                             .when(here, |r| {
                                 r.child(mark(Icon::CircleCheck, "On this PC", theme.success))
                             })
@@ -561,7 +576,9 @@ impl ModelShop {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = glass::theme();
-        let best = self.memory.map(|memory| hub::best(&detail.versions, memory));
+        let best = self.memory.map(|memory| {
+            hub::best(&detail.versions, memory, local_models::tuned_version(&detail.found.id))
+        });
         let eyes = detail.eyes.as_ref().map_or(0, |e| e.size);
         let mut order: Vec<usize> = (0..detail.versions.len()).collect();
         // The one to take first, then the others from small to big.

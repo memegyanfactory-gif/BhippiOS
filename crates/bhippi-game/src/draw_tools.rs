@@ -38,7 +38,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         "draw_run",
         "Draws 2D art with a list of commands: pixel sprites, smooth pictures, exact curves and circles, figures with joints, animation frames, tilesets, sprites made from 3D models. Writes the .png sheet (and .svg), returns a picture with rulers and numbers; over a `reference` also how far off the lines are. Read engine_docs `drawing` first.",
         json!({
-            "file": s("assets/sprites/hero.draw.txt"),
+            "file": s("In the project, ends in .draw.txt: assets/sprites/hero.draw.txt; a new one is made"),
             "commands": { "type": "array", "items": { "type": "string" }, "description": "[\"canvas size=[32, 32]\", …]; none just shows it" },
             "keep_steps": { "type": "integer", "description": "Keep only this many steps of the list, then run the commands" },
             "map": { "type": "array", "items": { "type": "string" }, "description": "With a 16-tile ground: rows of # (ground) and . ; returns the tilemap component and a picture of it" },

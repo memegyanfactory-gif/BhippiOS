@@ -15,11 +15,15 @@ For whoever continues this work. Updated after every step. The plan with its che
 - Loading and ready states in the chat, eject on leaving, sending waits for the model.
 - Get models page (Hugging Face search, picks, download), other apps' servers (LM Studio, Ollama, address).
 - 64K or 128K context by free graphics memory; experts in the PC's memory.
-- Qwen4's built-in guessing (`draft-mtp`, 2 at a time), checkpoints every 2,048 tokens, prompt cache.
+- Qwen4's built-in guessing (`draft-mtp`, 3 at a time), checkpoints every 2,048 tokens, prompt cache.
 - Lean requests (`app/src/local_models/relay.rs`): 19 tools sent, the rest through `more_tools`, which also
   finds a tool by a need ("edit film").
 - Memory guard (`server.rs`, `watch`): loads again smaller when another program fills the card; not in the
-  middle of an answer unless under 350 MiB is free. The chat says why.
+  middle of an answer unless under 350 MiB is free. The chat says why. It also takes the room back when
+  1.5 GB more is free than after loading and nothing was asked for a minute (not seen in a real run yet).
+- Get models opens on the best pick for this PC (`hub::best_pick`, a star), offers the version that was tried
+  (`tuned_version`) and uses the tried settings for it.
+- Every open model has its maker's logo wherever a chat shows one (`logos::chat_logo`, `chat_mark`).
 - `warm.rs`: the model's files are read into memory while it loads.
 - Plan mode is OpenCode's real one (`mode_option` in `bhippi-adapters`).
 
@@ -28,17 +32,23 @@ For whoever continues this work. Updated after every step. The plan with its che
 - Bug fix, a word found in a long file, plan mode without changes, eject.
 - A plan made, changed on request, carried out with every step ticked, then a step added and ticked.
   2026-12-28, `talks/plan.json`, exit 0.
+- The browser in the app (navigate, read, picture: it found that example.com has no heading any more) and a
+  sub-chat started, awaited and reported (13 lines, right). 2026-12-28, `talks/browser-subchat.json`.
+- A drawing made with Bhippi's tools and looked at (3 tries: the file's name rule was not in the tool's
+  text, now it is), the phone's tools found switched off and said so, a film project with a title at the
+  first try (3 s long). 2026-12-28, 128K context, 11 to 16 tokens a second on a quiet PC.
 
 ## Still to do, in order
 
 1. (done) Plans.
-2. `talks/browser-subchat.json`, `picture.json`, `phone-film.json`; then the outside browser, computer use
+2. The outside browser, computer use
    (when switched on), animation, the game engine's status. Fix what fails, write down what cannot work.
 3. (done, table below) Speeds of Qwen4. Still: 64K against 128K (`bench.py "64K q8" "128K q8" "128K f16"`).
+   An SVG in an answer showed an empty preview (picture talk): look again.
 4. LM Studio or an address with a stand-in server (a `llama-server` on another port will do).
-5. Mistral 5 Nano: see below. The same talks as Qwen4 (`BHIPPI_SMOKE_SAY` picks the model in `live.py`).
+5. Mistral 5 Nano: see below. The same talks as Qwen4 (`BHIPPI_SMOKE_MODEL=mistral5nano python live.py talks/plan.json`).
 6. For the owner: Qwen4 and Mistral side by side (speeds, tokens, memory, context, real answers).
-7. Why the live run ended with exit code 1. All checks of `docs/HANDOFF.md`, codemap, PLAN.md, mac-plan.md.
+7. All checks of `docs/HANDOFF.md`, codemap, PLAN.md, mac-plan.md.
 
 ## Mistral 5 Nano (Hugging Face: NemoChonk-Nano-95B-A7B-Preview, out since 2026-12-16)
 
@@ -47,6 +57,7 @@ For whoever continues this work. Updated after every step. The plan with its che
   IQ2 and IQ3 versions have an open bug (llama.cpp issue 35179).
 - Needs llama.cpp from b13465 on. The release its makers recommend is b13368, so `get_engine(true, ..)` takes
   the newest build when a model does not load. b13749 is in `~/.cache/bhippi/engine-try` for `bench.py`.
+- Downloaded whole on 2026-12-28 (38.3 GB, with its parts for pictures and for guessing).
 - Its guessing part is a file of its own (`mtp-...gguf`): fetched and used by itself (`Files::guesser`).
 - `bench.py` "nano", "nano none", "nano mtp", "nano mtp cpu", "nano mtp moe", "nano 32K", "nano ub512".
 - Reasoning effort: low, high or max; `medium` is an error in its template.
