@@ -20,6 +20,9 @@ use bhippi_store::Store;
 
 /// A turn at least this long (that edited files) makes the task long.
 pub const LONG_TURN_SECS: i64 = 120;
+/// The same for a model on this PC, which takes minutes for what others do in
+/// one: notes for a small task would only cost it more of them.
+pub const LONG_LOCAL_TURN_SECS: i64 = 600;
 /// Settings key prefix: `notes.task:<chat id>` = the task the chat continues.
 const TASK_PREFIX: &str = "notes.task:";
 /// The folder under the project, kept out of git.
@@ -27,6 +30,11 @@ const DIR: &str = ".bhippi/notes";
 
 /// Chats whose current session has been told where the notes are.
 static TOLD: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// How long a turn of this provider's chats is a long one.
+pub(crate) fn long_turn_secs(agent_id: &str) -> i64 {
+    if agent_id == "open-models" { LONG_LOCAL_TURN_SECS } else { LONG_TURN_SECS }
+}
 
 /// The task a chat works on: its own id, or the task a hand-off gave it.
 pub fn task_of(store: &Store, chat_id: &str) -> String {

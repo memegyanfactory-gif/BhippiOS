@@ -68,6 +68,11 @@ pub fn warm(model: &Path, free: u64, go_on: impl Fn() -> bool + Sync) -> u64 {
     read.into_inner()
 }
 
+/// How big all its files are together.
+pub fn size(model: &Path) -> u64 {
+    parts(model).iter().filter_map(|path| path.metadata().ok()).map(|m| m.len()).sum()
+}
+
 /// All files of the model: big ones come in parts.
 fn parts(model: &Path) -> Vec<PathBuf> {
     let name = model.to_string_lossy();

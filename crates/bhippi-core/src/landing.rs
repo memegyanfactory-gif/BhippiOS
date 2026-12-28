@@ -802,7 +802,7 @@ pub(crate) fn after_turn(
     cwd: PathBuf,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let runtime = tokio::runtime::Handle::try_current().ok()?;
-    let (cargo_mode, follow_ups) = {
+    let (cargo_mode, follow_ups, long_turn) = {
         let store = crate::lock(&inner.store);
         let on = |key: &str| store.get_setting(key).ok().flatten().as_deref() != Some("off");
         if !on(ENABLED_KEY) {
@@ -813,7 +813,7 @@ pub(crate) fn after_turn(
             return None;
         }
         let mode = CargoCheck::parse(store.get_setting(CARGO_CHECK_KEY).ok().flatten().as_deref());
-        (mode, on(FOLLOW_UP_KEY))
+        (mode, on(FOLLOW_UP_KEY), crate::notes::long_turn_secs(&chat.agent_id))
     };
     let timed = crate::read_long(&inner.store, |s| s.list_events_timed_from(&chat_id, 0)).ok()?;
     let (events, times): (Vec<AgentEvent>, Vec<i64>) = timed.into_iter().unzip();
@@ -823,7 +823,7 @@ pub(crate) fn after_turn(
     // working notes (harness H3.1).
     let start = events.len() - turn.len();
     let took_ms = times.last().zip(times.get(start)).map_or(0, |(end, begin)| end - begin);
-    if !facts.edited.is_empty() && took_ms >= crate::notes::LONG_TURN_SECS * 1000 {
+    if !facts.edited.is_empty() && took_ms >= long_turn * 1000 {
         crate::notes::ensure(&crate::lock(&inner.store), &chat_id);
     }
     if facts.reply.is_empty() && facts.edited.is_empty() {

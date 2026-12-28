@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Corners, Hsla, Pixels, SharedString, Window, canvas, div, fill,
+    AnyElement, Bounds, BoxShadow, Corners, Hsla, Pixels, Window, canvas, div, fill,
     point, prelude::*, px, size,
 };
 

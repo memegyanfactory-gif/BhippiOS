@@ -26,16 +26,15 @@ For whoever continues this work. Updated after every step. The plan with its che
 ## Seen working in real chats
 
 - Bug fix, a word found in a long file, plan mode without changes, eject.
-- A plan made, then changed on request (one part swapped, a step added). 2026-12-28.
+- A plan made, changed on request, carried out with every step ticked, then a step added and ticked.
+  2026-12-28, `talks/plan.json`, exit 0.
 
 ## Still to do, in order
 
-1. Carrying a plan out with its steps ticked, adding a step (`talks/plan.json`).
+1. (done) Plans.
 2. `talks/browser-subchat.json`, `picture.json`, `phone-film.json`; then the outside browser, computer use
    (when switched on), animation, the game engine's status. Fix what fails, write down what cannot work.
-3. Speeds on a quiet PC with `bench.py`: "old", "new", "new none" (`-lm none`: experts in pinned memory),
-   "new mtp3". Look first whether the video chat's tests run (`crash_tests`, `bhippi_film`, `run`): beside
-   them Qwen4 writes 3 to 5 tokens a second instead of 11 to 15.
+3. (done, table below) Speeds of Qwen4. Still: 64K against 128K (`bench.py "64K q8" "128K q8" "128K f16"`).
 4. LM Studio or an address with a stand-in server (a `llama-server` on another port will do).
 5. Mistral 5 Nano: see below. The same talks as Qwen4 (`BHIPPI_SMOKE_SAY` picks the model in `live.py`).
 6. For the owner: Qwen4 and Mistral side by side (speeds, tokens, memory, context, real answers).
@@ -52,7 +51,24 @@ For whoever continues this work. Updated after every step. The plan with its che
 - `bench.py` "nano", "nano none", "nano mtp", "nano mtp cpu", "nano mtp moe", "nano 32K", "nano ub512".
 - Reasoning effort: low, high or max; `medium` is an error in its template.
 
+## Speeds of Qwen4 (RTX 3080 10 GB, 64K, 4,250 tokens read, 2026-12-28)
+
+| Settings | Reads, tokens/s | Writes prose | Writes code |
+|---|---|---|---|
+| First of all, before this work | 71 | 2.6 | 2.6 |
+| Mapped files, 2 guesses | 167 to 190 | 11 to 12 | 11 to 13 |
+| Held in pinned memory (`-lm none`), 2 guesses | 452 to 648 | 12.2 to 12.9 | 12.5 to 13.1 |
+| The same, 3 guesses (now used) | 505 | 12.9 | 15.6 |
+| The same, 12 threads | 641 | 11.8 | 14.0 |
+| The same, batches of 512 / 2048 | 419 / 620 | 12.2 / 7.6 | 15.1 / 8.7 |
+
+Look first whether the video chat's tests run (`crash_tests`, `bhippi_film`, `run`): beside them it writes
+3 to 8 tokens a second.
+
 ## Found on the way
+
+- `-lm none` needs the whole model in the PC's memory: used when 9 GB stay free (`can_hold`), else `warm.rs`.
+- Working notes (harness H3.1) started after any turn of 2 minutes; for models on this PC now after 10.
 
 - The model ran with below-normal priority: any compiler pushed it aside. Now `Job::hold_front`.
 - Its files were read from the disk during the first answer. Now `warm.rs` reads them while it loads.

@@ -61,6 +61,8 @@ struct State {
     cancelled: HashSet<&'static str>,
     /// Models whose own guessing the engine cannot use.
     no_guesses: HashSet<&'static str>,
+    /// Models that would not start when held whole in the PC's memory.
+    no_holding: HashSet<&'static str>,
     /// Since when no chat shows Bhippi's own model.
     unused: Option<Instant>,
 }
@@ -301,6 +303,7 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         plan.leave += GUESSING;
     }
     stop_own();
+    let holds = plan.gpu && !state().no_holding.contains(model.id) && can_hold(&files);
     let Some(exe) = runtime(plan.gpu).or_else(|| runtime(false)).or_else(|| runtime(true)) else {
         return Err(
             "The engine that runs open models is not here. Get it in Settings \u{203a} Providers \
@@ -315,13 +318,19 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
     let mut command = Command::new(exe);
     command.arg("-m").arg(&files.model).args(plan.args(port(model))).stdin(Stdio::null());
     if guesses {
-        // Two at a time (2026-12-28, Qwen4: 71% of the guesses in prose were
-        // right and 98% in code).
-        command.args(["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]);
+        // Three at a time: as fast as two in prose, a fifth faster in code
+        // (Qwen4, 2026-12-28: 12.9 and 15.6 tokens a second).
+        command.args(["--spec-type", "draft-mtp", "--spec-draft-n-max", "3"]);
         command.args(["--spec-draft-n-ubatch", "256"]);
         if let Some(guesser) = files.guesser.as_ref().filter(|_| !built_in) {
             command.arg("--spec-draft-model").arg(guesser);
         }
+    }
+    if holds {
+        // The experts are read into memory the graphics card can reach by
+        // itself: long texts are read more than twice as fast (450 tokens a
+        // second against 180, 2026-12-28), from the first message on.
+        command.args(["-lm", "none"]);
     }
     match &files.eyes {
         // Pictures are read by the processor: they are few, and the card's
@@ -351,7 +360,9 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         f.writing = None;
         f.gpu_mib = None;
     });
-    warm_up(files.model.clone(), id);
+    if !holds {
+        warm_up(files.model.clone(), id);
+    }
     let ready = wait(model);
     if ready.is_ok() {
         if plan.gpu {
@@ -366,12 +377,27 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
     } else if state().own.as_ref().is_some_and(|own| own.id == model.id) {
         stop_own();
         let its_own_fault = !matches!(&ready, Err(why) if why == EJECTED || why == TOO_NEW);
+        if holds && its_own_fault {
+            state().no_holding.insert(model.id);
+            return start(model);
+        }
         if guesses && its_own_fault {
             state().no_guesses.insert(model.id);
             return start(model);
         }
     }
     ready
+}
+
+/// Memory left for other programs when a model is held whole.
+const ROOM: u64 = 9 << 30;
+
+/// Whether the whole model fits in the PC's memory beside what runs now.
+fn can_hold(files: &super::Files) -> bool {
+    let parts = [Some(&files.model), files.eyes.as_ref(), files.guesser.as_ref()];
+    let need: u64 = parts.into_iter().flatten().map(|path| super::warm::size(path)).sum();
+    bhippi_governor::meter::memory()
+        .is_some_and(|(used, total)| total.saturating_sub(used) >= need + ROOM)
 }
 
 /// Reads the model's files into memory beside the load, so the first answer

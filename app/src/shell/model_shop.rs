@@ -1060,6 +1060,7 @@ mod demo {
                 version("BF16", 118.),
             ],
             eyes: None,
+            guesser: None,
             licence: "apache-2.0".into(),
         }
     }

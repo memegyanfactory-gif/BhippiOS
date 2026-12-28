@@ -50,8 +50,8 @@ NEW=NEW[-1] if NEW else exe
 # name: (engine, model, below normal priority, arguments)
 sets={"old low":(exe,m,True,Q),"old":(exe,m,False,Q),"new":(NEW,m,False,Q),"new mtp3":(NEW,m,False,S(64,1024,2200,*T,*D(3))),"new plain":(NEW,m,False,S(64,1024,1800,*T)),
 "new 128K":(NEW,m,False,S(128,1024,2900,*K,*T,*D(2))),"new t12":(NEW,m,False,S(64,1024,2200,"-t","12",*D(2))),
-"new none":(NEW,m,False,Q+["-lm","none"]),"nano none":(NEW,MIS,False,S(64,1024,2200,*T,"-lm","none")),"nano":(NEW,MIS,False,S(64,1024,2200,*T)),"nano 32K":(NEW,MIS,False,S(32,1024,2200,*T)),"nano ub512":(NEW,MIS,False,S(64,512,2200,*T)),"nano t12":(NEW,MIS,False,S(64,1024,2200,"-t","12")),
-"nano mtp":(NEW,MIS,False,S(64,1024,2200,*T,"-md",MTP,*D(2))),"nano mtp cpu":(NEW,MIS,False,S(64,1024,2200,*T,"-md",MTP,"-ngld","0",*D(2))),"nano mtp moe":(NEW,MIS,False,S(64,1024,2200,*T,"-md",MTP,"-cmoed",*D(2)))}
+"new none":(NEW,m,False,Q+["-lm","none"]),"old none":(exe,m,False,Q+["-lm","none"]),"none ub2048":(NEW,m,False,S(64,2048,3300,*T,*D(2),"-lm","none")),"none ub512":(NEW,m,False,S(64,512,2200,*T,*D(2),"-lm","none")),"none mtp3":(NEW,m,False,S(64,1024,2200,*T,*D(3),"-lm","none")),"none 128K":(NEW,m,False,S(128,1024,2900,*K,*T,*D(2),"-lm","none")),"none t12":(NEW,m,False,S(64,1024,2200,"-t","12",*D(2),"-lm","none")),"nano none":(NEW,MIS,False,S(64,1024,2200,*T,"-lm","none")),"nano":(NEW,MIS,False,S(64,1024,2200,*T)),"nano 32K":(NEW,MIS,False,S(32,1024,2200,*T)),"nano ub512":(NEW,MIS,False,S(64,512,2200,*T)),"nano t12":(NEW,MIS,False,S(64,1024,2200,"-t","12")),
+"64K q8":(NEW,m,False,S(64,1024,2900,*K,*T,*D(3),"-lm","none")),"128K q8":(NEW,m,False,S(128,1024,2900,*K,*T,*D(3),"-lm","none")),"128K f16":(NEW,m,False,S(128,1024,2900,*T,*D(3),"-lm","none")),"nano mtp":(NEW,MIS,False,S(64,1024,2200,*T,"-md",MTP,*D(2))),"nano mtp cpu":(NEW,MIS,False,S(64,1024,2200,*T,"-md",MTP,"-ngld","0",*D(2))),"nano mtp moe":(NEW,MIS,False,S(64,1024,2200,*T,"-md",MTP,"-cmoed",*D(2)))}
 if __name__=="__main__":
     import socket
     lock=socket.socket(); lock.bind(("127.0.0.1",18798))

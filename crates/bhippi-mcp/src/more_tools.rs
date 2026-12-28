@@ -21,7 +21,7 @@ pub const RULE: &str = "Via more_tools: video_frames; chat_timer, chat_table, ch
 pub fn definition() -> Value {
     tool_def(
         NAME,
-        "Runs an unlisted tool (computer_*, mobile_*, app, game, media). Only `name`: its parameters, or tools for a need (\"edit film\").",
+        "Runs an unlisted tool (computer_*, mobile_*, app, game, media). Only `name`: its parameters, or tools for that need.",
         json!({ "name": { "type": "string" }, "arguments": { "type": "object" } }),
         &["name"],
     )
