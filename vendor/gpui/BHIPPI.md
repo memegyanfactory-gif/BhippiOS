@@ -26,6 +26,8 @@ What differs, each marked `Bhippi:` in the source:
 - `src/platform/windows/util.rs`: Windows has cursors for pulling a corner and
   for moving something; both came as a plain arrow (moving things in the
   picture, video plan VE2.10).
+- `src/platform/windows/window.rs`: a window opened with `focus: false` took
+  the keyboard anyway. Test runs must not: somebody may be typing.
 
 And what is new:
 

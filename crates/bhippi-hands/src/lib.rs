@@ -292,9 +292,13 @@ thread_local! {
 }
 
 /// From now on the window hears only our hands: a real mouse that lies over
-/// it would take the pointer away between two steps.
+/// it would take the pointer away between two steps. One that was opened
+/// without the focus does as if it had it, and the keyboard stays where the
+/// user has it.
 #[cfg(windows)]
 fn alone(hwnd: isize) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_ACTIVATE};
     type Answer = unsafe extern "system" fn(isize, u32, usize, isize, usize, usize) -> isize;
     #[link(name = "comctl32")]
     unsafe extern "system" {
@@ -309,9 +313,11 @@ fn alone(hwnd: isize) {
         _: usize,
         _: usize,
     ) -> isize {
-        // Mouse moves, buttons and wheels, also on the frame, and the leaving.
+        // Mouse moves, buttons and wheels, also on the frame, and the leaving;
+        // and keys: somebody may be typing something else on this PC.
         let mouse = matches!(message, 0x00a0..=0x00ad | 0x0200..=0x020e | 0x02a0..=0x02a3);
-        if mouse && !OURS.get() {
+        let keys = matches!(message, 0x0100..=0x0109);
+        if (mouse || keys) && !OURS.get() {
             return 0;
         }
         // SAFETY: what the system gave is handed on as it came.
@@ -319,7 +325,10 @@ fn alone(hwnd: isize) {
     }
     // SAFETY: the window is this process's own, on this thread, and the
     // function lives as long as the program.
-    unsafe { SetWindowSubclass(hwnd, only_ours, 1, 0) };
+    unsafe {
+        SetWindowSubclass(hwnd, only_ours, 1, 0);
+        SendMessageW(HWND(hwnd as _), WM_ACTIVATE, Some(WPARAM(1)), Some(LPARAM(0)));
+    }
 }
 
 /// Gives the window the message the system would send for this input.
