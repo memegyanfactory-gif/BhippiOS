@@ -117,6 +117,7 @@ const LICENSES: &[(&str, &str)] = &[
     ("serde, serde_json", "MIT or Apache-2.0"),
     ("cpal", "Apache-2.0"),
     ("image, zip", "MIT or Apache-2.0; MIT"),
+    ("Depth Anything V2 Small (packed smaller)", "Apache-2.0"),
 ];
 
 /// A path or value shown beside its buttons, cut short when long.

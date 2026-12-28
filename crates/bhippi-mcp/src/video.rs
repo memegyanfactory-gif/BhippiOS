@@ -150,7 +150,8 @@ pub fn frames(
         }
     }
     let mut result = ToolOutput::text(format!(
-        "Video frames after seeking to {seconds}s. Offsets are zero-based. No audio."
+        "Video frames after seeking to {seconds}s. Offsets are zero-based. No audio. Movement, cuts, \
+         tracking, sound graphs: media_guide."
     ));
     let mut n = 0;
     for i in 0..count {

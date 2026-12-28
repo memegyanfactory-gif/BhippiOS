@@ -156,6 +156,7 @@ fn start_mcp(
         }))
         .with_vision(Arc::new(move |chat: &str| sees_hub.chat_has_vision(chat)))
     };
+    let media = bhippi_mcp::MediaTools::for_chats(core.hub(), ops.clone());
     let tools = Arc::new(AllTools {
         chats: ChatTools::new(ops).with_approvals(approvals.clone()),
         browser: host.map(|host| {
@@ -180,8 +181,9 @@ fn start_mcp(
         }),
         apps: Some(apps.clone()),
         mobile: Some(mobile),
-        // The game engine's tools (G2.18), on the folder of the chat calling.
-        extra: vec![{
+        // The picture and film tools, then the game engine's (G2.18), both on
+        // the folder of the chat calling.
+        extra: vec![Arc::new(media), {
             let game_store = store.clone();
             Arc::new(
                 bhippi_game::agent::GameTools::new(

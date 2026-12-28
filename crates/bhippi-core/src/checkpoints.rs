@@ -351,57 +351,87 @@ impl Shadow<'_> {
         }
     }
 
-    /// Makes the repository on first use, and brings one made before
-    /// [`ATTRIBUTES`] up to date.
+    /// Makes the repository on first use, completes one that was left half
+    /// made, and brings one made before [`ATTRIBUTES`] up to date.
     fn prepare(&self, root: &Path) -> Result<()> {
-        let attributes = self.git_dir.join("info").join("attributes");
-        if std::fs::read_to_string(&attributes).is_ok_and(|now| now == ATTRIBUTES) {
+        let text = |name: &str| {
+            let bytes = std::fs::read(self.git_dir.join(name)).unwrap_or_default();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let settings = text("config");
+        // Without one of these git answers "not a git repository" or "bad
+        // config line" to everything, for good.
+        let whole = text("HEAD").starts_with("ref: ")
+            && ["refs", "objects"].iter().all(|dir| self.git_dir.join(dir).is_dir())
+            && !settings.is_empty()
+            && !settings.contains('\0');
+        let configured = whole && settings.contains(CONFIG);
+        let marked = text("info/attributes") == ATTRIBUTES;
+        if configured && marked {
             return Ok(());
         }
-        let io = |path: &Path| {
-            let path = path.to_path_buf();
-            move |e| io_err(&path, e)
-        };
-        if self.git_dir.join("HEAD").exists() {
-            // Its index and snapshots went through the project's attributes,
-            // if it has any. The files are read again; snapshots that may
-            // hold other bytes than the files had are given up rather than
-            // restored wrong.
-            let converted = !self
-                .run(["ls-files", "--", ":(glob)**/.gitattributes"])
-                .is_ok_and(|found| found.is_empty());
-            if converted {
-                let refs = self.git_dir.join("refs").join("bhippi");
-                if refs.exists() {
-                    bhippi_git::remove_dir_robust(&refs).map_err(io(&refs))?;
-                }
-            }
-            let index = self.git_dir.join("index");
-            if index.exists() {
-                std::fs::remove_file(&index).map_err(io(&index))?;
-            }
-        } else {
-            std::fs::create_dir_all(root).map_err(io(root))?;
-            let mut cmd = Command::new("git");
-            let args: Vec<std::ffi::OsString> = vec![
-                "init".into(),
-                "--bare".into(),
-                "--quiet".into(),
-                self.git_dir.clone().into_os_string(),
-            ];
-            cmd.args(&args);
-            output(cmd, &args, self.gate)?;
+        if !whole {
+            self.make(root)?;
         }
-        let config = self.git_dir.join("config");
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&config)
-            .and_then(|mut file| file.write_all(CONFIG.as_bytes()))
-            .map_err(io(&config))?;
-        // Last: it also says that all of the above is done.
-        std::fs::create_dir_all(self.git_dir.join("info"))
-            .and_then(|()| std::fs::write(&attributes, ATTRIBUTES))
-            .map_err(io(&attributes))
+        if !configured {
+            let config = self.git_dir.join("config");
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&config)
+                .and_then(|mut file| file.write_all(CONFIG.as_bytes()))
+                .map_err(|e| io_err(&config, e))?;
+        }
+        if !marked {
+            self.forget_converted()?;
+            // Last: it also says that this is done.
+            let attributes = self.git_dir.join("info").join("attributes");
+            std::fs::create_dir_all(self.git_dir.join("info"))
+                .and_then(|()| std::fs::write(&attributes, ATTRIBUTES))
+                .map_err(|e| io_err(&attributes, e))?;
+        }
+        Ok(())
+    }
+
+    /// `git init`, also over one that a git killed in the middle or a power cut
+    /// left behind: git adds what is missing and leaves snapshots alone. Its
+    /// own small files go first: a lock among them, a blank one or [`CONFIG`]
+    /// in the config would make git refuse, each time again.
+    fn make(&self, root: &Path) -> Result<()> {
+        std::fs::create_dir_all(root).map_err(|e| io_err(root, e))?;
+        for name in ["HEAD", "HEAD.lock", "config", "config.lock"] {
+            remove_if_there(&self.git_dir.join(name))?;
+        }
+        let args: Vec<std::ffi::OsString> = vec![
+            "init".into(),
+            "--bare".into(),
+            "--quiet".into(),
+            self.git_dir.clone().into_os_string(),
+        ];
+        let mut cmd = Command::new("git");
+        cmd.args(&args);
+        // It takes a moment and is never stopped halfway, not for Stop either.
+        output(cmd, &args, &Gate::default()).map(drop)
+    }
+
+    /// The index and snapshots made before [`ATTRIBUTES`] went through the
+    /// project's attributes, if it has any. The files are read again;
+    /// snapshots that may hold other bytes than the files had are given up
+    /// rather than restored wrong.
+    fn forget_converted(&self) -> Result<()> {
+        let refs = self.git_dir.join("refs").join("bhippi");
+        if refs.exists() {
+            let converted = match self.run(["ls-files", "--", ":(glob)**/.gitattributes"]) {
+                Ok(found) => !found.is_empty(),
+                // Its index cannot be read: nobody knows.
+                Err(CheckpointError::Git(_)) => true,
+                // Stop, or no git just now, says nothing about them.
+                Err(e) => return Err(e),
+            };
+            if converted {
+                bhippi_git::remove_dir_robust(&refs).map_err(|e| io_err(&refs, e))?;
+            }
+        }
+        remove_if_there(&self.git_dir.join("index"))
     }
 
     /// Points `reference` at `commit`: a loose ref file, as every ref here.
@@ -460,6 +490,18 @@ impl Shadow<'_> {
 
     /// Snapshots the folder into a commit (no ref).
     fn snapshot(&self, message: &str) -> Result<String> {
+        let taken = self.commit(message);
+        let index = self.git_dir.join("index");
+        // The index is git's list of what it has read before. Damaged (a power
+        // cut soon after it was written) it would end all snapshots for good:
+        // without it the files are read again.
+        if matches!(taken, Err(CheckpointError::Git(_))) && std::fs::remove_file(index).is_ok() {
+            return self.commit(message);
+        }
+        taken
+    }
+
+    fn commit(&self, message: &str) -> Result<String> {
         let untracked = self.bytes(["ls-files", "--others", "--exclude-standard", "-z"])?;
         if untracked.split(|b| *b == 0).filter(|p| !p.is_empty()).count() > MAX_FILES {
             return Err(CheckpointError::TooLarge);
@@ -547,6 +589,11 @@ impl Shadow<'_> {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                     _ => Ok(()),
                 },
+                // Not among the files saved just now: undo could not bring
+                // back what it holds.
+                FileEffect::Recreate if path.is_file() => {
+                    Err(std::io::Error::other("left as it is: it could not be saved first"))
+                }
                 FileEffect::Revert | FileEffect::Recreate => {
                     blobs.read(&blob).and_then(|content| {
                         path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
@@ -721,6 +768,13 @@ fn clean(id: &str) -> String {
     id.chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect()
+}
+
+fn remove_if_there(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io_err(path, e)),
+        _ => Ok(()),
+    }
 }
 
 fn io_err(path: &Path, e: std::io::Error) -> CheckpointError {
@@ -965,6 +1019,161 @@ mod tests {
         write(&work.0, "a.txt", "three\n");
         checkpoints.restore(&work.0, "chat", "m2").unwrap();
         assert_eq!(read(&work.0, "a.txt").as_deref(), Some("two\n"));
+    }
+
+    #[test]
+    fn a_repository_left_half_made_is_completed() {
+        let head = ("HEAD", "ref: refs/heads/main\n");
+        let theirs = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
+        let ours = format!("{theirs}{CONFIG}");
+        let (config, both) = (("config", theirs), ("config", ours.as_str()));
+        let (refs, objects) = (("refs/heads/.keep", ""), ("objects/info/.keep", ""));
+        let mark = ("info/attributes", ATTRIBUTES);
+        // What a `git init` killed halfway left behind, and the same after
+        // Bhippi had once taken it for finished.
+        let left: [(&str, &[(&str, &str)]); 6] = [
+            ("nothing but HEAD", &[head]),
+            ("a locked config", &[config, ("config.lock", "")]),
+            ("a locked HEAD", &[config, refs, ("HEAD.lock", "")]),
+            ("no objects", &[config, refs, head]),
+            ("no objects, but the mark", &[both, refs, head, mark]),
+            ("no refs, but the mark", &[both, objects, head, mark]),
+        ];
+        for (what, files) in left {
+            let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+            let checkpoints = Checkpoints::new(&root.0);
+            for (name, text) in files {
+                write(&checkpoints.git_dir(&work.0), name, text);
+            }
+            write(&work.0, "a.txt", "one\n");
+            let taken = checkpoints.snapshot(&work.0, "chat", "m1");
+            assert!(taken.is_ok(), "{what}: {taken:?}");
+            write(&work.0, "a.txt", "two\n");
+            checkpoints.restore(&work.0, "chat", "m1").unwrap();
+            assert_eq!(read(&work.0, "a.txt").as_deref(), Some("one\n"), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_power_cut_ends_no_checkpoints() {
+        // What was written last is there afterwards, but blank.
+        for (name, zeros) in [
+            ("HEAD", true),
+            ("config", true),
+            ("info/attributes", true),
+            ("index", true),
+            ("index", false),
+        ] {
+            let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+            let checkpoints = Checkpoints::new(&root.0);
+            write(&work.0, "a.txt", "one\n");
+            checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+            let path = checkpoints.git_dir(&work.0).join(name);
+            let size = if zeros { std::fs::metadata(&path).unwrap().len() } else { 0 };
+            std::fs::write(&path, vec![0; size as usize]).unwrap();
+
+            write(&work.0, "a.txt", "two\n");
+            let taken = checkpoints.snapshot(&work.0, "chat", "m2");
+            assert!(taken.is_ok(), "{name}: {taken:?}");
+            write(&work.0, "a.txt", "three\n");
+            // The one from before the power cut is there as well.
+            for (message, text) in [("m2", "two\n"), ("m1", "one\n")] {
+                checkpoints.restore(&work.0, "chat", message).unwrap();
+                assert_eq!(read(&work.0, "a.txt").as_deref(), Some(text), "{name}, {message}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_whole_repository_is_left_as_it_is() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        write(&work.0, "a.txt", "one\n");
+        let commit = checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        // Made anew, neither would say this any more.
+        let git_dir = checkpoints.git_dir(&work.0);
+        let config = format!("{}# the same file\n", read(&git_dir, "config").unwrap());
+        write(&git_dir, "config", &config);
+        write(&git_dir, "HEAD", "ref: refs/heads/the-same\n");
+        checkpoints.snapshot(&work.0, "chat", "m2").unwrap();
+        assert_eq!(read(&git_dir, "config"), Some(config));
+        assert_eq!(read(&git_dir, "HEAD").as_deref(), Some("ref: refs/heads/the-same\n"));
+        assert_eq!(checkpoints.checkpoint(&work.0, "chat", "m1"), Some(commit));
+    }
+
+    #[test]
+    fn stop_never_leaves_a_repository_half_made() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        write(&work.0, "a.txt", "one\n");
+        // Stop, just as it is being made.
+        let gate = Gate::default();
+        let git_dir = checkpoints.git_dir(&work.0);
+        let lock = RepoLock::take(&git_dir, &gate).unwrap();
+        assert!(gate.cancel());
+        let shadow = Shadow { git_dir, work_tree: work.0.clone(), gate: &gate, _lock: lock };
+        shadow.prepare(&root.0).unwrap();
+        assert_eq!(shadow.snapshot("given up"), Err(CheckpointError::Cancelled));
+        drop(shadow);
+        checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        // And at other moments, seen from outside.
+        for wait in [5, 20, 35, 50, 70, 90, 120] {
+            let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+            let checkpoints = Checkpoints::new(&root.0);
+            write(&work.0, "a.txt", "one\n");
+            let gate = std::sync::Arc::new(Gate::default());
+            let stopped = {
+                let (checkpoints, work, gate) = (checkpoints.clone(), work.0.clone(), gate.clone());
+                std::thread::spawn(move || {
+                    let _ = checkpoints.snapshot_unless(&work, "chat", "m1", &gate);
+                })
+            };
+            std::thread::sleep(Duration::from_millis(wait));
+            gate.cancel();
+            stopped.join().unwrap();
+            let taken = checkpoints.snapshot(&work.0, "chat", "m2");
+            assert!(taken.is_ok(), "stopped after {wait} ms: {taken:?}");
+        }
+    }
+
+    #[test]
+    fn stop_during_the_update_costs_no_checkpoint() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        write(&work.0, "a.txt", "one\n");
+        let commit = checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        // One made before Bhippi wrote its own attributes; Stop comes just
+        // when it is brought up to date.
+        let git_dir = checkpoints.git_dir(&work.0);
+        std::fs::remove_file(git_dir.join("info/attributes")).unwrap();
+        let gate = Gate::default();
+        let lock = RepoLock::take(&git_dir, &gate).unwrap();
+        assert!(gate.cancel());
+        let shadow = Shadow { git_dir, work_tree: work.0.clone(), gate: &gate, _lock: lock };
+        assert_eq!(shadow.prepare(&root.0), Err(CheckpointError::Cancelled));
+        drop(shadow);
+        assert_eq!(checkpoints.checkpoint(&work.0, "chat", "m1"), Some(commit));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_saved_first_is_left_as_it_is() {
+        let (root, work) = (Scratch::new("root"), Scratch::new("work"));
+        let checkpoints = Checkpoints::new(&root.0);
+        write(&work.0, "notes.txt", "old\n");
+        checkpoints.snapshot(&work.0, "chat", "m1").unwrap();
+        write(&work.0, ".gitignore", "notes.txt\n");
+        write(&work.0, "notes.txt", "newer\n");
+        // Ignored by now, but git knows the file: undo brings it back.
+        let restored = checkpoints.restore(&work.0, "chat", "m1").unwrap();
+        assert_eq!(read(&work.0, "notes.txt").as_deref(), Some("old\n"));
+        checkpoints.undo(&work.0, "chat", &restored.undo_ref).unwrap();
+        assert_eq!(read(&work.0, "notes.txt").as_deref(), Some("newer\n"));
+        // With a new index git does not know it: nothing could undo that.
+        std::fs::write(checkpoints.git_dir(&work.0).join("index"), "").unwrap();
+        let restored = checkpoints.restore(&work.0, "chat", "m1").unwrap();
+        assert_eq!(read(&work.0, "notes.txt").as_deref(), Some("newer\n"));
+        let failed: Vec<&str> = restored.failed.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(failed, ["notes.txt"]);
     }
 
     #[test]

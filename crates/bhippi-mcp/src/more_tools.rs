@@ -15,13 +15,13 @@ use crate::rpc::{ToolOutput, tool_def};
 pub const NAME: &str = "more_tools";
 
 /// The one line of server instructions while anything is unlisted.
-pub const RULE: &str = "Call unlisted tools via more_tools: video_frames for videos; chat_timer, chat_table, chat_checklist for live chat widgets.";
+pub const RULE: &str = "Via more_tools: video_frames; chat_timer, chat_table, chat_checklist (live); media_guide for exact work on pictures, drawings, film, sound.";
 
 /// The `more_tools` definition. Its text never changes (H4.4).
 pub fn definition() -> Value {
     tool_def(
         NAME,
-        "Runs an unlisted Bhippi tool (computer_*, mobile_*, app and game tools, screen_file). With only `name`, returns its parameters.",
+        "Runs an unlisted tool (computer_*, mobile_*, app, game, media, screen_file). With only `name`, returns its parameters.",
         json!({ "name": { "type": "string" }, "arguments": { "type": "object" } }),
         &["name"],
     )
@@ -41,12 +41,12 @@ pub fn group(tool: &str) -> Option<&'static str> {
     } else if crate::widget_tools::NAMES.contains(&tool) {
         Some("widgets")
     } else {
-        None
+        crate::media::family(tool)
     }
 }
 
-/// Every group [`group`] can name.
-const GROUPS: [&str; 3] = ["computer", "mobile", "apps"];
+/// The groups that are remembered over a restart.
+const GROUPS: [&str; 6] = ["computer", "mobile", "apps", "pictures", "film", "sound"];
 
 /// The settings key a chat's used groups are saved under.
 pub fn setting_key(chat: &str) -> String {

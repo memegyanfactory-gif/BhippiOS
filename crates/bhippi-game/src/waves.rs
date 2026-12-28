@@ -1,120 +1,18 @@
 //! Sounds as pictures: how loud a file is along its length, read in one pass
-//! without holding the file in memory, and drawn as bars. Also the decoder
-//! that listening uses ([`crate::listen`]).
+//! without holding the file in memory, and drawn as bars. The reader itself is
+//! shared with the sound tools of all chats ([`bhippi_media::decode`]).
 
 use std::path::Path;
 
 use image::{Rgba, RgbaImage};
-use symphonia::core::codecs::{CodecParameters, audio::AudioDecoder};
-use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::units::Timestamp;
+
+pub use bhippi_media::decode::{Decoder, is_sound};
 
 /// The colour of sounds in the Content panel.
 pub const COLOUR: [u8; 3] = [129, 114, 202];
 /// The most steps a wave has; it keeps at least half as many for anything
 /// longer than that.
 const STEPS: usize = 1024;
-
-/// Whether the file is of a kind that can be shown and heard.
-pub fn is_sound(path: &str) -> bool {
-    let low = path.to_lowercase();
-    [".wav", ".ogg", ".oga", ".mp3", ".flac"].iter().any(|e| low.ends_with(e))
-}
-
-/// Reads a sound bit by bit.
-pub(crate) struct Decoder {
-    format: Box<dyn FormatReader>,
-    codec: Box<dyn AudioDecoder>,
-    track: u32,
-    channels: usize,
-    pub rate: u32,
-    /// As the file says; it may hold less.
-    pub said: Option<u64>,
-    samples: Vec<f32>,
-}
-
-impl Decoder {
-    pub fn open(path: &Path) -> Result<Self, String> {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if !is_sound(&name) {
-            return Err(format!("{name} cannot be played. Use WAV, OGG, MP3 or FLAC."));
-        }
-        let file = std::fs::File::open(path).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => format!("{name} is no longer there."),
-            _ => format!("{name} cannot be opened: {e}."),
-        })?;
-        let damaged = |_| format!("{name} is damaged or not really a sound.");
-        let source = MediaSourceStream::new(Box::new(file), Default::default());
-        let format = symphonia::default::get_probe()
-            .probe(&Hint::default(), source, Default::default(), Default::default())
-            .map_err(|e| damaged(e.to_string()))?;
-        let track = format.default_track(TrackType::Audio).ok_or_else(|| damaged(String::new()))?;
-        let Some(CodecParameters::Audio(sound)) = track.codec_params.as_ref() else {
-            return Err(damaged(String::new()));
-        };
-        let rate = sound.sample_rate.filter(|r| *r > 0).ok_or_else(|| damaged(String::new()))?;
-        let codec = symphonia::default::get_codecs()
-            .make_audio_decoder(sound, &Default::default())
-            .map_err(|e| damaged(e.to_string()))?;
-        let (track, said) = (track.id, track.num_frames.filter(|n| *n > 0));
-        Ok(Self { format, codec, track, channels: 0, rate, said, samples: Vec::new() })
-    }
-
-    /// The next samples, one channel after another, and how many channels
-    /// there are. `None` at the end, also where a damaged file breaks off.
-    pub fn next(&mut self) -> Option<(&[f32], usize)> {
-        loop {
-            let packet = match self.format.next_packet() {
-                Ok(Some(p)) if p.track_id == self.track => p,
-                Ok(Some(_)) => continue,
-                _ => return None,
-            };
-            match self.codec.decode(&packet) {
-                Ok(b) if b.frames() > 0 => {
-                    self.channels = b.num_planes();
-                    b.copy_to_vec_interleaved(&mut self.samples);
-                }
-                Ok(_) => continue,
-                // One bad part is silence of the same length, so what follows
-                // stays in time. Before the first good one nothing is known.
-                Err(symphonia::core::errors::Error::DecodeError(_)) if self.channels > 0 => {
-                    let frames = (packet.dur.get() as usize).min(1 << 16);
-                    if frames == 0 {
-                        continue;
-                    }
-                    self.samples.clear();
-                    self.samples.resize(frames * self.channels, 0.);
-                }
-                Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
-                Err(_) => return None,
-            }
-            return Some((&self.samples, self.channels.max(1)));
-        }
-    }
-
-    /// Goes to a frame or a little before it; says where it is now.
-    pub fn seek(&mut self, frame: u64) -> Option<u64> {
-        let ts = Timestamp::new(i64::try_from(frame).ok()?);
-        let to = SeekTo::Timestamp { ts, track_id: self.track };
-        let at = self.format.seek(SeekMode::Accurate, to).ok()?;
-        self.codec.reset();
-        Some(at.actual_ts.get().max(0) as u64)
-    }
-
-    /// How many frames there are when the file does not say: counted without
-    /// decoding. The decoder is at the end afterwards.
-    pub fn count(&mut self) -> u64 {
-        let mut frames = 0;
-        while let Ok(Some(p)) = self.format.next_packet() {
-            if p.track_id == self.track {
-                frames += p.dur.get();
-            }
-        }
-        frames
-    }
-}
 
 /// How loud a sound is along its length.
 #[derive(Clone, Debug, PartialEq)]

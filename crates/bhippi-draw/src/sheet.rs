@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::args::hex_of;
-use crate::doc::{Cel, DrawDoc};
+use crate::doc::{DrawDoc, MEDIA, Medium};
 use crate::pic::{Blend, Colour, Pic};
 use crate::tiles;
 
@@ -91,10 +91,8 @@ pub fn svg(doc: &DrawDoc, frame: usize) -> Option<String> {
             b => format!(" style=\"mix-blend-mode:{}\"", b.name()),
         };
         out.push_str(&format!("<g id=\"{}\" opacity=\"{}\"{blend}>\n", l.name, l.opacity));
-        if let Some(Cel::Shapes(shapes)) = l.cels.get(frame) {
-            for (n, s) in shapes.iter().enumerate() {
-                out.push_str(&s.svg(&format!("f{i}-{n}")));
-            }
+        for (n, s) in doc.shapes(i, frame).iter().enumerate() {
+            out.push_str(&s.svg(&format!("f{i}-{n}")));
         }
         out.push_str("</g>\n");
     }
@@ -128,7 +126,7 @@ pub fn facts(doc: &DrawDoc) -> (Value, Vec<String>) {
     if !empty.is_empty() {
         problems.push(format!("empty_frame: nothing is drawn in frame {}", list(&empty)));
     }
-    if !doc.is_vector() && !doc.palette().is_empty() {
+    if doc.medium() == Medium::Pixel && !doc.palette().is_empty() {
         let off: Vec<String> = used
             .iter()
             .filter(|(c, _)| !doc.palette().contains(c))
@@ -161,8 +159,9 @@ pub fn facts(doc: &DrawDoc) -> (Value, Vec<String>) {
             ));
         }
     }
+    problems.extend(loose(doc));
     let mut out = json!({
-        "size": doc.size(), "kind": if doc.is_vector() { "vector" } else { "pixel" },
+        "size": doc.size(), "kind": MEDIA[doc.medium() as usize],
         "layers": doc.layers().iter().map(|l| json!({
             "name": l.name, "visible": l.visible, "opacity": l.opacity, "blend": l.blend.name(),
         })).collect::<Vec<_>>(),
@@ -172,7 +171,28 @@ pub fn facts(doc: &DrawDoc) -> (Value, Vec<String>) {
         })).collect::<Vec<_>>(),
         "drawn": frames.iter().take(ROW * 2).map(|f| f.bounds()).collect::<Vec<_>>(),
     });
-    if !doc.is_vector() {
+    let (parts, at) = (doc.placed(doc.place().1), doc.place().1);
+    if !parts.is_empty() {
+        let tenths = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
+        let round = |p: [f32; 2]| p.map(tenths);
+        let parts: Vec<Value> = parts
+            .iter()
+            .map(|p| {
+                let mut one = json!({
+                    "name": p.name, "joint": round(p.joint), "turn": tenths(p.turn),
+                });
+                if let Some(on) = &p.on {
+                    one["on"] = json!(on);
+                }
+                if let Some(tip) = p.tip {
+                    one["tip"] = json!(round(tip));
+                }
+                one
+            })
+            .collect();
+        out["parts"] = json!({ "frame": at, "standing": parts });
+    }
+    if doc.medium() == Medium::Pixel {
         out["colors"] = json!(used.len());
         out["most_used"] =
             used.iter().take(COLOURS).map(|(c, _)| json!(hex_of(*c))).collect::<Value>();
@@ -190,6 +210,43 @@ pub fn facts(doc: &DrawDoc) -> (Value, Vec<String>) {
             json!("0 repeats without a seam; only tiles laid next to themselves need that");
     }
     (out, problems)
+}
+
+/// Parts whose joint lies beside their drawing, or beside what they hang on:
+/// they come off when they turn.
+fn loose(doc: &DrawDoc) -> Vec<String> {
+    let long = doc.size()[0].max(doc.size()[1]) as f32;
+    let most = (long / 100.0).max(1.0);
+    let mut out = Vec::new();
+    for (i, l) in doc.layers().iter().enumerate() {
+        let Some(p) = &l.part else { continue };
+        let up = p.on.as_ref().and_then(|n| doc.layers().iter().position(|l| l.name == *n));
+        for (k, what) in [(Some(i), "its own drawing"), (up, "the part it hangs on")] {
+            let Some(k) = k else { continue };
+            let off = distance(&doc.at_rest(k), p.joint);
+            if off.is_some_and(|d| d > most) {
+                out.push(format!(
+                    "loose_joint: the joint of `{}` at [{}, {}] lies {:.0} pixels beside {what} (`{}`); it comes off when it turns",
+                    l.name,
+                    p.joint[0],
+                    p.joint[1],
+                    off.unwrap_or_default(),
+                    doc.layers()[k].name,
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// How far a point is from the nearest drawn pixel; `None` for an empty picture.
+fn distance(p: &Pic, at: [f32; 2]) -> Option<f32> {
+    let gap = |i: usize, at: f32| ((i as f32 + 0.5 - at).abs() - 0.5).max(0.0);
+    p.px.iter()
+        .enumerate()
+        .filter(|(_, c)| c[3] > 0)
+        .map(|(i, _)| gap(i % p.w, at[0]).hypot(gap(i / p.w, at[1])))
+        .min_by(f32::total_cmp)
 }
 
 fn list(n: &[usize]) -> String {

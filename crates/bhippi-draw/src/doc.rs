@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use bhippi_geom::CommandError;
 use bhippi_geom::command::did_you_mean;
-use tiny_skia::{Path, Transform};
+use tiny_skia::{Path, Rect, Transform};
 
 use crate::args::{Args, error, hex};
+use crate::parts::{Map, Part, Placed, Pose, bend, near, slim, wide};
 use crate::pic::{BLENDS, Blend, Colour, Pic, cells_between, palette_of};
 use crate::shape::{self, Fill, Shape};
 use crate::tiles;
@@ -21,6 +22,8 @@ const PIXELS: usize = 64 << 20;
 const LAYERS: usize = 64;
 /// Steps whose state is kept; undoing further runs the list again.
 const KEPT: usize = 40;
+/// Pixels the kept states of a big picture may hold; at least four are kept.
+const HELD: usize = 16 << 20;
 
 /// Named palettes. The first two are plain greys.
 const PRESETS: [(&str, &str); 4] = [
@@ -65,14 +68,49 @@ pub enum Cel {
     Shapes(Arc<Vec<Shape>>),
 }
 
+impl Cel {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Cel::Pixels(p) => p.is_empty(),
+            Cel::Shapes(s) => s.is_empty(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layer {
     pub name: String,
     pub visible: bool,
     pub opacity: f32,
     pub blend: Blend,
-    /// One a frame.
+    /// One a frame; a part has the same one in all of them.
     pub cels: Vec<Cel>,
+    /// It has a joint and turns about it.
+    pub part: Option<Part>,
+}
+
+/// What a picture is made of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Medium {
+    /// Hard pixels.
+    #[default]
+    Pixel,
+    /// Pixels with soft edges.
+    Paint,
+    /// Shapes, sharp at any size.
+    Vector,
+}
+
+pub const MEDIA: [&str; 3] = ["pixel", "paint", "vector"];
+
+/// A picture shown under the drawing, to draw after. Never in the result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reference {
+    pub file: String,
+    pub pic: Arc<Pic>,
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+    pub opacity: f32,
 }
 
 /// A named run of frames.
@@ -89,16 +127,47 @@ pub struct Clip {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct State {
     size: [usize; 2],
-    vector: bool,
+    medium: Medium,
     palette: Vec<Colour>,
     named: BTreeMap<String, Colour>,
     layers: Vec<Layer>,
     frames: usize,
     clips: Vec<Clip>,
     tile: Option<usize>,
+    /// For one frame, or for every other one.
+    references: BTreeMap<Option<usize>, Reference>,
     /// Where the next command draws.
     layer: usize,
     frame: usize,
+}
+
+impl State {
+    fn index(&self, layer: &str) -> Option<usize> {
+        self.layers.iter().position(|l| l.name == layer)
+    }
+
+    /// The layer a part hangs on.
+    fn hangs_on(&self, layer: usize) -> Option<usize> {
+        self.index(self.layers.get(layer)?.part.as_ref()?.on.as_ref()?)
+    }
+
+    /// From a layer's resting place to where it stands in a frame, with all
+    /// it hangs on. A layer without a joint stays.
+    fn standing(&self, layer: usize, frame: usize) -> Map {
+        let (mut map, mut at) = (Map::STAY, Some(layer));
+        // Parts never hang on themselves, so this ends.
+        while let Some(i) = at {
+            let Some(p) = self.layers.get(i).and_then(|l| l.part.as_ref()) else { break };
+            map = p.map(p.pose(frame, self.frames)).after(map);
+            at = self.hangs_on(i);
+        }
+        map
+    }
+}
+
+fn transform(m: Map) -> Transform {
+    let [a, b, c, d, e, f] = m.0.map(|v| v as f32);
+    Transform::from_row(a, b, c, d, e, f)
 }
 
 /// A picture being drawn.
@@ -129,7 +198,11 @@ impl DrawDoc {
             return Err(e);
         }
         self.done.push((line.trim().to_string(), Some(before)));
-        if let Some(old) = self.done.len().checked_sub(KEPT + 1) {
+        let kept = match self.now.medium {
+            Medium::Vector => KEPT,
+            _ => (HELD / (self.now.size[0] * self.now.size[1]).max(1)).clamp(4, KEPT),
+        };
+        if let Some(old) = self.done.len().checked_sub(kept + 1) {
             self.done[old].1 = None;
         }
         Ok(())
@@ -153,19 +226,25 @@ impl DrawDoc {
 
     /// Takes the last command back; returns it.
     pub fn undo(&mut self) -> Option<String> {
-        let (line, before) = self.done.pop()?;
-        match before {
-            Some(s) => self.now = s,
-            None => {
-                let mut again = Self::new(self.loader.clone());
-                for (l, _) in &self.done {
-                    // It ran before, on the same state.
-                    let _ = again.run(l);
-                }
-                *self = again;
-            }
-        }
+        let line = self.done.last()?.0.clone();
+        self.keep(self.done.len() - 1);
         Some(line)
+    }
+
+    /// Goes back to the first `n` commands.
+    pub fn keep(&mut self, n: usize) {
+        let Some(step) = self.done.get_mut(n) else { return };
+        if let Some(s) = step.1.take() {
+            self.now = s;
+            self.done.truncate(n);
+            return;
+        }
+        let mut again = Self::new(self.loader.clone());
+        for (l, _) in &self.done[..n] {
+            // It ran before, on the same state.
+            let _ = again.run(l);
+        }
+        *self = again;
     }
 
     /// The commands that made this, one a line: the saved form.
@@ -179,8 +258,11 @@ impl DrawDoc {
     pub fn size(&self) -> [usize; 2] {
         self.now.size
     }
+    pub fn medium(&self) -> Medium {
+        self.now.medium
+    }
     pub fn is_vector(&self) -> bool {
-        self.now.vector
+        self.now.medium == Medium::Vector
     }
     pub fn frames(&self) -> usize {
         self.now.frames
@@ -207,15 +289,91 @@ impl DrawDoc {
         (self.now.layer, self.now.frame)
     }
 
-    /// One layer of one frame, as pixels.
+    /// The picture shown under a frame.
+    pub fn reference(&self, frame: usize) -> Option<&Reference> {
+        let all = &self.now.references;
+        all.get(&Some(frame)).or_else(|| all.get(&None)).filter(|r| r.opacity > 0.0)
+    }
+
+    /// Every part as it stands in a frame.
+    pub fn placed(&self, frame: usize) -> Vec<Placed> {
+        let one = |(i, l): (usize, &Layer)| {
+            let p = l.part.as_ref()?;
+            let map = self.now.standing(i, frame);
+            let put = |v| slim(map.put(wide(v)));
+            Some(Placed {
+                name: l.name.clone(),
+                on: p.on.clone(),
+                joint: put(p.joint),
+                tip: p.tip.map(put),
+                turn: map.0[1].atan2(map.0[0]).to_degrees() as f32,
+            })
+        };
+        self.now.layers.iter().enumerate().filter_map(one).collect()
+    }
+
+    fn shown(&self, layer: usize, frame: usize) -> bool {
+        let part = self.now.layers.get(layer).and_then(|l| l.part.as_ref());
+        part.is_none_or(|p| p.pose(frame, self.now.frames).shown)
+    }
+
+    /// The shapes of one layer as they stand in a frame; none for pixels.
+    pub fn shapes(&self, layer: usize, frame: usize) -> Vec<Shape> {
+        let cel = self.now.layers.get(layer).and_then(|l| l.cels.get(frame));
+        let Some(Cel::Shapes(s)) = cel.filter(|_| self.shown(layer, frame)) else {
+            return Vec::new();
+        };
+        match self.now.standing(layer, frame) {
+            Map::STAY => s.to_vec(),
+            map => s.iter().filter_map(|x| x.changed(transform(map))).collect(),
+        }
+    }
+
+    /// One layer of one frame, as pixels, where it stands in that frame.
     pub fn cel(&self, layer: usize, frame: usize, scale: f32) -> Pic {
         let size = self.now.size.map(|s| ((s as f32 * scale).round() as usize).max(1));
-        match self.now.layers.get(layer).and_then(|l| l.cels.get(frame)) {
-            Some(Cel::Pixels(p)) if scale == 1.0 => (**p).clone(),
-            Some(Cel::Pixels(p)) => p.scaled(size[0], size[1]),
-            Some(Cel::Shapes(s)) => shape::draw_all(s.iter(), size, scale, true),
+        let cel = self.now.layers.get(layer).and_then(|l| l.cels.get(frame));
+        match cel.filter(|_| self.shown(layer, frame)) {
+            Some(Cel::Pixels(p)) => {
+                let moved = match self.now.standing(layer, frame) {
+                    Map::STAY => None,
+                    map => Some(p.warped(map, p.w, p.h, self.now.medium == Medium::Pixel)),
+                };
+                match moved {
+                    Some(m) if scale == 1.0 => m,
+                    None if scale == 1.0 => (**p).clone(),
+                    m => m.as_ref().unwrap_or(p).scaled(size[0], size[1]),
+                }
+            }
+            Some(Cel::Shapes(_)) => {
+                shape::draw_all(self.shapes(layer, frame).iter(), size, scale, true)
+            }
             None => Pic::new(size[0], size[1]),
         }
+    }
+
+    /// A layer's drawing in its resting place, one pixel for one.
+    pub fn at_rest(&self, layer: usize) -> Pic {
+        let [w, h] = self.now.size;
+        match self.now.layers.get(layer).and_then(|l| l.cels.first()) {
+            Some(Cel::Pixels(p)) => (**p).clone(),
+            Some(Cel::Shapes(s)) => shape::draw_all(s.iter(), [w, h], 1.0, true),
+            None => Pic::new(w, h),
+        }
+    }
+
+    /// The reference of a frame with the drawing over it, the drawing as
+    /// solid as `drawn` says (0 to 1).
+    pub fn over_reference(&self, frame: usize, scale: f32, drawn: f32) -> Option<Pic> {
+        let r = self.reference(frame)?;
+        let [w, h] = self.now.size.map(|s| ((s as f32 * scale).round() as usize).max(1));
+        let size = [r.size[0] / r.pic.w as f32, r.size[1] / r.pic.h as f32];
+        let put =
+            Map::about([0.0; 2], wide(r.at.map(|v| v * scale)), 0.0, wide(size.map(|v| v * scale)));
+        let mut out = Pic::new(w, h);
+        out.lay(&r.pic.warped(put, w, h, false), [0, 0], r.opacity, Blend::Normal);
+        out.lay(&self.frame(frame, scale), [0, 0], drawn, Blend::Normal);
+        Some(out)
     }
 
     /// A finished frame: every shown layer over the others.
@@ -298,10 +456,7 @@ impl DrawDoc {
                     None => self.now.layers.len(),
                 };
                 let cels = vec![self.empty(); self.now.frames];
-                self.now.layers.insert(
-                    at,
-                    Layer { name, visible: true, opacity: 1.0, blend: Blend::Normal, cels },
-                );
+                self.now.layers.insert(at, new_layer(&name, cels));
                 self.now.layer = at;
             }
             "layer_set" => {
@@ -312,7 +467,13 @@ impl DrawDoc {
                     if n != self.now.layers[i].name {
                         self.free_name(a, n)?;
                     }
-                    self.now.layers[i].name = n.into();
+                    // What hangs on it keeps hanging on it.
+                    let old = std::mem::replace(&mut self.now.layers[i].name, n.into());
+                    for p in self.now.layers.iter_mut().filter_map(|l| l.part.as_mut()) {
+                        if p.on.as_ref() == Some(&old) {
+                            p.on = Some(n.into());
+                        }
+                    }
                 }
                 let l = &mut self.now.layers[i];
                 l.opacity = opacity;
@@ -341,7 +502,14 @@ impl DrawDoc {
                         "Empty it with `clear`.",
                     ));
                 }
-                self.now.layers.remove(i);
+                let gone = self.now.layers.remove(i);
+                // What hung on it now hangs on what it hung on.
+                let up = gone.part.and_then(|p| p.on);
+                for p in self.now.layers.iter_mut().filter_map(|l| l.part.as_mut()) {
+                    if p.on.as_ref() == Some(&gone.name) {
+                        p.on.clone_from(&up);
+                    }
+                }
                 if self.now.layer >= i {
                     self.now.layer = self.now.layer.saturating_sub(1);
                 }
@@ -377,7 +545,16 @@ impl DrawDoc {
                 }
                 for l in &mut self.now.layers {
                     l.cels.remove(f);
+                    if let Some(p) = &mut l.part {
+                        p.poses = without(std::mem::take(&mut p.poses), f);
+                    }
                 }
+                let all = std::mem::take(&mut self.now.references);
+                let (one, own): (BTreeMap<_, _>, BTreeMap<_, _>) =
+                    all.into_iter().partition(|(at, _)| at.is_none());
+                let own = own.into_iter().filter_map(|(at, r)| Some((at?, r))).collect();
+                let own = without(own, f).into_iter().map(|(at, r)| (Some(at), r));
+                self.now.references = one.into_iter().chain(own).collect();
                 self.now.frames -= 1;
                 let last = self.now.frames - 1;
                 self.now.frame = self.now.frame.min(last);
@@ -433,8 +610,212 @@ impl DrawDoc {
                 }
                 self.now.tile = Some(t);
             }
+            "part" => self.joint(a)?,
+            "pose" => {
+                let i = self.layer(a, "layer")?;
+                let frame = self.frame_of(a, "frame")?;
+                let now = self.part(a, i)?.pose(frame, self.now.frames);
+                let pose = Pose {
+                    turn: a.number("turn").unwrap_or(now.turn),
+                    by: a.point("by").unwrap_or(now.by),
+                    size: a.within("size", 0.01, 100.0, now.size)?,
+                    shown: if a.text("show").is_some() { a.switch("show") } else { now.shown },
+                };
+                self.set_pose(i, frame, pose);
+            }
+            "poses" => self.poses(a)?,
+            "reach" => self.reach(a)?,
+            "reference" => {
+                let frame = match a.text("frame") {
+                    Some(_) => Some(self.frame_of(a, "frame")?),
+                    None => None,
+                };
+                let file = a.text("file").unwrap_or_default().to_string();
+                let opacity = a.within("opacity", 0.0, 1.0, 0.5)?;
+                let pic = self.load(a, &Wanted::Image { file: file.clone() })?.swap_remove(0);
+                let [w, h] = [pic.w as f32, pic.h as f32];
+                let fit = (self.now.size[0] as f32 / w).min(self.now.size[1] as f32 / h);
+                let size = a.point("size").unwrap_or([w * fit, h * fit]);
+                if size.iter().any(|v| !(1.0..=4.0 * SIDE).contains(v)) {
+                    return Err(self.bad_size(a));
+                }
+                let at = a.point("at").unwrap_or_default();
+                let r = Reference { file, pic: Arc::new(pic), at, size, opacity };
+                self.now.references.insert(frame, r);
+            }
             other => unreachable!("{other} is in COMMANDS but not here"),
         }
+        Ok(())
+    }
+
+    // ----- parts -----
+
+    fn part(&self, a: &Args, layer: usize) -> Result<&Part, CommandError> {
+        let l = &self.now.layers[layer];
+        l.part.as_ref().ok_or_else(|| {
+            error(
+                "no_joint",
+                a.place("layer"),
+                format!("`{}` has no joint yet.", l.name),
+                format!("Give it one: part layer={} joint=[x, y].", l.name),
+            )
+        })
+    }
+
+    fn set_pose(&mut self, layer: usize, frame: usize, pose: Pose) {
+        if let Some(p) = &mut self.now.layers[layer].part {
+            p.poses.insert(frame, pose);
+        }
+    }
+
+    /// `part`: a layer gets its joint, and one drawing for all frames.
+    fn joint(&mut self, a: &Args) -> Result<(), CommandError> {
+        let i = self.layer(a, "layer")?;
+        let on = match a.text("on") {
+            Some(_) => Some(self.layer(a, "on")?),
+            None => None,
+        };
+        let mut up = on;
+        while let Some(k) = up {
+            if k == i {
+                return Err(error(
+                    "hangs_on_itself",
+                    a.place("on"),
+                    format!("`{}` would hang on itself.", self.now.layers[i].name),
+                    "Hang the hand on the arm and the arm on the body, not the other way round.",
+                ));
+            }
+            up = self.now.hangs_on(k);
+        }
+        let on = on.map(|k| self.now.layers[k].name.clone());
+        let l = &mut self.now.layers[i];
+        let drawn = l.cels.iter().find(|c| !c.is_empty()).or(l.cels.first()).cloned();
+        if let Some(one) = drawn {
+            if l.cels.iter().any(|c| !c.is_empty() && *c != one) {
+                return Err(error(
+                    "many_drawings",
+                    a.place("layer"),
+                    format!(
+                        "`{}` is drawn differently in some frames; a part has one drawing.",
+                        l.name
+                    ),
+                    "Draw the part on a layer of its own, in its resting place.",
+                ));
+            }
+            l.cels.fill(one);
+        }
+        let poses = l.part.take().map(|p| p.poses).unwrap_or_default();
+        l.part = Some(Part {
+            joint: a.point("joint").unwrap_or_default(),
+            on,
+            tip: a.point("tip"),
+            cycle: a.switch("cycle"),
+            poses,
+        });
+        Ok(())
+    }
+
+    /// `poses`: how a part stands in many frames.
+    fn poses(&mut self, a: &Args) -> Result<(), CommandError> {
+        let i = self.layer(a, "layer")?;
+        let (cycle, frames) = (self.part(a, i)?.cycle, self.now.frames);
+        let from = if a.text("from").is_some() { self.frame_of(a, "from")? } else { 0 };
+        let (turns, by) = (a.numbers("turns"), a.points("by"));
+        if !by.is_empty() && by.len() != turns.len() {
+            return Err(error(
+                "wrong_count",
+                a.place("by"),
+                format!("There are {} turns and {} moves.", turns.len(), by.len()),
+                "Give one pair [x, y] for each turn.",
+            ));
+        }
+        let n = turns.len();
+        let apart = match a.count("step") {
+            Some(s) => s as f32,
+            None if cycle => frames as f32 / n as f32,
+            None => (frames - 1 - from) as f32 / (n - 1).max(1) as f32,
+        };
+        let last = (apart * (n - 1) as f32).round() as usize + if cycle { 0 } else { from };
+        if (n > 1 && apart < 1.0) || last >= frames {
+            return Err(error(
+                "too_many",
+                a.place("turns"),
+                format!("{n} poses do not fit into {frames} frames."),
+                "Add frames first with frame_add, or give a smaller `step`.",
+            ));
+        }
+        if let Some(p) = &mut self.now.layers[i].part {
+            p.poses = (0..n)
+                .map(|k| {
+                    let f = (from + (apart * k as f32).round() as usize) % frames;
+                    let by = by.get(k).copied().unwrap_or_default();
+                    (f, Pose { turn: turns[k], by, ..Pose::default() })
+                })
+                .collect();
+        }
+        Ok(())
+    }
+
+    /// `reach`: two parts turned so that the tip of the lower lies on a point.
+    fn reach(&mut self, a: &Args) -> Result<(), CommandError> {
+        let i = self.layer(a, "layer")?;
+        let (frame, frames) = (self.frame_of(a, "frame")?, self.now.frames);
+        let side = a.pick("bend", &["left", "right", "up", "down"])?;
+        let low = self.part(a, i)?;
+        let name = &self.now.layers[i].name;
+        let up = self.now.hangs_on(i).filter(|k| self.now.layers[*k].part.is_some());
+        let (Some(tip), Some(k)) = (low.tip, up) else {
+            return Err(error(
+                "cannot_reach",
+                a.place("layer"),
+                format!("`{name}` needs a tip, and a part it hangs on."),
+                format!("Such as: part layer={name} joint=[elbow] tip=[hand] on=upper_arm."),
+            ));
+        };
+        let top = self.part(a, k)?;
+        let (l, u) = (low.pose(frame, frames), top.pose(frame, frames));
+        let under = self.now.hangs_on(k).map_or(Map::STAY, |b| self.now.standing(b, frame));
+        let to = wide(a.point("to").unwrap_or_default());
+        let part = |p: [f32; 2], q: [f32; 2], size: f32| {
+            [f64::from((q[0] - p[0]) * size), f64::from((q[1] - p[1]) * size)]
+        };
+        let elbow = [low.joint[0] + l.by[0], low.joint[1] + l.by[1]];
+        let from = [top.joint[0] + u.by[0], top.joint[1] + u.by[1]];
+        let both = bend(
+            part(top.joint, elbow, u.size),
+            part(low.joint, tip, u.size * l.size),
+            wide(from),
+            under.back().unwrap_or(Map::STAY).put(to),
+        )
+        .map_err(|[d, near, most]| {
+            error(
+                "out_of_reach",
+                a.place("to"),
+                format!(
+                    "The tip of `{name}` can be {near:.1} to {most:.1} from the joint of `{}`; this point is {d:.1} away.",
+                    self.now.layers[k].name
+                ),
+                "Give a nearer point, or move the body with `pose by`.",
+            )
+        })?;
+        let far = |b: &crate::parts::Bent| {
+            let [x, y] = under.put(b.elbow);
+            match side {
+                Some("left") => x,
+                Some("right") => -x,
+                Some("up") => y,
+                Some(_) => -y,
+                None => {
+                    (near(b.upper, f64::from(u.turn)) - f64::from(u.turn)).abs()
+                        + (near(b.lower, f64::from(l.turn)) - f64::from(l.turn)).abs()
+                }
+            }
+        };
+        let best = if far(&both[0]) <= far(&both[1]) { both[0] } else { both[1] };
+        let upper = near(best.upper, f64::from(u.turn)) as f32;
+        let lower = near(best.lower, f64::from(l.turn)) as f32;
+        self.set_pose(k, frame, Pose { turn: upper, ..u });
+        self.set_pose(i, frame, Pose { turn: lower, ..l });
         Ok(())
     }
 
@@ -456,22 +837,20 @@ impl DrawDoc {
                 "Give a size such as [32, 32].",
             ));
         }
-        self.now.vector = a.pick("kind", &["pixel", "vector"])? == Some("vector");
+        self.now.medium = match a.pick("kind", &MEDIA)? {
+            Some("vector") => Medium::Vector,
+            Some("paint") => Medium::Paint,
+            _ => Medium::Pixel,
+        };
         self.now.size = [w as usize, h as usize];
         self.now.frames = 1;
         let cels = vec![self.empty()];
-        self.now.layers.push(Layer {
-            name: "main".into(),
-            visible: true,
-            opacity: 1.0,
-            blend: Blend::Normal,
-            cels,
-        });
+        self.now.layers.push(new_layer("main", cels));
         Ok(())
     }
 
     fn empty(&self) -> Cel {
-        if self.now.vector {
+        if self.is_vector() {
             Cel::Shapes(Arc::default())
         } else {
             Cel::Pixels(Arc::new(Pic::new(self.now.size[0], self.now.size[1])))
@@ -542,7 +921,9 @@ impl DrawDoc {
         }
         let empty = self.empty();
         for l in &mut self.now.layers {
-            l.cels.resize(frames.max(l.cels.len()), empty.clone());
+            // A part has its drawing in every frame.
+            let new = l.part.as_ref().and(l.cels.first()).unwrap_or(&empty).clone();
+            l.cels.resize(frames.max(l.cels.len()), new);
         }
         self.now.frames = self.now.frames.max(frames);
         Ok(())
@@ -582,7 +963,7 @@ impl DrawDoc {
         let angle = a.number("angle").unwrap_or(90.0);
         let width = a.within("width", 0.01, 1000.0, 1.0)?;
         Ok((
-            color.map(|color| Fill { color, to: to.map(|c| (c, angle)) }),
+            color.map(|color| Fill { color, to: to.map(|c| (c, angle)), ends: None }),
             stroke.map(|c| (c, width)),
         ))
     }
@@ -605,12 +986,12 @@ impl DrawDoc {
                 | "quantize"
                 | "autotile"
         );
-        if pixel_only && self.now.vector {
+        if pixel_only && self.is_vector() {
             return Err(error(
                 "pixel_only",
                 name,
                 format!("`{name}` changes single pixels; this picture is made of shapes."),
-                "Use rect, ellipse, polygon, path and line, or a canvas of kind=pixel.",
+                "Use rect, circle, curve, path and the like, or a canvas of kind=paint or pixel.",
             ));
         }
         match name {
@@ -627,7 +1008,8 @@ impl DrawDoc {
             }
             _ => {}
         }
-        let frames = if every { 0..self.now.frames } else { frame..frame + 1 };
+        let one = self.now.layers[layer].part.is_some();
+        let frames = if every && !one { 0..self.now.frames } else { frame..frame + 1 };
         for f in frames {
             let cel = match self.now.layers[layer].cels[f].clone() {
                 Cel::Pixels(p) => {
@@ -641,13 +1023,61 @@ impl DrawDoc {
                     Cel::Shapes(Arc::new(s))
                 }
             };
-            self.now.layers[layer].cels[f] = cel;
+            if one {
+                self.now.layers[layer].cels.fill(cel);
+            } else {
+                self.now.layers[layer].cels[f] = cel;
+            }
         }
         Ok(())
     }
 
-    /// The outline of a shape command.
+    fn bad_size(&self, a: &Args) -> CommandError {
+        error(
+            "out_of_range",
+            a.place("size"),
+            format!("A picture is 1 to {SIDE} pixels on each side."),
+            "Give a size such as [32, 32].",
+        )
+    }
+
+    /// Where `rotate` and `scale` put things.
+    fn map_of(&self, a: &Args) -> Result<Map, CommandError> {
+        let around = a.point("around").unwrap_or(self.now.size.map(|v| v as f32 / 2.0));
+        let around = wide(around);
+        if a.spec.name == "rotate" {
+            let turn = f64::from(a.number("by").unwrap_or(0.0));
+            return Ok(Map::about(around, around, turn, [1.0; 2]));
+        }
+        let by = a.point("by").unwrap_or([1.0; 2]);
+        if by.iter().any(|v| !(0.01..=100.0).contains(v)) {
+            return Err(error(
+                "out_of_range",
+                a.place("by"),
+                "A picture is made 0.01 to 100 times its size.",
+                "Give two numbers above 0, such as [1.5, 1.5]; `flip` mirrors.",
+            ));
+        }
+        Ok(Map::about(around, around, 0.0, wide(by)))
+    }
+
+    /// The outline of a shape command. A line that ends somewhere has no
+    /// inside, so a colour for it alone is a mistake.
     fn path(&self, a: &Args) -> Result<Path, CommandError> {
+        let open = match a.spec.name {
+            "arc" => !a.switch("pie"),
+            "curve" => !a.switch("closed"),
+            _ => false,
+        };
+        if open && a.text("stroke").is_none() {
+            let close = if a.spec.name == "arc" { "pie" } else { "closed" };
+            return Err(error(
+                "open_line",
+                a.place("color"),
+                format!("This {} is a line, and `color` fills an inside.", a.spec.name),
+                format!("Write stroke=… for the colour of the line, or {close}=true."),
+            ));
+        }
         let nothing = |key: &str| {
             error(
                 "nothing_drawn",
@@ -674,10 +1104,58 @@ impl DrawDoc {
                 shape::ellipse(a.point("center").unwrap_or_default(), r)
                     .ok_or_else(|| nothing("radius"))
             }
+            name @ ("circle" | "arc" | "star") => {
+                let c = a.point("center").unwrap_or_default();
+                let r = a.number("radius").unwrap_or(0.0);
+                if r <= 0.0 {
+                    return Err(nothing("radius"));
+                }
+                match name {
+                    "circle" => shape::ellipse(c, [r; 2]),
+                    "arc" => {
+                        let start = a.number("start").unwrap_or(0.0);
+                        let mut end = a.number("end").unwrap_or(0.0);
+                        if end < start {
+                            // Clockwise over the top: from 270 to 90.
+                            end += ((start - end) / 360.0).ceil() * 360.0;
+                        }
+                        if end - start < 1e-3 {
+                            return Err(nothing("end"));
+                        }
+                        shape::arc(c, r, start, end, a.switch("pie"))
+                    }
+                    _ => {
+                        let inner = a.number("inner");
+                        let n = a.count("points").unwrap_or(0);
+                        if !(3..=360).contains(&n) || inner.is_some_and(|i| i <= 0.0) {
+                            return Err(error(
+                                "out_of_range",
+                                a.place("points"),
+                                "A star has 3 to 360 points and an inner radius above 0.",
+                                "Such as points=5 radius=10 inner=4.",
+                            ));
+                        }
+                        shape::star(c, r, inner, n, a.number("turn").unwrap_or(-90.0))
+                    }
+                }
+                .ok_or_else(|| nothing("radius"))
+            }
             "path" => shape::parse(a.text("d").unwrap_or_default(), &a.place("d")),
+            "text" => {
+                let (words, size) = (a.text("text").unwrap_or_default(), a.number("size"));
+                let size = size.filter(|s| *s > 0.0).ok_or_else(|| nothing("size"))?;
+                let wide = shape::text_width(words, size);
+                let left = match a.pick("align", &["left", "center", "right"])? {
+                    Some("center") => at[0] - wide / 2.0,
+                    Some("right") => at[0] - wide,
+                    _ => at[0],
+                };
+                shape::text([left, at[1]], words, size).ok_or_else(|| nothing("text"))
+            }
             name => {
                 let points = a.points("points");
-                let (need, closed) = if name == "line" { (2, false) } else { (3, true) };
+                let closed = name == "polygon" || a.switch("closed");
+                let need = if closed { 3 } else { 2 };
                 if points.len() < need {
                     return Err(error(
                         "too_few",
@@ -686,9 +1164,22 @@ impl DrawDoc {
                         "Give more: [x, y, x, y, …].",
                     ));
                 }
+                if name == "curve" {
+                    return shape::curve(&points, closed).ok_or_else(|| nothing("points"));
+                }
                 shape::polygon(&points, closed).ok_or_else(|| nothing("points"))
             }
         }
+    }
+
+    /// The middle and radius of a round shape command.
+    fn round(a: &Args) -> Option<[[f32; 2]; 2]> {
+        let r = match a.spec.name {
+            "circle" => [a.number("radius")?; 2],
+            "ellipse" => a.point("radius")?,
+            _ => return None,
+        };
+        Some([a.point("center")?, r])
     }
 
     fn draw_shapes(&self, a: &Args, s: &mut Vec<Shape>) -> Result<(), CommandError> {
@@ -702,10 +1193,11 @@ impl DrawDoc {
                 let width = a.within("width", 0.01, 1000.0, 1.0)?;
                 s.push(Shape { path: self.path(a)?, fill: None, stroke: Some((c, width)) });
             }
-            "rect" | "ellipse" | "polygon" | "path" => {
+            name if SHAPES.contains(&name) => {
                 let (fill, stroke) = self.look(a)?;
                 s.push(Shape { path: self.path(a)?, fill, stroke });
             }
+            "rotate" | "scale" => change(s, transform(self.map_of(a)?)),
             "recolor" => {
                 let (from, to) = self.two_colours(a)?;
                 s.iter_mut().for_each(|x| x.recolour(from, to));
@@ -757,6 +1249,7 @@ impl DrawDoc {
 
     fn draw_pixels(&self, a: &Args, p: &mut Pic) -> Result<(), CommandError> {
         let whole = |[x, y]: [f32; 2]| [x.floor() as i32, y.floor() as i32];
+        let soft = self.now.medium == Medium::Paint;
         match a.spec.name {
             "pixels" => {
                 let at = whole(a.point("at").unwrap_or_default());
@@ -777,6 +1270,14 @@ impl DrawDoc {
                     p.set(at[0], at[1], c);
                 }
             }
+            "line" if soft => {
+                let c = self.colour(a, "color")?.unwrap_or_default();
+                let width = a.within("width", 0.01, 1000.0, 1.0)?;
+                shape::brush(
+                    p,
+                    &Shape { path: self.path(a)?, fill: None, stroke: Some((c, width)) },
+                );
+            }
             "line" => {
                 let c = self.colour(a, "color")?.unwrap_or_default();
                 let width = a.within("width", 1.0, 256.0, 1.0)?.round() as i32;
@@ -793,10 +1294,16 @@ impl DrawDoc {
                     }
                 }
             }
-            "rect" | "ellipse" | "polygon" | "path" => {
+            name if SHAPES.contains(&name) => {
                 let (fill, stroke) = self.look(a)?;
-                stamp(p, self.path(a)?, fill, stroke);
+                let path = self.path(a)?;
+                if soft {
+                    shape::brush(p, &Shape { path, fill, stroke });
+                } else {
+                    stamp(p, &path, Self::round(a), fill, stroke);
+                }
             }
+            "rotate" | "scale" => *p = p.warped(self.map_of(a)?, p.w, p.h, !soft),
             "fill" => {
                 let c = self.colour(a, "color")?.unwrap_or_default();
                 let tolerance = a.count("tolerance").unwrap_or(0).min(255) as u8;
@@ -871,17 +1378,8 @@ impl DrawDoc {
                 normal: a.pick("look", &["color", "normal"])? == Some("normal"),
             }
         };
-        let Some(loader) = self.loader.clone() else {
-            return Err(error(
-                "no_project",
-                a.spec.name,
-                "Files of a project cannot be read here.",
-                "Run the list inside a project.",
-            ));
-        };
-        let failed =
-            |m: String| error("bad_file", a.place("file"), m, "Give a file of the project.");
-        let mut pics = loader(&wanted).map_err(failed)?;
+        let mut pics = self.load(a, &wanted)?;
+        let failed = |m: String| bad_file(a, m);
         if let Some(cells) = a.point("cells") {
             let [c, r] = cells.map(|v| v as usize);
             let Some(sheet) = pics.first().filter(|s| c > 0 && r > 0 && s.w >= c && s.h >= r)
@@ -893,25 +1391,26 @@ impl DrawDoc {
                 .map(|i| sheet.cut(((i % c) * w) as i32, ((i / c) * h) as i32, w, h))
                 .collect();
         }
-        if pics.is_empty() {
-            return Err(failed("The file has no picture.".into()));
+        let one = self.now.layers[layer].part.is_some();
+        if one && pics.len() > 1 {
+            return Err(error(
+                "many_drawings",
+                a.spec.name,
+                format!("These are {} pictures; a part has one drawing.", pics.len()),
+                "Bring them in on a layer without a joint.",
+            ));
         }
         let at = a.point("at").unwrap_or_default().map(|v| v.floor() as i32);
         if let Some(s) = a.point("size") {
             if s.iter().any(|v| !(1.0..=SIDE).contains(v)) {
-                return Err(error(
-                    "out_of_range",
-                    a.place("size"),
-                    format!("A picture is 1 to {SIDE} pixels on each side."),
-                    "Give a size such as [32, 32].",
-                ));
+                return Err(self.bad_size(a));
             }
             for p in &mut pics {
                 *p = p.scaled(s[0] as usize, s[1] as usize);
             }
         }
         let first = if every { 0 } else { frame };
-        let count = if every && pics.len() == 1 { self.now.frames } else { pics.len() };
+        let count = if every && pics.len() == 1 && !one { self.now.frames } else { pics.len() };
         self.grow_to(a, first + count)?;
         for i in 0..count {
             let pic = &pics[i % pics.len()];
@@ -919,7 +1418,29 @@ impl DrawDoc {
                 Arc::make_mut(p).lay(pic, at, 1.0, Blend::Normal);
             }
         }
+        if one {
+            let drawn = self.now.layers[layer].cels[first].clone();
+            self.now.layers[layer].cels.fill(drawn);
+        }
         Ok(())
+    }
+
+    /// Gets a file of the project; at least one picture.
+    fn load(&self, a: &Args, wanted: &Wanted) -> Result<Vec<Pic>, CommandError> {
+        let Some(loader) = &self.loader else {
+            return Err(error(
+                "no_project",
+                a.spec.name,
+                "Files of a project cannot be read here.",
+                "Run the list inside a project.",
+            ));
+        };
+        let mut pics = loader(wanted).map_err(|m| bad_file(a, m))?;
+        pics.retain(|p| p.w > 0 && p.h > 0);
+        if pics.is_empty() {
+            return Err(bad_file(a, "The file has no picture.".into()));
+        }
+        Ok(pics)
     }
 
     fn autotile(&mut self, a: &Args, layer: usize, frame: usize) -> Result<(), CommandError> {
@@ -961,22 +1482,89 @@ pub fn steps(text: &str) -> impl Iterator<Item = &str> {
 /// 4 × 4 ordered dither (Bayer), in sixteenths.
 const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
-/// A shape with hard edges. The outline lies inside the shape, so a box of
-/// 8 pixels stays 8 pixels wide; fades are dithered between their two
-/// colours, so no new colours appear.
-fn stamp(p: &mut Pic, path: Path, fill: Option<Fill>, stroke: Option<(Colour, f32)>) {
-    let size = [p.w, p.h];
-    let solid = |path: &Path, stroke: Option<(Colour, f32)>| {
-        let fill = stroke.is_none().then_some(Fill { color: [255; 4], to: None });
-        let s = Shape { path: path.clone(), fill, stroke };
-        shape::draw_all([&s].into_iter(), size, 1.0, false)
-    };
-    let inside = solid(&path, None);
+/// The commands that draw an outline from [`DrawDoc::path`].
+const SHAPES: [&str; 9] =
+    ["rect", "ellipse", "circle", "arc", "curve", "star", "polygon", "path", "text"];
+
+fn new_layer(name: &str, cels: Vec<Cel>) -> Layer {
+    let name = name.into();
+    Layer { name, visible: true, opacity: 1.0, blend: Blend::Normal, cels, part: None }
+}
+
+fn bad_file(a: &Args, m: String) -> CommandError {
+    error("bad_file", a.place("file"), m, "Give a file of the project.")
+}
+
+/// What was kept for frames, once frame `f` is gone.
+fn without<T>(all: BTreeMap<usize, T>, f: usize) -> BTreeMap<usize, T> {
+    all.into_iter().filter(|(k, _)| *k != f).map(|(k, v)| (k - usize::from(k > f), v)).collect()
+}
+
+/// The pixels of a picture that a shape covers: a box of them, one pixel
+/// larger than the shape and the picture hold.
+struct Mask {
+    at: [i32; 2],
+    w: usize,
+    h: usize,
+    on: Vec<bool>,
+}
+
+impl Mask {
+    fn room(b: Rect, p: &Pic) -> ([i32; 2], [usize; 2]) {
+        let edge = |v: f32, far: usize| (v as i32).clamp(-1, far as i32 + 1);
+        let at = [edge(b.left().floor() - 1.0, p.w), edge(b.top().floor() - 1.0, p.h)];
+        let end = [edge(b.right().ceil() + 1.0, p.w), edge(b.bottom().ceil() + 1.0, p.h)];
+        (at, [(end[0] - at[0]).max(0) as usize, (end[1] - at[1]).max(0) as usize])
+    }
+
+    fn of(path: &Path, p: &Pic) -> Self {
+        let (at, [w, h]) = Self::room(path.bounds(), p);
+        Self { at, w, h, on: shape::inside(path, at, [w, h]) }
+    }
+
+    /// A circle or ellipse by its own formula: the same on all sides.
+    fn round(path: &Path, [c, r]: [[f32; 2]; 2], p: &Pic) -> Self {
+        let (at, [w, h]) = Self::room(path.bounds(), p);
+        let off = |i: usize, k: usize| {
+            let v = (i as f64 + f64::from(at[k]) + 0.5 - f64::from(c[k])) / f64::from(r[k]);
+            v * v
+        };
+        let within = |i: usize| off(i % w, 0) + off(i / w, 1) <= 1.0 + 1e-6;
+        let on = (0..w * h).map(|i| r.iter().all(|r| *r > 0.0) && within(i)).collect();
+        Self { at, w, h, on }
+    }
+
+    fn has(&self, x: i32, y: i32) -> bool {
+        let (x, y) = (x - self.at[0], y - self.at[1]);
+        x >= 0
+            && y >= 0
+            && (x as usize) < self.w
+            && (y as usize) < self.h
+            && self.on[y as usize * self.w + x as usize]
+    }
+
+    fn cells(&self) -> impl Iterator<Item = [i32; 2]> + '_ {
+        let place = |i: usize| [self.at[0] + (i % self.w) as i32, self.at[1] + (i / self.w) as i32];
+        self.on.iter().enumerate().filter(|(_, on)| **on).map(move |(i, _)| place(i))
+    }
+}
+
+/// A shape with hard edges: a pixel belongs to it when its middle lies
+/// inside. The outline lies inside the shape, so a box of 8 pixels stays 8
+/// pixels wide; fades are dithered between their two colours, so no new
+/// colours appear.
+fn stamp(
+    p: &mut Pic,
+    path: &Path,
+    round: Option<[[f32; 2]; 2]>,
+    fill: Option<Fill>,
+    stroke: Option<(Colour, f32)>,
+) {
+    let area = round.map_or_else(|| Mask::of(path, p), |r| Mask::round(path, r, p));
     if let Some(f) = fill {
         let b = path.bounds();
-        for (i, px) in p.px.iter_mut().enumerate().filter(|(i, _)| inside.px[*i][3] > 0) {
-            let (x, y) = (i % size[0], i / size[0]);
-            *px = match f.to {
+        for [x, y] in area.cells() {
+            let c = match f.to {
                 Some((to, angle)) => {
                     let (s, c) = angle.to_radians().sin_cos();
                     let half = (b.width() * c.abs() + b.height() * s.abs()) / 2.0;
@@ -984,56 +1572,41 @@ fn stamp(p: &mut Pic, path: Path, fill: Option<Fill>, stroke: Option<(Colour, f3
                     let along = (x as f32 + 0.5 - mx) * c + (y as f32 + 0.5 - my) * s;
                     // A little past both ends, so each end is one solid colour.
                     let t = 0.5 + along / half.max(0.001) / 2.0 * 1.125;
-                    let step = (f32::from(BAYER[y % 4][x % 4]) + 0.5) / 16.0;
-                    if t > step { to } else { f.color }
+                    let cell = BAYER[y.rem_euclid(4) as usize][x.rem_euclid(4) as usize];
+                    if t > (f32::from(cell) + 0.5) / 16.0 { to } else { f.color }
                 }
                 None => f.color,
             };
+            p.set(x, y, c);
         }
     }
     let Some((c, width)) = stroke else { return };
-    let closed = path.segments().last() == Some(tiny_skia::PathSegment::Close);
-    if !closed {
+    // Thinner than a pixel and a half is one pixel.
+    let thin = width < 1.5;
+    if path.segments().last() != Some(tiny_skia::PathSegment::Close) {
         // An open line has no inside to keep to.
-        let line = solid(&path, Some(([255; 4], width.max(1.0))));
-        for (px, l) in p.px.iter_mut().zip(&line.px) {
-            if l[3] > 0 {
-                *px = c;
-            }
+        if thin {
+            shape::thin(path, [p.w, p.h]).into_iter().for_each(|[x, y]| p.set(x, y, c));
+        } else if let Some(band) = shape::band(path, width, 1.0) {
+            Mask::of(&band, p).cells().for_each(|[x, y]| p.set(x, y, c));
         }
         return;
     }
-    let mut left = inside;
-    for _ in 0..width.round().max(1.0) as usize {
-        let before = left.clone();
-        let full = |x: i32, y: i32| before.get(x, y).is_some_and(|q| q[3] > 0);
-        // The canvas's own border is not an edge of the shape.
-        let open = |x: i32, y: i32| before.get(x, y).is_some() && !full(x, y);
-        for y in 0..size[1] as i32 {
-            for x in 0..size[0] as i32 {
-                if full(x, y)
-                    && (open(x - 1, y)
-                        || open(x + 1, y)
-                        || open(x, y - 1)
-                        || open(x, y + 1)
-                        || on_border(&path, x, y))
-                {
-                    p.set(x, y, c);
-                    left.set(x, y, [0; 4]);
-                }
-            }
-        }
-    }
-}
-
-/// A pixel at the canvas's border that is also the shape's outermost one.
-fn on_border(path: &Path, x: i32, y: i32) -> bool {
-    let b = path.bounds();
-    let near = |edge: f32, at: i32| (edge - at as f32).abs() < 0.51;
-    (x == 0 && near(b.left(), 0))
-        || (y == 0 && near(b.top(), 0))
-        || near(b.right(), x + 1) && b.right().fract() == 0.0
-        || near(b.bottom(), y + 1) && b.bottom().fract() == 0.0
+    let ring: Vec<[i32; 2]> = if thin {
+        let open = |[x, y]: [i32; 2]| {
+            [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]].iter().any(|n| !area.has(n[0], n[1]))
+        };
+        area.cells().filter(|c| open(*c)).collect()
+    } else if let Some([m, r]) = round {
+        let inner = Mask::round(path, [m, r.map(|r| r - width)], p);
+        area.cells().filter(|[x, y]| !inner.has(*x, *y)).collect()
+    } else {
+        // The half of a line of twice the width that lies inside.
+        let Some(band) = shape::band(path, width * 2.0, 1.0) else { return };
+        let band = Mask::of(&band, p);
+        area.cells().filter(|[x, y]| band.has(*x, *y)).collect()
+    };
+    ring.into_iter().for_each(|[x, y]| p.set(x, y, c));
 }
 
 /// The same number from 0 to 1 for the same place and seed, everywhere.

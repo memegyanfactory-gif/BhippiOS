@@ -1695,14 +1695,15 @@ impl AllTools {
     /// everything it may use. A project chat gets computer use and the app
     /// tools once it has used them, and the phone tools once it has used
     /// them or its project is a phone app; the game tools decide for
-    /// themselves (all of them in a game's folder).
+    /// themselves (all of them in a game's folder); picture and film tools
+    /// come once one of their family was used, also for the Orchestrator.
     fn split(&self, caller: &Caller) -> (Vec<Value>, Vec<Value>) {
         let chat = caller.chat_id.as_deref().unwrap_or_default();
         let lead = !chat.is_empty() && self.chats.is_orchestrator(chat);
-        let relevant = |group: &str| {
-            lead || (!chat.is_empty()
-                && self.used.has(chat, group, || self.chats.saved_tool_groups(chat)))
+        let used = |group: &str| {
+            !chat.is_empty() && self.used.has(chat, group, || self.chats.saved_tool_groups(chat))
         };
+        let relevant = |group: &str| lead || used(group);
         let mut listed = self.chats.list(caller);
         let mut hidden = Vec::new();
         let widgets = self.chats.unlisted(caller);
@@ -1728,7 +1729,13 @@ impl AllTools {
         }
         for extra in &self.extra {
             listed.extend(extra.list(caller));
-            hidden.extend(extra.unlisted(caller));
+            for def in extra.unlisted(caller) {
+                let group = def["name"].as_str().and_then(crate::more_tools::group);
+                match group.is_some_and(used) {
+                    true => listed.push(def),
+                    false => hidden.push(def),
+                }
+            }
         }
         // The screener for big files (H3.4) is always one call away.
         if !chat.is_empty() {

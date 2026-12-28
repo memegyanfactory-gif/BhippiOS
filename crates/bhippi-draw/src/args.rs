@@ -19,6 +19,8 @@ pub enum Kind {
     Point,
     /// `[x, y, x, y, …]`.
     Points,
+    /// `[1, 2, 3, …]`.
+    Numbers,
     /// Pixels as text, rows split by `/`.
     Rows,
     /// Text in quotes when it has spaces.
@@ -36,6 +38,7 @@ impl Kind {
             Kind::Colours => "a list of colours [#rrggbb, …]",
             Kind::Point => "two numbers [x, y]",
             Kind::Points => "points [x, y, x, y, …]",
+            Kind::Numbers => "a list of numbers [a, b, …]",
             Kind::Rows => "rows of one letter a pixel, split by /: .aa./abba",
             Kind::Text => "text, in \"quotes\" when it has spaces",
         }
@@ -97,7 +100,7 @@ pub const COMMANDS: &[Spec] = &[
             may(
                 "kind",
                 Kind::Name,
-                "pixel (hard pixels) or vector (smooth shapes, any size) (pixel)",
+                "pixel (hard pixels), paint (pixels with smooth edges, for paintings and photos) or vector (smooth shapes, any size) (pixel)",
             ),
         ],
     ),
@@ -210,14 +213,87 @@ pub const COMMANDS: &[Spec] = &[
         ],
     ),
     draw(
+        "circle",
+        "Draws a circle.",
+        &[
+            must("center", Kind::Point, "Its middle"),
+            must("radius", Kind::Number, "From the middle to the edge"),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+        ],
+    ),
+    draw(
+        "arc",
+        "Draws a part of a circle, clockwise from one angle to another.",
+        &[
+            must("center", Kind::Point, "The middle of the circle"),
+            must("radius", Kind::Number, "From the middle to the arc"),
+            must("start", Kind::Number, "In degrees: 0 right, 90 down, 180 left, 270 up"),
+            must("end", Kind::Number, "In degrees, such as 270"),
+            may("pie", Kind::Switch, "Closed through the middle, like a slice (false)"),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+        ],
+    ),
+    draw(
+        "curve",
+        "Draws a smooth curve that goes exactly through every point.",
+        &[
+            must("points", Kind::Points, "At least two points"),
+            may("closed", Kind::Switch, "Back to the first point, without a corner (false)"),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+        ],
+    ),
+    draw(
+        "star",
+        "Draws a star, or without `inner` a shape with equal sides.",
+        &[
+            must("center", Kind::Point, "Its middle"),
+            must("radius", Kind::Number, "From the middle to its points"),
+            must("points", Kind::Count, "How many points or corners, 3 to 360"),
+            may("inner", Kind::Number, "From the middle to the corners between the points"),
+            may("turn", Kind::Number, "Where the first point is, in degrees (-90, up)"),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+        ],
+    ),
+    draw(
         "polygon",
         "Draws a closed shape through points.",
         &[must("points", Kind::Points, "At least three points"), FILL, TO, ANGLE, STROKE, WIDTH],
     ),
     draw(
         "path",
-        "Draws an SVG path: M, L, H, V, C, S, Q, T and Z, large letters absolute.",
+        "Draws an SVG path: M, L, H, V, C, S, Q, T, A and Z, large letters absolute.",
         &[must("d", Kind::Text, "Such as \"M 2 8 Q 8 0 14 8 Z\""), FILL, TO, ANGLE, STROKE, WIDTH],
+    ),
+    draw(
+        "text",
+        "Writes text in the font Inter.",
+        &[
+            must("at", Kind::Point, "The start of its baseline (the line the letters stand on)"),
+            must("text", Kind::Text, "Such as \"New game\""),
+            must("size", Kind::Number, "Height of the font; capital letters are 0.73 of it"),
+            may("align", Kind::Name, "left, center or right of `at` (left)"),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+        ],
     ),
     draw(
         "fill",
@@ -269,10 +345,93 @@ pub const COMMANDS: &[Spec] = &[
         &[must("axis", Kind::Name, "x (left and right change) or y")],
     ),
     draw("turn", "Turns what is drawn a quarter to the right. Square pictures only.", &[]),
+    draw(
+        "rotate",
+        "Turns what is drawn by any angle.",
+        &[
+            must("by", Kind::Number, "In degrees, clockwise"),
+            may("around", Kind::Point, "The point that stays (the middle of the picture)"),
+        ],
+    ),
+    draw(
+        "scale",
+        "Makes what is drawn larger or smaller.",
+        &[
+            must("by", Kind::Point, "Times its width and height, such as [1.5, 1.5]"),
+            may("around", Kind::Point, "The point that stays (the middle of the picture)"),
+        ],
+    ),
+    spec(
+        "part",
+        "Makes a layer a part with a joint, such as an arm: `pose` turns it about the joint, and it goes along with the part it hangs on. It has one drawing for all frames, in its resting place.",
+        &[
+            must("layer", Kind::Name, "The layer"),
+            must("joint", Kind::Point, "The point it turns about, such as the shoulder"),
+            may("on", Kind::Name, "The layer it hangs on, such as body"),
+            may("tip", Kind::Point, "Its far end, such as the hand; needed for `reach`"),
+            may(
+                "cycle",
+                Kind::Switch,
+                "After the last pose it goes back to the first, for a walk (false)",
+            ),
+        ],
+    ),
+    spec(
+        "pose",
+        "Sets how a part stands in one frame. The frames between two poses are filled smoothly.",
+        &[
+            must("layer", Kind::Name, "The part"),
+            may("turn", Kind::Number, "Degrees from its resting place, clockwise"),
+            may("by", Kind::Point, "Its joint moved right and down from its place"),
+            may("size", Kind::Number, "Times its size (1)"),
+            may("show", Kind::Switch, "Seen from this frame until the next pose (true)"),
+            may("frame", Kind::Count, "The frame, from 0 (the one chosen with `on`)"),
+        ],
+    ),
+    spec(
+        "poses",
+        "Sets how a part stands in many frames at once, such as the turns of one leg in a walk. Takes the place of its earlier poses.",
+        &[
+            must("layer", Kind::Name, "The part"),
+            must("turns", Kind::Numbers, "One turn after another, degrees clockwise"),
+            may("by", Kind::Points, "Its joint moved right and down: one pair for each turn"),
+            may(
+                "from",
+                Kind::Count,
+                "The frame of the first (0); with `cycle` the rest goes round, so the other leg starts half a walk later",
+            ),
+            may("step", Kind::Count, "Frames from one to the next (spread over all frames)"),
+        ],
+    ),
+    spec(
+        "reach",
+        "Turns a part and the one it hangs on so that its tip lies on a point: a hand on a door.",
+        &[
+            must("layer", Kind::Name, "The part with the tip, such as the forearm"),
+            must("to", Kind::Point, "Where the tip goes"),
+            may(
+                "bend",
+                Kind::Name,
+                "left, right, up or down: where the joint between them goes (the nearer way)",
+            ),
+            may("frame", Kind::Count, "The frame, from 0 (the one chosen with `on`)"),
+        ],
+    ),
+    spec(
+        "reference",
+        "Shows a picture under the drawing, to draw after it. It never becomes part of the result.",
+        &[
+            must("file", Kind::Text, "A picture of the project"),
+            may("at", Kind::Point, "Its top left corner ([0, 0])"),
+            may("size", Kind::Point, "Scaled to this (as large as the canvas holds)"),
+            may("opacity", Kind::Number, "0 (hidden) to 1 (0.5)"),
+            may("frame", Kind::Count, "Under this frame only, such as one pose of a walk (all)"),
+        ],
+    ),
     draw("symmetry", "Copies the left half, mirrored, onto the right. Pixel pictures only.", &[]),
     draw(
         "image",
-        "Puts in a picture of the project. Pixel pictures only.",
+        "Puts in a picture of the project. Pixel and paint pictures only.",
         &[
             must("file", Kind::Text, "Such as assets/sprites/hero.png"),
             may("at", Kind::Point, "Its top left corner ([0, 0])"),
@@ -404,6 +563,7 @@ fn fits(kind: Kind, v: &str) -> bool {
         Kind::Colours => !v.is_empty(),
         Kind::Point => numbers(v).is_some_and(|n| n.len() == 2),
         Kind::Points => numbers(v).is_some_and(|n| n.len() >= 2 && n.len() % 2 == 0),
+        Kind::Numbers => numbers(v).is_some_and(|n| !n.is_empty()),
         Kind::Rows | Kind::Text => !v.is_empty(),
     }
 }
@@ -490,6 +650,9 @@ impl Args {
     pub fn points(&self, key: &str) -> Vec<[f32; 2]> {
         let all = self.text(key).and_then(numbers).unwrap_or_default();
         all.as_chunks::<2>().0.to_vec()
+    }
+    pub fn numbers(&self, key: &str) -> Vec<f32> {
+        self.text(key).and_then(numbers).unwrap_or_default()
     }
     pub fn list(&self, key: &str) -> Vec<&str> {
         self.text(key).map(|v| items(v).collect()).unwrap_or_default()

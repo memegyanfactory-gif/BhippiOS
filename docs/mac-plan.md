@@ -52,6 +52,7 @@ Beacon Reach (2026-12-17) has Windows viewport and CPU renders in the comparison
 
 | Area | Windows | macOS |
 |---|---|---|
+| Media tools for every agent: pictures, drawing, poses, cut-outs, tracking, camera, sound (docs/media-tools-plan.md, 2026-12-27) | Accuracy tests of `bhippi-media` and `bhippi-draw`, and the same tool calls from a Claude and a Codex stand-in, passed | [unverified] Portable Rust, drawn on the CPU; film needs FFmpeg on the app's PATH. Run `cargo test -p bhippi-media -p bhippi-draw -p bhippi-mcp` on a Mac |
 | Live chat widgets: timer, table, checklist (docs/chat-widgets-plan.md, 2026-12-21) | Protocol, store, core and MCP tests, smoke `widgets_check`, desktop smoke screens and a phone-sized headless Chrome check passed | [unverified] Portable Rust, GPUI and the phone web app; check the timer's redraw and card clicks on Mac |
 | Smart pet: speech bubbles, message ledges, petting, learning (docs/pets-plan.md, 2026-12-21) | Pet engine tests (86), app pet tests, `pet_shots` frames | [unverified] The engine, speech and learning are portable Rust; keep-on-top and the overlay are Windows-only (the Mac overlay is not built) |
 | Harness H1 (retry, fallback, watchdog, loops, lenient MCP arguments, sign-in card, cut-off turns) | Core fake-agent tests passed 2026-12-18; chat cards seen in the `harness-notices` smoke screen | [unverified] Portable Rust and tokio timers only; run `cargo test -p bhippi-core --test robust_fake` on a Mac |
@@ -376,6 +377,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | `crates/bhippi-harness/src/agent.rs` (HarnessBench, 2026-12-18) | npm's Windows layout for the agent CLIs (`claude.cmd` next to `node_modules/@anthropic-ai/claude-code/bin/claude.exe`, `codex.cmd`) | Mac: set `BHIPPI_BENCH_CLAUDE`/`BHIPPI_BENCH_CODEX` or teach `npm_dir` the Unix layout [unverified] |
 | `app/src/shell/tour.rs`, `app/src/workspace/start.rs`, `crates/bhippi-ui/src/folder_art.rs` (first run, 2026-12-10) | none | should build as is [unverified] |
 | `crates/bhippi-core/src/awareness.rs` (chat awareness, U12, 2026-12-11) | none | should build as is [unverified] |
+| `crates/bhippi-media` (media tools, 2026-12-27) | `CREATE_NO_WINDOW` on the FFmpeg runs (`src/clip.rs`); network folders (`\\server\share`) are refused by their name (`src/files.rs`); both behind `cfg(windows)` | should build as is; FFmpeg must be found from the app's environment, and mounted shares under `/Volumes` look like local folders [unverified] |
 | `app/src/import_worker.rs` | job object memory limit, GlobalMemoryStatusEx | Mac: no limit yet (needs setrlimit / a memory watchdog) |
 | `app/src/picture_worker.rs` (U14, 2026-12-11) | job object memory limit (through `bhippi-governor`), `CREATE_NO_WINDOW` | Mac: no limit yet (same as the import worker) |
 | `crates/bhippi-formats/src/picture/`, `app/src/workspace/image_view.rs` (U14) | none (pure Rust; SVG text uses the system's fonts) | should build as is [unverified] |
@@ -397,6 +399,8 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | 2026-12-26 | QP, the quality pass, replaces the chat's QA button; no new Windows-only code |
 | 2026-12-26 | The sidebar moves smoothly between its two looks (ui-mix M8); Stop, messages in a running turn and compacting mended (ui-fixes U37); no new Windows-only code |
 | 2026-12-26 | 0.1.43: the Orchestrator's own messages can be retried, edited and taken back; long chats are read in part; saves with `synchronous = NORMAL`; no new Windows-only code |
+| 2026-12-27 | Depth maps with a built-in model, flicker maps, sheets of takes: pure Rust on the processor; the crate `matrixmultiply` chooses the processor's own instructions, on Apple chips NEON [unverified] |
+| 2026-12-27 | Media tools for every agent (new crate `bhippi-media`): pure Rust and the installed FFmpeg; the only Windows part is hiding FFmpeg's console window |
 | 2026-12-23 | Launch splash "The Entity" and a start-up that no longer waits for the typing suggestions; the window part (`splash/window.rs`, `splash/win.rs`) is behind `cfg(windows)`, the drawing and the start-up order are portable |
 | 2026-12-22 | Provider Update works under working Claude chats (Windows move-aside), newer CLIs install by themselves hourly; no Mac-only code |
 | 2026-12-21 | Live chat widgets (timer, table, checklist) on desktop and phone; no new Windows-only code |
