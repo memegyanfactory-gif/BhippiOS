@@ -404,6 +404,10 @@ impl Touch {
     pub fn cursor(&self) -> Option<CursorStyle> {
         self.cursor
     }
+
+    pub fn is_held(&self) -> bool {
+        self.hand.is_some()
+    }
 }
 
 impl Desk {

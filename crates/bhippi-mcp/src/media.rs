@@ -75,7 +75,7 @@ pub fn definitions() -> Vec<Value> {
 
 /// What was found, as content blocks: the numbers, then each picture with
 /// its caption in front.
-fn output(answer: &Answer, sees: bool) -> ToolOutput {
+pub fn output(answer: &Answer, sees: bool) -> ToolOutput {
     let mut facts = answer.facts.clone();
     if !sees && !answer.shown.is_empty() {
         let note = "Not sent, as this model cannot see pictures. The numbers hold what was found.";
@@ -89,6 +89,10 @@ fn output(answer: &Answer, sees: bool) -> ToolOutput {
         text.push(Value::Object(facts).to_string());
     }
     let mut out = ToolOutput::text(text.join("\n"));
+    // Some providers refuse a text without a letter.
+    if text.is_empty() && sees && !answer.shown.is_empty() {
+        out.content.clear();
+    }
     for shown in answer.shown.iter().filter(|_| sees) {
         match files::sent(&shown.pic) {
             Ok((bytes, kind)) => {
@@ -103,7 +107,8 @@ fn output(answer: &Answer, sees: bool) -> ToolOutput {
     out
 }
 
-fn refusal(e: &Problem) -> String {
+/// What went wrong and what to do about it.
+pub fn refusal(e: &Problem) -> String {
     json!({ "error": e.code, "message": e.message, "fix": e.fix }).to_string()
 }
 

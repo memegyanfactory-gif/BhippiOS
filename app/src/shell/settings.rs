@@ -323,6 +323,7 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::General, "Send with", "ui.send_key"),
         keyed(S::General, "Spelling", "ui.spell_check"),
         keyed(S::General, "Autocorrect", "ui.autocorrect"),
+        keyed(S::General, "Panels open by themselves", "ui.panels_open"),
         row(S::General, "Launch at sign-in"),
         keyed(S::General, "Minimize to the notification area", "tray.minimize"),
         keyed(S::General, "Keep running when closed", "tray.close"),
@@ -1489,6 +1490,24 @@ impl Shell {
                         ),
                     ),
                     setting_row(
+                        "Panels open by themselves",
+                        "What a chat works on is shown while it works: a video, a game, a phone \
+                         app, a page. A panel you close stays closed until that work is done.",
+                        choices(
+                            "panels-open",
+                            [(true, "On".to_string()), (false, "Off".to_string())],
+                            crate::prefs::panels_open(&self.store),
+                            cx,
+                            |this, on, cx| {
+                                this.save_setting(
+                                    crate::prefs::PANELS_OPEN_KEY,
+                                    if on { "on" } else { "off" },
+                                );
+                                cx.notify();
+                            },
+                        ),
+                    ),
+                    setting_row(
                         "Launch animation",
                         "The living light Bhippi opens with, and what it is loading. The app never waits for it.",
                         choices(
@@ -2141,6 +2160,7 @@ mod tests {
         crate::prefs::AUTO_QP_KEY,
         crate::prefs::SPELL_CHECK_KEY,
         crate::prefs::AUTOCORRECT_KEY,
+        crate::prefs::PANELS_OPEN_KEY,
         crate::prefs::BYPASS_ALLOWED_KEY,
         crate::prefs::TERMINAL_SHELL_KEY,
         crate::prefs::TERMINAL_FONT_KEY,

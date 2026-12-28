@@ -1169,6 +1169,28 @@ impl ChatView {
                 .text_size(px(TEXT_META))
                 .text_color(theme.text_faint)
                 .child("Or paste an image (Ctrl+V), or drop files here");
+            // The picture of the video that is open beside the chat.
+            let video = self.beside.as_ref().and_then(|b| b.at.clone()).map(|at| {
+                [
+                    ("attach-frame", Icon::Film, format!("Frame at {at}"), ChatRequest::VideoFrame),
+                    (
+                        "attach-drawing",
+                        Icon::Pencil,
+                        "Draw on the picture".to_string(),
+                        ChatRequest::VideoDraw,
+                    ),
+                ]
+                .map(|(id, glyph, label, request)| {
+                    menu_row(id, Some(glyph), label, None, false, theme).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.attach_menu_open = false;
+                            cx.emit(ChatViewEvent::Request(request.clone()));
+                            cx.notify();
+                        },
+                    ))
+                })
+            });
             let menu = popover("attach-menu", theme)
                 .w(px(240.))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -1176,6 +1198,7 @@ impl ChatView {
                     cx.notify();
                 }))
                 .child(attach)
+                .children(video.into_iter().flatten())
                 .child(hint)
                 .child(crate::kit::menu_separator(theme))
                 .child(

@@ -119,12 +119,22 @@ pub struct Mixed<'a> {
 impl Mixed<'_> {
     /// None at the end.
     pub fn next(&mut self) -> Result<Option<Vec<Stereo>>, CommandError> {
+        if self.left > 0 && !self.gate.pass(0) {
+            return Err(stopped());
+        }
+        match self.some() {
+            None => Ok(None),
+            Some((_, Some(e))) => Err(e),
+            Some((some, None)) => Ok(Some(some)),
+        }
+    }
+
+    /// The same for somebody who takes what there is: with why something is
+    /// missing in it.
+    pub fn some(&mut self) -> Option<(Vec<Stereo>, Option<CommandError>)> {
         let n = self.left.min(SOME as u64) as usize;
         if n == 0 {
-            return Ok(None);
-        }
-        if !self.gate.pass(0) {
-            return Err(stopped());
+            return None;
         }
         self.left -= n as u64;
         // The limiter hears a little of what comes before it lets go of the
@@ -139,10 +149,8 @@ impl Mixed<'_> {
             some.drain(..more);
             self.late = Level::LATE;
         }
-        match self.lost.get().take() {
-            Some(e) => Err(e),
-            None => Ok(Some(some)),
-        }
+        let lost = self.lost.get().take();
+        Some((some, lost))
     }
 }
 

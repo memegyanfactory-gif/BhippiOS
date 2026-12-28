@@ -239,6 +239,30 @@ impl History {
         last
     }
 
+    /// The text of the video after a step, just as it was written then.
+    pub(crate) fn text(&self, id: StepId) -> Option<String> {
+        // Back to one whose text is known, and from there on again.
+        let (mut way, mut here) = (Vec::new(), id);
+        let mut lines = loop {
+            let s = self.steps.get(&here)?;
+            if let Some(v) = &s.video {
+                let text = file::write(v);
+                if s.patch.is_none() || s.hash == hash(&text) {
+                    break patch::lines(&text);
+                }
+            }
+            way.push(here);
+            if s.whole {
+                break patch::lines("");
+            }
+            here = s.after?;
+        };
+        for id in way.iter().rev() {
+            self.steps.get(id)?.patch.as_ref()?.change(&mut lines)?;
+        }
+        Some(patch::text(&lines))
+    }
+
     /// Lets go of everything before a step of this version, and of the
     /// versions that began there. That step becomes the first one.
     pub(crate) fn begin_at(&mut self, id: StepId) -> bool {
@@ -385,6 +409,11 @@ impl History {
             gone.extend(&s.undoes);
             !s.quiet && s.after.is_some()
         })
+    }
+
+    /// All that can still be taken back, the newest first.
+    pub fn that_count(&self) -> impl Iterator<Item = &Step> {
+        self.counting(&[])
     }
 
     /// The steps of one of them that still count, the newest first.

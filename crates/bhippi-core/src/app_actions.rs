@@ -48,7 +48,7 @@ pub enum AppAction {
 }
 
 /// The side panels, by the names the tool takes.
-pub const PANES: [&str; 10] = [
+pub const PANES: [&str; 11] = [
     "session",
     "tasks",
     "diff",
@@ -59,6 +59,7 @@ pub const PANES: [&str; 10] = [
     "mission control",
     "mobile",
     "game",
+    "video",
 ];
 
 /// The panel called `name` (any case; a few other words for the same).
@@ -71,6 +72,7 @@ pub fn pane(name: &str) -> Option<&'static str> {
         "overview" | "context" | "environment" => "session",
         "mission" => "mission control",
         "phone" | "device" => "mobile",
+        "timeline" | "videos" | "video editor" => "video",
         "shell" | "console" => "terminal",
         other => other,
     };
@@ -115,13 +117,14 @@ pub fn is_risky(action: &str) -> bool {
 /// Settings the Orchestrator may read and change, as Settings stores them.
 /// A test in the app checks every stored setting is here or in
 /// [`NOT_FOR_AGENTS`].
-pub const SETTINGS: [&str; 76] = [
+pub const SETTINGS: [&str; 77] = [
     "ui.theme",
     "ui.chat_text_size",
     "ui.accent",
     "ui.send_key",
     "ui.spell_check",
     "ui.autocorrect",
+    "ui.panels_open",
     "tray.minimize",
     "tray.close",
     "projects_root",

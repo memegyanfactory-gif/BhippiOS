@@ -21,7 +21,7 @@ pub fn image_dir() -> PathBuf {
 /// saved, `[image]` when it carries no data or cannot be saved. Takes
 /// Claude's shape (`source: {data, media_type}`) and MCP/ACP's
 /// (`data`, `mimeType`).
-pub(crate) fn image_text(block: &Value) -> String {
+pub fn image_text(block: &Value) -> String {
     save_image(block)
         .map_or_else(|| "[image]".to_owned(), |path| format!("[image: {}]", path.display()))
 }

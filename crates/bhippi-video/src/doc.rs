@@ -1102,6 +1102,14 @@ impl Video {
         false
     }
 
+    /// A comp as a video of its own, with the comps that lie in it.
+    pub fn alone(&self, comp: &str) -> Option<Video> {
+        let main = self.comp(comp)?.place.clone();
+        let mut comps = self.comps.clone();
+        comps.retain(|c| &*c.id != comp && self.holds(comp, &c.id));
+        Some(Video { main, comps, ..self.clone() })
+    }
+
     /// How many comps lie in one another at most. Only for a video in which
     /// no comp contains itself.
     pub fn depth(&self) -> usize {

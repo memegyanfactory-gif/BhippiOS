@@ -9,9 +9,10 @@
 //! Pure data: no GPUI.
 
 use bhippi_protocol::ToolKind;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::activity::{diff_counts, file_name};
+use crate::images::IMAGE_MARKER;
 use crate::transcript::ToolCall;
 
 /// Longest command or pattern shown in a label before it is cut with "…".
@@ -27,20 +28,22 @@ pub struct StepLabel {
     pub subject: Option<String>,
     /// Lines added and removed, for edits when known.
     pub counts: Option<(usize, usize)>,
+    /// What a check found, in a few words, and whether all is well.
+    pub found: Option<(bool, String)>,
 }
 
 impl StepLabel {
-    fn text(verb: impl Into<String>) -> Self {
-        Self { verb: verb.into(), subject: None, counts: None }
+    pub(crate) fn text(verb: impl Into<String>) -> Self {
+        Self { verb: verb.into(), subject: None, counts: None, found: None }
     }
 
-    fn with(verb: impl Into<String>, subject: impl Into<String>) -> Self {
+    pub(crate) fn with(verb: impl Into<String>, subject: impl Into<String>) -> Self {
         let subject = subject.into();
         let verb = verb.into();
         if subject.trim().is_empty() {
             return Self::text(verb);
         }
-        Self { verb, subject: Some(subject), counts: None }
+        Self { verb, subject: Some(subject), counts: None, found: None }
     }
 
     /// The label as one line of plain text ("Read src/hook.rs").
@@ -60,8 +63,40 @@ pub fn is_task_list_update(tool: &ToolCall) -> bool {
         && input_object(tool.input.as_deref()).is_some_and(|input| input.get("todos").is_some())
 }
 
+/// The tool of a server that was used, whichever way the agent's CLI writes
+/// it, and what it was given: `video_run` of "bhippi: video_run",
+/// "mcp__bhippi__video_run", "bhippi/video_run (MCP)" and "video_run (bhippi
+/// MCP Server)", and also when `more_tools` calls it. Only for tools whose
+/// name has an underscore, as all of Bhippi's have.
+pub fn server_tool(title: &str, input: Option<&str>) -> Option<(String, Map<String, Value>)> {
+    fn name(text: &str) -> Option<&str> {
+        let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+        words.flat_map(|w| w.split("__")).find(|w| w.trim_matches('_').contains('_'))
+    }
+    let (used, given) = (name(title)?, input_object(input).unwrap_or_default());
+    if used == "more_tools"
+        && let Some(inner) = given.get("name").and_then(Value::as_str).and_then(name)
+    {
+        let given = match given.get("arguments") {
+            Some(Value::Object(map)) => Some(map.clone()),
+            // Some models hand them over as text.
+            Some(Value::String(text)) => input_object(Some(text)),
+            _ => None,
+        };
+        // With only a name it asks what the tool takes.
+        return Some(
+            given
+                .map_or_else(|| (used.to_string(), Map::new()), |given| (inner.to_string(), given)),
+        );
+    }
+    Some((used.to_string(), given))
+}
+
 /// The label for one tool call. Always has a non-empty `verb`.
 pub fn step_label(tool: &ToolCall) -> StepLabel {
+    if let Some(label) = crate::videos::label(tool) {
+        return label;
+    }
     let input = input_object(tool.input.as_deref());
     let field = |key: &str| -> Option<String> {
         input
@@ -166,7 +201,14 @@ pub fn step_label(tool: &ToolCall) -> StepLabel {
             let raw = title.strip_prefix("mcp__").and_then(|rest| rest.split_once("__"));
             let pair = raw.or_else(|| title.split_once(": "));
             match pair {
-                Some((server, name)) => StepLabel::with(humanize(name), server.trim().to_owned()),
+                Some((server, name)) => {
+                    // What happens is what `more_tools` calls.
+                    let inner = (name == "more_tools")
+                        .then(|| server_tool(title, tool.input.as_deref()))
+                        .flatten();
+                    let name = inner.as_ref().map_or(name, |(name, _)| name);
+                    StepLabel::with(humanize(name), server.trim().to_owned())
+                }
                 None if title.is_empty() => StepLabel::text("Used a tool"),
                 None => StepLabel::text(one_line(title, MAX_SUBJECT)),
             }
@@ -197,12 +239,13 @@ pub fn step_label(tool: &ToolCall) -> StepLabel {
 /// Verbs a command's description starts with ("Find newest log file and
 /// show its tail"), turned into "-ing" words for the live line.
 const VERBS: &[&str] = &[
-    "add", "apply", "build", "check", "clean", "commit", "compare", "compile", "copy", "count",
-    "create", "delete", "diff", "download", "extract", "fetch", "filter", "find", "format",
-    "generate", "get", "inspect", "install", "kill", "launch", "lint", "list", "look", "make",
-    "move", "open", "print", "pull", "push", "query", "read", "rebuild", "remove", "rename",
-    "restart", "run", "search", "set", "show", "sort", "start", "stop", "take", "test", "update",
-    "verify", "view", "wait", "write",
+    "add", "apply", "begin", "build", "check", "clean", "commit", "compare", "compile", "copy",
+    "count", "create", "delete", "describe", "diff", "download", "edit", "export", "extract",
+    "fetch", "filter", "find", "format", "generate", "get", "inspect", "install", "keep", "kill",
+    "launch", "lint", "list", "listen", "look", "make", "mend", "move", "open", "print", "pull",
+    "push", "query", "read", "rebuild", "remove", "rename", "restart", "run", "search", "set",
+    "show", "sort", "start", "stop", "take", "test", "try", "update", "verify", "view", "wait",
+    "write",
 ];
 
 /// "Find newest log file and show its tail" → "Finding newest log file and
@@ -236,7 +279,7 @@ pub fn gerund_phrase(text: &str) -> String {
 
 fn gerund(verb: &str) -> String {
     match verb {
-        "run" | "set" | "get" | "stop" | "commit" => {
+        "run" | "set" | "get" | "stop" | "commit" | "begin" => {
             let last = verb.chars().last().unwrap_or_default();
             format!("{verb}{last}ing")
         }
@@ -253,6 +296,10 @@ pub fn running_text(tool: &ToolCall) -> String {
     let label = step_label(tool);
     if tool.kind == ToolKind::Bash && label.subject.is_none() {
         return gerund_phrase(&label.verb);
+    }
+    if crate::videos::is_step(tool) {
+        let doing = gerund_phrase(&label.verb);
+        return label.subject.map_or(doing.clone(), |subject| format!("{doing} {subject}"));
     }
     let verb = match label.verb.as_str() {
         "Read" => "Reading",
@@ -299,6 +346,9 @@ impl DetailLine {
 /// call, the lines changed for an edit, the arguments for anything else.
 /// `None` when the label already says it all (a file read).
 pub fn step_input(tool: &ToolCall) -> Option<(&'static str, Vec<DetailLine>)> {
+    if let Some(given) = crate::videos::input(tool) {
+        return Some(given);
+    }
     let raw = tool.input.as_deref().map(str::trim).filter(|i| !i.is_empty())?;
     let object = input_object(Some(raw));
     let plain = |text: &str| -> Vec<DetailLine> {
@@ -355,12 +405,15 @@ pub fn shown_input(tool: &ToolCall) -> Option<(&'static str, Vec<DetailLine>)> {
     if tool.kind == ToolKind::Edit { None } else { step_input(tool) }
 }
 
-/// A step's output as lines; a unified diff is coloured.
+/// A step's output as lines; a unified diff is coloured. Pictures it gave
+/// back stand beside the step, not as the names of files here.
 pub fn output_lines(output: &str) -> Vec<DetailLine> {
     let diff = diff_counts(output).is_some();
+    let picture = |line: &&str| line.starts_with(IMAGE_MARKER) && line.ends_with(']');
     output
         .trim_end()
         .lines()
+        .filter(|line| !picture(line))
         .map(|line| {
             if !diff {
                 DetailLine::Plain(line.to_owned())
@@ -564,6 +617,32 @@ mod tests {
         let task =
             call(ToolKind::Other, "Add task: write docs", Some(r#"{"subject":"write docs"}"#));
         assert_eq!(step_label(&task).plain(), "Add task: write docs");
+    }
+
+    #[test]
+    fn a_servers_tool_is_known_however_it_is_written() {
+        let name = |title: &str, input: Option<&str>| server_tool(title, input).map(|(n, _)| n);
+        for title in ["bhippi: mobile_tap", "mcp__bhippi__mobile_tap", "bhippi/mobile_tap (MCP)"] {
+            assert_eq!(name(title, None).as_deref(), Some("mobile_tap"), "{title}");
+        }
+        let through = r#"{"name":"game_play","arguments":{"scene":"a"}}"#;
+        let (used, given) = server_tool("bhippi: more_tools", Some(through)).unwrap();
+        assert_eq!((used.as_str(), given["scene"].as_str()), ("game_play", Some("a")));
+        let text = r#"{"name":"game_play","arguments":"{\"scene\":\"b\"}"}"#;
+        assert_eq!(server_tool("bhippi: more_tools", Some(text)).unwrap().1["scene"], "b");
+        // Only asking what it takes.
+        let asks = Some(r#"{"name":"game_play"}"#);
+        assert_eq!(name("bhippi: more_tools", asks).as_deref(), Some("more_tools"));
+        assert_eq!(name("Mystery", None), None);
+
+        let label = step_label(&call(ToolKind::Mcp, "bhippi: more_tools", Some(through)));
+        assert_eq!(label.plain(), "Game play bhippi");
+    }
+
+    #[test]
+    fn pictures_are_no_lines_of_output() {
+        let out = output_lines("What changed:\n[image: C:\\x\\1.png]\nDone");
+        assert_eq!(out.iter().map(DetailLine::text).collect::<Vec<_>>(), ["What changed:", "Done"]);
     }
 
     #[test]

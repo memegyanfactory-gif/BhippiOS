@@ -15,6 +15,7 @@ use bhippi_video::{NoWorld, Rate, Store, Video, Who, names};
 use gpui::{App, Context, Entity, Task, prelude::*};
 
 use super::{Cut, CutEvent, Cuts, Hands, footage, key, now};
+use crate::agents;
 
 /// So often, and after so long, something is tried again while the file is
 /// being written or somebody else reads it.
@@ -133,6 +134,7 @@ impl Cut {
         let all = &mut cx.default_global::<Cuts>().0;
         all.remove(&key(&was));
         all.insert(key(to), own);
+        agents::moved(&was, to, cx);
         cx.emit(CutEvent::Said);
         cx.notify();
     }

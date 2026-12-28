@@ -16,7 +16,7 @@ pub const SIDES: [u32; 2] = [16, 8192];
 /// The longer side of a GIF, and how many pictures a second it has at most.
 pub const GIF: (u32, u32) = (640, 15);
 /// Finished pieces may take so many bytes, unless an order says otherwise.
-pub const ROOM: u64 = 4_000_000_000;
+pub const ROOM: u64 = 2_000_000_000;
 
 /// Files of one video, made in one go.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,6 +162,46 @@ impl File {
             return no("bad_name", "The file needs a name.".into(), "Such as trailer.mp4.");
         }
         Ok(())
+    }
+}
+
+/// How the files of an export shall be, whatever their size.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wish {
+    pub quality: Quality,
+    pub format: Format,
+    /// None: as many pictures a second as the video has.
+    pub rate: Option<[u32; 2]>,
+    pub subtitles: Subtitles,
+    /// In LUFS. None: as the video says.
+    pub loudness: Option<f64>,
+    /// Only from this picture up to that one.
+    #[serde(skip)]
+    pub part: Option<[i64; 2]>,
+}
+
+impl Default for Wish {
+    fn default() -> Self {
+        Self {
+            quality: Quality::Good,
+            format: Format::H264,
+            rate: None,
+            subtitles: Subtitles::Picture,
+            loudness: None,
+            part: None,
+        }
+    }
+}
+
+impl Wish {
+    /// One file, in this size.
+    pub fn file(&self, video: &Video, size: [u32; 2], to: PathBuf) -> File {
+        let mut file = File::new(to, size, self.format);
+        (file.quality, file.rate) = (self.quality, self.rate);
+        (file.subtitles, file.part) = (self.subtitles, self.part);
+        file.loudness = self.loudness.or(video.loudness);
+        file
     }
 }
 

@@ -165,6 +165,12 @@ impl Lang {
         }
     }
 
+    /// Text for people: the rows of a long paragraph stand below each other.
+    /// In code they stand a step further right than the line begins.
+    pub const fn is_prose(self) -> bool {
+        matches!(self, Lang::Markdown | Lang::PlainText)
+    }
+
     /// Whether Enter after a trailing `:` indents the next line.
     pub const fn indents_after_colon(self) -> bool {
         matches!(self, Lang::Python | Lang::Yaml)

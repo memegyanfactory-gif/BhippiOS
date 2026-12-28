@@ -12,6 +12,7 @@
 
 mod files;
 pub mod footage;
+mod guests;
 mod lost;
 
 use std::collections::{HashMap, HashSet};
@@ -19,22 +20,26 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bhippi_film::live::Does;
 use bhippi_film::work::{Job, State};
 use bhippi_video::doc::{Facts, Origin};
 use bhippi_video::file::LookInto;
 use bhippi_video::json::{Wrong, quote};
 use bhippi_video::names::plain;
-use bhippi_video::store::{Look, Seen, Unread};
+use bhippi_video::store::{Draft, Look, Seen, Unread};
 use bhippi_video::{
     Clip, CommandError, Done, History, Id, Moved, StepId, Store, Video, Who, World,
 };
 use gpui::{
-    App, Context, Entity, EventEmitter, Global, SharedString, Task, WeakEntity, prelude::*,
+    App, Context, Entity, EventEmitter, Global, SharedString, Subscription, Task, WeakEntity,
+    prelude::*,
 };
 
 use crate::copies;
 use crate::line::hold::name;
 use footage::{Footage, Stamp};
+pub use guests::Act;
+use guests::Guests;
 use lost::Lost;
 
 /// After so long without another change it is written.
@@ -53,6 +58,12 @@ pub enum CutEvent {
     /// It looks different now: who did it, and to which clips. `gone`: those
     /// that were deleted, not only taken back or put somewhere else.
     Changed { who: Arc<str>, clips: Vec<Id>, gone: Vec<Arc<Clip>> },
+    /// An agent did this. Comes right before the video looks different.
+    Act(Arc<Act>),
+    /// Somebody else works on something now.
+    Works,
+    /// An agent does something that changes nothing.
+    Does(Who, Does),
     /// There is more to see of this source, or its copy is further.
     Footage(Id),
     /// It was saved, or could not be; the text of its file has a mistake.
@@ -135,8 +146,10 @@ pub struct Cut {
     unsaved: Option<SharedString>,
     /// Its file was taken away.
     gone: bool,
+    guests: Guests,
     _watch: Task<()>,
     _looks: Task<()>,
+    _quits: Subscription,
 }
 
 /// Every video that is open somewhere.
@@ -168,7 +181,7 @@ pub(crate) fn made_of<'a>(video: &'a Video, id: &'a str) -> [Vec<&'a Id>; 2] {
 }
 
 /// One name for one file, however it was written.
-fn key(path: &Path) -> String {
+pub(crate) fn key(path: &Path) -> String {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
     let text = path.to_string_lossy();
     if cfg!(windows) { text.to_lowercase().replace('/', "\\") } else { text.into_owned() }
@@ -194,7 +207,7 @@ impl World for Around<'_> {
     }
 
     fn file(&self, path: &str) -> Result<(String, Facts), String> {
-        let there = footage::there(&self.cut.base, path);
+        let there = self.cut.file_named(path);
         match self.cut.files.get(&key(&there)) {
             Some(facts) => Ok((footage::written(&self.cut.base, &there), *facts)),
             None if there.is_file() => Err(format!("{path} was not looked at yet")),
@@ -203,7 +216,7 @@ impl World for Around<'_> {
     }
 
     fn text(&self, path: &str) -> Result<String, String> {
-        let there = footage::there(&self.cut.base, path);
+        let there = self.cut.file_named(path);
         std::fs::read_to_string(there).map_err(|e| format!("{path} cannot be read: {}", plain(&e)))
     }
 }
@@ -293,15 +306,13 @@ impl Cut {
                 }
             }
         });
-        // The last changes are written before it is let go.
-        cx.on_release(|this, _| {
-            if let Stand::Open(store) = &mut this.stand
-                && !store.is_saved()
-            {
-                let _ = store.save(now());
-            }
-        })
-        .detach();
+        // The last changes are written before it is let go, and before the
+        // app ends.
+        cx.on_release(|this, _| this.save_the_rest()).detach();
+        let quits = cx.on_app_quit(|this, _| {
+            this.save_the_rest();
+            async {}
+        });
         Self {
             base: path.parent().unwrap_or(path).to_path_buf(),
             path: path.into(),
@@ -312,8 +323,19 @@ impl Cut {
             saves: None,
             unsaved: None,
             gone: false,
+            guests: Guests::default(),
             _watch: watch,
             _looks: looks,
+            _quits: quits,
+        }
+    }
+
+    /// Writes at once what is not on the disk yet. For those who go now.
+    pub fn save_the_rest(&mut self) {
+        if let Stand::Open(store) = &mut self.stand
+            && !store.is_saved()
+        {
+            let _ = store.save(now());
         }
     }
 
@@ -399,6 +421,21 @@ impl Cut {
         self.store()?.unread()
     }
 
+    /// What was typed into its text and still has a mistake.
+    pub fn draft(&self) -> Option<&Draft> {
+        self.store()?.draft()
+    }
+
+    /// This is typed now and has a mistake: it is kept until it is right.
+    pub fn keep_draft(&mut self, draft: Option<Draft>, cx: &mut Context<Self>) {
+        if let Some(store) = self.store_mut() {
+            store.keep_draft(draft);
+            if !store.is_saved() {
+                self.save_soon(cx);
+            }
+        }
+    }
+
     /// Its file is written once more, whatever is in it now.
     pub fn write_again(&mut self, cx: &mut Context<Self>) {
         if let Some(store) = self.store_mut() {
@@ -467,7 +504,8 @@ impl Cut {
         self.stand = Stand::Open(store);
         let done = done?;
         if !Arc::ptr_eq(&was, self.video()) {
-            let clips = done.said.iter().flat_map(|s| s.clips.iter().cloned()).collect();
+            let clips: Vec<Id> = done.said.iter().flat_map(|s| s.clips.iter().cloned()).collect();
+            self.shown_to(who, &done.label, done.said.clone(), &clips, &was, cx);
             self.changed(who, clips, deleted(&done, &was), cx);
         }
         Ok(done)
@@ -548,9 +586,11 @@ impl Cut {
             return Err(self.not_open());
         }
         let Some(store) = self.store_mut() else { return Ok(None) };
+        let was = store.video().clone();
         let moved = go(store.history_mut())?;
         if let Some(moved) = &moved {
             let clips = moved.clips.clone();
+            self.shown_to(who, &moved.label, Vec::new(), &clips, &was, cx);
             self.changed(who, clips, Vec::new(), cx);
         }
         Ok(moved)
@@ -567,6 +607,9 @@ impl Cut {
     }
 
     fn changed(&mut self, who: &Who, clips: Vec<Id>, gone: Vec<Arc<Clip>>, cx: &mut Context<Self>) {
+        if *who == Who::you() {
+            self.touch(&clips);
+        }
         self.tend(cx);
         self.save_soon(cx);
         cx.emit(CutEvent::Changed { who: who.key.clone(), clips, gone });

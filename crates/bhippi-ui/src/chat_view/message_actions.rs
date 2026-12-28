@@ -1181,6 +1181,10 @@ impl ChatView {
                     card = card.child(dialog::body("No files changed since this message.", theme));
                 }
                 Some(CodePreview::Ready(changes)) => {
+                    // The steps of a video lie beside it and go with it.
+                    let steps = |c: &&CodeChange| !c.path.ends_with(".history.jsonl");
+                    let shown: Vec<CodeChange> = changes.iter().filter(steps).cloned().collect();
+                    let changes = if shown.is_empty() { changes } else { &shown };
                     card = card
                         .child(dialog::body(
                             format!(

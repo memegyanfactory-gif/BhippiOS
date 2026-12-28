@@ -13,6 +13,7 @@ use bhippi_ui::kit::{Ellipsis as _, icon_button_sm, outline_button, tooltip};
 use bhippi_ui::motion::ease_out_cubic;
 use bhippi_ui::status::motion;
 use bhippi_ui::theme::{ICON, SPACE_MD, TEXT_HEADING, Theme, active_theme, with_alpha};
+use bhippi_ui::videos::Beside;
 use bhippi_video::Rate;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FontWeight, IntoElement, KeyDownEvent,
@@ -20,7 +21,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::cut::Cut;
+use crate::cut::{Cut, CutEvent};
 use crate::desk::{Desk, DeskEvent};
 use crate::film_view::{FilmEvent, FilmView};
 use crate::jobs::{self, Jobs, JobsEvent};
@@ -60,6 +61,11 @@ pub struct Studio {
     jobs: Entity<Jobs>,
     /// How the timeline of a desk is laid out.
     kept: (Option<f32>, Option<bool>),
+    /// How round the pane is, its header with it: at the top left, the top
+    /// right, the bottom right and the bottom left.
+    corners: [f32; 4],
+    /// The video that was open the last time is being looked for.
+    looks: Option<Subscription>,
     /// Since when something else is shown, while that still comes,
     since: Option<Instant>,
     /// and also after that.
@@ -89,6 +95,8 @@ impl Studio {
             makes: None,
             jobs,
             kept: (None, None),
+            corners: [0.; 4],
+            looks: None,
             since: None,
             came: Instant::now(),
             _watch: watch,
@@ -109,6 +117,15 @@ impl Studio {
         self.desk.as_ref().filter(|_| shown).map(|(desk, _)| desk)
     }
 
+    /// What a chat beside it is told about the video that is open.
+    pub fn beside(&self, cx: &App) -> Beside {
+        let desk = self.desk().map(|desk| desk.read(cx));
+        Beside {
+            name: desk.map(|desk| desk.name(cx).to_string()),
+            at: desk.and_then(|desk| desk.clock(cx)),
+        }
+    }
+
     /// The film that is looked at.
     pub fn film(&self) -> Option<&Entity<FilmView>> {
         self.film.as_ref().map(|(film, _)| film)
@@ -117,6 +134,11 @@ impl Studio {
     /// The file of the video that is open.
     pub fn shown(&self, cx: &App) -> Option<PathBuf> {
         self.desk().map(|desk| desk.read(cx).cut().read(cx).path().to_path_buf())
+    }
+
+    /// The user holds something in the video: a clip, the pen.
+    pub fn is_in_hand(&self, cx: &App) -> bool {
+        self.desk().is_some_and(|desk| desk.read(cx).is_in_hand(cx))
     }
 
     /// Something in it has the whole screen.
@@ -149,9 +171,48 @@ impl Studio {
         }
     }
 
-    /// The files of the project may be others by now.
+    /// How round the pane is, its header with it: at the top left, the top
+    /// right, the bottom right and the bottom left.
+    pub fn set_corners(&mut self, corners: [f32; 4], cx: &mut Context<Self>) {
+        if self.corners != corners {
+            self.corners = corners;
+            if let Some((desk, _)) = &self.desk {
+                desk.update(cx, |desk, cx| desk.set_corners(corners, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    /// The files of the project may be others by now. While something else is
+    /// shown that can wait: the wall looks when it comes back.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.wall.update(cx, |wall, cx| wall.refresh(cx));
+        if self.desk().is_none() && self.film().is_none() {
+            self.wall.update(cx, |wall, cx| wall.refresh(cx));
+        }
+    }
+
+    /// For trials: whether something is there by now.
+    pub fn there(&self, what: &str, cx: &App) -> Option<bool> {
+        if what == "wall" {
+            let shown = self.desk().is_none() && self.film().is_none();
+            return Some(shown && self.wall.read(cx).is_whole());
+        }
+        // Files are being made, and all of them are ready.
+        if ["makes", "made"].contains(&what) {
+            return Some(crate::exports::is_busy() == (what == "makes"));
+        }
+        let desk = self.desk().and_then(|desk| desk.read(cx).there(what, cx));
+        let film = self.film().and_then(|film| film.read(cx).there(what));
+        desk.or(film).or(Some(false))
+    }
+
+    /// For trials: what it shows and does.
+    pub fn state(&self, cx: &App) -> String {
+        match (self.film(), self.desk()) {
+            (Some(film), _) => film.read(cx).state(),
+            (_, Some(desk)) => desk.read(cx).state(cx),
+            _ => self.wall.read(cx).state(),
+        }
     }
 
     /// The pane is closed.
@@ -171,21 +232,48 @@ impl Studio {
     }
 
     pub fn open_cut(&mut self, cut: Entity<Cut>, cx: &mut Context<Self>) {
+        self.lay_out(cut, cx);
+        self.comes(cx);
+    }
+
+    /// Shows a video nobody has clicked on: the one that was open the last
+    /// time, or one that somebody works on. The keyboard stays where it is.
+    /// Without its file all videos are shown.
+    pub fn bring(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let cut = Cut::open(path, self.copies.clone(), cx);
+        let opens = !cut.read(cx).is_open() && cut.read(cx).shut().is_none();
+        self.looks = opens.then(|| {
+            cx.subscribe(&cut, |this, cut, e: &CutEvent, cx| {
+                if matches!(e, CutEvent::Open) {
+                    this.looks = None;
+                    if cut.read(cx).shut().is_some() {
+                        this.leave_desk(cx);
+                        this.shows(cx);
+                    }
+                }
+            })
+        });
+        self.lay_out(cut, cx);
+        self.shows(cx);
+    }
+
+    fn lay_out(&mut self, cut: Entity<Cut>, cx: &mut Context<Self>) {
         self.film = None;
         let same = |(desk, _): &&(Entity<Desk>, _)| *desk.read(cx).cut() == cut;
         if self.desk.as_ref().filter(same).is_none() {
             self.leave_desk(cx);
             let desk = cx.new(|cx| Desk::new(cut, cx));
             let corner = self.jobs.clone().into();
-            desk.update(cx, |desk, _| {
+            let corners = self.corners;
+            desk.update(cx, |desk, cx| {
                 desk.keep(self.kept);
                 desk.set_corner(corner);
+                desk.set_corners(corners, cx);
             });
             let watch = cx.subscribe(&desk, |this, _, e: &DeskEvent, cx| this.desk_says(e, cx));
             self.desk = Some((desk, watch));
         }
         self.away = false;
-        self.comes(cx);
     }
 
     fn leave_desk(&mut self, cx: &mut Context<Self>) {
@@ -236,11 +324,16 @@ impl Studio {
     }
 
     fn comes(&mut self, cx: &mut Context<Self>) {
+        self.looks = None;
+        self.shows(cx);
+        self.take_keys(cx);
+    }
+
+    fn shows(&mut self, cx: &mut Context<Self>) {
         self.came = Instant::now();
         self.since = Some(self.came);
         let film = self.film.is_some();
         self.jobs.update(cx, |jobs, cx| jobs.step_aside(film, cx));
-        self.take_keys(cx);
         cx.emit(StudioEvent::Shown);
         cx.notify();
     }
@@ -295,13 +388,23 @@ impl Studio {
             WallEvent::Cut(path) => self.make_of(path, cx),
             WallEvent::New(size) => self.make(*size, cx),
             WallEvent::Ask => cx.emit(StudioEvent::Make),
-            WallEvent::Moved { from, to } => {
-                let own = |(d, _): &&(Entity<Desk>, _)| d.read(cx).cut().read(cx).path() == from;
-                if to.is_none() && self.desk.as_ref().filter(own).is_some() {
-                    self.leave_desk(cx);
-                }
+            WallEvent::Moved { from, to } => self.moved(from, to.as_deref(), cx),
+        }
+    }
+
+    /// A video got another name, or was deleted: here, or somewhere else.
+    pub fn moved(&mut self, from: &Path, to: Option<&Path>, cx: &mut Context<Self>) {
+        let own = |(d, _): &&(Entity<Desk>, _)| d.read(cx).cut().read(cx).path() == from;
+        if to.is_none() && self.desk.as_ref().filter(own).is_some() {
+            let seen = self.desk().is_some();
+            self.leave_desk(cx);
+            if seen {
+                self.shows(cx);
             }
         }
+        // The path of a new name counts from now on.
+        cx.emit(StudioEvent::Shown);
+        self.refresh(cx);
     }
 
     fn jobs_say(&mut self, e: &JobsEvent, cx: &mut Context<Self>) {
@@ -403,10 +506,13 @@ impl Render for Studio {
             (_, Some(desk)) => desk.clone().into_any_element(),
             _ => self.wall.clone().into_any_element(),
         };
+        let [.., right, left] = self.corners.map(px);
         div()
             .id("video-studio")
             .size_full()
             .bg(theme.bg)
+            .rounded_br(right)
+            .rounded_bl(left)
             .capture_any_mouse_down(not_the_second(self.came))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(
@@ -422,7 +528,8 @@ impl Render for Studio {
             // It comes out of the ground. What is kept of its painting is not
             // painted again while it does.
             .when(there < 1.0, |d| {
-                d.child(div().absolute().inset_0().bg(with_alpha(theme.bg, 1.0 - there)))
+                let veil = div().rounded_br(right).rounded_bl(left);
+                d.child(veil.absolute().inset_0().bg(with_alpha(theme.bg, 1.0 - there)))
             })
             .children(jobs)
     }

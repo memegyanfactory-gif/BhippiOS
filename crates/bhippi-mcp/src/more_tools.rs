@@ -27,11 +27,16 @@ pub fn definition() -> Value {
     )
 }
 
+/// The tools with which videos are made, on a timeline.
+pub const VIDEOS: &str = "timeline";
+
 /// The group a tool belongs to, for the groups that are listed only once
 /// a chat has used them.
 pub fn group(tool: &str) -> Option<&'static str> {
     if tool == "video_frames" {
         Some("video")
+    } else if tool.starts_with("video_") {
+        Some(VIDEOS)
     } else if tool.starts_with("computer_") {
         Some("computer")
     } else if tool.starts_with("mobile_") {
@@ -46,7 +51,7 @@ pub fn group(tool: &str) -> Option<&'static str> {
 }
 
 /// The groups that are remembered over a restart.
-const GROUPS: [&str; 6] = ["computer", "mobile", "apps", "pictures", "film", "sound"];
+const GROUPS: [&str; 7] = ["computer", "mobile", "apps", "pictures", "film", "sound", VIDEOS];
 
 /// The settings key a chat's used groups are saved under.
 pub fn setting_key(chat: &str) -> String {

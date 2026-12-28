@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 bhippi-geom.workspace = true
+# Whether this run is a silent one.
+bhippi-protocol.workspace = true
 # The document: what is seen and heard at a moment.
 bhippi-video.workspace = true
 serde.workspace = true

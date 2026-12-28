@@ -332,6 +332,7 @@ impl Library {
         self.settles = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESTS).await;
             let _ = this.update(cx, |this, cx| {
+                this.settles = None;
                 if !this.plays && this.shelf.is_some() {
                     this.take_base(cx);
                 }
@@ -375,8 +376,10 @@ impl Library {
                 self.tiles.update(cx, |t, cx| t.count_comps(cx));
                 cx.notify();
             }
+            // While films are copied this comes again and again.
+            CutEvent::Footage(_) if self.settles.is_some() => {}
             CutEvent::Footage(_) => self.settle(cx),
-            CutEvent::Said => {}
+            CutEvent::Said | CutEvent::Act(_) | CutEvent::Does(..) | CutEvent::Works => {}
         }
     }
 

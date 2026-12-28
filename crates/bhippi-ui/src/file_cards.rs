@@ -176,7 +176,7 @@ fn merge(cards: &mut Vec<FileCard>, card: FileCard) {
 /// changed nothing yet.
 pub fn tool_files(tool: &ToolCall, reported: &[(String, FileChange)]) -> Vec<FileCard> {
     if tool.state != ToolState::Ok || (tool.kind != ToolKind::Edit && reported.is_empty()) {
-        return Vec::new();
+        return crate::videos::cards(tool);
     }
     let mut cards = edit_cards(tool, reported);
     // Files the agent reported that the input did not name (ACP).

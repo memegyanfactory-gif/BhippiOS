@@ -7,8 +7,8 @@ use bhippi_ui::kit::tooltip;
 use bhippi_ui::status::motion;
 use bhippi_ui::theme::{RADIUS_SURFACE, RADIUS_XL, SPACE_2XS, SPACE_XS, Theme, with_alpha};
 use gpui::{
-    AnyElement, AnyView, App, BoxShadow, Context, Div, IntoElement, StyleRefinement, Window, div,
-    point, prelude::*, px, rgba,
+    AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, IntoElement, Pixels, Point,
+    StyleRefinement, Window, canvas, div, point, prelude::*, px, rgba,
 };
 
 use super::Desk;
@@ -70,6 +70,14 @@ impl Sides {
             [library, settings]
         }
     }
+}
+
+/// The middle of a button, when the rail is there, in so many columns.
+pub(super) fn shelf_in(rail: Bounds<Pixels>, cols: usize, shelf: Shelf) -> Option<Point<Pixels>> {
+    let i = Shelf::ALL.iter().position(|s| *s == shelf)?;
+    let some = rail.size.width > px(0.) && cols > 0;
+    let at = |n: usize| px(SPACE_XS + 1. + n as f32 * STEP + BUTTON / 2.);
+    some.then(|| rail.origin + point(at(i % cols), at(i / cols)))
 }
 
 /// Where everything lies beside each other: from the left, and how wide.
@@ -241,6 +249,7 @@ impl Desk {
             })
             .collect();
         let high = rows.len() as f32 * STEP - SPACE_2XS + SPACE_XS * 2. + 2.;
+        let place = self.mates.rail.clone();
         div()
             .absolute()
             .occlude()
@@ -261,6 +270,9 @@ impl Desk {
                 spread_radius: px(0.),
             }])
             .children(rows)
+            .child(
+                canvas(move |b, _, _| place.set((b, cols)), |_, (), _, _| {}).absolute().inset_0(),
+            )
             .when(seen < 1., |d| d.opacity(seen))
             .when(draws, |d| d.child(div().absolute().inset_0().occlude()))
             .into_any_element()

@@ -21,7 +21,7 @@ use super::rows::{BESIDE, Row, What as In, picture};
 use super::*;
 use crate::line::shades::{Shades, part};
 use crate::parts::{bar, lifted};
-use crate::room::in_room;
+use bhippi_ui::room::in_room;
 
 /// The list has so much room at its sides: at the right there is the bar that
 /// shows how far down it is.

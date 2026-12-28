@@ -15,7 +15,7 @@ mod feed;
 mod makers;
 mod remote;
 mod run;
-mod save;
+pub(crate) mod save;
 mod serve;
 mod speaker;
 mod video;

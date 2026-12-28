@@ -22,6 +22,7 @@
 pub mod activity;
 pub mod avatars;
 pub mod chat_view;
+pub mod code_text;
 pub mod composer;
 pub mod dialog;
 pub mod dictation;
@@ -49,6 +50,7 @@ pub mod outside;
 pub mod pet_marks;
 pub mod pixels;
 pub mod render_stats;
+pub mod room;
 pub mod save_as;
 pub mod scrollbar;
 pub mod slash;
@@ -60,6 +62,7 @@ pub mod syntax;
 pub mod text_input;
 pub mod theme;
 pub mod transcript;
+pub mod videos;
 
 pub use chat_view::{
     ActionsDemo, ChatDemo, ChatRequest, ChatView, ChatViewEvent, CodeChange, CodeEffect, QpShot,

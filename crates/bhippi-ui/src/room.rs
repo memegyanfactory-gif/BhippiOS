@@ -6,7 +6,7 @@ use gpui::{
 
 /// Built when it is known how much room there is, so that it is right in the
 /// first frame already.
-pub(crate) fn in_room<E: IntoElement>(
+pub fn in_room<E: IntoElement>(
     build: impl FnOnce(Size<Pixels>, &mut Window, &mut App) -> E + 'static,
 ) -> Canvas<AnyElement> {
     canvas(

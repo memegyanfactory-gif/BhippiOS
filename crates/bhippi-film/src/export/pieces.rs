@@ -19,6 +19,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::names::put;
+use crate::copy::AGE;
 
 const FOLDER: &str = "pieces";
 const ENDING: &str = "piece";
@@ -159,7 +160,14 @@ impl Pieces {
         let _ = fs::remove_file(self.path(key));
     }
 
-    /// Lets the oldest go until all of them take no more than so many bytes.
+    /// The bytes all of them take.
+    pub fn size(&self) -> u64 {
+        let all = fs::read_dir(&self.folder).into_iter().flatten().flatten();
+        all.filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
+    }
+
+    /// Lets go what nobody needed for two weeks, and the oldest until all of
+    /// them take no more than so many bytes.
     pub fn clean(&self, room: u64) {
         let used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         let used: HashSet<PathBuf> = used.iter().map(|k| self.path(*k)).collect();
@@ -178,7 +186,8 @@ impl Pieces {
             let old = changed.elapsed().is_ok_and(|t| t > LEFT);
             sum += bytes;
             let goes = if ends(ENDING) {
-                sum > room && !used.contains(&path)
+                let unused = changed.elapsed().is_ok_and(|t| t > AGE);
+                (sum > room || unused) && !used.contains(&path)
             } else {
                 ends("part") && old
             };
@@ -282,6 +291,12 @@ mod tests {
         let there: Vec<bool> = keys.iter().map(|k| now.path(*k).exists()).collect();
         assert_eq!(there, [true, true, false, false, true, true]);
         assert!(half.exists(), "somebody may be writing it");
+        // Weeks later nobody goes on with that export.
+        let file = File::options().append(true).open(before.path(keys[4])).unwrap();
+        file.set_modified(SystemTime::now() - AGE * 2).unwrap();
+        now.clean(35_000);
+        assert!(!now.path(keys[4]).exists() && now.path(keys[5]).exists());
+        assert!(now.size() > 30_000 && now.size() < 35_000);
         fs::remove_dir_all(all).unwrap();
     }
 }

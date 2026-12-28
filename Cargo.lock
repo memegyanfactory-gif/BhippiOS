@@ -769,6 +769,8 @@ dependencies = [
  "bhippi-terminal",
  "bhippi-ui",
  "bhippi-updater",
+ "bhippi-video",
+ "bhippi-video-tools",
  "bhippi-video-ui",
  "bhippi-voice",
  "chrono",
@@ -945,6 +947,7 @@ version = "0.1.44"
 dependencies = [
  "bhippi-geom",
  "bhippi-governor",
+ "bhippi-protocol",
  "bhippi-video",
  "cpal",
  "fontdb 0.23.0",
@@ -1205,6 +1208,7 @@ dependencies = [
  "bhippi-engine",
  "bhippi-game",
  "bhippi-governor",
+ "bhippi-protocol",
  "serde_json",
 ]
 
@@ -1310,6 +1314,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-video-tools"
+version = "0.1.44"
+dependencies = [
+ "base64 0.22.1",
+ "bhippi-draw",
+ "bhippi-film",
+ "bhippi-geom",
+ "bhippi-mcp",
+ "bhippi-media",
+ "bhippi-video",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bhippi-video-ui"
 version = "0.1.44"
 dependencies = [
@@ -1318,6 +1338,7 @@ dependencies = [
  "bhippi-film",
  "bhippi-frames",
  "bhippi-hands",
+ "bhippi-protocol",
  "bhippi-ui",
  "bhippi-video",
  "chrono",
@@ -1334,6 +1355,7 @@ name = "bhippi-voice"
 version = "0.1.44"
 dependencies = [
  "async-channel 2.5.0",
+ "bhippi-protocol",
  "bhippi-store",
  "cpal",
  "rustls",

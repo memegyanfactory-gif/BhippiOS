@@ -16,9 +16,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    ScrollDelta, ScrollWheelEvent, TouchPhase, Window, point, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, ScrollDelta, ScrollWheelEvent, TouchPhase, Window, point, px,
 };
 
 /// What the hands cannot know by themselves.
@@ -37,6 +37,25 @@ pub fn window_hwnd(window: &Window) -> isize {
         Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
         _ => 0,
     }
+}
+
+/// Lays a window behind all others. It goes on drawing there, and pictures of
+/// it are taken as before: whoever works on this PC meanwhile is not disturbed.
+pub fn behind(window: AnyWindowHandle, cx: &mut App) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.update(cx, |_, window, _| window_hwnd(window)) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        };
+        // SAFETY: the window is this process's own, on this thread.
+        let _ = unsafe {
+            let how = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+            SetWindowPos(HWND(hwnd as _), Some(HWND_BOTTOM), 0, 0, 0, 0, how)
+        };
+    }
+    #[cfg(not(windows))]
+    let _ = (window, cx);
 }
 
 #[derive(Clone, Debug, PartialEq)]

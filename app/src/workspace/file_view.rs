@@ -17,10 +17,12 @@ use std::rc::Rc;
 use bhippi_editor::disk::{OnDisk, stamp};
 use bhippi_editor::textfile::{self, Encoding, LineEnding};
 use bhippi_editor::{CodeEditor, EditorEvent, Lang, MoreMenu, Snippet};
+use bhippi_ui::code_text::{self, Letters};
 use bhippi_ui::file_cards::{FileAction, FileCard, FileKind, display_path, path_key, resolve_path};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Ellipsis as _, Segment};
 use bhippi_ui::markdown::{self, Block, MarkdownStyle};
+use bhippi_ui::room::in_room;
 use bhippi_ui::steps::DetailLine;
 use bhippi_ui::syntax::{Language, LineState, Token, highlight_line};
 use bhippi_ui::theme::{
@@ -28,9 +30,9 @@ use bhippi_ui::theme::{
     active_theme, mono_family, mono_font,
 };
 use gpui::{
-    AnyElement, AppContext as _, Context, DragMoveEvent, Entity, FontWeight,
-    ListHorizontalSizingBehavior, MouseButton, SharedString, Subscription, UniformListScrollHandle,
-    Window, actions, div, font, prelude::*, px, relative, uniform_list,
+    AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, FontWeight, MouseButton,
+    SharedString, StyledText, Subscription, UniformListScrollHandle, WeakEntity, Window, actions,
+    div, font, point, prelude::*, px, relative, uniform_list,
 };
 
 use super::Workspace;
@@ -55,6 +57,13 @@ const BAR_H: f32 = 44.;
 const FOOTER_H: f32 = 40.;
 /// One diff row.
 const ROW_H: f32 = 20.;
+/// Its letters, what stands before a line's text (the bar, each number, the
+/// sign), and the room kept free after it.
+const DIFF_TEXT: f32 = 12.;
+const BAR_W: f32 = 3.;
+const NUM_W: f32 = 38.;
+const SIGN_W: f32 = 16.;
+const TEXT_PAD_R: f32 = 16.;
 /// Unchanged lines kept beside a change; longer runs fold.
 const CONTEXT: usize = 3;
 const MIN_FOLD: usize = 8;
@@ -186,13 +195,44 @@ struct DiffCache {
     key: (u64, bool, usize),
     rows: Vec<Row>,
     lines: Rc<Vec<ShownLine>>,
-    /// The row with the widest line: it sets the sideways scroll width.
-    widest_row: usize,
+    /// The rows on screen, for the width they were asked for last.
+    drawn: RefCell<(f32, Rc<Vec<Drawn>>)>,
     /// Whether the lines carry line numbers (a git diff) or not (the turn's).
     numbered: bool,
 }
 
+/// One row on screen: a fold, or as much of a line as fits. The rest of it
+/// goes on below, so nothing scrolls sideways.
+struct Drawn {
+    /// Which of the diff's rows.
+    row: usize,
+    part: code_text::Row,
+}
+
 impl DiffCache {
+    /// The rows on screen when the text has so much room. The second value:
+    /// where a row of the ones before stands now.
+    fn drawn(&self, room: f32, letters: &Letters) -> (Rc<Vec<Drawn>>, Option<Rc<Vec<Drawn>>>) {
+        let mut kept = self.drawn.borrow_mut();
+        if kept.0 == room {
+            return (kept.1.clone(), None);
+        }
+        let mut drawn = Vec::with_capacity(self.rows.len());
+        for (row, what) in self.rows.iter().enumerate() {
+            match what {
+                Row::Line(ix) => {
+                    let parts = letters.rows(&self.lines[*ix].text, room).into_iter();
+                    drawn.extend(parts.map(|part| Drawn { row, part }));
+                }
+                Row::Fold { .. } => {
+                    drawn.push(Drawn { row, part: code_text::Row { bytes: 0..0, hang: 0. } });
+                }
+            }
+        }
+        let before = std::mem::replace(&mut *kept, (room, Rc::new(drawn)));
+        (kept.1.clone(), Some(before.1))
+    }
+
     fn build(view: &FileView, diff: &FileDiff, old: Option<&DiffCache>) -> Self {
         let key = (view.diff_rev, view.whole, view.unfolded.len());
         // Colours only depend on the diff, not on the folds.
@@ -227,16 +267,8 @@ impl DiffCache {
         } else {
             fold_rows(&diff.lines, CONTEXT, MIN_FOLD, &view.unfolded)
         };
-        let widest_row = rows
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, row)| match row {
-                Row::Line(ix) => lines[*ix].text.len(),
-                Row::Fold { .. } => 0,
-            })
-            .map_or(0, |(i, _)| i);
         let numbered = diff.lines.iter().any(|l| l.old.is_some() || l.new.is_some());
-        Self { key, rows, lines, widest_row, numbered }
+        Self { key, rows, lines, drawn: Default::default(), numbered }
     }
 }
 
@@ -405,13 +437,26 @@ impl Workspace {
     /// Opens a chat's file card in the side view: its path is resolved in
     /// the chat's working folder (the Orchestrator's folder for its chat).
     pub fn open_chat_file(&mut self, chat_id: &str, card: FileCard, cx: &mut Context<Self>) {
-        let dir = self.chat_folder(chat_id).or_else(|| Some(self.orchestrator_dir.clone()));
+        let mut dir = self.chat_folder(chat_id).or_else(|| Some(self.orchestrator_dir.clone()));
+        // Videos lie where the chat that leads works: the ones who were sent
+        // out by it work on the same.
+        if bhippi_video::is_video_file(Path::new(&card.path)) {
+            let lead = self.chat_folder(&self.leads(chat_id));
+            dir = lead.filter(|dir| dir.join(&card.path).is_file()).or(dir);
+        }
         self.open_file_view(card, dir, cx);
     }
 
     /// Shows `card`'s file in the side view (the view it already has, when
     /// it is open).
     pub fn open_file_view(&mut self, card: FileCard, dir: Option<PathBuf>, cx: &mut Context<Self>) {
+        // A video that is made here is shown with its timeline; a change that
+        // waits for a yes, as the text it is.
+        let file = bhippi_ui::file_cards::resolve_path(&card.path, dir.as_deref());
+        if !card.proposed && bhippi_video::is_video_file(&file) {
+            self.go_to_video(super::video_pane::Go::Open(file), cx);
+            return;
+        }
         self.ensure_file_view_width();
         let fresh = FileView::new(card.clone(), dir);
         let key = fresh.key();
@@ -1105,7 +1150,7 @@ impl Workspace {
             .pl(px(PANEL_HEADER_PAD))
             .pr(px(SPACE_SM))
             .child(
-                icon(bhippi_ui::chat_view::file_icon(view.card.kind()))
+                icon(bhippi_ui::chat_view::path_icon(&view.card.path))
                     .flex_none()
                     .size(px(ICON_SM))
                     .text_color(theme.text_muted),
@@ -1423,21 +1468,34 @@ impl Workspace {
         } else {
             "Changes made in this turn"
         };
-        let rows = cache.clone();
-        let list = uniform_list(
-            "file-view-diff",
-            cache.rows.len(),
-            cx.processor(move |_, range: Range<usize>, window, cx| {
+        let (workspace, scroll) = (cx.weak_entity(), view.diff_list.clone());
+        // How much fits on a row is known with the room, in the same frame.
+        let list = in_room(move |room, window, cx| {
+            let letters = Letters::new(&mono_font(cx), px(DIFF_TEXT), window);
+            let numbers = if cache.numbered { 2. * NUM_W } else { 0. };
+            let before = BAR_W + numbers + SIGN_W;
+            let (drawn, old) = cache.drawn(f32::from(room.width) - before - TEXT_PAD_R, &letters);
+            if let Some(old) = old {
+                // What is read stays in place while the column gets wider.
+                let list = scroll.0.borrow().base_handle.clone();
+                let at = list.offset();
+                let rows = (-f32::from(at.y) / ROW_H).max(0.);
+                if let Some(top) = old.get(rows as usize).filter(|_| rows > 0.) {
+                    let now = drawn.partition_point(|d| d.row < top.row) as f32;
+                    list.set_offset(point(px(0.), px(-(now + rows.fract()) * ROW_H)));
+                }
+            }
+            uniform_list("file-view-diff", drawn.len(), move |range: Range<usize>, window, cx| {
                 let theme = active_theme(window, cx);
-                range.map(|ix| diff_row(&rows, ix, &theme, cx)).collect::<Vec<_>>()
-            }),
-        )
-        .with_width_from_item(Some(cache.widest_row))
-        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-        .track_scroll(view.diff_list.clone())
+                let row = |ix: usize| diff_row(&cache, &drawn[ix], &theme, &workspace, cx);
+                range.map(row).collect::<Vec<_>>()
+            })
+            .track_scroll(scroll)
+            .size_full()
+        })
         .flex_1()
         .min_h_0()
-        .pt(px(6.));
+        .mt(px(6.));
         div()
             .flex()
             .flex_col()
@@ -1458,12 +1516,14 @@ impl Workspace {
     }
 }
 
-/// One row of the side view's diff: a line, or a fold that opens on click.
+/// One row of the side view's diff: a line, what did not fit on the row
+/// above, or a fold that opens on click.
 fn diff_row(
     cache: &DiffCache,
-    ix: usize,
+    drawn: &Drawn,
     theme: &Theme,
-    cx: &mut Context<Workspace>,
+    workspace: &WeakEntity<Workspace>,
+    cx: &App,
 ) -> AnyElement {
     let tint = |c: gpui::Rgba, a: f32| gpui::Rgba { a, ..c };
     let row = div()
@@ -1473,11 +1533,13 @@ fn diff_row(
         .min_w_full()
         .h(px(ROW_H))
         .font_family(mono_family(cx))
-        .text_size(px(12.))
+        .text_size(px(DIFF_TEXT))
         .whitespace_nowrap();
-    match cache.rows[ix] {
+    match cache.rows[drawn.row] {
         Row::Line(line_ix) => {
             let line = &cache.lines[line_ix];
+            let part = &drawn.part;
+            let first = part.bytes.start == 0;
             let (bg, bar, sign) = match line.kind {
                 LineKind::Added => (Some(tint(theme.diff_add, 0.11)), Some(theme.diff_add), "+"),
                 LineKind::Removed => {
@@ -1486,9 +1548,10 @@ fn diff_row(
                 LineKind::Context => (None, None, " "),
             };
             let number = |n: Option<u32>| {
+                let n = n.filter(|_| first);
                 div()
                     .flex_none()
-                    .w(px(38.))
+                    .w(px(NUM_W))
                     .pr(px(6.))
                     .text_right()
                     .text_color(theme.text_faint)
@@ -1499,29 +1562,32 @@ fn diff_row(
                 .iter()
                 .map(|(range, token)| (range.clone(), bhippi_ui::syntax::style(*token, theme)))
                 .collect();
+            let highlights = code_text::cut(&highlights, &part.bytes);
             row.when_some(bg, |d, bg| d.bg(bg))
-                .child(div().flex_none().w(px(3.)).h_full().when_some(bar, |d, c| d.bg(c)))
+                .child(div().flex_none().w(px(BAR_W)).h_full().when_some(bar, |d, c| d.bg(c)))
                 .when(cache.numbered, |d| d.child(number(line.old)).child(number(line.new)))
                 .child(
                     div()
                         .flex_none()
-                        .w(px(16.))
+                        .w(px(SIGN_W))
                         .pl(px(4.))
                         .text_color(bar.unwrap_or(theme.text_faint))
-                        .child(sign),
+                        .when(first, |d| d.child(sign)),
                 )
                 .child(
-                    div().flex_none().pr(px(16.)).text_color(theme.text).child(
-                        gpui::StyledText::new(line.text.clone()).with_highlights(highlights),
+                    div().flex_none().pl(px(part.hang)).text_color(theme.text).child(
+                        StyledText::new(line.text[part.bytes.clone()].to_string())
+                            .with_highlights(highlights),
                     ),
                 )
                 .into_any_element()
         }
         Row::Fold { start, len } => {
             let hover = theme.bg_active;
+            let workspace = workspace.clone();
             row.id(("file-view-fold", start))
                 .gap(px(8.))
-                .pl(px(if cache.numbered { 3. + 76. - 14. } else { 12. }))
+                .pl(px(if cache.numbered { BAR_W + 2. * NUM_W - 14. } else { 12. }))
                 .bg(tint(theme.bg_raised, 0.55))
                 .border_y_1()
                 .border_color(theme.border)
@@ -1532,12 +1598,14 @@ fn diff_row(
                 .hover(move |s| s.bg(hover))
                 .child(icon(Icon::UnfoldVertical).size(px(13.)).text_color(theme.text_faint))
                 .child(format!("{len} unmodified line{}", if len == 1 { "" } else { "s" }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(view) = this.file_views.active_mut() {
-                        view.unfolded.insert(start);
-                        cx.notify();
-                    }
-                }))
+                .on_click(move |_, _, cx| {
+                    let _ = workspace.update(cx, |this, cx| {
+                        if let Some(view) = this.file_views.active_mut() {
+                            view.unfolded.insert(start);
+                            cx.notify();
+                        }
+                    });
+                })
                 .into_any_element()
         }
     }

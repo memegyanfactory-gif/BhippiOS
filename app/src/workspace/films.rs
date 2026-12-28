@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 use bhippi_ui::icons::Icon;
 use bhippi_ui::kit;
 use bhippi_ui::theme::Theme;
-use bhippi_video_ui::{FilmEvent, FilmView, Wall, WallEvent, copies};
+use bhippi_video_ui::{FilmEvent, FilmView, Wall, WallEvent, copies, exports};
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Window, prelude::*};
 
 use super::files::{ShownModel, ShownView};
+use super::video_pane::Go;
 use super::{PaneTab, Workspace};
 
 /// Setting: how loud films are, and whether they are quiet: `0.8 on`.
@@ -42,13 +43,42 @@ fn question(name: &str, place: &str) -> String {
     if place.is_empty() { format!("About {name}:") } else { format!("In {name} at {place}:") }
 }
 
+/// Where copies of films are that belong to no project.
+fn loose_copies() -> PathBuf {
+    crate::diagnostics::data_dir().unwrap_or_else(std::env::temp_dir).join("cache/video")
+}
+
 impl Workspace {
-    /// Films are as loud as they were the last time.
+    /// Films are as loud as they were the last time, and exports that were
+    /// ready are still listed.
     pub(super) fn load_film_prefs(&self) {
+        exports::set_notes(&self.data_dir.join("video"));
         let text = crate::prefs::get(&self.store, LOUDNESS_KEY);
         if let Some((loud, quiet)) = text.as_deref().and_then(read_loudness) {
             bhippi_video_ui::set_loudness(loud, quiet);
         }
+    }
+
+    /// From time to time, when nobody waits for anything: previews and pieces
+    /// of exports that nobody needed for weeks go, in every project.
+    pub(super) fn start_tidying_videos(&mut self, cx: &mut Context<Self>) {
+        const FIRST: Duration = Duration::from_secs(3 * 60);
+        const AGAIN: Duration = Duration::from_secs(12 * 3_600);
+        cx.spawn(async move |this, cx| {
+            let mut wait = FIRST;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = AGAIN;
+                let folders = this.update(cx, |this, _| {
+                    let own = this.projects.iter().map(|p| copies::folder(Path::new(&p.path)));
+                    own.chain([loose_copies()]).collect::<Vec<_>>()
+                });
+                let Ok(folders) = folders else { break };
+                cx.background_spawn(async move { folders.iter().for_each(|f| copies::tidy(f)) })
+                    .await;
+            }
+        })
+        .detach();
     }
 
     /// A viewer for this film or sound. Its copies are kept with the project;
@@ -61,48 +91,30 @@ impl Workspace {
     ) -> Entity<FilmView> {
         let kept = match project {
             Some(project) => copies::folder(project),
-            None => crate::diagnostics::data_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join("cache/video"),
+            None => loose_copies(),
         };
         let film = cx.new(|cx| FilmView::new(file, kept, cx));
         cx.subscribe(&film, |this, _, event, cx| this.film_says(event, cx)).detach();
         film
     }
 
-    fn film_says(&mut self, event: &FilmEvent, cx: &mut Context<Self>) {
+    pub(super) fn film_says(&mut self, event: &FilmEvent, cx: &mut Context<Self>) {
         match event {
             // The browser's page, a window of its own, steps aside.
             FilmEvent::Full(_) => cx.notify(),
             FilmEvent::Saved(_) => self.refresh_browser(cx),
-            FilmEvent::Loud => {
-                let text = loudness_text(bhippi_video_ui::loudness());
-                if let Err(err) = crate::prefs::set(&self.store, LOUDNESS_KEY, &text) {
-                    crate::diagnostics::log(&format!("could not keep the loudness: {err}"));
-                }
+            FilmEvent::Loud => self.keep_loudness(),
+            // The film goes to the chat in front, with the moment that is
+            // meant; the user writes on from there.
+            FilmEvent::Ask { path, place, .. } => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.tell_chat(&question(&name, place), vec![path.clone()], false, cx);
             }
-            FilmEvent::Ask { path, place, .. } => self.ask_about_film(path, place, cx),
         }
     }
 
-    /// The film goes to the chat in front, with the moment that is meant;
-    /// the user writes on from there.
-    fn ask_about_film(&mut self, path: &Path, place: &str, cx: &mut Context<Self>) {
-        let Some(chat) = self.focused_view() else {
-            self.error = Some("Open a chat first: the question goes into its message box.".into());
-            cx.notify();
-            return;
-        };
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        chat.update(cx, |chat, cx| {
-            chat.add_attachments([path.to_path_buf()], cx);
-            chat.insert_text(&question(&name, place), cx);
-        });
-        // The viewer gave up the keys, so the message box in front takes them.
-        if self.tool_filled() {
-            self.set_filled(None, cx);
-        }
-        cx.notify();
+    pub(super) fn keep_loudness(&self) {
+        self.keep_pref(LOUDNESS_KEY, &loudness_text(bhippi_video_ui::loudness()));
     }
 
     /// The film in the Files panel.
@@ -116,22 +128,31 @@ impl Workspace {
     /// A film has the whole screen.
     pub fn is_film_full(&self, cx: &App) -> bool {
         let films = self.shown_film().into_iter().chain(self.side_film());
-        films.into_iter().any(|film| film.read(cx).is_full())
+        films.into_iter().any(|film| film.read(cx).is_full()) || self.is_video_full(cx)
     }
 
     /// For demo runs: whether this much of the film or the wall is there.
     pub fn smoke_film_there(&self, what: &str, cx: &App) -> Option<bool> {
+        if what == "job" {
+            return self.video.job;
+        }
+        if let Some(there) = self.smoke_video_there(what, cx) {
+            return Some(there);
+        }
         if what == "wall" {
             return Some(self.wall_shown(cx).is_some_and(|wall| wall.read(cx).is_whole()));
         }
         match self.shown_film().or(self.side_film()) {
             Some(film) => film.read(cx).there(what),
-            // One that is just being opened.
-            None => matches!(what, "picture" | "strip").then_some(false),
+            // One that is just being opened, or a panel that opens by itself.
+            None => matches!(what, "picture" | "strip" | "desk" | "line").then_some(false),
         }
     }
 
     pub fn smoke_film_state(&self, cx: &App) -> Option<String> {
+        if let Some(state) = self.smoke_video_state(cx) {
+            return Some(state);
+        }
         let film = self.shown_film().or(self.side_film()).map(|f| f.read(cx).state());
         film.or_else(|| Some(self.wall_shown(cx)?.read(cx).state()))
     }
@@ -221,6 +242,12 @@ impl Workspace {
                 // The list of files is not needed to come back.
                 this.browser.wide = true;
             }
+            // Everything that has a timeline is in the Video panel.
+            WallEvent::Edit(path) => this.go_to_video(Go::Open(path.clone()), cx),
+            WallEvent::Cut(path) => this.go_to_video(Go::Of(path.clone()), cx),
+            WallEvent::New(size) => this.go_to_video(Go::New(*size), cx),
+            WallEvent::Ask => this.ask_for_video(cx),
+            WallEvent::Moved { from, to } => this.video_moved(from, to.as_deref(), cx),
         })
         .detach();
         self.browser.wall = Some(wall);

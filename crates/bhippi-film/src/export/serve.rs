@@ -195,7 +195,7 @@ fn work(hands: &Hands, say: &Arc<dyn Fn(Say) + Send + Sync>) {
 /// Somebody works on this PC meanwhile: this comes after everything else, and
 /// in quiet only when nothing else is done at all. FFmpeg gets the same.
 #[cfg(windows)]
-fn behind(all: bool) {
+pub(crate) fn behind(all: bool) {
     use windows::Win32::System::Threading::{
         BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, IDLE_PRIORITY_CLASS, SetPriorityClass,
     };
@@ -205,4 +205,4 @@ fn behind(all: bool) {
 }
 
 #[cfg(not(windows))]
-fn behind(_: bool) {}
+pub(crate) fn behind(_: bool) {}

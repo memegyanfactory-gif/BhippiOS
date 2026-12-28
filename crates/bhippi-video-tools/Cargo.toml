@@ -1,0 +1,24 @@
+[package]
+name = "bhippi-video-tools"
+description = "The tools with which agents make videos (video plan §13): reading the timeline, editing, looking, listening, checking, exporting. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-video.workspace = true
+# The open video, its pictures and sound, what is exported.
+bhippi-film.workspace = true
+# Sheets, rulers, charts and numbers, shared with all chats' tools.
+bhippi-media.workspace = true
+bhippi-draw.workspace = true
+bhippi-geom.workspace = true
+# Bhippi's MCP server, on which they are offered.
+bhippi-mcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[dev-dependencies]
+base64 = "0.22"

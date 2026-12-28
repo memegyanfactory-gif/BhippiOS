@@ -644,6 +644,13 @@ impl ChatHub {
         self.run_budget(&root)
     }
 
+    /// The chat that leads the work this one belongs to: itself, unless it is
+    /// a sub-chat (see [`Tree::leads`]).
+    pub fn leading_chat(&self, chat_id: &str) -> String {
+        let links = lock(&self.inner.store).chat_links().unwrap_or_default();
+        Tree::new(&links).leads(chat_id)
+    }
+
     pub fn subchat_settings(&self) -> SubChatSettings {
         SubChatSettings::load(&lock(&self.inner.store))
     }

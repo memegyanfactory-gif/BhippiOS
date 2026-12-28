@@ -112,9 +112,31 @@ fn table((lengths, what): Codes) -> Table {
     t
 }
 
+/// For what is only a difference: fine and coarse things in it are worth
+/// nearly the same.
+const EVEN: [[u8; 64]; 2] = [even(13, 5), even(17, 4)];
+
+const fn even(first: usize, slow: usize) -> [u8; 64] {
+    let (mut t, mut i) = ([0; 64], 0);
+    while i < 64 {
+        t[i] = (first + (i % 8 + i / 8) * 4 / slow) as u8;
+        i += 1;
+    }
+    t
+}
+
 impl Writer {
     /// From 1 (small) to 100 (as good as it gets).
     pub fn new(quality: u32) -> Self {
+        Self::by([BRIGHT, COLOUR], quality)
+    }
+
+    /// For pictures of what has changed.
+    pub fn changes(quality: u32) -> Self {
+        Self::by(EVEN, quality)
+    }
+
+    fn by(tables: [[u8; 64]; 2], quality: u32) -> Self {
         let q = quality.clamp(1, 100);
         let scale = if q < 50 { 5000 / q } else { 200 - q * 2 };
         // The quick way to change a block leaves these factors to the end.
@@ -122,7 +144,7 @@ impl Writer {
             0 => 1.0,
             i => (i as f64 * std::f64::consts::PI / 16.0).cos() * std::f64::consts::SQRT_2,
         };
-        let fine = [BRIGHT, COLOUR].map(|t| {
+        let fine = tables.map(|t| {
             let (mut by, mut said) = ([0f32; 64], [0u8; 64]);
             for i in 0..64 {
                 let v = ((u32::from(t[i]) * scale + 50) / 100).clamp(1, 255);
@@ -149,6 +171,13 @@ impl Writer {
     pub fn grey(&self, y: Plane, out: &mut Vec<u8>) {
         self.head(y.size, false, out);
         blocks(self, &[y], out);
+    }
+
+    /// Whether nothing of this block would be written: `kind` 0 is
+    /// brightness, 1 colour.
+    #[inline(always)]
+    pub fn is_nothing(&self, p: Plane, bx: usize, by: usize, kind: usize) -> bool {
+        self.whole(p, bx, by, kind).iter().fold(0, |a, v| a | v) == 0
     }
 
     fn head(&self, [w, h]: [u32; 2], colour: bool, out: &mut Vec<u8>) {
@@ -180,16 +209,9 @@ impl Writer {
         }
     }
 
+    /// What a block is made of, in whole numbers.
     #[inline(always)]
-    fn block(
-        &self,
-        p: Plane,
-        bx: usize,
-        by: usize,
-        kind: usize,
-        before: &mut i32,
-        bits: &mut Bits,
-    ) {
+    fn whole(&self, p: Plane, bx: usize, by: usize, kind: usize) -> [i32; 64] {
         let mut b = cut(p, bx * 8, by * 8);
         turn(&mut b);
         swap(&mut b);
@@ -204,6 +226,20 @@ impl Writer {
                 out[i] = (row[i] * fine[i] + LARGE).to_bits() as i32 - LARGE.to_bits() as i32;
             }
         }
+        whole
+    }
+
+    #[inline(always)]
+    fn block(
+        &self,
+        p: Plane,
+        bx: usize,
+        by: usize,
+        kind: usize,
+        before: &mut i32,
+        bits: &mut Bits,
+    ) {
+        let whole = self.whole(p, bx, by, kind);
         // How it differs from the block before, then what is not zero.
         let first = whole[0];
         let (size, low) = said(first - *before);

@@ -8,8 +8,8 @@
 //!   (Background tasks · Git changes · Terminal · Mission Control ·
 //!   Organize) and "More tools" (Settings, Usage, Editor, Browser, Mobile,
 //!   Game, Session, the project folder). A tool from that menu also shows
-//!   in the pill while it is open, so it can be closed there. Then the
-//!   window buttons.
+//!   in the pill while it is open, so it can be closed there, and with a
+//!   dot while an agent works there. Then the window buttons.
 //!
 //! Empty parts of the bar move the window (double-click maximises); every
 //! button takes the mouse from that drag area.
@@ -20,7 +20,7 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Segment};
 use bhippi_ui::theme::{
     GROUP_GAP, ICON_BUTTON, ICON_BUTTON_GAP, ICON_SM, ORGANIZE_W, RADIUS, RADIUS_LG, SPACE_2XS,
-    SPACE_LG, SPACE_MD, SPACE_SM, TEXT_META, Theme, UiPrefs, WINDOW_BUTTON_W,
+    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, Theme, UiPrefs, WINDOW_BUTTON_W,
 };
 use gpui::{
     AnyElement, Context, Rgba, SharedString, Window, WindowControlArea, div, prelude::*, px, rgba,
@@ -46,15 +46,18 @@ pub(crate) enum BarMenu {
 /// Width of the top bar's menus.
 pub(super) const MENU_W: f32 = 260.;
 /// Width of "More tools".
-const MORE_W: f32 = 232.;
+const MORE_W: f32 = 244.;
+/// The dot on a panel's button while an agent works there.
+const BUSY_DOT: f32 = 6.;
 
 /// The panels behind "More tools": the button's id, icon, panel and name.
-const MORE_PANELS: [(&str, Icon, PaneTab, &str); 5] = [
+const MORE_PANELS: [(&str, Icon, PaneTab, &str); 6] = [
     ("bar-usage", Icon::Gauge, PaneTab::Usage, "Usage"),
     ("bar-editor", Icon::Code, PaneTab::Files, "Editor"),
     ("bar-browser", Icon::Globe, PaneTab::Browser, "Browser"),
     ("bar-mobile", Icon::Devices, PaneTab::Mobile, "Mobile"),
     ("bar-game", Icon::Gamepad, PaneTab::Game, "Game"),
+    ("bar-video", Icon::Film, PaneTab::Video, "Video"),
 ];
 
 impl Shell {
@@ -165,13 +168,32 @@ impl Shell {
         let mission_keys = crate::shortcuts::display_for(cx, crate::shortcuts::MISSION_CONTROL);
         let group = || div().flex().flex_none().items_center().gap(px(ICON_BUTTON_GAP));
 
+        // Panels that would show what the chat in front works on right now.
+        let busy: Vec<PaneTab> =
+            PaneTab::ALL.into_iter().filter(|t| workspace.is_worked_at(*t)).collect();
         let panel = |id: &'static str,
                      glyph: Icon,
                      tab: PaneTab,
                      hint: &'static str,
                      cx: &mut Context<Self>| {
+            let busy = busy.contains(&tab);
+            let hint = match busy {
+                true => SharedString::from(format!("{hint}: an agent is working here")),
+                false => hint.into(),
+            };
             kit::toggle_button(id, glyph, lit(tab), theme)
                 .occlude()
+                .when(busy, |b| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .top(px(SPACE_XS))
+                            .right(px(SPACE_XS))
+                            .size(px(BUSY_DOT))
+                            .rounded_full()
+                            .bg(theme.accent_green),
+                    )
+                })
                 .tooltip(kit::tooltip(hint))
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.toggle_panel(tab, window, cx)),
@@ -286,7 +308,7 @@ impl Shell {
                     })),
             );
         for (id, glyph, tab, hint) in MORE_PANELS {
-            if lit(tab) {
+            if lit(tab) || busy.contains(&tab) {
                 pill = pill.child(panel(id, glyph, tab, hint, cx));
             }
         }
@@ -425,6 +447,7 @@ impl Shell {
         let settings_open = self.settings_open;
         let folder = workspace.focused_project_path();
         let session = workspace.right_column_visible() && !settings_open;
+        let by_themselves = crate::prefs::panels_open(&self.store);
         let tick = |on: bool| on.then(|| SharedString::from("Open"));
         let mut rows = div().flex().flex_col().gap(px(SPACE_2XS));
         for (id, glyph, tab, label) in MORE_PANELS {
@@ -475,6 +498,24 @@ impl Shell {
                 })),
             )
             .child(kit::menu_separator(theme))
+            .child(
+                kit::menu_row(
+                    "more-by-themselves",
+                    Some(Icon::Zap),
+                    "Open panels by themselves",
+                    Some(if by_themselves { "On" } else { "Off" }.into()),
+                    false,
+                    theme,
+                )
+                .tooltip(kit::tooltip("Shows what a chat works on, while it does"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.save_setting(
+                        crate::prefs::PANELS_OPEN_KEY,
+                        if by_themselves { "off" } else { "on" },
+                    );
+                    cx.notify();
+                })),
+            )
             .child(
                 kit::menu_row(
                     "more-settings",

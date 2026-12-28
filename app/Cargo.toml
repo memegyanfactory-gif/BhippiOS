@@ -38,7 +38,9 @@ bhippi-mobile.workspace = true
 bhippi-formats.workspace = true
 bhippi-engine.workspace = true
 # Videos: the player, their copies, and what is seen of them.
+bhippi-video.workspace = true
 bhippi-video-ui.workspace = true
+bhippi-video-tools.workspace = true
 # Scripted hands of the smoke run.
 bhippi-hands.workspace = true
 # The Game pane (engine G2.16): the player runs as `bhippi.exe --player`.

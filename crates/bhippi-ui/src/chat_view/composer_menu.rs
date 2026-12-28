@@ -7,22 +7,24 @@
 //! the agent's commands and skills are sent as the message text.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bhippi_protocol::{AgentCommand, BhippiCommand};
 use gpui::{
-    AnyElement, Context, Corner, FontWeight, ScrollHandle, SharedString, Window, anchored, div,
-    point, prelude::*, px,
+    AnyElement, App, Context, Corner, FontWeight, ScrollHandle, SharedString, Window, anchored,
+    div, point, prelude::*, px,
 };
 
 use super::{ChatRequest, ChatView, ChatViewEvent};
 use crate::icons::{Icon, icon};
 use crate::slash::{
     CommandSource, FileEntry, MenuCommand, ProjectCommand, catalog, expand_project_command, filter,
-    mention_query, rank_files, scan_files, scan_project_commands, slash_query,
+    mention_query, rank_files, scan_files, scan_project_commands, slash_query, with_videos,
 };
 use crate::theme::{FONT_UI, RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme};
+use crate::videos::Beside;
 
 /// How long a folder scan is reused before the next `@` scans again.
 const RESCAN_AFTER: Duration = Duration::from_secs(20);
@@ -87,7 +89,22 @@ impl ChatView {
     }
 
     pub(super) fn menu_catalog(&self) -> Vec<MenuCommand> {
-        catalog(&self.bhippi_commands(), &self.menus.agent_commands, &self.menus.project_commands)
+        let own = self.bhippi_commands();
+        let all = catalog(&own, &self.menus.agent_commands, &self.menus.project_commands);
+        if self.beside.is_some() { with_videos(all) } else { all }
+    }
+
+    /// Who says which videos this chat stands beside. It is asked while a menu
+    /// is drawn that offers something for them.
+    pub fn set_videos(&mut self, ask: impl Fn(&App) -> Option<Beside> + 'static) {
+        self.videos = Some(Rc::new(ask));
+    }
+
+    /// Asks again as long as such a menu is open.
+    pub(super) fn look_beside(&mut self, cx: &App) {
+        if self.attach_menu_open || self.menus.kind == Some(MenuKind::Slash) {
+            self.beside = self.videos.as_ref().and_then(|ask| ask(cx));
+        }
     }
 
     fn slash_rows(&self) -> Vec<MenuCommand> {
@@ -382,6 +399,16 @@ impl ChatView {
                 let text = expand_project_command(body, args);
                 self.send_composed(&text, window, cx);
             }
+            CommandSource::Video(ask) => {
+                let name = self.beside.as_ref().and_then(|b| b.name.as_deref());
+                match ask.words(name, args) {
+                    Some(text) => self.send_composed(&text, window, cx),
+                    None => {
+                        self.input.update(cx, |input, cx| input.clear(cx));
+                        cx.emit(ChatViewEvent::Request(ChatRequest::VideoExport));
+                    }
+                }
+            }
         }
     }
 
@@ -539,6 +566,7 @@ fn sections(rows: &[MenuCommand]) -> Vec<(usize, &'static str)> {
             CommandSource::Agent => "Agent",
             CommandSource::Skill => "Skills",
             CommandSource::Project(_) => "Project commands",
+            CommandSource::Video(_) => "Video",
         };
         if last != Some(title) {
             out.push((ix, title));
@@ -550,6 +578,14 @@ fn sections(rows: &[MenuCommand]) -> Vec<(usize, &'static str)> {
 
 fn command_icon(source: &CommandSource) -> Icon {
     match source {
+        CommandSource::Video(ask) => match ask.name {
+            "shape" => Icon::Ratio,
+            "looks" => Icon::Palette,
+            "subtitles" => Icon::Subtitles,
+            "check-video" => Icon::ShieldCheck,
+            crate::videos::EXPORT => Icon::Upload,
+            _ => Icon::Film,
+        },
         CommandSource::Bhippi(c) => match c {
             BhippiCommand::Clear => Icon::Refresh,
             BhippiCommand::Compact => Icon::FoldVertical,
@@ -704,6 +740,7 @@ impl ChatView {
             CommandSource::Agent => None,
             CommandSource::Skill => Some("Skill"),
             CommandSource::Project(_) => Some("Project"),
+            CommandSource::Video(_) => show_tag.then_some("Video"),
         };
         let glyph = command_icon(&command.source);
         let name = format!("/{}", command.name);
@@ -928,5 +965,11 @@ mod tests {
             sections(&commands),
             vec![(0, "Bhippi"), (2, "Agent"), (3, "Skills"), (4, "Project commands")]
         );
+        // Where videos are made there is a group for them, and a command of
+        // the project with one of its names stays.
+        let own = crate::slash::parse_project_command("looks", "Our looks");
+        let all = with_videos(catalog(&[BhippiCommand::Clear], &[], &[own]));
+        assert_eq!(sections(&all), vec![(0, "Video"), (5, "Bhippi"), (6, "Project commands")]);
+        assert_eq!(filter(&all, "vid")[0].name, "check-video");
     }
 }

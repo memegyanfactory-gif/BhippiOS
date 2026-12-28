@@ -94,7 +94,8 @@
 //!   Videos (video plan §14): `files-videos`, `files-video`,
 //!   `files-video-tree`, `files-sound`, `files-video-side` (the films of
 //!   the tests, or those of the folder `BHIPPI_SMOKE_FILMS`; see
-//!   `workspace/films.rs`).
+//!   `workspace/films.rs`). The Video panel: `video-wall`, `video-edit`,
+//!   `video-export` and others (`workspace/video_demo.rs`).
 //!   Node editor (engine plan G3.31): `nodes-graph`, `nodes-node`,
 //!   `nodes-close`, `nodes-add`, `nodes-terrain`, `nodes-damaged` (the
 //!   Files pane on recipe graphs; `-window` after a name puts the pane in
@@ -961,6 +962,13 @@ pub fn run(
                         }
                         workspace.demo_films(&show, window, cx);
                     }
+                    // The Video panel (video plan §14).
+                    video if video.starts_with("video-") => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
+                        workspace.demo_video(video, window, cx);
+                    }
                     // The node editor (engine plan G3.31) on the ground recipe.
                     nodes if nodes.starts_with("nodes-") => {
                         if let Some(id) = workspace.open_chats().1 {
@@ -1188,9 +1196,13 @@ pub fn run(
                                 "pane-diff-split" => workspace.set_diff_split(true, window, cx),
                                 "pane-diff-search" => workspace.demo_diff_search("line", window, cx),
                                 // Long lines scrolled sideways (numbers stay put).
-                                "pane-diff-hscroll" => workspace.demo_diff_hscroll(260., cx),
+                                "pane-diff-hscroll" => {
+                                    workspace.set_diff_wrap(false, window, cx);
+                                    workspace.demo_diff_hscroll(260., cx);
+                                }
                                 "pane-diff-split-hscroll" => {
                                     workspace.set_diff_split(true, window, cx);
+                                    workspace.set_diff_wrap(false, window, cx);
                                     workspace.demo_diff_hscroll(200., cx);
                                 }
                                 "pane-diff-wrap" => workspace.set_diff_wrap(true, window, cx),

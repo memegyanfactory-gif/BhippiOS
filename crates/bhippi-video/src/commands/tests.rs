@@ -1158,6 +1158,25 @@ fn comps_lie_in_one_another_only_so_deep() {
     assert!(e.message.contains("more than 12 deep"), "{} {}", first.id, e.message);
 }
 
+/// To draw a comp, or to look into it, it becomes a video that can be written
+/// and read, with nothing in it twice.
+#[test]
+fn a_comp_as_a_video_of_its_own() {
+    let v = go(&film(), "comp_make name=Inner clip=lake").video;
+    let inner = v.comps[0].id.clone();
+    let holds = v.main.clips().find(|(_, c)| c.comp() == Some(&inner)).unwrap().1.id.clone();
+    let v = go(&v, &format!("comp_make name=Outer clip={holds}")).video;
+    let outer = v.comps.iter().find(|c| c.name == "Outer").unwrap().id.clone();
+    for (comp, inside) in [(&outer, 1), (&inner, 0)] {
+        let alone = v.alone(comp).unwrap();
+        assert_eq!((alone.comps.len(), alone.broken()), (inside, None), "{comp}");
+        assert_eq!(alone.main.count(), v.comp(comp).unwrap().place.count());
+        let read = crate::file::read(&crate::file::write(&alone)).unwrap().video;
+        assert!(read.same(&alone));
+    }
+    assert!(v.alone("nothing").is_none());
+}
+
 // ----- by chance -----
 
 pub(crate) struct Dice(pub u64);

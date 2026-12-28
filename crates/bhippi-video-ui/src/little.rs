@@ -107,6 +107,14 @@ impl Little {
         }
     }
 
+    /// Every source of which something is seen at this moment.
+    pub fn sources(&self, at: f64) -> Vec<Id> {
+        let seen = self.eye.seen(self.comp.as_deref(), at, &());
+        let mut all = Vec::new();
+        seen.sources(&mut |_, source, _| all.push(source.id.clone()));
+        all
+    }
+
     fn draw(&self, hands: &mut Hands, at: f64, size: [u32; 2]) -> Option<Arc<RenderImage>> {
         let video = self.eye.video();
         let seen = self.eye.seen(self.comp.as_deref(), at, &());

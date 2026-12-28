@@ -1,34 +1,39 @@
-//! Editing copies: every picture of a film once more, small and by itself.
+//! Editing copies: every picture of a film once more, small and close at hand.
 //!
 //! The pictures of a film lean on each other. To show one in the middle of a
 //! shot, a reader goes through the ones before it first, which takes a tenth
-//! of a second and more. From a copy any picture is there in two thousandths
+//! of a second and more. In a copy they lean on one of their neighbours and
+//! that one on none ([`lean`]), so any picture is there in two thousandths
 //! (plan §7). In one go with it come the thumbnails for the timeline, and
 //! from the sound its samples and its wave.
 
 mod cache;
+mod lean;
 mod look;
+mod squeeze;
 mod strip;
 mod tape;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use bhippi_geom::CommandError;
 
-use crate::jpeg::{Plane, Writer};
+use crate::jpeg::{self, Plane, Writer};
 use crate::picture::{Planes, fitted, half};
 use crate::reader::{Facts, Film, Held, Kind, trouble};
 use crate::sound;
 use crate::ticks;
 
+pub(crate) use cache::AGE;
 pub use cache::{Cache, Entry};
 pub use look::look;
 pub use strip::Strip;
 pub use tape::{Tape, Waves};
 
-use strip::{Packed, StripWriter};
+use strip::{Packed, StripWriter, Whole};
 use tape::TapeWriter;
 
 /// The longer side of a copy.
@@ -40,7 +45,15 @@ const THUMB: u32 = 160;
 /// So many a second, and never more than this many.
 const THUMBS: (i64, i64) = (2, 2_000);
 /// What the pictures of one film may take on the disk.
-const ROOM: f64 = 4e9;
+const ROOM: f64 = 2e9;
+/// So many bytes one of 960 × 540 takes, more or less.
+const ONE: f64 = 12_000.0;
+/// So many pictures are kept together: one stands alone, the others lean on
+/// it.
+const GROUP: usize = 9;
+/// How good those that lean are. What differs only moves by a little, so it
+/// is seen less than in a picture of its own.
+const REST: u32 = 55;
 
 /// How a copy is to be made.
 pub struct Wish<'a> {
@@ -68,10 +81,9 @@ pub fn size(facts: &Facts) -> ([u32; 2], u32) {
         return (fitted(facts.size, LONG_STILL), 92);
     }
     let count = facts.pictures.map_or(facts.rate * ticks::seconds(facts.end), f64::from);
-    // One of 960 × 540 takes about 45 kB.
-    let all = count * 45_000.0;
+    let all = count * ONE;
     let long = if all > ROOM { f64::from(LONG) * (ROOM / all).sqrt() } else { LONG.into() };
-    (fitted(facts.size, (long as u32 / 16 * 16).max(480)), 85)
+    (fitted(facts.size, (long as u32 / 16 * 16).max(480)), 80)
 }
 
 /// Makes the copy of a film and its thumbnails. Neither is there before all
@@ -94,29 +106,45 @@ pub(crate) fn pictures_at(
     let step = (ticks::SECOND / THUMBS.0).max(facts.end / THUMBS.1);
     let write = |e: std::io::Error| cannot_write(path, &e);
     to.begin().map_err(write)?;
-    let mut copy = StripWriter::new(&to.pictures(), size).map_err(write)?;
-    let mut thumbs = StripWriter::new(&to.thumbs(), little).map_err(write)?;
+    let begin = |to: &Path, size| Whole::sure(to).and_then(|to| StripWriter::new(to, size));
+    let mut copy = begin(&to.pictures(), size).map_err(write)?;
+    let mut thumbs = begin(&to.thumbs(), little).map_err(write)?;
 
-    // One reads, some make small, one writes in the right order.
+    // One reads, some make small and pack each group that is complete, one
+    // writes in the right order.
     type Work = (usize, i64, bool, Arc<dyn Held>);
-    type Done = (usize, i64, Result<(Packed, Option<Packed>), CommandError>);
+    type Done = (usize, Result<Vec<Ready>, CommandError>);
     let (give, work) = mpsc::sync_channel::<Work>(1);
     let (back, done) = mpsc::channel::<Done>();
     let work = Mutex::new(work);
+    let groups = Mutex::new(BTreeMap::<usize, Vec<Small>>::new());
     let failed = AtomicBool::new(false);
-    let (fine, rough) = (Writer::new(quality), Writer::new(75));
+    let (fine, rest, rough) = (Writer::new(quality), Writer::new(REST), Writer::new(75));
     film.rewind()?;
     std::thread::scope(|s| {
         for _ in 0..wish.threads.max(1) {
-            let (back, work, fine, rough) = (back.clone(), &work, &fine, &rough);
+            let (back, work, groups) = (back.clone(), &work, &groups);
+            let (fine, rest, rough) = (&fine, &rest, &rough);
             s.spawn(move || {
                 loop {
                     let next = work.lock().ok().and_then(|w| w.recv().ok());
                     let Some((i, at, thumb, held)) = next else { break };
-                    let made = held
-                        .with(|p| p.planes(size))
-                        .map(|p| (pack(fine, &p), thumb.then(|| pack(rough, &p.to(little)))));
-                    if back.send((i, at, made)).is_err() {
+                    let small = held.with(|p| p.planes(size));
+                    drop(held);
+                    let group = i / GROUP;
+                    let made = small.map(|p| {
+                        let thumb = thumb.then(|| pack(rough, &p.to(little)));
+                        let mut all = groups.lock().unwrap_or_else(PoisonError::into_inner);
+                        let some = all.entry(group).or_default();
+                        some.push(Small { i, at, p, thumb });
+                        if some.len() == GROUP { all.remove(&group) } else { None }
+                    });
+                    let made = match made {
+                        Ok(None) => continue,
+                        Ok(Some(some)) => Ok(together(some, fine, rest)),
+                        Err(e) => Err(e),
+                    };
+                    if back.send((group, made)).is_err() {
                         break;
                     }
                 }
@@ -124,28 +152,35 @@ pub(crate) fn pictures_at(
         }
         drop(back);
         let writer = s.spawn(|| {
-            let (mut next, mut waiting) = (0, std::collections::BTreeMap::new());
+            let (mut next, mut waiting) = (0, BTreeMap::new());
             let mut said = -1;
-            let put = || -> Result<(), CommandError> {
-                for (i, at, made) in done {
-                    waiting.insert(i, (at, made));
-                    while let Some((at, made)) = waiting.remove(&next) {
-                        let (large, thumb) = made?;
-                        copy.push(at, &large).map_err(write)?;
-                        if let Some(t) = thumb {
-                            thumbs.push(at, &t).map_err(write)?;
-                        }
-                        next += 1;
-                        let part = at as f32 / facts.end.max(1) as f32;
-                        if (part * 200.0) as i32 != said {
-                            said = (part * 200.0) as i32;
-                            (wish.say)(part.clamp(0.0, 1.0));
-                        }
+            let mut put = |some: Vec<Ready>| -> Result<(), CommandError> {
+                for Ready { at, large, thumb } in some {
+                    copy.push(at, &large).map_err(write)?;
+                    if let Some(t) = thumb {
+                        thumbs.push(at, &t).map_err(write)?;
+                    }
+                    let part = at as f32 / facts.end.max(1) as f32;
+                    if (part * 200.0) as i32 != said {
+                        said = (part * 200.0) as i32;
+                        (wish.say)(part.clamp(0.0, 1.0));
                     }
                 }
                 Ok(())
             };
-            let all = put();
+            let all = || -> Result<(), CommandError> {
+                for (group, made) in done {
+                    waiting.insert(group, made?);
+                    while let Some(some) = waiting.remove(&next) {
+                        put(some)?;
+                        next += 1;
+                    }
+                }
+                // The last ones were not enough for a whole group.
+                let mut last = groups.lock().unwrap_or_else(PoisonError::into_inner);
+                last.remove(&next).map_or(Ok(()), |some| put(together(some, &fine, &rest)))
+            };
+            let all = all();
             failed.store(all.is_err(), Ordering::Relaxed);
             all
         });
@@ -211,6 +246,54 @@ fn hear(path: &Path, to: &Entry, tape: Option<&Path>, wish: &Wish) -> Result<u64
     }
     wish.stopped(path)?;
     tape.finish().map_err(write)
+}
+
+/// A picture made small, waiting for the others of its group.
+struct Small {
+    i: usize,
+    at: i64,
+    p: Planes,
+    thumb: Option<Packed>,
+}
+
+/// One to be written.
+struct Ready {
+    at: i64,
+    large: Packed,
+    thumb: Option<Packed>,
+}
+
+/// Packs a group: of what was seen without a cut the one in the middle stands
+/// alone, and the others lean on it.
+fn together(mut some: Vec<Small>, fine: &Writer, rest: &Writer) -> Vec<Ready> {
+    some.sort_by_key(|s| s.i);
+    let mut all = Vec::with_capacity(some.len());
+    for shot in some.chunk_by(|a, b| !lean::is_cut(&a.p, &b.p)) {
+        let mid = shot.len() / 2;
+        let key = pack(fine, &shot[mid].p);
+        // As it will be read, so that nothing adds up.
+        let on = if shot.len() > 1 { solid(&key, &shot[mid].p) } else { None };
+        let mut key = Some(key);
+        for (i, s) in shot.iter().enumerate() {
+            let leans = || {
+                let on = on.as_ref().filter(|_| i != mid && s.p.a.is_none())?;
+                let [moves, colour] = lean::lean(&s.p, on, rest)?;
+                Some(Packed { on: mid as i32 - i as i32, moves, colour, ..Packed::default() })
+            };
+            let whole = || if i == mid { key.take() } else { None };
+            let large = leans().or_else(whole).unwrap_or_else(|| pack(fine, &s.p));
+            all.push((s.at, large));
+        }
+    }
+    let ready = |(s, (at, large)): (Small, _)| Ready { at, large, thumb: s.thumb };
+    some.into_iter().zip(all).map(ready).collect()
+}
+
+/// What was packed, read again. None when parts of it can be seen through.
+fn solid(packed: &Packed, like: &Planes) -> Option<Planes> {
+    let (size, all) = jpeg::read(&packed.colour).filter(|_| packed.clear.is_empty())?;
+    let [y, u, v]: [Vec<u8>; 3] = all.try_into().ok()?;
+    Some(Planes { size, y, u, v, a: None, colours: like.colours })
 }
 
 fn pack(by: &Writer, p: &Planes) -> Packed {

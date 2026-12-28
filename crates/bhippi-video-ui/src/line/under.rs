@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use bhippi_video::{Clip, Id, Kind, Note, Place, Track, Transition};
+use bhippi_video::{Clip, Id, Kind, Note, Place, Track, TrackId, Transition};
 
 use super::lanes::Lanes;
 use super::rows::{KEYS, RULER, Rows};
@@ -95,6 +95,11 @@ impl<'a> Scene<'a> {
     /// Where the clip is seen, from left to right.
     pub fn across(&self, c: &Clip) -> (f64, f64) {
         (self.span.x(c.at as f64), self.span.x(c.end() as f64))
+    }
+
+    /// Where a layer is, as long as it is there.
+    pub fn slot(&self, layer: TrackId) -> Option<(f32, f32)> {
+        self.rows.slot(self.place.tracks.iter().position(|t| t.id == layer)?)
     }
 
     pub fn over(&self, t: &Transition, cut: i64) -> Over {

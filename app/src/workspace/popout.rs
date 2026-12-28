@@ -5,8 +5,8 @@
 
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{
-    FONT_UI, ICON_SM, POPOUT_H, POPOUT_W, RADIUS_SURFACE, SPACE_LG, SPACE_MD, SPACE_SM, TEXT_UI,
-    TOP_BAR_H, active_theme,
+    FONT_UI, ICON_SM, PANE_HEADER_H, POPOUT_H, POPOUT_W, RADIUS_SURFACE, SPACE_LG, SPACE_MD,
+    SPACE_SM, TEXT_UI, TOP_BAR_H, active_theme,
 };
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FontWeight, Subscription,
@@ -38,6 +38,7 @@ pub(super) fn open(
         }),
         window_min_size: Some(size(px(360.), px(240.))),
         app_id: Some("BhippiOS".into()),
+        focus: !bhippi_protocol::hands_tied(),
         ..Default::default()
     };
     let handle = cx.open_window(options, move |window, cx| {
@@ -51,6 +52,9 @@ pub(super) fn open(
             PopoutView { workspace, tab, _observe: observe }
         })
     })?;
+    if bhippi_protocol::hands_tied() {
+        bhippi_hands::behind(handle.into(), cx);
+    }
     Ok(handle.into())
 }
 
@@ -59,9 +63,16 @@ impl Render for PopoutView {
         let theme = active_theme(window, cx);
         let tab = self.tab;
         let (glyph, title) = self.workspace.read(cx).panel_title(tab);
-        let (actions, body) = self.workspace.update(cx, |w, cx| {
-            (w.tool_actions(tab, &theme, cx), w.render_tool_body(tab, &theme, window, cx))
+        let (actions, head, body) = self.workspace.update(cx, |w, cx| {
+            let (actions, head) = (w.tool_actions(tab, &theme, cx), w.tool_head(tab, &theme, cx));
+            (actions, head, w.render_tool_body(tab, &theme, window, cx))
         });
+        // An open video has a row for its name and its buttons.
+        let head = head.map(|head| {
+            let row = div().flex_none().h(px(PANE_HEADER_H)).px(px(SPACE_MD));
+            row.child(head)
+        });
+        let ground = super::panels::tool_ground(tab, &theme);
         let workspace = self.workspace.clone();
         let maximize = if window.is_maximized() { Icon::Restore } else { Icon::Maximize };
         let control = crate::shell::top_bar::window_control;
@@ -125,10 +136,11 @@ impl Render for PopoutView {
                     .min_h_0()
                     .overflow_hidden()
                     .rounded_tl(px(RADIUS_SURFACE))
-                    .bg(theme.panel)
+                    .bg(ground)
                     .border_t_1()
                     .border_l_1()
                     .border_color(theme.border)
+                    .children(head)
                     .child(body),
             )
     }

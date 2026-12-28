@@ -116,7 +116,7 @@ pub struct Buffer {
     break_group: bool,
     version: u64,
     syntax_edits: Vec<ByteEdit>,
-    /// Lines touched since last taken (for the widest-line cache).
+    /// Lines touched since last taken, as they are numbered now.
     touched: Option<Range<usize>>,
     pub lang: Lang,
     pub tab_size: usize,
@@ -505,6 +505,7 @@ impl Buffer {
         let start_point = byte_point(rope, start_byte);
         let old_end_point = byte_point(rope, old_end_byte);
         let first_line = rope.char_to_line(start);
+        let lines = rope.len_lines();
         let removed = rope.slice(start..end).to_string();
         if end > start {
             self.rope.remove(start..end);
@@ -524,7 +525,13 @@ impl Buffer {
         });
         let last_line = self.rope.char_to_line(start + text.chars().count());
         self.touched = Some(match self.touched.take() {
-            Some(t) => t.start.min(first_line)..t.end.max(last_line + 1),
+            Some(t) => {
+                // What was touched further down has moved along.
+                let more = self.rope.len_lines() as isize - lines as isize;
+                let more = if t.end > first_line { more } else { 0 };
+                let end = t.end.saturating_add_signed(more).max(last_line + 1);
+                t.start.min(first_line)..end
+            }
             None => first_line..last_line + 1,
         });
         self.version += 1;

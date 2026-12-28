@@ -1,13 +1,13 @@
 //! Side pane → Diff: every changed file of the focused chat as a unified or
 //! side-by-side diff with line numbers, long unchanged runs folded, long
-//! lines scrolling sideways together (Shift+wheel, a sideways swipe or the
-//! bottom scrollbar) while the line numbers stay put, or wrapping ("Wrap
-//! lines", remembered), a file list with line counts, search (Ctrl+F, see
-//! `diff_search`), and reverting a file.
+//! lines going on below (or, with "Wrap lines" off, remembered, scrolling
+//! sideways together while the line numbers stay put), a file list with line
+//! counts, search (Ctrl+F, see `diff_search`), and reverting a file.
 
 use std::ops::Range;
 
 use bhippi_git::{Change, FileChange};
+use bhippi_ui::code_text::{Letters, code_text};
 use bhippi_ui::dialog::{self, ButtonKind};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::Ellipsis as _;
@@ -15,14 +15,12 @@ use bhippi_ui::theme::{
     RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme, mono_family, with_alpha as tint,
 };
 use gpui::{
-    AnyElement, App, Context, FontWeight, HighlightStyle, Rgba, SharedString, Window, div,
-    prelude::*, px, relative,
+    AnyElement, App, Context, FontWeight, HighlightStyle, Rgba, SharedString, StyledText, Window,
+    canvas, div, prelude::*, px, relative,
 };
 
 use super::Workspace;
-use super::diff_model::{
-    FileDiff, LineKind, Row, SplitRow, columns, fold_rows, overlay, split_rows,
-};
+use super::diff_model::{FileDiff, LineKind, Row, SplitRow, fold_rows, overlay, split_rows};
 
 /// Size of the code text.
 const CODE_TEXT: f32 = 12.;
@@ -281,7 +279,7 @@ impl Workspace {
             }));
         body.style().restrict_scroll_to_axis = Some(true);
         let mut budget = MAX_ROWS;
-        let shown = self.diff_window(files.len(), &geo, window);
+        let shown = self.diff_window(files.len(), window);
         for (ix, file) in files.iter().enumerate() {
             let cull = shown.as_ref().and_then(|w| w.get(ix).copied().flatten());
             body = body.child(self.render_file_diff(ix, file, &mut budget, cull, &geo, theme, cx));
@@ -327,6 +325,7 @@ impl Workspace {
             .min_w_0()
             .min_h_0()
             .child(body)
+            .child(self.width_watch(&geo))
             .children(vbar)
             .children(hbar);
 
@@ -381,14 +380,8 @@ impl Workspace {
     /// the line-number columns, the room for text and how far it scrolls.
     pub(super) fn diff_geometry(&self, window: &Window, cx: &App) -> Geometry {
         let mono = mono_family(cx);
-        let font = bhippi_ui::theme::mono_font(cx);
-        let text_system = window.text_system();
-        let char_w = text_system
-            .advance(text_system.resolve_font(&font), px(CODE_TEXT), 'm')
-            .map(|s| f32::from(s.width))
-            .ok()
-            .filter(|w| *w > 0.)
-            .unwrap_or(7.2);
+        let letters = Letters::new(&bhippi_ui::theme::mono_font(cx), px(CODE_TEXT), window);
+        let char_w = letters.one();
         let (mut widest, mut last_line) = (0usize, 0u32);
         for file in self.changes.files() {
             if self.changes.collapsed.contains(&file.path) {
@@ -416,6 +409,8 @@ impl Workspace {
         let wrap = self.changes.wrap;
         Geometry {
             mono,
+            letters,
+            body_w,
             char_w,
             num_w,
             text_w,
@@ -423,6 +418,19 @@ impl Workspace {
             hx: if wrap { 0. } else { self.changes.hx.clamp(0., max_hx) },
             wrap,
         }
+    }
+
+    /// Draws once more when the pane has become wider or narrower than the
+    /// rows were counted for: what is off screen keeps its right height.
+    fn width_watch(&self, geo: &Geometry) -> impl IntoElement + use<> {
+        let (body_w, pane) = (geo.body_w, self.diff_scroll.clone());
+        let look = move |_, window: &mut Window, _: &mut App| {
+            let now = f32::from(pane.bounds().size.width);
+            if now > 1. && (now - body_w).abs() > 0.5 {
+                window.request_animation_frame();
+            }
+        };
+        canvas(look, |_, _, _, _| {}).absolute().inset_0()
     }
 
     /// Sideways wheel turns (Shift+wheel, a trackpad swipe) scroll the lines.
@@ -587,17 +595,9 @@ impl Workspace {
     /// places in the last layout and the scroll, the band (in px from the
     /// top of the file's block) around what is on screen. Rows outside it
     /// become one empty spacer of the same height, so a long diff costs
-    /// a screenful per redraw. `None`: build everything (wrapped lines have
-    /// no fixed height; the first layout is not known yet).
-    fn diff_window(
-        &self,
-        files: usize,
-        geo: &Geometry,
-        window: &mut Window,
-    ) -> Option<Vec<Option<(f32, f32)>>> {
-        if geo.wrap {
-            return None;
-        }
+    /// a screenful per redraw. `None`: build everything (the first layout is
+    /// not known yet).
+    fn diff_window(&self, files: usize, window: &mut Window) -> Option<Vec<Option<(f32, f32)>>> {
         let pane = self.diff_scroll.bounds();
         let height = f32::from(pane.size.height);
         if height <= 0. {
@@ -789,7 +789,12 @@ impl Workspace {
                     break;
                 }
                 *budget -= 1;
-                let h = if matches!(row, SplitRow::Fold { .. }) { FOLD_H } else { ROW_H };
+                let high =
+                    |ix: Option<usize>| ix.map_or(ROW_H, |ix| geo.line_h(&diff.lines[ix].text));
+                let h = match *row {
+                    SplitRow::Fold { .. } => FOLD_H,
+                    SplitRow::Pair { left, right } => high(left).max(high(right)),
+                };
                 if band.skip(h) {
                     if let SplitRow::Pair { left, right } = *row {
                         skip(left, &mut left_state);
@@ -820,7 +825,10 @@ impl Workspace {
                 break;
             }
             *budget -= 1;
-            let h = if matches!(row, Row::Fold { .. }) { FOLD_H } else { ROW_H };
+            let h = match *row {
+                Row::Fold { .. } => FOLD_H,
+                Row::Line(ix) => geo.line_h(&diff.lines[ix].text),
+            };
             if band.skip(h) {
                 if let Row::Line(ix) = *row {
                     skip(Some(ix), &mut syntax_state);
@@ -944,6 +952,9 @@ enum Side {
 /// How the Diff pane's rows are laid out this frame (see `diff_geometry`).
 pub(super) struct Geometry {
     pub mono: SharedString,
+    pub letters: Letters,
+    /// The width all of it was worked out for.
+    pub body_w: f32,
     /// Width of one monospace character at the code size.
     pub char_w: f32,
     /// Width of one line-number column.
@@ -959,11 +970,20 @@ pub(super) struct Geometry {
 impl Geometry {
     /// Height of a diff line: one row, or as many as it wraps onto.
     pub fn line_h(&self, text: &str) -> f32 {
-        if !self.wrap {
+        // Nearly every line fits, whatever its tabs do.
+        if !self.wrap || text.len() as f32 * 4. * self.char_w <= self.text_w {
             return ROW_H;
         }
-        let width = columns(text) as f32 * self.char_w;
-        (width / self.text_w.max(1.)).ceil().max(1.) * ROW_H
+        self.letters.count(&expand_tabs(text), self.text_w) as f32 * ROW_H
+    }
+
+    /// How far below a line's top the row is on which this byte of it stands.
+    pub fn below(&self, text: &str, byte: usize) -> f32 {
+        if !self.wrap {
+            return 0.;
+        }
+        let rows = self.letters.rows(&expand_tabs(text), self.text_w);
+        rows.partition_point(|r| r.bytes.end <= byte).min(rows.len() - 1) as f32 * ROW_H
     }
 
     /// Where a character column starts, from the left of the text area
@@ -1024,7 +1044,7 @@ impl LinePaint<'_> {
         ix: usize,
         raw: &str,
         state: &mut bhippi_ui::syntax::LineState,
-    ) -> gpui::StyledText {
+    ) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
         let text = expand_tabs(raw);
         let syntax = bhippi_ui::syntax::highlights(&text, self.language, state, self.theme);
         let in_line = |current: bool| -> Vec<Range<usize>> {
@@ -1036,7 +1056,7 @@ impl LinePaint<'_> {
         };
         let marks = overlay(&syntax, &in_line(false), |b| with_bg(b, self.hit_bg));
         let marks = overlay(&marks, &in_line(true), |b| with_bg(b, self.current_bg));
-        gpui::StyledText::new(text).with_highlights(marks)
+        (text, marks)
     }
 
     /// A line number; it stays put while the text scrolls sideways.
@@ -1058,9 +1078,9 @@ impl LinePaint<'_> {
         div().flex_none().w(px(BAR_W)).when_some(bar, |d, bar| d.bg(bar))
     }
 
-    /// The text: wrapped, or one line clipped to the column and moved by the
-    /// sideways scroll.
-    fn text_cell(&self, text: gpui::StyledText) -> gpui::Div {
+    /// The text: on as many rows as it takes, or one line clipped to the
+    /// column and moved by the sideways scroll.
+    fn text_cell(&self, (text, marks): (String, Vec<(Range<usize>, HighlightStyle)>)) -> gpui::Div {
         if self.geo.wrap {
             return div()
                 .flex_1()
@@ -1068,8 +1088,9 @@ impl LinePaint<'_> {
                 .pl(px(TEXT_PAD_L))
                 .pr(px(TEXT_PAD_R))
                 .text_color(self.theme.text)
-                .child(text);
+                .child(code_text(text).with_highlights(marks));
         }
+        let text = StyledText::new(text).with_highlights(marks);
         div().flex_1().min_w_0().h(px(ROW_H)).overflow_hidden().child(
             div()
                 .flex()

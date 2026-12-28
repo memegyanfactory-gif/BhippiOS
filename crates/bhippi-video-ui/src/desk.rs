@@ -13,11 +13,14 @@
 //! - [`low`], [`short`]: how high the timeline is, and what is there when it
 //!   is away;
 //! - [`tabs`]: the comps that are open;
+//! - [`mates`]: the pointers of the agents that work on it;
 //! - [`text`]: the video as text, in the place of the timeline;
 //! - [`past`]: every step that was done, and back to any of them;
 //! - [`export`]: the window for making files of it;
 //! - [`keys`]: what the keys do.
 
+mod about;
+pub use about::Moment;
 mod bar;
 mod export;
 mod fall;
@@ -25,6 +28,7 @@ mod head;
 mod keys;
 mod lost;
 mod low;
+pub(crate) mod mates;
 mod notes;
 mod past;
 mod picture;
@@ -44,6 +48,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bhippi_film::draw::words::letters;
+use bhippi_film::live::Sees;
 use bhippi_film::talk::Ask;
 use bhippi_film::ticks;
 use bhippi_ui::layer;
@@ -59,15 +64,15 @@ use gpui::{
 };
 
 use crate::cut::{Cut, CutEvent};
-use crate::exports;
 use crate::library::{Library, LibraryEvent};
 use crate::line::{Line, LineEvent, timeline};
 use crate::parts::{Slide, pulling};
-use crate::room::in_room;
 use crate::settings::{Settings, SettingsEvent};
 use crate::sheet::Sheet;
 use crate::text::{Text, TextEvent};
 use crate::thing::Thing;
+use crate::{agents, exports};
+use bhippi_ui::room::in_room;
 use low::Low;
 use play::Player;
 use tabs::Tabs;
@@ -127,6 +132,8 @@ pub struct Desk {
     focus: FocusHandle,
     /// Takes the keys when it is drawn next.
     keys: bool,
+    /// It is on the screen.
+    shown: bool,
 
     /// Where the picture is in the window, and where the pane is.
     frame: Rc<Cell<Bounds<Pixels>>>,
@@ -146,6 +153,7 @@ pub struct Desk {
 
     low: Low,
     tabs: Tabs,
+    mates: mates::Mates,
     /// The timeline shows another place since then; true: one further in.
     switched: Option<(Instant, bool)>,
 
@@ -159,6 +167,8 @@ pub struct Desk {
     export: Option<(Entity<Sheet>, Subscription)>,
     /// What others show in a corner of the picture.
     corner: Option<AnyView>,
+    /// How round the pane around it is, its header with it.
+    corners: [f32; 4],
     said: Option<SharedString>,
     says: Option<Task<()>>,
     /// Something is not in the file yet, since then.
@@ -188,7 +198,8 @@ pub struct Desk {
     /// In full screen the bar has gone, because the mouse rests.
     rests: bool,
 
-    _watch: [Subscription; 5],
+    _watch: [Subscription; 6],
+    _quits: Subscription,
 }
 
 impl EventEmitter<DeskEvent> for Desk {}
@@ -211,6 +222,7 @@ impl Desk {
             cx.subscribe(&settings, |this, _, e: &SettingsEvent, cx| this.settings_say(e, cx)),
             cx.subscribe(&cut, |this, _, e: &CutEvent, cx| this.cut_says(e, cx)),
             cx.subscribe(&line, |this, _, e: &LineEvent, cx| this.line_says(e, cx)),
+            agents::watch_here(cx, |this, cx| this.mates_changed(cx)),
         ];
         cx.on_release(|this, cx| {
             let images = this.player.old.drain(..).chain(this.player.painted.take());
@@ -228,7 +240,16 @@ impl Desk {
             });
         })
         .detach();
+        // The app ends: what is half done is put into the video first.
+        let quits = cx.on_app_quit(|this, cx| {
+            this.put_away(cx);
+            this.cut.update(cx, |cut, _| cut.save_the_rest());
+            async {}
+        });
         let asks_text = cut.read(cx).is_blank();
+        let desk = cx.weak_entity();
+        let sight = move |cx: &App| desk.upgrade()?.read(cx).sees(cx);
+        cut.update(cx, |cut, _| cut.set_sight(Rc::new(sight)));
         Self {
             cut,
             line,
@@ -241,6 +262,7 @@ impl Desk {
             cut_off: None,
             focus: cx.focus_handle(),
             keys: false,
+            shown: false,
             frame: Rc::default(),
             at: Rc::default(),
             shape: Default::default(),
@@ -250,12 +272,14 @@ impl Desk {
             notes: Default::default(),
             low: Low::default(),
             tabs: Tabs::default(),
+            mates: Default::default(),
             switched: None,
             open: None,
             shut: None,
             past: None,
             export: None,
             corner: None,
+            corners: [0.; 4],
             said: None,
             says: None,
             unsaved: None,
@@ -275,6 +299,7 @@ impl Desk {
             stirring: None,
             rests: false,
             _watch: watch,
+            _quits: quits,
         }
     }
 
@@ -292,6 +317,12 @@ impl Desk {
         cx.notify();
     }
 
+    /// The user draws on the picture, or holds something in it or on the
+    /// timeline.
+    pub fn is_in_hand(&self, cx: &App) -> bool {
+        self.draws() || self.touch.is_held() || self.short.is_held() || self.line.read(cx).is_held()
+    }
+
     pub fn is_full(&self) -> bool {
         self.full
     }
@@ -300,10 +331,31 @@ impl Desk {
     /// video.
     pub fn put_away(&mut self, cx: &mut Context<Self>) {
         self.leave_drawing(cx);
-        (self.keys, self.export) = (false, None);
+        (self.keys, self.shown, self.export) = (false, false, None);
         self.library.update(cx, |l, cx| l.written(cx));
         self.settings.update(cx, |s, cx| s.let_go(cx));
         self.text.update(cx, |t, cx| t.let_go(cx));
+    }
+
+    /// What the user has before them, for an agent.
+    fn sees(&self, cx: &App) -> Option<Sees> {
+        let line = self.line.read(cx);
+        // Where following an agent has led is not where the user is.
+        let left = self.mates.along.left.clone();
+        let (at, comp) = left.unwrap_or_else(|| (line.needle(), line.comp().cloned()));
+        self.shown.then(|| Sees {
+            at,
+            plays: self.player.plays,
+            comp,
+            chosen: line.hands().selection,
+            note: line.note().cloned(),
+        })
+    }
+
+    /// These clips are in the user's hand: no agent changes them now.
+    fn holds(&self, cx: &mut Context<Self>) {
+        let chosen = self.line.read(cx).picked().clips.clone();
+        self.cut.update(cx, |cut, _| cut.touch(&chosen));
     }
 
     /// How high the timeline was made by hand, and whether it was shown or
@@ -319,6 +371,15 @@ impl Desk {
     /// Shows this in the upper right corner of the picture.
     pub(crate) fn set_corner(&mut self, view: AnyView) {
         self.corner = Some(view);
+    }
+
+    /// How round the pane around it is, its header with it: at the top left,
+    /// the top right, the bottom right and the bottom left.
+    pub(crate) fn set_corners(&mut self, corners: [f32; 4], cx: &mut Context<Self>) {
+        self.corners = corners;
+        if let Some((sheet, _)) = &self.export {
+            sheet.update(cx, |sheet, cx| sheet.set_corners(corners, cx));
+        }
     }
 
     /// For trials: whether something is there by now.
@@ -396,6 +457,9 @@ impl Desk {
                     self.unsaved = None;
                 }
             }
+            CutEvent::Act(act) => self.agent_did(act, cx),
+            CutEvent::Does(who, does) => self.agent_does(who, does, cx),
+            CutEvent::Works => self.show_areas(cx),
         }
         cx.notify();
     }
@@ -437,7 +501,7 @@ impl Desk {
                 self.close_note(cx);
             }
             LineEvent::Note(id) => self.open_note(id, cx),
-            LineEvent::Picked => {}
+            LineEvent::Picked => self.holds(cx),
         }
         cx.notify();
     }
@@ -445,6 +509,9 @@ impl Desk {
     /// The picture shows what it would be like if the hand let go now.
     fn try_out(&mut self, trial: Option<&(Arc<Video>, Option<i64>)>, cx: &mut Context<Self>) {
         let rate = self.rate(cx);
+        if trial.is_some() {
+            self.holds(cx);
+        }
         self.touch.tried = trial.map(|(video, _)| video.clone());
         let p = &mut self.player;
         match trial {
@@ -647,6 +714,9 @@ impl Desk {
         if let Some(why) = self.cut.read(cx).shut().cloned() {
             return self.cannot_open(why, [w, h], theme, cx);
         }
+        // They say anew where they are.
+        self.mates.rail.take();
+        self.mates.main_tab.take();
         if self.full {
             return self.over_all([w, h], theme, window, cx);
         }
@@ -682,6 +752,7 @@ impl Desk {
             .child(self.bar(w, theme, window, cx))
             .children(line)
             .children(grip)
+            .children(self.mates_layer(cx))
             .children(self.export_window([w, h]))
             .into_any_element()
     }
@@ -801,6 +872,7 @@ impl Render for Desk {
         if let Some(field) = field {
             window.focus(&field.focus_handle(cx));
         }
+        self.shown = true;
         if self.open != Some(Open::Past) {
             self.past = None;
         }
@@ -812,7 +884,8 @@ impl Render for Desk {
         }
         let shown = self.low.is_shown() && !self.full && !self.text.read(cx).is_open();
         let glides = self.follow(cx) && shown;
-        if glides || self.player.sounds() {
+        let works = self.mates_go_on(cx);
+        if glides || works || self.player.sounds() {
             window.request_animation_frame();
         }
         let view = cx.entity();
@@ -824,8 +897,14 @@ impl Render for Desk {
         let desk = div()
             .id("video-desk")
             .track_focus(&self.focus)
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shut = None))
-            .on_key_down(cx.listener(Self::key))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.shut = None;
+                this.touched(cx);
+            }))
+            .on_key_down(cx.listener(|this, e, window, cx| {
+                this.touched(cx);
+                this.key(e, window, cx);
+            }))
             .on_drag_move(cx.listener(Self::pulls_down))
             // Files from the desktop may be let go anywhere.
             .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {

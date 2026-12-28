@@ -1,17 +1,24 @@
-//! The sound of a film as plain samples in a file, so that any moment can be
-//! played at once, and its wave as small numbers for painting.
+//! The sound of a film as samples in a file, so that any moment can be played
+//! at once, and its wave as small numbers for painting.
+//!
+//! The samples are packed in blocks ([`squeeze`]), each by itself. How long
+//! each of them is stands behind the last one.
 
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use super::squeeze::{self, BLOCK};
 use super::strip::{Whole, read_at};
 use crate::sound::Stereo;
 
-const SOUND: &[u8; 8] = b"BHTAPE01";
+const SOUND: &[u8; 8] = b"BHTAPE02";
 const WAVE: &[u8; 8] = b"BHWAVE01";
 /// Mark, how many samples there are, how many sides.
 const HEAD: usize = 24;
+/// So many blocks stay ready: who plays needs each of them several times.
+const READY: usize = 4;
 /// Samples for one piece of the wave: 188 pieces a second.
 const PIECE: usize = 256;
 /// Each level of the wave puts so many pieces of the one below together.
@@ -41,7 +48,10 @@ pub struct TapeWriter {
     /// One when the source has only one: half the room on the disk.
     sides: usize,
     piece: Piece,
-    bytes: Vec<u8>,
+    /// Not enough for a block yet.
+    rest: Vec<Stereo>,
+    /// How long the blocks are.
+    long: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -71,11 +81,11 @@ impl Piece {
 
 impl TapeWriter {
     pub fn new(sound: Option<&Path>, wave: &Path) -> io::Result<Self> {
-        let (mut sound, mut wave) = (sound.map(Whole::new).transpose()?, Whole::new(wave)?);
+        let (mut sound, mut wave) = (sound.map(Whole::sure).transpose()?, Whole::sure(wave)?);
         sound.iter_mut().try_for_each(|s| s.write(&[0; HEAD]))?;
         wave.write(&[0; HEAD])?;
-        let (piece, bytes) = (Piece::default(), Vec::new());
-        Ok(Self { sound, wave, samples: 0, sides: 0, piece, bytes })
+        let (piece, rest, long) = (Piece::default(), Vec::new(), Vec::new());
+        Ok(Self { sound, wave, samples: 0, sides: 0, piece, rest, long })
     }
 
     /// `channels` are those of the source: the first time counts.
@@ -90,14 +100,22 @@ impl TapeWriter {
                 self.end_piece()?;
             }
         }
-        let Some(sound) = &mut self.sound else { return Ok(()) };
-        self.bytes.clear();
-        if self.sides == 1 {
-            self.bytes.extend(s.iter().flat_map(|s| ((s[0] + s[1]) / 2.0).to_le_bytes()));
-        } else {
-            self.bytes.extend(s.iter().flatten().flat_map(|v| v.to_le_bytes()));
+        if self.sound.is_none() {
+            return Ok(());
         }
-        sound.write(&self.bytes)
+        self.rest.extend_from_slice(s);
+        let rest = std::mem::take(&mut self.rest);
+        let (blocks, left) = rest.as_chunks::<BLOCK>();
+        blocks.iter().try_for_each(|b| self.block(b))?;
+        self.rest.extend_from_slice(left);
+        Ok(())
+    }
+
+    fn block(&mut self, s: &[Stereo]) -> io::Result<()> {
+        let mut out = Vec::new();
+        squeeze::pack(s, self.sides, &mut out);
+        self.long.push(out.len() as u32);
+        self.sound.as_mut().map_or(Ok(()), |to| to.write(&out))
     }
 
     fn end_piece(&mut self) -> io::Result<()> {
@@ -108,6 +126,13 @@ impl TapeWriter {
     pub fn finish(mut self) -> io::Result<u64> {
         if self.piece.count > 0 {
             self.end_piece()?;
+        }
+        let rest = std::mem::take(&mut self.rest);
+        if !rest.is_empty() {
+            self.block(&rest)?;
+        }
+        if let Some(sound) = &mut self.sound {
+            self.long.iter().try_for_each(|n| sound.write(&n.to_le_bytes()))?;
         }
         let head = |mark| head(mark, self.samples, self.sides.max(1) as u64);
         let (sound, wave) = (head(SOUND), head(WAVE));
@@ -123,16 +148,54 @@ pub struct Tape {
     /// How many there are, 48,000 a second.
     pub samples: u64,
     sides: usize,
+    /// Where each block begins, and where the last one ends.
+    places: Vec<u64>,
+    /// The blocks that were needed last, the newest first.
+    ready: Mutex<Vec<(usize, Arc<[Stereo]>)>>,
 }
 
 impl Tape {
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
         let [samples, sides] = read_head(&file, SOUND)?;
-        let room = file.metadata()?.len().saturating_sub(HEAD as u64);
-        let sides = sides.clamp(1, 2);
-        // Cut short: what is there can still be played.
-        Ok(Self { file, samples: samples.min(room / (4 * sides)), sides: sides as usize })
+        let bad = || io::Error::from(io::ErrorKind::InvalidData);
+        let (end, count) = (file.metadata()?.len(), samples.div_ceil(BLOCK as u64));
+        let list = count.checked_mul(4).and_then(|n| end.checked_sub(n)).ok_or_else(bad)?;
+        let mut b = vec![0; (end - list) as usize];
+        read_at(&file, &mut b, list)?;
+        let mut places = vec![HEAD as u64];
+        let mut at = HEAD as u64;
+        for long in b.as_chunks::<4>().0 {
+            at += u64::from(u32::from_le_bytes(*long));
+            places.push(at);
+        }
+        if at != list {
+            return Err(bad());
+        }
+        let ready = Mutex::new(Vec::new());
+        Ok(Self { file, samples, sides: sides.clamp(1, 2) as usize, places, ready })
+    }
+
+    /// All samples of a block. None where the file is damaged.
+    fn block(&self, i: usize) -> Option<Arc<[Stereo]>> {
+        let locked = || self.ready.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut ready = locked();
+            if let Some(k) = ready.iter().position(|r| r.0 == i) {
+                ready[..=k].rotate_right(1);
+                return Some(ready[0].1.clone());
+            }
+        }
+        let (from, to) = (*self.places.get(i)?, *self.places.get(i + 1)?);
+        let mut b = Vec::with_capacity((to - from) as usize + 8);
+        b.resize((to - from) as usize, 0);
+        read_at(&self.file, &mut b, from).ok()?;
+        let count = (self.samples as usize - i * BLOCK).min(BLOCK);
+        let all: Arc<[Stereo]> = squeeze::unpack(&mut b, self.sides, count)?.into();
+        let mut ready = locked();
+        ready.truncate(READY - 1);
+        ready.insert(0, (i, all.clone()));
+        Some(all)
     }
 
     /// Fills `out` from this sample on. Before the beginning, after the end
@@ -144,15 +207,16 @@ impl Tape {
         if begin >= end {
             return;
         }
-        let (n, each) = ((end - begin) as usize, 4 * self.sides);
-        let mut b = vec![0; n * each];
-        if read_at(&self.file, &mut b, HEAD as u64 + begin as u64 * each as u64).is_err() {
-            return;
-        }
-        let out = &mut out[(begin - from) as usize..][..n];
-        let one = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-        for (out, b) in out.iter_mut().zip(b.chunks_exact(each)) {
-            *out = [one(b), one(&b[each - 4..])];
+        let mut out = &mut out[(begin - from) as usize..(end - from) as usize];
+        let mut at = begin as usize;
+        while !out.is_empty() {
+            let (i, first) = (at / BLOCK, at % BLOCK);
+            let n = (BLOCK - first).min(out.len());
+            let (some, rest) = out.split_at_mut(n);
+            if let Some(all) = self.block(i) {
+                some.copy_from_slice(&all[first..][..n]);
+            }
+            (out, at) = (rest, at + n);
         }
     }
 }

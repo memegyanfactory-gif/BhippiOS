@@ -157,8 +157,9 @@ fn sound_can_be_played_from_anywhere() {
             assert_eq!(super::sound(&film(name), &to, w).unwrap(), want.len() as u64);
         });
         let tape = Tape::open(&to.sound()).unwrap();
+        // Less than half of what plain samples take.
         let size = std::fs::metadata(to.sound()).unwrap().len();
-        assert_eq!(size, 24 + want.len() as u64 * 4 * sides, "{name}");
+        assert!(size < 24 + want.len() as u64 * sides, "{name} takes {size}");
         let n = want.len() as i64;
         for from in [0, 1, 48_000, -100, n - 50, n, n + 7] {
             let mut got = vec![[9.0; 2]; 200];
@@ -166,7 +167,8 @@ fn sound_can_be_played_from_anywhere() {
             for (i, g) in got.iter().enumerate() {
                 let w = usize::try_from(from + i as i64).ok().and_then(|i| want.get(i));
                 let w = w.copied().unwrap_or([0.0; 2]);
-                assert!((g[0] - w[0]).abs() < 1e-6 && (g[1] - w[1]).abs() < 1e-6, "{name} {from}");
+                let far = (g[0] - w[0]).abs().max((g[1] - w[1]).abs());
+                assert!(far <= 0.5001 / 32_768.0, "{name} {from}: {far}");
             }
         }
         // The wave says the same as the samples, at every zoom.
@@ -285,11 +287,29 @@ fn copies_follow_their_film_and_make_room() {
     std::fs::create_dir_all(f.0.join("c/notes")).unwrap();
     a.used();
     all[0].used();
+    assert!(cache.size() > 3_200);
     assert!(cache.clean() > 1_000);
+    assert!(cache.size() <= 3_200);
     let there: Vec<bool> = all.iter().map(|e| e.pictures().exists()).collect();
     assert_eq!(there, [true, false, true], "x was used again, y was the oldest then");
     assert!(a.facts().is_some() && f.0.join("c/notes").exists());
     assert_eq!(cache.clean(), 0);
+    // Nobody needed it for weeks, and one of an older Bhippi: both go,
+    // however much room there is.
+    let note = |e: &Entry| e.pictures().with_file_name("about.json");
+    for file in [note(&all[0]), all[0].pictures()] {
+        let file = std::fs::File::options().append(true).open(file).unwrap();
+        file.set_modified(std::time::SystemTime::now() - cache::AGE * 2).unwrap();
+    }
+    let text = std::fs::read_to_string(note(&all[2])).unwrap();
+    std::fs::write(note(&all[2]), text.replace("\"version\"", "\"was\"")).unwrap();
+    assert!(Cache::new(f.0.join("c"), u64::MAX).clean() > 2_000);
+    assert!(a.facts().is_some() && all.iter().all(|e| !e.pictures().exists()));
+    // Everything but what somebody has open.
+    let (b, path) = entry("b", b"b");
+    b.note(&path, &facts).unwrap();
+    cache.clear(std::slice::from_ref(&b));
+    assert!(a.facts().is_none() && b.facts().is_some() && f.0.join("c/notes").exists());
 }
 
 #[test]
@@ -309,7 +329,7 @@ fn long_films_get_smaller_pictures() {
     assert_eq!(size(&facts(5, [1920, 1080], 30.0)).0, [960, 540]);
     assert_eq!(size(&facts(5, [1080, 1920], 60.0)).0, [540, 960]);
     assert_eq!(size(&facts(5, [640, 360], 30.0)).0, [640, 360]);
-    let [w, h] = size(&facts(120, [1920, 1080], 24.0)).0;
+    let [w, h] = size(&facts(240, [1920, 1080], 24.0)).0;
     assert!((640..800).contains(&w) && (h * 16).abs_diff(w * 9) <= 18, "{w} {h}");
     assert_eq!(size(&facts(600, [1920, 1080], 60.0)).0, [480, 270]);
 }
@@ -350,4 +370,145 @@ fn two_that_finish_at_the_same_time() {
     let left = std::fs::read_dir(to.waves().parent().unwrap()).unwrap();
     let left: Vec<_> = left.map(|e| e.unwrap().file_name()).collect();
     assert_eq!(left.len(), 2, "nothing half made is left behind: {left:?}");
+}
+
+/// How much room a copy takes, how good it is, and how long making it and
+/// reading from it take. The films are those of BHIPPI_FILMS (`;` between), or
+/// two of the tests.
+#[test]
+#[ignore = "a measurement"]
+fn how_small() {
+    use std::time::Instant;
+    let films: Vec<PathBuf> = match std::env::var("BHIPPI_FILMS") {
+        Ok(all) => all.split(';').map(PathBuf::from).collect(),
+        Err(_) => vec![film("numbers.mp4"), film("cut.mp4")],
+    };
+    let f = Folder::new("small");
+    let mut sum = (0u64, 0.0);
+    for path in films {
+        let to = Cache::new(&f.0, u64::MAX).entry(&path).unwrap();
+        let t = Instant::now();
+        let mut facts = None;
+        all(4, &AtomicBool::new(false), |w| facts = pictures(&path, &to, w).ok());
+        let (facts, made) = (facts.unwrap(), t.elapsed().as_secs_f64());
+        let long = std::fs::metadata(to.pictures()).unwrap().len();
+        let copy = Strip::open(&to.pictures()).unwrap();
+        let count = copy.count();
+        let t = Instant::now();
+        let some = count.min(400);
+        (0..some).for_each(|i| drop(copy.picture(i).unwrap()));
+        let row = t.elapsed().as_secs_f64() / some as f64;
+        let t = Instant::now();
+        (0..200).for_each(|k| drop(copy.picture(k * 7_919 % count).unwrap()));
+        let jump = t.elapsed().as_secs_f64() / 200.0;
+        let mut film = Film::open_for(&path, &|f| size(f).0).unwrap();
+        film.rewind().unwrap();
+        let (mut off, mut worst) = (0.0, 0.0f64);
+        for i in 0..some {
+            let (_, held) = film.pass().unwrap().unwrap();
+            let (a, b) = (held.with(|p| p.planes(copy.size)).unwrap(), copy.picture(i).unwrap());
+            let all = a.y.iter().zip(&b.y).map(|(a, b)| f64::from(a.abs_diff(*b)).powi(2));
+            let one = all.sum::<f64>() / a.y.len() as f64;
+            (off, worst) = (off + one, worst.max(one));
+        }
+        let db = |mse: f64| 10.0 * (255.0 * 255.0 / mse.max(1e-9)).log10();
+        let seconds = ticks::seconds(facts.end);
+        sum = (sum.0 + long, sum.1 + seconds);
+        println!(
+            "measured {:16} {:?} {count} pictures, {} stand alone: {:.1} kB each, {:.1} dB, worst \
+             {:.1}; made in {:.0} ms ({:.0} a second), read {:.2} ms in a row, {:.2} jumping",
+            path.file_name().unwrap().to_string_lossy(),
+            copy.size,
+            (0..count).filter(|i| copy.stands(*i)).count(),
+            long as f64 / count as f64 / 1e3,
+            db(off / some as f64),
+            db(worst),
+            made * 1e3,
+            count as f64 / made,
+            row * 1e3,
+            jump * 1e3,
+        );
+    }
+    println!("measured all of them: {:.0} kB a second", sum.0 as f64 / sum.1 / 1e3);
+}
+
+/// One of each group stands alone, and of two scenes in a group each has its
+/// own. Whoever asks first and however many ask: it is the same picture.
+#[test]
+fn pictures_lean_on_one_that_stands_alone() {
+    let f = Folder::new("lean");
+    let cache = Cache::new(&f.0, u64::MAX);
+    let scenes = |name: &str| {
+        let to = cache.entry(&film(name)).unwrap();
+        all(3, &AtomicBool::new(false), |w| drop(pictures(&film(name), &to, w).unwrap()));
+        Strip::open(&to.pictures()).unwrap()
+    };
+    let copy = scenes("numbers.mp4");
+    let alone = (0..copy.count()).filter(|i| copy.stands(*i)).count();
+    assert!(alone * 4 < copy.count(), "{alone} of {} stand alone", copy.count());
+    let row: Vec<Planes> = (0..copy.count()).map(|i| copy.picture(i).unwrap()).collect();
+    std::thread::scope(|s| {
+        for k in 0..4 {
+            let (copy, row) = (&copy, &row);
+            s.spawn(move || {
+                for i in (0..row.len()).map(|i| (i * 37 + k * 11) % row.len()) {
+                    assert!(copy.picture(i).unwrap() == row[i], "{i}");
+                }
+            });
+        }
+    });
+    // Light and dark in turn: nothing leans over a cut.
+    let size = [160, 96];
+    let one = |i: usize| Small {
+        i,
+        at: i as i64,
+        p: Planes {
+            size,
+            y: (0..160 * 96).map(|k| (k % 97) as u8 + if i < 3 { 20 } else { 130 }).collect(),
+            u: vec![100; 80 * 48],
+            v: vec![140; 80 * 48],
+            a: None,
+            colours: crate::picture::Colours::usual(96),
+        },
+        thumb: None,
+    };
+    // They come in any order.
+    let some = [4, 0, 8, 1, 2, 7, 5, 3, 6].map(one).into();
+    let all = together(some, &Writer::new(80), &Writer::new(REST));
+    let on: Vec<i64> = all.iter().map(|r| r.at + i64::from(r.large.on)).collect();
+    assert_eq!(on, [1, 1, 1, 6, 6, 6, 6, 6, 6]);
+}
+
+/// The same for sound: the files of BHIPPI_SOUNDS (`;` between).
+#[test]
+#[ignore = "a measurement"]
+fn how_small_sound_is() {
+    use std::time::Instant;
+    let files: Vec<PathBuf> = match std::env::var("BHIPPI_SOUNDS") {
+        Ok(all) => all.split(';').map(PathBuf::from).collect(),
+        Err(_) => vec![film("numbers.mp4"), film("sound.m4a")],
+    };
+    let f = Folder::new("small-sound");
+    for path in files {
+        let to = Cache::new(&f.0, u64::MAX).entry(&path).unwrap();
+        let t = Instant::now();
+        let mut n = 0;
+        all(1, &AtomicBool::new(false), |w| n = super::sound(&path, &to, w).unwrap());
+        let (made, seconds) = (t.elapsed().as_secs_f64(), n as f64 / 48_000.0);
+        let tape = Tape::open(&to.sound()).unwrap();
+        let t = Instant::now();
+        let mut out = vec![[0.0; 2]; 480];
+        (0..n as i64 / 480).for_each(|i| tape.read(i * 480, &mut out));
+        let row = t.elapsed().as_secs_f64() * 1e3 / seconds;
+        let t = Instant::now();
+        (0..500).for_each(|k| tape.read(k * 7_919_333 % n as i64, &mut out));
+        println!(
+            "measured {:16} {seconds:6.1} s: {:5.1} kB a second, made in {:.0} ms, a second read \
+             in {row:.2} ms, {:.3} ms from anywhere",
+            path.file_name().unwrap().to_string_lossy(),
+            std::fs::metadata(to.sound()).unwrap().len() as f64 / seconds / 1e3,
+            made * 1e3,
+            t.elapsed().as_secs_f64() * 1e3 / 500.0,
+        );
+    }
 }

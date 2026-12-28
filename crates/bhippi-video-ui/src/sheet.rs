@@ -39,6 +39,9 @@ pub(crate) enum SheetEvent {
     Find,
 }
 
+/// A video as it was drawn, and what was seen then of each of its films.
+type Drawn = (Arc<Video>, Vec<(Id, Show)>);
+
 /// One shape a file can have.
 struct Shape {
     name: &'static str,
@@ -125,12 +128,16 @@ pub(crate) struct Sheet {
 
     /// For how many pixels a point the pictures were drawn.
     scale: f32,
+    /// The video and the films that were drawn last.
+    drawn: Option<Drawn>,
     settles: Option<Task<()>>,
     old: Vec<Arc<RenderImage>>,
     since: Instant,
     scroll: ScrollHandle,
     /// Where the kinds of files are in the window.
     kinds_at: Rc<Cell<Bounds<Pixels>>>,
+    /// How round the pane under it is.
+    corners: [f32; 4],
     focus: FocusHandle,
     keys: bool,
     _watch: [Subscription; 3],
@@ -219,10 +226,12 @@ impl Sheet {
             guess: (0, None),
             scale: 0.,
             settles: None,
+            drawn: None,
             old: Vec::new(),
             since: Instant::now(),
             scroll: ScrollHandle::new(),
             kinds_at: Rc::default(),
+            corners: [0.; 4],
             focus: cx.focus_handle(),
             keys: true,
             _watch: watch,
@@ -230,6 +239,13 @@ impl Sheet {
         };
         this.fit_format(cx);
         this
+    }
+
+    /// How round the pane under it is: at the top left, the top right, the
+    /// bottom right and the bottom left.
+    pub fn set_corners(&mut self, corners: [f32; 4], cx: &mut Context<Self>) {
+        self.corners = corners;
+        cx.notify();
     }
 
     /// For trials: every shape has its picture, and it is known what can be
@@ -368,19 +384,40 @@ impl Sheet {
 
     // -------------------------------------------------------- its pictures
 
-    /// Somebody else has changed the video while this is open.
+    /// Somebody else has changed the video while this is open, or there is
+    /// more to see of its films. That may be said many times a second for as
+    /// long as they are copied: the first word counts, not the last one.
     fn settle(&mut self, cx: &mut Context<Self>) {
+        if self.settles.is_some() {
+            return;
+        }
         self.settles = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLES).await;
             let _ = this.update(cx, |this, cx| {
-                this.draw_all(cx);
+                this.settles = None;
+                if this.looks_other(cx) {
+                    this.draw_all(cx);
+                }
                 this.count(cx);
             });
         }));
     }
 
+    /// Whether the video or its films are not the ones that were drawn.
+    fn looks_other(&self, cx: &App) -> bool {
+        let cut = self.cut.read(cx);
+        let Some((video, films)) = &self.drawn else { return true };
+        let now = shows(cut);
+        let same = |((a, was), (b, is)): (&(Id, Show), &(Id, Show))| a == b && was.is(is);
+        !Arc::ptr_eq(video, cut.video())
+            || films.len() != now.len()
+            || !films.iter().zip(&now).all(same)
+    }
+
     fn draw_all(&mut self, cx: &mut Context<Self>) {
         (0..self.shapes.len()).for_each(|i| self.draw_one(i, cx));
+        let cut = self.cut.read(cx);
+        self.drawn = (self.scale != 0.).then(|| (cut.video().clone(), shows(cut)));
     }
 
     /// Draws the picture of one shape, away from the thread that paints.
@@ -394,10 +431,12 @@ impl Sheet {
         let size = self.shapes[i].size;
         let room = draw::tile(size).map(|n| (n * self.scale).round() as u32);
         let quiet = self.wish.subtitles != Subtitles::Picture;
-        let work = cx.background_spawn(async move {
-            let little = Little::of(shaped(video, size, quiet), None, shows);
-            draw_little(little, at as f64, room).await
-        });
+        let little = Little::of(shaped(video, size, quiet), None, shows);
+        // Black where a film will be in a moment would look like a mistake.
+        if little.sources(at as f64).iter().any(|id| comes(cut, id)) {
+            return;
+        }
+        let work = cx.background_spawn(async move { draw_little(little, at as f64, room).await });
         self.shapes[i].draws = Some(cx.spawn(async move |this, cx| {
             let image = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -434,6 +473,14 @@ fn shows(cut: &Cut) -> Vec<(Id, Show)> {
         Some((id.clone(), Show::Film(strip.clone())))
     };
     cut.video().sources.iter().filter_map(|s| show(&s.id)).collect()
+}
+
+/// Nothing can be shown of this film yet, but soon.
+fn comes(cut: &Cut, id: &Id) -> bool {
+    cut.footage(id).is_none_or(|f| {
+        let nothing = f.reel.all.is_none() && f.reel.look.is_none();
+        nothing && !f.missing && f.why().is_none()
+    })
 }
 
 /// The video in another shape, as the engine makes it for a file.

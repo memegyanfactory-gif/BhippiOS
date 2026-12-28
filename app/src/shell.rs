@@ -142,10 +142,12 @@ pub enum QuitTo {
     Update,
 }
 
-/// The question before quitting with unsaved files.
+/// The question before quitting with unsaved files, or while a video is
+/// still being exported.
 struct QuitAsk {
     to: QuitTo,
     files: Vec<String>,
+    exports: bool,
     /// Save was chosen and is on its way (it may ask where new files go).
     saving: bool,
     /// Save could not save these.
@@ -286,8 +288,11 @@ impl Shell {
             }),
             Self::watch_double_ctrl(cx),
             Self::watch_quit_escape(cx),
-            // Typing makes the pet sit and watch.
-            cx.observe_keystrokes(|this, _, _, _| this.pet_saw_typing()),
+            // Typing makes the pet sit and watch, and no panel opens then.
+            cx.observe_keystrokes(|this, _, _, cx| {
+                this.pet_saw_typing();
+                this.workspace.update(cx, |workspace, _| workspace.typed());
+            }),
             // Maximised or restored: the corners follow; remembered for next time.
             cx.observe_window_bounds(window, |this, window, cx| this.on_bounds(window, cx)),
         ];
@@ -548,10 +553,11 @@ impl Shell {
     }
 
     /// Opens the Save / Discard / Cancel question when files have unsaved
-    /// changes. False: there are none, nothing to ask.
+    /// changes or an export runs. False: neither is so, nothing to ask.
     fn ask_before_quit(&mut self, to: QuitTo, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let files = self.workspace.read(cx).unsaved_files(cx);
-        if files.is_empty() {
+        let exports = bhippi_video_ui::exports::is_busy();
+        if files.is_empty() && !exports {
             return false;
         }
         // The window may be hidden or minimised: the question must be seen.
@@ -560,7 +566,8 @@ impl Shell {
         if self.quit_ask.is_none() {
             let (focus, back) = (cx.focus_handle(), window.focused(cx));
             window.focus(&focus);
-            self.quit_ask = Some(QuitAsk { to, files, saving: false, failed: false, focus, back });
+            let (saving, failed) = (false, false);
+            self.quit_ask = Some(QuitAsk { to, files, exports, saving, failed, focus, back });
         }
         cx.notify();
         true
@@ -631,15 +638,28 @@ impl Shell {
         .detach();
     }
 
-    /// The question before quitting with unsaved files.
+    /// The question before quitting with unsaved files, or with an export
+    /// that is not ready.
     fn render_quit_ask(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         use bhippi_ui::dialog::{self, ButtonKind};
         let ask = self.quit_ask.as_ref()?;
-        let title = match ask.to {
-            QuitTo::Close => "Save your changes before quitting?",
-            QuitTo::Update => "Save your changes before updating?",
+        let saves = !ask.files.is_empty();
+        let title = match (saves, ask.to) {
+            (true, QuitTo::Close) => "Save your changes before quitting?",
+            (true, QuitTo::Update) => "Save your changes before updating?",
+            (false, QuitTo::Close) => "Quit while a video is being exported?",
+            (false, QuitTo::Update) => "Update while a video is being exported?",
+        };
+        let leave = match (saves, ask.to) {
+            (true, _) => "Discard",
+            (false, QuitTo::Close) => "Quit anyway",
+            (false, QuitTo::Update) => "Update anyway",
         };
         let verb = if ask.files.len() == 1 { "has" } else { "have" };
+        let changes = saves.then(|| format!("{} {verb} unsaved changes.", file_list(&ask.files)));
+        let exports = ask.exports.then_some(
+            "The export stops. When you start it again later it goes on from what is done.",
+        );
         let failed = ask.failed.then(|| {
             div()
                 .flex()
@@ -659,10 +679,8 @@ impl Shell {
                 .child(
                     dialog::card("quit-ask", 440., theme)
                         .child(dialog::icon_title(Icon::AlertCircle, title, theme))
-                        .child(dialog::body(
-                            format!("{} {verb} unsaved changes.", file_list(&ask.files)),
-                            theme,
-                        ))
+                        .children(changes.map(|text| dialog::body(text, theme)))
+                        .children(exports.map(|text| dialog::body(text, theme)))
                         .children(failed)
                         .child(
                             dialog::buttons()
@@ -680,7 +698,7 @@ impl Shell {
                                 .child(
                                     dialog::button(
                                         "quit-discard",
-                                        "Discard",
+                                        leave,
                                         ButtonKind::Danger,
                                         theme,
                                     )
@@ -695,7 +713,7 @@ impl Shell {
                                         },
                                     )),
                                 )
-                                .child(
+                                .children(saves.then(|| {
                                     dialog::button(
                                         "quit-save",
                                         if ask.saving { "Saving…" } else { "Save" },
@@ -703,8 +721,8 @@ impl Shell {
                                         theme,
                                     )
                                     .when(ask.saving, |b| b.opacity(0.45).cursor_default())
-                                    .on_click(cx.listener(|this, _, _, cx| this.save_and_quit(cx))),
-                                ),
+                                    .on_click(cx.listener(|this, _, _, cx| this.save_and_quit(cx)))
+                                })),
                         ),
                 )
                 .into_any_element(),

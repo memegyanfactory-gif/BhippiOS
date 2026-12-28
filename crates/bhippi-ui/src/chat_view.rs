@@ -12,7 +12,7 @@ mod dictation;
 mod earlier;
 mod file_cards;
 mod harness_card;
-pub use file_cards::file_icon;
+pub use file_cards::{file_icon, path_icon};
 mod image_demo;
 mod image_thumbs;
 mod landing;
@@ -191,6 +191,13 @@ pub enum ChatRequest {
     /// Let this chat use the computer again after the user stopped it
     /// (the "Stopped: …" notice's Allow again).
     AllowComputer,
+    /// The picture under the playhead of the video beside the chat goes into
+    /// the message box.
+    VideoFrame,
+    /// Pen, arrow and box over that picture.
+    VideoDraw,
+    /// The window that exports that video.
+    VideoExport,
 }
 
 /// Made-up states for the smoke run's screenshots (in memory only).
@@ -759,10 +766,16 @@ pub struct ChatView {
     actions: message_actions::MessageActions,
     /// The composer's `/` menu and `@` picker.
     menus: composer_menu::ComposerMenus,
+    /// The videos beside this chat: who knows of them, and what was said last.
+    videos: Option<AsksBeside>,
+    beside: Option<crate::videos::Beside>,
     /// "Check again" was pressed and the host has not answered yet.
     provider_checking: bool,
     _subscriptions: Vec<Subscription>,
 }
+
+/// Says what is open beside a chat.
+type AsksBeside = std::rc::Rc<dyn Fn(&gpui::App) -> Option<crate::videos::Beside>>;
 
 impl EventEmitter<ChatViewEvent> for ChatView {}
 
@@ -918,6 +931,8 @@ impl ChatView {
             turn_files: HashMap::new(),
             actions: message_actions::MessageActions::default(),
             menus: composer_menu::ComposerMenus::default(),
+            videos: None,
+            beside: None,
             provider_checking: false,
             _subscriptions: subscriptions,
         }
@@ -2171,8 +2186,26 @@ impl ChatView {
         };
         let files = self.outgoing_files(text);
         let typed = text.to_string();
+        if !self.hand_over(text, files, cx) {
+            return;
+        }
+        // How the user words things: the next drafts are finished from it.
+        crate::suggest::learn(&typed);
+        self.attachments.clear();
+        self.input.update(cx, |input, cx| input.clear(cx));
+    }
+
+    /// Sends a message that was written in another place of the app (notes on
+    /// a video). What stands in the message box stays there.
+    pub fn send_for_user(&mut self, text: &str, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.hand_over(text, files, cx);
+    }
+
+    /// Sends this, or keeps it for after the running turn. False: there was
+    /// nothing to send.
+    fn hand_over(&mut self, text: &str, files: Vec<PathBuf>, cx: &mut Context<Self>) -> bool {
         match self.queue.submit_as(text, files, self.busy(), self.steers()) {
-            ComposerAction::Nothing | ComposerAction::Steer(_) => return,
+            ComposerAction::Nothing | ComposerAction::Steer(_) => return false,
             // One press is enough: the agent reads it at once, not after
             // its running steps (no second "Send now").
             ComposerAction::SendNow(text, files) => {
@@ -2187,12 +2220,9 @@ impl ChatView {
             }
             ComposerAction::Queued(_) => {}
         }
-        // How the user words things: the next drafts are finished from it.
-        crate::suggest::learn(&typed);
-        self.attachments.clear();
-        self.input.update(cx, |input, cx| input.clear(cx));
         self.following = true;
         cx.notify();
+        true
     }
 
     /// Alt+Enter: keeps the message for after the running turn (a chip
@@ -2984,6 +3014,7 @@ impl Render for ChatView {
         crate::render_stats::count("chat_view");
         let theme = active_theme(window, cx);
         self.settle_new_account(window, cx);
+        self.look_beside(cx);
         if self.compose_only {
             return self.render_compose_only(&theme, window, cx);
         }
@@ -4710,6 +4741,18 @@ fn kind_icon(kind: ToolKind) -> Icon {
         ToolKind::Search => Icon::Search,
         ToolKind::Web => Icon::Globe,
         ToolKind::Mcp | ToolKind::Other => Icon::Grid,
+    }
+}
+
+fn step_icon(tool: &crate::transcript::ToolCall) -> Icon {
+    use crate::videos::{Counts, counts_as};
+    match counts_as(tool) {
+        None => kind_icon(tool.kind),
+        Some(Counts::Look) => Icon::Eye,
+        Some(Counts::Check) => Icon::ShieldCheck,
+        Some(Counts::Read) => Icon::FileCode,
+        Some(Counts::Find) => Icon::Search,
+        Some(Counts::Other) => Icon::Film,
     }
 }
 

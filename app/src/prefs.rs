@@ -34,6 +34,9 @@ pub const AUTO_QP_KEY: &str = bhippi_core::qp::AUTO_KEY;
 pub const SPELL_CHECK_KEY: &str = "ui.spell_check";
 /// Settings › General › Autocorrect: "on" (the default) or "off".
 pub const AUTOCORRECT_KEY: &str = "ui.autocorrect";
+/// Settings › General › Panels open by themselves: "on" (the default) or
+/// "off".
+pub const PANELS_OPEN_KEY: &str = "ui.panels_open";
 pub const BYPASS_ALLOWED_KEY: &str = bhippi_core::BYPASS_ALLOWED_SETTING;
 pub const TERMINAL_SHELL_KEY: &str = "terminal.shell";
 pub const TERMINAL_FONT_KEY: &str = "terminal.font_size";
@@ -70,7 +73,7 @@ pub const MOBILE_LICENSE_KEY: &str = "mobile.license_accepted";
 pub const MCP_SERVERS_KEY: &str = "mcp.servers";
 /// The Diff pane: side by side ("on") or unified, and wrapped long lines.
 pub const DIFF_SPLIT_KEY: &str = "diff.split";
-pub const DIFF_WRAP_KEY: &str = "diff.wrap";
+pub const DIFF_WRAP_KEY: &str = "diff.wrap_lines";
 
 /// Choices for auto-archive, in days (0 = never).
 pub const AUTO_ARCHIVE_CHOICES: [u32; 5] = [0, 7, 14, 30, 90];
@@ -128,6 +131,11 @@ pub fn init_editor(store: &SharedStore, cx: &mut gpui::App) {
 /// Whether a cold start plays the launch splash (on unless turned off).
 pub fn launch_animation(store: &SharedStore) -> bool {
     get(store, LAUNCH_ANIMATION_KEY).as_deref() != Some("off")
+}
+
+/// Whether the panel of what an agent works on opens by itself.
+pub fn panels_open(store: &SharedStore) -> bool {
+    get(store, PANELS_OPEN_KEY).as_deref() != Some("off")
 }
 
 /// Settings › General › Minimize to the notification area: "on" or "off"

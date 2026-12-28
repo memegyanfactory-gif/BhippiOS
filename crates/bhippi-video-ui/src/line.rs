@@ -5,14 +5,17 @@
 //! - [`span`], [`rows`]: which part of the time is seen, where the layers are;
 //! - [`cards`], [`paint`], [`mini`], [`heads`]: what they look like;
 //! - [`fall`]: what is deleted falls to dust;
+//! - [`guide`]: where things are right now, for the pointers of agents;
 //! - [`under`], [`hold`], [`hands`]: what the mouse means;
 //! - [`acts`], [`menus`]: what keys and menus do;
 //! - [`needle`]: where it plays, over everything and painted by itself.
 
 pub mod acts;
+pub mod areas;
 pub mod brush;
 pub mod cards;
 mod fall;
+pub mod guide;
 pub mod hands;
 mod heads;
 pub mod hold;
@@ -43,12 +46,14 @@ use gpui::{
 };
 
 use crate::cut::{Cut, CutEvent, Hands, made_of};
-use crate::room::in_room;
 use crate::thing::Thing;
 use crate::{dust, strip};
+use areas::Area;
+use bhippi_ui::room::in_room;
 use brush::Brush;
-use cards::{Board, Film, GLIDES, Glide, Inside, Memory, Picked, is_off};
+use cards::{Before, Board, Film, GLIDES, Glide, Inside, Memory, Pace, Picked, is_off};
 use fall::{Fall, Lay};
+use guide::Paces;
 use hands::{Hand, Mini};
 use hold::Aim;
 use lanes::Lanes;
@@ -148,8 +153,9 @@ struct Trial {
 /// A clip that was removed a moment ago.
 struct Ghost {
     clip: Arc<Clip>,
-    track: usize,
-    since: Instant,
+    layer: TrackId,
+    pace: Pace,
+    act: u32,
 }
 
 pub struct Line {
@@ -222,6 +228,10 @@ pub struct Line {
     to_name: Option<TrackId>,
 
     glides: HashMap<Id, Glide>,
+    /// When the change that comes now is shown, clip by clip.
+    paces: Paces,
+    /// What agents say they work on.
+    areas: Vec<Area>,
     ghosts: Vec<Ghost>,
     /// Those that were deleted.
     falls: Vec<Fall>,
@@ -252,7 +262,7 @@ impl Line {
                 this.comps = this.look_at_comps();
                 cx.notify();
             }
-            CutEvent::Said => {}
+            CutEvent::Said | CutEvent::Act(_) | CutEvent::Does(..) | CutEvent::Works => {}
         });
         // The small pictures leave the graphics card with it.
         cx.on_release(|this, cx| {
@@ -305,6 +315,8 @@ impl Line {
             naming: None,
             to_name: None,
             glides: HashMap::new(),
+            paces: Paces::default(),
+            areas: Vec::new(),
             ghosts: Vec::new(),
             falls: Vec::new(),
             still: true,
@@ -353,6 +365,7 @@ impl Line {
         let old = std::mem::replace(&mut self.video, video);
         self.memory.forget();
         let still = std::mem::take(&mut self.still);
+        let paces = std::mem::take(&mut self.paces);
         if self.video.sources.len() != self.films.len() {
             self.films = self.look_at_films(cx);
             self.memory.strips = None;
@@ -366,7 +379,7 @@ impl Line {
         self.comps = self.look_at_comps();
         if !still && motion(cx) {
             let was = old.place(self.comp.as_deref()).cloned().unwrap_or_default();
-            self.glide_from(&was, fallen);
+            self.glide_from(&was, fallen, &paces);
         }
         self.keep_picked(cx);
         // What is held may look different by now, or be gone.
@@ -379,13 +392,16 @@ impl Line {
     }
 
     /// Compares where clips were with where they are.
-    fn glide_from(&mut self, was: &Place, fallen: &[Arc<Clip>]) {
+    fn glide_from(&mut self, was: &Place, fallen: &[Arc<Clip>], paces: &Paces) {
         let now = Instant::now();
         let span = self.sight.now;
+        // What is seen when a pointer gets there is not known yet.
         let seen = |c: &Clip| {
             let (from, to) = (span.x(c.at as f64), span.x(c.end() as f64));
-            to > -200.0 && from < self.sight.wide() + 200.0
+            paces.others.is_some() || to > -200.0 && from < self.sight.wide() + 200.0
         };
+        let act = paces.act;
+        let pace = |id: &Id| paces.of(id).unwrap_or(Pace { since: now, lasts: GLIDES });
         let old: HashMap<&Id, (usize, &Arc<Clip>)> = was
             .tracks
             .iter()
@@ -401,7 +417,7 @@ impl Line {
             there.insert(&c.id);
             let Some((t, o)) = old.get(&c.id) else {
                 if seen(c) {
-                    glides.push((c.id.clone(), Glide { since: now, from: None }));
+                    glides.push((c.id.clone(), Glide { pace: pace(&c.id), from: None, act }));
                 }
                 continue;
             };
@@ -409,10 +425,30 @@ impl Line {
             if (o.at, o.length, layer) == (c.at, c.length, track) || !(seen(c) || seen(o)) {
                 continue;
             }
-            // On its way already: from where it is now.
-            if let Some((y, h)) = slots.get(&layer) {
-                let from = Some(([o.at as f64, o.length as f64], [*y, *h]));
-                glides.push((c.id.clone(), Glide { since: now, from }));
+            let Some(slot) = slots.get(&layer) else { continue };
+            let across = [o.at as f64, o.length as f64];
+            let mut from = Before { across, layer: Some(layer), slot: *slot };
+            if let Some(runs) = self.glides.get(&c.id) {
+                if runs.from.is_none() && !runs.pace.has_begun(now) {
+                    // Nobody has seen it yet: it comes where it is now.
+                    continue;
+                }
+                // On its way already: from where it is painted.
+                let to = [span.x(across[0]) as f32, slot.0, span.wide(across[1]) as f32, slot.1];
+                let ([x, y, w, h], _) = runs.at(to, now, span, |l| slots.get(&l).copied());
+                let across = [span.frame(x.into()), f64::from(w) * span.each];
+                from = Before { across, layer: None, slot: (y, h) };
+            }
+            glides.push((c.id.clone(), Glide { pace: pace(&c.id), from: Some(from), act }));
+        }
+        // Transitions that are new.
+        let ways = |p: &Place| -> Vec<Id> {
+            p.tracks.iter().flat_map(|t| &t.transitions).map(|q| q.id.clone()).collect()
+        };
+        let known: HashSet<Id> = ways(was).into_iter().collect();
+        for id in place.map(ways).unwrap_or_default() {
+            if !known.contains(&id) {
+                glides.push((id.clone(), Glide { pace: pace(&id), from: None, act }));
             }
         }
         // One that is back does not fall any more.
@@ -422,7 +458,10 @@ impl Line {
         let (falls, gone): (Vec<_>, Vec<_>) = gone.partition(|(id, _)| fallen.contains(*id));
         let gone: Vec<Ghost> = gone
             .into_iter()
-            .map(|(_, (t, c))| Ghost { clip: (*c).clone(), track: *t, since: now })
+            .map(|(id, (t, c))| {
+                let pace = Pace { since: pace(id).since, lasts: FADES };
+                Ghost { clip: (*c).clone(), layer: was.tracks[*t].id, pace, act }
+            })
             .take(MANY)
             .collect();
         let solo = was.tracks.iter().any(|t| t.head.solo);
@@ -434,16 +473,13 @@ impl Line {
             let kind = track.id.kind;
             Some(Lay { clip: c.clone(), kind, y, h, across: [from, to - from], off })
         };
+        let since = falls.first().map_or(now, |(id, _)| pace(id).since);
         let falls: Vec<Lay> = falls.into_iter().filter_map(|(_, (t, c))| lay(t, c)).collect();
-        self.falls.extend(fall::falls(falls, self.sight.wide() as f32, now));
+        self.falls.extend(fall::falls(falls, self.sight.wide() as f32, since, act));
         if glides.len() <= MANY {
             self.glides.extend(glides);
         }
-        // A ghost lies where its layer still is.
-        self.ghosts.extend(gone.into_iter().filter(|g| {
-            let layer = was.tracks[g.track].id;
-            place.is_some_and(|p| p.tracks.get(g.track).is_some_and(|t| t.id == layer))
-        }));
+        self.ghosts.extend(gone);
     }
 
     fn look_at_films(&self, cx: &App) -> HashMap<Id, Film> {
@@ -865,9 +901,9 @@ impl Line {
             self.drag(cx);
             self.aim_over(cx);
         }
-        self.glides.retain(|_, g| now.duration_since(g.since).as_secs_f32() < GLIDES);
-        self.ghosts.retain(|g| now.duration_since(g.since).as_secs_f32() < FADES);
-        self.falls.retain(|f| now.duration_since(f.since).as_secs_f32() < dust::LASTS);
+        self.glides.retain(|_, g| !g.pace.is_over(now));
+        self.ghosts.retain(|g| !g.pace.is_over(now));
+        self.falls.retain(|f| now.saturating_duration_since(f.since).as_secs_f32() < dust::LASTS);
         cx.notify();
     }
 
@@ -1011,6 +1047,8 @@ impl Line {
         let fallen: Vec<Arc<Clip>> = self.falls.iter().map(|f| f.clip.clone()).collect();
         let none = Under::Nothing;
         let hover = if self.hand.is_busy() { &none } else { &self.hover };
+        let here = self.areas.iter().filter(|a| a.comp == self.comp);
+        let tints = here.flat_map(|a| a.kinds.iter().map(|k| (*k, a.tint(&theme)))).collect();
         let mut board = Board {
             video: &video,
             scene,
@@ -1022,13 +1060,18 @@ impl Line {
             glides: &self.glides,
             blade: self.tool == Tool::Blade,
             keys: self.lanes.is_some(),
+            tints,
             now,
             memory: &mut self.memory,
         };
+        let gone =
+            |g: &Ghost| now.saturating_duration_since(g.pace.since).as_secs_f32() / g.pace.lasts;
+        // A ghost lies where its layer still is.
+        let track = |g: &Ghost| scene.place.tracks.iter().position(|t| t.id == g.layer);
         let ghosts: Vec<_> = self
             .ghosts
             .iter()
-            .map(|g| (&*g.clip, g.track, now.duration_since(g.since).as_secs_f32() / FADES))
+            .filter_map(|g| Some((&*g.clip, track(g)?, gone(g).min(1.0))))
             .collect();
         let copies = self.with.alt && lift.is_some();
         let mut b = Brush::new(at, window, cx);

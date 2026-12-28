@@ -164,6 +164,7 @@ impl Workspace {
         if self.is_panel_open(super::PaneTab::Files) {
             self.refresh_browser(cx);
         }
+        self.refresh_videos(cx);
         let Some(dir) = self.focused_dir() else {
             self.changes = self.changes.view_only();
             return;
