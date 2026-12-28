@@ -762,6 +762,8 @@ const SYSTEM: &str = "You are a coding agent in Bhippi OS, working in the user's
     - In Plan mode look and think, but change nothing and run nothing that changes anything. Answer \
     with a plan the user can agree to: the goal in one line, then short numbered steps that name the \
     files, then how you will check it. Ask when something important is open.\n\
+    - \"Show me\" a file, the changes or a page \"in Bhippi\" means: open it on the user's screen with \
+    the panel tool (more_tools), then answer in a line or two.\n\
     - Other Bhippi tools are reached with more_tools: give a name to see its \
     parameters, or say what you need (\"edit a film\", \"phone\", \"draw\") to \
     find one, then the name with arguments to run it. There: app_state, chat_status, chat_result, \

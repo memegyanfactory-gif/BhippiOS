@@ -118,7 +118,8 @@ impl Workspace {
     }
 
     /// What a chat asks of the terminal tabs. Works while the panel is
-    /// closed, and never moves the keyboard or the selected tab.
+    /// closed, and never moves the keyboard. Only a new command's tab comes
+    /// into view.
     pub(super) fn on_terminal_ask(
         &mut self,
         call: WindowCall,
@@ -139,7 +140,11 @@ impl Workspace {
                 return call.answer(closed.map(Into::into));
             }
             WindowAsk::Run { command, wait, lines } => {
-                self.run_for_agent(&call.chat, &command, window, cx).map(|id| (id, wait, lines))
+                let run = self.run_for_agent(&call.chat, &command, window, cx);
+                if let Ok(id) = run {
+                    self.reveal_run(&call.chat, id, window, cx);
+                }
+                run.map(|id| (id, wait, lines))
             }
             WindowAsk::Read { tab, lines } => {
                 self.agent_tab(&call.chat, tab, cx).map(|(id, _)| (id, no_wait, lines))
@@ -152,6 +157,15 @@ impl Workspace {
         match done {
             Ok((id, wait, lines)) => self.answer_with_output(call, id, wait, lines, cx),
             Err(why) => call.answer(Err(why)),
+        }
+    }
+
+    /// A command an agent runs here is for the user's eyes: its tab comes
+    /// into view, but not under busy hands or over another project. The
+    /// command runs either way.
+    fn reveal_run(&mut self, chat: &str, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.away_from(chat).is_none() && !self.has_hands_full(cx) {
+            let _ = self.show_for_agent(chat, "terminal", Some(&id.0.to_string()), window, cx);
         }
     }
 
