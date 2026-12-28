@@ -15,6 +15,8 @@ Nothing of ours runs any more. Everything is committed on `feat/local-models`. S
   - `app/src/smoke_models.rs`: `BHIPPI_SMOKE_SAY_LIMIT` (seconds for one message).
   - `app/src/local_models/hub.rs`: ignored test `live_the_newest_engine_is_fetched_and_runs`.
   - `docs/local-models/live.py`: `LIVE_DIR` (work in that folder), `LIVE_LIMIT` (seconds for the whole run).
+- The build with these edits was stopped half way on the owner's word, so `bhippi.exe` in the build folder is
+  older than the code. Mistral's first real chat had not begun.
 - Last full test run, before these edits: app 380, mcp 104 and ui 354 passed.
 
 Next, in this order:
