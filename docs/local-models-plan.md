@@ -50,6 +50,12 @@ spare (the driver has crashed when full); GPU at most 200 W, short runs; ask bef
 ## 6. Settings › Providers
 
 - [ ] Download, cancel, load and eject; usable as soon as a download is complete.
+- [ ] Get models (owner, 2026-12-28, like LM Studio's): search Hugging Face, picks, logos, facts, which
+  version fits this PC, download with progress that goes on where it stopped and is checked against
+  its checksum, then use it in a chat; remove it again. Code: `app/src/shell/model_shop.rs`,
+  `app/src/local_models/hub.rs`.
+- [ ] The engine (llama.cpp's official build) comes by itself when it is missing or too old for a model;
+  files the owner put there stay.
 - [ ] LM Studio and Ollama found by themselves, any other address can be added.
 
 ## 7. Proof

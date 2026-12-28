@@ -2,15 +2,18 @@
 //! where their files are, how much context and graphics memory each gets,
 //! and what OpenCode is told about them.
 //!
-//! [`server`] loads and ejects them; [`relay`] stands between OpenCode and
+//! [`hub`] finds and downloads them; [`server`] loads and ejects them; [`relay`] stands between OpenCode and
 //! the model, so a message waits for a model that is still loading and the
 //! real speed is known.
 
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use bhippi_adapters::AcpAgentConfig;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod hub;
 pub mod others;
 pub mod relay;
 pub mod server;
@@ -30,16 +33,28 @@ pub struct LocalModel {
     pub sees: bool,
     /// The most context the model was made for.
     pub max_context: u32,
+    /// The names of its files, for a model that was picked from Hugging
+    /// Face: the first part, then the part that reads pictures.
+    pub file: Option<&'static str>,
+    pub eyes: Option<&'static str>,
+    /// How big all its files are together; 0: not known.
+    pub size: u64,
 }
 
 impl LocalModel {
+    /// `owner/repo` on Hugging Face.
+    pub fn hub_id(&self) -> &'static str {
+        self.repo.split_once(':').map_or(self.repo, |(id, _)| id)
+    }
+
     /// The name OpenCode knows it by, as stored with a chat.
     pub fn choice(&self) -> String {
         format!("bhippi-{}/{}", self.port, self.id)
     }
 }
 
-pub const LOCAL_MODELS: &[LocalModel] = &[
+/// The models Bhippi always lists.
+const OWN: &[LocalModel] = &[
     LocalModel {
         id: "qwen4",
         name: "Qwen4 35B",
@@ -48,6 +63,9 @@ pub const LOCAL_MODELS: &[LocalModel] = &[
         experts: true,
         sees: true,
         max_context: 1_048_576,
+        file: None,
+        eyes: None,
+        size: 36_100_000_000,
     },
     LocalModel {
         id: "qwen36",
@@ -57,6 +75,9 @@ pub const LOCAL_MODELS: &[LocalModel] = &[
         experts: true,
         sees: true,
         max_context: 262_144,
+        file: None,
+        eyes: None,
+        size: 0,
     },
     LocalModel {
         id: "coder",
@@ -66,14 +87,186 @@ pub const LOCAL_MODELS: &[LocalModel] = &[
         experts: false,
         sees: false,
         max_context: 32_768,
+        file: None,
+        eyes: None,
+        size: 0,
     },
 ];
+
+/// The setting that keeps the models the user picked from Hugging Face.
+pub const SETTING: &str = "local_models.added";
+/// The first port of the models the user added.
+const FIRST_PORT: u16 = 18_110;
+
+/// A model the user picked from Hugging Face, as it is saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Saved {
+    id: String,
+    name: String,
+    port: u16,
+    repo: String,
+    file: String,
+    #[serde(default)]
+    eyes: Option<String>,
+    #[serde(default)]
+    experts: bool,
+    max_context: u32,
+    #[serde(default)]
+    size: u64,
+}
+
+struct Added {
+    saved: Vec<Saved>,
+    models: Vec<&'static LocalModel>,
+}
+
+static ADDED: RwLock<Added> = RwLock::new(Added { saved: Vec::new(), models: Vec::new() });
+
+/// A model lives as long as the app: chats, servers and pages point at it.
+/// There are only ever a few.
+fn keep(saved: &Saved) -> &'static LocalModel {
+    static KEPT: LazyLock<std::sync::Mutex<Vec<(Saved, &'static LocalModel)>>> =
+        LazyLock::new(Default::default);
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, model)) = kept.iter().find(|(s, _)| s == saved) {
+        return model;
+    }
+    let text = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
+    let model: &'static LocalModel = Box::leak(Box::new(LocalModel {
+        id: text(&saved.id),
+        name: text(&saved.name),
+        port: saved.port,
+        repo: text(&saved.repo),
+        experts: saved.experts,
+        sees: saved.eyes.is_some(),
+        max_context: saved.max_context,
+        file: Some(text(&saved.file)),
+        eyes: saved.eyes.as_deref().map(text),
+        size: saved.size,
+    }));
+    kept.push((saved.clone(), model));
+    model
+}
+
+/// Every model: Bhippi's own list, then what the user added.
+pub fn models() -> Vec<&'static LocalModel> {
+    let added = ADDED.read().unwrap_or_else(PoisonError::into_inner);
+    OWN.iter().chain(added.models.iter().copied()).collect()
+}
+
+pub fn by_id(id: &str) -> Option<&'static LocalModel> {
+    models().into_iter().find(|m| m.id == id)
+}
+
+/// The model of this repository and version, when it is in the list.
+pub fn by_repo(id: &str, quant: &str) -> Option<&'static LocalModel> {
+    let repo = format!("{id}:{quant}");
+    models().into_iter().find(|m| m.repo.eq_ignore_ascii_case(&repo))
+}
+
+/// Takes over the saved models.
+pub fn restore(json: &str) {
+    let saved: Vec<Saved> = serde_json::from_str(json).unwrap_or_default();
+    set_added(saved.into_iter().filter(|s| hub::valid_id(hub_id(&s.repo))).collect());
+}
+
+fn hub_id(repo: &str) -> &str {
+    repo.split_once(':').map_or(repo, |(id, _)| id)
+}
+
+/// Gives back what to save.
+fn set_added(saved: Vec<Saved>) -> String {
+    let json = serde_json::to_string(&saved).unwrap_or_default();
+    let models = saved.iter().map(keep).collect();
+    *ADDED.write().unwrap_or_else(PoisonError::into_inner) = Added { saved, models };
+    others::list_changed();
+    json
+}
+
+fn added() -> Vec<Saved> {
+    ADDED.read().unwrap_or_else(PoisonError::into_inner).saved.clone()
+}
+
+/// Puts a version of a model in the list, with what to save. One that is in
+/// it already is given back as it is.
+pub fn add(detail: &hub::Detail, version: usize) -> Option<(&'static LocalModel, Option<String>)> {
+    let version = detail.versions.get(version)?;
+    let id = &detail.found.id;
+    if let Some(model) = by_repo(id, &version.quant) {
+        return Some((model, None));
+    }
+    let mut saved = added();
+    let port = (FIRST_PORT..).find(|p| saved.iter().all(|s| s.port != *p))?;
+    // Two versions of one model are told apart by their version.
+    let name = short_name(id);
+    let twin = models().iter().any(|m| m.name == name);
+    let name = if twin { format!("{name} {}", version.quant) } else { name };
+    let slug: String = format!("{id}-{}", version.quant)
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let new = Saved {
+        id: slug,
+        name,
+        port,
+        repo: format!("{id}:{}", version.quant),
+        file: version.parts[0].name().to_string(),
+        eyes: detail.eyes.as_ref().map(|e| e.name().to_string()),
+        experts: detail.found.experts,
+        max_context: if detail.found.context == 0 { 32_768 } else { detail.found.context },
+        size: version.size() + detail.eyes.as_ref().map_or(0, |e| e.size),
+    };
+    saved.push(new.clone());
+    let json = set_added(saved);
+    Some((keep(&new), Some(json)))
+}
+
+/// Takes a model the user added out of the list and off the disk (only out
+/// of Bhippi's own folder); gives back what to save.
+pub fn remove(model: &'static LocalModel) -> Option<String> {
+    let mut saved = added();
+    let before = saved.len();
+    saved.retain(|s| s.id != model.id);
+    if saved.len() == before {
+        return None;
+    }
+    server::eject(model);
+    server::cancel_download(model);
+    let id = model.hub_id();
+    let folder = hub::folder(id);
+    if saved.iter().any(|s| hub_id(&s.repo) == id) {
+        // Another version of it stays, and shares the part for pictures.
+        let mut found = Vec::new();
+        walk(&folder, 0, &mut found);
+        let stem =
+            model.file.map(|f| f.split("-00001-of-").next().unwrap_or(f)).unwrap_or(model.id);
+        for path in found {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if name.starts_with(stem) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    } else if hub::valid_id(id) && folder.is_dir() {
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+    Some(set_added(saved))
+}
+
+/// "unsloth/Qwen3.5-9B-GGUF" is "Qwen3.5 9B".
+pub fn short_name(id: &str) -> String {
+    let repo = id.rsplit('/').next().unwrap_or(id);
+    let at = repo.to_lowercase().rfind("gguf").unwrap_or(repo.len());
+    let name = repo[..at].trim_end_matches(['-', '_', '.', ' ']);
+    let name = if name.is_empty() { repo } else { name };
+    name.replace(['-', '_'], " ")
+}
 
 /// The model a chat's choice names; no choice is the first one.
 pub fn chosen(model: Option<&str>) -> Option<&'static LocalModel> {
     match model {
-        None => LOCAL_MODELS.first(),
-        Some(choice) => LOCAL_MODELS.iter().find(|m| m.choice() == choice || m.id == choice),
+        None => OWN.first(),
+        Some(choice) => models().into_iter().find(|m| m.choice() == choice || m.id == choice),
     }
 }
 
@@ -82,11 +275,28 @@ pub fn root() -> PathBuf {
     std::env::home_dir().unwrap_or_default().join(".cache/bhippi")
 }
 
-/// The runtime for the graphics card or for the processor alone.
+/// The program that runs models: the newest engine Bhippi fetched, else the
+/// one put there by hand for the graphics card or for the processor alone.
 pub fn runtime(gpu: bool) -> Option<PathBuf> {
+    let number = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u64>().ok()
+    };
+    let engines = std::fs::read_dir(hub::engines()).into_iter().flatten().flatten();
+    let newest = engines.map(|e| e.path()).filter(|p| number(p).is_some()).max_by_key(number);
+    newest
+        .and_then(|dir| engine_in(&dir))
+        .or_else(|| engine_in(&root().join(if gpu { "llama-vulkan" } else { "llama-cpu" })))
+}
+
+/// The server program in a folder or one below it.
+fn engine_in(folder: &Path) -> Option<PathBuf> {
     let exe = format!("llama-server{}", std::env::consts::EXE_SUFFIX);
-    let path = root().join(if gpu { "llama-vulkan" } else { "llama-cpu" }).join(exe);
-    path.is_file().then_some(path)
+    let below = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+    std::iter::once(folder.to_path_buf())
+        .chain(below.flat_map(|dir| [dir.join("bin"), dir]))
+        .map(|dir| dir.join(&exe))
+        .find(|path| path.is_file())
 }
 
 /// A model's files on this PC.
@@ -108,32 +318,35 @@ fn hub_folder(model: &LocalModel) -> Option<PathBuf> {
     Some(hub.join(format!("models--{}", repo.replace('/', "--"))))
 }
 
-/// What of a download is here, in bytes, and whether some of it is still
-/// under way.
-pub fn arrived(model: &LocalModel) -> (u64, bool) {
-    fn add(folder: &Path, sum: &mut (u64, bool)) {
-        for path in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()) {
-            if path.is_dir() {
-                add(&path, sum);
-            } else if let Ok(meta) = std::fs::metadata(&path) {
-                sum.0 += meta.len();
-                sum.1 |= path.extension().is_some_and(|e| e == "downloadInProgress");
-            }
-        }
-    }
-    let mut sum = (0, false);
-    if let Some(folder) = hub_folder(model) {
-        add(&folder, &mut sum);
-    }
-    sum
-}
-
-/// Where the model's files are: Hugging Face's own folder or Bhippi's.
+/// Where the model's files are: Bhippi's folder, Hugging Face's own or LM
+/// Studio's.
 pub fn files(model: &LocalModel) -> Option<Files> {
     let (repo, quant) = model.repo.split_once(':')?;
+    let own = hub::folder(repo);
     let hub = hub_folder(model)?.join("snapshots");
+    if let Some(file) = model.file {
+        let studio = std::env::home_dir()?.join(".lmstudio/models").join(repo);
+        return [own, hub, studio].iter().find_map(|dir| find_exactly(dir, file, model.eyes));
+    }
     let name = repo.rsplit('/').next().unwrap_or(repo).trim_end_matches("-GGUF");
-    find_in(&hub, name, quant).or_else(|| find_in(&root().join("models"), name, quant))
+    find_in(&own, name, quant)
+        .or_else(|| find_in(&hub, name, quant))
+        .or_else(|| find_in(&root().join("models"), name, quant))
+}
+
+/// These files, all parts of the model and the part for pictures too.
+fn find_exactly(folder: &Path, file: &str, eyes: Option<&str>) -> Option<Files> {
+    let mut found = Vec::new();
+    walk(folder, 4, &mut found);
+    let named = |name: &str| {
+        found.iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name)).cloned()
+    };
+    let model = named(file).filter(|p| whole(p, &file.to_ascii_lowercase()))?;
+    let eyes = match eyes {
+        Some(name) => Some(named(name)?),
+        None => None,
+    };
+    Some(Files { model, eyes })
 }
 
 fn find_in(folder: &Path, name: &str, quant: &str) -> Option<Files> {
@@ -297,8 +510,8 @@ const LEFT_OUT: [&str; 9] = [
 /// OpenCode's settings: the models behind the relay, each with the context
 /// it really has, a short text and few tools.
 fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
-    let providers: serde_json::Map<String, Value> = LOCAL_MODELS
-        .iter()
+    let providers: serde_json::Map<String, Value> = models()
+        .into_iter()
         .map(|m| {
             let context = context(m);
             let input: &[&str] = if m.sees { &["text", "image"] } else { &["text"] };
@@ -324,7 +537,7 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
     json!({
         "enabled_providers": names,
         "providers": providers,
-        "model": LOCAL_MODELS[0].choice(),
+        "model": OWN[0].choice(),
         "permissions": permissions,
         // Bhippi names its chats itself; a second request would also push
         // the chat out of the model's memory.
@@ -345,8 +558,8 @@ mod tests {
     fn local_chat_catalog_is_loopback_only() {
         let settings = settings(4_000, |_| 65_536);
         assert_eq!(settings["model"], "bhippi-8080/qwen4");
-        assert!(settings["enabled_providers"].as_array().unwrap().len() >= LOCAL_MODELS.len());
-        for model in LOCAL_MODELS {
+        assert!(settings["enabled_providers"].as_array().unwrap().len() >= OWN.len());
+        for model in OWN {
             let provider = &settings["providers"][format!("bhippi-{}", model.port)];
             let url = format!("http://127.0.0.1:4000/m/{}/v1", model.port);
             assert_eq!(provider["settings"]["baseURL"], url);
@@ -357,7 +570,7 @@ mod tests {
 
     #[test]
     fn context_follows_the_free_graphics_memory() {
-        let qwen = &LOCAL_MODELS[0];
+        let qwen = &OWN[0];
         let at = |free| plan(qwen, Some(free), Some(9_500));
         assert_eq!((at(9_000).context, at(9_000).small_cache), (131_072, true));
         assert_eq!((at(5_700).context, at(5_700).gpu), (65_536, true));
@@ -366,8 +579,8 @@ mod tests {
         // What others hold and the runtime cannot see is left alone.
         assert_eq!(at(5_700).leave, SPARE + 3_800);
         // No model gets more than it was made for.
-        assert_eq!(plan(&LOCAL_MODELS[2], Some(9_000), None).context, 32_768);
-        assert!(!plan(&LOCAL_MODELS[2], Some(9_000), None).small_cache);
+        assert_eq!(plan(&OWN[2], Some(9_000), None).context, 32_768);
+        assert!(!plan(&OWN[2], Some(9_000), None).small_cache);
         assert!(!plan(qwen, None, None).gpu, "no card");
     }
 

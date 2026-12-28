@@ -681,6 +681,9 @@ impl Workspace {
         .detach();
 
         cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)).detach();
+        if let Some(saved) = crate::prefs::get(&store, crate::local_models::SETTING) {
+            crate::local_models::restore(&saved);
+        }
         if let Some(saved) = crate::prefs::get(&store, crate::local_models::others::SETTING) {
             crate::local_models::others::restore(&saved);
         }
@@ -1646,7 +1649,7 @@ impl Workspace {
     fn watch_local_models(cx: &mut Context<Self>) {
         let changes = crate::local_models::server::changes();
         std::thread::spawn(|| {
-            crate::local_models::LOCAL_MODELS.iter().for_each(crate::local_models::server::look);
+            crate::local_models::models().into_iter().for_each(crate::local_models::server::look);
             crate::local_models::others::look_at_all();
         });
         cx.spawn(async move |this, cx| {

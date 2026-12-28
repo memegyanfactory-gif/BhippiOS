@@ -79,6 +79,12 @@ pub fn offers(key: &str) -> Option<Vec<Offer>> {
     known().offers.get(key).cloned()
 }
 
+/// Other models are in the list now: pickers ask again.
+pub(super) fn list_changed() {
+    VERSION.fetch_add(1, Ordering::Relaxed);
+    changed();
+}
+
 /// Takes over the saved addresses.
 pub fn restore(json: &str) {
     known().own = serde_json::from_str(json).unwrap_or_default();

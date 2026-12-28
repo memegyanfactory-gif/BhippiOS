@@ -7,13 +7,14 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
 use std::process::{Child, Command, Stdio};
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bhippi_ui::limits::{LocalModelState, LocalPhase};
 use serde_json::Value;
 
-use super::{LOCAL_MODELS, LocalModel, Plan, files, plan, runtime};
+use super::{LocalModel, Plan, by_id, files, hub, plan, runtime};
 
 /// A cold start reads tens of gigabytes from the disk.
 const LOAD_LIMIT: Duration = Duration::from_secs(300);
@@ -22,6 +23,9 @@ const LINGER: Duration = Duration::from_secs(600);
 
 /// Why a load ended when its model was ejected meanwhile: not a failure.
 const EJECTED: &str = "The model was ejected. Send the message again to load it.";
+
+/// Why a load ended when the engine does not know this kind of model.
+const TOO_NEW: &str = "It needs a newer engine.";
 
 /// A server Bhippi started.
 struct Own {
@@ -37,8 +41,8 @@ struct State {
     facts: HashMap<&'static str, LocalModelState>,
     /// The context a model is started with: sessions were told so.
     contexts: HashMap<&'static str, Plan>,
-    /// Downloads under way, by model.
-    downloads: HashMap<&'static str, Child>,
+    /// Downloads under way, by model; set to true, one stops.
+    downloads: HashMap<&'static str, Arc<AtomicBool>>,
     /// Ejected while they were loading.
     cancelled: HashSet<&'static str>,
     /// Since when no chat shows Bhippi's own model.
@@ -65,6 +69,7 @@ pub fn facts(model: &'static LocalModel) -> LocalModelState {
     let state = state();
     let mut facts = state.facts.get(model.id).cloned().unwrap_or_default();
     facts.name = model.name.into();
+    facts.size_mib = Some(model.size >> 20).filter(|size| *size > 0);
     if facts.context.is_none() {
         facts.context = state.contexts.get(model.id).map(|p| p.context.into());
     }
@@ -133,7 +138,7 @@ fn output(program: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> Option<String>
     ))
 }
 
-fn no_window(command: &mut Command) {
+pub(super) fn no_window(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -148,6 +153,17 @@ fn no_window(command: &mut Command) {
 fn driver_free() -> Option<u32> {
     let text = output("nvidia-smi", &["--query-gpu=memory.free", "--format=csv,noheader,nounits"])?;
     text.lines().next()?.trim().parse().ok()
+}
+
+/// All of the graphics card's memory, in MiB.
+pub(super) fn card_memory() -> Option<u32> {
+    let ask = ["--query-gpu=memory.total", "--format=csv,noheader,nounits"];
+    let driver = output("nvidia-smi", &ask).and_then(|t| t.lines().next()?.trim().parse().ok());
+    driver.or_else(|| {
+        let text = output(runtime(true)?, &["--list-devices"])?;
+        let line = text.lines().find(|l| l.contains("MiB free)"))?;
+        line.rsplit('(').next()?.split(' ').next()?.parse().ok()
+    })
 }
 
 /// Free graphics memory as the runtime counts it: "(10267 MiB, 9484 MiB free)".
@@ -180,7 +196,7 @@ fn plan_for(model: &'static LocalModel) -> Plan {
 /// The context a session is told about: what the running server has, else
 /// what it will be started with.
 pub fn context_for(model: &LocalModel) -> u32 {
-    let Some(model) = LOCAL_MODELS.iter().find(|m| m.id == model.id) else { return 16_384 };
+    let Some(model) = by_id(model.id) else { return 16_384 };
     if let Some(context) = running_context(model) {
         note(model, |f| f.context = Some(context));
         return u32::try_from(context).unwrap_or(u32::MAX);
@@ -223,7 +239,18 @@ pub fn load(model: &'static LocalModel) -> Result<(), String> {
     note(model, |f| f.phase = LocalPhase::Loading);
     let done = {
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-        start(model)
+        match start(model) {
+            // Newer than the program that runs it: with the newest one.
+            Err(why) if why == TOO_NEW => match hub::get_engine(&AtomicBool::new(false)) {
+                Ok(true) => {
+                    state().contexts.remove(model.id);
+                    start(model)
+                }
+                Ok(false) => Err(format!("No engine can run {} yet.", model.name)),
+                Err(e) => Err(format!("{} needs a newer engine. {e}", model.name)),
+            },
+            done => done,
+        }
     };
     note(model, |f| {
         f.phase = match &done {
@@ -253,7 +280,11 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
     let plan = plan_for(model);
     stop_own();
     let Some(exe) = runtime(plan.gpu).or_else(|| runtime(false)).or_else(|| runtime(true)) else {
-        return Err("The program that runs open models (llama-server) is not installed.".into());
+        return Err(
+            "The engine that runs open models is not here. Get it in Settings \u{203a} Providers \
+                    \u{203a} Open Models \u{203a} Get models."
+                .into(),
+        );
     };
     let before = driver_free();
     if state().cancelled.contains(model.id) {
@@ -267,7 +298,7 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         Some(eyes) => command.arg("--mmproj").arg(eyes).arg("--no-mmproj-offload"),
         None => command.arg("--no-mmproj"),
     };
-    let log = crate::diagnostics::logs_dir().map(|d| d.join("local-model.log"));
+    let log = log_file();
     let writer = || log.as_ref().and_then(|path| std::fs::File::create(path).ok());
     if let Some(file) = writer() {
         let other = file.try_clone().ok();
@@ -300,6 +331,16 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
     ready
 }
 
+fn log_file() -> Option<std::path::PathBuf> {
+    crate::diagnostics::logs_dir().map(|d| d.join("local-model.log"))
+}
+
+/// Whether the server said this in its last run.
+fn log_says(what: &str) -> bool {
+    let log = log_file().and_then(|path| std::fs::read(path).ok()).unwrap_or_default();
+    String::from_utf8_lossy(&log).contains(what)
+}
+
 /// Waits for the server on the model's port.
 fn wait(model: &'static LocalModel) -> Result<(), String> {
     let since = Instant::now();
@@ -317,6 +358,9 @@ fn wait(model: &'static LocalModel) -> Result<(), String> {
         };
         // Someone else's server: gone when nothing answers.
         if ours.unwrap_or_else(|| get(port(model), "/health").is_none()) {
+            if ours.is_some() && log_says("unknown model architecture") {
+                return Err(TOO_NEW.into());
+            }
             return Err(format!(
                 "{} stopped while it was loading. The reason is in logs\\local-model.log.",
                 model.name
@@ -336,7 +380,7 @@ fn stop_own() {
     let _ = own.child.kill();
     let _ = own.child.wait();
     // Its plan stays: open sessions were told that context.
-    if let Some(model) = LOCAL_MODELS.iter().find(|m| m.id == own.id) {
+    if let Some(model) = by_id(own.id) {
         note(model, |f| *f = LocalModelState::default());
     }
 }
@@ -352,80 +396,79 @@ pub fn eject(model: &'static LocalModel) {
     }
 }
 
-/// Downloads the model from Hugging Face. The runtime does it (it goes on
-/// where an earlier one stopped) and is ended as soon as every file is
-/// here; then the model is there to be picked, and `then` runs.
+/// Downloads the model from Hugging Face, and the program that runs it when
+/// there is none; then the model is there to be picked, and `then` runs.
 pub fn download(model: &'static LocalModel, then: impl FnOnce() + Send + 'static) {
-    if state().downloads.contains_key(model.id) {
-        return;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut state = state();
+        if state.downloads.contains_key(model.id) {
+            return;
+        }
+        state.downloads.insert(model.id, stop.clone());
     }
-    let fail = |why: String| note(model, |f| f.phase = LocalPhase::Failed(why));
-    let Some(exe) = runtime(false).or_else(|| runtime(true)) else {
-        return fail("The program that runs open models (llama-server) is not installed.".into());
-    };
-    // A port of its own: the half-ready server must not pass for the model.
-    let free = std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr());
-    let port = free.map_or(18_099, |a| a.port()).to_string();
-    let mut command = Command::new(exe);
-    command
-        .args(["-hf", model.repo, "--host", "127.0.0.1", "--port", &port, "-c", "512", "-ngl", "0"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    no_window(&mut command);
-    let child = match command.spawn() {
-        Ok(child) => child,
-        Err(e) => return fail(format!("The download did not start: {e}")),
-    };
-    let job = bhippi_governor::Job::hold(child.id(), None, None);
-    state().downloads.insert(model.id, child);
+    note(model, |f| f.phase = LocalPhase::Downloading(0));
     std::thread::spawn(move || {
-        let _job = job;
-        let done = loop {
-            let (bytes, under_way) = super::arrived(model);
-            note(model, |f| f.phase = LocalPhase::Downloading(bytes / (1024 * 1024)));
-            // The part that reads pictures is a file of its own.
-            let all = files(model).is_some_and(|f| f.eyes.is_some() || !model.sees);
-            if !under_way && all {
-                break Some(true);
+        let done = get_all(model, &stop);
+        {
+            let mut state = state();
+            // Cancelled and started again meanwhile: that one goes on.
+            if state.downloads.get(model.id).is_some_and(|now| Arc::ptr_eq(now, &stop)) {
+                state.downloads.remove(model.id);
+            } else if state.downloads.contains_key(model.id) {
+                return;
             }
-            let ended = match state().downloads.get_mut(model.id) {
-                Some(child) => child.try_wait().ok().flatten().is_some(),
-                None => break None, // Cancelled.
-            };
-            if ended {
-                break Some(false);
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        };
-        let child = state().downloads.remove(model.id);
-        if let Some(mut child) = child {
-            let _ = child.kill();
-            let _ = child.wait();
         }
         match done {
-            Some(true) => {
+            Ok(()) => {
+                state().contexts.remove(model.id);
                 look(model);
+                super::others::list_changed();
                 then();
             }
-            Some(false) => note(model, |f| {
-                f.phase = LocalPhase::Failed(format!(
-                    "The download of {} stopped. Check the connection and the free disk space, \
-                     then start it again: it goes on where it stopped.",
-                    model.name
-                ));
-            }),
-            None => look(model),
+            Err(why) if why == hub::STOPPED => look(model),
+            Err(why) => note(model, |f| f.phase = LocalPhase::Failed(why)),
         }
     });
 }
 
+fn get_all(model: &'static LocalModel, stop: &AtomicBool) -> Result<(), String> {
+    if files(model).is_none() {
+        let (id, quant) = model.repo.split_once(':').ok_or("Its name is not complete.")?;
+        let detail = hub::detail(id)?;
+        let version = detail
+            .versions
+            .iter()
+            .find(|v| match model.file {
+                Some(file) => v.parts[0].name() == file,
+                None => v.quant.eq_ignore_ascii_case(quant),
+            })
+            .ok_or("This version is not on Hugging Face any more. Pick another one.")?;
+        let mut parts = version.parts.clone();
+        parts.extend(detail.eyes.clone().filter(|_| model.sees));
+        let mut told = Instant::now();
+        hub::fetch(id, &parts, stop, &mut |bytes| {
+            if told.elapsed() > Duration::from_millis(500) {
+                told = Instant::now();
+                note(model, |f| f.phase = LocalPhase::Downloading(bytes >> 20));
+            }
+        })?;
+    }
+    if runtime(true).is_none() && runtime(false).is_none() {
+        hub::get_engine(stop)?;
+    }
+    if files(model).is_none() {
+        return Err("The files are here but could not be found again. Try once more.".into());
+    }
+    Ok(())
+}
+
 /// Stops a download; what is here stays for the next try.
 pub fn cancel_download(model: &'static LocalModel) {
-    let child = state().downloads.remove(model.id);
-    if let Some(mut child) = child {
-        let _ = child.kill();
-        let _ = child.wait();
+    let stop = state().downloads.remove(model.id);
+    if let Some(stop) = stop {
+        stop.store(true, Ordering::Relaxed);
+        look(model);
     }
 }
 

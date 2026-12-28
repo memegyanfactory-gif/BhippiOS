@@ -28,6 +28,15 @@ const LOGOS: &[(&str, &str, Option<u32>)] = &[
     ("opencode", include_str!("../assets/providers/opencode.svg"), Some(0x45464F)),
     ("open-models", include_str!("../assets/providers/open-models.svg"), Some(0x2F6F8F)),
     ("antigravity", include_str!("../assets/providers/antigravity.svg"), None),
+    // Who made an open model.
+    ("model-qwen", include_str!("../assets/providers/model-qwen.svg"), Some(0x615CED)),
+    ("model-deepseek", include_str!("../assets/providers/model-deepseek.svg"), Some(0x4D6BFE)),
+    ("model-meta", include_str!("../assets/providers/model-meta.svg"), Some(0x0467DF)),
+    ("model-mistralai", include_str!("../assets/providers/model-mistralai.svg"), Some(0xFA520F)),
+    ("model-nvidia", include_str!("../assets/providers/model-nvidia.svg"), Some(0x76B900)),
+    ("model-google", include_str!("../assets/providers/model-google.svg"), Some(0x4285F4)),
+    ("model-minimax", include_str!("../assets/providers/model-minimax.svg"), Some(0xE73562)),
+    ("model-bytedance", include_str!("../assets/providers/model-bytedance.svg"), Some(0x3C8CFF)),
 ];
 
 static ALL: LazyLock<Vec<Logo>> = LazyLock::new(|| {
@@ -117,6 +126,39 @@ pub fn provider_logo(name: &str) -> Option<&'static Logo> {
     ALL.iter().find(|logo| lower.starts_with(logo.key))
 }
 
+/// The logo of who made an open model, by its name on Hugging Face
+/// (`owner/repo`). Packagers put other makers' models up, so the model's own
+/// name counts before the owner's.
+pub fn model_logo(id: &str) -> Option<&'static Logo> {
+    const MAKERS: &[(&str, &str)] = &[
+        // First: these are also built from others' models and named so.
+        ("nemotron", "model-nvidia"),
+        ("nemochonk", "model-nvidia"),
+        ("deepseek", "model-deepseek"),
+        ("qwen", "model-qwen"),
+        ("qwq", "model-qwen"),
+        ("gpt-oss", "codex"),
+        ("llama", "model-meta"),
+        ("muse-", "model-meta"),
+        ("mistral", "model-mistralai"),
+        ("ministral", "model-mistralai"),
+        ("magistral", "model-mistralai"),
+        ("devstral", "model-mistralai"),
+        ("codestral", "model-mistralai"),
+        ("mixtral", "model-mistralai"),
+        ("gemma", "model-google"),
+        ("kimi", "kimi"),
+        ("minimax", "model-minimax"),
+        ("seed-", "model-bytedance"),
+        ("nvidia", "model-nvidia"),
+    ];
+    let lower = id.to_lowercase();
+    let (owner, name) = lower.split_once('/').unwrap_or(("", &lower));
+    let of = |text: &str| MAKERS.iter().find(|(word, _)| text.contains(word)).map(|(_, key)| *key);
+    let key = of(name).or_else(|| of(owner))?;
+    ALL.iter().find(|logo| logo.key == key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +180,12 @@ mod tests {
         }
         assert!(provider_logo("Grok Build").is_none());
         assert!(provider_logo("Demo agent").is_none());
+        let of = |id| model_logo(id).map(|logo| logo.key);
+        assert_eq!(of("unsloth/Qwen4-35B-A3B-GGUF"), Some("model-qwen"));
+        assert_eq!(of("unsloth/DeepSeek-R1-Distill-Qwen-8B"), Some("model-deepseek"));
+        assert_eq!(of("unsloth/gpt-oss-20b-GGUF"), Some("codex"));
+        assert_eq!(of("nvidia/Dory-4B-GGUF"), Some("model-nvidia"));
+        assert_eq!(of("someone/thing-GGUF"), None);
         assert!(provider_logo("Antigravity").is_some_and(|l| l.tile.is_none()));
     }
 

@@ -1632,6 +1632,8 @@ pub fn run(
                     shell.demo_provider_detail("claude", cx);
                 }
                 "settings-providers" => shell.open_settings(Section::Providers, cx),
+                // Get models, with made-up answers.
+                "settings-get-models" => shell.demo_model_shop(cx),
                 // Its last section: Keeping turns going (harness plan H1).
                 "settings-harness" => {
                     shell.open_settings(Section::Providers, cx);

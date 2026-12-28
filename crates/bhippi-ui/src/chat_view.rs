@@ -1869,6 +1869,7 @@ impl ChatView {
                     reading: works.then_some(312.),
                     writing: works.then_some(18.4),
                     gpu_mib: works.then_some(4_300),
+                    size_mib: Some(34_400),
                 }),
                 ..Default::default()
             };

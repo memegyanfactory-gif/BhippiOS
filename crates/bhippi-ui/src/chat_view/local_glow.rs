@@ -318,9 +318,9 @@ fn trouble(state: &LocalModelState) -> Option<String> {
             state.name
         )),
         LocalPhase::Downloading(mib) => Some(format!(
-            "{} is being downloaded ({:.1} GB so far). It loads here as soon as it is complete.",
+            "{} is being downloaded ({}). It loads here as soon as it is complete.",
             state.name,
-            *mib as f64 / 1024.
+            crate::limits::download_text(*mib, state.size_mib)
         )),
         LocalPhase::Failed(why) => Some(why.clone()),
         _ => None,

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{LOCAL_MODELS, LocalModel, others, server};
+use super::{LocalModel, others, server};
 
 /// Longest request head taken.
 const HEAD_LIMIT: usize = 64 * 1024;
@@ -182,7 +182,8 @@ fn route(head: &str) -> Result<(To, String), (&'static str, &'static str)> {
     }
     let part = |start: &str| path.strip_prefix(start).and_then(|p| p.split_once('/'));
     let (to, path) = if let Some((port, path)) = part("/m/") {
-        let model = LOCAL_MODELS.iter().find(|m| m.port.to_string() == port).ok_or(not_found)?;
+        let model =
+            super::models().into_iter().find(|m| m.port.to_string() == port).ok_or(not_found)?;
         (To::Own(model), format!("/{path}"))
     } else {
         let (key, path) = part("/o/").ok_or(not_found)?;

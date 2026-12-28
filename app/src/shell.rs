@@ -12,6 +12,7 @@ pub mod double_tap;
 pub mod global_ctrl;
 pub mod keys;
 pub mod load_card;
+mod model_shop;
 mod motion;
 mod new_project;
 mod notch;

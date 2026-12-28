@@ -12,7 +12,7 @@ use bhippi_ui::limits::LocalPhase;
 use gpui::{AsyncApp, WindowHandle};
 use serde_json::json;
 
-use crate::local_models::{AGENT, LOCAL_MODELS, server};
+use crate::local_models::{AGENT, chosen, server};
 use crate::shell::Shell;
 
 const TURN_LIMIT: Duration = Duration::from_secs(420);
@@ -25,7 +25,9 @@ pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut Asyn
     else {
         return true;
     };
-    let model = &LOCAL_MODELS[0];
+    // `BHIPPI_SMOKE_MODEL`: another one than the first, by its id.
+    let wanted = std::env::var("BHIPPI_SMOKE_MODEL").ok();
+    let Some(model) = chosen(wanted.as_deref()) else { return false };
     let pause = |cx: &AsyncApp| cx.background_executor().timer(Duration::from_millis(200));
     let dir = std::env::var("BHIPPI_SMOKE_SAY_IN").unwrap_or_default();
     let began = Instant::now();

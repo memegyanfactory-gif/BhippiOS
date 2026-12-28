@@ -57,6 +57,18 @@ pub struct LocalModelState {
     pub writing: Option<f64>,
     /// Graphics memory it took, in MiB.
     pub gpu_mib: Option<u32>,
+    /// How big its files are together, in MiB.
+    pub size_mib: Option<u64>,
+}
+
+/// "34%", or how much is here when the whole is not known.
+pub fn download_text(here_mib: u64, size_mib: Option<u64>) -> String {
+    match size_mib {
+        Some(size) if size > 0 => {
+            format!("{:.0}%", (here_mib as f64 / size as f64 * 100.).clamp(0., 100.).floor())
+        }
+        _ => format!("{:.1} GB so far", here_mib as f64 / 1024.),
+    }
 }
 
 impl LocalModelState {

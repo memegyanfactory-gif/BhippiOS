@@ -219,13 +219,17 @@ impl Shell {
 
     /// The models that run on this PC: download, load, eject.
     fn open_model_catalog(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::local_models::{LOCAL_MODELS, server};
+        use crate::local_models::{self, server};
         use bhippi_ui::limits::LocalPhase;
-        let mut rows = vec![note_row(
-            "Free models that run on this PC, through OpenCode. Pick one in a chat and it loads by \
-             itself; pick another and it is ejected. The context follows the free graphics memory.",
+        let mut rows = vec![setting_row(
+            "Get models",
+            "Free models that run on this PC. Pick one in a chat and it loads by itself; pick \
+             another and it is ejected.",
+            icon_button("models-get", Icon::Search, "Get models")
+                .tooltip(kit::tooltip("Search Hugging Face and download"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_model_shop(window, cx))),
         )];
-        for m in LOCAL_MODELS {
+        for m in local_models::models() {
             let facts = server::facts(m);
             let button = |icon, label: &'static str, tip: &'static str| {
                 icon_button(format!("local-{}-{label}", m.id), icon, label)
@@ -242,7 +246,10 @@ impl Shell {
                     ),
                 ),
                 LocalPhase::Downloading(mib) => (
-                    format!("Downloading \u{b7} {:.1} GB so far", *mib as f64 / 1024.),
+                    format!(
+                        "Downloading \u{b7} {}",
+                        bhippi_ui::limits::download_text(*mib, facts.size_mib)
+                    ),
                     Some(
                         button(Icon::Stop, "Cancel", "Stop; the next try goes on from here")
                             .on_click(cx.listener(move |_, _, _, _| {
@@ -289,10 +296,20 @@ impl Shell {
                     ))),
                 ),
             };
+            let bin = m.file.is_some().then(|| {
+                kit::icon_button_sm(format!("local-{}-remove", m.id), Icon::Trash, &glass::theme())
+                    .tooltip(kit::tooltip("Delete it from this PC"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(json) = local_models::remove(m) {
+                            let _ = prefs::set(&this.store, local_models::SETTING, &json);
+                        }
+                        cx.notify();
+                    }))
+            });
             rows.push(setting_row(
                 m.name,
                 status,
-                div().flex().gap(px(SPACE_SM)).children(control),
+                div().flex().items_center().gap(px(SPACE_SM)).children(bin).children(control),
             ));
         }
         section("Open Models", rows)
@@ -386,7 +403,7 @@ impl Shell {
     }
 
     /// Downloads a model; a chat that already picked it gets it loaded.
-    fn download_local_model(
+    pub(super) fn download_local_model(
         &mut self,
         model: &'static crate::local_models::LocalModel,
         cx: &mut Context<Self>,
