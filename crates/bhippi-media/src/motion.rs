@@ -37,12 +37,12 @@ pub const TOOL: Tool = Tool {
         may(
             "frames",
             Kind::Whole,
-            "How many to show (16; 8 for onion; 3 worst places for flicker)",
+            "How many to show (16; 8 for onion; 72 for lips; 3 worst places for flicker)",
         ),
         may(
             "view",
-            Kind::Word(&["sheet", "motion", "onion", "flicker"]),
-            "sheet (default): the frames; motion: where it moves, laid over the first frame; onion: frames over each other, first blue, last orange; flicker: a heat map of what changes though nothing moves there, its worst places enlarged",
+            Kind::Word(&["sheet", "motion", "onion", "flicker", "lips"]),
+            "sheet (default): the frames; motion: where it moves, laid over the first frame; onion: frames over each other, first blue, last orange; flicker: a heat map of what changes though nothing moves there, its worst places enlarged; lips: whether the mouth in `area` goes with the voice of the film, syllable by syllable",
         ),
         may(
             "track",
@@ -50,6 +50,7 @@ pub const TOOL: Tool = Tool {
             "A thing to follow: [left, top, width, height] in the first frame's own pixels",
         ),
         may("area", Kind::Numbers, "Look only at this part: [left, top, width, height]"),
+        may("sound", Kind::Text, "For lips: the voice alone, when the film has music under it"),
         may("save", Kind::Text, "Also write the picture shown: a .png"),
         may("replace", Kind::Flag, "`save` may write over a file that is there"),
     ],
@@ -654,8 +655,10 @@ fn followed(frames: &[Pic], at: [f64; 4], cuts: &[usize]) -> Vec<(P, f64)> {
 }
 
 fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
-    if a.text("view") == Some("flicker") {
-        return crate::flicker::look(a, place);
+    match a.text("view") {
+        Some("flicker") => return crate::flicker::look(a, place),
+        Some("lips") => return crate::lips::look(a, place),
+        _ => {}
     }
     let mut row = load(a, place, "files")?;
     let mut out = Answer::default();

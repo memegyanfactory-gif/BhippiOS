@@ -72,6 +72,7 @@ pub mod guide;
 pub mod hear;
 pub mod hot;
 pub mod layer;
+pub mod lips;
 pub mod look;
 pub mod matte;
 pub mod measure;

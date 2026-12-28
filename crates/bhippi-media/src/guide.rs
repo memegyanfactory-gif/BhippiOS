@@ -48,7 +48,8 @@ See and check
   made with it.
 - picture_choose: your version against a proposed one, with numbers; yours is kept when it is as good.
 Draw
-- draw_run: exact circles, curves, words, layers, parts with joints, frames (engine_docs topic drawing).
+- draw_run: exact circles, curves, words, layers, parts with joints, faces that speak, hair that swings,
+  frames or a film with its sound (engine_docs topics drawing and drawing_commands).
 - picture_trace: a rough line laid exactly onto the edge it runs along; or how far off a line is.
 - pose_guide: a jointed figure in any perspective, frame by frame, as the pose for a picture maker.
 Cut out and follow
@@ -115,7 +116,22 @@ picture_trace {"file": "lamp.png", "points": [210, 96, 340, 92, 372, 210, 330, 4
 Circles: picture_measure with `circle` gives the exact middle and radius.
 
 A figure that moves: give each arm and leg its own part that hangs on another one and turns about its joint,
-then only angles change from frame to frame and nothing comes off. engine_docs topic `drawing` has the commands.
+then only angles change from frame to frame and nothing comes off. engine_docs topic `drawing` has examples of
+this and of a face that speaks, `drawing_commands` every setting.
+
+A face out of your head, seen from the front: the eyes lie half way between crown and chin, in a cartoon a
+little lower and larger, one eye's width apart; the nose half way from the brows to the chin; the mouth a third
+of the way from there to the chin; ears from brow to nose. The neck is half as wide as the head and shows for a
+quarter of its height. Hair stands off the skull; draw it as a few large locks with sharp ends, of unequal
+length, that grow from one point. One darker skin colour under the hair and the chin gives depth. Look at one
+large frame (`frame`, `area`) and mend it before anything moves.
+
+A mouth that goes with a voice: how far it is open in every frame, then a film with that voice.
+sound_look {"file": "voice.wav", "fps": 24}
+Its numbers go into draw_run: morph layer=mouth to=mouth_open amounts=[…] step=1. Eyes shut, brows go up and the
+head jerks on the loudest syllables, a frame or two before the sound; hair follows by itself with `swing`.
+You cannot hear the finished film, but measure it: does the mouth open on every syllable, and when?
+motion_look {"files": ["mine.mp4"], "view": "lips", "area": [560, 340, 160, 110]}
 "#,
     ),
     (
@@ -160,6 +176,12 @@ Beside the reference, moment by moment:
 motion_look {"files": ["mine.mp4"], "with": ["reference.mp4"]}
 The same thing over many frames: its size and place should change evenly:
 motion_look {"files": ["clip.mp4"], "track": [610, 200, 80, 80]}
+Someone speaks or laughs, drawn or filmed: `lips` lays the mouth beside the voice, frame by frame, and says how
+many milliseconds it comes before or after each syllable:
+motion_look {"files": ["clip.mp4"], "view": "lips", "area": [560, 340, 160, 110]}
+Frames of your own made into a film with FFmpeg: say which colours they are, or HD players show them a little
+wrong. Our own tools do it by themselves:
+ffmpeg -framerate 24 -i f%04d.png -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709" -c:v libx264 -crf 14 film.mp4
 "#,
     ),
     (
@@ -260,9 +282,10 @@ sound_look {"file": "mix.wav", "voice": "line-3.wav"}
 Which take? All of them on one sheet with the same seconds, and for each its syllables (the ha's of a
 laugh), their rhythm, pitch and loudness, and whether something is heard before or after:
 sound_look {"file": "takes/laugh-*.wav"}
-How a voice moves: its usual pitch, and the line it draws. `syllables` says at which second each one is
-loudest: a mouth is open there and nearly shut between (frame = second x frames a second + 1):
-sound_look {"file": "take-1.wav", "view": "pitch"}
+How a voice moves: its usual pitch, and the line it draws. `syllables` says when each one is loudest, begins
+and ends. With `fps` also how far a mouth is open in every frame of a film (0 shut, 1 wide), as numbers that
+can go into the `morph` of draw_run or any other program:
+sound_look {"file": "take-1.wav", "view": "pitch", "fps": 24}
 A song: tempo, bars, key, chords, bass, tune and parts, with times to cut on. .json for scripts, .mid for music
 programs. When the beats are counted twice too fast or too slow, say so with `bpm`:
 sound_look {"file": "song.mp3", "view": "music", "notes": "song.json"}

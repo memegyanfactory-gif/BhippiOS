@@ -250,24 +250,26 @@ impl Pitch {
 pub struct Hill {
     /// Its top, in seconds.
     pub at: f64,
+    /// From where to where it lasts: until it has faded, or down to the dip
+    /// before the next one.
+    pub from: f64,
+    pub to: f64,
     /// How far under the loudest one, in dB.
     pub under: f64,
     /// Whether it has a pitch.
     pub voiced: bool,
 }
 
-/// The hills of a sound between 240 and 3200 Hz, where vowels are loud.
-pub fn hills(v: &[f32], rate: f64, pitch: &Pitch) -> Vec<Hill> {
-    /// Seconds of one look, and from one look to the next.
+/// Seconds from one of the `levels` to the next.
+const HOP: f64 = 0.01;
+/// How far under the loudest a hill still counts, in dB.
+const UNDER: f64 = 22.0;
+
+/// How loud a sound is between 240 and 3200 Hz, where vowels are loud, in dB:
+/// every hundredth of a second.
+pub fn levels(v: &[f32], rate: f64) -> Vec<f64> {
+    /// Seconds of one look.
     const LOOK: f64 = 0.032;
-    const HOP: f64 = 0.01;
-    /// How far it sinks between two of them, and how far under the loudest one
-    /// still counts, in dB. Tried on spoken texts whose syllables are known.
-    const DIP: f64 = 2.0;
-    const UNDER: f64 = 22.0;
-    /// Without a pitch only what is about as loud as the loudest: a breath
-    /// before a word is no syllable, a whispered one is.
-    const LOUD: f64 = 10.0;
     let n = ((rate * LOOK) as usize).next_power_of_two();
     let (fft, shape) = (Fft::new(n), window(n));
     let steps = (v.len() as f64 / rate / HOP).ceil() as usize;
@@ -288,21 +290,32 @@ pub fn hills(v: &[f32], rate: f64, pitch: &Pitch) -> Vec<Hill> {
     power.truncate(steps);
     // A little calmer, so that one odd look makes no hill.
     let near = |i: usize, k: i64| power[(i as i64 + k).clamp(0, steps as i64 - 1) as usize];
-    let level: Vec<f64> = (0..steps)
+    (0..steps)
         .map(|i| db(0.664 * near(i, 0) + 0.166 * (near(i, -1) + near(i, 1))))
         .map(|l| l.max(-90.0))
-        .collect();
+        .collect()
+}
+
+/// The hills of the `levels` of a sound.
+pub fn hills(level: &[f64], pitch: &Pitch) -> Vec<Hill> {
+    /// How far it sinks between two of them, in dB. Tried on spoken texts
+    /// whose syllables are known.
+    const DIP: f64 = 2.0;
+    /// Without a pitch only what is about as loud as the loudest: a breath
+    /// before a word is no syllable, a whispered one is.
+    const LOUD: f64 = 10.0;
+    /// So far under its top it is over.
+    const FADES: f64 = 18.0;
     let top = level.iter().copied().fold(-90.0, f64::max);
     if top < -80.0 {
         return Vec::new();
     }
-    let mut out = Vec::new();
+    let mut tops: Vec<(usize, bool)> = Vec::new();
     let mut tell = |i: usize| {
-        let under = top - level[i];
         let voiced = pitch.hz.get(i.saturating_sub(3)..(i + 4).min(pitch.hz.len()));
         let voiced = voiced.is_some_and(|p| p.iter().any(|h| *h > 0.0));
-        if under < if voiced { UNDER } else { LOUD } {
-            out.push(Hill { at: i as f64 * HOP, under, voiced });
+        if top - level[i] < if voiced { UNDER } else { LOUD } {
+            tops.push((i, voiced));
         }
     };
     // Up to a top, down by a dip, and up again.
@@ -325,7 +338,68 @@ pub fn hills(v: &[f32], rate: f64, pitch: &Pitch) -> Vec<Hill> {
     if climbs && level[best] - low >= DIP {
         tell(best);
     }
-    out
+    let one = |k: usize| {
+        let (i, voiced) = tops[k];
+        let first = k.checked_sub(1).map_or(0, |p| lowest(level, tops[p].0, i));
+        let last = tops.get(k + 1).map_or(level.len() - 1, |n| lowest(level, i, n.0));
+        let sounds = |j: &usize| level[*j] > level[i] - FADES;
+        let from = (first..=i).rev().take_while(sounds).last().unwrap_or(i);
+        let to = (i..=last).take_while(sounds).last().unwrap_or(i);
+        Hill {
+            at: i as f64 * HOP,
+            from: from as f64 * HOP,
+            to: to as f64 * HOP,
+            under: top - level[i],
+            voiced,
+        }
+    };
+    (0..tops.len()).map(one).collect()
+}
+
+/// Where the sound is quietest from one place to another.
+fn lowest(level: &[f64], from: usize, to: usize) -> usize {
+    (from..=to).min_by(|i, j| level[*i].total_cmp(&level[*j])).unwrap_or(from)
+}
+
+/// How far a mouth is open that makes these hills, in every frame of a film
+/// with so many a second: 0 shut, 1 wide. The frame in which a syllable is
+/// loudest shows it at its widest, the one at the bottom of a dip at its
+/// narrowest, however few frames there are.
+pub fn mouth(level: &[f64], hills: &[Hill], fps: f64) -> Vec<f64> {
+    /// A dip less deep than this only narrows it, in dB.
+    const SHUT: f64 = 9.0;
+    /// The quietest syllable that counts opens it so much less.
+    const LESS: f64 = 0.6;
+    let step = |t: f64| ((t / HOP).round() as usize).min(level.len() - 1);
+    let mut open = vec![0.0f64; level.len()];
+    for h in hills {
+        let (from, top, to) = (step(h.from), step(h.at), step(h.to));
+        let wide = 1.0 - LESS * h.under / UNDER;
+        for (side, end) in [(from..=top, from), (top..=to, to)] {
+            let deep = (level[top] - level[end]).max(SHUT);
+            for i in side {
+                let part = 1.0 - (level[top] - level[i]) / deep;
+                open[i] = open[i].max(wide * part.clamp(0.0, 1.0));
+            }
+        }
+    }
+    let dips: Vec<usize> =
+        hills.windows(2).map(|w| lowest(level, step(w[0].at), step(w[1].at))).collect();
+    let frames = (level.len() as f64 * HOP * fps - 1e-6).ceil().max(0.0) as usize;
+    (0..frames)
+        .map(|f| {
+            let from = step(f as f64 / fps);
+            let to = step((f + 1) as f64 / fps).max(from + 1).min(level.len());
+            let own = open.get(from..to).unwrap_or_default();
+            if hills.iter().any(|h| (from..to).contains(&step(h.at))) {
+                own.iter().copied().fold(0.0, f64::max)
+            } else if dips.iter().any(|d| (from..to).contains(d)) {
+                own.iter().copied().fold(1.0, f64::min)
+            } else {
+                own.iter().sum::<f64>() / own.len().max(1) as f64
+            }
+        })
+        .collect()
 }
 
 /// What is broken in a recording of words.

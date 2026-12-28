@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
     pub turn: f32,
+    /// Degrees more at the tip than at the joint.
+    pub bend: f32,
     pub by: [f32; 2],
     pub size: f32,
     pub shown: bool,
@@ -16,7 +18,7 @@ pub struct Pose {
 
 impl Default for Pose {
     fn default() -> Self {
-        Self { turn: 0.0, by: [0.0; 2], size: 1.0, shown: true }
+        Self { turn: 0.0, bend: 0.0, by: [0.0; 2], size: 1.0, shown: true }
     }
 }
 
@@ -50,6 +52,16 @@ pub struct Map(pub [f64; 6]);
 
 impl Map {
     pub const STAY: Map = Map([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+
+    pub fn transform(self) -> tiny_skia::Transform {
+        let [a, b, c, d, e, f] = self.0.map(|v| v as f32);
+        tiny_skia::Transform::from_row(a, b, c, d, e, f)
+    }
+
+    /// Degrees it turns by.
+    pub fn turn(self) -> f64 {
+        self.0[1].atan2(self.0[0]).to_degrees()
+    }
 
     /// Turned and scaled about `about`, which then goes to `to`.
     pub fn about(about: [f64; 2], to: [f64; 2], turn: f64, size: [f64; 2]) -> Self {
@@ -156,6 +168,7 @@ impl Part {
             if self.cycle { self.poses.last_key_value() } else { self.poses.first_key_value() };
         Pose {
             turn: way(|p| p.turn),
+            bend: way(|p| p.bend),
             by: [way(|p| p.by[0]), way(|p| p.by[1])],
             size: way(|p| p.size),
             shown: before.or(old).is_none_or(|(_, p)| p.shown),

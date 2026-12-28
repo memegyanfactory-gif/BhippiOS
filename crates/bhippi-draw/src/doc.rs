@@ -1,25 +1,31 @@
 //! The document: layers, frames, colours and clips, changed only by
 //! commands. The commands are the saved form; undo takes the last one back.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bhippi_geom::CommandError;
 use bhippi_geom::command::did_you_mean;
-use tiny_skia::{Path, Rect, Transform};
+use tiny_skia::{Path, PathSegment, Rect, Transform};
 
+use crate::alive::{Bow, Hold, Morph, Swing, Way, differ, mixed, swung};
 use crate::args::{Args, error, hex};
 use crate::parts::{Map, Part, Placed, Pose, bend, near, slim, wide};
+use crate::pen;
 use crate::pic::{BLENDS, Blend, Colour, Pic, cells_between, palette_of};
 use crate::shape::{self, Fill, Shape};
+use crate::stage::{Shadow, Stage};
 use crate::tiles;
 
 /// Longest side of a frame, most frames, and most pixels in all of them.
 const SIDE: f32 = 4096.0;
 const FRAMES: usize = 256;
 const PIXELS: usize = 64 << 20;
+/// Most frames of shapes, which hold no pixels: two minutes of film.
+const FILM: usize = 2880;
 /// Most layers.
-const LAYERS: usize = 64;
+const LAYERS: usize = 200;
 /// Steps whose state is kept; undoing further runs the list again.
 const KEPT: usize = 40;
 /// Pixels the kept states of a big picture may hold; at least four are kept.
@@ -87,6 +93,27 @@ pub struct Layer {
     pub cels: Vec<Cel>,
     /// It has a joint and turns about it.
     pub part: Option<Part>,
+    /// It shows only where these are painted, and goes along with the first.
+    pub inside: Vec<String>,
+    /// It is the shadow of others and has no drawing of its own.
+    pub shadow: Option<Shadow>,
+    /// Drawings its own one changes into.
+    pub morphs: Vec<Morph>,
+    /// How it was mirrored as a copy of another one: x became this times x
+    /// plus that. The other eye takes the other drawing of a morph alike.
+    pub across: [f32; 2],
+}
+
+impl Layer {
+    /// Whether it has one drawing for all frames.
+    fn is_one(&self) -> bool {
+        self.part.is_some() || !self.morphs.is_empty()
+    }
+
+    /// Its first drawing.
+    fn first(&self) -> Option<&Cel> {
+        self.cels.iter().find(|c| !c.is_empty()).or(self.cels.first())
+    }
 }
 
 /// What a picture is made of.
@@ -146,28 +173,112 @@ impl State {
         self.layers.iter().position(|l| l.name == layer)
     }
 
-    /// The layer a part hangs on.
-    fn hangs_on(&self, layer: usize) -> Option<usize> {
-        self.index(self.layers.get(layer)?.part.as_ref()?.on.as_ref()?)
+    /// The layers inside of which this one shows.
+    fn windows(&self, layer: usize) -> Vec<usize> {
+        let l = self.layers.get(layer);
+        l.into_iter().flat_map(|l| &l.inside).filter_map(|n| self.index(n)).collect()
     }
 
-    /// From a layer's resting place to where it stands in a frame, with all
-    /// it hangs on. A layer without a joint stays.
-    fn standing(&self, layer: usize, frame: usize) -> Map {
-        let (mut map, mut at) = (Map::STAY, Some(layer));
-        // Parts never hang on themselves, so this ends.
+    /// The layer this one goes along with: what its joint hangs on, else the
+    /// first it is inside of.
+    fn hangs_on(&self, layer: usize) -> Option<usize> {
+        let l = self.layers.get(layer)?;
+        let on = l.part.as_ref().and_then(|p| p.on.as_ref());
+        self.index(on.or(l.inside.first())?)
+    }
+
+    /// Whether a layer hangs on another, is inside of it or its shadow, by
+    /// any way round.
+    fn needs(&self, layer: usize, other: usize) -> bool {
+        let (mut todo, mut seen) = (vec![layer], vec![false; self.layers.len()]);
+        while let Some(i) = todo.pop() {
+            if i == other {
+                return true;
+            }
+            if std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            let l = &self.layers[i];
+            let on = l.part.iter().filter_map(|p| p.on.as_ref());
+            let of = l.shadow.iter().flat_map(|s| &s.of);
+            todo.extend(on.chain(&l.inside).chain(of).filter_map(|n| self.index(n)));
+        }
+        false
+    }
+
+    /// The way of a layer from its resting place to where it stands in a
+    /// frame, with all it goes along with.
+    fn way(&self, layer: usize, frame: usize) -> Way {
+        self.way_from(Some(layer), None, frame)
+    }
+
+    /// What everything does that hangs at the joint of a layer, from what
+    /// that one hangs on.
+    fn carried(&self, layer: usize, frame: usize) -> Map {
+        let joint = self.layers.get(layer).and_then(|l| l.part.as_ref()).map(|p| wide(p.joint));
+        let way = self.way_from(self.hangs_on(layer), joint.or(Some([0.0; 2])), frame);
+        way.stiff().unwrap_or(Map::STAY)
+    }
+
+    fn way_from(&self, mut at: Option<usize>, mut held: Option<[f64; 2]>, frame: usize) -> Way {
+        let mut way = Way::default();
+        // Nothing hangs on itself, so this ends.
         while let Some(i) = at {
-            let Some(p) = self.layers.get(i).and_then(|l| l.part.as_ref()) else { break };
-            map = p.map(p.pose(frame, self.frames)).after(map);
+            if let Some(p) = self.layers.get(i).and_then(|l| l.part.as_ref()) {
+                let pose = p.pose(frame, self.frames);
+                if pose.bend != 0.0 {
+                    let turn = f64::from(pose.bend);
+                    let bow = Bow { about: wide(p.joint), long: self.long(i), turn };
+                    // What hangs on a joint is turned by it; what lies on
+                    // the part bends along.
+                    match held {
+                        Some(joint) => way.then(bow.held(joint)),
+                        None => way.bow(bow),
+                    }
+                }
+                way.then(p.map(pose));
+                held = Some(wide(p.joint));
+            }
             at = self.hangs_on(i);
         }
-        map
+        way
     }
-}
 
-fn transform(m: Map) -> Transform {
-    let [a, b, c, d, e, f] = m.0.map(|v| v as f32);
-    Transform::from_row(a, b, c, d, e, f)
+    /// The far end of a part: its tip, or the place of its drawing that is
+    /// furthest from its joint.
+    fn tip(&self, layer: usize) -> [f32; 2] {
+        let l = &self.layers[layer];
+        let Some(p) = &l.part else { return [0.0; 2] };
+        let far = |q: &[f32; 2]| (q[0] - p.joint[0]).hypot(q[1] - p.joint[1]);
+        let ends: Vec<[f32; 2]> = match l.first() {
+            Some(Cel::Shapes(s)) => s
+                .iter()
+                .flat_map(|s| s.path.segments())
+                .filter_map(|s| match s {
+                    PathSegment::MoveTo(p)
+                    | PathSegment::LineTo(p)
+                    | PathSegment::QuadTo(_, p)
+                    | PathSegment::CubicTo(_, _, p) => Some([p.x, p.y]),
+                    PathSegment::Close => None,
+                })
+                .collect(),
+            Some(Cel::Pixels(pic)) => {
+                let corners = |[x, y, w, h]: [usize; 4]| {
+                    [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(|e| e.map(|v| v as f32))
+                };
+                pic.bounds().into_iter().flat_map(corners).collect()
+            }
+            None => Vec::new(),
+        };
+        let last = || ends.into_iter().max_by(|a, b| far(a).total_cmp(&far(b)));
+        p.tip.or_else(last).unwrap_or(p.joint)
+    }
+
+    fn long(&self, layer: usize) -> f64 {
+        let Some(p) = &self.layers[layer].part else { return 1.0 };
+        let t = self.tip(layer);
+        f64::from((t[0] - p.joint[0]).hypot(t[1] - p.joint[1])).max(1.0)
+    }
 }
 
 /// A picture being drawn.
@@ -299,14 +410,14 @@ impl DrawDoc {
     pub fn placed(&self, frame: usize) -> Vec<Placed> {
         let one = |(i, l): (usize, &Layer)| {
             let p = l.part.as_ref()?;
-            let map = self.now.standing(i, frame);
-            let put = |v| slim(map.put(wide(v)));
+            let way = self.now.way(i, frame);
+            let put = |v| slim(way.put(wide(v)));
             Some(Placed {
                 name: l.name.clone(),
                 on: p.on.clone(),
                 joint: put(p.joint),
                 tip: p.tip.map(put),
-                turn: map.0[1].atan2(map.0[0]).to_degrees() as f32,
+                turn: way.plain().turn() as f32,
             })
         };
         self.now.layers.iter().enumerate().filter_map(one).collect()
@@ -317,47 +428,70 @@ impl DrawDoc {
         part.is_none_or(|p| p.pose(frame, self.now.frames).shown)
     }
 
+    /// A layer's drawing in a frame, in its resting place: its own, or on
+    /// its way to another one. Nothing where the layer is not seen.
+    pub fn drawing(&self, layer: usize, frame: usize) -> Option<Cow<'_, Cel>> {
+        let l = self.now.layers.get(layer)?;
+        let own = l.cels.get(frame).filter(|_| self.shown(layer, frame))?;
+        let Cel::Shapes(shapes) = own else { return Some(Cow::Borrowed(own)) };
+        let to: Vec<(Vec<Shape>, f32)> = l
+            .morphs
+            .iter()
+            .filter(|m| m.at(frame) != 0.0)
+            .filter_map(|m| Some((self.other(layer, m)?, m.at(frame))))
+            .collect();
+        let to: Vec<(&[Shape], f32)> = to.iter().map(|(s, part)| (&s[..], *part)).collect();
+        let new = if to.is_empty() { None } else { mixed(shapes, &to) };
+        Some(new.map_or(Cow::Borrowed(own), |s| Cow::Owned(Cel::Shapes(Arc::new(s)))))
+    }
+
+    /// The drawing a layer changes into. The mirrored copy of an eye takes
+    /// the one for the first eye mirrored too.
+    pub(crate) fn other(&self, layer: usize, m: &Morph) -> Option<Vec<Shape>> {
+        let to = &self.now.layers[self.now.index(&m.to)?];
+        let Cel::Shapes(s) = to.first()? else { return None };
+        let ([way, by], [w, b]) = (self.now.layers[layer].across, to.across);
+        if [way, by] == [w, b] {
+            return Some(s.to_vec());
+        }
+        // Back to how that one was first drawn, then as this one stands.
+        let t = Transform::from_row(way * w, 0.0, 0.0, 1.0, by - way * w * b, 0.0);
+        Some(s.iter().filter_map(|x| x.changed(t)).collect())
+    }
+
+    /// The layers inside of which a layer shows.
+    pub(crate) fn windows(&self, layer: usize) -> Vec<usize> {
+        self.now.windows(layer)
+    }
+
+    pub(crate) fn way(&self, layer: usize, frame: usize) -> Way {
+        self.now.way(layer, frame)
+    }
+
     /// The shapes of one layer as they stand in a frame; none for pixels.
     pub fn shapes(&self, layer: usize, frame: usize) -> Vec<Shape> {
-        let cel = self.now.layers.get(layer).and_then(|l| l.cels.get(frame));
-        let Some(Cel::Shapes(s)) = cel.filter(|_| self.shown(layer, frame)) else {
-            return Vec::new();
-        };
-        match self.now.standing(layer, frame) {
-            Map::STAY => s.to_vec(),
-            map => s.iter().filter_map(|x| x.changed(transform(map))).collect(),
+        match self.drawing(layer, frame).as_deref() {
+            Some(Cel::Shapes(s)) => {
+                let way = self.now.way(layer, frame);
+                s.iter().filter_map(|x| way.shape(x)).collect()
+            }
+            _ => Vec::new(),
         }
     }
 
-    /// One layer of one frame, as pixels, where it stands in that frame.
+    /// One layer of one frame, as pixels, where it stands in that frame; of
+    /// one that is inside others only what lies on them.
     pub fn cel(&self, layer: usize, frame: usize, scale: f32) -> Pic {
-        let size = self.now.size.map(|s| ((s as f32 * scale).round() as usize).max(1));
-        let cel = self.now.layers.get(layer).and_then(|l| l.cels.get(frame));
-        match cel.filter(|_| self.shown(layer, frame)) {
-            Some(Cel::Pixels(p)) => {
-                let moved = match self.now.standing(layer, frame) {
-                    Map::STAY => None,
-                    map => Some(p.warped(map, p.w, p.h, self.now.medium == Medium::Pixel)),
-                };
-                match moved {
-                    Some(m) if scale == 1.0 => m,
-                    None if scale == 1.0 => (**p).clone(),
-                    m => m.as_ref().unwrap_or(p).scaled(size[0], size[1]),
-                }
-            }
-            Some(Cel::Shapes(_)) => {
-                shape::draw_all(self.shapes(layer, frame).iter(), size, scale, true)
-            }
-            None => Pic::new(size[0], size[1]),
-        }
+        Stage::new(self, frame, scale).one(layer)
     }
 
-    /// A layer's drawing in its resting place, one pixel for one.
-    pub fn at_rest(&self, layer: usize) -> Pic {
-        let [w, h] = self.now.size;
+    /// A layer's drawing in its resting place.
+    pub fn at_rest(&self, layer: usize, scale: f32) -> Pic {
+        let [w, h] = self.now.size.map(|s| ((s as f32 * scale).round() as usize).max(1));
         match self.now.layers.get(layer).and_then(|l| l.cels.first()) {
-            Some(Cel::Pixels(p)) => (**p).clone(),
-            Some(Cel::Shapes(s)) => shape::draw_all(s.iter(), [w, h], 1.0, true),
+            Some(Cel::Pixels(p)) if scale == 1.0 => (**p).clone(),
+            Some(Cel::Pixels(p)) => p.scaled(w, h),
+            Some(Cel::Shapes(s)) => shape::draw_all(s.iter(), [w, h], scale, true),
             None => Pic::new(w, h),
         }
     }
@@ -378,20 +512,7 @@ impl DrawDoc {
 
     /// A finished frame: every shown layer over the others.
     pub fn frame(&self, frame: usize, scale: f32) -> Pic {
-        let mut out: Option<Pic> = None;
-        for (i, l) in self.now.layers.iter().enumerate().filter(|(_, l)| l.visible) {
-            let top = self.cel(i, frame, scale);
-            match &mut out {
-                None if l.opacity >= 1.0 => out = Some(top),
-                None => {
-                    let mut p = Pic::new(top.w, top.h);
-                    p.lay(&top, [0, 0], l.opacity, Blend::Normal);
-                    out = Some(p);
-                }
-                Some(o) => o.lay(&top, [0, 0], l.opacity, l.blend),
-            }
-        }
-        out.unwrap_or_else(|| self.cel(usize::MAX, frame, scale))
+        Stage::new(self, frame, scale).laid()
     }
 
     // ----- commands -----
@@ -440,7 +561,7 @@ impl DrawDoc {
                 let c = self.colour(a, "color")?.unwrap_or_default();
                 self.now.named.insert(a.text("name").unwrap_or_default().into(), c);
             }
-            "layer_add" => {
+            "layer_add" | "shadow" => {
                 let name = a.text("name").unwrap_or_default().to_string();
                 self.free_name(a, &name)?;
                 if self.now.layers.len() >= LAYERS {
@@ -455,23 +576,64 @@ impl DrawDoc {
                     Some(_) => self.layer(a, "under")?,
                     None => self.now.layers.len(),
                 };
-                let cels = vec![self.empty(); self.now.frames];
-                self.now.layers.insert(at, new_layer(&name, cels));
-                self.now.layer = at;
+                let mut new = match a.text("copy") {
+                    Some(_) => {
+                        let old = self.now.layers[self.layer(a, "copy")?].clone();
+                        Layer { name: name.clone(), visible: true, ..old }
+                    }
+                    None => new_layer(&name, vec![self.empty(); self.now.frames]),
+                };
+                if let Some(x) = self.mirror(a)? {
+                    mirror(&mut new, x * 2.0);
+                }
+                if a.text("inside").is_some() {
+                    new.inside = self.names(a, "inside")?;
+                }
+                if a.spec.name == "shadow" {
+                    new.shadow = Some(Shadow {
+                        of: self.names(a, "of")?,
+                        by: a.point("by").unwrap_or_default(),
+                        color: self.colour(a, "color")?.unwrap_or_default(),
+                        soft: a.within("soft", 0.0, 1000.0, 0.0)?,
+                    });
+                }
+                self.now.layers.insert(at, new);
+                // Nothing is drawn on a shadow.
+                let next = if a.spec.name == "shadow" { self.now.layer } else { at };
+                let moved = a.spec.name == "shadow" && self.now.layer >= at;
+                self.now.layer = next + usize::from(moved);
             }
             "layer_set" => {
                 let i = self.layer(a, "layer")?;
                 let opacity = a.within("opacity", 0.0, 1.0, self.now.layers[i].opacity)?;
                 let blend = a.pick("blend", &BLENDS)?;
+                match a.text("inside") {
+                    Some("none") if self.now.index("none").is_none() => {
+                        self.now.layers[i].inside.clear();
+                    }
+                    Some(_) => {
+                        let inside = self.names(a, "inside")?;
+                        for n in inside.iter().filter_map(|n| self.now.index(n)) {
+                            self.no_ring(a, "inside", i, n)?;
+                        }
+                        self.now.layers[i].inside = inside;
+                    }
+                    None => {}
+                }
                 if let Some(n) = a.text("name") {
                     if n != self.now.layers[i].name {
                         self.free_name(a, n)?;
                     }
-                    // What hangs on it keeps hanging on it.
+                    // What names it goes on naming it.
                     let old = std::mem::replace(&mut self.now.layers[i].name, n.into());
-                    for p in self.now.layers.iter_mut().filter_map(|l| l.part.as_mut()) {
-                        if p.on.as_ref() == Some(&old) {
-                            p.on = Some(n.into());
+                    for l in &mut self.now.layers {
+                        let on = l.part.as_mut().and_then(|p| p.on.as_mut());
+                        let of = l.shadow.iter_mut().flat_map(|s| &mut s.of);
+                        let to = l.morphs.iter_mut().map(|m| &mut m.to);
+                        for known in on.into_iter().chain(&mut l.inside).chain(of).chain(to) {
+                            if *known == old {
+                                *known = n.into();
+                            }
                         }
                     }
                 }
@@ -503,12 +665,21 @@ impl DrawDoc {
                     ));
                 }
                 let gone = self.now.layers.remove(i);
-                // What hung on it now hangs on what it hung on.
+                // What hung on it now hangs on what it hung on, and so on.
                 let up = gone.part.and_then(|p| p.on);
-                for p in self.now.layers.iter_mut().filter_map(|l| l.part.as_mut()) {
-                    if p.on.as_ref() == Some(&gone.name) {
+                for l in &mut self.now.layers {
+                    if let Some(p) = &mut l.part
+                        && p.on.as_ref() == Some(&gone.name)
+                    {
                         p.on.clone_from(&up);
                     }
+                    if let Some(k) = l.inside.iter().position(|n| *n == gone.name) {
+                        l.inside.splice(k..=k, gone.inside.iter().cloned());
+                    }
+                    if let Some(s) = &mut l.shadow {
+                        s.of.retain(|n| *n != gone.name);
+                    }
+                    l.morphs.retain(|m| m.to != gone.name);
                 }
                 if self.now.layer >= i {
                     self.now.layer = self.now.layer.saturating_sub(1);
@@ -611,17 +782,21 @@ impl DrawDoc {
                 self.now.tile = Some(t);
             }
             "part" => self.joint(a)?,
+            "morph" => self.morph(a)?,
+            "swing" => self.swing(a)?,
             "pose" => {
-                let i = self.layer(a, "layer")?;
                 let frame = self.frame_of(a, "frame")?;
-                let now = self.part(a, i)?.pose(frame, self.now.frames);
-                let pose = Pose {
-                    turn: a.number("turn").unwrap_or(now.turn),
-                    by: a.point("by").unwrap_or(now.by),
-                    size: a.within("size", 0.01, 100.0, now.size)?,
-                    shown: if a.text("show").is_some() { a.switch("show") } else { now.shown },
-                };
-                self.set_pose(i, frame, pose);
+                for i in self.these(a, "layer")? {
+                    let now = self.part(a, i)?.pose(frame, self.now.frames);
+                    let pose = Pose {
+                        turn: a.number("turn").unwrap_or(now.turn),
+                        bend: a.number("bend").unwrap_or(now.bend),
+                        by: a.point("by").unwrap_or(now.by),
+                        size: a.within("size", 0.01, 100.0, now.size)?,
+                        shown: if a.text("show").is_some() { a.switch("show") } else { now.shown },
+                    };
+                    self.set_pose(i, frame, pose);
+                }
             }
             "poses" => self.poses(a)?,
             "reach" => self.reach(a)?,
@@ -675,61 +850,220 @@ impl DrawDoc {
             Some(_) => Some(self.layer(a, "on")?),
             None => None,
         };
-        let mut up = on;
-        while let Some(k) = up {
-            if k == i {
-                return Err(error(
-                    "hangs_on_itself",
-                    a.place("on"),
-                    format!("`{}` would hang on itself.", self.now.layers[i].name),
-                    "Hang the hand on the arm and the arm on the body, not the other way round.",
-                ));
-            }
-            up = self.now.hangs_on(k);
+        if let Some(k) = on {
+            self.no_ring(a, "on", i, k)?;
         }
         let on = on.map(|k| self.now.layers[k].name.clone());
-        let l = &mut self.now.layers[i];
-        let drawn = l.cels.iter().find(|c| !c.is_empty()).or(l.cels.first()).cloned();
-        if let Some(one) = drawn {
-            if l.cels.iter().any(|c| !c.is_empty() && *c != one) {
-                return Err(error(
-                    "many_drawings",
-                    a.place("layer"),
-                    format!(
-                        "`{}` is drawn differently in some frames; a part has one drawing.",
-                        l.name
-                    ),
-                    "Draw the part on a layer of its own, in its resting place.",
-                ));
-            }
-            l.cels.fill(one);
+        let joint = a.point("joint");
+        if joint.is_none() && self.now.layers[i].part.is_none() {
+            return Err(error(
+                "missing_parameter",
+                a.place("joint"),
+                format!("`{}` has no joint yet.", self.now.layers[i].name),
+                "Give the point it turns about: joint=[x, y].",
+            ));
         }
-        let poses = l.part.take().map(|p| p.poses).unwrap_or_default();
+        self.one_drawing(a, i)?;
+        let l = &mut self.now.layers[i];
+        let old = l.part.take();
+        // Only what is said anew changes when it keeps its joint.
+        let keeps = old.as_ref().filter(|_| joint.is_none());
         l.part = Some(Part {
-            joint: a.point("joint").unwrap_or_default(),
-            on,
-            tip: a.point("tip"),
-            cycle: a.switch("cycle"),
-            poses,
+            joint: joint.or(keeps.map(|p| p.joint)).unwrap_or_default(),
+            on: on.or(keeps.and_then(|p| p.on.clone())),
+            tip: a.point("tip").or(keeps.and_then(|p| p.tip)),
+            cycle: match keeps {
+                Some(p) if a.text("cycle").is_none() => p.cycle,
+                _ => a.switch("cycle"),
+            },
+            poses: old.map(|p| p.poses).unwrap_or_default(),
         });
         Ok(())
     }
 
-    /// `poses`: how a part stands in many frames.
-    fn poses(&mut self, a: &Args) -> Result<(), CommandError> {
-        let i = self.layer(a, "layer")?;
-        let (cycle, frames) = (self.part(a, i)?.cycle, self.now.frames);
-        let from = if a.text("from").is_some() { self.frame_of(a, "from")? } else { 0 };
-        let (turns, by) = (a.numbers("turns"), a.points("by"));
-        if !by.is_empty() && by.len() != turns.len() {
+    /// The layer gets its first drawing in every frame.
+    fn one_drawing(&mut self, a: &Args, layer: usize) -> Result<(), CommandError> {
+        let l = &mut self.now.layers[layer];
+        let Some(one) = l.first().cloned() else { return Ok(()) };
+        if l.cels.iter().any(|c| !c.is_empty() && *c != one) {
             return Err(error(
-                "wrong_count",
-                a.place("by"),
-                format!("There are {} turns and {} moves.", turns.len(), by.len()),
-                "Give one pair [x, y] for each turn.",
+                "many_drawings",
+                a.place("layer"),
+                format!(
+                    "`{}` is drawn differently in some frames; a part has one drawing.",
+                    l.name
+                ),
+                "Draw the part on a layer of its own, in its resting place.",
             ));
         }
-        let n = turns.len();
+        l.cels.fill(one);
+        Ok(())
+    }
+
+    /// Nothing hangs on itself or lies inside itself, by any way round.
+    fn no_ring(&self, a: &Args, key: &str, layer: usize, on: usize) -> Result<(), CommandError> {
+        if !self.now.needs(on, layer) {
+            return Ok(());
+        }
+        Err(error(
+            "hangs_on_itself",
+            a.place(key),
+            format!("`{}` would hang on itself.", self.now.layers[layer].name),
+            "Hang the hand on the arm and the arm on the body, not the other way round.",
+        ))
+    }
+
+    /// Every layer named under `key`.
+    fn these(&self, a: &Args, key: &str) -> Result<Vec<usize>, CommandError> {
+        a.list(key).into_iter().map(|n| self.find(a, key, n)).collect()
+    }
+
+    /// Layers by name.
+    fn names(&self, a: &Args, key: &str) -> Result<Vec<String>, CommandError> {
+        let all = self.these(a, key)?;
+        Ok(all.into_iter().map(|i| self.now.layers[i].name.clone()).collect())
+    }
+
+    /// `morph`: drawings that change into other ones.
+    fn morph(&mut self, a: &Args) -> Result<(), CommandError> {
+        let (layers, to) = (self.these(a, "layer")?, self.these(a, "to")?);
+        if layers.len() != to.len() {
+            return Err(error(
+                "wrong_count",
+                a.place("to"),
+                format!("There are {} in `layer` and {} in `to`.", layers.len(), to.len()),
+                "Name one in `to` for each in `layer`: layer=[mouth, tongue] to=[mouth_open, tongue_open].",
+            ));
+        }
+        layers.into_iter().zip(to).try_for_each(|(i, k)| self.becomes(a, i, k))
+    }
+
+    /// One layer's drawing becomes that of another one.
+    fn becomes(&mut self, a: &Args, i: usize, k: usize) -> Result<(), CommandError> {
+        let name = |i: usize| self.now.layers[i].name.clone();
+        let wrong = |why: String, fix: &str| Err(error("cannot_change", a.place("to"), why, fix));
+        if !self.is_vector() {
+            return wrong(
+                "Only shapes change into others; this picture is made of pixels.".into(),
+                "Use a canvas of kind=vector.",
+            );
+        }
+        let (Some(Cel::Shapes(own)), Some(Cel::Shapes(other))) =
+            (self.now.layers[i].first(), self.now.layers[k].first())
+        else {
+            return Ok(());
+        };
+        let fix = "Draw both with the same commands in the same order, only with other numbers.";
+        if i == k || own.is_empty() || other.is_empty() {
+            return wrong(format!("`{}` and `{}` need a drawing each.", name(i), name(k)), fix);
+        }
+        if let Some(why) = differ(own, other) {
+            return wrong(format!("`{}` cannot become `{}`: {why}.", name(i), name(k)), fix);
+        }
+        let amounts = a.numbers("amounts");
+        let frames = self.places(a, "amounts", amounts.len(), false)?;
+        let to = name(k);
+        self.one_drawing(a, i)?;
+        self.now.layers[k].visible = false;
+        let l = &mut self.now.layers[i];
+        l.morphs.retain(|m| m.to != to);
+        l.morphs.push(Morph { to, keys: frames.into_iter().zip(amounts).collect() });
+        Ok(())
+    }
+
+    /// `swing`: what hangs on a moving thing swings after it.
+    fn swing(&mut self, a: &Args) -> Result<(), CommandError> {
+        let layers = self.names(a, "layers")?;
+        let layers: Vec<usize> = layers.iter().filter_map(|n| self.now.index(n)).collect();
+        for i in &layers {
+            self.part(a, *i)?;
+        }
+        let speed = f64::from(a.within("speed", 0.05, 30.0, 3.0)?);
+        let fade = f64::from(a.within("fade", 0.0, 4.0, 0.3)?);
+        let amount = f64::from(a.within("amount", 0.0, 100.0, 1.0)?);
+        let stiff = a.switch("stiff");
+        let flare = f64::from(a.within("flare", 0.0, 20.0, if stiff { 0.0 } else { 0.5 })?);
+        let clip = self.now.clips.first().map(|c| c.fps);
+        let fps = f64::from(a.within("fps", 1.0, 240.0, clip.unwrap_or(24.0))?);
+        let longest = layers.iter().map(|i| self.now.long(*i)).fold(1.0, f64::max);
+        let frames = self.now.frames;
+        for i in layers {
+            let Some(p) = self.now.layers[i].part.clone() else { continue };
+            // It goes round when anything it hangs on does.
+            let mut up = Some(i);
+            let mut round = false;
+            while let Some(k) = up {
+                round |= self.now.layers[k].part.as_ref().is_some_and(|p| p.cycle);
+                up = self.now.hangs_on(k);
+            }
+            let long = self.now.long(i);
+            let tip = self.now.tip(i);
+            // Hair leaves the head sideways before it hangs down, so it also
+            // feels the head go up and down. In the middle it does not.
+            let middle = self.now.hangs_on(i).and_then(|k| self.now.layers[k].part.as_ref());
+            let beside = middle.map_or(0.0, |m| f64::from(p.joint[0] - m.joint[0]));
+            let lean = flare * (beside / (0.6 * long)).clamp(-1.0, 1.0);
+            let mut held: Vec<Hold> = Vec::with_capacity(frames);
+            for f in 0..frames {
+                let pose = Pose { bend: 0.0, ..p.pose(f, frames) };
+                let all = self.now.carried(i, f);
+                let own = p.map(pose);
+                let [at, end] = [p.joint, tip].map(|q| all.put(own.put(wide(q))));
+                let turn = all.turn();
+                let (s, c) = turn.to_radians().sin_cos();
+                let turn = held.last().map_or(turn, |h| near(turn, h.turn));
+                let [x, y] = [end[0] - at[0], end[1] - at[1]];
+                let far = x.hypot(y);
+                let way = [x + lean * far * c, y + lean * far * s];
+                let k = far / way[0].hypot(way[1]).max(1e-9);
+                held.push(Hold { joint: at, turn, to_tip: way.map(|v| v * k) });
+            }
+            let moves = |h: &Hold| {
+                let [x, y] = [0, 1].map(|k| (h.joint[k] - held[0].joint[k]).abs());
+                x.max(y) > 1e-3 || (h.turn - held[0].turn).abs() > 1e-3
+            };
+            if !held.iter().any(moves) {
+                return Err(error(
+                    "nothing_moves",
+                    a.place("layers"),
+                    format!(
+                        "Nothing that `{}` hangs on moves in any frame.",
+                        self.now.layers[i].name
+                    ),
+                    "First add the frames and the poses of what it hangs on (`part` with on=…), then swing.",
+                ));
+            }
+            // A short lock swings quicker than a long one.
+            let swing = Swing { speed: speed * (longest / long.max(1.0)).sqrt(), fade, amount };
+            let all = swung(&held, fps, swing, round);
+            for (f, by) in all.into_iter().enumerate() {
+                let now = p.pose(f, frames);
+                let by = by as f32;
+                let new = if stiff {
+                    Pose { turn: now.turn + by, ..now }
+                } else {
+                    Pose { bend: by, ..now }
+                };
+                self.set_pose(i, f, new);
+            }
+        }
+        Ok(())
+    }
+
+    /// The frames that so many values go to: those of `frames`, every
+    /// `step`, or spread over all.
+    fn places(
+        &self,
+        a: &Args,
+        key: &str,
+        n: usize,
+        cycle: bool,
+    ) -> Result<Vec<usize>, CommandError> {
+        let frames = self.now.frames;
+        if a.text("frames").is_some() {
+            return self.said_frames(a, key, n);
+        }
+        let from = if a.text("from").is_some() { self.frame_of(a, "from")? } else { 0 };
         let apart = match a.count("step") {
             Some(s) => s as f32,
             None if cycle => frames as f32 / n as f32,
@@ -739,17 +1073,108 @@ impl DrawDoc {
         if (n > 1 && apart < 1.0) || last >= frames {
             return Err(error(
                 "too_many",
-                a.place("turns"),
-                format!("{n} poses do not fit into {frames} frames."),
+                a.place(key),
+                format!(
+                    "{n} {} do not fit into {frames} frames.",
+                    if key == "amounts" { key } else { "poses" }
+                ),
                 "Add frames first with frame_add, or give a smaller `step`.",
             ));
         }
+        Ok((0..n).map(|k| (from + (apart * k as f32).round() as usize) % frames).collect())
+    }
+
+    /// The frames named under `frames`, one for each of so many values.
+    fn said_frames(&self, a: &Args, key: &str, n: usize) -> Result<Vec<usize>, CommandError> {
+        let all = a.numbers("frames");
+        let wrong = |code, why: String, fix: &str| Err(error(code, a.place("frames"), why, fix));
+        if ["from", "step"].iter().any(|k| a.text(k).is_some()) {
+            return wrong(
+                "two_ways",
+                "`frames` says where each one goes, `from` and `step` do too.".into(),
+                "Leave out `from` and `step`.",
+            );
+        }
+        if all.len() != n {
+            return wrong(
+                "wrong_count",
+                format!("There are {n} {key} and {} frames.", all.len()),
+                "Give one frame for each.",
+            );
+        }
+        if all.iter().any(|f| *f < 0.0 || f.fract() != 0.0) || all.windows(2).any(|w| w[0] >= w[1])
+        {
+            return wrong(
+                "out_of_order",
+                "These are no frame numbers one after another.".into(),
+                "Whole numbers that rise, such as frames=[0, 9, 11, 12].",
+            );
+        }
+        let last = self.now.frames - 1;
+        if let Some(f) = all.iter().find(|f| **f > last as f32) {
+            return wrong(
+                "unknown_frame",
+                format!("There is no frame {f}; the last is {last}."),
+                "Frames count from 0; add more with frame_add.",
+            );
+        }
+        Ok(all.into_iter().map(|f| f as usize).collect())
+    }
+
+    /// `poses`: how parts stand in many frames.
+    fn poses(&mut self, a: &Args) -> Result<(), CommandError> {
+        self.these(a, "layer")?.into_iter().try_for_each(|i| self.poses_of(a, i))
+    }
+
+    fn poses_of(&mut self, a: &Args, i: usize) -> Result<(), CommandError> {
+        let cycle = self.part(a, i)?.cycle;
+        let (turns, bends) = (a.numbers("turns"), a.numbers("bends"));
+        let (by, sizes) = (a.points("by"), a.numbers("sizes"));
+        let given = [
+            ("turns", turns.len()),
+            ("bends", bends.len()),
+            ("by", by.len()),
+            ("sizes", sizes.len()),
+        ];
+        let Some((key, n)) = given.into_iter().find(|(_, n)| *n > 0) else {
+            return Err(error(
+                "missing_parameter",
+                a.place("turns"),
+                "`poses` needs `turns`, `bends`, `by` or `sizes`.",
+                "Such as turns=[0, -30, 0].",
+            ));
+        };
+        if let Some((other, m)) = given.into_iter().find(|(_, m)| *m > 0 && *m != n) {
+            return Err(error(
+                "wrong_count",
+                a.place(other),
+                format!("There are {n} {key} and {m} {other}."),
+                "Give as many of each: one for each pose, and a pair [x, y] for each `by`.",
+            ));
+        }
+        let frames = self.places(a, key, n, cycle)?;
+        if let Some(size) = sizes.iter().find(|s| !(0.01..=100.0).contains(*s)) {
+            return Err(error(
+                "out_of_range",
+                a.place("sizes"),
+                format!("A size is 0.01 to 100 times its own; got {size}."),
+                "1 is its own size.",
+            ));
+        }
         if let Some(p) = &mut self.now.layers[i].part {
-            p.poses = (0..n)
-                .map(|k| {
-                    let f = (from + (apart * k as f32).round() as usize) % frames;
-                    let by = by.get(k).copied().unwrap_or_default();
-                    (f, Pose { turn: turns[k], by, ..Pose::default() })
+            let or = |all: &[f32], k: usize, or: f32| all.get(k).copied().unwrap_or(or);
+            p.poses = frames
+                .into_iter()
+                .enumerate()
+                .map(|(k, f)| {
+                    let pose = Pose {
+                        turn: or(&turns, k, 0.0),
+                        bend: or(&bends, k, 0.0),
+                        by: by.get(k).copied().unwrap_or_default(),
+                        size: or(&sizes, k, 1.0),
+                        shown: true,
+                    };
+                    (f, pose)
                 })
                 .collect();
         }
@@ -774,7 +1199,7 @@ impl DrawDoc {
         };
         let top = self.part(a, k)?;
         let (l, u) = (low.pose(frame, frames), top.pose(frame, frames));
-        let under = self.now.hangs_on(k).map_or(Map::STAY, |b| self.now.standing(b, frame));
+        let under = self.now.carried(k, frame);
         let to = wide(a.point("to").unwrap_or_default());
         let part = |p: [f32; 2], q: [f32; 2], size: f32| {
             [f64::from((q[0] - p[0]) * size), f64::from((q[1] - p[1]) * size)]
@@ -881,8 +1306,11 @@ impl DrawDoc {
     }
 
     fn layer(&self, a: &Args, key: &str) -> Result<usize, CommandError> {
-        let Some(name) = a.text(key) else { return Ok(self.now.layer) };
-        self.now.layers.iter().position(|l| l.name == name).ok_or_else(|| {
+        a.text(key).map_or(Ok(self.now.layer), |name| self.find(a, key, name))
+    }
+
+    fn find(&self, a: &Args, key: &str, name: &str) -> Result<usize, CommandError> {
+        self.now.index(name).ok_or_else(|| {
             let names: Vec<&str> = self.now.layers.iter().map(|l| l.name.as_str()).collect();
             let mut e = error(
                 "unknown_layer",
@@ -911,18 +1339,25 @@ impl DrawDoc {
 
     fn grow_to(&mut self, a: &Args, frames: usize) -> Result<(), CommandError> {
         let [w, h] = self.now.size;
-        if frames > FRAMES || frames * w * h > PIXELS {
+        let shapes = self.is_vector();
+        if frames > if shapes { FILM } else { FRAMES } || !shapes && frames * w * h > PIXELS {
+            let most = PIXELS >> 20;
             return Err(error(
                 "too_many",
                 a.spec.name,
                 format!("{frames} frames of {w} by {h} pixels are too many."),
-                format!("At most {FRAMES} frames and {} million pixels in all.", PIXELS >> 20),
+                match shapes {
+                    true => format!("At most {FILM} frames."),
+                    false => format!(
+                        "At most {FRAMES} frames and {most} million pixels in all; kind=vector takes {FILM} frames of any size."
+                    ),
+                },
             ));
         }
         let empty = self.empty();
         for l in &mut self.now.layers {
             // A part has its drawing in every frame.
-            let new = l.part.as_ref().and(l.cels.first()).unwrap_or(&empty).clone();
+            let new = l.cels.first().filter(|_| l.is_one()).unwrap_or(&empty).clone();
             l.cels.resize(frames.max(l.cels.len()), new);
         }
         self.now.frames = self.now.frames.max(frames);
@@ -973,6 +1408,14 @@ impl DrawDoc {
         let frame = self.frame_of(a, "frame")?;
         let every = a.switch("every");
         let name = a.spec.name;
+        if self.now.layers[layer].shadow.is_some() {
+            return Err(error(
+                "is_a_shadow",
+                a.place("layer"),
+                format!("`{}` is a shadow and has no drawing.", self.now.layers[layer].name),
+                "Draw on the layers that throw it, or on another layer.",
+            ));
+        }
         let pixel_only = matches!(
             name,
             "pixels"
@@ -1008,13 +1451,20 @@ impl DrawDoc {
             }
             _ => {}
         }
-        let one = self.now.layers[layer].part.is_some();
+        let twin = self.mirror(a)?.is_some();
+        let one = self.now.layers[layer].is_one();
         let frames = if every && !one { 0..self.now.frames } else { frame..frame + 1 };
         for f in frames {
             let cel = match self.now.layers[layer].cels[f].clone() {
                 Cel::Pixels(p) => {
                     let mut p = Arc::unwrap_or_clone(p);
                     self.draw_pixels(a, &mut p)?;
+                    if twin {
+                        // Drawn on the turned picture, it lands mirrored.
+                        p = p.flipped(true);
+                        self.draw_pixels(a, &mut p)?;
+                        p = p.flipped(true);
+                    }
                     Cel::Pixels(Arc::new(p))
                 }
                 Cel::Shapes(s) => {
@@ -1030,6 +1480,21 @@ impl DrawDoc {
             }
         }
         Ok(())
+    }
+
+    /// Where the mirror of a command stands. Pixels are only mirrored about
+    /// the middle, where each of them lands on another one.
+    fn mirror(&self, a: &Args) -> Result<Option<f32>, CommandError> {
+        let middle = self.now.size[0] as f32 / 2.0;
+        match a.mirror("mirror", middle) {
+            Some(x) if x != middle && !self.is_vector() => Err(error(
+                "out_of_range",
+                a.place("mirror"),
+                "In a picture of pixels the mirror stands in the middle.",
+                "Give mirror=true, or use a canvas of kind=vector.",
+            )),
+            found => Ok(found),
+        }
     }
 
     fn bad_size(&self, a: &Args) -> CommandError {
@@ -1187,17 +1652,24 @@ impl DrawDoc {
         let change = |s: &mut Vec<Shape>, t: Transform| {
             *s = s.iter().filter_map(|x| x.changed(t)).collect();
         };
+        let across =
+            self.mirror(a)?.map(|x| Transform::from_row(-1.0, 0.0, 0.0, 1.0, x * 2.0, 0.0));
+        let put = |s: &mut Vec<Shape>, shape: Shape| {
+            let twin = across.and_then(|t| shape.changed(t));
+            s.push(shape);
+            s.extend(twin);
+        };
         match a.spec.name {
             "line" => {
                 let c = self.colour(a, "color")?.unwrap_or_default();
                 let width = a.within("width", 0.01, 1000.0, 1.0)?;
-                s.push(Shape { path: self.path(a)?, fill: None, stroke: Some((c, width)) });
+                put(s, self.inked(a, Shape::new(self.path(a)?, None, Some((c, width))))?);
             }
             name if SHAPES.contains(&name) => {
                 let (fill, stroke) = self.look(a)?;
-                s.push(Shape { path: self.path(a)?, fill, stroke });
+                put(s, self.inked(a, Shape::new(self.path(a)?, fill, stroke))?);
             }
-            "rotate" | "scale" => change(s, transform(self.map_of(a)?)),
+            "rotate" | "scale" => change(s, self.map_of(a)?.transform()),
             "recolor" => {
                 let (from, to) = self.two_colours(a)?;
                 s.iter_mut().for_each(|x| x.recolour(from, to));
@@ -1229,6 +1701,33 @@ impl DrawDoc {
             other => unreachable!("{other} does not draw shapes"),
         }
         Ok(())
+    }
+
+    /// The shape with the widths of a pen, and whether it is painted only on
+    /// what is there.
+    fn inked(&self, a: &Args, s: Shape) -> Result<Shape, CommandError> {
+        let widths = a.numbers("widths");
+        if widths.iter().any(|w| !(0.0..=1000.0).contains(w)) || widths.len() > 256 {
+            return Err(error(
+                "out_of_range",
+                a.place("widths"),
+                "Widths are up to 256 numbers from 0 to 1000.",
+                "Such as [0, 5, 1]: it begins as a point, grows to 5 and ends 1 wide.",
+            ));
+        }
+        if !widths.is_empty() && s.stroke.is_none() {
+            return Err(error(
+                "missing_parameter",
+                a.place("stroke"),
+                "`widths` are those of a line, which has no colour here.",
+                "Give stroke=… too.",
+            ));
+        }
+        if widths.is_empty() {
+            return Ok(Shape { inside: a.switch("inside"), ..s });
+        }
+        let stroke = s.stroke.map(|(c, _)| (c, 1.0));
+        Ok(Shape { inside: a.switch("inside"), pen: Some(widths.into()), stroke, ..s })
     }
 
     fn square(&self, a: &Args) -> Result<(), CommandError> {
@@ -1273,34 +1772,43 @@ impl DrawDoc {
             "line" if soft => {
                 let c = self.colour(a, "color")?.unwrap_or_default();
                 let width = a.within("width", 0.01, 1000.0, 1.0)?;
-                shape::brush(
-                    p,
-                    &Shape { path: self.path(a)?, fill: None, stroke: Some((c, width)) },
-                );
+                shape::brush(p, &self.inked(a, Shape::new(self.path(a)?, None, Some((c, width))))?);
             }
             "line" => {
                 let c = self.colour(a, "color")?.unwrap_or_default();
                 let width = a.within("width", 1.0, 256.0, 1.0)?.round() as i32;
+                let before = a.switch("inside").then(|| p.clone());
                 let points: Vec<[i32; 2]> = a.points("points").into_iter().map(whole).collect();
                 // One point is a dot, so a press of the pencil is a line too.
                 let ends = if points.len() == 1 { [points[0]; 2].to_vec() } else { points };
-                for pair in ends.windows(2) {
-                    for [x, y] in cells_between(pair[0], pair[1]) {
-                        for dy in 0..width {
-                            for dx in 0..width {
-                                p.set(x + dx - width / 2, y + dy - width / 2, c);
+                if a.text("widths").is_some() {
+                    // The points are whole pixels: it runs through their middles.
+                    let half = Transform::from_translate(0.5, 0.5);
+                    if let Some(path) = self.path(a)?.transform(half) {
+                        stamp(p, &self.inked(a, Shape::new(path, None, Some((c, 1.0))))?, None);
+                    }
+                } else {
+                    for pair in ends.windows(2) {
+                        for [x, y] in cells_between(pair[0], pair[1]) {
+                            for dy in 0..width {
+                                for dx in 0..width {
+                                    p.set(x + dx - width / 2, y + dy - width / 2, c);
+                                }
                             }
                         }
                     }
                 }
+                before.iter().for_each(|b| p.keep_to(b));
             }
             name if SHAPES.contains(&name) => {
                 let (fill, stroke) = self.look(a)?;
-                let path = self.path(a)?;
+                let shape = self.inked(a, Shape::new(self.path(a)?, fill, stroke))?;
                 if soft {
-                    shape::brush(p, &Shape { path, fill, stroke });
+                    shape::brush(p, &shape);
                 } else {
-                    stamp(p, &path, Self::round(a), fill, stroke);
+                    let before = shape.inside.then(|| p.clone());
+                    stamp(p, &shape, Self::round(a));
+                    before.iter().for_each(|b| p.keep_to(b));
                 }
             }
             "rotate" | "scale" => *p = p.warped(self.map_of(a)?, p.w, p.h, !soft),
@@ -1391,7 +1899,7 @@ impl DrawDoc {
                 .map(|i| sheet.cut(((i % c) * w) as i32, ((i / c) * h) as i32, w, h))
                 .collect();
         }
-        let one = self.now.layers[layer].part.is_some();
+        let one = self.now.layers[layer].is_one();
         if one && pics.len() > 1 {
             return Err(error(
                 "many_drawings",
@@ -1488,7 +1996,39 @@ const SHAPES: [&str; 9] =
 
 fn new_layer(name: &str, cels: Vec<Cel>) -> Layer {
     let name = name.into();
-    Layer { name, visible: true, opacity: 1.0, blend: Blend::Normal, cels, part: None }
+    Layer {
+        name,
+        visible: true,
+        opacity: 1.0,
+        blend: Blend::Normal,
+        cels,
+        part: None,
+        inside: Vec::new(),
+        shadow: None,
+        morphs: Vec::new(),
+        across: [1.0, 0.0],
+    }
+}
+
+/// A layer mirrored, left and right: what was at 0 is then this far right.
+fn mirror(l: &mut Layer, wide: f32) {
+    let across = Transform::from_row(-1.0, 0.0, 0.0, 1.0, wide, 0.0);
+    for c in &mut l.cels {
+        *c = match c {
+            Cel::Pixels(p) => Cel::Pixels(Arc::new(p.flipped(true))),
+            Cel::Shapes(s) => {
+                Cel::Shapes(Arc::new(s.iter().filter_map(|x| x.changed(across)).collect()))
+            }
+        };
+    }
+    l.across = [-l.across[0], wide - l.across[1]];
+    if let Some(p) = &mut l.part {
+        p.joint[0] = wide - p.joint[0];
+        p.tip = p.tip.map(|[x, y]| [wide - x, y]);
+        for pose in p.poses.values_mut() {
+            (pose.turn, pose.bend, pose.by[0]) = (-pose.turn, -pose.bend, -pose.by[0]);
+        }
+    }
 }
 
 fn bad_file(a: &Args, m: String) -> CommandError {
@@ -1553,15 +2093,10 @@ impl Mask {
 /// inside. The outline lies inside the shape, so a box of 8 pixels stays 8
 /// pixels wide; fades are dithered between their two colours, so no new
 /// colours appear.
-fn stamp(
-    p: &mut Pic,
-    path: &Path,
-    round: Option<[[f32; 2]; 2]>,
-    fill: Option<Fill>,
-    stroke: Option<(Colour, f32)>,
-) {
+fn stamp(p: &mut Pic, shape: &Shape, round: Option<[[f32; 2]; 2]>) {
+    let path = &shape.path;
     let area = round.map_or_else(|| Mask::of(path, p), |r| Mask::round(path, r, p));
-    if let Some(f) = fill {
+    if let Some(f) = shape.fill {
         let b = path.bounds();
         for [x, y] in area.cells() {
             let c = match f.to {
@@ -1580,7 +2115,16 @@ fn stamp(
             p.set(x, y, c);
         }
     }
-    let Some((c, width)) = stroke else { return };
+    let Some((c, width)) = shape.stroke else { return };
+    if let Some(widths) = shape.widths() {
+        // Never thinner than a pixel, so that it does not break.
+        let ink = pen::ink(path, &widths, 1.0).map(|b| Mask::of(&b, p));
+        let core = shape::thin(path, [p.w, p.h]);
+        for [x, y] in ink.iter().flat_map(Mask::cells).chain(core) {
+            p.set(x, y, c);
+        }
+        return;
+    }
     // Thinner than a pixel and a half is one pixel.
     let thin = width < 1.5;
     if path.segments().last() != Some(tiny_skia::PathSegment::Close) {

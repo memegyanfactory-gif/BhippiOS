@@ -151,9 +151,40 @@ pub(crate) fn need_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, Engine
         .ok_or_else(|| EngineError::new("bad_argument", key, format!("`{key}` must be text.")))
 }
 
+/// `D:\game\art\a.png` in the project `D:\game` is `art/a.png`: agents give
+/// whole paths, as their shell needs them. `None` for any other path.
+fn from_project(root: &Path, path: &str) -> Option<String> {
+    let clean = |p: &str| p.trim_start_matches(r"\\?\").replace('\\', "/");
+    let (path, root) = (clean(path), clean(&root.to_string_lossy()));
+    let (start, rest) = path.split_at_checked(root.trim_end_matches('/').len())?;
+    let same = if cfg!(windows) {
+        start.eq_ignore_ascii_case(root.trim_end_matches('/'))
+    } else {
+        start == root.trim_end_matches('/')
+    };
+    let rest = rest.strip_prefix('/').filter(|r| same && !r.is_empty())?;
+    Some(rest.to_string())
+}
+
+/// A tool's arguments with every whole path inside the project as the path
+/// from there, so that what is named after a file is named right too.
+fn from_project_all(root: &Path, args: &Value) -> Value {
+    match args {
+        // A text of several lines is no path.
+        Value::String(s) if !s.contains('\n') => {
+            from_project(root, s).map_or_else(|| args.clone(), Value::from)
+        }
+        Value::Array(all) => all.iter().map(|v| from_project_all(root, v)).collect(),
+        Value::Object(all) => {
+            all.iter().map(|(k, v)| (k.clone(), from_project_all(root, v))).collect()
+        }
+        other => other.clone(),
+    }
+}
+
 /// A project-relative path that stays inside the project.
 pub(crate) fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
-    let rel = rel.replace('\\', "/");
+    let rel = from_project(root, rel).unwrap_or_else(|| rel.replace('\\', "/"));
     if rel.starts_with('/') || rel.contains(':') || rel.split('/').any(|p| p == "..") {
         return Err(EngineError::new(
             "bad_path",
@@ -682,7 +713,10 @@ impl GameTools {
         args: &Value,
     ) -> Result<ToolOutput, EngineError> {
         if name == "picture_check" {
-            let img = self.load_picture(caller, need_str(args, "path")?)?;
+            // The other picture tools call it `file`.
+            let given = |k| args.get(k).map(|v| v.get(0).unwrap_or(v)).and_then(Value::as_str);
+            let path = given("path").or(given("file")).or(given("files"));
+            let img = self.load_picture(caller, path.map_or(need_str(args, "path"), Ok)?)?;
             let c = crate::picture::check(&img);
             let next = if c.problems.is_empty() {
                 "No faults found by measurement; still look at it, or compare it with the reference."
@@ -749,6 +783,7 @@ impl GameTools {
             return Ok(crate::perf::report());
         }
         let root = self.root(caller)?;
+        let args = &from_project_all(&root, args);
         // Long work is listed, paced and can be stopped (G3.23).
         let work = crate::perf::work_name(name, args).map(bhippi_governor::begin);
         let _in = work.as_ref().map(bhippi_governor::Work::enter);
@@ -1888,6 +1923,40 @@ mod listing_tests {
         fn prefers_blender(&self) -> bool {
             self.0
         }
+    }
+
+    /// Agents name files as their shell does; only those of the project count.
+    #[test]
+    fn a_whole_path_inside_the_project_is_understood() {
+        let root = Path::new(if cfg!(windows) { r"D:\games\one" } else { "/games/one" });
+        let whole = |rel: &str| format!("{}/{rel}", root.display());
+        let there = root.join("art/a.png");
+        assert_eq!(inside(root, "art/a.png").unwrap(), there);
+        assert_eq!(inside(root, &whole("art/a.png")).unwrap(), there);
+        if cfg!(windows) {
+            for p in
+                [r"D:\games\one\art\a.png", "d:/Games/One/art/a.png", r"\\?\D:\games\one\art\a.png"]
+            {
+                assert_eq!(inside(root, p).unwrap(), there, "{p}");
+            }
+        }
+        for p in [
+            "../a.png",
+            &whole("../a.png"),
+            &whole(""),
+            "D:/games/one-more/a.png",
+            "/etc/a.png",
+            "C:/a.png",
+        ] {
+            assert_eq!(inside(root, p).unwrap_err().code, "bad_path", "{p}");
+        }
+        // In all that is asked for; what is no path is left as it is.
+        let text = format!("{}\nsecond line", whole("a.txt"));
+        let args = json!({ "file": whole("a.draw.txt"), "files": [whole("b.png"), "c.png"], "n": 3, "text": text });
+        assert_eq!(
+            from_project_all(root, &args),
+            json!({ "file": "a.draw.txt", "files": ["b.png", "c.png"], "n": 3, "text": text })
+        );
     }
 
     /// Harness plan H4.4: tool texts never depend on a setting (the tool

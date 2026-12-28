@@ -20,7 +20,7 @@ use crate::hear::Heard;
 use crate::motion::Moves;
 use crate::music::{self, Piece};
 use crate::shades::{Shader, Shades, Sharp, rows};
-use crate::voice::{self, Lower};
+use crate::voice::{self, Lower, Pitch};
 use crate::{Answer, Place, Problem, short};
 
 use graphs::{ACROSS, Board, Span};
@@ -57,6 +57,11 @@ pub const TOOL: Tool = Tool {
             "Moments to mark: \"12.5 the door opens\"; \"cuts\" marks the cuts of a film",
         ),
         may("spans", Kind::Texts, "Stretches to mark: \"12.5-14 line 3\""),
+        may(
+            "fps",
+            Kind::Number,
+            "For a voice: how far a mouth is open in every frame of a film with so many a second, 0 shut, 1 wide",
+        ),
         may("hz", Kind::Numbers, "Frequencies to show: [lowest, highest]"),
         may(
             "scale",
@@ -355,7 +360,8 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
     let beats = if a.has("beats") { Some(a.whole("beats", 2, 12, 4)?) } else { None };
     let must = view == "music" || a.has("notes");
     let asked = (must || view == "all").then_some(Asked { bpm, beats, must });
-    let want = Want { voice: view == "pitch" || a.has("voice") || a.has("with"), music: asked };
+    let voice = view == "pitch" || ["voice", "with", "fps"].iter().any(|k| a.has(k));
+    let want = Want { voice, music: asked };
     let mut all = vec![Own::read(place, name, from, to, want)?];
     if let Some(other) = a.text("with") {
         all.push(Own::read(place, other, from, to, want)?);
@@ -396,6 +402,10 @@ fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
 
     let mut board = Board { time: [from, ends], marks, spans, pics: Vec::new() };
     let caption = draw(a, view, &mut all, &mut board, &mut out)?;
+    if a.has("fps") && view != "pitch" {
+        let line = voice::pitch(&all[0].low, all[0].low_rate, 60.0, 900.0);
+        syllables(a, &all[0], &line, &mut out)?;
+    }
     let pic = board.whole();
     if let Some(save) = a.text("save") {
         let path = place.write(save, &[".png"], a.flag("replace"))?;
@@ -462,6 +472,18 @@ fn above(mix: &Own, own: &Own, asked: Vec<Span>, out: &mut Answer) -> Result<Vec
     }
     out.fact("voice", said);
     Ok(spans)
+}
+
+/// The syllables of a voice, and with `fps` a mouth that goes with them.
+fn syllables(a: &Args, own: &Own, line: &Pitch, out: &mut Answer) -> Result<(), Problem> {
+    let level = voice::levels(&own.low, own.low_rate);
+    let hills = voice::hills(&level, line);
+    out.fact("syllables", said::syllables(&hills, own.heard.from));
+    if a.has("fps") {
+        let fps = a.within("fps", 1.0, 240.0, 24.0)?;
+        out.fact("mouth", said::mouth(&voice::mouth(&level, &hills, fps), fps));
+    }
+    Ok(())
 }
 
 /// Draws the graphs of a view; the words under them.
@@ -559,8 +581,7 @@ fn draw(
                 ));
             }
             out.fact("pitch", said::pitch(&lines[0], b.time[0]));
-            let hills = voice::hills(&all[0].low, all[0].low_rate, &lines[0]);
-            out.fact("syllables", said::syllables(&hills, b.time[0]));
+            syllables(a, &all[0], &lines[0], out)?;
             if let (Some(two), Some(w)) = (lines.get(1), out.facts.get_mut("with")) {
                 w["pitch"] = said::pitch(two, b.time[0]);
             }

@@ -46,7 +46,7 @@ impl Take {
     fn read(place: &Place, name: &str, from: f64, to: Option<f64>) -> Result<Self, Problem> {
         let own = Own::read(place, name, from, to, Want { voice: true, music: None })?;
         let line = voice::pitch(&own.low, own.low_rate, 60.0, 900.0);
-        let hills = voice::hills(&own.low, own.low_rate, &line);
+        let hills = voice::hills(&voice::levels(&own.low, own.low_rate), &line);
         Ok(Self { name: own.name.clone(), own, line, hills })
     }
 
@@ -241,7 +241,7 @@ pub fn sheet(
     from: f64,
     to: Option<f64>,
 ) -> Result<Answer, Problem> {
-    for other in ["with", "voice", "spans", "notes", "bpm", "beats", "row", "channels"] {
+    for other in ["with", "voice", "spans", "notes", "bpm", "beats", "row", "channels", "fps"] {
         if a.has(other) {
             return Err(a.wrong(
                 other,

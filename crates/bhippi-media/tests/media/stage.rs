@@ -208,7 +208,7 @@ pub fn shape(p: &mut Pic, points: &[P], c: [u8; 4]) {
     let at: Vec<[f32; 2]> =
         points.iter().map(|p| [(p[0] + 0.5) as f32, (p[1] + 0.5) as f32]).collect();
     let path = shape::polygon(&at, true).unwrap();
-    shape::brush(p, &Shape { path, fill: Some(Fill::plain(c)), stroke: None });
+    shape::brush(p, &Shape::new(path, Some(Fill::plain(c)), None));
 }
 
 /// The mean and the largest.

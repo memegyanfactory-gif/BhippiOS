@@ -11,6 +11,8 @@ pub enum Kind {
     Number,
     Count,
     Switch,
+    /// `true` for the middle of the picture, or the x of the mirror.
+    Mirror,
     Name,
     /// `#rrggbb`, `#rrggbbaa`, `none`, or a colour the list has named.
     Colour,
@@ -21,6 +23,8 @@ pub enum Kind {
     Points,
     /// `[1, 2, 3, …]`.
     Numbers,
+    /// A name, or `[name, name, …]`.
+    Names,
     /// Pixels as text, rows split by `/`.
     Rows,
     /// Text in quotes when it has spaces.
@@ -33,12 +37,14 @@ impl Kind {
             Kind::Number => "a number",
             Kind::Count => "a whole number, 0 or more",
             Kind::Switch => "true or false",
+            Kind::Mirror => "true (in the middle of the picture), false, or the x of the mirror",
             Kind::Name => "a name without spaces (letters, digits, _ and -)",
             Kind::Colour => "a colour: #rrggbb, #rrggbbaa, none, or a name from color_define",
             Kind::Colours => "a list of colours [#rrggbb, …]",
             Kind::Point => "two numbers [x, y]",
             Kind::Points => "points [x, y, x, y, …]",
             Kind::Numbers => "a list of numbers [a, b, …]",
+            Kind::Names => "a name without spaces, or a list of them [name, name, …]",
             Kind::Rows => "rows of one letter a pixel, split by /: .aa./abba",
             Kind::Text => "text, in \"quotes\" when it has spaces",
         }
@@ -89,6 +95,28 @@ const STROKE: Param = may("stroke", Kind::Colour, "The colour of its outline");
 const WIDTH: Param = may("width", Kind::Number, "Width of the outline (1)");
 const TO: Param = may("to", Kind::Colour, "Fades to this colour");
 const ANGLE: Param = may("angle", Kind::Number, "Where the fade runs: 0 right, 90 down (90)");
+const WIDTHS: Param = may(
+    "widths",
+    Kind::Numbers,
+    "A pen line: its widths from start to end, such as [0, 5, 1], in place of `width`",
+);
+const INSIDE: Param = may(
+    "inside",
+    Kind::Switch,
+    "Only on what this layer already shows, such as a shadow on a face or teeth in a mouth (false)",
+);
+
+const MIRROR: Param = may(
+    "mirror",
+    Kind::Mirror,
+    "Draw it mirrored, left and right, as well: the other half of a jacket, the other ear (false)",
+);
+
+const FRAMES: Param = may(
+    "frames",
+    Kind::Numbers,
+    "The frame of each, for uneven times: [0, 9, 11, 12]; instead of from and step",
+);
 
 /// Every command, in the order the docs list them.
 pub const COMMANDS: &[Spec] = &[
@@ -123,6 +151,34 @@ pub const COMMANDS: &[Spec] = &[
         &[
             must("name", Kind::Name, "A name no other layer has"),
             may("under", Kind::Name, "Put it under this layer instead"),
+            may(
+                "inside",
+                Kind::Names,
+                "It shows only where these layers are painted, and goes along with the first: an iris in an eye, a shadow on a sleeve",
+            ),
+            may(
+                "copy",
+                Kind::Name,
+                "Start as a copy of this layer: its drawing, joint, poses and morphs as they are now",
+            ),
+            may(
+                "mirror",
+                Kind::Mirror,
+                "The copy mirrored, left and right, such as the other eye; best after the first one moves (false)",
+            ),
+        ],
+    ),
+    spec(
+        "shadow",
+        "Adds a layer that is the shadow of others: their outline in one colour, moved a little, wherever they go. With `inside` it falls on that layer only: hair on a face.",
+        &[
+            must("name", Kind::Name, "A name no other layer has"),
+            must("of", Kind::Names, "The layers that throw it"),
+            must("color", Kind::Colour, "Its colour"),
+            may("by", Kind::Point, "How far right and down it falls ([0, 0])"),
+            may("soft", Kind::Number, "How far its edge fades, in pixels (0)"),
+            may("inside", Kind::Names, "It shows only where these layers are painted"),
+            may("under", Kind::Name, "Put it under this layer instead of on top"),
         ],
     ),
     spec(
@@ -133,6 +189,11 @@ pub const COMMANDS: &[Spec] = &[
             may("visible", Kind::Switch, "Is it shown"),
             may("opacity", Kind::Number, "0 to 1"),
             may("blend", Kind::Name, "normal, multiply, screen or add"),
+            may(
+                "inside",
+                Kind::Names,
+                "It shows only where these layers are painted; none ends it",
+            ),
             may("name", Kind::Name, "Its new name"),
         ],
     ),
@@ -183,6 +244,9 @@ pub const COMMANDS: &[Spec] = &[
             must("points", Kind::Points, "At least two points"),
             COLOR,
             may("width", Kind::Number, "Its width (1)"),
+            WIDTHS,
+            INSIDE,
+            MIRROR,
         ],
     ),
     draw(
@@ -197,6 +261,8 @@ pub const COMMANDS: &[Spec] = &[
             STROKE,
             WIDTH,
             may("radius", Kind::Number, "Rounds the corners (0)"),
+            INSIDE,
+            MIRROR,
         ],
     ),
     draw(
@@ -210,6 +276,8 @@ pub const COMMANDS: &[Spec] = &[
             ANGLE,
             STROKE,
             WIDTH,
+            INSIDE,
+            MIRROR,
         ],
     ),
     draw(
@@ -223,6 +291,8 @@ pub const COMMANDS: &[Spec] = &[
             ANGLE,
             STROKE,
             WIDTH,
+            INSIDE,
+            MIRROR,
         ],
     ),
     draw(
@@ -239,6 +309,9 @@ pub const COMMANDS: &[Spec] = &[
             ANGLE,
             STROKE,
             WIDTH,
+            WIDTHS,
+            INSIDE,
+            MIRROR,
         ],
     ),
     draw(
@@ -252,6 +325,9 @@ pub const COMMANDS: &[Spec] = &[
             ANGLE,
             STROKE,
             WIDTH,
+            WIDTHS,
+            INSIDE,
+            MIRROR,
         ],
     ),
     draw(
@@ -268,17 +344,39 @@ pub const COMMANDS: &[Spec] = &[
             ANGLE,
             STROKE,
             WIDTH,
+            INSIDE,
+            MIRROR,
         ],
     ),
     draw(
         "polygon",
         "Draws a closed shape through points.",
-        &[must("points", Kind::Points, "At least three points"), FILL, TO, ANGLE, STROKE, WIDTH],
+        &[
+            must("points", Kind::Points, "At least three points"),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+            WIDTHS,
+            INSIDE,
+            MIRROR,
+        ],
     ),
     draw(
         "path",
         "Draws an SVG path: M, L, H, V, C, S, Q, T, A and Z, large letters absolute.",
-        &[must("d", Kind::Text, "Such as \"M 2 8 Q 8 0 14 8 Z\""), FILL, TO, ANGLE, STROKE, WIDTH],
+        &[
+            must("d", Kind::Text, "Such as \"M 2 8 Q 8 0 14 8 Z\""),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+            WIDTHS,
+            INSIDE,
+            MIRROR,
+        ],
     ),
     draw(
         "text",
@@ -293,6 +391,7 @@ pub const COMMANDS: &[Spec] = &[
             ANGLE,
             STROKE,
             WIDTH,
+            INSIDE,
         ],
     ),
     draw(
@@ -366,7 +465,11 @@ pub const COMMANDS: &[Spec] = &[
         "Makes a layer a part with a joint, such as an arm: `pose` turns it about the joint, and it goes along with the part it hangs on. It has one drawing for all frames, in its resting place.",
         &[
             must("layer", Kind::Name, "The layer"),
-            must("joint", Kind::Point, "The point it turns about, such as the shoulder"),
+            may(
+                "joint",
+                Kind::Point,
+                "The point it turns about, such as the shoulder; a part that has one keeps it",
+            ),
             may("on", Kind::Name, "The layer it hangs on, such as body"),
             may("tip", Kind::Point, "Its far end, such as the hand; needed for `reach`"),
             may(
@@ -378,10 +481,15 @@ pub const COMMANDS: &[Spec] = &[
     ),
     spec(
         "pose",
-        "Sets how a part stands in one frame. The frames between two poses are filled smoothly.",
+        "Sets how a part stands in one frame; what is left out stays as it was there. The frames between two poses are filled smoothly, so say where a movement begins too.",
         &[
-            must("layer", Kind::Name, "The part"),
+            must("layer", Kind::Names, "The part, or several that do the same: [lid, lash]"),
             may("turn", Kind::Number, "Degrees from its resting place, clockwise"),
+            may(
+                "bend",
+                Kind::Number,
+                "Degrees more at its tip than at its joint: hair, a tail, cloth",
+            ),
             may("by", Kind::Point, "Its joint moved right and down from its place"),
             may("size", Kind::Number, "Times its size (1)"),
             may("show", Kind::Switch, "Seen from this frame until the next pose (true)"),
@@ -392,15 +500,67 @@ pub const COMMANDS: &[Spec] = &[
         "poses",
         "Sets how a part stands in many frames at once, such as the turns of one leg in a walk. Takes the place of its earlier poses.",
         &[
-            must("layer", Kind::Name, "The part"),
-            must("turns", Kind::Numbers, "One turn after another, degrees clockwise"),
-            may("by", Kind::Points, "Its joint moved right and down: one pair for each turn"),
+            must("layer", Kind::Names, "The part, or several that do the same: [lid, lash]"),
+            may("turns", Kind::Numbers, "One turn after another, degrees clockwise"),
+            may("bends", Kind::Numbers, "One bend after another: degrees more at its tip"),
+            may("by", Kind::Points, "Its joint moved right and down: one pair for each pose"),
+            may("sizes", Kind::Numbers, "Times its size, one after another"),
             may(
                 "from",
                 Kind::Count,
                 "The frame of the first (0); with `cycle` the rest goes round, so the other leg starts half a walk later",
             ),
             may("step", Kind::Count, "Frames from one to the next (spread over all frames)"),
+            FRAMES,
+        ],
+    ),
+    spec(
+        "swing",
+        "Lets parts swing after what they hang on, as hair, an ear-ring or a tail do: works out how far each one bends in every frame. Give it again when the movement was changed.",
+        &[
+            must("layers", Kind::Names, "Parts with a joint; the shorter, the quicker they swing"),
+            may(
+                "speed",
+                Kind::Number,
+                "Swings a second of the longest: 1 long hair, 3 short hair, 6 stiff (3)",
+            ),
+            may(
+                "fade",
+                Kind::Number,
+                "How soon it rests: 0.1 long after, 0.3 hair, 1 not at all (0.3)",
+            ),
+            may("amount", Kind::Number, "Times as much (1)"),
+            may(
+                "flare",
+                Kind::Number,
+                "Hair left and right of the joint it hangs on also opens outwards when that drops: how much (0.5; 0 for stiff things)",
+            ),
+            may(
+                "stiff",
+                Kind::Switch,
+                "They turn as a whole and do not bend, as an ear-ring (false)",
+            ),
+            may("fps", Kind::Number, "Frames a second (those of the clip, else 24)"),
+        ],
+    ),
+    spec(
+        "morph",
+        "Lets a layer's drawing become that of another one: a mouth that opens, an eye that shuts. Draw both with the same commands and other numbers; the other layer is hidden.",
+        &[
+            must(
+                "layer",
+                Kind::Names,
+                "The layer that changes, or several that do it together: [mouth, tongue]",
+            ),
+            must("to", Kind::Names, "The layer with the other drawing; one for each"),
+            must(
+                "amounts",
+                Kind::Numbers,
+                "One after another: 0 its own drawing, 1 the other, 0.5 half way",
+            ),
+            may("from", Kind::Count, "The frame of the first (0)"),
+            may("step", Kind::Count, "Frames from one to the next (spread over all frames)"),
+            FRAMES,
         ],
     ),
     spec(
@@ -556,6 +716,7 @@ fn fits(kind: Kind, v: &str) -> bool {
         Kind::Number => numbers(v).is_some_and(|n| n.len() == 1),
         Kind::Count => v.parse::<u32>().is_ok(),
         Kind::Switch => matches!(v, "true" | "false"),
+        Kind::Mirror => fits(Kind::Switch, v) || fits(Kind::Number, v),
         Kind::Name => {
             !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
         }
@@ -564,6 +725,7 @@ fn fits(kind: Kind, v: &str) -> bool {
         Kind::Point => numbers(v).is_some_and(|n| n.len() == 2),
         Kind::Points => numbers(v).is_some_and(|n| n.len() >= 2 && n.len() % 2 == 0),
         Kind::Numbers => numbers(v).is_some_and(|n| !n.is_empty()),
+        Kind::Names => items(v).count() > 0 && items(v).all(|n| fits(Kind::Name, n)),
         Kind::Rows | Kind::Text => !v.is_empty(),
     }
 }
@@ -641,6 +803,14 @@ impl Args {
     pub fn switch(&self, key: &str) -> bool {
         self.text(key) == Some("true")
     }
+    /// The x of a mirror; `true` puts it in the middle.
+    pub fn mirror(&self, key: &str, middle: f32) -> Option<f32> {
+        match self.text(key)? {
+            "false" => None,
+            "true" => Some(middle),
+            _ => self.number(key),
+        }
+    }
     pub fn point(&self, key: &str) -> Option<[f32; 2]> {
         match numbers(self.text(key)?)?[..] {
             [x, y] => Some([x, y]),
@@ -696,12 +866,11 @@ pub fn hex(v: &str) -> Option<Colour> {
     if !h.is_ascii() {
         return None;
     }
+    let one = |i: usize| u8::from_str_radix(h.get(i..i + 1)?, 16).ok().map(|v| v * 17);
     let two = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
     match h.len() {
-        3 => {
-            let one = |i: usize| u8::from_str_radix(h.get(i..i + 1)?, 16).ok().map(|v| v * 17);
-            Some([one(0)?, one(1)?, one(2)?, 255])
-        }
+        3 => Some([one(0)?, one(1)?, one(2)?, 255]),
+        4 => Some([one(0)?, one(1)?, one(2)?, one(3)?]),
         6 => Some([two(0)?, two(2)?, two(4)?, 255]),
         8 => Some([two(0)?, two(2)?, two(4)?, two(6)?]),
         _ => None,

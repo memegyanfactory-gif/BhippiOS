@@ -18,11 +18,11 @@ use bhippi_engine::viewer::{View, Viewer};
 use bhippi_engine::world::EngineError;
 use bhippi_geom::CommandError;
 use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
-use bhippi_media::{Place, Problem, drawing, files};
+use bhippi_media::{Place, Problem, canvas, drawing, files, film};
 use image::{Rgba, RgbaImage};
 use serde_json::{Value, json};
 
-use crate::agent::{inside, need_str, ok};
+use crate::agent::{inside, need_str};
 use crate::asset_tools::show;
 
 /// The picture an answer carries is about this big.
@@ -31,12 +31,14 @@ const SHOWN: usize = 640;
 const KEPT: usize = 8;
 /// Biggest map `draw_run` turns into tiles.
 const MAP: usize = 256;
+/// Most frames shown beside each other.
+const BESIDE: usize = 36;
 
 pub(crate) fn definitions() -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     vec![tool(
         "draw_run",
-        "Draws 2D art with a list of commands: pixel sprites, smooth pictures, exact curves and circles, figures with joints, animation frames, tilesets, sprites made from 3D models. Writes the .png sheet (and .svg), returns a picture with rulers and numbers; over a `reference` also how far off the lines are. Read engine_docs `drawing` first.",
+        "Draws 2D art with a list of commands: pixel sprites, smooth pictures, exact curves and circles, figures with joints, faces that speak, hair that swings, animation frames or a film with sound, tilesets, sprites made from 3D models. Writes the .png sheet (and .svg), returns a picture with rulers and numbers; over a `reference` also how far off the lines are. Read engine_docs `drawing` and `drawing_commands` first.",
         json!({
             "file": s("assets/sprites/hero.draw.txt"),
             "commands": { "type": "array", "items": { "type": "string" }, "description": "[\"canvas size=[32, 32]\", …]; none just shows it" },
@@ -44,14 +46,39 @@ pub(crate) fn definitions() -> Vec<Value> {
             "map": { "type": "array", "items": { "type": "string" }, "description": "With a 16-tile ground: rows of # (ground) and . ; returns the tilemap component and a picture of it" },
             "dry_run": { "type": "boolean", "description": "Show the result, write nothing" },
             "frame": { "type": "integer", "description": "Show this frame large, with rulers and joints (from 0)" },
+            "frames": s("Show these beside each other, with `area` that part of each: 0, 14, 20-31"),
             "area": { "type": "array", "items": { "type": "number" }, "description": "Show only this part: [left, top, width, height] in its pixels" },
             "grid": { "type": "number", "description": "Show lines every so many pixels" },
-            "export": s("Also write it to this .png, or each frame as a .png into this folder"),
+            "joints": { "type": "boolean", "description": "Rings at the joints in it (true; with `area` false)" },
+            "export": s("Also write it to this .png; each frame as a .png into this folder; or all frames as this .mp4 or .mov, at the speed of the clip"),
             "scale": { "type": "number", "description": "Size of the export (1); smooth shapes stay sharp" },
+            "sound": s("With a .mp4 or .mov: the sound heard in it, a WAV, OGG, MP3, FLAC or a film"),
+            "sound_at": { "type": "number", "description": "The second of the film at which the sound begins (0); below 0 leaves out its beginning" },
             "replace": { "type": "boolean", "description": "The export may take the place of other files" },
         }),
         &["file"],
     )]
+}
+
+/// An answer with one line for each thing told: an agent reads it after
+/// every step.
+fn told(mut report: Value) -> ToolOutput {
+    report["ok"] = json!(true);
+    let mut text = String::from("{");
+    for (i, (key, v)) in report.as_object().into_iter().flatten().enumerate() {
+        text.push_str(if i > 0 { ",\n" } else { "\n" });
+        let key = json!(key);
+        match v {
+            Value::Object(all) if !all.is_empty() => {
+                let all: Vec<String> =
+                    all.iter().map(|(k, v)| format!("  {}: {v}", json!(k))).collect();
+                text.push_str(&format!("{key}: {{\n{}\n}}", all.join(",\n")));
+            }
+            _ => text.push_str(&format!("{key}: {v}")),
+        }
+    }
+    text.push_str("\n}");
+    ToolOutput::text(text)
 }
 
 fn named(file: &str, e: CommandError) -> EngineError {
@@ -66,6 +93,34 @@ fn failed(file: &str, e: impl ToString) -> EngineError {
 
 fn refused(p: Problem) -> EngineError {
     EngineError::new(p.code, "export", p.message).fix(p.fix)
+}
+
+/// The frames to show beside each other: numbers, and runs such as 20-31.
+fn beside_each_other(args: &Value, doc: &DrawDoc) -> Result<Vec<usize>, EngineError> {
+    let text = match args.get("frames") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::String(s)) => s.clone(),
+        // A list of numbers is as good.
+        Some(v) => v.to_string(),
+    };
+    let there = doc.frames();
+    let bad = |why: String| {
+        EngineError::new("bad_argument", "frames", why)
+            .fix("Such as \"0, 4, 8-12\"; they count from 0.")
+    };
+    let mut all = Vec::new();
+    for part in text.split([',', ' ', '[', ']', '"']).filter(|s| !s.is_empty()) {
+        let (from, to) = part.split_once('-').unwrap_or((part, part));
+        let run = from.parse::<usize>().ok().zip(to.parse::<usize>().ok());
+        let Some((from, to)) = run.filter(|(a, b)| a <= b && *b < there) else {
+            return Err(bad(format!("`{part}` is not among its {there} frames.")));
+        };
+        all.extend(from..=to);
+        if all.len() > BESIDE {
+            return Err(bad(format!("At most {BESIDE} frames are shown beside each other.")));
+        }
+    }
+    Ok(all)
 }
 
 /// What an agent asks to look at: a frame, a part of it, lines.
@@ -98,22 +153,30 @@ fn wanted(args: &Value, doc: &DrawDoc) -> Result<Option<drawing::Look>, EngineEr
         look.area = Some([l, t, r - l, b - t]);
     }
     look.grid = given("grid").and_then(Value::as_f64).filter(|g| *g > 0.0);
-    let asked = ["frame", "area", "grid"].iter().any(|k| given(k).is_some());
+    // Whoever looks closely wants to see the drawing.
+    look.bare = !given("joints").and_then(Value::as_bool).unwrap_or(look.area.is_none());
+    let asked = ["frame", "area", "grid", "joints"].iter().any(|k| given(k).is_some());
     let more = !doc.placed(look.frame).is_empty() || doc.reference(look.frame).is_some();
     let one = doc.frames() == 1 && doc.tile().is_none();
     Ok((asked || more || one).then_some(look))
 }
 
-/// The picture at another size: one file, or one for each frame.
+/// The picture at another size: one file, one for each frame, or a film, and
+/// then what that holds.
 fn export(
     doc: &DrawDoc,
     root: &Path,
     args: &Value,
     name: &str,
-) -> Result<Vec<String>, EngineError> {
-    let Some(to) = args.get("export").and_then(Value::as_str).map(str::trim) else {
-        return Ok(Vec::new());
-    };
+) -> Result<(Vec<String>, Option<Value>), EngineError> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim);
+    let to = text("export");
+    let films = to.is_some_and(|t| film::FILMS.iter().any(|e| t.to_lowercase().ends_with(e)));
+    if text("sound").is_some() && !films {
+        return Err(EngineError::new("bad_argument", "sound", "A sound can only go with a film.")
+            .fix("Give `export` a name that ends in .mp4 or .mov."));
+    }
+    let Some(to) = to else { return Ok((Vec::new(), None)) };
     let scale = args.get("scale").and_then(Value::as_f64).unwrap_or(1.0);
     let long = doc.size().into_iter().max().unwrap_or(1) as f64;
     if !(scale > 0.0 && scale * long <= 8192.0) {
@@ -127,8 +190,23 @@ fn export(
     }
     let place = Place::new(root);
     let replace = args.get("replace").and_then(Value::as_bool).unwrap_or(false);
+    if films {
+        let at = args.get("sound_at").and_then(Value::as_f64).unwrap_or(0.0);
+        let sound = text("sound").map(|s| (s, at));
+        let (file, facts) =
+            film::of_drawing(doc, &place, to, replace, scale as f32, sound).map_err(refused)?;
+        return Ok((vec![file], Some(facts)));
+    }
     let one = to.to_lowercase().ends_with(".png");
     let asked = args.get("frame").and_then(Value::as_u64).map(|n| n as usize);
+    if one && asked.is_none() && sheet::is_film(doc) {
+        return Err(EngineError::new(
+            "too_large",
+            "export",
+            format!("{} frames of this size are too large for one picture.", doc.frames()),
+        )
+        .fix("Give `frame` for one of them, a folder for single pictures, or a .mp4."));
+    }
     let digits = doc.frames().to_string().len().max(2);
     let pics = match (one, asked) {
         (true, Some(f)) => vec![(to.to_string(), Some(f))],
@@ -149,7 +227,22 @@ fn export(
         };
         files::store(path, &files::png(&pic).map_err(refused)?).map_err(refused)?;
     }
-    Ok(pics.into_iter().map(|(n, _)| n).collect())
+    Ok((pics.into_iter().map(|(n, _)| n).collect(), None))
+}
+
+/// Some frames of a film, small, with their numbers and seconds above them.
+fn overview(doc: &DrawDoc, most: usize, wide: usize, columns: usize) -> Pic {
+    let fps = doc.clips().first().map_or(24.0, |c| c.fps);
+    let tiles: Vec<(String, Pic)> = sheet::overview(doc, most, wide)
+        .into_iter()
+        .map(|(f, p)| {
+            let mut ground = canvas::blank(p.w, p.h, [255; 4]);
+            canvas::on_checks(&mut ground);
+            ground.lay(&p, [0, 0], 1.0, Default::default());
+            (format!("{f}   {:.2} s", f as f32 / fps), ground)
+        })
+        .collect();
+    canvas::sheet(&tiles, columns)
 }
 
 /// Reads the project's files for draw lists, keeping the last few.
@@ -280,6 +373,17 @@ fn model(path: &Path, wanted: &Wanted) -> Result<Vec<Pic>, String> {
         .collect())
 }
 
+/// Whether the picture beside a list is someone else's. One of an older
+/// version says nothing of itself, but may have the other files with it.
+fn foreign(list: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(mut file) = std::fs::File::open(beside(list, ".png")) else { return false };
+    let mut head = Vec::new();
+    let _ = file.by_ref().take(300).read_to_end(&mut head);
+    let others = [".svg", ".sheet.json"].iter().any(|end| beside(list, end).exists());
+    !sheet::is_own(&head) && !(list.exists() && others)
+}
+
 /// The file beside a draw list that ends in `end`.
 fn beside(path: &Path, end: &str) -> PathBuf {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -289,16 +393,41 @@ fn beside(path: &Path, end: &str) -> PathBuf {
 /// Writes the list and everything made from it; `shown` is the list's path
 /// in the project. Returns the project paths written, the sheet first.
 pub fn save(doc: &DrawDoc, path: &Path, shown: &str) -> Result<Vec<String>, EngineError> {
+    save_as(doc, path, shown, &doc.to_text())
+}
+
+/// The first `keep` steps of a list and new ones after them, with the notes
+/// and empty lines someone wrote between them.
+fn continued(old: &str, keep: usize, new: &[&str]) -> String {
+    let mut n = 0;
+    let kept = old.lines().take_while(|l| {
+        n += steps(l).count();
+        n <= keep
+    });
+    let mut out: String = kept.map(|l| format!("{}\n", l.trim_end())).collect();
+    out.extend(new.iter().flat_map(|l| steps(l)).map(|l| format!("{l}\n")));
+    out
+}
+
+fn save_as(
+    doc: &DrawDoc,
+    path: &Path,
+    shown: &str,
+    text: &str,
+) -> Result<Vec<String>, EngineError> {
     let stem = shown.strip_suffix(SUFFIX).unwrap_or(shown);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| failed(shown, e))?;
     }
     let image = format!("{stem}.png");
+    // A game cannot load all frames of a film at once: some of them are shown.
+    let long = sheet::is_film(doc);
+    let pic = if long { overview(doc, 48, 256, 8) } else { sheet::sheet(doc, 1.0) };
     let mut files: Vec<(&str, Vec<u8>)> =
-        vec![(".png", sheet::png(&sheet::sheet(doc, 1.0)).map_err(|e| failed(&image, e))?)];
+        vec![(".png", sheet::own_png(&pic).map_err(|e| failed(&image, e))?)];
     let [columns, rows] = sheet::grid(doc);
     let extra = [".sheet.json", ".svg"];
-    if columns * rows > 1 {
+    if columns * rows > 1 && !long {
         let text = serde_json::to_string_pretty(&sheet::info(doc, &image))
             .map_err(|e| failed(shown, e))?;
         files.push((extra[0], text.into_bytes()));
@@ -313,7 +442,7 @@ pub fn save(doc: &DrawDoc, path: &Path, shown: &str) -> Result<Vec<String>, Engi
     for (end, bytes) in &files {
         std::fs::write(beside(path, end), bytes).map_err(|e| failed(&format!("{stem}{end}"), e))?;
     }
-    std::fs::write(path, doc.to_text()).map_err(|e| failed(shown, e))?;
+    std::fs::write(path, text).map_err(|e| failed(shown, e))?;
     Ok(files.iter().map(|(end, _)| format!("{stem}{end}")).collect())
 }
 
@@ -348,13 +477,16 @@ impl DrawTools {
             return Err(EngineError::new("missing_file", shown, "There is no such picture yet.")
                 .fix("Start it with commands: canvas size=[32, 32], then what to draw."));
         }
-        if old.is_none() && beside(&path, ".png").exists() {
+        let replace = args.get("replace").and_then(Value::as_bool).unwrap_or(false);
+        if !replace && foreign(&path) {
             return Err(EngineError::new(
                 "file_exists",
                 shown,
                 "A .png with this name is already here, and it was not drawn with draw_run.",
             )
-            .fix("Use another name; bring the .png in with `image`."));
+            .fix(
+                "Use another name; bring the .png in with `image`. replace=true writes over it.",
+            ));
         }
         let mut doc = self.load(root, &path, &shown, old.as_deref().unwrap_or(""))?;
         let have = doc.steps();
@@ -375,41 +507,68 @@ impl DrawTools {
             doc.run(line).map_err(|e| named(&shown, e.at_step(step)))?;
         }
         let look = wanted(args, &doc)?;
+        let some = beside_each_other(args, &doc)?;
         let dry = args.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
         let image = format!("{}.png", shown.strip_suffix(SUFFIX).unwrap_or(&shown));
         let name = image.rsplit('/').next().unwrap_or(&image).to_string();
-        let mut files = if dry { Vec::new() } else { save(&doc, &path, &shown)? };
+        let text = continued(old.as_deref().unwrap_or(""), keep, &new);
+        let mut files = if dry { Vec::new() } else { save_as(&doc, &path, &shown, &text)? };
+        let mut made = None;
         if !dry {
-            files.extend(export(&doc, root, args, name.trim_end_matches(".png"))?);
+            let (more, facts) = export(&doc, root, args, name.trim_end_matches(".png"))?;
+            files.extend(more);
+            made = facts;
         }
+        let long = sheet::is_film(&doc);
         let (facts, problems) = sheet::facts(&doc);
         let mut report = json!({
             "file": shown, "written": !dry, "files": files, "steps": doc.steps(),
             "picture": facts, "problems": problems,
-            "use": sheet::info(&doc, &image),
-            "next": if problems.is_empty() {
-                "Look at the picture. `use` holds the components for a scene entity."
-            } else {
+            "next": if !problems.is_empty() {
                 "Fix the problems (keep_steps goes back), then look again."
+            } else if long {
+                "Look at the pictures; `frame` shows one large, `frames` some beside each other."
+            } else {
+                "Look at the picture. `use` holds the components for a scene entity."
             },
         });
+        if !long {
+            report["use"] = sheet::info(&doc, &image);
+        }
+        if let Some(film) = made {
+            report["exported"] = film;
+        }
         let drawn_map = if map.is_empty() { None } else { Some(tilemap(&doc, &map, &image)?) };
         if let Some((component, _)) = &drawn_map {
             report["tilemap"] = component.clone();
         }
-        let seen = look.map(|l| drawing::seen(&doc, l));
+        let part = look.and_then(|l| l.area);
+        let seen = match some.is_empty() {
+            true => look.map(|l| drawing::seen(&doc, l)),
+            false => Some(drawing::several(&doc, &some, part)),
+        };
         for (k, v) in seen.iter().flat_map(|s| &s.facts) {
             report[k] = v.clone();
         }
-        let mut out = ok(report);
+        let mut out = told(report);
         for s in seen.iter().flat_map(|s| &s.shown) {
             let raw = s.pic.px.as_flattened().to_vec();
             if let Some(img) = RgbaImage::from_raw(s.pic.w as u32, s.pic.h as u32, raw) {
                 show(&mut out, &img, format!("{name}. {}", s.caption))?;
             }
         }
-        // A single frame was just shown, larger than in a sheet.
-        if doc.frames() != 1 || doc.tile().is_some() {
+        if part.is_some() || !some.is_empty() {
+            // Who looks closely has seen the whole before.
+        } else if long {
+            let pic = overview(&doc, 24, 250, 6);
+            let caption = format!(
+                "{name}: {} of its {} frames, with their numbers and seconds.",
+                doc.frames().min(24),
+                doc.frames()
+            );
+            show(&mut out, &on_checks(&pic), caption)?;
+        } else if doc.frames() != 1 || doc.tile().is_some() {
+            // A single frame was just shown, larger than in a sheet.
             let (pic, factor) = enlarged(&doc);
             let [columns, rows] = sheet::grid(&doc);
             let what = match doc.tile() {
@@ -440,7 +599,14 @@ impl DrawTools {
         {
             return Ok(d.clone());
         }
-        DrawDoc::from_text(text, Some(loader(root.to_path_buf()))).map_err(|e| named(shown, e))
+        let mut doc = DrawDoc::new(Some(loader(root.to_path_buf())));
+        for (n, line) in text.lines().enumerate() {
+            for step in steps(line) {
+                // Someone who wrote the list by hand looks for the line.
+                doc.run(step).map_err(|e| named(&format!("{shown}: line {}", n + 1), e))?;
+            }
+        }
+        Ok(doc)
     }
 }
 
@@ -546,7 +712,7 @@ mod tests {
         let d = Dir::new("docs");
         let docs = crate::docs::topic("drawing");
         let tools = DrawTools::default();
-        for name in ["sprite", "ground", "figure", "icon"] {
+        for name in ["sprite", "ground", "figure", "face", "icon"] {
             let block = docs.split(&format!("```{name}\n")).nth(1).expect(name);
             let lines: Vec<&str> = block.split("```").next().unwrap().lines().collect();
             let file = format!("assets/sprites/{name}.draw.txt");
@@ -600,6 +766,24 @@ mod tests {
                     let (a, b) = (at(0, "forearm").1, at(5, "forearm").1);
                     assert!((a[0] - b[0]).hypot(a[1] - b[1]) > 15.0, "{a:?} {b:?}");
                 }
+                "face" => {
+                    // The mouth opens and shuts, and both eyes do the same.
+                    let doc = DrawDoc::from_text(&lines.join("\n"), None).unwrap();
+                    let seen = |f: usize, of: [i32; 4], colour: fn([u8; 4]) -> bool| {
+                        let p = doc.frame(f, 1.0).cut(of[0], of[1], of[2] as usize, of[3] as usize);
+                        p.px.iter().filter(|c| colour(**c)).count()
+                    };
+                    let red = |c: [u8; 4]| c[0] > 90 && c[1] < 60 && c[2] < 70;
+                    let mouth = [0, 1, 2, 4].map(|f| seen(f, [90, 150, 76, 70], red));
+                    assert!(mouth[2] > 900 && mouth[1] > 400, "{mouth:?}");
+                    assert!(mouth[0] < 120 && mouth[3] < 250, "{mouth:?}");
+                    let white = |c: [u8; 4]| c[..3].iter().all(|v| *v > 250);
+                    for (f, open) in [(0, true), (5, false), (11, true)] {
+                        let eyes =
+                            [[60, 90, 68, 75], [128, 90, 68, 75]].map(|of| seen(f, of, white));
+                        assert!(eyes.iter().all(|n| (*n > 100) == open), "frame {f}: {eyes:?}");
+                    }
+                }
                 _ => assert!(d.0.join("assets/sprites/icon.svg").is_file()),
             }
         }
@@ -626,7 +810,133 @@ mod tests {
         std::fs::write(d.0.join("b.png"), b"mine").unwrap();
         let e = run(json!({ "file": "b.draw.txt", "commands": ["canvas size=[8, 8]"] }));
         assert_eq!(e.unwrap_err().code, "file_exists");
+        // A list written by hand beside a picture of the user's.
+        std::fs::write(d.0.join("b.draw.txt"), "canvas size=[8, 8]\n").unwrap();
+        assert_eq!(run(json!({ "file": "b.draw.txt" })).unwrap_err().code, "file_exists");
+        assert_eq!(std::fs::read(d.0.join("b.png")).unwrap(), b"mine");
+        run(json!({ "file": "b.draw.txt", "replace": true })).unwrap();
+        run(json!({ "file": "b.draw.txt" })).unwrap();
         assert_eq!(run(json!({ "file": "../a.draw.txt" })).unwrap_err().code, "bad_path");
+    }
+
+    /// A list may be written by hand: its notes stay, whatever is added or
+    /// taken back, and a mistake is named with its line.
+    #[test]
+    fn a_list_written_by_hand_keeps_its_notes() {
+        let d = Dir::new("notes");
+        let t = DrawTools::default();
+        let run = |v: Value| t.call(&d.0, &v);
+        let own = "# A flag\ncanvas size=[8, 8]\n\n# the cloth\nrect at=[1, 1] size=[6, 4] color=#f00\n# the pole\nrect at=[0, 0] size=[1, 8] color=#840\n";
+        std::fs::write(d.0.join("flag.draw.txt"), own).unwrap();
+        let list = || std::fs::read_to_string(d.0.join("flag.draw.txt")).unwrap();
+        assert_eq!(said(&run(json!({ "file": "flag.draw.txt" })).unwrap())["steps"], 3);
+        assert_eq!(list(), own);
+        let more =
+            json!({ "file": "flag.draw.txt", "commands": ["dots points=[2, 2] color=#fff"] });
+        run(more).unwrap();
+        assert_eq!(list(), format!("{own}dots points=[2, 2] color=#fff\n"));
+        run(json!({ "file": "flag.draw.txt", "keep_steps": 2, "commands": ["clear"] })).unwrap();
+        assert_eq!(list(), format!("{}clear\n", own.split_once("rect at=[0, 0]").unwrap().0));
+        std::fs::write(d.0.join("flag.draw.txt"), own.replace("size=[1, 8]", "sise=[1, 8]"))
+            .unwrap();
+        let e = run(json!({ "file": "flag.draw.txt" })).unwrap_err();
+        assert!(e.location.starts_with("flag.draw.txt: line 7"), "{e:?}");
+        // Every thing told has one line: an agent reads it after each step.
+        std::fs::write(d.0.join("flag.draw.txt"), own).unwrap();
+        let out = run(json!({ "file": "flag.draw.txt" })).unwrap();
+        let text = out.content[0]["text"].as_str().unwrap();
+        assert!(
+            text.lines().count() < 40 && text.contains("\"layers\": [{\"name\":\"main\"}]"),
+            "{text}"
+        );
+    }
+
+    /// Media tools plan M45: a drawing becomes a film with its sound; a long
+    /// one is shown in small frames, and mistakes are named.
+    #[test]
+    fn a_drawing_becomes_a_film_with_sound() {
+        let d = Dir::new("film");
+        let t = DrawTools::default();
+        let run = |v: Value| t.call(&d.0, &v);
+        let ball = json!([
+            "canvas size=[1280, 720] kind=vector",
+            "rect at=[0, 0] size=[1280, 720] color=#dfe8f2",
+            "layer_add name=ball",
+            "circle center=[120, 360] radius=60 color=#c8323c",
+            "frame_add count=119 copy=0",
+            "part layer=ball joint=[120, 360]",
+            "pose layer=ball by=[1000, 0] frame=119",
+            "clip name=roll from=0 to=119 fps=24"
+        ]);
+        // A second of a tone, 16 bits, one channel.
+        let mut tone = b"RIFF\xa4\x3e\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data".to_vec();
+        tone.extend(16_000u32.to_le_bytes());
+        let one = |i: i32| ((f64::from(i) * 0.3).sin() * 12_000.0) as i16;
+        tone.extend((0..8000).flat_map(|i| one(i).to_le_bytes()));
+        std::fs::write(d.0.join("tone.wav"), &tone).unwrap();
+        let r = said(&run(json!({ "file": "ball.draw.txt", "commands": ball })).unwrap());
+        assert!(r["problems"].to_string().contains("one_pose: `ball`"), "{r}");
+        let begins = json!(["pose layer=ball by=[0, 0] frame=0"]);
+        let out = run(json!({ "file": "ball.draw.txt", "commands": begins })).unwrap();
+        keep(&out, "film");
+        let r = said(&out);
+        assert_eq!(r["picture"]["film"]["seconds"], 5.0, "{r}");
+        assert!(r["picture"].get("drawn").is_none() && r.get("use").is_none(), "{r}");
+        assert!(!d.0.join("ball.sheet.json").exists());
+        let small = image::open(d.0.join("ball.png")).unwrap();
+        assert!(small.width() < 8192 && small.height() < 8192);
+        assert_eq!(r["problems"], json!([]));
+        // The same part of some frames, and nothing else to look at.
+        let near = |frames: Value| {
+            run(json!({ "file": "ball.draw.txt", "frames": frames, "area": [60, 300, 640, 120] }))
+        };
+        let out = near(json!("0, 10, 30-32")).unwrap();
+        keep(&out, "film-some");
+        let pictures = |out: &ToolOutput| {
+            out.content.iter().filter(|c| c["type"].as_str() == Some("image")).count()
+        };
+        assert_eq!(pictures(&out), 1);
+        let words = out.content.iter().filter_map(|c| c["text"].as_str());
+        assert!(words.collect::<String>().contains("5 of its 120 frames"));
+        assert_eq!(pictures(&near(json!([0, 60])).unwrap()), 1);
+        for wrong in ["119-121", "3-2", "all", "0-60"] {
+            assert_eq!(near(json!(wrong)).unwrap_err().location, "frames", "{wrong}");
+        }
+        // Mistakes first: they need no FFmpeg.
+        let bad = |more: Value| {
+            let mut args = json!({ "file": "ball.draw.txt" });
+            args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let e = run(args).unwrap_err();
+            (e.code, e.location)
+        };
+        assert_eq!(bad(json!({ "sound": "tone.wav" })).1, "sound");
+        assert_eq!(bad(json!({ "export": "out", "sound": "tone.wav" })).1, "sound");
+        assert_eq!(bad(json!({ "export": "ball-all.png" })).0, "too_large");
+        if bhippi_media::clip::ffmpeg().arg("-version").output().is_err() {
+            return;
+        }
+        assert_eq!(bad(json!({ "export": "a.mp4", "sound": "no.wav" })).0, "no_file");
+        let late = json!({ "export": "a.mp4", "sound": "tone.wav", "sound_at": 5 });
+        assert_eq!(bad(late).0, "bad_value");
+        assert!(!d.0.join("a.mp4").exists());
+        let film = json!({ "file": "ball.draw.txt", "export": "roll.mp4", "sound": "tone.wav",
+                           "sound_at": 1.5, "scale": 0.5 });
+        let r = said(&run(film.clone()).unwrap());
+        let e = &r["exported"];
+        assert_eq!(
+            (&e["file"], &e["frames"], &e["fps"]),
+            (&json!("roll.mp4"), &json!(120), &json!(24))
+        );
+        assert_eq!((&e["seconds"], &e["size"]), (&json!(5), &json!([640, 360])), "{e}");
+        assert_eq!(e["sound"], json!({ "file": "tone.wav", "from": 1.5, "to": 2.5 }));
+        assert!(d.0.join("roll.mp4").is_file());
+        // Its own film may be written again; another's only when that is asked for.
+        run(film.clone()).unwrap();
+        std::fs::write(d.0.join("roll.mp4"), "a film of someone else").unwrap();
+        assert_eq!(run(film.clone()).unwrap_err().code, "file_exists");
+        let mut again = film;
+        again["replace"] = json!(true);
+        run(again).unwrap();
     }
 
     /// Media tools plan M13 to M15: a drawing over a picture says how far it

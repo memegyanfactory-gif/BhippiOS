@@ -9,15 +9,21 @@
 //! - [`shape`] vector shapes: SVG paths, drawn at any size
 //! - [`doc`] the document: layers, frames, clips, every command, undo
 //! - [`parts`] parts with a joint: arms that turn and keep their place
+//! - [`alive`] parts that bend, drawings that change, what swings after
+//! - [`pen`] lines whose width changes along their way
+//! - [`stage`] one frame laid together: layers inside others, shadows
 //! - [`tiles`] tilesets: seams, 16-way auto-tiles, maps
 //! - [`sheet`] sprite sheets, PNG and SVG files, numbers about a picture
 
+pub mod alive;
 pub mod args;
 pub mod doc;
 pub mod parts;
+pub mod pen;
 pub mod pic;
 pub mod shape;
 pub mod sheet;
+pub mod stage;
 pub mod tiles;
 
 pub use args::{COMMANDS, Kind, Param, Spec};

@@ -105,6 +105,9 @@ opt-level = 2
 [profile.dev.package.bhippi-media]
 opt-level = 2
 
+[profile.dev.package.bhippi-draw]
+opt-level = 2
+
 # Paints skin and grows hair: the same reason.
 [profile.dev.package.bhippi-character]
 opt-level = 2
