@@ -127,7 +127,7 @@ pub fn summarize<'a>(tools: impl IntoIterator<Item = &'a ToolCall>) -> ToolSumma
             ToolKind::Bash => summary.commands += 1,
             ToolKind::Read => {
                 summary.reads += 1;
-                read_names.push(file_name(&tool.title));
+                read_names.push(tool_file(tool));
             }
             ToolKind::Search => summary.searches += 1,
             ToolKind::Web => summary.fetches += 1,
@@ -137,7 +137,7 @@ pub fn summarize<'a>(tools: impl IntoIterator<Item = &'a ToolCall>) -> ToolSumma
                     .or_else(|| {
                         tool.input.as_deref().and_then(crate::file_cards::input_line_counts)
                     });
-                summary.edited(file_name(&tool.title), counts);
+                summary.edited(tool_file(tool), counts);
             }
             ToolKind::Mcp | ToolKind::Other => {
                 if let Some(card) = videos::edited(tool) {
@@ -354,6 +354,15 @@ fn push_counts(clause: &mut Vec<Span>, (added, removed): (usize, usize)) {
 fn capitalize(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// The file a call is about: the one its input names, else its title's
+/// (some agents title every read just "read").
+fn tool_file(tool: &ToolCall) -> String {
+    crate::steps::input_path(tool).map_or_else(
+        || file_name(&tool.title),
+        |path| path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string(),
+    )
 }
 
 /// The file name a tool title points at: the last path component, without a

@@ -27,6 +27,20 @@ const EJECTED: &str = "The model was ejected. Send the message again to load it.
 /// Why a load ended when the engine does not know this kind of model.
 const TOO_NEW: &str = "It needs a newer engine.";
 
+/// Less free graphics memory than this, in MiB, is too little: this PC's
+/// driver has crashed when it ran full.
+const TIGHT: u32 = 700;
+/// The same while an answer is under way: a reload in the middle of it costs
+/// the user a minute, so only when it cannot wait.
+const FULL: u32 = 350;
+/// How often that is looked at while a model is on the card.
+const LOOK: Duration = Duration::from_secs(5);
+/// A model just made smaller is left alone for this long.
+const SETTLE: Duration = Duration::from_secs(60);
+
+/// What a model's own guessing takes of the card beyond the runtime's count.
+const GUESSING: u32 = 400;
+
 /// A server Bhippi started.
 struct Own {
     id: &'static str,
@@ -45,6 +59,8 @@ struct State {
     downloads: HashMap<&'static str, Arc<AtomicBool>>,
     /// Ejected while they were loading.
     cancelled: HashSet<&'static str>,
+    /// Models whose own guessing the engine cannot use.
+    no_guesses: HashSet<&'static str>,
     /// Since when no chat shows Bhippi's own model.
     unused: Option<Instant>,
 }
@@ -277,7 +293,12 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
             model.name
         ));
     };
-    let plan = plan_for(model);
+    let mut plan = plan_for(model);
+    let guesses =
+        plan.gpu && !state().no_guesses.contains(model.id) && super::guesses(&files.model);
+    if guesses {
+        plan.leave += GUESSING;
+    }
     stop_own();
     let Some(exe) = runtime(plan.gpu).or_else(|| runtime(false)).or_else(|| runtime(true)) else {
         return Err(
@@ -292,6 +313,12 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
     }
     let mut command = Command::new(exe);
     command.arg("-m").arg(&files.model).args(plan.args(port(model))).stdin(Stdio::null());
+    if guesses {
+        // Two at a time (2026-12-28, Qwen4: 71% of the guesses in prose were
+        // right and 98% in code).
+        command.args(["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]);
+        command.args(["--spec-draft-n-ubatch", "256"]);
+    }
     match &files.eyes {
         // Pictures are read by the processor: they are few, and the card's
         // memory is worth more for the model.
@@ -319,6 +346,9 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
     });
     let ready = wait(model);
     if ready.is_ok() {
+        if plan.gpu {
+            watch(model);
+        }
         let took = before.zip(driver_free()).map(|(b, now)| b.saturating_sub(now));
         let context = running_context(model);
         note(model, |f| {
@@ -327,11 +357,20 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         });
     } else if state().own.as_ref().is_some_and(|own| own.id == model.id) {
         stop_own();
+        let its_own_fault = !matches!(&ready, Err(why) if why == EJECTED || why == TOO_NEW);
+        if guesses && its_own_fault {
+            state().no_guesses.insert(model.id);
+            return start(model);
+        }
     }
     ready
 }
 
 fn log_file() -> Option<std::path::PathBuf> {
+    // Kept beside the requests when these are measured.
+    if let Some(folder) = std::env::var_os("BHIPPI_MODEL_REQUESTS") {
+        return Some(std::path::Path::new(&folder).join("local-model.log"));
+    }
     crate::diagnostics::logs_dir().map(|d| d.join("local-model.log"))
 }
 
@@ -358,7 +397,9 @@ fn wait(model: &'static LocalModel) -> Result<(), String> {
         };
         // Someone else's server: gone when nothing answers.
         if ours.unwrap_or_else(|| get(port(model), "/health").is_none()) {
-            if ours.is_some() && log_says("unknown model architecture") {
+            if ours.is_some()
+                && (log_says("unknown model architecture") || log_says("error: invalid argument"))
+            {
                 return Err(TOO_NEW.into());
             }
             return Err(format!(
@@ -371,6 +412,45 @@ fn wait(model: &'static LocalModel) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(400));
     }
+}
+
+/// Other programs take graphics memory after a model was loaded too. When
+/// the card is nearly full, the model gives way: it is loaded again in the
+/// room that is left. A request that was under way is sent again by the
+/// agent and waits at the relay until the model is back.
+fn watch(model: &'static LocalModel) {
+    let pid = |state: &State| state.own.as_ref().map(|own| own.child.id());
+    let server = pid(&state());
+    std::thread::spawn(move || {
+        let since = Instant::now();
+        let mut tight = 0;
+        loop {
+            std::thread::sleep(LOOK);
+            if server.is_none() || pid(&state()) != server {
+                return;
+            }
+            // Twice in a row: a short peak is not worth a load.
+            let least = if super::relay::answering() { FULL } else { TIGHT };
+            tight = if driver_free().is_some_and(|free| free < least) { tight + 1 } else { 0 };
+            if tight >= 2 && since.elapsed() > SETTLE {
+                break;
+            }
+        }
+        crate::diagnostics::log("local model: the graphics card is nearly full, loading smaller");
+        {
+            let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+            // Ejected or changed for another one meanwhile.
+            if pid(&state()) != server {
+                return;
+            }
+            stop_own();
+            state().contexts.remove(model.id);
+        }
+        note(model, |f| f.makes_room = true);
+        // A failure is shown in the chat.
+        let _ = load(model);
+        note(model, |f| f.makes_room = false);
+    });
 }
 
 /// Ends Bhippi's own server and waits until its memory is free.

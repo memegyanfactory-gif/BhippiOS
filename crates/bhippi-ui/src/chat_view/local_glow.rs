@@ -277,8 +277,8 @@ fn layer(paint: impl FnOnce(Bounds<Pixels>, &mut Window) + 'static) -> AnyElemen
         .into_any_element()
 }
 
-/// The infinity sign with what is loading under it.
-fn sign(name: &SharedString, place: Place, theme: &Theme) -> AnyElement {
+/// The infinity sign with what is going on under it.
+fn sign(state: &LocalModelState, place: Place, theme: &Theme) -> AnyElement {
     let ink = Ink::of(theme);
     div()
         .flex()
@@ -304,7 +304,11 @@ fn sign(name: &SharedString, place: Place, theme: &Theme) -> AnyElement {
             div()
                 .text_size(px(TEXT_META))
                 .text_color(theme.text_muted)
-                .child(format!("Loading {name}")),
+                .child(if state.makes_room {
+                    "Making room: another app needs the graphics card".to_string()
+                } else {
+                    format!("Loading {}", state.name)
+                }),
         )
         .child(redraw_on_tick())
         .into_any_element()
@@ -395,7 +399,7 @@ impl ChatView {
     pub(super) fn render_local_notice(&self, home: bool, theme: &Theme) -> Option<AnyElement> {
         let state = self.local_model()?;
         let notice = if state.phase == LocalPhase::Loading {
-            sign(&state.name, self.sign_at.clone(), theme)
+            sign(state, self.sign_at.clone(), theme)
         } else if let Some(t) = self.arriving() {
             // Its room closes softly, so the chat does not jump.
             let open = 1. - ease((t - 1.5) / 0.9);

@@ -11,6 +11,7 @@ mod claude;
 mod codex;
 pub mod locate;
 mod plan_text;
+pub use plan_text::GUIDE as PLAN_TEXT_GUIDE;
 mod process;
 pub mod tool_images;
 

@@ -21,6 +21,8 @@ spare (the driver has crashed when full); GPU at most 200 W, short runs; ask bef
 - [ ] Every layer on the card, experts in the PC's memory, some on the card when there is room.
 - [ ] Before and after speeds of the same request.
 - [ ] Expert cache and draft tokens tried; kept only if measured faster.
+- [ ] Reading in bigger batches, with the extra graphics memory it takes while it works kept free
+  (measured 2026-12-28: the engine's own estimate leaves that part out).
 
 ## 3. Context that follows the memory
 
@@ -34,6 +36,8 @@ spare (the driver has crashed when full); GPU at most 200 W, short runs; ask bef
 - [ ] Old tool results left out before the chat is summarised (OpenCode 2 no longer does it: Bhippi's
   relay does, a quarter of the context at a time so the model rarely reads the chat again).
 - [ ] Big reading jobs go to one sub-chat at a time.
+- [ ] One long tool result never takes more than a sixteenth of the context: its start and end stay,
+  with a word on how to read the rest.
 
 ## 5. In the chat
 
@@ -42,6 +46,23 @@ spare (the driver has crashed when full); GPU at most 200 W, short runs; ask bef
   `docs/local-models/index.html`): a small infinity sign while it loads; when ready it sinks into
   the message box, which glows softly once; while it works a faint glow and tiny square pixels
   breathe slowly together. Nothing circles the message box.
+- [ ] Reads like a Claude chat (owner, 2026-12-28): thinking, a sentence before each group of steps,
+  steps with their real commands and files, clear Markdown answers.
+- [ ] Plan mode and the task list work with open models.
+- [ ] Every Bhippi tool works with an open model as with Claude or Codex, each shown in a real chat
+  (owner, 2026-12-28), and the speed stays:
+  - [ ] a film on the timeline
+  - [ ] sub-chats
+  - [ ] the browser in the app, and one outside it
+  - [ ] computer use, when it is switched on
+  - [ ] seeing pictures
+  - [ ] drawing and animation
+  - [ ] the phone emulator
+  - [ ] the game engine
+  - [ ] finding a tool by what it is for, not only by its name
+- [ ] A plan can be changed after it was made (steps added, changed, removed), then carried out with
+  each step ticked off in the Tasks list (owner, 2026-12-28).
+- [ ] The start screen's composer keeps its buttons in place in a narrow chat (owner, 2026-12-28).
 - [ ] Short names and a logo of its own.
 - [ ] The ring shows how full the context is; the panel shows context, speeds, graphics memory, state.
 - [ ] The user's own `/clear` (every provider) deletes the conversation for good: messages, pasted

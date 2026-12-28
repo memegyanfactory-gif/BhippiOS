@@ -1782,7 +1782,10 @@ impl AllTools {
                 }
                 self.call(caller, name, &inner).unwrap_or_else(|| more::unknown(name, &hidden))
             }
-            None => def.map_or_else(|| more::unknown(name, &hidden), more::describe),
+            None => def.map(more::describe).unwrap_or_else(|| {
+                more::find(name, hidden.iter().chain(&listed))
+                    .unwrap_or_else(|| more::unknown(name, &hidden))
+            }),
         }
     }
 }

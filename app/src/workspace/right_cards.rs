@@ -261,7 +261,8 @@ impl Workspace {
         // Environment.
         let folder = self.focused_dir().unwrap_or_else(|| project.path.clone().into());
         let branch = self.changes.branch.clone().or_else(|| chat.branch.clone());
-        let model = chat.model.clone().unwrap_or_else(|| "Default model".into());
+        let local = self.local_facts_of(&chat.id).map(|m| m.name.to_string());
+        let model = local.or_else(|| chat.model.clone()).unwrap_or_else(|| "Default model".into());
         let account = self
             .core
             .running_account(&chat.id)

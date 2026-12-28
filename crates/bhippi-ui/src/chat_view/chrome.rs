@@ -607,6 +607,8 @@ impl ChatView {
                     })
                     .child(
                         div()
+                            .flex()
+                            .flex_col()
                             .flex_none()
                             .mt(px(gap))
                             .w_full()
@@ -1126,11 +1128,13 @@ impl ChatView {
             .child(div().min_w_0().px(px(SPACE_SM)).py(px(2.)).child(self.input.clone()))
             .children(self.render_dictation_hint(theme, cx))
             .child(
+                // Stretched by the box, not a share of its width: such a share
+                // came out too small in a narrow start screen, and mic and
+                // send stood in the middle.
                 div()
                     .flex()
                     .items_center()
                     .gap(px(ROW_GAP))
-                    .w_full()
                     .min_w_0()
                     .h(px(SEND_SIZE + 2.))
                     .text_size(px(TEXT_UI))

@@ -17,7 +17,7 @@
 use bhippi_protocol::{PlanItem, PlanItemStatus};
 
 /// What agents that talk through a prompt are told about task lists.
-pub(crate) const GUIDE: &str = "Work of more than one step must have a task list the user can watch. Send it before your first tool call and update it every time a step starts or ends, until every step is done. If you have a task-list tool (todowrite, update_plan, TodoWrite, a plan tool), use that. If you have no such tool, you must write the list as text in your message, exactly like this: a line holding only Plan: and then one short step per line, each starting with [ ] (waiting), [>] (the one in progress) or [x] (done). Write the whole list again in the same form whenever a step changes, and once more with every step [x] when you finish. The app moves this text into its Tasks card, so do not describe the list in other words. A simple question needs no list.";
+pub const GUIDE: &str = "Work of more than one step must have a task list the user can watch. Send it before your first tool call and update it every time a step starts or ends, until every step is done. If you have a task-list tool (todowrite, update_plan, TodoWrite, a plan tool), use that. If you have no such tool, you must write the list as text in your message, exactly like this: a line holding only Plan: and then one short step per line, each starting with [ ] (waiting), [>] (the one in progress) or [x] (done). Write the whole list again in the same form whenever a step changes, and once more with every step [x] when you finish. The app moves this text into its Tasks card, so do not describe the list in other words. A simple question needs no list.";
 
 const MARKS: [&str; 4] = ["[ ]", "[x]", "[X]", "[>]"];
 

@@ -435,6 +435,17 @@ pub fn clip<T>(lines: &[T], max: usize) -> (&[T], usize) {
     if lines.len() <= max { (lines, 0) } else { (&lines[..max], lines.len() - max) }
 }
 
+/// The file or folder a call's input names.
+pub(crate) fn input_path(tool: &ToolCall) -> Option<String> {
+    let input = input_object(tool.input.as_deref())?;
+    ["file_path", "filePath", "path", "notebook_path"]
+        .iter()
+        .find_map(|key| input.get(*key)?.as_str())
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+}
+
 /// The tool input as a JSON object, when it is one.
 fn input_object(input: Option<&str>) -> Option<serde_json::Map<String, Value>> {
     let input = input?.trim();

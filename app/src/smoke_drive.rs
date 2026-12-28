@@ -53,6 +53,11 @@ impl Room for Shown {
     }
 }
 
+/// A picture of the window as it is now.
+pub async fn shot(window: WindowHandle<Shell>, path: &str, cx: &mut AsyncApp) -> bool {
+    bhippi_hands::run(&format!("shot {path}"), window.into(), &Shown(window), cx).await
+}
+
 /// Does what `BHIPPI_SMOKE_DO` says. False when a step could not be done.
 pub async fn run(window: WindowHandle<Shell>, cx: &mut AsyncApp) -> bool {
     let Ok(text) = std::env::var("BHIPPI_SMOKE_DO") else { return true };

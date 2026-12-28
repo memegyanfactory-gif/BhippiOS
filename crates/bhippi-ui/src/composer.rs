@@ -224,6 +224,8 @@ pub struct ChipSummary {
 pub struct PickerState {
     providers: Vec<ProviderOption>,
     choice: Option<ComposerChoice>,
+    /// The name of the chat's open model, known before its list is.
+    pub local_name: Option<String>,
     /// The chat has messages: switching provider hands it over with a summary.
     started: bool,
     /// Favourite models (`agent::model`, see [`favorite_key`]): starred, listed first.
@@ -771,7 +773,8 @@ impl PickerState {
             // "<Agent> · Unavailable": the agent is what needs fixing.
             _ if unavailable => provider_name.to_string(),
             (Some(info), _) => model_label(info),
-            (None, Some(id)) => id.clone(),
+            // Not in the list yet: a model on this PC has a name all the same.
+            (None, Some(id)) => self.local_name.clone().unwrap_or_else(|| id.clone()),
             (None, None) => "Default".to_string(),
         };
         let has_efforts = info.is_some_and(|info| !info.reasoning_efforts.is_empty());

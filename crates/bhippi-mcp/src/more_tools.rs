@@ -21,7 +21,7 @@ pub const RULE: &str = "Via more_tools: video_frames; chat_timer, chat_table, ch
 pub fn definition() -> Value {
     tool_def(
         NAME,
-        "Runs an unlisted tool (computer_*, mobile_*, app, game, media, screen_file). With only `name`, returns its parameters.",
+        "Runs an unlisted tool (computer_*, mobile_*, app, game, media, screen_file). With only `name`, returns its parameters; `name` may also say what you need (\"edit a film\").",
         json!({ "name": { "type": "string" }, "arguments": { "type": "object" } }),
         &["name"],
     )
@@ -113,6 +113,67 @@ pub fn describe(def: &Value) -> ToolOutput {
     )
 }
 
+/// Other words people and models use for what the tools call by one name.
+const ALSO: [(&str, &str); 10] = [
+    ("film", "video"),
+    ("movie", "video"),
+    ("phone", "mobile"),
+    ("emulator", "mobile"),
+    ("android", "mobile"),
+    ("desktop", "computer"),
+    ("image", "picture"),
+    ("photo", "picture"),
+    ("music", "sound"),
+    ("audio", "sound"),
+];
+/// Tools named for one question at most.
+const MOST_FOUND: usize = 12;
+
+/// `more_tools` with what a tool is for instead of its name ("edit a film"):
+/// the tools whose name or description has those words, best first.
+pub fn find<'a>(wish: &str, tools: impl Iterator<Item = &'a Value>) -> Option<ToolOutput> {
+    let wish = wish.to_lowercase();
+    let mut words: Vec<&str> = wish
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2 && !matches!(*w, "the" | "and" | "for" | "use" | "tool" | "with"))
+        .collect();
+    for (other, own) in ALSO {
+        if words.iter().any(|w| w.trim_end_matches('s') == other) {
+            words.push(own);
+        }
+    }
+    // "animation" also finds "animate".
+    let stems: Vec<String> = words.iter().map(|w| w.chars().take(5).collect()).collect();
+    let mut found: Vec<(usize, &str, &str)> = tools
+        .filter_map(|def| {
+            let (name, about) = (def["name"].as_str()?, def["description"].as_str()?);
+            let text = about.to_lowercase();
+            let score = stems
+                .iter()
+                .map(|s| 3 * usize::from(name.contains(&**s)) + usize::from(text.contains(&**s)))
+                .sum();
+            (score > 0 && name != NAME).then_some((score, name, about))
+        })
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
+    let lines: Vec<String> = found
+        .iter()
+        .take(MOST_FOUND)
+        .map(|(_, name, about)| {
+            let end = about.find(". ").map_or(about.len(), |at| at + 1);
+            let short: String = about[..end].chars().take(140).collect();
+            format!("- {name}: {short}")
+        })
+        .collect();
+    Some(ToolOutput::text(format!(
+        "{}\nGive one of these names to see its parameters, then the name with arguments.",
+        lines.join("\n")
+    )))
+}
+
 /// `more_tools` with a name nothing answers to.
 pub fn unknown(name: &str, hidden: &[Value]) -> ToolOutput {
     let names: Vec<&str> = hidden.iter().filter_map(|d| d["name"].as_str()).collect();
@@ -126,6 +187,26 @@ pub fn unknown(name: &str, hidden: &[Value]) -> ToolOutput {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn a_tool_is_found_by_what_it_is_for() {
+        let tool = |name: &str, about: &str| json!({ "name": name, "description": about });
+        let tools = [
+            tool("video_status", "The timeline: its clips and tracks. Call it first."),
+            tool("mobile_tap", "Taps the phone's screen."),
+            tool("scene_animate", "Animates a thing."),
+            tool(NAME, "Runs an unlisted tool: film, phone."),
+        ];
+        let found = |wish: &str| {
+            find(wish, tools.iter()).map(|o| o.content[0]["text"].as_str().unwrap().to_string())
+        };
+        assert!(
+            found("edit a film").unwrap().starts_with("- video_status: The timeline: its clips")
+        );
+        assert!(found("phone emulator").unwrap().starts_with("- mobile_tap"));
+        assert!(found("animation").unwrap().contains("scene_animate"));
+        assert!(found("nope").is_none() && found("").is_none());
+    }
 
     #[test]
     fn used_groups_are_read_once_and_saved_when_one_is_added() {

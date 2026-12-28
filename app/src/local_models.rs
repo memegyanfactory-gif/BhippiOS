@@ -399,6 +399,22 @@ fn walk(folder: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Whether the model has a layer of its own that guesses the next words.
+/// The engine then checks a few guesses at once, which is faster and gives
+/// the same answers.
+pub fn guesses(model: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(file) = std::fs::File::open(model) else { return false };
+    // The facts about a model are at the start of its file, before the words.
+    let mut start = Vec::new();
+    let _ = file.take(256 * 1024).read_to_end(&mut start);
+    let key = b".nextn_predict_layers";
+    let Some(at) = start.windows(key.len()).position(|w| w == key) else { return false };
+    // Its kind (4: a whole number) and the number itself.
+    let value = start.get(at + key.len()..at + key.len() + 8);
+    value.is_some_and(|v| v[..4] == [4, 0, 0, 0] && v[4..] != [0; 4])
+}
+
 /// How a model is started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan {
@@ -413,6 +429,17 @@ pub struct Plan {
 /// Graphics memory always left for everything else, in MiB: this PC's
 /// driver has crashed when it ran full.
 const SPARE: u32 = 1_536;
+
+/// What the runtime takes while it works beyond its own count, in MiB, with
+/// up to 64K of context and with more (measured with Qwen4, 2026-12-28).
+const WORKING: (u32, u32) = (256, 896);
+
+/// Processor threads. On a big processor eight wrote faster than all of
+/// them (13.6 against 9.4 tokens a second): the experts wait for the PC's
+/// memory, not for the processor. `None`: as the runtime picks.
+fn threads(logical: usize) -> Option<usize> {
+    (logical >= 24).then_some(8)
+}
 
 /// Picks the context by the graphics memory that is free: `free` as the
 /// driver says, `seen` as the runtime does (it does not see what other
@@ -430,7 +457,13 @@ pub fn plan(model: &LocalModel, free: Option<u32>, seen: Option<u32>) -> Plan {
         _ => (false, 32_768, false),
     };
     let context = context.min(model.max_context);
-    Plan { gpu, context, small_cache: small_cache && context > 65_536, leave: SPARE + hidden }
+    let working = if context > 65_536 { WORKING.1 } else { WORKING.0 };
+    Plan {
+        gpu,
+        context,
+        small_cache: small_cache && context > 65_536,
+        leave: SPARE + working + hidden,
+    }
 }
 
 impl Plan {
@@ -458,8 +491,25 @@ impl Plan {
         .into();
         if self.gpu {
             args.extend(["-fit", "on", "-fitt", &self.leave.to_string()].map(String::from));
+            // Reads long texts more than twice as fast when experts are in
+            // the PC's memory (98 to 250 tokens a second, 2026-12-28); 2048
+            // is no faster and takes 1 GB more of the card.
+            args.extend(["-b", "2048", "-ub", "1024"].map(String::from));
         } else {
             args.extend(["-ngl", "0"].map(String::from));
+        }
+        // Models like Qwen4 cannot forget the end of what they read: when a
+        // chat's end changes they go back to the last saved place and read
+        // on from there. Close places cost a little of the PC's memory and
+        // save reading up to 8,192 tokens again.
+        let own = hub::Memory::here().own >> 20;
+        let places = if own >= 30_000 { "32" } else { "8" };
+        let keep = (own / 8).clamp(1_024, 8_192).to_string();
+        args.extend(["-cms", "2048", "-ctxcp", places, "-cram", &keep].map(String::from));
+        if let Some(threads) =
+            std::thread::available_parallelism().ok().and_then(|n| threads(n.get()))
+        {
+            args.extend(["-t".to_string(), threads.to_string()]);
         }
         if self.small_cache {
             args.extend(["-ctk", "q8_0", "-ctv", "q8_0"].map(String::from));
@@ -486,11 +536,29 @@ const SYSTEM: &str = "You are a coding agent in Bhippi OS, working in the user's
     - Read only the part of a file you need, and search before reading whole files.\n\
     - Use edit for existing files and write for new ones. Keep the project's style.\n\
     - Check your change by running the project's own test or build when there is one.\n\
+    - For work with three or more steps, keep a task list with todowrite and tick steps off.\n\
+    - Before a group of tool calls say in one short sentence what you are doing and why.\n\
+    - Answer in clear Markdown, result first: short paragraphs, lists only for lists, `code` for \
+    names and paths. No filler, no repeating what tools printed.\n\
     - For a big reading job over many files, start one sub-chat with subchat_spawn and use its \
     answer.\n\
     - If a tool fails, read the error and try another way; do not repeat the same call.\n\
-    - Other Bhippi tools are reached with more_tools: give a name to see its parameters, then \
-    the name with arguments to run it.";
+    - A new message while you work is a change of direction: follow it at once. A limit the user \
+    sets holds until they lift it.\n\
+    - For any question about chats or the app call chat_list first. Call peers before editing files \
+    another chat may be working on.\n\
+    - Other Bhippi tools are reached with more_tools: give a name to see its parameters, or say what you need (\"edit a film\", \"phone\", \"draw\") to find one, then \
+    the name with arguments to run it. There: app_state, chat_status, chat_result, \
+    subchat_status, subchat_list, subchat_result, handoff_create, browser_tabs, browser_console, \
+    browser_network, apps_list, app_launch, app_run_headless, video_status (Bhippi's video editor), \
+    game_status (call it before making a game, 3D or 2D art: Bhippi has its own engine and tools, \
+    use others only when the user names them), picture_check (look at a render before you show it).";
+
+/// What it is told besides in plan mode.
+const PLANNING: &str = "\n\
+    You are in plan mode: look and think, but change nothing and run nothing that changes \
+    anything. Answer with a plan the user can agree to: the goal in one line, then short numbered \
+    steps that name the files, then how you will check it. Ask when something important is open.";
 
 /// OpenCode tools these models do without: each costs context in every
 /// request, Bhippi has its own for most, and `execute` hides all tools in
@@ -541,7 +609,13 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
         "permissions": permissions,
         // Bhippi names its chats itself; a second request would also push
         // the chat out of the model's memory.
-        "agents": { "build": { "system": SYSTEM }, "title": { "disabled": true } },
+        "agents": {
+            "build": { "system": SYSTEM },
+            "plan": { "system": format!("{SYSTEM}{PLANNING}") },
+            "title": { "disabled": true },
+        },
+        // Its task list, which Bhippi shows as the chat's Tasks.
+        "experimental": { "todo": true },
         // Longer results go to a file the model can search.
         "tool_output": { "max_lines": 400, "max_bytes": 12_000 },
         // Summarised near the end, not beside the work: a second request
@@ -577,7 +651,9 @@ mod tests {
         assert_eq!((at(4_600).context, at(4_600).gpu), (32_768, true));
         assert!(!at(3_200).gpu, "too little: the processor alone");
         // What others hold and the runtime cannot see is left alone.
-        assert_eq!(at(5_700).leave, SPARE + 3_800);
+        assert_eq!(at(5_700).leave, SPARE + WORKING.0 + 3_800);
+        assert_eq!(at(9_000).leave, SPARE + WORKING.1 + 500);
+        assert_eq!((threads(32), threads(16)), (Some(8), None));
         // No model gets more than it was made for.
         assert_eq!(plan(&OWN[2], Some(9_000), None).context, 32_768);
         assert!(!plan(&OWN[2], Some(9_000), None).small_cache);
@@ -600,6 +676,22 @@ mod tests {
         assert!(files.eyes.is_some());
         assert_eq!(find_in(&dir, "Qwen3.6-35B-A3B", "UD-IQ4_XS"), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_model_that_guesses_ahead_says_so_in_its_file() {
+        let path = std::env::temp_dir().join(format!("bhippi-gguf-{}", std::process::id()));
+        let with = |layers: &[u8]| {
+            let file = [b"GGUF....qwen4exp.nextn_predict_layers", layers, b"more"].concat();
+            std::fs::write(&path, file).unwrap();
+            guesses(&path)
+        };
+        assert!(with(&[4, 0, 0, 0, 1, 0, 0, 0]));
+        assert!(!with(&[4, 0, 0, 0, 0, 0, 0, 0]), "no such layer");
+        std::fs::write(&path, "GGUF").unwrap();
+        assert!(!guesses(&path));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!guesses(&path), "no file");
     }
 
     #[test]

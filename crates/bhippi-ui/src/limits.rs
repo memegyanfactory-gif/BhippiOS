@@ -59,6 +59,8 @@ pub struct LocalModelState {
     pub gpu_mib: Option<u32>,
     /// How big its files are together, in MiB.
     pub size_mib: Option<u64>,
+    /// It loads again, smaller: other programs filled the graphics card.
+    pub makes_room: bool,
 }
 
 /// "34%", or how much is here when the whole is not known.

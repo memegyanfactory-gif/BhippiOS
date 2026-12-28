@@ -1585,11 +1585,18 @@ impl Workspace {
             .then_some(account)
             .flatten()
             .map(|account| account.shown_name().into());
-        let local = self
-            .local_model_of(chat_id)
-            .map(crate::local_models::server::facts)
-            .or_else(|| crate::local_models::others::facts(&self.other_model_of(chat_id)?));
+        let local = self.local_facts_of(chat_id);
         bhippi_ui::ChatLimits { supported, snapshot, account, local }
+    }
+
+    /// What is known about a chat's open model.
+    pub(crate) fn local_facts_of(
+        &self,
+        chat_id: &str,
+    ) -> Option<bhippi_ui::limits::LocalModelState> {
+        self.local_model_of(chat_id)
+            .map(crate::local_models::server::facts)
+            .or_else(|| crate::local_models::others::facts(&self.other_model_of(chat_id)?))
     }
 
     /// The model on this PC a chat uses, when it uses one.

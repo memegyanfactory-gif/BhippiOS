@@ -8,6 +8,7 @@
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -44,6 +45,29 @@ pub fn port() -> u16 {
     })
 }
 
+/// Answers of Bhippi's own server under way.
+static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
+
+struct Answering;
+
+impl Answering {
+    fn new() -> Self {
+        UNDER_WAY.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        UNDER_WAY.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether the model is answering right now.
+pub(super) fn answering() -> bool {
+    UNDER_WAY.load(Ordering::Relaxed) > 0
+}
+
 fn serve(mut client: TcpStream) {
     let Some((head, mut rest)) = read_head(&mut client) else { return };
     let (to, head) = match route(&head) {
@@ -66,13 +90,26 @@ fn serve(mut client: TcpStream) {
         Err(why) => return refuse(&mut client, "400 Bad Request", &why),
     };
     let mut head = head;
-    if let To::Own(model) = &to
-        && read_body(&mut client, &head, &mut rest)
-        && let Some(short) = shorten(&rest, server::context_for(model) as usize)
-    {
-        head = with_length(&head, short.len());
-        rest = short;
+    if read_body(&mut client, &head, &mut rest) {
+        let before = rest.len();
+        if let Some(short) = lean(&rest) {
+            rest = short;
+        }
+        if let To::Own(model) = &to
+            && let Some(short) = shorten(&rest, server::context_for(model) as usize)
+        {
+            rest = short;
+        }
+        if rest.len() != before {
+            head = with_length(&head, rest.len());
+        }
     }
+    // For measuring what a request is made of: a folder to keep them in.
+    if let Ok(folder) = std::env::var("BHIPPI_MODEL_REQUESTS") {
+        let name = format!("{}.json", bhippi_protocol::now_ms());
+        let _ = std::fs::write(std::path::Path::new(&folder).join(name), &rest);
+    }
+    let _answering = matches!(to, To::Own(_)).then(Answering::new);
     if let Err(e) = pass(&mut client, upstream, &to, &head, &rest) {
         crate::diagnostics::log(&format!("local model relay: {e}"));
     }
@@ -128,6 +165,83 @@ fn read_body(client: &mut TcpStream, head: &str, body: &mut Vec<u8>) -> bool {
     body.len() == length
 }
 
+/// Bhippi tools a coding chat seldom needs. They are not described in every
+/// request; `more_tools` still describes and runs them, as
+/// [`super::SYSTEM`] says.
+const LATER: [&str; 12] = [
+    "bhippi_app_state",
+    "bhippi_browser_console",
+    "bhippi_browser_network",
+    "bhippi_browser_tabs",
+    "bhippi_chat_result",
+    "bhippi_chat_status",
+    "bhippi_game_status",
+    "bhippi_handoff_create",
+    "bhippi_subchat_list",
+    "bhippi_subchat_result",
+    "bhippi_subchat_status",
+    "opencode_worktree_remove",
+];
+
+/// The request without what an open model has no use for: tools it can
+/// reach another way, and standing advice that [`super::SYSTEM`] gives in
+/// a few words. The same request always comes out the same, so what the
+/// model has read already stays read.
+fn lean(body: &[u8]) -> Option<Vec<u8>> {
+    let mut request: Value = serde_json::from_slice(body).ok()?;
+    let mut changed = false;
+    if let Some(tools) = request["tools"].as_array_mut() {
+        let before = tools.len();
+        tools.retain(|t| !t["function"]["name"].as_str().is_some_and(|n| LATER.contains(&n)));
+        changed |= tools.len() != before;
+    }
+    let mut trim = |text: &mut Value| {
+        if let Some(short) = text.as_str().and_then(without_advice) {
+            *text = short.into();
+            changed = true;
+        }
+    };
+    let messages = request["messages"].as_array_mut()?;
+    for message in messages.iter_mut().filter(|m| m["role"] == "user") {
+        match message["content"].as_array_mut() {
+            Some(parts) => parts.iter_mut().for_each(|p| trim(&mut p["text"])),
+            None => trim(&mut message["content"]),
+        }
+    }
+    changed.then(|| request.to_string().into_bytes())
+}
+
+/// A message without the advice every agent gets. What was written for this
+/// chat or project stays.
+fn without_advice(text: &str) -> Option<String> {
+    const OPEN: &str = "<bhippi-instructions>\n";
+    const CLOSE: &str = "\n</bhippi-instructions>";
+    let rest = text.strip_prefix(OPEN)?;
+    let (advice, message) = rest.split_once(CLOSE)?;
+    let mut own = advice.to_string();
+    for known in [
+        bhippi_adapters::PLAN_TEXT_GUIDE,
+        bhippi_protocol::PLAN_GUIDANCE,
+        bhippi_protocol::INTENT_GUIDANCE,
+        bhippi_protocol::LONG_COMMAND_GUIDANCE,
+        bhippi_core::peers::PEERS_GUIDANCE,
+        bhippi_mcp::apps::GUIDANCE,
+        bhippi_game::guidance::ONE_LINE,
+        bhippi_video_tools::ONE_LINE,
+    ] {
+        own = own.replace(known, "");
+    }
+    if own == advice {
+        return None;
+    }
+    let own: Vec<&str> = own.split("\n\n").map(str::trim).filter(|p| !p.is_empty()).collect();
+    Some(if own.is_empty() {
+        message.trim_start().to_string()
+    } else {
+        format!("{OPEN}{}{CLOSE}{message}", own.join("\n\n"))
+    })
+}
+
 /// The request with its oldest tool results left out, once the chat fills
 /// more than 60% of the context. They go a quarter of the context at a time:
 /// after each step the model reads the chat once more from there, and then
@@ -138,18 +252,28 @@ fn shorten(body: &[u8], context: usize) -> Option<Vec<u8>> {
     /// Tool results this short stay: they cost nothing.
     const SHORT: usize = 400;
     let (full, step) = (context * TOKEN * 6 / 10, context * TOKEN / 4);
-    if body.len() <= full || step == 0 {
+    // One result never takes more than a sixteenth of the context, nor more
+    // than half a minute of reading.
+    let one = (context * TOKEN / 16).clamp(6_000, 16_000);
+    if body.len() <= one.min(full) || step == 0 {
         return None;
     }
     let mut request: Value = serde_json::from_slice(body).ok()?;
     let messages = request["messages"].as_array_mut()?;
+    let mut left_out = false;
+    for message in messages.iter_mut().filter(|m| m["role"] == "tool") {
+        // Cut the same way every time, so the model need not read it again.
+        if let Some(short) = message["content"].as_str().and_then(|text| cut(text, one)) {
+            message["content"] = short.into();
+            left_out = true;
+        }
+    }
     let size = |m: &Value| m["content"].as_str().map_or(0, str::len);
     // Pictures are long as text and short for the model.
     let texts: usize = messages.iter().map(|m| size(m) + m["tool_calls"].to_string().len()).sum();
-    let mut over = texts.checked_sub(full)?.div_ceil(step) * step;
+    let mut over = texts.saturating_sub(full).div_ceil(step) * step;
     // The newest results are what the model works with right now.
     let newest = messages.iter().rposition(|m| m["role"] == "assistant").unwrap_or(0);
-    let mut left_out = false;
     for message in &mut messages[..newest] {
         let long = size(message);
         if over == 0 {
@@ -162,6 +286,25 @@ fn shorten(body: &[u8], context: usize) -> Option<Vec<u8>> {
         }
     }
     left_out.then(|| request.to_string().into_bytes())
+}
+
+/// The start and the end of a long result, in whole lines, with a word on
+/// how to see the middle.
+fn cut(text: &str, most: usize) -> Option<String> {
+    if text.len() <= most {
+        return None;
+    }
+    let mut start = text.floor_char_boundary(most / 3 * 2);
+    start = text[..start].rfind('\n').map_or(start, |at| at + 1);
+    let mut end = text.ceil_char_boundary(text.len() - most / 4);
+    end = text[end..].find('\n').map_or(end, |at| end + at + 1);
+    let middle = text[start..end].lines().count();
+    Some(format!(
+        "{}[{middle} lines in the middle were left out to save room. Ask for just the part you \
+         need: read with offset and limit, or search.]\n{}",
+        &text[..start],
+        &text[end..]
+    ))
 }
 
 /// Where a request goes on to.
@@ -302,6 +445,37 @@ mod tests {
     }
 
     #[test]
+    fn a_request_is_lean_and_keeps_what_is_the_projects_own() {
+        let advice = [
+            bhippi_adapters::PLAN_TEXT_GUIDE,
+            bhippi_protocol::INTENT_GUIDANCE,
+            bhippi_core::peers::PEERS_GUIDANCE,
+            bhippi_game::guidance::ONE_LINE,
+        ]
+        .join("\n\n");
+        let say = |advice: &str| {
+            format!("<bhippi-instructions>\n{advice}\n</bhippi-instructions>\n\nfix it")
+        };
+        assert_eq!(without_advice(&say(&advice)).unwrap(), "fix it");
+        assert_eq!(
+            without_advice(&say(&format!("{advice}\n\nUse tabs."))).unwrap(),
+            say("Use tabs.")
+        );
+        assert_eq!(without_advice(&say("Use tabs.")), None);
+        assert_eq!(without_advice("fix it"), None);
+        let tool = |name: &str| json!({ "type": "function", "function": { "name": name } });
+        let request = json!({
+            "messages": [{ "role": "user", "content": [{ "type": "text", "text": say(&advice) }] }],
+            "tools": [tool("read"), tool("bhippi_chat_status"), tool("bhippi_more_tools")],
+        });
+        let short: Value =
+            serde_json::from_slice(&lean(request.to_string().as_bytes()).unwrap()).unwrap();
+        assert_eq!(short["messages"][0]["content"][0]["text"], "fix it");
+        assert_eq!(short["tools"], json!([tool("read"), tool("bhippi_more_tools")]));
+        assert_eq!(lean(short.to_string().as_bytes()), None, "nothing left to do");
+    }
+
+    #[test]
     fn old_tool_results_go_in_steps_and_the_newest_stay() {
         let chat = |turns: usize| {
             let mut messages = vec![json!({ "role": "system", "content": "s" })];
@@ -326,6 +500,18 @@ mod tests {
         assert_eq!(shorten(b"not json", 1), None);
         // Everything is in the newest results: nothing can go.
         assert_eq!(gone(1), None);
+    }
+
+    #[test]
+    fn one_long_result_keeps_its_start_and_its_end() {
+        let text: String = (0..3_000).map(|n| format!("{n}: a line\n")).collect();
+        let short = cut(&text, 9_000).unwrap();
+        assert!(short.len() < 9_200 && short.starts_with("0: a line\n1: "), "{}", short.len());
+        assert!(short.ends_with("\n2999: a line\n") && short.contains("lines in the middle"));
+        assert_eq!(cut("short", 9_000), None);
+        assert!(cut(&"\u{e9}".repeat(9_000), 9_000).is_some(), "no line ends, wide letters");
+        let body = json!({ "messages": [{ "role": "tool", "content": text }] }).to_string();
+        assert!(shorten(body.as_bytes(), 32_768).unwrap().len() < 7_000);
     }
 
     #[test]

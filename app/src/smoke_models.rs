@@ -2,7 +2,9 @@
 //! (`BHIPPI_SMOKE_SAY`: a JSON list of messages). The model is picked the way
 //! the picker does it, so loading, the locked composer, the relay, the tools
 //! and ejecting are all the app's own. Each turn is printed as `TURN {json}`.
-//! `BHIPPI_SMOKE_SAY_IN`: the folder the chat works in.
+//! `BHIPPI_SMOKE_SAY_IN`: the folder the chat works in. A message that starts
+//! with `PLAN: ` is sent in plan mode. `BHIPPI_SMOKE_SAY_SHOTS`: a folder for
+//! pictures of the window, one every ten seconds of a turn and one at its end.
 
 use std::time::{Duration, Instant};
 
@@ -72,11 +74,20 @@ pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut Asyn
     );
     let mut ok = true;
     let mut seen = 0;
-    for say in says {
+    let shots = std::env::var("BHIPPI_SMOKE_SAY_SHOTS").ok();
+    for (turn, say) in says.into_iter().enumerate() {
         let since = Instant::now();
+        let (mode, say) = match say.strip_prefix("PLAN: ") {
+            Some(say) => (PermissionMode::Plan, say.to_string()),
+            None => (PermissionMode::FullAuto, say),
+        };
         let sent = window.update(cx, |shell, _, cx| {
-            shell.workspace().clone().update(cx, |w, _| w.send_message(&chat, say.clone()))
+            shell.workspace().clone().update(cx, |w, cx| {
+                w.choose(&chat, None, None, None, Some(mode), None, cx);
+                w.send_message(&chat, say.clone())
+            })
         });
+        let mut pictures = 0;
         let mut events: Vec<AgentEvent> = Vec::new();
         loop {
             pause(cx).await;
@@ -95,7 +106,16 @@ pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut Asyn
                 .iter()
                 .any(|e| matches!(e, AgentEvent::MessageDone { .. } | AgentEvent::Error { .. }));
             let late = since.elapsed() > TURN_LIMIT;
-            if (idle && answered) || late {
+            let over = (idle && answered) || late;
+            if let Some(folder) = &shots
+                && (over || since.elapsed().as_secs() / 10 > pictures)
+            {
+                pictures = since.elapsed().as_secs() / 10;
+                let name = if over { "end".to_string() } else { pictures.to_string() };
+                let path = format!("{folder}/turn{turn}-{name}.png");
+                crate::smoke_drive::shot(window, &path, cx).await;
+            }
+            if over {
                 events.extend(all[seen.min(all.len())..].iter().cloned());
                 seen = all.len();
                 ok &= !late;

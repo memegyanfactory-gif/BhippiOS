@@ -2486,6 +2486,7 @@ impl ChatView {
             {
                 self.note_arrival(cx);
             }
+            self.picker.local_name = limits.local.as_ref().map(|m| m.name.to_string());
             self.limits = limits;
             cx.notify();
         }
