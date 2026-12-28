@@ -231,8 +231,9 @@ impl<'a> Run<'a> {
         if order.chip {
             known.use_chip();
             // Without it the processor draws, as well and slower.
-            if let Ok(easel) = Easel::open() {
-                stock.on(&Arc::new(easel));
+            match Easel::open() {
+                Ok(easel) => stock.on(&Arc::new(easel)),
+                Err(e) => super::belt::fell_back(&format!("it does not open: {e}")),
             }
         }
         Self {

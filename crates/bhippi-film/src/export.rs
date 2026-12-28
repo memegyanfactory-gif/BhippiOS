@@ -37,6 +37,7 @@ pub(crate) mod wave;
 mod weight;
 mod words;
 
+pub use belt::FELL_BACK;
 pub use can::{Offer, known as offered, offers};
 pub use count::Now;
 pub use gate::Gate;

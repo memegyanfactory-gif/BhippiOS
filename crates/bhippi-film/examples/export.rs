@@ -155,7 +155,10 @@ fn counted() {
     let Some(to) = std::env::var_os("BHIPPI_COUNTS") else { return };
     let [opened, jumps, pictures] =
         bhippi_film::reader::READ.each_ref().map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
-    let said = format!("films opened {opened}, jumps {jumps}, pictures unpacked {pictures}\n");
+    let mut said = format!("films opened {opened}, jumps {jumps}, pictures unpacked {pictures}\n");
+    if let Some(why) = export::FELL_BACK.get() {
+        said += &format!("the processor drew, not the graphics card: {why}\n");
+    }
     let file = std::fs::OpenOptions::new().create(true).append(true).open(to);
     let _ = file.and_then(|mut f| std::io::Write::write_all(&mut f, said.as_bytes()));
 }

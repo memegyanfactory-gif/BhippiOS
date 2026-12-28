@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bhippi_geom::CommandError;
 use bhippi_video::doc::Source;
@@ -120,6 +120,14 @@ struct Moment {
 /// one of so many parts of what the stock has room for. It forgets what is too
 /// much, and to read that again takes long.
 const EARLY: (usize, usize) = (8, 3);
+/// Why the processor draws and not the graphics card: the first reason there
+/// was. The film is the same, but it takes ten times as long.
+pub static FELL_BACK: OnceLock<String> = OnceLock::new();
+
+pub fn fell_back(why: &str) {
+    let _ = FELL_BACK.set(why.into());
+}
+
 /// So many pictures the graphics card may have waiting for an encoder.
 const THERE: usize = 8;
 /// So many moments ahead a film is opened: a large one takes up to a second.
@@ -259,7 +267,11 @@ impl<'a> Belt<'a> {
                 team = Some(Team::new(helpers));
             }
             let Some(job) = self.job() else { return };
-            let made = there.as_mut().and_then(|p| self.make_there(p, &job).ok());
+            let made = there.as_mut().and_then(|p| {
+                self.make_there(p, &job)
+                    .inspect_err(|e| fell_back(&format!("picture {}: {e}", job.n)))
+                    .ok()
+            });
             if there.is_some() && made.is_none() {
                 self.plain.store(true, Ordering::Relaxed);
             }

@@ -1095,7 +1095,7 @@ impl BrowserTools {
         vec![
             tool(
                 "browser_navigate",
-                "Open a URL or search in your tab and wait for it to load.",
+                "Open a URL or search in your tab.",
                 json!({
                     "url": { "type": "string", "description": "URL, host or search words." },
                     "new_tab": { "type": "boolean" },
@@ -1111,8 +1111,7 @@ impl BrowserTools {
             ),
             tool(
                 "browser_snapshot",
-                "Accessibility tree with element refs (e3) for click and type; take a new one \
-                 after the page changes.",
+                "Accessibility tree with refs (e3) for click and type; take a new one after changes.",
                 json!({ "tab": tab_arg() }),
                 &[],
             ),
@@ -1156,7 +1155,7 @@ impl BrowserTools {
                 "List tabs and downloads, or act on a tab.",
                 json!({
                     "action": { "type": "string", "enum": [
-                        "list", "back", "forward", "reload", "stop", "close", "show",
+                        "list", "back", "forward", "reload", "stop", "close",
                     ] },
                     "tab": tab_arg(),
                 }),
@@ -1164,7 +1163,7 @@ impl BrowserTools {
             ),
             tool(
                 "browser_console",
-                "Recent console messages; level: only warning, error…",
+                "Console messages; level: warning, error…",
                 json!({
                     "tab": tab_arg(),
                     "level": { "type": "string" },
@@ -1173,7 +1172,7 @@ impl BrowserTools {
             ),
             tool(
                 "browser_network",
-                "Recent requests; pass request_id for a response body.",
+                "Requests; request_id: its response body.",
                 json!({
                     "tab": tab_arg(),
                     "filter": { "type": "string", "description": "URL text or type." },
