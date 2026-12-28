@@ -16,6 +16,7 @@
 //! - [`commands`] every command, for the mouse and for agents
 //! - [`history`] steps, undo for each person, versions
 //! - [`merge`] what two people changed at the same time
+//! - [`several`] who changed what since somebody looked
 //! - [`patch`] a step as the few lines it changed
 //! - [`store`] the file and its history on disk
 //! - [`outline`] the timeline in words, for agents
@@ -42,6 +43,7 @@ pub mod names;
 pub mod outline;
 pub mod patch;
 pub mod seen;
+pub mod several;
 pub mod store;
 pub mod subtitles;
 pub mod sum;

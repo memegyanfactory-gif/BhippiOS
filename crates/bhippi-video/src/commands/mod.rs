@@ -1310,7 +1310,15 @@ impl<'a> Work<'a> {
             let at = self.place().tied_to(&tie, self.v.rate).unwrap_or(0);
             return Ok((at, Some(tie)));
         }
-        let s = Sum::read(t, Unit::Time(self.v.rate)).map_err(|e| a.bad(key, e))?;
+        let s = Sum::read(t, Unit::Time(self.v.rate)).map_err(|e| match self.look().clip(t) {
+            // Whoever names a clip means the time at which it is.
+            Ok(id) => {
+                let message = format!("`{t}` is a clip and not a time.");
+                let did_you_mean = vec![format!("with:{id}"), format!("after:{id}")];
+                CommandError { did_you_mean, ..a.bad(key, message) }
+            }
+            Err(_) => a.bad(key, e),
+        })?;
         let v = self.answer(a, key, &s, &Here::default())?;
         Ok((self.v.rate.frames(v + 1e-9), None))
     }

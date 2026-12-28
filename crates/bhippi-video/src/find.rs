@@ -39,7 +39,7 @@ pub struct Look<'a> {
 
 impl Look<'_> {
     /// Everything there is to read about a clip, in small letters.
-    fn words(&self, c: &Clip) -> String {
+    pub fn words(&self, c: &Clip) -> String {
         let mut out = String::new();
         let mut say = |t: &str| {
             out.push(' ');

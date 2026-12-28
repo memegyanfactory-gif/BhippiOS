@@ -1268,6 +1268,37 @@ mod tests {
         assert!(fs::read_to_string(dir.film()).unwrap().contains("NOON"));
     }
 
+    /// A chat is taken back to an earlier message, and its files with it.
+    #[test]
+    fn both_files_are_put_back_as_they_were() {
+        let dir = Folder::new();
+        let mut s = new(&dir);
+        run(&mut s, &venus(), "marker_add \"One\" at=10");
+        s.save(1).unwrap();
+        let history = history_path(&dir.film());
+        let was = (fs::read(dir.film()).unwrap(), fs::read(&history).unwrap());
+        let early = s.video().clone();
+        run(&mut s, &venus(), "marker_add \"Two\" at=20");
+        run(&mut s, &venus(), "marker_add \"Three\" at=30");
+        s.save(2).unwrap();
+        fs::write(&history, &was.1).unwrap();
+        fs::write(dir.film(), &was.0).unwrap();
+        // It is as it was, and the way there is still in the history.
+        assert!(matches!(s.look(3), Look::Changed(_)));
+        assert!(s.video().same(&early));
+        assert_eq!(s.history().path().count(), 5);
+        s.save(4).unwrap();
+        let (mut back, look) = open(&dir);
+        assert_eq!(look, Look::Same);
+        alike(&mut s, &mut back);
+        // One that was closed meanwhile is simply the older one again.
+        fs::write(&history, &was.1).unwrap();
+        fs::write(dir.film(), &was.0).unwrap();
+        let (back, look) = open(&dir);
+        assert_eq!(look, Look::Same);
+        assert!(back.video().same(&early));
+    }
+
     #[test]
     fn a_mistake_in_the_text_changes_nothing() {
         let dir = Folder::new();

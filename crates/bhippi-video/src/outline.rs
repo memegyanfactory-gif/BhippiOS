@@ -292,6 +292,16 @@ fn clip_line(out: &mut String, v: &Video, t: &Track, c: &Clip, groups: &HashMap<
     }
 }
 
+/// One clip with the layer it is on, as it is told with the others:
+/// `picture: 0:04 4.5s lake source=lake`.
+pub fn clip(v: &Video, id: &str) -> Option<String> {
+    let (place, (t, c)) = v.places().find_map(|(_, p)| Some((p, p.find(id)?)))?;
+    let track = place.tracks.get(t)?;
+    let mut out = format!("{}: ", track.id);
+    clip_line(&mut out, v, track, track.clips.get(c)?, &groups(place));
+    Some(out)
+}
+
 /// One thing that is to be said about a clip. Two clips are compared by it.
 #[derive(Debug, PartialEq)]
 struct Fact {
