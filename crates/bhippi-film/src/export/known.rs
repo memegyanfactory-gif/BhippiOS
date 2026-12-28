@@ -40,6 +40,8 @@ pub struct Known {
     cache: Cache,
     pieces: Arc<Pieces>,
     pub reads: Arc<Reads>,
+    /// Not to be read: that ended badly before.
+    without: Vec<PathBuf>,
     all: Once<String, Result<Arc<One>, CommandError>>,
 }
 
@@ -52,7 +54,14 @@ impl Known {
     /// `pieces`: what is found out is remembered there.
     pub fn new(base: &Path, cache: &Path, pieces: Arc<Pieces>, reads: Arc<Reads>) -> Self {
         let cache = Cache::new(cache, u64::MAX);
-        Self { base: base.into(), large: u64::MAX, cache, pieces, reads, all: Once::new() }
+        let (large, without, all) = (u64::MAX, Vec::new(), Once::new());
+        Self { base: base.into(), large, cache, pieces, reads, without, all }
+    }
+
+    /// These files cannot be read, and nobody tries.
+    pub fn without(mut self, files: &[PathBuf]) -> Self {
+        self.without = files.to_vec();
+        self
     }
 
     pub fn use_chip(&mut self) {
@@ -77,6 +86,10 @@ impl Known {
         let no = |e: std::io::Error| {
             trouble("cannot_read", path, format!("{name} cannot be read: {e}."), "")
         };
+        if self.without.iter().any(|w| w == path) {
+            let message = format!("{name} cannot be read: its reader falls over.");
+            return Err(trouble("broken_file", path, message, "Try to make the file anew."));
+        }
         let stamp = stamp(path).map_err(gone)?;
         let entry = self.cache.entry(path).map_err(no)?;
         let key = entry.key();

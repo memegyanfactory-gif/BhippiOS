@@ -16,6 +16,9 @@
 //! - [`talk`]: what a window and its player say to each other;
 //! - [`work`]: looks and copies made in the background;
 //! - [`export`]: finished films, made in the background as well;
+//! - [`found`]: which files are films and videos, and where they lie;
+//! - [`glance`]: moments of a video and what is heard in it, for agents;
+//! - [`live`]: what agents ask of a video that is open;
 //! - [`host`]: the other process, started, kept alive and spoken to.
 
 #[cfg(windows)]
@@ -23,9 +26,12 @@ mod card;
 pub mod copy;
 pub mod draw;
 pub mod export;
+pub mod found;
+pub mod glance;
 pub mod host;
 pub mod jpeg;
 mod kept;
+pub mod live;
 pub mod mix;
 pub mod picture;
 pub mod play;
@@ -33,6 +39,8 @@ mod pool;
 pub mod reader;
 pub mod sound;
 pub mod stock;
+pub mod store;
+pub mod study;
 pub mod table;
 pub mod talk;
 mod team;

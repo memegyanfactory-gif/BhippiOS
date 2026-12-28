@@ -1,35 +1,55 @@
-//! Pictures one behind the other in one file, each by itself, and when each
-//! is shown. Editing copies and thumbnails are kept like this.
+//! Pictures one behind the other in one file and when each is shown. Editing
+//! copies and thumbnails are kept like this.
 //!
 //! ```text
 //! mark                                                     8 bytes
-//! the pictures: JPEG, and a grey one when parts can be seen through
-//! for each: its time, its place, the lengths of both      24 bytes
+//! the pictures: a JPEG, and a grey one when parts can be seen through; or
+//! how the parts of another one moved, and a JPEG of what is new
+//! for each: its time, its place, which one it leans on (itself: none), the
+//! lengths of the moves, the JPEG and the grey one         32 bytes
 //! size, matrix, range, how many, end, mark                36 bytes
 //! ```
 //! All numbers are little-endian. Without its end the file does not open.
+//! What a picture leans on stands by itself, so two readings are enough for
+//! any of them.
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use super::lean;
 use crate::jpeg;
+use crate::kept::Kept;
 use crate::picture::{Colours, Matrix, Planes, half};
 
-const MARK: &[u8; 8] = b"BHFILM01";
-const EACH: usize = 24;
+const MARK: &[u8; 8] = b"BHFILM02";
+const EACH: usize = 32;
 const TAIL: usize = 36;
 
 struct Place {
     at: i64,
     from: u64,
-    long: [u32; 2],
+    /// The one it leans on. Itself: it stands alone.
+    on: u32,
+    /// How long its moves, its JPEG and the grey one are.
+    long: [u32; 3],
+}
+
+impl Place {
+    fn all(&self) -> u64 {
+        self.long.iter().map(|n| u64::from(*n)).sum()
+    }
 }
 
 /// One picture, written.
 #[derive(Default)]
 pub struct Packed {
+    /// How many further on the one lies on which it leans. 0: it stands alone.
+    pub on: i32,
+    /// How the parts of that one moved.
+    pub moves: Vec<u8>,
     pub colour: Vec<u8>,
     /// How much of it is there. Empty: all of it.
     pub clear: Vec<u8>,
@@ -58,6 +78,8 @@ pub struct Whole {
     out: Option<BufWriter<File>>,
     part: PathBuf,
     to: PathBuf,
+    /// It is put there only when the disk has all of it.
+    sure: bool,
 }
 
 impl Whole {
@@ -69,7 +91,15 @@ impl Whole {
         part.push(format!(".{}-{n}.part", std::process::id()));
         let part = PathBuf::from(part);
         let out = Some(BufWriter::with_capacity(1 << 20, File::create(&part)?));
-        Ok(Self { out, part, to: to.to_path_buf() })
+        Ok(Self { out, part, to: to.to_path_buf(), sure: false })
+    }
+
+    /// The same for what is large, and long to make: when the power goes in
+    /// the next moment, all of it is there or nothing.
+    pub fn sure(to: &Path) -> io::Result<Self> {
+        let mut one = Self::new(to)?;
+        one.sure = true;
+        Ok(one)
     }
 
     pub fn write(&mut self, b: &[u8]) -> io::Result<()> {
@@ -84,6 +114,9 @@ impl Whole {
         if let Some(head) = head {
             file.seek(io::SeekFrom::Start(0))?;
             file.write_all(head)?;
+        }
+        if self.sure {
+            file.sync_all()?;
         }
         drop(file);
         put(&self.part, &self.to)
@@ -124,8 +157,8 @@ pub struct StripWriter {
 }
 
 impl StripWriter {
-    pub fn new(to: &Path, size: [u32; 2]) -> io::Result<Self> {
-        let mut out = Whole::new(to)?;
+    pub fn new(to: Whole, size: [u32; 2]) -> io::Result<Self> {
+        let mut out = to;
         out.write(MARK)?;
         let colours = Colours::usual(size[1]);
         Ok(Self { out, size, colours, all: Vec::new(), from: MARK.len() as u64 })
@@ -139,11 +172,12 @@ impl StripWriter {
         if let Some(c) = p.colours.filter(|_| self.all.is_empty()) {
             self.colours = c;
         }
-        let long = [&p.colour, &p.clear].map(|b| b.len() as u32);
-        self.out.write(&p.colour)?;
-        self.out.write(&p.clear)?;
-        self.all.push(Place { at, from: self.from, long });
-        self.from += u64::from(long[0]) + u64::from(long[1]);
+        let all = [&p.moves, &p.colour, &p.clear];
+        all.iter().try_for_each(|b| self.out.write(b))?;
+        let on = self.all.len() as i64 + i64::from(p.on);
+        let place = Place { at, from: self.from, on: on as u32, long: all.map(|b| b.len() as u32) };
+        self.from += place.all();
+        self.all.push(place);
         Ok(())
     }
 
@@ -151,8 +185,9 @@ impl StripWriter {
         for p in &self.all {
             self.out.write(&p.at.to_le_bytes())?;
             self.out.write(&p.from.to_le_bytes())?;
-            self.out.write(&p.long[0].to_le_bytes())?;
-            self.out.write(&p.long[1].to_le_bytes())?;
+            for n in [p.on, p.long[0], p.long[1], p.long[2]] {
+                self.out.write(&n.to_le_bytes())?;
+            }
         }
         let matrix = match self.colours.matrix {
             Matrix::Bt601 => 0u32,
@@ -169,9 +204,20 @@ impl StripWriter {
     }
 }
 
+/// The pictures that others lean on, as long as they are needed: whoever
+/// plays goes through their neighbours one by one.
+static LEANT_ON: OnceLock<Mutex<Kept<(u64, u32), Leant>>> = OnceLock::new();
+/// So many bytes of them, for all open copies together.
+const LEANT: usize = 32 << 20;
+
+/// Read once, also when several need it at the same time.
+type Leant = Arc<OnceLock<Option<Planes>>>;
+
 /// An editing copy, open. Many can read from it at the same time.
 pub struct Strip {
     file: File,
+    /// Which of the open ones this is.
+    number: u64,
     pub size: [u32; 2],
     pub colours: Colours,
     /// Where the last picture ends.
@@ -202,12 +248,14 @@ impl Strip {
             .map(|b| {
                 let long = |i: usize| u64::from_le_bytes(std::array::from_fn(|k| b[i + k]));
                 let short = |i: usize| u32::from_le_bytes(std::array::from_fn(|k| b[i + k]));
-                Place { at: long(0) as i64, from: long(8), long: [short(16), short(20)] }
+                let place = [short(20), short(24), short(28)];
+                Place { at: long(0) as i64, from: long(8), on: short(16), long: place }
             })
             .collect();
-        let inside =
-            |p: &Place| p.from.saturating_add(u64::from(p.long[0]) + u64::from(p.long[1])) <= list;
-        if !all.iter().all(inside) || !all.is_sorted_by_key(|p| p.at) {
+        let inside = |p: &Place| p.from.saturating_add(p.all()) <= list;
+        // What a picture leans on is there and stands alone.
+        let stands = |p: &Place| all.get(p.on as usize).is_some_and(|on| on.on == p.on);
+        if !all.iter().all(|p| inside(p) && stands(p)) || !all.is_sorted_by_key(|p| p.at) {
             return Err(bad());
         }
         let matrix = match n(8) & 0xff {
@@ -215,8 +263,10 @@ impl Strip {
             1 => Matrix::Bt709,
             _ => Matrix::Bt2020,
         };
+        static OPEN: AtomicU64 = AtomicU64::new(0);
         Ok(Self {
             file,
+            number: OPEN.fetch_add(1, Ordering::Relaxed),
             size: [n(0), n(4)],
             colours: Colours { matrix, full: n(8) >> 8 & 1 == 1 },
             end: i64::from_le_bytes(std::array::from_fn(|k| tail[20 + k])),
@@ -226,7 +276,7 @@ impl Strip {
 
     /// Nothing shines through any of its pictures.
     pub fn is_solid(&self) -> bool {
-        self.all.iter().all(|p| p.long[1] == 0)
+        self.all.iter().all(|p| p.long[2] == 0)
     }
 
     /// How many pictures there are: never none.
@@ -245,12 +295,43 @@ impl Strip {
         self.all.partition_point(|p| p.at <= at).saturating_sub(1)
     }
 
+    /// Whether it leans on no other one.
+    #[cfg(test)]
+    pub fn stands(&self, i: usize) -> bool {
+        self.all[i].on as usize == i
+    }
+
     /// None when the file is damaged there.
     pub fn picture(&self, i: usize) -> Option<Planes> {
         let p = self.all.get(i)?;
-        let mut b = vec![0; p.long[0] as usize + p.long[1] as usize];
+        let mut b = vec![0; p.all() as usize];
         read_at(&self.file, &mut b, p.from).ok()?;
-        let (colour, clear) = b.split_at(p.long[0] as usize);
+        let (moves, b) = b.split_at(p.long[0] as usize);
+        let (colour, clear) = b.split_at(p.long[1] as usize);
+        if p.on as usize == i {
+            return self.alone(colour, clear);
+        }
+        self.leant_on(p.on, |on| lean::back(moves, colour, on))?
+    }
+
+    /// Does something with a picture that others lean on.
+    fn leant_on<T>(&self, i: u32, then: impl FnOnce(&Planes) -> T) -> Option<T> {
+        let kept = LEANT_ON.get_or_init(|| Mutex::new(Kept::new(LEANT)));
+        let locked = || kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (self.number, i);
+        let one = {
+            let mut kept = locked();
+            kept.get(&key).unwrap_or_else(|| {
+                let one = Leant::default();
+                let [w, h] = self.size.map(|n| n as usize);
+                kept.put(key, one.clone(), w * h * 3 / 2);
+                one
+            })
+        };
+        one.get_or_init(|| self.picture(i as usize)).as_ref().map(then)
+    }
+
+    fn alone(&self, colour: &[u8], clear: &[u8]) -> Option<Planes> {
         let (size, all) = jpeg::read(colour)?;
         let [y, u, v]: [Vec<u8>; 3] = all.try_into().ok()?;
         let [w, h] = half(self.size);
@@ -265,5 +346,14 @@ impl Strip {
             }
         };
         Some(Planes { size, y, u, v, a, colours: self.colours })
+    }
+}
+
+impl Drop for Strip {
+    fn drop(&mut self) {
+        if let Some(kept) = LEANT_ON.get() {
+            let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+            kept.keep(|k| k.0 != self.number);
+        }
     }
 }

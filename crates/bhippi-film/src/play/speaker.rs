@@ -196,6 +196,7 @@ impl Speaker {
         let gone = lost.clone();
         let time = line.shared.clock.time.clone();
         let mut first = true;
+        let quiet = bhippi_protocol::quiet();
         let stream = device
             .build_output_stream::<f32, _, _>(
                 config,
@@ -211,6 +212,9 @@ impl Speaker {
                         ticks::of(ahead as i64, 1_000_000_000)
                     };
                     line.fill(out, time.now() + ahead);
+                    if quiet {
+                        out.fill([0.0; 2]);
+                    }
                 },
                 move |e| {
                     use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};

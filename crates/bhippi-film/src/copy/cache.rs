@@ -12,8 +12,12 @@ use serde::{Deserialize, Serialize};
 use super::strip::Whole;
 use crate::reader::Facts;
 
-/// Another number makes every copy anew.
-const VERSION: u64 = 1;
+/// Another number makes every copy anew, and the ones there are go.
+const VERSION: u64 = 2;
+/// What nobody needed for so long goes. It is made again when it is needed.
+pub(crate) const AGE: Duration = Duration::from_secs(14 * 24 * 3_600);
+/// Being needed is noted once in so long.
+const AGAIN: Duration = Duration::from_secs(600);
 /// So much from both ends says which file it is.
 const ENDS: u64 = 1 << 16;
 const NOTE: &str = "about.json";
@@ -35,6 +39,9 @@ pub struct Entry {
 /// Written beside the copies, for whoever looks into the folder.
 #[derive(Serialize, Deserialize)]
 struct Note {
+    /// The [`VERSION`] of Bhippi's copies it stands beside.
+    #[serde(default)]
+    version: u64,
     source: PathBuf,
     facts: Facts,
     /// The best of its looks.
@@ -59,29 +66,45 @@ impl Cache {
         is_ours(&folder).then_some(Entry { folder })
     }
 
-    /// Takes away what was not used for longest until the rest fits, and what
-    /// was left behind half-made. Gives back how many bytes became free.
+    /// Takes away what nobody used for two weeks, what an older Bhippi made
+    /// and what was left behind half-made; then what was not used for longest
+    /// until the rest fits. Gives back how many bytes became free.
     pub fn clean(&self) -> u64 {
-        let Ok(all) = fs::read_dir(&self.root) else { return 0 };
-        let mut all: Vec<(SystemTime, u64, PathBuf)> = all
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && is_ours(&e.path()))
+        let mut all: Vec<(SystemTime, u64, Entry)> = self
+            .all()
             .map(|e| {
-                let (used, size) = weigh(&e.path());
-                (used, size, e.path())
+                let (used, size) = weigh(&e.folder);
+                (used, size, e)
             })
             .collect();
-        all.sort();
+        all.sort_by_key(|a| a.0);
         let (mut sum, mut freed) = (all.iter().map(|a| a.1).sum::<u64>(), 0);
-        for (_, size, folder) in all {
-            if sum <= self.limit {
-                break;
-            }
-            if fs::remove_dir_all(folder).is_ok() {
+        for (used, size, entry) in all {
+            let old = used.elapsed().is_ok_and(|t| t > AGE);
+            let other = || entry.noted().is_some_and(|n| n.version != VERSION);
+            if (sum > self.limit || old || other()) && fs::remove_dir_all(&entry.folder).is_ok() {
                 (sum, freed) = (sum - size, freed + size);
             }
         }
         freed
+    }
+
+    fn all(&self) -> impl Iterator<Item = Entry> {
+        let all = fs::read_dir(&self.root).into_iter().flatten().flatten();
+        let ours = |e: &fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir()) && is_ours(&e.path());
+        all.filter(ours).map(|e| Entry { folder: e.path() })
+    }
+
+    /// The bytes all of it takes.
+    pub fn size(&self) -> u64 {
+        self.all().map(|e| weigh(&e.folder).1).sum()
+    }
+
+    /// Takes everything away but these.
+    pub fn clear(&self, but: &[Entry]) {
+        for entry in self.all().filter(|e| !but.contains(e)) {
+            let _ = fs::remove_dir_all(&entry.folder);
+        }
     }
 }
 
@@ -152,7 +175,8 @@ impl Entry {
         poster: usize,
     ) -> io::Result<()> {
         self.begin()?;
-        let note = Note { source: source.to_path_buf(), facts: facts.clone(), poster };
+        let (source, facts) = (source.to_path_buf(), facts.clone());
+        let note = Note { version: VERSION, source, facts, poster };
         let text = serde_json::to_vec_pretty(&note).map_err(io::Error::other)?;
         // Never half a note: another one may be reading.
         let mut to = Whole::new(&self.folder.join(NOTE))?;
@@ -175,7 +199,9 @@ impl Entry {
 
     /// Says that it is needed, so that it is not among the first to go.
     pub fn used(&self) {
-        if let Ok(f) = File::options().append(true).open(self.folder.join(NOTE)) {
+        let Ok(f) = File::options().append(true).open(self.folder.join(NOTE)) else { return };
+        let last = f.metadata().and_then(|m| m.modified()).ok();
+        if last.and_then(|t| t.elapsed().ok()).is_none_or(|t| t > AGAIN) {
             let _ = f.set_modified(SystemTime::now());
         }
     }

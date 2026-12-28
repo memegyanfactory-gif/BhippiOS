@@ -50,7 +50,7 @@ fn picture(film: &Path, at: i64) -> Result<Small, CommandError> {
 }
 
 /// Says what the file is called.
-fn write(mut all: Small, to: &Path) -> Result<PathBuf, CommandError> {
+pub(crate) fn write(mut all: Small, to: &Path) -> Result<PathBuf, CommandError> {
     let kind = if all.clear {
         all.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
         ExtendedColorType::Rgba8

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use super::{Entry, Strip, Wish, cannot_write, pack};
-use crate::copy::strip::StripWriter;
+use crate::copy::strip::{StripWriter, Whole};
 use crate::jpeg::Writer;
 use crate::picture::{Planes, fitted};
 use crate::reader::{By, Facts, Film, Kind, trouble};
@@ -26,7 +26,9 @@ pub fn look(path: &Path, to: &Entry, wish: &Wish) -> Result<Facts, CommandError>
     let size = fitted(facts.size, LONG);
     let write = |e: std::io::Error| cannot_write(path, &e);
     to.begin().map_err(write)?;
-    let mut out = StripWriter::new(&to.looks(), size).map_err(write)?;
+    // Made again in no time: nobody has to wait for the disk.
+    let begin = Whole::new(&to.looks()).and_then(|to| StripWriter::new(to, size));
+    let mut out = begin.map_err(write)?;
     let by = Writer::new(82);
 
     let most = if facts.by == By::Ffmpeg { COUNT.1 } else { COUNT.0 };
