@@ -302,9 +302,11 @@ pub(crate) fn session_modes(result: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// The modes of an agent that offers them as a setting (OpenCode): the
-/// setting's id, the mode it starts in, and the modes as (id, name).
-pub(crate) fn mode_option(result: &Value) -> Option<(String, String, Vec<(String, String)>)> {
+/// A setting's id, the mode it starts in, and the modes as (id, name).
+pub(crate) type ModeOption = (String, String, Vec<(String, String)>);
+
+/// The modes of an agent that offers them as a setting (OpenCode).
+pub(crate) fn mode_option(result: &Value) -> Option<ModeOption> {
     let id = config_id(result, "mode")?;
     let options = result.get("configOptions")?.as_array()?;
     let option = options.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(&*id))?;

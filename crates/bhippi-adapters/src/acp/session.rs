@@ -161,7 +161,7 @@ pub(crate) struct Setup {
     effort_config: Option<String>,
     modes: Vec<(String, String)>,
     /// Its modes, when it offers them as a setting: see [`map::mode_option`].
-    mode_option: Option<(String, String, Vec<(String, String)>)>,
+    mode_option: Option<map::ModeOption>,
     /// The models the agent offered for this session.
     pub models: Vec<ModelInfo>,
     /// Problems worth telling the user about once the session is up.
@@ -519,7 +519,7 @@ pub(crate) struct Session {
     effort_config: Option<String>,
     modes: Vec<(String, String)>,
     /// Its modes, when it offers them as a setting: see [`map::mode_option`].
-    mode_option: Option<(String, String, Vec<(String, String)>)>,
+    mode_option: Option<map::ModeOption>,
     /// The mode that setting is on now.
     option_mode: String,
     mode: PermissionMode,

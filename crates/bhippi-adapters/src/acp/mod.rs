@@ -51,6 +51,9 @@ use session::{Session, Setup, Transport};
 pub const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Works out more environment for an agent.
+pub type EnvNow = fn() -> Vec<(String, String)>;
+
 /// How to launch one ACP agent.
 #[derive(Debug, Clone)]
 pub struct AcpAgentConfig {
@@ -64,7 +67,7 @@ pub struct AcpAgentConfig {
     pub env: Vec<(String, String)>,
     /// More environment, worked out at every start (it may block: it runs off
     /// the async threads). Wins over `env`; [`StartOptions::env`] wins over it.
-    pub env_now: Option<fn() -> Vec<(String, String)>>,
+    pub env_now: Option<EnvNow>,
     /// Arguments that print the version, e.g. `["--version"]`; empty to skip.
     pub version_args: Vec<String>,
 }

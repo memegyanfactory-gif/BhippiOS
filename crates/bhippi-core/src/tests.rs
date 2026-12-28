@@ -4273,11 +4273,7 @@ fn a_message_written_after_the_users_clear_stays() {
     h.send("the secret word");
     holds.wait_held("the secret word");
     h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::Erase);
-    h.core.send_message_with_files(
-        h.target.clone(),
-        "A new topic".into(),
-        vec![pasted.clone()],
-    );
+    h.core.send_message_with_files(h.target.clone(), "A new topic".into(), vec![pasted.clone()]);
     std::thread::sleep(Duration::from_millis(50));
     holds.finish("the secret word");
     h.collect_until(|e| matches!(e, AgentEvent::ConversationCleared { erased: true }));

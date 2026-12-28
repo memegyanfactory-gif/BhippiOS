@@ -66,8 +66,11 @@ pub struct GameTools {
     sees: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// What the Game pane shows of the game in a folder, in one line; `None`
     /// while it does not have that game open.
-    user_sees: Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>,
+    user_sees: UserView,
 }
+
+/// What the user sees of the game in a folder, in one line.
+pub type UserView = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
 /// The games in a chat's folder, as last looked for.
 #[derive(Default)]
@@ -441,10 +444,7 @@ impl GameTools {
     }
 
     /// How `game_status` learns what the user has on screen of a game.
-    pub fn with_user_view(
-        mut self,
-        user_sees: Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>,
-    ) -> Self {
+    pub fn with_user_view(mut self, user_sees: UserView) -> Self {
         self.user_sees = user_sees;
         self
     }

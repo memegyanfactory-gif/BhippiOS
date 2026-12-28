@@ -23,6 +23,9 @@ use crate::{
 const TRIES: u32 = 5;
 const WAIT: Duration = Duration::from_secs(1);
 
+/// Deletes an agent's conversations by their ids.
+pub type Forget = fn(&[String]) -> Result<(), String>;
+
 /// Where a chat's files live besides its worktree.
 #[derive(Debug, Clone, Default)]
 pub struct ChatFilePlaces {
@@ -31,7 +34,7 @@ pub struct ChatFilePlaces {
     pub agent_homes: Vec<PathBuf>,
     /// Deletes the conversations with these ids that an agent keeps where
     /// only its own program reaches them (OpenCode's database).
-    pub forget: Option<fn(&[String]) -> Result<(), String>>,
+    pub forget: Option<Forget>,
     /// Where pasted images are saved. Only files right inside it are deleted.
     pub pasted: Option<PathBuf>,
 }

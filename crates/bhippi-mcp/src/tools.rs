@@ -1091,7 +1091,7 @@ impl BrowserTools {
     /// The browser tool definitions (`tools/list` entries).
     pub fn definitions() -> Vec<Value> {
         use crate::rpc::tool_def as tool;
-        let max_chars = || json!({ "type": "integer", "description": "Default 20000." });
+        let max_chars = || json!({ "type": "integer" });
         vec![
             tool(
                 "browser_navigate",
@@ -1164,10 +1164,10 @@ impl BrowserTools {
             ),
             tool(
                 "browser_console",
-                "Recent console messages and errors.",
+                "Recent console messages; level: only warning, error…",
                 json!({
                     "tab": tab_arg(),
-                    "level": { "type": "string", "enum": ["log", "info", "warning", "error", "debug", "exception"] },
+                    "level": { "type": "string" },
                 }),
                 &[],
             ),
@@ -1176,8 +1176,8 @@ impl BrowserTools {
                 "Recent requests; pass request_id for a response body.",
                 json!({
                     "tab": tab_arg(),
-                    "filter": { "type": "string", "description": "URL text or type (xhr, fetch…)." },
-                    "limit": { "type": "integer", "description": "Default 50." },
+                    "filter": { "type": "string", "description": "URL text or type." },
+                    "limit": { "type": "integer" },
                     "request_id": { "type": "string" },
                     "max_chars": max_chars(),
                 }),
@@ -1589,7 +1589,7 @@ mod tests {
         assert!(text(&missed).contains("Germany\nFrance") && text(&missed).contains("UNTRUSTED"));
         // Clicking it would open a list of the system's: the options come back.
         let click = text(&call("browser_click", json!({ "ref": "e3" })));
-        assert!(click.contains("ref e3") && click.contains("Germany"), "{click}");
+        assert!(click.starts_with("e3 is a drop-down") && click.contains("Germany"), "{click}");
         assert!(browser.cdp.lock().unwrap().is_empty(), "nothing typed or clicked");
     }
 
