@@ -808,7 +808,7 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
                 "models": { (m.id): {
                     "name": m.name,
                     "capabilities": { "tools": true, "input": input, "output": ["text"] },
-                    "limit": { "context": context, "output": (context / 8).clamp(2_048, 8_192) },
+                    "limit": { "context": context, "output": (context / 8).clamp(2_048, 16_384) },
                 } },
             });
             (format!("bhippi-{}", m.port), provider)

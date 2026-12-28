@@ -716,9 +716,11 @@ fn start(model: &'static LocalModel, asked: u64) -> Result<(), Trouble> {
         .args(plan.args(port))
         .args(model.wants)
         .stdin(Stdio::null());
-    if model.file.is_some() && model.wants.is_empty() {
+    if model.wants.is_empty() {
         // Many think without end unless told to stop, and what they think
-        // counts as answer: a turn could end without one.
+        // counts as answer: a turn could end without one. Qwen4 thought for
+        // more than 6,300 tokens, over seven minutes, before a small game
+        // (2026-12-29).
         command.args(["--reasoning-budget", "2048"]);
         command.args(["--reasoning-budget-message", " That is enough thinking; now I act."]);
     }

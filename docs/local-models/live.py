@@ -10,7 +10,7 @@ if not os.environ.get("LIVE_DIR"):  # LIVE_DIR: a folder of your own, left as it
     (proj / "notes.txt").write_text("".join(f"line {i}: nothing here\n" for i in range(1500 if "find" in str(sys.argv) else 12)) + "the secret word is PELICAN\n")
     subprocess.run("git init -q && git add . && git -c user.name=Demo -c user.email=demo@example.invalid commit -qm start", shell=True, cwd=proj)
 says = json.load(open(sys.argv[1])) if len(sys.argv) > 1 else ["Say hello in five words."]
-e = dict(os.environ, BHIPPI_OFFLINE="1", BHIPPI_HANDS_TIED="1", BHIPPI_MODEL_PORTS_UP="700", BHIPPI_SMOKE_HOLD_MS="300",
+e = dict(os.environ, BHIPPI_OFFLINE="0" if os.environ.get("BHIPPI_SMOKE_GET") else "1", BHIPPI_HANDS_TIED="1", BHIPPI_MODEL_PORTS_UP="700", BHIPPI_SMOKE_HOLD_MS="300",
          BHIPPI_SMOKE_SAY=json.dumps(says), BHIPPI_SMOKE_SAY_IN=str(proj))
 import shutil
 NAME = os.environ.get("LIVE_NAME")  # keeps this run in a folder of its own, for calls.py

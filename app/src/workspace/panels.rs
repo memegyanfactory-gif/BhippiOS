@@ -517,7 +517,7 @@ impl Workspace {
         said + self.covered_by()
     }
 
-    fn show_for_agent(
+    pub(super) fn show_for_agent(
         &mut self,
         chat: &str,
         panel: &str,

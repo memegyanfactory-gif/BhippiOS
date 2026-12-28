@@ -42,6 +42,11 @@ pub enum Steer {
     Close,
 }
 
+/// The longest a call waits for others that use its tab.
+const TURN_WAIT: Duration = Duration::from_secs(20);
+/// The longest a key is held down, in seconds.
+const MOST_HOLD: f64 = 10.0;
+
 /// What the tools need from a browser. [`BrowserHost`] is the real one.
 pub trait BrowserOps: Send + Sync {
     /// Shows where an agent acts on a page (plan SW15); none by default.
@@ -88,7 +93,17 @@ impl BrowserOps for BrowserHost {
         tab: TabId,
         action: BrowserAction,
     ) -> Result<Option<BrowserActivity>, String> {
-        BrowserHost::begin_activity(self, tab, action).map(Some)
+        // An agent may send several calls for one tab at once: they take
+        // turns. Only a tab that stays busy is an error.
+        let until = std::time::Instant::now() + TURN_WAIT;
+        loop {
+            match BrowserHost::begin_activity(self, tab, action) {
+                Err(e) if e == bhippi_browser::BUSY && std::time::Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                done => return done.map(Some),
+            }
+        }
     }
 
     fn tabs(&self) -> Vec<TabInfo> {
@@ -641,12 +656,17 @@ impl BrowserTools {
             }
         }
         if let Some((name, key)) = &key {
-            self.press(tab, key)?;
-            did.push(format!("pressed {name}"));
+            let hold = args.get("hold_s").and_then(Value::as_f64).unwrap_or(0.0);
+            let hold = if hold.is_finite() { hold.clamp(0.0, MOST_HOLD) } else { 0.0 };
+            self.press(tab, key, Duration::from_secs_f64(hold))?;
+            did.push(match hold > 0.0 {
+                true => format!("held {name} for {hold} s"),
+                false => format!("pressed {name}"),
+            });
         }
         if submit {
             // Enter would only open a drop-down.
-            let entered = !menu && self.press(tab, &Key::parse("Enter")?).is_ok();
+            let entered = !menu && self.press(tab, &Key::parse("Enter")?, Duration::ZERO).is_ok();
             match &index {
                 Some(index) if !entered => {
                     self.run(tab, &scripts::fill(scripts::SUBMIT, &[("__REF__", index)]))?;
@@ -666,7 +686,7 @@ impl BrowserTools {
         Ok(ToolOutput::text(format!("{said}.{}", self.page_line(tab))))
     }
 
-    fn press(&self, tab: TabId, key: &Key) -> Result<(), String> {
+    fn press(&self, tab: TabId, key: &Key, hold: Duration) -> Result<(), String> {
         let mut params = json!({
             "type": if key.text.is_some() { "keyDown" } else { "rawKeyDown" },
             "key": key.name, "code": key.code, "modifiers": key.modifiers,
@@ -678,6 +698,8 @@ impl BrowserTools {
             params["text"] = json!(text);
         }
         self.browser.cdp(tab, "Input.dispatchKeyEvent", &params)?;
+        // Games drive as long as a key is down.
+        std::thread::sleep(hold);
         self.browser.cdp(tab, "Input.dispatchKeyEvent", &up).map(|_| ())
     }
 
@@ -1133,13 +1155,14 @@ impl BrowserTools {
             tool(
                 "browser_type",
                 "Type into a ref (replaces its value unless clear is false), choose a drop-down's \
-                 option, or press key (Escape, ctrl+a).",
+                 option, or press key (ctrl+a).",
                 json!({
                     "ref": { "type": "string" },
                     "text": { "type": "string" },
                     "key": { "type": "string" },
+                    "hold_s": { "type": "number" },
                     "clear": { "type": "boolean" },
-                    "submit": { "type": "boolean", "description": "Press Enter after." },
+                    "submit": { "type": "boolean", "description": "Then Enter." },
                     "tab": tab_arg(),
                 }),
                 &[],
@@ -1647,6 +1670,10 @@ mod tests {
         let sent = browser.inputs.lock().unwrap().clone();
         assert_eq!((&sent[0]["type"], &sent[1]["type"]), (&json!("rawKeyDown"), &json!("keyUp")));
         assert_eq!(sent[0]["windowsVirtualKeyCode"], 27);
+        let from = std::time::Instant::now();
+        let held = text(&call(json!({ "key": "ArrowUp", "hold_s": 0.2 })));
+        assert!(held.starts_with("Held ArrowUp for 0.2 s."), "{held}");
+        assert!(from.elapsed() >= Duration::from_millis(200));
         let both = text(&call(json!({ "ref": "e0", "text": "hi", "key": "Tab", "submit": true })));
         let wanted = "Typed 2 characters into e0 and pressed Tab and pressed Enter.";
         assert!(both.starts_with(wanted), "{both}");

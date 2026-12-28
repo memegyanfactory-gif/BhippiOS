@@ -282,6 +282,9 @@ impl BrowserAction {
     }
 }
 
+/// Why [`BrowserHost::begin_activity`] refuses a tab another action uses.
+pub const BUSY: &str = "Another action is using this tab. Wait for it to finish.";
+
 /// One reservation per tab. Drop clears the indicator on success, error or unwind.
 pub struct BrowserActivity {
     host: BrowserHost,
@@ -352,7 +355,7 @@ impl BrowserHost {
             .ok_or_else(|| "The browser tab closed.".to_string())?
             .loads;
         if table.activity.contains_key(&tab) {
-            return Err("Another action is using this tab. Wait for it to finish.".into());
+            return Err(BUSY.into());
         }
         table.activity.insert(tab, (loads, action));
         drop(table);

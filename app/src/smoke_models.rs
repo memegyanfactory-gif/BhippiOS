@@ -23,6 +23,20 @@ fn turn_limit() -> Duration {
     Duration::from_secs(asked.unwrap_or(420))
 }
 
+/// Gets the version the page offers first, the way it does; says the model's
+/// id.
+fn get(id: &str) -> Result<String, String> {
+    use crate::local_models::{add, hub, tuned_version};
+    let detail = hub::detail(id)?;
+    let memory = hub::Memory::here();
+    let at = hub::best(&detail.versions, memory, tuned_version(id)).ok_or("No version fits.")?;
+    let parts: Vec<_> =
+        detail.versions[at].parts.iter().chain(detail.eyes.as_ref()).cloned().collect();
+    hub::fetch(id, &parts, &std::sync::atomic::AtomicBool::new(false), &mut |_| ())?;
+    let (model, _) = add(&detail, at).ok_or("It could not be added.")?;
+    Ok(model.id.to_string())
+}
+
 /// Whether everything went well; nothing asked is well too.
 pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut AsyncApp) -> bool {
     let Some(says) = std::env::var("BHIPPI_SMOKE_SAY")
@@ -31,8 +45,17 @@ pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut Asyn
     else {
         return true;
     };
+    // `BHIPPI_SMOKE_GET`: a model of Hugging Face, downloaded and added first.
     // `BHIPPI_SMOKE_MODEL`: another one than the first, by its id.
-    let wanted = std::env::var("BHIPPI_SMOKE_MODEL").ok();
+    let wanted = match std::env::var("BHIPPI_SMOKE_GET") {
+        Ok(id) => {
+            let got = cx.background_executor().spawn(async move { get(&id) }).await;
+            println!("TURN {}", json!({ "got": got }));
+            let Ok(id) = got else { return false };
+            Some(id)
+        }
+        Err(_) => std::env::var("BHIPPI_SMOKE_MODEL").ok(),
+    };
     let Some(model) = chosen(wanted.as_deref()) else { return false };
     let pause = |cx: &AsyncApp| cx.background_executor().timer(Duration::from_millis(200));
     let dir = std::env::var("BHIPPI_SMOKE_SAY_IN").unwrap_or_default();
