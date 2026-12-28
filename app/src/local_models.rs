@@ -42,6 +42,19 @@ pub struct LocalModel {
     pub size: u64,
     /// What its makers want it started with.
     pub wants: &'static [&'static str],
+    /// How it is put on the card, for a model where the engine's own way
+    /// is slow; the first step whose memory is free. Empty: the engine's.
+    pub steps: &'static [Step],
+}
+
+/// Everything but the experts on the graphics card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    /// Graphics memory that must be free, in MiB: what it took and `SPARE`.
+    pub free: u32,
+    pub context: u32,
+    /// Long texts are read by the card: faster, but it needs room for that.
+    pub reads: bool,
 }
 
 impl LocalModel {
@@ -70,6 +83,7 @@ const OWN: &[LocalModel] = &[
         eyes: None,
         size: 36_100_000_000,
         wants: &[],
+        steps: &[],
     },
     LocalModel {
         id: "mistral5nano",
@@ -99,6 +113,13 @@ const OWN: &[LocalModel] = &[
             "--reasoning-effort",
             "low",
         ],
+        // Measured 2026-12-28 (RTX 3080 10 GB): 345 and 88 tokens a second
+        // read, 13 and 12 written. Split by the engine it wrote 1.7 to 3.4.
+        steps: &[
+            Step { free: 8_250, context: 131_072, reads: true },
+            Step { free: 7_800, context: 65_536, reads: true },
+            Step { free: 7_350, context: 65_536, reads: false },
+        ],
     },
     LocalModel {
         id: "qwen36",
@@ -112,6 +133,7 @@ const OWN: &[LocalModel] = &[
         eyes: None,
         size: 0,
         wants: &[],
+        steps: &[],
     },
     LocalModel {
         id: "coder",
@@ -125,6 +147,7 @@ const OWN: &[LocalModel] = &[
         eyes: None,
         size: 0,
         wants: &[],
+        steps: &[],
     },
 ];
 
@@ -179,6 +202,8 @@ fn keep(saved: &Saved) -> &'static LocalModel {
         eyes: saved.eyes.as_deref().map(text),
         size: saved.size,
         wants: tuned(hub_id(&saved.repo)).map_or(&[], |m| m.wants),
+        // Those were measured with one version only.
+        steps: &[],
     }));
     kept.push((saved.clone(), model));
     model
@@ -489,6 +514,12 @@ pub struct Plan {
     pub small_cache: bool,
     /// Graphics memory the runtime leaves alone, in MiB, by its own count.
     pub leave: u32,
+    /// What it takes while it works beyond its own count, in MiB.
+    pub working: u32,
+    /// Everything but the experts on the card.
+    pub step: Option<Step>,
+    /// The PC's memory for the starts of chats that were read, in MiB.
+    pub keep: u32,
 }
 
 /// Graphics memory always left for everything else, in MiB: this PC's
@@ -498,6 +529,10 @@ const SPARE: u32 = 1_536;
 /// What the runtime takes while it works beyond its own count, in MiB, with
 /// up to 64K of context and with more (measured with Qwen4, 2026-12-28).
 const WORKING: (u32, u32) = (256, 896);
+/// The same for a model held whole in the PC's memory, guessing included:
+/// with this 1.9 GB of a 10 GB card stay free, and Qwen4 with 128K reads 750
+/// and writes 13 to 20 tokens a second (2026-12-28).
+pub const HELD: u32 = 800;
 
 /// Processor threads. On a big processor eight wrote faster than all of
 /// them (13.6 against 9.4 tokens a second): the experts wait for the PC's
@@ -521,14 +556,23 @@ pub fn plan(model: &LocalModel, free: Option<u32>, seen: Option<u32>) -> Plan {
         f if f >= 3_000 && !model.experts => (true, 32_768, false),
         _ => (false, 32_768, false),
     };
-    let context = context.min(model.max_context);
+    let step = model.steps.iter().find(|step| free >= step.free).copied();
+    let context = step.map_or(context, |step| step.context).min(model.max_context);
     let working = if context > 65_536 { WORKING.1 } else { WORKING.0 };
     Plan {
         gpu,
         context,
-        small_cache: small_cache && context > 65_536,
-        leave: SPARE + working + hidden,
+        small_cache: step.is_some() || small_cache && context > 65_536,
+        leave: SPARE + hidden,
+        working,
+        step,
+        keep: (own_memory() / 8).clamp(1_024, 8_192),
     }
+}
+
+/// The PC's own memory, in MiB.
+fn own_memory() -> u32 {
+    u32::try_from(hub::Memory::here().own >> 20).unwrap_or(u32::MAX)
 }
 
 impl Plan {
@@ -554,8 +598,15 @@ impl Plan {
         ]
         .map(String::from)
         .into();
-        if self.gpu {
-            args.extend(["-fit", "on", "-fitt", &self.leave.to_string()].map(String::from));
+        if let Some(step) = self.step {
+            args.extend(["-fit", "off", "-ngl", "all", "-cmoe"].map(String::from));
+            args.extend(["-b", "2048", "-ub", "512"].map(String::from));
+            if !step.reads {
+                args.push("--no-op-offload".into());
+            }
+        } else if self.gpu {
+            let leave = (self.leave + self.working).to_string();
+            args.extend(["-fit", "on", "-fitt", &leave].map(String::from));
             // Reads long texts more than twice as fast when experts are in
             // the PC's memory (98 to 250 tokens a second, 2026-12-28); 2048
             // is no faster and takes 1 GB more of the card.
@@ -567,9 +618,8 @@ impl Plan {
         // chat's end changes they go back to the last saved place and read
         // on from there. Close places cost a little of the PC's memory and
         // save reading up to 8,192 tokens again.
-        let own = hub::Memory::here().own >> 20;
-        let places = if own >= 30_000 { "32" } else { "8" };
-        let keep = (own / 8).clamp(1_024, 8_192).to_string();
+        let places = if own_memory() >= 30_000 { "32" } else { "8" };
+        let keep = self.keep.to_string();
         args.extend(["-cms", "2048", "-ctxcp", places, "-cram", &keep].map(String::from));
         if let Some(threads) =
             std::thread::available_parallelism().ok().and_then(|n| threads(n.get()))
@@ -717,13 +767,21 @@ mod tests {
         assert_eq!((at(4_600).context, at(4_600).gpu), (32_768, true));
         assert!(!at(3_200).gpu, "too little: the processor alone");
         // What others hold and the runtime cannot see is left alone.
-        assert_eq!(at(5_700).leave, SPARE + WORKING.0 + 3_800);
-        assert_eq!(at(9_000).leave, SPARE + WORKING.1 + 500);
+        assert_eq!((at(5_700).leave, at(5_700).working), (SPARE + 3_800, WORKING.0));
+        assert_eq!((at(9_000).leave, at(9_000).working), (SPARE + 500, WORKING.1));
         assert_eq!((threads(32), threads(16)), (Some(8), None));
         // No model gets more than it was made for.
         assert_eq!(plan(&OWN[3], Some(9_000), None).context, 32_768);
         assert!(!plan(&OWN[3], Some(9_000), None).small_cache);
         assert!(!plan(qwen, None, None).gpu, "no card");
+        // Mistral's experts beside the card, the rest on it.
+        let nano = |free| plan(&OWN[1], Some(free), Some(9_500));
+        let args = nano(8_400).args(1).join(" ");
+        assert!(args.contains("-c 131072") && args.contains("-ngl all -cmoe"), "{args}");
+        assert!(!args.contains("-fitt") && !args.contains("--no-op-offload"), "{args}");
+        assert_eq!(nano(8_000).context, 65_536);
+        assert!(nano(7_400).args(1).contains(&"--no-op-offload".to_string()));
+        assert!(nano(6_000).step.is_none());
     }
 
     #[test]

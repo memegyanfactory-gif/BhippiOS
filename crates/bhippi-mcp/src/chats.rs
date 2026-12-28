@@ -1767,7 +1767,18 @@ impl AllTools {
                     Some(d) => {
                         match crate::lenient::prepare(name, &d["inputSchema"], inner.clone()) {
                             Ok(repaired) => repaired,
-                            Err(problems) => return ToolOutput::error(problems),
+                            // "With only the name", some models still send
+                            // an empty object.
+                            Err(_) if inner.as_object().is_some_and(|o| o.is_empty()) => {
+                                return more::describe(d);
+                            }
+                            // They may never have seen the parameters.
+                            Err(problems) => {
+                                let schema = &d["inputSchema"];
+                                return ToolOutput::error(format!(
+                                    "{problems}\nIts parameters: {schema}"
+                                ));
+                            }
                         }
                     }
                     None => inner.clone(),

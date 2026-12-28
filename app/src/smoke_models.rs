@@ -17,7 +17,11 @@ use serde_json::json;
 use crate::local_models::{AGENT, chosen, server};
 use crate::shell::Shell;
 
-const TURN_LIMIT: Duration = Duration::from_secs(420);
+/// `BHIPPI_SMOKE_SAY_LIMIT`: another limit for one message, in seconds.
+fn turn_limit() -> Duration {
+    let asked = std::env::var("BHIPPI_SMOKE_SAY_LIMIT").ok().and_then(|s| s.parse().ok());
+    Duration::from_secs(asked.unwrap_or(420))
+}
 
 /// Whether everything went well; nothing asked is well too.
 pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut AsyncApp) -> bool {
@@ -105,7 +109,7 @@ pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut Asyn
             let answered = all[seen.min(all.len())..]
                 .iter()
                 .any(|e| matches!(e, AgentEvent::MessageDone { .. } | AgentEvent::Error { .. }));
-            let late = since.elapsed() > TURN_LIMIT;
+            let late = since.elapsed() > turn_limit();
             let over = (idle && answered) || late;
             if let Some(folder) = &shots
                 && (over || since.elapsed().as_secs() / 10 > pictures)

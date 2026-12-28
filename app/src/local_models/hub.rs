@@ -829,6 +829,18 @@ mod tests {
         assert!(has_experts("unsloth/qwen4-35b-a3b-gguf") && !has_experts("a/abc-27b"));
     }
 
+    /// Takes the engine's newest build from GitHub into Bhippi's folder.
+    #[test]
+    #[ignore = "downloads the engine"]
+    fn live_the_newest_engine_is_fetched_and_runs() {
+        get_engine(true, &AtomicBool::new(false)).unwrap();
+        let exe = super::super::runtime(true).unwrap();
+        assert!(exe.starts_with(engines()), "{}", exe.display());
+        let out = std::process::Command::new(&exe).arg("--list-devices").output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        println!("{}: {}", exe.display(), String::from_utf8_lossy(&out.stdout));
+    }
+
     #[test]
     fn the_version_offered_first_fits_this_pc() {
         let versions = read_detail(&model()).unwrap().versions;
@@ -837,7 +849,11 @@ mod tests {
         assert_eq!(pc(10, 64).fit(5 << 30), Fit::Card);
         assert_eq!(pc(10, 64).fit(70 << 30), Fit::TooBig);
         assert_eq!(versions[best(&versions, pc(10, 64), None)].quant, "UD-Q4_K_M");
-        assert_eq!(versions[best(&versions, pc(8, 16), None)].quant, "UD-IQ2_XS", "the big one does not");
+        assert_eq!(
+            versions[best(&versions, pc(8, 16), None)].quant,
+            "UD-IQ2_XS",
+            "the big one does not"
+        );
         assert_eq!(best(&versions, pc(0, 4), None), 0);
         assert_eq!(versions[best(&versions, pc(10, 64), Some("UD-IQ2_XS"))].quant, "UD-IQ2_XS");
         assert!(best_pick(pc(10, 64)).contains("Qwen4-35B"));

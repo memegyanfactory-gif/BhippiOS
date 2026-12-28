@@ -153,7 +153,17 @@ pub(crate) fn need_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, Engine
 
 /// A project-relative path that stays inside the project.
 pub(crate) fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
-    let rel = rel.replace('\\', "/");
+    let mut rel = rel.replace('\\', "/");
+    // Some agents give full paths; one in the project is as good.
+    let base = root.to_string_lossy().replace('\\', "/");
+    let base = base.trim_start_matches("//?/").trim_end_matches('/');
+    if let (Some(head), Some(tail)) = (rel.get(..base.len()), rel.get(base.len()..))
+        && !base.is_empty()
+        && head.eq_ignore_ascii_case(base)
+        && tail.starts_with('/')
+    {
+        rel = tail.trim_start_matches('/').to_string();
+    }
     if rel.starts_with('/') || rel.contains(':') || rel.split('/').any(|p| p == "..") {
         return Err(EngineError::new(
             "bad_path",

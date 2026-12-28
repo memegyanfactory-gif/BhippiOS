@@ -307,13 +307,19 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
     };
     let mut plan = plan_for(model);
     let built_in = super::guesses(&files.model);
-    let guesses =
-        plan.gpu && !state().no_guesses.contains(model.id) && (built_in || files.guesser.is_some());
-    if guesses {
-        plan.leave += GUESSING;
-    }
+    let guesses = plan.gpu
+        && !state().no_guesses.contains(model.id)
+        && (built_in || (files.guesser.is_some() && guesser_helps(&files.model)));
     stop_own();
-    let holds = plan.gpu && !state().no_holding.contains(model.id) && can_hold(&files);
+    let spare = spare_with(&files).filter(|_| !state().no_holding.contains(model.id));
+    let holds = plan.gpu && spare.is_some();
+    if let (true, Some(spare)) = (holds, spare) {
+        plan.working = super::HELD;
+        // What is left over is for other programs first.
+        plan.keep = plan.keep.min(u32::try_from((spare >> 20) / 2).unwrap_or(u32::MAX));
+    } else if guesses {
+        plan.working += GUESSING;
+    }
     let Some(exe) = runtime(plan.gpu).or_else(|| runtime(false)).or_else(|| runtime(true)) else {
         return Err(
             "The engine that runs open models is not here. Get it in Settings \u{203a} Providers \
@@ -405,14 +411,22 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
 }
 
 /// Memory left for other programs when a model is held whole.
-const ROOM: u64 = 9 << 30;
+const ROOM: u64 = 6 << 30;
 
-/// Whether the whole model fits in the PC's memory beside what runs now.
-fn can_hold(files: &super::Files) -> bool {
-    let parts = [Some(&files.model), files.eyes.as_ref(), files.guesser.as_ref()];
+/// The PC's memory that stays free when the whole model is held in it;
+/// `None` when that is too little.
+fn spare_with(files: &super::Files) -> Option<u64> {
+    let parts = [Some(&files.model), files.eyes.as_ref()];
     let need: u64 = parts.into_iter().flatten().map(|path| super::warm::size(path)).sum();
-    bhippi_governor::meter::memory()
-        .is_some_and(|(used, total)| total.saturating_sub(used) >= need + ROOM)
+    let (used, total) = bhippi_governor::meter::memory()?;
+    total.saturating_sub(used).checked_sub(need).filter(|spare| *spare >= ROOM)
+}
+
+/// A guessing part in a file of its own takes the card's memory: only when
+/// the model is on the card whole is it worth that (Mistral 5 Nano beside a
+/// 10 GB card wrote 4 tokens a second with it and 13 without, 2026-12-28).
+fn guesser_helps(model: &std::path::Path) -> bool {
+    hub::Memory::here().fit(super::warm::size(model)) == hub::Fit::Card
 }
 
 /// Reads the model's files into memory beside the load, so the first answer
@@ -630,7 +644,9 @@ fn get_all(model: &'static LocalModel, stop: &AtomicBool) -> Result<(), String> 
         // Guessing makes it faster: the part for that, when the model has
         // none built in. Without it the model works too.
         if let Some(part) = detail.guesser.filter(|_| {
-            files(model).is_some_and(|f| f.guesser.is_none() && !super::guesses(&f.model))
+            files(model).is_some_and(|f| {
+                f.guesser.is_none() && !super::guesses(&f.model) && guesser_helps(&f.model)
+            })
         }) {
             match hub::fetch(id, &[part], stop, &mut |_| ()) {
                 Err(why) if why == hub::STOPPED => return Err(why),

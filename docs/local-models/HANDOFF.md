@@ -3,6 +3,35 @@
 For whoever continues this work. Updated after every step. The plan with its checkboxes is
 `docs/local-models-plan.md`; the project's rules are in `docs/HANDOFF.md`.
 
+## Start here (stopped 2026-12-28 in the evening, the owner is changing accounts)
+
+Nothing of ours runs any more. Everything is committed on `feat/local-models`. State of the last commit:
+
+- `cargo check -p bhippi` passed with the placement steps for Mistral (`Step`, `HELD`, `spare_with`,
+  `guesser_helps`). **Edited after that and not compiled or tested yet:**
+  - `crates/bhippi-mcp/src/chats.rs`: `more_tools` with `arguments: {}` shows the tool's parameters when some
+    are required; other wrong arguments get the parameters with the error.
+  - `crates/bhippi-game/src/agent.rs`, `inside`: a full path inside the project is accepted. Add a test.
+  - `app/src/smoke_models.rs`: `BHIPPI_SMOKE_SAY_LIMIT` (seconds for one message).
+  - `app/src/local_models/hub.rs`: ignored test `live_the_newest_engine_is_fetched_and_runs`.
+  - `docs/local-models/live.py`: `LIVE_DIR` (work in that folder), `LIVE_LIMIT` (seconds for the whole run).
+- Last full test run, before these edits: app 380, mcp 104 and ui 354 passed.
+
+Next, in this order:
+
+1. Build, then `cargo test -p bhippi -p bhippi-game -p bhippi-mcp`.
+2. `cargo test -p bhippi live_the_newest_engine -- --ignored --nocapture`: the app fetches the newest engine
+   itself. Mistral does not run in the app without it (the live run is offline).
+3. `BHIPPI_SMOKE_MODEL=mistral5nano python live.py talks/plan.json`, then `picture`, `browser-subchat`,
+   `phone-film`. Mistral has not answered in the app yet, only in `bench.py`. Look at the pictures.
+4. Read every failed or wasted tool call of both models and fix the causes (owner: before the big test).
+5. The racing game comparison and its report (step 6 of the list below).
+6. The rest of the list below.
+
+The owner paused the video chat so that this work has the PC to itself: tell them when the heavy testing is
+over. Also tell them about the 42 GB of kept folders on drive C (end of this file) and ask before installing,
+publishing or merging. Asked by the owner and built: Get models offers the best model for this PC.
+
 ## Where it is
 
 - Worktree `.claude/worktrees/local-models`, branch `feat/local-models`. Nothing merged or installed: the
@@ -48,6 +77,10 @@ For whoever continues this work. Updated after every step. The plan with its che
 4. LM Studio or an address with a stand-in server (a `llama-server` on another port will do).
 5. Mistral 5 Nano: see below. The same talks as Qwen4 (`BHIPPI_SMOKE_MODEL=mistral5nano python live.py talks/plan.json`).
 6. For the owner: Qwen4 and Mistral side by side (speeds, tokens, memory, context, real answers).
+   Owner, 2026-12-28, their own words: once things are done, each model makes a 3D racing game with good
+   graphics, textures and materials from one well written prompt, in `E:\Qwen&Mistral` (a folder each).
+   Report: benchmark scores, reading and writing speed, tokens, context used, time, one prompt or several,
+   and pictures to compare. The same follow-ups for both. This allows test games for this comparison only.
 7. All checks of `docs/HANDOFF.md`, codemap, PLAN.md, mac-plan.md.
 
 ## Mistral 5 Nano (Hugging Face: NemoChonk-Nano-95B-A7B-Preview, out since 2026-12-16)
@@ -75,6 +108,23 @@ For whoever continues this work. Updated after every step. The plan with its che
 
 Look first whether the video chat's tests run (`crash_tests`, `bhippi_film`, `run`): beside them it writes
 3 to 8 tokens a second.
+
+The first three rows were beside other chats' work. On a quiet PC, 3 guesses, held in memory, fitted so that
+1.9 GB of the card stays free: 64K 759 / 18.6 / 22.2, **128K (cache at 8 bits) 750 / 13.5 / 20**.
+
+## Speeds of Mistral 5 Nano (same card, quiet PC, 2026-12-28)
+
+| Settings | Reads | Prose | Code | Least free, MiB |
+|---|---|---|---|---|
+| The engine's own split, batches of 1024 | 118 to 138 | 1.8 | 1.8 | 3,209 |
+| Its own split, batches of 256 | 167 to 187 | 3.4 to 12 | 3.4 to 12.8 | 2,370 |
+| All but the experts on the card, 64K, batches of 1024 | 468 | 13.5 | 13.3 | 1,728 |
+| **The same, 128K at 8 bits, batches of 512 (used)** | 345 | 12.2 to 12.9 | 13.3 | 1,755 to 1,825 |
+| The same without reading on the card (`--no-op-offload`), 64K | 88 | 11.7 | 12.3 | 1,445 to 2,734 |
+| With its guessing part, on the card or beside it | 228 / 384 | 2.8 / 4.1 | 4.4 / 8.2 | 1,214 / 1,630 |
+
+Its scratch memory is big (5.3 GB when split), so the engine's own fitting put nothing on the card. The steps
+are in `local_models.rs` (`Step`). 12 and 16 threads were slower than 8.
 
 ## Found on the way
 
