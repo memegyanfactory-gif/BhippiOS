@@ -40,6 +40,8 @@ pub struct LocalModel {
     pub eyes: Option<&'static str>,
     /// How big all its files are together; 0: not known.
     pub size: u64,
+    /// What its makers want it started with.
+    pub wants: &'static [&'static str],
 }
 
 impl LocalModel {
@@ -67,6 +69,7 @@ const OWN: &[LocalModel] = &[
         file: None,
         eyes: None,
         size: 36_100_000_000,
+        wants: &[],
     },
     LocalModel {
         id: "mistral5nano",
@@ -82,6 +85,20 @@ const OWN: &[LocalModel] = &[
         file: None,
         eyes: None,
         size: 41_700_000_000,
+        // Its makers' numbers. It thinks at length by default ("high"), which
+        // takes minutes on a PC like this.
+        wants: &[
+            "--temp",
+            "1.0",
+            "--top-p",
+            "1.0",
+            "--min-p",
+            "0.005",
+            "--top-k",
+            "0",
+            "--reasoning-effort",
+            "low",
+        ],
     },
     LocalModel {
         id: "qwen36",
@@ -94,6 +111,7 @@ const OWN: &[LocalModel] = &[
         file: None,
         eyes: None,
         size: 0,
+        wants: &[],
     },
     LocalModel {
         id: "coder",
@@ -106,6 +124,7 @@ const OWN: &[LocalModel] = &[
         file: None,
         eyes: None,
         size: 0,
+        wants: &[],
     },
 ];
 
@@ -159,6 +178,7 @@ fn keep(saved: &Saved) -> &'static LocalModel {
         file: Some(text(&saved.file)),
         eyes: saved.eyes.as_deref().map(text),
         size: saved.size,
+        wants: &[],
     }));
     kept.push((saved.clone(), model));
     model
@@ -578,8 +598,9 @@ const SYSTEM: &str = "You are a coding agent in Bhippi OS, working in the user's
     sets holds until they lift it.\n\
     - For any question about chats or the app call chat_list first. Call peers before editing files \
     another chat may be working on.\n\
-    - Other Bhippi tools are reached with more_tools: give a name to see its parameters, or say what you need (\"edit a film\", \"phone\", \"draw\") to find one, then \
-    the name with arguments to run it. There: app_state, chat_status, chat_result, \
+    - Other Bhippi tools are reached with more_tools: give a name to see its \
+    parameters, or say what you need (\"edit a film\", \"phone\", \"draw\") to \
+    find one, then the name with arguments to run it. There: app_state, chat_status, chat_result, \
     subchat_status, subchat_list, subchat_result, handoff_create, browser_tabs, browser_console, \
     browser_network, apps_list, app_launch, app_run_headless, video_status (Bhippi's video editor), \
     game_status (call it before making a game, 3D or 2D art: Bhippi has its own engine and tools, \

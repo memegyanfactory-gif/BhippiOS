@@ -292,7 +292,12 @@ impl Workspace {
             env = env.child(row(Icon::Branch, branch, None, theme));
         }
         env = env
-            .child(row(Icon::Agent, model, Some(self.agent_name(&chat.agent_id)), theme))
+            .child(row_with(
+                bhippi_ui::chat_view::chat_mark(&chat.agent_id, Some(&model), ICON_SM, theme),
+                model,
+                Some(self.agent_name(&chat.agent_id)),
+                theme,
+            ))
             .child(row(Icon::Plug, account, None, theme))
             .children(self.render_user_worktree_rows(&chat.id, &project.id, theme, cx));
 
@@ -526,6 +531,17 @@ impl Workspace {
 
 /// `icon  value · secondary`, one line.
 fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> impl IntoElement {
+    let mark = icon(glyph).size(px(ICON_SM)).flex_none().text_color(theme.text_muted);
+    row_with(mark.into_any_element(), value, secondary, theme)
+}
+
+/// The same with a mark of its own.
+fn row_with(
+    mark: AnyElement,
+    value: String,
+    secondary: Option<String>,
+    theme: &Theme,
+) -> impl IntoElement {
     // Cut values (a long branch or folder) show whole on hover.
     let full = match secondary.as_deref() {
         Some(s) if !s.is_empty() => format!("{value} · {s}"),
@@ -541,7 +557,7 @@ fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> 
         .w_full()
         .overflow_hidden()
         .text_size(px(TEXT_UI))
-        .child(icon(glyph).size(px(ICON_SM)).flex_none().text_color(theme.text_muted))
+        .child(mark)
         .child(div().flex_none().max_w(px(150.)).ellipsis().child(value))
         .children(secondary.filter(|s| !s.is_empty()).map(|s| {
             div()

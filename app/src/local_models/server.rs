@@ -316,7 +316,12 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         return Err(EJECTED.into());
     }
     let mut command = Command::new(exe);
-    command.arg("-m").arg(&files.model).args(plan.args(port(model))).stdin(Stdio::null());
+    command
+        .arg("-m")
+        .arg(&files.model)
+        .args(plan.args(port(model)))
+        .args(model.wants)
+        .stdin(Stdio::null());
     if guesses {
         // Three at a time: as fast as two in prose, a fifth faster in code
         // (Qwen4, 2026-12-28: 12.9 and 15.6 tokens a second).

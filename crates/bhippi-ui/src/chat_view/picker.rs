@@ -362,7 +362,7 @@ impl ChatView {
             .flex_shrink()
             .min_w_0()
             .overflow_hidden()
-            .child(provider_mark(&agent_id, 14., theme))
+            .child(chat_mark(&agent_id, Some(&chip.model), 14., theme))
             .when(label, |row| {
                 row.child(
                     div()
@@ -816,6 +816,9 @@ impl ChatView {
                 (format!("Use “{query}”"), format!("Custom model id for {}", provider.name))
             }
         };
+        let maker = model
+            .filter(|_| &*provider.id == "open-models")
+            .and_then(|_| crate::logos::chat_logo("open-models", Some(&name)));
         // The model's own limit, when its provider reports one.
         let now = bhippi_protocol::now_ms() / 1000;
         let own_limit = provider
@@ -876,6 +879,8 @@ impl ChatView {
             .child(div().flex_none().w(px(14.)).text_color(theme.accent).when(current, |check| {
                 check.child(icon(Icon::Check).size(px(14.)).text_color(theme.accent))
             }))
+            // Open models come from many makers: each shows its own.
+            .children(maker.map(|logo| logo.on_tile(18.)))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name))
             .when(marked_default, |line| line.child(badge("default", theme.text_faint)))
             .child(
@@ -1294,7 +1299,12 @@ fn mark_text(name: &str) -> String {
 
 /// The provider's logo on a rounded tile, or a short letter mark when Bhippi has no logo for it.
 pub fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
-    if let Some(logo) = crate::logos::provider_logo(name) {
+    chat_mark(name, None, size, theme)
+}
+
+/// The same for a chat: an open model has the logo of who made it.
+pub fn chat_mark(name: &str, model: Option<&str>, size: f32, theme: &Theme) -> gpui::AnyElement {
+    if let Some(logo) = crate::logos::chat_logo(name, model) {
         return logo.on_tile(size).into_any_element();
     }
     let letter = mark_text(name);

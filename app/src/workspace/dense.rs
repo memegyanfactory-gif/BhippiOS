@@ -10,7 +10,7 @@
 use bhippi_protocol::{AgentEvent, ChatStatus, Question, QuestionOption};
 use bhippi_ui::chat_view::dense::{TileAsk, TileChoice, TileState};
 use bhippi_ui::chat_view::quiet::quiet_words;
-use bhippi_ui::chat_view::{COLUMN_WIDTH, provider_mark};
+use bhippi_ui::chat_view::{COLUMN_WIDTH, chat_mark};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
 use bhippi_ui::status::{self, Dot};
@@ -136,7 +136,7 @@ impl Workspace {
             .items_center()
             .gap(px(SPACE_MD))
             .min_w_0()
-            .child(provider_mark(&chat.agent_id, 16., theme))
+            .child(chat_mark(&chat.agent_id, chat.model.as_deref(), 16., theme))
             .child(
                 div()
                     .flex_1()
@@ -370,6 +370,7 @@ impl Workspace {
         let chat = self.chats.iter().find(|c| c.id == pane.chat_id);
         let name = chat.map(|c| c.display_name().to_string()).unwrap_or_default();
         let agent_id = chat.map(|c| c.agent_id.clone()).unwrap_or_default();
+        let model = chat.and_then(|c| c.model.clone());
         div()
             .relative()
             .flex()
@@ -392,7 +393,7 @@ impl Workspace {
                         .text_color(theme.text_faint)
                         .child("Writing to")
                         .when(!agent_id.is_empty(), |line| {
-                            line.child(provider_mark(&agent_id, 14., theme))
+                            line.child(chat_mark(&agent_id, model.as_deref(), 14., theme))
                         })
                         .child(
                             div()

@@ -239,7 +239,8 @@ impl ChatView {
             .min_w_0()
             .text_size(px(TEXT_UI))
             .when(!agent_id.is_empty(), |row| {
-                row.child(super::picker::provider_mark(&agent_id, 14., theme))
+                let model = self.picker.chip().map(|chip| chip.model);
+                row.child(super::picker::chat_mark(&agent_id, model.as_deref(), 14., theme))
             })
             .when_some(shown_agent, |row, agent| {
                 row.child(

@@ -414,7 +414,7 @@ impl Shell {
                 .when(!open, |b| b.hover(move |s| s.bg(hover)))
                 .text_size(px(12.))
                 .text_color(if chip.unavailable { theme.danger } else { theme.text_muted })
-                .child(bhippi_ui::chat_view::provider_mark(&agent, 14., theme))
+                .child(bhippi_ui::chat_view::chat_mark(&agent, Some(&chip.model), 14., theme))
                 .child(div().min_w_0().ellipsis().child(chip.model))
                 .child(icon(Icon::ChevronDown).size(px(11.)).text_color(theme.text_faint))
                 .when(!open, |b| b.tooltip(kit::tooltip(format!("{about}: choose another model"))))

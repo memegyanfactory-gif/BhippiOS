@@ -18,8 +18,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Corners, Hsla, Pixels, Window, canvas, div, fill,
-    point, prelude::*, px, size,
+    AnyElement, Bounds, BoxShadow, Corners, Hsla, Pixels, Window, canvas, div, fill, point,
+    prelude::*, px, size,
 };
 
 use super::ChatView;

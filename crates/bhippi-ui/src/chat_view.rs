@@ -60,7 +60,7 @@ pub use self::composer_height::{COMPOSER_MAX_LINES, COMPOSER_MAX_SHARE, composer
 pub use self::demo::{QpShot, RICH_REPLY, rich_turns};
 pub use self::dictation::LISTENING;
 pub use self::message_actions::{ActionsDemo, CodeChange, CodeEffect, RewindChoice, RewindReport};
-pub use self::picker::provider_mark;
+pub use self::picker::{chat_mark, provider_mark};
 use self::queue::{ComposerAction, SendQueue};
 use self::status_line::StatusLine;
 use self::turns::{TurnClock, TurnSpan};

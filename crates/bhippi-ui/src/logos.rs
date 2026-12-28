@@ -37,6 +37,17 @@ const LOGOS: &[(&str, &str, Option<u32>)] = &[
     ("model-google", include_str!("../assets/providers/model-google.svg"), Some(0x4285F4)),
     ("model-minimax", include_str!("../assets/providers/model-minimax.svg"), Some(0xE73562)),
     ("model-bytedance", include_str!("../assets/providers/model-bytedance.svg"), Some(0x3C8CFF)),
+    ("model-zdotai", include_str!("../assets/providers/model-zdotai.svg"), Some(0x45464F)),
+    ("model-microsoft", include_str!("../assets/providers/model-microsoft.svg"), Some(0x5E5E5E)),
+    ("model-ibm", include_str!("../assets/providers/model-ibm.svg"), Some(0x052FAD)),
+    (
+        "model-huggingface",
+        include_str!("../assets/providers/model-huggingface.svg"),
+        Some(0xFF9D00),
+    ),
+    ("model-xiaomi", include_str!("../assets/providers/model-xiaomi.svg"), Some(0xFF6900)),
+    ("model-baidu", include_str!("../assets/providers/model-baidu.svg"), Some(0x2932E1)),
+    ("model-lg", include_str!("../assets/providers/model-lg.svg"), Some(0xA50034)),
 ];
 
 static ALL: LazyLock<Vec<Logo>> = LazyLock::new(|| {
@@ -133,7 +144,8 @@ pub fn model_logo(id: &str) -> Option<&'static Logo> {
     const MAKERS: &[(&str, &str)] = &[
         // First: these are also built from others' models and named so.
         ("nemotron", "model-nvidia"),
-        ("nemochonk", "model-nvidia"),
+        // Mistral 5 Nano and Flash go by this name.
+        ("nemochonk", "model-mistralai"),
         ("deepseek", "model-deepseek"),
         ("qwen", "model-qwen"),
         ("qwq", "model-qwen"),
@@ -151,12 +163,30 @@ pub fn model_logo(id: &str) -> Option<&'static Logo> {
         ("minimax", "model-minimax"),
         ("seed-", "model-bytedance"),
         ("nvidia", "model-nvidia"),
+        ("glm-", "model-zdotai"),
+        ("zai-org", "model-zdotai"),
+        ("phi-", "model-microsoft"),
+        ("microsoft", "model-microsoft"),
+        ("granite", "model-ibm"),
+        ("smollm", "model-huggingface"),
+        ("mimo-", "model-xiaomi"),
+        ("ernie", "model-baidu"),
+        ("exaone", "model-lg"),
     ];
-    let lower = id.to_lowercase();
+    // "GLM 5 Air" is "glm-5-air" on Hugging Face.
+    let lower = id.to_lowercase().replace(' ', "-");
     let (owner, name) = lower.split_once('/').unwrap_or(("", &lower));
     let of = |text: &str| MAKERS.iter().find(|(word, _)| text.contains(word)).map(|(_, key)| *key);
     let key = of(name).or_else(|| of(owner))?;
     ALL.iter().find(|logo| logo.key == key)
+}
+
+/// The logo of a chat: its provider's, or for an open model the one of who
+/// made that model (`model`: its name or id).
+pub fn chat_logo(provider: &str, model: Option<&str>) -> Option<&'static Logo> {
+    let logo = provider_logo(provider);
+    let open = logo.is_some_and(|logo| logo.key == "open-models");
+    model.filter(|_| open).and_then(model_logo).or(logo)
 }
 
 #[cfg(test)]
@@ -186,6 +216,14 @@ mod tests {
         assert_eq!(of("unsloth/gpt-oss-20b-GGUF"), Some("codex"));
         assert_eq!(of("nvidia/Dory-4B-GGUF"), Some("model-nvidia"));
         assert_eq!(of("someone/thing-GGUF"), None);
+        assert_eq!(of("unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF"), Some("model-mistralai"));
+        assert_eq!(of("GLM 5 Air"), Some("model-zdotai"));
+        let chat = |provider, model| chat_logo(provider, model).map(|logo| logo.key);
+        assert_eq!(chat("open-models", Some("Mistral 5 Nano")), Some("model-mistralai"));
+        assert_eq!(chat("open-models", Some("bhippi-8080/qwen4")), Some("model-qwen"));
+        assert_eq!(chat("open-models", Some("my own model")), Some("open-models"));
+        assert_eq!(chat("open-models", None), Some("open-models"));
+        assert_eq!(chat("codex", Some("qwen")), Some("codex"));
         assert!(provider_logo("Antigravity").is_some_and(|l| l.tile.is_none()));
     }
 
