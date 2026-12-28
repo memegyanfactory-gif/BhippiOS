@@ -7,10 +7,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 /// How far an export is, all its files together.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Now {
     /// From 0 to 1.
     pub part: f32,
+    /// The same for each of its files.
+    #[serde(default)]
+    pub each: Vec<f32>,
     /// So many pictures of all files are done, of so many.
     pub picture: u64,
     pub pictures: u64,
@@ -116,8 +119,9 @@ impl Count {
         let left = s.left(now, part);
         let sum = |of: fn(&File) -> u64| s.files.iter().map(of).sum::<u64>();
         let (picture, pictures) = (sum(|f| f.done.min(f.pictures)), sum(|f| f.pictures));
+        let each = s.files.iter().map(|f| f.part() as f32).collect();
         drop(s);
-        (self.tell)(Now { part: part as f32, picture, pictures, left });
+        (self.tell)(Now { part: part as f32, each, picture, pictures, left });
     }
 }
 
@@ -147,12 +151,13 @@ mod tests {
     fn it_says_how_far_it_is_and_what_is_left() {
         let last = Arc::new(Mutex::new(Now::default()));
         let to = last.clone();
-        let now = || *last.lock().unwrap();
+        let now = || last.lock().unwrap().clone();
         let c = Count::new(2, move |n| *to.lock().unwrap() = n);
         c.begin(0, 3.0, 100, 0);
         c.begin(1, 1.0, 100, 50);
         assert!((now().part - 0.125 * 0.97).abs() < 1e-6, "{:?}", now());
         assert_eq!((now().picture, now().pictures, now().left), (50, 200, None));
+        assert!((now().each[1] - 0.485).abs() < 1e-6 && now().each[0] == 0.0, "{:?}", now());
         // As if it had been measured for two seconds.
         c.state().was = VecDeque::from([(Instant::now() - Duration::from_secs(2), 0.12125)]);
         (0..100).for_each(|_| c.one(0));

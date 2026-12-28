@@ -110,11 +110,11 @@ fn it_waits_stops_and_goes_on() {
     let film = File::new(here.at("out/a.mp4"), [1440, 960], Format::H264);
     let id = exports.start(here.order(&v, vec![film]));
     let State::Working(now) =
-        until(&all, id, |e| matches!(e.state, State::Working(n) if n.picture > 30)).state
+        until(&all, id, |e| matches!(&e.state, State::Working(n) if n.picture > 30)).state
     else {
         panic!()
     };
-    assert_eq!(now.pictures, 300);
+    assert_eq!((now.pictures, &now.each), (300, &vec![now.part]));
     exports.pause(id, true);
     std::thread::sleep(Duration::from_millis(700));
     while all.try_recv().is_ok() {}
@@ -124,7 +124,8 @@ fn it_waits_stops_and_goes_on() {
     // On again, one picture at a time.
     exports.quiet(true);
     exports.pause(id, false);
-    let e = until(&all, id, |e| matches!(e.state, State::Working(n) if n.picture > before.picture));
+    let on = |e: &Export| matches!(&e.state, State::Working(n) if n.picture > before.picture);
+    let e = until(&all, id, on);
     assert!(e.files[0].is_none());
     exports.quiet(false);
     // Stopped once a piece is there: that one stays.

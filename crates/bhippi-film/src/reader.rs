@@ -24,12 +24,12 @@ use crate::table::{self, Table};
 use crate::{sound, ticks};
 
 pub use ffmpeg::ffmpeg;
-pub use still::is_picture;
 pub(crate) use ffmpeg::{ONLY, command, input, sound_of};
 #[cfg(windows)]
 pub(crate) use mf::{begin, long, sound_said};
 #[cfg(windows)]
 pub(crate) use shared::reader as shared_reader;
+pub use still::is_picture;
 
 /// What is in a file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

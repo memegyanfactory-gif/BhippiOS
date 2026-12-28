@@ -100,7 +100,18 @@ impl Item {
         self.one.order.files.iter().for_each(|f| names::clean(&f.to));
     }
 
-    fn far(&mut self, now: Now) {
+    fn far(&mut self, mut now: Now) {
+        // It makes only what is still missing, but tells about all of it.
+        let mut parts = std::mem::take(&mut now.each).into_iter();
+        let mut each = vec![1.0; self.one.files.len()];
+        for i in &self.files {
+            each[*i] = parts.next().unwrap_or(now.part);
+        }
+        now.each = each;
+        self.go_on(now);
+    }
+
+    fn go_on(&mut self, now: Now) {
         self.one.state = if self.paused { State::Paused(now) } else { State::Working(now) };
     }
 
@@ -204,8 +215,9 @@ impl Exports {
         let Some(item) = l.item(id).filter(|i| !i.one.state.over()) else { return };
         item.paused = on;
         let (run, begun) = (item.run, now.is_some() && now == Some(item.run));
-        if let State::Working(now) | State::Paused(now) = item.one.state {
-            item.far(now);
+        if let State::Working(now) | State::Paused(now) = &item.one.state {
+            let now = now.clone();
+            item.go_on(now);
         }
         if begun {
             l.say(Ask::Pause { id: run, on });

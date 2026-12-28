@@ -40,7 +40,7 @@ pub use can::{Offer, known as offered, offers};
 pub use count::Now;
 pub use gate::Gate;
 pub use list::{Export, Exports, State};
-pub use names::name;
+pub use names::{name, tidy};
 pub use order::{File, Format, Order, Quality, ROOM, SIDES, Subtitles};
 pub use run::{Done, Ended, Step, Tell, make, threads};
 pub use serve::serve;

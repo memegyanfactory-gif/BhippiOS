@@ -84,13 +84,21 @@ fn part(to: &Path) -> PathBuf {
 /// itself.
 pub fn clean(to: &Path) {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
-    let of = |other: &str| -> Option<u32> {
-        let numbers = other.strip_prefix(&*name)?.strip_prefix('.')?.strip_suffix(PART)?;
+    remove(to.parent().unwrap_or(to), |of| of == name);
+}
+
+/// The same for every file in this folder, which is for exports only.
+pub fn tidy(folder: &Path) {
+    remove(folder, |_| true);
+}
+
+fn remove(folder: &Path, which: impl Fn(&str) -> bool) {
+    let of = |part: &str| -> Option<u32> {
+        let (name, numbers) = part.strip_suffix(PART)?.rsplit_once('.')?;
         let (process, n) = numbers.split_once('-')?;
-        n.parse::<u32>().ok().and(process.parse().ok())
+        (which(name) && n.parse::<u32>().is_ok()).then(|| process.parse().ok())?
     };
-    let all = to.parent().and_then(|p| fs::read_dir(p).ok());
-    for e in all.into_iter().flatten().flatten() {
+    for e in fs::read_dir(folder).into_iter().flatten().flatten() {
         if of(&e.file_name().to_string_lossy()).is_some_and(|p| !lives(p)) {
             let folder = e.file_type().is_ok_and(|t| t.is_dir());
             let _ = if folder { fs::remove_dir_all(e.path()) } else { fs::remove_file(e.path()) };
@@ -364,6 +372,10 @@ mod tests {
         let left = names(&all);
         assert_eq!(left.len(), 4, "{left:?}");
         assert!(!left.iter().any(|n| n.starts_with(&format!("a.mp4.{dead}"))), "{left:?}");
+        tidy(&all);
+        let left = names(&all);
+        assert_eq!(left.len(), 3, "{left:?}");
+        assert!(!left.iter().any(|n| n.contains(&format!(".{dead}-"))), "{left:?}");
         fs::remove_dir_all(all).unwrap();
     }
 
