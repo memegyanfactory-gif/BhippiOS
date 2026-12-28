@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -24,6 +24,7 @@ use crate::file::{self, LookInto};
 use crate::history::{History, Moved, Step, StepId, Who, hash};
 use crate::json::{self, Json, Node, Wrong, quote};
 use crate::merge::Shift;
+use crate::names;
 use crate::patch::Patch;
 use crate::time::Rate;
 
@@ -154,6 +155,29 @@ pub fn stem(video: &Path) -> String {
     }
 }
 
+/// Who did the last step of this video, and when: read from the end of its
+/// history, however long that is. None: there is no history.
+pub fn last_by(video: &Path) -> Option<(Who, i64)> {
+    const NEAR: u64 = 64 << 10;
+    let mut file = fs::File::open(history_path(video)).ok()?;
+    let long = file.metadata().ok()?.len();
+    // A step that has the whole video in it can be very long.
+    [NEAR, NEAR << 6, u64::MAX].into_iter().find_map(|room| {
+        file.seek(io::SeekFrom::Start(long.saturating_sub(room))).ok()?;
+        let mut end = Vec::new();
+        (&mut file).take(room).read_to_end(&mut end).ok()?;
+        String::from_utf8_lossy(&end).lines().rev().find_map(by_whom)
+    })
+}
+
+/// Who and when, from the beginning of the line of a step.
+fn by_whom(line: &str) -> Option<(Who, i64)> {
+    let (head, _) = line.strip_prefix("{\"step\":")?.split_once(",\"label\":")?;
+    let n = json::read(&format!("{{\"step\":{head}}}")).ok()?;
+    let who = Who::new(n.get("by")?.text()?, n.get("name")?.text()?);
+    Some((who, whole_number(n.get("time")?)?))
+}
+
 /// A free name such as `trailer.broken.json`, `trailer.broken-2.json`. The
 /// ninth is used again.
 fn beside(video: &Path, what: &str, end: &str) -> PathBuf {
@@ -185,7 +209,7 @@ fn read_file(path: &Path) -> io::Result<Option<(String, Stamp)>> {
 }
 
 /// Writes a whole file so that there is never half of one.
-fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_whole(path: &Path, text: &str) -> io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
     let temp = path.with_file_name(name);
@@ -408,7 +432,7 @@ impl Job {
             error: None,
         };
         if let Err(e) = self.write(&mut out) {
-            out.error = Some(e.to_string());
+            out.error = Some(names::plain(&e));
         }
         out
     }
@@ -573,7 +597,7 @@ impl Store {
         time: i64,
     ) -> Result<(Self, Look), Trouble> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let disk = |e: io::Error| Trouble(format!("{name} cannot be read. {e}"));
+        let disk = |e: io::Error| Trouble(format!("{name} cannot be read. {}.", names::plain(&e)));
         let there = read_file(path).map_err(disk)?;
         let old = match fs::read(history_path(path)) {
             Ok(b) => Some(b),
@@ -699,6 +723,11 @@ impl Store {
         self.holds.as_ref().is_some_and(|h| {
             h.step == head && h.video.as_ref().zip(video).is_some_and(|(a, b)| Arc::ptr_eq(a, b))
         })
+    }
+
+    /// From now on it lies at `path`: somebody has moved its files there.
+    pub fn moved_to(&mut self, path: &Path) {
+        self.path = path.to_path_buf();
     }
 
     /// Is everything on the disk?
@@ -1050,6 +1079,25 @@ mod tests {
 
     fn open(dir: &Folder) -> (Store, Look) {
         Store::open(&dir.film(), 9).unwrap()
+    }
+
+    #[test]
+    fn the_end_of_the_file_says_who_was_last() {
+        let dir = Folder::new();
+        assert_eq!(last_by(&dir.film()), None);
+        let mut s = new(&dir);
+        assert_eq!(last_by(&dir.film()).unwrap().1, 5);
+        let venus = Who::new("chat-1/venus", "Venus \",\"label\":");
+        run(&mut s, &venus, "marker_add at=0 name=\"Here, \\\"label\\\": x\"");
+        s.save(9).unwrap();
+        assert_eq!(last_by(&dir.film()).unwrap(), (venus.clone(), 3_600_005));
+        // Going back is no step, and a step as long as a book is one.
+        run(&mut s, &Who::you(), &format!("marker_add at=1 name=\"{}\"", "long ".repeat(90_000)));
+        s.save(9).unwrap();
+        assert_eq!(last_by(&dir.film()).unwrap().0, Who::you());
+        s.history_mut().go(1).unwrap();
+        s.save(9).unwrap();
+        assert_eq!(last_by(&dir.film()).unwrap().0, Who::you());
     }
 
     /// Everything that is kept of the steps.

@@ -38,6 +38,7 @@ pub mod history;
 pub mod json;
 pub mod marks;
 pub mod merge;
+pub mod names;
 pub mod outline;
 pub mod patch;
 pub mod seen;
