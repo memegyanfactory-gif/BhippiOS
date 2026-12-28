@@ -15,7 +15,7 @@ use bhippi_editor::tasks::Task;
 use bhippi_editor::{EditorPanel, PanelEvent};
 use bhippi_git::Change;
 use bhippi_terminal::TabId;
-use bhippi_ui::chat_view::file_icon;
+use bhippi_ui::chat_view::{file_icon, path_icon};
 use bhippi_ui::file_cards::FileKind;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{
@@ -318,6 +318,11 @@ impl Workspace {
         let picture = bhippi_formats::picture::is_picture_file(Path::new(path));
         let graph = bhippi_graph::file::is_graph_file(Path::new(path));
         let drawing = bhippi_draw::is_draw_file(Path::new(path));
+        // A video that is made here has a timeline: the Video panel.
+        if bhippi_video::is_video_file(&dir.join(path)) {
+            self.go_to_video(super::video_pane::Go::Open(dir.join(path)), cx);
+            return;
+        }
         if super::films::is_film_file(&dir.join(path)) {
             for folder in ancestors(path) {
                 self.browser.open_dirs.insert(folder);
@@ -902,6 +907,16 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                         .on_click(move |_, _, _| crate::diagnostics::reveal(&reveal)),
                 )
             })
+            .when(film && kind == FileKind::Video, |d| {
+                let film = model.abs.clone();
+                d.child(
+                    bhippi_ui::kit::icon_button_sm("files-film-cut", Icon::Scissors, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Edit on a timeline"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.go_to_video(super::video_pane::Go::Of(film.clone()), cx);
+                        })),
+                )
+            })
             .when(film, |d| {
                 let wide = self.browser.wide;
                 let tip = if wide { "Show the files" } else { "Hide the files" };
@@ -1179,7 +1194,7 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 div().flex_none().w(px(12.)).into_any_element()
             })
             .child(
-                icon(if row.is_dir { Icon::Folder } else { file_icon(FileKind::of(&row.name)) })
+                icon(if row.is_dir { Icon::Folder } else { path_icon(&row.name) })
                     .flex_none()
                     .size(px(14.))
                     .text_color(if change.is_some() { colour } else { theme.text_muted }),

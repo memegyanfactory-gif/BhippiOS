@@ -140,6 +140,22 @@ impl<'a> Tree<'a> {
         current
     }
 
+    /// The chat of the same project that sent this one out, all the way up:
+    /// itself unless it is a sub-chat. The Orchestrator does not count.
+    pub fn leads(&self, chat_id: &str) -> String {
+        let mut seen = HashSet::new();
+        let mut current = chat_id.to_string();
+        while let Some(link) = self.by_id.get(current.as_str()).filter(|l| l.origin.is_subchat()) {
+            let parent = link.parent_chat_id.as_deref().and_then(|id| self.by_id.get(id));
+            let Some(parent) = parent.filter(|p| p.project_id == link.project_id) else { break };
+            if !seen.insert(current.clone()) {
+                break;
+            }
+            current = parent.id.clone();
+        }
+        current
+    }
+
     /// Every chat below `chat_id` (archived too), parents before children.
     pub fn descendants(&self, chat_id: &str) -> Vec<String> {
         let mut out = Vec::new();
@@ -449,6 +465,9 @@ mod tests {
         assert_eq!(tree.root("a1x"), "a");
         assert_eq!(tree.root("h"), "h");
         assert_eq!(tree.root("o1"), "lead");
+        // Who leads the work in a project: the Orchestrator's chat, not it.
+        assert_eq!((tree.leads("a1x"), tree.leads("a")), ("a".into(), "a".into()));
+        assert_eq!((tree.leads("o1"), tree.leads("h")), ("orch-child".into(), "h".into()));
         assert_eq!(tree.descendants("a"), ["a1", "a1x", "a2"]);
         assert_eq!(tree.descendants("lead"), ["orch-child", "o1"]);
         assert!(tree.is_below("a", "a1x"));
@@ -466,7 +485,7 @@ mod tests {
         ];
         let tree = Tree::new(&links);
         assert!(tree.depth("x") <= 2);
-        let _ = tree.root("x");
+        let _ = (tree.root("x"), tree.leads("x"));
         assert!(tree.descendants("x").len() <= 1);
         let _ = tree.is_below("z", "x");
     }

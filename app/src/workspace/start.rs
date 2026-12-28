@@ -518,6 +518,7 @@ fn tab_key(tab: PaneTab) -> &'static str {
         PaneTab::Usage => "usage",
         PaneTab::Mobile => "mobile",
         PaneTab::Game => "game",
+        PaneTab::Video => "video",
     }
 }
 

@@ -27,6 +27,7 @@ mod splash;
 mod standalone;
 mod terminal_launch;
 mod tray;
+mod videos;
 mod workspace;
 
 use std::path::PathBuf;
@@ -306,6 +307,9 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     }
     let launch = parse_launch()?;
+    // Whoever sits at this PC hears nothing of a trial.
+    // SAFETY: nothing else runs yet; no other thread reads the environment.
+    unsafe { bhippi_protocol::hush(launch.smoke) };
     // Without the demo agent a test run would talk to the user's real one and
     // spend their usage: only when asked for by name.
     let named = std::env::var_os("BHIPPI_SMOKE_AGENT").is_some()
@@ -444,6 +448,8 @@ fn main() -> Result<()> {
             window_min_size: Some(size(px(min_w), px(min_h))),
             app_id: Some("BhippiOS".into()),
             show: splash.is_none() && !launch.background,
+            // A demo run leaves the keyboard where the user has it.
+            focus: !bhippi_protocol::hands_tied(),
             ..Default::default()
         };
         let start = MainStart {
@@ -533,6 +539,7 @@ fn open_main(start: MainStart, cx: &mut App) {
             projects_root,
             Some(computer.clone()),
             approvals.clone(),
+            bhippi_video_ui::agents::videos(cx),
         );
         splash::boot::done(StepId::Server, if mcp.is_some() { "" } else { "not available" });
         splash::boot::begin(StepId::Projects);
@@ -620,7 +627,11 @@ fn open_main(start: MainStart, cx: &mut App) {
         }
     })
     .detach();
-    cx.activate(true);
+    if bhippi_protocol::hands_tied() {
+        bhippi_hands::behind(window.into(), cx);
+    } else {
+        cx.activate(true);
+    }
 
     if launch.perf {
         perf::enable();

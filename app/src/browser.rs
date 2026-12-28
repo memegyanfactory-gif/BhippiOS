@@ -61,6 +61,7 @@ pub fn window_hwnd(window: &Window) -> isize {
 
 /// Starts the browser thread (logins kept in `<data>/browser-profile`) and
 /// the MCP server, and gives every new agent session the server.
+#[allow(clippy::too_many_arguments)]
 pub fn start(
     data_dir: &Path,
     hwnd: isize,
@@ -69,6 +70,7 @@ pub fn start(
     projects_root: Arc<dyn Fn() -> PathBuf + Send + Sync>,
     computer: Option<bhippi_computer::Controller>,
     approvals: Arc<bhippi_mcp::Approvals>,
+    videos: Arc<dyn bhippi_video_ui::agents::Videos>,
 ) -> (Option<WebServices>, Option<Arc<McpServer>>) {
     let host = match BrowserHost::start(data_dir.join("browser-profile"), hwnd) {
         Ok(host) => {
@@ -90,7 +92,8 @@ pub fn start(
     if let Some(host) = &host {
         crate::mobile::set_browser(host.clone());
     }
-    let mcp = start_mcp(data_dir, host.clone(), store, core, projects_root, computer, approvals);
+    let mcp =
+        start_mcp(data_dir, host.clone(), store, core, projects_root, computer, approvals, videos);
     let web = host.map(|host| {
         if let Some(server) = &mcp {
             host.block_internal(server.host_port());
@@ -108,6 +111,7 @@ pub fn orchestrator_dir(data_dir: &Path) -> PathBuf {
 /// Starts Bhippi's MCP server (chat and handoff tools always, browser tools
 /// when the browser started and the user allows them) and gives every new
 /// agent session its own path on it.
+#[allow(clippy::too_many_arguments)]
 fn start_mcp(
     data_dir: &Path,
     host: Option<BrowserHost>,
@@ -116,13 +120,15 @@ fn start_mcp(
     projects_root: Arc<dyn Fn() -> PathBuf + Send + Sync>,
     computer: Option<bhippi_computer::Controller>,
     approvals: Arc<bhippi_mcp::Approvals>,
+    videos: Arc<dyn bhippi_video_ui::agents::Videos>,
 ) -> Option<Arc<McpServer>> {
     let names_store = store.clone();
     let names = Arc::new(move |chat_id: &str| {
         let store = names_store.lock().unwrap_or_else(PoisonError::into_inner);
         store.chat(chat_id).ok().flatten().map(|c| c.planet_name)
     });
-    let ops = Arc::new(CoreChatOps::new(core.hub(), orchestrator_dir(data_dir), projects_root));
+    let roots = projects_root.clone();
+    let ops = Arc::new(CoreChatOps::new(core.hub(), orchestrator_dir(data_dir), roots));
     let browser_store = store.clone();
     let lead = ops.clone();
     let review_ops = ops.clone();
@@ -157,6 +163,7 @@ fn start_mcp(
         .with_vision(Arc::new(move |chat: &str| sees_hub.chat_has_vision(chat)))
     };
     let media = bhippi_mcp::MediaTools::for_chats(core.hub(), ops.clone());
+    let videos = crate::videos::tools(core.hub(), ops.clone(), projects_root, videos);
     let tools = Arc::new(AllTools {
         chats: ChatTools::new(ops).with_approvals(approvals.clone()),
         browser: host.map(|host| {
@@ -181,9 +188,9 @@ fn start_mcp(
         }),
         apps: Some(apps.clone()),
         mobile: Some(mobile),
-        // The picture and film tools, then the game engine's (G2.18), both on
-        // the folder of the chat calling.
-        extra: vec![Arc::new(media), {
+        // The picture and film tools, the timeline's, then the game engine's
+        // (G2.18), all on the folder of the chat calling.
+        extra: vec![Arc::new(media), Arc::new(videos), {
             let game_store = store.clone();
             Arc::new(
                 bhippi_game::agent::GameTools::new(

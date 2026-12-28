@@ -425,7 +425,8 @@ impl Workspace {
         };
 
         let team = self.render_chat_team(chat_id, true, theme, cx);
-        if running.is_empty() && finished.is_empty() {
+        let exports = self.export_rows(chat_id, theme, cx);
+        if running.is_empty() && finished.is_empty() && exports.is_empty() {
             if let Some(team) = team {
                 return div()
                     .flex()
@@ -464,8 +465,8 @@ impl Workspace {
                 .into_any_element();
         }
         let mut body = div().flex().flex_col().gap_3().p_3().children(team);
-        body = body.child(section_label("Running", running.len(), theme));
-        if running.is_empty() {
+        body = body.child(section_label("Running", running.len() + exports.len(), theme));
+        if running.is_empty() && exports.is_empty() {
             body = body.child(
                 div()
                     .text_size(px(TEXT_UI))
@@ -473,6 +474,7 @@ impl Workspace {
                     .child("No running tasks."),
             );
         }
+        body = body.children(exports);
         for task in &running {
             body = body.child(if task.kind == TaskKind::Command {
                 self.render_command_task(chat_id, task, now, true, theme, cx)
@@ -1201,6 +1203,9 @@ impl Workspace {
                 _ => finished += 1,
             }
         }
+        let exports = self.export_rows(chat_id, theme, cx);
+        running += exports.len();
+        col = col.children(exports);
         if let Some(terminals) = &self.terminals {
             let tabs = terminals.read(cx);
             for id in tabs.tab_ids() {
@@ -1583,6 +1588,7 @@ fn pane_name(tab: PaneTab) -> &'static str {
         PaneTab::Terminal => "Terminal",
         PaneTab::Mobile => "Mobile",
         PaneTab::Game => "Game",
+        PaneTab::Video => "Video",
         PaneTab::Diff => "Diff",
         _ => "Bhippi",
     }
@@ -2256,7 +2262,7 @@ fn small_button(id: &'static str, glyph: Icon, theme: &Theme) -> gpui::Stateful<
     hover_box(id, theme).child(small_icon(glyph, theme))
 }
 
-fn stop_square(id: SharedString, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+pub(super) fn stop_square(id: SharedString, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     hover_box(id, theme)
         .size(px(22.))
         .child(div().size(px(8.)).rounded(px(1.5)).bg(theme.text))
@@ -2264,7 +2270,7 @@ fn stop_square(id: SharedString, theme: &Theme) -> gpui::Stateful<gpui::Div> {
 }
 
 /// `icon  title  time`, a clickable row of the overview's Background tasks.
-fn summary_row(
+pub(super) fn summary_row(
     id: impl Into<SharedString>,
     glyph: Icon,
     title: String,

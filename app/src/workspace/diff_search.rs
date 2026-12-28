@@ -164,7 +164,8 @@ impl Workspace {
             return;
         };
         let pane = self.diff_scroll.bounds();
-        let top = f32::from(item.top() - pane.top()) + FILE_HEADER_H + offset;
+        let below = geo.below(&diff.lines[hit.line].text, hit.range.start);
+        let top = f32::from(item.top() - pane.top()) + FILE_HEADER_H + offset + below;
         let height = f32::from(pane.size.height);
         let max = f32::from(self.diff_scroll.max_offset().height);
         let y = (top - height / 3.).clamp(0., max.max(0.));

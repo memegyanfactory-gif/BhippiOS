@@ -3,7 +3,9 @@
 //! model; `state` tells the tool, the selection with its place, the content
 //! browser and the model editor. With videos in the Files panel `wait wall`,
 //! `picture`, `strip`, `copy` and `trouble` wait for those, and `state` tells
-//! how the video is.
+//! how the video is. `wait others` is when agents do something with a video:
+//! the next step of the file `BHIPPI_SMOKE_OTHERS`. `wait job` is over when the
+//! chat of the screen `video-chat` has done all that `BHIPPI_SMOKE_JOB` tells.
 
 use bhippi_hands::Room;
 use gpui::{App, AsyncApp, WindowHandle};
@@ -33,6 +35,13 @@ impl Room for Shown {
         let name = match what {
             "game" => "picture",
             "studio" => "studio_ready",
+            // Others work on a video: the next of their steps.
+            "others" => {
+                let next = |shell: &mut Shell, _: &mut _, cx: &mut gpui::Context<Shell>| {
+                    shell.workspace().clone().update(cx, |w, cx| w.smoke_others(cx))
+                };
+                return self.0.update(cx, next).ok()?;
+            }
             _ => return self.ask(cx, |w, cx| w.smoke_film_there(what, cx)),
         };
         Some(self.facts(cx)[name] == true)

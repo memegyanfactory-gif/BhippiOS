@@ -62,6 +62,8 @@ mod usage_data;
 mod usage_pane;
 mod usage_turns;
 mod user_worktrees;
+mod video_demo;
+mod video_pane;
 mod worktree_ui;
 
 use std::collections::{HashMap, HashSet};
@@ -191,6 +193,9 @@ pub enum PaneTab {
     Mobile,
     /// The game of the project in front (engine plan §8).
     Game,
+    /// The videos of the project in front and the desk they are edited on
+    /// (docs/video-plan.md §14).
+    Video,
 }
 
 impl PaneTab {
@@ -207,11 +212,12 @@ impl PaneTab {
             "mission control" => Self::Mission,
             "mobile" => Self::Mobile,
             "game" => Self::Game,
+            "video" => Self::Video,
             _ => return None,
         })
     }
 
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Session,
         Self::Tasks,
         Self::Diff,
@@ -222,6 +228,7 @@ impl PaneTab {
         Self::Mission,
         Self::Mobile,
         Self::Game,
+        Self::Video,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -236,6 +243,7 @@ impl PaneTab {
             Self::Mission => "Mission Control",
             Self::Mobile => "Mobile",
             Self::Game => "Game",
+            Self::Video => "Video",
         }
     }
 
@@ -252,6 +260,7 @@ impl PaneTab {
             Self::Mission => "mission",
             Self::Mobile => "mobile",
             Self::Game => "game",
+            Self::Video => "video",
         }
     }
 
@@ -268,6 +277,7 @@ impl PaneTab {
             Self::Mission => Icon::Grid,
             Self::Mobile => Icon::Devices,
             Self::Game => Icon::Gamepad,
+            Self::Video => Icon::Film,
         }
     }
 
@@ -463,7 +473,8 @@ pub struct Workspace {
     /// The Mobile pane's view, made the first time the pane is shown.
     mobile: Option<Entity<mobile_pane::MobilePane>>,
     game: Option<Entity<game_pane::GamePane>>,
-    /// The Game pane fills the window.
+    /// The Video panel, one for each folder that was in front.
+    video: video_pane::VideoPane,
     /// The panel with the window to itself (Ctrl+Space); see `filled`.
     filled: Option<PanelKey>,
     /// Takes the keys while a tool has the window and no chat is drawn.
@@ -641,9 +652,11 @@ impl Workspace {
             agents.iter().filter(|a| a.install.is_some()).map(|a| a.id.clone()).collect();
         // Settings › Providers: program paths the user chose are tried first.
         crate::prefs::apply_agent_programs(&store, agents.iter().map(|a| a.id.as_str()));
-        let diff_on = |key| crate::prefs::get(&store, key).as_deref() == Some("on");
+        let diff_split = crate::prefs::get(&store, crate::prefs::DIFF_SPLIT_KEY);
+        let diff_wrap = crate::prefs::get(&store, crate::prefs::DIFF_WRAP_KEY);
+        // Long lines go on below unless somebody wants them whole.
         let (diff_split, diff_wrap) =
-            (diff_on(crate::prefs::DIFF_SPLIT_KEY), diff_on(crate::prefs::DIFF_WRAP_KEY));
+            (diff_split.as_deref() == Some("on"), diff_wrap.as_deref() != Some("off"));
         let detection = core.detect_agents();
         cx.spawn(async move |this, cx| {
             if let Ok(agents) = detection.recv().await {
@@ -653,6 +666,8 @@ impl Workspace {
         .detach();
 
         cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)).detach();
+        Self::watch_agents(cx);
+        Self::watch_exports(cx);
         let mut this = Self {
             store,
             core,
@@ -709,6 +724,7 @@ impl Workspace {
             web: None,
             mobile: None,
             game: None,
+            video: Default::default(),
             filled: None,
             filled_focus: cx.focus_handle(),
             drafts: HashMap::new(),
@@ -802,6 +818,7 @@ impl Workspace {
         })
         .detach();
         this.start_update_checks(cx);
+        this.start_tidying_videos(cx);
         this.watch_accounts(cx);
         // A CLI may have been installed, moved or updated while Bhippi was in
         // the background: look again when its window comes back after a while.
@@ -958,7 +975,7 @@ impl Workspace {
             self.close_pane(other, window, cx);
         }
         for tab in self.panels.tools.clone() {
-            self.close_panel(tab, cx);
+            self.shut_panel(tab, cx);
         }
         self.panels.auto_fit = true;
         for tab in tabs.split('+').filter_map(PaneTab::parse) {
@@ -981,16 +998,8 @@ impl Workspace {
                 }
             }
             // An agent is using the browser: the pane comes up so the user
-            // watches it, unless they closed the pane a moment ago.
-            crate::browser::BrowserViewEvent::AgentBrowsing => {
-                let just_closed = this
-                    .panels
-                    .browser_closed
-                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60));
-                if !just_closed && !this.is_panel_visible(PaneTab::Browser) {
-                    this.show_panel(PaneTab::Browser, window, cx);
-                }
-            }
+            // watches it.
+            crate::browser::BrowserViewEvent::AgentBrowsing => this.agent_browses(cx),
         })
         .detach();
         self.web = Some(web);
@@ -1217,6 +1226,10 @@ impl Workspace {
             view
         });
         let id = chat_id.to_string();
+        let (this, chat) = (cx.weak_entity(), id.clone());
+        view.update(cx, |view, _| {
+            view.set_videos(move |cx| this.upgrade()?.read(cx).beside(&chat, cx));
+        });
         let subscription = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             this.on_chat_view_event(&id, event, window, cx);
         });
@@ -1326,7 +1339,7 @@ impl Workspace {
         self.panels.reveal = Some(panels::PanelKey::Chat(self.panes[ix].uid));
         self.note_visit();
         self.panel_follows_focus(cx);
-        self.open_due_previews(cx);
+        self.open_wanted(cx);
         // With several chats on screen a focus change never re-lays out
         // the window (another project's saved panels load only when its
         // chat is the one on screen).
@@ -2161,6 +2174,7 @@ impl Workspace {
             return true;
         }
         let Some(target) = self.chat_target(chat_id) else { return false };
+        self.note_wish(chat_id, &text);
         // Also a normal send: the chat may look idle while its turn is only
         // starting, and what the user says then belongs in that turn.
         self.core.steer_message_with_files(target, text, files, steer.unwrap_or(false));
@@ -2383,6 +2397,9 @@ impl Workspace {
                 | ChatRequest::Orchestrator
                 | ChatRequest::VoiceSettings => {
                     cx.emit(WorkspaceEvent::ChatRequest(request.clone()));
+                }
+                ChatRequest::VideoFrame | ChatRequest::VideoDraw | ChatRequest::VideoExport => {
+                    self.video_wanted(chat_id, request, window, cx);
                 }
                 // "See all" in the composer's usage popover: that provider's tab.
                 ChatRequest::OpenUsage { agent_id } => {

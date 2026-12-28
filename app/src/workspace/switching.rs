@@ -68,6 +68,7 @@ impl Workspace {
         let key = self.filled().or_else(|| self.under_pointer(window));
         match (key, &self.game) {
             (Some(PanelKey::Tool(PaneTab::Game)), Some(pane)) => pane.read(cx).take_keys(window),
+            (Some(PanelKey::Tool(PaneTab::Video)), _) => self.video_takes_keys(cx),
             _ => {
                 window.blur();
                 self.focus_something(window, cx);

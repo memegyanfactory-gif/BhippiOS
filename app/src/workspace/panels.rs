@@ -59,9 +59,6 @@ pub(super) struct Panels {
     snap: bool,
     /// Tools in their own windows.
     pub popped: HashMap<PaneTab, AnyWindowHandle>,
-    /// When the Browser pane was last closed: an agent's browsing does not
-    /// bring it straight back.
-    pub browser_closed: Option<std::time::Instant>,
     /// The working surface's size in px, as last laid out.
     surface: Rc<Cell<(f32, f32)>>,
     /// The size it will have when the sidebar has arrived where it is going
@@ -126,7 +123,6 @@ impl Default for Panels {
             anim: Animator::new(Duration::from_millis(PANEL_ANIM_MS)),
             snap: false,
             popped: HashMap::new(),
-            browser_closed: None,
             surface: Rc::new(Cell::new((0., 0.))),
             settled: (0., 0.),
             side: Cell::new(0.),
@@ -324,6 +320,10 @@ impl Workspace {
     pub fn show_panel(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
         if !self.panels.tools.contains(&tab) {
             self.panels.tools.push(tab);
+            self.panel_chosen(tab, true);
+            if tab == PaneTab::Video {
+                self.bring_video(cx);
+            }
         }
         self.panels.focus = Some(PanelKey::Tool(tab));
         // Another panel has the window to itself: it makes room.
@@ -349,13 +349,16 @@ impl Workspace {
         }
     }
 
+    /// The user closes it.
     pub fn close_panel(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
-        if tab == PaneTab::Browser && self.panels.tools.contains(&tab) {
-            self.panels.browser_closed = Some(std::time::Instant::now());
+        if self.panels.tools.contains(&tab) {
+            self.panel_chosen(tab, false);
         }
-        if let Some(pane) = self.game.as_ref().filter(|_| tab == PaneTab::Game) {
-            pane.update(cx, |pane, _| pane.closed());
-        }
+        self.shut_panel(tab, cx);
+    }
+
+    pub(super) fn shut_panel(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
+        self.leave_panel(tab, cx);
         self.panels.tools.retain(|t| *t != tab);
         if let Some(handle) = self.panels.popped.remove(&tab) {
             handle.update(cx, |_, window, _| window.remove_window()).ok();
@@ -365,6 +368,16 @@ impl Workspace {
         }
         self.refresh_pane_headers(cx);
         cx.notify();
+    }
+
+    /// What runs in a panel rests when it goes.
+    pub(super) fn leave_panel(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
+        if let Some(pane) = self.game.as_ref().filter(|_| tab == PaneTab::Game) {
+            pane.update(cx, |pane, _| pane.closed());
+        }
+        if tab == PaneTab::Video {
+            self.videos_closed(cx);
+        }
     }
 
     /// Whatever a tool needs before it is drawn (terminals, the file tree,
@@ -381,7 +394,12 @@ impl Workspace {
         }
         if !matches!(
             tab,
-            PaneTab::Browser | PaneTab::Mission | PaneTab::Usage | PaneTab::Mobile | PaneTab::Game
+            PaneTab::Browser
+                | PaneTab::Mission
+                | PaneTab::Usage
+                | PaneTab::Mobile
+                | PaneTab::Game
+                | PaneTab::Video
         ) {
             self.refresh_changes(cx);
         }
@@ -693,8 +711,10 @@ impl Workspace {
         let closing: Vec<PaneTab> =
             self.panels.tools.iter().copied().filter(|t| !tools.contains(t)).collect();
         for tab in closing {
-            self.close_panel(tab, cx);
+            self.shut_panel(tab, cx);
         }
+        // From here on they are the user's own.
+        self.previews.forget_own();
         self.panels.tools = tools.clone();
         for tab in tools {
             self.prepare_tool(tab, window, cx);
@@ -1123,8 +1143,8 @@ impl Workspace {
             };
             let half = px(TILE_GAP / 2.);
             let edge = |on: bool| if on { half } else { px(0.) };
-            let fill = if is_tool {
-                theme.panel
+            let fill = if let PanelKey::Tool(tab) = &key {
+                tool_ground(*tab, theme)
             } else if focused {
                 theme.bg
             } else {
@@ -1168,7 +1188,10 @@ impl Workspace {
         }
         place
             .overflow_hidden()
-            .bg(if is_tool { theme.panel } else { theme.bg })
+            .bg(match &key {
+                PanelKey::Tool(tab) => tool_ground(*tab, theme),
+                PanelKey::Chat(_) => theme.bg,
+            })
             .when(t.x > EPS, |d| d.border_l_1())
             .when(t.y > EPS, |d| d.border_t_1())
             .border_color(theme.border)
@@ -1258,58 +1281,29 @@ impl Workspace {
         if changed || before != self.surface_work.len() {
             self.sync_agent_work(cx);
         }
+        // What it works on now is shown while it does.
+        let tab = self.surface_work.last().filter(|_| changed).map(|(_, _, tab, ..)| *tab);
+        match tab {
+            Some(PaneTab::Game | PaneTab::Mobile | PaneTab::Video | PaneTab::Browser) => {
+                self.show_work(chat, tab.unwrap_or(PaneTab::Video), cx);
+            }
+            _ => self.look_for_new(chat, event, cx),
+        }
     }
 
     /// Applies one event to `surface_work`; true when an entry was added.
     fn record_surface_work(&mut self, chat: &str, event: &bhippi_protocol::AgentEvent) -> bool {
         use bhippi_core::presence::{State, protocol_state};
-        use bhippi_protocol::{AgentEvent, ToolKind};
+        use bhippi_protocol::AgentEvent;
         match event {
             AgentEvent::ToolEnd { tool_call_id, .. } => {
                 self.surface_work.retain(|(id, call, ..)| id != chat || call != tool_call_id);
                 false
             }
             AgentEvent::ToolStart { tool_call_id, kind, title, input } => {
-                let name = title
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default()
-                    .rsplit([':', '/'])
-                    .next()
-                    .unwrap_or_default()
-                    .trim_start_matches("mcp__bhippi__");
-                let (tab, label) = match name {
-                    "mobile_tap" => (PaneTab::Mobile, "Tapping"),
-                    "mobile_swipe" => (PaneTab::Mobile, "Swiping"),
-                    "mobile_type" => (PaneTab::Mobile, "Typing text"),
-                    "mobile_ui" | "mobile_screenshot" => (PaneTab::Mobile, "Reading screen"),
-                    "mobile_logs" => (PaneTab::Mobile, "Reading logs"),
-                    "game_play" => (PaneTab::Game, "Playing"),
-                    "game_export" => (PaneTab::Game, "Exporting"),
-                    "game_status" | "game_plan_read" => (PaneTab::Game, "Reading plan"),
-                    "game_plan_write" | "game_plan_set" => (PaneTab::Game, "Updating plan"),
-                    "browser_navigate" => (PaneTab::Browser, "Opening a page"),
-                    "browser_click" => (PaneTab::Browser, "Clicking"),
-                    "browser_type" => (PaneTab::Browser, "Typing text"),
-                    "browser_read_text" | "browser_snapshot" => (PaneTab::Browser, "Reading page"),
-                    "browser_screenshot" => (PaneTab::Browser, "Capturing page"),
-                    "browser_console" => (PaneTab::Browser, "Reading console"),
-                    "browser_network" => (PaneTab::Browser, "Reading network"),
-                    n if n.starts_with("browser_") => (PaneTab::Browser, "Browser tool"),
-                    n if n.starts_with("mobile_") => (PaneTab::Mobile, "Mobile tool"),
-                    n if n.starts_with("game_") => (PaneTab::Game, "Game tool"),
-                    n if n.starts_with("scene_") => (PaneTab::Game, "Editing the scene"),
-                    _ => match kind {
-                        ToolKind::Edit => (PaneTab::Files, "Editing"),
-                        ToolKind::Read => (PaneTab::Files, "Reading"),
-                        ToolKind::Search => (PaneTab::Files, "Searching"),
-                        ToolKind::Bash => (PaneTab::Terminal, "Shell task"),
-                        _ => return false,
-                    },
+                let Some((tab, label)) = works_in(*kind, title, input.as_deref()) else {
+                    return false;
                 };
-                if matches!(tab, PaneTab::Game | PaneTab::Mobile) {
-                    self.note_pane_tool(chat, tab);
-                }
                 let file = (tab == PaneTab::Files)
                     .then(|| input.as_deref().and_then(bhippi_core::presence::file_anchor))
                     .flatten()
@@ -1447,7 +1441,15 @@ impl Workspace {
         self.panels.meta.insert(PanelKey::Tool(tab), (glyph, title.clone()));
         let actions = self.tool_actions(tab, theme, cx);
         let key = tab.key();
-        let header = header_strip(glyph, title, theme)
+        // An open video has more to say than the panel's name.
+        let strip = match self.tool_head(tab, theme, cx) {
+            // (What it begins with has some air of its own.)
+            Some(head) => header_row()
+                .pl(px(PANEL_HEADER_PAD - SPACE_SM))
+                .child(div().flex_1().min_w_0().h_full().child(head)),
+            None => header_strip(glyph, title, theme),
+        };
+        let header = strip
             .when(!focused, |h| h.text_color(theme.text_muted))
             .children(self.surface_badge(tab))
             .children(actions)
@@ -1528,7 +1530,49 @@ impl Workspace {
             PaneTab::Usage => self.render_usage(theme, window, cx),
             PaneTab::Mobile => self.mobile_view(cx).into_any_element(),
             PaneTab::Game => self.game_view(cx),
+            PaneTab::Video => self.video_view(theme, cx),
         }
+    }
+
+    /// What a tool shows in its header in place of its icon and name.
+    pub(super) fn tool_head(
+        &mut self,
+        tab: PaneTab,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        (tab == PaneTab::Video).then(|| self.video_head(theme, cx)).flatten()
+    }
+
+    /// Whether `tab` is in this window, and how round its corners are there:
+    /// at the top left, the top right, the bottom right and the bottom left.
+    pub(super) fn tool_corners(&self, tab: PaneTab) -> [f32; 4] {
+        let round = super::surface_inner_radius();
+        if self.panels.popped.contains_key(&tab) {
+            return [round, 0., 0., 0.];
+        }
+        if self.tiles_shown() {
+            return [TILE_RADIUS - 1.; 4];
+        }
+        let rect = self.panel_rect(&PanelKey::Tool(tab));
+        let on = rect.map_or([false; 4], |r| self.surface_corners(r));
+        on.map(|on| if on { round } else { 0. })
+    }
+
+    /// `new` in the place of `old`, just as large: what was open there goes
+    /// on in another panel.
+    pub(super) fn swap_tool(&mut self, old: PaneTab, new: PaneTab, cx: &mut Context<Self>) {
+        let Some(at) = self.panels.tools.iter().position(|t| *t == old) else { return };
+        self.panels.tools[at] = new;
+        let [from, to] = [old, new].map(|t| super::dock::dock_uid(&PanelKey::Tool(t)));
+        self.dock.tree = self.dock.tree.take().map(|tree| tree.replace(from, to));
+        self.panels.sizes_for = self.panel_keys();
+        if self.filled == Some(PanelKey::Tool(old)) {
+            self.filled = Some(PanelKey::Tool(new));
+        }
+        self.panels.focus = Some(PanelKey::Tool(new));
+        self.refresh_pane_headers(cx);
+        cx.notify();
     }
 
     pub(super) fn render_error(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1597,6 +1641,50 @@ pub(super) const TILE_GAP: f32 = 10.;
 /// A tile's corner radius.
 pub(super) const TILE_RADIUS: f32 = bhippi_ui::theme::RADIUS_SURFACE;
 
+/// The panel in which this can be seen, and what the header says there.
+fn works_in(
+    kind: bhippi_protocol::ToolKind,
+    title: &str,
+    input: Option<&str>,
+) -> Option<(PaneTab, &'static str)> {
+    use bhippi_protocol::ToolKind;
+    match kind {
+        ToolKind::Edit => return Some((PaneTab::Files, "Editing")),
+        ToolKind::Read => return Some((PaneTab::Files, "Reading")),
+        ToolKind::Search => return Some((PaneTab::Files, "Searching")),
+        ToolKind::Bash => return Some((PaneTab::Terminal, "Shell task")),
+        ToolKind::Web => return None,
+        ToolKind::Mcp | ToolKind::Other => {}
+    }
+    let (name, _) = bhippi_ui::steps::server_tool(title, input)?;
+    Some(match name.as_str() {
+        "mobile_tap" => (PaneTab::Mobile, "Tapping"),
+        "mobile_swipe" => (PaneTab::Mobile, "Swiping"),
+        "mobile_type" => (PaneTab::Mobile, "Typing text"),
+        "mobile_ui" | "mobile_screenshot" => (PaneTab::Mobile, "Reading screen"),
+        "mobile_logs" => (PaneTab::Mobile, "Reading logs"),
+        "game_play" => (PaneTab::Game, "Playing"),
+        "game_export" => (PaneTab::Game, "Exporting"),
+        "game_status" | "game_plan_read" => (PaneTab::Game, "Reading plan"),
+        "game_plan_write" | "game_plan_set" => (PaneTab::Game, "Updating plan"),
+        "browser_navigate" => (PaneTab::Browser, "Opening a page"),
+        "browser_click" => (PaneTab::Browser, "Clicking"),
+        "browser_type" => (PaneTab::Browser, "Typing text"),
+        "browser_read_text" | "browser_snapshot" => (PaneTab::Browser, "Reading page"),
+        "browser_screenshot" => (PaneTab::Browser, "Capturing page"),
+        "browser_console" => (PaneTab::Browser, "Reading console"),
+        "browser_network" => (PaneTab::Browser, "Reading network"),
+        n if n.starts_with("browser_") => (PaneTab::Browser, "Browser tool"),
+        n if n.starts_with("mobile_") => (PaneTab::Mobile, "Mobile tool"),
+        n if n.starts_with("game_") => (PaneTab::Game, "Game tool"),
+        n if n.starts_with("scene_") => (PaneTab::Game, "Editing the scene"),
+        // Pictures out of any film: that is no work on a timeline.
+        "video_frames" => return None,
+        n if n.starts_with("video_") => (PaneTab::Video, super::video_pane::work(n)),
+        _ => return None,
+    })
+}
+
 /// The least room a panel keeps while dividers are dragged: a chat or most
 /// tools the theme's minimum, the browser and the phone more so their
 /// pages stay usable (UI fixes U15.3).
@@ -1605,21 +1693,21 @@ pub(super) fn panel_min(key: &PanelKey) -> (f32, f32) {
         PanelKey::Tool(PaneTab::Browser) => (360., 220.),
         PanelKey::Tool(PaneTab::Mobile) => (300., 360.),
         PanelKey::Tool(PaneTab::Usage) => (320., PANEL_MIN_H),
+        PanelKey::Tool(PaneTab::Video) => (380., 300.),
         _ => (PANEL_MIN_W, PANEL_MIN_H),
     }
+}
+
+/// A tool's ground: what is shot and cut stands on the same as the chats.
+pub(super) fn tool_ground(tab: PaneTab, theme: &Theme) -> gpui::Rgba {
+    if tab == PaneTab::Video { theme.bg } else { theme.panel }
 }
 
 /// A panel header's left part: icon and title, 16 px in; callers add
 /// their buttons at the right.
 pub(super) fn header_strip(glyph: Icon, title: SharedString, theme: &Theme) -> gpui::Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(SPACE_SM))
-        .h(px(PANE_HEADER_H))
+    header_row()
         .pl(px(PANEL_HEADER_PAD))
-        .pr(px(SPACE_SM))
         .text_size(px(TEXT_UI))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text)
@@ -1638,6 +1726,11 @@ pub(super) fn header_strip(glyph: Icon, title: SharedString, theme: &Theme) -> g
                 .child(title)
         })
         .child(div().flex_1().min_w(px(SPACE_XS)))
+}
+
+/// The row of a panel's header, still empty.
+fn header_row() -> gpui::Div {
+    div().flex().flex_none().items_center().gap(px(SPACE_SM)).h(px(PANE_HEADER_H)).pr(px(SPACE_SM))
 }
 
 /// The invisible grip over a divider: drag to resize, double-click to
@@ -1696,6 +1789,26 @@ pub(super) fn pane_scroll(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_is_seen_in_its_panel_whoever_uses_it() {
+        use bhippi_protocol::ToolKind;
+        let tab = |title: &str, input| works_in(ToolKind::Mcp, title, input).map(|(tab, _)| tab);
+        // Claude and Codex, the raw name, and the two forms of others.
+        for title in ["bhippi: mobile_tap", "mcp__bhippi__mobile_tap", "bhippi/mobile_tap (MCP)"] {
+            assert_eq!(tab(title, None), Some(PaneTab::Mobile), "{title}");
+        }
+        let through = r#"{"name":"game_play","arguments":{}}"#;
+        assert_eq!(tab("bhippi: more_tools", Some(through)), Some(PaneTab::Game));
+        assert_eq!(tab("bhippi: video_run", None), Some(PaneTab::Video));
+        // Not everything belongs to a panel.
+        for title in ["bhippi: video_frames", "bhippi: more_tools", "github: create_issue", "Plan"]
+        {
+            assert_eq!(tab(title, None), None, "{title}");
+        }
+        let shell = works_in(ToolKind::Bash, "python game_play.py", None);
+        assert_eq!(shell, Some((PaneTab::Terminal, "Shell task")));
+    }
 
     #[test]
     fn every_panel_kind_keeps_a_usable_minimum() {
