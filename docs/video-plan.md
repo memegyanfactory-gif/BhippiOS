@@ -1585,6 +1585,24 @@ encoder (FFmpeg has one). The budget for the chip, 6 times as fast as it plays, 
 
 ---
 
+**The 4K stress test, final code** (2026-12-29, release build, PC quiet, card at most 200 W; `D:/BhippiBuild/film/heavy`: eight
+films of 3840×2160, 213 clips on 75 layers, 60 s):
+
+| Export, from nothing | Before the card drew | Now |
+|---|---|---|
+| 1920×1080 | 1,052.95 s | 90.30 s |
+| 3840×2160 | 1,129.87 s | 96.24 s |
+
+A limit on what open films may take (made for the player) had made the export slow again, 1,239.96 s: films that were still
+needed were closed and opened again. An export may now take a part of the PC's memory for them (`HEAVY_PART` in `stock.rs`).
+
+Playing, pictures shown of 174 in six seconds: 960×540: 164 to 172 everywhere. 1920×1080: 171 or 172 in five of six parts,
+**153 where eight full-size layers lie on each other, and shown less sharp there (35 %)**. 2560×1440: 172 in four parts, 92 in
+that one and 149 at 50 to 56 s. **Open:** the passage with eight large layers does not play smoothly from Full HD up.
+
+The tests of `bhippi-film` with all 32 threads side by side overload the PC (a speed test and two others failed now and then);
+with `-- --test-threads=10` all 291 pass in the same time.
+
 ## 21. Parts and licences
 
 | Part | Choice | Licence and note |
