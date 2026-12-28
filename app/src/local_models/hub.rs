@@ -82,6 +82,8 @@ pub struct Detail {
     pub versions: Vec<Version>,
     /// The part that reads pictures.
     pub eyes: Option<Part>,
+    /// The part that guesses the next words, when it is a file of its own.
+    pub guesser: Option<Part>,
     pub licence: String,
 }
 
@@ -110,6 +112,10 @@ pub const PICKS: &[(&str, &str)] = &[
     ("unsloth/Qwen3.5-9B-GGUF", "Fits most graphics cards whole"),
     ("unsloth/gpt-oss-20b-GGUF", "OpenAI's open model, light on memory"),
     ("unsloth/Qwen4-35B-A3B-GGUF", "Does a lot, and runs well partly from the PC's memory"),
+    (
+        "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+        "Mistral 5 Nano: very capable, wants 64 GB of memory",
+    ),
     ("unsloth/Inkling-2-Mini-GGUF", "Reads pictures, very long context"),
     ("unsloth/Muse-Glimmer-1.5-30B-GGUF", "Meta's open model, reads pictures"),
     ("unsloth/Qwen3.8-27B-GGUF", "Strong, wants a big graphics card"),
@@ -285,6 +291,8 @@ fn read_detail(model: &Value) -> Option<Detail> {
     let eyes = parts.iter().filter(is_eyes).find(half);
     let eyes = eyes.or_else(|| parts.iter().filter(is_eyes).min_by_key(|p| p.size)).cloned();
     found.sees = eyes.is_some();
+    let is_guesser = |p: &&Part| p.name().to_lowercase().starts_with("mtp-") && p.size > 0;
+    let guesser = parts.iter().filter(is_guesser).min_by_key(|p| p.size).cloned();
     let mut versions: Vec<Version> = Vec::new();
     for part in parts {
         let name = part.name().to_lowercase();
@@ -304,7 +312,7 @@ fn read_detail(model: &Value) -> Option<Detail> {
         return None;
     }
     let licence = model["cardData"]["license"].as_str().unwrap_or_default().to_string();
-    Some(Detail { found, versions, eyes, licence })
+    Some(Detail { found, versions, eyes, guesser, licence })
 }
 
 /// A file's name without "-00001-of-00003" and ".gguf".
@@ -655,10 +663,22 @@ fn engine_file() -> Option<&'static str> {
     })
 }
 
-/// Gets llama.cpp's newest official build, checked against the checksum
-/// GitHub gives. False when that one was here already.
-pub fn get_engine(stop: &AtomicBool) -> Result<bool, String> {
-    let ending = engine_file().ok_or("There is no ready-made engine for this computer.")?;
+/// The file of a release for this computer.
+fn asset_for<'a>(release: &'a Value, ending: &str) -> Option<&'a Value> {
+    release["assets"].as_array().into_iter().flatten().find(|a| {
+        a["name"].as_str().is_some_and(|n| n.starts_with("llama-") && n.ends_with(ending))
+    })
+}
+
+/// The last release that has a file for this computer (one that is still
+/// being built has none yet).
+fn last_build(ending: &str) -> Result<Value, String> {
+    let list = json(&format!("{ENGINE}?per_page=10"))?;
+    let found = list.as_array().into_iter().flatten().find(|r| asset_for(r, ending).is_some());
+    found.cloned().ok_or_else(|| "The engine's newest version could not be read.".into())
+}
+
+fn recommended() -> Result<Value, String> {
     let mut release = json(&format!("{ENGINE}/latest"))?;
     // A named release only says which numbered one has the files.
     let pointer = release["assets"].as_array().into_iter().flatten().find_map(|a| {
@@ -672,10 +692,17 @@ pub fn get_engine(stop: &AtomicBool) -> Result<bool, String> {
         }
         release = json(&format!("{ENGINE}/tags/{tag}"))?;
     }
+    Ok(release)
+}
+
+/// Gets llama.cpp's official build, checked against the checksum GitHub
+/// gives: the one its makers recommend, or with `newest` the last one built,
+/// for a model that came out after that. False when it was here already.
+pub fn get_engine(newest: bool, stop: &AtomicBool) -> Result<bool, String> {
+    let ending = engine_file().ok_or("There is no ready-made engine for this computer.")?;
+    let release = if newest { last_build(ending)? } else { recommended()? };
     let tag = release["tag_name"].as_str().unwrap_or_default().to_string();
-    let asset = release["assets"].as_array().into_iter().flatten().find(|a| {
-        a["name"].as_str().is_some_and(|n| n.starts_with("llama-") && n.ends_with(ending))
-    });
+    let asset = asset_for(&release, ending);
     let (Some(asset), true) = (asset, tag.chars().all(|c| c.is_ascii_alphanumeric())) else {
         return Err("The engine's newest version has no file for this computer.".into());
     };

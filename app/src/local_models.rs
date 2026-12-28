@@ -17,6 +17,7 @@ pub mod hub;
 pub mod others;
 pub mod relay;
 pub mod server;
+mod warm;
 
 /// The agent id of chats that use these models.
 pub const AGENT: &str = "open-models";
@@ -66,6 +67,21 @@ const OWN: &[LocalModel] = &[
         file: None,
         eyes: None,
         size: 36_100_000_000,
+    },
+    LocalModel {
+        id: "mistral5nano",
+        name: "Mistral 5 Nano",
+        port: 18083,
+        // Two bits: the biggest one that fits beside Windows in 64 GB. Not
+        // an IQ2 or IQ3 one: those round this model's zeros up
+        // (llama.cpp issue 35179).
+        repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q2_K_XL",
+        experts: true,
+        sees: true,
+        max_context: 1_048_576,
+        file: None,
+        eyes: None,
+        size: 41_700_000_000,
     },
     LocalModel {
         id: "qwen36",
@@ -305,6 +321,8 @@ pub struct Files {
     pub model: PathBuf,
     /// The part that reads pictures.
     pub eyes: Option<PathBuf>,
+    /// The part that guesses the next words, when it is a file of its own.
+    pub guesser: Option<PathBuf>,
 }
 
 /// Where Hugging Face keeps a model's repository on this PC.
@@ -346,7 +364,19 @@ fn find_exactly(folder: &Path, file: &str, eyes: Option<&str>) -> Option<Files> 
         Some(name) => Some(named(name)?),
         None => None,
     };
-    Some(Files { model, eyes })
+    let stem = file.split("-UD-").next().unwrap_or(file);
+    let guesser = guesser_in(&found, stem);
+    Some(Files { model, eyes, guesser })
+}
+
+/// "mtp-<model>-Q8_0.gguf" belongs to the model whose name starts with `name`.
+fn guesser_in(found: &[PathBuf], name: &str) -> Option<PathBuf> {
+    let start = format!("mtp-{}", name.to_ascii_lowercase());
+    let named = |p: &&PathBuf| {
+        let file = p.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        file.starts_with(&start)
+    };
+    found.iter().filter(named).min_by_key(|p| p.metadata().map_or(u64::MAX, |m| m.len())).cloned()
 }
 
 fn find_in(folder: &Path, name: &str, quant: &str) -> Option<Files> {
@@ -371,7 +401,8 @@ fn find_in(folder: &Path, name: &str, quant: &str) -> Option<Files> {
             && !folder.ends_with("models")
     };
     let eyes = found.iter().filter(near).min().cloned();
-    Some(Files { model, eyes })
+    let guesser = guesser_in(&found, &name);
+    Some(Files { model, eyes, guesser })
 }
 
 /// A first or only part whose other parts are there too.
@@ -655,8 +686,8 @@ mod tests {
         assert_eq!(at(9_000).leave, SPARE + WORKING.1 + 500);
         assert_eq!((threads(32), threads(16)), (Some(8), None));
         // No model gets more than it was made for.
-        assert_eq!(plan(&OWN[2], Some(9_000), None).context, 32_768);
-        assert!(!plan(&OWN[2], Some(9_000), None).small_cache);
+        assert_eq!(plan(&OWN[3], Some(9_000), None).context, 32_768);
+        assert!(!plan(&OWN[3], Some(9_000), None).small_cache);
         assert!(!plan(qwen, None, None).gpu, "no card");
     }
 

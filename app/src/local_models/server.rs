@@ -257,7 +257,7 @@ pub fn load(model: &'static LocalModel) -> Result<(), String> {
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         match start(model) {
             // Newer than the program that runs it: with the newest one.
-            Err(why) if why == TOO_NEW => match hub::get_engine(&AtomicBool::new(false)) {
+            Err(why) if why == TOO_NEW => match hub::get_engine(true, &AtomicBool::new(false)) {
                 Ok(true) => {
                     state().contexts.remove(model.id);
                     start(model)
@@ -294,8 +294,9 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         ));
     };
     let mut plan = plan_for(model);
+    let built_in = super::guesses(&files.model);
     let guesses =
-        plan.gpu && !state().no_guesses.contains(model.id) && super::guesses(&files.model);
+        plan.gpu && !state().no_guesses.contains(model.id) && (built_in || files.guesser.is_some());
     if guesses {
         plan.leave += GUESSING;
     }
@@ -318,6 +319,9 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         // right and 98% in code).
         command.args(["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]);
         command.args(["--spec-draft-n-ubatch", "256"]);
+        if let Some(guesser) = files.guesser.as_ref().filter(|_| !built_in) {
+            command.arg("--spec-draft-model").arg(guesser);
+        }
     }
     match &files.eyes {
         // Pictures are read by the processor: they are few, and the card's
@@ -335,7 +339,10 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
     }
     no_window(&mut command);
     let child = command.spawn().map_err(|e| format!("{} did not start: {e}", model.name))?;
-    let job = bhippi_governor::Job::hold(child.id(), None, None);
+    let id = child.id();
+    // The user waits for its words: it does not stand behind other programs
+    // (4 tokens a second beside a compiler that way, 2026-12-28).
+    let job = bhippi_governor::Job::hold_front(id, None, None);
     state().own = Some(Own { id: model.id, child, _job: job });
     note(model, |f| {
         f.mode = Some(plan.mode());
@@ -344,6 +351,7 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         f.writing = None;
         f.gpu_mib = None;
     });
+    warm_up(files.model.clone(), id);
     let ready = wait(model);
     if ready.is_ok() {
         if plan.gpu {
@@ -364,6 +372,23 @@ fn start(model: &'static LocalModel) -> Result<(), String> {
         }
     }
     ready
+}
+
+/// Reads the model's files into memory beside the load, so the first answer
+/// does not wait for the disk. Ends when that server does.
+fn warm_up(path: std::path::PathBuf, server: u32) {
+    let Some((used, total)) = bhippi_governor::meter::memory() else { return };
+    std::thread::spawn(move || {
+        let since = Instant::now();
+        let read = super::warm::warm(&path, total.saturating_sub(used), || {
+            state().own.as_ref().is_some_and(|own| own.child.id() == server)
+        });
+        crate::diagnostics::log(&format!(
+            "local model: {} MiB read into memory in {:.1} s",
+            read >> 20,
+            since.elapsed().as_secs_f32()
+        ));
+    });
 }
 
 fn log_file() -> Option<std::path::PathBuf> {
@@ -533,9 +558,19 @@ fn get_all(model: &'static LocalModel, stop: &AtomicBool) -> Result<(), String> 
                 note(model, |f| f.phase = LocalPhase::Downloading(bytes >> 20));
             }
         })?;
+        // Guessing makes it faster: the part for that, when the model has
+        // none built in. Without it the model works too.
+        if let Some(part) = detail.guesser.filter(|_| {
+            files(model).is_some_and(|f| f.guesser.is_none() && !super::guesses(&f.model))
+        }) {
+            match hub::fetch(id, &[part], stop, &mut |_| ()) {
+                Err(why) if why == hub::STOPPED => return Err(why),
+                _ => {}
+            }
+        }
     }
     if runtime(true).is_none() && runtime(false).is_none() {
-        hub::get_engine(stop)?;
+        hub::get_engine(false, stop)?;
     }
     if files(model).is_none() {
         return Err("The files are here but could not be found again. Try once more.".into());

@@ -15,7 +15,7 @@ import shutil
 for d in ("live-shots", "live-req"):
     shutil.rmtree(OUT / d, ignore_errors=True); (OUT / d).mkdir()
 e.update(BHIPPI_SMOKE_SAY_SHOTS=(OUT / "live-shots").as_posix(), BHIPPI_MODEL_REQUESTS=str(OUT / "live-req"), BHIPPI_SMOKE_SIZE="1100x760", BHIPPI_SMOKE_THEME="dark")
-r = subprocess.run(["D:/BhippiBuild/local-models/debug/bhippi.exe", "--smoke"], env=e, cwd=proj, capture_output=True, text=True, errors="replace", timeout=560)
+r = subprocess.run(["D:/BhippiBuild/local-models/debug/bhippi.exe", "--smoke"], env=e, cwd=proj, capture_output=True, text=True, errors="replace", timeout=900)
 (OUT / "live.txt").write_text(r.stdout + "\n--- err\n" + r.stderr, encoding="utf8")
 print("exit", r.returncode, "in", proj)
 for l in r.stdout.splitlines():

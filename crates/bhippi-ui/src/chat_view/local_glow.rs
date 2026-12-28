@@ -300,16 +300,13 @@ fn sign(state: &LocalModelState, place: Place, theme: &Theme) -> AnyElement {
             .w(px(2. * SIGN_R + 26.))
             .h(px(SIGN_H)),
         )
-        .child(
-            div()
-                .text_size(px(TEXT_META))
-                .text_color(theme.text_muted)
-                .child(if state.makes_room {
-                    "Making room: another app needs the graphics card".to_string()
-                } else {
-                    format!("Loading {}", state.name)
-                }),
-        )
+        .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(
+            if state.makes_room {
+                "Making room: another app needs the graphics card".to_string()
+            } else {
+                format!("Loading {}", state.name)
+            },
+        ))
         .child(redraw_on_tick())
         .into_any_element()
 }

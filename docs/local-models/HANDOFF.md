@@ -31,14 +31,31 @@ For whoever continues this work. Updated after every step. The plan with its che
 ## Still to do, in order
 
 1. Carrying a plan out with its steps ticked, adding a step (`talks/plan.json`).
-2. First-answer speed with `warm.rs`; before: 51 tokens a second read cold, 220 to 248 warm.
-3. `talks/browser-subchat.json`, `picture.json`, `phone-film.json`; then the outside browser, computer use
+2. `talks/browser-subchat.json`, `picture.json`, `phone-film.json`; then the outside browser, computer use
    (when switched on), animation, the game engine's status. Fix what fails, write down what cannot work.
-4. A real small download through Get models; LM Studio or an address with a stand-in server.
-5. Mistral 5 Nano, or Mistral 5 if it fits a 10 GB card with 64 GB of memory (owner, 2026-12-28): check on
-   Hugging Face that it exists, its size and context; download; same tests as Qwen4. Speed matters most.
+3. Speeds on a quiet PC with `bench.py`: "old", "new", "new none" (`-lm none`: experts in pinned memory),
+   "new mtp3". Look first whether the video chat's tests run (`crash_tests`, `bhippi_film`, `run`): beside
+   them Qwen4 writes 3 to 5 tokens a second instead of 11 to 15.
+4. LM Studio or an address with a stand-in server (a `llama-server` on another port will do).
+5. Mistral 5 Nano: see below. The same talks as Qwen4 (`BHIPPI_SMOKE_SAY` picks the model in `live.py`).
 6. For the owner: Qwen4 and Mistral side by side (speeds, tokens, memory, context, real answers).
 7. Why the live run ended with exit code 1. All checks of `docs/HANDOFF.md`, codemap, PLAN.md, mac-plan.md.
+
+## Mistral 5 Nano (Hugging Face: NemoChonk-Nano-95B-A7B-Preview, out since 2026-12-16)
+
+- 95B parameters, 6.7B at work, up to 1M context, reads pictures. Mistral 5 Flash is 422B: far too big here.
+- Version: Unsloth's `UD-Q2_K_XL`, 35.7 GB. The four-bit ones take 50 GB, more than Windows leaves free.
+  IQ2 and IQ3 versions have an open bug (llama.cpp issue 35179).
+- Needs llama.cpp from b13465 on. The release its makers recommend is b13368, so `get_engine(true, ..)` takes
+  the newest build when a model does not load. b13749 is in `~/.cache/bhippi/engine-try` for `bench.py`.
+- Its guessing part is a file of its own (`mtp-...gguf`): fetched and used by itself (`Files::guesser`).
+- `bench.py` "nano", "nano none", "nano mtp", "nano mtp cpu", "nano mtp moe", "nano 32K", "nano ub512".
+- Reasoning effort: low, high or max; `medium` is an error in its template.
+
+## Found on the way
+
+- The model ran with below-normal priority: any compiler pushed it aside. Now `Job::hold_front`.
+- Its files were read from the disk during the first answer. Now `warm.rs` reads them while it loads.
 
 ## How to test
 
@@ -52,5 +69,6 @@ program uses the card: the speeds would mean nothing. Leave 1.5 GB of graphics m
 
 ## Cleaning drive C (owner, 2026-12-28)
 
-Leftover chat files in the user's Temp folder (`claude/s`). Only folders of chats that are not the video
-timeline chat or this one, and nothing that holds real work.
+Done: 204 GB of MangaVox build output and 55 GB of test copies (originals checked on drive E); C went from 104
+to about 300 GB free. Kept, for the owner to decide: about 42 GB of other chats' folders in
+`%TEMP%/claude/s` that hold films, song pictures, reference clips and a copy of Bhippi's database.
