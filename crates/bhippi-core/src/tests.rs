@@ -4181,7 +4181,7 @@ fn a_native_fork_copies_the_session_and_rewinds_the_copy() {
 // ----- Slash commands: /clear, /compact, /add-dir -----
 
 fn is_cleared(event: &AgentEvent) -> bool {
-    matches!(event, AgentEvent::ConversationCleared)
+    matches!(event, AgentEvent::ConversationCleared { .. })
 }
 
 #[test]
@@ -4209,6 +4209,51 @@ fn clear_starts_a_fresh_session_that_hears_nothing_of_before() {
         |e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "Hello, Fix the login page")
     ));
     assert!(stored.iter().any(is_cleared));
+}
+
+#[test]
+fn the_users_own_clear_leaves_nothing_to_read() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    let dir = std::env::temp_dir().join(format!("bhippi-erase-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (pasted, theirs) = (dir.join("pasted.png"), dir.with_extension("txt"));
+    std::fs::write(&pasted, "picture").unwrap();
+    std::fs::write(&theirs, "the user's own file").unwrap();
+    let at = dir.clone();
+    h.core.set_file_places(Box::new(move || crate::delete_chat::ChatFilePlaces {
+        pasted: Some(at.clone()),
+        ..Default::default()
+    }));
+    lock(&h.store)
+        .append_event(
+            &h.target.chat_id,
+            &AgentEvent::UserMessage {
+                message_id: "with-files".into(),
+                text: "the secret word".into(),
+                files: vec![pasted.display().to_string(), theirs.display().to_string()],
+            },
+        )
+        .unwrap();
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+
+    h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::Erase);
+    h.collect_until(|e| matches!(e, AgentEvent::ConversationCleared { erased: true }));
+    h.send("A new topic");
+    h.collect_until(is_status(ChatStatus::Idle));
+    // No word of before: not for the agent, not in the store.
+    assert_eq!(lock(&received).last().map(String::as_str), Some("A new topic"));
+    let stored = serde_json::to_string(&h.stored_events()).unwrap();
+    assert!(!stored.contains("secret") && !stored.contains("login"), "{stored}");
+    assert!(stored.contains("A new topic"));
+    let start = lock(&h.store).conversation_start(&h.target.chat_id).unwrap();
+    assert_eq!(lock(&h.store).earlier_start(&h.target.chat_id, start, 9).unwrap(), None);
+    // The pasted copy went too, the user's own file did not.
+    assert!(!pasted.exists() && theirs.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&theirs);
 }
 
 #[test]

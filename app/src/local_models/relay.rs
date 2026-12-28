@@ -2,7 +2,8 @@
 //! `/m/<port>/v1/…` goes on to that model's server, `/o/<key>/…` to
 //! another program's ([`super::others`]). A model that is not
 //! loaded is loaded first, a model that cannot be is answered with the
-//! reason in plain words, and the speed is read from the answers.
+//! reason in plain words, and the speed is read from the answers. When a chat
+//! grows long, its oldest tool results are left out of what the model reads.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -15,6 +16,10 @@ use super::{LOCAL_MODELS, LocalModel, others, server};
 
 /// Longest request head taken.
 const HEAD_LIMIT: usize = 64 * 1024;
+/// Longest request that is read before it goes on (pictures included).
+const BODY_LIMIT: usize = 64 * 1024 * 1024;
+/// What the model reads in place of an old tool result.
+const LEFT_OUT: &str = "[This old result was left out to save room. Run the tool again if needed.]";
 /// The end of an answer, where its numbers are.
 const TAIL: usize = 16 * 1024;
 
@@ -40,7 +45,7 @@ pub fn port() -> u16 {
 }
 
 fn serve(mut client: TcpStream) {
-    let Some((head, rest)) = read_head(&mut client) else { return };
+    let Some((head, mut rest)) = read_head(&mut client) else { return };
     let (to, head) = match route(&head) {
         Ok(found) => found,
         Err((status, why)) => return refuse(&mut client, status, why),
@@ -60,6 +65,14 @@ fn serve(mut client: TcpStream) {
         Ok(upstream) => upstream,
         Err(why) => return refuse(&mut client, "400 Bad Request", &why),
     };
+    let mut head = head;
+    if let To::Own(model) = &to
+        && read_body(&mut client, &head, &mut rest)
+        && let Some(short) = shorten(&rest, server::context_for(model) as usize)
+    {
+        head = with_length(&head, short.len());
+        rest = short;
+    }
     if let Err(e) = pass(&mut client, upstream, &to, &head, &rest) {
         crate::diagnostics::log(&format!("local model relay: {e}"));
     }
@@ -81,6 +94,74 @@ fn read_head(client: &mut TcpStream) -> Option<(String, Vec<u8>)> {
             return None;
         }
     }
+}
+
+/// The length a request says its body has.
+fn length(head: &str) -> Option<usize> {
+    let mut headers = head.lines().filter_map(|h| h.split_once(':'));
+    headers.find(|(name, _)| name.eq_ignore_ascii_case("content-length"))?.1.trim().parse().ok()
+}
+
+fn with_length(head: &str, length: usize) -> String {
+    let mut out = String::with_capacity(head.len());
+    for line in head.split_inclusive("\r\n") {
+        if line.to_ascii_lowercase().starts_with("content-length:") {
+            out.push_str(&format!("Content-Length: {length}\r\n"));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// Reads the rest of the request's body into `body`. False when its length
+/// is not known or it did not all come: then it is passed on as it is.
+fn read_body(client: &mut TcpStream, head: &str, body: &mut Vec<u8>) -> bool {
+    let Some(length) = length(head).filter(|l| *l <= BODY_LIMIT) else { return false };
+    let mut buffer = [0; 64 * 1024];
+    while body.len() < length {
+        match client.read(&mut buffer) {
+            Ok(n) if n > 0 => body.extend_from_slice(&buffer[..n]),
+            _ => return false,
+        }
+    }
+    body.len() == length
+}
+
+/// The request with its oldest tool results left out, once the chat fills
+/// more than 60% of the context. They go a quarter of the context at a time:
+/// after each step the model reads the chat once more from there, and then
+/// not again until the next step. `None`: nothing to leave out.
+fn shorten(body: &[u8], context: usize) -> Option<Vec<u8>> {
+    /// About how much text and JSON one token is.
+    const TOKEN: usize = 3;
+    /// Tool results this short stay: they cost nothing.
+    const SHORT: usize = 400;
+    let (full, step) = (context * TOKEN * 6 / 10, context * TOKEN / 4);
+    if body.len() <= full || step == 0 {
+        return None;
+    }
+    let mut request: Value = serde_json::from_slice(body).ok()?;
+    let messages = request["messages"].as_array_mut()?;
+    let size = |m: &Value| m["content"].as_str().map_or(0, str::len);
+    // Pictures are long as text and short for the model.
+    let texts: usize = messages.iter().map(|m| size(m) + m["tool_calls"].to_string().len()).sum();
+    let mut over = texts.checked_sub(full)?.div_ceil(step) * step;
+    // The newest results are what the model works with right now.
+    let newest = messages.iter().rposition(|m| m["role"] == "assistant").unwrap_or(0);
+    let mut left_out = false;
+    for message in &mut messages[..newest] {
+        let long = size(message);
+        if over == 0 {
+            break;
+        }
+        if message["role"] == "tool" && long > SHORT {
+            message["content"] = LEFT_OUT.into();
+            over = over.saturating_sub(long);
+            left_out = true;
+        }
+    }
+    left_out.then(|| request.to_string().into_bytes())
 }
 
 /// Where a request goes on to.
@@ -217,6 +298,41 @@ mod tests {
         assert_eq!(status("GET / HTTP/1.1\r\n\r\n"), Some("404 Not Found"));
         let page = "POST /m/8080/v1 HTTP/1.1\r\nOrigin: https://x.example\r\n\r\n";
         assert_eq!(status(page), Some("403 Forbidden"));
+    }
+
+    #[test]
+    fn old_tool_results_go_in_steps_and_the_newest_stay() {
+        let chat = |turns: usize| {
+            let mut messages = vec![json!({ "role": "system", "content": "s" })];
+            for turn in 0..turns {
+                messages.push(json!({ "role": "assistant", "tool_calls": [{ "id": turn }] }));
+                let result = format!("{turn} {}", "x".repeat(3_000));
+                messages.push(json!({ "role": "tool", "content": result }));
+            }
+            json!({ "messages": messages }).to_string().into_bytes()
+        };
+        // 10,000 tokens: full at about six of these results.
+        let gone = |turns: usize| {
+            let short = shorten(&chat(turns), 10_000)?;
+            let short: Value = serde_json::from_slice(&short).unwrap();
+            let messages = short["messages"].as_array().unwrap();
+            assert_ne!(messages.last().unwrap()["content"], LEFT_OUT, "the newest stays");
+            Some(messages.iter().filter(|m| m["content"] == LEFT_OUT).count())
+        };
+        assert_eq!((gone(1), gone(5)), (None, None));
+        assert_eq!((gone(7), gone(8)), (Some(3), Some(3)), "the same start: no reading again");
+        assert_eq!(gone(9), Some(5));
+        assert_eq!(shorten(b"not json", 1), None);
+        // Everything is in the newest results: nothing can go.
+        assert_eq!(gone(1), None);
+    }
+
+    #[test]
+    fn a_changed_request_says_its_new_length() {
+        let head = "POST / HTTP/1.1\r\ncontent-length: 5\r\nHost: x\r\n\r\n";
+        assert_eq!(length(head), Some(5));
+        let new = with_length(head, 12);
+        assert_eq!(new, "POST / HTTP/1.1\r\nContent-Length: 12\r\nHost: x\r\n\r\n");
     }
 
     #[test]

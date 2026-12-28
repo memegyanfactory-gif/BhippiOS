@@ -837,7 +837,7 @@ impl Shell {
         let hub = self.workspace.read(cx).hub();
         let instructions = Some(args.trim().to_string()).filter(|a| !a.is_empty());
         let result = match command {
-            BhippiCommand::Clear => hub.chat_action(chat_id, ChatAction::Clear).map(|()| None),
+            BhippiCommand::Clear => hub.chat_action(chat_id, ChatAction::Erase).map(|()| None),
             BhippiCommand::Compact => {
                 hub.chat_action(chat_id, ChatAction::Compact { instructions }).map(|()| None)
             }

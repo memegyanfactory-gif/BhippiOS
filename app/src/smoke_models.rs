@@ -100,7 +100,8 @@ pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut Asyn
                 break;
             }
         }
-        ok &= sent == Ok(true) && !events.iter().any(|e| matches!(e, AgentEvent::Error { .. }));
+        ok &= matches!(sent, Ok(true))
+            && !events.iter().any(|e| matches!(e, AgentEvent::Error { .. }));
         println!(
             "TURN {}",
             json!({ "say": say, "took_s": since.elapsed().as_secs_f32(),

@@ -44,7 +44,7 @@ Mac needs FFmpeg on the app's PATH and a client that accepts MCP images [unverif
 Orchestrator submission and disconnected-worker recovery passed Windows core tests with
 a scripted provider. The macOS bar and provider steering are [unverified].
 
-Open Models uses OpenCode ACP with the shared MCP bridge. CPU and optional hybrid llama.cpp require an installed runtime. Mac launch and Metal acceleration [unverified].
+Open Models uses OpenCode ACP with the shared MCP bridge. CPU and optional hybrid llama.cpp require an installed runtime. Mac launch and Metal acceleration [unverified]. Models load when picked and are ejected when left; the context follows the free graphics memory, read with `nvidia-smi`, so on a Mac it uses the normal size [unverified]. LM Studio, Ollama and added addresses go through the same relay (`docs/local-models-plan.md`).
 
 Editor navigation and surface relief use portable Rust. The Windows-only CUDA driver probe is isolated under spikes/render/examples and adds no app dependency. Mac verification is pending.
 

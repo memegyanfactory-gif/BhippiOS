@@ -273,6 +273,8 @@ const SYSTEM: &str = "You are a coding agent in Bhippi OS, working in the user's
     - Read only the part of a file you need, and search before reading whole files.\n\
     - Use edit for existing files and write for new ones. Keep the project's style.\n\
     - Check your change by running the project's own test or build when there is one.\n\
+    - For a big reading job over many files, start one sub-chat with subchat_spawn and use its \
+    answer.\n\
     - If a tool fails, read the error and try another way; do not repeat the same call.\n\
     - Other Bhippi tools are reached with more_tools: give a name to see its parameters, then \
     the name with arguments to run it.";
@@ -329,6 +331,9 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
         "agents": { "build": { "system": SYSTEM }, "title": { "disabled": true } },
         // Longer results go to a file the model can search.
         "tool_output": { "max_lines": 400, "max_bytes": 12_000 },
+        // Summarised near the end, not beside the work: a second request
+        // would push the chat out of the model's memory.
+        "compaction": { "background": false, "buffer": "15%", "keep": { "tokens": 4_000 } },
     })
 }
 

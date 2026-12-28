@@ -1065,6 +1065,23 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes up to `most` of the chat's events before `seq` (newest first)
+    /// and says how many went. What was used (tokens) and the names of its
+    /// sessions stay, without a word of what was said.
+    pub fn erase_events(&self, chat_id: &str, seq: i64, most: usize) -> Result<usize> {
+        // Overwritten in the file too, not only marked as free.
+        self.conn.pragma_update(None, "secure_delete", "ON")?;
+        let gone = self.conn.execute(
+            "DELETE FROM events WHERE chat_id = ?1 AND seq IN (
+                 SELECT seq FROM events WHERE chat_id = ?1 AND seq < ?2
+                 AND type NOT IN ('usage', 'account-exhausted', 'session-ready')
+                 ORDER BY seq DESC LIMIT ?3)",
+            params![chat_id, seq, most as i64],
+        );
+        self.conn.pragma_update(None, "secure_delete", "OFF")?;
+        Ok(gone?)
+    }
+
     /// Whether an event of this kind in any other chat mentions `text` (a
     /// fork holds copies of its source's messages, so it names the same files).
     pub fn mentioned_in_other_chat(&self, chat_id: &str, kind: &str, text: &str) -> Result<bool> {
@@ -2268,7 +2285,7 @@ mod tests {
         for id in ["u1", "u2", "u3", "u4"] {
             store.append_event(&chat, &said(id)).unwrap();
         }
-        store.append_event(&chat, &AgentEvent::ConversationCleared).unwrap();
+        store.append_event(&chat, &AgentEvent::ConversationCleared { erased: false }).unwrap();
         store.append_event(&chat, &said("u5")).unwrap();
         store.append_event(&other, &said("x")).unwrap();
 
@@ -2276,7 +2293,7 @@ mod tests {
         assert_eq!(store.conversation_start(&other).unwrap(), 0);
         let shown: Vec<_> =
             store.list_events_timed_from(&chat, 5).unwrap().into_iter().map(|(e, _)| e).collect();
-        assert_eq!(shown, vec![AgentEvent::ConversationCleared, said("u5")]);
+        assert_eq!(shown, vec![AgentEvent::ConversationCleared { erased: false }, said("u5")]);
 
         // Two messages a page; the last page says there is no more.
         assert_eq!(store.earlier_start(&chat, 5, 2).unwrap(), Some((3, true)));
@@ -2351,9 +2368,13 @@ mod tests {
         let chat = store.create_chat(&project.id, "claude").unwrap().id;
         // u2 was taken back after the clear, and the clear with it: the
         // conversation goes on from u1.
-        for event in
-            [said("u1"), said("u2"), AgentEvent::ConversationCleared, took_back("u2"), said("u3")]
-        {
+        for event in [
+            said("u1"),
+            said("u2"),
+            AgentEvent::ConversationCleared { erased: false },
+            took_back("u2"),
+            said("u3"),
+        ] {
             store.append_event(&chat, &event).unwrap();
         }
         assert_eq!(store.conversation_start(&chat).unwrap(), 0);
@@ -2362,7 +2383,7 @@ mod tests {
         let other = store.create_chat(&project.id, "claude").unwrap().id;
         let refused =
             AgentEvent::ConversationRewound { message_id: "u1".into(), error: Some("no".into()) };
-        for event in [said("u1"), AgentEvent::ConversationCleared, refused] {
+        for event in [said("u1"), AgentEvent::ConversationCleared { erased: false }, refused] {
             store.append_event(&other, &event).unwrap();
         }
         assert_eq!(store.conversation_start(&other).unwrap(), 2);

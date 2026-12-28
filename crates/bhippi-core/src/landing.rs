@@ -572,7 +572,7 @@ fn landing_facts(events: &[AgentEvent]) -> TurnFacts {
         if turn.iter().any(|e| {
             matches!(
                 e,
-                AgentEvent::ConversationCleared
+                AgentEvent::ConversationCleared { .. }
                     | AgentEvent::ConversationRewound { error: None, .. }
                     | AgentEvent::TurnInterrupted
                     | AgentEvent::Status { status: ChatStatus::Error }
@@ -1023,7 +1023,7 @@ mod tests {
         no_run.remove(1);
         assert!(!check(&no_run, "status", reply).ok);
         for boundary in [
-            AgentEvent::ConversationCleared,
+            AgentEvent::ConversationCleared { erased: false },
             AgentEvent::TurnInterrupted,
             AgentEvent::ConversationRewound { message_id: "u".into(), error: None },
         ] {

@@ -414,7 +414,8 @@ pub(crate) fn observe(inner: &Inner, chat_id: &str, event: &AgentEvent) -> Seen 
                 halt(inner, chat_id, QpPause::Stopped);
             }
         }
-        AgentEvent::ConversationCleared | AgentEvent::ConversationRewound { error: None, .. } => {
+        AgentEvent::ConversationCleared { .. }
+        | AgentEvent::ConversationRewound { error: None, .. } => {
             let reviewer = change(inner, chat_id, |entry| {
                 let reviewer = entry.as_mut().and_then(|e| e.run.reviewer.take());
                 if entry.as_mut().is_some_and(|e| !e.run.start_over()) {

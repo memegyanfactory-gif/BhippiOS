@@ -31,18 +31,21 @@ spare (the driver has crashed when full); GPU at most 200 W, short runs; ask bef
 
 - [ ] Short instructions, only the needed tools, Bhippi's tools listed directly: 3K to 4K at the start.
 - [ ] Big results cut, with the full copy on disk.
-- [ ] Old tool results cleared before the chat is summarised.
+- [ ] Old tool results left out before the chat is summarised (OpenCode 2 no longer does it: Bhippi's
+  relay does, a quarter of the context at a time so the model rarely reads the chat again).
 - [ ] Big reading jobs go to one sub-chat at a time.
 
 ## 5. In the chat
 
 - [ ] Picking a model loads it, with a loading state; sending waits for it. Leaving ejects it.
-- [ ] Look approved by the owner 2026-12-28. Calm and minimal, white (green is a switch in the mockup), only for open models (owner, 2026-12-28; mockup
+- [ ] Calm, minimal and white, only for open models (look approved by the owner 2026-12-28; mockup
   `docs/local-models/index.html`): a small infinity sign while it loads; when ready it sinks into
-  the message box, which glows softly once; while it works a faint glow
-  and tiny square pixels breathe slowly together. Nothing circles the message box.
+  the message box, which glows softly once; while it works a faint glow and tiny square pixels
+  breathe slowly together. Nothing circles the message box.
 - [ ] Short names and a logo of its own.
 - [ ] The ring shows how full the context is; the panel shows context, speeds, graphics memory, state.
+- [ ] The user's own `/clear` (every provider) deletes the conversation for good: messages, pasted
+  images, the agent's session files and the working notes. An agent's clear only hides them.
 
 ## 6. Settings › Providers
 

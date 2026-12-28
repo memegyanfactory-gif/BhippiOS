@@ -45,6 +45,26 @@ pub fn inherit(store: &Store, to: &str, from: &str) {
     }
 }
 
+/// The user cleared the chat for good: it starts a task of its own. The old
+/// notes go too, unless another chat still works from them.
+pub(crate) fn start_over(store: &Store, chat_id: &str) {
+    let task = task_of(store, chat_id);
+    let key = format!("{TASK_PREFIX}{chat_id}");
+    let saved = if read_by_others(store, &task, chat_id) {
+        store.set_setting(&key, &uuid::Uuid::new_v4().to_string())
+    } else {
+        if let Some(file) = existing(store, chat_id)
+            && let Err(err) = std::fs::remove_file(&file)
+        {
+            log_line!("could not delete {}: {err}", file.display());
+        }
+        store.delete_setting(&key)
+    };
+    if let Err(err) = saved {
+        log_line!("could not start new notes for {chat_id}: {err}");
+    }
+}
+
 /// Whether a chat other than `chat_id` still works on `task` (the chat that
 /// started it, or one a hand-off gave it to), so its notes are still read.
 /// True when the store cannot say.
@@ -153,7 +173,7 @@ pub fn line_once(store: &Store, chat_id: &str, fresh_session: bool) -> Option<St
 
 /// The conversation lost its context (compacted or cleared): tell again.
 pub fn observe(chat_id: &str, event: &AgentEvent) {
-    if matches!(event, AgentEvent::Compacted { .. } | AgentEvent::ConversationCleared)
+    if matches!(event, AgentEvent::Compacted { .. } | AgentEvent::ConversationCleared { .. })
         && let Some(told) = crate::lock(&TOLD).as_mut()
     {
         told.remove(chat_id);

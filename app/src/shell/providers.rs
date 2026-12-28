@@ -18,8 +18,8 @@ use gpui::{
 };
 
 use super::settings::{
-    Section, button, dot, icon_button, note, note_row, page, pick_button, section, setting_block,
-    setting_row, toggle,
+    Section, button, dot, icon_button, input_box, note, note_row, page, pick_button, section,
+    setting_block, setting_row, toggle,
 };
 use super::{Shell, glass};
 use crate::prefs;

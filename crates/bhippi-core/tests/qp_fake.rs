@@ -520,7 +520,10 @@ fn clearing_the_chat_keeps_the_light_on_for_the_next_request() {
     h.ask("build a small page");
     let clear = || h.hub.chat_action(&h.chat, bhippi_protocol::ChatAction::Clear).unwrap();
     let cleared = |h: &Harness| {
-        h.events(&h.chat).iter().filter(|e| matches!(e, AgentEvent::ConversationCleared)).count()
+        h.events(&h.chat)
+            .iter()
+            .filter(|e| matches!(e, AgentEvent::ConversationCleared { .. }))
+            .count()
     };
     clear();
     h.wait("the cleared chat", |h| cleared(h) == 1);
@@ -640,7 +643,7 @@ fn after_a_restart_it_stands_still_until_the_user_goes_on() {
     assert_eq!(h.state(), QpState::Off);
     h.hub.chat_action(&h.chat, bhippi_protocol::ChatAction::Clear).unwrap();
     h.wait("the cleared chat", |h| {
-        h.events(&h.chat).iter().any(|e| matches!(e, AgentEvent::ConversationCleared))
+        h.events(&h.chat).iter().any(|e| matches!(e, AgentEvent::ConversationCleared { .. }))
     });
     h.qp(6);
     h.wait("the light", |h| h.state() == QpState::Waiting);

@@ -213,6 +213,20 @@ fn own_proof(store: &SharedStore, chat_id: &str, project: &Project) -> Option<Pa
     path.is_dir().then_some(path)
 }
 
+/// What the chat's conversation left on disk (its agent's session files, the
+/// images pasted into it) that no other chat needs: deleted with it when the
+/// user clears the chat. Ask before its events are erased.
+pub(crate) fn conversation_files(
+    store: &SharedStore,
+    places: &ChatFilePlaces,
+    chat_id: &str,
+) -> Vec<PathBuf> {
+    own_files(store, places, chat_id).unwrap_or_else(|err| {
+        log_line!("could not list the files of {chat_id}: {err}");
+        Vec::new()
+    })
+}
+
 /// The chat's session files and pasted images that no other chat needs.
 fn own_files(
     store: &SharedStore,

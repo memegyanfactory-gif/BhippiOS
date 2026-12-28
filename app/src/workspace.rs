@@ -588,6 +588,21 @@ pub struct Workspace {
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
 
+/// Where a chat's files live besides its worktree.
+pub(crate) fn chat_file_places(
+    store: &bhippi_core::SharedStore,
+    checkpoints: Option<bhippi_core::checkpoints::Checkpoints>,
+) -> ChatFilePlaces {
+    let accounts = store
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .list_accounts(None)
+        .unwrap_or_default();
+    let mut agent_homes = bhippi_adapters::locate::default_homes();
+    agent_homes.extend(accounts.into_iter().filter_map(|a| a.profile_dir));
+    ChatFilePlaces { checkpoints, agent_homes, pasted: Some(bhippi_ui::chat_view::paste_dir()) }
+}
+
 impl Workspace {
     pub fn new(
         store: SharedStore,
@@ -2120,18 +2135,7 @@ impl Workspace {
         let work = cx.background_spawn(async move {
             let project = chat_project(&store, &id)
                 .ok_or_else(|| DeleteChatError::Folder("its project is not known".into()))?;
-            let accounts = store
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .list_accounts(None)
-                .unwrap_or_default();
-            let mut agent_homes = bhippi_adapters::locate::default_homes();
-            agent_homes.extend(accounts.into_iter().filter_map(|a| a.profile_dir));
-            let places = ChatFilePlaces {
-                checkpoints,
-                agent_homes,
-                pasted: Some(bhippi_ui::chat_view::paste_dir()),
-            };
+            let places = chat_file_places(&store, checkpoints);
             delete_chat_and_files(&store, &places, &id, &project, discard)
         });
         let id = chat_id.to_string();

@@ -775,7 +775,7 @@ impl Transcript {
             // notices show under their turn (`message_actions`).
             AgentEvent::ConversationRewound { .. }
             | AgentEvent::TurnInterrupted
-            | AgentEvent::ConversationCleared
+            | AgentEvent::ConversationCleared { .. }
             | AgentEvent::CommandsAvailable { .. } => None,
             // The window was compacted: the last reading is far too high
             // now. The next reply brings the new one.

@@ -3073,7 +3073,7 @@ mod tests {
                 .list_events(chat_id)
                 .unwrap()
                 .iter()
-                .any(|e| matches!(e, AgentEvent::ConversationCleared))
+                .any(|e| matches!(e, AgentEvent::ConversationCleared { .. }))
         };
         let deadline = Instant::now() + Duration::from_secs(5);
         while !cleared(&mercury.id) {

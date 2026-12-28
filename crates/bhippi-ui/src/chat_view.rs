@@ -1248,10 +1248,17 @@ impl ChatView {
         self.image_jobs.clear();
         // What a rewind took back is not shown.
         let events = bhippi_protocol::visible_by(events, |(event, _)| event);
-        // Nor what came before the last `/clear`, until the user asks for it.
+        // Nor what an agent cleared, until the user asks for it. The user's
+        // own `/clear` left nothing to show.
+        let erased = events.iter().rev().find_map(|(event, _)| match event {
+            AgentEvent::ConversationCleared { erased } => Some(*erased),
+            _ => None,
+        });
+        let erased = erased.unwrap_or(false);
         let said = events.len();
         let events = bhippi_protocol::since_last_clear_by(events, |(event, _)| event);
-        self.earlier = earlier::Earlier { more: events.len() < said, ..Default::default() };
+        self.earlier =
+            earlier::Earlier { more: events.len() < said && !erased, ..Default::default() };
         self.queue.clear();
         self.qp.loaded();
         self.live = false;
@@ -1301,10 +1308,10 @@ impl ChatView {
 
     /// Applies one event seen at `at_ms` (Unix ms).
     fn apply_at(&mut self, event: &AgentEvent, at_ms: Option<i64>, cx: &mut Context<Self>) {
-        // `/clear`: the chat empties (the store and `/export` keep it all,
-        // and "Show earlier messages" brings it back into view).
-        if matches!(event, AgentEvent::ConversationCleared) {
-            let more = !self.transcript.is_empty() || self.earlier.more;
+        // `/clear`: the chat empties. What an agent cleared can still be
+        // shown again; the user's own `/clear` deleted it.
+        if let AgentEvent::ConversationCleared { erased } = event {
+            let more = !erased && (!self.transcript.is_empty() || self.earlier.more);
             self.load_timed(Vec::new(), cx);
             self.earlier.more = more;
             return;

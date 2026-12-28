@@ -331,6 +331,10 @@ fn main() -> Result<()> {
         Core::new(store.clone(), adapters).context("could not start the session runtime")?;
     // Code checkpoints before each turn (Restore code), kept with the app's data.
     core.set_checkpoints_root(Some(launch.data_dir.join("checkpoints")));
+    {
+        let store = store.clone();
+        core.set_file_places(Box::new(move || workspace::chat_file_places(&store, None)));
+    }
     // Every project chat's message says who it is and what is open (U12.5).
     core.set_chat_awareness(true);
     splash::boot::done(StepId::Sessions, "");

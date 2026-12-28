@@ -502,8 +502,13 @@ pub enum AgentEvent {
     },
     /// Written by the core (`/clear`): the agent starts a fresh session with
     /// no memory of what came before (see [`crate::since_last_clear`]); the
-    /// transcript keeps showing it.
-    ConversationCleared,
+    /// chat shows only what comes after it.
+    ConversationCleared {
+        /// The user's own `/clear`: what came before is deleted for good.
+        /// An agent's only hides it ("Show earlier messages").
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        erased: bool,
+    },
     /// Written by the app: the user took the PC back while this chat used
     /// it ("you moved the mouse"); its computer use is off until the user
     /// allows it again.
@@ -735,7 +740,7 @@ impl AgentEvent {
             Self::Compacted { .. } => "compacted",
             Self::Harness { .. } => "harness",
             Self::CommandsAvailable { .. } => "commands-available",
-            Self::ConversationCleared => "conversation-cleared",
+            Self::ConversationCleared { .. } => "conversation-cleared",
             Self::LandingCheck { .. } => "landing-check",
             Self::Widget { .. } => "widget",
         }
@@ -757,7 +762,7 @@ mod tests {
                 input: None,
             },
             AgentEvent::Status { status: ChatStatus::Waiting },
-            AgentEvent::ConversationCleared,
+            AgentEvent::ConversationCleared { erased: false },
             AgentEvent::LandingCheck {
                 ok: false,
                 checks: vec![LandingItem {

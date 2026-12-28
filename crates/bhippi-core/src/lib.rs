@@ -337,6 +337,8 @@ struct Inner {
     deliveries: (Sender<String>, Receiver<String>),
     /// Code checkpoints before each turn (see [`checkpoints`]); `None`: off.
     checkpoints: Mutex<Option<checkpoints::Checkpoints>>,
+    /// Where the chats' files live (see [`Core::set_file_places`]).
+    file_places: std::sync::OnceLock<commands::FilePlaces>,
     /// What each chat is doing now (folder, files this turn, activity), for
     /// `peers` and the "also editing" notice.
     live: Mutex<peers::LiveChats>,
@@ -452,6 +454,7 @@ impl Core {
             status_seq: (Mutex::new(0), Condvar::new()),
             deliveries: async_channel::unbounded(),
             checkpoints: Mutex::new(None),
+            file_places: std::sync::OnceLock::new(),
             live: Mutex::new(peers::LiveChats::default()),
             missing_cli_wait: Mutex::new(MISSING_CLI_WAIT),
             retry_base: Mutex::new(robust::DEFAULT_RETRY_BASE),
