@@ -151,7 +151,6 @@ that no agent has to write it again:
 | Many takes of a voice on one sheet, the same seconds for all, with pitch, range, loudness and where the voice begins and ends, to choose one (`pick.py`) | 27 Dec | `sound_look` with several files (M42) |
 | Where a clip flickers though nothing moves there: a heat map over all its frames, the worst places enlarged, one number to get under (`flick.py`) | 27 Dec | `motion_look`, view `flicker` (M39) |
 | How far away each place is, guessed from one picture, for lens blur, haze and flicker taken out along the camera's way (`prep.py`, `steady.py`, `air.py`) | 27 Dec | `depth_map` (M41); **flicker taken out is missing → M31** |
-
 | A drawing program of its own for one figure: shapes shown only inside others, pen lines, a mouth and eyes that change shape, hair on springs, its shadow on the face (`rig.py`, 27 KB; in Bhippi, M44) | 28 Dec | `draw_run` (M45) |
 | Where each "ha" begins and ends, how far a mouth is open in every frame, and whether it goes with the sound in the end (M44) | 28 Dec | `sound_look` with `fps`, `motion_look` view `lips` (M45) |
 
@@ -435,8 +434,9 @@ First set (this build):
   - [x] Hair left and right that opens when the head drops: `flare`.
         (`alive::hair_beside_the_head_opens_when_the_head_drops`)
   - [x] Whether the mouth in the finished film goes with its sound, syllable by
-        syllable: `motion_look`, view `lips`. Tried on drawn mouths; on filmed
-        ones `[unverified]`.
+        syllable: `motion_look`, view `lips`; when the head moves, something on
+        the face is followed (`track`). Tried on 14 spoken shots of a finished
+        anime (§5, "Mouth against voice"); on filmed mouths `[unverified]`.
         (`films::a_mouth_is_held_against_the_voice_of_its_film`, `lips::tests`)
   - [x] Films in the colours players expect. Ours carried no word about them, and
         HD players showed them up to 15 of 255 steps off, now 2.
@@ -861,6 +861,32 @@ nothing of what had been mended in between.
 
 Nobody has listened to either film but by numbers; an AI cannot hear. The owner
 judges how it sounds and whether they like it.
+
+### Mouth against voice (M45, 2026-12-28)
+
+`motion_look`, view `lips`, on 14 spoken shots of a finished anime episode, 1.9
+to 5.2 s long, 1080p, 24 fps, music under the voice; one check takes 1.3 to 5.1
+s. The place of the mouth was given by hand, and in five shots the nose or the
+hair was followed. Each result was held against the frames by eye.
+
+| What is seen | Shots | What the tool says |
+|---|---|---|
+| A mouth that speaks: the camera moves in, the head tilts, lies on its side, is very small, fills the picture | 5 | it opens on 58 of 58 syllables, 0 to 22 ms off |
+| A still drawing while an inner voice speaks | 3 | "Nothing opens in this area" |
+| A mouth that does not follow the words: a grin, one that opens once and stays open, a laugh and a shout that stay open, one that trembles, a flickering scream | 6 | it "hardly goes with the voice", and no time is given |
+
+The five that speak once more, with the sound moved by 125 ms (3 frames) both
+ways: found as 103 to 138 ms, always the right way round.
+
+The first version of this check was wrong here: it took a shade over the skin
+for a wide open mouth, and a narrow one with teeth for wider than an open one.
+Which frames show the mouth shut is now guessed in two ways, and the voice
+decides between them; only frames in which somebody speaks count for that. In
+300 made-up sentences after which the mouth stays open it chose the right one
+300 times.
+
+What it cannot tell: when a mouth is never shut in the part that is looked at,
+its least open frame counts as shut; the picture under the numbers shows it.
 
 ### Following a point
 

@@ -179,6 +179,7 @@ motion_look {"files": ["clip.mp4"], "track": [610, 200, 80, 80]}
 Someone speaks or laughs, drawn or filmed: `lips` lays the mouth beside the voice, frame by frame, and says how
 many milliseconds it comes before or after each syllable:
 motion_look {"files": ["clip.mp4"], "view": "lips", "area": [560, 340, 160, 110]}
+If the head moves far, `track` something on the face that keeps its look (the nose): the area goes along with it.
 Frames of your own made into a film with FFmpeg: say which colours they are, or HD players show them a little
 wrong. Our own tools do it by themselves:
 ffmpeg -framerate 24 -i f%04d.png -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709" -c:v libx264 -crf 14 film.mp4

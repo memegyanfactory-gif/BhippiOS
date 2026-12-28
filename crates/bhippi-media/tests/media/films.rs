@@ -125,13 +125,14 @@ fn a_drawing_becomes_a_film_with_its_sound() {
 }
 
 /// A face in a film: the mouth is open by these amounts, the head goes up
-/// and down.
-fn face(d: &Dir, name: &str, open: &[f64]) {
+/// and down, and `along` pixels to the right in each frame.
+fn face(d: &Dir, name: &str, open: &[f64], along: f64) {
     let row = |v: Vec<String>| v.join(", ");
     let text = format!(
         "canvas size=[320, 240] kind=vector\nlayer_add name=face\n\
          rect at=[-40, -40] size=[400, 330] color=#ffe3cf\n\
-         path d=\"M 60 0 L 120 0 L 90 60 Z\" color=#262a3f\nlayer_add name=mouth\n\
+         path d=\"M 60 0 L 120 0 L 90 60 Z\" color=#262a3f\n\
+         path d=\"M 156 92 L 172 116 L 150 118 Z\" color=#e2b294 stroke=#8a5a44 width=2\nlayer_add name=mouth\n\
          path d=\"M 130 150 C 140 154 180 154 190 150 C 180 156 140 156 130 150 Z\" color=#7d1f33 stroke=#1b1626 width=3\n\
          layer_add name=wide\n\
          path d=\"M 130 146 C 140 154 180 154 190 146 C 188 200 132 200 130 146 Z\" color=#7d1f33 stroke=#1b1626 width=3\n\
@@ -140,7 +141,7 @@ fn face(d: &Dir, name: &str, open: &[f64]) {
          poses layer=face by=[{}] step=1\nclip name=go from=0 to={} fps=24",
         open.len() - 1,
         row(open.iter().map(|v| format!("{v:.2}")).collect()),
-        row((0..open.len()).map(|i| format!("0, {}", (i * 5) % 9)).collect()),
+        row((0..open.len()).map(|i| format!("{}, {}", i as f64 * along, (i * 5) % 9)).collect()),
         open.len() - 1,
     );
     let doc = DrawDoc::from_text(&text, None).unwrap();
@@ -175,8 +176,15 @@ fn a_mouth_is_held_against_the_voice_of_its_film() {
     for late in [0usize, 3] {
         let row: Vec<f64> =
             (0..48).map(|i: usize| i.checked_sub(late).map_or(0.0, |i| open[i])).collect();
-        face(&d, "face.mp4", &row);
-        let a = ask(json!({ "files": ["face.mp4"], "area": area })).unwrap();
+        // The second one walks across the picture, and its nose is followed.
+        let along = if late == 0 { 0.0 } else { 1.7 };
+        face(&d, "face.mp4", &row, along);
+        let mut args = json!({ "files": ["face.mp4"], "area": area });
+        if along > 0.0 {
+            args["track"] = json!([140, 84, 40, 40]);
+        }
+        let a = ask(args).unwrap();
+        assert!(a.facts.get("lost_in_frames").is_none(), "{:?}", a.facts);
         let m = &a.facts["mouth"];
         assert_eq!(m["opens_on"], "5 of 5 syllables", "{late}: {m}");
         assert!(m["alike"].as_f64().unwrap() > 0.95, "{late}: {m}");
@@ -191,7 +199,7 @@ fn a_mouth_is_held_against_the_voice_of_its_film() {
         let comes = m["comes"].as_str().unwrap();
         let word = if late == 0 { "with the voice" } else { "after the voice" };
         assert!(comes.contains(word), "{comes}");
-        for quiet in ["stays_shut_at_seconds", "open_without_a_voice_in_frames"] {
+        for quiet in ["does_not_open_at_seconds", "open_without_a_voice_in_frames"] {
             assert!(m.get(quiet).is_none(), "{late}: {m}");
         }
         assert_eq!(a.shown.len(), 1);
@@ -201,11 +209,11 @@ fn a_mouth_is_held_against_the_voice_of_its_film() {
     let mut row = open.clone();
     row[11..18].fill(0.0);
     row[43..47].fill(0.9);
-    face(&d, "face.mp4", &row);
+    face(&d, "face.mp4", &row, 0.0);
     let a = ask(json!({ "files": ["face.mp4"], "area": area, "save": "seen.png" })).unwrap();
     let m = &a.facts["mouth"];
     assert_eq!(m["opens_on"], "4 of 5 syllables", "{m}");
-    assert_eq!(m["stays_shut_at_seconds"].as_array().unwrap().len(), 1, "{m}");
+    assert_eq!(m["does_not_open_at_seconds"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(m["open_without_a_voice_in_frames"], "44-47", "{m}");
     assert!(d.0.path().join("seen.png").exists());
     // A part of it: the same seconds and frame numbers as in the whole.
@@ -222,6 +230,7 @@ fn a_mouth_is_held_against_the_voice_of_its_film() {
         (json!({ "files": ["face.mp4"] }), "area"),
         (json!({ "files": ["seen.png"], "area": area }), "files"),
         (json!({ "files": ["face.mp4"], "area": area, "with": ["face.mp4"] }), "with"),
+        (json!({ "files": ["face.mp4"], "area": area, "track": [300, 84, 40, 40] }), "track"),
         (json!({ "files": ["face.mp4"], "area": area, "from": 0.0, "to": 0.2 }), "sound"),
     ] {
         let p = ask(args).unwrap_err();

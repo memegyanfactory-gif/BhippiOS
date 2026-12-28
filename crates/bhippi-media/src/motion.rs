@@ -47,7 +47,7 @@ pub const TOOL: Tool = Tool {
         may(
             "track",
             Kind::Numbers,
-            "A thing to follow: [left, top, width, height] in the first frame's own pixels",
+            "A thing to follow: [left, top, width, height] in the first frame's own pixels; for lips something on the face that keeps its look, such as the nose, and `area` goes along with it",
         ),
         may("area", Kind::Numbers, "Look only at this part: [left, top, width, height]"),
         may("sound", Kind::Text, "For lips: the voice alone, when the film has music under it"),
@@ -283,7 +283,7 @@ fn filmed(frames: &[Pic], m: &Moves, own: [usize; 2]) -> Value {
 }
 
 /// `3, 7-12`, or `every 5th from 2 to 117`.
-fn listed(v: &[usize]) -> String {
+pub(crate) fn listed(v: &[usize]) -> String {
     if v.len() > 4 && v[1] - v[0] > 1 && v.windows(2).all(|w| w[1] - w[0] == v[1] - v[0]) {
         let nth = match v[1] - v[0] {
             2 => "2nd".into(),
@@ -616,42 +616,67 @@ fn onion(frames: &[&Pic]) -> Pic {
 /// Follows a thing: its middle in each frame, in the frames' own pixels, and
 /// how surely it was found.
 fn followed(frames: &[Pic], at: [f64; 4], cuts: &[usize]) -> Vec<(P, f64)> {
-    let [x, y, w, h] = at;
-    let whole = |p: P| p.map(f64::round);
-    let patch = |f: &Pic, p: P| {
-        let size = [w, h].map(|v| v.round().max(4.0) as usize);
-        f.cut(p[0].round() as i32, p[1].round() as i32, size[0], size[1])
-    };
-    let first = patch(&frames[0], [x, y]);
-    let start: P = [x, y];
-    // What rounding the patch to whole pixels left out.
-    let rest = sub(start, whole(start));
-    let half = [w / 2.0, h / 2.0];
-    let (mut last, mut left) = (first.clone(), rest);
-    let mut now = start;
-    let mut speed: P = [0.0; 2];
-    let mut out = vec![(add(now, half), 1.0)];
+    let mut one = Follower::new(&frames[0], at);
+    let mut out = vec![(one.middle(), 1.0)];
     for (i, f) in frames.iter().enumerate().skip(1) {
-        let reach = (w.max(h) * 0.6).max(far(speed, [0.0; 2]) * 1.5).clamp(8.0, 90.0);
-        let near = if cuts.contains(&(i - 1)) { now } else { add(now, speed) };
-        // As it looked just before; then as it looked at first, so that small
-        // errors do not add up.
-        let (a, good) = follow(f, &last, sub(near, left), reach);
-        let a = add(a, left);
-        let (b, also) = follow(f, &first, sub(a, rest), 3.0);
-        let (place, sure) =
-            if also > 0.8 || also > good { (add(b, rest), also) } else { (a, good) };
-        if sure < 0.4 {
-            out.push((add(now, half), sure.max(0.0)));
-            continue;
-        }
-        speed = sub(place, now);
-        now = place;
-        last = patch(f, place);
-        left = sub(place, whole(place));
-        out.push((add(place, half), sure));
+        let sure = one.step(f, cuts.contains(&(i - 1)));
+        out.push((one.middle(), sure));
     }
     out
+}
+
+/// One thing that is followed from frame to frame.
+pub(crate) struct Follower {
+    size: P,
+    /// How it looked at first and just before, and what rounding these to
+    /// whole pixels left out.
+    first: (Pic, P),
+    last: (Pic, P),
+    now: P,
+    speed: P,
+}
+
+impl Follower {
+    /// `at`: left, top, width and height in the first frame.
+    pub(crate) fn new(frame: &Pic, at: [f64; 4]) -> Self {
+        let [x, y, w, h] = at;
+        let first = Self::seen(frame, [x, y], [w, h]);
+        Self { size: [w, h], last: first.clone(), first, now: [x, y], speed: [0.0; 2] }
+    }
+
+    fn seen(f: &Pic, at: P, size: P) -> (Pic, P) {
+        let whole = at.map(f64::round);
+        let size = size.map(|v| v.round().max(4.0) as usize);
+        (f.cut(whole[0] as i32, whole[1] as i32, size[0], size[1]), sub(at, whole))
+    }
+
+    pub(crate) fn middle(&self) -> P {
+        add(self.now, mul(self.size, 0.5))
+    }
+
+    /// Looks for it in the next frame and says how sure it is, 0 to 1; under
+    /// 0.4 it is lost and stays where it was. `cut`: another shot begins.
+    pub(crate) fn step(&mut self, f: &Pic, cut: bool) -> f64 {
+        let [w, h] = self.size;
+        let reach = (w.max(h) * 0.6).max(far(self.speed, [0.0; 2]) * 1.5).clamp(8.0, 90.0);
+        let near = if cut { self.now } else { add(self.now, self.speed) };
+        // As it looked just before; then as it looked at first, so that small
+        // errors do not add up.
+        let (last, left) = &self.last;
+        let (a, good) = follow(f, last, sub(near, *left), reach);
+        let a = add(a, *left);
+        let (first, rest) = &self.first;
+        let (b, also) = follow(f, first, sub(a, *rest), 3.0);
+        let (place, sure) =
+            if also > 0.8 || also > good { (add(b, *rest), also) } else { (a, good) };
+        if sure < 0.4 {
+            return sure.max(0.0);
+        }
+        self.speed = sub(place, self.now);
+        self.now = place;
+        self.last = Self::seen(f, place, self.size);
+        sure
+    }
 }
 
 fn look(a: &Args, place: &Place) -> Result<Answer, Problem> {
