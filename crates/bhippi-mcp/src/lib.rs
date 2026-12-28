@@ -7,6 +7,7 @@
 //!   (projects and chats) for its own chat, over [`chats::ChatOps`].
 //! - [`tools`]: the browser tools over [`tools::BrowserOps`] (implemented by
 //!   [`bhippi_browser::BrowserHost`]).
+//! - [`panel_tools`]: `panel` and `terminal`, which use the app's panels.
 //! - [`http`]: the HTTP server; each chat gets its own path
 //!   (`/mcp/<chat id>`) so tools know which chat is calling.
 //! - [`bridge`]: a stdio-to-HTTP bridge for agents that only start stdio
@@ -23,6 +24,7 @@ pub mod lenient;
 pub mod media;
 pub mod mobile;
 pub mod more_tools;
+pub mod panel_tools;
 pub mod rpc;
 pub mod screen_file;
 mod scripts;
@@ -39,6 +41,7 @@ pub use computer::{ComputerOps, ComputerTools};
 pub use http::McpServer;
 pub use media::MediaTools;
 pub use mobile::{MobileOps, MobileShot, MobileTools};
+pub use panel_tools::{PanelOps, PanelTools};
 pub use rpc::{Caller, ToolOutput, ToolSet};
 pub use tools::{BrowserOps, BrowserTools};
 

@@ -461,6 +461,8 @@ pub struct Workspace {
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
     /// Terminals made from a project's **+**, with their project (U15.1).
     project_terminals: Vec<(bhippi_terminal::TabId, String)>,
+    /// Terminals agents started; all others are the user's.
+    agent_terminals: Vec<bhippi_terminal::TabId>,
     /// The project whose **+** menu is open, when it last closed, and the
     /// focus it takes (for Esc).
     new_menu: Option<String>,
@@ -739,6 +741,7 @@ impl Workspace {
             diff_focus: cx.focus_handle(),
             terminals: None,
             project_terminals: Vec::new(),
+            agent_terminals: Vec::new(),
             new_menu: None,
             new_menu_closed_at: None,
             new_menu_focus: cx.focus_handle(),
@@ -882,7 +885,8 @@ impl Workspace {
     }
 
     fn on_hub_notice(&mut self, notice: HubNotice, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.phone_taps.is_empty() {
+        // An agent's question changes nothing the phones show.
+        if !matches!(notice, HubNotice::Ask(_)) && !self.phone_taps.is_empty() {
             self.tap_phones(|| bhippi_phone::Tap::Changed);
         }
         match notice {
@@ -898,6 +902,7 @@ impl Workspace {
                 cx.emit(WorkspaceEvent::ShowProject(project_id));
             }
             HubNotice::QpChanged(chat_id) => self.show_qp(&chat_id, cx),
+            HubNotice::Ask(call) => self.on_window_ask(call, window, cx),
             HubNotice::AppAction(action) => self.run_app_action(action, window, cx),
             HubNotice::Navigate(target) => {
                 use bhippi_core::app_nav::NavTarget;
@@ -1681,6 +1686,15 @@ impl Workspace {
         .detach();
     }
 
+    /// Tells the open models' server whether a chat works with one, so the
+    /// model is not loaded anew while the chat's tools run.
+    fn note_local_work(&self) {
+        let works = self.chats.iter().any(|c| {
+            c.status == bhippi_protocol::ChatStatus::Running && self.local_model_of(&c.id).is_some()
+        });
+        crate::local_models::server::AT_WORK.store(works, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Gives every open chat view its account's latest plan limits.
     pub(super) fn push_limits(&mut self, cx: &mut Context<Self>) {
         let open: Vec<(Entity<ChatView>, String, String)> = self
@@ -1692,6 +1706,7 @@ impl Workspace {
             })
             .collect();
         crate::local_models::server::used(&self.local_models_used());
+        self.note_local_work();
         let others = open.iter().filter_map(|(_, id, _)| self.other_model_of(id)).collect();
         crate::local_models::others::wait_for(others);
         for (view, chat_id, agent_id) in open {
@@ -2076,7 +2091,6 @@ impl Workspace {
             A::RemoveProject(id) => self.remove_project(&id, window, cx),
             A::DeleteProject(id) => self.delete_project_forever(&id, window, cx),
             A::SettingChanged(key) => cx.emit(WorkspaceEvent::SettingChanged(key)),
-            A::OpenFile(path) => self.open_file(&path, window, cx),
             A::TogglePane(name) => {
                 if let Some(tab) = PaneTab::from_action_name(name) {
                     self.toggle_panel(tab, window, cx);
@@ -2287,6 +2301,10 @@ impl Workspace {
         }
         let Some(target) = self.chat_target(chat_id) else { return false };
         self.note_wish(chat_id, &text);
+        // An open model that was ejected may be loaded again for this.
+        if let Some(model) = self.local_model_of(chat_id) {
+            crate::local_models::server::wanted(model);
+        }
         // Also a normal send: the chat may look idle while its turn is only
         // starting, and what the user says then belongs in that turn.
         self.core.steer_message_with_files(target, text, files, steer.unwrap_or(false));
@@ -2517,6 +2535,22 @@ impl Workspace {
                 ChatRequest::OpenUsage { agent_id } => {
                     self.open_usage(agent_id.clone(), window, cx);
                 }
+                // "Try again" after an open model could not be loaded.
+                ChatRequest::LoadModel => {
+                    if let Some(model) = self.local_model_of(chat_id) {
+                        use crate::local_models::{files, server};
+                        std::thread::spawn(move || {
+                            // A failure is shown in the chat (`LocalPhase::Failed`).
+                            if files(model).is_some() {
+                                let _ = server::load(model);
+                            } else {
+                                server::download(model, move || {
+                                    let _ = server::load(model);
+                                });
+                            }
+                        });
+                    }
+                }
                 // "Stopped: …" › Allow again: computer use belongs to the shell.
                 ChatRequest::AllowComputer => {
                     cx.emit(WorkspaceEvent::AllowComputer(chat_id.to_string()));
@@ -2572,6 +2606,7 @@ impl Workspace {
             {
                 self.load_usage(cx);
             }
+            self.note_local_work();
             self.note_turn_end(&update.chat_id, before, *status);
             self.follow_previews(&update.chat_id, before, *status, cx);
             self.notify_status(&update.chat_id, before, *status, cx);

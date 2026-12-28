@@ -17,9 +17,10 @@ use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, Rgba, SharedString, Window, div, prelude::*, px,
 };
 
+use super::model_shop::{delete_question, loses_files};
 use super::settings::{
-    Section, button, dot, icon_button, input_box, note, note_row, page, pick_button, section,
-    setting_block, setting_row, toggle,
+    AddressForm, Section, button, dot, icon_button, input_box, note, note_row, page, pick_button,
+    section, setting_block, setting_row, toggle,
 };
 use super::{Shell, glass};
 use crate::prefs;
@@ -296,23 +297,51 @@ impl Shell {
                     ))),
                 ),
             };
+            let asks_first = loses_files(&facts.phase);
             let bin = m.file.is_some().then(|| {
                 kit::icon_button_sm(format!("local-{}-remove", m.id), Icon::Trash, &glass::theme())
                     .tooltip(kit::tooltip("Delete it from this PC"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(json) = local_models::remove(m) {
-                            let _ = prefs::set(&this.store, local_models::SETTING, &json);
+                        if asks_first {
+                            this.settings.removing_model = Some(m.id);
+                            cx.notify();
+                        } else {
+                            this.remove_local_model(m, cx);
                         }
-                        cx.notify();
                     }))
             });
-            rows.push(setting_row(
-                m.name,
-                status,
-                div().flex().items_center().gap(px(SPACE_SM)).children(bin).children(control),
-            ));
+            let controls = div().flex().items_center().gap(px(SPACE_SM));
+            let controls = if self.settings.removing_model == Some(m.id) {
+                let (delete, keep) = delete_question(m);
+                controls
+                    .child(delete.on_click(
+                        cx.listener(move |this, _, _, cx| this.remove_local_model(m, cx)),
+                    ))
+                    .child(keep.on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.removing_model = None;
+                        cx.notify();
+                    })))
+            } else {
+                controls.children(bin).children(control)
+            };
+            rows.push(setting_row(m.name, status, controls));
         }
         section("Open Models", rows)
+    }
+
+    fn remove_local_model(
+        &mut self,
+        model: &'static crate::local_models::LocalModel,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::local_models;
+        self.settings.removing_model = None;
+        if let Some(json) = local_models::remove(model)
+            && let Err(why) = prefs::set(&self.store, local_models::SETTING, &json)
+        {
+            crate::diagnostics::log(&format!("saving the open models: {why:#}"));
+        }
+        cx.notify();
     }
 
     /// Models from LM Studio, Ollama and the user's own addresses.
@@ -359,12 +388,18 @@ impl Shell {
                             input
                         });
                         window.focus(&gpui::Focusable::focus_handle(&input, cx));
-                        this.settings.address_form = Some((input, None));
+                        let enter = cx.subscribe(&input, |this: &mut Self, _, event, cx| {
+                            if matches!(event, bhippi_ui::TextInputEvent::Submit(_)) {
+                                this.add_model_address(cx);
+                            }
+                        });
+                        this.settings.address_form =
+                            Some(AddressForm { input, wrong: None, _enter: enter });
                         cx.notify();
                     },
                 )),
             )),
-            Some((input, wrong)) => {
+            Some(AddressForm { input, wrong, .. }) => {
                 let cancel =
                     button("address-cancel", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                         this.settings.address_form = None;
@@ -388,8 +423,8 @@ impl Shell {
 
     fn add_model_address(&mut self, cx: &mut Context<Self>) {
         use crate::local_models::others;
-        let Some((input, wrong)) = &mut self.settings.address_form else { return };
-        match others::add(input.read(cx).text()) {
+        let Some(form) = &mut self.settings.address_form else { return };
+        match others::add(form.input.read(cx).text()) {
             Ok((server, json)) => {
                 self.settings.address_form = None;
                 if let Err(why) = prefs::set(&self.store, others::SETTING, &json) {
@@ -397,7 +432,7 @@ impl Shell {
                 }
                 std::thread::spawn(move || others::look(&server));
             }
-            Err(why) => *wrong = Some(why),
+            Err(why) => form.wrong = Some(why),
         }
         cx.notify();
     }

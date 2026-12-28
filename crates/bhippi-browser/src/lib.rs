@@ -134,6 +134,9 @@ pub(crate) enum Command {
     Place(Option<(TabId, PhysRect)>),
     /// Keeps a hidden tab painting, out of sight, at this size (or stops).
     Park(TabId, Option<(i32, i32)>),
+    /// An agent's action on a tab begins (true) or ends: the tab paints
+    /// meanwhile, out of sight when it is not on screen.
+    Act(TabId, bool),
     Focus(TabId),
     Eval {
         id: TabId,
@@ -288,6 +291,7 @@ pub struct BrowserActivity {
 impl Drop for BrowserActivity {
     fn drop(&mut self) {
         lock(&self.host.shared.table).activity.remove(&self.tab);
+        self.host.shared.send(Command::Act(self.tab, false));
         self.host.shared.notify();
     }
 }
@@ -352,6 +356,7 @@ impl BrowserHost {
         }
         table.activity.insert(tab, (loads, action));
         drop(table);
+        self.shared.send(Command::Act(tab, true));
         self.shared.notify();
         Ok(BrowserActivity { host: self.clone(), tab })
     }

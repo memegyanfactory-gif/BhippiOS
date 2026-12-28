@@ -442,6 +442,12 @@ impl Player {
                     let text = save_scene(&game.rt.sim.world, &self.registry)?;
                     self.emit(&Event::Scene { text });
                 }
+                Command::Query { what: Query::Picture { width, height } } => {
+                    let rt = &self.game.as_ref().ok_or_else(no_game)?.rt;
+                    let hud = rt.hud_layout((width, height));
+                    let particles = rt.particles.draw_list(&rt.sim.world);
+                    self.emit(&Event::Picture { hud, particles });
+                }
                 Command::Input { action, value } => {
                     self.game.as_mut().ok_or_else(no_game)?.inputs.push((action, value));
                 }

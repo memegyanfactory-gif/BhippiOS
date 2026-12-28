@@ -2250,7 +2250,7 @@ impl ChatOps for CoreChatOps {
     }
 
     fn app_action(&self, call: &AppActionArgs) -> Result<String, String> {
-        use bhippi_core::app_actions::{AppAction, PANES, pane};
+        use bhippi_core::app_actions::{AppAction, PANES, WindowAsk, pane};
         let act = call.action.as_str();
         let show = |action| self.hub.notify(HubNotice::AppAction(action));
         let value = || call.value.as_deref().ok_or_else(|| format!("{act} needs `value`."));
@@ -2422,8 +2422,32 @@ impl ChatOps for CoreChatOps {
             }),
             "open_file" => {
                 let path = value()?;
-                show(AppAction::OpenFile(path.to_string()));
-                Ok(format!("Showing {path} in the file view."))
+                // In the named chat's or project's folder; else in the one
+                // of the chat in front, which the window knows.
+                let folder = if call.chat.is_some() {
+                    self.chat_folder(&chat()?.id)
+                } else if let Some(name) = &call.project {
+                    Some(PathBuf::from(self.find_project(name)?.path))
+                } else {
+                    None
+                };
+                let at = match folder {
+                    Some(folder) => folder.join(path).to_string_lossy().into_owned(),
+                    None => path.to_string(),
+                };
+                let ask = WindowAsk::Show { panel: "file", at: Some(at) };
+                self.hub.ask_window("", ask).map(|a| a.said)
+            }
+            "show_pane" | "close_pane" => {
+                let name = value()?;
+                let panel = pane(name).ok_or_else(|| {
+                    format!("There is no pane \"{name}\". Panes: {}.", PANES.join(", "))
+                })?;
+                let ask = match act {
+                    "show_pane" => WindowAsk::Show { panel, at: None },
+                    _ => WindowAsk::Close { panel },
+                };
+                self.hub.ask_window("", ask).map(|a| a.said)
             }
             "toggle_pane" => {
                 let name = value()?;
@@ -3449,11 +3473,6 @@ mod tests {
                 "A new chat is open in Shop.",
                 AppAction::NewChat(project.id.clone()),
             ),
-            (
-                json!({"action": "open_file", "value": "src/main.rs"}),
-                "Showing src/main.rs in the file view.",
-                AppAction::OpenFile("src/main.rs".into()),
-            ),
         ] {
             let (error, text) = act(&s.tools, args.clone());
             assert!(!error && text == said, "{args}: {text}");
@@ -3502,6 +3521,44 @@ mod tests {
                 assert!(text.contains("said no"), "{text}");
             }
         }
+    }
+
+    /// Opening a file and showing or closing a panel say what the window
+    /// answered, not what was asked of it.
+    #[test]
+    fn app_action_waits_for_the_window() {
+        use bhippi_core::app_actions::WindowAsk;
+        let s = setup();
+        let notices = s._core.notices();
+        let window = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            while asked.len() < 4 {
+                if let Ok(HubNotice::Ask(call)) = notices.recv_blocking() {
+                    call.answer(match asked.len() {
+                        1 => Err("There is no such file.".into()),
+                        n => Ok(format!("answer {n}").into()),
+                    });
+                    asked.push(call.ask.clone());
+                }
+            }
+            asked
+        });
+        let act = |args: Value| call(&s.tools, &s.lead, "app_action", args);
+        assert_eq!(
+            act(json!({"action": "open_file", "value": "src/main.rs", "project": "Shop"})),
+            (false, "answer 0".into())
+        );
+        let (error, text) = act(json!({"action": "open_file", "value": "nope.rs"}));
+        assert!(error && text.contains("no such file"), "{text}");
+        assert!(!act(json!({"action": "show_pane", "value": "changes"})).0);
+        assert!(!act(json!({"action": "close_pane", "value": "diff"})).0);
+        let asked = window.join().unwrap();
+        let shop = s.hub.with_store(|st| st.list_projects()).unwrap()[0].path.clone();
+        let in_shop = PathBuf::from(shop).join("src/main.rs").to_string_lossy().into_owned();
+        assert_eq!(asked[0], WindowAsk::Show { panel: "file", at: Some(in_shop) });
+        assert_eq!(asked[1], WindowAsk::Show { panel: "file", at: Some("nope.rs".into()) });
+        assert_eq!(asked[2], WindowAsk::Show { panel: "diff", at: None });
+        assert_eq!(asked[3], WindowAsk::Close { panel: "diff" });
     }
 
     #[test]

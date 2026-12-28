@@ -327,7 +327,8 @@ impl ChatActor {
             if let Err(err) = lock(&inner.store).refresh_turn_metrics() {
                 log_line!("could not count the turns of {id}: {err}");
             }
-            let mut newer = lock(&inner.store).events_of_type(&id, "user-message").unwrap_or_default();
+            let mut newer =
+                lock(&inner.store).events_of_type(&id, "user-message").unwrap_or_default();
             newer.retain(|e| {
                 matches!(e, AgentEvent::UserMessage { message_id, .. } if waiting.contains(message_id))
             });

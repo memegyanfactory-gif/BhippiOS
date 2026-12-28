@@ -259,10 +259,7 @@ fn own_files(
 
 /// The agent's own names for the chat's conversations, without those another
 /// chat still needs.
-pub(crate) fn own_sessions(
-    store: &SharedStore,
-    chat_id: &str,
-) -> Result<Vec<String>, StoreError> {
+pub(crate) fn own_sessions(store: &SharedStore, chat_id: &str) -> Result<Vec<String>, StoreError> {
     let store = lock(store);
     let mut sessions: Vec<String> = store
         .events_of_type(chat_id, "session-ready")?

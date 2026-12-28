@@ -29,6 +29,9 @@ const CODING_CHAT_TOOLS: usize = 24;
 /// without tool search (Codex, ACP agents). Lower it as texts get shorter;
 /// raise it only on purpose.
 const CODING_CHAT_BUDGET: usize = 2_300;
+/// The most tools a chat in a game's folder may list: a coding chat's and
+/// the game tools most turns need. The rest stay behind `more_tools`.
+const GAME_CHAT_TOOLS: usize = CODING_CHAT_TOOLS + 11;
 
 struct IdleBrowser;
 
@@ -308,6 +311,11 @@ fn every_tool_a_chat_gets_fits_the_budget() {
         }
         if caller == &in_game {
             assert!(listed("game_plan_write") && listed("scene_read"), "{kind}");
+        }
+        if caller == &in_game {
+            assert!(tools.len() <= GAME_CHAT_TOOLS, "a game chat lists {} tools", tools.len());
+            let reachable = |n: &str| hidden.iter().any(|t| t["name"] == n);
+            assert!(reachable("asset_render") && reachable("game_phase_check"), "{kind}");
         }
         if caller == &on_phone {
             assert!(listed("mobile_ui"), "{kind}");

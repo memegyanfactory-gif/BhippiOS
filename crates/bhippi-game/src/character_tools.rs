@@ -161,13 +161,22 @@ pub(crate) fn glb_of(name: &str, file: &str, text: &str) -> Result<Vec<u8>, Engi
 }
 
 /// Which clip at what time: `"walk 0.3"`.
-fn pose_of(text: &str, model: &Model) -> Result<(usize, f32), EngineError> {
-    let (name, time) = text.split_once(' ').unwrap_or((text, "0"));
+pub(crate) fn pose_of(text: &str, model: &Model) -> Result<(usize, f32), EngineError> {
     let known = || model.clips.iter().map(|c| c.name.as_str());
+    // A clip's own name may have spaces.
+    let (name, time) = match known().any(|c| c == text) {
+        true => (text, "0"),
+        false => text.rsplit_once(' ').unwrap_or((text, "0")),
+    };
+    let name = name.trim();
     let clip = known().position(|c| c == name).ok_or_else(|| {
+        let names = known().collect::<Vec<_>>().join(", ");
         EngineError::new("unknown_clip", "pose", format!("There is no clip `{name}`."))
             .suggest(did_you_mean(name, known()))
-            .fix(format!("Clips: {}.", known().collect::<Vec<_>>().join(", ")))
+            .fix(match names.is_empty() {
+                true => "This file has no clips.".to_string(),
+                false => format!("Clips: {names}."),
+            })
     })?;
     let time = time.trim().parse().map_err(|_| {
         EngineError::new("bad_argument", "pose", format!("`{time}` is not a time in seconds."))

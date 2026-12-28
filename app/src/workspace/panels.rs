@@ -23,7 +23,13 @@ use gpui::{
 use super::panel_layout::{
     self as pl, Animator, Arrangement, Axis, Divider, EPS, Frame, Rect, SavedPanels, Sizes,
 };
-use super::{PaneTab, Workspace};
+use super::terminal_pane::give_back_focus;
+use super::{PaneTab, Workspace, WorkspaceEvent};
+use bhippi_core::app_actions::{WindowAsk, WindowCall};
+use bhippi_core::app_nav::NavTarget;
+
+/// A panel an agent asks for waits so long at a time while the user types.
+const HANDS_FULL: Duration = Duration::from_millis(600);
 
 /// Setting holding a project's open panels and layout.
 const PANELS_KEY: &str = "panels";
@@ -403,6 +409,212 @@ impl Workspace {
         ) {
             self.refresh_changes(cx);
         }
+    }
+
+    // ------------------------------------------------- what agents ask for
+
+    /// A chat's `panel` or `terminal` call ([`bhippi_core::ChatHub::ask_window`]):
+    /// done, then answered.
+    pub(super) fn on_window_ask(
+        &mut self,
+        call: WindowCall,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Nobody waits for it any more.
+        if call.left().is_zero() {
+            return;
+        }
+        if !matches!(call.ask, WindowAsk::Panels | WindowAsk::Show { .. } | WindowAsk::Close { .. })
+        {
+            return self.on_terminal_ask(call, window, cx);
+        }
+        if call.ask == WindowAsk::Panels {
+            return call.answer(Ok(self.panels_for_agent(&call.chat, cx).into()));
+        }
+        if let Some(away) = self.away_from(&call.chat) {
+            return call.answer(Err(format!(
+                "Nothing was changed: {away}. Tell them in your reply, or try again later."
+            )));
+        }
+        // Nothing moves under the user's hands.
+        if self.has_hands_full(cx) {
+            if call.left() < HANDS_FULL * 3 {
+                return call.answer(Err("Nothing was changed: the user is busy typing or \
+                     dragging. Try again later."
+                    .into()));
+            }
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(HANDS_FULL).await;
+                this.update_in(cx, |this, window, cx| this.on_window_ask(call, window, cx)).ok();
+            })
+            .detach();
+            return;
+        }
+        let done = match call.ask.clone() {
+            WindowAsk::Show { panel, at } => {
+                self.show_for_agent(&call.chat, panel, at.as_deref(), window, cx)
+            }
+            WindowAsk::Close { panel } => self.close_for_agent(panel, cx),
+            _ => return,
+        };
+        // After the shell has done its part (Settings).
+        cx.defer(move |_| call.answer(done.map(Into::into)));
+    }
+
+    /// Why what this chat shows would not be seen: the user looks at another
+    /// project. The Orchestrator belongs to none.
+    pub(super) fn away_from(&self, chat: &str) -> Option<String> {
+        let project = self.hub().chat(chat).ok()?.project_id;
+        if !self.projects.iter().any(|p| p.id == project) {
+            return None;
+        }
+        let Some(front) = self.focused_project_id() else {
+            return Some("the user has no chat of this project in front".into());
+        };
+        let name = self.projects.iter().find(|p| p.id == front).map_or("", |p| p.name.as_str());
+        (front != project).then(|| format!("the user is looking at another project, {name}"))
+    }
+
+    /// What lies over the panels now, to be said with an answer.
+    fn covered_by(&self) -> &'static str {
+        let view = self.hub().app_view();
+        match view.screen.as_str() {
+            "settings" => " Settings lies over it.",
+            _ if view.orchestrator_open => " The Orchestrator is open over it.",
+            _ if !view.active => " Bhippi is not the active window.",
+            _ => "",
+        }
+    }
+
+    fn panels_for_agent(&self, chat: &str, cx: &gpui::App) -> String {
+        if let Some(away) = self.away_from(chat) {
+            return format!("Nothing of this project is on screen: {away}.");
+        }
+        let open: Vec<String> = self
+            .side_tabs()
+            .iter()
+            .map(|tab| match self.panels.popped.contains_key(tab) {
+                true => format!("{} (own window)", tab.label()),
+                false => tab.label().to_string(),
+            })
+            .collect();
+        let none = || "none".to_string();
+        let mut said =
+            format!("Open panels: {}.", if open.is_empty() { none() } else { open.join(", ") });
+        if let Some(file) = self.file_in_view() {
+            said.push_str(&format!("\nFile beside the chat: {file}"));
+        }
+        if self.is_panel_open(PaneTab::Files)
+            && let Some(file) = self.browser.editor.as_ref().and_then(|e| e.read(cx).active_path())
+        {
+            said.push_str(&format!("\nFile in the Files panel: {file}"));
+        }
+        let unsaved = self.unsaved_files(cx);
+        if !unsaved.is_empty() {
+            said.push_str(&format!("\nUnsaved edits of the user: {}", unsaved.join(", ")));
+        }
+        said + self.covered_by()
+    }
+
+    fn show_for_agent(
+        &mut self,
+        chat: &str,
+        panel: &str,
+        at: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        if panel == "settings" {
+            let page = at.map(String::from);
+            let said = page.as_ref().map_or("Settings".into(), |p| format!("Settings › {p}"));
+            cx.emit(WorkspaceEvent::Navigate(NavTarget::Settings(page)));
+            return Ok(format!("Showing {said}."));
+        }
+        let tab = PaneTab::from_action_name(panel);
+        let key = tab.map(PanelKey::Tool);
+        if self.filled().is_some_and(|filled| Some(&filled) != key.as_ref()) {
+            return Err("Nothing was changed: the user has one panel filling the window.".into());
+        }
+        let covered = self.covered_by();
+        let before = window.focused(cx);
+        match (tab, at) {
+            (None, None) => return Err("Give `at`: the file.".into()),
+            (None | Some(PaneTab::Files | PaneTab::Diff | PaneTab::Video), Some(at)) => {
+                let shown = self.show_file_for_agent(chat, at, tab == Some(PaneTab::Diff), cx);
+                give_back_focus(before, window);
+                return shown.map(|said| said + covered);
+            }
+            (Some(PaneTab::Terminal), Some(at)) => {
+                let number = at.trim_start_matches('#').parse::<u64>();
+                let number = number.map_err(|_| "For terminal, `at` is a tab's number.")?;
+                let (id, _) = self.agent_tab(chat, Some(number), cx)?;
+                if let Some(tabs) = self.terminals.clone() {
+                    tabs.update(cx, |tabs, cx| tabs.activate(id, window, cx));
+                }
+            }
+            // An address goes through the site question of the browser tools.
+            (Some(PaneTab::Browser), Some(_)) => {
+                return Err("Open the page with browser_navigate; then show the browser.".into());
+            }
+            (Some(tab), Some(_)) => {
+                return Err(format!("{} takes no `at`.", tab.label()));
+            }
+            (Some(_), None) => {}
+        }
+        let Some(tab) = tab else { return Err("Which panel?".into()) };
+        let key = PanelKey::Tool(tab);
+        if self.panels.popped.contains_key(&tab) {
+            give_back_focus(before, window);
+            return Ok(format!("{} is open in a window of its own.", tab.label()));
+        }
+        let focus = self.panels.focus.clone();
+        self.show_panel(tab, window, cx);
+        self.panels.focus = focus;
+        if !self.is_panel_visible(tab) {
+            // Full focus draws only the panel in focus.
+            self.panels.focus = Some(key.clone());
+        }
+        self.panels.reveal = Some(key);
+        give_back_focus(before, window);
+        let mut said = format!("{} is on screen.", tab.label());
+        // These follow the chat in front, which may be another one.
+        let front = self.focused_chat_id().unwrap_or_default();
+        if !chat.is_empty()
+            && front != chat
+            && matches!(tab, PaneTab::Diff | PaneTab::Files | PaneTab::Session | PaneTab::Tasks)
+            && let Some(other) = self.chats.iter().find(|c| c.id == front)
+        {
+            said.push_str(&format!(" It shows the chat in front, {}.", other.display_name()));
+        }
+        Ok(said + covered)
+    }
+
+    fn close_for_agent(&mut self, panel: &str, cx: &mut Context<Self>) -> Result<String, String> {
+        match panel {
+            "file" => return self.close_files_for_agent(cx),
+            "settings" => {
+                // The shell closes Settings when the projects window is wanted.
+                let front = self.focused_project_id().unwrap_or_default();
+                cx.emit(WorkspaceEvent::ShowProject(front));
+                return Ok("Settings is closed.".into());
+            }
+            _ => {}
+        }
+        let Some(tab) = PaneTab::from_action_name(panel) else {
+            return Err(format!("There is no panel \"{panel}\"."));
+        };
+        if !self.is_panel_open(tab) {
+            return Ok(format!("{} was not open.", tab.label()));
+        }
+        if self.panels.popped.contains_key(&tab) {
+            return Err(format!(
+                "{} is in a window of its own, which the user closes.",
+                tab.label()
+            ));
+        }
+        self.close_panel(tab, cx);
+        Ok(format!("{} is closed.", tab.label()))
     }
 
     /// Mission Control on or off (the top bar, the sidebar, Ctrl+Shift+O).

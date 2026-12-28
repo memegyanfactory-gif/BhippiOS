@@ -46,12 +46,46 @@ pub fn group(tool: &str) -> Option<&'static str> {
     } else if crate::widget_tools::NAMES.contains(&tool) {
         Some("widgets")
     } else {
-        crate::media::family(tool)
+        crate::media::family(tool).or_else(|| game_group(tool))
+    }
+}
+
+/// The game tools beyond the core that a game's folder lists.
+fn game_group(tool: &str) -> Option<&'static str> {
+    match tool {
+        "game_plan_set"
+        | "game_plan_amend"
+        | "game_blocker"
+        | "game_phase_check"
+        | "game_phase_complete"
+        | "game_review"
+        | "game_replay_record"
+        | "game_replay"
+        | "game_visual_round"
+        | "asset_review" => Some("game-phases"),
+        "scene_remove_entity" | "environment_set" | "lighting_bake" => Some("game-scenes"),
+        "paint_run" | "asset_inspect" | "asset_render" | "character_make" | "draw_run"
+        | "blender_run" | "reference_image" | "picture_check" | "picture_compare" => {
+            Some("game-assets")
+        }
+        _ if tool.starts_with("library_") || tool.starts_with("graph_") => Some("game-assets"),
+        _ => None,
     }
 }
 
 /// The groups that are remembered over a restart.
-const GROUPS: [&str; 7] = ["computer", "mobile", "apps", "pictures", "film", "sound", VIDEOS];
+const GROUPS: [&str; 10] = [
+    "computer",
+    "mobile",
+    "apps",
+    "pictures",
+    "film",
+    "sound",
+    VIDEOS,
+    "game-phases",
+    "game-scenes",
+    "game-assets",
+];
 
 /// The settings key a chat's used groups are saved under.
 pub fn setting_key(chat: &str) -> String {
@@ -114,7 +148,7 @@ pub fn describe(def: &Value) -> ToolOutput {
 }
 
 /// Other words people and models use for what the tools call by one name.
-const ALSO: [(&str, &str); 10] = [
+const ALSO: [(&str, &str); 16] = [
     ("film", "video"),
     ("movie", "video"),
     ("phone", "mobile"),
@@ -125,6 +159,12 @@ const ALSO: [(&str, &str); 10] = [
     ("photo", "picture"),
     ("music", "sound"),
     ("audio", "sound"),
+    ("show", "panel"),
+    ("setting", "panel"),
+    ("diff", "panel"),
+    ("file", "panel"),
+    ("shell", "terminal"),
+    ("console", "terminal"),
 ];
 /// Tools named for one question at most.
 const MOST_FOUND: usize = 12;

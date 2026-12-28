@@ -22,16 +22,20 @@ use bhippi_ui::theme::{
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, FontWeight, Rgba, ScrollHandle, SharedString,
-    Subscription, Window, div, font, prelude::*, px,
+    Stateful, Subscription, Window, div, font, prelude::*, px, relative,
 };
 
-use super::settings::{button, icon_button, input_box, note};
+use super::settings::{button, danger_button, icon_button, input_box, note};
 use super::{Shell, glass};
 use crate::local_models::hub::{self, Detail, Fit, Found, Memory, PICKS, Sort, Version};
 use crate::local_models::{self, LocalModel, server};
 use crate::prefs;
 
+/// The list's width; in a narrow window its share of the page.
 const LIST_W: f32 = 330.;
+const LIST_SHARE: f32 = 0.4;
+/// A version's name keeps this much, or its buttons go to a second line.
+const VERSION_W: f32 = 200.;
 const LOGO: f32 = 32.;
 /// Typing goes on: the search waits this long.
 const PAUSE: Duration = Duration::from_millis(350);
@@ -84,6 +88,8 @@ pub struct ModelShop {
     /// The number of the last search: older answers are not shown.
     asked: u64,
     open: Option<Open>,
+    /// The model whose deletion is being asked about, by id.
+    removing: Option<&'static str>,
     memory: Option<Memory>,
     scroll: ScrollHandle,
     no_opencode: bool,
@@ -114,6 +120,7 @@ impl ModelShop {
             list: Load::Waiting,
             asked: 0,
             open: None,
+            removing: None,
             memory: None,
             scroll: ScrollHandle::new(),
             no_opencode,
@@ -181,6 +188,7 @@ impl ModelShop {
         {
             return;
         }
+        self.removing = None;
         self.open = Some(Open {
             id: id.clone(),
             detail: Load::Waiting,
@@ -197,30 +205,36 @@ impl ModelShop {
             }
             return;
         }
-        // One after the other would show the versions later than needed.
-        let (one, two) = (id.clone(), id.clone());
-        let detail = cx.background_executor().spawn(async move { hub::detail(&one) });
-        let about = cx.background_executor().spawn(async move { hub::readme(&two) });
+        // Both at once: the versions do not wait for the page.
+        let asked = id.clone();
+        let detail = cx.background_executor().spawn(async move { hub::detail(&asked) });
         cx.spawn(async move |this, cx| {
             let detail = detail.await;
-            let mut open_still = |set: &mut dyn FnMut(&mut Open)| {
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(open) = this.open.as_mut().filter(|open| open.id == id) {
-                        set(open);
-                        cx.notify();
-                    }
-                });
-            };
-            let mut detail = Some(detail);
-            open_still(&mut |open| {
-                if let Some(detail) = detail.take() {
+            let _ = this.update(cx, |this, cx| {
+                if let Some(open) = this.open.as_mut().filter(|open| open.id == id) {
                     open.detail = detail.into();
+                    cx.notify();
                 }
             });
-            let mut about = Some(about.await);
-            open_still(&mut |open| {
-                if let Some(about) = about.take() {
+        })
+        .detach();
+        self.get_about(cx);
+    }
+
+    /// Gets the open model's own page.
+    fn get_about(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &mut self.open else { return };
+        open.about = Load::Waiting;
+        let id = open.id.clone();
+        cx.notify();
+        let asked = id.clone();
+        let about = cx.background_executor().spawn(async move { hub::readme(&asked) });
+        cx.spawn(async move |this, cx| {
+            let about = about.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(open) = this.open.as_mut().filter(|open| open.id == id) {
                     open.about = about.map(|text| Rc::new(markdown::parse(&text))).into();
+                    cx.notify();
                 }
             });
         })
@@ -240,6 +254,7 @@ impl ModelShop {
     }
 
     fn remove(&mut self, model: &'static LocalModel, cx: &mut Context<Self>) {
+        self.removing = None;
         if let Some(json) = local_models::remove(model) {
             self.save(&json);
         }
@@ -307,12 +322,14 @@ impl ModelShop {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(LIST_W))
+            .w(relative(LIST_SHARE))
+            .max_w(px(LIST_W))
             .h_full()
             .min_h_0()
             .gap(px(SPACE_MD))
             .child(
                 input_box(self.input.clone(), LIST_W)
+                    .w_full()
                     .h(px(CONTROL_H))
                     .gap(px(SPACE_SM))
                     // The glass stands before the text.
@@ -321,7 +338,12 @@ impl ModelShop {
             )
             .child(kit::segmented(
                 "shop-sort",
-                ["Trending", "Downloads", "Newest"].map(Segment::label),
+                // Short words: the list can be narrow.
+                [("Trending", "Popular now"), ("Top", "Most downloaded"), ("New", "Newest first")]
+                    .map(|(label, hint)| Segment {
+                        hint: Some(hint.into()),
+                        ..Segment::label(label)
+                    }),
                 sorts.iter().position(|s| *s == self.sort).unwrap_or(0),
                 &theme,
                 cx.listener(move |this, ix: &usize, _, cx| {
@@ -344,7 +366,7 @@ impl ModelShop {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .w(px(LIST_W))
+                                    .w_full()
                                     .gap(px(SPACE_2XS))
                                     .pr(px(SPACE_LG))
                                     .pb(px(SPACE_XL))
@@ -532,13 +554,22 @@ impl ModelShop {
                 }
             }),
         )
-        .w(px(240.));
+        .w_full()
+        .max_w(px(240.));
         let top = top.child(can_do(&detail.found, &theme)).child(facts(detail, &theme)).child(tabs);
         let body = match open.tab {
             Tab::Versions => self.render_versions(open, detail, window, cx).into_any_element(),
             Tab::About => match &open.about {
                 Load::Waiting => state_line(Icon::Loader, "Getting its page…", &theme),
-                Load::Failed(why) => state_line(Icon::AlertCircle, why.clone(), &theme),
+                Load::Failed(why) => div()
+                    .child(state_line(Icon::AlertCircle, why.clone(), &theme))
+                    .child(
+                        div().flex().px(px(SPACE_XL)).child(
+                            icon_button("shop-about-again", Icon::Refresh, "Try again")
+                                .on_click(cx.listener(|this, _, _, cx| this.get_about(cx))),
+                        ),
+                    )
+                    .into_any_element(),
                 Load::Here(blocks) => {
                     let style = MarkdownStyle {
                         theme,
@@ -576,9 +607,10 @@ impl ModelShop {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = glass::theme();
-        let best = self.memory.map(|memory| {
+        let best = self.memory.and_then(|memory| {
             hub::best(&detail.versions, memory, local_models::tuned_version(&detail.found.id))
         });
+        let none_fits = self.memory.is_some() && best.is_none() && !detail.versions.is_empty();
         let eyes = detail.eyes.as_ref().map_or(0, |e| e.size);
         let mut order: Vec<usize> = (0..detail.versions.len()).collect();
         // The one to take first, then the others from small to big.
@@ -602,7 +634,21 @@ impl ModelShop {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(handle)
-                    .child(div().flex().flex_col().w_full().p(px(SPACE_MD)).children(rows)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .p(px(SPACE_MD))
+                            .when(none_fits, |d| {
+                                d.child(state_line(
+                                    Icon::Info,
+                                    "No version of this model fits this PC.",
+                                    &theme,
+                                ))
+                            })
+                            .children(rows),
+                    ),
             )
             .children(bar)
     }
@@ -628,14 +674,32 @@ impl ModelShop {
             icon_button(id("get"), glyph, label)
                 .on_click(cx.listener(move |this, _, _, cx| this.download(ix, cx)))
         };
+        let asks_first = loses_files(&phase);
         let bin = model.filter(|m| m.file.is_some()).map(|m| {
             kit::icon_button_sm(id("remove"), Icon::Trash, &theme)
                 .tooltip(kit::tooltip("Delete it from this PC"))
-                .on_click(cx.listener(move |this, _, _, cx| this.remove(m, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if asks_first {
+                        this.removing = Some(m.id);
+                        cx.notify();
+                    } else {
+                        this.remove(m, cx);
+                    }
+                }))
         });
+        let asks = model.is_some_and(|m| self.removing == Some(m.id));
         let mut trouble = None;
         let controls = div().flex().flex_none().items_center().gap(px(SPACE_SM));
         let controls = match (&phase, model) {
+            (_, Some(m)) if asks => {
+                let (delete, keep) = delete_question(m);
+                controls
+                    .child(delete.on_click(cx.listener(move |this, _, _, cx| this.remove(m, cx))))
+                    .child(keep.on_click(cx.listener(|this, _, _, cx| {
+                        this.removing = None;
+                        cx.notify();
+                    })))
+            }
             (LocalPhase::Downloading(_), Some(m)) => controls.child(
                 icon_button(id("stop"), Icon::Stop, "Cancel")
                     .tooltip(kit::tooltip("Stop; the next try goes on from here"))
@@ -698,14 +762,16 @@ impl ModelShop {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(SPACE_LG))
+                    .gap_x(px(SPACE_LG))
+                    .gap_y(px(SPACE_MD))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(VERSION_W))
                             .gap(px(SPACE_XS))
                             .child(
                                 div()
@@ -728,12 +794,20 @@ impl ModelShop {
                     )
                     .child(
                         div()
+                            .flex()
                             .flex_none()
-                            .text_size(px(TEXT_UI))
-                            .text_color(theme.text_muted)
-                            .child(gigabytes(size)),
-                    )
-                    .child(controls),
+                            .items_center()
+                            .gap(px(SPACE_LG))
+                            .ml_auto()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(TEXT_UI))
+                                    .text_color(theme.text_muted)
+                                    .child(gigabytes(size)),
+                            )
+                            .child(controls),
+                    ),
             )
             .children(progress)
             .children(
@@ -799,6 +873,31 @@ impl Render for ModelShop {
 
 fn has_files(phase: &LocalPhase) -> bool {
     matches!(phase, LocalPhase::Off | LocalPhase::Loading | LocalPhase::Ready)
+}
+
+/// Deleting the model now would throw a download away.
+pub(super) fn loses_files(phase: &LocalPhase) -> bool {
+    !matches!(phase, LocalPhase::Missing | LocalPhase::Downloading(0))
+}
+
+/// In place of a model's buttons after its trash was pressed: do it, or keep
+/// the model.
+pub(super) fn delete_question(model: &LocalModel) -> (Stateful<Div>, Stateful<Div>) {
+    let own = hub::folder(model.hub_id());
+    let (label, tip) = match local_models::files(model) {
+        Some(files) if !files.model.starts_with(&own) => {
+            ("Take off the list".to_string(), "Its files stay: another program keeps them")
+        }
+        Some(_) if model.size > 0 => (
+            format!("Delete {}", gigabytes(model.size)),
+            "Its files are deleted for good; to use it again it must be downloaded again",
+        ),
+        _ => ("Delete".to_string(), "What was downloaded of it is deleted for good"),
+    };
+    let delete = danger_button(format!("model-delete-{}", model.id), label);
+    let keep =
+        kit::icon_button_sm(format!("model-keep-{}", model.id), Icon::Close, &glass::theme());
+    (delete.tooltip(kit::tooltip(tip)), keep.tooltip(kit::tooltip("Keep it")))
 }
 
 fn logo(id: &str, size: f32, theme: &Theme) -> AnyElement {
@@ -1094,6 +1193,15 @@ mod tests {
         assert_eq!(short(35_100_000_000), "35.1B");
         assert_eq!(short(240_000_000), "240M");
         assert_eq!(gigabytes(5_700_000_000), "5.7 GB");
+    }
+
+    #[test]
+    fn a_download_is_not_thrown_away_without_a_question() {
+        assert!(!loses_files(&LocalPhase::Missing));
+        assert!(!loses_files(&LocalPhase::Downloading(0)));
+        assert!(loses_files(&LocalPhase::Downloading(900)));
+        assert!(loses_files(&LocalPhase::Failed("cut off".into())), "a part may be there");
+        assert!(loses_files(&LocalPhase::Ready));
     }
 
     #[test]

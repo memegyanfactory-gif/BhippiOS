@@ -52,6 +52,9 @@ pub struct LocalModelState {
     pub mode: Option<&'static str>,
     /// The context it was started with, in tokens.
     pub context: Option<u64>,
+    /// Tokens in its context now, as far as an answer has come: the agent
+    /// itself says so only when the answer is complete.
+    pub used: Option<u64>,
     /// Tokens a second in the last answer: reading the prompt, writing.
     pub reading: Option<f64>,
     pub writing: Option<f64>,
@@ -61,6 +64,9 @@ pub struct LocalModelState {
     pub size_mib: Option<u64>,
     /// It loads again, smaller: other programs filled the graphics card.
     pub makes_room: bool,
+    /// Bhippi runs it itself, so it can be loaded again from the chat.
+    /// Another program's model comes back by itself.
+    pub ours: bool,
 }
 
 /// "34%", or how much is here when the whole is not known.
@@ -77,6 +83,37 @@ impl LocalModelState {
     /// A message can go out: it runs, or it is loaded on the way.
     pub fn takes_messages(&self) -> bool {
         matches!(self.phase, LocalPhase::Ready | LocalPhase::Off)
+    }
+
+    /// It did not load, and can be told to try again.
+    pub fn can_retry(&self) -> bool {
+        self.ours && matches!(self.phase, LocalPhase::Failed(_))
+    }
+
+    /// Why the send button is off while no message can go out.
+    pub fn waits_for(&self) -> &'static str {
+        match self.phase {
+            LocalPhase::Missing => "This model is not on this PC yet",
+            LocalPhase::Downloading(_) => "Ready as soon as the model is downloaded",
+            LocalPhase::Failed(_) if self.ours => "The model did not load: press Try again",
+            LocalPhase::Failed(_) => "This model cannot be used right now",
+            _ => "Ready as soon as the model is loaded",
+        }
+    }
+
+    /// Tokens in the context and its size. `used` and `limit` are the
+    /// agent's own reading; before the first one, a chat at work shows what
+    /// the model has now (it may be another chat's when this one is quiet).
+    pub fn context_reading(
+        &self,
+        used: Option<u64>,
+        limit: Option<u64>,
+        working: bool,
+    ) -> Option<(u64, u64)> {
+        let known = |n: &u64| *n > 0;
+        let limit = limit.filter(known).or(self.context.filter(known))?;
+        let now = self.used.filter(|_| working);
+        Some((used.filter(known).or(now).unwrap_or(0), limit))
     }
 }
 
@@ -343,6 +380,31 @@ mod tests {
         assert_eq!(chip_text(&snap, NOW).as_deref(), Some("5-hour 3% · Weekly 79%"));
         assert_eq!(chip_text(&LimitsSnapshot { windows: Vec::new(), ..snap }, NOW), None);
         assert_eq!(short_label("Weekly limit · GPT-5.5"), "Weekly");
+    }
+
+    #[test]
+    fn a_first_answer_shows_the_context_as_it_fills() {
+        let model =
+            LocalModelState { context: Some(64_000), used: Some(9_000), ..Default::default() };
+        assert_eq!(model.context_reading(None, None, true), Some((9_000, 64_000)));
+        assert_eq!(model.context_reading(None, None, false), Some((0, 64_000)), "a quiet chat");
+        let agent = model.context_reading(Some(12_000), Some(60_000), true);
+        assert_eq!(agent, Some((12_000, 60_000)), "the agent's own reading");
+        assert_eq!(LocalModelState::default().context_reading(Some(5), None, true), None);
+    }
+
+    #[test]
+    fn only_bhippis_own_failed_model_is_tried_again() {
+        let model = |phase, ours| LocalModelState { phase, ours, ..Default::default() };
+        let failed = || LocalPhase::Failed("no".into());
+        assert!(model(failed(), true).can_retry());
+        assert!(!model(failed(), false).can_retry());
+        assert!(!model(LocalPhase::Loading, true).can_retry());
+        assert_ne!(
+            model(failed(), true).waits_for(),
+            model(LocalPhase::Loading, true).waits_for(),
+            "nothing is loading"
+        );
     }
 
     #[test]

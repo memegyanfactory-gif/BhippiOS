@@ -499,6 +499,8 @@ pub enum Query {
     State,
     /// The current scene as JSON text.
     Scene,
+    /// What a picture of this many pixels shows besides the scene.
+    Picture { width: u32, height: u32 },
 }
 
 /// What the player tells the host.
@@ -582,6 +584,12 @@ pub enum Event {
     /// The scene as text (for `Query::Scene`).
     Scene {
         text: String,
+    },
+    /// The HUD laid out for the size asked for, and the particles
+    /// (`Query::Picture`): with the scene, all there is to draw.
+    Picture {
+        hud: Vec<crate::hud::Placed>,
+        particles: Vec<crate::particles::Sprite>,
     },
     /// An input action reached the game on this frame.
     InputSeen {

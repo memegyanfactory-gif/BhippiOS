@@ -198,6 +198,8 @@ pub enum ChatRequest {
     VideoDraw,
     /// The window that exports that video.
     VideoExport,
+    /// Load the chat's model on this PC again: it did not load.
+    LoadModel,
 }
 
 /// Made-up states for the smoke run's screenshots (in memory only).
@@ -1866,11 +1868,13 @@ impl ChatView {
                     phase,
                     mode: works.then_some("Hybrid"),
                     context: Some(65_536),
+                    used: works.then_some(12_400),
                     reading: works.then_some(312.),
                     writing: works.then_some(18.4),
                     gpu_mib: works.then_some(4_300),
                     size_mib: Some(34_400),
                     makes_room: false,
+                    ours: true,
                 }),
                 ..Default::default()
             };
@@ -3131,7 +3135,7 @@ impl Render for ChatView {
             .children(self.render_local_glow(&theme))
             .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
             .child(self.render_middle(home, status_shown, body, &theme, window, cx))
-            .when(!quiet, |view| view.children(self.render_local_notice(home, &theme)))
+            .when(!quiet, |view| view.children(self.render_local_notice(home, &theme, cx)))
             .when(!self.read_only && !home && !quiet, |view| {
                 view.child(self.render_composer(&theme, window, cx))
             })

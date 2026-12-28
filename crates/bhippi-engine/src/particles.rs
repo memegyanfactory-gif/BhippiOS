@@ -274,7 +274,7 @@ struct State {
 }
 
 /// One quad to draw.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sprite {
     pub position: [f32; 3],
     pub size: f32,

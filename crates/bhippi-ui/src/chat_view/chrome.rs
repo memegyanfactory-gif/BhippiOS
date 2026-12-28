@@ -943,9 +943,9 @@ impl ChatView {
             send_button("stop", Icon::Stop, theme, ButtonLook::Stop)
                 .tooltip(tooltip("Stop (Esc)"))
                 .on_click(cx.listener(|this, _, window, cx| this.stop(&Stop, window, cx)))
-        } else if self.waits_for_model() && !busy {
+        } else if let Some(model) = self.local_model().filter(|m| !busy && !m.takes_messages()) {
             send_button("send", Icon::ArrowUp, theme, ButtonLook::Off)
-                .tooltip(tooltip("Ready as soon as the model is loaded"))
+                .tooltip(tooltip(model.waits_for()))
         } else if has_text {
             send_button("send", Icon::ArrowUp, theme, ButtonLook::Send)
                 .tooltip(tooltip(if busy { "Queue after this turn" } else { "Send" }))

@@ -141,6 +141,8 @@ pub fn facts(model: &'static LocalModel) -> LocalModelState {
     let state = state();
     let mut facts = state.facts.get(model.id).cloned().unwrap_or_default();
     facts.name = model.name.into();
+    facts.ours = true;
+    facts.used = relay::used(model.id);
     facts.size_mib = Some(model.size >> 20).filter(|size| *size > 0);
     if facts.context.is_none() {
         facts.context = state.told.get(model.id).map(|context| (*context).into());

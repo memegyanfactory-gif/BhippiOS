@@ -18,14 +18,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Corners, Hsla, Pixels, Window, canvas, div, fill, point,
-    prelude::*, px, size,
+    AnyElement, Bounds, BoxShadow, Context, Corners, Hsla, Pixels, Window, canvas, div, fill,
+    point, prelude::*, px, size,
 };
 
-use super::ChatView;
+use super::{ChatRequest, ChatView, ChatViewEvent};
+use crate::icons::{Icon, icon};
 use crate::limits::{LocalModelState, LocalPhase};
 use crate::status::{loop_phase, redraw_on_tick};
-use crate::theme::{RADIUS_XL, SPACE_SM, TEXT_META, Theme};
+use crate::theme::{RADIUS_XL, SPACE_MD, SPACE_SM, TEXT_META, Theme};
 
 /// Where something was drawn last.
 pub(super) type Place = Rc<Cell<Bounds<Pixels>>>;
@@ -393,7 +394,12 @@ impl ChatView {
     }
 
     /// Above the message box (at the bottom on an empty chat's page).
-    pub(super) fn render_local_notice(&self, home: bool, theme: &Theme) -> Option<AnyElement> {
+    pub(super) fn render_local_notice(
+        &self,
+        home: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let state = self.local_model()?;
         let notice = if state.phase == LocalPhase::Loading {
             sign(state, self.sign_at.clone(), theme)
@@ -403,20 +409,28 @@ impl ChatView {
             div().flex_none().h(px((SIGN_H + SIGN_FOOT) * open)).into_any_element()
         } else {
             let why = trouble(state)?;
-            let mark = crate::icons::icon(crate::icons::Icon::AlertTriangle);
+            let again = state.can_retry().then(|| {
+                crate::kit::outline_button("local-again", Some(Icon::Refresh), "Try again", theme)
+                    .tooltip(crate::kit::tooltip("Load the model again"))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(ChatViewEvent::Request(ChatRequest::LoadModel));
+                    }))
+            });
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .gap(px(SPACE_SM))
+                .gap(px(SPACE_MD))
                 .w_full()
                 .px(px(SPACE_SM))
                 .pb(px(SPACE_SM))
                 .text_size(px(TEXT_META))
                 .text_color(theme.text_muted)
-                .child(mark.flex_none().size(px(13.)).text_color(theme.warn))
+                .child(icon(Icon::AlertTriangle).flex_none().size(px(13.)).text_color(theme.warn))
                 .child(div().min_w_0().child(why))
+                .children(again)
                 .into_any_element()
         };
         Some(if home {

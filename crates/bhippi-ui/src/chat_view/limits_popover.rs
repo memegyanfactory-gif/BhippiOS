@@ -53,11 +53,11 @@ impl ChatView {
         // A model on this PC: its size is known before the first answer.
         if let Some(local) = self.local_model() {
             let usage = self.transcript.usage();
-            let limit = usage
-                .and_then(|u| u.context_limit)
-                .filter(|l| *l > 0)
-                .or(local.context.filter(|l| *l > 0))?;
-            let used = usage.and_then(|u| u.context_used).unwrap_or(0);
+            let (used, limit) = local.context_reading(
+                usage.and_then(|u| u.context_used),
+                usage.and_then(|u| u.context_limit),
+                self.busy(),
+            )?;
             return Some((used, limit, (used as f64 / limit as f64).clamp(0., 1.)));
         }
         let usage = self.transcript.usage()?;
@@ -67,6 +67,13 @@ impl ChatView {
             bhippi_protocol::known_context_window(&choice.agent_id, choice.model.as_deref())
         })?;
         Some((used, limit, (used as f64 / limit as f64).clamp(0.0, 1.0)))
+    }
+
+    /// Tokens in the context and its size, for a chat with a model on this
+    /// PC (also during its first answer); `None` while there are none.
+    pub fn local_context(&self) -> Option<(u64, u64)> {
+        self.local_model()?;
+        self.context_reading().map(|(used, limit, _)| (used, limit)).filter(|(used, _)| *used > 0)
     }
 
     /// The small round meter left of the mic: the fullest limit window's

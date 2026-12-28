@@ -309,6 +309,7 @@ impl Workspace {
         let awaiting = usage.is_some_and(|u| u.context_used.is_none() && u.context_limit.is_some());
         let reading = usage
             .and_then(|u| Some((u.context_used?, u.context_limit?)))
+            .or_else(|| self.chat_view(&chat_id)?.read(cx).local_context())
             .and_then(|(used, limit)| context_share(used, limit).map(|s| (used, limit, s)));
         // Background tasks, only while some run.
         let running = transcript

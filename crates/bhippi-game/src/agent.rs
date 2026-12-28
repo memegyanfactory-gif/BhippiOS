@@ -6,14 +6,15 @@
 //! with what is wrong, where, what was meant and how to fix it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
 
 use bhippi_engine::control::{Command, Event, Mode, Query};
 use bhippi_engine::files::kinds::{PlanFile, Status};
 use bhippi_engine::files::{Migrations, validate_project};
-use bhippi_engine::world::{EngineError, load_scene};
-use bhippi_mcp::rpc::{Caller, ToolOutput, ToolSet, tool_def as tool};
+use bhippi_engine::world::{EngineError, did_you_mean, load_scene};
+pub use bhippi_mcp::rpc::{Caller, ToolSet};
+use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
 use serde_json::{Value, json};
 
 use crate::plan::{Actor, Ledger};
@@ -59,6 +60,32 @@ pub struct GameTools {
     ask_round: Option<crate::rounds::AskRound>,
     /// The user's own library, for every project.
     library: Option<PathBuf>,
+    /// The games found in each chat's folder.
+    games: std::sync::Mutex<std::collections::HashMap<String, Games>>,
+    /// Whether the chat's model can see pictures.
+    sees: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    /// What the Game pane shows of the game in a folder, in one line; `None`
+    /// while it does not have that game open.
+    user_sees: Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>,
+}
+
+/// The games in a chat's folder, as last looked for.
+#[derive(Default)]
+struct Games {
+    seen: Option<(Instant, Vec<PathBuf>)>,
+    /// The one the chat works on when there are several, from its folder on.
+    picked: Option<String>,
+}
+
+/// How long the games found in a folder are taken as they were.
+const LOOK_AGAIN: Duration = Duration::from_secs(10);
+
+/// What a tool run by the player left: the player still has the game open.
+struct Played {
+    host: PlayerHost,
+    state: Value,
+    logs: Vec<String>,
+    errors: Vec<EngineError>,
 }
 
 /// Starts a chat that makes a picture: (parent chat id, provider, brief) →
@@ -122,11 +149,27 @@ const NAMES: [&str; 46] = [
 ];
 
 /// The game tools listed for chats outside a game's folder: the one that
-/// starts every game task. The rest (assets, scenes, tests, the phase
-/// gate, …) are listed once the folder holds a game and are reachable
-/// before that through the server's `more_tools`. Harness plan H4.1: a
-/// coding chat should not pay 45 schemas on every request.
+/// starts every game task. The rest are reachable through the server's
+/// `more_tools`. Harness plan H4.1: a coding chat should not pay 45 schemas
+/// on every request.
 pub const OUTSIDE_A_GAME: [&str; 1] = ["game_status"];
+
+/// The game tools listed where there is a game: what most turns need. The
+/// others stay one `more_tools` call away.
+pub const CORE: [&str; 12] = [
+    "game_status",
+    "engine_docs",
+    "game_plan_read",
+    "game_plan_write",
+    "scene_read",
+    "scene_add_entity",
+    "scene_set_component",
+    "game_run",
+    "game_screenshot",
+    "game_validate",
+    "game_test",
+    "model_run",
+];
 
 pub(crate) fn ok(v: Value) -> ToolOutput {
     let mut v = v;
@@ -161,18 +204,116 @@ fn from_project(root: &Path, path: &str) -> Option<String> {
     here.then(|| tail.trim_start_matches('/').to_string())
 }
 
+/// Changes every one-line text in the arguments that `other` has another for.
+fn each_text(args: &mut Value, other: &dyn Fn(&str) -> Option<String>) {
+    match args {
+        Value::String(text) if !text.contains('\n') => {
+            if let Some(new) = other(text) {
+                *text = new;
+            }
+        }
+        Value::Array(list) => list.iter_mut().for_each(|v| each_text(v, other)),
+        Value::Object(map) => map.values_mut().for_each(|v| each_text(v, other)),
+        _ => {}
+    }
+}
+
 /// Some agents give full paths. The tools compare paths with those in the
 /// project's own files, so they all get the short form.
 fn short_paths(root: &Path, args: &mut Value) {
-    match args {
-        Value::String(text) if !text.contains('\n') => {
-            if let Some(short) = from_project(root, text) {
-                *text = short;
+    each_text(args, &|text| from_project(root, text));
+}
+
+/// The same for paths that begin at the chat's folder when the game is in
+/// `inner` below it, as the agent's own file tools name them.
+fn paths_from_the_chat(root: &Path, inner: &str, args: &mut Value) {
+    if inner.is_empty() || root.join(inner).exists() {
+        return;
+    }
+    let before = format!("{inner}/");
+    each_text(args, &|text| {
+        let text = text.replace('\\', "/");
+        text.strip_prefix(&before).filter(|rest| !rest.is_empty()).map(str::to_string)
+    });
+}
+
+/// A game's folder from the chat's on: `apps/camp`; empty when they are one.
+fn name_in(own: &Path, game: &Path) -> String {
+    let inner = game.strip_prefix(own).unwrap_or(Path::new(""));
+    inner.to_string_lossy().replace('\\', "/")
+}
+
+/// Tools for assets, which also work on files outside a game.
+fn needs_no_game(tool: &str) -> bool {
+    const TOOLS: [&str; 7] = [
+        "model_run",
+        "paint_run",
+        "asset_inspect",
+        "asset_render",
+        "character_make",
+        "draw_run",
+        "reference_image",
+    ];
+    TOOLS.contains(&tool) || tool.starts_with("graph_") || tool.starts_with("library_")
+}
+
+/// Sends a command and waits for the event that answers it. What the game
+/// logs meanwhile is kept.
+fn ask(
+    host: &mut PlayerHost,
+    command: Command,
+    seconds: u64,
+    logs: &mut Vec<String>,
+    answers: fn(&Event) -> bool,
+) -> Result<Event, EngineError> {
+    host.send(command)?;
+    loop {
+        match host.recv(Duration::from_secs(seconds)) {
+            Some(Event::Error { error }) => return Err(error),
+            Some(Event::Log { text }) => logs.push(text),
+            Some(event) if answers(&event) => return Ok(event),
+            Some(_) => {}
+            None => {
+                let why = format!("The player did not answer in {seconds} s.");
+                return Err(EngineError::new("player_silent", "", why));
             }
         }
-        Value::Array(list) => list.iter_mut().for_each(|v| short_paths(root, v)),
-        Value::Object(map) => map.values_mut().for_each(|v| short_paths(root, v)),
-        _ => {}
+    }
+}
+
+/// `inputs` of a call as (frame, action, value), in the order of the frames.
+fn inputs_of(args: &Value) -> Vec<(u64, String, f32)> {
+    let one = |i: &Value| {
+        Some((
+            i.get("frame")?.as_u64()?,
+            i.get("action")?.as_str()?.to_string(),
+            i.get("value").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        ))
+    };
+    let list = args.get("inputs").and_then(Value::as_array);
+    let mut inputs: Vec<_> = list.into_iter().flatten().filter_map(one).collect();
+    inputs.sort_by_key(|i| i.0);
+    inputs
+}
+
+/// For a model that cannot see: a line of measurements for each picture.
+fn in_words(out: &mut ToolOutput) {
+    use base64::Engine as _;
+    /// Faults of any picture; the others are about one subject on a backdrop.
+    const FAULTS: [&str; 5] = ["nothing_drawn", "too_dark", "burnt_out", "flat", "missing_texture"];
+    for block in out.content.iter_mut().filter(|b| b["type"] == "image") {
+        let data = block["data"].as_str().unwrap_or_default();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).unwrap_or_default();
+        let mut text = "Picture not sent, as this model cannot see pictures.".to_string();
+        if let Ok(img) = image::load_from_memory(&bytes) {
+            let c = crate::picture::check(&img.to_rgba8());
+            text += &format!(" Measured: brightness {:.0} %", c.brightness * 100.0);
+            for p in c.problems.iter().filter(|p| FAULTS.contains(&p.code)) {
+                text += &format!("; {}", p.message.trim_end_matches('.'));
+            }
+            text.push('.');
+        }
+        *block = json!({ "type": "text", "text": text });
     }
 }
 
@@ -287,7 +428,25 @@ impl GameTools {
             drawings: Default::default(),
             library: None,
             ask_round: None,
+            games: Default::default(),
+            sees: Arc::new(|_| true),
+            user_sees: Arc::new(|_| None),
         }
+    }
+
+    /// Answers for a model that sees no pictures say what was measured.
+    pub fn with_vision(mut self, sees: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
+        self.sees = sees;
+        self
+    }
+
+    /// How `game_status` learns what the user has on screen of a game.
+    pub fn with_user_view(
+        mut self,
+        user_sees: Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>,
+    ) -> Self {
+        self.user_sees = user_sees;
+        self
     }
 
     /// The folder of the user's own library.
@@ -441,20 +600,114 @@ impl GameTools {
         }
     }
 
-    fn root(&self, caller: &Caller) -> Result<PathBuf, EngineError> {
+    /// The folder the chat works in.
+    fn folder(&self, caller: &Caller) -> Result<PathBuf, EngineError> {
         caller.chat_id.as_deref().and_then(|c| (self.folder_of)(c)).ok_or_else(|| {
             EngineError::new("no_folder", "", "This chat has no project folder.")
                 .fix("Open the chat inside a project.")
         })
     }
 
+    /// The games in the chat's folder, and the one it picked of several.
+    fn games(&self, caller: &Caller, own: &Path, again: bool) -> (Vec<PathBuf>, Option<PathBuf>) {
+        if crate::find::opens(own) {
+            return (vec![own.to_path_buf()], None);
+        }
+        let chat = caller.chat_id.clone().unwrap_or_default();
+        let known = || self.games.lock().unwrap_or_else(PoisonError::into_inner);
+        let seen = known().get(&chat).and_then(|g| g.seen.clone());
+        let mut found = match seen.filter(|(at, _)| !again && at.elapsed() < LOOK_AGAIN) {
+            Some((_, found)) => found,
+            None => {
+                // Not while holding the lock: other chats ask too.
+                let found = crate::find::games(own);
+                known().entry(chat.clone()).or_default().seen =
+                    Some((Instant::now(), found.clone()));
+                found
+            }
+        };
+        let there = |game: &Path| game.join("game.json").is_file();
+        found.retain(|g| g.starts_with(own) && there(g));
+        let picked = known().get(&chat).and_then(|g| g.picked.clone());
+        (found, picked.map(|p| own.join(p)).filter(|p| there(p)))
+    }
+
+    /// The folder of the chat's game: its own, or the one below it that has
+    /// a game, as the Game pane finds it.
+    fn root(&self, caller: &Caller) -> Result<PathBuf, EngineError> {
+        let own = self.folder(caller)?;
+        let (games, picked) = self.games(caller, &own, false);
+        if let Some(game) = picked {
+            return Ok(game);
+        }
+        match &games[..] {
+            [] => Ok(own),
+            [one] => Ok(one.clone()),
+            several => {
+                let names: Vec<String> = several.iter().map(|g| name_in(&own, g)).collect();
+                Err(EngineError::new("several_games", "", "This folder has several games.")
+                    .suggest(names)
+                    .fix("Call game_status with `game`: the folder of the one to work on."))
+            }
+        }
+    }
+
+    /// Where an asset tool works: in the game, unless the file it names (or
+    /// that file's folder) is only outside of it.
+    fn asset_root(&self, caller: &Caller, own: &Path, args: &Value) -> PathBuf {
+        let Ok(game) = self.root(caller) else { return own.to_path_buf() };
+        let file = args.get("file").and_then(Value::as_str).unwrap_or_default();
+        let file = from_project(own, file).unwrap_or_else(|| file.replace('\\', "/"));
+        let in_game = file.starts_with(&format!("{}/", name_in(own, &game)));
+        let outside = |f: &str| own.join(f).exists() && !game.join(f).exists();
+        let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+        if !in_game && (outside(&file) || outside(dir)) { own.to_path_buf() } else { game }
+    }
+
+    /// `game_status`: the game, or which there are to pick from.
+    fn game_status(&self, caller: &Caller, args: &Value) -> Result<ToolOutput, EngineError> {
+        let own = self.folder(caller)?;
+        let (games, _) = self.games(caller, &own, true);
+        let names: Vec<String> = games.iter().map(|g| name_in(&own, g)).collect();
+        let asked = args.get("game").and_then(Value::as_str).unwrap_or_default();
+        let asked = from_project(&own, asked).unwrap_or_else(|| asked.replace('\\', "/"));
+        let asked = asked.trim_matches('/');
+        if names.len() > 1 && !asked.is_empty() {
+            if !names.iter().any(|n| n == asked) {
+                return Err(EngineError::new("unknown_game", asked, "There is no such game here.")
+                    .suggest(did_you_mean(asked, names.iter().map(String::as_str)))
+                    .fix(format!("Games: {}.", names.join(", "))));
+            }
+            let chat = caller.chat_id.clone().unwrap_or_default();
+            let mut known = self.games.lock().unwrap_or_else(PoisonError::into_inner);
+            known.entry(chat).or_default().picked = Some(asked.to_string());
+        }
+        let root = match self.root(caller) {
+            Err(e) if e.code == "several_games" => {
+                return Ok(ok(json!({ "games": names, "next": e.fix })));
+            }
+            root => root?,
+        };
+        let mut v = status(&root);
+        let inner = name_in(&own, &root);
+        if !inner.is_empty() {
+            v["paths_start_in"] = json!(inner);
+        }
+        if let Some(line) = (self.user_sees)(&root) {
+            v["user_sees"] = json!(line);
+        }
+        Ok(ok(v))
+    }
+
     fn definitions() -> Vec<Value> {
         let s = |d: &str| json!({ "type": "string", "description": d });
+        let inputs = json!({ "type": "array", "description": "[{ frame, action, value }]: input actions at frames", "items": { "type": "object" } });
+        let scene = s("Another scene than the first: scenes/<name>.scene.json");
         vec![
             tool(
                 "game_status",
-                "The game in this chat's folder: whether there is one, the plan's progress, validator problems and the next step. Call first.",
-                json!({}),
+                "This chat's game: whether there is one, plan progress, problems, the next step. Call first.",
+                json!({ "game": { "type": "string" } }),
                 &[],
             ),
             tool(
@@ -553,15 +806,16 @@ impl GameTools {
                 json!({
                     "frames": { "type": "integer", "description": "Steps to run (at most 36000)" },
                     "seed": { "type": "integer" },
-                    "inputs": { "type": "array", "description": "[{ frame, action, value }]: input actions at frames", "items": { "type": "object" } },
+                    "inputs": inputs,
+                    "scene": scene,
                     "watch": { "type": "array", "items": { "type": "string" }, "description": "Entity names to report" }
                 }),
                 &["frames"],
             ),
             tool(
                 "game_screenshot",
-                "A picture of the game after `frames` steps (default 1), as the player would draw it.",
-                json!({ "frames": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "save": s("Also save the PNG here, e.g. docs/evidence/P1.png") }),
+                "A picture of the game with its HUD after `frames` steps (default 1), as the player would draw it. `inputs`, `seed` and `scene` as in game_run.",
+                json!({ "frames": { "type": "integer" }, "inputs": { "type": "array", "items": { "type": "object" } }, "seed": { "type": "integer" }, "scene": { "type": "string" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "save": s("Also save the PNG here, e.g. docs/evidence/P1.png") }),
                 &[],
             ),
             tool(
@@ -675,10 +929,19 @@ impl GameTools {
         ]
     }
 
-    /// A picture file an agent names: absolute, or inside the chat's folder.
+    /// A picture file an agent names: absolute, inside the chat's folder, or
+    /// one a game tool saved in the game's.
     fn picture_path(&self, caller: &Caller, path: &str) -> Result<PathBuf, EngineError> {
         let p = Path::new(path);
-        if p.is_absolute() { Ok(p.to_path_buf()) } else { inside(&self.root(caller)?, path) }
+        if p.is_absolute() {
+            return Ok(p.to_path_buf());
+        }
+        let own = inside(&self.folder(caller)?, path)?;
+        if own.exists() {
+            return Ok(own);
+        }
+        let in_game = self.root(caller).and_then(|root| inside(&root, path));
+        Ok(in_game.ok().filter(|p| p.exists()).unwrap_or(own))
     }
 
     fn load_picture(&self, caller: &Caller, path: &str) -> Result<image::RgbaImage, EngineError> {
@@ -743,7 +1006,7 @@ impl GameTools {
                 }
                 target.to_path_buf()
             } else {
-                inside(&self.root(caller)?, save)?
+                inside(&self.folder(caller)?, save)?
             };
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
@@ -773,9 +1036,24 @@ impl GameTools {
         if name == "game_perf" {
             return Ok(crate::perf::report());
         }
-        let root = self.root(caller)?;
+        match name {
+            "game_status" => return self.game_status(caller, args),
+            "engine_docs" => {
+                return Ok(ToolOutput::text(crate::docs::topic(
+                    args.get("topic").and_then(Value::as_str).unwrap_or(""),
+                )));
+            }
+            "game_components" => return Ok(ToolOutput::text(crate::docs::topic("components"))),
+            _ => {}
+        }
+        let own = self.folder(caller)?;
+        let root = match needs_no_game(name) {
+            true => self.asset_root(caller, &own, args),
+            false => self.root(caller)?,
+        };
         let mut args = args.clone();
         short_paths(&root, &mut args);
+        paths_from_the_chat(&root, &name_in(&own, &root), &mut args);
         let args = &args;
         // Long work is listed, paced and can be stopped (G3.23).
         let work = crate::perf::work_name(name, args).map(bhippi_governor::begin);
@@ -796,11 +1074,6 @@ impl GameTools {
             return crate::library::call(self.library.as_deref(), &root, name, args);
         }
         match name {
-            "game_status" => Ok(ok(status(&root))),
-            "engine_docs" => Ok(ToolOutput::text(crate::docs::topic(
-                args.get("topic").and_then(Value::as_str).unwrap_or(""),
-            ))),
-            "game_components" => Ok(ToolOutput::text(crate::docs::topic("components"))),
             "game_plan_write" => {
                 let plan: PlanFile =
                     serde_json::from_value(need(args, "plan")?.clone()).map_err(|e| {
@@ -1009,59 +1282,44 @@ impl GameTools {
             "game_review" => self.review(caller, &root, need_str(args, "phase")?),
             "game_replay_record" => self.replay_record(&root, args),
             "game_replay" => self.replay(&root, args),
-            "game_screenshot" => self.screenshot(&root, args),
+            "game_screenshot" => self.screenshot(&root, args, self.sees_pictures(caller)),
             _ => Err(EngineError::new("unknown_tool", name, "No such game tool.")),
         }
     }
 
-    fn start(&self, root: &Path, seed: u64) -> Result<PlayerHost, EngineError> {
+    /// Whether the caller's model can see pictures.
+    fn sees_pictures(&self, caller: &Caller) -> bool {
+        caller.chat_id.as_deref().is_none_or(|c| (self.sees)(c))
+    }
+
+    /// Opens the game (in `scene`) and runs `frames` steps of it with the
+    /// `inputs` and `seed` of the call. Ends early at an error.
+    fn play(
+        &self,
+        root: &Path,
+        tool: &str,
+        args: &Value,
+        frames: u64,
+    ) -> Result<Played, EngineError> {
+        let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(1);
+        let inputs = inputs_of(args);
         let mut options = (self.player)();
         options.mode = Mode::Headless;
         let mut host = PlayerHost::spawn(options)?;
-        match host.request(
-            Command::Load { project: root.to_path_buf(), seed: Some(seed) },
-            Duration::from_secs(30),
-        ) {
-            Some(Event::Error { error }) => {
-                host.quit();
-                Err(error)
-            }
-            Some(_) => Ok(host),
-            None => {
-                host.quit();
-                Err(EngineError::new(
-                    "player_silent",
-                    "",
-                    "The player did not answer the load in 30 s.",
-                ))
-            }
-        }
-    }
-
-    fn game_run(&self, root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
-        let frames = args.get("frames").and_then(Value::as_u64).unwrap_or(60).min(36_000);
-        let seed = args.get("seed").and_then(Value::as_u64).unwrap_or(1);
-        let mut inputs: Vec<(u64, String, f32)> = args
-            .get("inputs")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|i| {
-                        Some((
-                            i.get("frame")?.as_u64()?,
-                            i.get("action")?.as_str()?.to_string(),
-                            i.get("value").and_then(Value::as_f64).unwrap_or(1.0) as f32,
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        inputs.sort_by_key(|i| i.0);
-        let mut host = self.start(root, seed)?;
         let mut logs = Vec::new();
         let mut errors = Vec::new();
+        let loaded = |e: &Event| matches!(e, Event::Loaded { .. });
+        let load = Command::Load { project: root.to_path_buf(), seed: Some(seed) };
+        ask(&mut host, load, 30, &mut logs, loaded)?;
+        let scene = args.get("scene").and_then(Value::as_str).unwrap_or_default();
+        if !scene.is_empty() {
+            let open = Command::OpenScene { file: scene.replace('\\', "/") };
+            ask(&mut host, open, 30, &mut logs, loaded)?;
+            // The first scene's; what concerns the project comes again.
+            logs.clear();
+        }
         let mut at = 0u64;
-        let mut last_state = json!(null);
+        let mut state = json!(null);
         // Step to each input's frame, send it, go on; then to the end.
         let mut marks: Vec<u64> = inputs.iter().map(|i| i.0.min(frames)).collect();
         marks.push(frames);
@@ -1073,45 +1331,49 @@ impl GameTools {
                 next_input += 1;
             }
             if mark > at {
-                host.send(Command::Step { frames: mark - at })?;
-                loop {
-                    match host.recv(Duration::from_secs(120)) {
-                        Some(Event::State { frame, hash, .. }) => {
-                            last_state = json!({ "frame": frame, "hash": hash });
-                            break;
-                        }
-                        Some(Event::Log { text }) => logs.push(text),
-                        Some(Event::Error { error }) => {
-                            errors.push(error);
-                            break;
-                        }
-                        Some(_) => {}
-                        None => {
-                            host.quit();
-                            return Err(EngineError::new(
-                                "run_timeout",
-                                "game_run",
-                                "The game did not answer in 2 minutes.",
-                            )
-                            .fix("Look for an endless loop in a script."));
-                        }
+                let step = Command::Step { frames: mark - at };
+                let stepped = |e: &Event| matches!(e, Event::State { .. });
+                match ask(&mut host, step, 120, &mut logs, stepped) {
+                    Ok(Event::State { frame, hash, .. }) => {
+                        state = json!({ "frame": frame, "hash": hash });
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.code == "player_silent" => {
+                        return Err(EngineError::new(
+                            "run_timeout",
+                            tool,
+                            "The game did not answer in 2 minutes.",
+                        )
+                        .fix("Look for an endless loop in a script."));
+                    }
+                    Err(e) => {
+                        errors.push(e);
+                        break;
                     }
                 }
                 at = mark;
-                if !errors.is_empty() {
-                    break;
-                }
             }
         }
+        Ok(Played { host, state, logs, errors })
+    }
+
+    fn game_run(&self, root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
+        let frames = args.get("frames").and_then(Value::as_u64).unwrap_or(60).min(36_000);
+        let Played { mut host, state, mut logs, errors } =
+            self.play(root, "game_run", args, frames)?;
+        // After a crash the player is back at the start: nothing to report.
+        let crashed = errors.iter().any(|e| e.code == "player_crashed");
         let watch: Vec<String> = args
             .get("watch")
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
             .unwrap_or_default();
         let mut watched = serde_json::Map::new();
+        let query = Command::Query { what: Query::Scene };
+        let is_scene = |e: &Event| matches!(e, Event::Scene { .. });
         if !watch.is_empty()
-            && let Some(Event::Scene { text }) =
-                host.request(Command::Query { what: Query::Scene }, Duration::from_secs(30))
+            && !crashed
+            && let Ok(Event::Scene { text }) = ask(&mut host, query, 30, &mut logs, is_scene)
             && let Ok(doc) = serde_json::from_str::<Value>(&text)
         {
             for e in doc.get("entities").and_then(Value::as_array).into_iter().flatten() {
@@ -1134,7 +1396,7 @@ impl GameTools {
             logs.drain(..logs.len() - 200);
         }
         Ok(ok(json!({
-            "state": last_state,
+            "state": state,
             "logs": logs,
             "logs_total": logs_total,
             "errors": errors,
@@ -1170,11 +1432,16 @@ impl GameTools {
                 )
             })
             .collect();
+        let inner = self.folder(caller).map(|own| name_in(&own, root)).unwrap_or_default();
+        let place = match inner.is_empty() {
+            true => "this folder".to_string(),
+            false => format!("{inner} (first call game_status with game: \"{inner}\")"),
+        };
         let brief = format!(
-            "You are a fresh-context reviewer for phase {phase} ({}) of the game in this folder. You have not seen how it was built, on purpose. \
+            "You are a fresh-context reviewer for phase {phase} ({}) of the game in {place}. You have not seen how it was built, on purpose. \
              Read plan.json, the scripts and scenes, the tests in tests/ and the evidence in docs/evidence/. Use game_run, game_test and game_screenshot to check. \
              For each requirement below, decide whether the game really meets it and a passing test proves it:\n{}\n\n\
-             Do not edit any file. When done, call game_review_submit once: signed true only if there are no gaps; otherwise signed false and each gap as a short task.",
+             Do not edit any file. When done, call game_review_submit once (through more_tools): signed true only if there are no gaps; otherwise signed false and each gap as a short task.",
             p.name,
             reqs.join("\n")
         );
@@ -1238,7 +1505,7 @@ impl GameTools {
         let text =
             out.content.first().and_then(|c| c.get("text")).and_then(Value::as_str).unwrap_or("{}");
         let v: Value = serde_json::from_str(text).unwrap_or(json!({}));
-        let hash = v.pointer("/state/hash").and_then(Value::as_str).map(String::from);
+        let hash = v.pointer("/state/hash").and_then(Value::as_u64).map(|h| h.to_string());
         Ok((hash, v.get("errors").cloned().unwrap_or(json!([]))))
     }
 
@@ -1309,44 +1576,30 @@ impl GameTools {
         ))
     }
 
-    fn screenshot(&self, root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
+    fn screenshot(&self, root: &Path, args: &Value, sees: bool) -> Result<ToolOutput, EngineError> {
         let frames = args.get("frames").and_then(Value::as_u64).unwrap_or(1).min(36_000);
         let (w, h) = (
             args.get("width").and_then(Value::as_u64).unwrap_or(960).clamp(64, 1920) as u32,
             args.get("height").and_then(Value::as_u64).unwrap_or(540).clamp(64, 1080) as u32,
         );
-        let mut host = self.start(root, 1)?;
-        if frames > 0 {
-            host.send(Command::Step { frames })?;
-            loop {
-                match host.recv(Duration::from_secs(120)) {
-                    Some(Event::State { .. }) => break,
-                    Some(Event::Error { error }) => {
-                        host.quit();
-                        return Err(error);
-                    }
-                    Some(_) => {}
-                    None => {
-                        host.quit();
-                        return Err(EngineError::new(
-                            "run_timeout",
-                            "game_screenshot",
-                            "The game did not answer in 2 minutes.",
-                        ));
-                    }
-                }
-            }
+        let Played { mut host, mut logs, errors, .. } =
+            self.play(root, "game_screenshot", args, frames)?;
+        if let Some(e) = errors.into_iter().next() {
+            return Err(e);
         }
-        let scene = host.request(Command::Query { what: Query::Scene }, Duration::from_secs(30));
+        let query = Command::Query { what: Query::Scene };
+        let scene = ask(&mut host, query, 30, &mut logs, |e| matches!(e, Event::Scene { .. }))?;
+        let query = Command::Query { what: Query::Picture { width: w, height: h } };
+        let rest = ask(&mut host, query, 30, &mut logs, |e| matches!(e, Event::Picture { .. }))?;
         host.quit();
-        let Some(Event::Scene { text }) = scene else {
+        let (Event::Scene { text }, Event::Picture { hud, particles }) = (scene, rest) else {
             return Err(EngineError::new("no_scene", "", "The player sent no scene."));
         };
         let world = load_scene(&text, &bhippi_engine::registry(), "(running)")?;
         let mut renderer = bhippi_engine::render::GameRenderer::new(root)
             .map_err(|e| EngineError::new("no_renderer", "", e))?;
         let frame = renderer
-            .render(&world, &[], &[], w, h)
+            .render(&world, &particles, &hud, w, h)
             .map_err(|e| EngineError::new("render_failed", "", e))?;
         let mut rgba = frame.bgra;
         for px in rgba.chunks_mut(4) {
@@ -1366,10 +1619,19 @@ impl GameTools {
                 .map_err(|e| EngineError::new("write_failed", save, e.to_string()))?;
         }
         use base64::Engine as _;
-        let mut out = ToolOutput::text(format!(
-            "The game after {frames} frames ({w} × {h}). Problems: {:?}",
-            renderer.errors
-        ));
+        let mut said =
+            format!("The game after {frames} frames ({w} × {h}). Problems: {:?}", renderer.errors);
+        if !sees {
+            let texts: Vec<String> = hud
+                .iter()
+                .filter_map(|p| Some((p, p.text.as_deref().filter(|t| !t.is_empty())?)))
+                .map(|(p, t)| format!("{} {t:?} at {:.0}, {:.0}", p.id, p.rect[0], p.rect[1]))
+                .collect();
+            if !texts.is_empty() {
+                said += &format!(" On the HUD: {}.", texts.join("; "));
+            }
+        }
+        let mut out = ToolOutput::text(said);
         out.content.push(json!({ "type": "image", "data": base64::engine::general_purpose::STANDARD.encode(&png), "mimeType": "image/png" }));
         Ok(out)
     }
@@ -1434,10 +1696,12 @@ impl GameTools {
         defs
     }
 
-    /// Outside a game (and not in the benchmark), whether a tool is listed.
+    /// Whether a tool is listed: all in the benchmark (which has no
+    /// `more_tools`), else the core where there is a game.
     fn shown(&self, caller: &Caller) -> impl Fn(&Value) -> bool {
-        let all = self.unattended || self.in_game(caller);
-        move |d: &Value| all || d["name"].as_str().is_some_and(|n| OUTSIDE_A_GAME.contains(&n))
+        let all = self.unattended;
+        let listed: &[&str] = if !all && self.in_game(caller) { &CORE } else { &OUTSIDE_A_GAME };
+        move |d: &Value| all || d["name"].as_str().is_some_and(|n| listed.contains(&n))
     }
 }
 
@@ -1472,7 +1736,12 @@ impl ToolSet for GameTools {
             return None;
         }
         Some(match self.run(caller, name, args) {
-            Ok(out) => out,
+            Ok(mut out) => {
+                if !self.sees_pictures(caller) {
+                    in_words(&mut out);
+                }
+                out
+            }
             Err(e) => fail(e),
         })
     }
@@ -1545,6 +1814,110 @@ mod path_tests {
         ] {
             assert_eq!(inside(root, path).unwrap_err().code, "bad_path", "{path}");
         }
+    }
+}
+
+/// A game further in than the chat's folder is found and worked on.
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    const GAME: &str = r#"{"start_scene":"scenes/main.scene.json"}"#;
+
+    fn put(root: &Path, file: &str, text: &str) {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn tools(folder: &Path) -> GameTools {
+        let folder = folder.to_path_buf();
+        GameTools::new(
+            Arc::new(move |_: &str| Some(folder.clone())),
+            Arc::new(|| unreachable!("no player is started")),
+        )
+    }
+
+    fn caller() -> Caller {
+        Caller { chat_id: Some("c".into()), name: "Agent".into() }
+    }
+
+    fn said(tools: &GameTools, name: &str, args: Value) -> Value {
+        let out = tools.call(&caller(), name, &args).unwrap();
+        serde_json::from_str(out.content[0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_one_game_in_a_subfolder_is_the_chats_game() {
+        let dir = tempfile::tempdir().unwrap();
+        put(dir.path(), "game/game.json", GAME);
+        put(dir.path(), "game/scenes/main.scene.json", "the scene");
+        put(dir.path(), "models/tent.obj", "v 0 0 0");
+        let tools = tools(dir.path()).with_user_view(Arc::new(|root: &Path| {
+            Some(format!("{} open", root.ends_with("game")))
+        }));
+        assert_eq!(tools.list(&caller()).len(), CORE.len());
+        let status = said(&tools, "game_status", json!({}));
+        assert_eq!((&status["game"], &status["paths_start_in"]), (&json!(true), &json!("game")));
+        assert_eq!(status["user_sees"], "true open");
+        // A path from the game's folder on, from the chat's, or a full one.
+        let full = dir.path().join("game/scenes/main.scene.json");
+        let full = full.to_string_lossy().into_owned();
+        for file in ["scenes/main.scene.json", "game/scenes/main.scene.json", full.as_str()] {
+            let out = tools.call(&caller(), "scene_read", &json!({ "file": file })).unwrap();
+            assert_eq!(out.content[0]["text"], "the scene", "{file}");
+        }
+        // Assets beside the game stay within reach.
+        let at = |file: &str| tools.asset_root(&caller(), dir.path(), &json!({ "file": file }));
+        assert_eq!(at("models/tent.obj"), dir.path());
+        assert_eq!(at("models/new.model.txt"), dir.path());
+        for file in ["assets/models/new.model.txt", "game/assets/new.model.txt", "new.model.txt"] {
+            assert_eq!(at(file), dir.path().join("game"), "{file}");
+        }
+    }
+
+    #[test]
+    fn of_several_games_the_chat_picks_one() {
+        let dir = tempfile::tempdir().unwrap();
+        for game in ["game", "apps/camp"] {
+            put(dir.path(), &format!("{game}/game.json"), GAME);
+            put(dir.path(), &format!("{game}/scenes/main.scene.json"), game);
+        }
+        let tools = tools(dir.path());
+        let scene = json!({ "file": "scenes/main.scene.json" });
+        assert_eq!(tools.list(&caller()).len(), OUTSIDE_A_GAME.len());
+        let status = said(&tools, "game_status", json!({}));
+        assert_eq!(status["games"], json!(["game", "apps/camp"]));
+        assert_eq!(said(&tools, "scene_read", scene.clone())["error"]["code"], "several_games");
+        let wrong = said(&tools, "game_status", json!({ "game": "apps/cmp" }));
+        assert_eq!(wrong["error"]["code"], "unknown_game");
+        let status = said(&tools, "game_status", json!({ "game": "apps/camp" }));
+        assert_eq!(status["paths_start_in"], "apps/camp");
+        let out = tools.call(&caller(), "scene_read", &scene).unwrap();
+        assert_eq!(out.content[0]["text"], "apps/camp");
+        assert_eq!(tools.list(&caller()).len(), CORE.len());
+    }
+
+    #[test]
+    fn a_model_that_cannot_see_gets_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let square = image::RgbaImage::from_fn(64, 64, |x, y| {
+            let on = (16..48).contains(&x) && (16..48).contains(&y);
+            image::Rgba(if on { [90, 120, 200, 255] } else { [255; 4] })
+        });
+        square.save(dir.path().join("a.png")).unwrap();
+        let args = json!({ "reference": "a.png", "render": "a.png" });
+        let images = |tools: &GameTools| {
+            let out = tools.call(&caller(), "picture_compare", &args).unwrap();
+            assert!(!out.is_error, "{:?}", out.content);
+            let blind = out
+                .content
+                .iter()
+                .any(|b| b["text"].as_str().is_some_and(|t| t.contains("cannot see pictures")));
+            (out.content.iter().filter(|b| b["type"] == "image").count(), blind)
+        };
+        assert_eq!(images(&tools(dir.path())), (1, false));
+        assert_eq!(images(&tools(dir.path()).with_vision(Arc::new(|_| false))), (0, true));
     }
 }
 
@@ -1828,7 +2201,7 @@ mod picture_tool_tests {
 }
 
 /// Harness plan H4.1: a chat outside a game lists only `game_status` (and
-/// pays only its tokens); a game's folder lists them all; the rest are
+/// pays only its tokens); a game's folder lists the core; the rest are
 /// reported as unlisted so the server's `more_tools` reaches them.
 #[cfg(test)]
 mod listing_tests {
@@ -1841,7 +2214,7 @@ mod listing_tests {
     const OUTSIDE_BUDGET: usize = 200;
 
     #[test]
-    fn outside_a_game_lists_game_status_only_inside_all_and_the_rest_stay_callable() {
+    fn outside_a_game_lists_game_status_only_inside_the_core_and_the_rest_stay_callable() {
         let dir = std::env::temp_dir().join(format!("bhippi-listing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1866,12 +2239,23 @@ mod listing_tests {
         let run = tools.call(&caller, "game_plan_read", &json!({})).unwrap();
         assert!(!run.content.is_empty());
 
-        // Once the folder holds a game, every tool is listed.
+        // Once the folder holds a game, the core is listed.
         std::fs::write(dir.join("game.json"), "{}").unwrap();
         let inside = tools.list(&caller);
         println!("in a game: {} tools, {} tok", inside.len(), tool_tokens(&inside));
-        assert!(inside.len() >= NAMES.len());
-        assert!(tools.unlisted(&caller).is_empty());
+        assert_eq!(inside.len(), CORE.len());
+        assert!(inside.iter().all(|d| CORE.contains(&d["name"].as_str().unwrap())));
+        assert!(CORE.iter().all(|n| NAMES.contains(n)));
+        let hidden = tools.unlisted(&caller);
+        assert_eq!(hidden.len() + inside.len(), tools.all_definitions().len());
+        // The benchmark has no more_tools: it lists them all.
+        let folder = dir.clone();
+        let bench = GameTools::new(
+            Arc::new(move |_: &str| Some(folder.clone())),
+            Arc::new(|| unreachable!("listing starts no player")),
+        )
+        .unattended();
+        assert!(bench.list(&caller).len() > NAMES.len() && bench.unlisted(&caller).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
