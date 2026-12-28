@@ -5,7 +5,9 @@
 
 use bhippi_protocol::ToolKind;
 
+use crate::steps::step_label;
 use crate::transcript::{ToolCall, ToolState, TranscriptItem};
+use crate::videos::{self, Counts};
 
 /// Edited files named one by one before the line switches to "edited N files".
 const MAX_NAMED_FILES: usize = 3;
@@ -93,6 +95,13 @@ pub struct ToolSummary {
     pub reads: usize,
     pub searches: usize,
     pub fetches: usize,
+    /// So often it looked at a video or listened to it, or had it checked.
+    pub looks: usize,
+    pub checks: usize,
+    /// So often it went through the footage.
+    pub finds: usize,
+    /// The video it looked at last.
+    pub video: Option<String>,
     pub other: usize,
     /// Edited files in first-seen order, with their line counts when known.
     pub edits: Vec<FileEdit>,
@@ -123,23 +132,33 @@ pub fn summarize<'a>(tools: impl IntoIterator<Item = &'a ToolCall>) -> ToolSumma
             ToolKind::Search => summary.searches += 1,
             ToolKind::Web => summary.fetches += 1,
             ToolKind::Edit => {
-                let name = file_name(&tool.title);
                 let counts = diff_counts(&tool.output)
                     .or_else(|| tool.input.as_deref().and_then(diff_counts))
                     .or_else(|| {
                         tool.input.as_deref().and_then(crate::file_cards::input_line_counts)
                     });
-                match summary.edits.iter_mut().find(|edit| edit.name == name) {
-                    Some(edit) => {
-                        edit.counts = match (edit.counts, counts) {
-                            (Some((a, d)), Some((a2, d2))) => Some((a + a2, d + d2)),
-                            (known, None) | (None, known) => known,
-                        }
+                summary.edited(file_name(&tool.title), counts);
+            }
+            ToolKind::Mcp | ToolKind::Other => {
+                if let Some(card) = videos::edited(tool) {
+                    summary.edited(videos::name_of(&card), card.counts);
+                } else {
+                    let counts = videos::counts_as(tool);
+                    if matches!(counts, Some(Counts::Look | Counts::Check)) {
+                        summary.video = videos::about(tool).or(summary.video.take());
                     }
-                    None => summary.edits.push(FileEdit { name, counts }),
+                    match counts {
+                        Some(Counts::Look) => summary.looks += 1,
+                        Some(Counts::Check) => summary.checks += 1,
+                        Some(Counts::Find) => summary.finds += 1,
+                        Some(Counts::Read) => {
+                            summary.reads += 1;
+                            read_names.push(step_label(tool).subject.unwrap_or_default());
+                        }
+                        Some(Counts::Other) | None => summary.other += 1,
+                    }
                 }
             }
-            ToolKind::Mcp | ToolKind::Other => summary.other += 1,
         }
         if tool.state == ToolState::Failed {
             summary.failed += 1;
@@ -155,6 +174,19 @@ pub fn summarize<'a>(tools: impl IntoIterator<Item = &'a ToolCall>) -> ToolSumma
 }
 
 impl ToolSummary {
+    /// One more edit of a file; the lines of all of them are added up.
+    fn edited(&mut self, name: String, counts: Option<(usize, usize)>) {
+        match self.edits.iter_mut().find(|edit| edit.name == name) {
+            Some(edit) => {
+                edit.counts = match (edit.counts, counts) {
+                    (Some((a, d)), Some((a2, d2))) => Some((a + a2, d + d2)),
+                    (known, None) | (None, known) => known,
+                }
+            }
+            None => self.edits.push(FileEdit { name, counts }),
+        }
+    }
+
     /// The line as styled pieces. The first verb is capitalized.
     pub fn spans(&self) -> Vec<Span> {
         let mut clauses: Vec<Vec<Span>> = Vec::new();
@@ -218,6 +250,39 @@ impl ToolSummary {
                 verb("fetched", "fetching"),
                 plural(self.fetches, "page", "pages")
             ))]);
+        }
+        if self.finds > 0 {
+            let looked = verb("looked through", "looking through");
+            clauses.push(vec![Span::Text(format!("{looked} the footage"))]);
+        }
+        // The video by its name, unless that was said already.
+        let mut named =
+            self.video.clone().filter(|v| !self.edits.iter().any(|edit| &edit.name == v));
+        if self.looks > 0 {
+            let often = match self.looks {
+                1 => "once".to_string(),
+                2 => "twice".to_string(),
+                n => format!("{n} times"),
+            };
+            let looked = verb("looked", "looking");
+            clauses.push(match named.take() {
+                Some(name) => {
+                    let mut clause = vec![Span::Text(format!("{looked} at")), Span::File(name)];
+                    if done && self.looks > 1 {
+                        clause.push(Span::Text(often));
+                    }
+                    clause
+                }
+                None if done => vec![Span::Text(format!("{looked} {often}"))],
+                None => vec![Span::Text(format!("{looked} at it"))],
+            });
+        }
+        if self.checks > 0 {
+            let checked = verb("checked", "checking");
+            clauses.push(match named.take() {
+                Some(name) => vec![Span::Text(checked.to_string()), Span::File(name)],
+                None => vec![Span::Text(format!("{checked} it"))],
+            });
         }
         if self.other > 0 {
             clauses.push(vec![Span::Text(format!(

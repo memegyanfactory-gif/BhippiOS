@@ -31,6 +31,15 @@ pub fn file_icon(kind: FileKind) -> Icon {
     }
 }
 
+/// The icon of a file. A video that is made in the app is written as a text,
+/// and still it is a video.
+pub fn path_icon(path: &str) -> Icon {
+    match path.to_ascii_lowercase().ends_with(".video.json") {
+        true => Icon::Film,
+        false => file_icon(FileKind::of(path)),
+    }
+}
+
 impl ChatView {
     /// The cards for `cards` (one box; a heading when there are several).
     /// `id` keeps the rows' ids unique in the window.
@@ -227,7 +236,7 @@ pub fn file_tile(card: &FileCard, theme: &Theme) -> Div {
         .bg(theme.bg_raised)
         .border_1()
         .border_color(theme.border)
-        .child(icon(file_icon(card.kind())).size(px(ICON_SM)).text_color(theme.text_muted))
+        .child(icon(path_icon(&card.path)).size(px(ICON_SM)).text_color(theme.text_muted))
 }
 
 /// "Created", "Deleted", or the edit's "+12 −3".

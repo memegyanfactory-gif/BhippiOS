@@ -14,6 +14,7 @@ use gpui::{
 
 use super::page::Piece;
 use super::{Block, ColumnAlign, InlineStyle, ListItem, RichText};
+use crate::code_text::code_text;
 use crate::theme::{RADIUS, TEXT_META, Theme};
 
 /// Opens a local file link inside Bhippi (see [`MarkdownStyle::on_local_link`]).
@@ -98,9 +99,8 @@ pub(super) fn render_piece(
         (Piece::Rows { rows: part, .. }, Block::Table { alignments, header, rows }) => {
             ctx.table(&id, alignments, header, rows, part.clone())
         }
-        (Piece::Code { bytes, widest, .. }, Block::CodeBlock { language, code }) => {
-            let part = Some((bytes.clone(), &code[widest.clone()]));
-            ctx.code_block(&id, language.as_deref(), code, part)
+        (Piece::Code { bytes, .. }, Block::CodeBlock { language, code }) => {
+            ctx.code_block(&id, language.as_deref(), code, Some(bytes.clone()))
         }
         _ => ctx.block(&id, block),
     };
@@ -184,49 +184,22 @@ impl Ctx<'_> {
         }
     }
 
-    /// A code block, or (`part`) some of its lines with the longest line of
-    /// the whole block: every part is as wide as that one, and all of them
-    /// scroll sideways together.
+    /// A code block, or (`part`) some of its lines. What does not fit goes
+    /// on below: nothing here scrolls sideways.
     fn code_block(
         &self,
         id: &str,
         language: Option<&str>,
         whole: &str,
-        part: Option<(Range<usize>, &str)>,
+        part: Option<Range<usize>>,
     ) -> AnyElement {
         let theme = self.theme();
         let untabbed = |text: &str| text.replace('\t', "    ");
-        let (first, last) = part
-            .as_ref()
-            .map_or((true, true), |(bytes, _)| (bytes.start == 0, bytes.end >= whole.len()));
-        let code = match &part {
-            // The line break between two parts is the break between the rows.
-            Some((bytes, _)) if !last => {
-                let text = &whole[bytes.clone()];
-                untabbed(text.strip_suffix('\n').unwrap_or(text))
-            }
-            Some((bytes, _)) => untabbed(&whole[bytes.clone()]),
-            None => untabbed(whole),
-        };
-        let code = if code.is_empty() { " ".to_string() } else { code };
-        let mut scroller = div()
-            .id(SharedString::from(match &part {
-                Some((bytes, _)) => format!("{id}-code-{}", bytes.start),
-                None => format!("{id}-code"),
-            }))
-            .flex()
-            .flex_col()
-            .items_start()
-            .overflow_x_scroll()
-            .px(px(14.))
-            .when(last, |s| s.pb(px(12.)))
-            .when(first, |s| s.pt(px(2.)));
-        if part.is_some() {
-            scroller = scroller.track_scroll(&shared_scroll(id));
-        }
-        let widest = part.as_ref().map(|(_, line)| untabbed(line));
-        // Vertical wheel motion must scroll the transcript, not this block.
-        scroller.style().restrict_scroll_to_axis = Some(true);
+        let part = part.unwrap_or(0..whole.len());
+        let (first, last) = (part.start == 0, part.end >= whole.len());
+        let code = &whole[part];
+        // The line break between two parts is the break between the rows.
+        let code = if last { code } else { code.strip_suffix('\n').unwrap_or(code) };
 
         div()
             .flex()
@@ -260,18 +233,15 @@ impl Ctx<'_> {
                     .child(crate::kit::copy_button(format!("{id}-copy"), "Copy", copy_text, theme))
             }))
             .child(
-                scroller.child(
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .font(self.style.mono.clone())
-                        .text_size(self.style.code_font_size)
-                        .line_height(relative(1.5))
-                        .text_color(theme.text)
-                        // No height: only makes the part as wide as the block.
-                        .children(widest.map(|line| div().h(px(0.)).overflow_hidden().child(line)))
-                        .child(code),
-                ),
+                div()
+                    .px(px(14.))
+                    .when(last, |s| s.pb(px(12.)))
+                    .when(first, |s| s.pt(px(2.)))
+                    .font(self.style.mono.clone())
+                    .text_size(self.style.code_font_size)
+                    .line_height(relative(1.5))
+                    .text_color(theme.text)
+                    .child(code_text(untabbed(code))),
             )
             .into_any_element()
     }
@@ -846,16 +816,6 @@ thread_local! {
     /// The room the last table had: the first guess for a new one (the
     /// next paint corrects it).
     static LAST_ROOM: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
-}
-
-/// The sideways scroll position shared by the parts of long block `id`.
-fn shared_scroll(id: &str) -> ScrollHandle {
-    TABLES.with_borrow_mut(|tables| {
-        if tables.len() >= TABLES_KEPT && !tables.contains_key(id) {
-            tables.clear();
-        }
-        tables.entry(id.to_string()).or_default().scroll.clone()
-    })
 }
 
 /// Height of the zone along a table's bottom that grabs its scrollbar.

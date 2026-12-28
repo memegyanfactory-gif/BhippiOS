@@ -15,8 +15,9 @@ use gpui::{
     div, font, prelude::*, px, relative,
 };
 
-use super::{ChatView, chevron, kind_icon};
+use super::{ChatView, chevron, step_icon};
 use crate::activity::{self, Span, ToolGroup};
+use crate::code_text::code_text;
 use crate::icons::{Icon, icon};
 use crate::kit::Ellipsis as _;
 use crate::steps::{self, DetailLine, StepLabel};
@@ -223,7 +224,9 @@ impl ChatView {
         // cards); its text is never drawn here. A failed edit opens its error.
         let reported = self.transcript.file_changes(&tool.tool_call_id);
         let files = crate::file_cards::tool_files(tool, reported);
-        let edit = tool.kind == bhippi_protocol::ToolKind::Edit || !files.is_empty();
+        // A video is edited with commands, and these can be read here.
+        let edit = (tool.kind == bhippi_protocol::ToolKind::Edit || !files.is_empty())
+            && !crate::videos::is_step(tool);
         if edit && (files.len() == 1 || tool.state != ToolState::Failed && files.is_empty()) {
             return self.edit_step(tool, &label, files.into_iter().next(), theme, mono, cx);
         }
@@ -258,12 +261,7 @@ impl ChatView {
             .rounded(px(RADIUS_SM))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .child(
-                icon(kind_icon(tool.kind))
-                    .flex_none()
-                    .size(px(ICON_SM))
-                    .text_color(theme.text_faint),
-            )
+            .child(icon(step_icon(tool)).flex_none().size(px(ICON_SM)).text_color(theme.text_faint))
             .child(
                 div()
                     .flex_1()
@@ -273,6 +271,7 @@ impl ChatView {
                     .child(label_text(&label, theme, mono)),
             )
             .children(label.counts.map(|counts| line_counts(counts, theme)))
+            .children(label.found.as_ref().map(|found| what_was_found(found, theme)))
             .children(self.step_thumbs(tool, theme, cx))
             .children(state)
             .child(hover_chevron(open, id, theme))
@@ -318,12 +317,7 @@ impl ChatView {
             .h(px(STEP_ROW_H))
             .px(px(6.))
             .rounded(px(RADIUS_SM))
-            .child(
-                icon(kind_icon(tool.kind))
-                    .flex_none()
-                    .size(px(ICON_SM))
-                    .text_color(theme.text_faint),
-            )
+            .child(icon(step_icon(tool)).flex_none().size(px(ICON_SM)).text_color(theme.text_faint))
             .child(
                 div()
                     .flex_1()
@@ -618,6 +612,22 @@ fn label_text(label: &StepLabel, theme: &Theme, mono: &gpui::Font) -> StyledText
     StyledText::new(text).with_runs(runs)
 }
 
+/// What a check found: a tick when all is well, else how much there is to
+/// look at.
+fn what_was_found((well, words): &(bool, String), theme: &Theme) -> impl IntoElement {
+    let (glyph, ink) =
+        if *well { (Icon::Check, theme.success) } else { (Icon::AlertTriangle, theme.warn) };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .text_size(px(TEXT_META))
+        .text_color(theme.text_muted)
+        .child(icon(glyph).flex_none().size(px(12.)).text_color(ink))
+        .child(words.clone())
+}
+
 /// "+12 −3" in the diff colours.
 fn line_counts((added, removed): (usize, usize), theme: &Theme) -> impl IntoElement {
     div()
@@ -653,7 +663,7 @@ fn detail_lines(lines: &[DetailLine], theme: &Theme, mono: &gpui::Font) -> Div {
     // Plain text is one block (cheap to lay out); a diff goes line by line.
     if lines.iter().all(|l| matches!(l, DetailLine::Plain(_))) {
         let text: Vec<&str> = lines.iter().map(DetailLine::text).collect();
-        return block.child(text.join("\n").replace('\t', "    "));
+        return block.child(code_text(text.join("\n").replace('\t', "    ")));
     }
     let tint = |color: gpui::Rgba| gpui::Rgba { a: 0.12, ..color };
     block.children(lines.iter().map(|line| {
@@ -679,7 +689,7 @@ fn detail_lines(lines: &[DetailLine], theme: &Theme, mono: &gpui::Font) -> Div {
                     } else {
                         theme.text
                     })
-                    .child(line.text().replace('\t', "    ")),
+                    .child(code_text(line.text().replace('\t', "    "))),
             )
     }))
 }

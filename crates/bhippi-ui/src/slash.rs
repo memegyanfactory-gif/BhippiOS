@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use bhippi_protocol::{AgentCommand, BhippiCommand};
 
+use crate::videos::{ASKS, Ask};
+
 /// Where a command in the menu comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandSource {
@@ -17,6 +19,8 @@ pub enum CommandSource {
     /// `.claude/commands/<name>.md` in the chat's folder: its text (with
     /// `$ARGUMENTS` filled in) is what gets sent.
     Project(String),
+    /// Something to ask for where videos are made.
+    Video(&'static Ask),
 }
 
 /// One row of the `/` menu.
@@ -97,6 +101,22 @@ pub fn catalog(
         });
     }
     out
+}
+
+/// The same with what can be asked for where videos are made, on top. A name
+/// that is taken stays with who has it.
+pub fn with_videos(commands: Vec<MenuCommand>) -> Vec<MenuCommand> {
+    let free = |ask: &&Ask| !commands.iter().any(|c| c.name.eq_ignore_ascii_case(ask.name));
+    let asks = ASKS.iter().filter(free).map(|ask| MenuCommand {
+        name: ask.name.to_owned(),
+        description: ask.about.to_owned(),
+        hint: ask.hint.map(str::to_owned),
+        aliases: ask.also.iter().map(|a| (*a).to_owned()).collect(),
+        source: CommandSource::Video(ask),
+    });
+    let mut all: Vec<MenuCommand> = asks.collect();
+    all.extend(commands);
+    all
 }
 
 /// The commands matching `query` (what follows the `/`), best first:

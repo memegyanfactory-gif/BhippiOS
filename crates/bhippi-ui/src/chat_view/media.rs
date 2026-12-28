@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::transcript::{ToolCall, ToolState};
+use crate::transcript::{ToolCall, ToolState, TranscriptItem};
 use bhippi_protocol::{AgentEvent, ChatStatus, ToolKind};
 
 fn image_tool(kind: ToolKind, title: &str, input: Option<&str>) -> bool {
@@ -89,6 +89,10 @@ pub(super) struct Job {
 /// a Stable Diffusion web UI, a Blender render).
 fn making(kind: ToolKind, title: &str, input: Option<&str>) -> Option<Making> {
     if matches!(kind, ToolKind::Read | ToolKind::Search | ToolKind::Web) {
+        return None;
+    }
+    // Putting shots on a timeline makes none.
+    if crate::videos::is_tool(title, input) {
         return None;
     }
     if image_tool(kind, title, input) {
@@ -508,6 +512,9 @@ impl ChatView {
         let mut cards = Vec::new();
         let mut running = Vec::new();
         for tool in tools {
+            for film in self.exported(ix, tool) {
+                gallery.add(film, String::new());
+            }
             if making(tool.kind, &tool.title, tool.input.as_deref()).is_none() {
                 continue;
             }
@@ -562,6 +569,32 @@ impl ChatView {
                 .children(self.gallery(ix, gallery, theme, cx))
                 .children((!running.is_empty()).then(|| self.generating_grid(&running, theme))),
         )
+    }
+}
+
+impl ChatView {
+    /// The films this step exported from a timeline, unless the answer after
+    /// it shows them itself.
+    fn exported(&self, ix: usize, tool: &ToolCall) -> Vec<PathBuf> {
+        let dir = self.folder.as_deref();
+        let films = crate::videos::exported(tool);
+        if films.is_empty() {
+            return Vec::new();
+        }
+        let mut said = Gallery::default();
+        for item in self.transcript.items().iter().skip(ix) {
+            match item {
+                TranscriptItem::User(_) => break,
+                TranscriptItem::Assistant(answer) if answer.done => {
+                    if let Some(parsed) = self.markdown.get(&answer.message_id) {
+                        said.blocks(parsed.blocks(), dir);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let films = films.iter().map(|film| resolve_path(film, dir));
+        films.filter(|film| !said.0.iter().any(|(shown, _)| shown == film)).collect()
     }
 }
 
@@ -1188,7 +1221,7 @@ impl Player {
         self.playing = true;
         let path = self.path.clone();
         let at = self.pos;
-        let muted = self.muted;
+        let muted = self.muted || bhippi_protocol::quiet();
         let known = self.length;
         let (tx, rx) = async_channel::bounded(2);
         // A blocked send wakes up when pausing drops the receiver. Both
@@ -1584,6 +1617,9 @@ mod tests {
         assert_eq!(making(ToolKind::Mcp, "veo: generate_video", None), Some(Making::Video));
         assert_eq!(making(ToolKind::Mcp, "comfyui: run_workflow", None), Some(Making::Image));
         assert_eq!(making(ToolKind::Read, "comfy workflow.json", None), None);
+        let cut = r#"{"commands":"clip_add source=\"comfy/workflow-2.mp4\""}"#;
+        assert_eq!(making(ToolKind::Mcp, "bhippi: video_run", Some(cut)), None);
+        assert_eq!(making(ToolKind::Mcp, "comfy: video_generate", Some(cut)), Some(Making::Video));
     }
     #[test]
     fn a_tool_asked_for_several_pictures_gets_that_many_tiles() {

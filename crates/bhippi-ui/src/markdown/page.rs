@@ -48,11 +48,10 @@ pub(super) enum Piece {
         block: usize,
         rows: Range<usize>,
     },
-    /// Whole lines of the code, by byte range, and the block's longest line.
+    /// Whole lines of the code, by byte range.
     Code {
         block: usize,
         bytes: Range<usize>,
-        widest: Range<usize>,
     },
 }
 
@@ -92,12 +91,8 @@ fn pieces(blocks: &[Block]) -> Vec<Piece> {
                 }));
             }
             Block::CodeBlock { code, .. } if code.lines().count() > LINES_WHOLE => {
-                let (widest, parts) = code_parts(code);
-                out.extend(parts.into_iter().map(|bytes| Piece::Code {
-                    block,
-                    bytes,
-                    widest: widest.clone(),
-                }));
+                let parts = code_parts(code).into_iter();
+                out.extend(parts.map(|bytes| Piece::Code { block, bytes }));
             }
             _ => out.push(Piece::Whole { block }),
         }
@@ -105,17 +100,10 @@ fn pieces(blocks: &[Block]) -> Vec<Piece> {
     out
 }
 
-/// The longest line of `code` and its runs of [`LINES_PER_PIECE`] lines, as
-/// byte ranges.
-fn code_parts(code: &str) -> (Range<usize>, Vec<Range<usize>>) {
-    let (mut widest, mut widest_len) = (0..0, 0);
+/// The runs of [`LINES_PER_PIECE`] lines of `code`, as byte ranges.
+fn code_parts(code: &str) -> Vec<Range<usize>> {
     let (mut parts, mut start, mut at) = (Vec::new(), 0, 0);
     for (n, line) in code.split_inclusive('\n').enumerate() {
-        let text = line.trim_end_matches(['\r', '\n']);
-        let len = text.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum::<usize>();
-        if len > widest_len {
-            (widest, widest_len) = (at..at + text.len(), len);
-        }
         at += line.len();
         if (n + 1) % LINES_PER_PIECE == 0 {
             parts.push(start..at);
@@ -125,7 +113,7 @@ fn code_parts(code: &str) -> (Range<usize>, Vec<Range<usize>>) {
     if start < at {
         parts.push(start..at);
     }
-    (widest, parts)
+    parts
 }
 
 /// The document a page last drew, and its rows.
@@ -386,7 +374,7 @@ mod tests {
         let code: String = (0..100).map(|n| format!("line {n}\n")).collect();
         let table: String = (0..50).map(|n| format!("| {n} | x |\n")).collect();
         let text = format!(
-            "Intro\n\n- a\n- b\n- c\n\n```\n{code}a much longer last line\n```\n\n\
+            "Intro\n\n- a\n- b\n- c\n\n```\n{code}a last line\n```\n\n\
              | h | i |\n|---|---|\n{table}"
         );
         let blocks = super::super::parse(&text);
@@ -397,10 +385,7 @@ mod tests {
         let (mut joined, mut rows) = (String::new(), 0);
         for piece in &cut {
             match piece {
-                Piece::Code { bytes, widest, .. } => {
-                    assert_eq!(&code[widest.clone()], "a much longer last line");
-                    joined.push_str(&code[bytes.clone()]);
-                }
+                Piece::Code { bytes, .. } => joined.push_str(&code[bytes.clone()]),
                 Piece::Rows { rows: part, .. } => {
                     assert_eq!(part.start, rows);
                     rows = part.end;
