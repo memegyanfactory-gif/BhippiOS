@@ -1,7 +1,7 @@
 # Video section — plan
 
-**Status (2026-12-28): looking at videos is in the app, inside Files (VE1). The editor is built and works in a trial window of its own: timeline, picture, library, settings, history, notes,
-the video as text (`bhippi-video`, `bhippi-film`, `bhippi-video-ui`). Not yet: the pane in the app (VE2.6), export (VE3, being built), the agents' tools (VE4).**
+**Status (2026-12-28): in the app are looking at videos inside Files (VE1), the Video panel with everything for editing by hand (VE2), export (VE3), and the agents' tools with their
+pointers and the chat beside it (VE4). Crates: `bhippi-video`, `bhippi-film`, `bhippi-video-ui`, `bhippi-video-tools`. Next: the rest of text and sound (VE5, VE7), the Kit (VE6), 3D (VE8). §18.0 counts.**
 Written 2026-12-26. Mockup: [`docs/video/index.html`](video/index.html) (open it in a browser; in Edge or Chrome it also writes real MP4 files).
 Pictures of it: [`docs/video/img/`](video/img/).
 The owner looked at the mockup and gave the go-ahead on 2026-12-27 ("go move forward and do whatever you want"). Being built: see §18.
@@ -30,6 +30,8 @@ The engine plan's §0.1 rules hold here too. The ones that matter most for this 
    `CARGO_BUILD_JOBS=3`, caches never on drive C unless the project itself is there.
 9. **The mockup is the target look.** Where the app cannot do something the mockup shows, say so in §19.
 10. Same commit as the work: tick the box, update `docs/mac-plan.md` §1 and §10, `cargo xtask codemap`.
+11. **Tools are offered, never forced** (owner, 2026-12-28). No text an agent gets says that it must use them, in which order, or that a check has to pass. Its own
+    scripts, code, FFmpeg or Blender are as good, and whatever it makes that way can go on the timeline. Only the user's files and the work of others are protected.
 
 ---
 
@@ -72,6 +74,7 @@ agents edit in it with pointers you can see, several at once, and the user can t
 | O28 | "when a user deletes a layer make a good simple effect but nice for eyes … like disintegrate" | §14.13, D23, VE2.18 |
 | O29 | "add a toggle to hide timeline so either user can hide it or if there is small space … it can be auto hidden and everything looks clean and good" | §14.14, D24, VE2.19 |
 | O30 | "Go in a QA loop … as perfect as you can" | §17: every phase ends with a full round that turns up nothing new |
+| O31 | "Make sure you keep space for AI to do its own thing too … that's the main thing. We're not like forcing it to use these tools. We are just suggesting them" (2026-12-28) | §0 rule 11, §13.1, D12 |
 
 "19:6" is taken as said: **any ratio can be typed**. If 9:16 or 21:9 was meant, both are one click.
 
@@ -146,7 +149,7 @@ read code to change it afterwards. Opening a HyperFrames page as a code clip is 
 | D9 | Agents edit through the same commands as the mouse; the pointer you see **replays real edits** | It is not a robot mouse on the screen: it cannot miss, and it never slows the agent |
 | D10 | **The Kit**: titles, looks, sounds, moves and whole recipes as small files with settings | O10. An agent looks here first and is told when it is about to make something that exists |
 | D11 | An agent may choose Blender itself **for video shots** | O17. Elsewhere the older rule stays: only when the user names it |
-| D12 | An agent may not say "done" until `video_check` passes | Catches black frames, gaps, too-fast subtitles, clipped sound before the user sees them |
+| D12 | ~~An agent may not say "done" until `video_check` passes~~ Changed 2026-12-28 (O31): `video_check` is offered, and what is meant to be so can stay | Catches black frames, gaps, too-fast subtitles, clipped sound before the user sees them |
 | D13 | Timelines can leave: OpenTimelineIO, SRT, WAV stems | Premiere Pro 25.6 and later reads `.otio` files. Nobody gets locked in |
 | D14 | The preview and the timeline are all you see by default | O18. Library and settings slide in when asked for |
 | D15 | Whatever an agent would otherwise have to write itself is **one call**: a whole first cut, one change on many clips, finding a shot, seeing and hearing the result (§13.6) | O20. Agents lose their time in many small steps and in waiting for renders |
@@ -183,8 +186,9 @@ read code to change it afterwards. Opening a HyperFrames page as a code clip is 
 | What is seen of videos: viewer, wall, later the timeline | crate `bhippi-video-ui` |
 | Pictures from one process to another | crate `bhippi-frames` (it was `bhippi-engine/src/frames.rs`; the engine uses it too) |
 | Scripted hands and pictures of a window, for test runs | crate `bhippi-hands` (it was in the app's smoke run) |
-| Processes | `bhippi.exe --video` (the player, later the editor), `--video-copy` (looks and copies), `--video-export` |
-| Agent tools | `video_*` |
+| Processes | `bhippi.exe --video` (the player, later the editor), `--video-copy` (looks and copies), `--video-export`, `--video-look` (what agents see and hear) |
+| Agent tools | `video_*`, in the crate `bhippi-video-tools` (words, numbers and pictures; no UI) |
+| What the tools ask an open video | trait `bhippi_film::live::Videos`; the app's side of it is `bhippi-video-ui/src/agents.rs` |
 | Phases | VE0 to VE9 |
 
 ---
@@ -206,6 +210,8 @@ read code to change it afterwards. Opening a HyperFrames page as a code clip is 
 - The window owns the document. If the editor process crashes it is started again and given the document; nothing
   is lost.
 - Both processes sit inside the load limit (§5.6 of the engine plan). Exports run below normal priority.
+- A fourth process, `--video-look`, makes the pictures and the sound that agents ask for (§13.10). It is below normal priority too, so whoever
+  edits or plays meanwhile notices nothing, and it ends 90 seconds after the last look.
 
 ### 4.1 The path of one frame while scrubbing
 
@@ -604,9 +610,11 @@ settings that may change, and the commands or shader behind it.
 
 ### 13.1 Every video goes through here
 
-One line in every chat's standing guidance, as for games: videos are made with Bhippi's own video editor; call
-`video_status` first; do not build them with scripts or another library unless the user names it. The Video pane opens when the
-work on a video **begins** (§13.8), not only when it is done.
+One line in every chat's standing guidance says that the editor is there and how to reach it. It is an offer (O31): an agent may work with its own
+scripts, FFmpeg or Blender, write the video's text file by hand, use one tool and leave the others, or none. What it makes shows up in the
+app either way: in the wall of videos, in Files, and as a clip on the timeline when it is put there. The Video pane opens when the work on a
+video **begins** (§13.8), not only when it is done. The tools have to win by being better, not by being ordered:
+`nothing_reads_like_a_must` (`bhippi-video-tools`) fails when a hint sounds like an order.
 
 ### 13.2 Tools
 
@@ -615,7 +623,7 @@ whose folder has a video or that used one before; others reach them through `mor
 
 | Tool | What it does |
 |---|---|
-| `video_status` | Called first. The videos here, size, length, tracks; **what the user is looking at** (time, selected clips, the frame on their screen); the comp they have open and the notes they drew; who else is working and where; what the checks say; what to do next |
+| `video_status` | A good start. The videos here, size, length, tracks; **what the user is looking at** (time, selected clips, the frame on their screen); the comp they have open and the notes they drew; who else is working and where; what the checks say; what to do next |
 | `video_build` | **A whole first cut in one call**, from a short list: shots, lines, titles, music. Or from words only: it picks fitting shots, times them to the voice or the beat, adds subtitles and levels. `like=file` copies the pace and look of another video. `recipe=` starts from the Kit |
 | `video_run` | Runs a list of commands (§6) as one step. `dry_run`. Returns what changed and a small picture of the changed places |
 | `video_read` | The timeline in words. A large video comes as an outline first (layers, counts, comps); then `track=`, `from=`, `to=`, `in=`. `since=step` gives only what changed, also by others |
@@ -623,13 +631,22 @@ whose folder has a video or that used one before; others reach them through `mor
 | `video_hear` | Loudness over time as a picture and numbers, silences, the transcript with times, beats |
 | `video_find` | One search over footage **by what is in it** ("canoe, calm, no people"), words spoken, Kit, sounds, 3D library, and clips on the timeline ("the part with the fire") |
 | `video_try` | Makes up to 4 versions of one idea at once and lays them side by side; keep one, the rest stay in the history |
-| `video_check` | The checks below. `fix=true` repairs what has one right answer. Must pass before the agent may say it is finished |
+| `video_check` | The checks below. `fix=true` repairs what has one right answer. A look before it is called finished; what is meant so can stay |
 | `video_export` | `sizes=16:9,9:16,1080x1350 quality=small\|good\|best file=h264\|hevc\|gif fps=24\|25\|30\|50\|60 subtitles=picture\|file\|none`. Starts and returns at once; the agent works on and is told when the files are there |
 | `video_docs` | Exact commands and settings, and short craft pages: pacing, cutting on sound, titles, subtitles, levels, phone videos, trailers, tutorials, anime |
 
 **`video_check`** looks for: empty gaps, black or single-frame flashes, missing files, the same shot twice in a row, text
 outside the safe area or hard to read on its picture, subtitles too fast or cut off, clipped or silent sound, loudness off
 target, pictures blown up past their size, picture and sound out of step.
+
+**As built (2026-12-28), crate `bhippi-video-tools`.** All eleven. The first seven of the list below stand in the list of a chat whose project has a video, or
+that worked on one: `video_status, video_find, video_run, video_read, video_look, video_check, video_docs` (1,097 estimated tokens). `video_build, video_hear, video_try,
+video_export` are reached through `more_tools`, group "timeline"; all eleven are 1,886. Elsewhere none is listed and one line of guidance says that they exist
+(under 60 tokens). A small trial of 20 calls (a first cut from 8 shots with 6 spoken lines, subtitles, music and a title, then changes, looks, checks, three versions
+side by side, a second cut for phones) took 21 s in all; the times of each are in §20. A model that cannot see pictures gets words instead.
+
+An answer about a video begins with its file and step, and an edit with what it changed in the text: `videos/Trip.video.json, step 4: 3 commands done (+5 -2).` The chat reads its counts there.
+A recording that is silent at its end is cut there by `video_build`; put on by other ways, `video_check fix=true` takes the silent end off (`a_silent_end_can_go`).
 
 ### 13.3 How an agent sees
 
@@ -644,11 +661,19 @@ as arrows) and the same facts as numbers. Frames come from the running editor, s
 - **The work never waits for the picture.** The edit is already in the file. If more than 1.5 s of movement piles up,
   the pointer sweeps ("12 subtitles") instead of doing each one.
 - The pointer carries a label: name and what it does ("Venus · adding subtitles"). At rest it shrinks to a dot.
-- Colours by order of arrival: green, violet, amber, blue, pink. Clips an agent holds have its colour as an outline.
+- Colours: the one that leads is green, its helpers have the colour of their name (Venus violet, Mars amber, Luna blue, Jupiter pink), the same
+  everywhere and every day. Clips an agent holds have its colour as an outline.
 - Pane hidden, or Windows' animations switched off: no movement and no cost.
 - **Always somewhere that makes sense.** The user looks at another tab: the pointer rests on the tab of the comp it works in, and the tab gets a
   dot. The timeline is hidden: it moves along the thin line under the picture, to the moment it works on. It never opens, closes or
   scrolls anything that the user has set.
+
+**As built (2026-12-28), `desk/mates.rs`.** Each step is turned into one to three movements, or one sweep over everything ("setting the volume of 4 sounds"). What
+the hand does is seen at the pointer: a clip or a title carried in from the Library or the edge of the pane, a number being turned with its value and a bar, words being
+typed, a look being chosen; a cut is a press with a ring, a trim pulls the edge, what is removed falls to dust under the pointer. What is new stays back until the
+pointer is there. Then the name and what was done stand for 1.2 s, the name alone, and after 5 s only a dot. Looking at pictures, listening, reading and checking
+are shown too, on the ruler or as a sweep, an export at the Export button. On a tab the pointer becomes the tab's own dot after a moment, so that it covers no tool. With animations off
+everybody stands where they work at once. Resting agents cost nothing (0.3 % of a core, as without any), four at work about 16 % in the slow test build.
 
 ### 13.5 Several agents, one timeline (or several)
 
@@ -662,6 +687,12 @@ as arrows) and the same facts as numbers. Frames come from the running editor, s
 - Agents on different videos show as live pointers on those videos' cards in Files.
 - **In different comps** they do not meet at all: a comp is a natural working area. An agent stays in its comp when the user opens another
   one. What the user has open is told to it, and is what "this" means.
+
+**As built (2026-12-28).** In the header stands a round mark for everybody who works on this video (at most five, then "+2"; fewer in narrow panes). Its tooltip says what
+that one does. When the agent of the chat itself begins, the picture follows it by itself, with "Following Mercury" in the corner, unless something plays or the user has
+touched the pane in the last 20 s. Any touch, key or turn of the wheel ends it, and then a click on a mark is needed. `playhead` means for an agent the place where the
+user left it, not where following has led. Working areas are plain words ("titles and subtitles"), found again as layers. On the wall of videos a pointer stands on the
+picture, as far along as the work is in the video, and "Venus and Mars working" below it with a green dot.
 
 ### 13.6 Everything an agent needs to be fast
 
@@ -736,10 +767,42 @@ panel there **while** the work goes on, for every kind of project.
 - Off for good: "Open panels by themselves" in the ··· menu at the top and in Settings. On at first.
 - Not in a sub-chat that runs in the background, not in Mission Control, and not over a panel that is popped out on another screen.
 
+**As built (2026-12-28), `app/src/workspace/previews.rs`.** Work belongs to the chat that leads: what its sub-chats do opens panels only while that chat is in front, and the
+Video panel shows the video they work at, unless the user has opened another one there. Three things open a panel: a tool of that panel is used, a first video, game or phone app
+appears in the folder (looked at every 5 s while files are written, and at the end of the turn), or the user plainly asks for one. The words are read without a model:
+"make a trailer from these clips" opens the Video panel, "make a website for my game" and "how do I make a video?" open nothing, and in a folder where a program is built
+words alone open nothing unless it holds a video, a game or an app already. The next panel takes the place of the one that opened by itself, never of one the
+user opened or clicked into. Where there is no room, only the dot is shown. What the user closes stays closed until the leading chat's next turn.
+
 ### 13.9 Quality passes
 
 QP (the quality pass button in the chat, 3, 6 or 12 rounds) has its own plan, `docs/qp-plan.md`. For a video each round uses the tools here: `video_check`,
 `video_look cuts`, `video_hear`, then improvements, then the same looks again beside the ones before.
+
+### 13.10 How it is built (2026-12-28)
+
+```
+ chat ── MCP ──► bhippi-video-tools ── trait Videos ──► bhippi-video-ui/agents.rs ──► the open video (Cut) ──► the pane
+                        │                                (asks the app's own thread)       history, file, pointers
+                        └── Glances ──► bhippi.exe --video-look ──► pictures and sound of any version of it
+```
+
+- **The tools know no window.** They ask for a video as it is now, and give it commands. Behind that stands the same open video the pane shows, with
+  one history; a pane that is closed changes nothing. In tests a plain file stands there.
+- **Who an agent is**: its chat (`chat-<number>`), with the name the chat has in the app ("Venus"). Helpers are chats of their own.
+- **Which video**: the one that is named; else the one this chat worked on last; else the one the user has open; else the only one. Otherwise the
+  answer lists them.
+- **What an agent sees never disturbs what the user sees.** Pictures are drawn by `--video-look` from the text of the video, so a version that is only being tried
+  out can be looked at as well. Files are read from their editing copies, or themselves while there are none.
+  A film that takes the process down is found and left out, and the answer says which one it was.
+- **`video_run` is one step**, all or nothing. Files that are named in it are looked into first. It answers with what changed, in the words of `video_read`, what
+  others did since the last time, and a small row of pictures.
+- **An agent in a folder of its own** (a sub-chat in a worktree) works on the project's video all the same. Files that lie only in its own folder are copied to the same place in the
+  project when they are put on the timeline, with another name if one with other content is there.
+- **Two on one clip.** The user has touched it in the last 5 seconds, or somebody else has changed it since this agent last read it: nothing is done, and the answer
+  is the clip as it is now. Asked again with that knowledge it is done.
+- **Pointers are a replay.** Each step tells the timeline who did what, with the video before and after. The timeline keeps what is new back, clip by clip, until the
+  pointer is there, at most 1.5 s in all; the file has it from the first moment.
 
 ---
 
@@ -783,7 +846,7 @@ The mockup is the reference. Sizes come from `bhippi-ui/src/theme.rs`; colours a
 - "Ask about this" puts the clip and its times into the chat, as in the Game pane.
 - **As built, beyond this:** the playhead stands in the strip at the bottom too; Ctrl+C and Ctrl+V; "Take its sound out", "Unlink", "Link them"; a click on one of several chosen clips leaves only that one;
   a click on the middle of a transition chooses it, a double click opens its settings; Alt copies while moving; clips can be drawn into a new layer between two others. An undo chooses again what it brought back.
-  Still open: bending the volume line, snapping to beats (VE7.4), giving a layer a name by hand, "Save to Kit" (VE6).
+  A layer gets a name by a double click on it, F2 or its menu, and its own one back when the field is left empty. Still open: bending the volume line, snapping to beats (VE7.4), "Save to Kit" (VE6).
 
 ### 14.4 Library and Settings
 
@@ -815,7 +878,11 @@ Undoing one step out of the middle is a command of the history already and gets 
 - **Finished files** are in `exports`, with "Made in 5.4 s", size and shape. A file that is there is never written over; the new one gets a number.
 - The Video pane's own name button opens the same wall, so another video is two clicks away.
 - **As built with VE1:** a film button in the head of Files shows and hides the wall, and it comes by itself when nothing else is open there and the
-  project has videos. The row of filters with **New video** comes with the Video pane (VE2.6), since there is nothing to open before.
+  project has videos.
+- **As built with the pane (2026-12-28):** three parts under each other: the videos that can be edited (their picture is a good moment of the video itself, scrubbed under the mouse, with who touched it
+  last), "Exported" (finished films and GIFs), "Video files" (everything else). One field finds in all three; the arrows and Enter work from it. **New video** asks only for the shape (eight, or "Let the
+  agents make one", which begins a message). A right click opens, renames, copies, shows the folder and deletes; deleting goes to the system's bin after a question. What Files opens with a timeline takes the
+  place of the Files panel in the same size, and the name in the Video panel's header leads back to the same wall. Filters for code, pictures and 3D are left out for now: the tree and the search of Files do that.
 
 ### 14.7 One video in Files
 
@@ -838,6 +905,8 @@ the name), missing file (hatched clip, "Find it"), editor restarting, export run
   version without the mistake (no history), the video opens with its text, the line marked; nothing is written until it was mended.
 - **The player** is started again by itself when it stops, and goes on where it was. Stops it several times in a row, a card in the picture says so, with
   "Try again". A film that cannot be read says why, with "Try again" and "Use another file".
+- **An export** has a card in the corner, over the desk and over the wall: each file with its own line, how long it still takes, a cross that stops it ("Go on" picks it up again). Ready it says how long it
+  took and how large it is, with play, folder and "Show in Files", and goes by itself after a while; while a film is looked at it steps aside. Quitting Bhippi meanwhile asks first.
 
 ### 14.9 Keys
 
@@ -862,6 +931,18 @@ rewind are the same code. What comes with video work shows in the forms the chat
 - `video_check` is the "Checked · 4 passed" pill. A finished video is a player in the answer, with a click to open it here.
 - A `/` group "Video" (first cut, subtitles, check, export …). The + menu gets "Frame at 0:14" and "Draw on the picture".
 - **Rewind** offers "Chat and video", "Only the video", "Only the chat". The way there stays in the history as a branch.
+
+**As built (2026-12-28).**
+- Every step says what it does in plain words, whoever the provider is: "Edit `Dusk Camp` +10 −5", "Make a first cut of …", "Look at `0:04, s2`", "Listen to …", "Try 3 versions side by
+  side". The counts come from the first line of the tool's answer: the lines of the video's text file that are new and gone. The line that sums a group up reads
+  "Edited **Dusk Camp** +20 −10, looked twice, checked it". Opened, a step shows its commands, not the package they came in.
+- `video_check` shows what it found at its own step ("Nothing wrong", "2 to look at"). There is no "Checked" pill: nothing waits for a check (O31).
+- A changed video stands among the files at the end of the answer; a click opens it on its timeline. Exported films play right in the chat, and are listed there too.
+- The `/` list has a group "Video": `/first-cut`, `/shape`, `/looks`, `/subtitles`, `/check-video`, `/export-video`. They are ordinary messages that say what is wanted and leave the way to the
+  agent; only the last one opens a window. The + menu has "Frame at 0:14" (that picture goes into the message box with its place in words) and "Draw on the picture".
+- Rewind is the one the chat has. "Restore code" brings the video back like any other file; an open one takes that as a step, so the way there stays
+  (`both_files_are_put_back_as_they_were`).
+- What is being exported stands among the background tasks of the Session panel, with its percentage and a stop.
 - Selecting clips and asking "make this warmer" works: the selection, the time and the open comp go along (`video_status`).
 
 ### 14.11 Notes: draw on the picture
@@ -938,6 +1019,10 @@ today. Never: a cut button, a word broken in the middle, two things on top of ea
 - **Never over an old file.** The name is taken: "trailer 16x9 2.mp4".
 - **Checked after writing**: the file is opened again; length, frame count, sound length and the first and last frame must match.
 - Also: `.otio` for Premiere Pro and others, `.srt`, each track as WAV, or a still.
+- **As built (2026-12-28):** a window over the pane (Ctrl+E). Left the shapes, each shown with a picture from the video as it will be cut, any number ticked, any other typed; right Resolution (720p,
+  1080p, 4K), Quality (Small, Good, Best, or a limit in MB), File (H.264, HEVC, GIF, and under "More" AV1, WebM, ProRes, lossless, pictures, WAV, M4A, MP3, FLAC, only those that work here), Frame rate,
+  Subtitles, Loudness, and Part when a range is marked with I and O. It says the expected weight, what this PC cannot play, and which files are missing, with "Find them". What was chosen is there the next
+  time. Finished files lie in `videos/exports`. Presets by the name of a platform are left out: a shape and a resolution say the same in fewer words. Still open: `.otio`, single tracks, a still from here.
 
 ### 15.1 Fast
 
@@ -957,6 +1042,11 @@ Measured in the mockup (§20): drawing one Full HD picture takes about 1.2 ms on
    second as asked by the browser, and took them when told "30 a second, half the bits": 13 ms a picture instead of 105 ms.
 
 A quiet mode for the export (one piece at a time, below normal priority) starts by itself while the user plays or drags.
+
+**As built (`bhippi-film/src/export`):** the processor puts the pictures together (D7) and the encoder takes them from memory, so the way of point 1 is not needed: the numbers in §20 are the same as the
+mockup's. Reading, drawing and packing are three rows of threads that hand pictures on; files that show the same moments share the reading and the drawing. A piece is about two seconds and ends where a clip
+begins if there is a cut close by, so pieces behind a changed clip stay good. Each encoder has three ways to be asked, then Windows' own, then FFmpeg. The process is started again when it dies, the third
+time without the chip. Point 4 (copying untouched stretches) and point 7 (ahead of time) are open.
 
 **Colours**: files are written as BT.709 in the limited range players expect, and marked so. The mockup's files are full range, as browsers make them.
 
@@ -1121,8 +1211,8 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 - [ ] **VE2.11** Library: Media (drop files, folders, from Files and chat). Settings: Motion, Speed, Sound.
   (Built and tried, 2026-12-28, with the groups of VE5.11 too: `a_click_puts_it_at_the_needle_and_covers_nothing`, `effects_go_onto_a_clip_or_over_all`, `a_way_goes_onto_the_nearest_cut`,
   `every_tile_shows_something_of_its_own`, `every_number_can_be_set_by_its_command`, `what_is_typed_is_understood`. Open: dragging in from Files and the chat, with the pane in the app.)
-- [ ] **VE2.12** Keys (§14.9) and the list behind `?`.
-  (All but Ctrl+E, which comes with the export sheet. `keys_as_a_mac_writes_them`.)
+- [x] **VE2.12** Keys (§14.9) and the list behind `?`.
+  (2026-12-28: `keys_as_a_mac_writes_them`; every key pressed with scripted hands, Ctrl+E too.)
 - [ ] **VE2.13** States of §14.8; smoke screens `video-empty`, `video-edit`.
   Built 2026-12-28, all but the export states (with the export sheet) and the two smoke screens (with the pane in the app). Tried in the trial window with real
   files: three missing files found in the project with one click (one step, "New file and 2 more"), and beside a file picked outside of it; a film deleted, put
@@ -1132,9 +1222,10 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
   the way: a small sound's look and its copy could finish in the same moment and get into each other's way).
 - [ ] **VE2.14** The random-command test and the budgets.
   (The document's part is done: `ten_thousand_commands_by_chance` and the budgets of `budgets.rs`, numbers in §20. The player's: `whatever_is_done_by_chance`, 60 rounds without a fault. The timeline's comes with VE2.21.)
-- [ ] **VE2.15** Any number of layers (§7.1): adding, naming, moving, folding; the sorted search, rows in view only, shared history; the stress video as a test.
+- [x] **VE2.15** Any number of layers (§7.1): adding, naming, moving, folding; the sorted search, rows in view only, shared history; the stress video as a test.
   (Done in the document: `layers_by_command`, `twenty_thousand_clips_stay_quick`, `the_stress_video_stays_quick`. In the timeline, 2026-12-28: folding, moving, adding and removing layers, rows in view only:
-  `thousands_of_layers_are_laid_out_at_once`, `many_scroll_and_stay_readable`, `empty_layers_step_back_where_it_is_tight`. Open: naming a layer by hand.)
+  `thousands_of_layers_are_laid_out_at_once`, `many_scroll_and_stay_readable`, `empty_layers_step_back_where_it_is_tight`. Naming one by hand: `a_layer_gets_a_name_and_loses_it_again`, tried with a double
+  click, F2 and the menu.)
 - [x] **VE2.16** Comps in the file and in the commands (§5, §6): make, tidy up, take apart, own copy, rename, remove; sound and transitions through them.
   (Done in the document: `comps_from_commands`, `comps_and_undo`, `comps_lie_in_one_another_only_so_deep`, and `packing_and…`: packing and unpacking by chance changes neither what is seen nor how loud it is.
   Heard and seen, 2026-12-27: `through_comps` (seen, heard), `comps_open_like_tabs`.)
@@ -1153,46 +1244,74 @@ Each phase can be used by itself. VE1 to VE4 are the heart; after VE4 the owner 
 
 ### 18.4 VE3 — Export, first version
 
-- [ ] **VE3.1** `bhippi.exe --video-export`: originals, full quality, below normal priority, pause and stop.
-- [ ] **VE3.2** H.264 and AAC in MP4 through Media Foundation; try each encoder once.
-- [ ] **VE3.3** The export sheet: shapes, any size, rate, quality, expected weight.
-- [ ] **VE3.4** Several shapes at once; framing by focus point.
-- [ ] **VE3.5** FFmpeg as a program for other formats when it is there.
+- [x] **VE3.1** `bhippi.exe --video-export`: originals, full quality, below normal priority, pause and stop.
+  (2026-12-28, `cargo test -p bhippi-film --lib -- export`, 77 passed: `exports_are_made_one_after_the_other_by_another_process`, `it_waits_stops_and_goes_on`, `a_process_that_dies_once_goes_on_by_itself`,
+  `a_film_that_kills_it_is_said_by_name_and_the_next_one_is_made`, `a_program_that_cannot_be_started_is_said`.)
+- [x] **VE3.2** H.264 and AAC in MP4 through Media Foundation; try each encoder once.
+  (`each_way_an_encoder_is_used_gives_the_same_pictures`, `it_says_what_can_be_made_here`, `a_system_without_encoders_exports_through_ffmpeg`. HEVC too, by the chip.)
+- [x] **VE3.3** The export sheet: shapes, any size, rate, quality, expected weight.
+  (`the_video_itself_is_chosen_at_first`, `every_shape_comes_in_every_size`, `a_shape_shows_what_the_file_will_show`, `a_limit_is_written_as_it_was_typed`; `it_weighs_about_what_was_said_before`,
+  `it_fits_where_it_has_to`; used with scripted hands in both themes and down to 420 px of width.)
+- [x] **VE3.4** Several shapes at once; framing by focus point.
+  (`several_files_of_one_run_are_all_right`, `another_shape_keeps_the_focus_point`.)
+- [x] **VE3.5** FFmpeg as a program for other formats when it is there.
+  (`others_go_through_ffmpeg`: WebM, ProRes, lossless, MP3, FLAC.)
 - [ ] **VE3.6** Checked after writing; progress in Background tasks; a card in the chat when done.
+  (Every file is opened again before it gets its name, `export/check.rs`: number of pictures, first and last one, length of the sound. Open: Background tasks and the chat, with the pane in the app.)
 - [ ] **VE3.7** Frame, sync and size tests on real exports. Smoke `video-export`.
-- [ ] **VE3.8** Straight from the card into the encoder chip, decoding by the chip with reading ahead; the second try when it refuses. Speed on the owner's PC in §20.
+  (`every_picture_is_there_once_and_in_order`, `it_begins_and_ends_with_its_sound`, `a_part_is_exactly_that_part`, `odd_sizes_and_rates_work`, `it_is_as_loud_as_it_is_wanted`, `ten_videos_nobody_thought_of`.)
+- [x] **VE3.8** Straight from the card into the encoder chip, decoding by the chip with reading ahead; the second try when it refuses. Speed on the owner's PC in §20.
+  (Built the other way round, because of D7: the processor puts pictures together and the chip takes them from memory, several pieces side by side; §15.1 "As built". 36 s of Full HD in 6.3 s. Three ways of
+  asking a chip, then Windows' own encoder, then FFmpeg.)
 - [ ] **VE3.9** Pieces with fingerprints: stop and go on, only what changed, untouched stretches copied.
-- [ ] **VE3.10** GIF, `.srt`, names that never write over a file, finished files in Files with "Made in …".
+  (`a_stopped_export_goes_on_where_it_was`, `only_what_changed_is_made_again`, `what_comes_again_is_made_once`. Open: copying untouched stretches of an original without packing them again.)
+- [x] **VE3.10** GIF, `.srt`, names that never write over a file, finished files in Files with "Made in …".
+  (`subtitles_are_in_the_picture_beside_it_or_nowhere`, `nothing_is_ever_written_over`, `what_moves_and_what_stays_comes_back`; "Exported" on the wall, the time on the card.)
 - [ ] **VE3.11** Several shapes in one run; quiet mode while the user works; preparing ahead as a setting that is off.
+  (The first two are built: both shapes of the trial in 9.0 s instead of 11.9. Preparing ahead is open.)
 
 ### 18.5 VE4 — Agents edit
 
-- [ ] **VE4.1** The tools of §13.2 on the MCP server, listed only where they are needed; token test.
-- [ ] **VE4.2** `video_look` and `video_hear`: sheets, cuts, movement, before and after; numbers that a model reads well.
-- [ ] **VE4.3** Studying files: shots, movement, sharpness, light, words, beats, loudness, best parts; kept as facts.
+- [x] **VE4.1** The tools of §13.2 on the MCP server, listed only where they are needed; token test.
+  (2026-12-28: eleven tools in `bhippi-video-tools`, seven of them listed where a project has a video, the rest through `more_tools`: `every_tool_suits_every_provider`, `they_cost_little`,
+  `they_are_listed_where_there_is_a_video`, `which_video_is_meant`, `in_plan_mode_nothing_is_changed`, `files_from_elsewhere_stay_there`, `what_a_helper_made_elsewhere_comes_along`.)
+- [x] **VE4.2** `video_look` and `video_hear`: sheets, cuts, movement, before and after; numbers that a model reads well.
+  (2026-12-28: `a_whole_job`, `a_model_without_eyes_gets_words`, `moments_come_as_they_are_asked_for`, `what_is_heard_comes_as_a_file`; one look 0.2 s, both sides of seven cuts 1.3 s.)
+- [x] **VE4.3** Studying files: shots, movement, sharpness, light, words, beats, loudness, best parts; kept as facts.
+  (2026-12-28: `a_cut_is_more_than_movement_and_no_flash`, `the_best_part_is_sharp_and_steady`, `it_is_known_where_the_camera_goes`, `what_is_in_a_film_is_found`, `a_shot_is_told_in_a_few_words`,
+  `what_was_seen_stays_with_the_shot`; beats and loudness in `cuts_lie_between_the_lines_and_on_the_bars`, `levels_are_brought_to_each_other`. 0.3 to 0.5 s for a clip of 8 s. Words that are spoken come
+  with VE5.5; a soft dissolve inside a finished film is not seen as a new shot.)
 - [ ] **VE4.4** Descriptions of shots by the user's own model, once a file, cost shown first; search works without them too.
 - [ ] **VE4.5** `video_find` over footage, words, Kit, sounds, 3D and the timeline.
 - [ ] **VE4.6** `video_build` from a list, from words only, from a recipe, and `like=` another video.
 - [x] **VE4.7** `where=`, ties and formulas in every command; the same error help as everywhere.
   (`setting_one_or_many`, `ties_hold_when_things_move`, `ties_never_make_a_ring`, `a_tie_is_stronger_than_a_cut`, `words_without_a_name`, `all_or_nothing_and_said_where`, `one_line_for_five_hundred_clips`.)
-- [ ] **VE4.8** `video_try`: versions side by side as branches.
-- [ ] **VE4.9** `video_check` with every check of §13.2 and `fix=true`, and the rule that "done" needs it.
+- [x] **VE4.8** `video_try`: versions side by side as branches.
+  (2026-12-28: `versions_side_by_side`: up to four in one picture, `keep=2` does the second. They are tried out and leave no branch behind; the steps before stay in the history either way.)
+- [x] **VE4.9** `video_check` with every check of §13.2 and `fix=true`. No rule that "done" needs it (O31).
+  (2026-12-28: `a_good_video_passes`, `a_gap_is_closed_with_more_of_a_shot`, `words_outside_come_in`, `what_only_somebody_can_decide_stays`, `a_file_that_is_gone_is_said`; 2.5 s for a cut of 18 s.)
 - [ ] **VE4.10** Own commands: save a list with settings, use it, see it in the Kit.
-- [ ] **VE4.11** `video_docs`: every command from the code itself, and the craft pages.
-- [ ] **VE4.12** Pointers: movement for each command, catching up, labels, colours, off when hidden.
-- [ ] **VE4.13** Several at once: same clip, working areas, the user wins, follow.
+- [x] **VE4.11** `video_docs`: every command from the code itself, and the craft pages.
+  (2026-12-28: `everything_that_is_named_is_there`, `the_pages_name_only_commands_there_are`, `nothing_reads_like_a_must`; ten pages on the craft.)
+- [x] **VE4.12** Pointers: movement for each command, catching up, labels, colours, off when hidden.
+  (2026-12-28: `a_clip_is_carried_to_another_place`, `an_end_is_pulled`, `numbers_are_knobs_and_words_are_typed`, `many_things_are_one_sweep`, `many_movements_are_faster_not_longer`,
+  `it_rests_and_costs_nothing`; looked at in the trial window and in the app. Four agents: 0.3 % of one core while they rest, 16 % while they work.)
+- [x] **VE4.13** Several at once: same clip, working areas, the user wins, follow.
+  (2026-12-28: `nobody_works_over_somebody_elses_head`, `two_with_the_same_letter_are_told_apart`, `plain_words_name_layers`, `a_card_shows_where_in_the_video_somebody_is`; four agents in one video,
+  looked at.)
 - [ ] **VE4.14** The history view as a git line; undo one agent's steps; versions as branches.
   (The view is built, 2026-12-28: `one_version_runs_straight_down`, `another_version_has_a_line_of_its_own`, `lines_beside_each_other_never_cross`, `thousands_of_steps_are_laid_out_at_once`. Open: the button that undoes one agent's steps.)
 - [ ] **VE4.15** Guidance line for every provider; the pane opens when a video was made (`previews.rs`).
 - [ ] **VE4.16** Three scripted agents and a scripted user on one video (§17). Smoke `video-agents`.
 - [ ] **VE4.17** The with-and-without job of §13.7, first numbers in §20.
-- [ ] **VE4.18** Commands for many at once: lists, grids, rhythms, `motion_add`, formulas; `in=` for comps; outline and parts in `video_read`.
-  (The commands and the outline are done in the document: `many_at_once`, `setting_one_or_many`, `comps_from_commands`, budgets in §20. The tool `video_read` comes with VE4.1.)
+- [x] **VE4.18** Commands for many at once: lists, grids, rhythms, `motion_add`, formulas; `in=` for comps; outline and parts in `video_read`.
+  (Done in the document: `many_at_once`, `setting_one_or_many`, `comps_from_commands`, budgets in §20. The tool `video_read`: `a_whole_job`, `it_knows_what_the_user_means`.)
 - [ ] **VE4.19** Video work in the app's own chat (§14.10): counts, thumbnails, the checked pill, the `/` group, the + menu, Rewind for chat, video or both.
 - [ ] **VE4.20** Notes on the picture (§14.11): drawing, keeping, moving with the clip, handing over, done. Smoke `video-note`.
   (Drawing, keeping, moving with the clip and done are built, 2026-12-28: `a_card_never_lies_on_what_is_drawn`, `a_mark_reaches_to_the_mouse`, `moments_as_one_speaks_of_them`. Open: handing over to the chat, with the pane in the app.)
 - [ ] **VE4.21** Panels that open for the work at hand (§13.8), for games, phone apps, web pages and videos; the setting; the tests.
-- [ ] **VE4.22** Pointers when another comp is open or the timeline is hidden (§13.4).
+- [x] **VE4.22** Pointers when another comp is open or the timeline is hidden (§13.4).
+  (2026-12-28: `another_tab_is_no_jump`, `it_happens_in_the_comp`; on the thin line and in the tabs, looked at.)
 - [ ] **VE4.23** **Done when** the owner asks for a trailer in chat and watches three agents make it.
 
 ### 18.6 VE5 — Titles, subtitles, transitions, colour, effects, keyframes
@@ -1375,6 +1494,23 @@ picture. Now whole numbers go through eight at a time (`wide.rs`, AVX2 where the
 | Effects and transitions on top of each other, 1600×900 | 62, 364, 403 ms, 4 left out | 11.4, 30.2, 48.3 ms, none left out |
 
 What the window costs while it plays (not optimised, 1040×830, 144 pictures a second): 32 % of one of the processor's 32 threads, the player 10 %. Standing still: 1.2 % and 0 %.
+
+**Exports** (2026-12-28, `bhippi-film` as in the app, the trial project: 36 s, 33 clips from 960×540 films, titles, transitions, effects; middle and best of several runs).
+
+| What | Result |
+|---|---|
+| Full HD, the chip; Windows' own encoder | 6.6, 6.3 s; 9.3, 9.2 s |
+| 1080×1920, the chip; Windows' own encoder | 5.7, 5.7 s; 8.6, 8.5 s |
+| Both shapes in one run | 9.1, 9.0 s |
+| Full HD again without a change; after one changed shot (3 of 17 pieces) | 0.80, 0.72 s; 2.5, 2.4 s |
+| From Full HD originals | 10.2 s (18.1 before reading was made faster) |
+| 24 s out of twelve 4K films | 12.1 s (33.6 before) |
+| 4K, the PC busy with other builds | 47 s |
+| GIF 480×270, 15 a second, 12 MB | 2.8 to 3.6 s |
+| Memory of the process: chip; Windows' own encoder; 4K | 1.2; 1.6; 1.65 GB |
+
+What works here: H.264 by the chip (up to 4096 px a side) and by Windows, HEVC only by the chip (up to 8192 px; Windows cannot play it here without its Store extension, which the window says), no AV1
+encoder (FFmpeg has one). The budget for the chip, 6 times as fast as it plays, is just missed: 5.4 times in the middle, 5.8 at best.
 
 **Measured in the mockup** (2026-12-26, Edge 159, the page's own engine in WebGL2, the owner's PC). They show what the design can do, not what the app does yet.
 
