@@ -12,7 +12,13 @@ struct Marks {
     user: &'static str,
     model: &'static str,
     end: &'static str,
+    /// Around a tool call. A model writes the marks it saw while it learned:
+    /// Gemma 3 makes code blocks of everything and never wrote the tags.
+    call: (&'static str, &'static str),
 }
+
+const TAGS: (&str, &str) = ("<tool_call>\\n", "\\n</tool_call>");
+const BLOCK: (&str, &str) = ("```tool_call\\n", "\\n```");
 
 const CHATML: Marks = Marks {
     sign: "<|im_start|>",
@@ -20,6 +26,7 @@ const CHATML: Marks = Marks {
     user: "<|im_start|>user\\n",
     model: "<|im_start|>assistant\\n",
     end: "<|im_end|>\\n",
+    call: TAGS,
 };
 
 const FAMILIES: [Marks; 4] = [
@@ -30,6 +37,7 @@ const FAMILIES: [Marks; 4] = [
         user: "<start_of_turn>user\\n",
         model: "<start_of_turn>model\\n",
         end: "<end_of_turn>\\n",
+        call: BLOCK,
     },
     Marks {
         sign: "<|start_header_id|>",
@@ -37,6 +45,7 @@ const FAMILIES: [Marks; 4] = [
         user: "<|start_header_id|>user<|end_header_id|>\\n\\n",
         model: "<|start_header_id|>assistant<|end_header_id|>\\n\\n",
         end: "<|eot_id|>",
+        call: TAGS,
     },
     // Phi. Last: others use `<|end|>` too.
     Marks {
@@ -45,6 +54,7 @@ const FAMILIES: [Marks; 4] = [
         user: "<|user|>\\n",
         model: "<|assistant|>\\n",
         end: "<|end|>\\n",
+        call: TAGS,
     },
 ];
 
@@ -53,16 +63,16 @@ const TEXT: &str = r#"{%- set ns = namespace(rules='', told=false) -%}
 {%- if tools -%}
 {%- set ns.rules = ns.rules + '\n\n# Tools\n\nYou can call these tools:\n<tools>' -%}
 {%- for tool in tools -%}{%- set ns.rules = ns.rules + '\n' + (tool | tojson) -%}{%- endfor -%}
-{%- set ns.rules = ns.rules + '\n</tools>\n\nTo call a tool, write its name and arguments as JSON between these tags, and nothing after them:\n<tool_call>\n{"name": "tool-name", "arguments": {"argument": "value"}}\n</tool_call>\nThe result comes back between <tool_response> tags.' -%}
+{%- set ns.rules = ns.rules + '\n</tools>\n\nTo call a tool, write its name and arguments as JSON between these marks, and nothing after them:\nCALL_MARK{"name": "tool-name", "arguments": {"argument": "value"}}CALLED_MARK\nThe result comes back between <tool_response> tags. Call a tool only when the request needs one; otherwise answer in plain words, without a tool call.' -%}
 {%- endif -%}
 {%- if ns.rules and SYSTEM -%}{{- 'SYSTEM_MARK' + ns.rules + 'END_MARK' -}}{%- set ns.told = true -%}{%- endif -%}
 {%- for message in messages -%}
 {%- if message.role == 'assistant' -%}
 {{- 'MODEL_MARK' + (message.content or '') -}}
 {%- if message.tool_calls -%}{%- for call in message.tool_calls -%}
-{{- '\n<tool_call>\n{"name": "' + call.function.name + '", "arguments": ' -}}
+{{- '\nCALL_MARK{"name": "' + call.function.name + '", "arguments": ' -}}
 {{- call.function.arguments if call.function.arguments is string else (call.function.arguments | tojson) -}}
-{{- '}\n</tool_call>' -}}
+{{- '}CALLED_MARK' -}}
 {%- endfor -%}{%- endif -%}
 {{- 'END_MARK' -}}
 {%- elif message.role == 'tool' -%}
@@ -92,7 +102,9 @@ pub fn with_tools(own: Option<&str>) -> Option<String> {
         .replace("SYSTEM_MARK", marks.system.unwrap_or_default())
         .replace("USER_MARK", marks.user)
         .replace("MODEL_MARK", marks.model)
-        .replace("END_MARK", marks.end);
+        .replace("END_MARK", marks.end)
+        .replace("CALL_MARK", marks.call.0)
+        .replace("CALLED_MARK", marks.call.1);
     Some(text)
 }
 
@@ -107,6 +119,7 @@ mod tests {
         assert!(with_tools(None).unwrap().contains("<|im_start|>assistant"));
         let gemma = with_tools(Some("<start_of_turn>user {{ m }}<end_of_turn>")).unwrap();
         assert!(gemma.contains("<start_of_turn>model") && gemma.contains("rules and false"));
+        assert!(gemma.contains("```tool_call\\n{") && !gemma.contains("<tool_call>"));
         for family in FAMILIES {
             let text = with_tools(Some(family.sign)).unwrap();
             assert!(!text.contains("_MARK") && !text.contains("and SYSTEM"));
