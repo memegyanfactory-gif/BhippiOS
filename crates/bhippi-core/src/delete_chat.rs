@@ -111,6 +111,7 @@ pub fn delete_chat_and_files(
 ) -> Result<DeletedChat, DeleteChatError> {
     let mut done = DeletedChat::default();
     let mut files = own_files(store, places, chat_id)?;
+    let sessions = own_sessions(store, chat_id)?;
     files.extend(own_notes(store, chat_id, project));
     files.extend(own_proof(store, chat_id, project));
     if let Some(path) = own_folder(store, chat_id, project) {
@@ -124,6 +125,7 @@ pub fn delete_chat_and_files(
         store.delete_chat(chat_id)?;
         let _ = store.delete_setting(&format!("{FORK_KEY}{chat_id}"));
     }
+    forget_opencode(&sessions);
     for path in files {
         let bytes = size(&path);
         let gone = if path.is_dir() {
@@ -233,6 +235,34 @@ fn own_files(
     places: &ChatFilePlaces,
     chat_id: &str,
 ) -> Result<Vec<PathBuf>, StoreError> {
+    let sessions = own_sessions(store, chat_id)?;
+    let store = lock(store);
+    let mut files = crate::session_files::session_paths(&places.agent_homes, &sessions);
+
+    if let Some(pasted) = &places.pasted {
+        for event in store.events_of_type(chat_id, "user-message")? {
+            let AgentEvent::UserMessage { files: attached, .. } = event else { continue };
+            for path in attached.into_iter().map(PathBuf::from) {
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+                if path.parent() == Some(pasted)
+                    && path.is_file()
+                    && !files.contains(&path)
+                    && !store.mentioned_in_other_chat(chat_id, "user-message", name).unwrap_or(true)
+                {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// The agent's own names for the chat's conversations, without those another
+/// chat still needs.
+pub(crate) fn own_sessions(
+    store: &SharedStore,
+    chat_id: &str,
+) -> Result<Vec<String>, StoreError> {
     let store = lock(store);
     let mut sessions: Vec<String> = store
         .events_of_type(chat_id, "session-ready")?
@@ -252,24 +282,14 @@ fn own_files(
         !waiting.iter().any(|(key, value)| *key != own_key && value.lines().next() == Some(id))
             && !store.mentioned_in_other_chat(chat_id, "session-ready", id).unwrap_or(true)
     });
-    let mut files = crate::session_files::session_paths(&places.agent_homes, &sessions);
+    Ok(sessions)
+}
 
-    if let Some(pasted) = &places.pasted {
-        for event in store.events_of_type(chat_id, "user-message")? {
-            let AgentEvent::UserMessage { files: attached, .. } = event else { continue };
-            for path in attached.into_iter().map(PathBuf::from) {
-                let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-                if path.parent() == Some(pasted)
-                    && path.is_file()
-                    && !files.contains(&path)
-                    && !store.mentioned_in_other_chat(chat_id, "user-message", name).unwrap_or(true)
-                {
-                    files.push(path);
-                }
-            }
-        }
+/// OpenCode keeps its conversations in a database of its own.
+pub(crate) fn forget_opencode(sessions: &[String]) {
+    if let Err(err) = bhippi_adapters::delete_opencode_sessions(sessions) {
+        log_line!("a conversation stays in OpenCode's own files: {err}");
     }
-    Ok(files)
 }
 
 /// The size of a file, or of everything in a folder (links are not followed).

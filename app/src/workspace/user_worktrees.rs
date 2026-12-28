@@ -209,9 +209,12 @@ impl Workspace {
         else {
             return false;
         };
+        // A chat the user cleared has no messages either, but it has worked
+        // in its folder.
         let first = self
             .with_store(|store| store.events_of_type(chat_id, "user-message"))
-            .is_some_and(|events| events.is_empty());
+            .is_some_and(|events| events.is_empty())
+            && self.with_store(|store| store.conversation_start(chat_id)) == Some(0);
         let already_there = self
             .with_store(|store| store.chat_workspace(chat_id))
             .and_then(|ws| ws.worktree_path)

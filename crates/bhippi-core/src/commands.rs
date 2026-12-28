@@ -318,14 +318,36 @@ impl ChatActor {
         self.forget_session().await;
         self.dir_note = self.inner.chat_dirs(self.chat_id());
         let (inner, id) = (self.inner.clone(), self.chat_id().to_string());
+        // Written after the /clear, while it waited for the turn to end: it
+        // belongs to the new conversation.
+        let waiting: Vec<String> =
+            self.pending.iter().filter_map(|m| m.message_id.clone()).collect();
         let work = tokio::task::spawn_blocking(move || {
             // Its turns count in the usage page, seen there yet or not.
             if let Err(err) = lock(&inner.store).refresh_turn_metrics() {
                 log_line!("could not count the turns of {id}: {err}");
             }
+            let mut newer = lock(&inner.store).events_of_type(&id, "user-message").unwrap_or_default();
+            newer.retain(|e| {
+                matches!(e, AgentEvent::UserMessage { message_id, .. } if waiting.contains(message_id))
+            });
+            let needed: Vec<PathBuf> = newer
+                .iter()
+                .flat_map(|e| match e {
+                    AgentEvent::UserMessage { files, .. } => files.as_slice(),
+                    _ => &[],
+                })
+                .map(PathBuf::from)
+                .collect();
             let places = inner.file_places.get().map(|places| places());
-            let files = places
-                .map(|places| crate::delete_chat::conversation_files(&inner.store, &places, &id))
+            let mut files = places
+                .as_ref()
+                .map(|places| crate::delete_chat::conversation_files(&inner.store, places, &id))
+                .unwrap_or_default();
+            files.retain(|file| !needed.contains(file));
+            let sessions = places
+                .as_ref()
+                .and_then(|_| crate::delete_chat::own_sessions(&inner.store, &id).ok())
                 .unwrap_or_default();
             crate::notes::start_over(&lock(&inner.store), &id);
             let erase = |before: i64| loop {
@@ -348,6 +370,16 @@ impl ChatActor {
             {
                 erase(marker);
             }
+            let newer: Vec<(String, Option<i64>)> = newer
+                .into_iter()
+                .filter_map(|event| match &event {
+                    AgentEvent::UserMessage { message_id, .. } => {
+                        let message_id = message_id.clone();
+                        Some((message_id, inner.record(&id, event)))
+                    }
+                    _ => None,
+                })
+                .collect();
             for file in files {
                 let gone = if file.is_dir() {
                     std::fs::remove_dir_all(&file)
@@ -358,15 +390,28 @@ impl ChatActor {
                     log_line!("could not delete {}: {err}", file.display());
                 }
             }
+            // Takes seconds, and nobody has to wait for it.
+            std::thread::spawn(move || crate::delete_chat::forget_opencode(&sessions));
+            newer
         });
-        if let Err(err) = work.await {
-            log_line!("could not clear a chat: {err}");
+        match work.await {
+            Ok(newer) => {
+                for message in &mut self.pending {
+                    let id = message.message_id.as_ref();
+                    if let Some((_, seq)) = newer.iter().find(|(m, _)| Some(m) == id) {
+                        message.seq = *seq;
+                    }
+                }
+            }
+            Err(err) => log_line!("could not clear a chat: {err}"),
         }
     }
 
     async fn forget_session(&mut self) {
         self.end_session().await;
         let _ = lock(&self.inner.store).set_native_session_id(self.chat_id(), None);
+        // A fork that has not begun yet would start with its original's words.
+        self.inner.forget_fork_source(self.chat_id());
     }
 }
 

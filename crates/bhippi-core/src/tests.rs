@@ -4257,6 +4257,37 @@ fn the_users_own_clear_leaves_nothing_to_read() {
 }
 
 #[test]
+fn a_message_written_after_the_users_clear_stays() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let (holds, received) = (adapter.holds.clone(), adapter.received.clone());
+    let h = harness(adapter);
+    let dir = std::env::temp_dir().join(format!("bhippi-erase-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pasted = dir.join("new.png");
+    std::fs::write(&pasted, "picture").unwrap();
+    let at = dir.clone();
+    h.core.set_file_places(Box::new(move || crate::delete_chat::ChatFilePlaces {
+        pasted: Some(at.clone()),
+        ..Default::default()
+    }));
+    h.send("the secret word");
+    holds.wait_held("the secret word");
+    h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::Erase);
+    h.core.send(h.target.clone(), "A new topic".into(), vec![pasted.clone()]);
+    std::thread::sleep(Duration::from_millis(50));
+    holds.finish("the secret word");
+    h.collect_until(|e| matches!(e, AgentEvent::ConversationCleared { erased: true }));
+    holds.wait_held("A new topic");
+    holds.finish("A new topic");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert!(lock(&received).last().is_some_and(|m| m.ends_with("A new topic")));
+    let stored = serde_json::to_string(&h.stored_events()).unwrap();
+    assert!(!stored.contains("secret") && stored.contains("A new topic"), "{stored}");
+    assert!(pasted.exists(), "the new message's picture stays");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_clear_sent_mid_turn_waits_for_the_turn_to_end() {
     let adapter = ScriptedAdapter::new(Script::Hold);
     let holds = adapter.holds.clone();

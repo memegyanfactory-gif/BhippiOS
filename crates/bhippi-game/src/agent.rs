@@ -151,19 +151,34 @@ pub(crate) fn need_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, Engine
         .ok_or_else(|| EngineError::new("bad_argument", key, format!("`{key}` must be text.")))
 }
 
-/// A project-relative path that stays inside the project.
-pub(crate) fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
-    let mut rel = rel.replace('\\', "/");
-    // Some agents give full paths; one in the project is as good.
+/// A full path of something in the project, from the project's folder on.
+fn from_project(root: &Path, path: &str) -> Option<String> {
+    let path = path.replace('\\', "/");
     let base = root.to_string_lossy().replace('\\', "/");
     let base = base.trim_start_matches("//?/").trim_end_matches('/');
-    if let (Some(head), Some(tail)) = (rel.get(..base.len()), rel.get(base.len()..))
-        && !base.is_empty()
-        && head.eq_ignore_ascii_case(base)
-        && tail.starts_with('/')
-    {
-        rel = tail.trim_start_matches('/').to_string();
+    let (head, tail) = (path.get(..base.len())?, path.get(base.len()..)?);
+    let here = !base.is_empty() && head.eq_ignore_ascii_case(base) && tail.starts_with('/');
+    here.then(|| tail.trim_start_matches('/').to_string())
+}
+
+/// Some agents give full paths. The tools compare paths with those in the
+/// project's own files, so they all get the short form.
+fn short_paths(root: &Path, args: &mut Value) {
+    match args {
+        Value::String(text) if !text.contains('\n') => {
+            if let Some(short) = from_project(root, text) {
+                *text = short;
+            }
+        }
+        Value::Array(list) => list.iter_mut().for_each(|v| short_paths(root, v)),
+        Value::Object(map) => map.values_mut().for_each(|v| short_paths(root, v)),
+        _ => {}
     }
+}
+
+/// A project-relative path that stays inside the project.
+pub(crate) fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
+    let rel = from_project(root, rel).unwrap_or_else(|| rel.replace('\\', "/"));
     if rel.starts_with('/') || rel.contains(':') || rel.split('/').any(|p| p == "..") {
         return Err(EngineError::new(
             "bad_path",
@@ -759,6 +774,9 @@ impl GameTools {
             return Ok(crate::perf::report());
         }
         let root = self.root(caller)?;
+        let mut args = args.clone();
+        short_paths(&root, &mut args);
+        let args = &args;
         // Long work is listed, paced and can be stopped (G3.23).
         let work = crate::perf::work_name(name, args).map(bhippi_governor::begin);
         let _in = work.as_ref().map(bhippi_governor::Work::enter);
@@ -1482,8 +1500,24 @@ pub fn qa_level_for(settings: u32, button_on: bool) -> u32 {
 
 #[cfg(test)]
 mod path_tests {
-    use super::inside;
+    use super::{inside, short_paths};
+    use serde_json::json;
     use std::path::Path;
+
+    #[test]
+    fn every_tool_gets_the_short_form_of_a_path() {
+        let root = Path::new(r"C:\work\My Game");
+        let mut args = json!({ "file": "C:/work/My Game/art/a.png", "n": 1,
+            "more": [{ "image": r"c:\work\my game\b.png" }, "D:/c.png", "art/d.png"],
+            "text": "C:/work/My Game/a\nis a path" });
+        short_paths(root, &mut args);
+        assert_eq!(
+            args,
+            json!({ "file": "art/a.png", "n": 1,
+                "more": [{ "image": "b.png" }, "D:/c.png", "art/d.png"],
+                "text": "C:/work/My Game/a\nis a path" })
+        );
+    }
 
     #[test]
     fn a_full_path_in_the_project_is_as_good_as_a_short_one() {

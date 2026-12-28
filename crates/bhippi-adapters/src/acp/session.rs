@@ -570,7 +570,10 @@ impl Session {
             effort_config: setup.effort_config,
             modes: setup.modes,
             option_mode: setup.mode_option.as_ref().map(|o| o.1.clone()).unwrap_or_default(),
-            mode_option: setup.mode_option,
+            mode_option: setup.mode_option.map(|(id, now, modes)| {
+                let start = map::working_mode(&now, &modes);
+                (id, start, modes)
+            }),
             mode: PermissionMode::Ask,
             turn: None,
             queued: VecDeque::new(),
@@ -608,7 +611,9 @@ impl Session {
             );
             self.calls.insert(id, Call::Setting("set the reasoning effort"));
         }
-        if opts.mode != PermissionMode::Ask {
+        let left_planning =
+            self.mode_option.as_ref().is_some_and(|(_, start, _)| *start != self.option_mode);
+        if opts.mode != PermissionMode::Ask || left_planning {
             self.set_mode(opts.mode);
         }
         // An unsupported or failed resume falls back to session/new. Only

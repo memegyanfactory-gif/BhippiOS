@@ -318,6 +318,17 @@ pub(crate) fn mode_option(result: &Value) -> Option<(String, String, Vec<(String
     Some((id, start, modes))
 }
 
+/// The mode such an agent works in when it does not plan. A session that is
+/// resumed says the mode it was left in, which may be planning.
+pub(crate) fn working_mode(now: &str, modes: &[(String, String)]) -> String {
+    let plan = find_mode(modes, PermissionMode::Plan);
+    if plan.as_deref() != Some(now) {
+        return now.to_owned();
+    }
+    let others = || modes.iter().map(|(id, _)| id).filter(|id| Some(*id) != plan.as_ref());
+    others().find(|id| *id == "build").or_else(|| others().next()).map_or(now, |id| id).to_owned()
+}
+
 /// How a session lets the client switch its model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ModelSwitch {
@@ -678,6 +689,10 @@ mod tests {
         assert_eq!((&*id, &*start), ("mode", "build"));
         assert_eq!(find_mode(&modes, PermissionMode::Plan).as_deref(), Some("plan"));
         assert_eq!(mode_option(&json!({ "sessionId": "s" })), None);
+        // Resumed after a turn that planned: there is a way out of it.
+        assert_eq!(working_mode("plan", &modes), "build");
+        assert_eq!(working_mode("build", &modes), "build");
+        assert_eq!(working_mode("plan", &modes[1..]), "plan");
     }
 
     #[test]

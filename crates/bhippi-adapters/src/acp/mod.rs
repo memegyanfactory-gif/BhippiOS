@@ -102,6 +102,59 @@ pub fn builtin_acp_agents() -> Vec<AcpAgentConfig> {
     ]
 }
 
+/// Deletes conversations OpenCode keeps in its own database, where they can
+/// only be reached through OpenCode. Only ids of its own form count, so
+/// another agent's are left alone. Blocks for some seconds.
+pub fn delete_opencode_sessions(ids: &[String]) -> Result<(), String> {
+    /// A private server starts and ends for each one.
+    const LONGEST: Duration = Duration::from_secs(30);
+    let own = |id: &&String| {
+        let rest = id.strip_prefix("ses_");
+        rest.is_some_and(|r| r.len() >= 12 && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
+    let ids: Vec<&String> = ids.iter().filter(own).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let found = locate::resolve("opencode", "opencode", &locate::acp_install_dirs("opencode"))
+        .ok_or("OpenCode is not installed")?;
+    let launch = locate::launch_for(found);
+    // One that is gone already must not keep the others.
+    let mut stays = Ok(());
+    for id in ids {
+        let mut command = std::process::Command::new(&launch.program);
+        command
+            .args(&launch.prefix)
+            .args(["session", "delete", "--standalone", id])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
+        let since = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break status;
+            }
+            if since.elapsed() > LONGEST {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("OpenCode did not answer".into());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        if !status.success() {
+            stays = Err(format!("OpenCode could not delete a session ({status})"));
+        }
+    }
+    stays
+}
+
 /// [`AgentAdapter`] for any ACP agent. Cheap to keep: nothing runs until `start`.
 #[derive(Debug, Clone)]
 pub struct AcpAdapter {
