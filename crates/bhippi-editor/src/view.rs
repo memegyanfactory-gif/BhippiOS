@@ -170,6 +170,29 @@ pub struct LineLook {
     pub bar: Option<Hsla>,
 }
 
+/// One row on screen: a line, or a part of one that is too long for one row.
+struct Row {
+    line: usize,
+    /// The chars of the line that stand on it.
+    chars: Range<usize>,
+    /// It is the line's last one.
+    last: bool,
+    /// So many columns further right than the text begins.
+    hang: usize,
+}
+
+/// The rows of the lines that are `mine`, those that follow each other as one.
+fn runs_of(rows: &[(usize, Row)], mine: impl Fn(usize) -> bool) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (row, _) in rows.iter().filter(|(_, r)| mine(r.line)) {
+        match runs.last_mut() {
+            Some(run) if run.end == *row => run.end += 1,
+            _ => runs.push(*row..*row + 1),
+        }
+    }
+    runs
+}
+
 /// Further away than this, a line is not glided to all the way, in pixels.
 const FAR: f32 = 700.;
 
@@ -213,8 +236,6 @@ pub struct CodeEditor {
     /// Soft wrap (Alt+Z), and the rows it makes for the current width.
     wrap: bool,
     wrap_map: Option<WrapMap>,
-    /// (text version, columns, tab size) the wrap map was built for.
-    wrap_key: (u64, usize, usize),
     caret_on: bool,
     blink: Option<Task<()>>,
     blink_key: (u64, usize),
@@ -263,7 +284,6 @@ impl CodeEditor {
             // a wrapped line keeps one number. Alt+Z turns it off.
             wrap: true,
             wrap_map: None,
-            wrap_key: (0, 0, 0),
             caret_on: true,
             blink: None,
             blink_key: (0, 0),
@@ -357,24 +377,32 @@ impl CodeEditor {
         if changes.is_empty() {
             return;
         }
-        // The first row that is seen, and how far it is scrolled past.
-        let top = self.geometry.filter(|_| self.scroll_y > 0.).map(|g| {
-            let row = ((self.scroll_y / g.line_h) as usize).min(self.row_count() - 1);
-            let (line, span, _) = self.row_span(row);
-            let at = self.buffer.line_start(line) + span.start;
-            (crate::buffer::map_pos(at, &changes), self.scroll_y - row as f32 * g.line_h, g.line_h)
-        });
+        let top = self.top().map(|(at, past)| (crate::buffer::map_pos(at, &changes), past));
         let much: usize = changes.iter().map(|(_, text)| text.len()).sum();
         self.buffer.follow(changes);
         self.measure();
         if much >= BACKGROUND_PARSE {
             self.start_syntax(cx);
         }
-        if let Some((at, past, line_h)) = top {
-            self.scroll_y = self.row_x(at.min(self.buffer.len())).0 as f32 * line_h + past;
-        }
+        self.put_top(top);
         self.marked = None;
         cx.notify();
+    }
+
+    /// The first row that is seen: where in the text it begins, and which
+    /// part of it is scrolled past.
+    fn top(&self) -> Option<(usize, f32)> {
+        let g = self.geometry.filter(|_| self.scroll_y > 0.)?;
+        let rows = self.scroll_y / g.line_h;
+        let row = (rows as usize).min(self.row_count() - 1);
+        let shown = self.row(row);
+        Some((self.buffer.line_start(shown.line) + shown.chars.start, rows - row as f32))
+    }
+
+    /// Puts it there again after the rows have changed.
+    fn put_top(&mut self, top: Option<(usize, f32)>) {
+        let (Some((at, past)), Some(g)) = (top, self.geometry) else { return };
+        self.scroll_y = (self.row_x(at.min(self.buffer.len())).0 as f32 + past) * g.line_h;
     }
 
     /// How some lines look beside the others (replaces what was set before).
@@ -465,18 +493,17 @@ impl CodeEditor {
         self.edited(cx);
     }
 
-    /// The widest line and the rows, after the text has changed.
+    /// The widest line and the rows, after the text has changed: only the
+    /// lines that were touched are looked at.
     fn measure(&mut self) {
-        if let Some(lines) = self.buffer.take_touched_lines() {
-            let tab = self.buffer.tab_size;
-            let rope = self.buffer.rope();
-            for line in lines.start..lines.end.min(rope.len_lines()) {
-                self.widest = self.widest.max(line_width(rope.line(line).chars(), tab));
-            }
+        let Some(lines) = self.buffer.take_touched_lines() else { return };
+        let tab = self.buffer.tab_size;
+        let rope = self.buffer.rope();
+        for line in lines.start..lines.end.min(rope.len_lines()) {
+            self.widest = self.widest.max(line_width(rope.line(line).chars(), tab));
         }
-        if self.wrap {
-            let cols = self.wrap_key.1;
-            self.rebuild_wrap(cols, true);
+        if let Some(map) = &mut self.wrap_map {
+            map.change(rope, lines);
         }
     }
 
@@ -1392,13 +1419,15 @@ impl CodeEditor {
         let height = f32::from(bounds.size.height);
         let text_x = origin_x + gutter_w;
         let text_w = width - gutter_w;
+        // Another width or size of the letters: what is read stays in place.
+        let cols = ((text_w - 14.) / char_w.max(1.)).floor().max(8.) as usize;
+        let same = self.geometry.is_some_and(|g| g.line_h == line_h)
+            && self.wrap_map.as_ref().is_none_or(|m| m.cols() == cols);
+        let top = if same { None } else { self.top() };
         self.geometry = Some(Geometry { bounds, text_x, char_w, line_h });
-        if self.wrap {
-            let cols = ((text_w - 14.) / char_w.max(1.)).floor().max(8.) as usize;
-            self.rebuild_wrap(cols, false);
-        } else {
-            self.wrap_map = None;
-        }
+        self.measure();
+        self.wrap_to(cols);
+        self.put_top(top);
 
         // Syntax tree up to date with the edits.
         let edits = self.buffer.take_syntax_edits();
@@ -1438,13 +1467,12 @@ impl CodeEditor {
         let first = ((scroll_y / line_h).floor().max(0.) as usize).min(last);
         let row_top = |row: usize| origin_y + row as f32 * line_h - scroll_y;
         let col_x = |col: usize| text_x + col as f32 * char_w - scroll_x;
-        // (row, line, the line's chars it shows, whether it is the line's last row)
-        let rows: Vec<(usize, usize, Range<usize>, bool)> = (first..last)
-            .map(|r| {
-                let (line, span, last_seg) = self.row_span(r);
-                (r, line, span, last_seg)
-            })
-            .collect();
+        let rows: Vec<(usize, Row)> = (first..last).map(|r| (r, self.row(r))).collect();
+        let first_line = rows.first().map_or(0, |(_, r)| r.line);
+        let last_line = rows.last().map_or(0, |(_, r)| r.line);
+        // What is said about lines that are not seen costs nothing more.
+        let seen = |l: &&LineLook| l.lines.start <= last_line && l.lines.end > first_line;
+        let looks: Vec<&LineLook> = self.looks.iter().filter(seen).collect();
 
         let focused = self.focus.is_focused(window);
         let mut under: Vec<PaintQuad> = Vec::new();
@@ -1452,24 +1480,19 @@ impl CodeEditor {
         let rope = self.buffer.rope();
 
         // The grounds of single lines, one for all rows that belong together.
-        for (ix, look) in self.looks.iter().enumerate() {
+        for (ix, look) in looks.iter().enumerate() {
             let Some(ground) = look.ground else { continue };
             // Where two of them meet, the later one is on top.
-            let mine = |line: &usize| {
-                let over = &self.looks[ix + 1..];
-                look.lines.contains(line)
-                    && !over.iter().any(|l| l.ground.is_some() && l.lines.contains(line))
+            let mine = |line: usize| {
+                let over = &looks[ix + 1..];
+                look.lines.contains(&line)
+                    && !over.iter().any(|l| l.ground.is_some() && l.lines.contains(&line))
             };
-            let mut run: Option<[usize; 2]> = None;
-            for (row, line, ..) in rows.iter().chain([&(usize::MAX, usize::MAX, 0..0, true)]) {
-                if mine(line) {
-                    run = Some(run.map_or([*row; 2], |[first, _]| [first, *row]));
-                } else if let Some([first, last]) = run.take() {
-                    let top = point(px(text_x - 2.), px(row_top(first)));
-                    let high = (last + 1 - first) as f32 * line_h;
-                    let quad = fill(Bounds::new(top, size(px(text_w - 12.), px(high))), ground);
-                    under.push(quad.corner_radii(px(3.)));
-                }
+            for run in runs_of(&rows, mine) {
+                let top = point(px(text_x - 2.), px(row_top(run.start)));
+                let high = run.len() as f32 * line_h;
+                let quad = fill(Bounds::new(top, size(px(text_w - 12.), px(high))), ground);
+                under.push(quad.corner_radii(px(3.)));
             }
         }
 
@@ -1487,21 +1510,21 @@ impl CodeEditor {
 
         // Ranges painted as boxes behind the text: find matches, selections, bracket pair.
         let boxes = |range: Range<usize>, color: Hsla, quads: &mut Vec<PaintQuad>| {
-            for (row, line, span, last_seg) in &rows {
+            for (row, Row { line, chars, last, hang }) in &rows {
                 let ls = self.buffer.line_start(*line);
-                let (rs, re) = (ls + span.start, ls + span.end);
+                let (rs, re) = (ls + chars.start, ls + chars.end);
                 if range.end < rs || range.start > re {
                     continue;
                 }
                 let a = range.start.max(rs);
                 let b = range.end.min(re);
                 // The line break is selected too when the range runs past it.
-                let with_break = *last_seg && range.end > re && *line + 1 < line_count;
+                let with_break = *last && range.end > re && *line + 1 < line_count;
                 if b < a || (a == b && !with_break) {
                     continue;
                 }
-                let x0 = self.cols_between(*line, span.start, a - ls);
-                let x1 = self.cols_between(*line, span.start, b - ls) + usize::from(with_break);
+                let col = |at: usize| hang + self.cols_between(*line, chars.start, at - ls);
+                let (x0, x1) = (col(a), col(b) + usize::from(with_break));
                 if x1 <= x0 {
                     continue;
                 }
@@ -1514,8 +1537,6 @@ impl CodeEditor {
                 ));
             }
         };
-        let first_line = rows.first().map_or(0, |r| r.1);
-        let last_line = rows.last().map_or(0, |r| r.1);
         let visible_chars = self.buffer.line_start(first_line)..if last_line + 1 < line_count {
             self.buffer.line_start(last_line + 1)
         } else {
@@ -1550,9 +1571,9 @@ impl CodeEditor {
             if len <= LONG_LINE {
                 return 0..len;
             }
-            let mine = rows.iter().filter(|r| r.1 == line);
-            let start = mine.clone().map(|r| r.2.start).min().unwrap_or(0);
-            let end = mine.map(|r| r.2.end).max().unwrap_or(len);
+            let mine = rows.iter().map(|(_, r)| r).filter(|r| r.line == line);
+            let start = mine.clone().map(|r| r.chars.start).min().unwrap_or(0);
+            let end = mine.map(|r| r.chars.end).max().unwrap_or(len);
             // Unwrapped, a row is the whole line: only its drawn columns.
             start..if self.wrap { end } else { end.min(start + MAX_DRAWN_COLS + 1) }
         };
@@ -1569,7 +1590,7 @@ impl CodeEditor {
         let mut lines: Vec<(Point<Pixels>, ShapedLine)> = Vec::new();
         let marked = self.marked.clone();
         let mut cached: Option<DrawnLine> = None;
-        for (row, line, span, _) in &rows {
+        for (row, Row { line, chars, hang, .. }) in &rows {
             if cached.as_ref().is_none_or(|c| c.line != *line) {
                 let win = window(*line);
                 let win_start = self.buffer.line_start(*line) + win.start;
@@ -1635,8 +1656,8 @@ impl CodeEditor {
             let Some(DrawnLine { from, shown, offsets, runs, .. }) = cached.as_ref() else {
                 continue;
             };
-            let a = offsets[span.start.saturating_sub(*from).min(offsets.len() - 1)];
-            let b = offsets[span.end.saturating_sub(*from).min(offsets.len() - 1)];
+            let a = offsets[chars.start.saturating_sub(*from).min(offsets.len() - 1)];
+            let b = offsets[chars.end.saturating_sub(*from).min(offsets.len() - 1)];
             if b <= a {
                 continue;
             }
@@ -1644,7 +1665,7 @@ impl CodeEditor {
             let row_runs = slice_runs(runs, a..b);
             let shaped =
                 text_system.shape_line(SharedString::from(text), font_size, &row_runs, None);
-            lines.push((point(px(col_x(0)), px(row_top(*row))), shaped));
+            lines.push((point(px(col_x(*hang)), px(row_top(*row))), shaped));
         }
 
         // Gutter numbers (on a line's first row) and problem marks.
@@ -1652,16 +1673,13 @@ impl CodeEditor {
             self.buffer.selections().iter().map(|s| self.buffer.char_to_line(s.head)).collect();
         let mut gutter: Vec<(Point<Pixels>, ShapedLine)> = Vec::new();
         let mut gutter_quads: Vec<PaintQuad> = Vec::new();
-        for (row, line, span, _) in &rows {
-            if span.start != 0 {
-                continue;
-            }
-            let number = (line + 1).to_string();
-            let mark = self.marks.iter().filter(|m| m.line == *line).map(|m| m.severity).min();
-            let bar = self.looks.iter().filter(|l| l.lines.contains(line)).find_map(|l| l.bar);
-            if let Some(bar) = bar {
-                let high = (line_h * 0.58).round();
-                let top = row_top(*row) + ((line_h - high) / 2.).round();
+        // The small bars: each as long as the line it stands at.
+        for look in &looks {
+            let Some(bar) = look.bar else { continue };
+            for line in look.lines.clone().filter(|l| (first_line..=last_line).contains(l)) {
+                let Some(run) = runs_of(&rows, |l| l == line).pop() else { continue };
+                let off = (line_h * 0.21).round();
+                let (top, high) = (row_top(run.start) + off, run.len() as f32 * line_h - 2. * off);
                 gutter_quads.push(
                     fill(
                         Bounds::new(
@@ -1673,6 +1691,14 @@ impl CodeEditor {
                     .corner_radii(px(1.5)),
                 );
             }
+        }
+        for (row, Row { line, chars, .. }) in &rows {
+            if chars.start != 0 {
+                continue;
+            }
+            let number = (line + 1).to_string();
+            let mark = self.marks.iter().filter(|m| m.line == *line).map(|m| m.severity).min();
+            let bar = looks.iter().filter(|l| l.lines.contains(line)).find_map(|l| l.bar);
             let color: Hsla = match mark {
                 Some(Severity::Error) => colors.error.into(),
                 Some(Severity::Warning) => colors.warning.into(),
@@ -1711,7 +1737,7 @@ impl CodeEditor {
             let green: Hsla = gpui::rgba(AGENT_GREEN).into();
             let bar = if mark.editing { green } else { green.opacity(0.45) };
             let mut labelled = false;
-            for (row, line, _, _) in &rows {
+            for (row, Row { line, .. }) in &rows {
                 if !mark.lines.contains(line) {
                     continue;
                 }
@@ -1894,17 +1920,17 @@ impl CodeEditor {
         self.set_wrap(!self.wrap, cx);
     }
 
-    /// Rebuilds the wrap map for `cols` columns when the text, the width or
-    /// the tab size changed (`force`: the text changed).
-    fn rebuild_wrap(&mut self, cols: usize, force: bool) {
+    /// The rows for a view of so many columns.
+    fn wrap_to(&mut self, cols: usize) {
         if !self.wrap {
             self.wrap_map = None;
             return;
         }
-        let key = (self.buffer.version(), cols, self.buffer.tab_size);
-        if force || self.wrap_map.is_none() || self.wrap_key != key {
-            self.wrap_map = Some(WrapMap::new(self.buffer.rope(), self.buffer.tab_size, cols));
-            self.wrap_key = key;
+        let tab = self.buffer.tab_size;
+        let deeper = if self.buffer.lang.is_prose() { 0 } else { tab };
+        match &mut self.wrap_map {
+            Some(map) if map.style() == (tab, deeper) => map.set_cols(self.buffer.rope(), cols),
+            map => *map = Some(WrapMap::new(self.buffer.rope(), tab, cols, deeper)),
         }
     }
 
@@ -1919,31 +1945,32 @@ impl CodeEditor {
         self.wrap_map.as_ref().map_or(line, |m| m.line_row(line))
     }
 
-    /// The line a row shows, the chars of that line on it, and whether it
-    /// is the line's last row.
-    fn row_span(&self, row: usize) -> (usize, Range<usize>, bool) {
+    fn row(&self, row: usize) -> Row {
         match &self.wrap_map {
             Some(map) => {
                 let (line, seg) = map.row_line(row);
                 let line = line.min(self.buffer.line_count() - 1);
-                let len = self.buffer.line_len(line);
-                (line, map.segment_range(line, seg, len), map.is_last_segment(line, seg))
+                let chars = map.segment_range(line, seg, self.buffer.line_len(line));
+                Row { line, chars, last: map.is_last_segment(line, seg), hang: map.hang(line, seg) }
             }
             None => {
                 let line = row.min(self.buffer.line_count() - 1);
-                (line, 0..self.buffer.line_len(line), true)
+                Row { line, chars: 0..self.buffer.line_len(line), last: true, hang: 0 }
             }
         }
     }
 
-    /// The row a char offset is on, and its display column in that row.
+    /// The row a char offset is on, and the column it is drawn at there.
     fn row_x(&self, at: usize) -> (usize, usize) {
         let (line, col) = self.buffer.line_col(at);
-        let (row, start) = match &self.wrap_map {
-            Some(map) => map.row_of(line, col),
-            None => (line, 0),
+        let (row, start, hang) = match &self.wrap_map {
+            Some(map) => {
+                let (seg, start) = map.segment_of(line, col);
+                (map.line_row(line) + seg, start, map.hang(line, seg))
+            }
+            None => (line, 0, 0),
         };
-        (row, self.cols_between(line, start, col))
+        (row, hang + self.cols_between(line, start, col))
     }
 
     /// Display columns from char `from` to char `to` of `line` (`from` is
@@ -1961,7 +1988,8 @@ impl CodeEditor {
 
     /// The char offset nearest display column `x` of `row`.
     fn at_row_x(&self, row: usize, x: usize) -> usize {
-        let (line, span, last) = self.row_span(row);
+        let Row { line, chars: span, last, hang } = self.row(row);
+        let x = x.saturating_sub(hang);
         let tab = self.buffer.tab_size;
         let mut c = if self.buffer.line_len(line) > LONG_LINE {
             // Only the row itself is read.
