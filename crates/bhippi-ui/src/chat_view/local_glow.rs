@@ -1,14 +1,15 @@
 //! How a chat with a model on this PC feels (`docs/local-models-plan.md`,
-//! part 5; mockup `docs/local-models/index.html`), in the logo's green:
+//! part 5; mockup `docs/local-models/index.html`), in white:
 //!
 //! - loading: a small infinity sign, one line of light running along it;
-//! - ready: the sign flattens into the message box's edge, its light runs
-//!   round it from both sides and the box glows once, like a breath;
-//! - working: one soft light gliding along the box's edge.
+//! - ready: the sign sinks into the message box and melts away, and the box
+//!   glows softly once;
+//! - working: a faint glow behind the chat and tiny square pixels in it that
+//!   breathe slowly together, from the message box outward.
 //!
-//! One line, one move at a time. Nothing at all otherwise, and for every
+//! Calm, one move at a time. Nothing at all otherwise, and for every
 //! other provider. A few hundred small quads on the shared ~30 fps ticker
-//! (the two seconds of the arrival at the display's rate); still when
+//! (the seconds of the arrival at the display's rate); still when
 //! Windows' animation effects are off.
 
 use std::cell::Cell;
@@ -23,28 +24,23 @@ use gpui::{
 
 use super::ChatView;
 use crate::limits::{LocalModelState, LocalPhase};
-use crate::motion::breathe;
 use crate::status::{loop_phase, redraw_on_tick};
 use crate::theme::{RADIUS_XL, SPACE_SM, TEXT_META, Theme};
 
 /// Where something was drawn last.
 pub(super) type Place = Rc<Cell<Bounds<Pixels>>>;
 
-/// Seconds for the light once along the sign, and once round the box.
-const LAP: f32 = 2.6;
-const ORBIT: f32 = 6.5;
-/// The part of the box's edge that is lit while the model works.
-const TRAIL: f32 = 0.24;
+/// Seconds for the light once along the sign, and for one breath.
+const LAP: f32 = 3.2;
+const BREATH: f32 = 6.5;
+const PIXELS: usize = 150;
 /// The sign: half its width, its room, and the line under it with its gaps.
 const SIGN_R: f32 = 27.;
 const SIGN_TALL: f32 = 1.15;
 const SIGN_H: f32 = 44.;
 const SIGN_FOOT: f32 = 30.;
-/// When the sign reaches the message box, how wide its line is by then to
-/// each side, and when everything is calm again.
-const TOUCH: f32 = 0.46;
-const FLAT: f32 = 70.;
-const ARRIVAL: f32 = 2.;
+/// How long the model's arrival is shown.
+const ARRIVAL: f32 = 3.4;
 /// The message box's corners.
 const CORNER: f32 = RADIUS_XL + 2.;
 
@@ -60,22 +56,6 @@ fn ease(x: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 
-/// Fast at first, slow at the end.
-fn out(x: f32) -> f32 {
-    1. - (1. - x.clamp(0., 1.)).powi(3)
-}
-
-/// Slow at both ends, with a strong middle.
-fn swing(x: f32) -> f32 {
-    let x = x.clamp(0., 1.);
-    if x < 0.5 { 4. * x.powi(3) } else { 1. - (2. - 2. * x).powi(3) / 2. }
-}
-
-/// Off at once, then a long soft landing.
-fn land(x: f32) -> f32 {
-    if x >= 1. { 1. } else { 1. - (-10. * x.max(0.)).exp2() }
-}
-
 fn fract(x: f32) -> f32 {
     x - x.floor()
 }
@@ -87,7 +67,20 @@ fn infinity(t: f32) -> (f32, f32) {
     (cos / under, sin * cos / under)
 }
 
-/// The brush: the logo's green, on dark or light.
+/// A steady pseudo-random number in 0..1 for particle `i`.
+fn noise(i: usize, salt: u32) -> f32 {
+    let mut h = (i as u32).wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    ((h ^ (h >> 15)) & 0xFFFF) as f32 / 65_535.
+}
+
+/// The breath at `time`, 0..1; `lag` is how much of it later it comes here.
+fn pulse(time: f32, lag: f32) -> f32 {
+    ease(0.5 - 0.5 * (fract(time / BREATH - lag) * TAU).cos())
+}
+
+/// The brush: white on dark, dark on light.
 #[derive(Clone, Copy)]
 struct Ink {
     dark: bool,
@@ -98,14 +91,23 @@ impl Ink {
         Self { dark: theme.bg.r < 0.5 }
     }
 
-    /// `hot`: 0 the green of the logo's dot, 1 nearly white.
+    /// `hot`: how bright within the line, 0..1.
     fn at(self, hot: f32, alpha: f32) -> Hsla {
-        let alpha = alpha.clamp(0., 1.);
-        if self.dark {
-            gpui::hsla(142. / 360., 0.76 - 0.06 * hot, 0.56 + 0.30 * hot, alpha)
-        } else {
-            gpui::hsla(150. / 360., 0.88, 0.30 + 0.08 * hot, alpha)
+        let alpha = alpha.clamp(0., 1.) * 0.62;
+        let light = if self.dark { 0.84 + 0.14 * hot } else { 0.30 - 0.12 * hot };
+        gpui::hsla(0., 0., light, alpha)
+    }
+
+    /// A square of whole screen pixels, so it is sharp.
+    fn pixel(self, window: &mut Window, (x, y): (f32, f32), points: f32, alpha: f32) {
+        if alpha < 0.01 {
+            return;
         }
+        let scale = window.scale_factor().max(0.5);
+        let snap = |v: f32| px((v * scale).round() / scale);
+        let side = px((points * scale).round().max(1.) / scale);
+        let at = Bounds::new(point(snap(x), snap(y)), size(side, side));
+        window.paint_quad(fill(at, self.at(0.7, alpha)));
     }
 
     fn dot(self, window: &mut Window, (x, y): (f32, f32), r: f32, hot: f32, alpha: f32) {
@@ -177,140 +179,92 @@ impl From<Bounds<Pixels>> for Area {
     }
 }
 
-impl Area {
-    /// About how long its edge is.
-    fn around(self) -> f32 {
-        2. * (self.w + self.h).max(1.)
+/// The sign around `(cx, cy)`, `scale` big and `left` strong.
+fn paint_sign(window: &mut Window, ink: Ink, (cx, cy): (f32, f32), scale: f32, left: f32) {
+    if left < 0.01 {
+        return;
     }
-
-    /// A point on the rounded edge, `s` 0..1 clockwise from the middle of
-    /// its top.
-    fn rim(self, s: f32) -> (f32, f32) {
-        let r = CORNER;
-        let (w, h) = ((self.w - 2. * r).max(0.), (self.h - 2. * r).max(0.));
-        let quarter = PI * r / 2.;
-        let (left, right) = (self.x, self.x + self.w);
-        let (top, bottom) = (self.y, self.y + self.h);
-        let mut d = fract(s) * (2. * (w + h) + 4. * quarter);
-        let corner = |cx: f32, cy: f32, d: f32, turn: f32| {
-            let (sin, cos) = ((turn - 1.) * PI / 2. + d / r).sin_cos();
-            (cx + cos * r, cy + sin * r)
-        };
-        let parts = [w / 2., quarter, h, quarter, w, quarter, h, quarter, w / 2.];
-        for (i, length) in parts.into_iter().enumerate() {
-            if d > length {
-                d -= length;
-                continue;
-            }
-            return match i {
-                0 => (left + self.w / 2. + d, top),
-                1 => corner(right - r, top + r, d, 0.),
-                2 => (right, top + r + d),
-                3 => corner(right - r, bottom - r, d, 1.),
-                4 => (right - r - d, bottom),
-                5 => corner(left + r, bottom - r, d, 2.),
-                6 => (left, bottom - r - d),
-                7 => corner(left + r, top + r, d, 3.),
-                _ => (left + r + d, top),
-            };
-        }
-        (left + self.w / 2., top)
-    }
-}
-
-fn paint_sign(window: &mut Window, ink: Ink, (cx, cy): (f32, f32), time: f32) {
     let on = |t: f32| {
         let (x, y) = infinity(t);
-        (cx + x * SIGN_R, cy + y * SIGN_R * SIGN_TALL)
+        (cx + x * SIGN_R * scale, cy + y * SIGN_R * SIGN_TALL * scale)
     };
-    let tail = fract(time / LAP);
-    ink.light(window, on(tail + 0.55), (16., 16.), 0.3);
-    ink.line(window, 150, on, |_| 0.13);
-    ink.line(window, 90, |u| on(tail + u * 0.55), |u| u.powf(1.8));
+    let tail = fract(clock() / LAP);
+    ink.light(window, on(tail + 0.55), (16., 16.), 0.3 * left);
+    ink.line(window, 150, on, |_| 0.13 * left);
+    ink.line(window, 90, |u| on(tail + u * 0.55), |u| u.powf(1.8) * left);
 }
 
-/// Behind the chat: a soft light from below, breathing.
+/// Behind the chat: a faint light from below and tiny pixels in it. All
+/// of it breathes as one: the pulse starts at the box and spreads outward.
 fn paint_under(window: &mut Window, ink: Ink, pane: Area, light: f32) {
-    let reach = ((pane.w * 0.3).min(340.) + 140., (pane.h * 0.42).min(230.));
-    let breath = breathe(fract(clock() / 5.), 0.65);
-    let floor = (pane.x + pane.w / 2., pane.y + pane.h);
-    ink.light(window, floor, reach, 0.2 * light * breath);
-}
-
-/// Working: one light glides along the message box's edge.
-fn paint_glide(window: &mut Window, ink: Ink, bar: Area) {
-    let head = fract(clock() / ORBIT);
-    ink.light(window, bar.rim(head), (34., 34.), 0.28);
-    let n = (bar.around() * TRAIL) as usize;
-    ink.line(window, n, |u| bar.rim(head - TRAIL * (1. - u)), |u| u * u);
+    let time = clock();
+    let (middle, floor) = (pane.x + pane.w / 2., pane.y + pane.h);
+    let breath = pulse(time, 0.);
+    let reach = (
+        ((pane.w * 0.32).min(380.) + 160.) * (0.92 + 0.08 * breath),
+        (pane.h * 0.6).min(320.) * (0.88 + 0.12 * breath),
+    );
+    ink.light(window, (middle, floor), reach, (0.13 + 0.13 * breath) * light);
+    let (wide, tall) = ((pane.w * 0.52).min(560.), (pane.h * 0.86).min(400.));
+    for i in 0..PIXELS {
+        let (sin, cos) = (PI * (0.03 + 0.94 * noise(i, 1))).sin_cos();
+        let far = 0.12 + 0.88 * noise(i, 2).powf(0.75);
+        let at = (middle + cos * far * wide, floor - sin * far * tall - 10.);
+        let alpha = light
+            * (1. - 0.8 * far * far)
+            * (0.10 + 0.62 * pulse(time, far * 0.22))
+            * (0.5 + 0.5 * noise(i, 6));
+        // Most are one point, some two.
+        ink.pixel(window, at, if noise(i, 8) > 0.82 { 2. } else { 1. }, alpha);
+    }
 }
 
 /// How lit the message box is, `t` seconds after the model got ready.
 fn lit(t: f32) -> f32 {
-    ease((t - TOUCH) / 0.3) * (1. - ease((t - 0.9) / 1.05))
+    ease((t - 0.75) / 1.05) * (1. - ease((t - 1.85) / 1.55))
 }
 
-/// The light around the message box, spreading from the middle. Behind the
-/// chat: the box covers its inside.
-fn paint_halo(window: &mut Window, ink: Ink, bar: Area, t: f32) {
-    let lit = lit(t);
-    if lit <= 0. {
-        return;
-    }
-    let wide = bar.w * (0.2 + 0.8 * out((t - TOUCH) / 0.4));
-    let at =
-        Bounds::new(point(px(bar.x + (bar.w - wide) / 2.), px(bar.y)), size(px(wide), px(bar.h)));
+/// The light around the message box. Behind the chat: the box covers its
+/// inside.
+fn paint_halo(window: &mut Window, ink: Ink, bar: Bounds<Pixels>, t: f32) {
     let shadow = BoxShadow {
-        color: ink.at(0., 0.62 * lit),
+        color: ink.at(0., 0.5 * lit(t)),
         offset: point(px(0.), px(0.)),
-        blur_radius: px(52.),
+        blur_radius: px(64.),
         spread_radius: px(0.),
     };
-    window.paint_shadows(at, Corners::all(px(CORNER)), &[shadow]);
+    window.paint_shadows(bar, Corners::all(px(CORNER)), &[shadow]);
 }
 
 /// Over the chat, `t` seconds after the model got ready: the sign (last
-/// seen around `from`) becomes the message box's edge.
-fn paint_arrival(window: &mut Window, ink: Ink, from: (f32, f32), bar: Area, t: f32) {
+/// seen around `from`) sinks into the message box and melts away.
+fn paint_arrival(window: &mut Window, ink: Ink, from: (f32, f32), bar: Bounds<Pixels>, t: f32) {
     let (cx, cy) = from;
+    let area = Area::from(bar);
     // On an empty chat's page the sign is under the box.
-    let above = cy < bar.y;
-    let (edge, start) = if above { (bar.y, 0.) } else { (bar.y + bar.h, 0.5) };
-    let middle = bar.x + bar.w / 2.;
-    if t < TOUCH {
-        let way = swing(t / TOUCH);
-        let (x, y) = (cx + (middle - cx) * way, cy + (edge - cy) * way);
-        let wide = SIGN_R + (FLAT - SIGN_R) * way;
-        let tall = SIGN_R * SIGN_TALL * (1. - way);
-        let on = 0.6 * (0.13 + 0.87 * ease(t / 0.2));
-        let tail = fract(clock() / LAP);
-        ink.light(window, (x, y), (40. + 40. * way, 30.), 0.3 * ease(t / 0.25));
-        let at = |u: f32| {
-            let (dx, dy) = infinity(tail + u);
-            (x + dx * wide, y + dy * tall)
-        };
-        ink.line(window, 340, at, |u| on.max(0.8 * u.powf(1.8)));
-        return;
-    }
+    let above = cy < area.y;
+    let edge = if above { area.y } else { area.y + area.h };
     let lit = lit(t);
     if lit > 0. {
         let shine = gpui::linear_gradient(
             if above { 180. } else { 0. },
-            gpui::linear_color_stop(ink.at(0., 0.13 * lit), 0.),
+            gpui::linear_color_stop(ink.at(0., 0.11 * lit), 0.),
             gpui::linear_color_stop(ink.at(0., 0.02 * lit), 1.),
         );
-        let at = Bounds::new(point(px(bar.x), px(bar.y)), size(px(bar.w), px(bar.h)));
-        window.paint_quad(fill(at, shine).corner_radii(px(CORNER)));
+        window.paint_quad(gpui::quad(
+            bar,
+            Corners::all(px(CORNER)),
+            shine,
+            px(1.),
+            ink.at(0.2, 0.42 * lit),
+            gpui::BorderStyle::default(),
+        ));
     }
-    let around = bar.around();
-    let first = (FLAT / around).min(0.5);
-    let run = first + (0.5 - first) * land((t - TOUCH) / 0.75);
-    let left = 1. - ease((t - 0.85) / 0.8);
-    let n = ((run * around / 1.3) as usize).max(2);
-    for side in [-1., 1.] {
-        let at = |u: f32| bar.rim(start + side * run * u);
-        ink.line(window, n, at, |u| left * (0.45 + 0.55 * u.powi(3)));
-    }
+    let sunk = ease(t / 1.45);
+    let y = cy + (edge - cy) * sunk;
+    let glow = 0.26 * ease(t / 0.7) * (1. - ease((t - 1.05) / 0.9));
+    ink.light(window, (cx, y), (60. + 70. * sunk, 34. + 10. * sunk), glow);
+    paint_sign(window, ink, (cx, y), 1. - 0.25 * sunk, 1. - ease((t - 0.45) / 0.9));
 }
 
 /// A canvas over all of its parent.
@@ -340,7 +294,7 @@ fn sign(name: &SharedString, place: Place, theme: &Theme) -> AnyElement {
                 move |bounds, _, window, _| {
                     place.set(bounds);
                     let middle = bounds.center();
-                    paint_sign(window, ink, (middle.x.into(), middle.y.into()), clock());
+                    paint_sign(window, ink, (middle.x.into(), middle.y.into()), 1., 1.);
                 },
             )
             .w(px(2. * SIGN_R + 26.))
@@ -401,9 +355,9 @@ impl ChatView {
         let arriving = self.arriving();
         let working = self.busy() && !loading;
         let light = match arriving {
-            _ if loading => 1.,
-            Some(t) => (1. - ease(t / 1.3)).max(if working { 0.7 } else { 0. }),
-            None if working => 0.7,
+            _ if loading => 0.75,
+            Some(t) => (0.75 * (1. - ease(t / 1.9))).max(if working { 1. } else { 0. }),
+            None if working => 1.,
             None => return None,
         };
         let (ink, bar) = (Ink::of(theme), self.composer_at.clone());
@@ -416,10 +370,9 @@ impl ChatView {
                 .h(gpui::relative(0.62))
                 .overflow_hidden()
                 .child(layer(move |pane, window| {
-                    let bar = bar.get().into();
                     paint_under(window, ink, pane.into(), light);
                     if let Some(t) = arriving {
-                        paint_halo(window, ink, bar, t);
+                        paint_halo(window, ink, bar.get(), t);
                     }
                 }))
                 .child(redraw_on_tick())
@@ -427,27 +380,14 @@ impl ChatView {
         )
     }
 
-    /// Over the chat: the sign on its way into the message box, and the
-    /// light round the box while the model works.
-    pub(super) fn render_local_lights(&self, theme: &Theme) -> Option<AnyElement> {
-        self.local_model()?;
-        let arriving = self.arriving();
-        let working = self.busy() && !self.waits_for_model();
-        if arriving.is_none() && !working {
-            return None;
-        }
-        let ink = Ink::of(theme);
-        let (bar, sign) = (self.composer_at.clone(), self.sign_at.clone());
+    /// Over the chat: the sign on its way into the message box.
+    pub(super) fn render_local_arrival(&self, theme: &Theme) -> Option<AnyElement> {
+        let t = self.arriving()?;
+        let (ink, bar, sign) = (Ink::of(theme), self.composer_at.get(), self.sign_at.get());
         Some(layer(move |_, window| {
-            let bar = bar.get().into();
-            if working {
-                paint_glide(window, ink, bar);
-            }
-            if let Some(t) = arriving {
-                let from = sign.get().center();
-                paint_arrival(window, ink, (from.x.into(), from.y.into()), bar, t);
-                window.request_animation_frame();
-            }
+            let from = sign.center();
+            paint_arrival(window, ink, (from.x.into(), from.y.into()), bar, t);
+            window.request_animation_frame();
         }))
     }
 
@@ -458,7 +398,7 @@ impl ChatView {
             sign(&state.name, self.sign_at.clone(), theme)
         } else if let Some(t) = self.arriving() {
             // Its room closes softly, so the chat does not jump.
-            let open = 1. - ease((t - 0.9) / 0.5);
+            let open = 1. - ease((t - 1.5) / 0.9);
             div().flex_none().h(px((SIGN_H + SIGN_FOOT) * open)).into_any_element()
         } else {
             let why = trouble(state)?;
@@ -504,26 +444,18 @@ mod tests {
     }
 
     #[test]
-    fn the_lights_follow_the_whole_edge_of_the_box() {
-        let bar = Area { x: 10., y: 20., w: 400., h: 90. };
-        near(bar.rim(0.), (210., 20.));
-        near(bar.rim(0.5), (210., 110.));
-        near(bar.rim(1.25), bar.rim(0.25));
-        near(bar.rim(0.25), (410., 65.));
-        near(bar.rim(0.75), (10., 65.));
-        // No jumps from one part to the next.
-        for i in 0..1_000 {
-            let (a, b) = (bar.rim(i as f32 / 1_000.), bar.rim((i + 1) as f32 / 1_000.));
-            assert!((a.0 - b.0).hypot(a.1 - b.1) < 1.5, "{i}: {a:?} {b:?}");
-        }
+    fn the_box_glows_once_and_settles_before_the_end() {
+        assert_eq!(lit(0.7), 0.);
+        assert!(lit(1.83) > 0.95);
+        assert_eq!(lit(ARRIVAL), 0.);
     }
 
     #[test]
-    fn the_box_lights_up_at_the_touch_and_settles_before_the_end() {
-        assert_eq!(lit(TOUCH), 0.);
-        assert!(lit(0.85) > 0.9);
-        assert_eq!(lit(ARRIVAL), 0.);
-        assert_eq!((swing(0.), swing(1.), land(1.)), (0., 1., 1.));
+    fn the_pulse_spreads_outward_and_starts_over_without_a_jump() {
+        assert_eq!(pulse(0., 0.), 0.);
+        assert!(pulse(BREATH / 2., 0.) > 0.99);
+        assert!(pulse(BREATH / 4., 0.) > pulse(BREATH / 4., 0.2), "later further out");
+        assert!((pulse(BREATH * 7. - 0.01, 0.) - pulse(BREATH * 7. + 0.01, 0.)).abs() < 0.01);
     }
 
     #[test]

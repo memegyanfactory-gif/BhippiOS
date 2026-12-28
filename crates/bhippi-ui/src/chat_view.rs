@@ -3097,7 +3097,7 @@ impl Render for ChatView {
             .when(quiet, |view| {
                 view.child(self.render_quiet_line(status_shown, &theme, window, cx))
             })
-            .children(self.render_local_lights(&theme))
+            .children(self.render_local_arrival(&theme))
             .children(self.render_rewind_confirm(&theme, cx))
             .children(self.file_link_menu(&theme, cx))
             .children(self.cinema_view(window, cx))
