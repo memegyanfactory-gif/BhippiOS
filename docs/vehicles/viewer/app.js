@@ -6,6 +6,8 @@
   // The lens for the whole vehicle: about 75 mm on a full-frame camera.
   const LENS = 18.2 * Math.PI / 180;
   const SAMPLES = 32, BLINKS = 16;
+  // What only the places outdoors need.
+  const outside = () => { const S = BV.S; return [[S.fill, S.foamF], [S.fill, S.sameCube], [S.landV, S.landF], [S.treeV, S.treeF], [S.fill, S.stonesA], [S.fill, S.stonesB], [S.fill, S.macroF]]; };
 
   const waiting = new Map();
   window.vehicleData = (id, text) => { const f = waiting.get(id); waiting.delete(id); if (f) f(text); };
@@ -34,10 +36,19 @@
     // The card prepares its programs while the file is still on its way.
     early() {
       const S = BV.S, E = { ENV: BV.PLACES[(this.first = new URLSearchParams(location.search).get('env')) in BV.PLACES ? this.first : 'studio'].n };
-      for (const [v, f, d] of [[S.carV, S.carF], [S.carV, S.sparkF], [S.carV, S.mirrorF], [S.airV, S.airF], [S.fill, S.shineF], [S.fill, S.shineFloorF], [S.fill, S.ptsF], [S.fill, S.mixF], ...[S.detail, S.peel, S.slope, S.blurCube, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], [S.coverV, S.coverF]]) this.g.warm(v, f, d);
+      for (const [v, f, d] of [[S.carV, S.carF], [S.carV, S.sparkF], [S.carV, S.mirrorF], [S.airV, S.airF], [S.fill, S.shineF], [S.fill, S.shineFloorF], [S.fill, S.ptsF], [S.fill, S.mixF], ...[S.detail, S.peel, S.slope, S.blurCube, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], [S.coverV, S.coverF], ...(E.ENV > 1 ? outside() : [])]) this.g.warm(v, f, d);
+    }
+    // Once the first picture stands: what the other places need, one after the
+    // other, so that choosing one does not make the page wait.
+    later() {
+      if (this.warmed || this.shotMode) return; this.warmed = true; const S = BV.S, todo = outside();
+      for (const n of [2, 3, 4, 1, 0]) todo.push([S.fill, S.cube, { ENV: n }], [S.skyV, S.skyF, { ENV: n }], [S.floorV, S.floorF, { ENV: n }]);
+      // Then the sky, the clouds' foam and the ground, while the page has nothing else to do.
+      const idle = window.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 4000 }) : (f) => setTimeout(f, 60), made = [() => { this.g.foam = this.g.foam || BV.foam(this.g); }, () => this.shared.road, ...Object.values(BV.PLACES).filter((p) => p.open && !p.open.grey).map((p) => () => BV.air(p.open.up, p.open.haze))];
+      const step = () => { const t = todo.shift(); if (t) { this.g.warm(...t); setTimeout(step, 180); return; } const m = made.shift(); if (m) idle(() => { m(); setTimeout(step, 200); }); }; setTimeout(step, 500);
     }
     // `car` is what one sees; `next` is on its way and takes over once it is lit.
-    slot() { return { view: new BV.View(this.g, this.shared), id: null, car: null, place: null, next: null, bake: null, busy: false, error: null }; }
+    slot() { const view = new BV.View(this.g, this.shared); view.ev = this.look.ev; return { view, id: null, car: null, place: null, next: null, bake: null, busy: false, error: null }; }
     tell(what, ...a) { for (const f of this.on[what] || []) f(...a); }
     listen(what, f) { (this.on[what] = this.on[what] || []).push(f); }
     entry(id) { return this.list.find((v) => v.id === id); }
@@ -96,6 +107,8 @@
       if (fresh) { this.tell('car', i); if (!keep && i === this.active) this.view(this.viewName || 'front34', true); else this.settleView(); } else if (sank) this.settleView();
       this.clear(); this.tell('lit', i); this.tell('state'); if (s.heard) { s.heard(); s.heard = null; } this.wake();
     }
+    // How bright the picture is taken, in stops.
+    setEv(v) { this.look.ev = v; for (const s of this.slots) { s.view.ev = v; s.view.fresh = true; } this.wake(true); this.tell('state'); }
     setPlace(key) { if (!BV.PLACES[key]) return; this.look.place = key; for (const s of this.slots) this.light(s); this.tell('state'); this.redraw(); }
     // Afloat, or on the floor; and how high above the ground, in metres. The
     // light is worked out again once the height stays.
@@ -263,7 +276,7 @@
       if ((moving || whirl) && dt > 0.026) { if (++this.slow > 6) { this.quality = Math.max(0.5, this.quality - 0.15); this.slow = 0; } this.quick = 0; } else if (moving || whirl) { this.slow = Math.max(0, this.slow - 1); if (dt < 0.0125 && ++this.quick > 90) { this.quality = Math.min(1, this.quality + 0.1); this.quick = 0; } }
       this.tell('frame', dt);
       const rests = this.resting; if (more || wait === 0) { this.wake(true); if (more && !done) this.resting = false; } else { this.last = 0; if (wait < Infinity) { clearTimeout(this.alarm); this.alarm = setTimeout(() => this.wake(true), Math.max(1, wait)); } }
-      if (done && !moving && !whirl && !rests) { this.resting = true; this.tell('rest'); }
+      if (done && !moving && !whirl && !rests) { this.resting = true; this.tell('rest'); this.later(); }
     }
     blank(a) {
       const gl = this.g.gl, c = BV.PLACES[this.look.place].n === 1 ? 0.86 : 0.075;
@@ -276,7 +289,7 @@
     // A small picture for the list, as a JPEG address.
     thumb(slot, w = 480, h = 270) {
       const s = this.slots[slot], g = this.g, gl = g.gl; if (!s.car || !s.place || !s.car.bake) return null;
-      const v = new BV.View(g, this.shared); v.scale = 1; v.fit(w * 2, h * 2);
+      const v = new BV.View(g, this.shared); v.scale = 1; v.ev = this.look.ev; v.fit(w * 2, h * 2);
       const keep = this.inset, was = this.slots; this.inset = { l: 0, r: 0, t: 0, b: 0 };
       const yaw = 37 * RAD, pitch = 7.5 * RAD, fov = LENS, at = this.centre(s.car), area = this.area; this.area = () => ({ x: 0, y: 0, w: w * 2, h: h * 2 }); this.slots = [s];
       const cam = { yaw, pitch, fov, at, dist: this.distance(s.car, yaw, pitch, fov, at, 0.9) }; this.area = area; this.slots = was; this.inset = keep; delete this.area;
@@ -297,7 +310,7 @@
     document.title = 'busy'; app.shotMode = true; if (q.has('tone')) BV.tone = Number(q.get('tone'));
     const id = q.get('id') || (app.list[0] && app.list[0].id), other = q.get('with');
     app.look.mode = q.get('mode') in BV.MODES ? q.get('mode') : 'full'; app.look.place = q.get('env') in BV.PLACES ? q.get('env') : 'studio';
-    app.look.water = q.get('sea') !== '0'; app.viewName = q.get('view') || 'front34'; app.seat = app.viewName === 'cabin' ? Number(q.get('seat')) || 0 : null;
+    app.look.water = q.get('sea') !== '0'; app.look.ev = Number(q.get('ev')) || 0; for (const s of app.slots) s.view.ev = app.look.ev; app.viewName = q.get('view') || 'front34'; app.seat = app.viewName === 'cabin' ? Number(q.get('seat')) || 0 : null;
     if (other) await app.compare(id, other); else await app.single(id);
     for (const s of app.slots) if (s.car) { if (s.car.flies) s.car.lift = Number(q.get('lift')) || 0; for (const w of (q.get('pose') || q.get('parts') || '').split(/[,;]/)) { const [n, v] = w.split(':'), as = (n || '').trim().toLowerCase(), all = s.car.moves.filter((m) => m.name === as || m.pair === as || m.title.toLowerCase() === as || (m.gear && as === 'gear')); for (const m of as ? all : []) { if (m.kind === 'spin') { m.turns = Number(v) || 0; s.car.pose(); } else s.car.set(m, Number(v) || 0); } } await app.lit(s); }
     for (const s of app.slots) {

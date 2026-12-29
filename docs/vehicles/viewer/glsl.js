@@ -25,6 +25,23 @@ float thrown(vec3 w,vec3 f){float z=dot(w,f);if(z<=.04)return 0.;vec3 x=normaliz
  return max(smoothstep(.006,-.020,b),uHigh)*(exp(-a*a*8.-b*b*55.)*(1.-.35*uHigh)+.38*exp(-a*a*2.2-b*b*18.))+uHigh*1.5*exp(-a*a*20.-b*b*260.);}
 `;
 
+  // What air and haze send from every side.
+  const AIRY = `uniform vec3 uSunDir,uSunC,uSkyE,uHaze;uniform sampler2D tAir;uniform sampler3D tFoam;uniform vec4 uCloud,uVeil;uniform float uGrey;
+float hg(float c,float g){return (1.-g*g)/(4.*PI*pow(max(1.+g*g-2.*g*c,1e-4),1.5));}
+vec4 foam(vec3 p){return textureLod(tFoam,p,0.);}
+vec3 clear(vec3 d){
+ float e=asin(clamp(d.y,0.,1.)),c=dot(normalize(d.xz+1e-6),normalize(uSunDir.xz+1e-6)),s=dot(d,uSunDir);
+ vec2 t=vec2((acos(clamp(c,-1.,1.))/PI*31.+.5)/32.,(sqrt(e/(.5*PI))*63.+.5)/128.);
+ return textureLod(tAir,t,0.).rgb+textureLod(tAir,t+vec2(0,.5),0.).rgb*(.88*hg(s,.76)+.12*hg(s,.95));}
+// A closed cover: brighter overhead, lumpy, and lighter where the sun stands.
+vec3 grey(vec3 d){
+ float y=max(d.y,0.);vec2 q=d.xz/(y+.20);
+ float n=foam(vec3(q*.045,.2)).a*.50+foam(vec3(q*.13+.3,.6)).a*.30+foam(vec3(q*.42,.85)).a*.20;
+ float l=(1.+2.*y)/3.*mix(.60,1.45,smoothstep(.32,.68,n));l=mix(.62,l,smoothstep(.0,.13,y));
+ l*=mix(.62,1.22,.5+.5*dot(normalize(d+vec3(0,.25,0)),uSunDir));l+=.80*pow(max(dot(d,uSunDir),0.),7.);
+ return mix(vec3(.86,.93,1.),vec3(1.,.985,.95),clamp(l-.35,0.,1.))*l*uGrey;}
+vec3 bare(vec3 d){return uGrey>0.?grey(d):clear(d);}`;
+
   // The surroundings, made from sums. A studio is a room: its lamps stand on
   // the walls and the ceiling, in metres, so reflections move past them.
   const PLACE = `
@@ -74,45 +91,49 @@ vec3 place(vec3 d){
   c+=vec3(1.1)*rect(vec2(p.z,h),vec2(0.,2.7),vec2(5.,.45),.1);
  }else c=mix(c,vec3(.2),rect(vec2(abs(p.x),h),vec2(2.6,1.8),vec2(.12,1.6),.05)*.8);
  return c;}
-#elif ENV==2
-// Low sun over dry hills.
-uniform vec3 uSunDir;
+#elif ENV<4
+// The open air. What air and haze send is worked out beforehand (tAir), clouds
+// are cut out of a block of foam, hills stand far out. Trees and halls are
+// drawn on top of it (S.landF, S.treeV).
+${AIRY}// Drops in the air at a place: how much light a metre of it swallows.
+float drops(vec3 p,bool fine){
+ float h=(p.y-uCloud.y)/uCloud.z;if(h<=0.||h>=1.)return 0.;
+ float at=foam(vec3(p.xz/23000.+vec2(.13,.41),.37)).a;vec4 a=foam(p/vec3(5200.,3600.,5200.)+vec3(.2,.1,.7));
+ float cov=uCloud.x*smoothstep(.36,.60,at),k=smoothstep(0.,.10,h)*(1.-.80*smoothstep(.30,1.,h));
+ float x=(a.r*.72+a.g*.28)*k-(1.-cov);if(x<=0.)return 0.;
+ if(fine)x-=foam(p/820.+a.a*.15).b*.26*(1.-smoothstep(0.,.34,x));
+ return clamp(x*6.,0.,1.)*uCloud.w;}
+// Their light, and what still comes through.
+vec4 clouds(vec3 d){
+ if(uCloud.x<=0.||d.y<.014)return vec4(0,0,0,1);
+ const float R=6.36e6;float b=R*d.y,h0=uCloud.y,h1=h0+uCloud.z,t0=sqrt(b*b+2.*R*h0+h0*h0)-b,t1=sqrt(b*b+2.*R*h1+h1*h1)-b;
+ if(t0>80000.)return vec4(0,0,0,1);t1=min(t1,t0+16000.);
+ const int N=46;float dt=(t1-t0)/float(N),t=t0+dt*rnd(ivec3(gl_FragCoord.xy,uFace+3)).x,T=1.,c=dot(d,uSunDir);vec3 L=vec3(0);
+ float a0=mix(hg(c,-.12),hg(c,.82),.72),a1=mix(hg(c,-.08),hg(c,.42),.72),a2=mix(hg(c,-.04),hg(c,.18),.72);
+ for(int i=0;i<N;i++){
+  vec3 p=d*t;p.y=t*d.y+t*t*(1.-d.y*d.y)/(2.*R);float s=drops(p,true);
+  if(s>0.){
+   float q=0.,l=26.,w=0.;for(int j=0;j<6;j++){q+=drops(p+uSunDir*(w+l*.5),j<3)*l;w+=l;l*=2.;}
+   float h=(p.y-h0)/uCloud.z;
+   vec3 e=uSunC*(a0*exp(-q)+.62*a1*exp(-q*.36)+.50*a2*exp(-q*.09)+.022*exp(-q*.025))+mix(uSkyE*(.10+.16*h),vec3(dot(uSkyE,vec3(.3,.5,.2)))*(.10+.16*h),.45)+uFloorL*.22*(1.-h);
+   float k=exp(-s*dt);L+=T*(1.-k)*e;T*=k;if(T<.015)break;}
+  t+=dt;}
+ float near=exp(-t0/(uHaze.z*26.));
+ return vec4(mix(clear(d)*(1.-T),L,near),T);}
+// How a hill or a wood on the horizon stands out against the air.
 vec3 place(vec3 d){
- float y=max(d.y,0.),s=max(dot(d,uSunDir),0.);
- float to=clamp(dot(normalize(d.xz+1e-5),normalize(uSunDir.xz))*.5+.5,0.,1.);
- vec3 hor=mix(vec3(.40,.30,.38),vec3(1.65,.72,.25),to*to),mid=mix(vec3(.20,.22,.34),vec3(.62,.38,.33),to),zen=vec3(.055,.095,.21);
- vec3 c=mix(hor,mid,smoothstep(0.,.20,y));c=mix(c,zen,smoothstep(.08,.70,y));
- c+=vec3(1.3,.62,.24)*pow(s,7.)*.55+vec3(1.6,1.0,.55)*pow(s,90.)*2.2;
- vec2 q=d.xz/(max(d.y,0.)+.16);
- float n=fbm(vec3(q.x*.8+3.,q.y*1.9,1.7),6),k=smoothstep(.50,.72,n)*smoothstep(.015,.16,d.y);
- vec3 cl=mix(vec3(.26,.19,.28),vec3(1.9,.86,.42),clamp(pow(s,2.)*.9+.12+to*.18,0.,1.));
- cl*=.75+.7*smoothstep(.55,.85,fbm(vec3(q*2.4,4.),4));
- c=mix(c,cl,k*.72);
- float a=atan(d.x,d.z);
- float far=.030+.030*vn(vec3(a*2.2+9.,0.,3.))+.010*vn(vec3(a*8.,1.,3.))+.004*vn(vec3(a*30.,1.,3.));
- float near=.008+.022*vn(vec3(a*3.7+2.,0.,8.))+.006*vn(vec3(a*21.,1.,8.));
- float lit=.75+.5*fbm(vec3(a*14.,d.y*60.,2.),4);
- c=mix(c,mix(vec3(.17,.13,.19),hor*.50,.45)*mix(1.,lit,.35),smoothstep(far+.003,far-.003,d.y));
- c=mix(c,mix(vec3(.060,.042,.045),hor*.16,.40)*lit,smoothstep(near+.002,near-.002,d.y));
- c+=hor*.26*exp(-y*46.);
- if(d.y<0.)c=mix(c,uFloorL,smoothstep(0.,-.02,d.y));
- return c;}
-#elif ENV==3
-// Grey sky, a line of trees.
-vec3 place(vec3 d){
- float y=max(d.y,0.);vec2 q=d.xz/(y+.22);
- float n=fbm(vec3(q*1.15,2.2),6),m=fbm(vec3(q*3.1+5.,7.),4);
- vec3 c=vec3(.84,.91,1.)*(.62+1.05*y)*(.62+.60*smoothstep(.28,.72,n)+.18*(m-.5));
- c+=vec3(1.,.97,.9)*.75*pow(max(dot(d,normalize(vec3(.45,.72,.40))),0.),5.);
- c=mix(vec3(.86,.91,.95),c,smoothstep(.0,.16,y));
- vec3 h=normalize(vec3(d.x,0.,d.z));
- float far=.034+.030*vn(h*5.+3.)+.006*fbm(h*46.,3);
- float w=fbm(h*21.+7.,4),near=.010+.050*smoothstep(.35,.75,vn(h*7.+11.))+.026*w+.008*fbm(h*150.,3);
- c=mix(c,vec3(.36,.42,.45),smoothstep(far+.003,far-.003,d.y));
- float leaf=fbm(vec3(h.x*150.,d.y*190.,h.z*150.),4);
- vec3 tree=mix(vec3(.030,.044,.030),vec3(.13,.165,.095),smoothstep(.35,.75,leaf)*(.35+.65*smoothstep(0.,near,d.y)));
- c=mix(c,mix(tree,vec3(.30,.36,.37),.16),smoothstep(near+.004,near-.004,d.y));
- if(d.y<0.)c=mix(c,uFloorL,smoothstep(0.,-.02,d.y));
+ vec3 c;float s=dot(d,uSunDir);
+ if(uGrey>0.)c=grey(d);
+ else{c=clear(d);
+  if(uVeil.x>0.){vec2 q=mat2(.82,.57,-.57,.82)*(d.xz/(max(d.y,0.)+.05));
+   vec2 w=vec2(foam(vec3(q*.06,.1)).a,foam(vec3(q*.06+.4,.6)).a)-.5;
+   float n=foam(vec3(q*vec2(.050,.15)+w*.34,.25)).a*.52+foam(vec3(q*vec2(.13,.40)+w*.6,.55)).a*.30+foam(vec3(q*vec2(.38,1.05)+w,.8)).r*.18;
+   c=mix(c,uSunC*(hg(s,.72)*1.1+.055)+uSkyE*.15,smoothstep(uVeil.y,uVeil.z,n)*uVeil.x*smoothstep(.015,.14,d.y));}
+  vec4 k=clouds(d);c=c*k.a+k.rgb;}
+ vec3 h=normalize(vec3(d.x,0.,d.z)),air=bare(vec3(h.x,.012,h.z)),E=(uSunC*(.30-.25*dot(h,uSunDir))+uSkyE*.8)/PI;
+ float far=uHaze.x>0.?(.010+.030*vn(h*2.3+9.)+.008*vn(h*9.+3.)+.0025*vn(h*41.)):-1.,near=.005+.010*vn(h*4.3+21.)+.005*vn(h*19.+5.)+.0045*fbm(h*85.,3);
+ c=mix(c,mix(vec3(.055,.070,.045)*E,air,uHaze.x),smoothstep(far+.0011,far-.0011,d.y));
+ c=mix(c,mix(vec3(.028,.040,.020)*E*(.6+.8*fbm(vec3(h.xz*170.,d.y*400.),3)),air,uHaze.y),smoothstep(near+.0009,near-.0009,d.y));
  return c;}
 #else
 // Night: a wet street, lamps on both sides, lit windows far away. What is
@@ -122,7 +143,7 @@ vec3 place(vec3 d){
  vec3 p=roomHit(vec3(0,1,0),d);
  if(p.y<uRoomLo.y+.01)return uFloorL;
  float y=max(d.y,0.),a=atan(d.x,d.z);
- vec3 c=vec3(.0050,.0075,.017)+vec3(.10,.052,.022)*exp(-y*11.)+vec3(.016,.012,.022)*exp(-y*3.);
+ vec3 c=vec3(.0042,.0058,.0115)+vec3(.092,.050,.024)*exp(-y*15.)+vec3(.0120,.0100,.0110)*exp(-y*3.5);
  for(int k=0;k<3;k++){
   float cells=k==0?150.:k==1?96.:58.,x=(a/(2.*PI)+.5)*cells;vec3 r=rnd(ivec3(int(floor(x)),k,7));
   float tall=.012+(k==0?.115:k==1?.085:.050)*r.x*r.x*(.5+.8*vn(vec3(a*2.,float(k),1.)));
@@ -161,7 +182,121 @@ vec3 face(vec2 t){vec2 c=t*2.-1.;
   S.fill = FILL;
 
   // ---- surroundings into a cube, and its blurred copies
-  S.cube = NOISE + PLACE + FACE + `in vec2 vT;out vec4 o;void main(){vec3 d=normalize(face(vT));o=vec4(max(place(d),0.),1.);}`;
+  S.cube = NOISE + FACE + PLACE + `in vec2 vT;out vec4 o;void main(){vec3 d=normalize(face(vT));o=vec4(max(place(d),0.),1.);}`;
+  S.sameCube = FACE + `in vec2 vT;out vec4 o;uniform samplerCube tCube;void main(){o=vec4(textureLod(tCube,normalize(face(vT)),0.).rgb,1.);}`;
+
+  // ---- the open air
+  S.foamF = NOISE + `in vec2 vT;out vec4 o;uniform float uZ;
+vec3 at(ivec3 c,int n,int k){c=((c%n)+n)%n;return rnd(c+ivec3(0,0,k*131));}
+// 1 at points strewn about, less the farther from the next of them.
+float lump(vec3 p,int n,int k){p*=float(n);ivec3 i=ivec3(floor(p));vec3 f=fract(p);float m=1.;
+ for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec3 d=vec3(x,y,z)+at(i+ivec3(x,y,z),n,k)-f;m=min(m,dot(d,d));}
+ return 1.-sqrt(m);}
+float wave(vec3 p,int n,int k){p*=float(n);ivec3 i=ivec3(floor(p));vec3 f=fract(p),u=f*f*f*(f*(f*6.-15.)+10.);
+ #define G(a,b,c) dot(at(i+ivec3(a,b,c),n,k)*2.-1.,f-vec3(a,b,c))
+ return mix(mix(mix(G(0,0,0),G(1,0,0),u.x),mix(G(0,1,0),G(1,1,0),u.x),u.y),mix(mix(G(0,0,1),G(1,0,1),u.x),mix(G(0,1,1),G(1,1,1),u.x),u.y),u.z);}
+float lumps(vec3 p,int n,int k){return lump(p,n,k)*.625+lump(p,n*2,k+1)*.25+lump(p,n*4,k+2)*.125;}
+void main(){vec3 p=vec3(vT,uZ);float w=0.,a=.5;int n=3;for(int i=0;i<5;i++){w+=a*wave(p,n,20+i);a*=.52;n*=2;}
+ w=clamp(w*1.05+.5,0.,1.);float l=lumps(p,4,1);o=vec4(clamp((w-(l-1.))/(1.-(l-1.)),0.,1.),l,lumps(p,8,7),w);}`;
+  // What grows beside the runway.
+  const TURF = `
+vec3 turf(vec2 p){float a=vn(vec3(p*.13,1.)),b=vn(vec3(p*.62,5.)),c=vn(vec3(p*2.3,9.)),e=vn(vec3(p*.021,2.));
+ return mix(vec3(.070,.088,.030),vec3(.165,.150,.075),clamp(a*.8+e*.7-.35,0.,1.))*(.52+.50*b+.42*c);}
+// 0 on the runway, 1 beside it.
+float beside(vec2 p){float w=1.1*(vn(vec3(p*.45,3.))-.5)+.5*(vn(vec3(p*2.1,4.))-.5),x=max(abs(p.x)-27.,abs(p.y)-68.)+w,k=max(fwidth(x),.10);return smoothstep(-k,k,x);}
+`;
+  S.landV = `uniform mat4 uSide;uniform int uKind;uniform vec4 uBox[40];out vec3 vW,vN,vL;flat out vec3 vB;flat out int vK;
+void main(){int v=gl_VertexID%6;vec2 q=vec2(v==1||v==2||v==4?1.:-1.,v==2||v==4||v==5?1.:-1.);
+ if(uKind==0){vW=vec3(q.x*2500.,0.,q.y*2500.);vN=vec3(0,1,0);vL=vW;vB=vec3(0);vK=-1;}
+ else{vec4 a=uBox[gl_InstanceID*2],b=uBox[gl_InstanceID*2+1];int f=gl_VertexID/6,x=f/2;float s=f%2==0?1.:-1.,c=cos(b.w),d=sin(b.w);
+  vec3 n=vec3(x==0?s:0.,x==1?s:0.,x==2?s:0.),l=(x==0?vec3(s,q.x,q.y):x==1?vec3(q.x,s,q.y):vec3(q.x,q.y,s))*b.xyz;mat3 r=mat3(c,0,-d,0,1,0,d,0,c);
+  vW=a.xyz+r*l;vN=r*n;vL=l;vB=b.xyz;vK=int(a.w);}
+ gl_Position=uSide*vec4(vW,1.);}`;
+  S.landF = NOISE + AIRY + TURF + `
+uniform vec3 uFloorL;in vec3 vW,vN,vL;flat in vec3 vB;flat in int vK;out vec4 o;uniform vec3 uFloorA;uniform float uShore;
+void main(){
+ vec3 N=normalize(vN),d=vW-vec3(0,1.2,0);float far=length(d);d/=far;vec3 h=normalize(vec3(d.x,0.,d.z)),alb,add=vec3(0);
+ vec3 E=uSunC*max(dot(N,uSunDir),0.)+uSkyE*(.5+.5*N.y)+uFloorL*PI*(.5-.5*N.y);
+ if(vK<0){
+  if(uShore>1.5){o=vec4(uFloorL+bare(normalize(vec3(d.x,.04-d.y,d.z)))*.45,1.);return;}
+  float r=length(vW.xz);alb=mix(uFloorA*(.86+.28*vn(vec3(vW.xz*.3,1.))),turf(vW.xz),beside(vW.xz));
+  // It is darker under the trees.
+  E*=mix(1.,.38,smoothstep(74.,92.,r+9.*(vn(vec3(vW.xz*.16,2.))-.5)));
+ }else if(vK<2){
+  float y=vW.y,H=vB.y*2.,x=abs(N.x*cos(0.)+0.)<2.?(abs(vL.z)>vB.z-.01?vL.x:vL.z):0.;bool wall=N.y<.5;
+  alb=vK==0?vec3(.44,.45,.45):vec3(.31,.245,.205);
+  if(wall){
+   alb*=.93+.10*vn(vec3(x*.6,y*.15,3.));if(vK==0)alb*=.96+.07*step(.5,fract(x/.9));
+   float band=step(H*.60,y)*step(y,H*.80),pane=step(.10,fract(x/1.6))*band;alb=mix(alb,vec3(.03),pane);add+=pane*bare(normalize(reflect(d,N)+vec3(0,.06,0)))*.22;
+   float door=step(y,H*.50)*step(fract(x/11.5+.21),.42);alb=mix(alb,vK==0?vec3(.10,.13,.17):vec3(.09,.075,.07),door);
+   alb*=y<.5?.55:1.;if(y>H-.42)alb=vec3(.085);
+  }else alb=vec3(.12);
+ }else alb=vec3(.20,.205,.21);
+ vec3 c=alb/PI*E+add;o=vec4(mix(c,bare(vec3(h.x,.012,h.z)),1.-exp(-far/uHaze.z)),1.);}`;
+  // Trees made of cards of leaves. Each card knows how much sun and sky still
+  // reach its place in the crown, and lets light through from behind.
+  S.treeV = NOISE + AIRY + `
+uniform mat4 uSide;uniform sampler2D tPlan;uniform int uCards,uFrom;uniform float uBulk;out vec2 vQ;out vec3 vC;flat out float vS;
+vec3 way(vec2 r){float y=1.-2.*r.x,a=r.y*2.*PI,k=sqrt(1.-y*y);return vec3(k*cos(a),y,k*sin(a));}
+void main(){
+ int t=gl_InstanceID/uCards+uFrom,c=gl_InstanceID%uCards;vec4 a=texelFetch(tPlan,ivec2(0,t),0),b=texelFetch(tPlan,ivec2(1,t),0);int s=int(b.y);
+ vec2 q=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.:-1.,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.:-1.);
+ vec3 r=rnd(ivec3(c,s,1)),r2=rnd(ivec3(c,s,2)),mid=vec3(a.x,(b.z+a.z)*.5,a.y),ax=vec3(a.w,(a.z-b.z)*.5,a.w),u=way(r.xy),p,n,hue;vec2 size=vec2(.15+.010*a.z)*(.7+.7*r2.z)*uBulk;
+ if(b.x==1.){float h=1.-sqrt(r.z),w=(1.-h)*(.66+.34*sin(h*41.+b.w*9.))*(.50+.50*r2.x),k=r.y*2.*PI;p=vec3(cos(k)*w,h*2.-1.,sin(k)*w);n=normalize(vec3(cos(k),.55,sin(k)));hue=mix(vec3(.022,.036,.020),vec3(.036,.052,.026),r2.y);}
+ else{int k=int(r.z*13.);vec3 g=rnd(ivec3(k,s,3)),g2=rnd(ivec3(k,s,4));float w=.27+.24*g2.x;vec3 m=way(g.xy)*(1.-w)*pow(g.z,.4);p=m+u*w*(.66+.42*r2.x);n=normalize(u+m*.9);
+  hue=mix(vec3(.036,.066,.018),vec3(.092,.104,.030),clamp(b.w*.75+.5*(r2.y-.4),0.,1.));if(b.x>1.5)hue=mix(hue,vec3(.045,.050,.024),.55);}
+ if(c>5&&c<76){if(b.x==1.){float h=1.-sqrt(r.z);p=vec3(u.x*(1.-h)*.42,h*2.-1.,u.z*(1.-h)*.42);}else p=u*pow(r.z,.4)*.66;size*=(b.x==1.?2.2:3.1)/sqrt(uBulk);}
+ vec3 P=mid+p*ax,sd=uSunDir/ax;float A=dot(sd,sd),B=dot(p,sd),C=min(dot(p,p)-1.,0.),through=exp(-(sqrt(max(B*B-A*C,0.))-B)/A*.40)*(.22+.78*smoothstep(-.35,.55,dot(u,uSunDir)));
+ float sky=mix(.22,1.,smoothstep(.40,1.05,length(p)))*(.50+.50*n.y);
+ vec3 v=normalize(P-vec3(0,1.2,0));float back=pow(max(dot(v,uSunDir),0.),3.);
+ vC=hue/PI*(uSunC*through*(.85+vec3(2.6,3.0,1.2)*back)+uSkyE*sky)*(.70+.6*r2.z);
+ // The first cards are the trunk.
+ if(c<6&&b.x<1.5){float H=b.z+(a.z-b.z)*.5;P=vec3(a.x,(float(c)+.5)/6.*H,a.y);size=vec2(.016*a.z*(1.-.09*float(c)),H/11.);vC=vec3(.060,.050,.040)/PI*(uSunC*.25*max(dot(normalize(-v.xz),normalize(uSunDir.xz)),0.)+uSkyE*.35);vS=-1.;}
+ else vS=r2.y;
+ float far=distance(P,vec3(0,1.2,0));vec3 h=normalize(vec3(v.x,0.,v.z));vC=mix(vC,bare(vec3(h.x,.012,h.z)),1.-exp(-far/uHaze.z));
+ vec3 x=normalize(cross(vec3(0,1,0),v)),y=cross(v,x);P+=(x*q.x*size.x+y*q.y*size.y);vQ=q;gl_Position=uSide*vec4(P,1.);}`;
+  S.treeF = `in vec2 vQ;in vec3 vC;flat in float vS;out vec4 o;void main(){if(vS>=0.&&length(vQ)>.74+.26*sin(atan(vQ.y,vQ.x)*5.+vS*40.))discard;o=vec4(vC,1.);}`;
+
+  // ---- an old runway: stones in tar, and what lies over them
+  S.stonesA = NOISE + `in vec2 vT;out vec4 o;
+void lay(int n,float big,int k,float few,inout float top,inout float tone){vec2 q=vT*float(n);ivec2 i=ivec2(floor(q));
+ for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ivec2 c=i+ivec2(x,y),m=((c%n)+n)%n;vec3 r=rnd(ivec3(m,k)),s=rnd(ivec3(m,k+50));if(s.z<few)continue;
+  vec2 d=q-(vec2(c)+.5+(r.xy-.5)*.75);float a=atan(d.y,d.x)+s.x*6.3,w=big*(.60+.52*r.z)*(1.+.15*cos(a*3.+s.y*9.)+.09*cos(a*5.+s.x*17.)),l=length(d)/w;
+  if(l<1.){float h=(.62+.38*s.x)*min(1.,(1.-l*l)*2.6);if(h>top){top=h;tone=mix(.13,.36,pow(s.y,1.5))*(r.x>.93?1.7:1.)*(r.y>.90?.5:1.);}}}}
+float soft(vec2 p,int n,int k){p*=float(n);vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);ivec2 c=ivec2(i);
+ #define Q(a,b) rnd(ivec3((((c+ivec2(a,b))%n)+n)%n,k)).x
+ return mix(mix(Q(0,0),Q(1,0),f.x),mix(Q(0,1),Q(1,1),f.x),f.y);}
+void main(){float top=.12+.10*soft(vT,240,3),tone=.075+.05*soft(vT,300,4);lay(66,.56,11,.12,top,tone);lay(118,.52,12,.10,top,tone);lay(210,.50,13,.10,top,tone);
+ tone*=.80+.40*soft(vT,9,6);o=vec4(tone/.6,top,0.,1.);}`;
+  S.stonesB = `in vec2 vT;out vec4 o;uniform sampler2D tA;
+float h(vec2 d){return texture(tA,vT+d/1024.).g;}
+void main(){vec4 a=texture(tA,vT);vec2 s=vec2(h(vec2(1,0))-h(vec2(-1,0)),h(vec2(0,1))-h(vec2(0,-1)));float low=0.;for(int i=0;i<8;i++){float t=float(i)*.7854;low+=max(h(vec2(cos(t),sin(t))*4.)-a.g,0.);}
+ o=vec4(a.r*(1.-.55*min(low*.45,1.)),a.g,s*.62+.5);}`;
+  // 26 m of it: how the tone changes, cracks and seams, where water stands, tar.
+  S.macroF = NOISE + `in vec2 vT;out vec4 o;
+float soft(vec2 p,ivec2 n,int k){p*=vec2(n);vec2 i=floor(p),f=p-i;f=f*f*f*(f*(f*6.-15.)+10.);ivec2 c=ivec2(i);
+ #define Q(a,b) rnd(ivec3((((c+ivec2(a,b))%n)+n)%n,k)).x
+ return mix(mix(Q(0,0),Q(1,0),f.x),mix(Q(0,1),Q(1,1),f.x),f.y);}
+float many(vec2 p,int n,int k,int o){float s=0.,a=.5,w=0.;for(int i=0;i<o;i++){s+=a*soft(p,ivec2(n),k+i);w+=a;a*=.55;n*=2;}return s/w;}
+// How far it is to the nearest line between cells, in cells.
+float split(vec2 p,int n,int k){p*=float(n);ivec2 i=ivec2(floor(p));vec2 f=fract(p),b,m;float l=9.;
+ for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ivec2 c=ivec2(x,y);vec2 d=vec2(c)+rnd(ivec3((((i+c)%n)+n)%n,k)).xy-f;float q=dot(d,d);if(q<l){l=q;m=d;b=vec2(c);}}
+ l=9.;for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ivec2 c=ivec2(b)+ivec2(x,y);vec2 d=vec2(c)+rnd(ivec3((((i+c)%n)+n)%n,k)).xy-f;if(dot(m-d,m-d)>1e-5)l=min(l,dot(.5*(m+d),normalize(d-m)));}
+ return l;}
+void main(){const float W=26.;vec2 p=vT;
+ float tone=many(p,3,1,6),run=soft(p,ivec2(34,3),21)*.6+soft(p,ivec2(70,5),22)*.4,fleck=many(p,40,31,4);
+ vec2 w=(vec2(many(p,14,41,5),many(p,14,51,5))-.5)*.050+(vec2(many(p,90,61,3),many(p,90,71,3))-.5)*.006;
+ float some=smoothstep(.44,.56,many(p,4,81,3)),a=split(p+w,7,91)*W/7.,b=split(p+w*.7,31,95)*W/31.,wide=.0045+.010*many(p,24,83,2);
+ float crack=some*(1.-smoothstep(wide,wide+.012,a));crack=max(crack,smoothstep(.60,.68,many(p,5,84,3))*(1.-smoothstep(.003,.012,b))*.75);
+ // Seams between the strips it was laid in, and joints across.
+ float x=(p.x+(many(vec2(p.y,.3),20,85,3)-.5)*.0016)*6.,sx=abs(fract(x+.5)-.5)*W/6.,z=(p.y+(many(vec2(.7,p.x),20,86,3)-.5)*.0016)*2.,sz=abs(fract(z+.5)-.5)*W/2.;
+ float seam=1.-smoothstep(.006,.022,min(sx,sz)),mend=many(p,9,87,2);
+ float edge=(many(p,60,88,3)-.5)*.030,tar=max(1.-smoothstep(.034,.046,min(sx,sz)+edge),step(.53,mend)*some*(1.-smoothstep(.030,.042,a+edge)));
+ float strip=rnd(ivec3(int(floor(x+.5))%6,3,5)).x;
+ // Oil, rubber, rust: a few dark spots.
+ float spot=smoothstep(.70,.80,many(p,26,89,3))*.5+smoothstep(.64,.76,many(p,6,90,4))*.35;
+ float t=.5+(tone-.5)*1.0+(run-.5)*.34+(strip-.5)*.22+(fleck-.5)*.34;t*=1.-spot*.55;
+ o=vec4(clamp(t,0.,1.),clamp(max(crack,seam*.85),0.,1.),clamp(many(p,4,101,5)*.8+fleck*.2,0.,1.),clamp(tar,0.,1.));}`;
   S.blurCube = NOISE + FACE + `
 in vec2 vT;out vec4 o;uniform samplerCube tCube;uniform float uRough,uSize;
 void main(){vec3 n=normalize(face(vT));
@@ -260,6 +395,8 @@ uniform vec4 uRoomLo,uRoomHi,uFloorR;uniform vec3 uFloorA,uFloorE0;uniform float
 uniform float uBig,uGround,uWater;
 // How far it was lifted since the light on the floor was worked out.
 uniform float uDrift,uFloorLod;
+// One over how far the things on the horizon are.
+uniform float uNearTo;
 // How much is drawn of the indicators' light (y) and of all other light (x).
 uniform vec2 uAll;
 vec3 shE(vec3 n){return max(vec3(0),uSH[0]+uSH[1]*n.y+uSH[2]*n.z+uSH[3]*n.x+uSH[4]*(n.x*n.y)+uSH[5]*(n.y*n.z)+uSH[6]*(3.*n.z*n.z-1.)+uSH[7]*(n.x*n.z)+uSH[8]*(n.x*n.x-n.y*n.y));}
@@ -282,6 +419,8 @@ vec3 around(vec3 P,vec3 R,float rough){
   vec3 t=max((uRoomLo.xyz-q)/R,(uRoomHi.xyz-q)/R);d=normalize(q+R*min(min(t.x,t.y),t.z)-vec3(0,1,0));
   // Far out in a street the walls are just a view to all sides.
   if(uRoomHi.w>1.5)d=normalize(mix(d,R,smoothstep(.4,1.,max(abs(p.x)/uRoomHi.x,abs(p.z)/uRoomHi.z))));}
+ // Outdoors trees and halls stand round the place, not at the end of the world.
+ else d=normalize(vec3(p.x,p.y-1.2,p.z)*uNearTo+R/max(length(R.xz),.10));
  float lod=uLods*rough*(1.7-.7*rough);
  vec3 c=textureLod(tEnv,d,lod).rgb;
  float w=smoothstep(.03+rough*.35,-.05-rough*.35,R.y);
@@ -289,8 +428,10 @@ vec3 around(vec3 P,vec3 R,float rough){
   vec3 f=uFloorA/PI*(e.rgb+uSunC*max(uSun.y,0.)*e.a);
   // Water sends back the sky, more of it the flatter one looks.
   if(uWater>.5)f=f*.5+(.02+.98*pow(1.-clamp(-R.y,0.,1.),5.))*textureLod(tEnv,normalize(vec3(R.x,max(-R.y,.05),R.z)),max(lod,1.2)).rgb*mix(.4,1.,e.g/max(uFloorE0.g,1e-4));
-  float far=smoothstep(7.,26.,length(h));f=mix(f,textureLod(tEnv,vec3(d.x,.0,d.z),max(lod,3.)).rgb,far*.8);
-  c=mix(c,f,w);}
+  float far=smoothstep(7.,26.,length(h));
+  // Outdoors the picture has the ground far out in it.
+  if(uRoomHi.w<.5&&uWater<.5){w=smoothstep(.0+rough*.35,-.02-rough*.35,R.y);c=mix(c,f,w*(1.-smoothstep(16.,40.,length(h))));}
+  else{f=mix(f,textureLod(tEnv,vec3(d.x,.0,d.z),max(lod,3.)).rgb,far*.8);c=mix(c,f,w);}}
  return c*uAll.x;}
 #ifdef WATER
 uniform sampler2D tHull;uniform vec4 uHullR;uniform vec3 uSea;
@@ -632,29 +773,38 @@ void main(){
   S.floorV = `uniform mat4 uVP;uniform float uBig,uGround;out vec3 vW;void main(){vec2 p=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.:-1.,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.:-1.);vW=vec3(p.x*400.*uBig,uGround,p.y*400.*uBig);gl_Position=uVP*vec4(vW,1.);}`;
   S.skyV = `uniform mat4 uInv;out vec3 vD;void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);vec4 a=uInv*vec4(p,1.,1.),b=uInv*vec4(p,-1.,1.);vD=a.xyz/a.w-b.xyz/b.w;gl_Position=vec4(p,1.,1.);}`;
   const BACK = `
-// Behind the car: studios have a smooth backdrop, outdoors is out of focus.
-uniform vec3 uBackA,uBackB,uBackC;uniform vec4 uGlow;uniform samplerCube tCube;uniform float uOff;
-vec3 behind(vec3 d){
+// Behind the car: studios have a smooth backdrop, outdoors is a little out of
+// focus. Trees and halls stand some 100 m away, so what one sees of them moves
+// with the eye.
+uniform vec3 uBackA,uBackB,uBackC;uniform vec4 uGlow;uniform samplerCube tCube;uniform float uOff,uShore;
+vec3 behind(vec3 d,vec3 eye,float low,float big){
 #if ENV<2
  float y=d.y;vec3 c=mix(uBackA,uBackB,smoothstep(.0,.42,y));c=mix(c,uBackC,smoothstep(-.02,-.35,y));
  vec3 e=normalize(d)-uGlow.xyz;e.y*=1.5;return c*(1.+uGlow.w*exp(-dot(e,e)*13.));
 #else
+#if ENV<4
+ {float D=100.*uShore*big;vec3 p=(eye-vec3(0,low+1.2*big,0))/D,w=d/max(length(d.xz),.04);float b=dot(p.xz,w.xz),k=dot(w.xz,w.xz);d=normalize(p+w*max((-b+sqrt(max(b*b+k*(1.-dot(p.xz,p.xz)),0.)))/max(k,1e-4),0.));}
+#endif
  vec3 u=normalize(cross(vec3(0,1,0),d)),w=cross(d,u),c=vec3(0);float a=fract(ign(gl_FragCoord.xy)+uOff*.61803399)*2.*PI;
- for(int i=0;i<12;i++){vec2 o=vogel(i,12.,a)*.0068;c+=textureLod(tCube,d+u*o.x+w*o.y,0.).rgb;}
+ for(int i=0;i<12;i++){vec2 o=vogel(i,12.,a)*(ENV<4?.0030:.0068);c+=textureLod(tCube,d+u*o.x+w*o.y,0.).rgb;}
  return c/12.;
 #endif
 }`;
-  S.skyF = NOISE + PLACE + BACK + `in vec3 vD;out vec4 o;uniform vec3 uSun,uSunC;
-void main(){vec3 d=normalize(vD);vec3 c=behind(d);
+  S.skyF = NOISE + BACK + `in vec3 vD;out vec4 o;uniform vec3 uSun,uSunC,uEye;uniform float uBig,uGround;
+void main(){vec3 d=normalize(vD);vec3 c=behind(d,uEye,uGround,uBig);
 #if ENV==2
- float s=dot(d,uSun);c+=uSunC*smoothstep(.99985,.99995,s)*9.;
+ // The sun itself, where neither a cloud nor a tree is before it.
+ float s=dot(d,uSun);if(s>.9999)c+=uSunC*smoothstep(.999984,.999992,s)*300.*smoothstep(.6,2.2,textureLod(tCube,uSun,0.).r/max(uSunC.r,1e-3));
 #endif
  float m=max(c.r,max(c.g,c.b));
- o=vec4(c,m*smoothstep(1.5,5.,m));}`;
-  S.floorF = NOISE + LIGHT + S.THROWN + PLACE.replace('uniform vec4 uRoomLo,uRoomHi;', '') + BACK + `
+#if ENV==4
+ o=vec4(c,m*smoothstep(1.5,5.,m));
+#else
+ o=vec4(c,ENV==2?max(m-uSunC.r*2.,0.)*.02:0.);
+#endif
+}`;
+  S.floorF = NOISE + LIGHT + S.THROWN + BACK + TURF + `
 in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tShineF,tShineG;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4],uHeadD[4];uniform float uFlat,uMirrorOn,uPool,uSpill;uniform vec2 uRide,uUvM;
-// The ground runs past while driving, blurred along the way.
-vec4 ground(vec2 p,float k){vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=vec2(0,uRide.y*k);return textureGrad(tDetail,(p+vec2(0,uRide.x))*k,a+r*.5,b+r*.5);}
 #ifdef WATER
 uniform sampler2D tWaves;uniform mat4 uVP;uniform vec3 uBoxLo,uBoxHi;uniform float uPix,uTide;
 // One size of small waves: their slope here, and how much it differs within
@@ -680,55 +830,96 @@ void main(){
  // The sun on the waves.
  if(uSun.y>0.&&uSunS.w>.5){vec3 H=normalize(uSun+V);if(H.y>.05){vec2 d=-H.xz/H.y-s;float v=var+.0012,vh=max(dot(V,H),0.);c+=uAll.x*uSunC*sunSeen(vW,vec3(0,1,0))*(.02+.98*pow(1.-vh,5.))*exp(-dot(d,d)/v)/(PI*v)/(4.*max(V.y,.05)*pow(H.y,4.));}}
 #if ENV<2
- float k=smoothstep(uFlat*.45,uFlat,far);vec3 b=behind(-V)*uAll.x;
+ float k=smoothstep(uFlat*.45,uFlat,far);vec3 b=behind(-V,uEye,uGround,uBig)*uAll.x;
+#elif ENV<4
+ float k=smoothstep(72.,100.,far/uShore);vec3 b=behind(-V,uEye,uGround,uBig)*uAll.x;
 #else
- float k=1.-exp(-pow(far/uFlat,1.6));vec3 b=behind(normalize(vec3(-V.x,.002,-V.z)))*uAll.x;
+ float k=1.-exp(-pow(far/uFlat,1.6));vec3 b=behind(normalize(vec3(-V.x,.002,-V.z)),uEye,uGround,uBig)*uAll.x;
 #endif
  o=vec4(mix(c,b,k),T*(1.-k));}
-#else
+#elif ENV>=2
+uniform sampler2D tStones,tMacro;uniform float uWet;
+// The ground runs past while driving, blurred along the way.
+vec4 way(sampler2D t,vec2 p,float k,vec2 off){vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=vec2(0,uRide.y*k);return textureGrad(t,(p+vec2(0,uRide.x))*k+off,a+r*.5,b+r*.5);}
+// A painted line: how much of a pixel it covers.
+float line(float x,float half_){float k=max(fwidth(x),.004);return clamp((half_-abs(x))/k+.5,0.,1.)*min(1.,2.*half_/k);}
 void main(){
  vec3 V=normalize(uEye-vW);float far=length(vW.xz)/uBig,grain=1./max(1.,uBig*.4);vec4 e=floorAt(vW.xz,0.);
+ float seen=sunSeen(vW,vec3(0,1,0)),lit=e.g/max(uFloorE0.g,1e-4);
+ // An old runway: stones in tar, laid in strips, mended here and there.
+ vec2 p=vW.xz;vec4 m=way(tMacro,p,grain/26.,vec2(0)),s;
+ {float q=way(tMacro,p,grain/71.,vec2(.3,.1)).b*7.,i=floor(q),f=smoothstep(.3,.7,q-i);
+  s=mix(way(tStones,p,grain/.9,.37*vec2(i*1.7,i*i*.61)),way(tStones,p,grain/.9,.37*vec2((i+1.)*1.7,(i+1.)*(i+1.)*.61)),f);}
+ float mean=textureLod(tStones,vec2(.5),12.).r,close=clamp(1.-length(dFdx(p)+dFdy(p))*grain*90.,0.,1.);
+ vec3 alb=uFloorA*(s.r/mean)*mix(.62,1.38,m.r)*mix(vec3(1.03,1.,.95),vec3(.97,1.,1.03),m.b);
+ float rough=.66,tar=m.a*(1.-.35*m.g);
+#if ENV<4
+ // Lines of old paint: it is still there on top of the stones.
+ {vec2 r=p/uBig;float w=max(line(r.x+7.4,.075),line(abs(r.x)-23.5,.15))*smoothstep(66.,64.,abs(r.y))*smoothstep(.20,.52,s.g*.75+m.r*.55+.12*(1.-close)-.10)*(1.-.8*m.g);
+  alb=mix(alb,vec3(.52,.50,.45)*(.80+.3*m.r),w*.86);rough=mix(rough,.5,w);tar*=1.-w;}
+#endif
+ alb*=1.-.80*m.g;alb=mix(alb,vec3(.021,.021,.022),tar*.86);rough=mix(rough,.40,tar);
+ vec3 n=normalize(vec3((1.-s.b*2.)*1.25*(1.-.7*tar),1.,(1.-s.a*2.)*1.25*(1.-.7*tar)));
+ float pits=mix(1.,.50+.62*s.g,close)*(1.-.45*m.g);
+ // Water after the rain: damp everywhere, and standing where it is low.
+ float pool=0.,damp=0.;
+ if(uWet>0.){float low=m.b+(s.g-.35)*.05*close-.02*m.g;pool=smoothstep(.425+.03*uWet,.405+.03*uWet,low)*step(.01,uWet);damp=max(pool,uWet*smoothstep(.78,.44,low));
+  alb*=mix(1.,.44,damp);rough=mix(rough,.24,damp*.8);n=normalize(mix(n,vec3(0,1,0),max(pool,damp*.35)));pits=mix(pits,1.,pool);}
+#if ENV<4
+ // Grass beside it.
+ float side=beside(p/uBig);
+ if(side>0.){vec3 g=turf(p/uBig);alb=mix(alb,g,side);rough=mix(rough,.9,side);pool*=1.-side;damp*=1.-side;pits=mix(pits,1.,side);n=normalize(mix(n,vec3(0,1,0),side));
+  float r=length(p)/uBig;pits*=mix(1.,.42,side*smoothstep(74.,92.,r+9.*(vn(vec3(p/uBig*.16,2.))-.5)));}
+#endif
+ vec3 c=alb/PI*(e.rgb*pits+uSunC*max(dot(n,uSun),0.)*seen*mix(1.,smoothstep(.08,.42,s.g+.5*uSun.y),.6*close));
+ // Lamps of the car on the ground.
+ {vec2 t=(vW.xz-uFloorR.xy)/uFloorR.zw*.5+.5,e=abs(t-.5)*2.;vec3 s=(textureLod(tShineF,t,0.).rgb*uAll.x+textureLod(tShineG,t,0.).rgb*uAll.y)*smoothstep(1.,.7,max(e.x,e.y));c+=alb/PI*s*uSpill*uPool;}
+ for(int i=0;i<4;i++)if(uHead[i].w>0.){vec3 a=vW-uHead[i].xyz;float l=length(a);c+=alb/PI*vec3(1.,.985,.95)*uHead[i].w*thrown(a/l,uHeadD[i].xyz)*uHead[i].y/(l*l*l);}
+ // What it mirrors: next to nothing when dry and seen from above.
+ vec3 up=normalize(mix(n,vec3(0,1,0),.6));float nv=max(dot(up,V),.02),F=(damp>.5?.021:.035)+.96*pow(1.-nv,5.),a=max(rough*rough,.02);
+ if(seen>0.&&uSunS.w>.5){vec3 H=normalize(uSun+V);float nl=max(dot(n,uSun),0.),nh=max(dot(n,H),0.),w=mix(a,.004,pool);c+=min(uSunC*seen*nl*(.035+.96*pow(1.-max(dot(V,H),0.),5.))*ggx(nh,max(w*w,1e-5))*smith(max(dot(n,V),.03),max(nl,.03),w*w)*mix(.06+.16*s.g,1.,damp)*mix(1.,.25,beside(p/uBig)),vec3(40.));}
+ float dull=mix(rough,.03,pool);vec3 R=reflect(-V,normalize(mix(up,vec3(0,1,0),pool)));R.y=max(R.y,.012);
+ vec3 sky=around(vW+vec3(0,.02*uBig,0),normalize(R),max(dull,.24));if(pool>.01)sky=mix(sky,behind(normalize(R),vec3(vW.x,uGround+.02*uBig,vW.z),uGround,uBig)*uAll.x,pool);
+#if ENV<4
+ float much=mix(.20,1.,max(pool,damp*.72))*mix(1.,.15,side);
+#else
+ float much=mix(.20,1.,max(pool,damp));
+#endif
+ if(uMirrorOn>.5){
+  // The car upside down: sharp in a pool, smeared over damp stones, the more
+  // the higher a place is.
+  vec2 t=min(gl_FragCoord.xy*uView,uUvM);t+=(n.xz-vec2(0))*vec2(.010,.022)*(1.-pool)*close*damp;float hi=textureLod(tMirror,t,4.).a;hi=max(hi-.25,0.)/.75;float lod=clamp(uGloss.x+mix(1.3+hi*4.,hi*.5,pool),0.,5.);vec4 r=vec4(0);float w=fract(ign(gl_FragCoord.xy)+uSeed*.61803399)*2.*PI;
+  for(int i=0;i<8;i++)r+=textureLod(tMirror,clamp(t+vogel(i,8.,w)*uView*exp2(lod)*1.3,vec2(0),uUvM),lod);
+  r/=8.;c+=(r.rgb+sky*mix(mix(.35,1.,lit),1.-clamp(r.a*4.,0.,1.),pool))*F*much*uGloss.y;
+ }else c+=sky*F*much*mix(.3,1.,lit);
+#if ENV<4
+ // Where the trees begin the ground ends.
+ float k=smoothstep(72.,100.,far/uShore);c=mix(c,behind(-V,uEye,uGround,uBig)*uAll.x,k);
+#else
+ float k=1.-exp(-pow(far/uFlat,1.6));c=mix(c,behind(normalize(vec3(-V.x,.002,-V.z)),uEye,uGround,uBig)*uAll.x,k);
+#endif
+ o=vec4(max(c,0.),0.);}
+#else
+void main(){
+ vec3 V=normalize(uEye-vW);float far=length(vW.xz)/uBig;vec4 e=floorAt(vW.xz,0.);
  float seen=sunSeen(vW,vec3(0,1,0));
  vec3 alb=uFloorA;
-#if ENV>=2
- float g=ground(vW.xz,1.7*grain).g,g2=ground(vW.xz,.23*grain).g,g3=ground(vW.xz,.041*grain).r,close=smoothstep(26.,4.,length(uEye-vW)*grain);
- alb*=mix(1.,.62+.55*g,close*.8)*(.78+.40*g2)*(.86+.28*g3);
-#else
  float g=texture(tDetail,vW.xz/uBig*.9).g,g2=texture(tDetail,vW.xz/uBig*.11).r;alb*=.96+.05*g2+.03*(g-.5);
-#endif
  vec3 c=alb/PI*(e.rgb+uSunC*max(uSun.y,0.)*seen);
  // Lamps of the car on the ground.
  {vec2 t=(vW.xz-uFloorR.xy)/uFloorR.zw*.5+.5,e=abs(t-.5)*2.;vec3 s=(textureLod(tShineF,t,0.).rgb*uAll.x+textureLod(tShineG,t,0.).rgb*uAll.y)*smoothstep(1.,.7,max(e.x,e.y));c+=alb/PI*s*uSpill*uPool;}
  for(int i=0;i<4;i++)if(uHead[i].w>0.){vec3 a=vW-uHead[i].xyz;float l=length(a);c+=alb/PI*vec3(1.,.985,.95)*uHead[i].w*thrown(a/l,uHeadD[i].xyz)*uHead[i].y/(l*l*l);}
-#if ENV<2
  // Near lamps: the light fades to the sides of the room.
  c*=mix(uGloss.w,1.,exp(-far*far*uGloss.z));
-#endif
  float nv=max(V.y,1e-3),F=.04+.96*pow(1.-nv,5.);
- float wet=uGloss.y;
-#if ENV==4
- float pud=smoothstep(.42,.62,ground(vW.xz+3.6,.055*grain).r);wet=mix(.35,1.,pud);
-#endif
  vec2 t=gl_FragCoord.xy*uView;
- vec3 wob=vec3(0,1,0);
  if(uMirrorOn>.5){
   // Sharp where things touch the floor, softer the higher they are.
-  float up=textureLod(tMirror,min(t,uUvM),4.).a;float lod=clamp(uGloss.x+up*3.2,0.,5.);vec4 m=vec4(0);float a=fract(ign(gl_FragCoord.xy)+uSeed*.61803399)*2.*PI;
+  float up=max(textureLod(tMirror,min(t,uUvM),4.).a-.25,0.)/.75;float lod=clamp(uGloss.x+up*3.2,0.,5.);vec4 m=vec4(0);float a=fract(ign(gl_FragCoord.xy)+uSeed*.61803399)*2.*PI;
   for(int i=0;i<8;i++)m+=textureLod(tMirror,min(t+vogel(i,8.,a)*uView*exp2(lod)*1.3,uUvM),lod);
-  m/=8.;c+=m.rgb*F*wet;}
-#if ENV==4
- {vec3 R=reflect(-V,normalize(vec3((g-.5)*.05,1.,(g2-.5)*.05)));vec3 r=around(vW+vec3(0,.02*uBig,0),vec3(R.x,max(R.y,.01),R.z),.10);c+=r*F*wet*.85*mix(.25,1.,e.g/max(uFloorE0.g,1e-4));}
-#elif ENV>=2
- {vec3 R=reflect(-V,vec3(0,1,0));c+=around(vW+vec3(0,.02*uBig,0),vec3(R.x,max(R.y,.02),R.z),.55)*F*.22*mix(.3,1.,e.g/max(uFloorE0.g,1e-4));}
-#else
- {vec3 R=reflect(-V,vec3(0,1,0));c+=behind(vec3(R.x,abs(R.y),R.z))*F*.35*uAll.x;}
-#endif
- vec3 d=-V;
-#if ENV<2
- float k=smoothstep(uFlat*.45,uFlat,far);c=mix(c,behind(d)*uAll.x,k);
-#else
- float k=1.-exp(-pow(far/uFlat,1.6));c=mix(c,behind(normalize(vec3(d.x,.002,d.z)))*uAll.x,k);
-#endif
+  m/=8.;c+=m.rgb*F*uGloss.y;}
+ {vec3 R=reflect(-V,vec3(0,1,0));c+=behind(vec3(R.x,abs(R.y),R.z),uEye,uGround,uBig)*F*.35*uAll.x;}
+ float k=smoothstep(uFlat*.45,uFlat,far);c=mix(c,behind(-V,uEye,uGround,uBig)*uAll.x,k);
  o=vec4(max(c,0.),0.);}
 #endif`;
   // Deep water under its surface, before anything stands in it.
@@ -749,7 +940,7 @@ void main(){vec2 s=vec2(0);float w=0.,all=0.;
   // The car upside down, for the floor to show. Alpha keeps how high it is.
   // For water it keeps where there is something at all. What is under water
   // stays out, but closes the hole that the hull has at the water line.
-  S.mirrorF = S.carF.replace('o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}', 'o=vec4(max(col,0.),uWater>.5?1.:clamp((vW.y-uGround)/uBig,0.,1.));}').replace(' float sunk=-1.;\n#ifdef WATER', ' float sunk=-1.;\n#ifdef WATER\n if(vW.y<uGround){float y=2.*uGround-vW.y;vec3 s=mix(uEye,vec3(vW.x,y,vW.z),(uEye.y-uGround)/max(uEye.y-y,1e-4));if(uEye.y<=y||outside(s.xz))discard;}');
+  S.mirrorF = S.carF.replace('o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}', 'o=vec4(max(col,0.),uWater>.5?1.:.25+.75*clamp((vW.y-uGround)/uBig,0.,1.));}').replace(' float sunk=-1.;\n#ifdef WATER', ' float sunk=-1.;\n#ifdef WATER\n if(vW.y<uGround){float y=2.*uGround-vW.y;vec3 s=mix(uEye,vec3(vW.x,y,vW.z),(uEye.y-uGround)/max(uEye.y-y,1e-4));if(uEye.y<=y||outside(s.xz))discard;}');
 
   // ---- light worked out once for each vehicle, by rays (tree.js). Every
   // pixel of these pictures is one point of the vehicle.
@@ -902,6 +1093,8 @@ void main(){vec2 t=vT*uUv;vec4 t0=texture(tA,t);vec3 m=t0.rgb;
   c=1.-(1.-clamp(c,0.,1.))*exp(-x);}
  c=shown(c);
  vec3 r=rnd(ivec3(ivec2(gl_FragCoord.xy),1))+rnd(ivec3(ivec2(gl_FragCoord.xy),2))-1.;
+ // A little grain, as film and sensors have: least where it is bright or black.
+ if(uFlat<.5){float l=dot(c,vec3(.3,.6,.1)),g=rnd(ivec3(ivec2(gl_FragCoord.xy),5)).x+rnd(ivec3(ivec2(gl_FragCoord.xy),6)).y-1.;c+=g*.0115*sqrt(max(l,0.))*(1.05-l);}
  o=vec4(c+r/255.,1.);}`;
   S.copyF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform vec2 uUv;void main(){o=texture(tA,vT*uUv);}`;
 })();

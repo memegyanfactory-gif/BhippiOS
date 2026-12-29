@@ -5,8 +5,9 @@
 
 The words after the picture's name are the page's own: id, with (a second
 vehicle beside it), view (front34, side, front, rear, rear34, top, low34,
-high34, wheel, paint, cabin, or yaw,pitch,distance,x,y,z,lens), mode, env,
-mud, dust, scratches, dents, water, wet, steer, spin, color. sea=0 stands a boat
+high34, wheel, paint, cabin, or yaw,pitch,distance,x,y,z,lens), mode, env
+(studio, light, sunset, sunny, cloudy, night), ev (brighter or darker, in
+stops), mud, dust, scratches, dents, water, wet, steer, spin, color. sea=0 stands a boat
 on the floor, lift=2 raises an aircraft by two metres, pose=turret:40,gun:12
 moves parts by their node or their name (degrees, metres, turns; both sides at
 once without _l or _r), engine=0..1 is the engine. The lamps:
@@ -96,11 +97,17 @@ def shots(jobs, w=1600, h=900, angle='d3d11' if os.name == 'nt' else 'default', 
     try:
         port_file = Path(home) / 'DevToolsActivePort'
         end = time.time() + 30
-        while not (port_file.exists() and port_file.read_text().strip()):
-            if time.time() > end:
-                raise SystemExit('The browser did not start.')
-            time.sleep(0.05)
-        port = port_file.read_text().split()[0]
+        port = None
+        while not port:
+            # The browser may still be writing the file.
+            try:
+                port = (port_file.read_text().split() or [None])[0]
+            except OSError:
+                port = None
+            if not port:
+                if time.time() > end:
+                    raise SystemExit('The browser did not start.')
+                time.sleep(0.05)
         page = None
         while not page:
             page = next((t for t in json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json')) if t['type'] == 'page'), None)
