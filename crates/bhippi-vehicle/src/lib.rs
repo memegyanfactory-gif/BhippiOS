@@ -1612,7 +1612,7 @@ fn smokes(spec: &Spec, pieces: &[Piece]) -> Vec<(V, V, f64)> {
 }
 
 /// Unwraps, bakes, and puts the file's lists together.
-fn finish(spec: &Spec, mut pieces: Vec<Piece>, most: u32) -> Result<Vehicle, String> {
+fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, String> {
     // Nothing without a size.
     for p in &mut pieces {
         let g = &mut p.geo;
@@ -1631,9 +1631,9 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, most: u32) -> Result<Vehicle, Str
         let (lo, hi) = all.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
         hi - lo
     };
-    let most = 0.42 * (size(0).max(size(2)) / 5.0).max(0.5).sqrt();
+    let patch = 0.42 * (size(0).max(size(2)) / 5.0).max(0.5).sqrt();
     for p in pieces.iter_mut().filter(|p| !p.inside) {
-        p.geo.fine(most, |m| m.outside());
+        p.geo.fine(patch, |m| m.outside());
     }
     // Which islands lie outside.
     let outside: Vec<Vec<bool>> = pieces
@@ -1684,12 +1684,12 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, most: u32) -> Result<Vehicle, Str
         m if m > 5.0 => 2048,
         _ => 1024,
     }
-    .min(most as usize);
+    .min(limit as usize);
     let mut guide = bake::Picture::new(size);
     let livery = bake::Livery::new(&spec.livery)?;
     let painted = spec.livery.iter().any(|l| l.m.is_empty());
     let long = (hi.x - lo.x).max(hi.z - lo.z);
-    let fine = if metres > 2.5 { 4096 } else { 2048 }.min(most as usize);
+    let fine = if metres > 2.5 { 4096 } else { 2048 }.min(limit as usize);
     let ways = wear::Ways::new(spec, long, metres / fine as f64, &smokes(spec, &pieces))?;
     let mut color = bake::Picture::new(if painted || !ways.none { fine } else { 1 });
     let mut skin: Vec<([[f64; 2]; 3], [V; 3], [V; 3], Mat)> = Vec::new();
