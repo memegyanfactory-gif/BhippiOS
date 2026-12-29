@@ -519,7 +519,7 @@ impl Net<'_> {
                 w.hole.push(0);
             }
         }
-        ease(&mut w, self.on);
+        ease(&mut w, self.on, self.rim.map(|r| r.0));
         let mut dead = vec![false; nu * nv];
         let (mut loose, mut stiff) = (Vec::new(), Vec::new());
         // Where each opening lies, in grid lines: they keep out of each
@@ -1391,8 +1391,9 @@ impl Net<'_> {
 }
 
 /// Where a panel's corner is nearly straight, the net's lines would crowd
-/// together in it: they are spread there.
-fn ease(w: &mut Work, on: &Master) {
+/// together in it: they are spread there. A rim keeps its width: its inner
+/// edge runs along the outline.
+fn ease(w: &mut Work, on: &Master, rim: Option<f64>) {
     const N: usize = 9;
     let (nu, nv) = (w.nu, w.nv);
     if nu < 6 || nv < 6 {
@@ -1411,10 +1412,27 @@ fn ease(w: &mut Work, on: &Master) {
             continue;
         }
         let much = smooth(0.6, 0.9, wide);
+        if let Some(width) = rim {
+            // From the edge's point inwards; `a` and `b` are its neighbours,
+            // `far` lies further in and `over` on the other side.
+            let mut set = |[at, a, b, to, far, over]: [usize; 6]| {
+                let (p, n) = on.snap(w.grid[at]);
+                let d = n.cross(w.grid[b] - w.grid[a]).unit();
+                let d = if d.dot(w.grid[far] - w.grid[at]) < 0.0 { d * -1.0 } else { d };
+                let most = (w.grid[over] - w.grid[at]).len() * 0.34;
+                w.grid[to] = on.snap(p + d * width.min(most)).0;
+            };
+            set([id(0, 0), id(1, 0), id(0, 1), id(1, 1), id(3, 3), id(nu, nv)]);
+            for k in 2..=size {
+                set([id(k, 0), id(k - 1, 0), id(k + 1, 0), id(k, 1), id(k, 3), id(k, nv)]);
+                set([id(0, k), id(0, k - 1), id(0, k + 1), id(1, k), id(3, k), id(nu, k)]);
+            }
+        }
+        let first = 1 + usize::from(rim.is_some());
         for round in 0..3 {
             for _ in 0..30 {
-                for j in 1..=size {
-                    for i in 1..=size {
+                for j in first..=size {
+                    for i in first..=size {
                         let far = (i.max(j) as f64 - 1.0) / size as f64;
                         let f = 0.7 * much * (1.0 - smooth(0.35, 1.0, far));
                         let mid = (w.grid[id(i - 1, j)]
@@ -1428,8 +1446,8 @@ fn ease(w: &mut Work, on: &Master) {
                 }
             }
             if round < 3 {
-                for j in 1..=size {
-                    for i in 1..=size {
+                for j in first..=size {
+                    for i in first..=size {
                         let k = id(i, j);
                         w.grid[k] = on.snap(w.grid[k]).0;
                     }
