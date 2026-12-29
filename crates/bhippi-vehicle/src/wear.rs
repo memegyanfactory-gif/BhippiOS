@@ -166,7 +166,11 @@ impl Ways {
         let u = usual(&spec.category);
         let own = [&w.film, &w.grime, &w.streaks, &w.rust, &w.chips, &w.fade, &w.scuffs, &w.soot];
         let [film, grime, streaks, rust, chips, fade, scuffs, soot] =
-            [0, 1, 2, 3, 4, 5, 6, 7].map(|i| (own[i].unwrap_or(u[i]) * k).clamp(0.0, 1.0));
+            [0, 1, 2, 3, 4, 5, 6, 7].map(|i| {
+                // Dust can lie thicker than on any road: up to 2.
+                let most = if i == 0 { 2.0 } else { 1.0 };
+                (own[i].unwrap_or(u[i]) * k).clamp(0.0, most)
+            });
         let air = matches!(spec.category.as_str(), "planes" | "jets" | "helicopters" | "space");
         let (primer, bare) = match spec.category.as_str() {
             "planes" | "jets" | "helicopters" | "space" | "flying" => {

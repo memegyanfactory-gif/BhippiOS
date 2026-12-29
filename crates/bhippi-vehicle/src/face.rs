@@ -618,14 +618,14 @@ impl Path {
                 let (a, b) = (sides[k][i - 1], sides[k][i]);
                 [mix(a[0], b[0], t), mix(a[1], b[1], t)]
             };
-            let off = |k: usize| (put(at(k, 0.0)).lerp(put(at(k, 1.0)), 0.5) - put(at(k, 0.5))).len();
+            let off =
+                |k: usize| (put(at(k, 0.0)).lerp(put(at(k, 1.0)), 0.5) - put(at(k, 0.5))).len();
             let steps = (off(0).max(off(1)) / 0.0002).sqrt().ceil().clamp(1.0, 12.0) as usize;
             for s in 1..=steps {
                 let t = s as f64 / steps as f64;
                 rows.push([at(0, t), at(1, t)]);
             }
         }
-        let n = rows.len();
         let ids: Vec<[u32; 2]> =
             rows.iter().map(|r| [0, 1].map(|k: usize| g.vert(put(r[k]), r[k], 0))).collect();
         for w in ids.windows(2) {

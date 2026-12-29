@@ -32,8 +32,10 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 | `blade` `wing` | aerofoils: race wings, vanes, rotor and propeller blades |
 | `strip` | a bar along a curve |
 | `lamp` | a lamp with depth: `items` are projector, bulb, ring, led, cells, block, fins, each with `f` (its function) |
+| `spot` | a round lamp: `at`, `dir`, `r`, `f` (`spot`, `beam`, `high`, `fog` …), `style` `rally` (deep mirror, bulb behind a cap), `classic` (domed, cut glass), `led` (projector in a ring of light), `cells`; `deep` gives it a case |
 | `grille` | hex, slats, louvres (`turn`), bars, mesh, cells, none, frame |
-| `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say |
+| `decal` | a disc or a ring of foil on a master: `at`, `r [inner, outer]`: a start number's field with a clean edge |
+| `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say. `text` with `flat: true` is printed foil. `sheet` with `round` has round corners |
 
 `both: true` puts it on the other side too.
 
@@ -64,6 +66,8 @@ light: `"lamp_engine": "#40ff90"`.
 
 **Livery** is painted from sides: `area`, line `p` with `w`, `text`, `disc`, `check`, `stripe [width, slant]`, `star` (points;
 `disc` is its radius), `camo [patch size, share, any number]`, `pixel` for square camouflage; `v` left out: from everywhere.
+`panels` keeps a layer to some panels; `m` gives whole quads another material instead of painting them: an edge as sharp as
+the mesh, for stripes along a guide. A crease in a panel needs a `guide` on the same curve.
 
 ## Parts that move: `nodes`
 
@@ -108,7 +112,7 @@ comes from the category: little on `sports` and `cars` (their silver and black p
 | Key | What it does |
 | --- | --- |
 | `level` | All of it together: 0 fresh from the factory, 1 used and looked after, 1.5 neglected |
-| `film`, `grime`, `streaks`, `rust`, `chips`, `fade`, `scuffs`, `soot` | One kind by itself, 0 to 1. Left out: what is usual for the category |
+| `film`, `grime`, `streaks`, `rust`, `chips`, `fade`, `scuffs`, `soot` | One kind by itself, 0 to 1. Left out: what is usual for the category. `film` (dust) up to 2: a rally car after its stage |
 | `dirt`, `primer` | Colour of the dust of its road, and of what shows under chipped paint |
 | `seed` | Another number, another pattern: give every relative its own |
 | `smoke` | `[[x,y,z, dx,dy,dz, r, length]]` soot blown along the skin. Exhausts and glowing engines get theirs by themselves |

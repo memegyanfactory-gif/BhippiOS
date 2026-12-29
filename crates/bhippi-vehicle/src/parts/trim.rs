@@ -344,7 +344,13 @@ pub(crate) fn sheet(p: &[[f64; 3]], thick: f64, bulge: f64, m: Mat) -> Result<Ge
 }
 
 /// A sheet whose corners are round and whose edges catch the light.
-pub(crate) fn card(p: &[[f64; 3]], thick: f64, bulge: f64, round: f64, m: Mat) -> Result<Geo, String> {
+pub(crate) fn card(
+    p: &[[f64; 3]],
+    thick: f64,
+    bulge: f64,
+    round: f64,
+    m: Mat,
+) -> Result<Geo, String> {
     let [a, b, c, d] = p else { return Err("a sheet has four corners".into()) };
     let c = [a, b, c, d].map(|a| V::of(*a));
     let n = (c[2] - c[0]).cross(c[3] - c[1]).unit();
