@@ -138,7 +138,7 @@
         name, surface, base: p.baseColorFactor || [1, 1, 1, 1], metal: p.metallicFactor === undefined ? 1 : p.metallicFactor, rough: p.roughnessFactor === undefined ? 1 : p.roughnessFactor,
         ior: e.KHR_materials_ior ? e.KHR_materials_ior.ior || 1.5 : 1.5, coat: c.clearcoatFactor || 0, coatRough: c.clearcoatRoughnessFactor || 0,
         trans, clear: blend || trans > 0, blend, twoSided: !!m.doubleSided,
-        emit: (m.emissiveFactor || [0, 0, 0]).map((v) => v * strength), flakes: x.flakes || 0, flake: (x.flake_size_mm || 0.35) / 1000, wearUv: x.wear_uv === undefined ? 1 : x.wear_uv,
+        emit: (m.emissiveFactor || [0, 0, 0]).map((v) => v * strength), flakes: x.flakes || 0, flake: (x.flake_size_mm || 0.35) / 1000, wearUv: x.wear_uv === undefined ? 1 : x.wear_uv, lamp: x.lamp || null,
         normalScale: m.normalTexture && m.normalTexture.scale !== undefined ? m.normalTexture.scale : 1, occ: m.occlusionTexture && m.occlusionTexture.strength !== undefined ? m.occlusionTexture.strength : 1,
         tBase: tex(p.baseColorTexture), tMR: tex(p.metallicRoughnessTexture), tNor: tex(m.normalTexture), tGuide: tex(m.occlusionTexture), tEmi: tex(m.emissiveTexture),
       };
@@ -147,7 +147,8 @@
       const v = j.bufferViews[im.bufferView];
       return createImageBitmap(new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     }));
-    return { pos, nor, uv, idx, groups, mats, images, lo, hi, count: nv };
+    const told = (j.nodes || []).map((n) => n.extras && n.extras.bhippi && n.extras.bhippi.lights).find((l) => l && l.length) || null;
+    return { pos, nor, uv, idx, groups, mats, images, lo, hi, count: nv, lights: told };
   };
 
   // For the wireframe: which of a triangle's three edges are real. The two

@@ -13,13 +13,19 @@ void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz,p=tex
 void main(){vec2 g=(vT*2.-1.)*uFloorR.zw+uFloorR.xy;vec3 p=vec3(g.x,.001,g.y),q=uD-p;float l=dot(q,q),t=sqrt(l);q/=t;float s=-dot(uN,q);if(s<=0.)discard;
  Hit h;vec3 tint;if(meet(p,q,t-.0014,true,h,tint))discard;o=uC*(q.y*s/l*max(tint.r,max(tint.g,tint.b)));}`;
   // All that a ray wants to know of a point, in one picture: which way it
-  // faces, its colour, the light on it, the light of the lamps on it.
-  S.ptsF = `out vec4 o;uniform sampler2D tDir,tAlb,tTree,tBake,tShine,tRoom;uniform ivec2 uTree;uniform vec3 uSunC;uniform int uPart,uRows;
+  // faces and how far along a light strip it lies, its colour, the light on
+  // it. Two more parts hold the light of the lamps: what burns, what blinks.
+  S.ptsF = `out vec4 o;uniform sampler2D tDir,tAlb,tTree,tBake,tRoom;uniform ivec2 uTree;uniform vec3 uSunC;uniform int uPart,uRows;
 void main(){ivec2 i=ivec2(gl_FragCoord.xy);i.y-=uRows*uPart;
- if(uPart==0)o=vec4(texelFetch(tDir,i,0).xyz,0.);
+ if(uPart==0)o=texelFetch(tDir,i,0);
  else if(uPart==1){vec4 a=texelFetch(tAlb,i,0);int m=uTree.y+int(a.a*255.+.5)*4;o=vec4(a.rgb*texelFetch(tTree,ivec2(m&2047,m>>11),0).rgb,1.);}
- else if(uPart==2){vec4 r=texelFetch(tRoom,i,0);o=vec4(texelFetch(tBake,i,0).rgb+uSunC*r.a,1.);}
- else o=vec4(texelFetch(tShine,i,0).rgb,texelFetch(tRoom,i,0).r);}`;
+ else{vec4 r=texelFetch(tRoom,i,0);o=vec4(texelFetch(tBake,i,0).rgb+uSunC*r.a,1.);}}`;
+  // Every lamp's reach is kept by itself; this adds them up as they shine now.
+  S.mixF = `out vec4 o;uniform sampler2D tL0,tL1,tL2,tL3,tL4,tL5;uniform vec3 uG[24];uniform int uFrom;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy)-ivec2(0,uFrom);vec3 c=vec3(0);vec4 a;
+ a=texelFetch(tL0,i,0);c+=uG[0]*a.x+uG[1]*a.y+uG[2]*a.z+uG[3]*a.w;a=texelFetch(tL1,i,0);c+=uG[4]*a.x+uG[5]*a.y+uG[6]*a.z+uG[7]*a.w;
+ a=texelFetch(tL2,i,0);c+=uG[8]*a.x+uG[9]*a.y+uG[10]*a.z+uG[11]*a.w;a=texelFetch(tL3,i,0);c+=uG[12]*a.x+uG[13]*a.y+uG[14]*a.z+uG[15]*a.w;
+ a=texelFetch(tL4,i,0);c+=uG[16]*a.x+uG[17]*a.y+uG[18]*a.z+uG[19]*a.w;a=texelFetch(tL5,i,0);c+=uG[20]*a.x+uG[21]*a.y+uG[22]*a.z+uG[23]*a.w;o=vec4(c,1.);}`;
 
   // Air with a little dust in it, and the star. Whether a lamp can be seen is
   // asked once, not for every pixel.
@@ -51,7 +57,7 @@ void main(){
    vec3 x=normalize(cross(vec3(0,1,0),f)),y=cross(f,x);vec2 q=vec2(dot(w,x),dot(w,y))/g;
    if(i<4){ // A cone of light; the glass in front of it draws rays into it.
     float ray=dust(q*vec2(.55,1.1)+float(i)*.31)*.62+dust(q*vec2(1.5,2.6)+float(i)*.17+.4)*.38;ray=.25+1.75*smoothstep(.28,.72,ray);
-    k=(exp(-q.x*q.x*14.-(q.y+.05)*(q.y+.05)*60.)+.30*exp(-dot(q,q)*5.))*ray;
+    float up=q.y+.05*(1.-uHigh);k=(exp(-q.x*q.x*14.-up*up*60.)*(1.+.9*uHigh)+.30*exp(-dot(q,q)*5.))*ray;
    }else{float ray=dust(q*.3+float(i)*.23);k=pow(g,2.5)*(.45+1.1*ray);}
    // Dust sends most of the light on, so shafts are brightest against the lamp.
    float m=max(-dot(w,d),0.),ph=.55*(1.+2.*m*m*m);k*=ph*(.30+l*1.15)*smoothstep(reach,reach*.15,l)*smoothstep(uA[i].w*.2,uA[i].w*1.5,l);s+=k;}
@@ -68,69 +74,131 @@ void main(){
   g+=uStarC*k*(e+fine+halo)*smoothstep(1.,.55,r)+vec3(1.,.55,.35)*ring*k*smoothstep(.38,.46,r)+vec3(.35,.55,1.)*ring*k*smoothstep(.46,.38,r);}
  o=vec4(c+g,max(g.r,max(g.g,g.b)));}`;
 
-  const P = BV.Car.prototype;
+  const P = BV.Car.prototype, WORK = ['day', 'beam', 'high', 'fog', 'tail', 'brake', 'reverse'], RATE = 90, LIT = 0.55, SWEEP = 0.2, FADE = 0.06, top3 = (c) => Math.max(c[0], c[1], c[2]);
+
+  // What every lamp can do, as its file says (docs/vehicles/CONTRACT.md,
+  // "Lamps"). Where a file says nothing: amber turns, red is tail and brake,
+  // projectors are for the night, the rest is for the day.
+  P.learn = function () {
+    this.mats.forEach((m, i) => {
+      m.does = null; m.side = 0; if (m.screen) return; if (this.matIn[i] && !m.lamp) { if (m.lit) m.u[11] = 4; return; }
+      const of = (k) => [m.u[8] * k, m.u[9] * k, m.u[10] * k]; let d = null;
+      if (m.lamp) { d = {}; const beam = m.u[11] === 5; for (const k of [...WORK, 'turn']) if (m.lamp[k]) { const q = beam ? Math.max(1, 3.5 / Math.max(1e-3, top3(m.lamp[k]))) : 1; d[k] = m.lamp[k].map((x) => x * q); } m.side = { left: 1, right: -1 }[m.lamp.side] || 0; } else if (!m.lit) return;
+      else if (m.amber) d = { turn: of(Math.max(1, 7 / top3(m.emit))) }; else if (m.red) d = { tail: of(1), brake: of(3.4) }; else if (m.u[11] === 5) d = { beam: of(1), high: of(1.6) }; else d = { day: of(1) };
+      m.does = d; if (!m.u[11] || m.u[11] === 2) m.u[11] = 1; m.u.set([0, 0, 0], 8); m.u[26] = m.lamp ? 1 : 0; m.u.set(d.turn ? [...d.turn, m.side > 0 ? 1 : m.side < 0 ? 2 : 3] : [0, 0, 0, 0], 28);
+    });
+    this.sweep = this.mats.some((m) => m.lamp && m.lamp.turn) ? SWEEP : 0; this.wants = { lights: 0, fog: 0, brake: 0, reverse: 0, turn: '', since: 0, hold: null };
+    this.on = Object.fromEntries(WORK.map((k) => [k, 0])); this.sigNow = [0, -1, 0, -1]; this.stillOld = this.sigOld = true;
+  };
+  // Is a strip taken by the signal on its side now?
+  const sideOf = (q) => (q.side > 0 ? 0 : 2);
+  P.taken = function (q) { return q.seg && this.sigNow[sideOf(q) + 1] >= 0; };
+  const still = (car, m) => { const c = [0, 0, 0]; for (const k of WORK) { const e = m.does[k], v = car.on[k]; if (e && v > 0) for (let i = 0; i < 3; i++) c[i] = Math.max(c[i], e[i] * v); } return c; };
+  P.stillNow = function (q) { return this.taken(q) ? [0, 0, 0] : still(this, this.mats[q.mat]); };
+  P.turnNow = function (q) { if (!this.taken(q)) return [0, 0, 0]; const o = sideOf(q), k = this.sigNow[o] * Math.max(0, Math.min(1, (this.sigNow[o + 1] * 1.05 - q.seg[0]) / (q.seg[1] - q.seg[0]))); return this.mats[q.mat].does.turn.map((x) => x * k); };
+
+  // Has it a lamp for that?
+  P.can = function (k) { return this.mats.some((m) => m.does && m.does[k]); };
+
+  // Lamps come up and go within a blink. True while they still change.
+  P.easeLamps = function (dt) {
+    const w = this.wants, to = { day: w.lights > 0, beam: w.lights > 1, high: w.lights > 2, fog: w.fog, tail: w.lights > 1, brake: w.brake, reverse: w.reverse }; let more = false;
+    for (const k of WORK) { const t = +to[k], v = this.on[k]; if (v === t) continue; const n = v + (t - v) * (1 - Math.exp(-dt * (k === 'brake' || k === 'reverse' ? 34 : 14))); this.on[k] = Math.abs(n - t) < 0.012 ? t : n; this.stillOld = true; if (this.on[k] !== t) more = true; }
+    return more;
+  };
+  P.lampsAt = function () { this.easeLamps(1e3); };
+  // Where the indicators are in their flash. Gives back how many milliseconds
+  // until something changes again.
+  P.signal = function (now) {
+    const w = this.wants, was = this.sigNow, all = 60 / RATE, long = all * LIT; let next = Infinity, q = [0, -1, 0, -1];
+    if (w.turn) {
+      const t = w.hold !== null ? w.hold * all * 0.9999 : (Math.max(0, now - w.since) / 1000) % all, env = t < long ? 1 : Math.max(0, 1 - (t - long) / FADE), front = this.sweep && t < this.sweep ? t / this.sweep : 1, on = [env, front], off = [0, -1];
+      q = [...(w.turn !== 'right' ? on : off), ...(w.turn !== 'left' ? on : off)]; if (w.hold === null) next = t < this.sweep ? 0 : t < long ? (long - t) * 1000 : t < long + FADE ? 0 : (all - t) * 1000;
+    }
+    if (q.some((x, i) => x !== was[i])) { if (q[1] < 0 !== was[1] < 0 || q[3] < 0 !== was[3] < 0) this.stillOld = true; this.sigNow = q; this.sigOld = true; }
+    return next;
+  };
+  // Brings what the shaders know of the lamps up to date.
+  P.burn = function () {
+    if (this.stillOld) {
+      this.stillOld = false; for (const m of this.mats) if (m.does) m.u.set(still(this, m), 8);
+      if (this.tTree) { const g = this.g, gl = g.gl, d = this.tree.data, at = this.tree.mats * 4; this.mats.forEach((m, i) => { if (m.does) { d.set([m.u[8], m.u[9], m.u[10], m.u[11]], at + i * 16 + 4); if (!m.clear) d.set(m.u.subarray(28, 32), at + i * 16 + 8); } }); gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tTree); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, this.tree.mats / 2048, 2048, 1, gl.RGBA, gl.FLOAT, d.subarray(at, at + 8192)); }
+      if (this.reach) this.mixLamps(0);
+    }
+    if (this.sigOld) { this.sigOld = false; if (this.reach) this.mixLamps(1); }
+  };
+  P.mixLamps = function (which) {
+    const g = this.g, gl = g.gl, h = this.rows, F = this.floorS[0].w, col = new Float32Array(72), floor = new Float32Array(72); let any = false;
+    this.lit.forEach((q, i) => { const c = which ? this.turnNow(q) : this.stillNow(q); if (top3(c) > 0) any = true; col.set(c.map((x) => x * q.k), i * 3); const m = 1.48 / (1 + 0.12 * top3(c)); floor.set(c.map((x) => x * q.k * m), i * 3); }); this.any = this.any || [true, true]; if (!any && !this.any[which]) return; this.any[which] = any;
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); g.bind('tPts', null); g.bind(which ? 'tShineG' : 'tShineF', null); const p = g.use(g.program(S.fill, S.mixF), { uG: col, uFrom: h * (3 + which) }), layers = (of) => { for (let k = 0; k < 6; k++) g.bind('tL' + k, of[k] || g.black); };
+    layers(this.reach); g.into(this.fPts, 1024, h, 0, h * (3 + which)); g.fill(); layers(this.reachF); g.put(p, { uFrom: 0, uG: floor }); g.into(this.fFloorS[which], F, F); g.fill();
+  };
 
   // Every lamp as a handful of small places that shine, taken from what glows
-  // in the file, the same way for every maker. Colour groups: 0 white, 1 red,
-  // 2 amber.
+  // in the file, the same way for every maker. Lamps are kept apart by what
+  // they are made of and by side, strips that sweep in two halves.
   P.sources = function (glb) {
-    const r = BV.chance(5), sets = [new Map(), new Map(), new Map()], hue = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], pos = glb.pos, idx = glb.idx, mid = this.mid[2];
-    for (const q of this.list) {
-      const m = this.mats[q.mat]; if (!m.lit || m.screen || q.inside || q.group.wheel) continue; const g = m.amber ? 2 : m.red ? 1 : 0, L = Math.max(...m.emit) * (m.u[11] === 5 ? 0.25 : 1); if (L < 0.05) continue;
+    const r = BV.chance(5), pos = glb.pos, idx = glb.idx, uv = glb.uv, mid = this.mid[2], corners = {}, white = []; let halves = 2, sets;
+    const gather = () => { sets = new Map(); for (const q of this.list) {
+      const m = this.mats[q.mat], d = m.does; if (!d || q.group.wheel) continue; const L = Math.max(...Object.values(d).map(top3)); if (L < 0.05) continue;
       for (let i = q.first; i < q.first + q.count; i += 3) {
         const a = [0, 1, 2].map((k) => [0, 1, 2].map((c) => pos[idx[i + k] * 3 + c])), n = V.cross(V.sub(a[1], a[0]), V.sub(a[2], a[0])), s = V.len(n) / 2; if (s < 1e-9) continue;
-        const c = V.mul(V.add(V.add(a[0], a[1]), a[2]), 1 / 3), key = (c[0] > 0 ? 'l' : 'r') + (c[2] > mid ? 'f' : 'b'), set = sets[g].get(key) || sets[g].set(key, []).get(key);
-        set.push({ a, n: V.mul(n, 0.5 / s), w: s * L, c }); for (let k = 0; k < 3; k++) hue[g][k] += (m.emit[k] / Math.max(...m.emit)) * s * L; hue[g][3] += s * L;
+        const c = V.mul(V.add(V.add(a[0], a[1]), a[2]), 1 / 3), side = m.side || (d.turn || Math.abs(c[0]) > 0.3 ? (c[0] > 0 ? 1 : -1) : 0), along = !d.turn ? -1 : m.lamp ? (uv[idx[i] * 4] + uv[idx[i + 1] * 4] + uv[idx[i + 2] * 4]) / 3 : 0, half = along < 0 ? -1 : m.lamp ? Math.min(halves - 1, Math.floor(along * halves)) : 9;
+        const key = [q.mat, side, half].join(), set = sets.get(key) || sets.set(key, { mat: q.mat, side, seg: half < 0 ? null : half === 9 ? [-1, 0] : [half / halves, (half + 1) / halves], L, tris: [], area: 0 }).get(key);
+        set.tris.push({ a, n: V.mul(n, 0.5 / s), w: s, c }); set.area += s;
       }
-    }
-    this.shineHue = hue.map((h) => (h[3] ? h.slice(0, 3).map((x) => x / h[3]) : [0, 0, 0])); this.shiners = []; const corners = {};
-    sets.forEach((of, g) => { for (const [key, set] of of) {
-      const all = set.reduce((s, t) => s + t.w, 0), N = g === 2 ? 8 : Math.max(8, Math.min(26, Math.round(all * 6000))); let sum = 0, k = 0;
-      for (const t of set) { sum += t.w; while (k < N && sum >= ((k + 0.5) / N) * all) { let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const p = V.add(t.a[0], V.add(V.mul(V.sub(t.a[1], t.a[0]), u), V.mul(V.sub(t.a[2], t.a[0]), v))); this.shiners.push({ p: V.add(p, V.mul(t.n, 0.001)), n: t.n, w: all / N, g }); k++; } }
-      if (g < 2) (corners[key] = corners[key] || []).push(...set);
-    } });
+    } };
+    gather(); if (sets.size > 24) { halves = 1; gather(); }
+    let all = [...sets.values()].sort((a, b) => b.area * b.L - a.area * a.L); all = all.slice(0, 24); const power = (q) => Math.sqrt(q.area * q.L), sum = all.reduce((s, q) => s + power(q), 0) || 1; this.shiners = []; this.glows = [];
+    this.lit = all.map((q, g) => {
+      const m = this.mats[q.mat], d = m.does, red = d.tail || (d.brake && !d.turn), k = (m.u[11] === 5 ? 0.25 : 1) * (red ? 0.6 : 1), N = Math.max(4, Math.min(26, Math.round((150 * power(q)) / sum))); let run = 0, i = 0;
+      for (const t of q.tris) { run += t.w; while (i < N && run >= ((i + 0.5) / N) * q.area) { let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const p = V.add(t.a[0], V.add(V.mul(V.sub(t.a[1], t.a[0]), u), V.mul(V.sub(t.a[2], t.a[0]), v))); this.shiners.push({ p: V.add(p, V.mul(t.n, 0.001)), n: t.n, w: q.area / N, g }); i++; } }
+      const c = [0, 1, 2].map((e) => q.tris.reduce((s, t) => s + t.c[e] * t.w, 0) / q.area), front = c[2] > mid; if (d.day || d.beam || d.high) white.push(...q.tris);
+      if (!d.beam && !d.high && !(d.day && !d.turn)) this.glows.push({ p: c, w: q.area, g, dir: [0, 0.02, front ? 1 : -1] });
+      if (Math.abs(c[0]) > 0.25) { const key = (c[0] > 0 ? 'l' : 'r') + (front ? 'f' : 'b'); (corners[key] = corners[key] || []).push(...q.tris); }
+      return { mat: q.mat, side: q.side, seg: q.seg, k };
+    });
     // Round each corner's lamps: only there rays are worth their cost.
     this.near = ['lf', 'rf', 'lb', 'rb'].map((k) => { const s = corners[k]; if (!s || !s.length) return [0, -9, 0, 0]; const by = (c) => [...s].sort((a, b) => a.c[c] - b.c[c])[s.length >> 1].c[c], m = [by(0), by(1), by(2)]; let far = 0; for (const t of s) { const d = V.len(V.sub(t.c, m)); if (d < 0.62) far = Math.max(far, d); } return [...m, Math.min(0.62, far + 0.07)]; });
-    this.beams = this.findBeams(sets[0]);
-    // Behind: a few middles of the red light, for the glow in the air.
-    this.glows = []; for (const key of ['lb', 'rb']) { const s = sets[1].get(key); if (!s) continue; const low = s.filter((t) => V.len(V.sub(t.c, this.near[key === 'lb' ? 2 : 3])) < 0.62).sort((a, b) => a.c[0] - b.c[0]); for (let k = 0; k < 2; k++) { const part = low.slice(Math.floor((k * low.length) / 2), Math.floor(((k + 1) * low.length) / 2)), w = part.reduce((q, t) => q + t.w, 0); if (w) this.glows.push({ p: [0, 1, 2].map((c) => part.reduce((q, t) => q + t.c[c] * t.w, 0) / w), w }); } }
+    this.beams = this.findBeams(white);
   };
   // The projectors: as the card says, else what is called one in the file.
   P.findBeams = function (white) {
-    const f = (this.entry.facts || {}).lights || [], out = [], ahead = (x) => V.unit([x > 0 ? 0.05 : -0.05, -0.012, 1]); let list = f.filter((l) => l.kind === 'beam' && l.group === 'front').map((l) => ({ p: l.p[0], r: l.r / 0.9, look: l.dir, dome: true }));
+    const f = this.glb.lights || (this.entry.facts || {}).lights || [], ahead_ = (l) => l.group === 'front' || l.group === 'beam' || l.group === 'high', out = [], ahead = (x) => V.unit([x > 0 ? 0.05 : -0.05, -0.012, 1]); let list = f.filter((l) => l.kind === 'beam' && ahead_(l)).map((l) => ({ p: l.p[0], r: l.r / 0.9, look: l.dir, dome: true }));
     const lump = (tris, wide) => { const c = []; for (const t of tris) { let k = c.find((q) => V.len(V.sub(V.mul(q.s, 1 / q.w), t.c)) < wide); if (!k) c.push((k = { s: [0, 0, 0], w: 0, n: [0, 0, 0], t: [] })); k.s = V.add(k.s, V.mul(t.c, t.w)); k.n = V.add(k.n, V.mul(t.n, t.w)); k.w += t.w; k.t.push(t.c); } return c.map((k) => { const p = V.mul(k.s, 1 / k.w); return { p, look: V.unit(k.n), r: Math.max(...k.t.map((q) => V.len(V.sub(q, p)))) * 1.1 }; }); };
     if (!list.length) { const tris = []; for (const q of this.list) { const m = this.mats[q.mat]; if (m.u[11] !== 5 || q.inside) continue; const g = this.glb; for (let i = q.first; i < q.first + q.count; i += 3) { const a = [0, 1, 2].map((k) => [0, 1, 2].map((c) => g.pos[g.idx[i + k] * 3 + c])), n = V.cross(V.sub(a[1], a[0]), V.sub(a[2], a[0])); if (V.len(n) > 1e-9) tris.push({ c: V.mul(V.add(V.add(a[0], a[1]), a[2]), 1 / 3), n: V.unit(n), w: V.len(n) }); } } list = lump(tris.filter((t) => t.c[2] > this.mid[2]), 0.06); }
-    if (!list.length) list = f.filter((l) => l.kind === 'spot' && l.group === 'front').map((l) => ({ p: l.p[0], r: l.r * 1.6, look: l.dir }));
+    if (!list.length) list = f.filter((l) => l.kind === 'spot' && ahead_(l)).map((l) => ({ p: l.p[0], r: l.r * 1.6, look: l.dir }));
     for (const side of [1, -1]) { const some = list.filter((l) => l.p[0] * side > 0).sort((a, b) => Math.abs(a.p[0]) - Math.abs(b.p[0])); while (some.length > 2) { let k = 0, best = 9; for (let i = 0; i + 1 < some.length; i++) { const d = V.len(V.sub(some[i].p, some[i + 1].p)); if (d < best) { best = d; k = i; } } const [a, b] = some.splice(k, 2); some.splice(k, 0, { p: V.mix(a.p, b.p, 0.5), r: Math.max(a.r, b.r), look: a.look }); } for (const l of some) out.push({ ...l, dir: ahead(l.p[0]) }); }
     return out.slice(0, 4);
   };
 
-  // Once for each vehicle: its lamps do not care where it stands.
+  // Once for each vehicle: its lamps do not care where it stands. How far each
+  // one reaches, over the vehicle and over the floor.
   P.shineOn = function (rect) {
-    const g = this.g, gl = g.gl, h = this.rows, F = 256; if (this.shine) { gl.deleteTexture(this.shine); gl.deleteTexture(this.shineFloor); }
-    this.shine = g.texture({ w: 1024, h, format: 'RGBA16F', nearest: true }); this.shineFloor = g.texture({ w: F, h: F, format: 'RGBA16F' });
-    const a = g.target([this.shine]), b = g.target([this.shineFloor]); gl.clearColor(0, 0, 0, 0); for (const f of [a, b]) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); }
-    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tTree', this.tTree); g.bind('tPos', this.tPos); g.bind('tDir', this.tDir);
-    const one = (s) => ({ uTree: this.treeAt, uD: s.p, uN: s.n, uC: [0, 1, 2, 3].map((k) => (k === s.g ? s.w : 0)) });
-    g.into(a, 1024, h); let p = g.use(g.program(S.fill, S.shineF)); for (const s of this.shiners) { g.put(p, one(s)); g.fill(); }
-    g.into(b, F, F); p = g.use(g.program(S.fill, S.shineFloorF), { uFloorR: rect }); for (const s of this.shiners) { g.put(p, one(s)); g.fill(); }
-    gl.disable(gl.BLEND); gl.deleteFramebuffer(a); gl.deleteFramebuffer(b);
+    const g = this.g, gl = g.gl, h = this.rows, F = 256, n = Math.ceil(this.lit.length / 4), T = (w, h, nearest) => g.texture({ w, h, format: 'RGBA16F', nearest }), one = (s) => ({ uTree: this.treeAt, uD: s.p, uN: s.n, uC: [0, 1, 2, 3].map((k) => (k === (s.g & 3) ? s.w : 0)) });
+    this.reach = []; this.reachF = []; this.floorS = [T(F, F), T(F, F)]; this.fFloorS = this.floorS.map((t) => g.target([t])); gl.clearColor(0, 0, 0, 0); for (const f of this.fFloorS) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); }
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tTree', this.tTree); g.bind('tPos', this.tPos); g.bind('tDir', this.tDir);
+    for (let k = 0; k < n; k++) for (const floor of [false, true]) {
+      const t = floor ? T(F, F) : T(1024, h, true), f = g.target([t]), p = g.use(g.program(S.fill, floor ? S.shineFloorF : S.shineF), floor ? { uFloorR: rect } : null); (floor ? this.reachF : this.reach).push(t);
+      if (floor) g.into(f, F, F); else g.into(f, 1024, h); gl.disable(gl.BLEND); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); for (const s of this.shiners) if (s.g >> 2 === k) { g.put(p, one(s)); g.fill(); } gl.deleteFramebuffer(f);
+    }
+    gl.disable(gl.BLEND); this.stillOld = this.sigOld = true; this.any = null;
   };
   // What rays look up, new whenever the light or the paint has changed.
   P.points = function (place) {
-    const g = this.g, gl = g.gl, h = this.rows; if (!this.tPts) this.tPts = g.texture({ w: 1024, h: h * 4, format: 'RGBA16F', nearest: true }); const f = g.target([this.tPts]);
-    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); g.bind('tPts', null); g.bind('tDir', this.tDir); g.bind('tAlb', this.tAlb); g.bind('tTree', this.tTree); g.bind('tBake', this.bake); g.bind('tShine', this.shine); g.bind('tRoom', this.room);
-    const p = g.use(g.program(S.fill, S.ptsF), { uTree: this.treeAt, uSunC: place.sunC, uRows: h }); for (let k = 0; k < 4; k++) { g.into(f, 1024, h, 0, h * k); g.put(p, { uPart: k }); g.fill(); }
-    gl.deleteFramebuffer(f); this.ptsOld = false;
+    const g = this.g, gl = g.gl, h = this.rows; if (!this.tPts) { this.tPts = g.texture({ w: 1024, h: h * 5, format: 'RGBA16F', nearest: true }); this.fPts = g.target([this.tPts]); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); g.bind('tPts', null); g.bind('tDir', this.tDir); g.bind('tAlb', this.tAlb); g.bind('tTree', this.tTree); g.bind('tBake', this.bake); g.bind('tRoom', this.room);
+    const p = g.use(g.program(S.fill, S.ptsF), { uTree: this.treeAt, uSunC: place.sunC, uRows: h }); for (let k = 0; k < 3; k++) { g.into(this.fPts, 1024, h, 0, h * k); g.put(p, { uPart: k }); g.fill(); }
   };
+  P.freeLamps = function () { const gl = this.g.gl; for (const t of [...(this.reach || []), ...(this.reachF || []), ...(this.floorS || []), this.tPts]) if (t) gl.deleteTexture(t); for (const f of [...(this.fFloorS || []), this.fPts]) if (f) gl.deleteFramebuffer(f); };
 
   // What the shaders are told of the lamps, for a place.
   const flat = (a, n) => { const o = new Float32Array(n * 4); a.slice(0, n).forEach((v, i) => o.set(v, i * 4)); return o; };
   P.lampValues = function (place) {
-    const p = place.p, k = p.spill || 2.2, on = [this.lamps, this.lamps, this.blink]; if (this.beamA) return { uShine: this.shineHue.flatMap((c, i) => c.map((x) => x * k * on[i] * [1, 0.6, 1][i])), uNear: this.nearA, uBeam: this.beamA, uBeamD: this.beamD, uRowsP: this.rows, uTree: this.treeAt };
-    this.nearA = flat(this.near, 4); this.beamA = flat(this.beams.map((b) => [...b.p, b.dome ? b.r : -b.r]), 4); this.beamD = flat(this.beams.map((b) => [...b.look, 0]), 4); return this.lampValues(place);
+    if (!this.beamA) { this.nearA = flat(this.near, 4); this.beamA = flat(this.beams.map((b) => [...b.p, b.dome ? b.r : -b.r]), 4); this.beamD = flat(this.beams.map((b) => [...b.look, 0]), 4); }
+    return { uSpill: place.p.spill || 2.2, uNear: this.nearA, uBeam: this.beamA, uBeamD: this.beamD, uRowsP: this.rows, uTree: this.treeAt, uSig: this.sigNow, uHigh: this.on.high };
   };
-  P.thrown = function (place) { const k = (place.p.beam || [1, 1, 1])[0] * 520 * this.lamps, n = Math.max(1, this.beams.length); return { uPool: place.p.pool || 20, uHead: flat(this.beams.map((b) => [...b.p, (k * 2) / n]), 4), uHeadD: flat(this.beams.map((b) => [...b.dir, 0]), 4) }; };
+  P.thrown = function (place) { const k = (place.p.beam || [1, 1, 1])[0] * 520 * (this.on.beam + 0.8 * this.on.high), n = Math.max(1, this.beams.length); return { uPool: place.p.pool || 20, uHead: flat(this.beams.map((b) => [...b.p, (k * 2) / n]), 4), uHeadD: flat(this.beams.map((b) => [...b.dir, 0]), 4) }; };
 
   // The pieces of the lamps once more, with rays (`S.sparkF`): only what is seen.
   BV.View.prototype.sparks = function (car, values, glass) {
@@ -140,13 +208,16 @@ void main(){
     gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); if (!glass) gl.depthMask(true);
   };
 
-  // Shafts and stars, over the picture with its depth.
-  BV.View.prototype.air = function (car, place, vp, eye, w, h) {
-    const g = this.g, gl = g.gl, k = place.p.beam || [1, 1, 1], n = Math.max(1, car.beams.length), A = [], B = [], C = []; if (car.lamps < 0.01 || (!car.beams.length && !car.glows.length)) return;
-    for (let i = 0; i < 4; i++) { const b = car.beams[i]; A.push(b ? [...b.p, b.r] : [0, 0, 0, 0]); B.push(b ? [...b.dir, 5.5] : [0, 0, 1, 1]); C.push(b ? [1, 0.985, 0.95, (0.055 * k[1] * car.lamps * 2) / n] : [0, 0, 0, 0]); }
-    const all = car.glows.reduce((s, b) => s + b.w, 0) || 1; for (const b of car.glows) { A.push([...b.p, 0.05]); B.push([0, 0.02, -1, 1.7]); C.push([1, 0.035, 0.02, 0.045 * k[1] * car.lamps * (b.w / all)]); }
+  // Shafts and stars, over the picture with its depth. `part` 2: only what blinks.
+  BV.View.prototype.air = function (car, place, vp, eye, w, h, part, seed) {
+    const g = this.g, gl = g.gl, k = place.p.beam || [1, 1, 1], n = Math.max(1, car.beams.length), A = [], B = [], C = [], beam = part === 2 ? 0 : car.on.beam + 0.6 * car.on.high; let star = 0;
+    for (let i = 0; i < 4; i++) { const b = car.beams[i]; A.push(b ? [...b.p, b.r] : [0, 0, 0, 0]); B.push(b ? [...b.dir, 5.5] : [0, 0, 1, 1]); C.push(b && beam > 0.01 ? [1, 0.985, 0.95, (0.055 * k[1] * beam * 2) / n] : [0, 0, 0, 0]); if (b) star = beam; }
+    // At the back, and where it blinks: the strongest few.
+    const some = car.glows.map((b) => { const q = car.lit[b.g], c = [0, 0, 0]; if (part !== 2) car.stillNow(q).forEach((x, i) => (c[i] += x)); if (part !== 1) car.turnNow(q).forEach((x, i) => (c[i] += x)); const m = top3(c); return { b, c, m, w: m * b.w * (q.k > 0.5 ? 1 : 0) }; }).filter((x) => x.w > 1e-6).sort((a, b) => b.w - a.w).slice(0, 4);
+    for (const x of some) { A.push([...x.b.p, 0.05]); B.push([...x.b.dir, 1.7]); C.push([...x.c.map((v) => v / x.m), Math.min(0.020, 0.75 * k[1] * x.w)]); }
+    if (!some.length && beam < 0.01) return;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fDepth); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fHdr); gl.viewport(0, 0, w, h); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tC', this.depth); g.bind('tDetail', this.shared.detail);
-    g.use(g.program(S.airV, S.airF), { uVP: vp, uInv: M.inv(vp), uEye: eye, uA: flat(A, 8), uB: flat(B, 8), uCol: flat(C, 8), uSize: [w, h], uStar: [k[2] * car.lamps * 5, 0.30], uStarC: [1, 0.98, 0.95], uSeed: this.n, uSteps: 7 }); g.fill(); gl.disable(gl.BLEND);
+    g.use(g.program(S.airV, S.airF), { uVP: vp, uInv: M.inv(vp), uEye: eye, uA: flat(A, 8), uB: flat(B, 8), uCol: flat(C, 8), uSize: [w, h], uStar: [k[2] * star * 5, 0.30], uStarC: [1, 0.98, 0.95], uSeed: seed, uSteps: 7, uHigh: car.on.high }); g.fill(); gl.disable(gl.BLEND);
   };
 })();

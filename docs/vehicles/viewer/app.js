@@ -5,7 +5,7 @@
   const BV = window.BV, { M, V } = BV, RAD = Math.PI / 180;
   // The lens for the whole vehicle: about 75 mm on a full-frame camera.
   const LENS = 18.2 * Math.PI / 180;
-  const SAMPLES = 32, KEEP = 4;
+  const SAMPLES = 32, BLINKS = 16, KEEP = 4;
 
   const waiting = new Map();
   window.vehicleData = (id, text) => { const f = waiting.get(id); waiting.delete(id); if (f) f(text); };
@@ -26,14 +26,15 @@
       this.cam = { yaw: 0.6, pitch: 0.15, dist: 7, at: [0, 0.6, 0], fov: LENS }; this.goal = null;
       this.seat = null; this.head = [0, 0, 0]; this.inset = { l: 0, r: 0, t: 0, b: 0 }; this.quality = 1; this.ratio = 1;
       this.turntable = false; this.driving = false; this.speed = 0; this.live = new Set(); this.on = {};
-      this.raf = 0; this.last = 0; this.slow = 0; this.quick = 0;
+      this.raf = 0; this.last = 0; this.slow = 0; this.quick = 0; this.alarm = 0;
+      this.lamps = { lights: 0, fog: 0, brake: 0, reverse: 0, turn: '', since: 0 }; this.auto = true; this.byWheel = ''; this.braking = {};
       canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); console.error('The graphics card dropped the picture.'); this.tell('error', 'The graphics card dropped the picture. Reload the page.'); });
       new ResizeObserver(() => this.resize()).observe(canvas); this.resize();
     }
     // The card prepares its programs while the file is still on its way.
     early() {
       const S = BV.S, E = { ENV: BV.PLACES[(this.first = new URLSearchParams(location.search).get('env')) in BV.PLACES ? this.first : 'studio'].n };
-      for (const [v, f, d] of [[S.carV, S.carF], [S.carV, S.sparkF], [S.carV, S.mirrorF], [S.airV, S.airF], [S.fill, S.shineF], [S.fill, S.shineFloorF], [S.fill, S.ptsF], ...[S.detail, S.peel, S.slope, S.blurCube, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], [S.coverV, S.coverF]]) this.g.warm(v, f, d);
+      for (const [v, f, d] of [[S.carV, S.carF], [S.carV, S.sparkF], [S.carV, S.mirrorF], [S.airV, S.airF], [S.fill, S.shineF], [S.fill, S.shineFloorF], [S.fill, S.ptsF], [S.fill, S.mixF], ...[S.detail, S.peel, S.slope, S.blurCube, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], [S.coverV, S.coverF]]) this.g.warm(v, f, d);
     }
     // `car` is what one sees; `next` is on its way and takes over once it is lit.
     slot() { return { view: new BV.View(this.g, this.shared), id: null, car: null, place: null, next: null, bake: null, busy: false, error: null }; }
@@ -84,7 +85,7 @@
     lit(s) { return new Promise((ok) => { if (s.place && s.place.key === this.look.place && !s.bake && !s.next) ok(); else { s.heard = ok; this.light(s); } }); }
     arrive(s, car, place) {
       const fresh = s.car !== car, i = this.slots.indexOf(s), keep = s.next && s.next.keepView;
-      s.car = car; s.place = place; s.bake = null; s.next = null; s.view.n = 0;
+      s.car = car; s.place = place; s.bake = null; s.next = null; s.view.n = 0; Object.assign(car.wants, this.lamps); car.lampsAt();
       if (fresh) { this.tell('car', i); if (!keep && i === this.active) this.view(this.viewName || 'front34', true); else this.settleView(); }
       this.tell('lit', i); this.tell('state'); if (s.heard) { s.heard(); s.heard = null; } this.wake();
     }
@@ -177,9 +178,24 @@
     // Moved by hand: no preset is on any more.
     nudge(f) { this.goal = null; f(this.cam); const c = this.cam; c.pitch = Math.max(-0.12, Math.min(1.5533, c.pitch)); c.dist = Math.max(0.10, Math.min(60, c.dist)); c.at[1] = Math.max(0.02, Math.min(6, c.at[1])); if (c.at[1] + c.dist * Math.sin(c.pitch) < 0.03) c.pitch = Math.asin(Math.max(-1, Math.min(1, (0.03 - c.at[1]) / c.dist))); if (this.viewName) { this.viewName = null; this.tell('view'); } this.redraw(); }
 
+    // ---- lamps: what is switched on, for all that is shown
+    setLamps(q) {
+      if ('turn' in q && q.turn !== this.lamps.turn) q.since = performance.now(); Object.assign(this.lamps, q); for (const s of this.slots) if (s.car) Object.assign(s.car.wants, this.lamps);
+      if (!this.easing) { this.easing = (dt) => { let more = false; for (const s of this.slots) if (s.car && s.car.easeLamps(dt)) more = true; if (!more) this.easing = null; return more; }; this.live.add(this.easing); }
+      this.tell('lamps'); this.wake();
+    }
+    // The pedal and the drive both brake; either is enough.
+    brake(who, on) { this.braking[who] = on ? 1 : 0; const b = Math.max(0, ...Object.values(this.braking)); if (b !== this.lamps.brake) this.setLamps({ brake: b }); }
+    // Turned wheels switch the signal on that side on, straight ones off again.
+    steerTo(a) {
+      for (const s of this.slots) if (s.car) { s.car.steer = a; s.car.pose(); } this.redraw(); const L = this.lamps, deg = a / RAD, side = deg > 8 ? 'left' : deg < -8 ? 'right' : '';
+      if (side && this.auto && L.turn !== 'hazard') { if (L.turn !== side) this.setLamps({ turn: side }); this.byWheel = side; } else if (this.byWheel && Math.abs(deg) < 5) { if (L.turn === this.byWheel) this.setLamps({ turn: '' }); this.byWheel = ''; }
+    }
+
     // ---- drawing
     redraw() { for (const s of this.slots) s.view.n = 0; this.wake(); }
-    wake() { if (!this.raf && !document.hidden) this.raf = requestAnimationFrame((t) => { try { this.frame(t); } catch (e) { console.error(e); if (this.shotMode) document.title = 'error: ' + e.message; this.tell('error', e.message); } }); this.resting = false; }
+    // `still`: only an indicator goes on or off, the rest of the picture rests.
+    wake(still) { if (!this.raf && !document.hidden) this.raf = requestAnimationFrame((t) => { try { this.frame(t); } catch (e) { console.error(e); if (this.shotMode) document.title = 'error: ' + e.message; this.tell('error', e.message); } }); if (!still) this.resting = false; }
     frame(now) {
       this.raf = 0;
       const dt = Math.min(0.05, this.last ? (now - this.last) / 1000 : 0.016); let moving = false; this.last = now;
@@ -190,6 +206,8 @@
       }
       if (this.turntable && !this.goal) { this.cam.yaw += dt * 0.32; moving = true; }
       for (const f of this.live) { const more = f(dt); if (more === undefined || more) moving = true; if (more === false) this.live.delete(f); }
+      // The indicators keep their own time.
+      let wait = Infinity; for (const s of this.slots) { const c = s.car; if (!c || !c.bake) continue; const was = c.sigNow; wait = Math.min(wait, c.signal(now)); if (c.sigNow !== was) { s.view.fresh = true; if (s === this.slots[this.active]) this.tell('flash', c.sigNow); } if (c.stillOld) s.view.n = 0; }
       if (moving) for (const s of this.slots) s.view.n = 0;
       let more = moving, done = true, any = false;
       this.slots.forEach((s, i) => {
@@ -198,16 +216,23 @@
         if (s.bake.step(this.shotMode ? 24 : 14)) this.arrive(s, s.bake.car, s.bake.place); else { s.share = s.bake.at / s.bake.total; this.tell('share', i); }
       });
       const ready = (s) => s.car && s.car.bake && s.place, k = moving ? this.quality : 1;
-      this.slots.forEach((s, i) => { const v = s.view, a = this.area(i); if (v.scale !== k) { v.scale = k; v.n = 0; } if (!ready(s)) { if (!s.blank || s.blank !== a.w + 'x' + a.h) any = true; return; } s.blank = null; v.fit(a.w, a.h); if (v.n < SAMPLES || moving) any = true; });
+      this.slots.forEach((s, i) => {
+        const v = s.view, a = this.area(i); if (v.scale !== k) { v.scale = k; v.n = 0; } if (!ready(s)) { if (!s.blank || s.blank !== a.w + 'x' + a.h) any = true; return; } s.blank = null; v.fit(a.w, a.h);
+        // Indicators at rest are a picture of their own over the other one: drawn
+        // while they run outwards, then kept, and shown as bright as they are now.
+        const c = s.car, q = c.sigNow, part = !moving && c.wants.turn && BV.MODES[this.look.mode] === 0 ? 1 : 0, bright = Math.max(q[0], q[2]), held = c.wants.hold !== null; if (v.part !== part) { v.part = part; v.n = v.m = 0; }
+        v.blinks = !!part && bright > 0; v.swept = v.blinks && !held && Math.max(q[1], q[3]) < 1; v.level = held ? 1 : bright; v.lack = v.blinks && !v.swept && (held || bright === 1); if (v.n < SAMPLES || moving || v.fresh || (v.lack && v.m < BLINKS)) any = true;
+      });
       if (any) this.slots.forEach((s, i) => {
         const a = this.area(i), f = this.free(i), v = s.view; if (!ready(s)) { this.blank(a); s.blank = a.w + 'x' + a.h; return; }
-        if (v.n < SAMPLES || moving) v.draw(s.car, s.place, { ...this.camOf(s), sx: f.sx, sy: f.sy }, this.look);
-        v.show(null, a.x, a.y, a.w, a.h); if (v.n < SAMPLES) { more = true; done = false; }
+        const cam = { ...this.camOf(s), sx: f.sx, sy: f.sy }; if (!v.n) v.m = 0; if (v.n < SAMPLES || moving) v.draw(s.car, s.place, cam, this.look, v.part); if (v.swept) v.draw(s.car, s.place, cam, this.look, 3); else if (v.lack && v.m < BLINKS) v.draw(s.car, s.place, cam, this.look, 2);
+        v.fresh = false; v.show(null, a.x, a.y, a.w, a.h); if (v.n < SAMPLES || (v.lack && v.m < BLINKS)) { more = true; if (v.n < SAMPLES || s.car.wants.hold !== null) done = false; }
       });
       // Slow cards get fewer points while things move.
       if (moving && dt > 0.026) { if (++this.slow > 6) { this.quality = Math.max(0.5, this.quality - 0.15); this.slow = 0; } this.quick = 0; } else if (moving) { this.slow = Math.max(0, this.slow - 1); if (dt < 0.0125 && ++this.quick > 90) { this.quality = Math.min(1, this.quality + 0.1); this.quick = 0; } }
       this.tell('frame', dt);
-      if (more) this.wake(); else { this.last = 0; if (done && !this.resting) { this.resting = true; this.tell('rest'); } }
+      const rests = this.resting; if (more || wait === 0) { this.wake(true); if (more && !done) this.resting = false; } else { this.last = 0; if (wait < Infinity) { clearTimeout(this.alarm); this.alarm = setTimeout(() => this.wake(true), Math.max(1, wait)); } }
+      if (done && !moving && !rests) { this.resting = true; this.tell('rest'); }
     }
     blank(a) {
       const gl = this.g.gl, c = BV.PLACES[this.look.place].n === 1 ? 0.86 : 0.075;
@@ -234,6 +259,8 @@
   BV.App = App;
 
   // ---- from the address: pictures by script, and links to one vehicle
+  // What the address says of the lamps.
+  BV.lampsFrom = (q) => { const num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0)); return { lights: { off: 0, day: 1, low: 2, high: 3 }[q.get('lights')] ?? (num('lamps') > 0.4 ? 2 : 0), brake: num('brake'), reverse: num('reverse'), fog: num('fog'), turn: ['left', 'right', 'hazard'].includes(q.get('turn')) ? q.get('turn') : '' }; };
   BV.go = async (query) => {
     const app = BV.app, q = new URLSearchParams(query), num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0));
     document.title = 'busy'; app.shotMode = true; if (q.has('tone')) BV.tone = Number(q.get('tone'));
@@ -245,7 +272,8 @@
     for (const s of app.slots) {
       const c = s.car; if (!c) { document.title = 'error: ' + (s.error || 'nothing loaded'); return; }
       Object.assign(c.level, { mud: num('mud'), dust: num('dust'), scratches: num('scratches'), water: num('water'), dents: num('dents') });
-      c.lamps = num('lamps'); c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.pose(); c.dents();
+      const L = BV.lampsFrom(q); Object.assign(app.lamps, L); Object.assign(c.wants, L, { hold: L.turn ? (q.has('phase') ? num('phase') : 0.4) : null }); c.lampsAt();
+      c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.pose(); c.dents();
       if (q.get('color')) c.setPaint({ ...c.ownPaint, color: '#' + q.get('color').replace('#', '') });
     }
     app.view(app.viewName || q.get('view') || 'front34', true); app.redraw();

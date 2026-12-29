@@ -6,9 +6,11 @@
 The words after the picture's name are the page's own: id, with (a second
 vehicle beside it), view (front34, side, front, rear, rear34, top, low34,
 high34, wheel, paint, cabin, or yaw,pitch,distance,x,y,z,lens), mode, env,
-mud, dust, scratches, dents, water, wet, lamps, steer, spin, color. Several
-pictures in one call share one browser and are much quicker. Several calls
-may run at once. Uses only what Python and Edge (or Chrome) bring along.
+mud, dust, scratches, dents, water, wet, steer, spin, color. The lamps:
+lights=off|day|low|high, brake=1, reverse=1, fog=1, turn=left|right|hazard
+with phase=0..1, the moment of its flash (lit up to 0.55, running outwards up
+to 0.3). Several pictures in one call share one browser and are much quicker.
+Several calls may run at once. Uses only what Python and Edge (or Chrome) bring along.
 """
 import base64, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path

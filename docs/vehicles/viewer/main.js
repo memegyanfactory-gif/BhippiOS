@@ -13,7 +13,7 @@
     if (bare) { await BV.go(location.search); return; }
     app.hands = new BV.Hands(app, app.canvas); app.notes = new BV.Notes(app.list); app.ui = new BV.Ui(app, app.notes); BV.ui = app.ui;
     document.addEventListener('visibilitychange', () => { if (!document.hidden) app.redraw(); });
-    if (q.get('env') in BV.PLACES) app.look.place = q.get('env'); if (q.get('mode') in BV.MODES) app.look.mode = q.get('mode'); if (q.get('view')) app.viewName = q.get('view');
+    if (q.get('env') in BV.PLACES) app.look.place = q.get('env'); if (q.get('mode') in BV.MODES) app.look.mode = q.get('mode'); if (q.get('view')) app.viewName = q.get('view'); Object.assign(app.lamps, BV.lampsFrom(q)); app.braking.hand = app.lamps.brake; if (q.has('phase')) app.lamps.hold = Number(q.get('phase')) || 0;
     const id = app.entry(q.get('id')) ? q.get('id') : app.list[0].id; if (app.entry(q.get('with'))) await app.compare(id, q.get('with')); else await app.show(id, 0);
     app.ui.sync(); document.body.dataset.up = '1';
   } catch (e) { console.error(e); fail(e.message); }

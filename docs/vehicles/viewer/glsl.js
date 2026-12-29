@@ -20,8 +20,9 @@ vec2 vogel(int i,float n,float a){float r=sqrt((float(i)+.5)/n),t=float(i)*2.399
   // How a headlamp throws its light: wide and flat, cut off just under the
   // horizon. `w` a direction, `f` where the lamp looks.
   S.THROWN = `
+uniform float uHigh;
 float thrown(vec3 w,vec3 f){float z=dot(w,f);if(z<=.04)return 0.;vec3 x=normalize(cross(vec3(0,1,0),f)),y=cross(f,x);float a=dot(w,x)/z,b=dot(w,y)/z;
- return smoothstep(.006,-.020,b)*(exp(-a*a*8.-b*b*55.)+.38*exp(-a*a*2.2-b*b*18.));}
+ return max(smoothstep(.006,-.020,b),uHigh)*(exp(-a*a*8.-b*b*55.)*(1.-.35*uHigh)+.38*exp(-a*a*2.2-b*b*18.))+uHigh*1.5*exp(-a*a*20.-b*b*260.);}
 `;
 
   // The surroundings, made from sums. A studio is a room: its lamps stand on
@@ -233,14 +234,15 @@ float dent(vec3 q,int i,out vec3 g,out vec3 way){
   // ---- the car
   S.carV = NOISE + DENT + `
 layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;
-uniform mat4 uVP,uAnim;uniform sampler2D tBake,tLean,tRoom,tShine;uniform float uMirror,uSoft,uShineK;uniform vec3 uShine[3];
+uniform mat4 uVP,uAnim;uniform sampler2D tBake,tLean,tRoom,tPts;uniform float uMirror,uSoft,uShineK,uRowsP,uSpill;uniform vec2 uAll;
 out vec3 vP,vNo,vW,vM,vR;out vec4 vU;out vec4 vE;
 void main(){
  vec3 q=aP;
  if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(aP,i,g,w);q+=w*h;}
  vec4 w=uAnim*vec4(q,1.);vP=aP;vNo=aN.xyz;vW=w.xyz;vU=aU;
  ivec2 i=ivec2(gl_VertexID&1023,gl_VertexID>>10);vE=texelFetch(tBake,i,0);vM=texelFetch(tLean,i,0).xyz;vR=texelFetch(tRoom,i,0).rgb;
- vec3 s=texelFetch(tShine,i,0).rgb;vE.rgb+=(uShine[0]*s.r+uShine[1]*s.g+uShine[2]*s.b)*uShineK;
+ // Light of the lamps: what burns, and what blinks.
+ int r=int(uRowsP);vE.rgb=vE.rgb*uAll.x+(texelFetch(tPts,i+ivec2(0,r*3),0).rgb*uAll.x+texelFetch(tPts,i+ivec2(0,r*4),0).rgb*uAll.y)*uShineK*uSpill;
  w.y*=uMirror;gl_Position=uVP*w;}`;
   S.depthV = NOISE + DENT + `
 layout(location=0)in vec3 aP;uniform mat4 uVP,uAnim;uniform float uSoft;
@@ -253,6 +255,8 @@ void main(){vec3 q=aP;if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float 
 uniform samplerCube tEnv;uniform sampler2DShadow tShade;uniform sampler2D tShadeZ,tFloorE;
 uniform vec3 uEye,uSun,uSunC;uniform mat4 uSunM;uniform vec4 uSunS;uniform vec3 uSH[9];
 uniform vec4 uRoomLo,uRoomHi,uFloorR;uniform vec3 uFloorA,uFloorE0;uniform float uSeed,uLods;
+// How much is drawn of the indicators' light (y) and of all other light (x).
+uniform vec2 uAll;
 vec3 shE(vec3 n){return max(vec3(0),uSH[0]+uSH[1]*n.y+uSH[2]*n.z+uSH[3]*n.x+uSH[4]*(n.x*n.y)+uSH[5]*(n.y*n.z)+uSH[6]*(3.*n.z*n.z-1.)+uSH[7]*(n.x*n.z)+uSH[8]*(n.x*n.x-n.y*n.y));}
 float sunSeen(vec3 P,vec3 N){
  if(uSunS.w<.5)return 1.;
@@ -278,7 +282,7 @@ vec3 around(vec3 P,vec3 R,float rough){
   vec3 f=uFloorA/PI*(e.rgb+uSunC*max(uSun.y,0.)*e.a);
   float far=smoothstep(7.,26.,length(h));f=mix(f,textureLod(tEnv,vec3(d.x,.0,d.z),max(lod,3.)).rgb,far*.8);
   c=mix(c,f,w);}
- return c;}
+ return c*uAll.x;}
 vec2 dfg(float nv,float r){vec4 q=r*vec4(-1,-.0275,-.572,.022)+vec4(1,.0425,1.04,-.04);float a=min(q.x*q.x,exp2(-9.28*nv))*q.x+q.y;return vec2(-1.04,1.04)*a+q.zw;}
 float ggx(float nh,float a){float d=(nh*a*nh-nh)*nh+1.;return a/(PI*d*d);}
 float smith(float nv,float nl,float a){return .5/max(nl*sqrt((nv-nv*a)*nv+a)+nv*sqrt((nl-nl*a)*nl+a),1e-5);}
@@ -287,7 +291,12 @@ float openTo(float nv,float ao,float r){return clamp(pow(nv+ao,exp2(-16.*r-1.))-
 
   const NEAR = `
 // In and round the lamps a pass of its own follows the rays (\`S.sparkF\`).
-uniform vec4 uNear[4],uBeam[4],uBeamD[4];uniform float uTraced;
+uniform vec4 uNear[4],uBeam[4],uBeamD[4],uSig;uniform float uTraced;
+// What a lamp gives now. While a signal runs on its side (\`uSig\`: how bright,
+// how far out; left, then right) a strip belongs to it.
+vec3 glowNow(vec3 still,vec4 turn,float along,float x){
+ if(turn.w>.5&&along>=0.){vec2 s=turn.w<1.5||(turn.w>2.5&&x>0.)?uSig.xy:uSig.zw;if(s.y>=0.)return turn.rgb*(s.x*smoothstep(0.,.05,s.y*1.05-along)*uAll.y);}
+ return still*uAll.x;}
 float lampNear(vec3 p){float k=0.;if(uTraced>.5)for(int i=0;i<4;i++)k=max(k,1.-smoothstep(.80,1.,distance(p,uNear[i].xyz)/max(uNear[i].w,1e-3)));return k;}
 int domeAt(vec3 p,out vec3 c,out vec4 f){for(int i=0;i<4;i++)if(uBeam[i].w>0.){f=vec4(uBeamD[i].xyz,uBeam[i].w);c=p-uBeam[i].xyz;float x=dot(c,f.xyz);if(abs(x)<f.w*.42&&length(c-f.xyz*x)<f.w*1.01)return i;}return -1;}
 `;
@@ -343,8 +352,8 @@ void main(){
  vec3 guide=vec3(1,0,.35);if(uM[5].w>.5)guide=texture(tGuide,uM[5].w>1.5?vU.zw:wuv).rgb;
  vec4 map=surf>.5?texture(tWear,wuv):vec4(0);
  float f0=uM[4].x;vec3 emit=uM[2].rgb;if(uM[6].x>.5)emit*=texture(tEmi,setOf(uM[6].x)).rgb;
- // Lamps: 1 strips and bulbs, 2 indicators, 5 what glows inside a projector.
- float kind=uM[2].w,on=kind==3.||uIn>.5?uShow:kind==2.?uMore.z:uMore.y;emit*=on;
+ // 1 strips and bulbs, 3 screens, 4 what glows in the cabin, 5 projectors.
+ float kind=uM[2].w;emit=kind==3.||kind==4.||uIn>.5?emit*uShow:glowNow(emit,uM[7],vU.x*uM[6].z,vP.x);
  vec3 F0=mix(vec3(f0),base.rgb,metal),diff=base.rgb*(1.-metal);
  // Of the cabin, or seen from in there. Black cloth and leather still give
  // back three parts in a hundred.
@@ -512,7 +521,7 @@ void main(){
   // The lamps once more, with rays: every facet shows what it really mirrors,
   // and a projector's lens what lies behind it. Added to the picture.
   S.FOLLOW = `
-uniform sampler2D tPts;uniform vec3 uShine[3];uniform float uRowsP;uniform int uDeep;
+uniform sampler2D tPts;uniform float uRowsP,uSpill;uniform int uDeep;
 vec4 pt(int v,int k){return texelFetch(tPts,ivec2(v&1023,(v>>10)+int(uRowsP)*k),0);}
 // One of the small mirrors a rough surface is made of, as seen from V.
 vec3 scatter(vec3 N,vec3 V,float r,vec2 u){float a=r*r;if(a<.0012)return N;
@@ -549,10 +558,10 @@ vec3 follow(vec3 p,vec3 d,float r,int deep,out vec3 own){
   // The end of this ray: outside, or at a place on the vehicle.
   k*=tint;if(!got)break;
   p+=d*ht;int m=uTree.y+hm*4;vec4 a=leaf(m),b=leaf(m+1),q=leaf(m+3);
-  vec3 w=vec3(1.-hb.x-hb.y,hb),n=vec3(0),alb=vec3(0),e=vec3(0);
-  for(int j=0;j<3;j++){int v=hv[j];n+=pt(v,0).xyz*w[j];alb+=pt(v,1).rgb*w[j];vec4 s=pt(v,3);e+=(pt(v,2).rgb+uShine[0]*s.r+uShine[1]*s.g+uShine[2]*s.b)*w[j];}
+  vec3 w=vec3(1.-hb.x-hb.y,hb),n=vec3(0),alb=vec3(0),e=vec3(0);float along=0.;
+  for(int j=0;j<3;j++){int v=hv[j];vec4 s=pt(v,0);n+=s.xyz*w[j];along+=s.w*w[j];alb+=pt(v,1).rgb*w[j];e+=((pt(v,2).rgb+pt(v,3).rgb*uSpill)*uAll.x+pt(v,4).rgb*uSpill*uAll.y)*w[j];}
   n=normalize(n);if(dot(n,d)>0.)n=-n;float nv=max(-dot(n,d),.001),f=pow(1.-nv,5.);
-  if(b.w>0.)own+=k*b.rgb*(b.w==2.?uMore.z:b.w==3.?uShow:uMore.y)*mix(.62,1.15,nv*nv);
+  if(b.w>0.)own+=k*(b.w==3.||b.w==4.?b.rgb*uShow:glowNow(b.rgb,leaf(m+2),along,p.x))*mix(.62,1.15,nv*nv);
   c+=k*alb*e*((1.-a.w)/PI*(back?.35:1.));
   vec3 F=mix(vec3(q.y),alb,a.w);F+=(max(vec3(1.-q.x),F)-F)*f;F=mix(F,vec3(1),(.04+.96*f)*q.z);
   k*=F;r=max(r,q.z>.5?q.w:q.x);d=reflect(d,n);p+=n*.0003;deep--;
@@ -610,7 +619,7 @@ void main(){vec3 d=normalize(vD);vec3 c=behind(d);
  float m=max(c.r,max(c.g,c.b));
  o=vec4(c,m*smoothstep(1.5,5.,m));}`;
   S.floorF = NOISE + LIGHT + S.THROWN + PLACE.replace('uniform vec4 uRoomLo,uRoomHi;', '') + BACK + `
-in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tShineF;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4],uHeadD[4];uniform vec3 uShine[3];uniform float uFlat,uMirrorOn,uPool;uniform vec2 uRide;
+in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tShineF,tShineG;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4],uHeadD[4];uniform float uFlat,uMirrorOn,uPool,uSpill;uniform vec2 uRide;
 // The ground runs past while driving, blurred along the way.
 vec4 ground(vec2 p,float k){vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=vec2(0,uRide.y*k);return textureGrad(tDetail,(p+vec2(0,uRide.x))*k,a+r*.5,b+r*.5);}
 void main(){
@@ -625,7 +634,7 @@ void main(){
 #endif
  vec3 c=alb/PI*(e.rgb+uSunC*max(uSun.y,0.)*seen);
  // Lamps of the car on the ground.
- {vec2 t=(vW.xz-uFloorR.xy)/uFloorR.zw*.5+.5,e=abs(t-.5)*2.;vec3 s=textureLod(tShineF,t,0.).rgb*smoothstep(1.,.7,max(e.x,e.y));c+=alb/PI*(uShine[0]*s.r+uShine[1]*s.g+uShine[2]*s.b)*uPool;}
+ {vec2 t=(vW.xz-uFloorR.xy)/uFloorR.zw*.5+.5,e=abs(t-.5)*2.;vec3 s=(textureLod(tShineF,t,0.).rgb*uAll.x+textureLod(tShineG,t,0.).rgb*uAll.y)*smoothstep(1.,.7,max(e.x,e.y));c+=alb/PI*s*uSpill*uPool;}
  for(int i=0;i<4;i++)if(uHead[i].w>0.){vec3 a=vW-uHead[i].xyz;float l=length(a);c+=alb/PI*vec3(1.,.985,.95)*uHead[i].w*thrown(a/l,uHeadD[i].xyz)*uHead[i].y/(l*l*l);}
 #if ENV<2
  // Near lamps: the light fades to the sides of the room.
@@ -648,13 +657,13 @@ void main(){
 #elif ENV>=2
  {vec3 R=reflect(-V,vec3(0,1,0));c+=around(vW+vec3(0,.02,0),vec3(R.x,max(R.y,.02),R.z),.55)*F*.22*mix(.3,1.,e.g/max(uFloorE0.g,1e-4));}
 #else
- {vec3 R=reflect(-V,vec3(0,1,0));c+=behind(vec3(R.x,abs(R.y),R.z))*F*.35;}
+ {vec3 R=reflect(-V,vec3(0,1,0));c+=behind(vec3(R.x,abs(R.y),R.z))*F*.35*uAll.x;}
 #endif
  vec3 d=-V;
 #if ENV<2
- float k=smoothstep(uFlat*.45,uFlat,far);c=mix(c,behind(d),k);
+ float k=smoothstep(uFlat*.45,uFlat,far);c=mix(c,behind(d)*uAll.x,k);
 #else
- float k=1.-exp(-pow(far/uFlat,1.6));c=mix(c,behind(normalize(vec3(d.x,.002,d.z))),k);
+ float k=1.-exp(-pow(far/uFlat,1.6));c=mix(c,behind(normalize(vec3(d.x,.002,d.z)))*uAll.x,k);
 #endif
  o=vec4(max(c,0.),0.);}`;
 
@@ -769,15 +778,16 @@ void main(){vec3 d=vB/max(fwidth(vB),vec3(1e-6));float e=1e9;if((vF&1u)!=0u)e=mi
 
   // ---- the finished picture
   S.accF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform vec2 uUv;void main(){vec4 t=texture(tA,vT*uUv);vec3 c=min(t.rgb,vec3(4000.));float m=max(c.r,max(c.g,c.b));o=vec4(c/(1.+m),clamp(t.a/max(m,1e-4),0.,1.));}`;
-  S.downF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform vec2 uPx,uUv;uniform float uFirst;
+  S.downF = `in vec2 vT;out vec4 o;uniform sampler2D tA,tC;uniform vec2 uPx,uUv;uniform float uFirst,uAlso;
 // The first step takes only what places shine by themselves.
-vec3 g(vec2 d){vec4 t=texture(tA,min(vT*uUv+d*uPx,uUv-uPx*.5));vec3 c=t.rgb;if(uFirst>.5){float m=max(c.r,max(c.g,c.b));c/=max(1.-m,.0025);c*=t.a*min(1.,24./max(max(c.r,max(c.g,c.b)),1e-3));}return c;}
+vec3 own(vec4 t){vec3 c=t.rgb;float m=max(c.r,max(c.g,c.b));c/=max(1.-m,.0025);return c*(t.a*min(1.,24./max(max(c.r,max(c.g,c.b)),1e-3)));}
+vec3 g(vec2 d){vec2 q=min(vT*uUv+d*uPx,uUv-uPx*.5);vec4 t=texture(tA,q);return uFirst>.5?own(t)+own(texture(tC,q))*uAlso:t.rgb;}
 void main(){vec3 a=g(vec2(-1,-1))+g(vec2(1,-1))+g(vec2(-1,1))+g(vec2(1,1)),b=g(vec2(-2,-2))+g(vec2(2,-2))+g(vec2(-2,2))+g(vec2(2,2)),c=g(vec2(0,-2))+g(vec2(-2,0))+g(vec2(2,0))+g(vec2(0,2));
  o=vec4(a*.125+b*.03125+c*.0625+g(vec2(0))*.125,1.);}`;
   S.upF = `in vec2 vT;out vec4 o;uniform sampler2D tA;uniform vec2 uPx,uUv;uniform float uK;
 vec3 g(vec2 d){return texture(tA,min(vT*uUv+d*uPx,uUv-uPx*.5)).rgb;}
 void main(){vec3 c=g(vec2(0))*4.+(g(vec2(-1,0))+g(vec2(1,0))+g(vec2(0,-1))+g(vec2(0,1)))*2.+g(vec2(-1,-1))+g(vec2(1,-1))+g(vec2(-1,1))+g(vec2(1,1));o=vec4(c/16.,uK);}`;
-  S.postF = NOISE + `in vec2 vT;out vec4 o;uniform sampler2D tA,tB;uniform vec2 uUv,uUvB,uPx,uLamp;uniform float uExp,uFlat,uSharp,uSat,uTone;uniform vec2 uAspect;
+  S.postF = NOISE + `in vec2 vT;out vec4 o;uniform sampler2D tA,tB,tC;uniform vec2 uUv,uUvB,uPx,uLamp;uniform float uExp,uFlat,uSharp,uSat,uTone,uAlso;uniform vec2 uAspect;
 vec3 lin(vec3 c){return c/max(1.-max(c.r,max(c.g,c.b)),.0025);}
 vec3 agx(vec3 c){
  c=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104)*c;
@@ -795,9 +805,9 @@ void main(){vec2 t=vT*uUv;vec4 t0=texture(tA,t);vec3 m=t0.rgb;
  if(uSharp>0.){vec3 a=texture(tA,t+vec2(uPx.x,0)).rgb,b=texture(tA,t-vec2(uPx.x,0)).rgb,c=texture(tA,t+vec2(0,uPx.y)).rgb,d=texture(tA,t-vec2(0,uPx.y)).rgb;
   vec3 lo=min(m,min(min(a,b),min(c,d))),hi=max(m,max(max(a,b),max(c,d)));m=clamp(m+(m*4.-a-b-c-d)*uSharp,lo,hi);}
  vec3 c=lin(m);
- if(uFlat<.5){vec2 q=(vT-.5)*uAspect;float dim=1.-.34*smoothstep(.25,1.1,length(q));c*=dim*uExp;
+ if(uFlat<.5){vec4 t1=texture(tC,t);vec3 sig=lin(t1.rgb)*uAlso;vec2 q=(vT-.5)*uAspect;float dim=1.-.34*smoothstep(.25,1.1,length(q));c*=dim*uExp;sig*=dim*uExp;
   // Lamps go their own way: a deep edge, a hot core, a halo, and red stays red.
-  vec3 e=c*t0.a,b=texture(tB,vT*uUvB).rgb*uExp*dim;c-=e;c=uTone>.5?plain(c):agx(c);
+  vec3 e=c*t0.a+sig*t1.a,b=texture(tB,vT*uUvB).rgb*uExp*dim;c=max(c+sig-e,0.);c=uTone>.5?plain(c):agx(c);
   float hi=max(e.r,max(e.g,e.b)),core=hi>1e-3?clamp(max(b.r,max(b.g,b.b))/hi,0.,1.):0.;
   vec3 x=e*uLamp.x*mix(.55,1.6,core*core)+b*uLamp.y;x+=max(x.r,max(x.g,x.b))*vec3(.010,.013,.007);
   c=1.-(1.-clamp(c,0.,1.))*exp(-x);}

@@ -146,7 +146,7 @@
   // Driving on the spot: wheels turn, the ground runs by, mud flies.
   class Drive {
     constructor(app) { this.app = app; this.v = 0; this.t = 0; this.far = 0; this.go = this.go.bind(this); }
-    toggle() { const a = this.app; a.driving = !a.driving; if (a.driving) { for (const s of a.slots) if (s.car) s.car.wet = Math.max(s.car.wet, 0.4); a.live.add(a.tools.dry); } a.live.add(this.go); a.tell('state'); a.wake(); }
+    toggle() { const a = this.app; a.driving = !a.driving; a.brake('drive', !a.driving && a.auto && this.v > 1); if (a.driving) { for (const s of a.slots) if (s.car) s.car.wet = Math.max(s.car.wet, 0.4); a.live.add(a.tools.dry); } a.live.add(this.go); a.tell('state'); a.wake(); }
     go(dt) {
       const a = this.app, want = a.driving ? 13 : 0; this.v += (want - this.v) * (1 - Math.exp(-dt * (a.driving ? 0.9 : 1.6))); if (!a.driving && this.v < 0.15) this.v = 0;
       const v = this.v; this.t += dt; this.far += v * dt; const t = this.t, h = Math.min(1, v / 13), wave = (f, p) => Math.sin(t * f + p);
@@ -157,7 +157,7 @@
         if (a.driving) { l.mud = Math.min(0.92, l.mud + dt * h * 0.045 * (1.05 - l.mud)); l.dust = Math.min(0.55, l.dust + dt * h * 0.006); c.wet = Math.min(1, c.wet + dt * 0.5); }
         c.pose();
       }
-      a.tell('drive'); if (v === 0 && !a.driving) { for (const s of a.slots) if (s.car) { s.car.sway = null; s.car.pace = 0; s.car.pose(); } a.tell('drive'); return false; }
+      a.tell('drive'); if (v === 0 && !a.driving) { for (const s of a.slots) if (s.car) { s.car.sway = null; s.car.pace = 0; s.car.pose(); } a.brake('drive', false); a.tell('drive'); return false; }
       return true;
     }
   }
