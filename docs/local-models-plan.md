@@ -114,6 +114,10 @@ the others alike, without the user opening anything first and without many token
 
 Nine talks each, in the app (`docs/local-models/talks`, run by `talks.sh`; every call listed by `calls.py`).
 
+Gemma 3 4B, in no list of Bhippi's, was downloaded and added by the app and did the same talks: calls work since its
+own marks are used, but it is too weak for most of them (sub-chats, films and pictures not done, things claimed that
+were not). It showed the need for the guard against going in circles (`tell_repeats`).
+
 | Talk | Qwen4 | Mistral 5 Nano |
 |---|---|---|
 | panels, terminals | done, 0 failed | done, 0 failed (152 s) |

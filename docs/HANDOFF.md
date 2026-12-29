@@ -1,6 +1,6 @@
 # Bhippi OS — hand-off for the next AI
 
-Written 2026-11-27, updated 2026-12-27. Read this first, then `PLAN.md` (§11 status), `docs/nexa-restyle-plan.md`,
+Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 status), `docs/nexa-restyle-plan.md`,
 `docs/pets-plan.md`, `docs/USER-GUIDE.md`.
 
 ## Plans to read (added 2026-12-10)
@@ -13,31 +13,26 @@ Written 2026-11-27, updated 2026-12-27. Read this first, then `PLAN.md` (§11 st
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-27, version 0.1.44
+## START HERE: state on 2026-12-29, version 0.1.45
 
-**0.1.44 is a step on the way**, built for the owner's own PC so that QP and the fixes can be used now. The owner: "go move
-forward and do whatever you want … if you want to install QB [QP], you can do that too. But make sure everything is done and
-built when the video thing and the audio and whatever I'm doing currently it is done, then only build properly." So:
+0.1.45 brings the open models (`docs/local-models-plan.md`, `docs/local-models/HANDOFF.md`), the video editor
+(`docs/video-plan.md`) and the picture, sound and 2D tools together in `main`. The owner said on 2026-12-29: push, commit
+and install it. Next: the new README with pictures from the installed app (`docs/readme-plan.md`).
 
-1. The picture, sound and 2D tools are built in their own chat, on branch `claude/ai-media-tools-dcb721`, steered by the
-   owner. **They are not in 0.1.44.** When they are finished: merge here, test everything together, commit, push this branch, install (0.1.45).
-2. Until then the video section is built (`docs/video-plan.md`, phases in its §18; the page `docs/video/index.html` is the target).
-3. **Not published on GitHub and not merged to `main`**: ask first. Everything is on `feat/engine-g4-providers`; 0.1.43
-   (`fix/phone-app-reliability`) is merged into it, so that branch is no longer needed.
-
-### What is new since 0.1.43
+### What is new since 0.1.44
 
 | Part | State |
 |---|---|
-| QP, the quality pass (the old QA button): 3, 6 or 12 passes, right-click menu, fresh reviewers (`docs/qp-plan.md`) | tests, 18 pictures and a run by hand with the demo agent; QP20 was one real trial |
-| Side panel: only its two looks, one smooth movement, no frame of the old one (`docs/ui-mix-plan.md` M8) | measured frame by frame; with Windows' animations off only read in the code |
-| Stop stops, messages are read at once, compacting only when the window is full (U37) | tests; Stop and messages also with the real Claude Code |
-| The chat says at once that it works; a monitor's approval shows its command; small finds of the QP pictures (U38) | tests and pictures |
-| Video section: plan and a mockup that really works | no part of it is in the app yet |
+| Open models on this PC: Get models (search and download from Hugging Face), Qwen4, Mistral 5 Nano and any GGUF model, with Bhippi's tools | nine real chats each with Qwen4, Mistral and Gemma 3 4B (table in the plan); Gemma is too weak for most of them |
+| Every panel, the terminals and the phone reachable by every agent | tests; used in those chats |
+| Video editor: timeline, preview, eleven tools for agents, export up to 4K on the graphics card | 4K project exported in 96 s instead of 1,130 s; playback stutters with eight full-size layers on each other |
+| Downloads go on after a power cut | test; not yet seen to the end with a real damaged download |
 
 ### Checks on this version
 
-`fmt`, `clippy -D warnings`, build and `--smoke` exit 0. Full suite: 119 programs, **2,984 passed, 0 failed**, 54 ignored.
+`fmt`, `clippy -D warnings`, build and `--smoke` exit 0. Full suite 2026-12-29: 137 programs, **3,943 passed, 1 failed**, 69
+ignored. The one (`roto::a_film_of_any_size_is_cut_up_to_its_rim`) ran into the tool's own time limit while everything else ran
+beside it; alone it passes in 1.6 s. Run `bhippi-film` with `--test-threads=10`: its speed tests need room.
 
 `cargo test -p bhippi-core --test steering_live -- --ignored` tries Stop, messages meanwhile and monitors with the real
 Claude Code on its smallest model (a few cents). Use it after every change to `lib.rs`' turn handling or the Claude adapter.
@@ -48,11 +43,12 @@ Claude Code on its smallest model (a few cents). Use it after every change to `l
    step), and a very long real chat with compacting.
 2. The button presser (`tools/press/press.py`) has not gone over the new screens.
 3. Slow buttons: those that open a window of their own (1 to 2 s on a busy PC); see U36.10.
-4. U33.3, U34.4, U35.6, U35.8 (owner), U36.8 to U36.10, G3.47 b, d, e, f, h.
-5. GitHub's own check of `main` has not been looked at (`gh` is not installed).
-6. Ask before touching `bhippi.db.before-cleanup` (4.2 GB on C).
-7. After the video section: the rest of the 3D library (G3.41 to G3.46), what is left of G4, then G5.
-8. **This PC restarts by itself**: 12 times between 2026-11-25 and 2026-12-26. Ten left no crash report (power or a hard
+4. A timer that counts down (`chat_timer` is a stopwatch); playback of many full-size layers.
+5. U33.3, U34.4, U35.6, U35.8 (owner), U36.8 to U36.10, G3.47 b, d, e, f, h.
+6. GitHub's own check of `main` has not been looked at (`gh` is not installed).
+7. Ask before touching `bhippi.db.before-cleanup` (4.2 GB on C).
+8. After the video section: the rest of the 3D library (G3.41 to G3.46), what is left of G4, then G5.
+9. **This PC restarts by itself**: 12 times between 2026-11-25 and 2026-12-26. Ten left no crash report (power or a hard
    hang), two were Windows crashes at the same place in `dxgmms2` (graphics memory; 2026-12-11 and 2026-12-26 22:10), and
    the NVIDIA driver timed out on 2026-12-14. Commit in small steps. A newer graphics driver is worth trying (the owner's
    own step).

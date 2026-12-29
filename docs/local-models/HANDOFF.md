@@ -3,16 +3,11 @@
 For whoever continues this work. Updated after every step. The plan with its checkboxes is
 `docs/local-models-plan.md`; the project's rules are in `docs/HANDOFF.md`.
 
-## Where it stands (2026-12-29, 04:45; the owner sleeps and said: continue and complete the task)
+## Where it stands (2026-12-29, 08:00)
 
-- Everything is on `feat/local-models`; `feat/video-section` (b5ac304) is merged into it. Nothing is in `main`, pushed
-  or installed. **Pushing, publishing and installing wait for the owner's yes.**
-- Clippy was clean and the changed crates' tests passed on 2026-12-28; repeat both after the last edits
-  (`bhippi-film` with `--test-threads=10`). The 4K export is measured (`docs/video-plan.md` §20).
-- Qwen4 and Mistral have done all nine talks (table at the end of the plan). Left: Gemma 3 4B
-  (`BHIPPI_SMOKE_GET=ggml-org/gemma-3-4b-it-GGUF`, a model of no list) in the same talks; screenshots of the
-  changed screens; the checks of `docs/HANDOFF.md`, codemap; `main` forward; then ask before pushing and installing.
-- Another chat (Manga VOX) uses this PC too (its builds are done): run `quiet.sh` before anything heavy.
+- Everything goes into `main` and version 0.1.45, as the owner asked (push, publish, install).
+- The nine talks are done with Qwen4, Mistral and Gemma 3 4B; the owner said to leave out Qwen3.5.
+- Open: the boxes in the plan; the big, fair racing game comparison for the video, only when the owner says so.
 
 ## Start here (stopped 2026-12-28 in the evening, the owner is changing accounts)
 

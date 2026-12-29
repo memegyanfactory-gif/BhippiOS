@@ -24,6 +24,9 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 ## 1. What works where (keep current)
 
+2026-12-29, 0.1.45: open models on this PC (llama.cpp, Windows Vulkan build) and the video editor's drawing on the
+graphics card are in `main`, tried on Windows only. None of it was run on macOS [unverified].
+
 2026-12-23 launch splash (U32): on Windows the splash is a window and thread of its own, up before the
 start-up's work. On macOS there is none yet: the app opens without a splash [unverified on a Mac].
 
