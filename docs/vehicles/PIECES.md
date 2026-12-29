@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 105 pieces now.
+stands in `FLEET.md`. 109 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -105,7 +105,7 @@ stands in `FLEET.md`. 105 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 14
+## Boats and jet skis (`boats`): 18
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -123,6 +123,10 @@ stands in `FLEET.md`. 105 pieces now.
 | boat-kayak | Selkie 17 | Sea kayak | 45,602 | 5.4 m |
 | sail-cruiser | Albion 47 | Sailing yacht | 195,239 | 21.1 m |
 | boat-dinghy | Wagtail 42 | Sailing dinghy | 28,820 | 7.1 m |
+| boat-trawler | Morag Ann | Trawler | 102,971 | 19.3 m |
+| boat-tug | Brawn | Harbour tug | 80,908 | 27.4 m |
+| boat-lifeboat | Courage | Rescue cruiser | 179,357 | 17.0 m |
+| boat-police | Harbour Watch 11 | Police boat | 87,160 | 13.8 m |
 
 ## Ships and warships (`ships`): 32
 
