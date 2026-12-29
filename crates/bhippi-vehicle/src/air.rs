@@ -36,9 +36,11 @@ pub enum Air {
     Duct(Duct),
     Aerial(Aerial),
     Lining(Lining),
+    Shelf(Shelf),
     // Made by the others.
     End(End),
     Walls(Walls),
+    Reveal(Reveal),
     Whirl(Fan),
     Flap(Flap),
     Cover(Cover),
@@ -180,6 +182,8 @@ pub struct Row {
     pub back: f64,
     /// Leaning, in degrees.
     pub lean: f64,
+    /// The smooth border round each, outside.
+    pub frame: Option<String>,
 }
 
 impl Default for Row {
@@ -197,6 +201,7 @@ impl Default for Row {
             m: "glass".into(),
             back: 0.010,
             lean: 0.0,
+            frame: Some("paint".into()),
         }
     }
 }
@@ -242,6 +247,9 @@ pub struct Lid {
     pub dir: Option<P3>,
     /// Left out: only the opening is there.
     pub bare: bool,
+    /// `l` or `r`: it is on that side alone, like an airliner's cargo doors.
+    /// Its panel may not reach the middle.
+    pub only: Option<String>,
 }
 
 impl Default for Lid {
@@ -269,6 +277,7 @@ impl Default for Lid {
             bay: None,
             dir: None,
             bare: false,
+            only: None,
         }
     }
 }
@@ -1007,12 +1016,14 @@ pub struct Rows {
     pub hull: String,
     pub line: Vec<String>,
     pub deep: f64,
-    /// Ends without a wall: `front`, `rear`.
+    /// Ends without a wall: `front`, `rear`; `door`: the front one has a
+    /// door to the cockpit.
     pub open: Vec<String>,
     /// Lit signs over the ways out: z.
     pub exits: Vec<f64>,
     /// Kitchens and washrooms: z of the front, length, side (1 left, -1
-    /// right, 0 both).
+    /// right, 0 both). A length below zero: z is the rear, and its ovens look
+    /// that way.
     pub blocks_wc: Vec<P3>,
     /// Walls across: z.
     pub walls: Vec<f64>,
@@ -1218,6 +1229,25 @@ impl Default for Lining {
     }
 }
 
+/// A deck across a hull that reaches its skin: between the instruments and
+/// the windscreen, over a baggage hold.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shelf {
+    pub on: String,
+    /// Its height at both ends, and where they are (front, rear).
+    pub y: P2,
+    pub ends: P2,
+    pub deep: f64,
+    pub m: String,
+}
+
+impl Default for Shelf {
+    fn default() -> Self {
+        Self { on: body(), y: [0.0; 2], ends: [0.0; 2], deep: 0.03, m: "trim".into() }
+    }
+}
+
 /// The skin's panels once more, further in: the walls of a cabin.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1231,6 +1261,19 @@ pub struct Walls {
     pub ends: P2,
 }
 
+/// What frames a cabin's window inside, from the pane to the wall, and the
+/// share of it that its shade covers, left and right.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reveal {
+    pub c: String,
+    pub on: String,
+    pub back: f64,
+    pub deep: f64,
+    pub shade: P2,
+    pub m: String,
+}
+
 /// A pane in an opening.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1239,6 +1282,8 @@ pub struct Pane {
     pub on: String,
     pub back: f64,
     pub m: String,
+    /// A smooth border over the edge of its opening.
+    pub frame: Option<String>,
     pub both: bool,
 }
 

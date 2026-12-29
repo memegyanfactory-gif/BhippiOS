@@ -43,7 +43,7 @@ pub(crate) fn tyre(w: &Tyre) -> Result<Geo, String> {
     }
     let left: Vec<(f64, f64, Mat)> = p.iter().take(8).rev().map(|q| (-q.0, q.1, t)).collect();
     p.extend(left);
-    g.add(super::wheel(&p, if r < 0.25 { 36 } else { 44 }).shaded(38.0));
+    g.add(super::wheel(&p, if r < 0.25 { 36 } else { 40 }).shaded(38.0));
     // The rim's outer face: flange, bowl, web, hub; the inner one with the
     // brake in it.
     let m = rim_m;
@@ -62,7 +62,7 @@ pub(crate) fn tyre(w: &Tyre) -> Result<Geo, String> {
         (h * 0.94, rim * 0.18, Mat::Satin),
         (h * 0.95, 0.0, Mat::Satin),
     ];
-    let mut out = super::wheel(&face, 36).shaded(34.0);
+    let mut out = super::wheel(&face, 32).shaded(34.0);
     let holes = 9;
     for k in 0..holes {
         let a = TAU * (f64::from(k) + 0.5) / f64::from(holes);
@@ -79,7 +79,7 @@ pub(crate) fn tyre(w: &Tyre) -> Result<Geo, String> {
                 (s * 0.12, s * 0.98, Mat::Dark),
                 (s * 0.12, 0.0, Mat::Dark),
             ],
-            12,
+            10,
         ));
     }
     out.add(bolts(X * (h * 0.468), X, rim * 0.79, 12, rim * 0.030, Mat::Steel));

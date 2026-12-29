@@ -32,11 +32,17 @@ fn plate(f: &Face, at: V, size: [f64; 3], r: f64, m: Mat) -> Geo {
     let long = size[0].max(size[1]);
     let h = size[2] / 2.0;
     let e = (size[2] * 0.2).min(0.004);
+    // A key or a mark is too small for round corners.
+    let plain = long < 0.06 && r < 0.0045 && size[2] < 0.012;
     let ring = |out: f64, less: f64| -> Vec<V> {
-        let n = if long < 0.045 { 1 } else { 2 };
-        (round_box(size[0] - less * 2.0, size[1] - less * 2.0, (r - less).max(0.0002), n).iter())
-            .map(|p| f.put(at + v(p[0], p[1], out)))
-            .collect()
+        let (a, b) = (size[0] - less * 2.0, size[1] - less * 2.0);
+        let line = if plain {
+            let (a, b) = (a / 2.0, b / 2.0);
+            vec![[a, b], [-a, b], [-a, -b], [a, -b]]
+        } else {
+            round_box(a, b, (r - less).max(0.0002), if long < 0.045 { 1 } else { 2 })
+        };
+        line.iter().map(|p| f.put(at + v(p[0], p[1], out))).collect()
     };
     let mut rings = vec![ring(-h, 0.0)];
     if long > 0.014 {
@@ -83,7 +89,7 @@ fn screen(f: &Face, at: V, size: [f64; 2], px: [f64; 4], keys: bool) -> Geo {
 /// A small knob with a line on it.
 fn turner(f: &Face, at: V, r: f64, high: f64, m: Mat) -> Geo {
     let (o, d) = (f.put(at), f.out());
-    let mut g = rod(o, o + d, &[(0.0, r * 1.25, m), (high * 0.18, r * 1.20, m), (high * 0.24, r, m), (high * 0.92, r * 0.92, m), (high, r * 0.78, m), (high, 0.0, m)], 12);
+    let mut g = rod(o, o + d, &[(0.0, r * 1.25, m), (high * 0.20, r * 1.18, m), (high * 0.23, r, m), (high * 0.93, r * 0.91, m), (high, r * 0.78, m), (high, 0.0, m)], if r > 0.009 { 14 } else { 10 });
     let top = Face { at: o + d * (high + 0.0002) + f.up * (r * 0.35), ..*f };
     g.add(plate(&top, V::default(), [r * 0.22, r * 0.8, 0.0008], r * 0.05, Mat::Plate));
     g
@@ -93,9 +99,9 @@ fn turner(f: &Face, at: V, r: f64, high: f64, m: Mat) -> Geo {
 fn toggle(f: &Face, at: V, up: bool) -> Geo {
     let (o, d) = (f.put(at), f.out());
     let way = (d + f.up * if up { 0.42 } else { -0.42 }).unit();
-    let mut g = rod(o, o + d, &[(0.0, 0.0051, Mat::Steel), (0.0026, 0.0048, Mat::Steel), (0.0044, 0.0027, Mat::Steel), (0.0046, 0.0, Mat::Steel)], 8);
+    let mut g = rod(o, o + d, &[(0.0, 0.0051, Mat::Steel), (0.0028, 0.0046, Mat::Steel), (0.0042, 0.0, Mat::Steel)], 6);
     let a = o + d * 0.003;
-    g.add(rod(a, a + way, &[(0.0, 0.0013, Mat::Satin), (0.0125, 0.0024, Mat::Satin), (0.0152, 0.0, Mat::Satin)], 6));
+    g.add(rod(a, a + way, &[(0.0, 0.0013, Mat::Satin), (0.0125, 0.0025, Mat::Satin), (0.0150, 0.0, Mat::Satin)], 6));
     g
 }
 

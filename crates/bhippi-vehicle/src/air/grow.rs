@@ -1,6 +1,6 @@
 //! Turns the pieces of an aircraft into curves, panels, parts and nodes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::master::Master;
@@ -101,8 +101,9 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
         }
         Air::Wheel(w) => f(Way::At(&mut w.at)),
         Air::Lining(l) => l.ends.iter_mut().for_each(|z| f(Way::Z(z))),
+        Air::Shelf(l) => l.ends.iter_mut().for_each(|z| f(Way::Z(z))),
         Air::End(e) => f(Way::Z(&mut e.z)),
-        Air::Pane(_) | Air::Door(_) | Air::Bay(_) | Air::Walls(_) => {}
+        Air::Pane(_) | Air::Door(_) | Air::Bay(_) | Air::Walls(_) | Air::Reveal(_) => {}
     }
 }
 
@@ -237,6 +238,8 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
     if list.is_empty() {
         return Ok(s);
     }
+    // Cockpits come first among the places to look from, the file's own last.
+    let own = s.views.len();
     let mut g = Grow { s, hulls: BTreeMap::new() };
     for (step, a) in (0..4).flat_map(|k| list.iter().map(move |a| (k, a))) {
         let when = match a {
@@ -249,6 +252,7 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
             g.piece(a).map_err(|e| format!("{}: {e}", named(a)))?;
         }
     }
+    g.s.views.rotate_left(own);
     Ok(g.s)
 }
 
@@ -383,6 +387,7 @@ impl Grow {
                 });
             }
             Air::Lining(l) => self.lining(&l.hull, &l.line, &l.m, l.deep, l.floor, l.ends)?,
+            Air::Shelf(_) => self.s.inside.push(Part::Air(a.clone())),
             other => self.part(other.clone()),
         }
         Ok(())
@@ -406,11 +411,32 @@ impl Grow {
             }
         }
         let panels: Vec<Panel> =
-            self.s.panels.iter().filter(|p| names.contains(&p.n)).cloned().collect();
-        if !panels.is_empty() {
-            let w = Walls { panels, m: m.into(), deep, q: h.q * 1.6, floor, ends };
-            self.s.inside.push(Part::Air(Air::Walls(w)));
+            (self.s.panels.iter())
+                .filter(|p| {
+                    let n = p.only.as_ref().and_then(|s| p.n.strip_suffix(&format!("_{s}")));
+                    names.iter().any(|w| w == n.unwrap_or(&p.n))
+                })
+                .cloned()
+                .collect();
+        if panels.is_empty() {
+            return Ok(());
         }
+        // Its windows are framed, and here and there a shade is drawn.
+        let shades = [0.0, 0.0, 0.24, 0.0, 0.0, 0.0, 0.48, 0.0, 1.0, 0.0, 0.0, 0.24, 0.0];
+        let (mut frames, mut seen) = (Vec::new(), BTreeSet::new());
+        for h in panels.iter().flat_map(|p| &p.holes) {
+            let pane = self.s.parts.iter().find_map(|p| match p {
+                Part::Air(Air::Pane(p)) if p.c == h.c => Some(p.clone()),
+                _ => None,
+            });
+            let Some(p) = pane.filter(|p| seen.insert(p.c.clone())) else { continue };
+            let k = frames.len();
+            let shade = [shades[(k * 5 + 2) % shades.len()], shades[(k * 7 + 4) % shades.len()]];
+            frames.push(Part::Air(Air::Reveal(Reveal { c: p.c, on: p.on, back: p.back, deep, shade, m: m.into() })));
+        }
+        let w = Walls { panels, m: m.into(), deep, q: h.q * 1.6, floor, ends };
+        self.s.inside.push(Part::Air(Air::Walls(w)));
+        self.s.inside.extend(frames);
         Ok(())
     }
 
@@ -546,15 +572,38 @@ impl Grow {
         Ok(format!("{i}{}", (b'a' + j as u8) as char))
     }
 
-    /// Cuts an opening into a panel of a hull.
-    fn cut(&mut self, hull: &str, panel: &str, hole: HoleSpec) -> Result<String, String> {
+    /// Cuts an opening into a panel of a hull: on both sides, or on one,
+    /// where the panel becomes two.
+    fn cut(
+        &mut self,
+        hull: &str,
+        panel: &str,
+        hole: HoleSpec,
+        only: Option<&str>,
+    ) -> Result<String, String> {
         let on = self.hulls.get(hull).map(|h| h.on.clone());
         let on = on.ok_or_else(|| format!("there is no hull {hull}"))?;
         let name = format!("{hull}{panel}");
-        let p = (self.s.panels.iter_mut().find(|p| p.n == name))
-            .ok_or_else(|| format!("there is no panel {name}"))?;
-        p.holes.push(hole);
-        Ok(on)
+        let one = |s: &str| format!("{name}_{s}");
+        if only.is_some()
+            && let Some(i) = self.s.panels.iter().position(|p| p.n == name)
+        {
+            let both = self.s.panels.remove(i);
+            for s in ["r", "l"] {
+                let p = Panel { n: one(s), only: Some(s.into()), ..both.clone() };
+                self.s.panels.insert(i, p);
+            }
+        }
+        let wanted = |p: &Panel| match only {
+            Some(s) => p.n == one(s),
+            None => p.n == name || p.n == one("l") || p.n == one("r"),
+        };
+        let mut hits = 0;
+        for p in self.s.panels.iter_mut().filter(|p| wanted(p)) {
+            p.holes.push(hole.clone());
+            hits += 1;
+        }
+        if hits == 0 { Err(format!("there is no panel {name}")) } else { Ok(on) }
     }
 
     fn row(&mut self, r: &Row) -> Result<(), String> {
@@ -582,10 +631,11 @@ impl Grow {
                 dir: None,
                 m: "tone1".into(),
             };
-            let on = self.cut(&r.hull, &panel, hole)?;
+            let on = self.cut(&r.hull, &panel, hole, None)?;
             let c = Curve { v: Some(Side::S), closed: true, ..curve(&on, p.to_vec()) };
             self.s.curves.insert(n.clone(), c);
-            self.part(Air::Pane(Pane { c: n, on, back: r.back, m: r.m.clone(), both: true }));
+            let frame = r.frame.clone();
+            self.part(Air::Pane(Pane { c: n, on, back: r.back, m: r.m.clone(), frame, both: true }));
         }
         Ok(())
     }
@@ -641,7 +691,7 @@ impl Grow {
             dir: Some(dir),
             m: "tone2".into(),
         };
-        self.cut(&l.hull, &panel, hole)?;
+        self.cut(&l.hull, &panel, hole, None)?;
         self.s.parts.push(Part::Grille {
             c: l.n.clone(),
             dir: dir.map(|d: f64| -d),
@@ -733,11 +783,14 @@ impl Grow {
         } else {
             l.panel.clone()
         };
-        self.cut(&l.hull, &panel, hole)?;
+        let only = l.only.as_deref();
+        self.cut(&l.hull, &panel, hole, only)?;
+        let flip = only == Some("r");
         if let Some((deep, m)) = &l.bay {
-            let both = l.both || half;
+            let both = only.is_none() && (l.both || half);
             let bay = Bay { c: l.n.clone(), on: on.clone(), deep: *deep, dir, m: m.clone(), both };
-            self.part(Air::Bay(bay));
+            let bay = Part::Air(Air::Bay(bay));
+            self.s.parts.push(if flip { flipped(bay) } else { bay });
         }
         if l.bare {
             return Ok(());
@@ -780,16 +833,32 @@ impl Grow {
         if axis.cross(middle - at).dot(out) < 0.0 {
             axis = -axis;
         }
-        let both = if half { halves } else { l.both };
+        let both = only.is_none() && if half { halves } else { l.both };
         let door = Door { of: l.clone(), on, half: 0.0, at: p3(at), axis: p3(axis) };
         let part = Part::Air(Air::Door(door));
         if l.name.is_empty() {
-            self.s.parts.push(if both { doubled(part) } else { part });
+            self.s.parts.push(if both {
+                doubled(part)
+            } else if flip {
+                flipped(part)
+            } else {
+                part
+            });
             return Ok(());
         }
+        // On the right side alone everything is turned over with it.
+        let (at, part) =
+            if flip { (v(-at.x, at.y, at.z), flipped(part)) } else { (at, part) };
         let m = match l.slide {
-            Some(s) => motion("slide", V::of(s).unit(), l.range, &l.name),
-            None => hung(axis, l.range, l.open, &l.name),
+            Some(s) => {
+                let s = V::of(s).unit();
+                let s = if flip { v(-s.x, s.y, s.z) } else { s };
+                motion("slide", s, l.range, &l.name)
+            }
+            None => {
+                let axis = if flip { v(axis.x, -axis.y, -axis.z) } else { axis };
+                hung(axis, l.range, l.open, &l.name)
+            }
         };
         self.s.nodes.push(Node {
             n: l.n.clone(),
@@ -881,6 +950,7 @@ impl Grow {
                 dir: Some([0.0, -1.0, 0.0]),
                 m: "tone2".into(),
             },
+            None,
         )?;
         let mut rings = vec![z0 - (z0 - z1) * 0.006];
         rings.extend(&c.frames);
@@ -1157,6 +1227,16 @@ fn fittings(c: &Canopy, glass: &Tube, front: f64, rear: f64) -> Vec<Part> {
 }
 
 /// A part of both sides.
+/// On the right side alone.
+fn flipped(p: Part) -> Part {
+    match doubled(p) {
+        Part::Group { parts, at, rot, scale, n, step, round, axis, .. } => {
+            Part::Group { parts, at, rot, scale, n, step, round, axis, both: false, flip: true }
+        }
+        p => p,
+    }
+}
+
 fn doubled(p: Part) -> Part {
     Part::Group {
         parts: vec![p],

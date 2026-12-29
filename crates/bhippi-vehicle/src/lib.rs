@@ -1574,7 +1574,11 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     }
     let mut indoors = rooms;
     for (i, p) in spec.inside.iter().enumerate() {
-        indoors.add(part(&shop, spec, p).map_err(|e| format!("inside {i}: {e}"))?);
+        let g = part(&shop, spec, p).map_err(|e| format!("inside {i}: {e}"))?;
+        if std::env::var_os("COUNT").is_some() {
+            println!("inside {i}: {} quads", g.q.len());
+        }
+        indoors.add(g);
     }
     for l in &spec.lined {
         indoors.add(room(&shop, spec, &sides, l)?);

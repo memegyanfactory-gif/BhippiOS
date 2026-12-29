@@ -5,7 +5,7 @@ use std::f64::consts::{PI, TAU};
 
 use super::foil::half;
 use super::{rod, round_box, slab, stick};
-use crate::air::{Aerial, Bay, Door, End, Light, Pane};
+use crate::air::{Aerial, Bay, Door, End, Light, Pane, Reveal};
 use crate::master::Master;
 use crate::math::*;
 use crate::mats::Mat;
@@ -40,7 +40,7 @@ fn filled(d: &Drawn, m: &Master, back: f64, m_: Mat, grow: f64) -> Result<Geo, S
     let dir = straight(facing(d, m));
     let sides = quarters(d, m, dir)?;
     let c = Cloth::new(&sides, m);
-    let far = |w: f64| ((w / 0.05).ceil() as usize).clamp(4, 40);
+    let far = |w: f64| ((w / 0.07).ceil() as usize).clamp(4, 40);
     let (nu, nv) = (far(c.size[0]), far(c.size[1]));
     let mid = c.at(0.5, 0.5).0;
     let least = c.size[0].min(c.size[1]).max(1e-6);
@@ -57,6 +57,11 @@ pub(crate) fn pane(shop: &Shop, p: &Pane) -> Result<Geo, String> {
     let d = shop.line(&p.c)?;
     let m = shop.master(Some(&p.on))?;
     let mut g = filled(d, m, p.back, mat(&p.m)?, 0.005)?;
+    if let Some(stuff) = &p.frame {
+        // A smooth border over the edge of its opening.
+        let rows = [(0.014, 0.0008), (-0.004, -0.0020), (-0.0085, 0.0015), (-0.0100, p.back + 0.003)];
+        g.add(hem(d, m, &rows, 26, mat(stuff)?, 0).shaded(50.0));
+    }
     if d.closed && d.line.length() > 1.5 {
         g.add(ring(d, m, p.back - 0.001, [0.014, 0.006], Mat::Rubber));
     }
@@ -64,9 +69,74 @@ pub(crate) fn pane(shop: &Shop, p: &Pane) -> Result<Geo, String> {
 }
 
 /// A bar round an outline, behind the skin.
+/// A border along a closed outline: rows of (metres outwards, metres below
+/// the skin). Its row number `flat` looks out of the skin.
+fn hem(d: &Drawn, m: &Master, rows: &[(f64, f64)], n: usize, stuff: Mat, flat: usize) -> Geo {
+    let even = d.line.even(24);
+    let mid = even[1..].iter().fold(V::default(), |a, q| a + *q) * (1.0 / 24.0);
+    // Close steps round its corners, long ones between them.
+    let round = d.line.length() / n as f64;
+    let mut placed: Vec<(V, V)> =
+        (d.line.stops(0.0005, round * 4.0, round * 0.3).iter()).map(|t| m.snap(d.line.get(*t))).collect();
+    placed.pop();
+    let rings: Vec<Vec<V>> = rows
+        .iter()
+        .map(|(out, deep)| {
+            (placed.iter())
+                .map(|(q, n)| {
+                    let into = (mid - *q) - *n * (mid - *q).dot(*n);
+                    *q - *n * *deep - into.unit() * *out
+                })
+                .collect()
+        })
+        .collect();
+    let g = loft(&rings, [false, false], stuff);
+    if g.face_normal(g.q[flat * placed.len()]).dot(placed[0].1) < 0.0 { g.flipped() } else { g }
+}
+pub(crate) fn reveal(shop: &Shop, r: &Reveal) -> Result<Geo, String> {
+    let d = shop.line(&r.c)?;
+    let m = shop.master(Some(&r.on))?;
+    let stuff = mat(&r.m)?;
+    let mut line = d.line.even(30);
+    line.pop();
+    let mid = line.iter().fold(V::default(), |a, q| a + *q) * (1.0 / line.len() as f64);
+    let out = m.snap(mid).1;
+    // A funnel, a flange over the edge of the wall, and back behind it.
+    let rows = [
+        (-0.003, r.back + 0.004),
+        (0.002, mix(r.back, r.deep, 0.55)),
+        (0.010, r.deep - 0.002),
+        (0.021, r.deep + 0.008),
+        (0.031, r.deep + 0.006),
+        (0.036, r.deep - 0.006),
+    ];
+    let frame = hem(d, m, &rows, 30, stuff, 3).flipped().shaded(50.0);
+    let tall = line.iter().map(|q| (q.y - mid.y).abs()).fold(0.0, f64::max) + 0.006;
+    let wide = line.iter().map(|q| (q.z - mid.z).abs()).fold(0.0, f64::max) + 0.006;
+    let mut g = Geo::default();
+    for (side, share) in r.shade.iter().enumerate() {
+        let mut one = frame.clone();
+        if *share > 0.0 {
+            let low = tall * (1.0 - 2.0 * share);
+            let sheet = |back: f64| {
+                grid(2, 3, Mat::Tone1, |i, j| {
+                    let up = mix(low, tall, j as f64 / 3.0);
+                    let (q, n) = m.snap(mid + Z * (wide * (i as f64 - 1.0)) + Y * up);
+                    q - n * (r.back + back)
+                })
+            };
+            one.add(sheet(0.016).facing(out).shaded(40.0));
+            one.add(sheet(0.021).facing(out * -1.0).shaded(40.0));
+            let (q, n) = m.snap(mid + Y * low);
+            one.add(slab(&round_box(wide * 1.7, 0.014, 0.004, 1), q - n * (r.back + 0.020), Z, Y, 0.010, Mat::Tone1));
+        }
+        g.add(if side == 0 { one } else { one.mirrored() });
+    }
+    Ok(g)
+}
 fn ring(d: &Drawn, m: &Master, back: f64, size: [f64; 2], stuff: Mat) -> Geo {
     let line = &d.line;
-    let mut p: Vec<V> = line.stops(0.0004, 0.05, 0.004).iter().map(|t| line.get(*t)).collect();
+    let mut p: Vec<V> = line.stops(0.0008, 0.09, 0.008).iter().map(|t| line.get(*t)).collect();
     p.pop();
     let placed: Vec<(V, V)> = p.iter().map(|q| m.snap(*q)).collect();
     let mid = p.iter().fold(V::default(), |a, q| a + *q) * (1.0 / p.len() as f64);
@@ -283,12 +353,19 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
         p.pop();
     }
     // The floor of it is flat: as deep as wanted below the middle.
+    // Nowhere does it come out of the skin above it.
     let end = |q: V| {
-        let k = (mid - q).dot(dir) + deep;
+        let mut k = (mid - q).dot(dir) + deep;
+        if dir.y > 0.9 {
+            let (top, out) = on.seen(crate::spec::Side::T, q.x, q.z);
+            if out.y > 0.05 && top.y > q.y {
+                k = k.min(top.y - q.y - 0.05);
+            }
+        }
         q + dir * k.max(0.02)
     };
     let mut g = Geo::default();
-    let count = if c.closed { n } else { n };
+    let count = n;
     let wall = grid(count, 5, m, |i, j| {
         let q = p[i % p.len()];
         let into = (mid - q) - dir * (mid - q).dot(dir);
@@ -321,7 +398,11 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
         (s.iter().fold(f64::MAX, |a, b| a.min(*b)), s.iter().fold(f64::MIN, |a, b| a.max(*b)))
     };
     let ((u0, u1), (w0, w1)) = (ext(u), ext(w));
-    let at = |a: f64, b: f64, h: f64| mid + u * a + w * b + dir * (deep - h);
+    let at = |a: f64, b: f64, h: f64| {
+        let q = mid + u * a + w * b;
+        let roof = end(q);
+        roof - dir * h
+    };
     // Ribs across the ceiling and down the walls.
     let ribs = (((u1 - u0) / 0.32).round() as usize).clamp(2, 12);
     let e = (deep * 0.05).clamp(0.012, 0.045);
@@ -374,7 +455,7 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
             continue;
         }
         let stuff = [Mat::Steel, Mat::Tone2, Mat::Copper, Mat::Rubber, Mat::Satin][k as usize % 5];
-        g.add(tube(&spline(&q, &[], false, 4), r, 7, stuff).shaded(60.0));
+        g.add(tube(&spline(&q, &[], false, 2), r, 6, stuff).shaded(60.0));
     }
     for _ in 0..3 {
         let a = mix(u0, u1, 0.2 + 0.6 * chance.next());

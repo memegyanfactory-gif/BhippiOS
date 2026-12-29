@@ -49,10 +49,12 @@ pub(crate) fn air(shop: &Shop, a: &Air) -> Result<Geo, String> {
         Air::Seat(s) => pit::seat(s)?,
         Air::Cabin(c) => hold::cabin(shop, c)?,
         Air::Walls(w) => hold::walls(shop, w)?,
+        Air::Shelf(s) => hold::shelf(shop, s)?,
         Air::Store(s) => sides(store::store(s)?, s.both),
         Air::Light(l) => sides(skin::light(l)?, l.both),
         Air::Aerial(a) => sides(skin::aerial(shop, a)?, a.both),
         Air::Pane(p) => sides(skin::pane(shop, p)?, p.both),
+        Air::Reveal(r) => skin::reveal(shop, r)?,
         // It is drawn as it stands: open already, if it says so.
         Air::Door(d) => swung(skin::door(shop, d)?, V::of(d.at), V::of(d.axis), d.of.open),
         Air::Bay(b) => sides(skin::bay(shop, b)?, b.both),

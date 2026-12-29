@@ -793,7 +793,7 @@ fn fillet(shop: &Shop, f: &Foil, shape: &Shape, on: &str, m: Mat, under: Mat) ->
         let (q, k) = body.snap(p);
         (p - q).dot(k)
     };
-    let mut rows: Vec<[V; 5]> = Vec::new();
+    let mut rows: Vec<[V; 7]> = Vec::new();
     for (x, top) in &stops {
         let at = |t: f64| shape.at(t, *x, *top, 0.0);
         // Where the span line leaves the body.
@@ -829,20 +829,25 @@ fn fillet(shop: &Shop, f: &Foil, shape: &Shape, on: &str, m: Mat, under: Mat) ->
         let wing = at(t + r / shape.length / along.dot(shape.rib(t).along).abs().max(0.4));
         let up = (nw - nb * nw.dot(nb)).unit();
         let skin = body.snap(corner + up * r).0;
-        let mut row = [V::default(); 5];
+        // Its edges lie on both skins and go down into them: no slit is seen.
+        let mut row = [V::default(); 7];
         for (k, p) in row.iter_mut().enumerate() {
-            let s = k as f64 / 4.0;
+            let s = (k.clamp(1, 5) - 1) as f64 / 4.0;
             let q = wing.lerp(corner, s).lerp(corner.lerp(skin, s), s);
-            *p = q + (nw + nb).unit() * 0.0006;
+            *p = match k {
+                0 => q - nw * 0.007,
+                6 => q - nb * 0.007,
+                _ => q + (nw * (1.0 - s) + nb * s).unit() * 0.0024,
+            };
         }
         rows.push(row);
     }
     if rows.len() < 3 {
         return Ok(Geo::default());
     }
-    let mut g = grid(rows.len() - 1, 4, m, |i, j| rows[i][j]);
+    let mut g = grid(rows.len() - 1, 6, m, |i, j| rows[i][j]);
     let half = rows.len() / 2;
-    for j in 0..4 {
+    for j in 0..6 {
         for i in half..rows.len() - 1 {
             g.m[j * (rows.len() - 1) + i] = under;
         }
@@ -851,7 +856,7 @@ fn fillet(shop: &Shop, f: &Foil, shape: &Shape, on: &str, m: Mat, under: Mat) ->
     let mut sum = 0.0;
     for (i, q) in g.q.iter().enumerate() {
         let i = i % (rows.len() - 1);
-        let (wing, corner, skin) = (rows[i][0], rows[i][2], rows[i][4]);
+        let (wing, corner, skin) = (rows[i][1], rows[i][3], rows[i][5]);
         sum += g.face_normal(*q).dot((wing + skin) * 0.5 - corner) * -1.0;
     }
     if sum > 0.0 {
