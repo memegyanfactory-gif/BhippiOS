@@ -101,8 +101,9 @@ impl Lamp {
     /// its strength.
     #[must_use]
     pub fn with(mut self, function: LampFunction, light: [f32; 3]) -> Self {
-        // `max` first: it makes what is not a number 0.
-        self.gives[function as usize] = Some(light.map(|v| v.max(0.0).min(BRIGHTEST)));
+        // What is not a number gives no light.
+        let given = |v: f32| if v > 0.0 { v.min(BRIGHTEST) } else { 0.0 };
+        self.gives[function as usize] = Some(light.map(given));
         self
     }
     /// The light it gives for a function; none when it does not have it.

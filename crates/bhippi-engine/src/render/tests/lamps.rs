@@ -457,6 +457,75 @@ fn a_wide_low_lamp_glares_as_a_bar() {
     assert!(form([0.14, 0.14, 0.05])[0].is_none(), "a round or square one");
 }
 
+/// One sees a position light from every side, a brake lamp only from behind;
+/// and of single lamps in a row that signal, each waits for its turn.
+#[test]
+fn position_lights_glare_all_around_and_rows_signal_in_turn() {
+    let dir = project("lamps-around");
+    let Some(mut r) = renderer(&dir) else { return };
+    let lamp = |name: &str, side, gives: &[(&'static str, V3)]| SceneMaterial {
+        name: name.into(),
+        lamp: Some(SceneLamp { side, gives: gives.to_vec() }),
+        ..Default::default()
+    };
+    let materials = vec![
+        lamp("mast", "both", &[("day", [4.; 3])]),
+        lamp("brake", "both", &[("brake", [9., 0.2, 0.1])]),
+        lamp("turn", "left", &[("turn", [9., 2.6, 0.1])]),
+    ];
+    let small = |at: V3, material, place: f32| {
+        let mut m = block([0.05; 3], 1, material);
+        m.positions
+            .iter_mut()
+            .for_each(|p| *p = [p[0] + at[0], p[1] + at[1] - 0.025, p[2] + at[2]]);
+        m.uvs = vec![[place, 0.]; m.positions.len()];
+        m
+    };
+    let row = [0.4, 0.6, 0.8].map(|x| ([x, 1., -2.], x * 2.5 - 1.));
+    let mut meshes = vec![small([0., 3., 0.], 0, 0.), small([0., 1., -2.], 1, 0.)];
+    meshes.extend(row.map(|(at, place)| small(at, 2, place)));
+    let light = |group, at: V3, z: f32| SceneLight {
+        kind: "spot",
+        group,
+        p: vec![at],
+        r: 0.025,
+        dir: [0., 0., z],
+    };
+    let mut lights = vec![light("day", [0., 3., 0.], 1.), light("brake", [0., 1., -2.], -1.)];
+    lights.extend(row.map(|(at, _)| light("turn", at, -1.)));
+    let node = SceneNode { name: "body".into(), meshes, ..Default::default() };
+    let file = File {
+        name: "mast.glb".into(),
+        nodes: vec![node],
+        materials,
+        lights,
+        ..Default::default()
+    };
+    std::fs::write(dir.join("mast.glb"), write_scene(&file).unwrap()).unwrap();
+
+    let mut w = World::new();
+    night(&mut w);
+    let mast = model(&mut w, "mast.glb", [0.; 3]);
+    let mut seen = |lamps: Lamps, steps: usize, from: V3| {
+        w.insert(mast, Lamps { auto: false, real_lights: false, ..lamps });
+        (0..steps).for_each(|_| crate::lamps::step(&mut w, DT));
+        let ahead = math::normalize(math::sub([0., 1., 0.], from));
+        r.glares(&w, from, ahead, 1.).len()
+    };
+    let (day, dark) = (Lamps::default(), Lamps { lights: Lights::Off, ..Default::default() });
+    let (ahead, side, behind) = ([0., 2., 12.], [12., 2., 0.], [0., 2., -12.]);
+    for from in [ahead, side, behind] {
+        assert_eq!(seen(day, 1, from), 1, "the mast's light from {from:?}");
+        assert_eq!(seen(dark, 1, from), 0);
+    }
+    let braking = Lamps { brake: 1., ..dark };
+    assert_eq!([ahead, side, behind].map(|from| seen(braking, 1, from)), [0, 0, 1]);
+    // One after the other.
+    let signal = Lamps { turn: Turn::Left, sweep: 0.3, ..dark };
+    let lit: Vec<usize> = (0..20).map(|_| seen(signal, 1, behind)).collect();
+    assert!(lit.is_sorted() && lit[0] == 1 && lit.contains(&2) && lit[19] == 3, "{lit:?}");
+}
+
 /// At night the beams light the road ahead and signals flash on it, on
 /// their side; by day, and with `real_lights` off, nothing does.
 #[test]

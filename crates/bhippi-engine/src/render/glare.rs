@@ -7,7 +7,7 @@
 //! nothing cuts a piece out of it.
 use std::f32::consts::PI;
 
-use bhippi_formats::{LampFunction, LampLight, LampSide, Model};
+use bhippi_formats::{LampFunction, LampLight, LampShape, LampSide, Model};
 
 use super::lamps::{Lit, lit, part, tint};
 use super::{COLOR, DEPTH, GameRenderer, M4, SAMPLES, V3, math};
@@ -32,11 +32,14 @@ pub(super) struct Flare {
     /// One place, or the line it runs along from the inside out.
     points: Vec<V3>,
     dir: V3,
+    /// To be seen from every side: emergency and position lights.
+    around: bool,
     node: Option<usize>,
     /// What it gives when it is on.
     light: V3,
     radius: f32,
-    /// Of an emergency light: its place in the round.
+    /// Of an emergency light: its place in the round; of an indicator: how
+    /// far along the signal it is.
     place: f32,
 }
 
@@ -68,6 +71,8 @@ pub(super) fn flares(model: &Model) -> Vec<Flare> {
             side: if points[0][0] >= 0.0 { LampSide::Left } else { LampSide::Right },
             points,
             dir: l.dir,
+            around: l.function == LampFunction::Flash
+                || l.function == LampFunction::Day && l.shape == LampShape::Spot,
             node: on.node,
             light: on.light,
             // A larger lamp of the same use is no stronger, only less bright.
@@ -111,6 +116,11 @@ impl Flare {
         // How bright, and how much of a strip.
         let (much, front) = match self.function {
             Flash => (f32::from(u8::from(shown.flashes(self.place) == Some(true))), 1.0),
+            // One lamp of several in a row waits until the signal is there.
+            Turn if self.points.len() == 1 => match shown.runs(self.side) {
+                (much, front) if front >= self.place => (much, 1.0),
+                _ => (0.0, 0.0),
+            },
             Turn => shown.runs(self.side),
             f => (shown.much(f, self.side), 1.0),
         };
@@ -123,11 +133,11 @@ impl Flare {
         let far = length(to).max(1e-3);
         let way = math::normalize(math::sub(math::point(m, self.dir), math::point(m, [0.0; 3])));
         // Seen from its side a lamp fades. A beam dazzles who stands in it,
-        // the dipped one much less; an emergency light shines all around.
+        // the dipped one much less.
         let faces = (math::dot(way, to) / far).max(0.0);
         let wide = (faces / 0.35).min(1.0).powi(2);
         let seen = match self.function {
-            Flash => 1.0,
+            _ if self.around => 1.0,
             Beam => 0.3 * wide + 3.0 * faces.powi(60),
             High => 0.3 * wide + 30.0 * faces.powi(60),
             _ => wide,
