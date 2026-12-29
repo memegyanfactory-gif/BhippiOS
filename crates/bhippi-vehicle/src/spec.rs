@@ -1129,6 +1129,36 @@ pub enum Part {
         #[serde(default)]
         both: bool,
     },
+    /// A plate cut to an outline, `[a, b]` or `[a, b, corner radius]` as seen
+    /// from `v`: frames, gussets, booms, armour, the sides of a bucket.
+    Slab {
+        p: Vec<Vec<f64>>,
+        #[serde(default)]
+        v: Side,
+        /// Where its middle lies on the way through it: x seen from the
+        /// side, y from the top, z from the front.
+        #[serde(default)]
+        at: f64,
+        #[serde(default = "sheet_t")]
+        thick: f64,
+        /// Radius of its edges.
+        #[serde(default = "slab_r")]
+        r: f64,
+        /// Size of its quads.
+        #[serde(default = "slab_q")]
+        q: f64,
+        /// Which four points are the corners of its grid; the sharpest when
+        /// it does not say.
+        #[serde(default)]
+        c: Vec<usize>,
+        /// Holes that go through: `[a, b, radius]`.
+        #[serde(default)]
+        holes: Vec<Vec<f64>>,
+        #[serde(default = "steel")]
+        m: String,
+        #[serde(default)]
+        both: bool,
+    },
     /// Raised letters. Drawn on a master from a side, at two of its
     /// coordinates, or in space with `at3` and `rot`.
     Text {
@@ -1544,6 +1574,12 @@ fn round() -> f64 {
 }
 fn sheet_t() -> f64 {
     0.008
+}
+fn slab_r() -> f64 {
+    0.003
+}
+fn slab_q() -> f64 {
+    0.10
 }
 fn lamp_d() -> f64 {
     0.12

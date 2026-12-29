@@ -185,6 +185,18 @@ impl Warp<'_> {
                 None => self.seen2(*v, at),
             },
             Part::Decal { v, at, .. } => self.seen2(*v, at),
+            Part::Slab { p, v, at, holes, .. } => {
+                for p in p.iter_mut().chain(holes) {
+                    if let [a, b, ..] = p.as_mut_slice() {
+                        self.seen(*v, a, b);
+                    }
+                }
+                match v {
+                    Side::S => self.x(at),
+                    Side::T => self.y(at),
+                    Side::F | Side::R => self.z(at),
+                }
+            }
             Part::Floor { y, ends, x, .. } => {
                 self.y(y);
                 ends.iter_mut().for_each(|z| self.z(z));

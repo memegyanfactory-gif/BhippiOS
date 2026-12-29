@@ -10,6 +10,7 @@ pub(crate) mod house;
 pub(crate) mod lamp;
 pub(crate) mod sea;
 pub(crate) mod seats;
+pub(crate) mod slab;
 pub(crate) mod soft;
 pub(crate) mod spot;
 pub(crate) mod trim;

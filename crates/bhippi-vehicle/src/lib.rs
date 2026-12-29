@@ -43,7 +43,7 @@ use math::*;
 use mats::{Mat, hex};
 use mesh::Geo;
 use panel::{End, Hole, Net, crossing};
-use parts::{cabin, cycle, deck, house, lamp, sea, spot, trim, wheel};
+use parts::{cabin, cycle, deck, house, lamp, sea, slab, spot, trim, wheel};
 use shop::Shop;
 pub use spec::Spec;
 use spec::{Panel, Part};
@@ -646,6 +646,19 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         }
         Part::Sheet { p, thick, bulge, m: k, both, .. } => {
             pair(trim::sheet(p, *thick, *bulge, m(k)?)?, *both)
+        }
+        Part::Slab { p, v, at, thick, r, q, c, holes, m: k, both } => {
+            let shape = slab::SlabShape {
+                p,
+                v: *v,
+                at: *at,
+                thick: *thick,
+                r: *r,
+                quad: *q,
+                corners: c,
+                holes,
+            };
+            pair(slab::slab(&shape, m(k)?)?, *both)
         }
         Part::Lamp { c, dir, depth, cover, house, items, shell, on, both } => {
             let g = lamp::lamp(
