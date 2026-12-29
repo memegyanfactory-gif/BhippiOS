@@ -34,13 +34,13 @@
       const pairs = Object.entries(this.data.pairs); if (pairs.length) { L.push('## Side by side', ''); for (const [p, w] of pairs) L.push(`- ${BV.pairName(p)}: ${w === 'same' ? 'both the same' : BV.MAKERS[w] + ' is better'}`); L.push(''); }
       for (const v of this.list) {
         if (!this.has(v.id)) continue; const n = this.of(v.id), pick = (k) => Object.keys(BV.TOPICS).filter((t) => n.marks[t] === k).map((t) => BV.TOPICS[t].toLowerCase());
-        L.push(`## ${v.name} (made by ${BV.MAKERS[v.maker]}, id \`${v.id}\`)`, ''); if (n.stars) L.push(`- Rating: ${n.stars} of 5`);
+        L.push(`## ${v.name} (${BV.catName(v)}; made by ${BV.MAKERS[v.maker]}, id \`${v.id}\`)`, ''); if (n.stars) L.push(`- Rating: ${n.stars} of 5`);
         const good = pick('good'), fix = pick('fix'); if (good.length) L.push(`- Good: ${good.join(', ')}`); if (fix.length) L.push(`- To fix: ${fix.join(', ')}`);
         if (n.text.trim()) L.push(`- Note: ${n.text.trim().replace(/\s*\n\s*/g, ' / ')}`);
         if (n.pins.length) { L.push('- Pinned:'); n.pins.forEach((p, i) => L.push(`  ${i + 1}. ${(p.text || '').trim().replace(/\s*\n\s*/g, ' / ') || '(no words)'} (${p.part.charAt(0).toLowerCase() + p.part.slice(1)}; x ${p.at[0].toFixed(2)}, y ${p.at[1].toFixed(2)}, z ${p.at[2].toFixed(2)} m; surface "${p.mat || '?'}")`)); }
         L.push('');
       }
-      const none = this.list.filter((v) => !this.has(v.id)); if (none.length && none.length < this.list.length) L.push('## Not looked at yet', '', none.map((v) => `${v.name} (${BV.MAKERS[v.maker]})`).join(', '), '');
+      const none = this.list.filter((v) => !this.has(v.id)); if (none.length && none.length < this.list.length) L.push('## Not looked at yet', '', none.length > 40 ? `${none.length} vehicles` : none.map((v) => `${v.name} (${BV.MAKERS[v.maker]})`).join(', '), '');
       return L.join('\n').trim() + '\n';
     }
   }

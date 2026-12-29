@@ -5,7 +5,7 @@
   const BV = window.BV, { M, V } = BV, RAD = Math.PI / 180;
   // The lens for the whole vehicle: about 75 mm on a full-frame camera.
   const LENS = 18.2 * Math.PI / 180;
-  const SAMPLES = 32, BLINKS = 16, KEEP = 4;
+  const SAMPLES = 32, BLINKS = 16;
 
   const waiting = new Map();
   window.vehicleData = (id, text) => { const f = waiting.get(id); waiting.delete(id); if (f) f(text); };
@@ -43,21 +43,24 @@
     entry(id) { return this.list.find((v) => v.id === id); }
     get car() { return this.slots[this.active].car; }
 
-    // ---- what is loaded
+    // ---- what is loaded: only what is in view. One after the other; one that
+    // nobody waits for any more is passed over.
     async load(id) {
-      if (this.cars.has(id)) { const c = this.cars.get(id); this.cars.delete(id); this.cars.set(id, c); return c; }
+      if (this.cars.has(id)) return this.cars.get(id);
       if (this.loading.has(id)) return this.loading.get(id);
       const e = this.entry(id); if (!e) throw new Error('There is no vehicle called ' + id + '.');
-      const p = (async () => {
+      const before = this.line, p = (async () => {
+        await before; if (!this.slots.some((s) => s.id === id)) throw new Error('passed over');
         const glb = await BV.readGlb(await BV.unpack(await fetchCar(e))), tree = BV.growTree(glb.pos, glb.idx, BV.Car.runs(glb));
         const car = new BV.Car(this.g, glb, e); car.setTree(await tree); this.cars.set(id, car);
-        const shown = new Set(this.slots.flatMap((s) => [s.id, s.car && s.car.entry.id]));
-        for (const [k, c] of this.cars) if (this.cars.size > KEEP && k !== id && !shown.has(k)) { this.tell('drop', c); c.free(); this.cars.delete(k); }
         return car;
       })();
+      this.line = p.catch(() => {});
       this.loading.set(id, p);
       try { return await p; } finally { this.loading.delete(id); }
     }
+    // Vehicles that no half shows or is about to show go.
+    clear() { const kept = new Set(this.slots.flatMap((s) => [s.id, s.car && s.car.entry.id, s.next && s.next.car.entry.id])); for (const [k, c] of this.cars) if (!kept.has(k)) { this.tell('drop', c); c.free(); this.cars.delete(k); } }
     async show(id, at = this.active, keepView = false) {
       const s = this.slots[at]; if (!s) return;
       s.id = id; s.error = null; s.busy = true; s.share = 0; this.drop(s); this.tell('state');
@@ -65,7 +68,7 @@
         const car = await this.load(id); if (s.id !== id || !this.slots.includes(s)) return;
         s.busy = false; s.next = { car, keepView }; this.light(s); this.tell('state'); this.wake();
         await new Promise((ok) => { s.heard = ok; if (!s.next) ok(); });
-      } catch (e) { console.error(e); if (s.id === id) { s.busy = false; s.error = e.message; this.tell('state'); this.wake(); } }
+      } catch (e) { if (e.message === 'passed over' && s.id !== id) return; console.error(e); if (s.id === id) { s.busy = false; s.error = e.message; this.tell('state'); this.wake(); } }
     }
     drop(s) { if (s.bake) { s.bake.free(); s.bake = null; } s.next = null; if (s.heard) { s.heard(); s.heard = null; } }
     placeOf(key) {
@@ -87,7 +90,7 @@
       const fresh = s.car !== car, i = this.slots.indexOf(s), keep = s.next && s.next.keepView;
       s.car = car; s.place = place; s.bake = null; s.next = null; s.view.n = 0; Object.assign(car.wants, this.lamps); car.lampsAt();
       if (fresh) { this.tell('car', i); if (!keep && i === this.active) this.view(this.viewName || 'front34', true); else this.settleView(); }
-      this.tell('lit', i); this.tell('state'); if (s.heard) { s.heard(); s.heard = null; } this.wake();
+      this.clear(); this.tell('lit', i); this.tell('state'); if (s.heard) { s.heard(); s.heard = null; } this.wake();
     }
     setPlace(key) { if (!BV.PLACES[key]) return; this.look.place = key; for (const s of this.slots) this.light(s); this.tell('state'); this.redraw(); }
     setMode(mode) { if (!(mode in BV.MODES)) return; this.look.mode = mode; this.tell('state'); this.redraw(); }
@@ -100,7 +103,7 @@
     }
     async single(id) {
       const keep = id || (this.slots[this.active] && this.slots[this.active].id);
-      if (this.slots.length > 1) { if (this.active === 1 && this.slots[1].id === keep) this.slots.reverse(); const s = this.slots.pop(); this.drop(s); s.view.drop(); }
+      if (this.slots.length > 1) { if (this.active === 1 && this.slots[1].id === keep) this.slots.reverse(); const s = this.slots.pop(); this.drop(s); s.view.drop(); this.clear(); }
       this.active = 0; this.viewName = this.viewName || 'front34'; this.resize(true); this.tell('state');
       if (this.slots[0].id !== keep || !this.slots[0].car || this.slots[0].error) await this.show(keep, 0); else this.view(this.viewName, true);
     }
