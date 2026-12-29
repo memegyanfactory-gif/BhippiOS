@@ -52,6 +52,7 @@ use views::Eye;
 use crate::control::{Shading, ViewKind, ViewState};
 use crate::files::kinds::UiKind;
 use crate::hud::Placed;
+use crate::moves;
 use crate::particles;
 use crate::text::{GlyphAtlas, TextEngine};
 use crate::twod::{Camera2d, Sprite, Tilemap};
@@ -1449,7 +1450,7 @@ impl GameRenderer {
                         );
                         part.node = mesh.node;
                         let on = mesh.node.zip(rig.as_ref()).map(|(n, rig)| rig.chain(n));
-                        part.wheel = on.is_some_and(|mut c| c.any(|b| b.name.starts_with("wheel")));
+                        part.wheel = on.is_some_and(|mut c| c.any(|b| moves::is_wheel(&b.name)));
                         part.moving = self.moving(mesh);
                         part
                     })

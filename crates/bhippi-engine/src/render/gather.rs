@@ -8,6 +8,7 @@ use super::{
 };
 use crate::anim::{self, Parts};
 use crate::lamps::{self, Lamps};
+use crate::moves;
 use crate::wear::{self, Marks, Wear};
 use crate::world::{Entity, StableId, World};
 
@@ -139,20 +140,20 @@ impl GameRenderer {
                     // only for posing bones).
                     let m = world_m;
                     let normal = math::transpose(&math::invert(&m));
-                    let parts = world.get::<Parts>(e).zip(model.rig.as_ref());
+                    let rig = model.rig.as_ref();
+                    let parts = world.get::<Parts>(e).zip(rig);
                     if let Some(Err(told)) = parts.map(|(p, rig)| rig.check_parts(p)) {
                         wrong.push(format!("model {file}: {} {}", told.message, told.fix));
                     }
                     // Without an animation a model stands as its file shows it.
-                    let pose = world.get::<anim::Animation>(e).zip(model.rig.as_ref());
+                    let shifts = rig.map_or_else(Vec::new, |rig| moves::shifts(world, e, rig));
+                    let pose = world.get::<anim::Animation>(e).zip(rig);
                     let pose = pose.map(|(a, rig)| {
                         let mut pose = anim::pose(rig, Some(a));
-                        if let Some((p, rig)) = parts {
-                            anim::place(rig, p, &mut pose.bones);
-                        }
+                        anim::place(rig, &shifts, &mut pose.bones);
                         pose
                     });
-                    let moved = parts.map_or_else(Vec::new, |(p, rig)| anim::moved(rig, p));
+                    let moved = rig.map_or_else(Vec::new, |rig| anim::moved(rig, &shifts));
                     for (i, part) in model.parts.iter().enumerate() {
                         let moving = pose.as_ref().zip(part.moving.as_deref());
                         let skin = moving.and_then(|(p, m)| Some((p, m.mesh.skin.as_ref()?)));

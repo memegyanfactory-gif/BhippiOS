@@ -366,3 +366,106 @@ export function onUpdate(state) {
     let wrong = step(&mut w).unwrap_err().message;
     assert!(wrong.contains("engine.wear.set") && wrong.contains("mudd"), "{wrong}");
 }
+
+/// `engine.moves` (docs/vehicles/CONTRACT.md, "Parts that move") knows what
+/// can move, takes it there in its time and lets go of it again.
+#[test]
+fn engine_moves_takes_parts_to_their_places() {
+    use bhippi_formats::glb_scene::write_scene;
+    use bhippi_formats::glb_scene::{Scene, SceneMaterial, SceneMesh, SceneMotion, SceneNode};
+
+    use crate::moves::{self, Moves};
+    let dir = std::env::temp_dir().join(format!("bhippi-script-moves-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mesh = SceneMesh {
+        positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+        indices: vec![0, 1, 2],
+        ..Default::default()
+    };
+    let part = |name: &str, kind, axis, range, called: &str| SceneNode {
+        name: name.into(),
+        parent: Some(0),
+        meshes: vec![mesh.clone()],
+        motion: Some(SceneMotion { kind, axis, range, name: called.into() }),
+        ..Default::default()
+    };
+    let (up, ahead) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    let file = Scene {
+        name: "tank".into(),
+        materials: vec![SceneMaterial::default()],
+        nodes: vec![
+            SceneNode { name: "body".into(), meshes: vec![mesh.clone()], ..Default::default() },
+            part("turret", "turn", up, [-180.0, 180.0], "Turret"),
+            part("prop", "spin", ahead, [0.0, 8.0], "Propeller"),
+            part("steer", "turn", up, [-35.0, 35.0], "Rudder"),
+        ],
+        ..Default::default()
+    };
+    std::fs::write(dir.join("tank.glb"), write_scene(&file).unwrap()).unwrap();
+    let (mut w, id) = world_with_box();
+    let tank = w.entity(StableId(id)).unwrap();
+    let model = Some("tank.glb".into());
+    w.insert(tank, crate::render::MeshRenderer { model, ..Default::default() });
+    w.insert(tank, Moves::default());
+    let other = w.spawn();
+    w.insert(other, Name("other".into()));
+    let mut reg = Registry::new();
+    moves::register(&mut reg);
+    let mut rigs = crate::anim::Rigs::new(&dir);
+    let mut host = ScriptHost::new(1).unwrap();
+    let js = r#"
+const log = (...v) => engine.log(JSON.stringify(v));
+export function onStart() {
+  const { ends, now, auto } = engine.moves.get(engine.find("box"));
+  log(ends, now, auto);
+}
+export function onUpdate(state) {
+  const tank = engine.find("box"), other = engine.find("other"), on = engine.moves;
+  const step = (state.step = (state.step ?? 0) + 1);
+  const now = () => Object.values(on.get(tank).now).map((v) => Math.round(v * 100) / 100);
+  if (step === 1) {
+    log(on.get(other) ?? null, on.set(other, "Turret", 3), on.steer(other, 3));
+    log(on.set(tank, "Turret", 90, 0.5), on.engine(tank, 1), on.steer(tank, 50), on.get(tank).steer);
+  }
+  if (step === 16 || step === 31) log(now());
+  if (step === 31) on.set(tank, "turret", null);
+  if (step === 32) log(now()[2], on.get(tank).to);
+  if (step === 33) on.set(tank, "Turet", 3);
+  if (step === 34) on.set(tank, "Turret", "far");
+  if (step === 35) on.steer(tank, 120);
+  if (step === 36) on.set(tank, "Turret", 3, -1);
+}
+"#;
+    host.load("scripts/tank.ts", js).unwrap();
+    moves::step(&mut w, &mut rigs, 0.0);
+    let mut step = |w: &mut World| {
+        let said = host.update(w, &reg, &HashMap::new(), 1.0 / 60.0);
+        moves::step(w, &mut rigs, 1.0 / 60.0);
+        said
+    };
+    assert_eq!(
+        step(&mut w).unwrap(),
+        [
+            r#"[{"Propeller":[0,1],"Rudder":[-35,35],"Turret":[-180,180]},{"Propeller":0,"Rudder":0,"Turret":0},true]"#,
+            "[null,false,false]",
+            "[true,true,true,50]",
+        ]
+    );
+    // Half way in half the time; the propeller speeds up; the rudder is at
+    // its end.
+    let said: Vec<String> = (1..32).flat_map(|_| step(&mut w).unwrap()).collect();
+    assert_eq!(said, ["[[0.22,35,45]]", "[[0.39,35,90]]", "[0,{}]"]);
+    for wrong in [
+        "engine.moves.set: The model has no moving part named \"Turet\". Did you mean \"Turret\"?",
+        "engine.moves.set: far is not a number",
+        "engine.moves.steer: steer must be -90 to 90",
+        "engine.moves.set: over must be 0 to 600",
+    ] {
+        let said = step(&mut w).unwrap_err().message;
+        assert!(said.contains(wrong), "{said}");
+    }
+    let after = w.get::<Moves>(tank).unwrap();
+    assert!(after.to.is_empty() && after.steer == 50.0, "what is wrong changes nothing: {after:?}");
+    std::fs::remove_dir_all(dir).ok();
+}

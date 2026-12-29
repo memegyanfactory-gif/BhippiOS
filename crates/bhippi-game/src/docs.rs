@@ -553,13 +553,13 @@ the metres driven. from_hits, from_ground and dents switch that off.
 { "version": 1, "entities": [
   { "id": 1, "name": "car", "components": {
     "transform": {}, "mesh": { "model": "assets/models/sedan.glb" },
-    "wear": { "mud": 0.2, "dust": 0.3, "scratches": 0.1, "water": 0 }, "lamps": {} } },
+    "wear": { "mud": 0.2, "dust": 0.3, "scratches": 0.1, "water": 0 }, "lamps": {}, "moves": {} } },
   { "id": 2, "name": "mud hole", "components": {
     "transform": {}, "mesh": { "primitive": "plane" }, "ground": { "kind": "mud" },
     "collider": { "shape": { "type": "box", "half_extents": [4, 0.1, 4] } } } } ] }
 ```
-A script sets the levels (0 to 1), leaves marks at places in the world (metres; radius and strength may be
-left out) and turns the wheels: steering is about Y (left is +), rolling about X.
+A script sets the levels (0 to 1) and leaves marks at places in the world (metres; radius and strength may be
+left out); this one steers as well.
 ```script
 export function onStart() {
   const car = engine.find("car")!, wear = engine.wear;
@@ -570,21 +570,54 @@ export function onStart() {
   wear.wash(car, [0.9, 0.5, 1.4], 0.3);                 // wash(car): mud and dust off all of it
 }                                                       // repair(car): as new
 export function onUpdate(state: any, dt: number) {
-  const steer = 0.3, speed = 8, tyre = 0.34;            // radians, metres a second, metres
-  state.way = (state.way ?? 0) + speed * dt;
-  const a = steer / 2, b = state.way / tyre / 2;
-  const [sy, cy, sx, cx] = [Math.sin(a), Math.cos(a), Math.sin(b), Math.cos(b)];
-  const front = { rotation: [cy * sx, sy * cx, -sy * sx, cy * cx] };
-  const rear = { rotation: [sx, 0, 0, cx] }, hub = { rotation: [0, sy, 0, cy] };
-  engine.set(engine.find("car")!, "parts", { moved: { wheel_fl: front, wheel_fr: front,
-    hub_fl: hub, hub_fr: hub, wheel_rl: rear, wheel_rr: rear } });
+  const goal = 32 * engine.input("steer"), was = state.angle ?? 0;       // degrees, left is +
+  state.angle = was + Math.max(-90 * dt, Math.min(90 * dt, goal - was)); // 90 of them a second
+  engine.moves.steer(engine.find("car")!, state.angle);                  // rolling goes by itself
 }
 ```
-- `parts` opens doors and lids too, when the file has them as parts of their own.
 - Dents and turned parts change the picture; colliders keep their shape. Marks are not saved in scenes.
 - Wear that does not show: no material of the model says what surface it is. The console tells it once.
 - `paint` of `mesh`, [r, g, b] from 0 to 1, gives the vehicle another colour. Windows, lamps, trim and a second
   colour keep theirs, and the dirt, streaks and signs in its pictures stay on it.
+
+# What moves on them: wheels, turrets, landing gear, rotors
+
+`moves` on the same entity, `{}` is enough; in scripts engine.moves.steer, set, engine and get:
+- Wheels roll by themselves, as far as the car goes, however it is moved.
+- steer(id, degrees): the front wheels, left is +, the inner one a little further; a rudder or a nose wheel too.
+- set(id, "Turret", 40, 1.5): there within 1.5 seconds, gently off and gently in; without seconds at once.
+  Degrees for what turns, metres for what slides, 0 to 1 for the speed of what spins, never beyond its ends.
+  null lets go of it. The name is the one the file gives the part, or that of its node: "flap_l", "flap" for the
+  left and the right one, "gear" for all whose node begins with gear_. A wrong one throws and says which there are.
+- engine(id, 0 to 1): rotors and propellers speed up and run down. `engine` of `lamps` does it as well and makes
+  the nozzles glow.
+- get(id): the settings, and by name where each part is `now` and the `ends` it moves between; 0 is as the file
+  has it. set(plane, "Landing gear", get(plane)!.ends["Landing gear"][1], 4) folds it up, 0 puts it down again.
+- set(car, "wheel_r", 1) spins the rear wheels on the spot; after null they roll again.
+- A child entity with `socket` { "bone": "turret_gun" } goes along with a part: a camera, a muzzle flash. "bone"
+  can also be a place to look from that the file lists, such as "Bridge" or "Driver"; a camera there looks the
+  right way.
+- `parts` ({ moved: { door_fl: { rotation: [0, 0.38, 0, 0.92] } } }) moves a node by hand when the file does not
+  say how it moves; it goes before `moves`.
+A tank: A and D turn the turret, W and S lift the gun, and the gun jumps back at each shot (Space).
+```scripts/turret.ts
+export function onUpdate(state: any, dt: number) {
+  const tank = engine.find("tank")!, moves = engine.moves, { now } = moves.get(tank)!;
+  const aim = engine.input("steer"), lift = engine.input("drive"), fire = engine.input("fire");
+  if (aim !== 0) moves.set(tank, "Turret", now.Turret + 40 * dt * aim);    // 40 degrees a second
+  if (lift !== 0) moves.set(tank, "Gun", now.Gun + 15 * dt * lift);
+  if (fire && !state.fire) moves.set(tank, "Barrel", 0.3);                 // 30 cm, at once ...
+  else if (now.Barrel === 0.3) moves.set(tank, "Barrel", 0, 0.8);          // ... and slowly out again
+  state.fire = fire;
+}
+```
+What the file needs: a node that moves says how in its extras: { "dynamic": { "move": { "kind": "turn",
+"axis": [0, 1, 0], "range": [-180, 180], "name": "Turret" } } }. kind is turn (degrees about the axis through the
+node's origin, right-hand rule), slide (metres along it) or spin (range: turns a second at rest and at full
+speed); the axis is in the coordinates of the parent. Nodes hang on each other, a gun on its turret. The wheels
+and hubs named above need none; a node called steer goes by the steering, rotor..., prop... and ..._fan with spin
+by the engine. Places to look from are listed on the node `body`, in the vehicle's metres: { "dynamic": { "views":
+[{ "n": "Bridge", "at": [0, 31, 40], "to": [0, 30, 90] }] } }.
 
 # Their lamps: beams, brake lamps, indicators
 
@@ -640,7 +673,7 @@ for real lights: { "dynamic": { "lights": [{ "kind": "beam", "group": "beam", "p
 const INDEX: &str = "\
 engine_docs topics: editor (how the user looks, selects and moves things, with every key), components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), characters (people with hair, faces, clothes and movement), vehicles (cars and trucks: mud, scratches, dents, headlamps, brake lamps, indicators), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+tests (acceptance tests), recipes, animation (characters that move), modelling and texturing (3D assets with model_run and paint_run), drawing and drawing_commands (2D art with draw_run), library (ready assets and packs), characters (people with hair, faces, clothes and movement), vehicles (cars, trucks, tanks, planes, ships: mud, scratches, dents, lamps, indicators, wheels, turrets, landing gear), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -948,32 +981,86 @@ mod tests {
     #[test]
     fn the_vehicles_example_runs() {
         use bhippi_engine::script::{ScriptHost, transpile::transpile};
-        use bhippi_engine::{anim::Parts, wear::Wear};
+        use bhippi_engine::{moves::Moves, wear::Wear};
         let registry = bhippi_engine::registry();
         let scene = example(VEHICLES, "scene").join("\n");
         let mut w = bhippi_engine::world::load_scene(&scene, &registry, "s").unwrap();
         let script = example(VEHICLES, "script").join("\n");
         let mut host = ScriptHost::new(1).unwrap();
         host.load("scripts/car.ts", &transpile("scripts/car.ts", &script).unwrap()).unwrap();
-        for _ in 0..2 {
-            host.update(&mut w, &registry, &Default::default(), 1.0 / 60.0).unwrap();
+        let keys = [("steer".to_string(), 1.0)].into();
+        for _ in 0..8 {
+            host.update(&mut w, &registry, &keys, 1.0 / 60.0).unwrap();
         }
         let (_, wear) = w.query::<Wear>().next().unwrap();
         assert_eq!(wear.levels(), [0.8, 0.3, 0.1, 0.4]);
-        let (_, parts) = w.query::<Parts>().next().unwrap();
-        let [x, y, z, _] = parts.moved["wheel_fl"].rotation;
-        assert!(x > 0.0 && y > 0.1 && z < 0.0 && parts.moved.len() == 6, "{parts:?}");
+        let (_, moves) = w.query::<Moves>().next().unwrap();
+        assert!((moves.steer - 12.0).abs() < 0.01, "90 degrees a second: {moves:?}");
         assert!(INDEX.contains("vehicles (") && topic("vehicls").contains("\"vehicles\""));
 
         let Some(tsc) = crate::typecheck::find_tsc() else { return };
         let dir = std::env::temp_dir().join(format!("bhippi-vehicles-doc-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("scripts")).unwrap();
         std::fs::write(dir.join("scripts/car.ts"), script).unwrap();
-        let lamps = example(VEHICLES, "scripts/lamps.ts").join("\n");
-        std::fs::write(dir.join("scripts/lamps.ts"), lamps).unwrap();
+        for script in ["scripts/lamps.ts", "scripts/turret.ts"] {
+            std::fs::write(dir.join(script), example(VEHICLES, script).join("\n")).unwrap();
+        }
         let errors = crate::typecheck::check(&dir, &registry, Some(&tsc)).unwrap();
         std::fs::remove_dir_all(dir).ok();
         assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    /// Its tank aims, lifts its gun and fires, with a file made as it says.
+    #[test]
+    fn the_turret_example_aims_and_fires() {
+        use bhippi_engine::script::{ScriptHost, transpile::transpile};
+        use bhippi_engine::world::{Name, Transform, World};
+        use bhippi_engine::{anim::Rigs, moves, render::MeshRenderer};
+        use serde_json::json;
+        let part =
+            |name: &str, on: u32, kind: &str, axis: [f32; 3], range: [f32; 2], called: &str| {
+                json!({ "name": name, "children": [on], "extras": { "dynamic": { "move":
+                { "kind": kind, "axis": axis, "range": range, "name": called } } } })
+            };
+        let file = json!({ "asset": { "version": "2.0" }, "scene": 0, "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "name": "body", "children": [1] },
+                part("turret", 2, "turn", [0.0, 1.0, 0.0], [-180.0, 180.0], "Turret"),
+                part("turret_gun", 3, "turn", [-1.0, 0.0, 0.0], [-8.0, 20.0], "Gun"),
+                part("turret_barrel", 4, "slide", [0.0, 0.0, -1.0], [0.0, 0.5], "Barrel"),
+                { "name": "muzzle" }] });
+        let dir = std::env::temp_dir().join(format!("bhippi-turret-doc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tank.gltf"), file.to_string()).unwrap();
+        let mut w = World::new();
+        let tank = w.spawn();
+        w.insert(tank, Name("tank".into()));
+        w.insert(tank, Transform::default());
+        w.insert(tank, MeshRenderer { model: Some("tank.gltf".into()), ..Default::default() });
+        w.insert(tank, moves::Moves::default());
+        let (registry, mut rigs) = (bhippi_engine::registry(), Rigs::new(&dir));
+        let script = example(VEHICLES, "scripts/turret.ts").join("\n");
+        let mut host = ScriptHost::new(1).unwrap();
+        host.load("scripts/turret.ts", &transpile("scripts/turret.ts", &script).unwrap()).unwrap();
+        moves::step(&mut w, &mut rigs, 0.0);
+        // Some steps with these actions; then where the turret, the gun and
+        // the barrel are.
+        let mut held = |steps: u32, actions: &[(&str, f32)]| {
+            let actions = actions.iter().map(|(name, v)| (name.to_string(), *v)).collect();
+            for _ in 0..steps {
+                host.update(&mut w, &registry, &actions, 1.0 / 60.0).unwrap();
+                moves::step(&mut w, &mut rigs, 1.0 / 60.0);
+            }
+            let now = moves::now(&w, tank).unwrap().now;
+            ["Turret", "Gun", "Barrel"].map(|part| (now[part] * 100.0).round() / 100.0)
+        };
+        assert_eq!(held(60, &[("steer", 1.0), ("drive", 1.0)]), [40.0, 15.0, 0.0]);
+        assert_eq!(held(60, &[("steer", -1.0), ("drive", 1.0)]), [0.0, 20.0, 0.0]);
+        assert_eq!(held(1, &[("fire", 1.0)]), [0.0, 20.0, 0.3]);
+        assert_eq!(held(24, &[("fire", 1.0)]), [0.0, 20.0, 0.15]);
+        assert_eq!(held(24, &[]), [0.0, 20.0, 0.0]);
+        assert!(rigs.errors.is_empty(), "{:?}", rigs.errors);
+        std::fs::remove_dir_all(dir).ok();
+        assert!(topic("vehicles").len() < 16_000, "it reaches an agent in one piece");
     }
 
     /// Its lamps do on each key what the text says.

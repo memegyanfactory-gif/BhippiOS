@@ -10,11 +10,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bhippi_formats::{Bone, Clip, Model, MorphChannel, pose as posing};
+use bhippi_formats::{Bone, Clip, Model, MorphChannel, Viewpoint, pose as posing};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::inspect::{Details, FieldKind};
+use crate::moves::{self, Mover, Moves};
 use crate::render::{MeshRenderer, math};
 use crate::world::{EngineError, Entity, Registry, SceneComponent, Transform, World, did_you_mean};
 
@@ -113,13 +114,14 @@ impl SceneComponent for Animation {
     }
 }
 
-/// Follows a bone of the model on its parent: a hand, the head, the back.
-/// The engine sets this entity's transform; put the held thing under it and
-/// move that to fit.
+/// Follows a bone of the model on its parent: a hand, the head, the barrel of
+/// a turret. The engine sets this entity's transform; put the held thing
+/// under it and move that to fit.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Socket {
-    /// The bone's name in the model file.
+    /// The bone's name in the model file, or a place to look from that the
+    /// file of a vehicle has ("Bridge"): a camera there looks the right way.
     pub bone: String,
 }
 
@@ -160,6 +162,9 @@ pub struct Rig {
     pub bones: Vec<Bone>,
     pub clips: Vec<Clip>,
     pub channels: Vec<MorphChannel>,
+    /// What can move by itself, and the places to look from.
+    pub movers: Vec<Mover>,
+    pub views: Vec<Viewpoint>,
     root: M4,
 }
 
@@ -170,6 +175,8 @@ impl Rig {
             bones: model.bones.clone(),
             clips: model.clips.clone(),
             channels: model.morph_channels.clone(),
+            movers: moves::movers(model),
+            views: model.views.clone(),
             root: model.root,
         }
     }
@@ -203,11 +210,53 @@ impl Rig {
         ))
     }
 
+    /// What a socket can follow.
+    fn stands(&self) -> impl Iterator<Item = &str> + Clone {
+        self.bones
+            .iter()
+            .map(|b| &b.name)
+            .chain(self.views.iter().map(|v| &v.name))
+            .map(|n| n.as_str())
+    }
+
     fn check_bone(&self, name: &str) -> Result<(), EngineError> {
-        if self.bones.iter().any(|b| b.name == name) {
+        if self.stands().any(|n| n == name) {
             return Ok(());
         }
-        Err(unknown("unknown_bone", "bone", name, self.bones.iter().map(|b| b.name.as_str())))
+        Err(unknown("unknown_bone", "bone", name, self.stands()))
+    }
+
+    /// Where a bone, or a place to look from, is with the bones at `worlds`.
+    fn stand(&self, name: &str, worlds: &[M4]) -> Option<M4> {
+        if let Some(i) = self.bones.iter().position(|b| b.name == name) {
+            return worlds.get(i).copied();
+        }
+        let v = self.views.iter().find(|v| v.name == name)?;
+        // It is told as the file stands, and goes where its node goes.
+        let rest = posing::bones_at(&self.bones, &self.root, None, 0.0);
+        let by = math::mul(worlds.get(v.node)?, &math::invert(rest.get(v.node)?));
+        let look = math::look_to(v.at, math::sub(v.to, v.at), [0.0, 1.0, 0.0]);
+        Some(math::mul(&by, &math::invert(&look)))
+    }
+
+    /// Why `name` is no part that can move by itself, if it is not.
+    pub fn check_mover(&self, name: &str) -> Result<(), EngineError> {
+        if self.movers.iter().any(|m| m.answers(name)) {
+            return Ok(());
+        }
+        let mut labels: Vec<&str> = Vec::new();
+        for label in self.movers.iter().filter_map(Mover::label) {
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        let near = did_you_mean(name, self.movers.iter().flat_map(Mover::names));
+        Err(unknown("unknown_part", "moving part", name, labels.into_iter()).suggest(near))
+    }
+
+    /// Why one of the parts `moves` tells of cannot move.
+    pub fn check_moves(&self, moves: &Moves) -> Result<(), EngineError> {
+        moves.to.keys().try_for_each(|name| self.check_mover(name))
     }
 
     /// Why one of `parts` is no part of this model.
@@ -265,6 +314,12 @@ impl Rigs {
         }
     }
 
+    /// A model without a file.
+    #[cfg(test)]
+    pub(crate) fn keep(&mut self, file: &str, model: &Model) {
+        self.rigs.insert(file.to_string(), Some(Arc::new(Rig::of(model))));
+    }
+
     pub fn get(&mut self, file: &str) -> Option<Arc<Rig>> {
         if let Some(r) = self.rigs.get(file) {
             return r.clone();
@@ -287,10 +342,15 @@ impl Rigs {
         }
     }
 
-    fn refuse(&mut self, who: String, e: &EngineError) {
-        let near = e.did_you_mean.first().map(|n| format!(" Did you mean \"{n}\"?"));
-        self.report(format!("{who}: {}{}", e.message, near.unwrap_or_default()));
+    pub(crate) fn refuse(&mut self, who: String, e: &EngineError) {
+        self.report(format!("{who}: {}", told(e)));
     }
+}
+
+/// What is wrong with a name, which one may be meant, and which there are.
+pub(crate) fn told(e: &EngineError) -> String {
+    let near = e.did_you_mean.first().map(|n| format!(" Did you mean \"{n}\"?"));
+    format!("{}{} {}", e.message, near.unwrap_or_default(), e.fix)
 }
 
 /// The model file an entity draws.
@@ -388,20 +448,18 @@ pub fn follow(world: &mut World, rigs: &mut Rigs) {
         let posed = poses.entry(parent).or_insert_with(|| {
             let rig = model_of(world, parent).map(str::to_string).and_then(|f| rigs.get(&f))?;
             let mut worlds = pose(&rig, world.get::<Animation>(parent)).bones;
-            if let Some(parts) = world.get::<Parts>(parent) {
-                place(&rig, parts, &mut worlds);
-            }
+            place(&rig, &moves::shifts(world, parent, &rig), &mut worlds);
             Some((rig, worlds))
         });
         let Some((rig, worlds)) = posed else { continue };
-        let Some(i) = rig.bones.iter().position(|b| b.name == bone) else {
+        let Some(at) = rig.stand(&bone, worlds) else {
             if let Err(problem) = rig.check_bone(&bone) {
                 rigs.refuse(world.name_of(e), &problem);
             }
             continue;
         };
         // Only where and which way round: a held thing keeps its own size.
-        let (translation, rotation, _) = posing::decompose(&worlds[i]);
+        let (translation, rotation, _) = posing::decompose(&at);
         let t = Transform { translation, rotation, scale: [1.0; 3] };
         if world.get::<Transform>(e) != Some(&t) {
             world.insert(e, t);
@@ -424,7 +482,7 @@ pub fn offer(world: &World, rigs: &mut Rigs, details: &mut Details) {
             }
             "socket" => {
                 let Some(rig) = world.parent(e).and_then(&mut rig_of) else { continue };
-                ("/bone", rig.bones.iter().map(|b| b.name.clone()).collect())
+                ("/bone", rig.stands().map(str::to_string).collect())
             }
             _ => continue,
         };
@@ -480,26 +538,33 @@ pub fn pose(rig: &Rig, a: Option<&Animation>) -> Pose {
     Pose { bones, shapes }
 }
 
-/// Moves `bones` (where each stands) as `parts` says.
-pub fn place(rig: &Rig, parts: &Parts, bones: &mut [M4]) {
+/// Moves `bones` (where each stands) by their `shifts` (`moves::shifts`).
+pub fn place(rig: &Rig, shifts: &[Option<M4>], bones: &mut [M4]) {
+    if shifts.is_empty() {
+        return;
+    }
     let before = bones.to_vec();
     for i in 0..bones.len() {
         if let Some(p) = rig.parent(i).filter(|p| bones[*p] != before[*p]) {
             let own = math::mul(&math::invert(&before[p]), &before[i]);
             bones[i] = math::mul(&bones[p], &own);
         }
-        if let Some(t) = parts.moved.get(&rig.bones[i].name) {
-            bones[i] = math::mul(&bones[i], &t.matrix());
+        if let Some(by) = shifts.get(i).copied().flatten() {
+            bones[i] = math::mul(&bones[i], &by);
         }
     }
 }
 
 /// For each bone, what takes the meshes on it from where the file has them
-/// to where `parts` has them; `None` where nothing moved.
-pub fn moved(rig: &Rig, parts: &Parts) -> Vec<Option<M4>> {
+/// to where their `shifts` have them; `None`, or nothing at all, where
+/// nothing moved.
+pub fn moved(rig: &Rig, shifts: &[Option<M4>]) -> Vec<Option<M4>> {
+    if shifts.is_empty() {
+        return Vec::new();
+    }
     let rest = posing::bones_at(&rig.bones, &rig.root, None, 0.0);
     let mut now = rest.clone();
-    place(rig, parts, &mut now);
+    place(rig, shifts, &mut now);
     let by = |(now, rest): (&M4, &M4)| (now != rest).then(|| math::mul(now, &math::invert(rest)));
     now.iter().zip(&rest).map(by).collect()
 }
@@ -573,6 +638,20 @@ pub fn check(world: &World, rigs: &mut Rigs, file: &str) -> Vec<EngineError> {
         };
         let Some(rig) = rigs.get(model_file) else { continue };
         add(e, "parts/moved", rig.check_parts(p));
+    }
+    for (e, m) in world.query::<Moves>() {
+        let Some(model_file) = model_of(world, e) else {
+            let none =
+                EngineError::new("no_model", "", "There is no model whose parts could move.");
+            add(
+                e,
+                "moves",
+                Err(none.fix("Put it on the entity with the mesh and its model file.")),
+            );
+            continue;
+        };
+        let Some(rig) = rigs.get(model_file) else { continue };
+        add(e, "moves/to", rig.check_moves(m));
     }
     out
 }

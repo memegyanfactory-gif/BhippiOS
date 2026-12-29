@@ -91,7 +91,7 @@ fn car(dir: &Path) {
 }
 
 /// No light but that of lamps.
-fn night(w: &mut World) {
+pub(super) fn night(w: &mut World) {
     let e = put(w, "night", Transform::default());
     let black = [0.; 3];
     let env = Environment { show_sky: false, background: black, ..Default::default() };
@@ -116,7 +116,7 @@ fn front_and_rear(
 }
 
 /// What somebody would call a colour of the picture.
-fn called(c: [u8; 3]) -> &'static str {
+pub(super) fn called(c: [u8; 3]) -> &'static str {
     match c.map(i32::from) {
         [r, g, b] if r.max(g).max(b) < 40 => "dark",
         [r, g, b] if r.min(g).min(b) > 200 => "white",

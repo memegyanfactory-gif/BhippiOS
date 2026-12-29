@@ -6,8 +6,9 @@ use bhippi_formats::{LampFunction, LampLight, LampShape, LampSide, Model};
 
 use super::views::Bounds;
 use super::{GameRenderer, Light, LightKind, M4, MeshRenderer, V3, math};
-use crate::anim::{self, Parts};
+use crate::anim;
 use crate::lamps::{self, Lamps, Shown};
+use crate::moves;
 use crate::world::World;
 
 /// A light and where it stands: one of the scene, or one a lamp throws.
@@ -219,8 +220,8 @@ impl GameRenderer {
         for (_, _, e, m, shown, file) in shining {
             self.load_model(&file);
             let Some(Some(model)) = self.models.get(&file) else { continue };
-            let parts = world.get::<Parts>(e).zip(model.rig.as_ref());
-            let moved = parts.map_or_else(Vec::new, |(p, rig)| anim::moved(rig, p));
+            let moved = |rig| anim::moved(rig, &moves::shifts(world, e, rig));
+            let moved = model.rig.as_ref().map_or_else(Vec::new, moved);
             let before = beams.len();
             for ray in &model.rays {
                 let Some((light, kind)) = ray.throws(&shown, &model.rays, dark) else { continue };

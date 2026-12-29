@@ -18,6 +18,7 @@
 
 pub mod dts;
 mod lamps;
+mod moves;
 pub mod transpile;
 mod wear;
 
@@ -369,6 +370,7 @@ impl ScriptHost {
             ctx.eval::<(), _>(UI_API)?;
             wear::install(&ctx, &frame)?;
             lamps::install(&ctx, &frame)?;
+            moves::install(&ctx, &frame)?;
             ctx.eval::<(), _>(PRELUDE)?;
             Ok(())
         })

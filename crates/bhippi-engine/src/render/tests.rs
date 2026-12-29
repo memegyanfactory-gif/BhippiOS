@@ -7,6 +7,7 @@ use crate::world::{Name, Transform};
 
 mod baked;
 mod lamps;
+mod moves;
 mod worn;
 
 fn project(tag: &str) -> PathBuf {

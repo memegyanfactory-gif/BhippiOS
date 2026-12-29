@@ -199,6 +199,23 @@ declare const engine: {
     /** The glow in nozzles and thrusters, 0 to 1. */
     engine(id: EntityId, engine: number): boolean;
   };
+  /** What moves on an entity with the `moves` component: turrets, landing
+   *  gear, doors, wheels, rotors. Calls are false when it has no `moves`; a
+   *  part its model does not have throws, with the names it has. */
+  moves: {
+    /** Its settings, where each part is `now` and the `ends` it moves
+     *  between, by name; 0 is as the file has it. */
+    get(id: EntityId): (Required<Components["moves"]>
+      & { now: Record<string, number>; ends: Record<string, [number, number]> }) | undefined;
+    /** Takes a part to a place within `over` seconds (else the component's):
+     *  degrees, metres, or 0 to 1 for the speed of what spins. null lets go
+     *  of it: it goes back to how the file has it, a wheel rolls by itself. */
+    set(id: EntityId, part: string, to: number | null, over?: number): boolean;
+    /** Turns what steers by so many degrees; left is +. */
+    steer(id: EntityId, degrees: number): boolean;
+    /** How fast rotors and propellers turn, 0 to 1. */
+    engine(id: EntityId, engine: number): boolean;
+  };
 };
 
 type WearLevels = { mud: number; dust: number; scratches: number; water: number };
@@ -245,6 +262,10 @@ mod tests {
         assert!(d.contains("setText(id: string, text: string | number): void;"), "{d}");
         assert!(d.contains("set(id: EntityId, levels: Partial<WearLevels>): boolean;"), "{d}");
         assert!(d.contains("turn(id: EntityId, turn: LampSettings[\"turn\"]): boolean;"), "{d}");
+        assert!(
+            d.contains("set(id: EntityId, part: string, to: number | null, over?: number)"),
+            "{d}"
+        );
         assert_eq!(type_name("rigid-body"), "RigidBody");
     }
 }

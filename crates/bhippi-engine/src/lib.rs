@@ -14,6 +14,7 @@ pub mod hud;
 pub mod input;
 pub mod inspect;
 pub mod lamps;
+pub mod moves;
 pub mod particles;
 pub mod physics;
 pub mod physics2d;
@@ -43,5 +44,6 @@ pub fn registry() -> world::Registry {
     hud::register(&mut r);
     wear::register(&mut r);
     lamps::register(&mut r);
+    moves::register(&mut r);
     r
 }
