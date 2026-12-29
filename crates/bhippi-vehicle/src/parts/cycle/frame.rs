@@ -257,7 +257,7 @@ pub(super) fn fork(f: &Fork) -> Result<Geo, String> {
     }
     // The cap on top, with a hexagon and its adjuster.
     let r = if usd { rb } else { rs };
-    let cap = [(-0.0002, r * 0.94), (-0.0040, r * 0.92), (-0.0048, r * 0.84), (-0.0048, r * 0.66)];
+    let cap = [(-0.0002, r * 0.94), (-0.0040, r * 0.92), (-0.0048, r * 0.84), (-0.0048, r * 0.50)];
     leg.add(put(lathe(&cap, 36, cap_m).flipped()));
     let hex = [(-0.0048, r * 0.66), (-0.0118, r * 0.66), (-0.0126, r * 0.58), (-0.0126, 0.0002)];
     leg.add(put(lathe(&hex, 6, cap_m).flipped()));
@@ -292,9 +292,10 @@ pub(super) fn fork(f: &Fork) -> Result<Geo, String> {
     ];
     leg.add(lathe(&eye, 32, foot_m).at(axle));
     leg.add(set(nut(0.0105, Mat::Steel), axle + X * wide, X, front));
-    for k in [0.0, 0.016] {
-        let at = axle + down * (0.022 + k * 0.4) - front * (start * 0.55 - k);
-        leg.add(set(allen(0.0042, Mat::Steel), at + X * (start * 0.70), X, front));
+    // Two screws that hold the axle, on the flat of the foot above it.
+    for (t, up) in [(0.36, 0.0), (0.0, 0.007)] {
+        let at = knee.lerp(axle, t) - down * up;
+        leg.add(set(allen(0.0042, Mat::Steel), at + X * (start * 0.88), X, front));
     }
     if f.eyes > 0.0 {
         // Two lugs behind for the caliper.

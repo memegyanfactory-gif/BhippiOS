@@ -566,6 +566,7 @@ fn panel(
         guides,
         turns,
         joined,
+        back: p.back.as_deref().map(trim::mat).transpose()?,
     };
     let mut g = net.build_with(rims)?;
     if spec.livery.iter().any(|l| !l.m.is_empty()) {
@@ -579,6 +580,11 @@ fn panel(
         }
     }
     Ok(Skin { g, whole: middle, used, only: one_side(p)? })
+}
+
+/// Whether an opening is in a panel that one can look behind.
+fn seen_behind(spec: &Spec, c: &str) -> bool {
+    spec.panels.iter().any(|p| p.back.is_some() && p.holes.iter().any(|h| h.c == c))
 }
 
 fn pair(g: Geo, both: bool) -> Geo {
@@ -653,7 +659,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     items,
                     on: on.as_deref(),
                     quad: if spec.quad > 0.0 { spec.quad.clamp(0.018, 0.026) } else { 0.022 },
-                    shell: *shell,
+                    shell: *shell || seen_behind(spec, c),
                 },
             )?;
             // One that runs across the middle has both its halves.
@@ -694,6 +700,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     frame: *frame,
                     frame_m: m(frame_m)?,
                     on: on.as_deref(),
+                    open: seen_behind(spec, c),
                 },
             )?;
             pair(g, *both)
@@ -836,6 +843,9 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             // Letters of metal have a body to them; printed ones do not.
             let solid = matches!(m(k)?, Mat::Chrome | Mat::Satin | Mat::Gloss | Mat::Steel);
             let d = &if solid && !flat { d.max(h * 0.085) } else { *d };
+            // Raised ones stand a little in the ground: nobody sees under
+            // them where it is round.
+            let rise = |up: f64| if up <= 0.0 { -0.0009 } else { up * d };
             let letters = |put: &dyn Fn([f64; 2], f64) -> V, face: V| -> Result<Geo, String> {
                 Ok(if *flat {
                     trim::printed(text, *w, *wide, m(k)?, &|q| put(q, 1.0), face)
@@ -845,7 +855,16 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             };
             let g = if let Some(o) = at3 {
                 let o = V::of(*o);
-                letters(&|q, up| v(q[0] * h, q[1] * h, up * d), Z)?.turned(*rot).at(o)
+                let one = |s: f64| -> Result<Geo, String> {
+                    let put = |q: [f64; 2], up: f64| v(s * q[0] * h, q[1] * h, rise(up));
+                    Ok(letters(&put, Z)?.turned(*rot).at(o))
+                };
+                let mut g = one(1.0)?;
+                if *both {
+                    // The other side's are read from outside as well.
+                    g.add(one(-1.0)?.mirrored());
+                }
+                g
             } else {
                 let master = shop.master(on.as_deref())?;
                 let (mirror, face) = match side {
@@ -855,17 +874,17 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     spec::Side::R => (-1.0, -Z),
                 };
                 // On top they are read from the front of the vehicle.
-                let rise = if *side == spec::Side::T { -h } else { *h };
+                let high = if *side == spec::Side::T { -h } else { *h };
                 let put = |q: [f64; 2], up: f64| {
-                    let (p, n) = master.seen(*side, at[0] + mirror * q[0] * h, at[1] + q[1] * rise);
-                    p + n * (up * d)
+                    let (p, n) = master.seen(*side, at[0] + mirror * q[0] * h, at[1] + q[1] * high);
+                    p + n * rise(up)
                 };
                 let g = letters(&put, face)?;
                 if *both && *side == spec::Side::S {
                     // Letters must not be mirrored: the right side has its own.
                     let put = |q: [f64; 2], up: f64| {
                         let (p, n) = master.seen(*side, at[0] + q[0] * h, at[1] + q[1] * h);
-                        (p + n * (up * d)).mirrored()
+                        (p + n * rise(up)).mirrored()
                     };
                     let mut g = g;
                     g.add(letters(&put, -X)?);
@@ -952,7 +971,11 @@ fn copies(
     for (o, ways) in places {
         let copy = one.clone().framed(*o, *ways);
         // Many alike share their places in the unwrap.
-        if places.len() > 8 { g.add_alike(copy, 0) } else { g.add(copy) }
+        if places.len() > 8 {
+            g.add_alike(copy, 0)
+        } else {
+            g.add(copy)
+        }
         let way = |p: V| ways[0] * p.x + ways[1] * p.y + ways[2] * p.z;
         let mut lights = shop.lights.borrow_mut();
         for l in &own {
@@ -1266,9 +1289,7 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
         .zip(sides)
         .filter(|(p, _)| p.on == c.on && matches!(p.m.as_str(), "glass" | "privacy"))
         .filter(|(p, _)| p.s.iter().any(|s| s == "@c"))
-        .filter_map(|(_, s)| {
-            s.lines.iter().min_by(|a, b| far(a, 0).total_cmp(&far(b, 0)))
-        })
+        .filter_map(|(_, s)| s.lines.iter().min_by(|a, b| far(a, 0).total_cmp(&far(b, 0))))
         .max_by(|a, b| far(a, 1).total_cmp(&far(b, 1)));
     if let (Some(foot), Some(skin)) = (screen, skin) {
         g.add(cabin::shelf(c, &foot.even(32).iter().map(|p| skin.snap(*p)).collect::<Vec<_>>()));
@@ -1332,8 +1353,10 @@ fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
     let mut boxes: BTreeMap<(Mat, [i64; 3], bool), (V, V)> = BTreeMap::new();
     for (q, m) in g.q.iter().zip(&g.m) {
         // Windows and nozzles glow; they are no lamps.
-        let quiet =
-            matches!(m, Mat::Window | Mat::Engine | Mat::Engine2 | Mat::LampSpotBowl);
+        let quiet = matches!(
+            m,
+            Mat::Window | Mat::Engine | Mat::Engine2 | Mat::LampSpotBowl | Mat::LampFogBowl
+        );
         if m.lamp().is_empty() || quiet {
             continue;
         }
@@ -1354,11 +1377,8 @@ fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
         let at = (lo + hi) * 0.5;
         let r = ((hi.x - lo.x).max(hi.y - lo.y) * 0.5).clamp(0.004, 0.12);
         let rear = m.lamp().iter().any(|g| matches!(g.0, "tail" | "brake" | "reverse"));
-        let dir = if rear || (at.z < 0.0 && !matches!(m, Mat::LampFog | Mat::LampSpot)) {
-            -Z
-        } else {
-            Z
-        };
+        let dir =
+            if rear || (at.z < 0.0 && !matches!(m, Mat::LampFog | Mat::LampSpot)) { -Z } else { Z };
         out.push(Lit { m, at, r, dir });
     }
 }
@@ -1402,6 +1422,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
     let mut body = Geo::default();
     // By name, and by the side it is on alone.
     let mut cuts: BTreeMap<(String, i8), (f64, f64)> = BTreeMap::new();
+    let mut open: BTreeSet<String> = BTreeSet::new();
     for (p, s) in spec.panels.iter().zip(sides) {
         let mut skin = panel(shop, spec, p, s.clone(), &mut Vec::new())
             .map_err(|e| format!("panel {}: {e}", p.n))?;
@@ -1422,6 +1443,9 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         for (k, name, a, b) in used {
             if matches!(p.e.chars().nth(k), Some('j' | 'f')) {
                 continue;
+            }
+            if p.back.is_some() {
+                open.insert(name.clone());
             }
             let c = cuts.entry((name, only.unwrap_or(0.0) as i8)).or_insert((a, b));
             *c = (c.0.min(a), c.1.max(b));
@@ -1494,7 +1518,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
                 let to = (s - (b - a) / steps as f64).min(*b);
                 if to - f > 0.03 {
                     let span = [f / long, to / long];
-                    body.add(sided(trim::backing(shop, name, span)?, only));
+                    body.add(sided(trim::backing(shop, name, span, open.contains(name))?, only));
                 }
             }
         }
@@ -1731,7 +1755,9 @@ fn smokes(spec: &Spec, pieces: &[Piece]) -> Vec<(V, V, f64)> {
     }
     let mut glows: BTreeMap<[i64; 3], (V, V, V, f64)> = BTreeMap::new();
     for p in pieces.iter().filter(|p| !p.inside) {
-        for (q, _) in p.geo.q.iter().zip(&p.geo.m).filter(|(_, m)| matches!(m, Mat::Engine | Mat::Engine2)) {
+        for (q, _) in
+            p.geo.q.iter().zip(&p.geo.m).filter(|(_, m)| matches!(m, Mat::Engine | Mat::Engine2))
+        {
             let mid = q.iter().fold(V::default(), |a, i| a + p.geo.p[*i as usize]) * 0.25 + p.at;
             let n = p.geo.face_normal(*q);
             let key = [mid.x, mid.y, mid.z].map(|c| (c / 1.6).floor() as i64);
@@ -2165,7 +2191,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         }
         let (colored, roughened) = wear::takes(*m);
         let own = if wide > 0.0 { (wide / metres) as f32 } else { 1.0 };
-        if !inside && if ways.none { painted && matches!(m, Mat::Paint | Mat::Paint2) } else { colored }
+        if !inside
+            && if ways.none { painted && matches!(m, Mat::Paint | Mat::Paint2) } else { colored }
         {
             let [r, g, b, _] = s.base_color;
             s.paint = Some([r, g, b]);
@@ -2197,12 +2224,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         }
         s.double_sided = matches!(
             m,
-            Mat::Glass
-                | Mat::Canopy
-                | Mat::Privacy
-                | Mat::Lens
-                | Mat::LensRed
-                | Mat::LensAmber
+            Mat::Glass | Mat::Canopy | Mat::Privacy | Mat::Lens | Mat::LensRed | Mat::LensAmber
         );
         if !m.lamp().is_empty() {
             let side = ["both", "left", "right"][usize::from(*half)];
@@ -2241,9 +2263,9 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         name: spec.name.clone(),
         category: spec.category.clone(),
         views: spec.views.clone(),
-        waterline: spec.water.or_else(|| {
-            matches!(spec.category.as_str(), "boats" | "ships").then_some(0.0)
-        }),
+        waterline: spec
+            .water
+            .or_else(|| matches!(spec.category.as_str(), "boats" | "ships").then_some(0.0)),
         moves,
         size_m: (hi - lo).f32(),
         materials: materials.len(),

@@ -133,11 +133,25 @@ pub(crate) fn web(shop: &Shop, t: &Tip, wide: f64, m: Mat) -> Result<Geo, String
 
 /// Something dark that lies behind a shut line and follows the surface, so
 /// that it does not come through at a sharp ledge.
-pub(crate) fn backing(shop: &Shop, c: &str, span: [f64; 2]) -> Result<Geo, String> {
+/// `open`: one can look at it from behind as well.
+pub(crate) fn backing(shop: &Shop, c: &str, span: [f64; 2], open: bool) -> Result<Geo, String> {
     let d = shop.line(c)?;
     let master = shop.master(Some(&d.on))?;
     let long = d.line.length();
-    Ok(behind(master, &d.line.part(span[0] * long, span[1] * long)))
+    let mut g = behind(master, &d.line.part(span[0] * long, span[1] * long));
+    if open {
+        g.add(other_side(&g));
+    }
+    Ok(g)
+}
+
+/// A thin sheet as one sees it from behind.
+pub(crate) fn other_side(g: &Geo) -> Geo {
+    let mut other = g.clone().flipped();
+    for (p, n) in other.p.iter_mut().zip(&other.n) {
+        *p += *n * 0.0003;
+    }
+    other
 }
 
 /// Something dark behind a line on the surface.
@@ -261,7 +275,13 @@ pub(crate) fn monitor(at: V, size: [f64; 2], rot: [f64; 3], px: [f64; 4], edge: 
 }
 
 /// Rounded rectangles from one to the next.
-pub(crate) fn sections(s: &[Vec<f64>], along: &str, steps: usize, turn: usize, m: Mat) -> Result<Geo, String> {
+pub(crate) fn sections(
+    s: &[Vec<f64>],
+    along: &str,
+    steps: usize,
+    turn: usize,
+    m: Mat,
+) -> Result<Geo, String> {
     let turn = if turn == 0 { 3 } else { turn.min(24) };
     if s.len() < 2 || s.iter().any(|a| a.len() < 6) {
         return Err(
@@ -429,9 +449,8 @@ pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
         let z = if p.z < cut { cut + (p.z - cut) * 0.03 } else { p.z };
         v(p.x * taper - 0.10 * size.x * smooth(0.0, 1.0, t), p.y * taper, z)
     };
-    let whole = |k: f64, m: Mat| -> Geo {
-        blob([size.x * k, size.y * k, size.z * 2.0 * k], POW, 12, m)
-    };
+    let whole =
+        |k: f64, m: Mat| -> Geo { blob([size.x * k, size.y * k, size.z * 2.0 * k], POW, 12, m) };
     let shell = |k: f64, cut: f64, m: Mat| -> Geo { whole(k, m).moved(|p| bent(p, cut)) };
     // Its surface at a height, in the direction of a point.
     let e = |x: f64| x.abs().powf(POW);

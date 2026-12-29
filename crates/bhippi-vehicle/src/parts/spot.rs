@@ -72,6 +72,7 @@ fn bowl_of(light: Mat) -> Mat {
     match light {
         Mat::LampSpot => Mat::LampSpotBowl,
         Mat::LampBeam | Mat::LampBulb => Mat::Beam,
+        Mat::LampFog => Mat::LampFogBowl,
         _ => Mat::Reflector,
     }
 }
@@ -174,7 +175,11 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
                     }
                 }
             }
-            if cut { made.cut.add(put(bowl)) } else { made.soft.add(put(bowl)) }
+            if cut {
+                made.cut.add(put(bowl))
+            } else {
+                made.soft.add(put(bowl))
+            }
             // The socket at its foot, the bulb, the cap before it on two legs.
             let base = x(foot);
             let b = (r * 0.075).clamp(0.003, 0.009);
@@ -210,7 +215,8 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
                 4,
             );
             made.soft.add(put(lathe(&cap, 24, Mat::Chrome)));
-            let inner = [(xc + b * 0.30, 0.0005), (xc + b * 0.1, c * 0.6), (xc - b * 1.5, c * 0.96)];
+            let inner =
+                [(xc + b * 0.30, 0.0005), (xc + b * 0.1, c * 0.6), (xc - b * 1.5, c * 0.96)];
             made.soft.add(put(lathe(&inner, 24, Mat::Chrome).flipped().facing(-X)));
             for k in [0.25, 0.75] {
                 let a = k * TAU + 0.4;
@@ -286,7 +292,11 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
                     let blade = rbox([0.012, b - a, 0.0014], 0.0005, line);
                     let blade = blade.moved(|p| {
                         let q = p + v(floor + 0.006, (a + b) / 2.0, 0.0);
-                        v(q.x, q.y * turn.cos() - q.z * turn.sin(), q.y * turn.sin() + q.z * turn.cos())
+                        v(
+                            q.x,
+                            q.y * turn.cos() - q.z * turn.sin(),
+                            q.y * turn.sin() + q.z * turn.cos(),
+                        )
                     });
                     made.soft.add(put(blade));
                 }
@@ -297,7 +307,11 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
             let deep = r * 0.42;
             let steps = [(-0.0010, r * 0.996), (floor - 0.001, r * 0.975)];
             made.soft.add(put(lathe(&steps, 48, Mat::Gloss)));
-            made.soft.add(put(lathe(&[(floor - 0.001, r * 0.975), (floor - 0.0014, 0.0005)], 48, Mat::Gloss)));
+            made.soft.add(put(lathe(
+                &[(floor - 0.001, r * 0.975), (floor - 0.0014, 0.0005)],
+                48,
+                Mat::Gloss,
+            )));
             let cell = r * 0.300;
             for k in 0..7 {
                 let turn = (k as f64 + 0.5) / 6.0 * TAU;
@@ -312,7 +326,11 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
                     let q = cell * (0.94 * t).max(0.14);
                     let a = (i % n) as f64 / n as f64 * TAU;
                     let up = if j > 0 && j < 5 && (i + j) % 2 == 1 { cell * 0.05 } else { 0.0 };
-                    v(floor + 0.0012 - deep * (1.0 - t * t) * 0.6 + up, y + q * a.cos(), z + q * a.sin())
+                    v(
+                        floor + 0.0012 - deep * (1.0 - t * t) * 0.6 + up,
+                        y + q * a.cos(),
+                        z + q * a.sin(),
+                    )
                 });
                 made.cut.add(put(cup.looking(X)));
                 let o = v(0.0, y, z);

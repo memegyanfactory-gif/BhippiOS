@@ -69,9 +69,13 @@ pub(super) fn saddle(s: &Saddle) -> Result<Geo, String> {
         let draw = s.round * (1.0 - k);
         let half = (w / 2.0 - draw).max(0.004);
         let r = s.round.min(half * 0.8).min(thick * 0.45);
-        let top = |x: f64| y - crown * (x / (w / 2.0)).abs().powf(2.4) - draw * 0.9 - press(z);
-        let mut p: Vec<(P2, u8)> = Vec::new();
         let inner = half - r;
+        // Its seams end before the piping.
+        let top = |x: f64| {
+            let seam = press(z) * (1.0 - smooth(0.70, 0.98, x.abs() / inner));
+            y - crown * (x / (w / 2.0)).abs().powf(2.4) - draw * 0.9 - seam
+        };
+        let mut p: Vec<(P2, u8)> = Vec::new();
         for i in 0..=7 {
             let x = inner * f64::from(i) / 7.0;
             p.push(([x, top(x)], 0));

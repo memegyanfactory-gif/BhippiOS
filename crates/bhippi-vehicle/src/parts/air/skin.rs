@@ -191,6 +191,7 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         guides: Vec::new(),
         turns: Default::default(),
         joined: Default::default(),
+        back: None,
     };
     let long = sides[0].length().max(sides[1].length());
     let plain = l.name.is_empty() && l.pane.is_none();

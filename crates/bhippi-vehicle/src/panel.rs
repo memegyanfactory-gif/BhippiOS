@@ -54,6 +54,8 @@ pub(crate) struct Net<'a> {
     /// Stretches of a side, 0 to 1 along it, where it runs on into the next
     /// panel.
     pub joined: [Vec<[f64; 2]>; 4],
+    /// What its other side is made of, where that can be seen.
+    pub back: Option<Mat>,
 }
 
 /// What an opening has to keep clear of.
@@ -125,6 +127,27 @@ impl Work {
             s[i] + (s[i + 1] - s[i]) * (t - i as f64)
         };
         [pick(&self.su, a[0]), pick(&self.sv, a[1])]
+    }
+    /// Measures the grid lines on the finished surface: a panel round a nose
+    /// or a tank is far wider there than its short borders say, and would
+    /// get too few pixels.
+    fn measure(&mut self) {
+        // Long steps count for more than short ones.
+        let typical = |steps: &mut dyn Iterator<Item = f64>| {
+            let (sum, square) = steps.fold((0.0, 0.0), |a, d| (a.0 + d, a.1 + d * d));
+            (square / f64::max(sum, 1e-12)).max(1e-6)
+        };
+        let step = |a: usize, b: usize| (self.grid[b] - self.grid[a]).len();
+        let (mut su, mut sv) = (vec![0.0], vec![0.0]);
+        for i in 0..self.nu {
+            let mut all = (0..=self.nv).map(|j| step(self.id(i, j), self.id(i + 1, j)));
+            su.push(su[i] + typical(&mut all));
+        }
+        for j in 0..self.nv {
+            let mut all = (0..=self.nu).map(|i| step(self.id(i, j), self.id(i, j + 1)));
+            sv.push(sv[j] + typical(&mut all));
+        }
+        (self.su, self.sv) = (su, sv);
     }
     /// Where a place of the surface lies in grid lines.
     fn locate(&self, p: V) -> [f64; 2] {
@@ -306,10 +329,6 @@ impl Net<'_> {
             }
             need(a, &self.turns[k]).max(need(b, &self.turns[k + 2])).clamp(1.0, 1.35)
         };
-        let (cu, cv) = (many_of(long(0), long(2)), many_of(long(1), long(3)));
-        let nu = ((cu / self.size * more(0)).round() as usize).clamp(2, 260) + extra;
-        let mut nv = ((cv / self.size * more(1)).round() as usize).clamp(1, 260) + extra;
-        let mut su = spread(lu, nu, self.rim.map(|r| r.0));
         // Rows: evenly between the guides.
         let mut bands: Vec<(Line, Line)> = Vec::new();
         let bottom = self.sides[0].clone();
@@ -328,6 +347,37 @@ impl Net<'_> {
             Line::new(l.p)
         };
         let right = self.sides[1].clone();
+        // How far it is over the middle, from side to side or up: round a
+        // tank that is more than its short borders say.
+        let belly = |b: &Line, t: &Line, l: &Line, r: &Line, along: bool| -> f64 {
+            if !self.on.closed || self.rim.is_some() {
+                return 0.0;
+            }
+            let (c00, c10, c01, c11) = (b.get(0.0), b.get(1.0), t.get(0.0), t.get(1.0));
+            let place = |x: f64, y: f64| {
+                let p = b.get(x) * (1.0 - y) + t.get(x) * y + l.get(y) * (1.0 - x) + r.get(y) * x
+                    - (c00 * ((1.0 - x) * (1.0 - y))
+                        + c10 * (x * (1.0 - y))
+                        + c01 * ((1.0 - x) * y)
+                        + c11 * (x * y));
+                self.on.snap(p).0
+            };
+            let over = |k: f64| -> f64 {
+                let p: Vec<V> = (0..=12)
+                    .map(|i| f64::from(i) / 12.0)
+                    .map(|s| if along { place(s, k) } else { place(k, s) })
+                    .collect();
+                p.windows(2).map(|w| (w[1] - w[0]).len()).sum()
+            };
+            [0.25, 0.5, 0.75].into_iter().map(over).fold(0.0, f64::max) * 0.9
+        };
+        let whole =
+            |along: bool| belly(&bands[0].0, &bands[bands.len() - 1].1, &left, &right, along);
+        let cu = many_of(long(0), long(2)).max(whole(true));
+        let cv = many_of(long(1), long(3)).max(whole(false));
+        let nu = ((cu / self.size * more(0)).round() as usize).clamp(2, 260) + extra;
+        let mut nv = ((cv / self.size * more(1)).round() as usize).clamp(1, 260) + extra;
+        let mut su = spread(lu, nu, self.rim.map(|r| r.0));
         let xs: Vec<f64> = su.iter().map(|s| s / lu.max(1e-9)).collect();
         let low = placed(&self.sides[0], &xs, &self.turns[0], false).0;
         let high = placed(&bands[bands.len() - 1].1, &xs, &self.turns[2], true).0;
@@ -364,7 +414,7 @@ impl Net<'_> {
                 let near = 0.007f64.min(height * 0.2);
                 let (a, z) =
                     (if k > 0 { near } else { 0.0 }, if k + 1 < many { near } else { 0.0 });
-                let tall = many_of(l.length(), r.length()) - a - z;
+                let tall = many_of(l.length(), r.length()).max(belly(b, t, &l, &r, false)) - a - z;
                 let n = ((tall / self.size).round() as usize).max(1);
                 let mut rows = vec![0.0];
                 rows.extend(
@@ -520,6 +570,7 @@ impl Net<'_> {
             }
         }
         ease(&mut w, self.on, self.rim.map(|r| r.0));
+        w.measure();
         let mut dead = vec![false; nu * nv];
         let (mut loose, mut stiff) = (Vec::new(), Vec::new());
         // Where each opening lies, in grid lines: they keep out of each
@@ -1349,6 +1400,57 @@ impl Net<'_> {
                 End::Middle => {}
             }
         }
+        // The other side: the same net a little deeper, and the inner face
+        // of every rolled edge.
+        let mut inside = Geo::default();
+        // It takes less of the picture than the side everybody looks at.
+        const SMALL: f64 = 0.4;
+        if let Some(mat) = self.back {
+            let least = self.holes.iter().fold(self.roll[1], |a, h| a.min(h.roll[1]));
+            let thick = (least * 0.8).clamp(0.0008, 0.0034);
+            let mut deeper: HashMap<u32, u32> = HashMap::new();
+            let mut under = |inside: &mut Geo, i: u32| -> u32 {
+                *deeper.entry(i).or_insert_with(|| {
+                    let k = name[i as usize] as usize;
+                    let (at, m) = (g.p[k], g.n[k]);
+                    let id = inside.vert(at - m * thick, metres[i as usize].map(|c| c * SMALL), 0);
+                    inside.n.push(-m);
+                    id
+                })
+            };
+            for q in &quads {
+                let [a, b, c, d] = q.map(|i| under(&mut inside, i));
+                inside.quad([d, c, b, a], mat);
+            }
+            let mut lips: HashMap<u32, [u32; 4]> = HashMap::new();
+            for b in borders.iter().filter(|b| b.end == End::Gap) {
+                let mut col = |i: u32| -> [u32; 4] {
+                    if let Some(l) = lips.get(&i) {
+                        return *l;
+                    }
+                    let (end, m) = (g.p[rows[&i][3] as usize], g.n[name[i as usize] as usize]);
+                    let flat = shift[&i].0.unit();
+                    let (uv, out2) = (metres[i as usize], shift[&i].1);
+                    let mut put = |q: V, n: V, along: f64| {
+                        let uv = [0, 1].map(|c| (uv[c] + out2[c] * along) * SMALL);
+                        inside.n.push(n);
+                        inside.vert(q, uv, 0)
+                    };
+                    let l = [
+                        put(end, -m, 0.024),
+                        put(end - flat * 0.0020, -m, 0.020),
+                        put(end - flat * 0.0020, -flat, 0.020),
+                        under(&mut inside, i),
+                    ];
+                    lips.insert(i, l);
+                    l
+                };
+                let (ca, cb) = (col(b.a), col(b.b));
+                for k in [0, 2] {
+                    inside.quad([ca[k], ca[k + 1], cb[k + 1], cb[k]], mat);
+                }
+            }
+        }
         // Walls behind openings.
         let mut walls = Geo::default();
         for (k, h) in self.holes.iter().enumerate() {
@@ -1387,9 +1489,15 @@ impl Net<'_> {
             if !walls.p.is_empty() {
                 walls = walls.both();
             }
+            if !inside.p.is_empty() {
+                let [lu, lv] = [&w.su, &w.sv].map(|l| l.last().unwrap_or(&0.0) * SMALL);
+                inside = joined_with_mirror(inside, s, lu, lv);
+            }
         }
-        if !walls.p.is_empty() {
-            g.add(walls);
+        for more in [walls, inside] {
+            if !more.p.is_empty() {
+                g.add(more);
+            }
         }
         Ok(g)
     }

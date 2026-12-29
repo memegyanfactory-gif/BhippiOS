@@ -491,11 +491,15 @@ pub(super) fn wheel(w: &Wheel) -> Result<Geo, String> {
         }
         other => return Err(format!("no wheel {other}; there are: cast, wire, disc")),
     }
-    // Its bearings' seals.
-    let seal = [(h - 0.0030, rh * 0.62), (h - 0.0034, ax)];
+    // Its bearings' seals, and the axle through it.
+    let e = rh * if w.style == "wire" { 0.40 } else { 0.57 };
+    let seal = [(h, e), (h + 0.0008, e - 0.0008), (h + 0.0010, e * 0.8), (h + 0.0004, ax)];
     let one = lathe(&seal, 32, Mat::Rubber).facing(X);
     r.add(one.clone().moved(|p| v(-p.x, p.y, -p.z)));
     r.add(one);
+    let far = h + 0.010;
+    let rod = [(-far, 0.0002), (-far, ax), (far, ax), (far, 0.0002)];
+    r.add(lathe(&rod, 20, Mat::Steel));
     g.add(r.shaded(36.0));
     Ok(g.at(V::of(w.at)))
 }
@@ -507,6 +511,8 @@ struct Ring<F: Fn(f64) -> f64> {
     n: usize,
     rows: usize,
     hole: f64,
+    /// Every side of a cell in so many; a hole has four times as many sides.
+    fine: usize,
     /// How far each row stands ahead of the one within, in cells.
     lean: f64,
     thick: f64,
@@ -514,12 +520,11 @@ struct Ring<F: Fn(f64) -> f64> {
 
 impl<F: Fn(f64) -> f64> Ring<F> {
     fn made(&self, m: Mat) -> Geo {
-        // Every side of a cell in three.
-        const S: usize = 3;
-        let (nu, nv) = (self.n * S, self.rows * S);
+        let s = self.fine;
+        let (nu, nv) = (self.n * s, self.rows * s);
         let at = |i: usize, j: usize, x: f64| -> V {
             let t = j as f64 / nv as f64;
-            let a = ((i % nu) as f64 / S as f64 + self.lean * t * self.rows as f64) / self.n as f64
+            let a = ((i % nu) as f64 / s as f64 + self.lean * t * self.rows as f64) / self.n as f64
                 * TAU;
             polar(x, mix(self.r0, (self.r1)(a), t), a)
         };
@@ -537,19 +542,19 @@ impl<F: Fn(f64) -> f64> Ring<F> {
             let id = |i: usize, j: usize| (j * nu + i % nu) as u32;
             for cj in 0..self.rows {
                 for ci in 0..self.n {
-                    let (i0, j0) = (ci * S, cj * S);
+                    let (i0, j0) = (ci * s, cj * s);
                     if self.hole <= 0.0 {
-                        for (a, b) in (0..S).flat_map(|b| (0..S).map(move |a| (a, b))) {
+                        for (a, b) in (0..s).flat_map(|b| (0..s).map(move |a| (a, b))) {
                             let (i, j) = (i0 + a, j0 + b);
                             face.quad([id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)], m);
                         }
                         continue;
                     }
                     let mut round: Vec<(usize, usize)> = Vec::new();
-                    round.extend((0..S).map(|a| (i0 + a, j0)));
-                    round.extend((0..S).map(|b| (i0 + S, j0 + b)));
-                    round.extend((0..S).map(|a| (i0 + S - a, j0 + S)));
-                    round.extend((0..S).map(|b| (i0, j0 + S - b)));
+                    round.extend((0..s).map(|a| (i0 + a, j0)));
+                    round.extend((0..s).map(|b| (i0 + s, j0 + b)));
+                    round.extend((0..s).map(|a| (i0 + s - a, j0 + s)));
+                    round.extend((0..s).map(|b| (i0, j0 + s - b)));
                     let k = round.len();
                     let ids: Vec<u32> = round.iter().map(|(i, j)| id(*i, *j)).collect();
                     let c = ids.iter().fold(V::default(), |a, i| a + face.p[*i as usize])
@@ -607,6 +612,7 @@ pub(super) fn disc(d: &Disc) -> Result<Geo, String> {
         n: (d.holes[0] as usize).max(12),
         rows: (d.holes[1] as usize).max(1),
         hole: d.holes[2],
+        fine: 3,
         lean: 0.30,
         thick: d.thick,
     }
@@ -762,6 +768,10 @@ pub(super) fn sprocket(s: &Sprocket) -> Result<Geo, String> {
     let n = shape.len() * s.teeth;
     let h = s.thick / 2.0;
     let inner = pr - roll * 2.6;
+    let holes = (s.holes[0] as usize).max(3);
+    let fine = if s.holes[1] > 0.008 { 7 } else { 4 };
+    // The web's outline has corners; the toothed ring covers them.
+    let within = inner * (PI / (holes * fine) as f64).cos() - 0.0010;
     // Rings: inner edge, face, chamfer, edge, and back.
     let rows = [
         (h * 0.82, 0.0, false),
@@ -779,7 +789,7 @@ pub(super) fn sprocket(s: &Sprocket) -> Result<Geo, String> {
         let turn = ((i / shape.len()) as f64 + a) / s.teeth as f64 * TAU;
         let (x, t, _) = rows[j];
         // Within, the ring is round.
-        let r = mix(inner, r, t);
+        let r = mix(within, r, t);
         polar(x, r, turn)
     });
     let q = g.q[n * 3];
@@ -787,13 +797,13 @@ pub(super) fn sprocket(s: &Sprocket) -> Result<Geo, String> {
     if g.face_normal(q).dot(v(0.0, mid.y, mid.z)) < 0.0 {
         g = g.flipped();
     }
-    let holes = (s.holes[0] as usize).max(3);
     let web = Ring {
         r0: s.hub,
         r1: |_: f64| inner + 0.0008,
         n: holes,
         rows: 1,
         hole: s.holes[1].min((inner - s.hub) * 0.42),
+        fine,
         lean: 0.0,
         thick: s.thick * 0.74,
     };
@@ -955,6 +965,11 @@ pub(super) fn chain(c: &Chain) -> Result<Geo, String> {
                 put(half[i], s, if j == 0 { -1.0 } else { 1.0 }, x + thick / 2.0)
             });
             one.add_same(face.facing(X * s));
+            // What the other row of plates sees of it.
+            let face = grid(k2 - 1, 1, m, |i, j| {
+                put(half[i], s, if j == 0 { -1.0 } else { 1.0 }, x - thick / 2.0)
+            });
+            one.add_same(face.facing(X * -s));
             let around: Vec<(usize, f64)> =
                 (0..k2).map(|i| (i, 1.0)).chain((0..k2).rev().map(|i| (i, -1.0))).collect();
             let len = around.len();

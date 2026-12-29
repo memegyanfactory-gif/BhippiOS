@@ -23,6 +23,9 @@ pub(crate) struct Master {
     /// that a crease is as fine as the panels' own points.
     press: Vec<Ready>,
     arches: Vec<ArchAt>,
+    /// Both its ends are shut, as a tank's: panels on it are wider in the
+    /// middle than their borders say.
+    pub closed: bool,
 }
 
 /// Where an arch is: its middle (z, y) and radius, seen from the side.
@@ -52,6 +55,7 @@ impl Master {
         let mut m = Master::of(cage);
         m.press = press.iter().map(|f| Ready::new(f)).collect();
         m.arches = arches.to_vec();
+        m.closed = matches!(spec, MasterSpec::Loft(l) if l.close);
         Ok(m)
     }
 
@@ -68,6 +72,7 @@ impl Master {
             tri,
             press: Vec::new(),
             arches: Vec::new(),
+            closed: false,
         };
         m.normals();
         m

@@ -14,6 +14,7 @@ use crate::spec::{P2, P3};
 mod frame;
 mod motor;
 mod roll;
+mod shell;
 mod touch;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -43,6 +44,8 @@ pub enum Cycle {
     Peg(Peg),
     Crank(Crank),
     Mech(Mech),
+    Mirror(Mirror),
+    Shell(Shell),
 }
 
 /// A piece with what its fields are when a file does not say.
@@ -530,6 +533,50 @@ piece! {
     }
 }
 
+piece! {
+    /// A mirror on a stalk: the middle of its glass at `at`, which looks
+    /// along `dir`; the stalk goes from `foot` over the points `by`.
+    Mirror {
+        at: P3 = [0.0; 3],
+        dir: P3 = [0.0, 0.0, -1.0],
+        foot: P3 = [0.0; 3],
+        by: Vec<P3> = Vec::new(),
+        /// Width, height, depth.
+        size: P3 = [0.13, 0.085, 0.036],
+        /// 2: round, 5: nearly a rectangle; `drop`: wider above than below.
+        pow: f64 = 2.8,
+        drop: f64 = 0.0,
+        r: f64 = 0.0048,
+        m: String = "gloss".into(),
+        m2: String = String::new(),
+        both: bool = false,
+    }
+}
+
+piece! {
+    /// A thin skin through rows of points: mudguards, shrouds, leg shields.
+    Shell {
+        p: Vec<Vec<P3>> = Vec::new(),
+        /// Its first column lies on the middle; the other half is its image.
+        mid: bool = false,
+        /// Rows and columns with a crease, counted from 0.
+        cut: Vec<Vec<usize>> = Vec::new(),
+        /// How round its corners are: first row and first column, first row
+        /// and last column, last and last, last and first.
+        round: [f64; 4] = [0.0; 4],
+        /// Where its outer side looks.
+        face: P3 = [0.0, 1.0, 0.0],
+        thick: f64 = 0.0028,
+        /// How large its quads are; 0: what suits it.
+        q: f64 = 0.0,
+        /// Bends sharper than this stay sharp.
+        soft: f64 = 30.0,
+        m: String = "paint".into(),
+        inner: String = "plastic".into(),
+        both: bool = false,
+    }
+}
+
 /// The shape of a piece.
 pub(crate) fn cycle(c: &Cycle) -> Result<Geo, String> {
     match c {
@@ -557,6 +604,8 @@ pub(crate) fn cycle(c: &Cycle) -> Result<Geo, String> {
         Cycle::Peg(a) => touch::peg(a),
         Cycle::Crank(a) => roll::crank(a),
         Cycle::Mech(a) => roll::mech(a),
+        Cycle::Mirror(a) => shell::mirror(a),
+        Cycle::Shell(a) => shell::shell(a),
     }
 }
 
@@ -583,6 +632,8 @@ pub(crate) fn places(c: &mut Cycle) -> Vec<&mut P3> {
         Cycle::Dash(a) => vec![&mut a.at],
         Cycle::Peg(a) => vec![&mut a.at],
         Cycle::Crank(a) => vec![&mut a.at],
+        Cycle::Mirror(a) => [&mut a.at, &mut a.foot].into_iter().chain(&mut a.by).collect(),
+        Cycle::Shell(a) => a.p.iter_mut().flatten().collect(),
         Cycle::Chain(_) | Cycle::Saddle(_) | Cycle::Guard(_) | Cycle::Mech(_) => Vec::new(),
     }
 }
@@ -708,7 +759,10 @@ mod tests {
         {"i":"tape","p":[[0.05,0.9,0.4],[0.2,0.9,0.42],[0.21,0.8,0.5]]}, {"i":"dial"}, {"i":"dash"},
         {"i":"dash","style":"round"}, {"i":"dash","style":"small"}, {"i":"peg"}, {"i":"peg","style":"dirt"},
         {"i":"peg","style":"rubber","arm":[[0,0.4],[0.15,0.42]]}, {"i":"peg","style":"board"},
-        {"i":"crank"}, {"i":"mech","at":[-0.4,0.3],"up":[-0.4,0.25],"low":[-0.36,0.17]}
+        {"i":"crank"}, {"i":"mech","at":[-0.4,0.3],"up":[-0.4,0.25],"low":[-0.36,0.17]},
+        {"i":"mirror","at":[0.4,1.2,0.2],"foot":[0.3,1.1,0.3],"by":[[0.36,1.16,0.28]],"both":true},
+        {"i":"shell","p":[[[0,1,0],[0.2,1,0]],[[0,1,0.3],[0.2,1.05,0.3]]]},
+        {"i":"shell","p":[[[0,1,0],[0.1,1,0],[0.2,0.9,0]],[[0,1,0.3],[0.1,1.05,0.3],[0.2,0.9,0.3]]],"mid":true,"cut":[[],[1]],"round":[0,0.04,0.04,0]}
     ]"#;
 
     #[test]

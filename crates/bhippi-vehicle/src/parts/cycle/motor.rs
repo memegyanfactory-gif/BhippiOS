@@ -75,9 +75,15 @@ pub(super) fn cylinder(c: &Cylinder) -> Result<Geo, String> {
         m,
     );
     g.add(outward(foot));
-    let at = |x: f64, a: f64, b: f64| v(x, b * c.d / 2.0, a * c.w / 2.0);
-    for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-        g.add(set(nut(0.0062, Mat::Steel), at(0.007, a * 0.80, b * 0.78), X, Y));
+    // A place `e` within the edge at a corner of a plate w by d.
+    let corner = |x: f64, a: f64, b: f64, w: f64, d: f64, e: f64| {
+        let off = c.corner - (c.corner - e).max(0.0) * std::f64::consts::FRAC_1_SQRT_2;
+        v(x, b * (d / 2.0 - off), a * (w / 2.0 - off))
+    };
+    let corners = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
+    for (a, b) in corners {
+        let at = corner(0.007, a, b, c.w * 0.98, c.d * 0.98, 0.0085);
+        g.add(set(nut(0.0062, Mat::Steel), at, X, Y));
     }
     // The cover.
     let top = hb + hh;
@@ -136,9 +142,12 @@ pub(super) fn cylinder(c: &Cylinder) -> Result<Geo, String> {
         }
         other => return Err(format!("no cover {other}; there are: rocker, cam, flat")),
     }
-    for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0), (0.0, 1.05), (0.0, -1.05)] {
-        let p = at(top + 0.0085, a * 0.82, b * 0.80);
-        g.add(set(allen(0.0050, Mat::Steel), p, X, Y));
+    // Its screws, on the rim that stands out below it.
+    let x = top + 0.0085;
+    let mut screws = corners.map(|(a, b)| corner(x, a, b, w, d, 0.0060)).to_vec();
+    screws.extend([1.0, -1.0].map(|b| v(x, b * (d / 2.0 - 0.0055), 0.0)));
+    for p in screws {
+        g.add(set(allen(0.0046, Mat::Steel), p, X, Y));
     }
     if c.plug != 0.0 {
         let s = c.plug.signum();
@@ -178,7 +187,8 @@ pub(super) fn cover(c: &Cover) -> Result<Geo, String> {
         let half = lathe(p, n, m);
         g.add(half);
     };
-    let edge = [(0.0, r), (0.0062, r), (0.0072, r - 0.0010), (0.0072, r * 0.86)];
+    // Its back is shut too: it may stand out over what it sits on.
+    let edge = [(0.0, 0.0002), (0.0, r), (0.0062, r), (0.0072, r - 0.0010), (0.0072, r * 0.86)];
     put(&edge, 48, m);
     match c.style.as_str() {
         "dome" => put(
@@ -236,6 +246,7 @@ pub(super) fn cover(c: &Cover) -> Result<Geo, String> {
     for k in 0..c.n {
         let a = (k as f64 + 0.5) / c.n as f64 * TAU;
         let boss = [
+            (0.0, 0.0002),
             (0.0, c.screw * 1.75),
             (0.0078, c.screw * 1.75),
             (0.0084, c.screw * 1.55),
@@ -365,21 +376,28 @@ pub(super) fn can(c: &Can) -> Result<Geo, String> {
     let ring = |x: f64, w: f64, h: f64, pow: f64, cut: f64| -> Vec<V> {
         oval(w, h, pow, 44).iter().map(|q| v(x + cut * q[1], q[1], q[0])).collect()
     };
-    let body = |rows: &[(f64, f64, f64)], cut: f64, m: Mat| -> Geo {
-        // (share along, size from the pipe's to the full one, shrink)
-        let rings: Vec<Vec<V>> = rows
-            .iter()
+    // (share along, size from the pipe's to the full one, shrink)
+    let rings = |rows: &[(f64, f64, f64)], cut: f64| -> Vec<Vec<V>> {
+        rows.iter()
             .map(|(x, full, k)| {
                 let w = mix(c.r[0] * 2.0, c.w, *full) * k;
                 let h = mix(c.r[0] * 2.0, c.h, *full) * k;
                 ring(x * long, w, h, mix(2.0, c.pow, *full), cut * smooth(0.6, 1.0, *x))
             })
-            .collect();
-        let g = loft(&rings, [false, false], m);
-        let q = g.q[0];
-        let mid = q.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
-        if g.face_normal(q).dot(v(0.0, mid.y, mid.z)) < 0.0 { g.flipped() } else { g }
+            .collect()
     };
+    let skin = |rings: &[Vec<V>], m: Mat| -> Geo {
+        let g = loft(rings, [false, false], m);
+        // All of its faces are asked: a step or a cap has none that say it.
+        let out: f64 = (g.q.iter())
+            .map(|q| {
+                let mid = q.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
+                g.face_normal(*q).dot(v(0.0, mid.y, mid.z))
+            })
+            .sum();
+        if out < 0.0 { g.flipped() } else { g }
+    };
+    let body = |rows: &[(f64, f64, f64)], cut: f64, m: Mat| skin(&rings(rows, cut), m);
     let (e0, e1) = (c.ends[0], 1.0 - c.ends[1]);
     let mut g = body(
         &[
@@ -442,18 +460,19 @@ pub(super) fn can(c: &Can) -> Result<Geo, String> {
             }
         }
         _ => {
-            g.add(body(
+            let mut end = rings(
                 &[
                     face(e1, 1.0),
                     face(e1, 1.012),
                     face(mix(e1, 1.0, 0.45), 0.985),
                     face(mix(e1, 1.0, 0.80), 0.90),
                     face(1.0, mix(wide, 0.86, 0.4)),
-                    face(0.997, wide * 0.90),
                 ],
                 slant,
-                m2,
-            ));
+            );
+            // Whatever shape it has, it meets the round pipe.
+            end.push(ring(long - 0.002, q * 1.94, q * 1.94, 2.0, slant));
+            g.add(skin(&end, m2));
             let open = mouth(q, m).moved(|p| v(p.x + slant * p.y, p.y, p.z));
             g.add(open.at(X * long));
         }
@@ -520,16 +539,17 @@ pub(super) fn radiator(r: &Radiator) -> Result<Geo, String> {
     let bend = |p: V| v(p.x + r.bend * ((2.0 * p.z / w).powi(2) - 1.0).min(0.0), p.y, p.z);
     let tank = 0.026;
     let inner = w - tank * 2.0;
+    // What lies between the tanks reaches a little into them.
+    let within = inner / 2.0 + 0.009;
     // Tubes across, and the thin folded sheet between them.
     let rows = (h / 0.0105).round().max(4.0) as usize;
     let nz = 14;
     for k in 0..=rows {
         let y = mix(-h / 2.0 + 0.004, h / 2.0 - 0.004, k as f64 / rows as f64);
-        let one = grid(nz, 3, m, |i, j| {
-            let z = mix(-inner / 2.0, inner / 2.0, i as f64 / nz as f64);
-            let (x, dy) =
-                [(-d * 0.4, 0.0011), (d * 0.46, 0.0011), (d * 0.46, -0.0011), (-d * 0.4, -0.0011)]
-                    [j];
+        let one = grid(nz, 4, m, |i, j| {
+            let z = mix(-within, within, i as f64 / nz as f64);
+            let q = d * 0.46;
+            let (x, dy) = [(-q, 0.0011), (q, 0.0011), (q, -0.0011), (-q, -0.0011), (-q, 0.0011)][j];
             v(x, y + dy, z)
         });
         let up = one.face_normal(one.q[0]).y > 0.0;
@@ -537,7 +557,7 @@ pub(super) fn radiator(r: &Radiator) -> Result<Geo, String> {
     }
     let folds = (inner / 0.0055).round() as usize;
     let fins = grid(folds, rows, core, |i, j| {
-        let z = mix(-inner / 2.0, inner / 2.0, i as f64 / folds as f64);
+        let z = mix(-within, within, i as f64 / folds as f64);
         let y = mix(-h / 2.0 + 0.004, h / 2.0 - 0.004, j as f64 / rows as f64);
         v(if i % 2 == 0 { d * 0.40 } else { d * 0.10 }, y, z)
     });
@@ -545,12 +565,13 @@ pub(super) fn radiator(r: &Radiator) -> Result<Geo, String> {
     g.add(fins.moved(|p| v(-p.x, p.y, p.z)).facing(-X));
     // The two tanks at its sides, rails above and below.
     for s in [1.0, -1.0] {
-        let t = rbox([d * 1.25, h * 1.04, tank], 0.009, m).at(v(0.0, 0.0, s * (w - tank) / 2.0));
+        let t = rbox([d * 1.25, h + 0.022, tank], 0.009, m);
+        let t = t.at(v(0.0, 0.0, s * (w - tank) / 2.0));
         g.add(t);
     }
     for s in [1.0, -1.0] {
         let bar = grid(nz, 4, m, |i, j| {
-            let z = mix(-inner / 2.0 - 0.004, inner / 2.0 + 0.004, i as f64 / nz as f64);
+            let z = mix(-within, within, i as f64 / nz as f64);
             let q = [(-0.5, -1.0), (0.54, -1.0), (0.54, 1.0), (-0.5, 1.0), (-0.5, -1.0)][j];
             v(d * q.0, s * (h / 2.0 + 0.001) + q.1 * 0.0032, z)
         });
@@ -565,7 +586,7 @@ pub(super) fn radiator(r: &Radiator) -> Result<Geo, String> {
             (0.020, 0.017),
             (0.0205, 0.0002),
         ];
-        let at = v(0.0, h * 0.52, (w - tank) / 2.0 * 0.96);
+        let at = v(0.0, h / 2.0 + 0.010, (w - tank) / 2.0);
         g.add(set(lathe(&p, 24, Mat::Satin), at, Y, X));
     }
     let hose = [(0.0, 0.012), (0.030, 0.012), (0.031, 0.0145), (0.040, 0.0145), (0.041, 0.0125)];

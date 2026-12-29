@@ -212,7 +212,8 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         sides: sides.clone(),
         ends,
         holes: Vec::new(),
-        size: l.quad,
+        // A small one is as round as a large one.
+        size: l.quad.min((cloth.size[0].max(cloth.size[1]) / 14.0).max(0.004)),
         // A lamp's cover is printed black along its edge.
         rim: if clear && cloth.size[1] > 0.045 { Some((0.0055, Mat::Frit)) } else { None },
         mat: l.cover,
@@ -222,6 +223,7 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         guides: Vec::new(),
         turns: Default::default(),
         joined: Default::default(),
+        back: None,
     };
     // The cover of a lamp across the middle is whole already.
     let whole = cover.build()?;
@@ -333,6 +335,17 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
                 .sum();
             made.soft.add(if out < 0.0 { wall.flipped() } else { wall });
         }
+        let full = l.depth.max(deep);
+        let rear = grid(20, 6, l.house, |i, j| {
+            let a = [i as f64 / 20.0, j as f64 / 6.0];
+            let o = c - room.aim.dir * full;
+            let p = room.back(a, full);
+            // Bulged a little, as moulded covers are.
+            let up = (1.0 - (2.0 * a[0] - 1.0).powi(4)) * (1.0 - (2.0 * a[1] - 1.0).powi(4));
+            o + (p - o) * 0.88 + (p - o).unit() * 0.003 - room.aim.dir * (0.008 * up)
+        });
+        let sum: f64 = rear.q.iter().map(|q| rear.face_normal(*q).dot(room.aim.dir)).sum();
+        made.soft.add(if sum > 0.0 { rear.flipped() } else { rear });
     }
     let mut lights = Vec::new();
     let mut tub = room.tubs.iter();
@@ -659,8 +672,7 @@ pub(crate) fn projector(made: &mut Made, aim: &Aim, at: V, r: f64, color: Mat, l
         (r * 0.010, r * 0.992),
         (-r * 0.06, r * 0.985),
     ];
-    let ring_m =
-        if color.blinks() || matches!(color, Mat::LedWhite) { Mat::Satin } else { color };
+    let ring_m = if color.blinks() || matches!(color, Mat::LedWhite) { Mat::Satin } else { color };
     made.soft.add(put(lathe(&ring, 40, ring_m)));
     // The lens: a thick glass dome, a silver bowl behind it.
     let dome: Vec<(f64, f64)> = (0..=7)
@@ -739,8 +751,7 @@ pub(crate) fn halo(made: &mut Made, aim: &Aim, at: V, [r, w]: [f64; 2], m: Mat, 
         (0.0032, r - w * 0.5 - 0.0050),
         (-0.012, r - w * 0.5 - 0.0050),
     ];
-    made.soft
-        .add(lathe(&hem, n, Mat::Gloss).moved(|p| aim.lathe(at, p)));
+    made.soft.add(lathe(&hem, n, Mat::Gloss).moved(|p| aim.lathe(at, p)));
 }
 
 fn item(
@@ -1103,6 +1114,8 @@ pub(crate) struct GrilleShape<'a> {
     pub frame: f64,
     pub frame_m: Mat,
     pub on: Option<&'a str>,
+    /// One can look behind the panel it sits in.
+    pub open: bool,
 }
 
 /// Points along a line: `far` apart at most, and closer where it bends, so
@@ -1308,6 +1321,7 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
     let dim = if s.style == "none" && s.m != Mat::Gloss { s.m } else { Mat::Dark };
     let deep = s.back + s.d + s.room;
     let c = place(0.5, 0.5, deep);
+    let bars = g.q.len();
     if walls {
         // The outline, its points closer together where it turns.
         let mut ring: Vec<(V, V)> = Vec::new();
@@ -1358,6 +1372,18 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
             if q.x.abs() < 1e-6 { v(0.0, w.y, w.z) } else { w }
         });
         g.add(if b.face_normal(b.q[0]).dot(aim.dir) >= 0.0 { b } else { b.flipped() });
+    }
+    if s.open && g.q.len() > bars {
+        // The box itself, as it is seen from behind the panel.
+        let shut = g.clone();
+        let mut other = Geo::default();
+        for q in &shut.q[bars..] {
+            let n = shut.face_normal(*q).unit();
+            let ids = q.map(|i| other.vert(shut.p[i as usize] - n * 0.0006, [0.0, 0.0], 0));
+            other.quad([ids[3], ids[2], ids[1], ids[0]], dim);
+        }
+        other.uv.iter_mut().zip(&other.p).for_each(|(uv, p)| *uv = [p.x + p.z, p.y]);
+        g.add(other);
     }
     if s.frame > 0.0 {
         let mut pts = bends(&d.line, 0.024, 0.09);
