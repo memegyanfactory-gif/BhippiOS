@@ -100,8 +100,8 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | pickup-crew | Heavy double-cab pickup | trucks | |
 | scooter-city | Motor scooter | bikes | |
 | scooter-kick | Electric kick scooter | bikes | |
-| bike-super | Superbike | bikes | [x] Vireo RR: 184,357 quads, all four-sided; seen from all sides, near, in the saddle and at night (beam, high beam, indicators, tail, brake, plate lamp); steering and both wheels turn; packed |
-| bike-cruiser | Cruiser | bikes | |
+| bike-super | Superbike | bikes | [x] Vireo RR: 198,503 quads, all four-sided; 0 folds; seen from all sides, near, in the saddle and at night (beam, high beam, indicators, tail, brake, plate lamp); fairing with its inner side; steering and both wheels turn; packed |
+| bike-cruiser | Cruiser | bikes | [x] Sundown 1700: 197,525 quads, all four-sided; 0 folds; V-twin with fins, pushrods and belt drive, wire wheels, leather saddles; seen from all sides, near, in the saddle and at night (three head lamps, indicators, tail, brake); steering and both wheels turn; packed |
 | bike-dirt | Dirt bike | bikes | |
 | bicycle-road | Road bicycle | bikes | |
 | jetski | Jet ski: motorboat and bike in one | boats | |
