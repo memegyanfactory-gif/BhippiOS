@@ -267,7 +267,7 @@ pub(crate) fn monitor(at: V, size: [f64; 2], rot: [f64; 3], px: [f64; 4], edge: 
             let x = px[0] + px[2] * (0.5 + (i as f64 - 0.5) * sx);
             // The page's head stays when its foot has to go.
             let y = px[1] + px[3] * sy * (1.0 - j as f64);
-            page.uv[j * 2 + i] = [x / crate::flight::WIDE, y / crate::flight::HIGH];
+            page.uv[j * 2 + i] = [x / crate::flight::WIDE, y / crate::readout::TALL];
         }
     }
     g.add(page);

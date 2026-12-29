@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 184 pieces now.
+stands in `FLEET.md`. 187 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -39,7 +39,7 @@ stands in `FLEET.md`. 184 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 21
+## Trucks, vans and buses (`trucks`): 24
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -63,7 +63,10 @@ stands in `FLEET.md`. 184 pieces now.
 | van-tipper | Carta Tipper | Builder's tipper | 258,209 | 6.1 m |
 | motorhome | Carta Nomad | Motorhome | 353,354 | 7.4 m |
 | minibus | Carta 17 | Minibus | 330,805 | 6.5 m |
+| bus-city | Cityline 12 | City bus | 387,990 | 12.1 m |
 | bus-double | Cityline Two | Double-decker bus | 448,046 | 11.0 m |
+| bus-coach | Horizon 13 | Touring coach | 446,342 | 13.1 m |
+| bus-sleeper | Nightliner | Sleeper bus | 421,753 | 12.1 m |
 
 ## Bikes and scooters (`bikes`): 40
 

@@ -1,9 +1,15 @@
-//! What the screens of ships, control rooms and spacecraft show, drawn by code
-//! into one picture (the material `readout`): twelve pages, four in a row.
+//! What the screens of ships, control rooms, spacecraft, buses and machines
+//! show, drawn by code into one picture (the material `readout`): sixteen
+//! pages, four in a row.
+
+mod road;
 
 use crate::bake::png;
-use crate::flight::{FINE, HIGH, Paper, WIDE, spot};
+use crate::flight::{FINE, Paper, WIDE, spot};
 use crate::math::*;
+
+/// The picture's height, in the measure of [`WIDE`].
+pub(crate) const TALL: f64 = 1024.0;
 
 type Rgb = [f64; 3];
 const WHITE: Rgb = [0.90, 0.93, 0.95];
@@ -15,9 +21,9 @@ const RED: Rgb = [0.95, 0.12, 0.08];
 const NIGHT: Rgb = [0.006, 0.012, 0.022];
 
 /// The pages by name, in the order they lie in the picture.
-pub(crate) const PAGES: [&str; 12] = [
+pub(crate) const PAGES: [&str; 16] = [
     "radar", "chart", "conning", "engine", "status", "depth", "camera", "targets", "stars", "hull",
-    "orbit", "power",
+    "orbit", "power", "dials", "route", "works", "rear",
 ];
 
 /// Where a page lies in the picture.
@@ -497,10 +503,11 @@ fn power(g: &mut Page<'_>) {
 
 /// All pages in one picture.
 pub(crate) fn picture() -> Result<Vec<u8>, String> {
-    let (w, h) = ((WIDE * FINE) as usize, (HIGH * FINE) as usize);
-    let mut p = Paper::new();
-    let draw: [fn(&mut Page<'_>); 12] = [
+    let (w, h) = ((WIDE * FINE) as usize, (TALL * FINE) as usize);
+    let mut p = Paper::tall(TALL);
+    let draw: [fn(&mut Page<'_>); 16] = [
         radar, chart, conning, engine, status, depth, camera, targets, stars, hull, orbit, power,
+        road::dials, road::route, road::works, road::rear,
     ];
     for (f, name) in draw.iter().zip(PAGES) {
         let r = page(name)?;
@@ -520,7 +527,7 @@ mod tests {
     fn every_page_lies_within_the_picture() {
         for name in PAGES {
             let r = page(name).unwrap();
-            assert!(r[0] + r[2] <= WIDE && r[1] + r[3] <= HIGH, "{name}");
+            assert!(r[0] + r[2] <= WIDE && r[1] + r[3] <= TALL, "{name}");
         }
         assert!(page("telephone").unwrap_err().contains("radar"));
     }

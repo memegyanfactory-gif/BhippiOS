@@ -72,8 +72,11 @@ pub(crate) struct Paper {
 
 impl Paper {
     pub fn new() -> Paper {
-        let n = (WIDE * FINE * HIGH * FINE) as usize;
-        Paper { px: vec![BLACK; n], clip: [0.0, 0.0, WIDE, HIGH] }
+        Paper::tall(HIGH)
+    }
+    pub fn tall(high: f64) -> Paper {
+        let n = (WIDE * FINE * high * FINE) as usize;
+        Paper { px: vec![BLACK; n], clip: [0.0, 0.0, WIDE, high] }
     }
     pub fn put(&mut self, r: [f64; 4], f: impl Fn(f64, f64) -> (Rgb, f64)) {
         let c = self.clip;
