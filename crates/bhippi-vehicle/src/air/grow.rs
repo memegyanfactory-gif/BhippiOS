@@ -253,6 +253,23 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
         }
     }
     g.s.views.rotate_left(own);
+    // What is fixed to another node comes after it.
+    let mut left = std::mem::take(&mut g.s.nodes);
+    while !left.is_empty() {
+        let there = |n: &Node, all: &[Node]| {
+            n.of.is_empty() || n.of == "body" || all.iter().any(|a| a.n == n.of)
+        };
+        let (now, later): (Vec<Node>, Vec<Node>) = {
+            let all = &g.s.nodes;
+            left.into_iter().partition(|n| there(n, all))
+        };
+        if now.is_empty() {
+            g.s.nodes.extend(later);
+            break;
+        }
+        g.s.nodes.extend(now);
+        left = later;
+    }
     Ok(g.s)
 }
 
@@ -768,6 +785,11 @@ impl Grow {
             let c = Curve { v, closed: true, ..curve(&on, p.to_vec()) };
             self.s.curves.insert(format!("{}_w", l.n), c);
         }
+        for (k, p) in l.panes.iter().enumerate() {
+            let v = Some(if l.v == "s" { Side::S } else { Side::T });
+            let c = Curve { v, closed: true, ..curve(&on, p.clone()) };
+            self.s.curves.insert(format!("{}_w{k}", l.n), c);
+        }
         let hole = HoleSpec {
             c: l.n.clone(),
             roll: [0.0016, 0.006],
@@ -790,7 +812,18 @@ impl Grow {
             let both = only.is_none() && (l.both || half);
             let bay = Bay { c: l.n.clone(), on: on.clone(), deep: *deep, dir, m: m.clone(), both };
             let bay = Part::Air(Air::Bay(bay));
-            self.s.parts.push(if flip { flipped(bay) } else { bay });
+            let bay = if flip { flipped(bay) } else { bay };
+            if l.open == 0.0 && !l.bare {
+                // Its shade counts from the moment it is open.
+                self.s.nodes.push(Node {
+                    n: format!("{}_bay", l.n),
+                    inside: true,
+                    parts: vec![bay],
+                    ..Node::default()
+                });
+            } else {
+                self.s.parts.push(bay);
+            }
         }
         if l.bare {
             return Ok(());
@@ -834,8 +867,14 @@ impl Grow {
             axis = -axis;
         }
         let both = only.is_none() && if half { halves } else { l.both };
-        let door = Door { of: l.clone(), on, half: 0.0, at: p3(at), axis: p3(axis) };
-        let part = Part::Air(Air::Door(door));
+        // Drawn shut, what is inside of it stands by itself: it has no shade.
+        let apart = !l.name.is_empty() && l.open == 0.0;
+        let one = |part: &str| {
+            let (of, on, part) = (l.clone(), on.clone(), part.to_string());
+            Part::Air(Air::Door(Door { of, on, half: 0.0, at: p3(at), axis: p3(axis), part }))
+        };
+        let part = one(if apart { "out" } else { "" });
+        let within = apart.then(|| one("in"));
         if l.name.is_empty() {
             self.s.parts.push(if both {
                 doubled(part)
@@ -847,6 +886,7 @@ impl Grow {
             return Ok(());
         }
         // On the right side alone everything is turned over with it.
+        let within = within.map(|p| if flip { flipped(p) } else { p });
         let (at, part) =
             if flip { (v(-at.x, at.y, at.z), flipped(part)) } else { (at, part) };
         let m = match l.slide {
@@ -868,6 +908,17 @@ impl Grow {
             parts: vec![part],
             ..Node::default()
         });
+        if let Some(p) = within {
+            self.s.nodes.push(Node {
+                n: format!("{}_in", l.n),
+                of: l.n.clone(),
+                at: p3(at),
+                both,
+                inside: true,
+                parts: vec![p],
+                ..Node::default()
+            });
+        }
         Ok(())
     }
 

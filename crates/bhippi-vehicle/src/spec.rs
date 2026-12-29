@@ -102,6 +102,9 @@ pub struct Node {
     pub motion: Option<Motion>,
     /// Panels of the vehicle that belong to it: a canopy, a hatch.
     pub take: Vec<String>,
+    /// It is only seen from inside or while something is open: no wear, and
+    /// no shade painted into it.
+    pub inside: bool,
     pub parts: Vec<Part>,
     pub masters: BTreeMap<String, MasterSpec>,
     pub press: Vec<Press>,

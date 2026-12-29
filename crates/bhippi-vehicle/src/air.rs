@@ -241,6 +241,8 @@ pub struct Lid {
     pub gap: f64,
     /// A window in it: middle (as `at`), size, corners.
     pub pane: Option<[f64; 5]>,
+    /// Or windows of any shape: their outlines, seen as `p` is.
+    pub panes: Vec<Vec<Vec<f64>>>,
     /// The room behind it: how deep, and what its walls are made of.
     pub bay: Option<(f64, String)>,
     /// Which way the room goes in.
@@ -274,6 +276,7 @@ impl Default for Lid {
             both: true,
             gap: 0.004,
             pane: None,
+            panes: Vec::new(),
             bay: None,
             dir: None,
             bare: false,
@@ -1298,6 +1301,8 @@ pub struct Door {
     /// Where it hangs and how it is turned already.
     pub at: P3,
     pub axis: P3,
+    /// `out`, its outer skin alone, or `in`, what one sees of it from inside.
+    pub part: String,
 }
 
 /// The room behind an opening.

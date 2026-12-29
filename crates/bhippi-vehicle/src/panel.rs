@@ -208,6 +208,150 @@ fn back_from(side: usize, nu: f64, nv: f64, a: [f64; 2]) -> [f64; 2] {
     }
 }
 
+/// The cells a closed outline covers with a little room round it, as one
+/// piece that touches itself nowhere, and the way round them, clockwise.
+#[allow(clippy::type_complexity)]
+fn covered(line: &[[f64; 2]], nu: usize, nv: usize) -> Option<(Vec<[usize; 2]>, Vec<[usize; 2]>)> {
+    let inside = |p: [f64; 2]| {
+        let mut odd = false;
+        for (k, a) in line.iter().enumerate() {
+            let b = line[(k + 1) % line.len()];
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+                odd = !odd;
+            }
+        }
+        odd
+    };
+    let near = |i: usize, j: usize| {
+        line.iter().any(|p| {
+            let dx = (i as f64 - p[0]).max(p[0] - i as f64 - 1.0).max(0.0);
+            let dy = (j as f64 - p[1]).max(p[1] - j as f64 - 1.0).max(0.0);
+            dx.hypot(dy) < 0.5
+        })
+    };
+    let mut on: Vec<bool> = (0..nu * nv)
+        .map(|k| {
+            let (i, j) = (k % nu, k / nu);
+            inside([i as f64 + 0.5, j as f64 + 0.5]) || near(i, j)
+        })
+        .collect();
+    let get = |on: &[bool], i: isize, j: isize| {
+        i >= 0 && j >= 0 && i < nu as isize && j < nv as isize && on[j as usize * nu + i as usize]
+    };
+    // No notches one cell wide, no two cells that only share a corner.
+    for _ in 0..12 {
+        let mut more = Vec::new();
+        for j in 0..nv as isize {
+            for i in 0..nu as isize {
+                if get(&on, i, j) {
+                    continue;
+                }
+                let [l, r, d, u] =
+                    [get(&on, i - 1, j), get(&on, i + 1, j), get(&on, i, j - 1), get(&on, i, j + 1)];
+                let pinch = [(-1, -1), (1, -1), (-1, 1), (1, 1)].iter().any(|(x, y)| {
+                    get(&on, i + x, j) && get(&on, i, j + y) && !get(&on, i + x, j + y)
+                });
+                if l && r || d && u || pinch {
+                    more.push(j as usize * nu + i as usize);
+                }
+            }
+        }
+        if more.is_empty() {
+            break;
+        }
+        for k in more {
+            on[k] = true;
+        }
+    }
+    // The way round them.
+    let mut next: HashMap<[usize; 2], [usize; 2]> = HashMap::new();
+    let mut cells = Vec::new();
+    for j in 0..nv {
+        for i in 0..nu {
+            if !on[j * nu + i] {
+                continue;
+            }
+            cells.push([i, j]);
+            let (x, y) = (i as isize, j as isize);
+            let mut edge = |open: bool, a: [usize; 2], b: [usize; 2]| {
+                open || next.insert(a, b).is_none()
+            };
+            let good = edge(get(&on, x - 1, y), [i, j], [i, j + 1])
+                && edge(get(&on, x, y + 1), [i, j + 1], [i + 1, j + 1])
+                && edge(get(&on, x + 1, y), [i + 1, j + 1], [i + 1, j])
+                && edge(get(&on, x, y - 1), [i + 1, j], [i, j]);
+            if !good {
+                return None;
+            }
+        }
+    }
+    let first = *next.keys().min()?;
+    let mut ring = vec![first];
+    let mut at = first;
+    loop {
+        at = *next.get(&at)?;
+        if at == first {
+            break;
+        }
+        ring.push(at);
+        if ring.len() > next.len() {
+            return None;
+        }
+    }
+    (ring.len() == next.len()).then_some((cells, ring))
+}
+
+/// Which place of a closed outline (as an index into it) belongs to each
+/// corner of the way round its cells: evenly spread, the nearest on the
+/// whole, one on each bend.
+fn paired(ring: &[[usize; 2]], line: &[[f64; 2]], bends: &[usize]) -> Vec<f64> {
+    let (m, n) = (ring.len(), line.len() as f64);
+    let near: Vec<f64> = (ring.iter())
+        .map(|r| {
+            let off = |p: &[f64; 2]| (p[0] - r[0] as f64).hypot(p[1] - r[1] as f64);
+            (0..line.len()).min_by(|a, b| off(&line[*a]).total_cmp(&off(&line[*b]))).unwrap_or(0) as f64
+        })
+        .collect();
+    let turned = |a: f64| (a + n / 2.0).rem_euclid(n) - n / 2.0;
+    // The best start for even steps.
+    let even = |s: f64, k: usize| s + n * k as f64 / m as f64;
+    let start = (0..line.len())
+        .map(|s| s as f64)
+        .min_by(|a, b| {
+            let sum = |s: f64| (0..m).map(|k| turned(even(s, k) - near[k]).powi(2)).sum::<f64>();
+            sum(*a).total_cmp(&sum(*b))
+        })
+        .unwrap_or(0.0);
+    let mut t: Vec<f64> = (0..m).map(|k| even(start, k)).collect();
+    let goal: Vec<f64> = (0..m).map(|k| t[k] - turned(t[k] - near[k])).collect();
+    let mut fixed = vec![false; m];
+    for round in 0..2 {
+        for _ in 0..160 {
+            for k in 0..m {
+                if fixed[k] {
+                    continue;
+                }
+                let a = if k == 0 { t[m - 1] - n } else { t[k - 1] };
+                let b = if k + 1 == m { t[0] + n } else { t[k + 1] };
+                t[k] = mix((a + b) / 2.0, goal[k].clamp(a, b), 0.05);
+            }
+        }
+        if round == 0 {
+            for c in bends {
+                let c = *c as f64;
+                let best = (0..m)
+                    .filter(|k| !fixed[*k])
+                    .min_by(|a, b| turned(t[*a] - c).abs().total_cmp(&turned(t[*b] - c).abs()));
+                if let Some(k) = best {
+                    t[k] -= turned(t[k] - c);
+                    fixed[k] = true;
+                }
+            }
+        }
+    }
+    t.iter().map(|v| v.rem_euclid(n)).collect()
+}
+
 /// Places along a side for the steps `at`: closer together where it bends
 /// tightly, one on each corner. Also how many more steps it could do with.
 fn placed(line: &Line, at: &[f64], turns: &[f64], back: bool) -> (Vec<f64>, f64) {
@@ -845,20 +989,50 @@ impl Net<'_> {
         if touch {
             goal.push(line[n - 1]);
         }
-        // Remove the cells.
-        for j in j0..j1 {
-            for i in i0..i1 {
-                let c = back_from(side, nu, nv, [i as f64 + 0.5, j as f64 + 0.5]);
-                let cell = &mut dead[c[1].floor() as usize * w.nu + c[0].floor() as usize];
-                if *cell {
-                    let q = line[0].1;
-                    return Err(format!(
-                        "two openings lie too close together near x {:.2} y {:.2} z {:.2}: move them apart or make `q` smaller",
-                        q.x, q.y, q.z
-                    ));
-                }
-                *cell = true;
+        // The cells it takes: a block, or only those it covers where a block
+        // would reach into the next opening: a slanting door behind a
+        // windscreen.
+        let mut cells: Vec<[usize; 2]> =
+            (j0..j1).flat_map(|j| (i0..i1).map(move |i| [i, j])).collect();
+        let close = |o: &[f64; 4]| {
+            let (a, b) = ([o[0] - 0.8, o[1] - 0.8], [o[2] + 0.8, o[3] + 0.8]);
+            (i0 as f64) < b[0].ceil()
+                && (i1 as f64) > a[0].floor()
+                && (j0 as f64) < b[1].ceil()
+                && (j1 as f64) > a[1].floor()
+        };
+        if !touch && lay.others.iter().any(close) {
+            let flat: Vec<[f64; 2]> = line.iter().map(|a| a.0).collect();
+            let bends: Vec<usize> = {
+                let step = (n / 60).max(1);
+                let bend = |i: usize| {
+                    let (a, b, c) = (line[(i + n - step) % n].1, line[i % n].1, line[(i + step) % n].1);
+                    1.0 - (b - a).unit().dot((c - b).unit())
+                };
+                (0..n)
+                    .filter(|i| {
+                        bend(*i) > 0.12
+                            && (1..=2 * step).all(|d| bend(*i) >= bend(i + d) && bend(*i) > bend(i + n - d))
+                    })
+                    .collect()
+            };
+            if let Some((own, round)) = covered(&flat, w.nu, w.nv) {
+                goal = paired(&round, &flat, &bends).into_iter().map(place).collect();
+                (cells, ring) = (own, round);
             }
+        }
+        // Remove the cells.
+        for [i, j] in &cells {
+            let c = back_from(side, nu, nv, [*i as f64 + 0.5, *j as f64 + 0.5]);
+            let cell = &mut dead[c[1].floor() as usize * w.nu + c[0].floor() as usize];
+            if *cell {
+                let q = line[0].1;
+                return Err(format!(
+                    "two openings lie too close together near x {:.2} y {:.2} z {:.2}: move them apart or make `q` smaller",
+                    q.x, q.y, q.z
+                ));
+            }
+            *cell = true;
         }
         let grid_id = |w: &Work, a: [usize; 2]| -> u32 {
             let c = back_from(side, nu, nv, [a[0] as f64, a[1] as f64]);
@@ -1014,9 +1188,12 @@ impl Net<'_> {
         // Loosen the cells' border and two rows round it.
         let (a0, a1) = (i0.saturating_sub(2), (i1 + 2).min(na as usize));
         let (b0, b1) = (j0.saturating_sub(2), (j1 + 2).min(nd as usize));
+        let taken: std::collections::HashSet<[usize; 2]> = cells.iter().copied().collect();
         for j in b0..=b1 {
             for i in a0..=a1 {
-                let within = i > i0 && i < i1 && j > j0 && j < j1;
+                let within = i > 0
+                    && j > 0
+                    && [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]].iter().all(|c| taken.contains(c));
                 let id = grid_id(w, [i, j]);
                 if !within && (w.on[id as usize] == 0 || self.slides(w.on[id as usize]).is_some()) {
                     loose.push(id);

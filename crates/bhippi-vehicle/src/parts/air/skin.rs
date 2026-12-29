@@ -81,19 +81,30 @@ fn hem(d: &Drawn, m: &Master, rows: &[(f64, f64)], n: usize, stuff: Mat, flat: u
     let mut placed: Vec<(V, V)> =
         (d.line.stops(0.0004, round * 7.0, round * 0.5).iter()).map(|t| m.snap(d.line.get(*t))).collect();
     placed.pop();
+    let ways = inwards(&placed, mid);
     let rings: Vec<Vec<V>> = rows
         .iter()
         .map(|(out, deep)| {
-            (placed.iter())
-                .map(|(q, n)| {
-                    let into = (mid - *q) - *n * (mid - *q).dot(*n);
-                    *q - *n * *deep - into.unit() * *out
-                })
-                .collect()
+            placed.iter().zip(&ways).map(|((q, n), into)| *q - *n * *deep - *into * *out).collect()
         })
         .collect();
     let g = loft(&rings, [false, false], stuff);
     if g.face_normal(g.q[flat * placed.len()]).dot(placed[0].1) < 0.0 { g.flipped() } else { g }
+}
+
+/// The way from each place of a closed outline to its inside, along the skin
+/// and square to the line.
+fn inwards(placed: &[(V, V)], mid: V) -> Vec<V> {
+    let n = placed.len();
+    let ways: Vec<V> = (0..n)
+        .map(|k| {
+            let along = placed[(k + 1) % n].0 - placed[(k + n - 1) % n].0;
+            placed[k].1.cross(along).unit()
+        })
+        .collect();
+    let to = |k: usize| (mid - placed[k].0).dot(ways[k]);
+    let sum: f64 = (0..n).map(|k| to(k).signum()).sum();
+    if sum < 0.0 { ways.iter().map(|w| *w * -1.0).collect() } else { ways }
 }
 pub(crate) fn reveal(shop: &Shop, r: &Reveal) -> Result<Geo, String> {
     let d = shop.line(&r.c)?;
@@ -140,13 +151,9 @@ fn ring(d: &Drawn, m: &Master, back: f64, size: [f64; 2], stuff: Mat) -> Geo {
     p.pop();
     let placed: Vec<(V, V)> = p.iter().map(|q| m.snap(*q)).collect();
     let mid = p.iter().fold(V::default(), |a, q| a + *q) * (1.0 / p.len() as f64);
-    let path: Vec<V> = placed
-        .iter()
-        .map(|(q, n)| {
-            let into = (mid - *q) - *n * (mid - *q).dot(*n);
-            *q - *n * back + into.unit() * (size[0] * 0.35)
-        })
-        .collect();
+    let ways = inwards(&placed, mid);
+    let path: Vec<V> =
+        placed.iter().zip(&ways).map(|((q, n), into)| *q - *n * back + *into * (size[0] * 0.35)).collect();
     let ups: Vec<V> = placed.iter().map(|q| q.1).collect();
     outward(hoop(&path, &ups, &bar_section(size[0], size[1], size[1] * 0.4), stuff)).shaded(50.0)
 }
@@ -165,6 +172,8 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         Some(_) => Some(shop.line(&format!("{}_w", l.n))?),
         None => None,
     };
+    let panes: Vec<&Drawn> =
+        (0..l.panes.len()).map(|k| shop.line(&format!("{}_w{k}", l.n))).collect::<Result<_, _>>()?;
     let whole = !c.closed && l.hinge != "x";
     // One that lies in the middle is drawn as a half; its middle side is
     // the one along x 0.
@@ -178,6 +187,7 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         ends,
         holes: glass
             .iter()
+            .chain(&panes)
             .map(|g| Hole { line: g.line.p.clone(), roll: [0.0015, 0.006], liner: None })
             .collect(),
         size,
@@ -192,10 +202,18 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         back: None,
     };
     let long = sides[0].length().max(sides[1].length());
-    let plain = l.name.is_empty() && l.pane.is_none();
-    let size = if plain { 0.058 } else { (long / 22.0).clamp(0.022, 0.10) };
+    let plain = l.name.is_empty() && l.pane.is_none() && panes.is_empty();
+    let size = if plain {
+        0.058
+    } else if panes.is_empty() {
+        (long / 22.0).clamp(0.022, 0.10)
+    } else {
+        (long / 30.0).clamp(0.022, 0.055)
+    };
     let t = l.thick;
     let mut g = net(0.0, l.gap * 2.0, [0.0016, t], m, size).build()?;
+    // What one sees of it from inside.
+    let mut within = Geo::default();
     if plain {
         // A plate that is screwed on: nobody sees its inner side.
         g.add(screws(c, on, m, l.gap + 0.013));
@@ -242,7 +260,28 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         }
         p
     };
+    let look = -cloth.at(0.5, 0.5).1;
     let mut pan = grid(su.len() - 1, sv.len() - 1, inner, place);
+    if !panes.is_empty() {
+        // With windows of any shape its inner skin is cut like the outer one,
+        // and pressed in between them.
+        pan = net(-t, l.gap * 2.0 + 0.002, [0.0008, 0.0012], inner, size.min(0.05)).build()?;
+        pan.n.clear();
+        for p in &mut pan.p {
+            let (_, n) = on.snap(*p);
+            let q = *p + n * t;
+            let far = panes.iter().chain([&c]).map(|d| d.line.nearest(q).1).fold(f64::MAX, f64::min);
+            let s = ((far - 0.045) / 0.022).clamp(0.0, 1.0);
+            *p = *p + n * (s * s * (3.0 - 2.0 * s) * (t * 0.5).min(0.014));
+        }
+        for d in &panes {
+            within.add(ring(d, on, t + 0.002, [0.05, 0.014], inner));
+            g.add(filled(d, on, 0.008, Mat::Glass, 0.004)?);
+            // Its seal outside.
+            let rows = [(0.013, 0.0004), (0.004, -0.0022), (-0.007, -0.0012), (-0.009, 0.010)];
+            g.add(hem(d, on, &rows, 60, Mat::Rubber, 0).shaded(50.0));
+        }
+    }
     if let Some(d) = glass {
         // It stays clear of the window.
         let mid = d.line.p.iter().fold(V::default(), |a, q| a + *q) * (1.0 / d.line.p.len() as f64);
@@ -258,11 +297,10 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         let mut k = keep.iter();
         pan.m.retain(|_| *k.next().unwrap_or(&true));
         // Its frame inside, and the pane.
-        g.add(ring(d, on, t + 0.002, [0.05, 0.014], inner));
+        within.add(ring(d, on, t + 0.002, [0.05, 0.014], inner));
         g.add(filled(d, on, 0.008, Mat::Glass, 0.004)?);
     }
-    let look = -cloth.at(0.5, 0.5).1;
-    g.add(pan.facing(look).shaded(32.0));
+    within.add(pan.facing(look).shaded(32.0));
     // Hinges along the side it hangs on.
     if !l.name.is_empty() && l.slide.is_none() {
         let axis = V::of(d.axis).unit();
@@ -278,9 +316,9 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
             let q = p + into.unit() * 0.012 + look * (t * 0.75);
             let r = 0.007f64.max(t * 0.18);
             let e = axis * (r * 3.0);
-            g.add(stick(q - e, q + e, r, 10, Mat::Steel));
+            within.add(stick(q - e, q + e, r, 10, Mat::Steel));
             let arm = q + into.unit() * (r * 7.0);
-            g.add(slab(
+            within.add(slab(
                 &round_box(r * 3.0, r * 7.0, r, 2),
                 q.lerp(arm, 0.5) + look * (r * 0.4),
                 axis,
@@ -290,6 +328,14 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
             ));
         }
     }
+    let g = match d.part.as_str() {
+        "out" => g,
+        "in" => within,
+        _ => {
+            g.add(within);
+            g
+        }
+    };
     Ok(if whole { g.both() } else { g })
 }
 

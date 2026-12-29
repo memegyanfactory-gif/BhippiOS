@@ -1196,6 +1196,7 @@ fn moving(
         motion: motion(1.0)?,
         at,
         geo: work.geo,
+        inside: n.inside,
         solid: work.solid,
         shut: n.motion.as_ref().map_or(0.0, |m| m.shut.to_radians()),
         ..Piece::default()
@@ -1207,6 +1208,7 @@ fn moving(
             motion: motion(-1.0)?,
             at: at.mirrored(),
             geo,
+            inside: n.inside,
             as_piece: Some(first),
             solid: work.solid,
             ..Piece::default()
