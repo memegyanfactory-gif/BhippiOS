@@ -524,16 +524,26 @@ fn fill(
                     let sum: f64 = w.iter().sum();
                     f(w.map(|k| k / sum.max(1e-9)))
                 };
-                let mut c = at(if fine { 0.36 } else { 0.0 }, if fine { 0.36 } else { 0.0 });
-                if fine && (c != at(-0.36, -0.36) || c != at(0.36, -0.36)) {
-                    let mut sum = [0.0f32; 3];
-                    for i in 0..16 {
-                        let a = at((i % 4) as f64 * 0.25 - 0.375, (i / 4) as f64 * 0.25 - 0.375);
+                let mut c = at(0.0, 0.0);
+                let mut other = |x: f64, y: f64| {
+                    let o = at(x, y);
+                    (0..3).any(|k| (o[k] - c[k]).abs() > 0.012)
+                };
+                const FAR: f64 = 0.85;
+                if fine && (other(-FAR, -FAR) || other(FAR, FAR) || other(-FAR, FAR) || other(FAR, -FAR)) {
+                    // Soft over two pixels: a slanting edge then stays
+                    // straight between them, seen from near.
+                    let mut sum = [0.0f32; 4];
+                    for i in 0..36 {
+                        let d = [i % 6, i / 6].map(|k| (f64::from(k) + 0.5) / 3.0 - 1.0);
+                        let w = ((1.0 - d[0].abs()) * (1.0 - d[1].abs())) as f32;
+                        let a = at(d[0], d[1]);
                         for k in 0..3 {
-                            sum[k] += a[k] / 16.0;
+                            sum[k] += a[k] * w;
                         }
+                        sum[3] += w;
                     }
-                    c = sum;
+                    c = [0, 1, 2].map(|k| sum[k] / sum[3]);
                 }
                 *p = [c[0], c[1], c[2], if inside { 1.0 } else { 0.5 }];
             }
