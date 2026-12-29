@@ -1074,6 +1074,12 @@ impl Shell {
         self.model_shop(true, cx);
     }
 
+    /// Get models, from a chat's picker that has none to offer.
+    pub fn get_open_models(&mut self, cx: &mut Context<Self>) {
+        self.open_settings(super::settings::Section::Providers, cx);
+        self.model_shop(false, cx);
+    }
+
     fn model_shop(&mut self, demo: bool, cx: &mut Context<Self>) {
         let agents = self.provider_agents(cx);
         let runner = agents.iter().find(|a| a.id == local_models::AGENT);

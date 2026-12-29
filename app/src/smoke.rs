@@ -83,6 +83,7 @@
 //!   sidebar's Add project menu; `app-menu`: the menu above the sidebar's
 //!   Bhippi OS row. Empty and error states: `bypass-confirm`,
 //!   `chat-signed-out` (Codex), `chat-not-installed` (Gemini),
+//!   `chat-open-model-missing` (an open model that is not on this PC),
 //!   `pane-terminal-missing` (a shell that does not exist),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
 //!   `sidebar-empty` (the first-start look, in memory only).
@@ -993,6 +994,15 @@ pub fn run(
                     "filter-menu" => workspace.demo_bottom_menu(true, cx),
                     // The newest chat (unstarted) on an agent that cannot run:
                     // Codex signed out, Gemini not installed (on this PC).
+                    // An open model that is not on this PC; run it without
+                    // OpenCode in reach to see what a fresh PC shows.
+                    "chat-open-model-missing" => {
+                        let model = crate::local_models::models().last().map(|m| m.choice());
+                        if let Some(id) = workspace.open_chats().1 {
+                            let agent = Some(crate::local_models::AGENT);
+                            workspace.choose(&id, agent, Some(model), None, None, None, cx);
+                        }
+                    }
                     "chat-signed-out" | "chat-not-installed" => {
                         let agent = if show == "chat-signed-out" { "codex" } else { "gemini" };
                         if let Some(id) = workspace.open_chats().1 {
@@ -3295,10 +3305,14 @@ fn long_command() -> String {
     (1..=24).map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// Whether this is a trial of the app (`--smoke`), not the user's own Bhippi.
+pub(crate) fn is_trial() -> bool {
+    std::env::args().any(|a| a == "--smoke")
+}
+
 /// Whether this is a `--smoke` run showing `key` (BHIPPI_SMOKE_SHOW).
 pub(crate) fn showing(key: &str) -> bool {
-    std::env::args().any(|a| a == "--smoke")
-        && std::env::var("BHIPPI_SMOKE_SHOW").is_ok_and(|s| s == key)
+    is_trial() && std::env::var("BHIPPI_SMOKE_SHOW").is_ok_and(|s| s == key)
 }
 
 /// Runs `f` on the workspace inside the shell's window.

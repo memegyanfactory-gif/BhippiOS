@@ -4073,12 +4073,20 @@ pub fn task_color(state: TaskState, theme: &Theme) -> gpui::Rgba {
     }
 }
 
+/// The provider whose models run on this PC, and what it runs through.
+const OPEN_MODELS: &str = "open-models";
+const OPEN_MODELS_NEED: &str =
+    "Open models work in chats through OpenCode, which is not on this PC.";
+
 /// What the notice above the composer says for a provider that cannot run,
 /// and its button; `None` when it is ready.
 pub fn provider_notice(provider: &ProviderOption) -> Option<(String, &'static str)> {
     let name = &provider.name;
     match &provider.status {
         ProviderStatus::Ready => None,
+        ProviderStatus::NotInstalled { .. } if provider.id == OPEN_MODELS => {
+            Some((OPEN_MODELS_NEED.to_string(), "Get OpenCode"))
+        }
         ProviderStatus::NotInstalled { .. } => {
             Some((format!("{name} is not installed on this PC."), "Install"))
         }
@@ -4871,6 +4879,11 @@ mod tests {
         assert_eq!(action, "Sign in");
         let missing = ProviderStatus::NotInstalled { install_page: "https://x".into() };
         assert_eq!(provider_notice(&provider(missing)).map(|n| n.1), Some("Install"));
+        let missing = ProviderStatus::NotInstalled { install_page: "".into() };
+        let local = ProviderOption { id: OPEN_MODELS.into(), ..provider(missing) };
+        let (text, action) = provider_notice(&local).unwrap();
+        assert!(text.contains("OpenCode"), "says what is really missing: {text}");
+        assert_eq!(action, "Get OpenCode");
         let broken = ProviderStatus::Error("session/new timed out".into());
         let (text, action) = provider_notice(&provider(broken)).unwrap();
         assert_eq!(text, "Codex isn't working: session/new timed out");

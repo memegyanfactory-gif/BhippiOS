@@ -401,6 +401,12 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let state = self.local_model()?;
+        // What the models run through comes first, and has a notice of its
+        // own in the same place.
+        let agent = self.picker.choice()?.agent_id.clone();
+        if self.picker.providers().iter().any(|p| p.id == agent && !p.status.is_ready()) {
+            return None;
+        }
         let notice = if state.phase == LocalPhase::Loading {
             sign(state, self.sign_at.clone(), theme)
         } else if let Some(t) = self.arriving() {

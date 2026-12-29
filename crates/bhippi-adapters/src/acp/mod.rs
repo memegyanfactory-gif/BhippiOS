@@ -291,7 +291,7 @@ impl AgentAdapter for AcpAdapter {
         // Detecting is how the app notices an updated CLI: read the version afresh.
         cache::forget_version(&path);
         let version = self.version(&launch).await;
-        let logged_in = cache::signed_out(&path).then_some(false);
+        let logged_in = cache::signed_out(&self.config.id, &path).then_some(false);
         Some(Install { path, version, logged_in })
     }
 
@@ -360,6 +360,7 @@ impl AcpAdapter {
             cache::forget_version(&path);
         }
         let key = cache::ModelsKey {
+            agent: self.config.id.clone(),
             path: path.clone(),
             version: self.version(&launch).await,
             args: self.config.args.clone(),
@@ -375,8 +376,10 @@ impl AcpAdapter {
         *cached = result.as_ref().ok().cloned();
         if env.is_empty() {
             match &result {
-                Ok(_) => cache::set_signed_out(&path, false),
-                Err(AdapterError::AuthRequired(_)) => cache::set_signed_out(&path, true),
+                Ok(_) => cache::set_signed_out(&self.config.id, &path, false),
+                Err(AdapterError::AuthRequired(_)) => {
+                    cache::set_signed_out(&self.config.id, &path, true)
+                }
                 Err(_) => {}
             }
         }

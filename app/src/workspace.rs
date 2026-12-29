@@ -338,6 +338,8 @@ pub enum WorkspaceEvent {
     /// Show Settings › Providers › this agent (sign-in, or why it is not
     /// working), asked from a composer's provider panel.
     OpenProviderPage(String),
+    /// Settings › Providers › Get models.
+    GetOpenModels,
     /// Add an account to this agent (the picker's form): its name if one
     /// was typed, and its API key for an agent that takes one.
     AddAccount { agent_id: String, label: Option<String>, key: Option<String> },
@@ -1671,11 +1673,19 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             let mut listed = 0;
+            let mut here = Vec::new();
             while changes.recv().await.is_ok() {
                 let version = crate::local_models::others::version();
                 let relist = std::mem::replace(&mut listed, version) != version;
+                let now_here = crate::local_models::here();
+                let moved = std::mem::replace(&mut here, now_here.clone()) != now_here;
                 let shown = this.update(cx, |this, cx| {
                     this.push_limits(cx);
+                    // Downloaded or deleted: the pickers follow.
+                    if moved {
+                        this.keep_known_models(crate::local_models::AGENT);
+                        this.push_composer_state(cx);
+                    }
                     // Another program offers other models now.
                     if relist {
                         this.refresh_agent_models(crate::local_models::AGENT, cx);
@@ -1784,6 +1794,9 @@ impl Workspace {
                     }
                 });
                 let models = match extras.and_then(|e| e.models.as_ref()) {
+                    Some(Ok(models)) if agent.id == crate::local_models::AGENT => {
+                        crate::local_models::offered(models.clone())
+                    }
                     Some(Ok(models)) => models.clone(),
                     _ => Vec::new(),
                 };

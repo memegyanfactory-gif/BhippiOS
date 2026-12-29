@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, PoisonError, RwLock};
 
 use bhippi_adapters::AcpAgentConfig;
+use bhippi_protocol::ModelInfo;
+use bhippi_ui::limits::LocalPhase;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -356,10 +358,36 @@ pub fn short_name(id: &str) -> String {
     name.replace(['-', '_'], " ").replace("gpt oss", "gpt-oss")
 }
 
-/// The model a chat's choice names; no choice is the first one.
+/// Whether its files are on this PC (or a server has it), by the last look.
+fn is_here(model: &'static LocalModel) -> bool {
+    !matches!(server::facts(model).phase, LocalPhase::Missing | LocalPhase::Downloading(_))
+}
+
+/// The models that can be picked now, by id.
+pub fn here() -> Vec<&'static str> {
+    models().into_iter().filter(|m| is_here(m)).map(|m| m.id).collect()
+}
+
+/// Of what OpenCode lists, what a chat can really use: the models on this PC
+/// and those of other programs, never OpenCode's own online ones.
+pub fn offered(mut listed: Vec<ModelInfo>) -> Vec<ModelInfo> {
+    let others: Vec<String> = others::providers(0).into_iter().map(|(key, _)| key).collect();
+    listed.retain(|info| match models().into_iter().find(|m| m.choice() == info.id) {
+        Some(model) => is_here(model),
+        None => info.id.split_once('/').is_some_and(|(key, _)| others.iter().any(|o| o == key)),
+    });
+    if !listed.iter().any(|info| info.is_default)
+        && let Some(first) = listed.first_mut()
+    {
+        first.is_default = true;
+    }
+    listed
+}
+
+/// The model a chat's choice names; no choice is the first one on this PC.
 pub fn chosen(model: Option<&str>) -> Option<&'static LocalModel> {
     match model {
-        None => OWN.first(),
+        None => models().into_iter().find(|m| is_here(m)).or(OWN.first()),
         Some(choice) => models().into_iter().find(|m| m.choice() == choice || m.id == choice),
     }
 }
@@ -823,7 +851,7 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
     json!({
         "enabled_providers": names,
         "providers": providers,
-        "model": OWN[0].choice(),
+        "model": chosen(None).map(LocalModel::choice),
         "permissions": permissions,
         // Bhippi names its chats itself; a second request would also push
         // the chat out of the model's memory.
@@ -848,6 +876,27 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_models_that_are_here_are_offered() {
+        let info = |id: String| ModelInfo {
+            display_name: id.clone(),
+            id,
+            description: None,
+            is_default: false,
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
+        };
+        let (here, gone) = (&OWN[0], &OWN[OWN.len() - 1]);
+        server::note(gone, |f| f.phase = LocalPhase::Missing);
+        let listed =
+            vec![info("opencode/big-pickle".into()), info(gone.choice()), info(here.choice())];
+        let offered = offered(listed);
+        server::note(gone, |f| f.phase = LocalPhase::Off);
+        assert_eq!(offered.len(), 1, "{offered:?}");
+        assert_eq!(offered[0].id, here.choice());
+        assert!(offered[0].is_default, "the default is one that can be used");
+    }
 
     #[test]
     fn local_chat_catalog_is_loopback_only() {

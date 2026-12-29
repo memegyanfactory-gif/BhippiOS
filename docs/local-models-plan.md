@@ -136,3 +136,14 @@ check after an answer; `export` as a drawing command, `video_frames` on a video 
 now name the right way.
 
 - [ ] A timer that counts down (`chat_timer` is a stopwatch only): both models were asked for "a timer of one minute".
+
+## After 0.1.45: "Open Models isn't installed" (owner, 2026-12-29)
+
+A trial (`--smoke`) had updated OpenCode by itself. Started from the packaged Claude app, that removed the user's
+copy from the real `%APPDATA%\npm` and put the new one where only that app sees it. The installed Bhippi lost it.
+
+- [ ] A trial never replaces the CLIs of this PC (`may_replace_programs`).
+- [ ] Without OpenCode the chat, the picker and Get models all name it and lead to its Install button.
+- [ ] The model's own message and the provider's never lie on each other (screen `chat-open-model-missing`).
+- [ ] A CLI installed while Bhippi runs is found at the next look at its window (`needs_redetect`).
+- [ ] Checked in the installed app, not only in a trial: OpenCode and Claude Code found, a chat with an open model answers.
