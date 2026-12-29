@@ -143,12 +143,12 @@ A trial (`--smoke`) had updated OpenCode by itself. Started from the packaged Cl
 copy from the real `%APPDATA%\npm` and put the new one where only that app sees it. The installed Bhippi lost it.
 
 - [ ] A trial never replaces the CLIs of this PC (`may_replace_programs`).
-- [ ] Without OpenCode the chat, the picker and Get models all name it and lead to its Install button.
-- [ ] The model's own message and the provider's never lie on each other (screen `chat-open-model-missing`).
+- [x] Without OpenCode the chat, the picker and Get models all name it and lead to its Install button. Picture 2026-12-29 of a PC without OpenCode: one notice with Check again and Get OpenCode. The picker's own panel was not photographed.
+- [x] The model's own message and the provider's never lie on each other (screen `chat-open-model-missing`). Pictures 2026-12-29, both cases: one message each.
 - [ ] A CLI installed while Bhippi runs is found at the next look at its window (`needs_redetect`).
 - [ ] Checked in the installed app, not only in a trial: OpenCode and Claude Code found, a chat with an open model answers.
-- [ ] Open Models lists only models that are on this PC or that another program offers, made by Bhippi (`offered`), never OpenCode's online ones.
-- [ ] An account whose sign-in ended hands the message to the next account and says that it needs a sign-in (`login_now`).
+- [x] Open Models lists only models that are on this PC or that another program offers, made by Bhippi (`offered`), never OpenCode's online ones. Picture 2026-12-29: only Qwen4 and Mistral, both on this PC; test `only_models_that_are_here_are_offered`.
+- [x] An account whose sign-in ended hands the message to the next account and says that it needs a sign-in (`login_now`). Test `a_known_sign_in_that_ended_hands_the_message_to_the_next_account`.
 - [ ] New files over 10 MB stay out of code snapshots: Manga VOX's 1.9 GB of renders cost 20 s before every message (`leave_out_big`).
-- [ ] A chat cannot be started with another agent's model (`anothers_model`; it happened on 2026-12-21).
+- [x] A chat cannot be started with another agent's model (`anothers_model`; it happened on 2026-12-21). Test `a_model_of_another_agent_is_refused_and_unknown_names_are_not`.
 - [ ] Every provider and account tried with a real message.
