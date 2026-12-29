@@ -248,3 +248,54 @@ export function onUpdate(state) { if (engine.ui.clicked("pause")) engine.log("cl
     assert_eq!(err.code, "ui_handler");
     assert!(err.fix.contains("export function resume"), "{err:?}");
 }
+
+/// `engine.wear` reads and sets the levels of a thing through any of its
+/// parts, and leaves marks at places in the world.
+#[test]
+fn engine_wear_makes_a_thing_muddy_dented_and_new_again() {
+    use crate::wear::{self, Marks, Wear};
+    let (mut w, id) = world_with_box();
+    let car = w.entity(StableId(id)).unwrap();
+    w.get_mut::<Transform>(car).unwrap().translation = [10.0, 0.0, 0.0];
+    let wheel = w.spawn();
+    w.insert(wheel, Name("wheel".into()));
+    w.insert(wheel, Transform::default());
+    w.set_parent(wheel, Some(car), None).unwrap();
+    let mut reg = Registry::new();
+    wear::register(&mut reg);
+    let mut host = ScriptHost::new(1).unwrap();
+    let js = r#"
+export function onUpdate(state) {
+  const car = engine.find("box"), wheel = engine.find("wheel"), on = engine.wear;
+  state.step = (state.step ?? 0) + 1;
+  if (state.step === 1) engine.log(JSON.stringify([on.levels(car), on.dent(car, [11, 0, 0])]));
+  if (state.step === 2) {
+    engine.log(JSON.stringify(on.set(wheel, { mud: 0.5, water: 7 })));
+    const { mud, dust, scratches, water } = on.levels(car);
+    engine.log(JSON.stringify([mud, dust, scratches, water]));
+    engine.log(JSON.stringify([
+      on.dent(car, [11, 0.5, 0]), on.scratch(car, [11, 0, -1], [11, 0, 1], 0.1, 0.5),
+      on.splash(car, [11, 0, 0], 0.5, 1, "dust"), on.wash(car, [11, 0, 0]),
+    ]));
+  }
+  if (state.step === 3) engine.log(JSON.stringify([on.repair(car), on.levels(wheel).mud]));
+  if (state.step === 4) on.dent(car, [1, 2]);
+  if (state.step === 5) on.set(car, { mudd: 1 });
+}
+"#;
+    host.load("scripts/car.ts", js).unwrap();
+    let mut step = |w: &mut World| host.update(w, &reg, &HashMap::new(), 1.0 / 60.0);
+    assert_eq!(step(&mut w).unwrap(), ["[null,false]"], "nothing without wear");
+    w.insert(car, Wear::default());
+    assert_eq!(step(&mut w).unwrap(), ["true", "[0.5,0,0,1]", "[true,true,true,true]"]);
+    let marks: Vec<_> = w.get::<Marks>(car).unwrap().since(0).map(|(_, m)| *m).collect();
+    assert_eq!(marks.len(), 4);
+    assert_eq!((marks[0].from, marks[0].radius), ([1.0, 0.5, 0.0], 0.3), "in its own coordinates");
+    assert_eq!((marks[1].to, marks[1].strength), ([1.0, 0.0, 1.0], 0.5));
+    assert_eq!(step(&mut w).unwrap(), ["[true,0]"]);
+    assert!(!w.has::<Marks>(car));
+    let wrong = step(&mut w).unwrap_err().message;
+    assert!(wrong.contains("engine.wear.dent: a place is [x, y, z]"), "{wrong}");
+    let wrong = step(&mut w).unwrap_err().message;
+    assert!(wrong.contains("engine.wear.set") && wrong.contains("mudd"), "{wrong}");
+}

@@ -479,7 +479,9 @@ fn finished(in: MeshOut, plain: Place) -> Place {
     }
 
     // ---- dust, then mud over all of it ----
-    dust = clamp(dust * (0.55 + 0.9 * fine.g), 0.0, 1.0);
+    // A little of it lies in patches, much of it all over.
+    dust = clamp(dust, 0.0, 1.0);
+    dust = min(dust * (0.55 + 0.9 * mix(fine.g, 0.55, 0.75 * dust)), 1.0);
     if dust > 0.0 {
         s.albedo = mix(s.albedo, DUST * (1.0 - 0.55 * wet), dust);
         s.metallic *= 1.0 - dust;

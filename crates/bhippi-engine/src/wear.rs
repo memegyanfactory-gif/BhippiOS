@@ -109,7 +109,8 @@ pub fn register(registry: &mut Registry) {
     registry.register::<Ground>("ground");
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MarkKind {
     /// A splash: a ragged blob with drops round it.
     Mud,

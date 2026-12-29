@@ -160,7 +160,28 @@ declare const engine: {
      *  script's state instead. */
     clicked(id: string): boolean;
   };
+  /** Live wear of an entity with the `wear` component and of all its parts.
+   *  Places are in the world, in metres; radius and strength may be left out
+   *  (strength 0 to 1). Calls are false when it has no `wear`. */
+  wear: {
+    /** How worn it is, 0 to 1 each. */
+    levels(id: EntityId): WearLevels | undefined;
+    /** Changes the levels that are given and leaves the others. */
+    set(id: EntityId, levels: Partial<WearLevels>): boolean;
+    /** Throws mud (or dust) against a place on it. */
+    splash(id: EntityId, at: [number, number, number], radius?: number, strength?: number, kind?: "mud" | "dust"): boolean;
+    /** Scratches it from one place to another; radius is half the width. */
+    scratch(id: EntityId, from: [number, number, number], to: [number, number, number], radius?: number, strength?: number): boolean;
+    /** A dent, up to 6 cm deep with strength 1. */
+    dent(id: EntityId, at: [number, number, number], radius?: number, strength?: number): boolean;
+    /** Takes mud and dust off around a place, or off all of it. */
+    wash(id: EntityId, at?: [number, number, number], radius?: number, strength?: number): boolean;
+    /** Makes it as new. */
+    repair(id: EntityId): boolean;
+  };
 };
+
+type WearLevels = { mud: number; dust: number; scratches: number; water: number };
 
 /** What a script module may export. `state` lives as long as the game and
  *  survives hot reloads. */
@@ -189,6 +210,7 @@ mod tests {
         assert!(d.contains("declare const engine"));
         assert!(d.contains("input(action: string): number;"));
         assert!(d.contains("setText(id: string, text: string | number): void;"), "{d}");
+        assert!(d.contains("set(id: EntityId, levels: Partial<WearLevels>): boolean;"), "{d}");
         assert_eq!(type_name("rigid-body"), "RigidBody");
     }
 }

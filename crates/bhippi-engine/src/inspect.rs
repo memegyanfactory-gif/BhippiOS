@@ -592,6 +592,7 @@ mod tests {
                     ("emitter", "/shape/kind")
                         | ("sprite-animation", "/clips")
                         | ("animation", "/shapes")
+                        | ("parts", "/moved")
                         | ("tilemap", "/tiles" | "/solid")
                         | ("sprite", "/grid")
                 );

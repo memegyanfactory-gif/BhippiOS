@@ -177,7 +177,10 @@ impl Runtime {
             self.devices.end_frame();
             match &mut self.physics {
                 Physics::Two(p) => p.step(&mut self.sim.world, dt),
-                Physics::Three(p) => p.step(&mut self.sim.world, dt),
+                Physics::Three(p) => {
+                    p.step(&mut self.sim.world, dt);
+                    bhippi_engine::wear::step(&mut self.sim.world, p, dt);
+                }
             }
             if matches!(self.physics, Physics::Two(_)) {
                 bhippi_engine::twod::animate(&mut self.sim.world, dt);
