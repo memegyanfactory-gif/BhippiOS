@@ -88,9 +88,9 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | prop-trainer | Single propeller plane | planes | [x] Ostrel T2: 179,600 quads, 0 mm uneven, looked at from all sides, open, gear up and inside |
 | jet-stealth | Twin-engine stealth fighter | jets | [x] Umbra S2: 214,700 quads, 32 mm of 52 m uneven (inside the intakes, not to be seen), looked at from all sides, bays with missiles open, gear up, engines on, cockpit |
 | jet-delta | Single-engine delta fighter with canards | jets | [x] Corvane D: 216,800 quads, 0 mm uneven, looked at from all sides, open, gear up and inside |
-| rocket-orbital | Launch rocket with stages, engines, capsule | space | |
+| rocket-orbital | Launch rocket with stages, engines, capsule | space | [x] Talaria 2: 0 quads, 202.7 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, near, in the capsule, at night; engines swivel, boosters, stages, craft, capsule and tower come apart, hatch opens |
 | rocket-booster | Booster that lands again, legs and grid fins | space | |
-| starfighter | Spaceship, one pilot | space | |
+| starfighter | Spaceship, one pilot | space | [x] Estoc 7: 0 quads, 116.1 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, near, in the cockpit, at night; canopy, folding wings, gear, bays and flaps move |
 | starfreighter | Spaceship with bridge, hold and ramp | space | |
 | ufo-saucer | UFO with dome, inside | space | |
 | flying-car | Flying car on ducted fans | flying | |
