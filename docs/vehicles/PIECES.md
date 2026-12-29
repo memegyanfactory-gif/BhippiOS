@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 103 pieces now.
+stands in `FLEET.md`. 105 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -41,9 +41,9 @@ stands in `FLEET.md`. 103 pieces now.
 | truck-fire | Redwing 18 | Fire engine | 473,918 | 8.1 m |
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
-| truck-ladder | Redwing Reach 32 | Turntable ladder | 345,191 | 10.0 m |
+| truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
 
-## Bikes and scooters (`bikes`): 28
+## Bikes and scooters (`bikes`): 30
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -62,6 +62,8 @@ stands in `FLEET.md`. 103 pieces now.
 | bike-scrambler | Wexford Trail | Scrambler | 161,392 | 2.1 m |
 | bike-tourer | Sundown Voyage | Touring motorcycle | 225,245 | 2.5 m |
 | bike-police | Sundown Patrol | Police motorcycle | 224,607 | 2.4 m |
+| trike-motor | Sundown Three | Motor trike | 253,788 | 2.6 m |
+| bike-sidecar | Alder 750 Outfit | Motorcycle with sidecar | 264,094 | 2.4 m |
 | bike-dirt | Skirr 450 | Enduro bike | 142,619 | 2.2 m |
 | bicycle-road | Tarn SL | Road bicycle | 108,747 | 1.7 m |
 | bicycle-aero | Tarn Aero | Time-trial bicycle | 97,976 | 1.7 m |
