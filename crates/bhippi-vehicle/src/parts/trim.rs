@@ -169,12 +169,20 @@ pub(crate) fn behind(master: &Master, part: &Line) -> Geo {
     });
     // Not where the shape is so thin that it would come out on its other
     // side, as at the edge of a spoiler.
-    let mut out = vec![false; g.p.len()];
-    for (o, p) in out.iter_mut().zip(&g.p) {
-        let (q, k) = master.snap(*p);
-        *o = k.dot(*p - q) > -0.002;
-    }
-    let keep: Vec<bool> = g.q.iter().map(|q| !q.iter().any(|i| out[*i as usize])).collect();
+    let outside = |p: V| {
+        let (q, k) = master.snap(p);
+        k.dot(p - q) > -0.002
+    };
+    let out: Vec<bool> = g.p.iter().map(|p| outside(*p)).collect();
+    // Nor where a flat piece would bridge a valley between its corners.
+    let bridges = |q: &[u32; 4]| {
+        let [a, b, c, d] = q.map(|i| g.p[i as usize]);
+        [(a, b), (b, c), (c, d), (d, a), (a, c), (b, d)]
+            .iter()
+            .any(|(e, f)| outside(e.lerp(*f, 0.5)))
+    };
+    let keep: Vec<bool> =
+        g.q.iter().map(|q| !q.iter().any(|i| out[*i as usize]) && !bridges(q)).collect();
     let mut keep = keep.iter();
     g.q.retain(|_| *keep.next().unwrap_or(&true));
     g.m.truncate(g.q.len());

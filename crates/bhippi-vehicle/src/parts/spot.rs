@@ -26,6 +26,8 @@ pub struct Spot {
     /// `rally`: a deep smooth mirror, the bulb behind a cap, ribbed glass.
     /// `classic`: a domed glass cut into prisms, a mirror of facets.
     /// `led`: a projector in a ring of light. `cells`: seven small mirrors.
+    /// `button`: lies on the skin and needs no hole in it, a high dome over a
+    /// flat floor of light: indicators and tail lamps of old cars.
     pub style: String,
     /// What its light does: beam, high, bulb (both), fog, spot (with the high
     /// beam and by a switch of its own), reverse, tail, brake …
@@ -133,7 +135,11 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
         ];
         made.soft.add(put(lathe(&ring, 64, mat(&s.rim_m)?)));
     }
-    let bulge = r * if s.style == "classic" { 0.20 } else { 0.10 };
+    let bulge = r * match s.style.as_str() {
+        "classic" => 0.20,
+        "button" => 0.46,
+        _ => 0.10,
+    };
     let dome = |q: f64| bulge * (1.0 - (q / r).powi(2)) - 0.0008;
     let cover: Vec<(f64, f64)> = (0..=7)
         .map(|i| {
@@ -304,6 +310,36 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
                 }
             }
         }
+        "button" => {
+            // All of its floor shines, cut into facets, a little bulb on it.
+            let (n, rings, low) = (36, 6, -0.0022);
+            let floor = grid(n, rings, bowl_of(light), |i, j| {
+                let q = mix(r * 0.992, r * 0.16, j as f64 / rings as f64);
+                let a = (i % n) as f64 / n as f64 * TAU;
+                let up = if j > 0 && j < rings && (i + j) % 2 == 1 { r * 0.035 } else { 0.0 };
+                v(low + up, q * a.cos(), q * a.sin())
+            });
+            made.cut.add(put(floor.looking(X)));
+            let bulb = curve(
+                &[
+                    (low - 0.0005, r * 0.165),
+                    (low + r * 0.10, r * 0.155),
+                    (low + r * 0.17, r * 0.10),
+                    (low + r * 0.20, 0.0005),
+                ],
+                3,
+            );
+            made.soft.add(put(lathe(&bulb, 18, light)));
+            // Rings pressed into the glass from behind.
+            let rings: Vec<(f64, f64)> = (0..=14)
+                .map(|k| {
+                    let q = r * 0.95 * (1.0 - f64::from(k) / 14.0);
+                    (dome(q) - r * if k % 2 == 0 { 0.045 } else { 0.085 }, q.max(0.0005))
+                })
+                .collect();
+            made.soft.add(put(lathe(&rings, 40, glass)));
+            shine(&mut lights, "beam", light, &[at + aim.dir * (r * 0.2)], r * 0.4, aim.dir);
+        }
         "cells" => {
             let floor = -(r * 0.10).max(0.006);
             let deep = r * 0.42;
@@ -354,7 +390,7 @@ pub(crate) fn spot(shop: &Shop, s: &Spot) -> Result<Geo, String> {
         }
         other => {
             return Err(format!(
-                "a round lamp has no style {other}; there are: rally, classic, led, cells"
+                "a round lamp has no style {other}; there are: rally, classic, led, button, cells"
             ));
         }
     }

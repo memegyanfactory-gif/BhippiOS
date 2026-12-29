@@ -34,7 +34,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 | `blade` `wing` | aerofoils: race wings, vanes, rotor and propeller blades |
 | `strip` | a bar along a curve |
 | `lamp` | a lamp with depth: `items` are projector, bulb, ring, led, cells, block, fins, each with `f` (its function). A `bulb` stands in a bowl of mirror facets that is full of light while it is on; with `f: "bulb"` it has two threads, low and high beam in one: the round lamps of old cars |
-| `spot` | a round lamp: `at`, `dir`, `r`, `f` (`spot`, `beam`, `high`, `fog` …), `style` `rally` (deep mirror, bulb behind a cap), `classic` (domed, cut glass), `led` (projector in a ring of light), `cells`; `deep` gives it a case |
+| `spot` | a round lamp: `at`, `dir`, `r`, `f` (`spot`, `beam`, `high`, `fog` …), `style` `rally` (deep mirror, bulb behind a cap), `classic` (domed, cut glass), `led` (projector in a ring of light), `button` (a high dome that lies on the skin and needs no hole), `cells`; `deep` gives it a case |
 | `grille` | hex, slats, louvres (`turn`), bars, mesh, cells, none (a recess, with walls of `m`), frame |
 | `decal` | a disc or a ring of foil on a master: `at`, `r [inner, outer]`: a start number's field with a clean edge |
 | `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say. `text` with `flat: true` is printed foil, with `at3` it stands in space (`both`: readable on either side). `|` in a `plate`'s text begins a second line. `seat` in style `"lux low"` (any style and ` low`) has no headrest. `sheet` with `round` has round corners |

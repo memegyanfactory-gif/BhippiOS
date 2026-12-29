@@ -236,7 +236,7 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
         pull(&mut g, &f, V::default(), 0.0078, if i == 1 { Mat::Ruby } else { Mat::Chrome });
     }
     // From the dash to the windscreen's foot.
-    let front = c.ends[0].max(dz + 0.44);
+    let front = c.ends[0].max(dz + if half < 0.5 { 0.20 } else { 0.44 });
     let cowl = grid(16, 3, Mat::Dark, |i, j| {
         let q = on(half * (2.0 * i as f64 / 16.0 - 1.0), 0.0);
         let t = j as f64 / 3.0;
