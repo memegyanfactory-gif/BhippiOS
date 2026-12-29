@@ -1086,7 +1086,7 @@ fn named(p: &Part, g: &mut Geo) {
         *m = match *m {
             Mat::LedWhite if strip => Mat::LampDay,
             Mat::LedRed if strip => Mat::LampTail,
-            Mat::LedWhite => Mat::LampFog,
+            Mat::LedWhite => Mat::LampSpot,
             Mat::LedAmber => Mat::LampMarker,
             Mat::LedRed => Mat::LampThird,
             m => m,
@@ -1113,7 +1113,8 @@ fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
     let mut boxes: BTreeMap<(Mat, u32, bool), (V, V)> = BTreeMap::new();
     for (q, m) in g.q.iter().zip(&g.m) {
         // Windows and nozzles glow; they are no lamps.
-        let quiet = matches!(m, Mat::Window | Mat::Engine | Mat::Engine2);
+        let quiet =
+            matches!(m, Mat::Window | Mat::Engine | Mat::Engine2 | Mat::LampSpotBowl);
         if m.lamp().is_empty() || quiet {
             continue;
         }
@@ -1131,7 +1132,11 @@ fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
         let at = (lo + hi) * 0.5;
         let r = ((hi.x - lo.x).max(hi.y - lo.y) * 0.5).clamp(0.004, 0.12);
         let rear = m.lamp().iter().any(|g| matches!(g.0, "tail" | "brake" | "reverse"));
-        let dir = if rear || (at.z < 0.0 && m != Mat::LampFog) { -Z } else { Z };
+        let dir = if rear || (at.z < 0.0 && !matches!(m, Mat::LampFog | Mat::LampSpot)) {
+            -Z
+        } else {
+            Z
+        };
         out.push(Lit { m, at, r, dir });
     }
 }
