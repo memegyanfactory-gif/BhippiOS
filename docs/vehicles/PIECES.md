@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 298 pieces now.
+stands in `FLEET.md`. 307 pieces now.
 
 ## Race and sports cars (`sports`): 8
 
@@ -16,7 +16,7 @@ stands in `FLEET.md`. 298 pieces now.
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
 | kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
 
-## Sedans and everyday cars (`cars`): 15
+## Sedans and everyday cars (`cars`): 20
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -26,17 +26,22 @@ stands in `FLEET.md`. 298 pieces now.
 | police-unmarked | Warden 5 | Unmarked police car | 259,524 | 4.9 m |
 | police-sedan | Warden Patrol | Police sedan | 265,057 | 5.0 m |
 | taxi | City Cab | Taxi | 272,139 | 4.9 m |
+| car-1950s | Skyway Regal | Sedan of the 1950s | 262,418 | 5.5 m |
+| car-1960s | Pomona 1100 | Small sedan of the 1960s | 218,925 | 4.2 m |
+| car-1970s | Meridian Brougham | Sedan of the 1970s | 298,922 | 5.8 m |
+| car-1980s | Kessler 190 | Sedan of the 1980s | 250,835 | 4.5 m |
 | estate | Fernway 2.0 | Family estate | 258,068 | 4.8 m |
 | estate-sport | Fernway RS | Fast estate | 265,578 | 4.8 m |
 | estate-shooting | Solenne S | Shooting brake | 246,732 | 4.8 m |
 | hearse | Evenfall | Hearse | 262,229 | 5.5 m |
+| limousine | Regent Longwheel | Limousine | 293,933 | 5.7 m |
 | hatch-compact | Clover 5 | Compact hatchback | 231,600 | 4.0 m |
 | car-city | Pico | City car | 228,680 | 3.5 m |
 | car-kei | Tansy 660 | Kei car | 229,710 | 3.4 m |
 | hatch-delivery | Clover Cargo | Delivery hatchback | 221,139 | 4.0 m |
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 
-## SUVs and off-roaders (`offroad`): 5
+## SUVs and off-roaders (`offroad`): 6
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -45,6 +50,7 @@ stands in `FLEET.md`. 298 pieces now.
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 215,899 | 4.1 m |
 | dune-buggy | Sandpiper 66 | Dune buggy | 171,868 | 3.8 m |
 | sand-rail | Dust Devil V8 | Sand rail | 197,649 | 4.3 m |
+| quad | Bramble 700 | Quad | 151,477 | 2.3 m |
 
 ## Trucks, vans and buses (`trucks`): 36
 
@@ -197,19 +203,22 @@ stands in `FLEET.md`. 298 pieces now.
 | jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
 | jet-strike | Drake 34 | Side-by-side strike fighter | 329,613 | 23.0 m |
 
-## Helicopters (`helicopters`): 9
+## Helicopters (`helicopters`): 12
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,848 | 17.4 m |
-| helicopter-light | Wren 4 | Light helicopter | 125,408 | 11.8 m |
+| helicopter-light | Wren 4 | Light helicopter | 126,596 | 11.8 m |
 | helicopter-news | Halo 350 | News helicopter | 183,159 | 12.7 m |
 | helicopter-police | Aegis P2 | Police helicopter | 188,419 | 11.9 m |
 | helicopter-medevac | Samar H5 | Air ambulance without a tail rotor | 200,687 | 11.9 m |
 | helicopter-transport | Tusk T60 | Army transport helicopter | 247,925 | 18.5 m |
 | helicopter-naval | Tern N9 | Naval helicopter | 259,228 | 19.6 m |
 | helicopter-tandem | Colossus T47 | Tandem rotor transport helicopter | 283,765 | 21.5 m |
+| helicopter-crane | Atlas C90 | Flying crane | 222,756 | 22.6 m |
+| helicopter-coaxial | Krill K32 | Coaxial rotor helicopter | 242,133 | 15.4 m |
+| helicopter-scout | Shrike S6 | Light scout helicopter | 145,997 | 9.4 m |
 
 ## Rockets, spaceships and UFOs (`space`): 36
 
