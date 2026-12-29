@@ -281,7 +281,7 @@ float openTo(float nv,float ao,float r){return clamp(pow(nv+ao,exp2(-16.*r-1.))-
 in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;out vec4 o;
 uniform vec4 uM[8];uniform mat4 uAnim;
 uniform sampler2D tBase,tMR,tNor,tGuide,tEmi,tWear,tDetail,tSlope,tPeel;
-uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock,uInner;uniform vec3 uPane;uniform int uMode;uniform float uSoft,uCheap,uPass,uIn,uShow;
+uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock,uInner;uniform vec3 uPane,uFill[2],uCabLo,uCabHi;uniform int uMode;uniform float uSoft,uCheap,uPass,uIn,uShow;
 const float TILE=1./.62;
 vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
 vec4 tri(sampler2D t,vec3 p,vec3 w){vec4 c=vec4(0);if(w.x>.02)c+=texture(t,p.zy,-1.)*w.x;if(w.y>.02)c+=texture(t,p.xz,-1.)*w.y;if(w.z>.02)c+=texture(t,p.xy,-1.)*w.z;return c;}
@@ -330,6 +330,10 @@ void main(){
  // Lamps: 1 strips and bulbs, 2 indicators, 5 what glows inside a projector.
  float kind=uM[2].w,on=kind==3.||uIn>.5?uShow:kind==2.?uMore.z:uMore.y;emit*=on;
  vec3 F0=mix(vec3(f0),base.rgb,metal),diff=base.rgb*(1.-metal);
+ // Of the cabin, or seen from in there. Black cloth and leather still give
+ // back three parts in a hundred.
+ bool in_=uIn>.5||(uInner.w>.5&&!glass&&(!gl_FrontFacing||(all(greaterThan(vP,uCabLo))&&all(lessThan(vP,uCabHi)))));
+ if(in_)diff=sqrt(diff*diff+vec3(.027*.027)*(1.-metal));
  if(kind>0.&&kind!=3.&&uMode!=1){float facing=clamp(abs(dot(n,V)),0.,1.);
   if(kind==5.){diff=vec3(.006,.009,.014);F0=vec3(.20,.245,.32);rough=.12;metal=0.;emit*=mix(.35,1.7,facing*facing*facing);}
   // Off: milky white, or a deep red, never brighter than its cover lets it be.
@@ -428,12 +432,13 @@ void main(){
  // ---- light
  float nv=clamp(abs(dot(N,V)),1e-3,1.),ncv=clamp(abs(dot(Nc,V)),1e-3,1.);
  rough=clamp(rough,.03,1.);coatR=clamp(coatR,.015,1.);
- bool in_=uIn>.5;if(!gl_FrontFacing&&uInner.w>.5&&!glass)in_=true;
- vec3 E=vE.rgb*min(1.,occ/max(open_,.05));
+ // Its corners are dark, but never black.
+ vec3 e0=vE.rgb,r0=vR;if(in_){e0=sqrt(e0*e0+uFill[0]*uFill[0]);r0=sqrt(r0*r0+uFill[1]*uFill[1]);}
+ vec3 E=e0*min(1.,occ/max(open_,.05));
  // Light has a side it comes from: slopes that face it get more.
  {float a=max(dot(vM,n0),1e-5),b=max(dot(vM,n),0.);E*=clamp((b+.05*a)/(a*1.05),.2,2.4);}
- vec3 M=vM;if(uDome.w>0.){vec3 l=normalize(uDome.xyz-vP),e=vR*uDome.w;E+=e*clamp((max(dot(l,n),0.)+.12)/(max(dot(l,n0),0.)+.12),.3,2.2)*occ;M+=l*dot(e,vec3(.2126,.7152,.0722));}
- if(in_&&uIn<.5){E=uInner.rgb*31.4*(.8+.35*N.y);M=vec3(0.,dot(E,vec3(.25)),0.);open_=.1;}
+ vec3 M=vM;if(uDome.w>0.){vec3 l=normalize(uDome.xyz-vP),e=r0*uDome.w;E+=e*clamp((max(dot(l,n),0.)+.12)/(max(dot(l,n0),0.)+.12),.3,2.2)*occ;M+=l*dot(e,vec3(.2126,.7152,.0722));}
+ if(in_&&uIn<.5&&!gl_FrontFacing){E=uInner.rgb*31.4*(.8+.35*N.y);M=vec3(0.,dot(E,vec3(.25)),0.);open_=.1;}
  float seen=0.;vec3 L=uSun;float nl=dot(N,L),ng=dot(Ng,L);
  if(uSunS.w>.5&&(ng>0.||nl>0.))seen=sunSeen(vW,Ng)*smoothstep(-.02,.06,ng)*(in_?uPane.g:1.);
  float cf=(.04+.96*pow(1.-ncv,5.))*coat;
@@ -571,25 +576,31 @@ float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
   // much, from which side, and what the sun alone gives.
   S.bakeF = BV.TREE + POINT + `
 layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;
-uniform sampler2D tFloorE;uniform vec4 uFloorR,uFloorA2;uniform vec3 uFloorE0,uSunC;uniform float uSunY;uniform int uKind;
-void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec3 p=texelFetch(tPos,i,0).xyz;
+uniform sampler2D tFloorE;uniform vec4 uFloorR,uFloorA2;uniform vec3 uFloorE0,uSunC;uniform float uSunY,uShut;uniform int uKind;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec4 p4=texelFetch(tPos,i,0);if(uKind!=1&&uShut>.5&&p4.w>.5)discard;vec3 p=p4.xyz;
  float t=max(p.y,0.)/max(-uD.y,.02);Hit h;vec3 tint;if(meet(p+n*.0065+uD*.005,uD,uKind==2?t:1e9,true,h,tint))discard;
  o0=o1=o2=vec4(0);if(uKind==1){o2=vec4(tint*c*uC.x,0.);return;}
  vec3 l=uC;
  if(uKind==2){vec2 g=p.xz+uD.xz*t,f=(g-uFloorR.xy)/uFloorR.zw*.5+.5;vec2 e=abs(f-.5)*2.;float k=smoothstep(1.,.86,max(e.x,e.y));
   vec4 s=mix(vec4(uFloorE0,1.),textureLod(tFloorE,clamp(f,0.,1.),2.),k);l=uFloorA2.rgb/PI*(s.rgb+uSunC*uSunY*s.a)*uW*mix(1.,uFloorA2.w,smoothstep(3.,14.,length(g)));}
  l*=tint;o0=vec4(l*c,c*uW/PI);o1=vec4(uD*lum(l),0.);}`;
+  // Through a place on a window: what is outside in that direction.
+  S.bakePaneF = BV.TREE + POINT + `
+layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;uniform samplerCube tEnv;uniform vec3 uN,uFloorL;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec4 p=texelFetch(tPos,i,0);if(p.w<.5)discard;vec3 n=texelFetch(tDir,i,0).xyz,q=uD-p.xyz;float l2=dot(q,q),t=sqrt(l2);q/=t;float c=dot(n,q),s=-dot(uN,q);if(c<=.001||s<=.02)discard;
+ Hit h;vec3 tint;if(meet(p.xyz+n*.010+q*.004,q,t-.03,true,h,tint))discard;float w=c*s*uW/(l2+.006);
+ vec3 l=mix(textureLod(tEnv,q,3.5).rgb,uFloorL,smoothstep(.02,-.10,q.y))*uC;o0=vec4(l*w,w/PI);o1=vec4(q*lum(l)*w/max(c,.05),0.);o2=vec4(0);}`;
   // From the lamp in the roof: `uD` is a place on it.
   S.bakeRoomF = BV.TREE + POINT + `out vec4 o;
 void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz,p=texelFetch(tPos,i,0).xyz,q=uD-p;float t=length(q);q/=t;float c=dot(n,q);if(c<=.001||q.y<=0.||t>4.)discard;
- Hit h;vec3 tint;if(meet(p+n*.0065+q*.005,q,t-.003,true,h,tint))discard;o=vec4(uC*tint*c*(q.y*.7+.3)/max(t*t,.012),0.);}`;
+ Hit h;vec3 tint;if(meet(p+n*.010+q*.004,q,t-.003,true,h,tint))discard;o=vec4(uC*tint*c*(q.y*.7+.3)/max(t*t,.012),0.);}`;
   // From everything the vehicle itself shows in one direction.
   S.bounceF = BV.TREE + POINT + `
-layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;uniform sampler2D tSkinA,tSkinB;
-void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec3 p=texelFetch(tPos,i,0).xyz;
+layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;uniform sampler2D tSkinA,tSkinB;uniform vec3 uMost;uniform float uOnly;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec4 p4=texelFetch(tPos,i,0);vec3 p=p4.xyz;float w=uW;if(uOnly>.5){if(p4.w<.5)discard;}else if(p4.w>.5)w*=.54;
  Hit h;vec3 tint;if(!meet(p+n*.0065+uD*.005,uD,1e9,false,h,tint)||h.back)discard;
  vec3 k=vec3(1.-h.b.x-h.b.y,h.b),a=vec3(0),b=vec3(0);for(int j=0;j<3;j++){ivec2 q=ivec2(h.v[j]&1023,h.v[j]>>10);a+=texelFetch(tSkinA,q,0).rgb*k[j];b+=texelFetch(tSkinB,q,0).rgb*k[j];}
- a*=tint;b*=tint;o0=vec4(a*c*uW,0.);o1=vec4(uD*lum(a)*uW,0.);o2=vec4(b*c*uW,0.);}`;
+ a*=tint;b*=tint;if(p4.w>.5)a=min(a,uMost);o0=vec4(a*c*w,0.);o1=vec4(uD*lum(a)*w,0.);o2=vec4(b*c*w,0.);}`;
   // What each point gives back of all the light it has so far.
   S.skinF = `layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;uniform sampler2D tAlb,tE0,tE1,tX0,tR0,tR1,tTree;uniform ivec2 uTree;uniform vec3 uSunC;
 void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tAlb,i,0);int m=uTree.y+int(a.a*255.+.5)*4;a.rgb*=texelFetch(tTree,ivec2(m&2047,m>>11),0).rgb/3.14159265;
