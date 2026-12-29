@@ -331,7 +331,7 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Mirror => flat(m, [0.93, 0.94, 0.95], 1.0, 0.02, "glass"),
         Mat::Lens => glass([0.9, 0.93, 0.95], 0.06, 1.586),
         Mat::LensRed => glass([0.55, 0.012, 0.016], 0.42, 1.586),
-        Mat::LensAmber => glass([0.85, 0.26, 0.02], 0.45, 1.586),
+        Mat::LensAmber => glass([0.95, 0.60, 0.05], 0.45, 1.586),
         Mat::LedWhite => light([1.0, 0.97, 0.92], 6.0),
         Mat::LedRed => {
             let mut s = light([1.0, 0.02, 0.012], 4.0);

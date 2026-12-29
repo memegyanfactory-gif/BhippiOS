@@ -103,7 +103,8 @@ a guide; `panels` keeps such a layer to some panels. A crease in a panel needs a
 - `at` is where it turns. **`local: true`**: its parts are drawn as seen from `at`, and it may have its own `masters`,
   `curves`, `panels`, `press`, `join`; `yaw` turns it all. **Without `local`** its parts are drawn where they stand on the
   vehicle and may lie on the vehicle's masters; `take` gives it panels of the vehicle (a door, a hatch, a canopy, an
-  aileron), which keep their even gaps.
+  aileron), which keep their even gaps. What lines those panels (`lined`) and what lies behind the lines between them goes
+  along: a tipping body stays whole.
 - `of`: the node it is fixed to (written before it); it moves along with that one.
 - `both`: also on the other side; the names get `_l` and `_r`. What turns turns the mirrored way.
 - Names that programs know: `steer` (handlebar and fork, a ship's wheel: driven by the steering), `wheel_…` with `spin`

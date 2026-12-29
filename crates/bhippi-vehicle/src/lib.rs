@@ -1089,7 +1089,9 @@ fn moving(
     shop: &Shop,
     spec: &Spec,
     n: &spec::Node,
+    sides: &[Sides],
     taken: &mut BTreeMap<String, Skin>,
+    backs: &mut BTreeMap<String, Geo>,
     pieces: &mut Vec<Piece>,
 ) -> Result<(), String> {
     if n.n.is_empty() || pieces.iter().any(|p| p.name == n.n) {
@@ -1151,6 +1153,13 @@ fn moving(
         let skin = taken.remove(name).ok_or_else(|| format!("there is no panel {name} to take"))?;
         let g = if n.both { skin.g } else { skin.both() };
         work.geo.add(g.at(-at));
+    }
+    if let Some(g) = backs.remove(&n.n) {
+        work.geo.add(g.at(-at));
+    }
+    // What lines the panels it takes along goes with them.
+    for l in &spec.lined {
+        work.geo.add(room(shop, spec, sides, l, |p| n.take.contains(p), n.both)?.at(-at));
     }
     if work.solid < bare {
         // Its own letters came first; everything may shade it then.
@@ -1267,6 +1276,7 @@ fn lined(
     q: f64,
     limits: &[(V, f64)],
     m: Mat,
+    half: bool,
 ) -> Result<Geo, String> {
     // Doors and windows; not what is smaller than a hand.
     let wide = |h: &&spec::HoleSpec| shop.line(&h.c).is_ok_and(|l| l.line.length() > 0.9);
@@ -1287,20 +1297,29 @@ fn lined(
         roll: None,
         ..p.clone()
     };
-    let skin = panel(shop, spec, &copy, sides.clone(), &mut Vec::new())?.both();
+    let skin = panel(shop, spec, &copy, sides.clone(), &mut Vec::new())?;
+    let skin = if half { skin.g } else { skin.both() };
     Ok(parts::doors::lining(skin, limits, deep - 0.001, m))
 }
 
-/// A room lined along the bodywork.
-fn room(shop: &Shop, spec: &Spec, sides: &[Sides], l: &spec::Lined) -> Result<Geo, String> {
+/// A room lined along the bodywork, behind the panels that are `asked` for;
+/// `half`: on the left alone.
+fn room(
+    shop: &Shop,
+    spec: &Spec,
+    sides: &[Sides],
+    l: &spec::Lined,
+    asked: impl Fn(&String) -> bool,
+    half: bool,
+) -> Result<Geo, String> {
     let limits = [(Y, l.from), (-Z, -l.ends[0]), (Z, l.ends[1])];
     let (m, mut g) = (trim::mat(&l.m)?, Geo::default());
-    for name in &l.panels {
+    for name in l.panels.iter().filter(|p| asked(p)) {
         let (p, s) = (spec.panels.iter().zip(sides))
             .find(|(p, _)| p.n == *name)
             .ok_or_else(|| format!("lined: there is no panel {name}"))?;
         g.add(
-            lined(shop, spec, p, s, l.deep, l.q, &limits, m)
+            lined(shop, spec, p, s, l.deep, l.q, &limits, m, half)
                 .map_err(|e| format!("lined, panel {name}: {e}"))?,
         );
     }
@@ -1344,7 +1363,7 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
             limits.push((-Z, -z0 - 0.45));
         }
         // What cannot be lined this way stays bare; it is in the dark.
-        g.add(lined(shop, spec, p, s, LINED, 0.055, &limits, m).unwrap_or_default());
+        g.add(lined(shop, spec, p, s, LINED, 0.055, &limits, m, false).unwrap_or_default());
     }
     // The windscreen: the foremost glass that runs across the middle.
     let far = |l: &Line, k: usize| {
@@ -1412,6 +1431,8 @@ struct Work {
     solid: u32,
     /// Panels that belong to something that moves.
     taken: BTreeMap<String, Skin>,
+    /// What lies behind the shut lines between those alone, by the part.
+    backs: BTreeMap<String, Geo>,
     /// What is inside of deckhouses one can look into.
     rooms: Geo,
 }
@@ -1425,11 +1446,28 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
     // By name, and by the side it is on alone.
     let mut cuts: BTreeMap<(String, i8), (f64, f64)> = BTreeMap::new();
     let mut open: BTreeSet<String> = BTreeSet::new();
+    // The moving part at a line, when nothing that stays has a side there;
+    // of two parts the one that carries the other.
+    let mut moved: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    let index = |name: &str| spec.nodes.iter().position(|n| n.n == name);
+    let carries = |a: usize, b: usize| {
+        let up = |i: &usize| index(&spec.nodes[*i].of).filter(|k| k < i);
+        std::iter::successors(Some(b), up).any(|i| i == a)
+    };
     for (p, s) in spec.panels.iter().zip(sides) {
         let mut skin = panel(shop, spec, p, s.clone(), &mut Vec::new())
             .map_err(|e| format!("panel {}: {e}", p.n))?;
         let used = std::mem::take(&mut skin.used);
         let only = skin.only;
+        let home = spec.nodes.iter().position(|n| n.take.contains(&p.n));
+        for (_, name, ..) in &used {
+            let at = moved.entry(name.clone()).or_insert(home);
+            *at = match (*at, home) {
+                (Some(a), Some(b)) if carries(a, b) => Some(a),
+                (Some(a), Some(b)) if carries(b, a) => Some(b),
+                _ => None,
+            };
+        }
         if taken.contains(p.n.as_str()) {
             away.insert(p.n.clone(), skin);
         } else {
@@ -1481,6 +1519,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         }
     }
     // Something dark behind every shut line.
+    let mut backs: BTreeMap<String, Geo> = BTreeMap::new();
     let lamps: Vec<&Line> = (spec.parts.iter())
         .filter_map(|p| match p {
             Part::Lamp { c, .. } => shop.line(c).ok().map(|d| &d.line),
@@ -1518,7 +1557,14 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
                 let to = (s - (b - a) / steps as f64).min(*b);
                 if to - f > 0.03 {
                     let span = [f / long, to / long];
-                    body.add(sided(trim::backing(shop, name, span, open.contains(name))?, only));
+                    let g = trim::backing(shop, name, span, open.contains(name))?;
+                    match moved.get(name).copied().flatten().map(|i| &spec.nodes[i]) {
+                        Some(n) => {
+                            let only = if n.both { Some(1.0) } else { only };
+                            backs.entry(n.n.clone()).or_default().add(sided(g, only));
+                        }
+                        None => body.add(sided(g, only)),
+                    }
                 }
             }
         }
@@ -1569,7 +1615,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
     lamps::listed(plain, &mut shop.lights.borrow_mut());
     let solid = body.islands();
     body.add(thin);
-    Ok(Work { geo: body, solid, taken: away, rooms })
+    Ok(Work { geo: body, solid, taken: away, backs, rooms })
 }
 
 /// Models a vehicle.
@@ -1590,10 +1636,10 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
     shop.counts = std::cell::RefCell::new(count.then(Vec::new));
     let sides = seams::fit(&mut shop, spec)?;
     let shop = shop;
-    let Work { geo, solid, mut taken, rooms } = assemble(&shop, spec, &sides)?;
+    let Work { geo, solid, mut taken, mut backs, rooms } = assemble(&shop, spec, &sides)?;
     let mut pieces = vec![Piece { name: "body".into(), geo, solid, ..Piece::default() }];
     for n in &spec.nodes {
-        moving(&shop, spec, n, &mut taken, &mut pieces)
+        moving(&shop, spec, n, &sides, &mut taken, &mut backs, &mut pieces)
             .map_err(|e| format!("node {}: {e}", n.n))?;
     }
     let mut indoors = rooms;
@@ -1603,7 +1649,8 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
         indoors.add(g);
     }
     for l in &spec.lined {
-        indoors.add(room(&shop, spec, &sides, l)?);
+        let stays = |p: &String| !spec.nodes.iter().any(|n| n.take.contains(p));
+        indoors.add(room(&shop, spec, &sides, l, stays, false)?);
     }
     if let Some(c) = &spec.cabin {
         let mut g = inside(&shop, spec, &sides, c).map_err(|e| format!("cabin: {e}"))?;
