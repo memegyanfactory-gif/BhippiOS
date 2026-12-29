@@ -7,6 +7,7 @@ pub mod alembic;
 pub mod blend;
 pub mod fbx;
 pub mod glb;
+pub mod glb_scene;
 mod gltf_reader;
 pub mod hdri;
 mod model;
