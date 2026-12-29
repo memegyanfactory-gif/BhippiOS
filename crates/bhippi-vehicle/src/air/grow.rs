@@ -319,6 +319,10 @@ fn held(s: &mut Spec) -> Result<(), String> {
             let (z, last) = (s.z, s.p.len() - 1);
             for k in [0, last] {
                 let p = &mut s.p[k];
+                // What lies in the middle stays there: a chin's lower line.
+                if p[0].abs() < 1e-9 {
+                    continue;
+                }
                 let q = v(p[0], p[1], z + p.get(2).copied().unwrap_or(0.0));
                 let (at, out) = body.snap(q);
                 let at = at + out * 0.0004;

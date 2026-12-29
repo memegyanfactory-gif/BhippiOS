@@ -788,7 +788,11 @@ impl Net<'_> {
             }
             let (first, count) = (best.0, best.1.min(n));
             if count < 3 {
-                return Err("an opening lies outside its panel".into());
+                let q = line[0].1;
+                return Err(format!(
+                    "an opening lies outside its panel, near x {:.2} y {:.2} z {:.2}",
+                    q.x, q.y, q.z
+                ));
             }
             // From a point inside to the next, which is not.
             let leave = |a: ([f64; 2], V), b: ([f64; 2], V)| -> (usize, ([f64; 2], V)) {

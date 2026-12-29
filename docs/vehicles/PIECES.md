@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 193 pieces now.
+stands in `FLEET.md`. 199 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -139,12 +139,18 @@ stands in `FLEET.md`. 193 pieces now.
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
 
-## Fighter jets (`jets`): 2
+## Fighter jets (`jets`): 8
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | jet-delta | Corvane D | Single-engine delta fighter with canards | 208,229 | 15.0 m |
 | jet-stealth | Umbra S2 | Twin-engine stealth fighter | 214,966 | 18.4 m |
+| jet-multirole | Vesper M1 | Single-engine multirole fighter | 191,307 | 15.9 m |
+| jet-twin | Varda 35 | Twin-engine air superiority fighter | 291,992 | 18.9 m |
+| jet-swing | Levanter VG | Two-seat swing-wing strike fighter | 278,286 | 17.4 m |
+| jet-attack | Anvil A30 | Straight-wing attack aircraft | 233,481 | 17.2 m |
+| jet-trainer | Pennant T4 | Two-seat jet trainer | 186,867 | 12.5 m |
+| jet-carrier | Orca N8 | Carrier-borne strike fighter | 249,438 | 16.7 m |
 
 ## Helicopters (`helicopters`): 2
 
