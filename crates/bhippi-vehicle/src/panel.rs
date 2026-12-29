@@ -236,9 +236,20 @@ impl Net<'_> {
             nv = 0;
         }
         for (k, (b, t)) in bands.iter().enumerate() {
-            // The parts of the left and right sides this band lies between.
-            let l = left.part(left.nearest(b.get(0.0)).0, left.nearest(t.get(0.0)).0);
-            let r = right.part(right.nearest(b.get(1.0)).0, right.nearest(t.get(1.0)).0);
+            // The parts of the left and right sides this band lies between,
+            // and the corners in them.
+            let span = |side: &Line, a: V, z: V, turns: &[f64], back: bool| {
+                let (from, to) = (side.nearest(a).0, side.nearest(z).0);
+                let turns: Vec<f64> = turns
+                    .iter()
+                    .map(|t| (if back { 1.0 - t } else { *t }) * side.length())
+                    .map(|s| (s - from) / (to - from).max(1e-9))
+                    .filter(|t| (0.03..0.97).contains(t))
+                    .collect();
+                (side.part(from, to), turns)
+            };
+            let (l, left_turns) = span(&left, b.get(0.0), t.get(0.0), &self.turns[3], true);
+            let (r, right_turns) = span(&right, b.get(1.0), t.get(1.0), &self.turns[1], false);
             let height = (l.length() + r.length()) / 2.0;
             let rows = if many > 1 {
                 // A tight row on each side of a guide holds the crease.
@@ -265,10 +276,8 @@ impl Net<'_> {
                 .enumerate()
                 .map(|(j, h)| if height > 1e-9 { h / height } else { j as f64 / n as f64 })
                 .collect();
-            let none = Vec::new();
-            let one = many == 1;
-            let to_right = hitting(&ys, if one { &self.turns[1] } else { &none }, false);
-            let to_left = hitting(&ys, if one { &self.turns[3] } else { &none }, true);
+            let to_right = hitting(&ys, &right_turns, false);
+            let to_left = hitting(&ys, &left_turns, false);
             for (j, h) in rows.iter().enumerate() {
                 if k > 0 && j == 0 {
                     continue;
@@ -325,9 +334,9 @@ impl Net<'_> {
             }
         }
         let mut dead = vec![false; nu * nv];
-        let mut loose: Vec<u32> = Vec::new();
+        let (mut loose, mut stiff) = (Vec::new(), Vec::new());
         for (k, h) in self.holes.iter().enumerate() {
-            self.cut(&mut w, h, k as u16 + 1, &mut dead, &mut loose)?;
+            self.cut(&mut w, h, k as u16 + 1, &mut dead, &mut loose, &mut stiff)?;
         }
         for j in 0..nv {
             for i in 0..nu {
@@ -337,7 +346,7 @@ impl Net<'_> {
                 }
             }
         }
-        self.relax(&mut w, &loose);
+        self.relax(&mut w, &loose, &stiff);
         self.finish(w)
     }
 
@@ -350,6 +359,7 @@ impl Net<'_> {
         number: u16,
         dead: &mut [bool],
         loose: &mut Vec<u32>,
+        stiff: &mut Vec<u32>,
     ) -> Result<(), String> {
         let (nu, nv) = (w.nu as f64, w.nv as f64);
         let dense = Line::new(h.line.clone()).even(180);
@@ -587,25 +597,55 @@ impl Net<'_> {
             / ring.len() as f64;
         let loops = ((away / self.size).round() as usize + 1).clamp(2, 6);
         let tight = (0.011f64).min(away * 0.3);
-        let share = |l: usize, d: f64| -> f64 {
-            if l == 0 {
-                0.0
-            } else {
-                let t = (tight / d.max(1e-6)).min(0.5);
-                mix(t, 1.0, (l - 1) as f64 / (loops - 1) as f64)
-            }
-        };
         let base = w.at.len() as u32;
         let m = ring.len();
+        // The first loop lies square to the outline, as an inset does.
+        let first: Vec<[f64; 2]> = (0..m)
+            .map(|k| {
+                let a = goal[k].0;
+                let r = [ring[k][0] as f64, ring[k][1] as f64];
+                let d = (w.grid[grid_id(w, ring[k]) as usize] - goal[k].1).len();
+                let t = (tight / d.max(1e-6)).min(0.5);
+                let plain = [mix(a[0], r[0], t), mix(a[1], r[1], t)];
+                if touch && (k == 0 || k == m - 1) {
+                    return plain;
+                }
+                let (b, c) = (goal[(k + m - 1) % m], goal[(k + 1) % m]);
+                let t1 = (goal[k].1 - b.1).unit();
+                let along = (t1 + (c.1 - goal[k].1).unit()).unit();
+                let at = |a: [f64; 2]| {
+                    let q = back_from(side, nu, nv, a);
+                    w.eval(q[0], q[1])
+                };
+                let step = |k: usize| {
+                    let top = if k == 0 { na } else { nd };
+                    let h = if a[k] > top - 0.2 { -0.1 } else { 0.1 };
+                    let mut q = a;
+                    q[k] += h;
+                    (at(q) - at(a)) * (1.0 / h)
+                };
+                let (du, dv) = (step(0), step(1));
+                let way = [-dv.dot(along), du.dot(along)];
+                let long = (du * way[0] + dv * way[1]).len();
+                if long < 1e-9 {
+                    return plain;
+                }
+                // Outside is on the left of the way round.
+                let left = [b.0[1] - c.0[1], c.0[0] - b.0[0]];
+                let sign = (way[0] * left[0] + way[1] * left[1]).signum();
+                let s = sign * tight / along.dot(t1).max(0.6) / long;
+                [(a[0] + way[0] * s).clamp(0.0, na), (a[1] + way[1] * s).clamp(0.0, nd)]
+            })
+            .collect();
         for l in 0..loops {
             for k in 0..m {
-                let id = grid_id(w, ring[k]) as usize;
-                let d = (w.grid[id] - goal[k].1).len();
-                let f = share(l, d);
-                let a = [
-                    mix(goal[k].0[0], ring[k][0] as f64, f),
-                    mix(goal[k].0[1], ring[k][1] as f64, f),
-                ];
+                let a = if l == 0 {
+                    goal[k].0
+                } else {
+                    let t = (l - 1) as f64 / (loops - 1) as f64;
+                    let r = [ring[k][0] as f64, ring[k][1] as f64];
+                    [mix(first[k][0], r[0], t), mix(first[k][1], r[1], t)]
+                };
                 let on_border = touch && (k == 0 || k == m - 1);
                 w.at.push(back_from(side, nu, nv, a));
                 w.on.push(if on_border && k == 0 && at_corner {
@@ -619,8 +659,8 @@ impl Net<'_> {
                 let new = base + (l * m + k) as u32;
                 if l == 0 {
                     w.exact.insert(new, goal[k].1);
-                } else if !on_border && l > 1 {
-                    loose.push(new);
+                } else if !on_border {
+                    if l > 1 { loose.push(new) } else { stiff.push(new) }
                 }
             }
         }
@@ -650,42 +690,89 @@ impl Net<'_> {
         Ok(())
     }
 
-    /// Evens out the loops round openings.
-    fn relax(&self, w: &mut Work, loose: &[u32]) {
+    /// Evens out the loops round openings. A point only goes where the quads
+    /// round it stay good; where one is bad, a better place is looked for.
+    fn relax(&self, w: &mut Work, loose: &[u32], stiff: &[u32]) {
         if loose.is_empty() {
             return;
         }
-        let mut near: HashMap<u32, Vec<u32>> = loose.iter().map(|i| (*i, Vec::new())).collect();
-        for q in &w.q {
+        let mut order: Vec<(u32, bool)> = loose.iter().map(|i| (*i, true)).collect();
+        order.extend(stiff.iter().map(|i| (*i, false)));
+        order.sort_unstable();
+        order.dedup_by_key(|a| a.0);
+        let mut near: HashMap<u32, (Vec<u32>, Vec<usize>)> =
+            order.iter().map(|i| (i.0, Default::default())).collect();
+        for (n, q) in w.q.iter().enumerate() {
             for k in 0..4 {
-                for o in [q[(k + 1) % 4], q[(k + 3) % 4]] {
-                    if let Some(l) = near.get_mut(&q[k])
-                        && !l.contains(&o)
-                    {
-                        l.push(o);
+                if let Some((l, fan)) = near.get_mut(&q[k]) {
+                    fan.push(n);
+                    for o in [q[(k + 1) % 4], q[(k + 3) % 4]] {
+                        if !l.contains(&o) {
+                            l.push(o);
+                        }
                     }
                 }
             }
         }
-        for _ in 0..24 {
-            let next: Vec<(u32, [f64; 2])> = near
-                .iter()
-                .filter(|(_, l)| l.len() > 2)
-                .map(|(i, l)| {
+        // The sine of a quad's worst corner; below nought it is folded.
+        let worst = |at: &[[f64; 2]], fan: &[usize]| -> f64 {
+            let mut low = 1.0f64;
+            for n in fan {
+                let q = w.q[*n].map(|i| at[i as usize]);
+                for k in 0..4 {
+                    let (a, b, c) = (q[(k + 3) % 4], q[k], q[(k + 1) % 4]);
+                    let (u, v) = ([c[0] - b[0], c[1] - b[1]], [a[0] - b[0], a[1] - b[1]]);
+                    let long = (u[0].hypot(u[1]) * v[0].hypot(v[1])).max(1e-12);
+                    low = low.min((u[0] * v[1] - u[1] * v[0]) / long);
+                }
+            }
+            low
+        };
+        let mut at = std::mem::take(&mut w.at);
+        for turn in 0..28 {
+            for (i, free) in &order {
+                let (l, fan) = &near[i];
+                if l.len() < 3 {
+                    continue;
+                }
+                let i = *i as usize;
+                let here = at[i];
+                let mut now = worst(&at, fan);
+                if *free {
                     let mut s = [0.0; 2];
                     for o in l {
-                        s[0] += w.at[*o as usize][0];
-                        s[1] += w.at[*o as usize][1];
+                        s[0] += at[*o as usize][0] / l.len() as f64;
+                        s[1] += at[*o as usize][1] / l.len() as f64;
                     }
-                    let c = w.at[*i as usize];
-                    let n = l.len() as f64;
-                    (*i, [mix(c[0], s[0] / n, 0.5), mix(c[1], s[1] / n, 0.5)])
-                })
-                .collect();
-            for (i, a) in next {
-                w.at[i as usize] = a;
+                    let mut step = 0.6;
+                    for _ in 0..3 {
+                        at[i] = [mix(here[0], s[0], step), mix(here[1], s[1], step)];
+                        let then = worst(&at, fan);
+                        if then >= now || then > 0.5 {
+                            now = then;
+                            break;
+                        }
+                        at[i] = here;
+                        step *= 0.4;
+                    }
+                }
+                if now < 0.4 {
+                    let from = at[i];
+                    let mut best = (now, from);
+                    let reach = 0.3 / (1.0 + turn as f64 * 0.25);
+                    for k in 0..8 {
+                        let (s, c) = (k as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
+                        at[i] = [from[0] + c * reach, from[1] + s * reach];
+                        let then = worst(&at, fan);
+                        if then > best.0 {
+                            best = (then, at[i]);
+                        }
+                    }
+                    at[i] = best.1;
+                }
             }
         }
+        w.at = at;
     }
 
     fn finish(self, w: Work) -> Result<Geo, String> {
@@ -849,7 +936,13 @@ impl Net<'_> {
         };
         for q in &quads {
             let mat = if rim_cell(q) { self.rim.map_or(self.mat, |r| r.1) } else { self.mat };
-            g.quad(q.map(|i| name[i as usize]), mat);
+            let mut q = q.map(|i| name[i as usize]);
+            // A sliver that came to lie over its neighbour still looks out.
+            let up = q.iter().fold(V::default(), |a, i| a + g.n[*i as usize]);
+            if g.face_normal(q).dot(up) < 0.0 {
+                q.reverse();
+            }
+            g.quad(q, mat);
         }
         // The rolled edges and what lies behind them.
         let mut rows: HashMap<u32, Vec<u32>> = HashMap::new();

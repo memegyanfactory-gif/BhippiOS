@@ -416,8 +416,8 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     quad: if spec.quad > 0.0 { spec.quad.clamp(0.018, 0.026) } else { 0.022 },
                 },
             )?;
-            // The cover of a lamp across the middle is whole already.
-            pair(g, *both)
+            // One that runs across the middle has both its halves.
+            pair(g, *both && shop.line(c)?.closed)
         }
         Part::Grille { c, dir, style, size, w, d, back, m: k, frame, frame_m, on, both } => {
             let g = lamp::grille(
@@ -443,6 +443,15 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         }
         Part::Handle { at, style, m: k, l, on } => {
             trim::handle(shop, *at, style, *l, m(k)?, on.as_deref())?.both()
+        }
+        Part::Spare { at, rot, axle, both } => {
+            let a = spec.axles.get(*axle).ok_or("no such axle")?;
+            let w = spec.wheels.get(&a.wheel).cloned().unwrap_or_default();
+            let mut a = a.clone();
+            a.disc = 0.0;
+            a.dual = false;
+            let g = wheel::wheel(&a, &w, 1.0);
+            pair(g.turned(*rot).at(V::of(*at)), *both)
         }
         Part::Wiper { foot, tip, blade, on } => {
             trim::wiper(shop, *foot, *tip, *blade, on.as_deref())?
@@ -532,9 +541,13 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             g
         }
         Part::Floor { y, ends, x, fins } => {
-            let wells: Vec<(f64, f64)> =
-                spec.axles.iter().filter(|a| !a.open).map(|a| (a.z, a.arch)).collect();
-            let mut g = trim::floor(*y, *ends, *x, &wells, *fins);
+            let wells: Vec<(f64, f64, f64)> = spec
+                .axles
+                .iter()
+                .filter(|a| !a.open)
+                .map(|a| (a.z, a.arch, trim::well_wall(a)))
+                .collect();
+            let mut g = trim::floor(shop.master(None)?, *y, *ends, *x, &wells, *fins);
             for a in spec.axles.iter().filter(|a| !a.open) {
                 g.add(trim::well(shop, a, *y)?.both());
             }
@@ -576,21 +589,36 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
     }
     // Something dark behind every shut line.
     for (name, (a, b)) in &cuts {
-        let long = shop.line(name)?.line.length();
+        let d = shop.line(name)?;
+        let long = d.line.length();
         if long < 0.05 {
             continue;
         }
-        let g = trim::strip(
-            &shop,
-            name,
-            None,
-            [a / long, b / long],
-            [0.05, 0.004],
-            0.0,
-            -0.026,
-            Mat::Dark,
-        )?;
-        body.add(g.both());
+        // Not across an open wheel arch.
+        let clear = |s: f64| -> bool {
+            let p = d.line.along(s);
+            spec.axles.iter().filter(|x| !x.open).all(|x| {
+                let (dz, dy) = (p.z - x.z, p.y - x.r - x.arch_up);
+                let far = if dy > 0.0 { (dz * dz + dy * dy).sqrt() } else { dz.abs() };
+                p.x < x.x - x.w || far > x.arch + 0.004
+            })
+        };
+        let steps = ((b - a) / 0.01).ceil().max(1.0) as usize;
+        let mut from: Option<f64> = None;
+        for i in 0..=steps + 1 {
+            let s = mix(*a, *b, i as f64 / steps as f64);
+            if i <= steps && clear(s) {
+                from.get_or_insert(s);
+            } else if let Some(f) = from.take() {
+                let to = (s - (b - a) / steps as f64).min(*b);
+                if to - f > 0.03 {
+                    let span = [f / long, to / long];
+                    let size = [0.05, 0.004];
+                    let g = trim::strip(&shop, name, None, span, size, 0.0, -0.026, Mat::Dark)?;
+                    body.add(g.both());
+                }
+            }
+        }
     }
     for (i, p) in spec.parts.iter().enumerate() {
         body.add(part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?);
@@ -603,7 +631,20 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
         as_piece: None,
     }];
     if let Some(c) = &spec.cabin {
-        let g = cabin::cabin(c).map_err(|e| format!("cabin: {e}"))?;
+        let mut g = cabin::cabin(c).map_err(|e| format!("cabin: {e}"))?;
+        // The wheel wells take their room from it.
+        let in_well = |p: V| {
+            spec.axles.iter().filter(|a| !a.open).any(|a| {
+                let (dz, dy) = (p.z - a.z, (p.y - a.r - a.arch_up).max(0.0));
+                p.x.abs() > trim::well_wall(a) - 0.01 && (dz * dz + dy * dy).sqrt() < a.arch + 0.02
+            })
+        };
+        let keep: Vec<bool> =
+            g.q.iter().map(|q| !q.iter().any(|i| in_well(g.p[*i as usize]))).collect();
+        let mut k = keep.iter();
+        g.q.retain(|_| *k.next().unwrap_or(&true));
+        let mut k = keep.iter();
+        g.m.retain(|_| *k.next().unwrap_or(&true));
         pieces.push(Piece {
             name: "cabin".into(),
             at: V::default(),
@@ -629,12 +670,14 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             format!("m{k}")
         };
         // The calipers stay with the body.
-        let c = wheel::caliper(a, &w).at(v(a.x, a.r, a.z));
+        let c = wheel::caliper(a, &w, 1.0);
         if !c.p.is_empty() {
-            pieces[0].geo.add(c.both());
+            pieces[0].geo.add(c.at(v(a.x, a.r, a.z)));
+            let c = wheel::caliper(a, &w, -1.0).at(v(a.x, a.r, a.z));
+            pieces[0].geo.add(c.mirrored());
         }
-        let left = wheel::wheel(a, &w);
-        let right = left.mirrored();
+        let left = wheel::wheel(a, &w, 1.0);
+        let right = wheel::wheel(a, &w, -1.0).mirrored();
         let first = pieces.len();
         pieces.push(Piece {
             name: format!("wheel_{name}l"),

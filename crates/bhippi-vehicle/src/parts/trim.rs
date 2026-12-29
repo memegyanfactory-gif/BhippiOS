@@ -1,6 +1,8 @@
 //! Bars, tubes, boxes, mirrors, handles, wipers, wings, pipes, plates,
 //! letters and the underside.
 
+use std::collections::HashMap;
+
 use crate::font;
 use crate::math::*;
 use crate::mats::Mat;
@@ -456,28 +458,103 @@ pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
     g.turned(rot).at(at)
 }
 
-/// The underside between the wheels, with fins at the rear if wanted.
-pub(crate) fn floor(y: f64, ends: [f64; 2], x: f64, wells: &[(f64, f64)], fins: usize) -> Geo {
-    let mut g = Geo::default();
-    let n = 40;
-    let at = |j: usize| mix(ends[0], ends[1], j as f64 / n as f64);
-    let narrow = |z: f64| -> f64 {
-        let ends = smooth(0.0, 0.25, (z - ends[1]).min(ends[0] - z));
-        mix(x * 0.82, x, ends)
+/// The underside: it fills the body's lower edge, dips to `y` within, and
+/// leaves the wheel wells open. `ends` are where its flat part starts and
+/// stops, `x` its half width. With fins at the rear if wanted.
+pub(crate) fn floor(
+    body: &crate::master::Master,
+    y: f64,
+    ends: [f64; 2],
+    x: f64,
+    wells: &[(f64, f64, f64)],
+    fins: usize,
+) -> Geo {
+    let brim = body.brim();
+    if brim.p.len() < 8 {
+        return Geo::default();
+    }
+    // Four sides: across the front, along the side, across the rear, and
+    // the middle.
+    let turn = |front: bool| -> f64 {
+        let end = if front { brim.p[0].z } else { brim.p[brim.p.len() - 1].z };
+        brim.p
+            .iter()
+            .zip(&brim.at)
+            .map(|(p, s)| (*s, p.x - 0.75 * (p.z - end).abs()))
+            .fold((0.0, f64::MIN), |a, b| if b.1 > a.1 { b } else { a })
+            .0
     };
-    for j in 0..n {
-        let (z0, z1) = (at(j), at(j + 1));
-        let mid = (z0 + z1) / 2.0;
-        let well = wells.iter().any(|w| (mid - w.0).abs() < w.1 + 0.02);
-        let side = |z: f64| if well { 0.46f64.min(narrow(z)) } else { narrow(z) };
-        let (a, b) = (side(z0), side(z1));
-        let s = grid(6, 1, Mat::Dark, |i, k| {
-            let t = i as f64 / 6.0 * 2.0 - 1.0;
-            let (w, z) = if k == 0 { (a, z0) } else { (b, z1) };
-            v(t * w, y, z)
-        });
-        // Looks down.
-        g.add(if s.face_normal(s.q[0]).y < 0.0 { s } else { s.flipped() });
+    let (f, r) = (turn(true), turn(false));
+    let (front, side) = (brim.part(0.0, f), brim.part(f, r));
+    let rear = brim.part(r, brim.length());
+    let (nu, nv) = (16, ((side.length() / 0.055) as usize).clamp(24, 90));
+    let place = |i: usize, j: usize| -> V {
+        let (u, w) = (i as f64 / nu as f64, j as f64 / nv as f64);
+        let (a, b) = (front.get(u), rear.get(1.0 - u));
+        let (s, m) = (side.get(w), front.p[0].lerp(rear.p[rear.p.len() - 1], w));
+        let q = a * (1.0 - w) + b * w + s * u + m * (1.0 - u)
+            - (front.get(0.0) * ((1.0 - u) * (1.0 - w))
+                + front.get(1.0) * (u * (1.0 - w))
+                + rear.get(1.0) * ((1.0 - u) * w)
+                + rear.get(0.0) * (u * w));
+        // Away from the edge it lies at its own height.
+        let edge = (side.nearest(q).1).min(front.nearest(q).1).min(rear.nearest(q).1);
+        let t = smooth(0.0, 0.09, edge);
+        // Up again at the ends, as a diffuser does.
+        let run = smooth(0.0, 0.45, q.z - ends[1]).min(smooth(0.0, 0.25, ends[0] - q.z));
+        let own = if q.x.abs() < x { mix(q.y.max(y), y, run) } else { y };
+        // Its border stands up behind the panels' lower edges.
+        let (x, z) = if edge < 1e-4 {
+            let c = v(0.0, 0.0, (q.z).clamp(ends[1] + 0.3, ends[0] - 0.3));
+            let to = (c - v(q.x, 0.0, q.z)).unit();
+            (q.x + to.x * 0.020, q.z + to.z * 0.020)
+        } else {
+            (q.x, q.z)
+        };
+        let y = if edge < 1e-4 { q.y + 0.045 } else { mix(q.y + 0.004, own, t) };
+        v(if i == 0 { 0.0 } else { x }, y, z)
+    };
+    let mut g = Geo::default();
+    let sheet = grid(nu, nv, Mat::Dark, place);
+    let mut kept = sheet.clone();
+    kept.q.clear();
+    kept.m.clear();
+    let mut open: HashMap<u32, usize> = HashMap::new();
+    for (q, m) in sheet.q.iter().zip(&sheet.m) {
+        let c = q.iter().fold(V::default(), |a, i| a + sheet.p[*i as usize]) * 0.25;
+        let well = wells.iter().position(|w| (c.z - w.0).abs() < w.1 + 0.010 && c.x > w.2);
+        if let Some(well) = well {
+            open.extend(q.iter().map(|i| (*i, well)));
+        } else {
+            kept.quad(*q, *m);
+        }
+    }
+    // The opening's edge lies on the well's walls.
+    for (i, well) in &open {
+        let (w, p) = (wells[*well], &mut kept.p[*i as usize]);
+        let end = w.0 + (w.1 + 0.008).copysign(p.z - w.0);
+        if (p.z - end).abs() < (p.x - w.2).abs() {
+            p.z = end;
+        } else if p.x > 0.0 {
+            p.x = w.2;
+        }
+    }
+    if kept.q.is_empty() {
+        return g;
+    }
+    // Looks down.
+    let down: f64 = kept.q.iter().map(|q| kept.face_normal(*q).y).sum();
+    g.add(if down < 0.0 { kept } else { kept.flipped() }.both());
+    // Ribs along it, and a cover plate with its bolts.
+    for rib in [0.16, 0.30, 0.42] {
+        let (a, b) = (ends[0] - 0.55, ends[1] + 0.75);
+        if a - b > 0.6 {
+            g.add(
+                rbox([0.022, 0.010, a - b], 0.003, Mat::Dark)
+                    .at(v(rib, y - 0.003, (a + b) / 2.0))
+                    .both(),
+            );
+        }
     }
     let mut g = g.shaded(30.0);
     for k in 0..fins {
@@ -494,38 +571,58 @@ pub(crate) fn floor(y: f64, ends: [f64; 2], x: f64, wells: &[(f64, f64)], fins: 
     g
 }
 
+/// How far in a wheel well goes.
+pub(crate) fn well_wall(a: &crate::spec::Axle) -> f64 {
+    (a.x - a.w * if a.dual { 1.45 } else { 0.62 } - 0.05).max(0.25)
+}
+
 /// The inside of a wheel arch, from the body's skin inwards, with the
 /// suspension that is seen in it. Left side.
 pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo, String> {
     let body = shop.master(None)?;
     let (cy, r) = (a.r + a.arch_up, a.arch + 0.010);
-    let inner = (a.x - a.w * if a.dual { 1.45 } else { 0.62 } - 0.05).max(0.25);
-    // From the floor in front, over the top, to the floor behind.
-    let low = ((floor - cy) / r).clamp(-0.95, 0.4).asin();
+    let inner = well_wall(a);
+    // From the floor in front straight up, over the top, and down to the
+    // floor behind.
     let e = 2.0 / a.square.max(0.5);
-    let n = 28;
+    let n = 30;
     let at = |i: usize| -> (f64, f64) {
-        let t = mix(low, std::f64::consts::PI - low, i as f64 / n as f64);
-        let (s, c) = t.sin_cos();
+        if i < 4 {
+            return (a.z + r, mix(floor + 0.002, cy, i as f64 / 4.0));
+        }
+        if i > n - 4 {
+            return (a.z - r, mix(floor + 0.002, cy, (n - i) as f64 / 4.0));
+        }
+        let (s, c) = ((i - 4) as f64 / (n - 8) as f64 * std::f64::consts::PI).sin_cos();
         let bend = |x: f64| x.signum() * x.abs().powf(e);
-        (a.z + r * bend(c), cy + r * if s > 0.0 { bend(s) } else { s })
+        (a.z + r * bend(c), cy + r * bend(s.max(0.0)))
     };
     let mut g = Geo::default();
     let shell = grid(n, 4, Mat::Dark, |i, j| {
         let (z, y) = at(i);
-        let skin = body.seen(Side::S, z, y.max(floor + 0.03)).0.x - 0.022;
-        v(mix(skin, inner, j as f64 / 4.0), y, z)
+        // From behind the skin's rolled edge.
+        let (p, k) = body.seen(Side::S, z, y.max(floor + 0.03));
+        let lip = p - k * 0.024;
+        let t = j as f64 / 4.0;
+        v(
+            mix(lip.x, inner, t),
+            mix(lip.y.min(y), y, (t * 4.0).min(1.0)),
+            mix(lip.z, z, (t * 4.0).min(1.0)),
+        )
     });
-    // Its hollow side is seen.
-    let f = shell.face_normal(shell.q[shell.q.len() / 2]);
-    g.add(if f.y < 0.0 { shell } else { shell.flipped() });
+    // Both its sides are seen: from the wheel and from below.
+    g.add(shell.clone().flipped().moved(|p| {
+        let k = 1.0 + 0.003 / r;
+        v(p.x, if p.y > cy { cy + (p.y - cy) * k } else { p.y }, a.z + (p.z - a.z) * k)
+    }));
+    g.add(shell);
     let wall = grid(n, 3, Mat::Dark, |i, j| {
         let (z, y) = at(i);
         let k = j as f64 / 3.0;
         v(inner, mix(y, mix(floor, y, 0.12), k), mix(z, a.z, k * 0.6))
     });
-    let f = wall.face_normal(wall.q[0]);
-    g.add(if f.x > 0.0 { wall } else { wall.flipped() });
+    g.add(wall.clone().flipped().moved(|p| p - X * 0.003));
+    g.add(wall);
     let mut g = g.shaded(30.0);
     // A lower arm, a rod, and a damper inside its spring.
     let hub = v(a.x - a.w * 0.52, a.r, a.z);

@@ -649,7 +649,7 @@ pub enum Part {
         #[serde(default)]
         on: Option<String>,
     },
-    /// Two wipers resting on the glass: foot and tip as (x, z).
+    /// A wiper resting on the glass: foot and tip as (x, z).
     Wiper {
         foot: P2,
         tip: P2,
@@ -748,6 +748,17 @@ pub enum Part {
         m: String,
         #[serde(default = "leather2")]
         m2: String,
+        #[serde(default)]
+        both: bool,
+    },
+    /// A wheel that is carried along: its middle, and which axle's wheel.
+    /// It looks to the left until `rot` turns it.
+    Spare {
+        at: P3,
+        #[serde(default)]
+        rot: P3,
+        #[serde(default)]
+        axle: usize,
         #[serde(default)]
         both: bool,
     },

@@ -89,6 +89,16 @@ impl Geo {
         self
     }
     /// The same on the other side of the vehicle.
+    /// Turns every quad over that does not look along `d`.
+    pub fn facing(mut self, d: V) -> Geo {
+        for k in 0..self.q.len() {
+            let q = self.q[k];
+            if self.face_normal(q).dot(d) < 0.0 {
+                self.q[k] = [q[3], q[2], q[1], q[0]];
+            }
+        }
+        self
+    }
     pub fn mirrored(&self) -> Geo {
         let mut g = self.clone();
         for p in g.p.iter_mut().chain(&mut g.n) {

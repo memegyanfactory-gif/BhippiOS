@@ -72,7 +72,9 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         guides: Vec::new(),
         turns: Default::default(),
     };
-    let mut g = cover.build()?;
+    // The cover of a lamp across the middle is whole already.
+    let whole = cover.build()?;
+    let mut g = Geo::default();
     // The housing: walls leading back from the outline, and a rear wall.
     let border = |s: usize, t: f64| -> [f64; 2] {
         match s {
@@ -136,6 +138,10 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
     for it in l.items {
         g.add(item(it, &aim, &place)?);
     }
+    if middle.is_some() {
+        g = g.both();
+    }
+    g.add(whole);
     Ok(g)
 }
 
@@ -371,9 +377,24 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
             ));
         }
     }
+    // Walls round it, so that nobody looks past it into the body.
+    let deep = s.back + s.d + 0.05;
+    let c = place(0.5, 0.5, deep);
+    for (k, side) in sides.iter().enumerate() {
+        if side.p.iter().all(|p| p.x.abs() < 1e-6) {
+            continue;
+        }
+        let n = if k % 2 == 0 { 24 } else { 12 };
+        let wall = grid(n, 3, Mat::Dark, |i, j| {
+            let (p, k) = on.snap(side.get(i as f64 / n as f64));
+            p - k * 0.012 - aim.dir * (deep * [0.0, 0.12, 0.5, 1.0][j])
+        });
+        let f = wall.face_normal(wall.q[wall.q.len() / 2]);
+        let at = wall.p[wall.q[wall.q.len() / 2][0] as usize];
+        g.add(if f.dot(c - at) >= 0.0 { wall } else { wall.flipped() });
+    }
     // Dark behind it.
-    let b =
-        grid(12, 6, Mat::Dark, |i, j| place(i as f64 / 12.0, j as f64 / 6.0, s.back + s.d + 0.05));
+    let b = grid(12, 6, Mat::Dark, |i, j| place(i as f64 / 12.0, j as f64 / 6.0, deep));
     g.add(if b.face_normal(b.q[0]).dot(aim.dir) >= 0.0 { b } else { b.flipped() });
     if s.frame > 0.0 {
         let n = (d.line.length() / 0.025).ceil() as usize;

@@ -132,7 +132,7 @@ impl Tire {
     }
 }
 
-fn tire(t: &Tire, rows: &[Row], kind: &str, text: &str) -> Geo {
+fn tire(t: &Tire, rows: &[Row], kind: &str, text: &str, way: f64) -> Geo {
     let mut g = Geo::default();
     let mut profile: Vec<(f64, f64)> = t.side.iter().map(|p| (-p.x, p.y)).collect();
     let across = 8;
@@ -243,17 +243,16 @@ fn tire(t: &Tire, rows: &[Row], kind: &str, text: &str) -> Geo {
             let put = |q: [f64; 2]| {
                 let rr = r + q[1] * high;
                 // Read from outside, letters run clockwise.
-                let a = mid - (q[0] - long / 2.0) * high / (r + high / 2.0);
+                let a = mid + (q[0] - long / 2.0) * way * high / (r + high / 2.0);
                 polar(t.side_x(rr) + 0.0011, rr, a)
             };
             if l.len() > 1 {
                 let s = grid(l.len() - 1, 1, Mat::Letter, |i, j| put(l[i][j]));
-                let out = s.face_normal(s.q[0]).x > 0.0;
-                let s = s.laid(|p| {
+                let s = s.facing(X).laid(|p| {
                     let r = (p.y * p.y + p.z * p.z).sqrt();
                     [p.z.atan2(p.y).rem_euclid(TAU) * t.r, outer_side - (r - t.rim)]
                 });
-                g.add_same(if out { s } else { s.flipped() });
+                g.add_same(s);
             }
         }
     }
@@ -480,7 +479,9 @@ fn brake_disc(r: f64, x: f64) -> Geo {
 }
 
 /// The caliper, for the body: it does not turn.
-pub(crate) fn caliper(a: &Axle, w: &Wheel) -> Geo {
+/// The brake caliper, modelled on the left; for the right side `way` is -1,
+/// so that its letters read well once it is mirrored.
+pub(crate) fn caliper(a: &Axle, w: &Wheel, way: f64) -> Geo {
     if a.disc <= 0.0 {
         return Geo::default();
     }
@@ -532,25 +533,24 @@ pub(crate) fn caliper(a: &Axle, w: &Wheel) -> Geo {
     for l in ribbons.iter().filter(|l| l.len() > 1) {
         let s = grid(l.len() - 1, 1, Mat::Plate, |i, j| {
             let q = l[i][j];
-            polar(x + 0.0528, r + q[1] * h, at - (q[0] - long / 2.0) * h / r)
+            polar(x + 0.0528, r + q[1] * h, at + (q[0] - long / 2.0) * way * h / r)
         });
-        let out = s.face_normal(s.q[0]).x > 0.0;
-        g.add(if out { s } else { s.flipped() });
+        g.add(s.facing(X));
     }
     g.shaded(38.0)
 }
 
-/// A whole wheel for the left side.
-pub(crate) fn wheel(a: &Axle, w: &Wheel) -> Geo {
+/// A whole wheel, modelled on the left; `way` as for the caliper.
+pub(crate) fn wheel(a: &Axle, w: &Wheel, way: f64) -> Geo {
     let (high, rows) = tread(&w.tread);
     let square = matches!(w.tread.as_str(), "slick" | "truck");
     let t = Tire::new(a.r, a.w, a.rim, high, square);
-    let mut g = tire(&t, &rows, &w.tread, &w.text).shaded(34.0);
+    let mut g = tire(&t, &rows, &w.tread, &w.text, way).shaded(34.0);
     let mut r = rim(w, &t, a.disc);
     if a.dual {
         // The outer rim is deep, the inner tyre stands right behind it.
         let o = v(-(a.w + 0.035), 0.0, 0.0);
-        let inner = tire(&t, &rows, &w.tread, "").shaded(34.0).at(o);
+        let inner = tire(&t, &rows, &w.tread, "", way).shaded(34.0).at(o);
         g.add(inner);
         r.add(lathe(&[(o.x - t.half * 0.8, a.rim), (o.x + t.half, a.rim - 0.02)], 40, Mat::Dark));
     }

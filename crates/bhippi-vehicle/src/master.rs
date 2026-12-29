@@ -3,6 +3,8 @@
 //! lines, scoops) are worked into it; panels then lie on it exactly, so that
 //! reflections run on from one to the next.
 
+use std::collections::HashMap;
+
 use crate::math::*;
 use crate::mesh::Cage;
 use crate::spec::{Body, Loft, MasterSpec, Press, Side};
@@ -138,6 +140,40 @@ impl Master {
             }
         }
         found
+    }
+
+    /// Its lower edge on the left, from the front middle to the rear middle.
+    pub fn brim(&self) -> Line {
+        let mut once: HashMap<(u32, u32), i32> = HashMap::new();
+        for t in &self.tri {
+            for k in 0..3 {
+                *once.entry(crate::mesh::edge(t[k], t[(k + 1) % 3])).or_default() += 1;
+            }
+        }
+        let mut next: HashMap<u32, Vec<u32>> = HashMap::new();
+        for ((a, b), n) in once {
+            if n == 1 {
+                next.entry(a).or_default().push(b);
+                next.entry(b).or_default().push(a);
+            }
+        }
+        let at = |i: u32| self.p[i as usize];
+        let middle = |i: &u32| at(*i).x.abs() < 1e-6;
+        let start =
+            next.keys().copied().filter(middle).max_by(|a, b| at(*a).z.total_cmp(&at(*b).z));
+        let Some(start) = start else { return Line::default() };
+        let mut line = vec![start];
+        let mut last = start;
+        let mut now = next[&start].iter().copied().max_by(|a, b| at(*a).x.total_cmp(&at(*b).x));
+        while let Some(i) = now {
+            line.push(i);
+            if middle(&i) || line.len() > next.len() {
+                break;
+            }
+            now = next[&i].iter().copied().find(|j| *j != last);
+            last = i;
+        }
+        Line::new(line.into_iter().map(|i| self.place(at(i), self.n[i as usize]).0).collect())
     }
 
     /// The bare surface, for looking at the shape by itself.
