@@ -80,7 +80,7 @@ light: `"lamp_engine": "#40ff90"`, and that of strips in a cabin: `"glow": "#ffe
 (spacecraft plating), `canvas` (doped fabric over ribs), `grip` (rough walkway), `net` (netting of knotted twine in folds), `rope` (rope wound side by side). With a skin give the paint `coat: 0`,
 `flakes: 0` and a roughness of 0.3 (gloss) to 0.7 (matt army paint): lacquer would hide it.
 
-**Livery** is painted from sides: `area`, line `p` with `w`, `text`, `disc`, `check`, `stripe [width, slant]`, `star` (points;
+**Livery** is painted from sides: `area`, line `p` with `w`, `text` (its middle lies at `at`; `turn`: degrees, 90 stands it upright on a rocket's side), `disc`, `check`, `stripe [width, slant]`, `star` (points;
 `disc` is its radius), `camo [patch size, share, any number]`, `pixel` for square camouflage; `v` left out: from everywhere.
 `depth [a, b]` keeps a layer between two depths along the look: z for `f` and `r`, y for `t`, x from the middle for `s`; `only`
 to one side. `m` gives whole quads another material instead of painting them: an edge as sharp as the mesh, for stripes along
@@ -101,10 +101,17 @@ a guide; `panels` keeps such a layer to some panels. A crease in a panel needs a
 - `kind`: `turn` (degrees about `axis`, right-hand rule), `slide` (metres along it), `spin` (turns by itself; `range` is
   turns a second at rest and at full speed). It is drawn as it stands at 0.
 - `at` is where it turns. **`local: true`**: its parts are drawn as seen from `at`, and it may have its own `masters`,
-  `curves`, `panels`, `press`, `join`; `yaw` turns it all. **Without `local`** its parts are drawn where they stand on the
+  `curves`, `panels`, `press`, `join`; `rot` (as for a part) and then `yaw` turn it all. **Without `local`** its parts are drawn where they stand on the
   vehicle and may lie on the vehicle's masters; `take` gives it panels of the vehicle (a door, a hatch, a canopy, an
   aileron), which keep their even gaps. What lines those panels (`lined`) and what lies behind the lines between them goes
   along: a tipping body stays whole.
+- **A thing made like a whole vehicle** (`local`): a node may have `air` (its own hull, lids, engine, fins), `nodes` of its own
+  that move on it, and a `room` (what `inside` is for the vehicle). An engine pod, a booster, a capsule is drawn once, as
+  seen from itself, and put up turned, on both sides or many times. Its nodes are called `pod_fan` after it; names that
+  programs know (below) stay as they are while they are free.
+- **`like`: `"pod_l"`** is an earlier node once more, with all that is fixed to it, at another `at`, `rot`, `yaw`: `{"n":
+  "booster3", "local": true, "at": [0, 0, 2.9], "rot": [0, 0, 180], "like": "booster_l"}`. It lies on the same places in the
+  pictures, so it costs triangles but no sharpness.
 - `of`: the node it is fixed to (written before it); it moves along with that one.
 - `both`: also on the other side; the names get `_l` and `_r`. What turns turns the mirrored way.
 - **Cylinders:** `"aim": {"node": "boom", "at": [0.2, 1.9, 1.4]}` turns a node about its `at` so that it keeps pointing at that
@@ -120,6 +127,10 @@ a guide; `panels` keeps such a layer to some panels. A crease in a panel needs a
 - Look at it with `--pose turret=40,gun=12,gear=1`.
 
 A range of a hundred turrets is one kit (below), not a hundred copies.
+
+`"upright": true` for the whole vehicle: it is drawn lying down, its nose to the front, as an aircraft is, and then stood on its
+tail; what was its top looks ahead. All words, lamps, axes and views turn along. For rockets, boosters, capsules, and for
+saucers, which are nothing but a very short, very wide hull.
 
 ## Wear: `wear`
 

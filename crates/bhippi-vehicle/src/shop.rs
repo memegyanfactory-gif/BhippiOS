@@ -24,6 +24,8 @@ pub(crate) struct Shop {
     pub tips: Vec<Tip>,
     /// Where the lamps made so far give their light.
     pub lights: std::cell::RefCell<Vec<crate::Light>>,
+    /// Places to look from that things of their own bring along.
+    pub views: std::cell::RefCell<Vec<crate::spec::Look>>,
     /// Lamps that have a light of their own for a signal.
     pub signals: Signals,
     /// How much further apart the places along its strips lie than on a car:
@@ -121,6 +123,7 @@ impl Shop {
             lines: BTreeMap::new(),
             tips: Vec::new(),
             lights: Default::default(),
+            views: Default::default(),
             signals: Signals::of(spec),
             coarse: if spec.quad > 0.035 { spec.quad / 0.022 } else { 1.0 },
             counts: Default::default(),

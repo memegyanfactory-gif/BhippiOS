@@ -21,7 +21,6 @@ fn sides(g: Geo, both: bool) -> Geo {
         return g;
     }
     let mut r = g.mirrored();
-    r.m.iter_mut().filter(|m| **m == Mat::NavRed).for_each(|m| *m = Mat::NavGreen);
     r.add(g);
     r
 }

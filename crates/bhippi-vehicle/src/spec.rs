@@ -76,6 +76,9 @@ pub struct Spec {
     /// up by so many degrees about its main wheels' axle (height, z).
     pub stand: Option<P3>,
     pub livery: Vec<Layer>,
+    /// It is drawn lying down, its nose to the front, and then stood on its
+    /// tail: what was its top looks ahead. Rockets, capsules, saucers.
+    pub upright: bool,
     /// What years of use left on it.
     pub wear: Wear,
     /// Size of a panel's quads.
@@ -99,6 +102,8 @@ pub struct Node {
     pub local: bool,
     /// Turned about the upright axis, in degrees (`local` only).
     pub yaw: f64,
+    /// And before that about x, y and z, as a part is (`local` only).
+    pub rot: P3,
     /// The same on the other side; the names get `_l` and `_r`.
     pub both: bool,
     #[serde(rename = "move")]
@@ -124,6 +129,16 @@ pub struct Node {
     pub curves: BTreeMap<String, Curve>,
     pub panels: Vec<Panel>,
     pub join: Vec<[String; 2]>,
+    /// A thing made like a whole vehicle (`local` only): its own hull and
+    /// lids, moving parts and what stands inside. Their nodes are called
+    /// `n_…` after it.
+    pub air: Vec<crate::air::Air>,
+    pub nodes: Vec<Node>,
+    pub room: Vec<Part>,
+    /// An earlier node once more, with all that is fixed to it: it stands
+    /// at `at`, turned by `rot` and `yaw`, and lies on the same places in the
+    /// pictures. Nothing else is asked for then.
+    pub like: String,
 }
 
 /// A place on another node, where it is at rest: on the vehicle, or as seen
@@ -1448,6 +1463,9 @@ pub struct Layer {
     pub at: P2,
     pub h: f64,
     pub lean: f64,
+    /// Letters turned by so many degrees, against the clock as seen from the
+    /// left; on the right side the other way, so that both are alike.
+    pub turn: f64,
     /// A disc round `at`.
     pub disc: f64,
     /// Checks of this size within the area.

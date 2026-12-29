@@ -217,9 +217,10 @@ pub struct Lid {
     /// The hull and the panel it is cut out of (found by itself).
     pub hull: String,
     pub panel: String,
-    /// Seen from: `s`, `t`, or `b` from below.
+    /// Seen from: `s`, `t`, `b` from below, or along the hull: `f`, `r`.
     pub v: String,
-    /// Its middle (z, y) or (x, z), its size, how round its corners are.
+    /// Its middle (z, y), (x, z) or (x, y), its size, how round its corners
+    /// are.
     pub at: P2,
     pub size: P2,
     pub r: f64,

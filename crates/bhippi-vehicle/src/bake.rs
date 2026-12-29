@@ -222,25 +222,33 @@ fn calm(g: &Geo, sunk: &[Option<f64>], out: &mut [f32]) {
 
 /// Where one part runs into another, its points inside there are dark, and
 /// the dark would spread in patches over the faces that come out: they take
-/// the light of the open points next to them. Shut lines stay as they are.
+/// the light of the open points next to them, and those behind them theirs:
+/// ribs may stand on many points in a row. Shut lines stay as they are.
 fn mend(g: &Geo, sunk: &[Option<f64>], out: &mut [f32]) {
-    let mut near: HashMap<u32, (f64, f64)> = HashMap::new();
-    for q in &g.q {
-        for k in 0..4 {
-            let (a, b) = (q[k], q[(k + 1) % 4]);
-            for (a, b) in [(a, b), (b, a)] {
-                let long = (g.p[a as usize] - g.p[b as usize]).len();
-                if sunk[b as usize].is_none() && sunk[a as usize].is_some_and(|d| long > d) {
-                    let e = near.entry(a).or_insert((0.0, 0.0));
-                    e.0 += f64::from(out[b as usize]) / long;
-                    e.1 += 1.0 / long;
+    let mut sunk = sunk.to_vec();
+    for _ in 0..4 {
+        let mut near: HashMap<u32, (f64, f64)> = HashMap::new();
+        for q in &g.q {
+            for k in 0..4 {
+                let (a, b) = (q[k], q[(k + 1) % 4]);
+                for (a, b) in [(a, b), (b, a)] {
+                    let long = (g.p[a as usize] - g.p[b as usize]).len();
+                    if sunk[b as usize].is_none() && sunk[a as usize].is_some_and(|d| long > d) {
+                        let e = near.entry(a).or_insert((0.0, 0.0));
+                        e.0 += f64::from(out[b as usize]) / long;
+                        e.1 += 1.0 / long;
+                    }
                 }
             }
         }
-    }
-    for (a, (sum, k)) in near {
-        let o = &mut out[a as usize];
-        *o = o.max((sum / k * 0.94) as f32);
+        if near.is_empty() {
+            return;
+        }
+        for (a, (sum, k)) in near {
+            let o = &mut out[a as usize];
+            *o = o.max((sum / k * 0.94) as f32);
+            sunk[a as usize] = None;
+        }
     }
 }
 
@@ -876,6 +884,9 @@ impl Livery {
             // On top they are read from the front of the vehicle.
             let up = (q[1] - l.at[1]) * if l.v == Some(Side::T) && !l.under { -1.0 } else { 1.0 };
             let (along, up) = if l.aft { (-along, -up) } else { (along, up) };
+            let other = matches!(l.v, Some(Side::S) | None) && !l.under && n.x <= 0.0;
+            let (s, c) = (if other { -l.turn } else { l.turn }).to_radians().sin_cos();
+            let (along, up) = (along * c + up * s, up * c - along * s);
             let h = l.h.max(1e-6);
             let high = up / h + 0.5;
             let a = [along / h + r.text.long / 2.0 - (high - 0.5) * l.lean, high];

@@ -22,6 +22,9 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
         Air::Hull(h) => h.rings.iter_mut().for_each(|z| f(Way::Z(z))),
         Air::Row(r) => f(Way::Side(&mut r.at)),
         Air::Lid(l) => {
+            if matches!(l.v.as_str(), "f" | "r") {
+                return;
+            }
             let side = l.v == "s";
             if side { f(Way::Side(&mut l.at)) } else { f(Way::Top(&mut l.at)) }
             for p in &mut l.p {
@@ -33,6 +36,9 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
             }
         }
         Air::Vent(l) => {
+            if matches!(l.v.as_str(), "f" | "r") {
+                return;
+            }
             let side = l.v == "s";
             if side { f(Way::Side(&mut l.at)) } else { f(Way::Top(&mut l.at)) }
             for p in &mut l.p {
@@ -203,6 +209,29 @@ impl Tube {
             }
         })
     }
+    /// How far to the front (or to the rear) the skin reaches at x and y: the
+    /// flat top of a saucer, seen along its axis.
+    pub fn deep(&self, x: f64, y: f64, front: bool) -> f64 {
+        let (a, b) = if front { (self.ends[0], self.ends[1]) } else { (self.ends[1], self.ends[0]) };
+        let out = |z: f64| {
+            let r = self.round(z, 12);
+            let low = r.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+            let high = r.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+            y > low && y < high && self.wide(z, y) >= x.abs()
+        };
+        let n = 240;
+        let at = |k: usize| mix(a, b, k as f64 / f64::from(n));
+        let Some(k) = (0..=n as usize).find(|k| out(at(*k))) else { return a };
+        if k == 0 {
+            return a;
+        }
+        let (mut lo, mut hi) = (at(k - 1), at(k));
+        for _ in 0..30 {
+            let m = (lo + hi) / 2.0;
+            if out(m) { hi = m } else { lo = m }
+        }
+        hi
+    }
     /// How far out the side is at z and y.
     pub fn wide(&self, z: f64, y: f64) -> f64 {
         let r = self.round(z, 16);
@@ -299,6 +328,17 @@ fn held(s: &mut Spec) -> Result<(), String> {
     }
     s.masters.extend(done);
     Ok(())
+}
+
+/// The side something is drawn from; none: laid on the skin from below.
+fn seen(v: &str) -> Option<Side> {
+    match v {
+        "s" => Some(Side::S),
+        "t" => Some(Side::T),
+        "f" => Some(Side::F),
+        "r" => Some(Side::R),
+        _ => None,
+    }
 }
 
 fn named(a: &Air) -> String {
@@ -665,6 +705,8 @@ impl Grow {
         let place = |a: f64, b: f64| match l.v.as_str() {
             "s" => v(t.wide(a, b), b, a),
             "t" => v(a, t.high(a, b, true), b),
+            "f" => v(a, b, t.deep(a, b, true)),
+            "r" => v(a, b, t.deep(a, b, false)),
             _ => v(a, t.high(a, b, false), b),
         };
         let (s, c) = l.lean.to_radians().sin_cos();
@@ -688,6 +730,8 @@ impl Grow {
         let (side, dir) = match l.v.as_str() {
             "s" => (Some(Side::S), [-1.0, 0.0, 0.0]),
             "t" => (Some(Side::T), [0.0, -1.0, 0.0]),
+            "f" => (Some(Side::F), [0.0, 0.0, -1.0]),
+            "r" => (Some(Side::R), [0.0, 0.0, 1.0]),
             _ => (None, [0.0, 1.0, 0.0]),
         };
         let p = if side.is_some() {
@@ -750,14 +794,12 @@ impl Grow {
         let place = |p: &[f64]| match l.v.as_str() {
             "s" => v(t.wide(p[0], p[1]), p[1], p[0]),
             "t" => v(p[0], t.high(p[0], p[1], true), p[1]),
+            "f" => v(p[0], p[1], t.deep(p[0], p[1], true)),
+            "r" => v(p[0], p[1], t.deep(p[0], p[1], false)),
             _ => v(p[0], t.high(p[0], p[1], false), p[1]),
         };
         let c = Curve {
-            v: match l.v.as_str() {
-                "s" => Some(Side::S),
-                "t" => Some(Side::T),
-                _ => None,
-            },
+            v: seen(&l.v),
             closed: !half,
             p: if l.v == "b" {
                 // From below: every point on the skin, corners kept.
@@ -777,17 +819,19 @@ impl Grow {
         let dir = l.dir.unwrap_or(match l.v.as_str() {
             "s" => [-1.0, 0.0, 0.0],
             "t" => [0.0, -1.0, 0.0],
+            "f" => [0.0, 0.0, -1.0],
+            "r" => [0.0, 0.0, 1.0],
             _ => [0.0, 1.0, 0.0],
         });
         if let Some([a, b, w, h, r]) = l.pane {
             let p = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
                 .map(|(x, y)| vec![a + x * w, b + y * h, r]);
-            let v = Some(if l.v == "s" { Side::S } else { Side::T });
+            let v = seen(&l.v).or(Some(Side::T));
             let c = Curve { v, closed: true, ..curve(&on, p.to_vec()) };
             self.s.curves.insert(format!("{}_w", l.n), c);
         }
         for (k, p) in l.panes.iter().enumerate() {
-            let v = Some(if l.v == "s" { Side::S } else { Side::T });
+            let v = seen(&l.v).or(Some(Side::T));
             let c = Curve { v, closed: true, ..curve(&on, p.clone()) };
             self.s.curves.insert(format!("{}_w{k}", l.n), c);
         }
@@ -846,8 +890,8 @@ impl Grow {
             ("r", true) => [[lo[0], lo[1]], [lo[0], hi[1]]],
             ("u", true) => [[lo[0], hi[1]], [hi[0], hi[1]]],
             ("d", true) => [[lo[0], lo[1]], [hi[0], lo[1]]],
-            ("f", false) => [[lo[0], hi[1]], [hi[0], hi[1]]],
-            ("r", false) => [[lo[0], lo[1]], [hi[0], lo[1]]],
+            ("f" | "u", false) => [[lo[0], hi[1]], [hi[0], hi[1]]],
+            ("r" | "d", false) => [[lo[0], lo[1]], [hi[0], lo[1]]],
             ("i", false) if left && !half => [[lo[0], lo[1]], [lo[0], hi[1]]],
             ("i", false) => [[hi[0], lo[1]], [hi[0], hi[1]]],
             ("o" | "x", false) if left => [[hi[0], lo[1]], [hi[0], hi[1]]],

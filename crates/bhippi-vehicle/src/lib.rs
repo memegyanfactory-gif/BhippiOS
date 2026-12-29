@@ -462,6 +462,18 @@ type Used = Vec<(usize, String, f64, f64)>;
 /// Measures the gaps between a vehicle's panels.
 pub fn gauge(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
     let spec = &air::expanded(&warp::stretched(spec))?;
+    let mut all = gaps(spec)?;
+    // Things of their own have shut lines too.
+    for n in spec.nodes.iter().filter(|n| n.local && n.like.is_empty()) {
+        let own = gauge(&alone(spec, n)).map_err(|e| format!("node {}: {e}", n.n))?;
+        all.extend(
+            own.into_iter().map(|s| gauge::Seam { panel: format!("{}/{}", n.n, s.panel), ..s }),
+        );
+    }
+    Ok(all)
+}
+
+fn gaps(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
     let mut shop = Shop::new(spec)?;
     let sides = seams::fit(&mut shop, spec)?;
     let mut all = Vec::new();
@@ -1049,6 +1061,10 @@ struct Piece {
     /// How far it turns until it is shut (radians): where its livery is
     /// painted.
     shut: f64,
+    /// Where its own x, y and z go.
+    ways: [V; 3],
+    /// Which of the shop's lights are on it, or on what is fixed to it.
+    lit: [usize; 2],
 }
 
 /// What each piece goes far with, if it does: a turret itself, and the gun and
@@ -1081,6 +1097,8 @@ impl Default for Piece {
             as_piece: None,
             solid: u32::MAX,
             shut: 0.0,
+            ways: [X, Y, Z],
+            lit: [0; 2],
         }
     }
 }
@@ -1091,6 +1109,13 @@ impl Piece {
     fn spins(&self) -> bool {
         self.aim.is_some()
             || self.motion.as_ref().is_some_and(|m| m.kind == "spin")
+    }
+    /// Other names for the parts it points at or goes by.
+    fn goes_by(&mut self, name: impl Fn(&str) -> String) {
+        let parts = self.aim.iter_mut().map(|a| &mut a.0);
+        for to in parts.chain(self.follow.iter_mut().map(|f| &mut f.0)) {
+            *to = name(to);
+        }
     }
     /// What blinks is there once for each side: 1 left, 2 right; the rest 0.
     fn half(&self, q: &[u32; 4], m: Mat) -> u8 {
@@ -1110,6 +1135,165 @@ impl Piece {
     }
 }
 
+/// Where something stands, and where its own x, y and z go.
+#[derive(Clone, Copy)]
+struct Footing {
+    at: V,
+    ways: [V; 3],
+}
+
+impl Footing {
+    fn of(n: &spec::Node) -> Footing {
+        let at = V::of(n.at);
+        if !n.local {
+            return Footing { at, ways: [X, Y, Z] };
+        }
+        let ways = [X, Y, Z].map(|w| turned(turned(w, n.rot), [0.0, n.yaw, 0.0]));
+        Footing { at, ways }
+    }
+    fn way(&self, d: V) -> V {
+        self.ways[0] * d.x + self.ways[1] * d.y + self.ways[2] * d.z
+    }
+    fn put(&self, p: V) -> V {
+        self.at + self.way(p)
+    }
+    /// The same, counted from something that stands there.
+    fn on(self, there: &Footing) -> Footing {
+        Footing { at: there.put(self.at), ways: self.ways.map(|w| there.way(w)) }
+    }
+    /// What brings a thing from here to there.
+    fn to(&self, there: &Footing) -> Footing {
+        let [x, y, z] = self.ways;
+        let ways = [X, Y, Z].map(|w| there.way(v(w.dot(x), w.dot(y), w.dot(z))));
+        let turn = Footing { at: V::default(), ways };
+        Footing { at: there.at - turn.way(self.at), ways }
+    }
+    fn turn(&self, g: &mut Geo) {
+        g.p.iter_mut().chain(&mut g.n).for_each(|p| *p = self.way(*p));
+    }
+    fn light(&self, l: &Light) -> Light {
+        let round = |p: V| p.f32().map(|c| (c * 1e4).round() / 1e4 + 0.0);
+        let p = l.p.iter().map(|p| round(self.put(V::of32(*p)))).collect();
+        Light { p, dir: round(self.way(V::of32(l.dir))), ..l.clone() }
+    }
+    fn axis(&self, m: &mut SceneMotion) {
+        let axis = self.way(V::of32(m.axis)).unit().f32();
+        m.axis = axis.map(|c| if c.abs() < 1e-6 { 0.0 } else { c });
+    }
+    /// Another piece that was drawn from here.
+    fn piece(&self, p: &mut Piece) {
+        self.turn(&mut p.geo);
+        p.at = self.put(p.at);
+        p.ways = p.ways.map(|w| self.way(w));
+        if let Some(m) = &mut p.motion {
+            self.axis(m);
+        }
+        if let Some((_, to)) = &mut p.aim {
+            *to = self.put(*to);
+        }
+    }
+}
+
+/// A node as a vehicle of its own.
+fn alone(spec: &Spec, n: &spec::Node) -> Spec {
+    Spec {
+        masters: n.masters.clone(),
+        press: n.press.clone(),
+        curves: n.curves.clone(),
+        panels: n.panels.clone(),
+        join: n.join.clone(),
+        parts: n.parts.clone(),
+        air: n.air.clone(),
+        nodes: n.nodes.clone(),
+        inside: n.room.clone(),
+        wheels: spec.wheels.clone(),
+        quad: spec.quad,
+        gap: spec.gap,
+        ..Spec::default()
+    }
+}
+
+/// What moves on a mirror image: what slides goes the other way across, what
+/// turns turns the other way round.
+fn other_side(m: &SceneMotion) -> SceneMotion {
+    let axis = V::of32(m.axis);
+    let axis = if m.kind == "slide" { axis.mirrored() } else { -axis.mirrored() };
+    let axis = axis.f32().map(|c| if c.abs() < 1e-6 { 0.0 } else { c });
+    SceneMotion { axis, ..m.clone() }
+}
+
+/// Names that programs know: landing gear, wheels, propellers, rotors.
+fn known(name: &str) -> bool {
+    ["gear", "wheel_", "prop", "rotor"].iter().any(|k| name.starts_with(k))
+}
+
+/// An earlier piece once more, with everything that is fixed to it.
+fn again(
+    shop: &Shop,
+    n: &spec::Node,
+    there: Footing,
+    pieces: &mut Vec<Piece>,
+) -> Result<(), String> {
+    if n.both {
+        return Err("`like` is there once: name the other side's as well".into());
+    }
+    let first = (pieces.iter().position(|p| p.name == n.like))
+        .ok_or_else(|| format!("{} does not come before it", n.like))?;
+    let of = if n.of.is_empty() { "body" } else { &n.of };
+    if of != "body" && !pieces.iter().any(|p| p.name == of) {
+        return Err(format!("it is fixed to {of}, which does not come before it"));
+    }
+    let from = &pieces[first];
+    let go = Footing { at: from.at, ways: from.ways }.to(&there);
+    let mut names = BTreeMap::from([(n.like.clone(), n.n.clone())]);
+    // Like "pod_l", its "pod_arm_l" is called "third_arm".
+    let side = ["_l", "_r"].into_iter().find(|s| n.like.ends_with(s)).unwrap_or("");
+    let stem = n.like.strip_suffix(side).unwrap_or(&n.like);
+    let mut more: Vec<Piece> = Vec::new();
+    for (k, p) in pieces.iter().enumerate().skip(first) {
+        let on = if k == first {
+            of.to_string()
+        } else {
+            let Some(on) = p.of.as_ref().and_then(|of| names.get(of)) else { continue };
+            let short = p.name.strip_suffix(side).unwrap_or(&p.name);
+            let name = match short.strip_prefix(stem) {
+                None if known(short) => format!("{short}_{}", n.n),
+                own => format!("{}_{}", n.n, own.unwrap_or(short).trim_start_matches('_')),
+            };
+            let on = on.clone();
+            names.insert(p.name.clone(), name);
+            on
+        };
+        let before = shop.lights.borrow().len();
+        let lights: Vec<Light> =
+            shop.lights.borrow()[p.lit[0]..p.lit[1]].iter().map(|l| go.light(l)).collect();
+        shop.lights.borrow_mut().extend(lights);
+        let mut copy = Piece {
+            name: names[&p.name].clone(),
+            of: Some(on),
+            motion: p.motion.clone(),
+            aim: p.aim.clone(),
+            follow: p.follow.clone(),
+            free: p.free,
+            at: p.at,
+            geo: p.geo.clone(),
+            inside: p.inside,
+            as_piece: (!p.inside).then(|| p.as_piece.unwrap_or(k)),
+            solid: p.solid,
+            shut: p.shut,
+            ways: p.ways,
+            lit: [before, shop.lights.borrow().len()],
+        };
+        go.piece(&mut copy);
+        more.push(copy);
+    }
+    for p in &mut more {
+        p.goes_by(|to| names.get(to).cloned().unwrap_or_else(|| to.to_string()));
+    }
+    pieces.extend(more);
+    Ok(())
+}
+
 /// A part that moves by itself, or two of them.
 fn moving(
     shop: &Shop,
@@ -1126,44 +1310,67 @@ fn moving(
     let of = if n.of.is_empty() { "body" } else { &n.of };
     // Where it stands: a local one counts from what it is fixed to, and
     // turns with it.
-    let mut yaw = 0.0;
-    let mut at = V::of(n.at);
-    if n.local {
-        yaw = n.yaw;
-        if of != "body" {
-            let (parent, turn) = spot(spec, of)?;
-            at = parent + turned(at, [0.0, turn, 0.0]);
-            yaw += turn;
-        }
+    let mut stand = Footing::of(n);
+    if n.local && of != "body" {
+        stand = stand.on(&spot(spec, of)?);
     }
+    if !n.like.is_empty() {
+        return again(shop, n, stand, pieces);
+    }
+    let at = stand.at;
     let before = shop.lights.borrow().len();
+    // What is fixed to a thing of its own; its numbers count from itself, 0.
+    let mut own_pieces: Vec<Piece> = Vec::new();
+    let whole = !(n.air.is_empty() && n.nodes.is_empty() && n.room.is_empty());
+    if whole && !n.local {
+        return Err("only a `local` node has pieces, nodes and a room of its own".into());
+    }
     let mut work = if n.local {
-        let own = Spec {
-            masters: n.masters.clone(),
-            press: n.press.clone(),
-            curves: n.curves.clone(),
-            panels: n.panels.clone(),
-            join: n.join.clone(),
-            parts: n.parts.clone(),
-            wheels: spec.wheels.clone(),
-            quad: spec.quad,
-            gap: spec.gap,
-            ..Spec::default()
-        };
-        let mut place = Shop::new(&own)?;
+        let own = alone(spec, n);
         let asked = shop.counts.borrow().is_some();
-        place.counts = std::cell::RefCell::new(asked.then(Vec::new));
-        let sides = seams::fit(&mut place, &own)?;
-        let mut w = assemble(&place, &own, &sides)?;
+        let (place, mut w) = if whole {
+            let own = air::expanded(&own)?;
+            let (place, mut all) = self::pieces(&own, asked)?;
+            let first = all.remove(0);
+            own_pieces = all;
+            place.views.borrow_mut().extend(own.views);
+            let (geo, solid) = (first.geo, first.solid);
+            let none = (BTreeMap::new(), BTreeMap::new());
+            (place, Work { geo, solid, taken: none.0, backs: none.1, rooms: Geo::default() })
+        } else {
+            let mut place = Shop::new(&own)?;
+            place.counts = std::cell::RefCell::new(asked.then(Vec::new));
+            let sides = seams::fit(&mut place, &own)?;
+            let w = assemble(&place, &own, &sides)?;
+            (place, w)
+        };
         if let Some(all) = shop.counts.borrow_mut().as_mut() {
             all.extend(place.counts.take().unwrap_or_default());
         }
         w.geo.add(std::mem::take(&mut w.rooms));
-        w.geo = w.geo.turned([0.0, yaw, 0.0]);
-        let moved = |p: &[f32; 3]| (turned(V::of32(*p), [0.0, yaw, 0.0]) + at).f32();
-        for l in place.lights.take() {
-            let dir = turned(V::of32(l.dir), [0.0, yaw, 0.0]).f32();
-            shop.lights.borrow_mut().push(Light { p: l.p.iter().map(moved).collect(), dir, ..l });
+        stand.turn(&mut w.geo);
+        shop.lights.borrow_mut().extend(place.lights.take().iter().map(|l| stand.light(l)));
+        for mut look in place.views.take() {
+            for p in [&mut look.at, &mut look.to] {
+                let q = stand.put(V::of(*p));
+                *p = [q.x, q.y, q.z];
+            }
+            shop.views.borrow_mut().push(look);
+        }
+        // Those stay as they are, where they are free.
+        let free = |s: &str| !pieces.iter().any(|p| p.name == s || p.name == format!("{s}_l"));
+        let named = |s: &str| {
+            if known(s) && free(s) { s.to_string() } else { format!("{}_{s}", n.n) }
+        };
+        for p in &mut own_pieces {
+            stand.piece(p);
+            p.of = Some(match &p.of {
+                Some(of) if of != "body" => named(of),
+                _ => n.n.clone(),
+            });
+            p.name = named(&p.name);
+            p.goes_by(|to| if to == "body" { n.n.clone() } else { named(to) });
+            p.inside |= n.inside;
         }
         w
     } else {
@@ -1196,7 +1403,7 @@ fn moving(
         let kind = ["turn", "slide", "spin"].into_iter().find(|k| *k == m.kind);
         let kind =
             kind.ok_or_else(|| format!("it cannot {}; it can turn, slide or spin", m.kind))?;
-        let mut axis = turned(V::of(m.axis), [0.0, yaw, 0.0]);
+        let mut axis = stand.way(V::of(m.axis));
         if side < 0.0 {
             // Mirrored: what slides goes the other way across, what turns
             // turns the other way round.
@@ -1231,8 +1438,7 @@ fn moving(
         let Some(a) = &n.aim else { return Ok(None) };
         let mut to = V::of(a.at);
         if n.local && a.node != "body" {
-            let (place, turn) = spot(spec, &a.node)?;
-            to = place + turned(to, [0.0, turn, 0.0]);
+            to = spot(spec, &a.node)?.put(to);
         }
         Ok(Some((other(&a.node, side), if side < 0.0 { to.mirrored() } else { to })))
     };
@@ -1243,7 +1449,9 @@ fn moving(
     let mirror = n.both.then(|| work.geo.mirrored());
     // With letters on it the other one needs a picture of its own, or they
     // would be mirrored there.
-    let lettered = n.both && lettered(spec, &work.geo, at);
+    let words = |g: &Geo, at: V| n.both && lettered(spec, g, at);
+    let lettered = words(&work.geo, at);
+    let middle = shop.lights.borrow().len();
     if n.both {
         // The lamps on it are there on the other side as well.
         let mut lights = shop.lights.borrow_mut();
@@ -1262,6 +1470,8 @@ fn moving(
         inside: n.inside,
         solid: work.solid,
         shut: n.motion.as_ref().map_or(0.0, |m| m.shut.to_radians()),
+        ways: stand.ways,
+        lit: [before, middle],
         ..Piece::default()
     });
     if let Some(geo) = mirror {
@@ -1278,8 +1488,54 @@ fn moving(
             as_piece: (!lettered).then_some(first),
             solid: work.solid,
             shut: n.motion.as_ref().map_or(0.0, |m| m.shut.to_radians()),
+            ways: stand.ways.map(V::mirrored),
+            lit: [middle, middle * 2 - before],
         });
     }
+    if own_pieces.is_empty() {
+        return Ok(());
+    }
+    // What is fixed to it follows, first the left ones, then the right.
+    let base = pieces.len() - 1;
+    let mut right: Vec<Piece> = Vec::new();
+    for (k, p) in own_pieces.iter_mut().enumerate() {
+        p.as_piece = p.as_piece.map(|i| if i == 0 { first } else { base + i });
+        p.lit = [0; 2];
+        if !n.both {
+            continue;
+        }
+        let side = |s: &str, name: &str| format!("{name}_{s}");
+        let of = p.of.clone().unwrap_or_default();
+        let named = |s: &str, m: SceneMotion| {
+            let name = if m.name.is_empty() { String::new() } else { format!("{} {s}", m.name) };
+            SceneMotion { name, ..m }
+        };
+        let mut other = Piece {
+            name: side("r", &p.name),
+            of: Some(side("r", &of)),
+            motion: p.motion.as_ref().map(|m| named("right", other_side(m))),
+            aim: p.aim.as_ref().map(|(to, at)| (to.clone(), at.mirrored())),
+            follow: p.follow.clone(),
+            free: p.free,
+            at: p.at.mirrored(),
+            geo: p.geo.mirrored(),
+            inside: p.inside,
+            as_piece: (!p.inside && !words(&p.geo, p.at))
+                .then(|| p.as_piece.unwrap_or(base + 1 + k)),
+            solid: p.solid,
+            shut: p.shut,
+            ways: p.ways.map(V::mirrored),
+            lit: [0; 2],
+        };
+        other.goes_by(|to| side("r", to));
+        right.push(other);
+        p.goes_by(|to| side("l", to));
+        p.motion = p.motion.take().map(|m| named("left", m));
+        p.of = Some(side("l", &of));
+        p.name = side("l", &p.name);
+    }
+    pieces.append(&mut own_pieces);
+    pieces.append(&mut right);
     Ok(())
 }
 
@@ -1289,33 +1545,33 @@ fn lettered(spec: &Spec, g: &Geo, at: V) -> bool {
     let words = spec.livery.iter().filter(|l| !l.text.is_empty());
     words.into_iter().any(|l| {
         let half = l.h * 0.4 * l.text.chars().count() as f64;
+        let (s, c) = l.turn.to_radians().sin_cos();
+        let (s, c) = (s.abs(), c.abs());
+        let (half, high) = (half * c + l.h * 0.5 * s, half * s + l.h * 0.5 * c);
         let side = !l.under && matches!(l.v, None | Some(spec::Side::S));
         let flat = l.under || l.v == Some(spec::Side::T);
         g.p.iter().zip(&g.n).any(|(p, n)| {
             let p = *p + at;
             if side {
-                (p.z - l.at[0]).abs() < half && (p.y - l.at[1]).abs() < l.h * 0.5
+                (p.z - l.at[0]).abs() < half && (p.y - l.at[1]).abs() < high
             } else {
                 flat && if l.under { n.y < -0.35 } else { n.y > 0.35 }
                     && (p.x.abs() - l.at[0].abs()).abs() < half
-                    && (p.z - l.at[1]).abs() < l.h * 0.5
+                    && (p.z - l.at[1]).abs() < high
             }
         })
     })
 }
 
-/// Where a node stands on the vehicle, and how far it is turned.
-fn spot(spec: &Spec, name: &str) -> Result<(V, f64), String> {
+/// Where a node stands on the vehicle, and how it is turned.
+fn spot(spec: &Spec, name: &str) -> Result<Footing, String> {
     let n = (spec.nodes.iter().find(|n| n.n == name))
         .ok_or_else(|| format!("there is no node {name}"))?;
-    if !n.local {
-        return Ok((V::of(n.at), 0.0));
+    let own = Footing::of(n);
+    if !n.local || n.of.is_empty() || n.of == "body" {
+        return Ok(own);
     }
-    if n.of.is_empty() || n.of == "body" {
-        return Ok((V::of(n.at), n.yaw));
-    }
-    let (at, yaw) = spot(spec, &n.of)?;
-    Ok((at + turned(V::of(n.at), [0.0, yaw, 0.0]), yaw + n.yaw))
+    Ok(own.on(&spot(spec, &n.of)?))
 }
 
 /// How far under the skin the roof and the pillars are lined: deeper than
@@ -1789,11 +2045,55 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
 /// they look, and what it is made of.
 type Skinned = ([[f64; 2]; 3], [V; 3], [V; 3], Mat);
 
+/// Where a place goes, or a way looks, when what was drawn lying down stands
+/// up; and back again.
+fn upright(p: V) -> V {
+    v(-p.x, p.z, p.y)
+}
+
+/// Stands a finished vehicle on its tail, with all that belongs to it.
+fn stood(spec: &Spec, shop: &Shop, pieces: &mut [Piece]) -> Spec {
+    for p in pieces.iter_mut() {
+        p.at = upright(p.at);
+        p.geo.p.iter_mut().chain(&mut p.geo.n).for_each(|q| *q = upright(*q));
+        if let Some(m) = &mut p.motion {
+            m.axis = upright(V::of32(m.axis)).f32();
+        }
+        if let Some((_, to)) = &mut p.aim {
+            *to = upright(*to);
+        }
+    }
+    for l in shop.lights.borrow_mut().iter_mut() {
+        l.p.iter_mut().for_each(|p| *p = upright(V::of32(*p)).f32());
+        l.dir = upright(V::of32(l.dir)).f32();
+    }
+    let mut spec = spec.clone();
+    let turn = |p: &mut spec::P3| {
+        let q = upright(V::of(*p));
+        *p = [q.x, q.y, q.z];
+    };
+    for w in &mut spec.views {
+        turn(&mut w.at);
+        turn(&mut w.to);
+    }
+    spec.wear.marks.iter_mut().for_each(|m| turn(&mut m.at));
+    for s in &mut spec.wear.smoke {
+        let (at, way) = (upright(v(s[0], s[1], s[2])), upright(v(s[3], s[4], s[5])));
+        *s = [at.x, at.y, at.z, way.x, way.y, way.z, s[6], s[7]];
+    }
+    spec
+}
+
 /// The same with pictures of at most so many pixels a side.
 pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     let most = most.clamp(256, 8192);
-    let spec = &air::expanded(&warp::stretched(spec))?;
-    let (shop, pieces) = pieces(spec, false)?;
+    let mut spec = air::expanded(&warp::stretched(spec))?;
+    let (shop, mut pieces) = pieces(&spec, false)?;
+    spec.views.splice(0..0, shop.views.take());
+    if spec.upright {
+        spec = stood(&spec, &shop, &mut pieces);
+    }
+    let spec = &spec;
     let mut made = finish(spec, pieces, most)?;
     made.facts.lights = shop.lights.take();
     if let Some(s) = spec.stand {
@@ -1872,6 +2172,9 @@ fn smokes(spec: &Spec, pieces: &[Piece]) -> Vec<(V, V, f64)> {
                 out.push((at.mirrored(), dir.mirrored(), *r));
             }
         }
+    }
+    if spec.upright {
+        out.iter_mut().for_each(|s| (s.0, s.1) = (upright(s.0), upright(s.1)));
     }
     let mut glows: BTreeMap<[i64; 3], (V, V, V, f64)> = BTreeMap::new();
     for p in pieces.iter().filter(|p| !p.inside) {
@@ -2130,6 +2433,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             let (_, at, ns, m) = &skin[i];
             let q = at[0] * w[0] + at[1] * w[1] + at[2] * w[2];
             let n = ns[0] * w[0] + ns[1] * w[1] + ns[2] * w[2];
+            // Painted while it lay.
+            let (q, n) = if spec.upright { (upright(q), upright(n)) } else { (q, n) };
             livery.color(q, n.unit(), base[usize::from(*m == Mat::Paint2)], *m)
         });
         if ways.none {

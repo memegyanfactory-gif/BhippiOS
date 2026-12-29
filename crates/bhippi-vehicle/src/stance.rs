@@ -1,7 +1,6 @@
 //! How a finished vehicle stands. An aircraft with a tail wheel is drawn
 //! level, painted and shaded so, and tipped back onto that wheel at the very
 //! end.
-use crate::math::*;
 use crate::Vehicle;
 
 /// Turns the whole vehicle nose up by so many degrees about a line across it

@@ -256,6 +256,14 @@ impl Geo {
             // A triangle keeps its doubled corner last.
             *q = if q[2] == q[3] { [q[1], q[0], q[2], q[2]] } else { [q[3], q[2], q[1], q[0]] };
         }
+        // Position lights: red to the left, green to the right.
+        for m in &mut g.m {
+            *m = match *m {
+                Mat::NavRed => Mat::NavGreen,
+                Mat::NavGreen => Mat::NavRed,
+                m => m,
+            };
+        }
         g
     }
     /// Both sides. What lies on the middle and is alike on both sides of it is

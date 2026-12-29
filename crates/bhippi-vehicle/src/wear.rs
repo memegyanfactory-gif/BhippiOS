@@ -173,7 +173,8 @@ impl Ways {
                 let most = if i == 0 { 2.0 } else { 1.0 };
                 (own[i].unwrap_or(u[i]) * k).clamp(0.0, most)
             });
-        let air = matches!(spec.category.as_str(), "planes" | "jets" | "helicopters" | "space");
+        let air = !spec.upright
+            && matches!(spec.category.as_str(), "planes" | "jets" | "helicopters" | "space");
         let (primer, bare) = match spec.category.as_str() {
             "planes" | "jets" | "helicopters" | "space" | "flying" => {
                 ([0.27, 0.30, 0.065], ([0.80, 0.81, 0.82], 0.36, 1.0))
