@@ -31,7 +31,14 @@ struct Pad {
     geo: Geo,
 }
 
-fn pad(way: &[Ring], n: usize, across: &[Across], channel: &dyn Fn(usize) -> f64) -> Pad {
+/// `flat`: its back is one plane, also where its face bends over at the top.
+fn pad(
+    way: &[Ring],
+    n: usize,
+    across: &[Across],
+    channel: &dyn Fn(usize) -> f64,
+    flat: bool,
+) -> Pad {
     let ctrl: Vec<V> = way.iter().map(|r| v(0.0, r[0], r[1])).collect();
     let line = Line::new(spline(&ctrl, &[], false, 14));
     let at: Vec<f64> = ctrl.iter().map(|p| line.nearest(*p).0).collect();
@@ -39,17 +46,19 @@ fn pad(way: &[Ring], n: usize, across: &[Across], channel: &dyn Fn(usize) -> f64
         |k: usize| -> Vec<(f64, f64)> { at.iter().zip(way).map(|(s, r)| (*s, r[k])).collect() };
     let (wide, side, thick) = (stops(2), stops(3), stops(4));
     let long = line.length();
+    let plane = X.cross(ctrl[ctrl.len() - 1] - ctrl[0]).unit();
     let rings: Vec<Vec<V>> = (0..=n)
         .map(|j| {
             let s = long * j as f64 / n as f64;
             let p = line.along(s);
             let t = (line.along(s + 0.014) - line.along(s - 0.014)).unit();
             let up = X.cross(t).unit();
+            let down = if flat { plane } else { up };
             let (w, b, k, g) =
                 (through(&wide, s), through(&side, s), through(&thick, s), channel(j));
             across
                 .iter()
-                .map(|a| p + X * (a.x * w) + up * (a.c + a.b * b - a.t * k + a.g * g))
+                .map(|a| p + X * (a.x * w) + up * (a.c + a.b * b + a.g * g) - down * (a.t * k))
                 .collect()
         })
         .collect();
@@ -195,10 +204,10 @@ pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
         }
     };
     let across = one(mid, m, back, shell);
-    let base = pad(&scaled(&CUSHION, side * 0.72, 1.0), 44, &across, &channel(10, 38));
+    let base = pad(&scaled(&CUSHION, side * 0.72, 1.0), 44, &across, &channel(10, 38), false);
     let way = if sport { scaled(&HIGH, side, 1.0) } else { scaled(&BACK, side, 1.0) };
     let rest =
-        pad(&way, if sport { 64 } else { 50 }, &across, &channel(6, if sport { 42 } else { 38 }));
+        pad(&way, if sport { 64 } else { 50 }, &across, &channel(6, if sport { 42 } else { 38 }), true);
     if !race {
         for (p, span) in [(&base, [0.14, 0.97]), (&rest, [0.04, if sport { 0.70 } else { 0.90 }])] {
             for (i, k) in [(5, 6), (25, 24)] {
@@ -295,38 +304,74 @@ fn pocket(p: &Pad, span: [f64; 2], m: Mat) -> Geo {
     g
 }
 
-/// A headrest on two posts.
+/// A headrest on two posts: a cushion with a welt round its face.
 fn headrest(at: V, wide: f64, m: Mat) -> Geo {
-    let way: Vec<Ring> = vec![
-        [-0.082, -0.030, wide * 0.36, 0.0, 0.022],
-        [-0.084, 0.012, wide * 0.42, 0.0, 0.052],
-        [-0.066, 0.036, wide * 0.47, 0.0, 0.086],
-        [-0.005, 0.044, wide * 0.50, 0.0, 0.098],
-        [0.055, 0.036, wide * 0.47, 0.0, 0.086],
-        [0.080, 0.010, wide * 0.42, 0.0, 0.052],
-        [0.078, -0.030, wide * 0.36, 0.0, 0.022],
+    let (half, high, nu, nv) = (wide * 0.5, 0.093, 16usize, 10usize);
+    // A square laid on an oval with full corners, a little narrower at its foot.
+    let rim = |s: f64, t: f64, rho: f64| -> (f64, f64) {
+        let far = s.abs().max(t.abs());
+        if far < 1e-9 {
+            return (0.0, 0.0);
+        }
+        let (a, b) = (s / far, t / far);
+        let k = rho * (a.abs().powf(3.2) + b.abs().powf(3.2)).powf(-1.0 / 3.2);
+        (a * k * (1.0 + 0.045 * b * k), b * k)
+    };
+    // The face leans forward at its top; the back is fuller at its foot.
+    let put = |(a, b): (f64, f64), k: f64| -> V {
+        let face = 0.047 - 0.017 * a * a - 0.012 * b * b + 0.005 * b;
+        let back = -0.056 + 0.010 * a * a + 0.012 * (b + 0.25).powi(2);
+        v(a * half, b * high, face * (1.0 - k) + back * k)
+    };
+    let cell = |i: usize, j: usize| {
+        (i as f64 / nu as f64 * 2.0 - 1.0, j as f64 / nv as f64 * 2.0 - 1.0)
+    };
+    let flat = |rho: f64, k: f64| {
+        grid(nu, nv, m, |i, j| {
+            let (s, t) = cell(i, j);
+            put(rim(s, t, rho * s.abs().max(t.abs())), k)
+        })
+    };
+    let round: Vec<(f64, f64)> = (0..nu)
+        .map(|i| cell(i, 0))
+        .chain((0..nv).map(|j| cell(nu, j)))
+        .chain((0..nu).map(|i| cell(nu - i, nv)))
+        .chain((0..nv).map(|j| cell(0, nv - j)))
+        .collect();
+    let steps = [
+        (0.780, 0.000),
+        (0.822, 0.022),
+        (0.850, 0.052),
+        (0.885, 0.058),
+        (0.930, 0.115),
+        (0.968, 0.215),
+        (0.991, 0.345),
+        (1.000, 0.490),
+        (0.990, 0.640),
+        (0.962, 0.780),
+        (0.910, 0.900),
+        (0.840, 0.972),
+        (0.760, 1.000),
     ];
-    let half = [
-        (0.0, 0.0020, 0.0),
-        (0.35, 0.0016, 0.0),
-        (0.66, 0.0006, 0.0),
-        (0.84, -0.0050, 0.0),
-        (0.94, -0.0130, 0.08),
-        (1.0, 0.0, 0.40),
-        (0.95, 0.0, 0.80),
-        (0.80, 0.0, 0.97),
-        (0.40, 0.0, 1.02),
-    ];
-    let to = |s: f64, (x, c, t): (f64, f64, f64)| Across { x: x * s, c, b: 0.0, t, g: 0.0, m };
-    let mut all: Vec<Across> = half.iter().map(|h| to(1.0, *h)).collect();
-    all.push(Across { x: 0.0, c: 0.0, b: 0.0, t: 1.03, g: 0.0, m });
-    all.extend(half[1..].iter().rev().map(|h| to(-1.0, *h)));
-    let p = pad(&way, 20, &all, &|_| 0.0);
+    let n = round.len();
+    let ring = |(rho, k): (f64, f64)| -> Vec<V> {
+        round.iter().map(|(s, t)| put(rim(*s, *t, rho), k)).collect()
+    };
+    let rings: Vec<Vec<V>> = steps.iter().map(|s| ring(*s)).collect();
+    let mut cushion = flat(steps[0].0, 0.0);
+    cushion.add(grid(n, rings.len() - 1, m, |i, j| rings[j][i % n]).flipped());
+    cushion.add(flat(steps[steps.len() - 1].0, 1.0).flipped());
     let mut g = Geo::default();
-    let n = all.len();
-    g.add(stitches(&p, 4, 5, 0.25, [0.12, 0.90]));
-    g.add(stitches(&p, n - 4, n - 5, 0.25, [0.12, 0.90]));
-    g.add(p.geo);
+    let welt: Vec<V> = (0..=n).map(|i| rings[2][i % n]).collect();
+    let up: Vec<V> = (0..=n)
+        .map(|i| {
+            let (a, b) = (rings[1][(i + n - 1) % n], rings[1][(i + 1) % n]);
+            let u = (b - a).cross(rings[1][i % n] - rings[3][i % n]).unit();
+            if u.z < 0.0 { u * -1.0 } else { u }
+        })
+        .collect();
+    g.add(seam(&welt, &up, 0.0038));
+    g.add(outward(cushion).shaded(50.0));
     for x in [-0.058, 0.058] {
         g.add(
             tube(&[v(x, -0.170, 0.004), v(x, -0.040, -0.004)], 0.0062, 10, Mat::Chrome)
@@ -465,13 +510,13 @@ pub(crate) fn bench(at: V, half: f64, seats: usize, m: Mat, mid: Mat) -> Geo {
             _ => 0.0,
         }
     };
-    let base = pad(&fit(&CUSHION, 0.030), 40, &top, &channel);
+    let base = pad(&fit(&CUSHION, 0.030), 40, &top, &channel, false);
     let mut way = fit(&BACK, 0.040);
     // A bench keeps its width to the top.
     for r in way.iter_mut().skip(5) {
         r[2] = half * 0.985;
     }
-    let rest = pad(&way, 46, &top, &channel);
+    let rest = pad(&way, 46, &top, &channel, true);
     let mut g = Geo::default();
     for (i, k) in seams {
         g.add(stitches(&base, i, k, 0.35, [0.16, 0.96]));
