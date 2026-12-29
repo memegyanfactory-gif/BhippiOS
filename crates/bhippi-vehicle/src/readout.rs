@@ -442,7 +442,7 @@ fn orbit(g: &mut Page<'_>) {
         let z = q.max(0.0).sqrt();
         let land = smooth(0.50, 0.56, small(dx * 2.0 + z, dy * 2.0, 1.4, 51.0));
         let cloud = smooth(0.52, 0.72, small(dx * 2.6 + z * 0.8, dy * 4.2, 1.6, 57.0));
-        let light = (0.72 * dx * -1.0 - 0.42 * dy + 0.55 * z).max(0.0);
+        let light = (0.55 * z - 0.72 * dx - 0.42 * dy).max(0.0);
         let c = mix3(mix3([0.02, 0.11, 0.26], [0.16, 0.20, 0.08], land), [0.62, 0.68, 0.72], cloud * 0.8);
         (c.map(|c| c * (0.06 + 1.15 * light)), q * r * 1.2)
     });

@@ -263,10 +263,7 @@ pub(crate) fn nacelle(n: &Nacelle) -> Result<Geo, String> {
         });
         g.facing(d).shaded(60.0)
     };
-    for a in [-0.5 * PI] {
-        g.add(groove(a, 0.115, 0.985));
-    }
-    for a in [0.5 * PI - 0.22, 0.5 * PI + 0.22] {
+    for a in [-0.5 * PI, 0.5 * PI - 0.22, 0.5 * PI + 0.22] {
         g.add(groove(a, 0.115, 0.985));
     }
     // Latches along the lower split line, a drain, an access door.

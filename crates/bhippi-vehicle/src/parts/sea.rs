@@ -69,7 +69,7 @@ impl Hull {
         // Quads of the deck about as wide as they are long.
         let across = ((most * columns as f64 / long * 1.6).round() as usize).clamp(4, 24);
         let mut deck: Vec<Vec<V>> = vec![Vec::with_capacity(columns + 1); across + 1];
-        let mut wall: Vec<Vec<V>> = vec![Vec::with_capacity(columns + 1); 6];
+        let mut wall: Vec<Vec<V>> = vec![Vec::new(); 6];
         for i in 0..=columns {
             // Closer together towards the ends, where the shape bends most.
             let t = i as f64 / columns as f64;

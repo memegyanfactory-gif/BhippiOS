@@ -267,7 +267,7 @@ fn one(s: &Store) -> Result<Geo, String> {
             p.extend(nose(-r * 1.0, r * 0.97, r * 1.0, 0.0, 0.5, m).iter().copied());
             g.add(hull(&p, &[], n));
             for (a, w, h) in [(38.0f64, 0.60, 0.46), (-64.0, 0.34, 0.34)] {
-                let o = v(0.0, a.to_radians().sin() * -1.0, a.to_radians().cos());
+                let o = v(0.0, -a.to_radians().sin(), a.to_radians().cos());
                 let c = -Z * r + o * (r * 0.955);
                 let up = X.cross(o);
                 g.add(slab(&round_box(r * w * 1.25, r * h * 1.25, r * 0.12, 3), c, X, up, r * 0.05, m2));
@@ -431,7 +431,7 @@ pub(crate) fn store(s: &Store) -> Result<Geo, String> {
                 .iter()
                 .map(|t| {
                     let c = long * mix(0.80, 1.0, *t);
-                    (v(at.x, foot + high * t - if *t == 0.0 { 0.0 } else { 0.0 }, z - sweep * (1.0 - t)), c, (long * 0.085).clamp(0.05, 0.17))
+                    (v(at.x, foot + high * t, z - sweep * (1.0 - t)), c, (long * 0.085).clamp(0.05, 0.17))
                 })
                 .collect();
             g.add(plate(&list, X, m));

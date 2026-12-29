@@ -231,9 +231,12 @@ pub(crate) fn brushed() -> Result<Vec<u8>, String> {
     })
 }
 
+/// What draws a relief, as a PNG.
+pub(crate) type Drawn = fn() -> Result<Vec<u8>, String>;
+
 /// Reliefs for the skin of large vehicles, by their name in a settings file:
 /// the picture, and how many metres it covers.
-pub(crate) fn skin(name: &str) -> Option<(f64, fn() -> Result<Vec<u8>, String>)> {
+pub(crate) fn skin(name: &str) -> Option<(f64, Drawn)> {
     Some(match name {
         "rivets" => (1.2, rivets),
         "flush" => (1.2, flush),
@@ -341,7 +344,8 @@ fn tread() -> Result<Vec<u8>, String> {
             let (cx, cy) = ((f64::from(i) + 0.5) * 0.030, (f64::from(j) + 0.5) * 0.030);
             let (dx, dy) = (x - cx, y - cy);
             let s = if (i + j) % 2 == 0 { 1.0 } else { -1.0 };
-            let (a, b) = ((dx + dy * s) * 0.7071, (dy - dx * s) * 0.7071);
+            let half = std::f64::consts::FRAC_1_SQRT_2;
+            let (a, b) = ((dx + dy * s) * half, (dy - dx * s) * half);
             let d = (a / 0.0135).powi(2) + (b / 0.0042).powi(2);
             top = top.max(1.0 - smooth(0.55, 1.05, d));
         }

@@ -175,7 +175,7 @@ fn horizon(p: &mut Paper, at: [f64; 2], r: [f64; 2], bank: f64, pitch: f64, step
         let h = f64::from(k) * step;
         let w = if k % 2 == 0 { 24.0 } else { 12.0 } * (step / 17.0);
         let q = |x: f64| {
-            [at[0] + x * c - h * -s * -1.0, at[1] + pitch + x * s + h * c]
+            [at[0] + x * c - h * s, at[1] + pitch + x * s + h * c]
         };
         p.line(&[q(-w), q(w)], 1.2, WHITE);
         if k % 2 == 0 {
@@ -206,11 +206,11 @@ fn pfd(p: &mut Paper) {
     p.line(&[[at[0] - 30.0, at[1] + 16.0], [at[0] + 30.0, at[1] + 16.0]], 1.6, PINK);
     p.line(&[[at[0] + 9.0, at[1] - 30.0], [at[0] + 9.0, at[1] + 30.0]], 1.6, PINK);
     p.clip = PFD;
-    for (tx, now, step, dir) in [(x + 8.0, 286.0, 10.0, 1.0), (x + 200.0, 5480.0, 100.0, -1.0)] {
-        let w = if dir > 0.0 { 40.0 } else { 40.0 };
+    for (tx, now, step, dir) in [(x + 8.0, 286.0f64, 10.0, 1.0), (x + 200.0, 5480.0, 100.0, -1.0)] {
+        let w = 40.0;
         p.clip = [tx, y + 34.0, w, 176.0];
         p.fill([tx, y + 34.0, w, 176.0], [0.10, 0.115, 0.13]);
-        let first = (now / step as f64).floor();
+        let first = (now / step).floor();
         for k in -6..=6 {
             let v = (first + f64::from(k)) * step;
             let q = at[1] - (v - now) / step * 17.0;

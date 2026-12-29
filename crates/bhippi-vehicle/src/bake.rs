@@ -107,7 +107,7 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
                     let u = if m.x.abs() < 0.9 { X.cross(m).unit() } else { Y.cross(m).unit() };
                     let w = m.cross(u);
                     // Each point's rays are turned a little further round.
-                    let (s, c) = (noise(g.p[i] * 311.0, 0) * 6.283).sin_cos();
+                    let (s, c) = (noise(g.p[i] * 311.0, 0) * std::f64::consts::TAU).sin_cos();
                     let mut open = 0.0;
                     let mut taken = 0.0;
                     let faces = wide.get(i).map_or(&[][..], |f| &f[..]);

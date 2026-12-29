@@ -181,7 +181,7 @@ fn readout(f: &Face, at: V, size: [f64; 2], m: Mat) -> Geo {
             g.add(plate(&f, v(x, y * size[1], 0.0032), [w, size[1] * 0.07, 0.0006], 0.0002, m));
         }
         for s in [1.0, -1.0] {
-            let h = if (k + s as usize) % 3 == 0 { 0.24 } else { 0.50 };
+            let h = if (k + s as usize).is_multiple_of(3) { 0.24 } else { 0.50 };
             g.add(plate(&f, v(x + s * w * 0.55, 0.0, 0.0032), [w * 0.16, size[1] * h, 0.0006], 0.0002, m));
         }
     }
@@ -706,10 +706,9 @@ impl Pits<'_> {
             ("liner", _) => {
                 let s = 0.200;
                 let out = r.seats.iter().map(|s| (s.x - r.mid.x).abs()).fold(0.0, f64::max).max(0.45);
-                for (x, px) in [(1.0, [flight::PFD, flight::ND]), (-1.0, [flight::ND, flight::PFD])] {
+                for (x, [a, b]) in [(1.0, [flight::PFD, flight::ND]), (-1.0, [flight::ND, flight::PFD])] {
                     // The left pilot sits at +x: to the right is -x.
                     let mid = -x * out;
-                    let (a, b) = if x > 0.0 { (px[0], px[1]) } else { (px[0], px[1]) };
                     g.add(screen(&f, v(mid - s * 0.58, y(0.050 + s / 2.0), 0.0), [s, s], a, false));
                     g.add(screen(&f, v(mid + s * 0.58, y(0.050 + s / 2.0), 0.0), [s, s], b, false));
                     g.add(board(&f, v(mid, y(deep - 0.040), 0.004), [0.36, 0.052], 3, &mut self.chance));
@@ -1014,7 +1013,7 @@ impl Pits<'_> {
         // a face that looks inwards.
         let on = |s: f64, z: f64, down: f64| {
             let x = half_at(p, z, rows) * mix(1.0, 0.962, (down / p.wall).clamp(0.0, 1.0)) - 0.002;
-            Face { at: v(r.mid.x + s * x, high - down, z), right: Z * s, up: Y, ..Face::new(V::default(), 0.0, 0.0) }
+            Face { at: v(r.mid.x + s * x, high - down, z), right: Z * s, up: Y }
         };
         let far = p.dash[0];
         let g = &mut self.g;
@@ -1274,10 +1273,12 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             g.add(pad(v(0.0, -0.072, 0.080), [0.408, 0.090, 0.470], 5.0, m));
             g.add(pad(v(0.0, -0.060, 0.255), [0.390, 0.080, 0.110], 3.0, m));
             // The handle between the knees, yellow and black.
+            #[expect(clippy::approx_constant, reason = "a place on the seat, not 1/pi")]
+            let front = 0.318;
             let loop_: Vec<V> = (0..=22)
                 .map(|k| {
                     let a = PI * f64::from(k) / 22.0;
-                    v(0.046 * a.cos().signum() * a.cos().abs().powf(0.7), -0.058 + 0.082 * a.sin().powf(0.62), 0.318)
+                    v(0.046 * a.cos().signum() * a.cos().abs().powf(0.7), -0.058 + 0.082 * a.sin().powf(0.62), front)
                 })
                 .collect();
             let mut h = tube(&loop_, 0.0078, 10, Mat::Tone3).shaded(60.0);

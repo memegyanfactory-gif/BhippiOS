@@ -539,6 +539,7 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
 
 /// A kitchen or a washroom: a box from the floor to the ceiling, its doors
 /// towards the aisle and towards the ends.
+#[allow(clippy::too_many_arguments)]
 fn monument(g: &mut Geo, room: &Room<'_>, c: &Rows, z: f64, long: f64, s: f64, m: Mat, top: f64) {
     let y0 = c.floor;
     let x0 = c.aisle / 2.0 + 0.04;

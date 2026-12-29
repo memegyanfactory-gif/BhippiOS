@@ -22,8 +22,7 @@ fn outline(corners: &[[f64; 3]], shift: &dyn Fn([f64; 2]) -> f64) -> Vec<V> {
         ([dx / l, dz / l], [-dz / l, dx / l])
     };
     let mut out = Vec::new();
-    for i in 0..n {
-        let c = corners[i];
+    for (i, c) in corners.iter().enumerate() {
         let ((d0, n0), (d1, n1)) = (edge(i + n - 1), edge(i));
         let (s0, s1) = (shift(n0), shift(n1));
         // Where the two moved walls meet.
@@ -248,7 +247,8 @@ fn storey(
             })
     };
     // Openings one can look through: from, to along each wall, and heights.
-    let mut open: Vec<Vec<([f64; 2], [f64; 2], &Row)>> = walls.iter().map(|_| Vec::new()).collect();
+    type Hole<'a> = ([f64; 2], [f64; 2], &'a Row);
+    let mut open: Vec<Vec<Hole<'_>>> = walls.iter().map(|_| Vec::new()).collect();
     for (r, known) in s.rows.iter().zip(known) {
         let first = r.levels.first().copied().unwrap_or(0);
         let last = r.levels.get(1).copied().unwrap_or(if r.levels.is_empty() { 99 } else { first });

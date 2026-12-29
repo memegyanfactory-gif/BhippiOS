@@ -848,8 +848,8 @@ impl Cage {
         out.p.extend(&centre);
         for (f, q) in self.q.iter().enumerate() {
             let mid = |k: usize| first_edge + edges[&edge(q[k], q[(k + 1) % 4])].0;
-            for k in 0..4 {
-                out.q.push([q[k], mid(k), first_face + f as u32, mid((k + 3) % 4)]);
+            for (k, corner) in q.iter().enumerate() {
+                out.q.push([*corner, mid(k), first_face + f as u32, mid((k + 3) % 4)]);
             }
         }
         for (e, s) in &self.sharp {

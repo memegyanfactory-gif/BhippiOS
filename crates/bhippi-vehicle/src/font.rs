@@ -72,7 +72,9 @@ pub(crate) fn lines(text: &str, lean: f64) -> (Vec<Vec<[f64; 2]>>, f64) {
         for part in s.split(' ').filter(|p| !p.is_empty()) {
             let d: Vec<f64> = part.bytes().map(|b| f64::from(b - b'0')).collect();
             let line: Vec<[f64; 2]> = d
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| [x + shift + p[0] / 4.0 * wide + p[1] / 6.0 * lean, p[1] / 6.0])
                 .collect();
             out.push(line);

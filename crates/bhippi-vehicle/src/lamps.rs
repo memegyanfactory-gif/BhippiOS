@@ -107,7 +107,9 @@ pub(crate) fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
 /// that the lamp on the mast and those of what stands on deck have a light.
 pub(crate) fn listed(mut left: Vec<Lit>, out: &mut Vec<Light>) {
     const ROOM: usize = 160;
-    let mut kinds: BTreeMap<Mat, Vec<(&'static str, Vec<V>, f64, V)>> = BTreeMap::new();
+    /// Its kind, where it is, how large, and which way it shines.
+    type One = (&'static str, Vec<V>, f64, V);
+    let mut kinds: BTreeMap<Mat, Vec<One>> = BTreeMap::new();
     while let Some(first) = left.first().copied() {
         // All that hang together with the first.
         let mut lamp = vec![left.remove(0)];

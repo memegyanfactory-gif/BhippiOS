@@ -527,7 +527,7 @@ fn lay(room: &Room<'_>, it: &Item) -> Result<Way, String> {
         .collect();
     let (mut best, mut from) = ((0, 0), 0);
     for k in 0..=n + 1 {
-        if k > n || !fits[k] {
+        if fits.get(k) != Some(&true) {
             if k - from > best.1 - best.0 {
                 best = (from, k);
             }
@@ -776,6 +776,7 @@ pub(crate) fn halo(made: &mut Made, aim: &Aim, at: V, [r, w]: [f64; 2], m: Mat, 
     made.soft.add(lathe(&hem, n, Mat::Gloss).moved(|p| aim.lathe(at, p)));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn item(
     it: &Item,
     room: &Room<'_>,

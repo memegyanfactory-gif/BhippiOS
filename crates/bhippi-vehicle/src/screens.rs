@@ -51,6 +51,7 @@ impl Canvas {
         });
     }
     /// Text with its foot at `y`, starting at `x`; `x` is its middle if asked.
+    #[allow(clippy::too_many_arguments)]
     fn text(&mut self, s: &str, x: f64, y: f64, high: f64, thick: f64, c: Rgb, mid: bool) {
         let (lines, long) = font::lines(s, 0.0);
         let x = if mid { x - long * high / 2.0 } else { x };

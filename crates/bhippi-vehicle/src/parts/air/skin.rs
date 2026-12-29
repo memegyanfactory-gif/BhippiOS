@@ -373,7 +373,7 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
         let s = q - into.unit() * 0.004;
         s.lerp(end(s), j as f64 / 5.0)
     });
-    let k = (count / 3) * 1;
+    let k = count / 3;
     let q = wall.q[2 * count + k];
     let toward = {
         let c = q.iter().fold(V::default(), |a, i| a + wall.p[*i as usize]) * 0.25;

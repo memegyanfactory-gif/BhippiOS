@@ -111,7 +111,7 @@ impl Letter {
                 let d = sub(q, c);
                 dot(d, d).sqrt() * if round(o) { 0.5 } else { 0.98 }
             };
-            let r = p[i].2.min(leg(i + n - 1, before)).min(leg(i + 1, after));
+            let r = p[i % n].2.min(leg(i + n - 1, before)).min(leg(i + 1, after));
             let (u, w) = (unit(sub(before, c)), unit(sub(after, c)));
             let steps = 12;
             for k in 0..=steps {

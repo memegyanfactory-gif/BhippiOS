@@ -974,7 +974,8 @@ impl Net<'_> {
                 let mut place = back_from(side, nu, nv, a);
                 if on_border {
                     let s = foot_side(k);
-                    let t = feet[usize::from(k > 0)][l];
+                    let foot = &feet[usize::from(k > 0)];
+                    let t = foot[l];
                     place[s % 2] = t;
                     let slides = self.slides(1 << s).is_some();
                     if !slides {
@@ -1338,8 +1339,9 @@ impl Net<'_> {
             let uv = metres[i as usize];
             let long = out.len().max(1e-6);
             let flat = out * (1.0 / long);
+            let half = std::f64::consts::FRAC_1_SQRT_2;
             let steps = [
-                (0.7071 * r, 0.2929 * r, 0.785 * r),
+                (half * r, (1.0 - half) * r, 0.785 * r),
                 (r, r, 1.571 * r),
                 (r, deep, r * 0.571 + deep),
             ];

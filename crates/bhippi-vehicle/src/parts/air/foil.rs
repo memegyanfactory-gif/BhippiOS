@@ -927,7 +927,7 @@ fn fillet(shop: &Shop, f: &Foil, shape: &Shape, on: &str, m: Mat, under: Mat) ->
     for (i, q) in g.q.iter().enumerate() {
         let i = i % (rows.len() - 1);
         let (wing, corner, skin) = (rows[i][1], rows[i][3], rows[i][5]);
-        sum += g.face_normal(*q).dot((wing + skin) * 0.5 - corner) * -1.0;
+        sum -= g.face_normal(*q).dot((wing + skin) * 0.5 - corner);
     }
     if sum > 0.0 {
         g = g.flipped();

@@ -113,7 +113,7 @@ impl Studio {
             for mesh in &node.meshes {
                 let pick = |l: &[[f32; 3]], i: u32| rgb(l[i as usize]);
                 let mut before = [u32::MAX; 3];
-                for t in mesh.indices.chunks_exact(3) {
+                for t in mesh.indices.as_chunks::<3>().0 {
                     let c = [t[0], t[1], t[2]];
                     // A quad is written as (a, b, c) (a, c, d).
                     let second = c[0] == before[0] && c[1] == before[2];
@@ -343,7 +343,7 @@ impl Studio {
                     near = near.min(w * area / long);
                 }
             }
-            let line = smooth(0.35, 1.15, near / (px * hit.t / 7.0).max(1e-9) * (7.0 / 7.0));
+            let line = smooth(0.35, 1.15, near / (px * hit.t / 7.0).max(1e-9));
             return v(c3.x * l.x, c3.y * l.y, c3.z * l.z) * (0.25 + 0.75 * line);
         }
         if m.clear {
@@ -391,7 +391,7 @@ impl Studio {
     /// the light walls.
     fn light(&self, p: V, n: V) -> V {
         let mut sum = V::default();
-        let turn = noise(p * 977.0, 0) * 6.283;
+        let turn = noise(p * 977.0, 0) * std::f64::consts::TAU;
         let (u, w) = {
             let u = if n.x.abs() < 0.9 { X.cross(n).unit() } else { Y.cross(n).unit() };
             (u, n.cross(u))
@@ -416,7 +416,7 @@ impl Studio {
         let far = smooth(3.0, 16.0, far);
         let mut open = 1.0;
         if far < 0.98 {
-            let turn = noise(p * 977.0, 0) * 6.283;
+            let turn = noise(p * 977.0, 0) * std::f64::consts::TAU;
             const RAYS: usize = 12;
             for i in 0..RAYS {
                 let a = (i as f64 + 0.5) / RAYS as f64;

@@ -880,7 +880,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     trim::letters(text, *w, *wide, m(k)?, put, face)
                 })
             };
-            let g = if let Some(o) = at3 {
+            if let Some(o) = at3 {
                 let o = V::of(*o);
                 let one = |s: f64| -> Result<Geo, String> {
                     let put = |q: [f64; 2], up: f64| v(s * q[0] * h, q[1] * h, rise(up));
@@ -918,8 +918,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     return Ok(g);
                 }
                 g
-            };
-            g
+            }
         }
         Part::Decal { v: side, at, r, d, m: k, on, both } => {
             let master = shop.master(on.as_deref())?;
@@ -1659,6 +1658,10 @@ fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
     Ok((shop, pieces))
 }
 
+/// A triangle of the skin: where it is on the picture, its corners, which way
+/// they look, and what it is made of.
+type Skinned = ([[f64; 2]; 3], [V; 3], [V; 3], Mat);
+
 /// The same with pictures of at most so many pixels a side.
 pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     let most = most.clamp(256, 8192);
@@ -1890,7 +1893,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     let fine = if metres > 2.5 { 4096 } else { 2048 }.min(limit as usize);
     let ways = wear::Ways::new(spec, long, metres / fine as f64, &smokes(spec, &pieces))?;
     let mut color = bake::Picture::new(if painted || !ways.none { fine } else { 1 });
-    let mut skin: Vec<([[f64; 2]; 3], [V; 3], [V; 3], Mat)> = Vec::new();
+    let mut skin: Vec<Skinned> = Vec::new();
     let mut sheets: Vec<wear::Sheet> = Vec::new();
     let mut lies: Vec<[[f64; 2]; 3]> = Vec::new();
     let paint = |m: Mat| -> [f32; 3] {

@@ -345,7 +345,8 @@ pub(crate) fn lining(g: Geo, limits: &[(V, f64)], deep: f64, m: Mat) -> Geo {
     }
     // Edges that only one quad has.
     let key = |p: V| [p.x, p.y, p.z].map(|c| (c * 5_000.0).round() as i64);
-    let mut edges: HashMap<([i64; 3], [i64; 3]), (u32, u32, u32)> = HashMap::new();
+    type Ends = ([i64; 3], [i64; 3]);
+    let mut edges: HashMap<Ends, (u32, u32, u32)> = HashMap::new();
     for q in &out.q {
         for i in 0..4 {
             let (a, b) = (q[i], q[(i + 1) % 4]);
