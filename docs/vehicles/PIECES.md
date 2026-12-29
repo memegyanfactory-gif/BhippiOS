@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 120 pieces now.
+stands in `FLEET.md`. 127 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -43,7 +43,7 @@ stands in `FLEET.md`. 120 pieces now.
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
 
-## Bikes and scooters (`bikes`): 37
+## Bikes and scooters (`bikes`): 40
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -53,12 +53,15 @@ stands in `FLEET.md`. 120 pieces now.
 | scooter-maxi | Corso 400 | Maxi scooter | 193,027 | 2.2 m |
 | scooter-three | Corso Tre | Three-wheel scooter | 221,623 | 2.2 m |
 | scooter-electric | Luma S | Electric scooter | 134,724 | 1.9 m |
+| rickshaw-auto | Mynah 3 | Auto rickshaw | 313,235 | 2.9 m |
 | scooter-kick | Flit 1 | Electric scooter | 73,224 | 1.1 m |
+| monowheel | Gyre One | One-wheeler | 122,388 | 1.6 m |
 | bike-super | Vireo RR | Superbike | 198,503 | 2.0 m |
 | bike-race | Vireo RR Cup | Race bike | 147,306 | 2.0 m |
 | bike-naked | Vireo Street | Naked bike | 185,786 | 2.0 m |
 | bike-electric | Vireo Volt | Electric motorcycle | 137,637 | 2.1 m |
 | bike-adventure | Alder Overland | Adventure motorcycle | 184,177 | 2.4 m |
+| bike-light | Lumen Arc | Light bike of the future | 118,873 | 2.8 m |
 | bike-cruiser | Sundown 1700 | Cruiser | 197,525 | 2.4 m |
 | bike-chopper | Sundown Reach | Chopper | 157,078 | 2.5 m |
 | bike-bobber | Sundown Stub | Bobber | 176,782 | 2.3 m |
@@ -112,7 +115,7 @@ stands in `FLEET.md`. 120 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 22
+## Boats and jet skis (`boats`): 26
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -138,6 +141,10 @@ stands in `FLEET.md`. 120 pieces now.
 | boat-pilot | Guide 4 | Pilot boat | 136,730 | 17.0 m |
 | boat-taxi | Serafina | Venetian water taxi | 243,238 | 9.9 m |
 | boat-landing | Mule 27 | Landing craft | 110,626 | 15.1 m |
+| boat-runabout | Bellamar 84 | Mahogany runabout | 171,783 | 8.9 m |
+| boat-gondola | Colomba | Gondola | 62,714 | 11.3 m |
+| jetski-stand | Sprat 800 R | Stand-up jet ski | 31,871 | 2.5 m |
+| jetski-wake | Mako Wake 230 | Tow jet ski | 60,373 | 3.7 m |
 
 ## Ships and warships (`ships`): 32
 
