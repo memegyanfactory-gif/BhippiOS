@@ -74,6 +74,7 @@ fn bowl_of(light: Mat) -> Mat {
     match light {
         Mat::LampSpot => Mat::LampSpotBowl,
         Mat::LampBeam | Mat::LampBulb => Mat::Beam,
+        Mat::LampHigh => Mat::LampHighBowl,
         Mat::LampFog => Mat::LampFogBowl,
         // A small lamp of one colour lights its whole bowl.
         Mat::LampTurn | Mat::LampTail | Mat::LampBrake | Mat::LampReverse => light,
