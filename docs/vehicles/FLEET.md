@@ -112,7 +112,7 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | destroyer | Destroyer with helipad and hangar | ships || [x] Halberd: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |
 | frigate | Frigate with helipad | ships || [x] Kestrel: looked at from all sides, on deck and on its bridge; packed, numbers in `PIECES.md` |
 | helicopter-attack | Attack helicopter | helicopters | [x] Tarrok A4: 251,800 quads, 0 mm uneven, looked at from all sides, open and inside |
-| helicopter-rescue | Rescue helicopter with cabin and winch | helicopters | |
+| helicopter-rescue | Rescue helicopter with cabin and winch | helicopters | [x] Merrow R5: 285,800 quads, 20 mm of 112 m uneven, looked at from all sides, all doors open, gear up, at night and inside |
 
 ## Wave 3: the families, up to 300 to 400 pieces
 

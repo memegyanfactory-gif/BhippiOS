@@ -767,6 +767,9 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
         .collect();
     let steps = 22;
     let mut rings: Vec<Vec<V>> = Vec::new();
+    // Which way the opening looks: one in a side not to the front.
+    let out = (0..n).fold(V::default(), |a, k| a + (ring[k] - mid).cross(ring[(k + 1) % n] - mid)).unit();
+    let out = if out.dot(mid - to) < 0.0 { -out } else { out };
     // Round the lip first.
     let e = d.lip;
     for a in [0.0f64, 0.5, 1.0] {
@@ -774,9 +777,9 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
         rings.push(
             ring.iter()
                 .map(|q| {
-                    let into = (mid - *q).unit();
-                    let into = v(into.x, into.y, 0.0).unit();
-                    *q + into * (e * (1.0 - a.cos())) + Z * (e * 0.7 * a.sin())
+                    let into = mid - *q;
+                    let into = (into - out * into.dot(out)).unit();
+                    *q + into * (e * (1.0 - a.cos())) + out * (e * 0.7 * a.sin())
                 })
                 .collect(),
         );
@@ -784,17 +787,18 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
     let front = rings.len();
     for j in 0..=steps {
         let t = j as f64 / steps as f64;
-        let s = smooth(0.0, 1.0, t);
+        // In through the opening, and on straight to the rear.
+        let (h0, h1) = (2.0 * t.powi(3) - 3.0 * t * t + 1.0, t.powi(3) - 2.0 * t * t + t);
+        let h3 = t.powi(3) - t * t;
         rings.push(
             ring.iter()
                 .zip(&goal)
                 .map(|(q, g)| {
-                    let into = (mid - *q).unit();
-                    let into = v(into.x, into.y, 0.0).unit();
-                    let a = *q + into * (e * mix(1.6, 2.2, smooth(0.0, 0.2, t)));
-                    let mut p = a.lerp(*g, s);
-                    p.z = mix(a.z - e * 0.4, g.z, t);
-                    p
+                    let into = mid - *q;
+                    let into = (into - out * into.dot(out)).unit();
+                    let a = *q + into * (e * mix(1.6, 2.2, smooth(0.0, 0.2, t))) - out * (e * 0.4);
+                    let far = (a - *g).len();
+                    a * h0 - out * (far * h1) + *g * (1.0 - h0) - Z * (far * h3)
                 })
                 .collect(),
         );
