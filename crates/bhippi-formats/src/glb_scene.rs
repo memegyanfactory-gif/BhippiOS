@@ -58,6 +58,35 @@ pub struct SceneMaterial {
     pub flake_size: f32,
     /// The UVs times this give the place in the vehicle's one wear map.
     pub wear_uv: f32,
+    /// Which lamp it is, when it gives light. `emissive` stays what programs
+    /// show that know nothing of lamps.
+    pub lamp: Option<SceneLamp>,
+}
+
+/// What a lamp of a vehicle can do: "Lamps" in `docs/vehicles/CONTRACT.md`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SceneLamp {
+    /// `left` (+X), `right` or `both`.
+    pub side: &'static str,
+    /// Its functions, one of [`LAMP_FUNCTIONS`] each, with the light it gives
+    /// then: linear RGB, already times its strength.
+    pub gives: Vec<(&'static str, [f32; 3])>,
+}
+
+/// A place where light leaves a vehicle's lamps, for real lights in a scene.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SceneLight {
+    /// `beam` (throws its light along `dir`), `spot` (one point) or `strip`
+    /// (a line of points).
+    pub kind: &'static str,
+    /// The function it belongs to, one of [`LAMP_FUNCTIONS`]; its side is
+    /// the sign of x.
+    pub group: &'static str,
+    /// In metres, in the coordinates of the node `body`.
+    pub p: Vec<[f32; 3]>,
+    /// Half its width, in metres.
+    pub r: f32,
+    pub dir: [f32; 3],
 }
 
 impl Default for SceneMaterial {
@@ -86,6 +115,7 @@ impl Default for SceneMaterial {
             flakes: 0.0,
             flake_size: 0.000_35,
             wear_uv: 1.0,
+            lamp: None,
         }
     }
 }
@@ -122,13 +152,29 @@ pub struct Scene {
     pub textures: Vec<SceneTexture>,
     pub materials: Vec<SceneMaterial>,
     pub nodes: Vec<SceneNode>,
+    /// Kept with the node `body`.
+    pub lights: Vec<SceneLight>,
 }
 
 const SURFACES: [&str; 6] = ["none", "paint", "metal", "plastic", "glass", "rubber"];
+/// What a lamp can do.
+pub const LAMP_FUNCTIONS: [&str; 8] =
+    ["day", "beam", "high", "fog", "tail", "brake", "reverse", "turn"];
+const LAMP_SIDES: [&str; 3] = ["left", "right", "both"];
+const LIGHT_KINDS: [&str; 3] = ["beam", "spot", "strip"];
 
-/// A short decimal: `0.4`, not `0.4000000059604645`.
+/// An error when `name` is not in `list`.
+fn known(of: &str, what: &str, name: &str, list: &[&str]) -> Result<(), String> {
+    if list.contains(&name) {
+        return Ok(());
+    }
+    Err(format!("{of}: `{name}` is no {what}; there are {}", list.join(", ")))
+}
+
+/// The shortest decimal that reads back as the same number: `0.4`, not
+/// `0.4000000059604645`.
 fn short(v: f32) -> Value {
-    json!((f64::from(v) * 1e7).round() / 1e7)
+    json!(v.to_string().parse::<f64>().unwrap_or_default())
 }
 
 fn shorts<const N: usize>(v: [f32; N]) -> Value {
@@ -199,6 +245,14 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
     if meshes.is_empty() {
         return Err("the scene has no meshes".into());
     }
+    if !scene.lights.is_empty() {
+        let all: Result<Vec<Value>, String> = scene.lights.iter().map(light).collect();
+        let body = nodes.iter_mut().find(|n| n["name"] == "body");
+        let Some(body) = body else {
+            return Err("the lights belong to a node named `body`, and there is none".into());
+        };
+        body["extras"] = json!({ "bhippi": { "lights": all? } });
+    }
     for (node, own) in nodes.iter_mut().zip(children) {
         if !own.is_empty() {
             node["children"] = json!(own);
@@ -245,14 +299,7 @@ fn material(
     place: &[usize],
     used: &mut Map<String, Value>,
 ) -> Result<Value, String> {
-    if !SURFACES.contains(&m.surface) {
-        return Err(format!(
-            "material `{}`: `{}` is no surface; there are {}",
-            m.name,
-            m.surface,
-            SURFACES.join(", ")
-        ));
-    }
+    known(&format!("material `{}`", m.name), "surface", m.surface, &SURFACES)?;
     let numbers = [
         m.metallic,
         m.roughness,
@@ -340,15 +387,55 @@ fn material(
     if m.double_sided {
         out["doubleSided"] = json!(true);
     }
-    if m.surface != "none" || m.flakes > 0.0 || (m.wear_uv - 1.0).abs() > 1e-9 {
+    let plain = m.surface == "none" && m.flakes <= 0.0 && (m.wear_uv - 1.0).abs() <= 1e-9;
+    if !plain || m.lamp.is_some() {
         let mut own = json!({ "surface": m.surface, "wear_uv": short(m.wear_uv) });
         if m.flakes > 0.0 {
             own["flakes"] = short(m.flakes);
-            own["flake_size_mm"] = short(m.flake_size * 1000.0);
+            own["flake_size_mm"] = short((m.flake_size * 1e7).round() / 1e4);
+        }
+        if let Some(l) = &m.lamp {
+            own["lamp"] = lamp(&format!("material `{}`", m.name), l)?;
         }
         out["extras"] = json!({ "bhippi": own });
     }
     Ok(out)
+}
+
+fn lamp(of: &str, l: &SceneLamp) -> Result<Value, String> {
+    known(of, "side of a lamp", l.side, &LAMP_SIDES)?;
+    if l.gives.is_empty() {
+        return Err(format!("{of}: its lamp has no function"));
+    }
+    let mut out = Map::new();
+    out.insert("side".into(), json!(l.side));
+    for (function, light) in &l.gives {
+        known(of, "function of a lamp", function, &LAMP_FUNCTIONS)?;
+        if light.iter().any(|v| !v.is_finite() || *v < 0.0) {
+            return Err(format!("{of}: the light of `{function}` is three numbers from 0 up"));
+        }
+        if out.insert((*function).into(), shorts(*light)).is_some() {
+            return Err(format!("{of}: its lamp has `{function}` twice"));
+        }
+    }
+    Ok(out.into())
+}
+
+fn light(l: &SceneLight) -> Result<Value, String> {
+    let of = format!("a light of `{}`", l.group);
+    known(&of, "kind of light", l.kind, &LIGHT_KINDS)?;
+    known("a light", "function of a lamp", l.group, &LAMP_FUNCTIONS)?;
+    let numbers = l.p.as_flattened().iter().chain(&l.dir).chain([&l.r]);
+    if l.p.is_empty() || numbers.into_iter().any(|v| !v.is_finite()) || l.r < 0.0 {
+        return Err(format!("{of} has no place, or a value that is not a number"));
+    }
+    if l.dir == [0.0; 3] {
+        return Err(format!("{of} has no direction"));
+    }
+    let p: Value = l.p.iter().map(|p| shorts(*p)).collect();
+    Ok(json!({
+        "kind": l.kind, "group": l.group, "p": p, "r": short(l.r), "dir": shorts(l.dir),
+    }))
 }
 
 fn primitive(
@@ -478,6 +565,10 @@ mod tests {
             transmission: 0.8,
             blend: true,
             double_sided: true,
+            lamp: Some(SceneLamp {
+                side: "left",
+                gives: vec![("day", [6.0, 5.8, 5.5]), ("turn", [9.0, 2.9, 0.18])],
+            }),
             ..SceneMaterial::default()
         };
         let node = |name: &str, parent, translation, meshes| SceneNode {
@@ -498,7 +589,56 @@ mod tests {
                 node("body", None, [0.; 3], vec![quads(0), quads(1)]),
                 node("wheel_fl", Some(0), [0.8, 0.35, 1.4], vec![quads(0)]),
             ],
+            lights: vec![
+                SceneLight {
+                    kind: "beam",
+                    group: "beam",
+                    p: vec![[0.71, 0.66, 2.05]],
+                    r: 0.027,
+                    dir: [0.05, 0.0, 1.0],
+                },
+                SceneLight {
+                    kind: "strip",
+                    group: "turn",
+                    p: vec![[0.62, 0.7, 2.1], [0.8, 0.72, 1.98]],
+                    r: 0.003,
+                    dir: [0.05, 0.0, 1.0],
+                },
+            ],
         }
+    }
+
+    /// The JSON part of a file.
+    fn json_of(bytes: &[u8]) -> Value {
+        let n = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        serde_json::from_slice(&bytes[20..20 + n]).unwrap()
+    }
+
+    /// As the example in `docs/vehicles/CONTRACT.md` has them.
+    #[test]
+    fn lamps_are_written_as_the_contract_says() {
+        let file = json_of(&write_scene(&vehicle()).unwrap());
+        assert_eq!(
+            file["materials"][1]["extras"]["bhippi"],
+            json!({ "surface": "none", "wear_uv": 1.0, "lamp": {
+                "side": "left", "day": [6.0, 5.8, 5.5], "turn": [9.0, 2.9, 0.18] } })
+        );
+        assert!(file["materials"][0]["extras"]["bhippi"].get("lamp").is_none());
+        assert_eq!(
+            file["nodes"][0]["extras"],
+            json!({ "bhippi": { "lights": [
+                { "kind": "beam", "group": "beam", "p": [[0.71, 0.66, 2.05]], "r": 0.027,
+                  "dir": [0.05, 0.0, 1.0] },
+                { "kind": "strip", "group": "turn", "p": [[0.62, 0.7, 2.1], [0.8, 0.72, 1.98]],
+                  "r": 0.003, "dir": [0.05, 0.0, 1.0] } ] } })
+        );
+        // Without any the file is as it always was.
+        let mut plain = vehicle();
+        plain.lights.clear();
+        plain.materials[1].lamp = None;
+        let file = json_of(&write_scene(&plain).unwrap());
+        assert!(file["nodes"][0].get("extras").is_none());
+        assert!(file["materials"][1].get("extras").is_none());
     }
 
     fn read_back(name: &str, bytes: Vec<u8>) -> crate::Model {
@@ -563,5 +703,19 @@ mod tests {
         assert!(refused(&|s| s.nodes[1].meshes[0].indices[3] = 60).contains("`panel`"));
         assert!(refused(&|s| s.nodes[1].meshes[0].uvs[0][0] = f32::NAN).contains("number"));
         assert!(refused(&|s| s.nodes.clear()).contains("no meshes"));
+
+        let lamp = |change: &dyn Fn(&mut SceneLamp)| {
+            refused(&|s| change(s.materials[1].lamp.as_mut().unwrap()))
+        };
+        assert!(lamp(&|l| l.side = "front").contains("`front`"));
+        assert!(lamp(&|l| l.gives[1].0 = "blinker").contains("there are day, beam"));
+        assert!(lamp(&|l| l.gives[1].0 = "day").contains("`day` twice"));
+        assert!(lamp(&|l| l.gives[0].1[2] = -1.0).contains("`day`"));
+        assert!(lamp(&|l| l.gives.clear()).contains("no function"));
+        assert!(refused(&|s| s.lights[0].kind = "bulb").contains("`bulb`"));
+        assert!(refused(&|s| s.lights[0].group = "front").contains("`front`"));
+        assert!(refused(&|s| s.lights[1].p.clear()).contains("no place"));
+        assert!(refused(&|s| s.lights[1].dir = [0.0; 3]).contains("no direction"));
+        assert!(refused(&|s| s.nodes[0].name = "hull".into()).contains("`body`"));
     }
 }
