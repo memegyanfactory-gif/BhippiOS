@@ -346,6 +346,38 @@ impl Geo {
             })
             .collect()
     }
+    /// Which quads are there already: the same corners, facing and material as
+    /// an earlier one, like a pin two links share or a strip two panels draw.
+    pub fn twice(&self) -> Vec<bool> {
+        const NEAR: f64 = 2e-5;
+        let cell = |x: f64| (x / (8.0 * NEAR)).floor() as i64;
+        let corners = |k: usize| self.q[k].map(|i| self.p[i as usize]);
+        let alike = |a: usize, b: usize| {
+            let (p, q) = (corners(a), corners(b));
+            let meets = |p: &V, all: &[V; 4]| all.iter().any(|q| (*p - *q).len() < NEAR);
+            self.m[a] == self.m[b]
+                && p.iter().all(|x| meets(x, &q))
+                && q.iter().all(|x| meets(x, &p))
+                && self.face_normal(self.q[a]).dot(self.face_normal(self.q[b])) > 0.0
+        };
+        let mut known: HashMap<[i64; 3], Vec<u32>> = HashMap::with_capacity(self.q.len());
+        (0..self.q.len())
+            .map(|k| {
+                let mid = corners(k).iter().fold(V::default(), |a, p| a + *p) * 0.25;
+                // The earlier one's middle may lie just over the edge of a cell.
+                let there = (0..8).any(|c| {
+                    let way = |bit: i32| if c & bit == 0 { -NEAR } else { NEAR };
+                    let key = [mid.x + way(1), mid.y + way(2), mid.z + way(4)].map(cell);
+                    known.get(&key).is_some_and(|l| l.iter().any(|o| alike(*o as usize, k)))
+                });
+                if !there {
+                    let key = [mid.x, mid.y, mid.z].map(cell);
+                    known.entry(key).or_default().push(k as u32);
+                }
+                there
+            })
+            .collect()
+    }
     /// Only the wanted quads, with the points and the islands they need.
     fn only(self, wanted: impl Fn(usize) -> bool) -> Geo {
         let mut g = Geo::default();
@@ -830,5 +862,67 @@ impl Cage {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use super::*;
+
+    /// A bowl round the way it looks, 0.1 m across, its rim steeper than its middle.
+    fn bowl(at: V) -> Geo {
+        grid(12, 4, Mat::Crystal, |i, j| {
+            let (a, r) = ((i % 12) as f64 / 12.0 * TAU, 0.05 * (1.0 - j as f64 / 4.4));
+            at + v(r * a.cos(), r * a.sin(), 60.0 * r * r)
+        })
+    }
+
+    #[test]
+    fn a_strip_is_turned_as_a_whole() {
+        // Edges two quads share run one way in one and the other way in the other.
+        let one_way = |g: &Geo| {
+            let mut runs = std::collections::HashSet::new();
+            g.q.iter().all(|q| (0..4).all(|k| runs.insert((q[k], q[(k + 1) % 4]))))
+        };
+        let from = v(0.9, 0.0, 0.43);
+        let whole = bowl(V::default()).looking(from);
+        assert!(one_way(&whole) && one_way(&bowl(V::default()).looking(from * -1.0)));
+        // Quad by quad its steep walls come out against their neighbours.
+        assert!(!one_way(&bowl(V::default()).facing(from)));
+        let sum: f64 = whole.q.iter().map(|q| whole.face_normal(*q).dot(from)).sum();
+        assert!(sum > 0.0);
+    }
+
+    #[test]
+    fn what_lies_on_the_middle_is_there_once() {
+        let g = bowl(v(0.0, 0.5, 1.0));
+        let n = g.q.len();
+        assert_eq!(g.clone().both().q.len(), n);
+        assert_eq!(bowl(v(0.3, 0.5, 1.0)).both().q.len(), 2 * n);
+        // Together: only the one beside the middle gets its twin.
+        let mut two = g;
+        two.add(bowl(v(0.3, 0.5, 1.0)));
+        assert_eq!(two.both().q.len(), 3 * n);
+    }
+
+    #[test]
+    fn a_face_that_is_there_already_is_found() {
+        let one = bowl(v(0.3, 0.5, 1.0));
+        let n = one.q.len();
+        let with = |o: Geo| {
+            let mut g = one.clone();
+            g.add(o);
+            let twice = g.twice();
+            assert!(twice[..n].iter().all(|t| !t));
+            twice[n..].iter().filter(|t| **t).count()
+        };
+        assert_eq!(with(one.clone()), n);
+        assert_eq!(with(one.clone().at(v(4e-6, -4e-6, 4e-6))), n);
+        // Another place, another side, another material: not the same face.
+        assert_eq!(with(one.clone().at(v(1e-3, 0.0, 0.0))), 0);
+        assert_eq!(with(one.clone().flipped()), 0);
+        assert_eq!(with(one.clone().painted(Mat::Chrome)), 0);
     }
 }

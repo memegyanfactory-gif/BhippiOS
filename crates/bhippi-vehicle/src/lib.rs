@@ -1747,10 +1747,11 @@ fn smokes(spec: &Spec, pieces: &[Piece]) -> Vec<(V, V, f64)> {
 
 /// Unwraps, bakes, and puts the file's lists together.
 fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, String> {
-    // Nothing without a size.
+    // Nothing without a size, and nothing twice.
     for p in &mut pieces {
         let g = &mut p.geo;
-        let keep: Vec<bool> = g.q.iter().map(|q| g.face_normal(*q).len() > 1e-10).collect();
+        let sized = |q: &[u32; 4]| g.face_normal(*q).len() > 1e-10;
+        let keep: Vec<bool> = g.q.iter().zip(g.twice()).map(|(q, t)| !t && sized(q)).collect();
         let mut k = keep.iter();
         g.q.retain(|_| *k.next().unwrap_or(&true));
         let mut k = keep.iter();
