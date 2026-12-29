@@ -323,13 +323,12 @@ pub(super) fn ladder(ring: &[V], m: Mat) -> Geo {
     let n = ring.len();
     let mut g = Geo::default();
     let (o, u) = (ring[0], (ring[n / 2] - ring[0]).unit());
-    let ids: Vec<u32> = (ring.iter())
-        .map(|p| {
-            let d = *p - o;
-            let along = d.dot(u);
-            g.vert(*p, [along, (d - u * along).len()], 0)
-        })
-        .collect();
+    // Across: one way above, the other way below, or the picture folds over.
+    let off = |p: &V| (*p - o) - u * (*p - o).dot(u);
+    let side = ring.iter().map(off).fold(V::default(), |a, d| if d.len() > a.len() { d } else { a });
+    let side = side.unit();
+    let ids: Vec<u32> =
+        ring.iter().map(|p| g.vert(*p, [(*p - o).dot(u), (*p - o).dot(side)], 0)).collect();
     for i in 0..n / 2 {
         let (j, k) = (n - 1 - i, n.saturating_sub(2 + i));
         if i + 1 >= j {

@@ -115,7 +115,8 @@ pub struct Hull {
     pub gap: f64,
     pub roll: P2,
     /// Gaps at the rings, and at the lines: `g`, or `j` for one piece; a
-    /// third letter for its outer edges (`f`: they lie on another skin).
+    /// third letter for its outer edges (`f`: they lie on another skin), a
+    /// fourth for the first and the last ring where nothing follows.
     pub e: String,
     /// The front and the rear end are closed.
     pub cap: [bool; 2],

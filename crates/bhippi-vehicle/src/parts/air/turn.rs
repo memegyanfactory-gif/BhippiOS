@@ -84,10 +84,10 @@ pub(super) fn blade(cuts: &[Cut], steps: usize, fine: usize, dress: Dress<'_>) -
             g.m[j * n + i] = dress((at[j] + at[j + 1]) / 2.0, x);
         }
     }
-    let end = dress(1.0, 0.5);
-    g.add(ladder(&rings[rings.len() - 1], end).facing(Y));
+    let mut g = crate::parts::trim::outward(g);
+    g.add(ladder(&rings[rings.len() - 1], dress(1.0, 0.5)).facing(Y));
     g.add(ladder(&rings[0], dress(0.0, 0.5)).facing(-Y));
-    crate::parts::trim::outward(g).shaded(44.0)
+    g.shaded(44.0)
 }
 
 /// Blades put round the axis; `way` below zero: they turn the other way.
@@ -281,18 +281,19 @@ pub(crate) fn mast(r: &Rotor) -> Result<Geo, String> {
         (low + 0.16 * s, 0.17 * s, m),
         (low + 0.18 * s, 0.17 * s, Mat::Dark),
         (low + 0.19 * s, 0.10 * s, Mat::Dark),
+        (low + 0.192 * s, 0.06 * s, Mat::Dark),
     ];
     g.add(upright(spun(foot, 32, 35.0)));
     g.add(bolts(v(0.0, low + 0.045 * s, 0.0), Y, 0.245 * s, 14, 0.012 * s, Mat::Steel));
     if r.swash {
         let y = -r.mast * 0.52;
         let ring = &[
-            (y - 0.05 * s, 0.12 * s, m),
+            (y - 0.05 * s, 0.06 * s, m),
             (y - 0.05 * s, 0.235 * s, m),
             (y - 0.035 * s, 0.25 * s, m),
             (y - 0.012 * s, 0.25 * s, Mat::Dark),
             (y - 0.004 * s, 0.24 * s, Mat::Dark),
-            (y - 0.004 * s, 0.12 * s, m),
+            (y - 0.004 * s, 0.06 * s, m),
         ];
         g.add(upright(spun(ring, 36, 35.0)));
         for k in 0..3 {
@@ -509,13 +510,14 @@ pub(crate) fn rotor(r: &Rotor) -> Result<Geo, String> {
             let y = -r.mast * 0.52;
             g.add(spun(
                 &[
-                    (y, 0.085 * s, hub),
+                    (y, 0.06 * s, hub),
                     (y, 0.20 * s, hub),
                     (y + 0.008 * s, 0.215 * s, hub),
                     (y + 0.034 * s, 0.215 * s, hub),
                     (y + 0.045 * s, 0.19 * s, hub),
                     (y + 0.045 * s, 0.12 * s, hub),
                     (y + 0.09 * s, 0.085 * s, hub),
+                    (y + 0.095 * s, 0.06 * s, hub),
                 ],
                 36,
                 35.0,

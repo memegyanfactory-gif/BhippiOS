@@ -81,39 +81,39 @@ The page filters by them and the library's shelves use the same ones (`category`
 
 Named in the order they were asked for. Each is a base that later pieces are built from.
 
-| Id | What | Category |
-|---|---|---|
-| tank-main | Modern main battle tank | army |
-| tank-medium | Tank of the 1940s | army |
-| airliner | Twin-engine airliner, cabin and cockpit | planes |
-| prop-trainer | Single propeller plane | planes |
-| jet-stealth | Twin-engine stealth fighter | jets |
-| jet-delta | Single-engine delta fighter with canards | jets |
-| rocket-orbital | Launch rocket with stages, engines, capsule | space |
-| rocket-booster | Booster that lands again, legs and grid fins | space |
-| starfighter | Spaceship, one pilot | space |
-| starfreighter | Spaceship with bridge, hold and ramp | space |
-| ufo-saucer | UFO with dome, inside | space |
-| flying-car | Flying car on ducted fans | flying |
-| garbage-truck | Garbage truck, rear loader with moving hopper | trucks |
-| minivan | Minivan, three rows | trucks |
-| pickup-crew | Heavy double-cab pickup | trucks |
-| scooter-city | Motor scooter | bikes |
-| scooter-kick | Electric kick scooter | bikes |
-| bike-super | Superbike | bikes |
-| bike-cruiser | Cruiser | bikes |
-| bike-dirt | Dirt bike | bikes |
-| bicycle-road | Road bicycle | bikes |
-| jetski | Jet ski: motorboat and bike in one | boats |
-| speedboat | Open speedboat | boats |
-| yacht | Motor yacht with cabins | boats |
-| cruise-ship | Cruise ship | ships |
-| battleship-heavy | The heaviest battleship: triple turrets, helipad aft | ships |
-| carrier | Aircraft carrier: deck, island, lifts, helipads | ships |
-| destroyer | Destroyer with helipad and hangar | ships |
-| frigate | Frigate with helipad | ships |
-| helicopter-attack | Attack helicopter | helicopters |
-| helicopter-rescue | Rescue helicopter with cabin and winch | helicopters |
+| Id | What | Category | State |
+|---|---|---|---|
+| tank-main | Modern main battle tank | army | |
+| tank-medium | Tank of the 1940s | army | |
+| airliner | Twin-engine airliner, cabin and cockpit | planes | |
+| prop-trainer | Single propeller plane | planes | |
+| jet-stealth | Twin-engine stealth fighter | jets | |
+| jet-delta | Single-engine delta fighter with canards | jets | |
+| rocket-orbital | Launch rocket with stages, engines, capsule | space | |
+| rocket-booster | Booster that lands again, legs and grid fins | space | |
+| starfighter | Spaceship, one pilot | space | |
+| starfreighter | Spaceship with bridge, hold and ramp | space | |
+| ufo-saucer | UFO with dome, inside | space | |
+| flying-car | Flying car on ducted fans | flying | |
+| garbage-truck | Garbage truck, rear loader with moving hopper | trucks | |
+| minivan | Minivan, three rows | trucks | |
+| pickup-crew | Heavy double-cab pickup | trucks | |
+| scooter-city | Motor scooter | bikes | |
+| scooter-kick | Electric kick scooter | bikes | |
+| bike-super | Superbike | bikes | |
+| bike-cruiser | Cruiser | bikes | |
+| bike-dirt | Dirt bike | bikes | |
+| bicycle-road | Road bicycle | bikes | |
+| jetski | Jet ski: motorboat and bike in one | boats | |
+| speedboat | Open speedboat | boats | |
+| yacht | Motor yacht with cabins | boats | |
+| cruise-ship | Cruise ship | ships | |
+| battleship-heavy | The heaviest battleship: triple turrets, helipad aft | ships | |
+| carrier | Aircraft carrier: deck, island, lifts, helipads | ships | |
+| destroyer | Destroyer with helipad and hangar | ships | |
+| frigate | Frigate with helipad | ships | |
+| helicopter-attack | Attack helicopter | helicopters | [x] Tarrok A4: 251,800 quads, 0 mm uneven, looked at from all sides, open and inside |
+| helicopter-rescue | Rescue helicopter with cabin and winch | helicopters | |
 
 ## Wave 3: the families, up to 300 to 400 pieces
 

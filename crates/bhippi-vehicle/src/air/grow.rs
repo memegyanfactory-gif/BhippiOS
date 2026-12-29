@@ -444,8 +444,11 @@ impl Grow {
         }
         let ways: Vec<char> = h.e.chars().collect();
         let (r, l) = (ways.first().copied().unwrap_or('g'), ways.get(1).copied().unwrap_or('j'));
-        // Its outer lines, where it does not reach the middle.
+        // Its outer lines, where it does not reach the middle, and the ends
+        // where nothing follows.
         let far = ways.get(2).copied().unwrap_or(l);
+        let end = ways.get(3).copied().unwrap_or(r);
+        let last_ring = h.rings.len() - 2;
         let rows = across.len() - 1;
         for i in 0..h.rings.len() - 1 {
             for j in 0..across.len() - 1 {
@@ -465,7 +468,9 @@ impl Grow {
                     ],
                     e: own.e.clone().unwrap_or_else(|| {
                         let (a, b) = (if j == 0 { far } else { l }, if j + 1 == rows { far } else { l });
-                        [a, r, b, r].iter().collect()
+                        let front = if i == 0 && !h.cap[0] { end } else { r };
+                        let rear = if i == last_ring && !h.cap[1] { end } else { r };
+                        [a, rear, b, front].iter().collect()
                     }),
                     holes: own.holes.clone(),
                     guides: own.guides.clone(),
@@ -877,7 +882,7 @@ impl Grow {
             q: c.q,
             gap: 0.004,
             roll: [0.0012, 0.003],
-            e: "gg".into(),
+            e: "gggf".into(),
             set,
             ..Hull::default()
         })?;
