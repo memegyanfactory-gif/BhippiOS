@@ -71,10 +71,10 @@ The page filters by them and the library's shelves use the same ones (`category`
 | sedan-sport | | cars | [~] |
 | hatch-rally | Pepper | sports | [~] |
 | suv-lux | Altara | offroad | [~] |
-| suv-box | | offroad | [~] |
-| offroad-4x4 | | offroad | [~] |
-| pickup | | trucks | [~] |
-| semi | | trucks | [~] |
+| suv-box | Bastion | offroad | [~] |
+| offroad-4x4 | Burro 4x4 | offroad | [x] all four wheels, winch, open cabin, wear of a trail car: looked at from all sides and inside |
+| pickup | Boulder HD | trucks | [~] |
+| semi | Longhaul 18 | trucks | [x] 380,451 quads, 0 folds, 9 mm uneven, looked at from all sides, cab and sleeper inside, every lamp |
 | truck-6x6 | Goliath 6x6 | trucks | [ ] |
 
 ## Wave 2: one of everything the owner named
