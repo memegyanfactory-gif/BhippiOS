@@ -1120,6 +1120,58 @@ fn spot(spec: &Spec, name: &str) -> Result<(V, f64), String> {
 /// what lies behind the shut lines.
 const LINED: f64 = 0.028;
 
+/// The inner side of a panel, `deep` under its skin and sealed round its
+/// doors and windows.
+#[allow(clippy::too_many_arguments)]
+fn lined(
+    shop: &Shop,
+    spec: &Spec,
+    p: &Panel,
+    sides: &Sides,
+    deep: f64,
+    q: f64,
+    limits: &[(V, f64)],
+    m: Mat,
+) -> Result<Geo, String> {
+    // Doors and windows; not what is smaller than a hand.
+    let wide = |h: &&spec::HoleSpec| shop.line(&h.c).is_ok_and(|l| l.line.length() > 0.9);
+    let round = |h: &spec::HoleSpec| spec::HoleSpec {
+        c: h.c.clone(),
+        roll: [0.002, 0.003],
+        ..spec::HoleSpec::default()
+    };
+    let copy = Panel {
+        holes: p.holes.iter().filter(wide).map(round).collect(),
+        e: "jjjj".into(),
+        guides: Vec::new(),
+        q: Some(q),
+        rim: None,
+        lift: -deep,
+        back: None,
+        gap: None,
+        roll: None,
+        ..p.clone()
+    };
+    let skin = panel(shop, spec, &copy, sides.clone(), &mut Vec::new())?.both();
+    Ok(parts::doors::lining(skin, limits, deep - 0.001, m))
+}
+
+/// A room lined along the bodywork.
+fn room(shop: &Shop, spec: &Spec, sides: &[Sides], l: &spec::Lined) -> Result<Geo, String> {
+    let limits = [(Y, l.from), (-Z, -l.ends[0]), (Z, l.ends[1])];
+    let (m, mut g) = (trim::mat(&l.m)?, Geo::default());
+    for name in &l.panels {
+        let (p, s) = (spec.panels.iter().zip(sides))
+            .find(|(p, _)| p.n == *name)
+            .ok_or_else(|| format!("lined: there is no panel {name}"))?;
+        g.add(
+            lined(shop, spec, p, s, l.deep, l.q, &limits, m)
+                .map_err(|e| format!("lined, panel {name}: {e}"))?,
+        );
+    }
+    Ok(g)
+}
+
 /// The cabin, its roof and pillars lined along the bodywork.
 fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
     let skin = shop.master(c.on.as_deref()).ok();
@@ -1142,28 +1194,6 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
         if clear || p.on != c.on || c.on.is_none() && !whole {
             continue;
         }
-        // Doors and windows; not what is smaller than a hand.
-        let wide = |h: &&spec::HoleSpec| shop.line(&h.c).is_ok_and(|l| l.line.length() > 0.9);
-        let round = |h: &spec::HoleSpec| spec::HoleSpec {
-            c: h.c.clone(),
-            roll: [0.002, 0.003],
-            ..spec::HoleSpec::default()
-        };
-        let copy = Panel {
-            holes: p.holes.iter().filter(wide).map(round).collect(),
-            e: "jjjj".into(),
-            guides: Vec::new(),
-            q: Some(0.055),
-            rim: None,
-            lift: -LINED,
-            back: None,
-            gap: None,
-            roll: None,
-            ..p.clone()
-        };
-        // What cannot be lined this way stays bare; it is in the dark.
-        let Ok(skin) = panel(shop, spec, &copy, s.clone(), &mut Vec::new()) else { continue };
-        let skin = skin.both();
         let mut limits = vec![(Y, belt + 0.030), (Z, z1 - 0.04)];
         if whole && p.s.iter().any(|s| s == "@c") {
             // A lid or the roof itself, no pillar.
@@ -1173,10 +1203,8 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
             // Pillars go down to the foot of the windscreen.
             limits.push((-Z, -z0 - 0.45));
         }
-        let l = parts::doors::lining(skin, &limits, LINED - 0.001, m);
-        if !l.q.is_empty() {
-            g.add(l);
-        }
+        // What cannot be lined this way stays bare; it is in the dark.
+        g.add(lined(shop, spec, p, s, LINED, 0.055, &limits, m).unwrap_or_default());
     }
     // The windscreen: the foremost glass that runs across the middle.
     let far = |l: &Line, k: usize| {
@@ -1477,6 +1505,9 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     let mut indoors = rooms;
     for (i, p) in spec.inside.iter().enumerate() {
         indoors.add(part(&shop, spec, p).map_err(|e| format!("inside {i}: {e}"))?);
+    }
+    for l in &spec.lined {
+        indoors.add(room(&shop, spec, &sides, l)?);
     }
     if let Some(c) = &spec.cabin {
         let mut g = inside(&shop, spec, &sides, c).map_err(|e| format!("cabin: {e}"))?;

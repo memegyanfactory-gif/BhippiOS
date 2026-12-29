@@ -58,6 +58,8 @@ pub struct Spec {
     /// What stands inside, beside what `cabin` makes: seats of an airliner,
     /// a bridge, a hold.
     pub inside: Vec<Part>,
+    /// Rooms lined along the bodywork from within: a sleeper, a box, a bus.
+    pub lined: Vec<Lined>,
     /// Parts that move by themselves: turrets, rotors, flaps, hatches.
     pub nodes: Vec<Node>,
     /// Longer, wider or higher between two places.
@@ -139,6 +141,36 @@ pub struct Stretch {
     pub x: Vec<P3>,
     pub y: Vec<P3>,
     pub z: Vec<P3>,
+}
+
+/// Walls or a roof seen from within, along the bodywork and round its doors
+/// and windows.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lined {
+    /// The panels it lies behind.
+    pub panels: Vec<String>,
+    pub m: String,
+    /// How far under their skin.
+    pub deep: f64,
+    /// Nothing below this height; nothing before and behind these places.
+    pub from: f64,
+    pub ends: P2,
+    /// The size of its quads.
+    pub q: f64,
+}
+
+impl Default for Lined {
+    fn default() -> Self {
+        Self {
+            panels: Vec::new(),
+            m: "lining".into(),
+            deep: 0.03,
+            from: -99.0,
+            ends: [99.0, -99.0],
+            q: 0.07,
+        }
+    }
 }
 
 /// A place to look from.

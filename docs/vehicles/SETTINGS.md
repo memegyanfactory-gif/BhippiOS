@@ -155,6 +155,12 @@ where to look from:
 `"views": [{"n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5, 90]}]`: eyes at a seated or standing height; the page offers
 each as a place to stand.
 
+A cabin whose body lies on a master of its own says so: `"cabin": {"on": "cab", …}`; then roof, pillars, doors and window
+openings of all panels on it are lined. Any other room gets its walls from the bodywork too, round its doors and windows:
+
+`"lined": [{"panels": ["sleeper", "sleeper_back"], "m": "leather_quilt", "deep": 0.045, "from": 1.98}, {"panels": ["roof"]}]`:
+`deep` under the skin, nothing below the height `from`, nothing outside of `ends` (front, rear).
+
 ## On the water
 
 Boats and ships are drawn with the waterline at y 0: the keel lies below it. `"water": 0.4` says something else (a car that
