@@ -333,6 +333,12 @@ impl AgentAdapter for ScriptedAdapter {
                                 })
                                 .await;
                         }
+                        // An agent whose model gives no usable summary.
+                        if input.text == "/compact badly" {
+                            let state = bhippi_protocol::CompactState::NoSummary;
+                            let notice = bhippi_protocol::HarnessNotice::Compact { state };
+                            let _ = events.send(AgentEvent::Harness { notice }).await;
+                        }
                         // "bg …" leaves a command running in the background.
                         if input.text.starts_with("bg") {
                             let _ = events
@@ -4362,6 +4368,66 @@ fn an_agent_that_compacts_itself_gets_no_compact_of_ours() {
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(lock(&received).len(), 3);
     assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
+}
+
+/// Found with local models: an agent takes `/compact` only when nothing
+/// stands before it, and its model may be too weak to write the summary.
+#[test]
+fn compact_goes_alone_and_a_failed_one_hands_over_a_summary() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    let commands = vec![bhippi_protocol::AgentCommand::new("compact", "Compact the session")];
+    h.core.inner.keep_commands(&h.target.chat_id, "scripted", commands);
+    let action = |action| h.core.chat_action(h.target.clone(), action);
+    let compact = |more: &str| bhippi_protocol::ChatAction::Compact {
+        instructions: Some(more.to_string()).filter(|m| !m.is_empty()),
+    };
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+    // The agent has not heard of this folder yet: a note for its next message.
+    let dir = std::env::temp_dir().to_string_lossy().into_owned();
+    action(bhippi_protocol::ChatAction::AddDir { path: dir });
+    action(compact(""));
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert_eq!(lock(&received).last().map(String::as_str), Some("/compact"));
+    h.send("Go on");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let last = lock(&received).last().cloned().unwrap();
+    assert!(last.len() > "Go on".len() && last.contains("Go on"), "the note comes now: {last}");
+    assert!(!last.contains("[Continuing an earlier conversation]"), "{last}");
+
+    action(compact("badly"));
+    let seen = h.collect_until(|e| matches!(e, AgentEvent::Compacted { .. }));
+    assert!(seen.iter().any(is_status(ChatStatus::Idle)), "after the turn: {seen:?}");
+    h.send("And now");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let last = lock(&received).last().cloned().unwrap();
+    assert!(last.contains("[Continuing an earlier conversation]"), "{last}");
+    assert!(last.contains("Fix the login page"), "{last}");
+}
+
+#[test]
+fn a_compact_during_a_turn_says_that_it_waits_and_comes_once() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let holds = adapter.holds.clone();
+    let h = harness(adapter);
+    h.send("work");
+    holds.wait_held("work");
+    let compact = bhippi_protocol::ChatAction::Compact { instructions: None };
+    h.core.chat_action(h.target.clone(), compact.clone());
+    h.core.chat_action(h.target.clone(), compact);
+    let waits = |e: &AgentEvent| {
+        let state = bhippi_protocol::CompactState::Waits;
+        *e == AgentEvent::Harness { notice: bhippi_protocol::HarnessNotice::Compact { state } }
+    };
+    h.collect_until(waits);
+    h.collect_until(waits);
+    holds.finish("work");
+    h.collect_until(|e| matches!(e, AgentEvent::Compacted { .. }));
+    std::thread::sleep(Duration::from_millis(50));
+    let compacted = |e: &&AgentEvent| matches!(e, AgentEvent::Compacted { .. });
+    assert_eq!(h.stored_events().iter().filter(compacted).count(), 1);
 }
 
 #[test]

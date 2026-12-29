@@ -738,3 +738,14 @@ Replaces "The Entity" (U32). The owner chose it from pages that play: `docs/spla
 - [ ] **U50.4** Lint, all tests, smoke, and its speed in an optimised build.
   (2026-12-29: `cargo clippy --workspace` exit 0; `--smoke` exit 0; the ending in the release build p50 13.6 ms, p95 16.5 ms, none over 20 ms. `cargo test --workspace`: 3,861 passed, 2 failed, both in `bhippi-film`: `two_hundred_at_once` (a time limit; fails when the whole crate's tests run together) and `two_that_finish_at_the_same_time` (failed once, beside a release build). Alone both passed 5 times of 5. Open until those two hold in a full run.)
 - [ ] **U50.5** The owner has seen it in the real app and is happy with it. Then the picture in `README.md` too.
+
+## U51 /compact with the models on this PC (owner, 2026-12-29: "when I'm in local models, slash compact doesn't work there")
+
+OpenCode, which runs them, did compact, but Bhippi showed nothing of it. When a small model's summary did not fit OpenCode's form it gave up in silence. Notes put before or after the command made it an ordinary message. During a turn it waited without a word, and a local turn can take over an hour.
+
+- [x] **U51.1** "Compacting the conversation" while it runs, then the usual mark, also when OpenCode compacts by itself. (Test `a_compaction_is_told_from_start_to_end`.)
+- [x] **U51.2** No usable summary: Bhippi's own record of the conversation goes into a new session, and the chat says so. (Test `compact_goes_alone_and_a_failed_one_hands_over_a_summary`.)
+- [x] **U51.3** The command goes alone; notes wait for the next message. (The same test.)
+- [x] **U51.4** Asked for during a turn: a line says that it waits and that Stop brings it now; asked twice, it comes once. (Test `a_compact_during_a_turn_says_that_it_waits_and_comes_once`.)
+- [x] **U51.5** Tried with the real OpenCode 2.6.7 and a stand-in for the model: 20,752 tokens before, 8,515 after. (`cargo test -p bhippi-core --test opencode_compact_live -- --ignored`.)
+- [ ] **U51.6** With a real model on the graphics card (not tried: the owner's own chat was using it).

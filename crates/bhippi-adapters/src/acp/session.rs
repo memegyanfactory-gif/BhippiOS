@@ -783,6 +783,12 @@ impl Session {
                 let commands = map::available_commands(update);
                 self.emit(AgentEvent::CommandsAvailable { commands });
             }
+            // OpenCode, about its `/compact` and the compacting it does by itself.
+            "session_info_update" => {
+                if let Some(event) = map::compaction(update) {
+                    self.emit(event);
+                }
+            }
             // user_message_chunk (history replay), modes, ... carry nothing
             // the event stream models yet.
             _ => {}
@@ -1089,7 +1095,10 @@ impl Session {
         self.plan = None;
         self.plan_tools.clear();
         let mut prompt = Vec::new();
-        if let Some(text) = self.instructions.take() {
+        // A command counts only when nothing stands before it; the
+        // instructions wait for the next message.
+        let bare = bhippi_protocol::is_compact(&input.text);
+        if !bare && let Some(text) = self.instructions.take() {
             prompt.push(json!({ "type": "text", "text": guidance_block(&text) }));
         }
         // Folders (`@dir/`) are named in the text; ACP links name files.

@@ -42,6 +42,21 @@ pub enum HarnessNotice {
     /// The chat's quality pass ended, or stands still (docs/qp-plan.md):
     /// `pass` of `total` passes, `met` of the benchmark's `checks`.
     QualityPass { end: crate::qp::QpEnd, pass: u32, total: u32, met: u32, checks: u32 },
+    /// What becomes of a `/compact` that did not simply happen.
+    Compact { state: CompactState },
+}
+
+/// See [`HarnessNotice::Compact`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CompactState {
+    /// Asked for during a turn: it comes after it.
+    Waits,
+    /// The conversation is too short to compact.
+    TooShort,
+    /// The agent's model gave no usable summary; the core hands the next
+    /// message a record of the conversation instead.
+    NoSummary,
 }
 
 impl HarnessNotice {
@@ -82,6 +97,16 @@ impl HarnessNotice {
             Self::QualityPass { end, pass, total, met, checks } => {
                 end.text(*pass, *total, *met, *checks)
             }
+            Self::Compact { state } => match state {
+                CompactState::Waits => {
+                    "The conversation is compacted when this turn ends. Press Stop to do it now."
+                }
+                CompactState::TooShort => "There is nothing to compact yet.",
+                CompactState::NoSummary => {
+                    "The model could not write a usable summary, so Bhippi made one itself."
+                }
+            }
+            .to_owned(),
         }
     }
 }
@@ -110,6 +135,7 @@ mod tests {
             HarnessNotice::Loop { detail: "Read a.rs".into(), count: 3 },
             HarnessNotice::SignInNeeded { agent: "Claude".into(), account: None },
             HarnessNotice::CutOff { message_id: Some("m".into()) },
+            HarnessNotice::Compact { state: CompactState::NoSummary },
             HarnessNotice::QualityPass {
                 end: crate::qp::QpEnd::Finished,
                 pass: 3,

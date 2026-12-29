@@ -13,7 +13,8 @@
 //!   that command (Claude Code) and a session to compact. Otherwise the chat
 //!   forgets its native session and records `Compacted`: the next message
 //!   starts a fresh session with a summary of the conversation (the same
-//!   path a provider switch takes).
+//!   path a provider switch takes). So it does when the agent's model could
+//!   not write a summary (small local models).
 //! - **Add dir** keeps the folder with the chat (passed as `--add-dir` to
 //!   Claude, which restarts its session to take it) and names it in the
 //!   next message for every agent.
@@ -23,7 +24,10 @@
 
 use std::path::{Path, PathBuf};
 
-use bhippi_protocol::{AgentCommand, AgentEvent, ChatAction, agent_commands_key, visible_events};
+use bhippi_protocol::{
+    AgentCommand, AgentEvent, ChatAction, CompactState, HarnessNotice, agent_commands_key,
+    visible_events,
+};
 
 use crate::{ChatActor, ChatCommand, ChatTarget, Core, lock, read_long};
 
@@ -214,6 +218,13 @@ impl ChatActor {
 
     pub(crate) async fn on_action(&mut self, action: ChatAction, target: ChatTarget) {
         if self.busy() {
+            if matches!(action, ChatAction::Compact { .. }) {
+                // Once is enough, with what was asked for last. Said in the
+                // chat: a local model's turn can take an hour.
+                self.deferred.retain(|a| !matches!(a, ChatAction::Compact { .. }));
+                let notice = HarnessNotice::Compact { state: CompactState::Waits };
+                self.inner.record(self.chat_id(), AgentEvent::Harness { notice });
+            }
             self.deferred.push(action);
             return;
         }
@@ -244,8 +255,25 @@ impl ChatActor {
         self.over_context = over;
     }
 
+    /// The agent tried to compact and got no summary from its model: the
+    /// conversation goes on in a new session, with a record of it, once the
+    /// turn is over.
+    pub(crate) fn watch_compaction(&mut self, event: &AgentEvent) {
+        match event {
+            AgentEvent::Compacted { .. } => self.no_summary = false,
+            AgentEvent::Harness {
+                notice: HarnessNotice::Compact { state: CompactState::NoSummary },
+            } => self.no_summary = true,
+            _ => {}
+        }
+    }
+
     /// Runs the actions that waited for the turn to end.
     pub(crate) async fn run_deferred(&mut self) {
+        if std::mem::take(&mut self.no_summary) {
+            self.deferred.retain(|a| !matches!(a, ChatAction::Compact { .. }));
+            self.summary_hand_over().await;
+        }
         for action in std::mem::take(&mut self.deferred) {
             self.apply_action(action).await;
         }
@@ -279,14 +307,7 @@ impl ChatActor {
                     let target = self.target.clone();
                     self.on_send(text, Vec::new(), target, true).await;
                 } else {
-                    // A summary hand-over: the next session starts fresh
-                    // with a summary of what is visible.
-                    self.forget_session().await;
-                    self.dir_note = self.inner.chat_dirs(self.chat_id());
-                    self.inner.record(
-                        self.chat_id(),
-                        AgentEvent::Compacted { trigger: Some("summary".into()) },
-                    );
+                    self.summary_hand_over().await;
                 }
             }
             ChatAction::AddDir { path } => {
@@ -309,6 +330,14 @@ impl ChatActor {
                 }
             }
         }
+    }
+
+    /// The next session starts fresh with a summary of what is visible.
+    async fn summary_hand_over(&mut self) {
+        self.forget_session().await;
+        self.dir_note = self.inner.chat_dirs(self.chat_id());
+        let event = AgentEvent::Compacted { trigger: Some("summary".into()) };
+        self.inner.record(self.chat_id(), event);
     }
 
     async fn erase(&mut self) {

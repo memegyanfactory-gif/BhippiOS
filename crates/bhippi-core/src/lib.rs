@@ -2610,6 +2610,8 @@ struct ChatActor {
     chats_sent: Option<String>,
     /// Commands that wait for the running turn to end (`/clear` sent mid-turn).
     deferred: Vec<bhippi_protocol::ChatAction>,
+    /// The agent could not compact (see [`ChatActor::watch_compaction`]).
+    no_summary: bool,
     /// The last context reading was past the automatic compaction size.
     over_context: bool,
     /// Folders added with `/add-dir` the agent has not been told about yet.
@@ -3101,7 +3103,8 @@ impl ChatActor {
             // needed; only MCP servers added in Settings wait for the next
             // session.
             let mut guidance_note = None;
-            if self.session.is_some() {
+            let command = self.turn.as_ref().is_some_and(|t| bhippi_protocol::is_compact(&t.text));
+            if self.session.is_some() && !command {
                 let now = self.inner.extra_guidance(self.chat_id());
                 if self.session_guidance != now {
                     guidance_note = now.as_deref().map(guidance_message);
@@ -3260,69 +3263,80 @@ impl ChatActor {
                     history.unwrap_or_default(),
                 ))
             };
-            let text = if continuation {
-                continuation_message(&history(), &turn.text)
-            } else if fresh {
-                brief::earlier_conversation_message(&history(), &turn.text)
-                    .unwrap_or_else(|| turn.text.clone())
+            // An agent's own command goes alone; the notes wait for the
+            // next message.
+            let alone = command && !continuation && !fresh;
+            let (text, extra) = if alone {
+                (turn.text.clone(), Vec::new())
             } else {
-                turn.text.clone()
-            };
-            // Folders added with /add-dir since the agent last heard.
-            let text = match commands::dir_note(&mut self.dir_note) {
-                Some(note) => format!("{note}\n\n{text}"),
-                None => text,
-            };
-            let text = match guidance_note {
-                Some(note) => format!("{note}\n\n{text}"),
-                None => text,
-            };
-            // A new session: the project's kind, commands, toolchains and git
-            // state, so the agent need not look them up (H4.7).
-            let text = match new_session
-                .then(|| self.inner.environment_block(&self.target, &turn.text))
-                .flatten()
-            {
-                Some(env) => format!("{env}\n\n{text}"),
-                None => text,
-            };
-            // The Orchestrator: who it is, how to speak, what it remembers.
-            let text = match brain_prefix(
-                &self.inner,
-                &self.target.chat_id,
-                &mut self.brain_sent,
-                &turn.text,
-            ) {
-                Some(context) => format!("{context}\n\n{text}"),
-                None => text,
-            };
-            // A project chat: who it is and what is open, when that changed.
-            let text = match chats_suffix(
-                &self.inner,
-                &self.target.chat_id,
-                &mut self.chats_sent,
-                &text,
-            ) {
-                Some(line) => format!("{text}\n\n{line}"),
-                None => text,
-            };
-            // A long task's working notes, once per session (harness H3.1).
-            let notes =
-                notes::line_once(&lock(&self.inner.store), self.chat_id(), fresh || continuation);
-            let text = match notes {
-                Some(line) => format!("{line}\n\n{text}"),
-                None => text,
-            };
-            // After a loop: one short nudge ahead of the message (H1.4).
-            let text = match self.guard.nudge.take() {
-                Some(nudge) => format!("{nudge}\n\n{text}"),
-                None => text,
-            };
-            // Messages the agent died without reading.
-            let (undelivered, extra) = undelivered_note(&self.undelivered);
-            let text = match undelivered {
-                Some(note) => format!("{note}\n\n{text}"),
-                None => text,
+                let text = if continuation {
+                    continuation_message(&history(), &turn.text)
+                } else if fresh {
+                    brief::earlier_conversation_message(&history(), &turn.text)
+                        .unwrap_or_else(|| turn.text.clone())
+                } else {
+                    turn.text.clone()
+                };
+                // Folders added with /add-dir since the agent last heard.
+                let text = match commands::dir_note(&mut self.dir_note) {
+                    Some(note) => format!("{note}\n\n{text}"),
+                    None => text,
+                };
+                let text = match guidance_note {
+                    Some(note) => format!("{note}\n\n{text}"),
+                    None => text,
+                };
+                // A new session: the project's kind, commands, toolchains and git
+                // state, so the agent need not look them up (H4.7).
+                let text = match new_session
+                    .then(|| self.inner.environment_block(&self.target, &turn.text))
+                    .flatten()
+                {
+                    Some(env) => format!("{env}\n\n{text}"),
+                    None => text,
+                };
+                // The Orchestrator: who it is, how to speak, what it remembers.
+                let text = match brain_prefix(
+                    &self.inner,
+                    &self.target.chat_id,
+                    &mut self.brain_sent,
+                    &turn.text,
+                ) {
+                    Some(context) => format!("{context}\n\n{text}"),
+                    None => text,
+                };
+                // A project chat: who it is and what is open, when that changed.
+                let text = match chats_suffix(
+                    &self.inner,
+                    &self.target.chat_id,
+                    &mut self.chats_sent,
+                    &text,
+                ) {
+                    Some(line) => format!("{text}\n\n{line}"),
+                    None => text,
+                };
+                // A long task's working notes, once per session (harness H3.1).
+                let notes = notes::line_once(
+                    &lock(&self.inner.store),
+                    self.chat_id(),
+                    fresh || continuation,
+                );
+                let text = match notes {
+                    Some(line) => format!("{line}\n\n{text}"),
+                    None => text,
+                };
+                // After a loop: one short nudge ahead of the message (H1.4).
+                let text = match self.guard.nudge.take() {
+                    Some(nudge) => format!("{nudge}\n\n{text}"),
+                    None => text,
+                };
+                // Messages the agent died without reading.
+                let (undelivered, extra) = undelivered_note(&self.undelivered);
+                let text = match undelivered {
+                    Some(note) => format!("{note}\n\n{text}"),
+                    None => text,
+                };
+                (text, extra)
             };
             // A retry sends the request again under no id: the agent
             // already has one message with that id. So does one that was
@@ -3344,7 +3358,9 @@ impl ChatActor {
             if sent {
                 self.in_turn = true;
                 self.guard.sent();
-                self.undelivered.clear();
+                if !alone {
+                    self.undelivered.clear();
+                }
                 if let Some(turn) = &mut self.turn {
                     turn.handed = true;
                 }
@@ -4207,6 +4223,7 @@ impl ChatActor {
                     self.steered.retain(|m| m.message_id.as_ref() != Some(message_id));
                 }
                 self.watch_context(&event);
+                self.watch_compaction(&event);
                 self.open_tasks.observe(&event);
                 self.inner.record_from(
                     self.chat_id(),
@@ -4356,6 +4373,7 @@ async fn run_chat(
         brain_sent: None,
         chats_sent: None,
         deferred: Vec::new(),
+        no_summary: false,
         over_context: false,
         dir_note: Vec::new(),
         warm: None,

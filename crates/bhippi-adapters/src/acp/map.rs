@@ -536,6 +536,30 @@ pub(crate) fn find_mode(modes: &[(String, String)], mode: PermissionMode) -> Opt
 }
 
 /// `file://` URI for a local path (Windows drive and UNC paths included).
+/// What OpenCode says of a compaction (seen with 2.6.7): `_meta` of a
+/// `session_info_update` with `opencode/compaction`, whose `status` is
+/// started, completed or failed.
+pub(crate) fn compaction(update: &Value) -> Option<AgentEvent> {
+    use bhippi_protocol::{CompactState, HarnessNotice};
+    let told = update.get("_meta")?.get("opencode/compaction")?;
+    let state = match told.get("status")?.as_str()? {
+        "started" => {
+            let text = Some("Compacting the conversation".to_owned());
+            return Some(AgentEvent::Activity { text });
+        }
+        "completed" => {
+            let trigger = told.get("reason").and_then(Value::as_str).map(str::to_owned);
+            return Some(AgentEvent::Compacted { trigger });
+        }
+        "failed" => match told.pointer("/error/type").and_then(Value::as_str) {
+            Some("compaction.unavailable") => CompactState::TooShort,
+            _ => CompactState::NoSummary,
+        },
+        _ => return None,
+    };
+    Some(AgentEvent::Harness { notice: HarnessNotice::Compact { state } })
+}
+
 /// The commands of an `available_commands_update` (ACP schema:
 /// `availableCommands: [{name, description, input?: {hint}}]`).
 pub(crate) fn available_commands(update: &Value) -> Vec<bhippi_protocol::AgentCommand> {
@@ -581,6 +605,32 @@ pub(crate) fn file_uri(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_compaction_is_told_from_start_to_end() {
+        use bhippi_protocol::{CompactState, HarnessNotice};
+        // As OpenCode 2.6.7 sends them.
+        let told = |meta: Value| {
+            compaction(&serde_json::json!({ "sessionUpdate": "session_info_update",
+                "_meta": { "opencode/compaction": meta } }))
+        };
+        let failed = |kind: &str| {
+            told(serde_json::json!({ "status": "failed", "reason": "manual",
+                "error": { "type": kind, "message": "x" } }))
+        };
+        let notice = |state| Some(AgentEvent::Harness { notice: HarnessNotice::Compact { state } });
+        assert!(matches!(
+            told(serde_json::json!({ "status": "started", "reason": "manual" })),
+            Some(AgentEvent::Activity { text: Some(_) })
+        ));
+        assert_eq!(
+            told(serde_json::json!({ "status": "completed", "reason": "manual" })),
+            Some(AgentEvent::Compacted { trigger: Some("manual".into()) })
+        );
+        assert_eq!(failed("compaction.failed"), notice(CompactState::NoSummary));
+        assert_eq!(failed("compaction.unavailable"), notice(CompactState::TooShort));
+        assert_eq!(compaction(&serde_json::json!({ "title": "A chat" })), None);
+    }
 
     #[test]
     fn available_commands_become_agent_commands() {

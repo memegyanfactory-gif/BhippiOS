@@ -165,6 +165,7 @@ fn quiet_line(notice: &HarnessNotice, theme: &Theme) -> impl IntoElement {
         HarnessNotice::TimeLimit { .. } => Icon::Stop,
         HarnessNotice::QualityPass { end: QpEnd::Finished | QpEnd::Met, .. } => Icon::CircleCheck,
         HarnessNotice::QualityPass { .. } => Icon::Pause,
+        HarnessNotice::Compact { .. } => Icon::FoldVertical,
         _ => Icon::Info,
     };
     div()

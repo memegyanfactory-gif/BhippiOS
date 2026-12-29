@@ -229,6 +229,13 @@ pub fn parse_slash(text: &str) -> Option<(&str, &str)> {
     valid.then(|| (name, rest[end..].trim()))
 }
 
+/// Whether `text` is the `/compact` command, for an agent that has it.
+/// Nothing may be put before or after it: then it is no command any more,
+/// or takes what follows for its instructions.
+pub fn is_compact(text: &str) -> bool {
+    parse_slash(text).is_some_and(|(name, _)| name == "compact")
+}
+
 /// The paths named with `@` in `text`: an `@` at the start or after
 /// whitespace, up to the next whitespace (`@"a b.txt"` for names with
 /// spaces). Trailing punctuation that ends a sentence is not part of it.
