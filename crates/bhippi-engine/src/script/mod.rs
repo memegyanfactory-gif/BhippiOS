@@ -17,6 +17,7 @@
 //!   game time, in order.
 
 pub mod dts;
+mod lamps;
 pub mod transpile;
 mod wear;
 
@@ -367,6 +368,7 @@ impl ScriptHost {
             ctx.globals().set("__ui", native)?;
             ctx.eval::<(), _>(UI_API)?;
             wear::install(&ctx, &frame)?;
+            lamps::install(&ctx, &frame)?;
             ctx.eval::<(), _>(PRELUDE)?;
             Ok(())
         })

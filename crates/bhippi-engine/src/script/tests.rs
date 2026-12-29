@@ -249,6 +249,73 @@ export function onUpdate(state) { if (engine.ui.clicked("pause")) engine.log("cl
     assert!(err.fix.contains("export function resume"), "{err:?}");
 }
 
+/// `engine.lamps` (docs/vehicles/CONTRACT.md, "Lamps") reads and sets the
+/// lamps of a thing through any of its parts, and says what is lit.
+#[test]
+fn engine_lamps_signals_and_brakes_and_the_relay_can_be_heard() {
+    use crate::lamps::{self, Lamps};
+    let (mut w, id) = world_with_box();
+    let car = w.entity(StableId(id)).unwrap();
+    let wheel = w.spawn();
+    w.insert(wheel, Name("wheel".into()));
+    w.set_parent(wheel, Some(car), None).unwrap();
+    let mut reg = Registry::new();
+    lamps::register(&mut reg);
+    let mut host = ScriptHost::new(1).unwrap();
+    let js = r#"
+export function onUpdate(state) {
+  const car = engine.find("box"), wheel = engine.find("wheel"), on = engine.lamps;
+  const step = (state.step = (state.step ?? 0) + 1), log = (v) => engine.log(JSON.stringify(v));
+  if (step === 1) log([on.get(car) ?? null, on.turn(car, "left"), on.set(car, { fog: true })]);
+  if (step === 2) {
+    log([on.lights(wheel, "low"), on.turn(car, "left"), on.brake(car, 0.5), on.set(wheel, { fog: true, sweep: 0 })]);
+    const n = on.get(wheel);
+    log([n.lights, n.turn, n.brake, n.reverse, n.fog, n.sweep, n.rate, n.auto, n.real_lights]);
+    log([n.lit, n.braking, n.reversing]);
+    log([on.set(car, { ...n, rate: 120 }), on.reverse(car, true), on.get(car).reversing]);
+  }
+  const lit = on.get(car)?.lit;
+  if (step > 2 && lit !== state.lit) engine.log(`${step} ${lit ? "tick" : "tock"}`);
+  state.lit = lit;
+  if (step === 70) on.turn(car, "of");
+  if (step === 71) on.brake(car, 3);
+  if (step === 72) on.set(car, { brakes: 1 });
+  if (step === 73) on.reverse(car);
+}
+"#;
+    host.load("scripts/car.ts", js).unwrap();
+    let mut step = |w: &mut World| {
+        let said = host.update(w, &reg, &HashMap::new(), 1.0 / 60.0);
+        lamps::step(w, 1.0 / 60.0);
+        said
+    };
+    assert_eq!(step(&mut w).unwrap(), ["[null,false,false]"], "nothing without lamps");
+    w.insert(car, Lamps::default());
+    assert_eq!(
+        step(&mut w).unwrap(),
+        [
+            "[true,true,true,true]",
+            r#"["low","left",0.5,false,true,0,90,true,true]"#,
+            "[false,0.5,false]",
+            "[true,true,true]",
+        ]
+    );
+    // Two flashes a second, lit for 55% of each: 16.5 steps of 30, heard a
+    // step later.
+    let heard: Vec<String> = (3..70).flat_map(|_| step(&mut w).unwrap()).collect();
+    assert_eq!(heard, ["3 tick", "19 tock", "32 tick", "49 tock", "62 tick"]);
+    for wrong in [
+        "engine.lamps.turn: `turn`: unknown variant `of`, expected one of `off`, `left`, `right`",
+        "engine.lamps.brake: brake must be 0 to 1",
+        "engine.lamps.set: lamps have no `brakes`. Did you mean `brake`?",
+        "engine.lamps.reverse: `reverse`: invalid type: null, expected a boolean",
+    ] {
+        let said = step(&mut w).unwrap_err().message;
+        assert!(said.contains(wrong), "{said}");
+    }
+    assert_eq!(w.get::<Lamps>(car).unwrap().brake, 0.5, "what is wrong changes nothing");
+}
+
 /// `engine.wear` reads and sets the levels of a thing through any of its
 /// parts, and leaves marks at places in the world.
 #[test]
