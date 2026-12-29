@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 61 pieces now.
+stands in `FLEET.md`. 62 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -77,7 +77,7 @@ stands in `FLEET.md`. 61 pieces now.
 
 ## Boats and jet skis (`boats`): 0
 
-## Ships and warships (`ships`): 31
+## Ships and warships (`ships`): 32
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -112,6 +112,7 @@ stands in `FLEET.md`. 61 pieces now.
 | ship-liner | Empress Aurelia | Ocean liner of 1912 | 536,672 | 271.0 m |
 | paddle-steamer | Magnolia Belle | Paddle steamer | 287,022 | 80.2 m |
 | tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
+| cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
 
 ## Work machines (`machines`): 0
 

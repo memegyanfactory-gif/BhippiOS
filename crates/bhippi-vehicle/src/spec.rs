@@ -481,6 +481,9 @@ pub struct Row {
     pub fm: String,
     /// One can look in: the wall is cut, and lined inside.
     pub open: bool,
+    /// Share of the lit windows (`lamp_window`) in a long row whose rooms are
+    /// dark at night.
+    pub dark: f64,
 }
 
 impl Default for Row {
@@ -503,6 +506,7 @@ impl Default for Row {
             m: "lamp_window".into(),
             fm: "tone2".into(),
             open: false,
+            dark: 0.35,
         }
     }
 }

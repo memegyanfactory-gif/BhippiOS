@@ -290,7 +290,9 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         SceneMaterial {
             name: m.name().into(),
             base_color: body,
-            roughness: 0.35,
+            // A window by day: a dark room behind panes that mirror the sky.
+            roughness: if m == Mat::Window { 0.04 } else { 0.35 },
+            ior: if m == Mat::Window { 1.8 } else { 1.5 },
             metallic: 0.0,
             emissive: if most > 0.0 { c.map(|v| v / most) } else { [0.0; 3] },
             emissive_strength: if most > 0.0 { most } else { 1.0 },

@@ -256,7 +256,11 @@ fn storey(
             continue;
         }
         let hole = r.m == "none";
-        let one = window(r, if hole { Mat::Dark } else { mat(&r.m)? }, mat(&r.fm)?);
+        let pane = if hole { Mat::Dark } else { mat(&r.m)? };
+        let one = window(r, pane, mat(&r.fm)?);
+        // At night not every room has its light on.
+        let off = if pane == Mat::Window { r.dark } else { 0.0 };
+        let unlit = window(r, Mat::Gloss, mat(&r.fm)?);
         // Places of their own, each on the wall it is nearest to.
         let mut own: Vec<Vec<f64>> = vec![Vec::new(); walls.len()];
         for p in &r.at {
@@ -292,7 +296,10 @@ fn storey(
                     holes.push((a, b, r));
                     continue;
                 }
-                let put = one.clone().framed(w.at + w.along * x + w.up * r.y, [w.along, w.up, w.out]);
+                let at = w.at + w.along * x + w.up * r.y;
+                let chance = (at.dot(v(12.9898, 78.233, 37.719)).sin() * 43758.5453).fract().abs();
+                let room = if count > 5.5 && chance < off { &unlit } else { &one };
+                let put = room.clone().framed(at, [w.along, w.up, w.out]);
                 match known {
                     Some(at) => out.add_alike(put, *at),
                     None => {
@@ -428,6 +435,7 @@ fn pieces(long: f64) -> usize {
 /// A flat place with quads fine enough to be shaded by what stands on it:
 /// rows across it from front to rear.
 fn flat(ring: &[V], m: Mat) -> Geo {
+    let ring = &blunt(ring);
     let y = ring[0].y;
     let mut zs: Vec<f64> = ring.iter().map(|p| p.z).collect();
     zs.sort_by(f64::total_cmp);
@@ -481,6 +489,24 @@ fn flat(ring: &[V], m: Mat) -> Geo {
         let (lo, hi) = across(at[j]);
         v(mix(lo, hi, i as f64 / n as f64), y, at[j])
     })
+}
+
+/// A front that comes to a very wide point gets a tip of a hand's width, so
+/// that the first row across has a length.
+fn blunt(ring: &[V]) -> Vec<V> {
+    let mut r = ring.to_vec();
+    for sign in [1.0, -1.0] {
+        let n = r.len();
+        let i = (0..n).max_by(|a, b| (r[*a].z * sign).total_cmp(&(r[*b].z * sign))).unwrap_or(0);
+        let (a, p, b) = (r[(i + n - 1) % n], r[i], r[(i + 1) % n]);
+        let wide = (a - p).unit().dot((b - p).unit()) < -0.85;
+        if !wide || (p.z - a.z).abs() < 0.011 || (p.z - b.z).abs() < 0.011 {
+            continue;
+        }
+        let cut = |q: V| p.lerp(q, (0.07 / (q - p).len().max(1e-9)).min(0.5));
+        r.splice(i..=i, [cut(a), cut(b)]);
+    }
+    r
 }
 
 /// A closed ring with an even number of points, as a cap needs it.
