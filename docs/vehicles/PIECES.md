@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 283 pieces now.
+stands in `FLEET.md`. 291 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -39,7 +39,7 @@ stands in `FLEET.md`. 283 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 215,899 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 32
+## Trucks, vans and buses (`trucks`): 36
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -56,6 +56,10 @@ stands in `FLEET.md`. 283 pieces now.
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
 | truck-fridge | Meridian Frost | Refrigerated truck | 653,780 | 10.4 m |
 | truck-tanker | Meridian Helio | Fuel tanker | 336,071 | 10.2 m |
+| truck-mixer | Meridian Site 32 | Concrete mixer | 362,457 | 10.2 m |
+| truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
+| truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
+| truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
 | van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
 | van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
 | ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
@@ -186,15 +190,19 @@ stands in `FLEET.md`. 283 pieces now.
 | jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
 | jet-strike | Drake 34 | Side-by-side strike fighter | 329,613 | 23.0 m |
 
-## Helicopters (`helicopters`): 5
+## Helicopters (`helicopters`): 9
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,848 | 17.4 m |
 | helicopter-light | Wren 4 | Light helicopter | 125,408 | 11.8 m |
-| helicopter-news | Halo 350 | News helicopter | 183,201 | 12.7 m |
-| helicopter-police | Aegis P2 | Police helicopter | 188,611 | 11.9 m |
+| helicopter-news | Halo 350 | News helicopter | 183,159 | 12.7 m |
+| helicopter-police | Aegis P2 | Police helicopter | 188,419 | 11.9 m |
+| helicopter-medevac | Samar H5 | Air ambulance without a tail rotor | 200,687 | 11.9 m |
+| helicopter-transport | Tusk T60 | Army transport helicopter | 247,925 | 18.5 m |
+| helicopter-naval | Tern N9 | Naval helicopter | 259,228 | 19.6 m |
+| helicopter-tandem | Colossus T47 | Tandem rotor transport helicopter | 283,765 | 21.5 m |
 
 ## Rockets, spaceships and UFOs (`space`): 36
 
