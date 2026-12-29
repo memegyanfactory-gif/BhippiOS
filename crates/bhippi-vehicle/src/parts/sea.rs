@@ -182,6 +182,8 @@ pub(crate) struct Look<'a> {
     pub boot: Mat,
     pub deck: Mat,
     /// Railings along the side's edge: from z, to z.
+    /// Where there is a deck; empty: everywhere.
+    pub decks: &'a [[f64; 2]],
     pub rails: &'a [[f64; 2]],
     pub rail_h: f64,
     pub rail_m: Mat,
@@ -221,7 +223,17 @@ pub(crate) fn hull(s: &ShipShape, look: &Look<'_>) -> Result<Geo, String> {
         let p = h.deck[k.unsigned_abs() as usize][i];
         v(p.x * k.signum() as f64, p.y, p.z)
     });
-    g.add(flat.facing(Y).shaded(26.0));
+    let mut flat = flat.facing(Y);
+    if !look.decks.is_empty() {
+        let on = |z: f64| look.decks.iter().any(|d| z > d[0].min(d[1]) && z < d[0].max(d[1]));
+        let keep: Vec<bool> = (flat.q.iter())
+            .map(|q| on(q.iter().map(|i| flat.p[*i as usize].z).sum::<f64>() / 4.0))
+            .collect();
+        flat.keep(|i| keep[i]);
+    }
+    if !flat.q.is_empty() {
+        g.add(flat.shaded(26.0));
+    }
     let cap = mesh::grid(n, 1, look.m, |i, j| h.wall[j][i]);
     g.add(cap.facing(Y).shaded(26.0).both());
     let inner = h.wall.len() - 1;

@@ -26,6 +26,9 @@ pub(crate) struct Shop {
     pub lights: std::cell::RefCell<Vec<crate::Light>>,
     /// Lamps that have a light of their own for a signal.
     pub signals: Signals,
+    /// How much further apart the places along its strips lie than on a car:
+    /// a lorry is made of larger pieces.
+    pub coarse: f64,
 }
 
 pub(crate) struct Tip {
@@ -110,6 +113,7 @@ impl Shop {
             tips: Vec::new(),
             lights: Default::default(),
             signals: Signals::of(spec),
+            coarse: if spec.quad > 0.035 { spec.quad / 0.022 } else { 1.0 },
         };
         for (name, c) in spec.curves.iter().filter(|c| c.1.around.is_empty()) {
             let on = c.on.clone().unwrap_or_else(|| "body".into());

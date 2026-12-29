@@ -62,6 +62,24 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
         }
     }
     let inner = &inner;
+    // On a wall of a ship a point stands for a square metre and more: its
+    // rays start all over the quarters of the faces round it, or a lamp next
+    // to it would darken the whole wall.
+    let corner = |q: &[u32; 4], c: usize| [0, 1, 2, 3].map(|k| g.p[q[(c + k) % 4] as usize]);
+    let mut wide: Vec<Vec<(u32, u8)>> = Vec::new();
+    for (j, q) in g.q.iter().enumerate() {
+        let [a, b, c, d] = corner(q, 0);
+        if (c - a).len().max((d - b).len()) < 0.6 {
+            continue;
+        }
+        wide.resize(n, Vec::new());
+        for (c, i) in q.iter().enumerate() {
+            wide[*i as usize].push((j as u32, c as u8));
+        }
+    }
+    let wide = &wide;
+    let vast = far > 2.0;
+    let corner = &corner;
     let threads = std::thread::available_parallelism().map_or(4, |t| t.get()).clamp(1, 8);
     let part = n.div_ceil(threads).max(1);
     // Evenly spread over the half ball, more of them near its top.
@@ -90,13 +108,43 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
                     // Each point's rays are turned a little further round.
                     let (s, c) = (noise(g.p[i] * 311.0, 0) * 6.283).sin_cos();
                     let mut open = 0.0;
-                    for d in dirs {
+                    let mut taken = 0.0;
+                    let faces = wide.get(i).map_or(&[][..], |f| &f[..]);
+                    for (r, d) in dirs.iter().enumerate() {
                         let (x, y) = (d.x * c - d.y * s, d.x * s + d.y * c);
-                        if !tree.blocked(p, u * x + w * y + m * d.z, far) {
+                        let p = if faces.is_empty() {
+                            p
+                        } else {
+                            let (j, c) = faces[r % faces.len()];
+                            let [q0, q1, q2, q3] = corner(&g.q[j as usize], c as usize);
+                            // Spread without pattern: two irrational steps.
+                            let t = noise(g.p[i] * 97.0, 1) + r as f64;
+                            let (a, b) = ((t * 0.754_877_7).fract(), (t * 0.569_840_3).fract());
+                            let (a, b) = (0.03 + 0.47 * a, 0.03 + 0.47 * b);
+                            let q = q0 + (q1 - q0) * a + (q3 - q0) * b + (q0 - q1 + q2 - q3) * (a * b);
+                            let way = q - g.p[i];
+                            let q = q - m * way.dot(m).min(0.0) + at + m * 0.003;
+                            // A lamp or a porthole that sits there covers its
+                            // own place only.
+                            if tree.blocked(q, m, 0.3) {
+                                continue;
+                            }
+                            q
+                        };
+                        taken += 1.0;
+                        let way = u * x + w * y + m * d.z;
+                        if !tree.blocked(p, way, far) {
                             open += 1.0;
+                        } else if vast && !tree.blocked(p, way, far * 0.2) {
+                            // A deck some metres away throws light back.
+                            open += 0.55;
                         }
                     }
-                    *o = (open / dirs.len() as f64) as f32;
+                    if taken > 0.0 {
+                        *o = (open / taken) as f32;
+                    } else {
+                        *o = 0.0;
+                    }
                 }
             });
         }
@@ -540,7 +588,12 @@ fn patches(l: &Layer, p: V) -> f64 {
         let p = p - d * (p.dot(d) * (1.0 - 1.0 / long.max(1.0)));
         return splinters(p * s + v(l.camo[2] * 17.3, l.camo[2] * 5.1, l.camo[2] * 9.7));
     }
-    clouds(p * s + v(l.camo[2] * 17.3, l.camo[2] * 5.1, l.camo[2] * 9.7), 3, 0)
+    // Askew and bent, so that no edge of a cloud runs along an axis.
+    let q = p * s;
+    let q = v(q.x * 0.36 + q.y * 0.48 - q.z * 0.80, q.y * 0.60 - q.x * 0.80, q.x * 0.48 + q.y * 0.64 + q.z * 0.60);
+    let q = q + v(l.camo[2] * 17.3, l.camo[2] * 5.1, l.camo[2] * 9.7);
+    let bend = |a: f64| clouds(q * 0.8 + v(a, a * 2.0, -a), 1, 0) - 0.5;
+    clouds(q + v(bend(11.0), bend(37.0), bend(71.0)) * 1.3, 3, 0)
 }
 
 impl Livery {

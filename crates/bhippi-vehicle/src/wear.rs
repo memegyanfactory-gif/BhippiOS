@@ -129,6 +129,8 @@ pub(crate) struct Ways {
     water: Option<f64>,
     band: f64,
     plates: bool,
+    /// What never rusts.
+    alloy: Vec<Mat>,
     road: bool,
     smokes: Vec<Smoke>,
     traces: Vec<Trace>,
@@ -214,6 +216,9 @@ impl Ways {
             }),
             band: 0.10 * unit.powf(1.2),
             plates: spec.category == "ships" && long > 40.0,
+            alloy: (w.alloy.iter())
+                .map(|s| Mat::of(s).ok_or_else(|| format!("wear: there is no material {s}")))
+                .collect::<Result<_, _>>()?,
             road: !spec.axles.is_empty(),
             smokes: Vec::new(),
             traces: Vec::new(),
@@ -428,7 +433,10 @@ impl Ways {
         let (p, n, u) = (s.p, s.n, self.unit);
         let kind = mats::base(s.m).surface;
         let (metal, rubber) = (kind == "metal", kind == "rubber");
-        let steel = kind == "paint" || matches!(s.m, Mat::Steel | Mat::Dark | Mat::Gloss);
+        let alloy = self.alloy.contains(&s.m);
+        let steel =
+            !alloy && (kind == "paint" || matches!(s.m, Mat::Steel | Mat::Dark | Mat::Gloss));
+        let plates = self.plates && !alloy && !s.wheel && n.y.abs() < 0.72 && kind == "paint";
         let q = if s.wheel { p + v(0.0, 0.0, 50.0) } else { p };
         let big = self.cloud(q, 0.9 / u, 4, 3.0);
         let mid = self.cloud(q, 5.5 / u, 4, 31.0);
@@ -438,7 +446,7 @@ impl Ways {
         // From here on every place is a little different from the next.
         let mut tone = self.fade * (0.20 * (big - 0.5) + 0.12 * (mid - 0.5) + 0.05 * (s.sheet - 0.5));
         let mut seam = 0.0;
-        if self.plates && !s.wheel && n.y.abs() < 0.72 && kind == "paint" {
+        if plates {
             // The plates a hull is welded of: each took the paint its own way.
             let row = (p.y / 2.15).floor();
             let z = p.z + hash(row, 1.0, 5.0) * 7.6;
@@ -500,7 +508,7 @@ impl Ways {
             x = x.max(dot * 0.34 - 0.06);
             if x > 0.0 {
                 o.under(smooth(0.0, 0.05, x) * 0.95, self.primer, 0.66, 0.0);
-                let (c, r, m) = self.bare;
+                let (c, r, m) = if alloy { ([0.70, 0.71, 0.72], 0.42, 1.0) } else { self.bare };
                 o.under(smooth(0.075, 0.13, x), c, r, m);
             }
         } else if self.chips > 0.0 && kind == "plastic" {
@@ -549,7 +557,7 @@ impl Ways {
             let mut free = smooth(0.54, 0.80, self.drawn(s, f * 0.8, slow, 200.0))
                 * smooth(0.36, 0.70, self.drawn(s, f * 0.16, slow * 2.2, 230.0))
                 * 0.46;
-            if self.plates && !s.wheel && n.y.abs() < 0.72 && kind == "paint" {
+            if plates {
                 // Out of the seams between the plates it bleeds down.
                 let below = 2.15 - p.y.rem_euclid(2.15);
                 let row = (p.y / 2.15).floor() * 17.0;
@@ -559,9 +567,15 @@ impl Ways {
             }
             let k = self.streaks * steep * (line * 0.95 + free) * mix(0.06, 1.0, open);
             if k > 0.0 {
-                let r = smooth(0.32, 0.62, self.drawn(s, f * 0.34, 0.0, 300.0)
-                    + (self.rust - 0.42) * 0.7)
-                    * (self.rust * 2.2).min(1.0);
+                // Rust runs over what is of steel; the rest gets the dirt only.
+                let r = if steel || metal && !alloy {
+                    smooth(0.32, 0.62, self.drawn(s, f * 0.34, 0.0, 300.0)
+                        + (self.rust - 0.42) * 0.7)
+                        * (self.rust * 2.2).min(1.0)
+                } else {
+                    0.0
+                };
+                let k = if steel || metal { k } else { k * 0.5 };
                 // Thin water at the sides, the thick of it in the middle.
                 let k = mix(k, k.powf(1.35) * 1.25, r);
                 let strong = mix(0.62, 0.95, r);

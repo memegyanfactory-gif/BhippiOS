@@ -352,6 +352,7 @@ pub struct House {
     /// How far the wall's top leans in: front, sides, rear.
     pub lean: P3,
     pub m: String,
+    /// Its material; `none`: something else lies on the walls.
     pub roof: String,
     /// How far the roof sticks out, and how thick it is.
     pub over: P2,
@@ -728,6 +729,9 @@ pub struct Cabin {
     pub decor: Option<String>,
     pub cage: bool,
     pub right_hand: bool,
+    /// The master it sits in, if that is not `body`: what lies on it is
+    /// lined, round its doors and windows too.
+    pub on: Option<String>,
 }
 
 impl Default for Cabin {
@@ -749,6 +753,7 @@ impl Default for Cabin {
             decor: None,
             cage: false,
             right_hand: false,
+            on: None,
         }
     }
 }
@@ -913,6 +918,9 @@ pub enum Part {
         m: String,
         #[serde(default)]
         smooth: usize,
+        /// Steps round each corner; 3 by itself, more for large round ones.
+        #[serde(default)]
+        n: usize,
         #[serde(default)]
         both: bool,
     },
@@ -1238,6 +1246,9 @@ pub enum Part {
         boot: String,
         #[serde(default = "tone1")]
         deck: String,
+        /// Where it has a deck of its own, [from z, to z]; empty: everywhere.
+        #[serde(default)]
+        decks: Vec<P2>,
         /// Railings along the side's edge: [from z, to z].
         #[serde(default)]
         rails: Vec<P2>,
@@ -1274,6 +1285,8 @@ pub enum Part {
     },
     /// A round lamp by itself, with its case, ring, glass and mirror.
     Spot(crate::parts::spot::Spot),
+    /// A piece of a motorcycle, a scooter or a bicycle.
+    Cycle(crate::parts::cycle::Cycle),
     /// A wheel that is carried along: its middle, and which axle's wheel.
     /// It looks to the left until `rot` turns it.
     Spare {
@@ -1371,6 +1384,9 @@ pub struct Wear {
     pub scuffs: Option<f64>,
     /// Behind exhausts, engines and the places in `smoke`.
     pub soot: Option<f64>,
+    /// Materials that never rust nor let rust run over them, being light metal
+    /// or plastic: the aircraft on a carrier, a boat of glass fibre.
+    pub alloy: Vec<String>,
     /// The colours of its dirt, and of what is under its paint: "#rrggbb".
     pub dirt: String,
     pub primer: String,

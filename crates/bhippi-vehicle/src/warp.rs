@@ -158,6 +158,7 @@ impl Warp<'_> {
             }
             Part::House(h) => self.at(&mut h.at),
             Part::Spot(l) => self.at(&mut l.at),
+            Part::Cycle(c) => crate::parts::cycle::places(c).into_iter().for_each(|p| self.at(p)),
             Part::Air(a) => self.air(a),
             Part::Loft { s, .. } | Part::Blade { s, .. } => {
                 s.iter_mut().for_each(|s| self.list(s));

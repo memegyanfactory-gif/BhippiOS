@@ -502,6 +502,24 @@ pub(crate) fn bar_section(w: f64, h: f64, r: f64) -> Vec<[f64; 2]> {
 /// lie in its corners would be as dark as they are.
 pub(crate) fn rbox(size: [f64; 3], r: f64, m: Mat) -> Geo {
     let h = size.map(|s| s / 2.0);
+    if r <= 1e-6 {
+        // Quite plain: paint on a deck, the small things on a small thing.
+        let mut g = Geo::default();
+        for side in 0..6 {
+            let k = side / 2;
+            let (a, b) = ((k + 1) % 3, (k + 2) % 3);
+            let sign = if side % 2 == 0 { 1.0 } else { -1.0 };
+            let face = grid(1, 1, m, |i, j| {
+                let mut c = [0.0; 3];
+                c[k] = h[k] * sign;
+                c[a] = h[a] * (i as f64 * 2.0 - 1.0);
+                c[b] = h[b] * (j as f64 * 2.0 - 1.0);
+                V::of(c)
+            });
+            g.add(if sign > 0.0 { face } else { face.flipped() });
+        }
+        return g;
+    }
     let r = r.min(h[0] * 0.95).min(h[1] * 0.95).min(h[2] * 0.95).max(1e-5);
     let cuts = h.map(|h| {
         let flat = 2.0 * (h - r);

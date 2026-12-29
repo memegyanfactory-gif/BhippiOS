@@ -375,9 +375,9 @@ pub(crate) fn rotor(r: &Rotor) -> Result<Geo, String> {
         for t in [0.62, 0.70, 0.78] {
             let q = mix(start, e, t);
             let (sp, cp) = turned_by(q).to_radians().sin_cos();
-            let x = c * 0.68;
+            let x = c * 0.665;
             let at = v(x * cp, q, -x * sp + hang(q));
-            one.add(boxed(at, [c * 0.10, long * 0.055, 0.004], 0.0015, [0.0, turned_by(q), 0.0], [1.0; 2], Mat::Satin));
+            one.add(boxed(at, [c * 0.09, long * 0.055, 0.004], 0.0015, [0.0, turned_by(q), 0.0], [1.0; 2], m));
         }
     }
     // The head: an arm, its bearing, a cuff that holds the blade.

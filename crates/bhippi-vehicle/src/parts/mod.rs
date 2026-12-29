@@ -2,6 +2,7 @@
 
 pub(crate) mod air;
 pub(crate) mod cabin;
+pub(crate) mod cycle;
 pub(crate) mod dash;
 pub(crate) mod deck;
 pub(crate) mod doors;

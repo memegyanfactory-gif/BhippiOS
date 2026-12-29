@@ -22,16 +22,18 @@ impl Place {
     }
 }
 
-/// Packs the islands of several meshes that `wanted` says belong in it.
+/// Packs the islands of several meshes; `share` says how finely each is drawn:
+/// 1 as all, 0.5 half as fine, 0 not at all.
 /// Returns a place for each island of each mesh, and how many metres one
 /// side of the square is.
-pub(crate) fn pack(meshes: &[&Geo], wanted: &dyn Fn(usize, u32) -> bool) -> (Vec<Vec<Place>>, f64) {
+pub(crate) fn pack(meshes: &[&Geo], share: &dyn Fn(usize, u32) -> f64) -> (Vec<Vec<Place>>, f64) {
     struct Island {
         mesh: usize,
         isl: usize,
         lo: [f64; 2],
         size: [f64; 2],
         turned: bool,
+        share: f64,
     }
     let mut all: Vec<Island> = Vec::new();
     let mut places: Vec<Vec<Place>> = Vec::new();
@@ -47,13 +49,14 @@ pub(crate) fn pack(meshes: &[&Geo], wanted: &dyn Fn(usize, u32) -> bool) -> (Vec
         }
         places.push(vec![Place::default(); n]);
         for (i, (lo, hi)) in box_of.iter().enumerate() {
-            if lo[0] > hi[0] || !wanted(k, i as u32) {
+            let share = if lo[0] > hi[0] { 0.0 } else { share(k, i as u32) };
+            if share <= 0.0 {
                 continue;
             }
-            let size = [hi[0] - lo[0], hi[1] - lo[1]];
+            let size = [(hi[0] - lo[0]) * share, (hi[1] - lo[1]) * share];
             let turned = size[1] > size[0];
             let size = if turned { [size[1], size[0]] } else { size };
-            all.push(Island { mesh: k, isl: i, lo: *lo, size, turned });
+            all.push(Island { mesh: k, isl: i, lo: *lo, size, turned, share });
         }
     }
     all.sort_by(|a, b| b.size[1].total_cmp(&a.size[1]).then(b.size[0].total_cmp(&a.size[0])));
@@ -89,7 +92,7 @@ pub(crate) fn pack(meshes: &[&Geo], wanted: &dyn Fn(usize, u32) -> bool) -> (Vec
         }
         if let Some(out) = out {
             for (a, (at, s)) in all.iter().zip(found) {
-                out[a.mesh][a.isl] = Place { lo: a.lo, at, scale: s, turned: a.turned, used: true };
+                out[a.mesh][a.isl] = Place { lo: a.lo, at, scale: s * a.share, turned: a.turned, used: true };
             }
         }
         true

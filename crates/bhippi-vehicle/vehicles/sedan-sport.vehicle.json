@@ -1,6 +1,7 @@
 {
   "format": "bhippi-vehicle", "version": 1,
-  "name": "Nocturne S", "kind": "Sports sedan", "pair": "sedan", "order": 80,
+  "name": "Nocturne S", "kind": "Sports sedan", "pair": "sedan", "order": 2010,
+  "category": "cars",
   "about": "A rear-driven four-door with a long hood, tight cabin and a short, high tail.",
   "paint": {"color": "#0b2f6b", "flakes": 0.6, "flake_mm": 0.32, "roughness": 0.4, "coat": 1.0, "coat_roughness": 0.02},
   "masters": {

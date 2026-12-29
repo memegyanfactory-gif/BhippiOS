@@ -62,8 +62,9 @@ pub(crate) fn strip(
     };
     let round = d.closed && span[0] <= 0.0 && span[1] >= 1.0;
     // A broad one needs no more places than it is wide.
-    let far = 0.03f64.max(size[0] * 1.3);
-    let mut pts: Vec<V> = part.stops(0.00012, far, 0.0018).iter().map(|t| part.get(*t)).collect();
+    let far = (0.03 * shop.coarse).max(size[0] * 1.3);
+    let off_line = 0.00012 * shop.coarse;
+    let mut pts: Vec<V> = part.stops(off_line, far, 0.0018).iter().map(|t| part.get(*t)).collect();
     if round {
         pts.pop();
     }
@@ -260,7 +261,8 @@ pub(crate) fn monitor(at: V, size: [f64; 2], rot: [f64; 3], px: [f64; 4], edge: 
 }
 
 /// Rounded rectangles from one to the next.
-pub(crate) fn sections(s: &[Vec<f64>], along: &str, steps: usize, m: Mat) -> Result<Geo, String> {
+pub(crate) fn sections(s: &[Vec<f64>], along: &str, steps: usize, turn: usize, m: Mat) -> Result<Geo, String> {
+    let turn = if turn == 0 { 3 } else { turn.min(24) };
     if s.len() < 2 || s.iter().any(|a| a.len() < 6) {
         return Err(
             "a loft needs two sections or more of 6 numbers: x y z width height corner".into()
@@ -295,8 +297,8 @@ pub(crate) fn sections(s: &[Vec<f64>], along: &str, steps: usize, m: Mat) -> Res
                 (-w + r, -h + r, 180.0),
                 (w - r, -h + r, 270.0),
             ] {
-                for k in 0..=3 {
-                    let t = f64::to_radians(from + 30.0 * k as f64);
+                for k in 0..=turn {
+                    let t = f64::to_radians(from + 90.0 * k as f64 / turn as f64);
                     let (x, y) = (cx + r * t.cos(), cy + r * t.sin());
                     ring.push(
                         match along {

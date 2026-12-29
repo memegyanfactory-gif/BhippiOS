@@ -362,6 +362,9 @@ fn storey(
         rooms.add(flat(&top, lining).facing(-Y).shaded(25.0).at(Y * -0.02));
     }
     // The roof: a slab that may stick out, its edge a little round.
+    if s.roof == "none" {
+        return Ok(g);
+    }
     let roof = mat(if s.roof.is_empty() { &s.m } else { &s.roof })?;
     let over = s.over[0];
     let e = s.edge.min(high * 0.45).max(0.002);

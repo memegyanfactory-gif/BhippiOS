@@ -112,15 +112,11 @@ fn one(s: &Store) -> Result<Geo, String> {
         g.add(spun(
             &[
                 (-l + r * 0.9, 0.0, Mat::Dark),
-                (-l + r * 0.9, r * 0.34, Mat::Dark),
+                (-l + r * 0.9, r * 0.34, Mat::Steel),
                 (-l + r * 0.02, r * 0.62, Mat::Steel),
-                (-l - 0.001, r * 0.72, Mat::Steel),
+                (-l - 0.001, r * 0.72, m2),
                 (-l, r * 0.92, m2),
-            ]
-            .iter()
-            .rev()
-            .map(|p| (p.0, p.1, p.2))
-            .collect::<Vec<_>>(),
+            ],
             n,
             30.0,
         ));

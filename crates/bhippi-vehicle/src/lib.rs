@@ -43,7 +43,7 @@ use math::*;
 use mats::{Mat, hex};
 use mesh::Geo;
 use panel::{End, Hole, Net, crossing};
-use parts::{cabin, deck, house, lamp, sea, spot, trim, wheel};
+use parts::{cabin, cycle, deck, house, lamp, sea, spot, trim, wheel};
 use shop::Shop;
 pub use spec::Spec;
 use spec::{Panel, Part};
@@ -604,8 +604,8 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             }
             pair(mesh::lathe(&l, *n, m(k)?).shaded(38.0).turned(*rot).at(V::of(*at)), *both)
         }
-        Part::Loft { s, along, m: k, smooth, both } => {
-            pair(trim::sections(s, along, *smooth, m(k)?)?, *both)
+        Part::Loft { s, along, m: k, smooth, n, both } => {
+            pair(trim::sections(s, along, *smooth, *n, m(k)?)?, *both)
         }
         Part::Sheet { p, thick, bulge, round, m: k, both } if *round > 0.0 => {
             pair(trim::card(p, *thick, *bulge, *round, m(k)?)?, *both)
@@ -692,7 +692,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             deck::ladder(V::of(*from), V::of(*to), [*w, *r, *step], V::of(*out), *cage, m(k)?)?,
             *both,
         ),
-        Part::Hull { on, m: k, under, boot, deck, rails, rail_h, rail_m } => {
+        Part::Hull { on, m: k, under, boot, deck, decks, rails, rail_h, rail_m } => {
             let Some(spec::MasterSpec::Ship(s)) = spec.masters.get(on) else {
                 return Err(format!("{on} is no master of kind ship"));
             };
@@ -701,6 +701,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                 under: m(under)?,
                 boot: m(boot)?,
                 deck: m(deck)?,
+                decks,
                 rails,
                 rail_h: *rail_h,
                 rail_m: m(rail_m)?,
@@ -717,6 +718,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             pair(copies(shop, spec, parts, &places, 1.0, *both)?, *both)
         }
         Part::Spot(l) => spot::spot(shop, l)?,
+        Part::Cycle(c) => cycle::cycle(c)?,
         Part::Spare { at, rot, axle, both } => {
             let a = spec.axles.get(*axle).ok_or("no such axle")?;
             let w = spec.wheels.get(&a.wheel).cloned().unwrap_or_default();
@@ -1120,7 +1122,7 @@ const LINED: f64 = 0.028;
 
 /// The cabin, its roof and pillars lined along the bodywork.
 fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
-    let skin = shop.master(None).ok();
+    let skin = shop.master(c.on.as_deref()).ok();
     let over = |x: f64, z: f64| -> f64 {
         let seen = skin.map(|s| s.seen(spec::Side::T, x, z).0);
         seen.filter(|p| {
@@ -1136,10 +1138,19 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
     let ([z0, z1], belt) = (c.ends, c.belt[1]);
     for (p, s) in spec.panels.iter().zip(sides) {
         let clear = matches!(p.m.as_str(), "glass" | "privacy" | "frit" | "lens" | "mirror");
-        if clear || p.on.is_some() || !p.holes.is_empty() {
+        let whole = p.holes.is_empty();
+        if clear || p.on != c.on || c.on.is_none() && !whole {
             continue;
         }
+        // Doors and windows; not what is smaller than a hand.
+        let wide = |h: &&spec::HoleSpec| shop.line(&h.c).is_ok_and(|l| l.line.length() > 0.9);
+        let round = |h: &spec::HoleSpec| spec::HoleSpec {
+            c: h.c.clone(),
+            roll: [0.002, 0.003],
+            ..spec::HoleSpec::default()
+        };
         let copy = Panel {
+            holes: p.holes.iter().filter(wide).map(round).collect(),
             e: "jjjj".into(),
             guides: Vec::new(),
             q: Some(0.055),
@@ -1154,7 +1165,7 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
         let Ok(skin) = panel(shop, spec, &copy, s.clone(), &mut Vec::new()) else { continue };
         let skin = skin.both();
         let mut limits = vec![(Y, belt + 0.030), (Z, z1 - 0.04)];
-        if p.s.iter().any(|s| s == "@c") {
+        if whole && p.s.iter().any(|s| s == "@c") {
             // A lid or the roof itself, no pillar.
             let [a, b] = c.roof_ends;
             limits.extend([(-Z, -z0 - 0.10), (-Z, -a - 0.10), (Z, b - 0.10)]);
@@ -1176,7 +1187,7 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
         .panels
         .iter()
         .zip(sides)
-        .filter(|(p, _)| p.on.is_none() && matches!(p.m.as_str(), "glass" | "privacy"))
+        .filter(|(p, _)| p.on == c.on && matches!(p.m.as_str(), "glass" | "privacy"))
         .filter(|(p, _)| p.s.iter().any(|s| s == "@c"))
         .filter_map(|(_, s)| {
             s.lines.iter().min_by(|a, b| far(a, 0).total_cmp(&far(b, 0)))
@@ -1669,9 +1680,6 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             o
         })
         .collect();
-    let meshes: Vec<&Geo> = pieces.iter().map(|p| &p.geo).collect();
-    let (places, metres) =
-        atlas::pack(&meshes, &|k, i| outside[k].get(i as usize).copied().unwrap_or(false));
     // Sky light: what stands still shades what stands still.
     let mut tris = Vec::new();
     // Each island of each piece has a number of its own.
@@ -1698,6 +1706,54 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     }
     // What shades a place stands near it, near being more on a larger thing.
     let reach = 0.9 * ((hi - lo).len() / 5.4).sqrt().clamp(0.4, 9.0);
+    // The light on each point of each piece, and the tree that shades it.
+    let mut lights: Vec<(Vec<f32>, u16)> = Vec::with_capacity(pieces.len());
+    for (k, p) in pieces.iter().enumerate() {
+        if p.inside || p.as_piece.is_some() {
+            lights.push((Vec::new(), 0));
+        } else if !(p.spins() || p.name.starts_with("wheel_")) {
+            lights.push((bake::sky(&p.geo, p.at, &trees[0], 40, reach), 0));
+        } else {
+            // What turns: only its own shape shades it.
+            let (mut own, mut whose) = (Vec::new(), Vec::new());
+            bake::blockers(&p.geo, V::default(), p.solid, &mut own);
+            bake::owners(&p.geo, p.solid, firsts[k], &mut whose);
+            trees.push(tree::Tree::new(own));
+            owners.push(whose);
+            let tree = trees.len() - 1;
+            lights.push((bake::sky(&p.geo, V::default(), &trees[tree], 32, 0.35), tree as u16));
+        }
+    }
+    // On a ship pixels are dear: what lies under water or where no light falls
+    // is drawn less finely.
+    let vast = (hi - lo).len() > 60.0;
+    let shares: Vec<Vec<f64>> = pieces
+        .iter()
+        .zip(&outside)
+        .zip(&lights)
+        .map(|((p, outside), (light, _))| {
+            let mut best = vec![(f64::MIN, 0.0f32); outside.len()];
+            if vast {
+                for ((q, isl), l) in p.geo.p.iter().zip(&p.geo.isl).zip(light) {
+                    let b = &mut best[*isl as usize];
+                    *b = (b.0.max(q.y + p.at.y), b.1.max(*l));
+                }
+            }
+            let deep = |top: f64| spec.water.is_some_and(|w| top < w - 0.3);
+            (outside.iter().zip(best))
+                .map(|(o, (top, light))| match (*o, vast) {
+                    (false, _) => 0.0,
+                    (true, false) => 1.0,
+                    (true, true) if light < 0.03 => 0.2,
+                    (true, true) if deep(top) => 0.45,
+                    (true, true) => 1.0,
+                })
+                .collect()
+        })
+        .collect();
+    let meshes: Vec<&Geo> = pieces.iter().map(|p| &p.geo).collect();
+    let (places, metres) =
+        atlas::pack(&meshes, &|k, i| shares[k].get(i as usize).copied().unwrap_or(0.0));
     let size = match metres {
         m if m > 40.0 => 4096,
         m if m > 5.0 => 2048,
@@ -1728,17 +1784,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         }
         let g = &p.geo;
         let turns = p.spins() || p.name.starts_with("wheel_");
-        let light = if !turns {
-            bake::sky(g, p.at, &trees[0], 40, reach)
-        } else {
-            // A wheel turns: only its own shape shades it.
-            let (mut own, mut whose) = (Vec::new(), Vec::new());
-            bake::blockers(g, V::default(), p.solid, &mut own);
-            bake::owners(g, p.solid, firsts[k], &mut whose);
-            trees.push(tree::Tree::new(own));
-            owners.push(whose);
-            bake::sky(g, V::default(), &trees[trees.len() - 1], 32, 0.35)
-        };
+        let (light, tree) = &lights[k];
         let edge = bake::edges(g);
         let sharp = if ways.none { Vec::new() } else { wear::sharp(g) };
         // Backwards: edges that roll in come first, and the skin over them.
@@ -1764,7 +1810,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
                     m: *m,
                     sharp: sharp[j],
                     own: firsts[k] + g.isl[ids[0]],
-                    tree: if turns { trees.len() as u16 - 1 } else { 0 },
+                    tree: *tree,
                     wheel: turns,
                 });
                 let uv = ids.map(|i| place.uv(g.uv[i]));
