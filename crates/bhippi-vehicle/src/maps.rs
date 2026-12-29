@@ -168,10 +168,13 @@ pub(crate) fn webbing() -> Result<Vec<u8>, String> {
 pub(crate) fn wood() -> Result<Vec<u8>, String> {
     colors(512, &|x, y| {
         let wave = clouds(v(x * 2.0, y * 3.0, 2.0), 3, 2) * 0.9;
-        let ring = ((y * 9.0 + wave * 2.4) * std::f64::consts::TAU).sin() * 0.5 + 0.5;
+        // The rings of summer and winter, cut along the trunk: long, nearly
+        // straight lines, close together and further apart.
+        let ring = ((y * 14.0 + wave * 0.85) * std::f64::consts::TAU).sin() * 0.5 + 0.5;
+        let broad = clouds(v(x * 1.0, y * 6.0, 5.0), 2, 1);
         let fibre = noise(v(x * 8.0, y * 160.0, 6.0), 8);
         let pore = smooth(0.62, 0.80, noise(v(x * 24.0, y * 220.0, 11.0), 0));
-        (0.30 + 0.62 * ring.powf(1.6)) * (0.82 + 0.18 * fibre) * (1.0 - 0.45 * pore)
+        (0.50 + 0.26 * ring.powf(1.8) + 0.22 * broad) * (0.80 + 0.20 * fibre) * (1.0 - 0.38 * pore)
     })
 }
 

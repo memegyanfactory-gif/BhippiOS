@@ -2172,7 +2172,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             }
             Mat::Wood => {
                 s.base_color_texture = Some(tile("wood_color", &maps::wood)?);
-                wide = 0.22;
+                wide = 0.30;
             }
             Mat::Screen => {
                 let glow = mats::base(Mat::Glow).emissive.map(f64::from);

@@ -220,6 +220,16 @@ pub(crate) fn hull(s: &ShipShape, look: &Look<'_>) -> Result<Geo, String> {
         g.add(end.facing(-Z).shaded(26.0));
     }
     let deck = h.deck.len() - 1;
+    // A deck that rises to its middle ends in a lip above the transom.
+    if h.deck[0][0].y - h.deck[deck][0].y > 0.004 {
+        let low = h.deck[deck][0].y;
+        let lip = mesh::grid(deck * 2, 1, look.m, |i, j| {
+            let k = i as i64 - deck as i64;
+            let p = h.deck[k.unsigned_abs() as usize][0];
+            v(p.x * k.signum() as f64, if j == 0 { low } else { p.y }, p.z)
+        });
+        g.add(lip.facing(-Z).shaded(26.0));
+    }
     let flat = mesh::grid(n, deck * 2, look.deck, |i, j| {
         let k = j as i64 - deck as i64;
         let p = h.deck[k.unsigned_abs() as usize][i];

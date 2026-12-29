@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 80 pieces now.
+stands in `FLEET.md`. 103 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -15,11 +15,12 @@ stands in `FLEET.md`. 80 pieces now.
 | muscle | Ironside V8 | Muscle car | 233,895 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 241,922 | 4.2 m |
 
-## Sedans and everyday cars (`cars`): 1
+## Sedans and everyday cars (`cars`): 2
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | sedan-lux | Regent L | Luxury sedan | 268,075 | 5.4 m |
+| sedan-sport | Nocturne S | Sports sedan | 239,221 | 4.7 m |
 
 ## SUVs and off-roaders (`offroad`): 3
 
@@ -42,14 +43,25 @@ stands in `FLEET.md`. 80 pieces now.
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 345,191 | 10.0 m |
 
-## Bikes and scooters (`bikes`): 17
+## Bikes and scooters (`bikes`): 28
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | scooter-city | Lisetta 125 | City scooter | 143,442 | 2.0 m |
 | scooter-kick | Flit 1 | Electric scooter | 73,224 | 1.1 m |
 | bike-super | Vireo RR | Superbike | 198,503 | 2.0 m |
+| bike-race | Vireo RR Cup | Race bike | 147,306 | 2.0 m |
+| bike-naked | Vireo Street | Naked bike | 185,786 | 2.0 m |
+| bike-electric | Vireo Volt | Electric motorcycle | 137,637 | 2.1 m |
+| bike-adventure | Alder Overland | Adventure motorcycle | 184,177 | 2.4 m |
 | bike-cruiser | Sundown 1700 | Cruiser | 197,525 | 2.4 m |
+| bike-chopper | Sundown Reach | Chopper | 157,078 | 2.5 m |
+| bike-bobber | Sundown Stub | Bobber | 176,782 | 2.3 m |
+| bike-classic | Wexford 650 | Classic twin | 187,007 | 2.2 m |
+| bike-cafe | Wexford Mile | Cafe racer | 183,814 | 2.0 m |
+| bike-scrambler | Wexford Trail | Scrambler | 161,392 | 2.1 m |
+| bike-tourer | Sundown Voyage | Touring motorcycle | 225,245 | 2.5 m |
+| bike-police | Sundown Patrol | Police motorcycle | 224,607 | 2.4 m |
 | bike-dirt | Skirr 450 | Enduro bike | 142,619 | 2.2 m |
 | bicycle-road | Tarn SL | Road bicycle | 108,747 | 1.7 m |
 | bicycle-aero | Tarn Aero | Time-trial bicycle | 97,976 | 1.7 m |
@@ -73,11 +85,12 @@ stands in `FLEET.md`. 80 pieces now.
 | prop-trainer | Ostrel T2 | Single propeller plane | 179,574 | 11.3 m |
 | airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 426,216 | 37.8 m |
 
-## Fighter jets (`jets`): 1
+## Fighter jets (`jets`): 2
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | jet-delta | Corvane D | Single-engine delta fighter with canards | 216,821 | 15.0 m |
+| jet-stealth | Umbra S2 | Twin-engine stealth fighter | 214,706 | 18.4 m |
 
 ## Helicopters (`helicopters`): 2
 
@@ -90,13 +103,24 @@ stands in `FLEET.md`. 80 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 3
+## Boats and jet skis (`boats`): 14
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | speedboat | Skylark 24 | Speedboat | 172,332 | 8.1 m |
 | jetski | Mako RX 300 | Jet ski | 55,671 | 3.7 m |
+| boat-rib | Tern 860 | Rigid inflatable boat | 98,616 | 9.2 m |
+| boat-fishing | Marlin 38 | Sport fishing boat | 173,492 | 12.3 m |
+| boat-offshore | Vantage 44 Offshore | Offshore race boat | 100,818 | 14.3 m |
+| boat-pontoon | Lakeview 25 | Pontoon boat | 285,943 | 8.2 m |
+| boat-airboat | Swamp Fox | Airboat | 42,704 | 5.5 m |
+| boat-rowing | Petrel | Rowing boat | 56,686 | 5.0 m |
+| boat-canoe | Birch River | Canoe | 52,540 | 5.1 m |
 | yacht | Calypso 88 | Motor yacht | 523,112 | 28.4 m |
+| boat-pedal | Swan Lake 7 | Pedal boat | 132,724 | 3.1 m |
+| boat-kayak | Selkie 17 | Sea kayak | 45,602 | 5.4 m |
+| sail-cruiser | Albion 47 | Sailing yacht | 195,239 | 21.1 m |
+| boat-dinghy | Wagtail 42 | Sailing dinghy | 28,820 | 7.1 m |
 
 ## Ships and warships (`ships`): 32
 
@@ -137,11 +161,10 @@ stands in `FLEET.md`. 80 pieces now.
 
 ## Work machines (`machines`): 0
 
-## ? (`?`): 4
+## ? (`?`): 3
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | codex-race-gt | GT race car | GT race car | 131,702 | 5.0 m |
-| sedan-sport | Nocturne S | Sports sedan | 236,781 | 4.7 m |
 | codex-sedan-sport | Sports sedan | Sports sedan | 117,425 | 5.0 m |
 | codex-suv | Luxury SUV | Luxury SUV | 135,002 | 5.0 m |
