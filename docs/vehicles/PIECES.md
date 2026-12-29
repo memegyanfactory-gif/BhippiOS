@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 188 pieces now.
+stands in `FLEET.md`. 193 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -153,7 +153,7 @@ stands in `FLEET.md`. 188 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 10
+## Rockets, spaceships and UFOs (`space`): 15
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -163,10 +163,15 @@ stands in `FLEET.md`. 188 pieces now.
 | starfighter | Estoc 7 | Interceptor for space and air | 274,369 | 15.7 m |
 | rocket-heavy | Albatross 9 | Heavy launcher with three cores | 269,176 | 63.3 m |
 | rocket-moon | Tarn 5 | Three-stage moon rocket | 330,049 | 124.9 m |
-| satellite-comms | Heron 3 | Communications satellite | 35,382 | 24.2 m |
-| satellite-earth | Skua W | Weather and earth observer | 29,890 | 11.0 m |
+| capsule | Kestrel C2 | Crew capsule with service part | 101,756 | 13.1 m |
+| lander-moon | Moth 1 | Moon lander | 60,736 | 9.0 m |
+| satellite-comms | Heron 3 | Communications satellite | 38,262 | 24.2 m |
+| satellite-earth | Skua W | Weather and earth observer | 31,042 | 11.0 m |
 | telescope-space | Argus | Space telescope | 58,820 | 16.6 m |
-| probe-deep | Petrel 2 | Deep space probe | 28,874 | 11.8 m |
+| telescope-mirror | Loom | Telescope with a folding mirror | 119,907 | 16.9 m |
+| probe-deep | Petrel 2 | Deep space probe | 30,602 | 11.8 m |
+| rover-moon | Pebble | Open car for the moon | 40,237 | 3.4 m |
+| rover-mars | Sandpiper | Six-wheeled Mars rover | 37,692 | 4.0 m |
 
 ## Flying cars (`flying`): 0
 
