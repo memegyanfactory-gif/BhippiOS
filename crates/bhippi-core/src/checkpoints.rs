@@ -1038,7 +1038,7 @@ mod tests {
         write(&folder, "a.txt", "one");
         // Asks for them back, against any rule of ours.
         write(&folder, ".gitignore", "*.tmp\n!*.exr\n");
-        make("# big one.exr", NEW_FILES);
+        make("# big one.exr", NEW_FILES + 1);
         make("second.exr", NEW_FILES / 2 + 1);
         make("asset.exr", BIG + 1);
         let points = Checkpoints::new(&root.0);
@@ -1048,7 +1048,7 @@ mod tests {
         assert!(!saved().contains("big one"), "{}", saved());
         assert!(saved().contains("asset.exr"), "what fits is kept: {}", saved());
 
-        // The one left out stays out, though what is new would fit now.
+        // The one left out stays out, though each snapshot could take more.
         points.snapshot(&folder, "c", "m2").unwrap();
         make("third.exr", BIG + 1);
         points.snapshot(&folder, "c", "m3").unwrap();
