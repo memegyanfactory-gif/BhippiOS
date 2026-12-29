@@ -5,6 +5,7 @@ use super::*;
 use crate::twod::Grid;
 use crate::world::{Name, Transform};
 
+mod baked;
 mod lamps;
 mod worn;
 

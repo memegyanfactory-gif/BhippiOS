@@ -378,3 +378,34 @@ fn each_overlay_changes_the_image() {
         assert!(changed > 100, "{name} changed only {changed} pixels");
     }
 }
+
+/// The colour picture, and that of metal and roughness, can be laid down
+/// more often than the UVs say; the same as UVs that do so.
+#[test]
+fn two_pictures_have_scales_of_their_own() {
+    let Some(mut v) = viewer() else { return };
+    let once = |rough: bool| {
+        let mut m = textured();
+        if rough {
+            let mat = &mut m.materials[0];
+            (mat.metal_rough_texture, mat.base_color_texture) = (Some(0), None);
+            mat.metallic = 1.0;
+        }
+        m
+    };
+    for rough in [false, true] {
+        let (mut scaled, mut by_uvs) = (once(rough), once(rough));
+        let mat = &mut scaled.materials[0];
+        *(if rough { &mut mat.metal_rough_uv } else { &mut mat.base_color_uv }) = 3.0;
+        for uv in by_uvs.meshes.iter_mut().flat_map(|m| &mut m.uvs) {
+            *uv = uv.map(|c| c * 3.0);
+        }
+        let [once, scaled, by_uvs] = [once(rough), scaled, by_uvs].map(|m| {
+            v.set_model(&m);
+            // The usual view is matte.
+            shoot(&mut v, &View { true_material: rough, ..base_view(&m) })
+        });
+        assert_eq!(scaled.differing(&by_uvs), 0, "{rough}");
+        assert!(once.differing(&by_uvs) > 500, "{rough}: {}", once.differing(&by_uvs));
+    }
+}
