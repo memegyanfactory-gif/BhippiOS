@@ -154,6 +154,8 @@
       const blend = m.alphaMode === 'BLEND', name = m.name || '';
       let surface = SURFACE[x.surface];
       if (surface === undefined) surface = blend || trans > 0 ? SURFACE.glass : SURFACE.none;
+      // The glass of a driving mirror has silver behind it: nothing shows through.
+      if (surface === SURFACE.glass && p.metallicFactor === 1) surface = SURFACE.metal;
       return {
         name, surface, base: p.baseColorFactor || [1, 1, 1, 1], metal: p.metallicFactor === undefined ? 1 : p.metallicFactor, rough: p.roughnessFactor === undefined ? 1 : p.roughnessFactor,
         ior: e.KHR_materials_ior ? e.KHR_materials_ior.ior || 1.5 : 1.5, coat: c.clearcoatFactor || 0, coatRough: c.clearcoatRoughnessFactor || 0,

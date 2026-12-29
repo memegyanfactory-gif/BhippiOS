@@ -830,6 +830,8 @@ void main(){
  vec3 lobe=vec3(0);
 #else
  vec3 lobe=in_||hall?INSIDE(R,rough)*(hall&&kind==3.?.5:1.):around(vW,normalize(mix(R,N,rough*rough*.5)),rough);
+ // A driving mirror shows the road behind, not the room it hangs in.
+ if(in_&&rough<.03&&F0.g>.85)lobe=around(vW,R,rough)*uPane;
 #endif
  if(in_||hall)so=1.;
  vec3 H=normalize(L+V);
