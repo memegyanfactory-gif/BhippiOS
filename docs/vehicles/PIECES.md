@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 161 pieces now.
+stands in `FLEET.md`. 163 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -108,7 +108,7 @@ stands in `FLEET.md`. 161 pieces now.
 
 ## Tanks and army (`army`): 0
 
-## Planes (`planes`): 8
+## Planes (`planes`): 9
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -120,6 +120,7 @@ stands in `FLEET.md`. 161 pieces now.
 | drone-patrol | Vesper 4 | Long-range drone | 88,143 | 16.3 m |
 | prop-duster | Locust 800 | Crop duster | 161,618 | 17.4 m |
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
+| jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
 
 ## Fighter jets (`jets`): 2
 
@@ -144,7 +145,7 @@ stands in `FLEET.md`. 161 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 34
+## Boats and jet skis (`boats`): 35
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -182,6 +183,7 @@ stands in `FLEET.md`. 161 pieces now.
 | boat-hydroplane | Thunder Jay | Racing hydroplane | 50,161 | 9.7 m |
 | boat-hydrofoil | Silver Heron 27 | Passenger hydrofoil | 206,704 | 27.4 m |
 | boat-dragon | Jade Current | Dragon boat | 120,970 | 14.7 m |
+| boat-longship | Wave Serpent | Longship | 300,499 | 23.5 m |
 
 ## Ships and warships (`ships`): 32
 
