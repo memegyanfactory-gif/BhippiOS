@@ -1,0 +1,132 @@
+// Reads a vehicle's .glb (docs/vehicles/CONTRACT.md) into a few plain lists.
+'use strict';
+(() => {
+  const BV = window.BV, M = BV.M;
+  const SURFACE = { none: 0, paint: 1, metal: 2, plastic: 3, glass: 4, rubber: 5 };
+  BV.SURFACE = SURFACE;
+  const SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+  const KIND = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+  const FULL = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 };
+
+  // Base64 of a gzipped file, back to its bytes.
+  BV.unpack = async (text) => {
+    let bytes;
+    if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(text);
+    else { const s = atob(text); bytes = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i); }
+    if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes.buffer;
+    return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  };
+
+  function fromParts(n) {
+    if (n.matrix) return new Float32Array(n.matrix);
+    const [x, y, z, w] = n.rotation || [0, 0, 0, 1], s = n.scale || [1, 1, 1], t = n.translation || [0, 0, 0];
+    return new Float32Array([
+      (1 - 2 * (y * y + z * z)) * s[0], 2 * (x * y + z * w) * s[0], 2 * (x * z - y * w) * s[0], 0,
+      2 * (x * y - z * w) * s[1], (1 - 2 * (x * x + z * z)) * s[1], 2 * (y * z + x * w) * s[1], 0,
+      2 * (x * z + y * w) * s[2], 2 * (y * z - x * w) * s[2], (1 - 2 * (x * x + y * y)) * s[2], 0, t[0], t[1], t[2], 1]);
+  }
+
+  BV.readGlb = async (buf) => {
+    const head = new DataView(buf);
+    if (head.getUint32(0, true) !== 0x46546c67) throw new Error('This is not a .glb file.');
+    const jl = head.getUint32(12, true), j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jl))), bin = 20 + jl + 8;
+
+    const floats = (id) => {
+      const a = j.accessors[id], n = SIZE[a.type], out = new Float32Array(a.count * n);
+      if (a.bufferView === undefined) return out;
+      const v = j.bufferViews[a.bufferView], T = KIND[a.componentType], step = (v.byteStride || n * T.BYTES_PER_ELEMENT) / T.BYTES_PER_ELEMENT;
+      const at = bin + (v.byteOffset || 0) + (a.byteOffset || 0);
+      const src = at % T.BYTES_PER_ELEMENT ? new T(buf.slice(at, at + ((a.count - 1) * step + n) * T.BYTES_PER_ELEMENT)) : new T(buf, at, (a.count - 1) * step + n);
+      const k = a.normalized ? 1 / FULL[a.componentType] : 1;
+      if (step === n && k === 1) out.set(src); else for (let i = 0; i < a.count; i++) for (let c = 0; c < n; c++) out[i * n + c] = src[i * step + c] * k;
+      return out;
+    };
+    const whole = (id) => {
+      const a = j.accessors[id], v = j.bufferViews[a.bufferView], T = KIND[a.componentType], at = bin + (v.byteOffset || 0) + (a.byteOffset || 0);
+      return at % T.BYTES_PER_ELEMENT ? new T(buf.slice(at, at + a.count * T.BYTES_PER_ELEMENT)) : new T(buf, at, a.count);
+    };
+
+    // The pieces, each with where its node stands.
+    const pieces = [], nodes = j.nodes || [];
+    const walk = (id, up, wheel) => {
+      const n = nodes[id], m = M.mul(up, fromParts(n)), mine = /^wheel_/.test(n.name || '') ? { name: n.name, at: [m[12], m[13], m[14]] } : wheel;
+      if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, node: n.name || 'body' });
+      for (const c of n.children || []) walk(c, m, mine);
+    };
+    const scene = j.scenes ? j.scenes[j.scene || 0].nodes : nodes.map((_, i) => i);
+    for (const id of scene) walk(id, M.id(), null);
+    if (!pieces.length) throw new Error('There is nothing to draw in this file.');
+
+    let nv = 0, ni = 0;
+    for (const q of pieces) { nv += j.accessors[q.p.attributes.POSITION].count; ni += q.p.indices === undefined ? j.accessors[q.p.attributes.POSITION].count : j.accessors[q.p.indices].count; }
+    const pos = new Float32Array(nv * 3), nor = new Int16Array(nv * 4), uv = new Float32Array(nv * 4), idx = new Uint32Array(ni);
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], groups = [], of = new Map();
+    let v0 = 0, i0 = 0;
+    for (const q of pieces) {
+      const a = q.p.attributes, P = floats(a.POSITION), n = P.length / 3, m = q.m;
+      const N = a.NORMAL !== undefined ? floats(a.NORMAL) : null, U = a.TEXCOORD_0 !== undefined ? floats(a.TEXCOORD_0) : null, W = a.TEXCOORD_1 !== undefined ? floats(a.TEXCOORD_1) : null;
+      for (let i = 0; i < n; i++) {
+        const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], o = (v0 + i) * 3;
+        pos[o] = m[0] * x + m[4] * y + m[8] * z + m[12]; pos[o + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]; pos[o + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        for (let k = 0; k < 3; k++) { if (pos[o + k] < lo[k]) lo[k] = pos[o + k]; if (pos[o + k] > hi[k]) hi[k] = pos[o + k]; }
+        if (N) {
+          const s = N[i * 3], t = N[i * 3 + 1], r = N[i * 3 + 2];
+          const a0 = m[0] * s + m[4] * t + m[8] * r, a1 = m[1] * s + m[5] * t + m[9] * r, a2 = m[2] * s + m[6] * t + m[10] * r, l = 32767 / (Math.hypot(a0, a1, a2) || 1), w = (v0 + i) * 4;
+          nor[w] = a0 * l; nor[w + 1] = a1 * l; nor[w + 2] = a2 * l;
+        }
+        const w = (v0 + i) * 4;
+        if (U) { uv[w] = U[i * 2]; uv[w + 1] = U[i * 2 + 1]; }
+        if (W) { uv[w + 2] = W[i * 2]; uv[w + 3] = W[i * 2 + 1]; } else { uv[w + 2] = uv[w]; uv[w + 3] = uv[w + 1]; }
+      }
+      let count = n;
+      if (q.p.indices === undefined) for (let i = 0; i < n; i++) idx[i0 + i] = v0 + i;
+      else { const I = whole(q.p.indices); count = I.length; for (let i = 0; i < count; i++) idx[i0 + i] = I[i] + v0; }
+      const key = q.wheel ? q.wheel.name : 'body';
+      let g = of.get(key);
+      if (!g) {
+        const left = /l$/.test(key), front = /_f[lr]$/.test(key);
+        g = { name: key, wheel: !!q.wheel, at: q.wheel ? q.wheel.at : [0, 0, 0], left, front, prims: [] };
+        of.set(key, g); groups.push(g);
+      }
+      g.prims.push({ first: i0, count, mat: q.p.material || 0, node: q.node });
+      v0 += n; i0 += count;
+    }
+
+    const mats = (j.materials || [{}]).map((m) => {
+      const p = m.pbrMetallicRoughness || {}, e = m.extensions || {}, x = (m.extras && m.extras.bhippi) || {}, c = e.KHR_materials_clearcoat || {};
+      const tex = (t) => (t ? { image: j.textures[t.index].source, set: t.texCoord || 0 } : null);
+      const strength = e.KHR_materials_emissive_strength ? e.KHR_materials_emissive_strength.emissiveStrength : 1;
+      const trans = e.KHR_materials_transmission ? e.KHR_materials_transmission.transmissionFactor || 0 : 0;
+      const blend = m.alphaMode === 'BLEND', name = m.name || '';
+      let surface = SURFACE[x.surface];
+      if (surface === undefined) surface = blend || trans > 0 ? SURFACE.glass : SURFACE.none;
+      return {
+        name, surface, base: p.baseColorFactor || [1, 1, 1, 1], metal: p.metallicFactor === undefined ? 1 : p.metallicFactor, rough: p.roughnessFactor === undefined ? 1 : p.roughnessFactor,
+        ior: e.KHR_materials_ior ? e.KHR_materials_ior.ior || 1.5 : 1.5, coat: c.clearcoatFactor || 0, coatRough: c.clearcoatRoughnessFactor || 0,
+        trans, clear: blend || trans > 0, blend, twoSided: !!m.doubleSided,
+        emit: (m.emissiveFactor || [0, 0, 0]).map((v) => v * strength), flakes: x.flakes || 0, flake: (x.flake_size_mm || 0.35) / 1000, wearUv: x.wear_uv === undefined ? 1 : x.wear_uv,
+        normalScale: m.normalTexture && m.normalTexture.scale !== undefined ? m.normalTexture.scale : 1, occ: m.occlusionTexture && m.occlusionTexture.strength !== undefined ? m.occlusionTexture.strength : 1,
+        tBase: tex(p.baseColorTexture), tMR: tex(p.metallicRoughnessTexture), tNor: tex(m.normalTexture), tGuide: tex(m.occlusionTexture), tEmi: tex(m.emissiveTexture),
+      };
+    });
+    const images = await Promise.all((j.images || []).map((im) => {
+      const v = j.bufferViews[im.bufferView];
+      return createImageBitmap(new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    }));
+    return { pos, nor, uv, idx, groups, mats, images, lo, hi, count: nv };
+  };
+
+  // For the wireframe: which of a triangle's three edges are real. The two
+  // halves of a quad, (a, b, c)(a, c, d), share the one that is not drawn.
+  BV.quadEdges = (idx, prims) => {
+    const flags = new Uint8Array(idx.length / 3).fill(7);
+    let quads = 0;
+    for (const p of prims) {
+      const end = (p.first + p.count) / 3;
+      for (let t = p.first / 3; t < end; t++) {
+        if (t + 1 < end && idx[t * 3] === idx[t * 3 + 3] && idx[t * 3 + 2] === idx[t * 3 + 4]) { flags[t] = 3; flags[t + 1] = 6; quads++; t++; }
+      }
+    }
+    return { flags, quads };
+  };
+})();
