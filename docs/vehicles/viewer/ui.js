@@ -229,8 +229,8 @@
 
     panelPaint(c, head) {
       const a = this.app, own = c.ownPaint; if (!own) { this.elBody.append(h('p', { class: 'none', html: svg('info') + '<span>This one has no car paint.</span>' })); return; }
-      const now = () => c.paint || { ...own }, put = (d) => { for (const q of this.cars()) if (q.ownPaint) q.setPaint({ ...(q.paint || q.ownPaint), ...d }); a.redraw(); back.disabled = !this.cars().some((q) => q.paint); };
-      const back = button('undo', 'Back to its own paint', () => { for (const q of this.cars()) q.setPaint(null); a.redraw(); this.renderPanel(); }, { disabled: !this.cars().some((q) => q.paint) }); head.append(back);
+      const now = () => c.paint || { ...own }, put = (d) => { for (const q of this.cars()) if (q.ownPaint) { q.setPaint({ ...(q.paint || q.ownPaint), ...d }); a.soon(q); } a.redraw(); back.disabled = !this.cars().some((q) => q.paint); };
+      const back = button('undo', 'Back to its own paint', () => { for (const q of this.cars()) { q.setPaint(null); a.soon(q); } a.redraw(); this.renderPanel(); }, { disabled: !this.cars().some((q) => q.paint) }); head.append(back);
       const p = now(), same = (x) => x.toLowerCase() === p.color.toLowerCase(), name = h('b', {}, (COLOURS.find((x) => same(x[1])) || (c.paint && !same(own.color) ? ['Your own'] : ['Its own colour']))[0]), code = h('span', {}, p.color.toUpperCase());
       const input = h('input', { type: 'color', value: p.color, 'aria-label': 'Any colour' }), sws = h('div', { class: 'swatches' });
       const mark = (hex, word) => { for (const b of sws.children) b.classList.toggle('on', (b.dataset.c || '').toLowerCase() === hex.toLowerCase()); name.textContent = word; code.textContent = hex.toUpperCase(); };

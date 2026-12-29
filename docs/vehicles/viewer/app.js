@@ -312,13 +312,12 @@
     app.look.mode = q.get('mode') in BV.MODES ? q.get('mode') : 'full'; app.look.place = q.get('env') in BV.PLACES ? q.get('env') : 'studio';
     app.look.water = q.get('sea') !== '0'; app.look.ev = Number(q.get('ev')) || 0; for (const s of app.slots) s.view.ev = app.look.ev; app.viewName = q.get('view') || 'front34'; app.seat = app.viewName === 'cabin' ? Number(q.get('seat')) || 0 : null;
     if (other) await app.compare(id, other); else await app.single(id);
-    for (const s of app.slots) if (s.car) { if (s.car.flies) s.car.lift = Number(q.get('lift')) || 0; for (const w of (q.get('pose') || q.get('parts') || '').split(/[,;]/)) { const [n, v] = w.split(':'), as = (n || '').trim().toLowerCase(), all = s.car.moves.filter((m) => m.name === as || m.pair === as || m.title.toLowerCase() === as || (m.gear && as === 'gear')); for (const m of as ? all : []) { if (m.kind === 'spin') { m.turns = Number(v) || 0; s.car.pose(); } else s.car.set(m, Number(v) || 0); } } await app.lit(s); }
+    for (const s of app.slots) if (s.car) { if (s.car.flies) s.car.lift = Number(q.get('lift')) || 0; for (const w of (q.get('pose') || q.get('parts') || '').split(/[,;]/)) { const [n, v] = w.split(':'), as = (n || '').trim().toLowerCase(), all = s.car.moves.filter((m) => m.name === as || m.pair === as || m.title.toLowerCase() === as || (m.gear && as === 'gear')); for (const m of as ? all : []) { if (m.kind === 'spin') { m.turns = Number(v) || 0; s.car.pose(); } else s.car.set(m, Number(v) || 0); } } if (q.get('color')) s.car.setPaint({ ...s.car.ownPaint, color: '#' + q.get('color').replace('#', '') }); else if (s.car.paint) s.car.setPaint(null); await app.lit(s); }
     for (const s of app.slots) {
       const c = s.car; if (!c) { document.title = 'error: ' + (s.error || 'nothing loaded'); return; }
       Object.assign(c.level, { mud: num('mud'), dust: num('dust'), scratches: num('scratches'), water: num('water'), dents: num('dents') });
       const L = BV.lampsFrom(q); Object.assign(app.lamps, L); Object.assign(c.wants, L, { hold: L.turn || L.flash ? (q.has('phase') ? num('phase') : L.turn ? 0.4 : 0.05) : null }); c.lampsAt();
       c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.pose(); c.dents();
-      if (q.get('color')) c.setPaint({ ...c.ownPaint, color: '#' + q.get('color').replace('#', '') });
     }
     app.view(app.viewName || q.get('view') || 'front34', true); app.redraw();
   };

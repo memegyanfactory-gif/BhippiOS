@@ -10,7 +10,7 @@
   // fast its light falls off to the sides, and what is left of it there.
   BV.PLACES = {
     studio: { lamp: [0.8, 0.30], beam: [3.2, 0, 0.8], pool: 140, spill: 2.2, n: 0, name: 'Dark studio', room: [[-7.6, 0, -10], [7.6, 5.4, 10]], floor: [0.066, 0.068, 0.073], exp: 1.30, flat: 15, gloss: [0.4, 1.1, 0.026, 0.11], back: [[0.0165, 0.0172, 0.0190], [0.0030, 0.0032, 0.0038], [0.0165, 0.0172, 0.0190]], glow: 2.1, tone: 0, sat: 1.26, swatch: ['#2b2f35', '#0d0e10', '#ffffff'] },
-    light: { lamp: [0.6, 0.10], beam: [0.5, 0, 0.35], pool: 18, spill: 1.2, n: 1, name: 'Light studio', room: [[-6.5, 0, -8.5], [6.5, 4.6, 8.5]], floor: [0.70, 0.70, 0.705], exp: 0.86, flat: 13, gloss: [0.6, 0.5, 0.004, 0.8], back: [[0.90, 0.905, 0.915], [0.72, 0.73, 0.75], [0.86, 0.865, 0.875]], glow: 0.10, tone: 1, sat: 1.22, swatch: ['#f2f3f5', '#c9ccd1', '#ffffff'] },
+    light: { lamp: [0.6, 0.10], beam: [0.5, 0, 0.35], pool: 18, spill: 1.2, n: 1, name: 'Light studio', room: [[-7, 0, -9.5], [7, 5, 9.5]], floor: [0.60, 0.60, 0.606], exp: 0.86, flat: 13, gloss: [2.0, 0.42, 0.007, 0.70], back: [[0.86, 0.866, 0.878], [0.60, 0.61, 0.632], [0.86, 0.865, 0.875]], glow: 0.10, tone: 1, sat: 1.22, swatch: ['#f2f3f5', '#c9ccd1', '#ffffff'] },
     sunset: { lamp: [0.8, 0.22], beam: [1.6, 0, 0.7], pool: 40, spill: 2.0, n: 2, name: 'Low sun', floor: [0.140, 0.137, 0.132], exp: 1.85, flat: 95, gloss: [0, 0, 0, 1], sun: { size: 0.9 }, open: { turn: 168, up: 9, haze: 2.6, light: 16, white: [0.88, 1, 1.22], cloud: [0.42, 1500, 900, 0.028], veil: [0.8, 0.46, 0.74], hills: [0.84, 0.5, 700] }, sat: 1.25, swatch: ['#f0a35a', '#5a5f8c', '#ffcf8a'] },
     sunny: { lamp: [0.7, 0.14], beam: [0.7, 0, 0.4], pool: 26, spill: 1.6, n: 2, name: 'Sunny day', floor: [0.165, 0.160, 0.152], exp: 0.74, flat: 95, gloss: [0, 0, 0, 1], sun: { size: 0.7 }, open: { turn: 42, up: 47, haze: 1.2, light: 14, white: [1, 1, 1], cloud: [0.55, 1400, 1300, 0.022], veil: [0.35, 0.5, 0.8], hills: [0.80, 0.35, 3000] }, sat: 1.2, swatch: ['#7fb4ea', '#8f948f', '#ffffff'] },
     cloudy: { lamp: [0.7, 0.16], beam: [0.9, 0, 0.5], pool: 30, spill: 1.7, n: 3, name: 'After the rain', floor: [0.125, 0.125, 0.124], exp: 1.72, flat: 90, wet: 0.8, gloss: [0.3, 1, 0, 1], sun: { size: 11 }, open: { turn: 38, up: 46, haze: 2, light: 14, white: [1, 1, 1], sunny: 0.045, grey: 1, cloud: [0, 1, 1, 0], veil: [0, 0, 1], hills: [0.86, 0.5, 900] }, sat: 1.25, swatch: ['#dfe6ee', '#8c979f', '#ffffff'] },
@@ -218,11 +218,13 @@
       this.mats = glb.mats.map((m) => {
         const f0 = ((m.ior - 1) / (m.ior + 1)) ** 2, on = (t) => (t ? t.set + 1 : 0), lit = m.emit[0] + m.emit[1] + m.emit[2] > 0, name = m.name.toLowerCase();
         const amber = lit && m.emit[0] > m.emit[2] * 4 && m.emit[1] > m.emit[0] * 0.08 && m.emit[1] < m.emit[0] * 0.75, screen = /screen|lcd|display|gauge/.test(name);
-        const u = new Float32Array(32);
+        const u = new Float32Array(44);
         u.set([...m.base], 0); u.set([m.metal, m.rough, m.coat, m.coatRough], 4); const beam = lit && !amber && !screen && /beam|projector|bulb/.test(name), most = Math.max(...m.emit), glow = beam ? Math.max(1, 3.5 / most) : 1;
         u.set([...m.emit.map((x) => x * glow), !lit ? 0 : amber ? 2 : screen ? 3 : beam ? 5 : 1], 8);
         u.set([m.surface, m.flakes, m.flake, m.wearUv], 12); u.set([f0, m.trans, m.normalScale, m.tGuide ? m.occ : 0], 16);
         u.set([on(m.tBase), on(m.tMR), on(m.tNor), on(m.tGuide)], 20); u.set([on(m.tEmi), m.blend ? 1 : 0, 0, m.tBase ? m.tBase.scale : 1], 24);
+        // How often each picture lies on it, whether one of them holds the lacquer too, and the clean paint.
+        const size = (t) => (t ? t.scale : 1); u.set([size(m.tMR), size(m.tNor), size(m.tEmi), m.tCoat && m.tMR && m.tCoat.image === m.tMR.image ? 1 : 0, ...(m.paint || [0, 0, 0]), 0], 32);
         return { ...m, u, lit, red: lit && m.emit[0] > (m.emit[1] + m.emit[2]) * 2 && !amber, amber, screen, tex: { tBase: pic(m.tBase, true), tMR: pic(m.tMR), tNor: pic(m.tNor), tGuide: pic(m.tGuide), tEmi: pic(m.tEmi, true) } };
       });
       // Places and directions as pictures: the light is worked out point by point.
@@ -313,7 +315,8 @@
       if (this.hasCabin || this.entry.maker === 'claude') return p.node === 'cabin'; const m = this.mats[p.mat]; return !m.surface && (!m.lit || m.screen);
     }
 
-    // The colour its picture has at each point, and the number of its material.
+    // The colour its picture has at each point, and the number of its material;
+    // and how rough and how much metal each material is where it is clean.
     tones(glb) {
       const px = new Uint8Array(this.rows * 4096).fill(255), of = new Map();
       const look = (t) => { if (!of.has(t.image)) { const c = new OffscreenCanvas(256, 256), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(glb.images[t.image], 0, 0, 256, 256); of.set(t.image, x.getImageData(0, 0, 256, 256).data); } return of.get(t.image); };
@@ -321,6 +324,9 @@
         const m = glb.mats[p.mat], d = m.tBase ? look(m.tBase) : null, k = m.tBase && m.tBase.set ? 2 : 0, z = d ? m.tBase.scale : 1;
         for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i], o = v * 4; px[o + 3] = p.mat; if (d) { const a = glb.uv[o + k] * z, b = glb.uv[o + k + 1] * z, x = Math.floor((a - Math.floor(a)) * 256) & 255, y = Math.floor((b - Math.floor(b)) * 256) & 255, j = (y * 256 + x) * 4; px[o] = d[j]; px[o + 1] = d[j + 1]; px[o + 2] = d[j + 2]; } }
       }
+      for (const m of this.mats) m.clean = { metal: m.metal, rough: m.rough };
+      const some = new Map(); for (const q of this.groups) for (const p of q.prims) { const m = glb.mats[p.mat]; if (!m.tMR) continue; if (!some.has(p.mat)) some.set(p.mat, [[], []]); const d = look(m.tMR), k = m.tMR.set ? 2 : 0, z = m.tMR.scale, [g, b] = some.get(p.mat); for (let i = p.first; i < p.first + p.count; i += 3 * Math.max(1, Math.round(p.count / 6000))) { const o = glb.idx[i] * 4, x = glb.uv[o + k] * z, y = glb.uv[o + k + 1] * z, j = ((Math.floor((y - Math.floor(y)) * 256) & 255) * 256 + (Math.floor((x - Math.floor(x)) * 256) & 255)) * 4; g.push(d[j + 1]); b.push(d[j + 2]); } }
+      const mid = (l) => l.sort((a, b) => a - b)[l.length >> 1] / 255; for (const [i, [g, b]] of some) { const m = this.mats[i]; if (g.length) m.clean = { metal: m.metal * mid(b), rough: m.rough * mid(g) }; m.u.set([m.clean.rough, m.clean.metal, m.rough, m.metal], 40); }
       this.tint = px; this.tAlb = this.g.texture({ w: 1024, h: this.rows, data: px, format: 'SRGB', nearest: true });
     }
     // What light meets on its way through a clear material, once.
@@ -351,7 +357,7 @@
     }
     table() {
       const t = this.tree, at = t.mats * 4;
-      this.mats.forEach((m, i) => { const u = m.u; t.data.set([u[0], u[1], u[2], u[4], u[8], u[9], u[10], u[11], ...Car.through(m), m.clear ? 1 : 0, u[5], u[16], u[6], u[7]], at + i * 16); });
+      this.mats.forEach((m, i) => { const u = m.u; const c = this.paint && this.coats.has(i) ? { metal: u[4], rough: u[5] } : m.clean; t.data.set([u[0], u[1], u[2], c.metal, u[8], u[9], u[10], u[11], ...Car.through(m), m.clear ? 1 : 0, c.rough, u[16], u[6], u[7]], at + i * 16); });
       const area = [0, 0, 0, 0]; this.mats.forEach((m) => { if (m.clear && !/lens|lamp|optic|light/i.test(m.name)) { const c = Car.through(m); for (let k = 0; k < 3; k++) area[k] += c[k] * m.area; area[3] += m.area; } }); this.pane = area[3] ? area.slice(0, 3).map((c) => Math.pow(c / area[3], 1.5)) : [0.8, 0.82, 0.8];
     }
     static runs(glb) { const r = []; for (const q of glb.groups) for (const p of q.prims) r.push(p.first, p.count, p.mat, glb.mats[p.mat].clear ? 1 : 0); return new Uint32Array(r); }
@@ -412,27 +418,28 @@
       }
       let best = -1; this.mats.forEach((m, i) => { m.area = area[i]; if (m.surface === SURFACE.paint && (best < 0 || area[i] > area[best])) best = i; });
       this.main = best;
-      const m = this.mats[best];
+      const m = this.mats[best], own = (q) => (q.paint ? q.paint.map((x, k) => x * q.base[k]) : q.base.slice(0, 3));
       // The same paint may be there several times, laid on with other scales.
-      this.coats = new Set(m ? this.mats.map((q, i) => i).filter((i) => { const q = this.mats[i]; return i === best || (q.surface === SURFACE.paint && q.name === m.name && q.base.every((x, k) => Math.abs(x - m.base[k]) < 1e-3)); }) : []);
-      this.ownPaint = m ? { color: BV.hexOf(m.base), flakes: m.flakes, flake: m.flake * 1000, rough: m.rough, metal: m.metal, coat: m.coat, coatRough: m.coatRough, pearl: 0 } : null;
+      this.coats = new Set(m ? this.mats.map((q, i) => i).filter((i) => { const q = this.mats[i]; return i === best || (q.surface === SURFACE.paint && q.name === m.name && own(q).every((x, k) => Math.abs(x - own(m)[k]) < 2e-3)); }) : []);
+      this.ownPaint = m ? { color: BV.hexOf(own(m)), flakes: m.flakes, flake: m.flake * 1000, rough: m.clean.rough, metal: m.clean.metal, coat: m.coat, coatRough: m.coatRough, pearl: 0 } : null;
     }
     // The paint as chosen in the panel, or its own again (null).
     setPaint(p) {
       this.paint = p; if (!this.mats[this.main]) return; const bare = !!p && p.color !== this.ownPaint.color, c = p ? BV.hex(p.color) : null;
       for (const i of this.coats) {
-        const m = this.mats[i], u = m.u;
+        const m = this.mats[i], u = m.u, dirt = !!p && !!m.paint && !!m.tBase; u[39] = dirt ? 1 : 0;
         if (!p) { u.set(m.base, 0); u.set([m.metal, m.rough, m.coat, m.coatRough], 4); u[13] = m.flakes; u[14] = m.flake; u[20] = m.tBase ? m.tBase.set + 1 : 0; u[21] = m.tMR ? m.tMR.set + 1 : 0; continue; }
-        u.set([...c, 1], 0); u.set([p.metal, p.rough, p.coat, p.coatRough], 4); u[13] = p.flakes; u[14] = p.flake / 1000; u[20] = !bare && m.tBase ? m.tBase.set + 1 : 0; u[21] = 0;
+        u.set([...c, 1], 0); u.set([p.metal, p.rough, p.coat, p.coatRough], 4); u[13] = p.flakes; u[14] = p.flake / 1000; u[20] = (dirt || !bare) && m.tBase ? m.tBase.set + 1 : 0; u[21] = dirt && m.tMR ? m.tMR.set + 1 : 0;
       }
-      this.recoat(bare); if (!p) { this.pearl = [0, 0, 0, 0]; return; }
+      const m = this.mats[this.main]; this.recoat(p && m.paint && m.tBase ? 2 : bare ? 1 : 0); if (!p) { this.pearl = [0, 0, 0, 0]; return; }
       // A pearl leans to the next colour round the wheel.
       const [r, g, b] = c; this.pearl = [Math.min(1, b * 0.7 + 0.25 + r * 0.2), Math.min(1, r * 0.35 + 0.12 + g * 0.2), Math.min(1, g * 0.6 + 0.35 + b * 0.3), p.pearl || 0];
     }
 
     // Rays and the light that goes from part to part learn of new paint too.
-    recoat(bare) {
-      const g = this.g, gl = g.gl; if (bare !== !!this.bare) { this.bare = bare; let px = this.tint; if (bare) { px = px.slice(); for (let o = 0; o < px.length; o += 4) if (this.coats.has(px[o + 3])) px[o] = px[o + 1] = px[o + 2] = 255; } gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tAlb); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, this.rows, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    // `how`: 0 its own picture, 1 none, 2 the dirt of it over another paint.
+    recoat(how) {
+      const g = this.g, gl = g.gl; if (how !== (this.how || 0)) { this.how = how; let px = this.tint; if (how) { px = px.slice(); const lin = Array.from({ length: 256 }, (_, i) => BV.toLinear(i / 255)), back = Uint8Array.from({ length: 1025 }, (_, i) => Math.round(BV.toShown(i / 1024) * 255)), was = this.mats.map((m) => (m.paint || [1, 1, 1]).map((x) => Math.max(x, 0.002))); for (let o = 0; o < px.length; o += 4) { const i = px[o + 3]; if (!this.coats.has(i)) continue; const w = was[i]; px[o] = px[o + 1] = px[o + 2] = how === 1 ? 255 : back[Math.round(Math.min(1, lin[px[o]] / w[0], lin[px[o + 1]] / w[1], lin[px[o + 2]] / w[2]) * 1024)]; } } gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tAlb); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, this.rows, gl.RGBA, gl.UNSIGNED_BYTE, px); }
       this.coatN++; if (!this.tTree) return; this.table(); const t = this.tree, at = t.mats * 4; gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tTree); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, t.mats / 2048, 2048, 1, gl.RGBA, gl.FLOAT, t.data.subarray(at, at + 8192)); this.stillOld = true;
     }
 

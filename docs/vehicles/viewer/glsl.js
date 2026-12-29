@@ -76,20 +76,22 @@ vec3 place(vec3 d){
  }
  return c;}
 #elif ENV==1
-// Light studio: a white room; dark flags give the shapes their edges.
+// Light studio: a white cove without corners under one very large bank of
+// light. The walls are bright at the foot and run into grey above, so a body
+// side carries light, then dark, then the bank along its shoulder.
 vec3 place(vec3 d){
  vec3 p=roomHit(vec3(0,1,0),d);
  if(p.y<uRoomLo.y+.01)return uFloorL;
  if(p.y>uRoomHi.y-.01){
-  float bank=rect(p.xz,vec2(0,.1),vec2(1.9,4.6),.12);
-  float flag=rect(p.xz,vec2(0,.1),vec2(2.75,5.6),.25);
-  return mix(mix(vec3(.62,.63,.65),vec3(.10,.10,.105),flag),vec3(2.9,2.87,2.82),bank);
+  vec2 off=max(abs(p.xz-vec2(.1,.2))-vec2(2.3,5.3),0.);
+  return vec3(1.,.992,.978)*panel(p.xz,vec2(.1,.2),vec2(2.3,5.3),.22,.20)*mix(2.9,5.8,smoothstep(-5.,5.4,p.z+p.x*.5))+vec3(.10,.102,.108)+vec3(.46)*exp(-length(off)*1.15);
  }
- float h=p.y;vec3 c=mix(vec3(.88,.885,.89),vec3(.60,.61,.63),smoothstep(.3,uRoomHi.y,h));
+ float h=p.y;vec3 c=mix(uFloorL*.72,vec3(.215,.22,.235),smoothstep(-.3,3.0,h));
  if(abs(p.x)>uRoomHi.x-.01){
-  c=mix(c,vec3(.13,.132,.14),rect(vec2(p.z,h),vec2(0.,1.72),vec2(6.,.13),.05));
-  c+=vec3(1.1)*rect(vec2(p.z,h),vec2(0.,2.7),vec2(5.,.45),.1);
- }else c=mix(c,vec3(.2),rect(vec2(abs(p.x),h),vec2(2.6,1.8),vec2(.12,1.6),.05)*.8);
+  if(p.x>0.)c+=vec3(1.,.992,.978)*panel(vec2(p.z,h),vec2(1.7,2.7),vec2(4.4,1.05),.24,.30)*1.5;
+  else c+=vec3(.97,.985,1.)*panel(vec2(p.z,h),vec2(-.5,3.1),vec2(5.4,.40),.12,.30)*2.4;
+ }else if(p.z<0.)c=mix(c,vec3(.10),rect(vec2(abs(p.x),h),vec2(3.3,1.9),vec2(.42,1.7),.10)*.80);
+ else c+=vec3(1.,.992,.978)*panel(vec2(p.x,h),vec2(-1.2,2.5),vec2(2.6,.8),.22,.35)*1.1;
  return c;}
 #elif ENV<4
 // The open air. What air and haze send is worked out beforehand (tAir), clouds
@@ -460,13 +462,30 @@ float lampNear(vec3 p){float k=0.;if(uTraced>.5)for(int i=0;i<4;i++)k=max(k,1.-s
 int domeAt(vec3 p,out vec3 c,out vec4 f){for(int i=0;i<4;i++)if(uBeam[i].w>0.){f=vec4(uBeamD[i].xyz,uBeam[i].w);c=p-uBeam[i].xyz;float x=dot(c,f.xyz);if(abs(x)<f.w*.42&&length(c-f.xyz*x)<f.w*1.01)return i;}return -1;}
 `;
 
+  // What the file says of a place. Another paint goes under the dirt that its
+  // pictures show: as much as one sees of the clean paint takes the new
+  // colour, what lies on it stays. How much lies there the lacquer's picture
+  // tells, or else how much duller the place is than the clean paint.
+  const SKIN = `
+uniform vec4 uM[11];uniform sampler2D tBase,tMR;
+vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
+vec3 repaint(vec3 p,vec3 now,float on){vec3 was=max(uM[9].rgb,vec3(.002)),k=p/was;float q=min(k.r,min(k.g,k.b)),s=min(q,on<0.?1.2:1.15*(1.-on));vec3 r=max(p-s*was,0.);
+ if(on>=0.)return now*s+r*smoothstep(0.,.3,on);
+ return now*s*(1.-clamp(dot(r,vec3(.3,.6,.1))*6.,0.,1.)*smoothstep(1.2,2.5,q))+r;}
+void skin(out vec4 base,out float metal,out float rough,out float coat){
+ base=uM[0];metal=uM[1].x;rough=uM[1].y;coat=uM[1].z;bool other=uM[9].w>.5;float on=-1.;
+ if(uM[5].y>.5){vec4 t=texture(tMR,setOf(uM[5].y)*uM[8].x);
+  if(uM[8].w>.5){coat*=t.r;on=1.-t.r;}
+  if(other){vec2 q=t.gb*uM[10].zw;float far=q.x-uM[10].x;if(on<0.)on=smoothstep(.06,.42,far);rough=mix(clamp(rough+far,.02,1.),q.x,on);metal=mix(metal,q.y,on);}
+  else{rough*=t.g;metal*=t.b;}}
+ if(uM[5].x>.5){vec4 t=texture(tBase,setOf(uM[5].x)*uM[6].w);if(other)base.rgb=repaint(t.rgb,base.rgb,on);else base*=t;}}
+`;
   S.carF = NOISE + DENT + LIGHT + NEAR + `
 in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;out vec4 o;
-uniform vec4 uM[8];uniform mat4 uAnim;
-uniform sampler2D tBase,tMR,tNor,tGuide,tEmi,tWear,tDetail,tSlope,tPeel;
+uniform mat4 uAnim;` + SKIN + `
+uniform sampler2D tNor,tGuide,tEmi,tWear,tDetail,tSlope,tPeel;
 uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock,uInner;uniform vec3 uPane,uFill[2],uCabLo,uCabHi;uniform int uMode;uniform float uSoft,uCheap,uPass,uIn,uShow;
 const float TILE=1./.62;
-vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
 vec4 tri(sampler2D t,vec3 p,vec3 w){vec4 c=vec4(0);if(w.x>.02)c+=texture(t,p.zy,-1.)*w.x;if(w.y>.02)c+=texture(t,p.xz,-1.)*w.y;if(w.z>.02)c+=texture(t,p.xy,-1.)*w.z;return c;}
 // Slopes as told by the three pictures, back in the car's own directions.
 vec3 slope(vec4 x,vec4 y,vec4 z,vec3 w,bool drops){
@@ -507,15 +526,13 @@ void main(){
  if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(vP,i,g,w);if(h>0.)n=normalize(n-g*dot(w,n)/(1.+dot(w,g)));}
  vec3 nDent=n;
  // The material, as the file has it.
- vec4 base=uM[0];if(uM[5].x>.5)base*=texture(tBase,setOf(uM[5].x)*uM[6].w);
- float metal=uM[1].x,rough=uM[1].y,coat=uM[1].z,coatR=uM[1].w;
- if(uM[5].y>.5){vec4 t=texture(tMR,setOf(uM[5].y));rough*=t.g;metal*=t.b;}
+ vec4 base;float metal,rough,coat,coatR=uM[1].w;skin(base,metal,rough,coat);
  vec3 nc=n;
- if(uM[5].z>.5&&uCheap<.5){vec3 t=texture(tNor,setOf(uM[5].z)).xyz*2.-1.;t.xy*=uM[4].z;t.y=-t.y;n=normalize(frame(n,vP,setOf(uM[5].z))*t);}
+ if(uM[5].z>.5&&uCheap<.5){vec3 t=texture(tNor,setOf(uM[5].z)*uM[8].y).xyz*2.-1.;t.xy*=uM[4].z;t.y=-t.y;n=normalize(frame(n,vP,setOf(uM[5].z))*t);}
  vec2 wuv=vU.xy*uM[3].w;
  vec3 guide=vec3(1,0,.35);if(uM[5].w>.5)guide=texture(tGuide,uM[5].w>1.5?vU.zw:wuv).rgb;
  vec4 map=surf>.5?texture(tWear,wuv):vec4(0);
- float f0=uM[4].x;vec3 emit=uM[2].rgb;if(uM[6].x>.5)emit*=texture(tEmi,setOf(uM[6].x)).rgb;
+ float f0=uM[4].x;vec3 emit=uM[2].rgb;if(uM[6].x>.5)emit*=texture(tEmi,setOf(uM[6].x)*uM[8].z).rgb;
  // 1 strips and bulbs, 3 screens, 4 what glows in the cabin, 5 projectors, 6 windows.
  float kind=uM[2].w;emit=kind==3.||kind==4.||uIn>.5?emit*uShow:glowNow(emit,uM[7],vU.x*uM[6].z,vP.x);
  vec3 F0=mix(vec3(f0),base.rgb,metal),diff=base.rgb*(1.-metal);
@@ -746,8 +763,7 @@ vec3 follow(vec3 p,vec3 d,float r,int deep,out vec3 own){
 `;
   S.sparkF = NOISE + LIGHT + NEAR + BV.TREE + `uniform vec4 uMore;uniform float uShow;` + S.FOLLOW + `
 in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;out vec4 o;
-uniform vec4 uM[8];uniform mat4 uAnim;uniform sampler2D tBase,tMR,tWear;uniform vec4 uLevel;uniform float uGlass;
-vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
+uniform mat4 uAnim;uniform sampler2D tWear;uniform vec4 uLevel;uniform float uGlass;` + SKIN + `
 void main(){
  vec3 V=normalize(uEye-vW),n0=normalize(vNo);if(!gl_FrontFacing)n0=-n0;vec3 N=normalize(mat3(uAnim)*n0),p,d,k,own=vec3(0),c;float r;vec3 u=rnd(ivec3(ivec2(gl_FragCoord.xy),int(uSeed)*7+3));
  vec4 map=uM[3].x>.5?texture(tWear,vU.xy*uM[3].w):vec4(0);float clean=uM[3].x>.5?1.-clamp(map.r*1.6+map.g+uLevel.x*.9+uLevel.y*.55,0.,1.):1.,into=0.;
@@ -759,7 +775,7 @@ void main(){
   into=pow(max(dot(V,normalize(vec3(f.x*.12,-.01,1.))),0.),40.)*uMore.y;
  }else{
   float near=lampNear(vP);if(near<=0.||uM[2].w>0.)discard;
-  vec4 b=uM[0];if(uM[5].x>.5)b*=texture(tBase,setOf(uM[5].x)*uM[6].w);float metal=uM[1].x,rough=uM[1].y,coat=uM[1].z;if(uM[5].y>.5){vec4 t=texture(tMR,setOf(uM[5].y));rough*=t.g;metal*=t.b;}
+  vec4 b;float metal,rough,coat;skin(b,metal,rough,coat);
   float nv=clamp(abs(dot(N,V)),1e-3,1.);
   if(coat>.3){r=clamp(uM[1].w,.015,1.);vec2 cb=dfg(nv,r);k=vec3((.04*cb.x+cb.y)*coat);}
   else{r=clamp(rough,.03,1.);vec3 F0=mix(vec3(uM[4].x),b.rgb,metal);vec2 ab=dfg(nv,r);k=(F0*ab.x+ab.y)*(1.+F0*(1./max(ab.x+ab.y,.2)-1.)*.6);}
@@ -1025,7 +1041,7 @@ void main(){
  float v=max(best,sum);if(v<=.002)discard;
  o=vec4(v);}`;
   S.settleV = `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;uniform float uWear;out vec4 vU;out float vUp;void main(){vU=aU;vUp=max(normalize(aN.xyz).y,0.);gl_Position=vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
-  S.settleF = `in vec4 vU;in float vUp;out vec4 o;uniform sampler2D tGuide;uniform vec4 uM[8];uniform vec2 uLv;
+  S.settleF = `in vec4 vU;in float vUp;out vec4 o;uniform sampler2D tGuide;uniform vec4 uM[11];uniform vec2 uLv;
 void main(){float b=uM[5].w>.5?texture(tGuide,uM[5].w>1.5?vU.zw:vU.xy*uM[3].w).b:.35;o=vec4(uLv.x*(.2+1.5*b),uLv.y*(.35+.65*vUp),0.,0.);}`;
   S.coverV = `layout(location=0)in vec3 aP;layout(location=2)in vec4 aU;uniform float uWear;void main(){gl_Position=vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
   S.coverF = `out vec4 o;void main(){o=vec4(1);}`;
