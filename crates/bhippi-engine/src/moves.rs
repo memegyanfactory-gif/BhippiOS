@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bhippi_formats::{Model, MoveKind, pose as posing};
+use bhippi_formats::{Follow, Model, MoveKind, pose as posing};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +100,8 @@ pub struct Mover {
     own: Vec<String>,
     pair: Vec<String>,
     by: By,
+    /// It goes by where another one of them is, and nobody names it.
+    lead: Option<(usize, Follow)>,
     /// It goes the other way than the first that is called so, as the stay of
     /// a leg does.
     against: bool,
@@ -207,8 +209,15 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
             own: vec![node.to_string(), m.name.clone()],
             pair: vec![paired(node).to_string(), paired(&m.name).to_string()],
             by,
+            lead: None,
             against: false,
         });
+    }
+    for f in &model.follows {
+        let find = |bone: usize| out.iter().position(|m| m.bone == bone && m.lead.is_none());
+        let (Some(i), Some(lead)) = (find(f.node), find(f.lead)) else { continue };
+        let (own, pair, by) = (Vec::new(), Vec::new(), By::Nothing);
+        out[i] = Mover { own, pair, by, lead: Some((lead, f.clone())), ..out[i].clone() };
     }
     let firsts: Vec<f32> = (out.iter())
         .map(|m| out.iter().find(|o| o.label == m.label).map_or(0.0, Mover::far))
@@ -240,8 +249,8 @@ pub(crate) fn movers(model: &Model) -> Vec<Mover> {
             let pair = if two { &node[..node.len() - 1] } else { node };
             let (own, pair) = (called(&[node]), called(&[pair]));
             let above = above(bone).skip(1).collect();
-            let label = node.to_string();
-            Mover { bone, above, kind, axis, ends, label, own, pair, by, against: false }
+            let (label, lead) = (node.to_string(), None);
+            Mover { bone, above, kind, axis, ends, label, own, pair, by, lead, against: false }
         };
         if front(bone) && !steered(bone) {
             let by = By::Steering { side: rest[bone][3][0], base, way: 1.0 };
@@ -488,7 +497,48 @@ fn standing(rig: &Rig, moves: &Moves) -> Vec<At> {
             |(against, v)| m.told(against, *v),
         ))
     };
-    rig.movers.iter().zip(said(&rig.movers, &moves.to)).map(at).collect()
+    let mut all = rig.movers.iter().zip(said(&rig.movers, &moves.to)).map(at).collect::<Vec<_>>();
+    led(&rig.movers, &mut all);
+    all
+}
+
+/// Puts what goes by another part where that has it.
+fn led(movers: &[Mover], at: &mut [At]) {
+    for (i, m) in movers.iter().enumerate() {
+        if let Some((lead, by)) = &m.lead {
+            at[i] = At::rest(by.at(movers[*lead].within(at[*lead].now)));
+        }
+    }
+}
+
+/// Turns what points at another part to where that is now.
+fn point(rig: &Rig, moved: &mut [Option<M4>]) {
+    let worlds = |by: &[Option<M4>]| {
+        let mut all: Vec<M4> = Vec::with_capacity(rig.bones.len());
+        for (i, b) in rig.bones.iter().enumerate() {
+            let own = by.get(i).copied().flatten().map_or(b.rest, |by| math::mul(&b.rest, &by));
+            let up = b.parent.filter(|p| *p < i);
+            all.push(up.map_or(own, |p| math::mul(&all[p], &own)));
+        }
+        all
+    };
+    let (rest, now) = (worlds(&[]), worlds(moved));
+    for a in &rig.aims {
+        if moved[a.node].is_some() {
+            continue;
+        }
+        let seen = |all: &[M4]| {
+            math::normalize(math::point(&math::invert(&all[a.node]), math::point(&all[a.to], a.at)))
+        };
+        let (from, to) = (seen(&rest), seen(&now));
+        let axis = math::cross(from, to);
+        let sin = length(axis);
+        if sin > 1e-6 {
+            let (s, c) = (sin.atan2(math::dot(from, to)) / 2.0).sin_cos();
+            let [x, y, z] = math::scale(axis, s / sin);
+            moved[a.node] = Some(posing::trs([0.0; 3], [x, y, z, c], [1.0; 3]));
+        }
+    }
 }
 
 /// One step of the game, after everything has moved; without any time, just
@@ -530,6 +580,9 @@ pub fn step(world: &mut World, rigs: &mut Rigs, dt: f32) {
         let mut steered = (usize::MAX, 0.0);
         let to = said(&rig.movers, &moves.to).into_iter().zip(ways);
         for ((mover, at), (told, way)) in rig.movers.iter().zip(&mut now.at).zip(to) {
+            if mover.lead.is_some() {
+                continue;
+            }
             let told = told.map(|(against, v)| mover.told(against, *v));
             let way = way.map(|(_, way)| way);
             match mover.by {
@@ -559,6 +612,7 @@ pub fn step(world: &mut World, rigs: &mut Rigs, dt: f32) {
                 at.round = (at.round + turns).rem_euclid(1.0);
             }
         }
+        led(&rig.movers, &mut now.at);
         // Nothing is written while nothing moves.
         if !old.is_some_and(|o| o.is_of(&rig) && o.at == now.at && o.asked.is_empty()) {
             world.insert(e, now);
@@ -589,7 +643,13 @@ pub fn shifts(world: &World, e: Entity, rig: &Rig) -> Vec<Option<M4>> {
             }
         }
     }
-    if out.iter().all(Option::is_none) { Vec::new() } else { out }
+    if out.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    if !rig.aims.is_empty() {
+        point(rig, &mut out);
+    }
+    out
 }
 
 /// What scripts read: the component, and of each part where it is at this
@@ -806,6 +866,45 @@ mod tests {
         assert_eq!((now.now["Nose gear"], now.now["flap_r"]), (45.0, 0.0));
         assert_eq!((now.ends["Flaps"], now.ends["Propeller"]), ([0.0, 40.0], [0.0, 1.0]));
         assert!(!now.now.contains_key("turret"), "it has a name of its own: {now:?}");
+    }
+
+    /// An excavator's arm: the cylinder points at the boom, wherever that is,
+    /// and the link goes along with it.
+    #[test]
+    fn cylinders_point_and_links_follow() {
+        let mut arm = model(
+            &[
+                ("body", None, [0.0; 3]),
+                ("barrel", Some(0), [0.0, 1.0, -2.0]),
+                ("boom", Some(0), [0.0, 1.0, 0.0]),
+                ("link", Some(2), [0.0, 0.0, 3.0]),
+            ],
+            &[
+                (2, MoveKind::Turn, [-1.0, 0.0, 0.0], [0.0, 90.0], "Boom"),
+                (3, MoveKind::Turn, X, [0.0, 90.0], ""),
+            ],
+        );
+        arm.aims = vec![bhippi_formats::Aim { node: 1, to: 2, at: [0.0, 0.0, 2.0] }];
+        arm.follows = vec![Follow { node: 3, lead: 2, table: vec![[0.0, 0.0], [90.0, 45.0]] }];
+        let (mut w, mut rigs, e) = put(&arm, told(&[("Boom", 90.0)]));
+        let look = |w: &World, rig: &Rig, bone: usize| {
+            let m = shifts(w, e, rig)[bone].unwrap();
+            math::sub(math::point(&m, [0.0, 0.0, 1.0]), math::point(&m, [0.0; 3]))
+        };
+        let near = |a: V3, b: V3| assert!(length(math::sub(a, b)) < 1e-4, "{a:?} {b:?}");
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let rig = Rig::of(&arm);
+        // In the editor, where no time passes, and in the game.
+        for _ in 0..2 {
+            near(look(&w, &rig, 1), [0.0, half, half]);
+            near(look(&w, &rig, 3), [0.0, -half, half]);
+            step(&mut w, &mut rigs, DT);
+        }
+        let now = now(&w, e).unwrap();
+        assert_eq!(now.now.keys().collect::<Vec<_>>(), ["Boom"], "nobody names the link");
+        assert!(set(&mut w, e, "Boom", Some(0.0), Some(0.0)).unwrap());
+        step(&mut w, &mut rigs, DT);
+        assert!(shifts(&w, e, &rig).is_empty());
     }
 
     /// The names that real files have: a jet's gear and a battleship's guns.

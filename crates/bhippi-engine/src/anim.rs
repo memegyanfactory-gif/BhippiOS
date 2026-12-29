@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bhippi_formats::{Bone, Clip, Model, MorphChannel, Viewpoint, pose as posing};
+use bhippi_formats::{Aim, Bone, Clip, Model, MorphChannel, Viewpoint, pose as posing};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -164,6 +164,8 @@ pub struct Rig {
     pub channels: Vec<MorphChannel>,
     /// What can move by itself, and the places to look from.
     pub movers: Vec<Mover>,
+    /// What keeps pointing at another part.
+    pub aims: Vec<Aim>,
     pub views: Vec<Viewpoint>,
     root: M4,
 }
@@ -176,6 +178,7 @@ impl Rig {
             clips: model.clips.clone(),
             channels: model.morph_channels.clone(),
             movers: moves::movers(model),
+            aims: model.aims.clone(),
             views: model.views.clone(),
             root: model.root,
         }
