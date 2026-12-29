@@ -202,7 +202,13 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
     if (!this.inRows || !this.tree || !eye.every((x, k) => x > this.inBox.lo[k] - 0.5 && x < this.inBox.hi[k] + 0.5)) return null;
     // The nearest seat that one sees from there tells it.
     const all = this.seats.map((q) => ({ q, d: V.len(V.sub(q.eye, eye)) })).sort((a, b) => a.d - b.d);
-    for (const { q, d } of all) { if (!q.hall && d > 0.5 && BV.cast(this.tree, q.eye, V.mul(V.sub(eye, q.eye), 1 / d), d, true)) continue; if (!q.hall) q.hall = new Room(this, q.eye, q.to); if (q.hall.wide ? q.hall.has(eye) : d < 3) return q.hall.wide ? q.hall : null; }
+    const hid = (q, d) => d > 0.5 && BV.cast(this.tree, q.eye, V.mul(V.sub(eye, q.eye), 1 / d), d, true);
+    let low = false;
+    for (const { q, d } of all) {
+      if ((!q.hall || low) && hid(q, d)) continue; if (!q.hall) q.hall = new Room(this, q.eye, q.to);
+      // What looks small from one seat is still the hall that the next one sees.
+      if (q.hall.wide) { if (q.hall.has(eye)) return q.hall; } else if (d < 3) low = true;
+    }
     return null;
   };
   // A hall with an open door: one looks into it from outside too.
