@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 149 pieces now.
+stands in `FLEET.md`. 153 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -39,7 +39,7 @@ stands in `FLEET.md`. 149 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 10
+## Trucks, vans and buses (`trucks`): 14
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -52,7 +52,11 @@ stands in `FLEET.md`. 149 pieces now.
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
-| van-cargo | Carta 35 | Panel van | 302,621 | 6.0 m |
+| van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
+| van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
+| ambulance | Carta Medic | Ambulance | 348,946 | 6.3 m |
+| van-police | Carta Patrol | Police van | 339,455 | 6.0 m |
+| minibus | Carta 17 | Minibus | 326,356 | 6.5 m |
 
 ## Bikes and scooters (`bikes`): 40
 
