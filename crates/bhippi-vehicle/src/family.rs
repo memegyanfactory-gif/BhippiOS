@@ -218,12 +218,23 @@ fn kits(v: &mut Value, fetch: Fetch<'_>, deep: usize) -> Result<(), String> {
 }
 
 /// A kit's nodes: the first one is the thing itself and takes the name and
-/// the place, the others are fixed to it or to each other.
+/// the place, the others are fixed to it or to each other. `scale` makes all of
+/// it larger or smaller: one gun in several calibres.
 fn placed(kit: &str, own: &Map<String, Value>, nodes: Value) -> Result<Vec<Value>, String> {
     let Value::Array(nodes) = nodes else { return Err(format!("kit {kit} has no nodes")) };
     let name = own.get("n").and_then(Value::as_str).unwrap_or(kit).to_string();
+    let mut own = own.clone();
+    let scale = own.remove("scale").and_then(|s| s.as_f64()).unwrap_or(1.0);
     let mut out = Vec::new();
     for (i, mut n) in nodes.into_iter().enumerate() {
+        if (scale - 1.0).abs() > 1e-9 {
+            if let Some(parts) = n.get_mut("parts").map(Value::take) {
+                n["parts"] = json!([{"t": "group", "scale": scale, "parts": parts}]);
+            }
+            for c in n.get_mut("at").and_then(Value::as_array_mut).into_iter().flatten() {
+                *c = json!(c.as_f64().unwrap_or(0.0) * scale);
+            }
+        }
         if i == 0 {
             merge(&mut n, own.clone().into())?;
             n["n"] = json!(name);

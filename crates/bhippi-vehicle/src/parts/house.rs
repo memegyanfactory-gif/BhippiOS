@@ -110,6 +110,9 @@ struct Wall {
     up: V,
     out: V,
     long: f64,
+    /// How far its upper corners lie along it past the lower ones: walls that
+    /// lean out are wider at the top.
+    skew: [f64; 2],
 }
 
 /// A window in a frame that stands on the wall: x along it, y up, z out.
@@ -228,7 +231,8 @@ fn storey(
             let along = (b - a) * (1.0 / long);
             let up = (c + d) * 0.5 - (a + b) * 0.5;
             let up = (up - along * up.dot(along)).unit();
-            Some(Wall { at: a, along, up, out: along.cross(up).unit(), long })
+            let skew = [(c - a).dot(along), (d - b).dot(along)];
+            Some(Wall { at: a, along, up, out: along.cross(up).unit(), long, skew })
         })
         .collect();
     let faces = |on: &str, w: &Wall| -> bool {
@@ -397,7 +401,8 @@ fn storey(
 
 /// How many quads a length gets.
 fn pieces(long: f64) -> usize {
-    ((long / 1.3).ceil() as usize).clamp(1, 60)
+    // Shade under a ledge needs points close by it.
+    ((long / if long < 24.0 { 0.85 } else { 1.3 }).ceil() as usize).clamp(1, 60)
 }
 
 /// A flat place with quads fine enough to be shaded by what stands on it:
@@ -497,7 +502,14 @@ fn pierced(
     };
     let xs = more(sorted(holes.iter().flat_map(|h| h.0).chain([0.0, w.long]).collect()));
     let ys = more(sorted(holes.iter().flat_map(|h| h.1).chain([0.0, high]).collect()));
-    let at = |x: f64, y: f64, deep: f64| w.at + w.along * x + w.up * y - w.out * deep;
+    // The ends follow the corners; the windows between them stay upright.
+    let lo = holes.iter().map(|h| h.0[0]).fold(w.long, f64::min).max(1e-6);
+    let hi = holes.iter().map(|h| h.0[1]).fold(0.0, f64::max).min(w.long - 1e-6);
+    let at = |x: f64, y: f64, deep: f64| {
+        let (left, right) = ((1.0 - x / lo).max(0.0), ((x - hi) / (w.long - hi)).max(0.0));
+        let x = x + (w.skew[0] * left + w.skew[1] * right) * (y / high);
+        w.at + w.along * x + w.up * y - w.out * deep
+    };
     let free = |i: usize, j: usize| {
         let (x, y) = ((xs[i] + xs[i + 1]) / 2.0, (ys[j] + ys[j + 1]) / 2.0);
         holes.iter().any(|(a, b, _)| x > a[0] && x < a[1] && y > b[0] && y < b[1])
