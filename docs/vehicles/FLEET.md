@@ -206,3 +206,7 @@ fittings, never only in colour. Counted with waves 1 and 2. A piece of this list
 | cruiser-space | Space cruiser | space | [x] Bulwark C 041: 272,441 quads, 0 mm uneven, 0 folds; 544,882 triangles; looked at from outside, near at tower, windows and words, on the bridge and at night |
 | carrier-space | Space carrier | space | [x] Continent: 360,821 quads, 721,642 triangles (one of the largest ships); the two hulls hang in nodes, so their shut lines are not in the measurement; looked at from all sides, near, on the bridge, in the hangar and at night |
 | alien-mothership | Alien mothership | space | [x] Seven Leaves: 316,133 quads, 632,266 triangles (one of the largest ships), no shut lines that open; leaves seen closed and open; looked at from outside, near, in its hall from three places and at night |
+| air-taxi | Air taxi with eight rotors | flying | [x] Halcyon: 139,642 quads, 0 mm uneven, 0 folds; looked at from all sides, near, in the cockpit and cabin, sunny and at night; doors, tilting rotors and spinning seen |
+| hover-bike | Hover bike | flying | [x] Dragonfly: 30,963 quads, no shut lines; looked at from all sides, near, from the saddle, sunny and at night |
+| flying-quad | One-seat multicopter | flying | [x] Mayfly: 36,587 quads, no shut lines; arms seen out and folded; looked at from all sides, near, from the seat, sunny and at night |
+| jetpack | Jet pack with two fans | flying | [x] Grasshopper: 36,310 quads, no shut lines; looked at from all four sides, near, with the straps on, sunny (not at night) |
