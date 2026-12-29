@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 166 pieces now.
+stands in `FLEET.md`. 171 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -39,7 +39,7 @@ stands in `FLEET.md`. 166 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 17
+## Trucks, vans and buses (`trucks`): 20
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -59,6 +59,9 @@ stands in `FLEET.md`. 166 pieces now.
 | van-camper | Carta Voyager | Camper van | 327,146 | 6.9 m |
 | van-ice-cream | Carta Gelato | Ice-cream van | 363,338 | 6.0 m |
 | van-cash | Carta Vault | Cash van | 319,684 | 6.1 m |
+| van-box | Carta Box | Box van | 297,478 | 7.1 m |
+| van-tipper | Carta Tipper | Builder's tipper | 258,209 | 6.1 m |
+| motorhome | Carta Nomad | Motorhome | 353,354 | 7.4 m |
 | minibus | Carta 17 | Minibus | 330,805 | 6.5 m |
 
 ## Bikes and scooters (`bikes`): 40
@@ -106,7 +109,12 @@ stands in `FLEET.md`. 166 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 0
+## Tanks and army (`army`): 2
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| tank-main | Aurochs 120 | Main battle tank | 367,135 | 10.5 m |
+| tank-medium | Hobnail 75 | Medium tank, 1940s | 308,452 | 6.7 m |
 
 ## Planes (`planes`): 11
 
