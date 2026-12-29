@@ -56,6 +56,48 @@ Every material also says what it is, for the live wear (mud, dust, scratches, de
 - `flakes` (0 to 1): how much metal flake lies in the paint. 0 is a solid colour.
 - `wear_uv`: `TEXCOORD_0` times this gives the place in the vehicle's one wear map. 1 when the UVs are not tiled.
 
+## Lamps
+
+Every material that gives light says which lamp it is and what it can do:
+
+```json
+"extras": { "bhippi": { "surface": "none", "wear_uv": 1.0,
+  "lamp": { "side": "left", "day": [6.0, 5.8, 5.5], "turn": [9.0, 2.9, 0.18] } } }
+```
+
+- `side`: `left` (+x), `right` (-x) or `both`.
+- Every other key is a function it has, with the light it gives then: linear RGB, already times its strength. One
+  material may have several, as the strips of today's cars do: white by day, amber while the car turns.
+
+| Function | What | On when `lights` is | or |
+|---|---|---|---|
+| `day` | daytime strips, position lights in front | `day`, `low`, `high` | |
+| `beam` | dipped beam: the light in a projector and the bowl behind it | `low`, `high` | |
+| `high` | full beam | `high` | |
+| `fog` | fog lamps | | `fog` |
+| `tail` | red at the rear | `low`, `high` | |
+| `brake` | brake lamps, also the third one up high | | `brake` over 0, times it |
+| `reverse` | white at the rear | | `reverse` |
+| `turn` | indicators | | `turn` is its side, or `hazard` |
+
+- A material gives, for each colour, the most of all its functions that are on.
+- **Indicators.** `TEXCOORD_0.x` of a material with `turn` is the way along the strip from the middle of the vehicle
+  outwards, 0 to 1; a part with less than 0 never blinks. While the signal runs on its side, every place with 0 or
+  more gives `turn` or nothing, whatever else is on: the strip belongs to the signal. 90 flashes a minute (`rate`);
+  lit for 55% of each. In the first `sweep` seconds of a flash (0.2; 0 is all at once) the lit part grows outwards
+  from 0 to 1. A signal starts lit, and both sides of `hazard` flash together.
+- The plain glTF emission (`emissiveFactor`, `KHR_materials_emissive_strength`) is the vehicle with its lights on:
+  `day`, `beam` and `tail`, nothing else. Programs that know nothing of the above show that.
+- The node `body` lists the places where light leaves the lamps, for real lights in a scene:
+
+```json
+"extras": { "bhippi": { "lights": [
+  { "kind": "beam", "group": "beam", "p": [[0.71, 0.66, 2.05]], "r": 0.027, "dir": [0.05, 0, 1] },
+  { "kind": "strip", "group": "turn", "p": [[0.62, 0.7, 2.1], [0.8, 0.72, 1.98]], "r": 0.003, "dir": [0.05, 0, 1] } ] } }
+```
+
+  `kind` is `beam`, `spot` or `strip` (a line of points), `group` one of the functions above; the side is the sign of x.
+
 ## Texture coordinates
 
 - `TEXCOORD_0` of outer surfaces (paint, glass, trim) is a **unique unwrap**: no two places share a texel once it is
