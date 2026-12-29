@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 340 pieces now.
+stands in `FLEET.md`. 342 pieces now.
 
 ## Race and sports cars (`sports`): 25
 
@@ -64,7 +64,7 @@ stands in `FLEET.md`. 340 pieces now.
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 | robotaxi | Errand One | Self-driving taxi | 255,928 | 4.7 m |
 
-## SUVs and off-roaders (`offroad`): 7
+## SUVs and off-roaders (`offroad`): 8
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -75,12 +75,14 @@ stands in `FLEET.md`. 340 pieces now.
 | sand-rail | Dust Devil V8 | Sand rail | 197,649 | 4.3 m |
 | quad | Bramble 700 | Quad | 151,477 | 2.3 m |
 | snowmobile | Firn 850 | Snowmobile | 129,161 | 3.1 m |
+| side-by-side | Ridgeback 1000R | Side-by-side | 201,853 | 3.8 m |
 
-## Trucks, vans and buses (`trucks`): 36
+## Trucks, vans and buses (`trucks`): 37
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | pickup | Boulder HD | Lifted pickup truck | 294,305 | 6.2 m |
+| pickup-crew | Drover 4500 | Heavy double-cab pickup | 318,858 | 6.7 m |
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
 | tractor-cabover | Meridian 500 | Cab-over tractor | 311,545 | 6.4 m |
 | tractor-electric | Meridian E6 | Electric tractor | 266,063 | 6.4 m |
