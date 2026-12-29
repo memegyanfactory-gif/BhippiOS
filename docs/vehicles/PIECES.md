@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 171 pieces now.
+stands in `FLEET.md`. 177 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -46,9 +46,9 @@ stands in `FLEET.md`. 171 pieces now.
 | pickup | Boulder HD | Lifted pickup truck | 294,305 | 6.2 m |
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
 | truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
-| garbage-truck | Magpie 26 | Garbage truck | 388,587 | 10.5 m |
+| garbage-truck | Magpie 26 | Garbage truck | 390,325 | 10.5 m |
 | minivan | Homeward 8 | Minivan, three rows | 299,856 | 5.2 m |
-| truck-fire | Redwing 18 | Fire engine | 473,918 | 8.1 m |
+| truck-fire | Redwing 18 | Fire engine | 475,562 | 8.1 m |
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
@@ -116,7 +116,7 @@ stands in `FLEET.md`. 171 pieces now.
 | tank-main | Aurochs 120 | Main battle tank | 367,135 | 10.5 m |
 | tank-medium | Hobnail 75 | Medium tank, 1940s | 308,452 | 6.7 m |
 
-## Planes (`planes`): 11
+## Planes (`planes`): 13
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -124,6 +124,8 @@ stands in `FLEET.md`. 171 pieces now.
 | airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 427,697 | 37.8 m |
 | airliner-regional | Halden 90 | Regional jet | 333,342 | 37.2 m |
 | airliner-wide | Halden 900 | Wide-body airliner | 559,762 | 65.5 m |
+| airliner-tanker | Halden T7 | Tanker plane | 425,882 | 51.7 m |
+| airliner-radar | Argus 30 | Radar plane | 369,323 | 44.8 m |
 | prop-warbird | Brannoc V | Fighter of the 1940s | 129,130 | 11.1 m |
 | prop-biplane | Meadowlark 31 | Biplane of the 1930s, two open cockpits | 110,393 | 9.4 m |
 | prop-glider | Aerie 18 | Glider for one, 18 metres | 48,917 | 17.6 m |
@@ -146,12 +148,16 @@ stands in `FLEET.md`. 171 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 2
+## Rockets, spaceships and UFOs (`space`): 6
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | rocket-orbital | Talaria 2 | Crewed orbital rocket | 274,184 | 57.7 m |
+| rocket-booster | Fulmar R1 | Booster that lands again | 93,789 | 33.6 m |
+| rocket-small | Wren 1 | Small carbon launcher | 69,775 | 19.3 m |
 | starfighter | Estoc 7 | Interceptor for space and air | 274,369 | 15.7 m |
+| rocket-heavy | Albatross 9 | Heavy launcher with three cores | 269,176 | 63.3 m |
+| rocket-moon | Tarn 5 | Three-stage moon rocket | 330,049 | 124.9 m |
 
 ## Flying cars (`flying`): 0
 
