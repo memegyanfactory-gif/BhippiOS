@@ -69,7 +69,7 @@
   const HEAD = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp samplerCube;precision highp sampler2DShadow;precision highp usampler2D;\n';
 
   // Every picture has its own fixed unit, so nothing has to be told twice.
-  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 5, tIdx: 1, tPos: 2, tDir: 3 };
+  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3 };
 
   class Gpu {
     constructor(canvas) {

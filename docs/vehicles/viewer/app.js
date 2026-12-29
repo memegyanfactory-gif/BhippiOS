@@ -197,7 +197,7 @@
   // ---- from the address: pictures by script, and links to one vehicle
   BV.go = async (query) => {
     const app = BV.app, q = new URLSearchParams(query), num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0));
-    document.title = 'busy'; app.shotMode = true;
+    document.title = 'busy'; app.shotMode = true; if (q.has('tone')) BV.tone = Number(q.get('tone'));
     const id = q.get('id') || (app.list[0] && app.list[0].id), other = q.get('with');
     app.look.mode = q.get('mode') in BV.MODES ? q.get('mode') : 'full'; app.look.place = q.get('env') in BV.PLACES ? q.get('env') : 'studio';
     app.viewName = q.get('view') || 'front34';
