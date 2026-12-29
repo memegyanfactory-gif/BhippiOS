@@ -9,7 +9,7 @@ them alike.
 - Metres, +Y up, the vehicle's front towards **+Z**, its left side at **+X**. Middle of the vehicle at x = 0, tyres
   standing on y = 0.
 - True size: a sedan is about 4.8 m long.
-- 60,000 to 400,000 triangles.
+- 60,000 to 550,000 triangles; up to 900,000 for the largest ships.
 
 ## Mesh
 
@@ -126,6 +126,26 @@ A node that moves by itself says how:
   90] }]`, in the vehicle's coordinates.
 - The livery of a vehicle with a skin (rivets, plates) is sampled with `KHR_texture_transform` on `baseColorTexture`: a scale
   only, the same as `wear_uv`.
+
+## Wear that is baked in
+
+Every vehicle has lived a little before a game starts: film, grime in the corners, streaks under seams, chips at edges, rust,
+soot, tyre marks on landing decks. That is painted into two pictures, both in the vehicle's one unwrap (`TEXCOORD_0` times
+`wear_uv`, which the file writes as `KHR_texture_transform` with a scale only):
+
+| Picture | Where | What |
+|---|---|---|
+| `color` | `baseColorTexture`, sRGB JPEG, 4096 pixels a side (2048 when the whole map is under 2.5 m) | the finished colour: paint, livery, dirt, rust, bare metal. `baseColorFactor` is 1 |
+| `coat_rough_metal` | `metallicRoughnessTexture`, and the same picture as `clearcoatTexture`, linear JPEG, half that size | red: how much lacquer is left; green: roughness; blue: metal. Both factors are 1 |
+
+- `extras.dynamic.paint` is the clean colour as linear RGB. To paint a vehicle anew under its dirt, a program sets
+  `baseColorFactor` to new colour divided by `paint`.
+- Where red is 0 there is neither lacquer nor flakes.
+- Carbon, teak decks and solar cells keep their own tiled colour and take only the second picture. Glass, lamps and everything
+  indoors take neither.
+- This is what the vehicle looks like at rest. Mud, dust, water, scratches and dents of a running game come on top of it (see
+  `SHADING.md`).
+- How much of what a vehicle gets is written in its settings under `wear` (see `SETTINGS.md`).
 
 ## Texture coordinates
 
