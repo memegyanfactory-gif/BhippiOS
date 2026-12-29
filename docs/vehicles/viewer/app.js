@@ -6,6 +6,8 @@
   // The lens for the whole vehicle: about 75 mm on a full-frame camera.
   const LENS = 18.2 * Math.PI / 180;
   const SAMPLES = 32, BLINKS = 16;
+  // Where the page opens; pictures by script stand in the studio unless they say otherwise.
+  const FIRST = 'sunset';
   // What only the places outdoors need.
   const outside = () => { const S = BV.S; return [[S.fill, S.foamF], [S.fill, S.sameCube], [S.landV, S.landF], [S.treeV, S.treeF], [S.fill, S.stonesA], [S.fill, S.stonesB], [S.fill, S.macroF]]; };
 
@@ -23,7 +25,7 @@
     constructor(canvas) {
       this.canvas = canvas; this.g = new BV.Gpu(canvas); this.early(); this.shared = new BV.Shared(this.g);
       this.list = window.VEHICLES || []; this.cars = new Map(); this.places = new Map(); this.loading = new Map();
-      this.look = { mode: 'full', place: 'studio', water: true };
+      this.look = { mode: 'full', place: FIRST, water: true };
       this.slots = [this.slot()]; this.active = 0;
       this.cam = { yaw: 0.6, pitch: 0.15, dist: 7, at: [0, 0.6, 0], fov: LENS }; this.goal = null;
       this.seat = null; this.head = [0, 0, 0]; this.inset = { l: 0, r: 0, t: 0, b: 0 }; this.quality = 1; this.ratio = 1;
@@ -35,7 +37,7 @@
     }
     // The card prepares its programs while the file is still on its way.
     early() {
-      const S = BV.S, E = { ENV: BV.PLACES[(this.first = new URLSearchParams(location.search).get('env')) in BV.PLACES ? this.first : 'studio'].n };
+      const S = BV.S, q = new URLSearchParams(location.search), at = new URLSearchParams(location.hash.slice(1)).get('env') || q.get('env'), E = { ENV: BV.PLACES[at in BV.PLACES ? at : q.get('ui') === '0' ? 'studio' : FIRST].n };
       for (const [v, f, d] of [[S.carV, S.carF], [S.carV, S.sparkF], [S.carV, S.mirrorF], [S.airV, S.airF], [S.fill, S.shineF], [S.fill, S.shineFloorF], [S.fill, S.ptsF], [S.fill, S.mixF], ...[S.detail, S.peel, S.slope, S.blurCube, S.bakeFloorF, S.bakeF, S.bakePaneF, S.bakeRoomF, S.skinF, S.bounceF, S.sumF, S.spreadF, S.accF, S.downF, S.upF, S.postF].map((f) => [S.fill, f]), [S.fill, S.cube, E], [S.skyV, S.skyF, E], [S.floorV, S.floorF, E], [S.coverV, S.coverF], ...(E.ENV > 1 ? outside() : [])]) this.g.warm(v, f, d);
     }
     // Once the first picture stands: what the other places need, one after the

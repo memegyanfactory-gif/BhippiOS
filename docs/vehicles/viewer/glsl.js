@@ -911,7 +911,7 @@ void main(){
  for(int i=0;i<4;i++)if(uHead[i].w>0.){vec3 a=vW-uHead[i].xyz;float l=length(a);c+=alb/PI*vec3(1.,.985,.95)*uHead[i].w*thrown(a/l,uHeadD[i].xyz)*uHead[i].y/(l*l*l);}
  // What it mirrors: next to nothing when dry and seen from above.
  vec3 up=normalize(mix(n,vec3(0,1,0),.6));float nv=max(dot(up,V),.02),F=(damp>.5?.021:.035)+.96*pow(1.-nv,5.),a=max(rough*rough,.02);
- if(seen>0.&&uSunS.w>.5){vec3 H=normalize(uSun+V);float nl=max(dot(n,uSun),0.),nh=max(dot(n,H),0.),w=mix(a,.004,pool);c+=min(uSunC*seen*nl*(.035+.96*pow(1.-max(dot(V,H),0.),5.))*ggx(nh,max(w*w,1e-5))*smith(max(dot(n,V),.03),max(nl,.03),w*w)*mix(.06+.16*s.g,1.,damp)*mix(1.,.25,beside(p/uBig)),vec3(40.));}
+ if(seen>0.&&uSunS.w>.5){vec3 H=normalize(uSun+V);float nl=max(dot(n,uSun),0.),nh=max(dot(n,H),0.),w=mix(a,.004,pool);c+=min(uSunC*seen*nl*(.035+.96*pow(1.-max(dot(V,H),0.),5.))*ggx(nh,max(w*w,1e-5))*smith(max(dot(n,V),.03),max(nl,.03),w*w)*mix(.045+.12*s.g,1.,damp)*mix(1.,.25,beside(p/uBig)),vec3(40.));}
  float dull=mix(rough,.03,pool);vec3 R=reflect(-V,normalize(mix(up,vec3(0,1,0),pool)));R.y=max(R.y,.012);
  vec3 sky=around(vW+vec3(0,.02*uBig,0),normalize(R),max(dull,.24));if(pool>.01)sky=mix(sky,behind(normalize(R),vec3(vW.x,uGround+.02*uBig,vW.z),uGround,uBig)*uAll.x,pool);
 #if ENV<4
