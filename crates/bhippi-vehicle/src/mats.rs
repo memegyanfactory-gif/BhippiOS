@@ -56,6 +56,13 @@ mats! {
     Ruby = "ruby",
     Crystal = "crystal",
     Smoke = "smoke",
+    Lining = "lining",
+    Perf = "leather_perf",
+    Quilt = "leather_quilt",
+    Stitch = "stitch",
+    Glow = "glow",
+    Mesh = "mesh",
+    Belt = "belt",
 }
 
 impl Mat {
@@ -82,6 +89,13 @@ impl Mat {
                 | Mat::Ruby
                 | Mat::Crystal
                 | Mat::Smoke
+                | Mat::Lining
+                | Mat::Perf
+                | Mat::Quilt
+                | Mat::Stitch
+                | Mat::Glow
+                | Mat::Mesh
+                | Mat::Belt
         )
     }
 }
@@ -198,15 +212,26 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Caliper => coat(flat(m, [0.55, 0.012, 0.012], 0.0, 0.4, "metal"), 1.0, 0.08),
         Mat::Rim => coat(flat(m, [0.60, 0.61, 0.62], 1.0, 0.3, "metal"), 0.7, 0.06),
         Mat::RimDark => coat(flat(m, [0.018, 0.018, 0.02], 0.2, 0.4, "metal"), 0.8, 0.08),
-        Mat::Leather => flat(m, [0.018, 0.017, 0.017], 0.0, 0.55, "none"),
-        Mat::Leather2 => flat(m, [0.28, 0.02, 0.02], 0.0, 0.55, "none"),
+        Mat::Leather => flat(m, [0.020, 0.019, 0.019], 0.0, 0.50, "none"),
+        Mat::Leather2 | Mat::Perf | Mat::Quilt => flat(m, [0.28, 0.02, 0.02], 0.0, 0.50, "none"),
+        Mat::Stitch => flat(m, [0.42, 0.41, 0.39], 0.0, 0.75, "none"),
+        Mat::Lining => flat(m, [0.40, 0.385, 0.36], 0.0, 0.95, "none"),
+        Mat::Mesh => flat(m, [0.055, 0.055, 0.058], 0.6, 0.45, "none"),
+        Mat::Belt => flat(m, [0.40, 0.010, 0.012], 0.0, 0.60, "none"),
+        // A strip of light in the trims.
+        Mat::Glow => {
+            let mut s = light([0.50, 0.78, 1.0], 1.2);
+            s.base_color = [0.30, 0.32, 0.34, 1.0];
+            s
+        }
         Mat::Fabric => flat(m, [0.03, 0.03, 0.033], 0.0, 0.95, "none"),
         Mat::Trim => flat(m, [0.016, 0.016, 0.017], 0.0, 0.6, "none"),
         Mat::Carpet => flat(m, [0.012, 0.012, 0.013], 0.0, 1.0, "none"),
         Mat::Screen => {
-            let mut s = flat(m, [0.004, 0.005, 0.008], 0.0, 0.12, "none");
-            s.emissive = [0.10, 0.34, 0.55];
-            s.emissive_strength = 0.6;
+            // What it shows is a picture; the glass over it is smooth.
+            let mut s = flat(m, [0.004, 0.004, 0.005], 0.0, 0.10, "none");
+            s.emissive = [1.0, 1.0, 1.0];
+            s.emissive_strength = 0.9;
             s
         }
         Mat::Plate => flat(m, [0.75, 0.76, 0.74], 0.0, 0.45, "plastic"),

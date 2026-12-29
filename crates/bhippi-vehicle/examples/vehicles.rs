@@ -9,6 +9,7 @@
 //!   --style S        full, wire or zebra
 //!   --size WxH       of one view
 //!   --shape MASTER   only the bare master surface
+//!   --gauge          only a list of its shut lines: gap, steps, folds
 //!   --viewer DIR     data for docs/vehicles/index.html
 //! ```
 
@@ -27,6 +28,7 @@ fn main() -> Res<()> {
     let mut views = "q,s,b,f,r,t".to_string();
     let mut style = Style::Full;
     let mut size = (760usize, 430usize);
+    let mut gauge = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut next = || args.next().ok_or_else(|| format!("{a} needs a value"));
@@ -35,6 +37,7 @@ fn main() -> Res<()> {
             "--look" => look = Some(PathBuf::from(next()?)),
             "--views" => views = next()?,
             "--shape" => shape = Some(next()?),
+            "--gauge" => gauge = true,
             "--viewer" => viewer = Some(PathBuf::from(next()?)),
             "--size" => {
                 let s = next()?;
@@ -59,6 +62,20 @@ fn main() -> Res<()> {
             .and_then(|n| n.to_str())
             .map(|n| n.trim_end_matches(FILE).trim_end_matches(".json").to_string())
             .unwrap_or_default();
+        if gauge {
+            let seams = std::fs::read_to_string(f)
+                .map_err(|e| e.to_string())
+                .and_then(|t| bhippi_vehicle::read(&t))
+                .and_then(|spec| bhippi_vehicle::gauge(&spec));
+            match seams {
+                Ok(s) => print_seams(&id, &s),
+                Err(e) => {
+                    println!("{id}: {e}");
+                    failed += 1;
+                }
+            }
+            continue;
+        }
         let made = std::fs::read_to_string(f)
             .map_err(|e| e.to_string())
             .and_then(|t| bhippi_vehicle::read(&t))
@@ -223,4 +240,21 @@ fn index(dir: &Path) -> Res<()> {
     )?;
     println!("{} vehicles in the viewer", cards.len());
     Ok(())
+}
+
+/// The shut lines of one vehicle, the worst ones first.
+fn print_seams(id: &str, seams: &[bhippi_vehicle::gauge::Seam]) {
+    let long: f64 = seams.iter().map(|s| s.long).sum();
+    let off: f64 = seams.iter().map(|s| s.off).sum();
+    let folds: usize = seams.iter().map(|s| s.folds).sum();
+    println!("{id}: {long:.1} m of shut lines, {:.0} mm uneven, {folds} folds", off * 1000.0);
+    let mut list: Vec<_> = seams.iter().filter(|s| s.off > 0.0 || s.folds > 0 || s.step > 0.002).collect();
+    list.sort_by(|a, b| (b.off + b.folds as f64 * 0.02).total_cmp(&(a.off + a.folds as f64 * 0.02)));
+    for s in list {
+        let [a, b, c] = s.gap.map(|g| g * 1000.0);
+        println!(
+            "  {:<12} {:<22} gap {a:>5.1} {b:>4.1} {c:>5.1}  uneven {:>4.0} mm  free {:>5.0} mm  step {:>4.1}  folds {:<3} at {:.3} {:.3} {:.3}",
+            s.panel, s.side, s.off * 1000.0, s.free * 1000.0, s.step * 1000.0, s.folds, s.at[0], s.at[1], s.at[2]
+        );
+    }
 }

@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use crate::font;
+use crate::face as typeface;
+use crate::master::Master;
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
@@ -76,7 +77,11 @@ pub(crate) fn backing(shop: &Shop, c: &str, span: [f64; 2]) -> Result<Geo, Strin
     let d = shop.line(c)?;
     let master = shop.master(Some(&d.on))?;
     let long = d.line.length();
-    let part = d.line.part(span[0] * long, span[1] * long);
+    Ok(behind(master, &d.line.part(span[0] * long, span[1] * long)))
+}
+
+/// Something dark behind a line on the surface.
+pub(crate) fn behind(master: &Master, part: &Line) -> Geo {
     let n = ((part.length() / 0.04).ceil() as usize).clamp(2, 200);
     let pts = part.even(n);
     let g = grid(n, 2, Mat::Dark, |i, j| {
@@ -86,7 +91,7 @@ pub(crate) fn backing(shop: &Shop, c: &str, span: [f64; 2]) -> Result<Geo, Strin
         p - k * 0.024
     });
     let k = master.snap(pts[n / 2]).1;
-    Ok(g.facing(k).shaded(50.0))
+    g.facing(k).shaded(50.0)
 }
 
 pub(crate) fn path(p: &[[f64; 3]], lin: bool) -> Vec<V> {
@@ -502,30 +507,15 @@ pub(crate) fn exhaust(
 pub(crate) fn letters(
     text: &str,
     w: f64,
-    lean: f64,
+    k: f64,
     m: Mat,
     put: impl Fn([f64; 2], f64) -> V,
     face: V,
 ) -> Geo {
-    let (ribbons, long) = font::ribbons(text, w, lean);
-    let mut g = Geo::default();
-    for l in ribbons.iter().filter(|l| l.len() > 1) {
-        let n = l.len() - 1;
-        let at = |i: usize, j: usize, up: f64| {
-            let q = l[i][j];
-            put([q[0] - long / 2.0, q[1] - 0.5], up)
-        };
-        // Top and both flanks in one strip.
-        let s = grid(n, 3, m, |i, j| match j {
-            0 => at(i, 0, 0.0),
-            1 => at(i, 0, 1.0),
-            2 => at(i, 1, 1.0),
-            _ => at(i, 1, 0.0),
-        });
-        let q = s.q[n];
-        g.add(if s.face_normal(q).dot(face) > 0.0 { s } else { s.flipped() });
-    }
-    g.shaded(30.0)
+    // A ring or a dot is a bolt; it keeps its simple shape.
+    let plain = text == "O";
+    let (soft, fine) = if plain { (0.18, 0.5) } else { (0.24, 0.27) };
+    typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 }).raised(m, soft, fine, &put, face).shaded(34.0)
 }
 
 pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
@@ -545,11 +535,11 @@ pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
         [1.0, 1.0],
         Mat::Plate,
     ));
-    let h = size[1] * 0.62;
+    let h = size[1] * 0.60;
     g.add(letters(
         text,
-        0.17,
-        0.0,
+        0.145,
+        0.62,
         Mat::PlateText,
         |q, up| v(q[0] * h, q[1] * h, 0.0066 + up * 0.0012),
         Z,

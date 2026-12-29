@@ -409,6 +409,8 @@ pub struct Cabin {
     /// Seat and accent materials.
     pub m: String,
     pub m2: String,
+    /// What its trims are made of; each style has its own.
+    pub decor: Option<String>,
     pub cage: bool,
     pub right_hand: bool,
 }
@@ -429,6 +431,7 @@ impl Default for Cabin {
             roof_x: 0.5,
             m: "leather".into(),
             m2: "leather2".into(),
+            decor: None,
             cage: false,
             right_hand: false,
         }
@@ -750,6 +753,9 @@ pub enum Part {
         h: f64,
         #[serde(default = "stroke")]
         w: f64,
+        /// How wide its letters are; 1 is wide, 0.7 narrow.
+        #[serde(default = "whole")]
+        wide: f64,
         #[serde(default = "raise")]
         d: f64,
         #[serde(default = "chrome")]
@@ -895,6 +901,9 @@ fn tip_l() -> f64 {
 }
 fn plate_size() -> P2 {
     [0.52, 0.112]
+}
+fn whole() -> f64 {
+    1.0
 }
 fn stroke() -> f64 {
     0.16

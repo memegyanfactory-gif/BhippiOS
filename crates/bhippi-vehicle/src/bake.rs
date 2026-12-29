@@ -11,9 +11,12 @@ use crate::spec::{Layer, Side};
 use crate::tree::Tree;
 
 /// Triangles that stop light.
-pub(crate) fn blockers(g: &Geo, at: V, out: &mut Vec<[V; 3]>) {
+pub(crate) fn blockers(g: &Geo, at: V, solid: u32, out: &mut Vec<[V; 3]>) {
     for (q, m) in g.q.iter().zip(&g.m) {
         if matches!(m, Mat::Glass | Mat::Privacy | Mat::Lens | Mat::LensRed | Mat::LensAmber) {
+            continue;
+        }
+        if g.isl[q[0] as usize] >= solid {
             continue;
         }
         let [a, b, c, d] = q.map(|i| g.p[i as usize] + at);
@@ -336,7 +339,7 @@ struct Ready {
     layer: Layer,
     color: [f32; 3],
     line: Line,
-    text: (Vec<Vec<[f64; 2]>>, f64),
+    text: crate::face::Words,
 }
 
 impl Livery {
@@ -353,7 +356,7 @@ impl Livery {
                 } else {
                     Line::default()
                 };
-                Ok(Ready { color, line, text: font::lines(&l.text, l.lean), layer: l.clone() })
+                Ok(Ready { color, line, text: crate::face::set(&l.text, if l.w > 0.0 { l.w } else { 0.2 }, 1.0, 0.19), layer: l.clone() })
             })
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Livery { layers })
@@ -403,12 +406,11 @@ impl Livery {
             // On top they are read from the front of the vehicle.
             let up = (q[1] - l.at[1]) * if l.v == Some(Side::T) { -1.0 } else { 1.0 };
             let h = l.h.max(1e-6);
-            let a = [along / h + r.text.1 / 2.0, up / h + 0.5];
-            let w = if l.w > 0.0 { l.w } else { 0.2 };
-            if a[0] < -w || a[0] > r.text.1 + 0.4 || !(-w..=1.0 + w).contains(&a[1]) {
-                return false;
-            }
-            return font::away(&r.text.0, a) < w / 2.0;
+            let high = up / h + 0.5;
+            let a = [along / h + r.text.long / 2.0 - (high - 0.5) * l.lean, high];
+            return (0.0..=r.text.long).contains(&a[0])
+                && (0.0..=1.0).contains(&a[1])
+                && r.text.away(a) < 0.0;
         }
         if l.disc > 0.0 {
             return (q[0] - l.at[0]).powi(2) + (q[1] - l.at[1]).powi(2) < l.disc * l.disc;

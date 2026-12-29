@@ -1,202 +1,38 @@
-//! The inside: tub, dashboard, screens, console, seats, steering wheel,
-//! door linings, roll cage.
+//! The inside: tub, dashboard, console, seats, door linings, what hangs
+//! under the roof, roll cage.
 
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
-use crate::parts::trim::{boxed, mat, outward};
+use crate::parts::soft::*;
+use crate::parts::trim::{boxed, mat};
+use crate::parts::{dash, doors, seats};
 use crate::spec::Cabin;
 
 const FLAT: [f64; 3] = [0.0; 3];
 const SAME: [f64; 2] = [1.0, 1.0];
 
-/// A long cushion: rings along a path, bolsters at both sides, the middle
-/// of another material.
-fn cushion(path: &[(V, V, f64, f64)], thick: f64, m: Mat, middle: Mat) -> Geo {
-    // Across and up, for half width 1 and bolster height 1.
-    let ring = [
-        (0.88, -1.0, 0.0),
-        (1.0, -0.45, 0.2),
-        (1.02, 0.0, 0.55),
-        (0.94, 0.0, 1.0),
-        (0.78, 0.0, 0.92),
-        (0.62, 0.0, 0.18),
-        (0.30, 0.0, 0.0),
-    ];
-    let n = path.len();
-    let rings: Vec<Vec<V>> = (0..n)
-        .map(|i| {
-            let (p, up, wide, bolster) = path[i];
-            let t = (path[(i + 1).min(n - 1)].0 - path[i.saturating_sub(1)].0).unit();
-            let side = up.cross(t).unit();
-            let up = t.cross(side).unit();
-            // The ends are drawn in.
-            let end = if i == 0 || i == n - 1 { 0.90 } else { 1.0 };
-            let low = if i == 0 || i == n - 1 { thick * 0.25 } else { 0.0 };
-            let at = |(x, d, b): (f64, f64, f64), s: f64| {
-                p + side * (x * s * wide * end) + up * (d * thick + b * bolster * end - low)
-            };
-            let mut r: Vec<V> = ring.iter().map(|q| at(*q, 1.0)).collect();
-            r.extend(ring.iter().rev().map(|q| at(*q, -1.0)));
-            r
-        })
-        .collect();
-    let mut g = loft(&rings, [true, true], m);
-    for (i, k) in g.m.iter_mut().enumerate().take((n - 1) * 14) {
-        if (5..8).contains(&(i % 14)) {
-            *k = middle;
-        }
-    }
-    outward(g)
-}
-
-pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
-    let sport = matches!(style, "sport" | "race");
-    let race = style == "race";
-    let b = if race {
-        0.085
-    } else if sport {
-        0.055
-    } else {
-        0.026
-    };
-    let w = if style == "bench" { 0.235 } else { 0.265 };
-    let mut g = Geo::default();
-    let up = Y;
-    let base = [
-        (v(0.0, -0.085, 0.475), v(0.0, 0.25, 1.0), w * 0.90, b * 0.4),
-        (v(0.0, -0.015, 0.455), v(0.0, 0.8, 0.6), w * 0.94, b * 0.6),
-        (v(0.0, 0.012, 0.38), up, w * 0.97, b * 0.8),
-        (v(0.0, 0.0, 0.24), up, w, b),
-        (v(0.0, -0.02, 0.10), up, w, b),
-        (v(0.0, -0.03, -0.02), up, w, b),
-        (v(0.0, -0.03, -0.10), up, w * 0.96, b),
-    ];
-    g.add(cushion(&base, 0.11, m, m2));
-    let front = |lean: f64| v(0.0, lean.sin(), lean.cos());
-    let mut back = vec![
-        (v(0.0, -0.05, -0.085), front(0.30), w * 0.95, b * 0.7),
-        (v(0.0, 0.04, -0.10), front(0.28), w * 1.0, b),
-        (v(0.0, 0.18, -0.13), front(0.26), w * 1.02, b * 1.25),
-        (v(0.0, 0.33, -0.175), front(0.28), w * 1.0, b * 1.25),
-        (v(0.0, 0.46, -0.22), front(0.30), w * 0.93, b),
-        (v(0.0, 0.555, -0.25), front(0.32), w * 0.80, b * 0.7),
-    ];
-    if sport {
-        back.push((v(0.0, 0.64, -0.275), front(0.30), w * 0.62, b * 0.4));
-        back.push((v(0.0, 0.74, -0.295), front(0.26), w * 0.54, b * if race { 1.1 } else { 0.35 }));
-        back.push((v(0.0, 0.81, -0.305), front(0.24), w * 0.47, b * if race { 1.0 } else { 0.3 }));
-        back.push((v(0.0, 0.845, -0.310), front(0.24), w * 0.40, b * 0.3));
-    } else {
-        back.push((v(0.0, 0.605, -0.265), front(0.34), w * 0.70, b * 0.4));
-    }
-    g.add(cushion(&back, 0.10, m, m2));
-    let mut g = g.shaded(48.0);
-    if !sport {
-        g.add(blob([0.27, 0.17, 0.10], 3.0, 6, m).at(v(0.0, 0.735, -0.285)).shaded(60.0));
-        for x in [-0.055, 0.055] {
-            let post = [v(x, 0.60, -0.285), v(x, 0.68, -0.29)];
-            g.add(tube(&post, 0.006, 8, Mat::Chrome).shaded(50.0));
-        }
-    }
-    g.add(boxed(v(0.0, -0.19, 0.17), [0.40, 0.14, 0.42], 0.03, FLAT, SAME, Mat::Trim));
-    if race {
-        // Belts over the shoulders and round the hips.
-        for s in [-1.0, 1.0] {
-            let p = [
-                v(s * 0.075, 0.66, -0.23),
-                v(s * 0.08, 0.50, -0.115),
-                v(s * 0.075, 0.30, -0.055),
-                v(s * 0.04, 0.12, 0.02),
-            ];
-            let line = spline(&p, &[], false, 5);
-            let ups = vec![v(0.0, 0.3, 1.0).unit(); line.len()];
-            g.add(
-                sweep(&line, Some(&ups), &bar_section(0.05, 0.004, 0.001), Mat::Caliper)
-                    .shaded(50.0),
-            );
-        }
-        g.add(boxed(
-            v(0.0, 0.11, 0.03),
-            [0.07, 0.07, 0.02],
-            0.008,
-            [20.0, 0.0, 0.0],
-            SAME,
-            Mat::Steel,
-        ));
-    }
-    g.at(at)
-}
+pub(crate) use crate::parts::seats::seat;
 
 pub(crate) fn steering(at: V, tilt: f64, r: f64, race: bool) -> Geo {
-    let mut g = Geo::default();
-    let n = 48;
-    let rim = |a: f64| -> V {
-        // Flat at the bottom.
-        let (s, c) = a.sin_cos();
-        let y = (r * s).max(-r * 0.86);
-        v(r * c, y, 0.0)
-    };
-    if race {
-        g.add(rbox([r * 1.5, r * 0.95, 0.03], 0.012, Mat::Carbon));
-        for s in [-1.0, 1.0] {
-            g.add(rbox([0.036, r * 1.05, 0.042], 0.016, Mat::Leather).at(v(
-                s * r * 0.80,
-                0.0,
-                0.004,
-            )));
-        }
-        g.add(rbox([r * 0.62, r * 0.36, 0.006], 0.003, Mat::Screen).at(v(0.0, r * 0.14, 0.017)));
-        for i in 0..8 {
-            let x = (i % 4) as f64 * 0.25 - 0.375;
-            let y = if i < 4 { -0.20 } else { -0.36 };
-            let b = lathe(
-                &[(0.0, 0.007), (0.008, 0.007), (0.010, 0.0005)],
-                10,
-                if i % 3 == 0 { Mat::LedRed } else { Mat::LedAmber },
-            );
-            g.add(b.flipped().moved(|p| v(p.z + x * r * 1.2, p.y + y * r, p.x + 0.014)));
-        }
-    } else {
-        g.add(outward(grid(n, 10, Mat::Leather, |i, j| {
-            let a = (i % n) as f64 / n as f64 * std::f64::consts::TAU;
-            let b = (j % 10) as f64 / 10.0 * std::f64::consts::TAU;
-            let c = rim(a);
-            let out = c.unit();
-            c + out * (0.0155 * b.cos()) + Z * (0.0175 * b.sin())
-        })));
-        g.add(blob([0.15, 0.13, 0.06], 2.8, 6, Mat::Trim).at(v(0.0, -0.005, -0.008)));
-        for (a, w) in [(0.0f64, 0.040), (180.0, 0.040), (270.0, 0.046)] {
-            let d = v(a.to_radians().cos(), a.to_radians().sin(), 0.0);
-            let far = if a == 270.0 { r * 0.86 } else { r };
-            let line = [d * 0.05 - Z * 0.008, d * (far * 0.6) - Z * 0.006, d * (far - 0.004)];
-            let ups = [Z; 3];
-            g.add(sweep(&line, Some(&ups), &bar_section(w, 0.013, 0.005), Mat::Satin));
-        }
-        let ring = [(0.0225, 0.0005), (0.0225, 0.016), (0.0205, 0.018)];
-        g.add(lathe(&ring, 20, Mat::Chrome).moved(|p| v(p.z, p.y, p.x)));
-    }
-    let column = [V::default(), v(0.0, 0.0, -0.34)];
-    g.add(tube(&column, 0.028, 10, Mat::Trim));
-    // Its face looks back and up at the driver.
-    g.shaded(45.0).moved(|p| v(-p.x, p.y, -p.z)).turned([0.0; 3]).tilted(tilt).at(at)
+    let style = if race { "race" } else { "sport" };
+    dash::wheel(at, tilt, r, style, Mat::Leather, Mat::Leather2)
 }
 
-impl Geo {
-    /// Turned about X with its normals, after a half turn about Y.
-    fn tilted(mut self, deg: f64) -> Geo {
-        for n in &mut self.n {
-            *n = v(-n.x, n.y, -n.z);
-        }
-        self.turned([-deg, 0.0, 0.0])
+/// What the seats' middles and the doors' insets are made of.
+fn middle(c: &Cabin, m2: Mat) -> Mat {
+    match (c.style.as_str(), m2) {
+        ("sport", Mat::Leather2) => Mat::Perf,
+        ("lux", Mat::Leather2) => Mat::Quilt,
+        _ => m2,
     }
 }
 
-pub(crate) fn cabin(c: &Cabin) -> Result<Geo, String> {
+/// `over` tells the height of the roof's lining at x and z.
+pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, String> {
     let (m, m2) = (mat(&c.m)?, mat(&c.m2)?);
     let race = c.style == "race";
     let work = c.style == "work";
-    let lux = c.style == "lux";
     let mut g = Geo::default();
     // The tub: walls facing in, floor facing up.
     let [z0, z1] = c.ends;
@@ -234,288 +70,186 @@ pub(crate) fn cabin(c: &Cabin) -> Result<Geo, String> {
         ring(0.13, c.floor + 0.05),
         ring(0.16, c.floor),
     ];
-    let walls = loft(&rings, [false, false], Mat::Trim);
+    let mut walls = loft(&rings, [false, false], Mat::Trim);
+    for (q, x) in walls.m.iter_mut().enumerate() {
+        if q / 40 >= 2 {
+            *x = if race { Mat::RimDark } else { Mat::Carpet };
+        }
+    }
     let q = walls.q[0];
     let f = walls.face_normal(q);
     let p = walls.p[q[0] as usize];
     let inwards = f.dot(v(-p.x, 0.0, (z0 + z1) / 2.0 - p.z)) > 0.0;
     g.add(if inwards { walls } else { walls.flipped() });
-    let bottom = cap_of(&rings[5], Mat::Carpet);
+    let bottom = cap_of(&rings[5], if race { Mat::RimDark } else { Mat::Carpet });
     g.add(if bottom.face_normal(bottom.q[0]).y > 0.0 { bottom } else { bottom.flipped() });
     let mut g = g.shaded(40.0);
-    let driver = if c.right_hand { -c.seat_x } else { c.seat_x };
-    let [dz, dy, dw] = c.dash;
-    // The dashboard, a shape carried across.
-    let shape: &[(f64, f64)] = if work {
-        &[
-            (0.36, -0.02),
-            (0.05, 0.0),
-            (0.0, -0.03),
-            (0.02, -0.20),
-            (0.0, -0.24),
-            (0.06, -0.36),
-            (0.36, -0.38),
-        ]
-    } else {
-        &[
-            (0.42, -0.05),
-            (0.24, 0.0),
-            (0.06, 0.0),
-            (0.0, -0.022),
-            (0.012, -0.055),
-            (0.045, -0.075),
-            (0.045, -0.135),
-            (0.0, -0.16),
-            (0.02, -0.24),
-            (0.10, -0.31),
-            (0.42, -0.33),
-        ]
-    };
-    let steps = 14;
-    let rings: Vec<Vec<V>> = (0..=steps)
-        .map(|i| {
-            let t = i as f64 / steps as f64 * 2.0 - 1.0;
-            let wrap = -0.05 * t.abs().powi(3);
-            shape.iter().map(|(z, y)| v(t * dw, dy + y, dz + z + wrap)).collect()
-        })
-        .collect();
-    let mut dash = loft(&rings, [true, true], Mat::Trim);
-    let n = shape.len();
-    for (i, k) in dash.m.iter_mut().enumerate().take(steps * n) {
-        let part = i % n;
-        if !work && (part == 5 || part == 6) {
-            *k = if lux {
-                Mat::Wood
-            } else if race {
-                Mat::Carbon
-            } else {
-                m2
-            };
-        } else if !work && !race && part <= 3 {
-            *k = m;
-        }
-    }
-    g.add(outward(dash).shaded(38.0));
-    let wheel_at = v(driver, dy - 0.045, dz - 0.16);
-    g.add(steering(
-        wheel_at,
-        if work { 38.0 } else { 23.0 },
-        if work { 0.215 } else { 0.182 },
-        race,
-    ));
-    // Instruments and the screen in the middle.
-    g.add(boxed(
-        v(driver, dy + 0.028, dz + 0.05),
-        [0.36, 0.05, 0.16],
-        0.02,
-        FLAT,
-        [0.9, 0.8],
-        Mat::Trim,
-    ));
-    g.add(boxed(
-        v(driver, dy - 0.012, dz - 0.002),
-        [0.30, 0.095, 0.012],
-        0.005,
-        [-14.0, 0.0, 0.0],
-        SAME,
-        Mat::Gloss,
-    ));
-    g.add(boxed(
-        v(driver, dy - 0.012, dz - 0.0095),
-        [0.285, 0.082, 0.002],
-        0.0008,
-        [-14.0, 0.0, 0.0],
-        SAME,
-        Mat::Screen,
-    ));
-    if !race {
-        let (w, h) = if lux { (0.34, 0.15) } else { (0.27, 0.155) };
-        g.add(boxed(
-            v(0.0, dy + 0.01, dz - 0.012),
-            [w, h, 0.012],
-            0.005,
-            [-10.0, 0.0, 0.0],
-            SAME,
-            Mat::Gloss,
-        ));
-        g.add(boxed(
-            v(0.0, dy + 0.0095, dz - 0.0192),
-            [w - 0.014, h - 0.014, 0.002],
-            0.0008,
-            [-10.0, 0.0, 0.0],
-            SAME,
-            Mat::Screen,
-        ));
-        for x in [-0.88, -0.24, 0.24, 0.88] {
-            let at = v(x * dw, dy - 0.105, dz + 0.030);
-            g.add(boxed(at, [0.115, 0.044, 0.03], 0.008, FLAT, SAME, Mat::Satin));
-            g.add(boxed(
-                at + v(0.0, 0.0, -0.004),
-                [0.103, 0.033, 0.03],
-                0.005,
-                FLAT,
-                SAME,
-                Mat::Dark,
-            ));
-            for k in 0..3 {
-                g.add(boxed(
-                    at + v(0.0, (k as f64 - 1.0) * 0.010, -0.018),
-                    [0.100, 0.0022, 0.012],
-                    0.0008,
-                    FLAT,
-                    SAME,
-                    Mat::Trim,
-                ));
-            }
-        }
-    }
-    // Between the seats.
+    let driver = dash::driver(c);
+    let [dz, _, _] = c.dash;
+    let mid = middle(c, m2);
+    g.add(dash::dash(c, m, mid));
     let first = c.rows.first().map_or(-0.1, |r| r.0);
-    let split = c.rows.first().is_some_and(|r| r.1 == 2);
-    if split && !race && !work {
-        let (a, b) = (dz + 0.12, first - 0.28);
-        let top = c.floor + 0.30;
-        let s = vec![
-            vec![0.0, top - 0.02, a, 0.20, 0.36, 0.03],
-            vec![0.0, top - 0.10, mix(a, b, 0.35), 0.21, 0.22, 0.03],
-            vec![0.0, top - 0.10, mix(a, b, 0.6), 0.21, 0.22, 0.03],
-            vec![0.0, top - 0.06, b, 0.21, 0.28, 0.03],
-        ];
-        g.add(crate::parts::trim::sections(&s, "z", 4, Mat::Trim)?);
-        g.add(boxed(v(0.0, top + 0.055, mix(a, b, 0.86)), [0.18, 0.06, 0.32], 0.02, FLAT, SAME, m));
-        g.add(boxed(
-            v(0.0, top + 0.012, mix(a, b, 0.47)),
-            [0.17, 0.006, 0.26],
-            0.002,
-            FLAT,
-            SAME,
-            if lux { Mat::Wood } else { Mat::Carbon },
-        ));
-        let at = v(0.0, top + 0.015, mix(a, b, 0.42));
-        g.add(
-            lathe(&[(0.0, 0.032), (0.012, 0.026), (0.014, 0.0005)], 20, Mat::Chrome)
-                .moved(|p| v(p.y, p.x, -p.z) + at)
-                .shaded(40.0),
-        );
-        g.add(tube(&[at, at + v(0.0, 0.07, 0.01)], 0.008, 8, Mat::Leather).shaded(50.0));
-        g.add(
-            blob([0.042, 0.062, 0.05], 2.6, 5, Mat::Leather)
-                .at(at + v(0.0, 0.085, 0.012))
-                .shaded(60.0),
-        );
-        for (k, r) in [(0.60, 0.036), (0.69, 0.036)] {
-            let at = v(0.0, top + 0.017, mix(a, b, k));
-            let cup =
-                [(0.0, r), (0.003, r), (0.003, r - 0.004), (-0.05, r - 0.006), (-0.05, 0.0005)];
-            let c = lathe(&cup, 20, Mat::Satin).moved(|p| v(p.y, p.x, -p.z) + at);
-            g.add(c.shaded(40.0));
+    let pair = c.rows.first().is_some_and(|r| r.1 == 2);
+    if pair && !race {
+        g.add(dash::console(c, m, m2));
+    }
+    if race {
+        // A long lever to shift, and one for the rear brakes.
+        let s = -driver.signum();
+        let x = driver + s * (c.seat_x.min(0.36) * 0.86).max(0.24);
+        for (z, high, lean, cap) in [(first + 0.42, 0.40, 0.05, Mat::Satin), (first + 0.30, 0.32, 0.08, Mat::Ruby)] {
+            let foot = v(x, c.floor + 0.02, z);
+            g.add(boxed(foot + v(0.0, 0.04, 0.0), [0.050, 0.090, 0.100], 0.010, FLAT, [0.8, 0.8], Mat::Satin));
+            let p = [foot + v(0.0, 0.06, 0.0), foot + v(0.0, high * 0.6, -lean * 0.4), foot + v(0.0, high, -lean)];
+            g.add(tube(&spline(&p, &[], false, 5), 0.0085, 10, Mat::RimDark).shaded(60.0));
+            g.add(lathe(&[(0.0, 0.010), (0.006, 0.017), (0.05, 0.0175), (0.062, 0.015), (0.066, 0.0005)], 16, cap)
+                .moved(|p| v(p.y, p.x, -p.z) + foot + v(0.0, high - 0.02, -lean))
+                .shaded(45.0));
         }
     }
-    // Door linings with armrests.
-    if !race {
+    // Door linings, one beside each of the first two rows.
+    if c.roof > 0.0 || c.style != "race" {
         for s in [-1.0, 1.0] {
-            let mut z = dz - 0.05;
-            for (k, r) in c.rows.iter().enumerate() {
-                let end = r.0 - 0.28;
-                if z - end < 0.3 || k > 1 {
+            let mut z = dz + 0.015;
+            for (k, r) in c.rows.iter().enumerate().take(2) {
+                let end = r.0 - if k == 0 { 0.32 } else { 0.24 };
+                if z - end < 0.35 || end < z1 {
                     continue;
                 }
-                let mid = (z + end) / 2.0;
-                let l = z - end;
-                let x = s * (half - 0.052);
-                g.add(boxed(v(x, belt - 0.15, mid), [0.03, 0.12, l * 0.86], 0.012, FLAT, SAME, m2));
-                g.add(boxed(
-                    v(x - s * 0.02, belt - 0.24, mid - l * 0.04),
-                    [0.09, 0.045, l * 0.66],
-                    0.018,
-                    FLAT,
-                    SAME,
-                    m,
-                ));
-                g.add(boxed(
-                    v(x - s * 0.012, belt - 0.10, mid + l * 0.24),
-                    [0.03, 0.022, 0.12],
-                    0.008,
-                    FLAT,
-                    SAME,
-                    Mat::Chrome,
-                ));
-                z = end - 0.05;
+                g.add(doors::door(c, s, [z, end], k == 0, m, mid));
+                z = end - 0.055;
             }
         }
     }
+    // Seats.
+    let last = c.rows.len().saturating_sub(1);
     for (k, (z, count)) in c.rows.iter().enumerate() {
         let y = c.hip + if k > 0 { 0.02 } else { 0.0 };
-        let style = match (k, c.style.as_str()) {
-            (0, "sport") => "sport",
-            (0, "race") => "race",
-            (0, _) => "lux",
-            _ => "bench",
-        };
-        match count {
-            1 => g.add(seat(v(driver, y, *z), style, m, m2)),
-            2 => {
+        match (k, count) {
+            (_, 0) => {}
+            (0, 1) => g.add(seat(v(driver, y, *z), &c.style, m, m2)),
+            (_, 1) => g.add(seat(v(0.0, y, *z), "bench", m, m2)),
+            (0, 2) => {
                 for s in [-1.0, 1.0] {
-                    g.add(seat(v(s * c.seat_x, y, *z), style, m, m2));
+                    g.add(seat(v(s * c.seat_x, y, *z), &c.style, m, m2));
                 }
             }
-            _ => {
-                let w = (half - 0.16) * 2.0 / *count as f64;
-                for i in 0..*count {
-                    let x = (i as f64 - (*count as f64 - 1.0) / 2.0) * w;
-                    g.add(seat(v(x, y, *z), "bench", m, m2));
+            (_, 2) if c.style == "lux" && k == last && k == 1 => {
+                // Two seats of their own, with a rest for the arms between.
+                for s in [-1.0, 1.0] {
+                    g.add(seat(v(s * c.seat_x, y, *z), "lux", m, m2));
                 }
+                let w = (c.seat_x - 0.275) * 2.0;
+                if w > 0.09 {
+                    g.add(boxed(v(0.0, y - 0.03, z + 0.14), [w, 0.24, 0.62], 0.030, FLAT, [0.94, 0.96], m));
+                    g.add(boxed(v(0.0, y + 0.096, z + 0.24), [w * 0.80, 0.012, 0.30], 0.005, FLAT, SAME, dash::decor(c)));
+                }
+            }
+            (_, n) => g.add(seats::bench(v(0.0, y, *z), half - 0.155, *n, m, mid)),
+        }
+    }
+    // Pedals, drilled, and a rest for the left foot.
+    let feet = v(driver, c.floor + 0.135, dz + 0.17);
+    for (x, w, h, y) in [(-0.105, 0.050, 0.130, -0.015), (0.020, 0.074, 0.058, 0.010)] {
+        let x = if driver > 0.0 { x } else { -x };
+        let f = Face { at: feet + v(x, y, 0.0), right: v(-1.0, 0.0, 0.0), up: turned(Y, [34.0, 0.0, 0.0]) };
+        g.add(f.on(rbox([w, h, 0.007], 0.003, Mat::Satin)).shaded(50.0));
+        for i in 0..8 {
+            let (a, b) = (f64::from(i % 2) - 0.5, (f64::from(i / 2) - 1.5) / 4.0);
+            g.add(lathe(&[(0.0030, 0.0056), (0.0052, 0.0050), (0.0054, 0.0005)], 10, Mat::Rubber).moved(|p| f.lathe(v(a * w * 0.52, b * h * 0.92, 0.0), p)).shaded(40.0));
+        }
+        g.add(tube(&[f.put(v(0.0, h * 0.2, -0.004)), f.put(v(0.0, h * 0.2 + 0.05, -0.05)), f.put(v(0.0, 0.26, -0.06))], 0.006, 8, Mat::RimDark).shaded(60.0));
+    }
+    // Mats with a bound edge.
+    if !race {
+        for s in [-1.0, 1.0] {
+            let (a, b) = (dz + 0.02, first + 0.20);
+            if a - b > 0.25 {
+                let at = v(s * c.seat_x, c.floor + 0.007, (a + b) / 2.0);
+                g.add(boxed(at, [0.40, 0.012, a - b], 0.0055, FLAT, SAME, Mat::Leather));
+                g.add(boxed(at + v(0.0, 0.0014, 0.0), [0.380, 0.012, a - b - 0.020], 0.0055, FLAT, SAME, Mat::Carpet));
             }
         }
     }
-    // Pedals.
-    for (i, x) in [-0.10, 0.02, 0.12].iter().enumerate() {
-        let h = if i == 2 { 0.12 } else { 0.07 };
-        g.add(boxed(
-            v(driver + x, c.floor + 0.14, dz + 0.16),
-            [0.055, h, 0.008],
-            0.003,
-            [-35.0, 0.0, 0.0],
-            SAME,
-            Mat::Satin,
-        ));
+    // Behind the last seats: a shelf under a sloping window, or the floor
+    // for luggage.
+    let back = c.rows.last().map_or(first, |r| r.0) - 0.30;
+    if c.roof > 0.0 && !race && !work && back - z1 > 0.14 {
+        let shelf = c.roof_ends[1] > z1 + 0.25;
+        let y = if shelf { belt - 0.012 } else { c.hip - 0.10 };
+        let w = half - if shelf { 0.020 } else { 0.060 };
+        let sheet = grid(12, 6, if shelf { Mat::Trim } else { Mat::Carpet }, |i, j| {
+            let (x, t) = (f64::from(i as u32) / 6.0 - 1.0, j as f64 / 6.0);
+            v(x * w, y - if shelf { 0.03 * (1.0 - t).powi(6) } else { 0.0 }, mix(back + 0.02, z1 + 0.012, t))
+        });
+        g.add(sheet.facing(Y).shaded(50.0));
+        if shelf {
+            for s in [-1.0, 1.0] {
+                let f = Face { at: v(s * w * 0.58, y + 0.001, mix(back, z1, 0.52)), right: v(-1.0, 0.0, 0.0), up: Z };
+                g.add(speaker(&f, 0.066));
+            }
+        }
     }
     if c.roof > 0.0 {
         let [a, b] = c.roof_ends;
-        let lining = grid(10, 12, Mat::Fabric, |i, j| {
-            let (x, z) = (i as f64 / 10.0 * 2.0 - 1.0, j as f64 / 12.0);
-            let drop = 0.045 * x.abs().powi(3) + 0.03 * (2.0 * z - 1.0).abs().powi(4);
-            v(x * c.roof_x, c.roof - drop, mix(a, b, z))
-        });
-        let f = lining.face_normal(lining.q[0]);
-        g.add(if f.y < 0.0 { lining } else { lining.flipped() }.shaded(60.0));
         if !race {
-            g.add(boxed(
-                v(0.0, c.roof - 0.085, a - 0.02),
-                [0.23, 0.06, 0.025],
-                0.011,
-                [8.0, 0.0, 0.0],
-                SAME,
-                Mat::Trim,
-            ));
-            g.add(boxed(
-                v(0.0, c.roof - 0.085, a - 0.034),
-                [0.215, 0.047, 0.004],
-                0.0015,
-                [8.0, 0.0, 0.0],
-                SAME,
-                Mat::Mirror,
-            ));
+            // A mirror without a frame, hung from the windscreen.
+            let y = over(0.0, a);
+            let at = v(0.0, y - 0.085, a + 0.055);
+            let lean = if driver > 0.0 { -9.0 } else { 9.0 };
+            let f = Face::new(at, -6.0, -lean);
+            g.add(f.on(rbox([0.232, 0.062, 0.018], 0.0085, Mat::Gloss)).shaded(50.0));
+            g.add(f.on(rbox([0.226, 0.056, 0.003], 0.0014, Mat::Mirror).at(v(0.0, 0.0, 0.0092))).shaded(50.0));
+            g.add(tube(&[at + v(0.0, 0.0, 0.010), at + v(0.0, 0.034, 0.024), v(0.0, y - 0.012, a + 0.050)], 0.0075, 10, Mat::Trim).shaded(60.0));
+            // Lamps and switches over it.
+            let z = a - 0.105;
+            let y = over(0.0, z);
+            g.add(boxed(v(0.0, y - 0.010, z), [0.150, 0.026, 0.190], 0.010, [-3.0, 0.0, 0.0], SAME, if work { Mat::Trim } else { Mat::Gloss }));
             for s in [-1.0, 1.0] {
-                g.add(boxed(
-                    v(s * c.roof_x * 0.5, c.roof - 0.035, a - 0.03),
-                    [0.36, 0.014, 0.13],
-                    0.005,
-                    [-6.0, 0.0, 0.0],
-                    SAME,
-                    Mat::Fabric,
-                ));
+                g.add(boxed(v(s * 0.042, y - 0.0225, z - 0.040), [0.046, 0.004, 0.052], 0.0018, [-3.0, 0.0, 0.0], SAME, Mat::Lens));
+                g.add(boxed(v(s * 0.042, y - 0.0205, z - 0.040), [0.034, 0.003, 0.040], 0.0014, [-3.0, 0.0, 0.0], SAME, Mat::Reflector));
+                for i in 0..2 {
+                    g.add(boxed(v(s * (0.018 + 0.030 * f64::from(i)), y - 0.0228, z + 0.030), [0.022, 0.005, 0.018], 0.0022, [-3.0, 0.0, 0.0], SAME, Mat::Plastic));
+                }
             }
+            // Visors against the sun.
+            for s in [-1.0, 1.0] {
+                let x = s * c.roof_x * 0.56;
+                let (p, q) = (over(x, a - 0.015), over(x, a - 0.150));
+                let lean = ((q - p) / 0.135).atan().to_degrees();
+                g.add(boxed(v(x, (p + q) / 2.0 - 0.013, a - 0.085), [0.360, 0.013, 0.150], 0.006, [-lean, 0.0, 0.0], SAME, Mat::Lining));
+                g.add(tube(&[v(x - s * 0.17, p - 0.010, a - 0.018), v(x + s * 0.17, p - 0.010, a - 0.018)], 0.0042, 8, Mat::Trim).shaded(60.0));
+            }
+            // Handles over the doors.
+            for (k, r) in c.rows.iter().enumerate().take(2) {
+                for s in [-1.0, 1.0] {
+                    if k == 0 && s == driver.signum() {
+                        continue;
+                    }
+                    let z = r.0 + 0.02;
+                    let x = s * (c.roof_x + 0.015);
+                    if z + 0.09 > a || z - 0.09 < b {
+                        continue;
+                    }
+                    let y = over(x, z) - 0.004;
+                    let p = [
+                        v(x, y, z + 0.092),
+                        v(x - s * 0.026, y - 0.034, z + 0.070),
+                        v(x - s * 0.032, y - 0.042, z),
+                        v(x - s * 0.026, y - 0.034, z - 0.070),
+                        v(x, y, z - 0.092),
+                    ];
+                    let line = spline(&p, &[], false, 5);
+                    let ups = vec![v(-s, -0.8, 0.0).unit(); line.len()];
+                    g.add(sweep(&line, Some(&ups), &bar_section(0.021, 0.011, 0.005), Mat::Lining).shaded(55.0));
+                }
+            }
+        } else {
+            // A wide mirror.
+            let y = over(0.0, a);
+            let f = Face::new(v(0.0, y - 0.075, a + 0.03), -6.0, 0.0);
+            g.add(f.on(rbox([0.30, 0.055, 0.014], 0.006, Mat::Carbon)).shaded(50.0));
+            g.add(f.on(rbox([0.292, 0.047, 0.003], 0.0014, Mat::Mirror).at(v(0.0, 0.0, 0.0068))).shaded(50.0));
         }
     }
     if c.cage {

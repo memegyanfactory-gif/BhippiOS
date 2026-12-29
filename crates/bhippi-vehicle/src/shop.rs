@@ -276,7 +276,9 @@ pub(crate) fn quarters(d: &Drawn, m: &Master, dir: V) -> Result<[Line; 4], Strin
         if !d.closed && (i < step || i + step >= n) {
             return 0.0;
         }
-        let (a, b, c) = (p[(i + n - step) % n], p[i], p[(i + step) % n]);
+        // As it is seen: a crease that the outline crosses is no corner.
+        let at = |i: usize| v(q[i % n][0], q[i % n][1], 0.0);
+        let (a, b, c) = (at(i + n - step), at(i), at(i + step));
         1.0 - (b - a).unit().dot((c - b).unit())
     };
     let corner = |want: f64| -> usize {

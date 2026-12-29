@@ -512,7 +512,11 @@ fn along(at: &[(V, V)], dir: V, section: &[[f64; 3]], m: &[Mat]) -> Geo {
     let n = at.len() - 1;
     let mut g = grid(section.len() - 1, n, m[0], |i, j| {
         let (p, up) = at[j];
-        let t = (at[(j + 1).min(n)].0 - at[j.saturating_sub(1)].0).unit();
+        let mut t = (at[(j + 1).min(n)].0 - at[j.saturating_sub(1)].0).unit();
+        if (j == 0 || j == n) && p.x.abs() < 1e-7 {
+            // It goes on straight across the vehicle's middle.
+            t = v(t.x.signum(), 0.0, 0.0);
+        }
         let side = up.cross(t).unit();
         let side = if side.len() < 0.5 { dir.cross(t).unit() } else { side };
         let up = t.cross(side).unit();
@@ -689,13 +693,13 @@ fn item(
             let (h, high) = (w.w / 2.0, w.high);
             if w.w > 0.0055 {
                 // The core that glows, the clear guide over it with fine teeth.
-                let c = h * 0.52;
+                let c = h * 0.66;
                 let core = [
                     [c, -0.0004, 0.0],
-                    [c * 0.96, high * 0.30, 0.0],
-                    [c * 0.55, high * 0.42, 0.0],
-                    [-c * 0.55, high * 0.42, 0.0],
-                    [-c * 0.96, high * 0.30, 0.0],
+                    [c * 0.98, high * 0.56, 0.0],
+                    [c * 0.62, high * 0.78, 0.0],
+                    [-c * 0.62, high * 0.78, 0.0],
+                    [-c * 0.98, high * 0.56, 0.0],
                     [-c, -0.0004, 0.0],
                 ];
                 made.soft.add(along(&at, aim.dir, &core, &[m]).toward(&at));
@@ -711,20 +715,22 @@ fn item(
                     [-h, 0.0002, 0.0],
                 ];
                 made.soft.add(along(&at, aim.dir, &clear, &[clear_of(m, room)]).toward(&at));
-                // The trough of mirror facets it lies in, on a black foot.
+                // The trough of mirror facets it lies in, on a black foot; low,
+                // so that the light is seen from the side too.
+                let brim = (high * 0.30).min(0.0022);
                 let trough = [
-                    [h + SIDE - 0.0009, 0.0046, 0.0],
+                    [h + SIDE - 0.0009, brim, 0.0],
                     [h + 0.0003, 0.0002, 0.0013],
                     [h * 0.5, -0.0008, 0.0],
                     [-h * 0.5, -0.0008, 0.0],
                     [-h - 0.0003, 0.0002, -0.0013],
-                    [-h - SIDE + 0.0009, 0.0046, 0.0],
+                    [-h - SIDE + 0.0009, brim, 0.0],
                 ];
                 made.cut.add(along(&at, aim.dir, &trough, &[Mat::Crystal]).toward(&at));
                 let foot = [
                     [h + SIDE, -room.deep, 0.0],
-                    [h + SIDE - 0.0002, 0.0042, 0.0],
-                    [h + SIDE - 0.0009, 0.0046, 0.0],
+                    [h + SIDE - 0.0002, brim - 0.0004, 0.0],
+                    [h + SIDE - 0.0009, brim, 0.0],
                 ];
                 for s in [1.0, -1.0] {
                     let p = foot.map(|q| [q[0] * s, q[1], 0.0]);
@@ -737,7 +743,7 @@ fn item(
                     let side = up.cross(t).unit();
                     let end = grid(4, 1, Mat::Gloss, |i, j| {
                         let x = mix(-h - SIDE, h + SIDE, i as f64 / 4.0);
-                        p + side * x + up * if j == 0 { -room.deep } else { 0.0044 } + t * 0.0003
+                        p + side * x + up * if j == 0 { -room.deep } else { brim - 0.0002 } + t * 0.0003
                     });
                     if !(room.on_middle(room.cover(w.a[k]).0)) {
                         made.soft.add(end.facing(t));
@@ -929,6 +935,24 @@ pub(crate) struct GrilleShape<'a> {
     pub on: Option<&'a str>,
 }
 
+/// Points along a line: `far` apart at most, and closer where it bends, so
+/// that it turns by no more than `turn` from one to the next.
+fn bends(line: &Line, far: f64, turn: f64) -> Vec<V> {
+    let all = line.even(((line.length() / 0.003).ceil() as usize).clamp(24, 1500));
+    let way = |i: usize| (all[i + 1] - all[i]).unit();
+    let mut out = vec![all[0]];
+    let mut last = 0;
+    for i in 1..all.len() - 1 {
+        let bent = way(last).dot(way(i)).clamp(-1.0, 1.0).acos();
+        if (all[i] - all[last]).len() >= far || bent >= turn {
+            out.push(all[i]);
+            last = i;
+        }
+    }
+    out.push(all[all.len() - 1]);
+    out
+}
+
 /// A grille over an outline. An open outline gives half of it.
 pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
     let d = shop.line(s.c)?;
@@ -1091,13 +1115,15 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
         g.add(if b.face_normal(b.q[0]).dot(aim.dir) >= 0.0 { b } else { b.flipped() });
     }
     if s.frame > 0.0 {
-        let n = (d.line.length() / 0.025).ceil() as usize;
-        let pts = d.line.even(n.clamp(12, 200));
+        let pts = bends(&d.line, 0.030, 0.16);
+        // It reaches in past the opening's rolled edge, so that no paint
+        // shows inside it.
+        let thick = if walls && s.roll > 0.0 { (s.roll + 0.008).max(0.010) } else { 0.010 };
         let mut path = Vec::new();
         let mut ups = Vec::new();
         for p in &pts {
             let (q, k) = on.snap(*p);
-            path.push(q - k * 0.002);
+            path.push(q - k * (thick - 0.008));
             ups.push(k);
         }
         if d.closed {
@@ -1105,7 +1131,7 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
             path.push(path[1]);
             ups.push(ups[1]);
         }
-        let ring = sweep(&path, Some(&ups), &bar_section(s.frame, 0.010, 0.0035), s.frame_m);
+        let ring = sweep(&path, Some(&ups), &bar_section(s.frame, thick, 0.0035), s.frame_m);
         g.add(ring);
     }
     Ok(g.shaded(38.0))

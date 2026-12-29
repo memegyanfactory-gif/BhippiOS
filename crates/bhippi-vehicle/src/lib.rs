@@ -9,7 +9,9 @@
 
 mod atlas;
 mod bake;
+mod face;
 mod font;
+pub mod gauge;
 pub mod look;
 mod maps;
 mod master;
@@ -18,6 +20,8 @@ mod mats;
 mod mesh;
 mod panel;
 mod parts;
+mod screens;
+mod seams;
 mod shop;
 pub mod spec;
 mod tree;
@@ -149,6 +153,7 @@ pub fn shape(spec: &Spec, master: &str) -> Result<Vehicle, String> {
                 material: 0,
             }],
         }],
+        ..Scene::default()
     };
     Ok(Vehicle { scene, facts })
 }
@@ -162,12 +167,15 @@ enum Edge<'a> {
 }
 
 /// The four sides of a panel, cut where their curves meet.
+#[derive(Clone)]
 struct Sides {
     lines: [Line; 4],
     /// Where a side turns from one curve to the next, 0 to 1 along it.
     turns: [Vec<f64>; 4],
     /// The part of each curve that was used, and by which side.
     used: Vec<(usize, String, f64, f64)>,
+    /// Rounded corners in its sides that lie beside the drawn curves.
+    bows: Vec<Line>,
 }
 
 fn meet(a: (&str, &shop::Drawn), b: (&str, &shop::Drawn)) -> Result<(f64, f64, V), String> {
@@ -324,7 +332,7 @@ fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
         out.push(line);
     }
     let lines: [Line; 4] = out.try_into().map_err(|_| "a panel has four sides")?;
-    Ok(Sides { lines, turns, used })
+    Ok(Sides { lines, turns, used, bows: Vec::new() })
 }
 
 fn middle_end(l: &Line) -> f64 {
@@ -333,9 +341,29 @@ fn middle_end(l: &Line) -> f64 {
 
 type Used = Vec<(usize, String, f64, f64)>;
 
-fn panel(shop: &Shop, spec: &Spec, p: &Panel) -> Result<(Geo, Used), String> {
+/// Measures the gaps between a vehicle's panels.
+pub fn gauge(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
+    let mut shop = Shop::new(spec)?;
+    let sides = seams::fit(&mut shop, &spec.panels)?;
+    let mut all = Vec::new();
+    for (p, s) in spec.panels.iter().zip(sides) {
+        let mut rims = Vec::new();
+        panel(&shop, spec, p, s, &mut rims).map_err(|e| format!("panel {}: {e}", p.n))?;
+        let gap = p.gap.unwrap_or(if spec.gap > 0.0 { spec.gap } else { 0.004 });
+        all.push((p.n.clone(), p.s.clone(), gap, rims));
+    }
+    Ok(gauge::measure(&all))
+}
+
+fn panel(
+    shop: &Shop,
+    spec: &Spec,
+    p: &Panel,
+    sides: Sides,
+    rims: &mut Vec<gauge::Rim>,
+) -> Result<(Geo, Used), String> {
     let on = shop.master(p.on.as_deref())?;
-    let Sides { lines: sides, turns, used } = sides(shop, p)?;
+    let Sides { lines: sides, turns, used, .. } = sides;
     let mut ends = [End::Gap; 4];
     for (k, c) in p.e.chars().enumerate().take(4) {
         if c == 'j' {
@@ -388,7 +416,7 @@ fn panel(shop: &Shop, spec: &Spec, p: &Panel) -> Result<(Geo, Used), String> {
         guides,
         turns,
     };
-    let g = net.build()?;
+    let g = net.build_with(rims)?;
     Ok((if middle { g } else { g.both() }, used))
 }
 
@@ -572,10 +600,13 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Plate { at, rot, text, size, both } => {
             pair(trim::plate(V::of(*at), *rot, text, *size), *both)
         }
-        Part::Text { text, v: side, at, at3, rot, h, w, d, m: k, on, both } => {
+        Part::Text { text, v: side, at, at3, rot, h, w, wide, d, m: k, on, both } => {
+            // Letters of metal have a body to them; printed ones do not.
+            let solid = matches!(m(k)?, Mat::Chrome | Mat::Satin | Mat::Gloss | Mat::Steel);
+            let d = &if solid { d.max(h * 0.085) } else { *d };
             let g = if let Some(o) = at3 {
                 let o = V::of(*o);
-                trim::letters(text, *w, 0.0, m(k)?, |q, up| v(q[0] * h, q[1] * h, up * d), Z)
+                trim::letters(text, *w, *wide, m(k)?, |q, up| v(q[0] * h, q[1] * h, up * d), Z)
                     .turned(*rot)
                     .at(o)
             } else {
@@ -592,7 +623,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     let (p, n) = master.seen(*side, at[0] + mirror * q[0] * h, at[1] + q[1] * rise);
                     p + n * (up * d)
                 };
-                let g = trim::letters(text, *w, 0.0, m(k)?, put, face);
+                let g = trim::letters(text, *w, *wide, m(k)?, put, face);
                 if *both && *side == spec::Side::S {
                     // Letters must not be mirrored: the right side has its own.
                     let put = |q: [f64; 2], up: f64| {
@@ -600,7 +631,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                         (p + n * (up * d)).mirrored()
                     };
                     let mut g = g;
-                    g.add(trim::letters(text, *w, 0.0, m(k)?, put, -X));
+                    g.add(trim::letters(text, *w, *wide, m(k)?, put, -X));
                     return Ok(g);
                 }
                 g
@@ -636,16 +667,75 @@ struct Piece {
     inside: bool,
     /// Uses the unwrap of an earlier piece (the wheel on the other side).
     as_piece: Option<usize>,
+    /// Islands from this one on take no light from others.
+    solid: u32,
+}
+
+/// How far under the skin the roof and the pillars are lined.
+const LINED: f64 = 0.024;
+
+/// The cabin, its roof and pillars lined along the bodywork.
+fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
+    let skin = shop.master(None).ok();
+    let over = |x: f64, z: f64| -> f64 {
+        let seen = skin.map(|s| s.seen(spec::Side::T, x, z).0);
+        seen.filter(|p| (p.x - x).abs() < 0.03 && (p.z - z).abs() < 0.03 && (p.y - c.roof).abs() < 0.22)
+            .map_or(c.roof, |p| p.y - LINED)
+    };
+    let mut g = cabin::cabin(c, &over)?;
+    if c.roof <= 0.0 {
+        return Ok(g);
+    }
+    let m = if c.style == "race" { Mat::RimDark } else { Mat::Lining };
+    let ([z0, z1], belt) = (c.ends, c.belt[1]);
+    for (p, s) in spec.panels.iter().zip(sides) {
+        let clear = matches!(p.m.as_str(), "glass" | "privacy" | "frit" | "lens" | "mirror");
+        if clear || p.on.is_some() || !p.holes.is_empty() {
+            continue;
+        }
+        let copy = Panel {
+            e: "jjjj".into(),
+            guides: Vec::new(),
+            q: Some(0.055),
+            rim: None,
+            lift: -LINED,
+            back: None,
+            gap: None,
+            roll: None,
+            ..p.clone()
+        };
+        // What cannot be lined this way stays bare; it is in the dark.
+        let Ok((skin, _)) = panel(shop, spec, &copy, s.clone(), &mut Vec::new()) else { continue };
+        let keep = |q: V, n: V| {
+            let roof = n.y > 0.8;
+            let [a, b] = c.roof_ends;
+            q.y > belt + 0.030
+                && q.z < z0 + 0.10
+                && q.z > z1 - 0.04
+                && (!roof || (q.z < a + 0.10 && q.z > b - 0.10))
+        };
+        let l = parts::doors::lining(skin, &keep, LINED - 0.001, m);
+        if !l.q.is_empty() {
+            g.add(l);
+        }
+    }
+    Ok(g)
 }
 
 /// Models a vehicle.
 pub fn make(spec: &Spec) -> Result<Vehicle, String> {
-    let shop = Shop::new(spec)?;
+    let mut shop = Shop::new(spec)?;
+    let sides = seams::fit(&mut shop, &spec.panels)?;
+    let shop = shop;
     let mut body = Geo::default();
     let mut cuts: BTreeMap<String, (f64, f64)> = BTreeMap::new();
-    for p in &spec.panels {
-        let (g, used) = panel(&shop, spec, p).map_err(|e| format!("panel {}: {e}", p.n))?;
+    for (p, s) in spec.panels.iter().zip(&sides) {
+        let (g, used) = panel(&shop, spec, p, s.clone(), &mut Vec::new())
+            .map_err(|e| format!("panel {}: {e}", p.n))?;
         body.add(g);
+        for b in &s.bows {
+            body.add(trim::behind(shop.master(p.on.as_deref())?, b).both());
+        }
         for (k, name, a, b) in used {
             if p.e.chars().nth(k) == Some('j') {
                 continue;
@@ -685,23 +775,28 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             }
         }
     }
+    // Letters lie so close that they would only smear the shade under them.
+    let mut thin = Geo::default();
     let count_parts = std::env::var_os("COUNT").is_some();
     for (i, p) in spec.parts.iter().enumerate() {
         let g = part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
         if count_parts {
             println!("part {i}: {} quads, {}", g.q.len(), format!("{p:?}").chars().take(70).collect::<String>());
         }
-        body.add(g);
+        if matches!(p, Part::Text { .. }) { thin.add(g) } else { body.add(g) }
     }
+    let solid = body.islands();
+    body.add(thin);
     let mut pieces = vec![Piece {
         name: "body".into(),
         at: V::default(),
         geo: body,
         inside: false,
         as_piece: None,
+        solid,
     }];
     if let Some(c) = &spec.cabin {
-        let mut g = cabin::cabin(c).map_err(|e| format!("cabin: {e}"))?;
+        let mut g = inside(&shop, spec, &sides, c).map_err(|e| format!("cabin: {e}"))?;
         // The wheel wells take their room from it.
         let in_well = |p: V| {
             spec.axles.iter().filter(|a| !a.open).any(|a| {
@@ -721,6 +816,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             geo: g,
             inside: true,
             as_piece: None,
+            solid: u32::MAX,
         });
     }
     let count = spec.axles.len();
@@ -749,6 +845,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
                 geo: hub,
                 inside: false,
                 as_piece: None,
+                solid: u32::MAX,
             });
             pieces.push(Piece {
                 name: format!("hub_{name}r"),
@@ -756,6 +853,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
                 geo: wheel::caliper(a, &w, -1.0).mirrored(),
                 inside: false,
                 as_piece: Some(first),
+                solid: u32::MAX,
             });
         }
         let left = wheel::wheel(a, &w, 1.0);
@@ -770,6 +868,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             geo: left,
             inside: false,
             as_piece: None,
+            solid: u32::MAX,
         });
         pieces.push(Piece {
             name: format!("wheel_{name}r"),
@@ -777,6 +876,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             geo: right,
             inside: false,
             as_piece: Some(first),
+            solid: u32::MAX,
         });
     }
     let mut made = finish(spec, pieces)?;
@@ -824,7 +924,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
     // Sky light: what stands still shades what stands still.
     let mut tris = Vec::new();
     for p in &pieces {
-        bake::blockers(&p.geo, p.at, &mut tris);
+        bake::blockers(&p.geo, p.at, p.solid, &mut tris);
     }
     let all = tree::Tree::new(tris);
     let wheels: Vec<(f64, f64, f64)> = spec.axles.iter().map(|a| (a.z, a.r, a.x)).collect();
@@ -860,7 +960,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         } else {
             // A wheel turns: only its own shape shades it.
             let mut own = Vec::new();
-            bake::blockers(g, V::default(), &mut own);
+            bake::blockers(g, V::default(), p.solid, &mut own);
             bake::sky(g, V::default(), &tree::Tree::new(own), 32, 0.35)
         };
         let edge = bake::edges(g);
@@ -945,13 +1045,52 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         match m {
             Mat::Leather | Mat::Leather2 => {
                 s.normal_texture = Some(tile("leather_normal", &maps::leather)?);
-                s.normal_scale = 0.55;
-                wide = 0.16;
+                s.normal_scale = 0.45;
+                wide = 0.055;
+            }
+            Mat::Perf => {
+                s.base_color_texture = Some(tile("perforated_color", &|| Ok(maps::perforated()?.0))?);
+                s.normal_texture = Some(tile("perforated_normal", &|| Ok(maps::perforated()?.1))?);
+                s.normal_scale = 0.8;
+                wide = 0.018;
+            }
+            Mat::Quilt => {
+                s.base_color_texture = Some(tile("quilted_color", &|| Ok(maps::quilted()?.0))?);
+                s.normal_texture = Some(tile("quilted_normal", &|| Ok(maps::quilted()?.1))?);
+                s.normal_scale = 1.0;
+                wide = 0.060;
+            }
+            Mat::Stitch => {
+                s.base_color_texture = Some(tile("stitch_color", &|| Ok(maps::stitch()?.0))?);
+                s.normal_texture = Some(tile("stitch_normal", &|| Ok(maps::stitch()?.1))?);
+            }
+            Mat::Mesh => {
+                s.base_color_texture = Some(tile("sieve_color", &|| Ok(maps::sieve()?.0))?);
+                s.normal_texture = Some(tile("sieve_normal", &|| Ok(maps::sieve()?.1))?);
+                wide = 0.012;
+            }
+            Mat::Belt => {
+                s.normal_texture = Some(tile("webbing_normal", &maps::webbing)?);
+                s.normal_scale = 0.7;
+                wide = 0.024;
+            }
+            Mat::Wood => {
+                s.base_color_texture = Some(tile("wood_color", &maps::wood)?);
+                wide = 0.22;
+            }
+            Mat::Screen => {
+                let glow = mats::base(Mat::Glow).emissive.map(f64::from);
+                s.emissive_texture = Some(tile("screens", &|| screens::picture(glow))?);
             }
             Mat::Trim | Mat::Plastic => {
                 s.normal_texture = Some(tile("grain_normal", &maps::grain)?);
-                s.normal_scale = 0.45;
-                wide = 0.09;
+                s.normal_scale = 0.35;
+                wide = 0.07;
+            }
+            Mat::Lining => {
+                s.normal_texture = Some(tile("cloth_normal", &maps::cloth)?);
+                s.normal_scale = 0.35;
+                wide = 0.035;
             }
             Mat::Fabric | Mat::Carpet => {
                 s.normal_texture = Some(tile("cloth_normal", &maps::cloth)?);
@@ -1057,7 +1196,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         });
     }
     facts.quad_share = facts.quads as f64 / f64::from(faces.max(1));
-    let scene = Scene { name: spec.name.clone(), textures, materials, nodes };
+    let scene =
+        Scene { name: spec.name.clone(), textures, materials, nodes, ..Scene::default() };
     Ok(Vehicle { scene, facts })
 }
 
@@ -1078,6 +1218,34 @@ fn tint(spec: &Spec, m: Mat, s: &mut SceneMaterial) -> Result<(), String> {
         s.clearcoat_roughness = p.coat_roughness;
         // Flakes are aluminium: the more of them, the more metal it is.
         s.metallic = (p.flakes * 0.85).clamp(0.0, 0.9);
+    }
+    // The cabin's own colours follow its style and its leather.
+    let style = spec.cabin.as_ref().map_or("", |c| c.style.as_str());
+    let own = |name: &str| spec.colors.get(name).and_then(|c| hex(c));
+    let set = |s: &mut SceneMaterial, c: [f32; 3]| s.base_color = [c[0], c[1], c[2], s.base_color[3]];
+    match m {
+        Mat::Perf | Mat::Quilt => {
+            if let Some(c) = own("leather2") {
+                set(s, c);
+            }
+        }
+        Mat::Stitch => {
+            let c = own("leather2").unwrap_or([0.28, 0.02, 0.02]);
+            // Thread in the accent's colour, or light where that is dark.
+            let bright = c[0].max(c[1]).max(c[2]);
+            if bright > 0.06 {
+                set(s, c.map(|x| (x * 1.5 + 0.01).min(0.85)));
+            }
+        }
+        Mat::Lining if matches!(style, "sport" | "race") => set(s, [0.030, 0.030, 0.032]),
+        Mat::Glow => {
+            s.emissive = match style {
+                "lux" => [1.0, 0.62, 0.28],
+                "sport" => [1.0, 0.10, 0.05],
+                _ => s.emissive,
+            };
+        }
+        _ => {}
     }
     if let Some(c) = spec.colors.get(m.name()) {
         let c = hex(c).ok_or_else(|| format!("{c} is not a colour like #aabbcc"))?;

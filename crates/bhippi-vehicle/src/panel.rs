@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::gauge::Rim;
 use crate::master::Master;
 use crate::math::*;
 use crate::mats::Mat;
@@ -52,6 +53,16 @@ pub(crate) struct Net<'a> {
     pub turns: [Vec<f64>; 4],
 }
 
+/// What an opening has to keep clear of.
+struct Lay {
+    /// Its number, from 1.
+    number: u16,
+    /// Where the other openings lie, in grid lines.
+    others: Vec<[f64; 4]>,
+    /// Rows that follow a guide.
+    rows: Vec<usize>,
+}
+
 /// How an opening lies in its panel.
 #[derive(Clone, Copy, PartialEq)]
 enum Cross {
@@ -79,12 +90,23 @@ struct Work {
     hole: Vec<u16>,
     /// Outline points keep their exact place.
     exact: HashMap<u32, V>,
+    /// The four borders as lines, each the way its grid lines count; where
+    /// each grid line meets them, and which of these are corners.
+    rail: [Line; 4],
+    rung: [Vec<f64>; 4],
+    knee: [Vec<usize>; 4],
     q: Vec<[u32; 4]>,
 }
 
 impl Work {
     fn id(&self, i: usize, j: usize) -> usize {
         j * (self.nu + 1) + i
+    }
+    /// The place on a border, by grid lines along it.
+    fn border(&self, side: usize, t: f64) -> V {
+        let s = &self.rung[side];
+        let i = (t.floor().max(0.0) as usize).min(s.len() - 2);
+        self.rail[side].along(mix(s[i], s[i + 1], t - i as f64))
     }
     /// The place on the plain grid at (u, v), also a little outside it.
     fn eval(&self, u: f64, w: f64) -> V {
@@ -160,6 +182,63 @@ fn back_from(side: usize, nu: f64, nv: f64, a: [f64; 2]) -> [f64; 2] {
     }
 }
 
+/// Places along a side for the steps `at`: closer together where it bends
+/// tightly, one on each corner. Also how many more steps it could do with.
+fn placed(line: &Line, at: &[f64], turns: &[f64], back: bool) -> (Vec<f64>, f64) {
+    let long = line.length();
+    let n = at.len() - 1;
+    let m = ((long / 0.003).ceil() as usize).clamp(8, 1500);
+    if long < 0.03 || n < 4 {
+        return (hitting(at, turns, back), 1.0);
+    }
+    let step = long / n as f64;
+    let dot: Vec<V> = (0..=m).map(|i| line.along(long * i as f64 / m as f64)).collect();
+    let sharp: Vec<f64> = turns.iter().map(|t| if back { 1.0 - t } else { *t } * long).collect();
+    const E: usize = 2;
+    let close: Vec<f64> = (0..=m)
+        .map(|i| {
+            let s = long * i as f64 / m as f64;
+            if i < E || i + E > m || sharp.iter().any(|t| (t - s).abs() < 0.008) {
+                return 1.0;
+            }
+            let (a, b) = (dot[i] - dot[i - E], dot[i + E] - dot[i]);
+            let bend = a.unit().dot(b.unit()).clamp(-1.0, 1.0).acos() / (a.len() + b.len()) * 2.0;
+            // So close that a straight step lies within 0.2 mm of the bend.
+            ((bend / 0.0016).sqrt() * step).clamp(1.0, 3.6)
+        })
+        .collect();
+    // Eased in over two steps.
+    let w = ((step * 1.6 / long * m as f64) as usize).max(1);
+    let near = |i: usize| (i.saturating_sub(w)..=(i + w).min(m)).map(|k| close[k]).fold(1.0, f64::max);
+    let peak: Vec<f64> = (0..=m).map(near).collect();
+    let soft = |i: usize| {
+        let r = i.saturating_sub(w)..=(i + w).min(m);
+        let n = r.clone().count() as f64;
+        r.map(|k| peak[k]).sum::<f64>() / n
+    };
+    let mut sum = vec![0.0; m + 1];
+    let mut last = soft(0);
+    for i in 1..=m {
+        let next = soft(i);
+        sum[i] = sum[i - 1] + (last + next) / 2.0;
+        last = next;
+    }
+    let whole = sum[m];
+    let mut k = 0;
+    let even: Vec<f64> = at
+        .iter()
+        .map(|t| {
+            let want = t.clamp(0.0, 1.0) * whole;
+            while k + 1 < m && sum[k + 1] < want {
+                k += 1;
+            }
+            let f = ((want - sum[k]) / (sum[k + 1] - sum[k]).max(1e-12)).clamp(0.0, 1.0);
+            (k as f64 + f) / m as f64
+        })
+        .collect();
+    (hitting(&even, turns, back), whole / m as f64)
+}
+
 /// Shifts even steps `at` along a side so that one falls on each corner.
 fn hitting(at: &[f64], turns: &[f64], back: bool) -> Vec<f64> {
     let mut stops = vec![(0usize, 0.0)];
@@ -201,13 +280,32 @@ fn spread(length: f64, n: usize, rim: Option<f64>) -> Vec<f64> {
 
 impl Net<'_> {
     pub fn build(self) -> Result<Geo, String> {
+        self.build_with(&mut Vec::new())
+    }
+    /// The same; tells where its outermost edges lie.
+    pub fn build_with(self, rims: &mut Vec<Rim>) -> Result<Geo, String> {
         let long = |k: usize| self.sides[k].length();
         let lu = (long(0) + long(2)) / 2.0;
-        let lv = (long(1) + long(3)) / 2.0;
+        // As many steps as the longer of two sides needs.
+        let many_of = |a: f64, b: f64| ((a + b) / 2.0).max(a.max(b) * 0.82);
         let extra = if self.rim.is_some() { 2 } else { 0 };
-        let nu = ((lu / self.size).round() as usize).clamp(2, 260) + extra;
-        let mut nv = ((lv / self.size).round() as usize).clamp(1, 260) + extra;
-        let su = spread(lu, nu, self.rim.map(|r| r.0));
+        // Tight bends take a few more.
+        let more = |k: usize| -> f64 {
+            let (a, b) = (&self.sides[k], &self.sides[k + 2]);
+            let need = |l: &Line, turns: &[f64]| {
+                let n = ((l.length() / self.size).round() as usize).clamp(1, 260);
+                let at: Vec<f64> = (0..=n).map(|i| i as f64 / n as f64).collect();
+                placed(l, &at, turns, false).1
+            };
+            if self.rim.is_some() {
+                return 1.0;
+            }
+            need(a, &self.turns[k]).max(need(b, &self.turns[k + 2])).clamp(1.0, 1.35)
+        };
+        let (cu, cv) = (many_of(long(0), long(2)), many_of(long(1), long(3)));
+        let nu = ((cu / self.size * more(0)).round() as usize).clamp(2, 260) + extra;
+        let mut nv = ((cv / self.size * more(1)).round() as usize).clamp(1, 260) + extra;
+        let mut su = spread(lu, nu, self.rim.map(|r| r.0));
         // Rows: evenly between the guides.
         let mut bands: Vec<(Line, Line)> = Vec::new();
         let bottom = self.sides[0].clone();
@@ -227,10 +325,12 @@ impl Net<'_> {
         };
         let right = self.sides[1].clone();
         let xs: Vec<f64> = su.iter().map(|s| s / lu.max(1e-9)).collect();
-        let low = hitting(&xs, &self.turns[0], false);
-        let high = hitting(&xs, &self.turns[2], true);
+        let low = placed(&self.sides[0], &xs, &self.turns[0], false).0;
+        let high = placed(&bands[bands.len() - 1].1, &xs, &self.turns[2], true).0;
         let mut grid: Vec<V> = Vec::new();
         let mut sv: Vec<f64> = vec![0.0];
+        // The rows that follow a guide.
+        let mut guide_rows: Vec<usize> = Vec::new();
         let many = bands.len();
         if many > 1 {
             nv = 0;
@@ -256,7 +356,8 @@ impl Net<'_> {
                 let near = 0.007f64.min(height * 0.2);
                 let (a, z) =
                     (if k > 0 { near } else { 0.0 }, if k + 1 < many { near } else { 0.0 });
-                let n = (((height - a - z) / self.size).round() as usize).max(1);
+                let tall = many_of(l.length(), r.length()) - a - z;
+                let n = ((tall / self.size).round() as usize).max(1);
                 let mut rows = vec![0.0];
                 rows.extend(
                     (usize::from(a == 0.0)..=n).map(|i| a + (height - a - z) * i as f64 / n as f64),
@@ -276,15 +377,48 @@ impl Net<'_> {
                 .enumerate()
                 .map(|(j, h)| if height > 1e-9 { h / height } else { j as f64 / n as f64 })
                 .collect();
-            let to_right = hitting(&ys, &right_turns, false);
-            let to_left = hitting(&ys, &left_turns, false);
+            let to_right = placed(&r, &ys, &right_turns, false).0;
+            let to_left = placed(&l, &ys, &left_turns, false).0;
+            // A rim keeps its width where the panel is narrow or high.
+            let own = self.rim.filter(|_| many == 1 && self.turns.iter().all(Vec::is_empty));
+            let kept = |t: f64, whole: f64, here: f64| -> f64 {
+                let Some((w, _)) = &own else { return t };
+                let f = w / whole.max(1e-9);
+                if !(1e-6..0.45).contains(&f) {
+                    return t;
+                }
+                let g = (w / here.max(1e-9)).min(0.34);
+                if t <= f {
+                    t / f * g
+                } else if t >= 1.0 - f {
+                    1.0 - (1.0 - t) / f * g
+                } else {
+                    mix(g, 1.0 - g, (t - f) / (1.0 - 2.0 * f))
+                }
+            };
+            if k > 0 {
+                guide_rows.push(sv.len() - 1);
+            }
             for (j, h) in rows.iter().enumerate() {
                 if k > 0 && j == 0 {
                     continue;
                 }
-                let y = ys[j];
                 for (i, x) in xs.iter().enumerate() {
-                    let x = *x;
+                    let (x, y) = (*x, ys[j]);
+                    if own.is_some() {
+                        let x1 = kept(x, lu, (r.get(y) - l.get(y)).len());
+                        let y1 = kept(y, height, (t.get(x) - b.get(x)).len());
+                        let p = b.get(x1) * (1.0 - y1)
+                            + t.get(x1) * y1
+                            + l.get(y1) * (1.0 - x1)
+                            + r.get(y1) * x1
+                            - (c00 * ((1.0 - x1) * (1.0 - y1))
+                                + c10 * (x1 * (1.0 - y1))
+                                + c01 * ((1.0 - x1) * y1)
+                                + c11 * (x1 * y1));
+                        grid.push(p);
+                        continue;
+                    }
                     let at_low = if k == 0 { low[i] } else { x };
                     let at_high = if k + 1 == many { high[i] } else { x };
                     let p = b.get(at_low) * (1.0 - y)
@@ -299,11 +433,53 @@ impl Net<'_> {
                 }
                 if j > 0 {
                     let base = sv[sv.len() - 1];
-                    sv.push(base + h - rows[j - 1]);
+                    let step = if own.is_some() {
+                        h - rows[j - 1]
+                    } else {
+                        (to_left[j] + to_right[j] - to_left[j - 1] - to_right[j - 1]) * 0.5 * height
+                    };
+                    sv.push(base + step);
                 }
             }
         }
+        if self.rim.is_none() {
+            for i in 0..=nu {
+                su[i] = (low[i] + high[i]) * 0.5 * lu;
+            }
+        }
+        let rail = [self.sides[0].clone(), self.sides[1].clone(), bands[bands.len() - 1].1.clone(), left];
+        let rung: [Vec<f64>; 4] = std::array::from_fn(|s| {
+            let n = if s % 2 == 0 { nu } else { nv };
+            let mut from = 0.0;
+            (0..=n)
+                .map(|k| {
+                    let id = match s {
+                        0 => k,
+                        1 => k * (nu + 1) + nu,
+                        2 => nv * (nu + 1) + k,
+                        _ => k * (nu + 1),
+                    };
+                    let at = if k == n { rail[s].length() } else { rail[s].nearest(grid[id]).0 };
+                    from = at.max(from);
+                    from
+                })
+                .collect()
+        });
+        let knee: [Vec<usize>; 4] = std::array::from_fn(|s| {
+            let long = rail[s].length();
+            (self.turns[s].iter())
+                .map(|t| if s >= 2 { 1.0 - t } else { *t } * long)
+                .filter_map(|t| {
+                    let near = (1..rung[s].len() - 1)
+                        .min_by(|a, b| (rung[s][*a] - t).abs().total_cmp(&(rung[s][*b] - t).abs()))?;
+                    ((rung[s][near] - t).abs() < 0.002).then_some(near)
+                })
+                .collect()
+        });
         let mut w = Work {
+            rail,
+            rung,
+            knee,
             nu,
             nv,
             su,
@@ -333,10 +509,28 @@ impl Net<'_> {
                 w.hole.push(0);
             }
         }
+        ease(&mut w, self.on);
         let mut dead = vec![false; nu * nv];
         let (mut loose, mut stiff) = (Vec::new(), Vec::new());
+        // Where each opening lies, in grid lines: they keep out of each
+        // other's way.
+        let boxes: Vec<[f64; 4]> = self
+            .holes
+            .iter()
+            .map(|h| {
+                let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+                for p in Line::new(h.line.clone()).even(48) {
+                    let a = w.locate(p);
+                    b = [b[0].min(a[0]), b[1].min(a[1]), b[2].max(a[0]), b[3].max(a[1])];
+                }
+                b
+            })
+            .collect();
         for (k, h) in self.holes.iter().enumerate() {
-            self.cut(&mut w, h, k as u16 + 1, &mut dead, &mut loose, &mut stiff)?;
+            let others: Vec<[f64; 4]> =
+                boxes.iter().enumerate().filter(|b| b.0 != k).map(|b| *b.1).collect();
+            let lay = Lay { number: k as u16 + 1, others, rows: guide_rows.clone() };
+            self.cut(&mut w, h, &lay, &mut dead, &mut loose, &mut stiff)?;
         }
         for j in 0..nv {
             for i in 0..nu {
@@ -347,7 +541,7 @@ impl Net<'_> {
             }
         }
         self.relax(&mut w, &loose, &stiff);
-        self.finish(w)
+        self.finish(w, rims)
     }
 
     /// Cuts an opening: the cells it covers go, and loops of quads lead from
@@ -356,7 +550,7 @@ impl Net<'_> {
         &self,
         w: &mut Work,
         h: &Hole,
-        number: u16,
+        lay: &Lay,
         dead: &mut [bool],
         loose: &mut Vec<u32>,
         stiff: &mut Vec<u32>,
@@ -479,7 +673,26 @@ impl Net<'_> {
                 hi[k] = hi[k].max(a[k]);
             }
         }
-        let room = 0.8;
+        // One that runs out over a border has a wide border of loops round
+        // it, as far as there is room.
+        let mut room = 0.8;
+        if touch {
+            let fits = |room: f64| {
+                let (a, b) = ([lo[0] - room, 0.0], [hi[0] + room, hi[1] + room]);
+                let (p, q) = (back_from(side, nu, nv, a), back_from(side, nu, nv, b));
+                let own = [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])];
+                let clear = lay.others.iter().all(|o| {
+                    own[2] + 2.6 < o[0] || o[2] + 2.6 < own[0] || own[3] + 2.6 < o[1] || o[3] + 2.6 < own[1]
+                });
+                let rows = side % 2 == 1
+                    || lay.rows.iter().all(|r| {
+                        let r = *r as f64;
+                        r > own[3] + 1.0 || r < own[1] - 1.0 || (own[1] + 0.8..own[3] - room - 0.2).contains(&r)
+                    });
+                clear && rows && b[1] < nd - 1.5 && (at_corner || a[0] > 1.2) && b[0] < na - 1.2
+            };
+            room = [3.4, 2.6, 1.8, 1.2].into_iter().find(|r| fits(*r)).unwrap_or(0.8);
+        }
         let i0 = if at_corner { 0 } else { (lo[0] - room).floor().clamp(0.0, na) as usize };
         let i1 = (hi[0] + room).ceil().clamp(0.0, na) as usize;
         let j0 = if touch { 0 } else { (lo[1] - room).floor().clamp(0.0, nd) as usize };
@@ -595,7 +808,15 @@ impl Net<'_> {
             })
             .sum::<f64>()
             / ring.len() as f64;
-        let loops = ((away / self.size).round() as usize + 1).clamp(2, 6);
+        let mut loops = ((away / self.size).round() as usize + 1).clamp(2, 6);
+        if touch {
+            // Short steps along the border it runs out over.
+            let long = [0, ring.len() - 1]
+                .map(|k| (w.grid[grid_id(w, ring[k]) as usize] - goal[k].1).len())
+                .into_iter()
+                .fold(0.0, f64::max);
+            loops = loops.max((long / self.size / 1.35).ceil() as usize + 1).min(12);
+        }
         let tight = (0.011f64).min(away * 0.3);
         let base = w.at.len() as u32;
         let m = ring.len();
@@ -637,8 +858,46 @@ impl Net<'_> {
                 [(a[0] + way[0] * s).clamp(0.0, na), (a[1] + way[1] * s).clamp(0.0, nd)]
             })
             .collect();
+        // Where it runs out over a border, the loops' ends lie on the line
+        // that was drawn, and one of them on a corner in it.
+        let mut feet: [Vec<f64>; 2] = Default::default();
+        let foot_side = |k: usize| if k == 0 && at_corner { (side + 3) % 4 } else { side };
+        if touch {
+            for (e, k) in [0, m - 1].into_iter().enumerate() {
+                let s = foot_side(k);
+                let on = |a: [f64; 2]| back_from(side, nu, nv, a)[s % 2];
+                let r = [ring[k][0] as f64, ring[k][1] as f64];
+                let mut t: Vec<f64> = (0..loops)
+                    .map(|l| match l {
+                        0 => on(goal[k].0),
+                        l => mix(on(first[k]), on(r), (l - 1) as f64 / (loops - 1) as f64),
+                    })
+                    .collect();
+                t.push(on(r));
+                let (lo, hi) = (t[0].min(t[loops]), t[0].max(t[loops]));
+                for knee in &w.knee[s] {
+                    let c = *knee as f64;
+                    if c <= lo + 0.05 || c >= hi - 0.05 {
+                        continue;
+                    }
+                    let near = (1..loops)
+                        .min_by(|a, b| (t[*a] - c).abs().total_cmp(&(t[*b] - c).abs()))
+                        .unwrap_or(1);
+                    let old = t.clone();
+                    for l in 1..loops {
+                        t[l] = if l <= near {
+                            mix(old[0], c, (old[l] - old[0]) / (old[near] - old[0]))
+                        } else {
+                            mix(c, old[loops], (old[l] - old[near]) / (old[loops] - old[near]))
+                        };
+                    }
+                }
+                feet[e] = t;
+            }
+        }
         for l in 0..loops {
             for k in 0..m {
+                let on_border = touch && (k == 0 || k == m - 1);
                 let a = if l == 0 {
                     goal[k].0
                 } else {
@@ -646,8 +905,17 @@ impl Net<'_> {
                     let r = [ring[k][0] as f64, ring[k][1] as f64];
                     [mix(first[k][0], r[0], t), mix(first[k][1], r[1], t)]
                 };
-                let on_border = touch && (k == 0 || k == m - 1);
-                w.at.push(back_from(side, nu, nv, a));
+                let mut place = back_from(side, nu, nv, a);
+                if on_border {
+                    let s = foot_side(k);
+                    let t = feet[usize::from(k > 0)][l];
+                    place[s % 2] = t;
+                    let slides = self.slides(1 << s).is_some();
+                    if !slides {
+                        w.exact.insert(base + (l * m + k) as u32, w.border(s, t));
+                    }
+                }
+                w.at.push(place);
                 w.on.push(if on_border && k == 0 && at_corner {
                     1 << ((side + 3) % 4)
                 } else if on_border {
@@ -655,10 +923,10 @@ impl Net<'_> {
                 } else {
                     0
                 });
-                w.hole.push(if l == 0 { number } else { 0 });
+                w.hole.push(if l == 0 { lay.number } else { 0 });
                 let new = base + (l * m + k) as u32;
                 if l == 0 {
-                    w.exact.insert(new, goal[k].1);
+                    w.exact.entry(new).or_insert(goal[k].1);
                 } else if !on_border {
                     if l > 1 { loose.push(new) } else { stiff.push(new) }
                 } else if l > 1 && self.slides(w.on[new as usize]).is_some() {
@@ -797,7 +1065,7 @@ impl Net<'_> {
         w.at = at;
     }
 
-    fn finish(self, w: Work) -> Result<Geo, String> {
+    fn finish(self, w: Work, rims: &mut Vec<Rim>) -> Result<Geo, String> {
         let n = w.at.len();
         let mut used = vec![false; n];
         for q in &w.q {
@@ -915,6 +1183,20 @@ impl Net<'_> {
                 let (x, y) = ((f1 - c2 * f2) / d, (f2 - c2 * f1) / d);
                 [b1.out2[0] * x + b2.out2[0] * y, b1.out2[1] * x + b2.out2[1] * y]
             };
+            // Where the map's border turns back on itself, out lies between
+            // the two; further out it would come to lie on other parts.
+            let v2 = if v2[0].hypot(v2[1]) > 1.6 {
+                let long = |b: &Border| {
+                    let (p, q) = (metres[b.a as usize], metres[b.b as usize]);
+                    (q[0] - p[0]).hypot(q[1] - p[1])
+                };
+                let (l1, l2) = (long(b1), long(b2));
+                let sum = [0, 1].map(|c| b1.out2[c] * l1 + b2.out2[c] * l2);
+                let l = sum[0].hypot(sum[1]).max(1e-9);
+                sum.map(|x| x / l)
+            } else {
+                v2
+            };
             let long = v3.len();
             let v3 = if long > 2.5 { v3 * (2.5 / long) } else { v3 };
             (v3, v2)
@@ -1000,6 +1282,14 @@ impl Net<'_> {
             match b.end {
                 End::Gap => {
                     let (ra, rb) = (row_of(&mut g, b.a), row_of(&mut g, b.b));
+                    let common = w.on[b.a as usize] & w.on[b.b as usize];
+                    if b.hole == 0
+                        && let Some(side) = (0..4).find(|s| common & (1 << s) != 0)
+                    {
+                        let at = |r: &[u32]| g.p[r[2] as usize];
+                        let n = (normal[b.a as usize] + normal[b.b as usize]).unit();
+                        rims.push(Rim { side, a: at(&ra), b: at(&rb), n, out: b.out });
+                    }
                     for k in 0..3 {
                         g.quad([ra[k], ra[k + 1], rb[k + 1], rb[k]], self.mat);
                     }
@@ -1072,6 +1362,55 @@ impl Net<'_> {
             g.add(walls);
         }
         Ok(g)
+    }
+}
+
+/// Where a panel's corner is nearly straight, the net's lines would crowd
+/// together in it: they are spread there.
+fn ease(w: &mut Work, on: &Master) {
+    const N: usize = 9;
+    let (nu, nv) = (w.nu, w.nv);
+    if nu < 6 || nv < 6 {
+        return;
+    }
+    let size = N.min(nu - 2).min(nv - 2);
+    for (right, top) in [(false, false), (true, false), (true, true), (false, true)] {
+        let id = |i: usize, j: usize| -> usize {
+            let (i, j) = (if right { nu - i } else { i }, if top { nv - j } else { j });
+            j * (nu + 1) + i
+        };
+        let c = w.grid[id(0, 0)];
+        let (a, b) = ((w.grid[id(1, 0)] - c).unit(), (w.grid[id(0, 1)] - c).unit());
+        let wide = -a.dot(b);
+        if wide < 0.6 {
+            continue;
+        }
+        let much = smooth(0.6, 0.9, wide);
+        for round in 0..3 {
+            for _ in 0..30 {
+                for j in 1..=size {
+                    for i in 1..=size {
+                        let far = (i.max(j) as f64 - 1.0) / size as f64;
+                        let f = 0.7 * much * (1.0 - smooth(0.35, 1.0, far));
+                        let mid = (w.grid[id(i - 1, j)]
+                            + w.grid[id(i + 1, j)]
+                            + w.grid[id(i, j - 1)]
+                            + w.grid[id(i, j + 1)])
+                            * 0.25;
+                        let k = id(i, j);
+                        w.grid[k] = w.grid[k].lerp(mid, f);
+                    }
+                }
+            }
+            if round < 3 {
+                for j in 1..=size {
+                    for i in 1..=size {
+                        let k = id(i, j);
+                        w.grid[k] = on.snap(w.grid[k]).0;
+                    }
+                }
+            }
+        }
     }
 }
 

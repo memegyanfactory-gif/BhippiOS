@@ -102,7 +102,31 @@ impl Master {
 
     /// The nearest place on the surface, and which way it faces.
     pub fn snap(&self, p: V) -> (V, V) {
-        self.tree.nearest(p).map_or((p, Y), |h| self.at(h.tri, h.w))
+        let look = |q: V| self.tree.nearest(q).map_or((q, Y), |h| self.at(h.tri, h.w));
+        // How far a found place lies beside the one that was asked for.
+        let beside = |f: &(V, V)| {
+            let d = p - f.0;
+            d - f.1 * d.dot(f.1)
+        };
+        let mut found = look(p);
+        if self.press.is_empty() {
+            return found;
+        }
+        // A pressing moves the place sideways a little: aim again.
+        let mut aim = p;
+        for _ in 0..2 {
+            let d = beside(&found);
+            if !(1e-4..0.03).contains(&d.len()) {
+                break;
+            }
+            aim += d;
+            let next = look(aim);
+            if beside(&next).len() >= d.len() {
+                break;
+            }
+            found = next;
+        }
+        found
     }
 
     /// What is seen from a side at two of its coordinates.
