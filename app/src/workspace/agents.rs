@@ -473,6 +473,7 @@ impl Workspace {
     /// An agent was switched on or off for chats: the composers' pickers follow.
     pub fn providers_changed(&mut self, cx: &mut Context<Self>) {
         self.push_composer_state(cx);
+        self.refresh_terminal_launchers(cx);
         cx.notify();
     }
 

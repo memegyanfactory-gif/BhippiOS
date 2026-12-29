@@ -297,6 +297,11 @@ Measured accuracy goes to §12 and to the engine plan §20.
 
 ## 10. Windows-only code register (keep current)
 
+2026-12-27 git panel, Mission Control, terminal switcher and the browser's reading tools (UI fixes U40
+to U43): no new Windows code. The browser tools are page scripts plus DevTools calls
+(`crates/bhippi-mcp/src/reader.js`, `scripts.rs`); WebKit on macOS has no DevTools protocol, so keys,
+hover and pictures need another way there [unverified].
+
 2026-12-22 CLI updates: `update_with_npm` (`crates/bhippi-services/src/cli_updates.rs`) moves the
 package's `.exe`/`.dll`/`.node` aside before npm runs, on Windows only (a running program cannot
 be replaced there). macOS runs plain `npm install -g` [unverified].

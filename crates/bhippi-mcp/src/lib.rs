@@ -25,6 +25,7 @@ pub mod media;
 pub mod mobile;
 pub mod more_tools;
 pub mod panel_tools;
+mod reader;
 pub mod rpc;
 pub mod screen_file;
 mod scripts;

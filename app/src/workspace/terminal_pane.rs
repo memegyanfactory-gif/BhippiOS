@@ -3,9 +3,9 @@
 
 use bhippi_core::account_env;
 use bhippi_core::app_actions::{AskedTab, WindowAnswer, WindowAsk, WindowCall};
-use bhippi_terminal::{TabId, TerminalTabs, TerminalTabsEvent};
+use bhippi_terminal::{Launcher, TabId, TerminalTabs, TerminalTabsEvent};
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{RADIUS_SM, TEXT_META, TOOLBAR_H, Theme};
+use bhippi_ui::theme::{RADIUS_SM, TEXT_META, Theme};
 use gpui::{AnyElement, Context, Focusable as _, Window, div, prelude::*, px};
 
 use super::Workspace;
@@ -367,7 +367,41 @@ impl Workspace {
             cx.notify();
         })
         .detach();
+        let (launch, choose) = (cx.weak_entity(), cx.weak_entity());
+        tabs.update(cx, |tabs, _| {
+            tabs.on_launch(
+                std::rc::Rc::new(move |agent, window, cx| {
+                    let _ = launch.update(cx, |this, cx| {
+                        this.launch_terminal_agent(agent, window, cx);
+                    });
+                }),
+                std::rc::Rc::new(move |agent, _, cx| {
+                    let _ = choose.update(cx, |this, _| {
+                        let _ = crate::prefs::set(
+                            &this.store,
+                            crate::prefs::TERMINAL_LAUNCHER_KEY,
+                            agent,
+                        );
+                    });
+                }),
+            );
+        });
         self.terminals = Some(tabs);
+        self.refresh_terminal_launchers(cx);
+    }
+
+    /// The switcher offers the installed agents that are on in Settings ›
+    /// Providers. Called when either changes, not on every frame.
+    pub(super) fn refresh_terminal_launchers(&mut self, cx: &mut Context<Self>) {
+        let Some(tabs) = self.terminals.clone() else { return };
+        let off = crate::prefs::providers_off(&self.store);
+        let launchers = offered(self.terminal_agents(), &off)
+            .into_iter()
+            .map(|id| Launcher { name: self.agent_name(&id).into(), id })
+            .collect();
+        let chosen = crate::prefs::get(&self.store, crate::prefs::TERMINAL_LAUNCHER_KEY)
+            .filter(|id| !id.is_empty());
+        tabs.update(cx, |tabs, cx| tabs.set_launchers(launchers, chosen, cx));
     }
 
     /// A shell in the focused chat's folder.
@@ -486,7 +520,12 @@ impl Workspace {
                 let launch = crate::terminal_launch::launch(&program, args, false);
                 let tried = launch.command_line();
                 let result = tabs.update(cx, |tabs, cx| {
-                    tabs.new_program(title, launch.program, launch.args, dir, env, window, cx)
+                    let opened =
+                        tabs.new_program(title, launch.program, launch.args, dir, env, window, cx);
+                    if let Ok(id) = &opened {
+                        tabs.set_agent(*id, &agent, cx);
+                    }
+                    opened
                 });
                 if let Err(err) = &result {
                     crate::diagnostics::log(&format!("terminal: could not start {tried}: {err:#}"));
@@ -499,54 +538,6 @@ impl Workspace {
             .ok();
         })
         .detach();
-    }
-
-    fn terminal_launchers(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let mut agents = self.terminal_agents().peekable();
-        agents.peek()?;
-        let hover = theme.bg_active;
-        let group = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(2.))
-            .p(px(2.))
-            .border_1()
-            .border_color(theme.border)
-            .rounded(px(RADIUS_SM))
-            .bg(theme.panel)
-            .children(agents.enumerate().map(|(i, (id, _))| {
-                let agent = id.to_string();
-                let label = format!("New {} terminal in this project", self.agent_name(id));
-                div()
-                    .id(("terminal-provider", i))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(26.))
-                    .rounded(px(RADIUS_SM))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .tooltip(bhippi_ui::kit::tooltip(label))
-                    .child(bhippi_ui::chat_view::provider_mark(id, 16., theme))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.launch_terminal_agent(&agent, window, cx)
-                    }))
-            }));
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child("Launch"))
-                .child(group)
-                .into_any_element(),
-        )
     }
 
     /// The focused chat's agent CLI in its own tab, in the chat's folder and
@@ -670,44 +661,41 @@ impl Workspace {
         true
     }
 
-    /// "Run /voice tap to dictate with Claude's own voice", over a terminal
-    /// running Claude Code; × hides it for this session.
+    /// How to dictate to Claude Code, over a terminal running it, until it
+    /// is closed once.
     fn render_claude_voice_hint(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let hover = theme.bg_hover;
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap_2()
-            .min_h(px(TOOLBAR_H))
-            .px_3()
-            .py_1()
+            .h(px(28.))
+            .pl_3()
+            .pr_1p5()
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.panel)
             .text_size(px(TEXT_META))
             .text_color(theme.text_muted)
-            .child(icon(Icon::Mic).size(px(14.)).text_color(theme.text_muted))
+            .child(icon(Icon::Mic).size(px(13.)).text_color(theme.text_faint))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child("Dictate with Claude's own voice: type /voice tap, then tap Space to record and tap it again to send."),
+                    .truncate()
+                    .child("To dictate, type /voice tap, then tap Space to record and to send."),
             )
             .child(
-                div()
-                    .id("term-voice-hint-close")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(22.))
-                    .rounded(px(RADIUS_SM))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .child(icon(Icon::Close).size(px(12.)).text_color(theme.text_muted))
+                bhippi_ui::kit::icon_button_sm("term-voice-hint-close", Icon::Close, theme)
+                    .size(px(20.))
+                    .tooltip(bhippi_ui::kit::tooltip("Do not show again"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.terminal_voice_hint_dismissed = true;
+                        let _ = crate::prefs::set(
+                            &this.store,
+                            crate::prefs::TERMINAL_VOICE_HINT_KEY,
+                            "off",
+                        );
                         cx.notify();
                     })),
             )
@@ -756,7 +744,6 @@ impl Workspace {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .children(self.terminal_launchers(theme, cx))
                     .children(hint)
                     .child(div().flex_1().min_h_0().child(tabs.clone()))
                     .into_any_element()
@@ -777,6 +764,24 @@ pub(super) fn give_back_focus(before: Option<gpui::FocusHandle>, window: &mut Wi
         Some(focus) => focus.focus(window),
         None => window.blur(),
     }
+}
+
+/// The agents of `installed` that are not switched off. Two that share one
+/// program are one terminal: the first stands for both.
+fn offered<'a>(
+    installed: impl Iterator<Item = (&'a str, std::path::PathBuf)>,
+    off: &[String],
+) -> Vec<String> {
+    let mut seen = Vec::new();
+    installed
+        .filter(|(id, _)| !off.iter().any(|o| o == id))
+        .filter(|(_, path)| {
+            let new = !seen.contains(path);
+            seen.push(path.clone());
+            new
+        })
+        .map(|(id, _)| id.to_string())
+        .collect()
 }
 
 #[cfg(test)]
@@ -800,5 +805,19 @@ mod tests {
         let (_, args) = command_program("echo 'a' b");
         let shown = "Write-Host '> echo ''a'' b' -ForegroundColor DarkGray\necho 'a' b";
         assert_eq!(args[2], shown);
+    }
+
+    #[test]
+    fn agents_switched_off_are_not_offered() {
+        let installed = [
+            ("claude", "C:/a/claude.exe"),
+            ("grok", "C:/a/grok.exe"),
+            ("opencode", "C:/a/opencode.exe"),
+            ("open-models", "C:/a/opencode.exe"),
+            ("kimi", "C:/a/kimi.exe"),
+        ];
+        let all = || installed.iter().map(|(id, p)| (*id, std::path::PathBuf::from(p)));
+        assert_eq!(offered(all(), &["grok".into(), "kimi".into()]), ["claude", "opencode"]);
+        assert_eq!(offered(all(), &["opencode".into()]), ["claude", "grok", "open-models", "kimi"]);
     }
 }

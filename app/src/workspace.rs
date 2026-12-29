@@ -457,6 +457,7 @@ pub struct Workspace {
     tasks: tasks_pane::TasksState,
     /// The Diff pane's scroll position, so its file list can jump to a file.
     diff_scroll: gpui::ScrollHandle,
+    diff_list_scroll: gpui::UniformListScrollHandle,
     /// Keyboard focus inside the Diff pane (Ctrl+F searches it).
     diff_focus: gpui::FocusHandle,
     /// Terminal tabs, created the first time the Terminal tab is opened.
@@ -472,6 +473,8 @@ pub struct Workspace {
     new_menu_focus: gpui::FocusHandle,
     /// The "/voice tap" hint over a terminal running Claude was closed.
     terminal_voice_hint_dismissed: bool,
+    /// What is picked in Mission Control.
+    mission: overview::MissionState,
     /// The built-in browser (the Browser pane).
     web: Option<Entity<crate::browser::BrowserView>>,
     /// The Mobile pane's view, made the first time the pane is shown.
@@ -681,6 +684,8 @@ impl Workspace {
         // Long lines go on below unless somebody wants them whole.
         let (diff_split, diff_wrap) =
             (diff_split.as_deref() == Some("on"), diff_wrap.as_deref() != Some("off"));
+        let hint_off = crate::prefs::get(&store, crate::prefs::TERMINAL_VOICE_HINT_KEY).as_deref()
+            == Some("off");
         let detection = core.detect_agents();
         cx.spawn(async move |this, cx| {
             if let Ok(agents) = detection.recv().await {
@@ -745,6 +750,7 @@ impl Workspace {
             pull_requests: HashMap::new(),
             tasks: tasks_pane::TasksState::default(),
             diff_scroll: gpui::ScrollHandle::new(),
+            diff_list_scroll: gpui::UniformListScrollHandle::new(),
             diff_focus: cx.focus_handle(),
             terminals: None,
             project_terminals: Vec::new(),
@@ -752,7 +758,8 @@ impl Workspace {
             new_menu: None,
             new_menu_closed_at: None,
             new_menu_focus: cx.focus_handle(),
-            terminal_voice_hint_dismissed: false,
+            terminal_voice_hint_dismissed: hint_off,
+            mission: Default::default(),
             web: None,
             mobile: None,
             game: None,
@@ -983,6 +990,7 @@ impl Workspace {
             .detach();
         }
         self.refresh_agent_extras(cx);
+        self.refresh_terminal_launchers(cx);
         // Until the user picks one, prefer a real installed agent over the demo agent.
         if !self.agent_chosen
             && let Some(real) =

@@ -1,22 +1,12 @@
 //! Scripts run in the page for the browser tools. Each returns a plain object
 //! (WebView2 hands it back JSON-encoded) and never throws.
 
-/// `{ url, title, text }`: the page's visible text.
-pub const READ_TEXT: &str = r#"(() => {
-  try {
-    const body = document.body;
-    return { url: location.href, title: document.title, text: body ? body.innerText : '' };
-  } catch (e) {
-    return { error: String(e) };
-  }
-})()"#;
-
 /// `{ url, title, tree, count, truncated }`: a simplified accessibility tree.
 /// Interactive elements get refs `e0`, `e1`, … kept in `window.__bhippi_refs`
 /// for `browser_click` / `browser_type`.
 pub const SNAPSHOT: &str = r#"(() => {
   try {
-    const MAX = 1500;
+    const MAX = 6000;
     const refs = [];
     const lines = [];
     const clean = s => (s || '').replace(/\s+/g, ' ').trim();
@@ -25,7 +15,7 @@ pub const SNAPSHOT: &str = r#"(() => {
     const STRUCT = 'a[href],button,input,select,textarea,summary,[role],[contenteditable],h1,h2,h3,h4,h5,h6,img,nav,main,header,footer,aside,form,dialog,ul,ol,table';
     const LANDMARK = { nav: 'navigation', main: 'main', header: 'banner', footer: 'contentinfo',
       aside: 'complementary', form: 'form', dialog: 'dialog', ul: 'list', ol: 'list', table: 'table' };
-    const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head', 'meta', 'link', 'iframe']);
+    const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head', 'meta', 'link']);
     const INTERACTIVE = new Set(['link', 'button', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio',
       'switch', 'slider', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'listbox', 'spinbutton']);
     const hidden = el => {
@@ -60,7 +50,11 @@ pub const SNAPSHOT: &str = r#"(() => {
         const by = el.getAttribute('aria-labelledby');
         if (by) n = by.split(/\s+/).map(id => (document.getElementById(id) || {}).innerText || '').join(' ');
       }
-      if (!n && el.labels && el.labels.length) n = el.labels[0].innerText;
+      if (!n && el.labels && el.labels.length) {
+        // A label around a drop-down also holds all its options.
+        const l = el.labels[0];
+        n = l.contains(el) ? [...l.childNodes].filter(c => !c.contains(el)).map(c => c.textContent).join(' ') : l.innerText;
+      }
       if (!n && el.tagName === 'IMG') n = el.getAttribute('alt');
       if (!n && el.tagName === 'INPUT' && ['button', 'submit', 'reset'].includes(el.type)) n = el.value;
       if (!n && el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT') n = el.innerText;
@@ -80,17 +74,31 @@ pub const SNAPSHOT: &str = r#"(() => {
         const el = child;
         const tag = el.tagName.toLowerCase();
         if (SKIP.has(tag) || hidden(el)) continue;
+        if (tag === 'iframe') {
+          // Another page inside this one: its controls work too when it is
+          // of the same site; else only its address can be told.
+          let doc = null;
+          try { doc = el.contentDocument; } catch (e) { doc = null; }
+          if (doc && doc.body) {
+            emit(depth, 'frame ' + quote(cut(clean(el.title || el.name), 60)) + ':');
+            walk(doc.body, depth + 1);
+          } else if (el.src && el.offsetWidth > 60 && el.offsetHeight > 40) {
+            emit(depth, 'frame ' + quote(cut(clean(el.title), 60)) + ' of another site -> ' + cut(el.src, 120));
+          }
+          continue;
+        }
         const role = roleOf(el);
         if (role && INTERACTIVE.has(role)) {
           const ix = refs.push(el) - 1;
           let line = role + ' ' + quote(nameOf(el)) + ' [ref=e' + ix + ']';
           if (role === 'textbox' || role === 'searchbox' || role === 'combobox' || role === 'spinbutton') {
-            const chosen = el.tagName === 'SELECT' && el.selectedOptions[0];
-            const value = chosen ? chosen.text : el.isContentEditable ? el.innerText : (el.value || '');
+            const value = el.isContentEditable ? el.innerText : el.tagName === 'SELECT' ? [...el.selectedOptions].map(o => o.label || o.text).join(', ') : (el.value || '');
             if (value && el.type !== 'password') line += ' value=' + quote(cut(clean(value), 60));
           }
           if ((role === 'checkbox' || role === 'radio' || role === 'switch') &&
               (el.checked || el.getAttribute('aria-checked') === 'true')) line += ' [checked]';
+          if (el.getAttribute('aria-expanded')) line += el.getAttribute('aria-expanded') === 'true' ? ' [open]' : ' [closed]';
+          if (el.tagName === 'SELECT') line += ' options=' + quote(cut([...el.options].slice(0, 12).map(o => clean(o.text)).join(' | '), 160));
           if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' [disabled]';
           if (role === 'link') {
             const href = el.getAttribute('href') || '';
@@ -143,6 +151,17 @@ pub const SNAPSHOT: &str = r#"(() => {
 pub const LOCATE: &str = r#"(() => {
   try {
     const refs = window.__bhippi_refs = window.__bhippi_refs || [];
+    // The element's box in the page's own pixels, out of any frames.
+    const AT = e => {
+      const b = e.getBoundingClientRect();
+      let left = b.left, top = b.top, w = e.ownerDocument.defaultView;
+      while (w && w !== window && w.frameElement) {
+        const f = w.frameElement.getBoundingClientRect();
+        left += f.left + w.frameElement.clientLeft; top += f.top + w.frameElement.clientTop;
+        w = w.parent;
+      }
+      return { left, top, width: b.width, height: b.height };
+    };
     const dpr = window.devicePixelRatio || 1;
     const W = window.innerWidth, H = window.innerHeight;
     let ref = __REF__, x = __X__, y = __Y__, el = null, r = null;
@@ -158,14 +177,22 @@ pub const LOCATE: &str = r#"(() => {
       el = refs[ref];
       if (!el || !el.isConnected) return { error: 'Unknown or stale ref. Take a new browser_snapshot first.' };
       if (__SCROLL__) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-      r = el.getBoundingClientRect();
+      r = AT(el);
       x = r.left + r.width / 2;
       y = r.top + r.height / 2;
     }
-    // What lies at the point, from the page down into shadow roots.
+    // What lies at the point, from the page down into frames and shadow roots.
     const path = [];
-    for (let at = document.elementFromPoint(x, y); at && !path.includes(at);
-         at = at.shadowRoot && at.shadowRoot.elementFromPoint(x, y)) path.push(at);
+    for (let root = document, dx = 0, dy = 0; root;) {
+      const at = root.elementFromPoint(x - dx, y - dy);
+      if (!at || path.includes(at)) break;
+      path.push(at);
+      root = at.shadowRoot;
+      if (root || at.tagName !== 'IFRAME') continue;
+      try { root = at.contentDocument; } catch (e) { root = null; }
+      const f = at.getBoundingClientRect();
+      dx += f.left + at.clientLeft; dy += f.top + at.clientTop;
+    }
     if (point) el = path[path.length - 1] || document.documentElement;
     const hit = point || path.some(top => top === el || el.contains(top) || top.contains(el));
     const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -249,14 +276,32 @@ pub const FOCUS: &str = r#"(() => {
   try {
     const el = (window.__bhippi_refs || [])[__REF__];
     if (!el || !el.isConnected) return { error: 'Unknown or stale ref. Take a new browser_snapshot first.' };
-    el.scrollIntoView({ block: 'center' });
+    // The element's box in the page's own pixels, out of any frames.
+    const AT = e => {
+      const b = e.getBoundingClientRect();
+      let left = b.left, top = b.top, w = e.ownerDocument.defaultView;
+      while (w && w !== window && w.frameElement) {
+        const f = w.frameElement.getBoundingClientRect();
+        left += f.left + w.frameElement.clientLeft; top += f.top + w.frameElement.clientTop;
+        w = w.parent;
+      }
+      return { left, top, width: b.width, height: b.height };
+    };
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
     el.focus();
     if (__CLEAR__) {
       if (typeof el.select === 'function') el.select();
-      else if (el.isContentEditable) document.execCommand('selectAll');
+      else if (el.isContentEditable) el.ownerDocument.execCommand('selectAll');
     }
-    const active = document.activeElement;
-    const r = el.getBoundingClientRect();
+    let active = document.activeElement;
+    while (active && active !== el) {
+      let doc = null;
+      try { doc = active.contentDocument; } catch (e) { doc = null; }
+      const next = active.shadowRoot ? active.shadowRoot.activeElement : doc && doc.activeElement;
+      if (!next) break;
+      active = next;
+    }
+    const r = AT(el);
     const dpr = window.devicePixelRatio || 1;
     return { ok: active === el || el.contains(active), menu: el.tagName === 'SELECT', left: r.left, top: r.top, width: r.width, height: r.height, dpr };
   } catch (e) {
@@ -272,9 +317,10 @@ pub const SET_VALUE: &str = r#"(() => {
     const text = __TEXT__;
     el.focus();
     if (el.isContentEditable) {
-      document.execCommand('insertText', false, text);
+      el.ownerDocument.execCommand('insertText', false, text);
     } else {
-      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const view = el.ownerDocument.defaultView;
+      const proto = (el.tagName === 'TEXTAREA' ? view.HTMLTextAreaElement : view.HTMLInputElement).prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
       setter.call(el, (__CLEAR__ ? '' : el.value) + text);
       el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -325,6 +371,48 @@ pub const SUBMIT: &str = r#"(() => {
   } catch (e) {
     return { error: String(e) };
   }
+})()"#;
+
+/// Scrolls the page (or its main scrolling part) to its `__TO__`: "top" or
+/// "end". `{ y, height, view }` in CSS pixels after it.
+pub const SCROLL: &str = r#"(() => {
+  try {
+    const page = document.scrollingElement || document.documentElement;
+    // An app whose page itself does not scroll has one part that does.
+    let el = page;
+    if (page.scrollHeight <= page.clientHeight + 4) {
+      let best = 0;
+      for (const e of document.querySelectorAll('main,div,section,ul,article')) {
+        const room = e.scrollHeight - e.clientHeight;
+        if (room < 20 || e.clientHeight < 150 || !/auto|scroll/.test(getComputedStyle(e).overflowY)) continue;
+        const area = e.clientWidth * e.clientHeight;
+        if (area > best) { best = area; el = e; }
+      }
+    }
+    const view = el.clientHeight || window.innerHeight;
+    const top = '__TO__' === 'end' ? el.scrollHeight : 0;
+    el.scrollTo({ top, behavior: 'instant' });
+    return { y: Math.round(el.scrollTop), height: el.scrollHeight, view };
+  } catch (e) {
+    return { error: String(e) };
+  }
+})()"#;
+
+/// Whether the page shows the words `__TEXT__` (a JSON string).
+pub const HAS_TEXT: &str = r#"(() => {
+  try {
+    const flat = s => (s || '').replace(/\s+/g, ' ').toLowerCase();
+    return { found: flat(document.body && document.body.innerText).includes(flat(__TEXT__).trim()) };
+  } catch (e) {
+    return { error: String(e) };
+  }
+})()"#;
+
+/// `{ x, y, width, height }` of the whole page, in CSS pixels.
+pub const PAGE_SIZE: &str = r#"(() => {
+  const d = document.documentElement, b = document.body || d;
+  return { x: 0, y: 0, width: Math.max(d.clientWidth, 1), height: Math.max(d.scrollHeight, b.scrollHeight, 1),
+    left: window.scrollX, top: window.scrollY };
 })()"#;
 
 /// Fills a script template.

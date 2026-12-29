@@ -22,6 +22,12 @@ const SHORT_HEAD: usize = 400;
 const SCREEN_LINES: usize = 60;
 /// Most characters of screened lines shown (very long lines are cut).
 const SCREEN_CHARS: usize = 8_000;
+/// How much of a long web page is shown: it is what was asked for, and its
+/// words say nothing about a failure.
+const PAGE_HEAD: usize = 12_000;
+/// What stands around a web page's own text (see `untrusted` in `tools`).
+const PAGE_START: &str = "<<<UNTRUSTED PAGE CONTENT";
+const PAGE_END: &str = "UNTRUSTED PAGE CONTENT>>>";
 /// Words that mark a failure in an output.
 const FAILURE_MARKS: [&str; 6] = ["error", "failed", "panicked", "fatal", "exception", "traceback"];
 /// Arguments that are the call's own question.
@@ -95,6 +101,13 @@ fn summary(text: &str, file: &Path, args: &Value) -> String {
         text.len(),
         file.display()
     );
+    if text.contains(PAGE_START) {
+        let head = cut(text, PAGE_HEAD);
+        // The page's text stays between its markers.
+        let open = head.matches(PAGE_START).count() > head.matches(PAGE_END).count();
+        let end = if open { format!("\n{PAGE_END}") } else { String::new() };
+        return format!("{head}{end}\n…\n{note}");
+    }
     if let Some(q) = query(text, args) {
         let screened = bhippi_core::screen::screen(text, &q, SCREEN_LINES);
         if screened.kept_lines > 0 {
@@ -184,6 +197,19 @@ mod tests {
         // No folder: nothing is lost.
         assert_eq!(spill(output.clone(), None, "t", &json!({})), output);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_long_web_page_is_read_from_its_start_and_stays_marked() {
+        let page = format!(
+            "Tab 1: Errors\n{PAGE_START}\n{}\n{PAGE_END}",
+            "An error is a deviation from what is right.\n".repeat(1_000)
+        );
+        let text = summary(&page, Path::new("page.txt"), &json!({}));
+        assert!(!text.contains("that match"), "{text}");
+        assert!(text.len() > PAGE_HEAD && text.len() < PAGE_HEAD + 600);
+        let (inside, after) = text.split_once(PAGE_END).unwrap();
+        assert!(inside.contains("deviation") && after.contains("page.txt"));
     }
 
     /// H3.4: a long log with a failure comes back as the lines around the

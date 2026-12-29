@@ -199,7 +199,9 @@ pub fn draw(p: &mut Pic, marks: &[Mark]) {
                 Shape::Line(points) => {
                     for (ink, wide) in [(shade, wide * HALO), (c, wide)] {
                         if let Some(path) = shape::polygon(&points, false) {
-                            shape::brush(p, &Brush { path, fill: None, stroke: Some((ink, wide)) });
+                            let stroke = Some((ink, wide));
+                            let line = Brush { path, fill: None, stroke, pen: None, inside: false };
+                            shape::brush(p, &line);
                         }
                     }
                 }
