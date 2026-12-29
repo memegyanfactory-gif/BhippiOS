@@ -350,9 +350,13 @@ impl Workspace {
     fn models_arrived(
         &mut self,
         id: String,
-        result: Result<Vec<ModelInfo>, String>,
+        mut result: Result<Vec<ModelInfo>, String>,
         cx: &mut Context<Self>,
     ) {
+        if id == crate::local_models::AGENT {
+            // OpenCode was asked to see that it works; the list is Bhippi's.
+            result = result.map(|_| crate::local_models::offered());
+        }
         self.extras.entry(id.clone()).or_default().models = Some(result);
         self.keep_known_models(&id);
         // A list that failed because the program was missing (mid-update):
@@ -362,14 +366,18 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A model came or went: every list of them follows.
+    pub(super) fn open_models_changed(&mut self) {
+        let id = crate::local_models::AGENT;
+        if let Some(Ok(models)) = self.extras.get_mut(id).and_then(|e| e.models.as_mut()) {
+            *models = crate::local_models::offered();
+        }
+        self.keep_known_models(id);
+    }
+
     /// Kept for sub-chats' agent_options, which cannot ask the CLI.
     pub(super) fn keep_known_models(&mut self, id: &str) {
         let Some(Ok(models)) = self.extras.get(id).and_then(|e| e.models.clone()) else { return };
-        let models = if id == crate::local_models::AGENT {
-            crate::local_models::offered(models)
-        } else {
-            models
-        };
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         if let Ok(json) = serde_json::to_string(&ids) {
             let key = format!("{}{id}", bhippi_mcp::chats::KNOWN_MODELS_PREFIX);
@@ -439,6 +447,7 @@ impl Workspace {
     /// or were updated while it was in the background (at most every
     /// [`FOCUS_RECHECK_GAP`]).
     pub(super) fn recheck_on_focus(&mut self, cx: &mut Context<Self>) {
+        crate::local_models::others::look_soon();
         if self.last_detect.elapsed() >= REDETECT_AFTER {
             self.redetect_agents(cx);
         } else if self.agents_detected && self.last_recheck.elapsed() >= FOCUS_RECHECK_GAP {

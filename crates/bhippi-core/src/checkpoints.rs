@@ -25,6 +25,14 @@ use std::time::Duration;
 /// rules).
 pub const MAX_FILES: usize = 20_000;
 
+/// A new file bigger than this is left out of snapshots: renders, recordings
+/// and models are not code, and reading gigabytes of them before a message
+/// took longer than a snapshot may ([`Shadow::leave_out_big`]).
+const BIG: u64 = 10 * 1024 * 1024;
+
+/// How a snapshot's message names a file that was left out.
+const LEFT_OUT: &str = "left out: ";
+
 /// A shadow repository's `info/attributes`, which wins over the project's own
 /// `.gitattributes`: without it `git add` would run the project's filters (Git
 /// LFS) and line-ending rules, and a restore would write what those made.
@@ -502,17 +510,67 @@ impl Shadow<'_> {
     }
 
     fn commit(&self, message: &str) -> Result<String> {
+        let exclude = self.git_dir.join("info").join("exclude");
+        remove_if_there(&exclude)?;
         let untracked = self.bytes(["ls-files", "--others", "--exclude-standard", "-z"])?;
         if untracked.split(|b| *b == 0).filter(|p| !p.is_empty()).count() > MAX_FILES {
             return Err(CheckpointError::TooLarge);
         }
+        let left_out = self.leave_out_big(&untracked, &exclude)?;
         self.run(["add", "--all", "--ignore-errors", "."]).or_else(|e| {
             // `--ignore-errors` still exits non-zero after skipping
             // unreadable files; the rest are in the index.
             if matches!(e, CheckpointError::Git(_)) { Ok(String::new()) } else { Err(e) }
         })?;
         let tree = self.run(["write-tree"])?;
-        self.run(["commit-tree", &tree, "-m", message])
+        // In a file: the names may be too long for a command line.
+        let text = self.git_dir.join("message");
+        let lines: String = left_out.iter().map(|p| format!("{LEFT_OUT}{p}\n")).collect();
+        std::fs::write(&text, format!("{message}\n\n{lines}")).map_err(|e| io_err(&text, e))?;
+        let args = [OsStr::new("commit-tree"), tree.as_ref(), "-F".as_ref(), text.as_os_str()];
+        self.run(args)
+    }
+
+    /// Tells git to pass over the new files that are too [`BIG`]; gives back
+    /// which. The snapshot keeps their names, so that a restore does not take
+    /// one that has become smaller for a file made since.
+    fn leave_out_big(&self, untracked: &[u8], exclude: &Path) -> Result<Vec<String>> {
+        let big: Vec<String> = untracked
+            .split(|b| *b == 0)
+            .filter_map(|p| std::str::from_utf8(p).ok())
+            .filter(|p| !p.is_empty() && !p.contains(['\n', '\r']))
+            .filter(|p| {
+                self.work_tree
+                    .join(p)
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() > BIG)
+            })
+            .map(str::to_owned)
+            .collect();
+        if !big.is_empty() {
+            let mut rules = String::new();
+            for path in &big {
+                rules.push('/');
+                for c in path.chars() {
+                    if matches!(c, '\\' | '*' | '?' | '[' | ' ') {
+                        rules.push('\\');
+                    }
+                    rules.push(c);
+                }
+                rules.push('\n');
+            }
+            let info = self.git_dir.join("info");
+            std::fs::create_dir_all(&info)
+                .and_then(|()| std::fs::write(exclude, rules))
+                .map_err(|e| io_err(exclude, e))?;
+        }
+        Ok(big)
+    }
+
+    /// The files a snapshot was taken without.
+    fn left_out(&self, commit: &str) -> Result<HashSet<String>> {
+        let text = self.run(["show", "--no-patch", "--format=%B", commit])?;
+        Ok(text.lines().filter_map(|l| l.strip_prefix(LEFT_OUT)).map(str::to_owned).collect())
     }
 
     /// The files that differ from `from` to `to`, said as what restoring
@@ -559,6 +617,11 @@ impl Shadow<'_> {
             let delta = FileDelta { path, effect, added: None, removed: None };
             files.push((delta, part(2).to_string()));
         }
+        // Not in the snapshot because it was big then: not made since.
+        let left_out = self.left_out(from)?;
+        files.retain(|(file, _)| {
+            file.effect != FileEffect::Delete || !left_out.contains(&file.path)
+        });
         for (file, _) in &mut files {
             (file.added, file.removed) = counts.get(&file.path).copied().unwrap_or_default();
         }
@@ -903,6 +966,32 @@ mod tests {
         assert_eq!(git(&work.0, &["status", "--porcelain"]), status);
         assert_eq!(git(&work.0, &["stash", "list"]), "");
         assert!(git(&work.0, &["for-each-ref", "refs/bhippi"]).is_empty());
+    }
+
+    /// The owner's Manga VOX folder had 1.9 GB of new renders: every message
+    /// waited 20 seconds for a snapshot that was then given up.
+    #[test]
+    fn big_new_files_are_left_out_and_a_restore_leaves_them_alone() {
+        let (root, work) = (Scratch::new("big-root"), Scratch::new("big"));
+        let folder = work.0.clone();
+        std::fs::create_dir_all(folder.join("out [1]")).unwrap();
+        write(&folder, "a.txt", "one");
+        let render = folder.join("out [1]").join("big one.exr");
+        std::fs::File::create(&render).unwrap().set_len(BIG + 1).unwrap();
+        let points = Checkpoints::new(&root.0);
+        points.snapshot(&folder, "c", "m1").unwrap();
+        let gate = Gate::default();
+        let listed = points.shadow(&folder, &gate).unwrap().run(["ls-files"]).unwrap();
+        assert_eq!(listed, "a.txt");
+
+        write(&folder, "a.txt", "two");
+        write(&folder, "new.txt", "made since");
+        // Small now: it is in the next snapshot, but was there all along.
+        std::fs::write(&render, "smaller").unwrap();
+        points.restore(&folder, "c", "m1").unwrap();
+        assert_eq!(read(&folder, "a.txt").as_deref(), Some("one"));
+        assert!(read(&folder, "new.txt").is_none());
+        assert_eq!(std::fs::read_to_string(&render).unwrap(), "smaller", "never deleted");
     }
 
     #[test]

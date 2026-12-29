@@ -56,7 +56,7 @@ pub async fn run(window: WindowHandle<Shell>, store: &SharedStore, cx: &mut Asyn
         }
         Err(_) => std::env::var("BHIPPI_SMOKE_MODEL").ok(),
     };
-    let Some(model) = chosen(wanted.as_deref()) else { return false };
+    let Some(model) = chosen(wanted.as_deref().unwrap_or("qwen4")) else { return false };
     let pause = |cx: &AsyncApp| cx.background_executor().timer(Duration::from_millis(200));
     let dir = std::env::var("BHIPPI_SMOKE_SAY_IN").unwrap_or_default();
     let began = Instant::now();

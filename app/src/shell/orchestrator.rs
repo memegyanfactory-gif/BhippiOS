@@ -989,7 +989,6 @@ impl Shell {
                         main.update(cx, |_, window, cx| {
                             super::restore_window(crate::browser::window_hwnd(window));
                             window.activate_window();
-                            shell.update(cx, |shell, cx| shell.open_provider_page(&agent, cx));
                         })
                         .ok();
                     });

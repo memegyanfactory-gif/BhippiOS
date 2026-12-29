@@ -11,7 +11,6 @@ use std::sync::{LazyLock, PoisonError, RwLock};
 
 use bhippi_adapters::AcpAgentConfig;
 use bhippi_protocol::ModelInfo;
-use bhippi_ui::limits::LocalPhase;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -358,38 +357,41 @@ pub fn short_name(id: &str) -> String {
     name.replace(['-', '_'], " ").replace("gpt oss", "gpt-oss")
 }
 
-/// Whether its files are on this PC (or a server has it), by the last look.
-fn is_here(model: &'static LocalModel) -> bool {
-    !matches!(server::facts(model).phase, LocalPhase::Missing | LocalPhase::Downloading(_))
-}
-
-/// The models that can be picked now, by id.
-pub fn here() -> Vec<&'static str> {
-    models().into_iter().filter(|m| is_here(m)).map(|m| m.id).collect()
-}
-
-/// Of what OpenCode lists, what a chat can really use: the models on this PC
-/// and those of other programs, never OpenCode's own online ones.
-pub fn offered(mut listed: Vec<ModelInfo>) -> Vec<ModelInfo> {
-    let others: Vec<String> = others::providers(0).into_iter().map(|(key, _)| key).collect();
-    listed.retain(|info| match models().into_iter().find(|m| m.choice() == info.id) {
-        Some(model) => is_here(model),
-        None => info.id.split_once('/').is_some_and(|(key, _)| others.iter().any(|o| o == key)),
-    });
-    if !listed.iter().any(|info| info.is_default)
-        && let Some(first) = listed.first_mut()
-    {
+/// The models a chat can be given now: those on this PC, then those other
+/// programs offer. Made here and not asked of OpenCode, which lists its own
+/// online models under the same program, and knows nothing of downloads. The
+/// first is what a chat gets that names none.
+pub fn offered() -> Vec<ModelInfo> {
+    let info = |id: String, display_name: String| ModelInfo {
+        id,
+        display_name,
+        description: None,
+        is_default: false,
+        reasoning_efforts: Vec::new(),
+        default_effort: None,
+    };
+    let own = models().into_iter().filter(|m| server::is_here(m));
+    let mut list: Vec<ModelInfo> = own.map(|m| info(m.choice(), m.name.to_string())).collect();
+    for other in others::servers() {
+        for offer in others::offers(&other.key).unwrap_or_default() {
+            let name = format!("{} / {}", other.name, offer.id);
+            list.push(info(format!("bhippi-{}/{}", other.key, offer.id), name));
+        }
+    }
+    if let Some(first) = list.first_mut() {
         first.is_default = true;
     }
-    listed
+    list
 }
 
-/// The model a chat's choice names; no choice is the first one on this PC.
-pub fn chosen(model: Option<&str>) -> Option<&'static LocalModel> {
-    match model {
-        None => models().into_iter().find(|m| is_here(m)).or(OWN.first()),
-        Some(choice) => models().into_iter().find(|m| m.choice() == choice || m.id == choice),
-    }
+/// What a chat uses that names no model.
+pub fn default_choice() -> String {
+    offered().into_iter().next().map_or_else(|| OWN[0].choice(), |m| m.id)
+}
+
+/// The model on this PC a choice names, if it is one of those.
+pub fn chosen(choice: &str) -> Option<&'static LocalModel> {
+    models().into_iter().find(|m| m.choice() == choice || m.id == choice)
 }
 
 /// `~/.cache/bhippi`: the runtimes, and models put there by hand.
@@ -851,7 +853,7 @@ fn settings(relay: u16, context: impl Fn(&LocalModel) -> u32) -> Value {
     json!({
         "enabled_providers": names,
         "providers": providers,
-        "model": chosen(None).map(LocalModel::choice),
+        "model": default_choice(),
         "permissions": permissions,
         // Bhippi names its chats itself; a second request would also push
         // the chat out of the model's memory.
@@ -879,23 +881,15 @@ mod tests {
 
     #[test]
     fn only_models_that_are_here_are_offered() {
-        let info = |id: String| ModelInfo {
-            display_name: id.clone(),
-            id,
-            description: None,
-            is_default: false,
-            reasoning_efforts: Vec::new(),
-            default_effort: None,
-        };
-        let (here, gone) = (&OWN[0], &OWN[OWN.len() - 1]);
-        server::note(gone, |f| f.phase = LocalPhase::Missing);
-        let listed =
-            vec![info("opencode/big-pickle".into()), info(gone.choice()), info(here.choice())];
-        let offered = offered(listed);
-        server::note(gone, |f| f.phase = LocalPhase::Off);
-        assert_eq!(offered.len(), 1, "{offered:?}");
-        assert_eq!(offered[0].id, here.choice());
-        assert!(offered[0].is_default, "the default is one that can be used");
+        let gone = &OWN[OWN.len() - 1];
+        server::set_here(gone, false);
+        let list = offered();
+        server::set_here(gone, true);
+        assert!(list.iter().all(|m| m.id != gone.choice()), "{list:?}");
+        assert!(list.iter().all(|m| m.id.starts_with("bhippi-")), "none of OpenCode's own");
+        assert!(list.iter().any(|m| m.id == OWN[0].choice()));
+        assert_eq!(list.iter().filter(|m| m.is_default).count(), 1);
+        assert_eq!(default_choice(), list[0].id, "one answer for the picker and the chat");
     }
 
     #[test]
@@ -987,8 +981,8 @@ mod tests {
 
     #[test]
     fn a_chat_names_its_model() {
-        assert_eq!(chosen(None).unwrap().id, "qwen4");
-        assert_eq!(chosen(Some("bhippi-18082/coder")).unwrap().id, "coder");
-        assert!(chosen(Some("something/else")).is_none());
+        assert_eq!(chosen("bhippi-8080/qwen4").unwrap().id, "qwen4");
+        assert_eq!(chosen("bhippi-18082/coder").unwrap().id, "coder");
+        assert!(chosen("something/else").is_none());
     }
 }

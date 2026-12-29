@@ -582,8 +582,8 @@ impl ChatView {
                     cx,
                 ))
                 .into_any_element()
-        } else if !searching
-            && let Some(p) = provider.as_ref().filter(|p| p.id == super::OPEN_MODELS)
+        } else if !favorites_mode
+            && let Some(p) = provider.as_ref().filter(|p| p.lacks_open_models())
         {
             self.status_panel(p, theme, cx).into_any_element()
         } else if searching || provider.as_ref().is_none_or(|p| p.status.is_ready()) {
@@ -1042,9 +1042,9 @@ impl ChatView {
     ) -> Div {
         let name = &provider.name;
         let (title, body, button) = match &provider.status {
-            ProviderStatus::NotInstalled { .. } if provider.id == super::OPEN_MODELS => (
+            ProviderStatus::NotInstalled { .. } if provider.is_open_models() => (
                 "OpenCode is missing".to_string(),
-                super::OPEN_MODELS_NEED.to_string(),
+                crate::composer::OPEN_MODELS_NEED.to_string(),
                 "Get OpenCode".to_string(),
             ),
             ProviderStatus::NotInstalled { install_page } => (
@@ -1061,7 +1061,7 @@ impl ChatView {
             ProviderStatus::Error(message) => {
                 (format!("{name} isn't working"), message.to_string(), "Open settings".to_string())
             }
-            ProviderStatus::Ready if provider.id == super::OPEN_MODELS => (
+            ProviderStatus::Ready if provider.is_open_models() => (
                 "No open models yet".to_string(),
                 "Models you download, and those of LM Studio and Ollama while they run, are listed here.".to_string(),
                 "Get models".to_string(),
