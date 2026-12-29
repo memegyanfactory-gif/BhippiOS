@@ -93,7 +93,9 @@
         const [lo, hi] = Array.isArray(x.range) ? x.range : x.kind === 'spin' ? [0, 1] : x.kind === 'slide' ? [0, 0.5] : [-30, 30];
         const name = n.name || 'part' + id, spin = x.kind === 'spin', twin = /^(.*)_([lr])(?=_|$)(.*)$/.exec(name);
         // Known names are driven: by the steering, by the wheels' speed, by the engine.
-        move = { name, title: x.name || name.replace(/_/g, ' '), kind: x.kind, axis: BV.V.unit(M.dir(m, x.axis)), at: [m[12], m[13], m[14]], lo: spin ? lo : Math.min(lo, hi), hi: spin ? hi : Math.max(lo, hi), up: move, v: 0, turns: 0, rate: 0, anim: M.id(), still: null,
+        // Landing gear moves with one slider: every piece of it from how it stands to its other end.
+        const gear = /^gear/.test(name) && !spin && Math.abs(Math.min(lo, hi)) > Math.abs(Math.max(lo, hi)), turned = gear ? -1 : 1, ends = [lo * turned, hi * turned];
+        move = { name, title: x.name || name.replace(/_/g, ' '), kind: x.kind, axis: BV.V.unit(M.dir(m, x.axis.map((c) => c * turned))), at: [m[12], m[13], m[14]], lo: spin ? lo : Math.min(...ends), hi: spin ? hi : Math.max(...ends), up: move, v: 0, turns: 0, rate: 0, anim: M.id(), still: null,
           by: /^steer/.test(name) && !spin ? 'steer' : spin ? (/^wheel_/.test(name) ? 'wheel' : 'engine') : '', pair: twin ? twin[1] + twin[3] : null, side: twin ? twin[2] : '', gear: /^gear/.test(name) }; moves.push(move);
       }
       if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, move, node: room ? 'cabin' : n.name || 'body' });
