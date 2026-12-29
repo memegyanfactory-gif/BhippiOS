@@ -48,6 +48,8 @@ pub struct Studio {
     pics: Vec<(usize, usize, Vec<u8>)>,
     size: V,
     mid: V,
+    /// How far a ray goes, and how large the floor is, in car lengths.
+    wide: f64,
 }
 
 struct Mat {
@@ -59,7 +61,10 @@ struct Mat {
     alpha: f64,
     clear: bool,
     glow: V,
-    pic: Option<usize>,
+    /// Picture, and how often it repeats.
+    pic: Option<(usize, f64)>,
+    /// Relief: picture and how strong.
+    bump: Option<(usize, f64)>,
 }
 
 fn rgb(c: [f32; 3]) -> V {
@@ -68,9 +73,38 @@ fn rgb(c: [f32; 3]) -> V {
 
 impl Studio {
     pub fn new(scene: &Scene) -> Studio {
+        Studio::posed(scene, &[])
+    }
+
+    /// With its moving parts somewhere else: name and degrees, metres or
+    /// turns.
+    pub fn posed(scene: &Scene, pose: &[(String, f64)]) -> Studio {
         let (mut p, mut tris) = (Vec::new(), Vec::new());
+        // Parents come before what stands on them.
+        let mut frames: Vec<[V; 4]> = Vec::with_capacity(scene.nodes.len());
         for node in &scene.nodes {
-            let at = rgb(node.translation);
+            let mut own = [X, Y, Z, rgb(node.translation)];
+            let asked = |n: &str| {
+                pose.iter()
+                    .find(|(k, _)| k == n || n.strip_suffix(['l', 'r']) == Some(&format!("{k}_")))
+            };
+            if let (Some(m), Some((_, by))) = (&node.motion, asked(&node.name)) {
+                let axis = rgb(m.axis);
+                match m.kind {
+                    "slide" => own[3] += axis * *by,
+                    kind => {
+                        let turns = if kind == "spin" { 360.0 } else { 1.0 };
+                        for a in &mut own[..3] {
+                            *a = turn(*a, axis, (by * turns).to_radians());
+                        }
+                    }
+                }
+            }
+            let way = |f: &[V; 4], q: V| f[0] * q.x + f[1] * q.y + f[2] * q.z;
+            if let Some(up) = node.parent.and_then(|i| frames.get(i)) {
+                own = [way(up, own[0]), way(up, own[1]), way(up, own[2]), way(up, own[3]) + up[3]];
+            }
+            frames.push(own);
             for mesh in &node.meshes {
                 let pick = |l: &[[f32; 3]], i: u32| rgb(l[i as usize]);
                 let mut before = [u32::MAX; 3];
@@ -79,7 +113,7 @@ impl Studio {
                     // A quad is written as (a, b, c) (a, c, d).
                     let second = c[0] == before[0] && c[1] == before[2];
                     tris.push(Tri {
-                        n: c.map(|i| pick(&mesh.normals, i)),
+                        n: c.map(|i| way(&own, pick(&mesh.normals, i))),
                         uv: c.map(|i| mesh.uvs.get(i as usize).copied().unwrap_or_default()),
                         mat: mesh.material as u32,
                         fold: if second { 2 } else { 0 },
@@ -87,7 +121,7 @@ impl Studio {
                     if second && let Some(k) = tris.len().checked_sub(2) {
                         tris[k].fold = 1;
                     }
-                    p.push(c.map(|i| pick(&mesh.positions, i) + at));
+                    p.push(c.map(|i| way(&own, pick(&mesh.positions, i)) + own[3]));
                     before = if second { [u32::MAX; 3] } else { c };
                 }
             }
@@ -123,11 +157,19 @@ impl Studio {
                 alpha: f64::from(m.base_color[3]),
                 clear: m.blend,
                 glow: rgb(m.emissive) * f64::from(m.emissive_strength),
-                pic: m.base_color_texture.and_then(&mut picture),
+                pic: m
+                    .base_color_texture
+                    .and_then(&mut picture)
+                    .map(|i| (i, f64::from(m.base_color_uv))),
+                bump: m
+                    .normal_texture
+                    .and_then(&mut picture)
+                    .map(|i| (i, f64::from(m.normal_scale))),
             })
             .collect();
         let (size, mid) = (hi - lo, (lo + hi) * 0.5);
-        Studio { tree: Tree::new(p.clone()), tris, p, mats, pics, size, mid }
+        let wide = (size.len() / 5.5).max(1.0);
+        Studio { tree: Tree::new(p.clone()), tris, p, mats, pics, size, mid, wide }
     }
 
     /// A view that shows all of it.
@@ -186,19 +228,44 @@ impl Studio {
 
     /// The material's colour here, with its picture.
     fn color(&self, t: &Tri, w: [f64; 3], m: &Mat) -> V {
-        let Some((wide, high, px)) = m.pic.map(|i| &self.pics[i]) else { return m.color };
-        let at = |k: usize| (0..3).map(|c| f64::from(t.uv[c][k]) * w[c]).sum::<f64>();
+        let Some((pic, times)) = m.pic else { return m.color };
+        let px = self.pixel(pic, t, w, times);
+        let line = |b: f64| b.powf(2.2);
+        v(m.color.x * line(px[0]), m.color.y * line(px[1]), m.color.z * line(px[2]))
+    }
+
+    fn pixel(&self, pic: usize, t: &Tri, w: [f64; 3], times: f64) -> [f64; 3] {
+        let (wide, high, px) = &self.pics[pic];
+        let at = |k: usize| (0..3).map(|c| f64::from(t.uv[c][k]) * w[c]).sum::<f64>() * times;
         let place = |a: f64, n: usize| ((a.rem_euclid(1.0) * n as f64) as usize).min(n - 1);
         let i = (place(at(1), *high) * wide + place(at(0), *wide)) * 3;
-        let line = |b: u8| (f64::from(b) / 255.0).powf(2.2);
-        v(m.color.x * line(px[i]), m.color.y * line(px[i + 1]), m.color.z * line(px[i + 2]))
+        [px[i], px[i + 1], px[i + 2]].map(|b| f64::from(b) / 255.0)
+    }
+
+    /// The normal with the material's relief on it.
+    fn rough(&self, t: &Tri, c: [V; 3], w: [f64; 3], m: &Mat, n: V) -> V {
+        let Some((pic, much)) = m.bump else { return n };
+        let uv = |i: usize, k: usize| f64::from(t.uv[i][k] - t.uv[0][k]);
+        let (e1, e2) = (c[1] - c[0], c[2] - c[0]);
+        let (u1, v1, u2, v2) = (uv(1, 0), uv(1, 1), uv(2, 0), uv(2, 1));
+        let area = u1 * v2 - u2 * v1;
+        if area.abs() < 1e-14 {
+            return n;
+        }
+        let along = (e1 * v2 - e2 * v1) * (1.0 / area);
+        let along = (along - n * n.dot(along)).unit();
+        let down = (e2 * u1 - e1 * u2) * (1.0 / area);
+        let down = (down - n * n.dot(down)).unit();
+        let b = self.pixel(pic, t, w, 1.0).map(|c| c * 2.0 - 1.0);
+        // Rows of a picture run down, its green is up.
+        (along * (b[0] * much) - down * (b[1] * much) + n * b[2]).unit()
     }
 
     fn trace(&self, o: V, d: V, style: Style, depth: usize, px: f64) -> V {
-        let hit = self.tree.ray(o, d, 60.0);
+        let hit = self.tree.ray(o, d, 60.0 * self.wide);
         let floor = if d.y < -1e-6 { -o.y / d.y } else { f64::MAX };
         let Some(hit) = hit.filter(|h| h.t < floor) else {
-            if floor < 60.0 {
+            if floor < 60.0 * self.wide {
                 return self.floor(o + d * floor, d, style, depth);
             }
             return if style == Style::Zebra && depth > 0 { stripes(d) } else { backdrop(d) };
@@ -237,6 +304,9 @@ impl Studio {
         }
         if back && !m.clear && style != Style::Full {
             return v(1.4, 0.0, 1.2);
+        }
+        if style == Style::Full {
+            n = self.rough(t, c, hit.w, m, n);
         }
         if n.dot(d) > 0.0 {
             n = if back { n * -1.0 } else { (n - d * (n.dot(d) * 1.02)).unit() };
@@ -342,7 +412,8 @@ impl Studio {
     }
 
     fn floor(&self, p: V, d: V, style: Style, depth: usize) -> V {
-        let far = smooth(3.0, 16.0, (p.x * p.x + (p.z - self.mid.z).powi(2)).sqrt());
+        let far = (p.x * p.x + (p.z - self.mid.z).powi(2)).sqrt() / self.wide;
+        let far = smooth(3.0, 16.0, far);
         let mut open = 1.0;
         if far < 0.98 {
             let turn = noise(p * 977.0, 0) * 6.283;
@@ -351,7 +422,7 @@ impl Studio {
                 let a = (i as f64 + 0.5) / RAYS as f64;
                 let (r, b) = (a.sqrt() * 0.92, i as f64 * 2.399_963 + turn);
                 let d = v(r * b.cos(), (1.0 - r * r).sqrt(), r * b.sin());
-                if self.tree.blocked(p + Y * 0.001, d, 3.5) {
+                if self.tree.blocked(p + Y * 0.001, d, 3.5 * self.wide) {
                     open -= 1.0 / RAYS as f64;
                 }
             }

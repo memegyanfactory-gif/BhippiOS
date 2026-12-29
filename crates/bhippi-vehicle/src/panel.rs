@@ -212,7 +212,8 @@ fn placed(line: &Line, at: &[f64], turns: &[f64], back: bool) -> (Vec<f64>, f64)
         .collect();
     // Eased in over two steps.
     let w = ((step * 1.6 / long * m as f64) as usize).max(1);
-    let near = |i: usize| (i.saturating_sub(w)..=(i + w).min(m)).map(|k| close[k]).fold(1.0, f64::max);
+    let near =
+        |i: usize| (i.saturating_sub(w)..=(i + w).min(m)).map(|k| close[k]).fold(1.0, f64::max);
     let peak: Vec<f64> = (0..=m).map(near).collect();
     let soft = |i: usize| {
         let r = i.saturating_sub(w)..=(i + w).min(m);
@@ -450,7 +451,8 @@ impl Net<'_> {
                 su[i] = (low[i] + high[i]) * 0.5 * lu;
             }
         }
-        let rail = [self.sides[0].clone(), self.sides[1].clone(), bands[bands.len() - 1].1.clone(), left];
+        let rail =
+            [self.sides[0].clone(), self.sides[1].clone(), bands[bands.len() - 1].1.clone(), left];
         let rung: [Vec<f64>; 4] = std::array::from_fn(|s| {
             let n = if s % 2 == 0 { nu } else { nv };
             let mut from = 0.0;
@@ -473,8 +475,9 @@ impl Net<'_> {
             (self.turns[s].iter())
                 .map(|t| if s >= 2 { 1.0 - t } else { *t } * long)
                 .filter_map(|t| {
-                    let near = (1..rung[s].len() - 1)
-                        .min_by(|a, b| (rung[s][*a] - t).abs().total_cmp(&(rung[s][*b] - t).abs()))?;
+                    let near = (1..rung[s].len() - 1).min_by(|a, b| {
+                        (rung[s][*a] - t).abs().total_cmp(&(rung[s][*b] - t).abs())
+                    })?;
                     ((rung[s][near] - t).abs() < 0.002).then_some(near)
                 })
                 .collect()
@@ -685,12 +688,17 @@ impl Net<'_> {
                 let (p, q) = (back_from(side, nu, nv, a), back_from(side, nu, nv, b));
                 let own = [p[0].min(q[0]), p[1].min(q[1]), p[0].max(q[0]), p[1].max(q[1])];
                 let clear = lay.others.iter().all(|o| {
-                    own[2] + 2.6 < o[0] || o[2] + 2.6 < own[0] || own[3] + 2.6 < o[1] || o[3] + 2.6 < own[1]
+                    own[2] + 2.6 < o[0]
+                        || o[2] + 2.6 < own[0]
+                        || own[3] + 2.6 < o[1]
+                        || o[3] + 2.6 < own[1]
                 });
                 let rows = side % 2 == 1
                     || lay.rows.iter().all(|r| {
                         let r = *r as f64;
-                        r > own[3] + 1.0 || r < own[1] - 1.0 || (own[1] + 0.8..own[3] - room - 0.2).contains(&r)
+                        r > own[3] + 1.0
+                            || r < own[1] - 1.0
+                            || (own[1] + 0.8..own[3] - room - 0.2).contains(&r)
                     });
                 clear && rows && b[1] < nd - 1.5 && (at_corner || a[0] > 1.2) && b[0] < na - 1.2
             };

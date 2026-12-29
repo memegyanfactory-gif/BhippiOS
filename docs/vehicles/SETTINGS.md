@@ -1,0 +1,134 @@
+# Settings files of the vehicle maker
+
+One `crates/bhippi-vehicle/vehicles/<id>.vehicle.json` is one vehicle. `src/spec.rs` is the reference: every field, its
+meaning and its default. This page says how the pieces work together and what to use for what. Lengths are metres: x to
+the vehicle's **left**, y up, z to the **front**, the ground (or the waterline of a ship) at y 0. Angles are degrees.
+
+## The order of things
+
+1. **Masters**: one or more smooth surfaces. `body` (cars) or `loft` (sections one behind the other; anything else).
+2. **Press**: ridges, hollows, flares worked into a master.
+3. **Curves** laid on a master: seen from the side `s` (z, y), the top `t` (x, z), front `f` / rear `r` (x, y), or in
+   space. A further number on a point makes a corner with that radius. `loop` takes the outline several curves enclose,
+   `r` rounds its corners, `in` moves each side inwards: one clean ring for a whole side window.
+4. **Panels** between four curves, with openings (`holes`), a rolled edge and a 4 mm gap to the next. Side endings `e`:
+   `g` gap, `j` joined. A side `~` ends a panel where its neighbours run together. `join: [["pillar", "side"]]` makes
+   two panels one piece of metal. `rim: [0.012, "gloss"]` is a border inside a panel (glass in its trim).
+5. **Parts**: everything that is no panel.
+6. **Nodes**: parts that move.
+7. **`cabin`** (cars, trucks) and **`inside`** (anything): what is inside.
+
+`--gauge` lists every shut line: gap, unevenness, folds. Nothing may fold; unevenness stays under 1 mm.
+
+## Parts, by `t`
+
+| Part | For |
+|---|---|
+| `tube` `bar` `box` `blob` `lathe` `loft` `sheet` | basic shapes. `lathe` turns `[x, radius]` about its own X axis: `rot [0,-90,0]` points it forward, `[0,90,0]` back, `[0,0,90]` up. `loft` joins rounded rectangles `[x,y,z, width, height, corner]` along `x`, `y` or `z` |
+| `group` | parts drawn once, put up many times: `n [6,1,1]` with `step`, or `round: 12` about `axis`; `at`, `rot`, `scale`, `both` |
+| `wheel` | a wheel in its own measures (landing gear, bikes, trailers): `r`, `w`, `rim`, `wheel` (one of `wheels`), `disc` |
+| `rail` | a railing along points: `h`, `step`, `rails` |
+| `ladder` | `from`, `to`, `out` (where the climber stands), `cage` |
+| `blade` `wing` | aerofoils: race wings, vanes, rotor and propeller blades |
+| `strip` | a bar along a curve |
+| `lamp` | a lamp with depth: `items` are projector, bulb, ring, led, cells, block, fins, each with `f` (its function) |
+| `grille` | hex, slats, louvres (`turn`), bars, mesh, cells, none, frame |
+| `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say |
+
+`both: true` puts it on the other side too.
+
+## Materials
+
+`paint`, `paint2`; plain enamel `tone1` to `tone6`; `carbon gloss plastic dark rubber tire letter`; metals `chrome satin
+steel brass copper hot disc caliper rim rim_dark`; `glass privacy frit mirror lens lens_red lens_amber`; `foil` (gold film
+of a spacecraft), `solar` (cells), `deck` (teak), `belt mesh wood screen glow leather leather2 leather_perf leather_quilt
+stitch fabric lining trim carpet`.
+
+`"colors": {"tone1": "#d8dcde", "steel": "#3a3c3e/0.5/1"}`: any material's colour, and after slashes how rough and how much
+of a metal it is.
+
+**Lamps** are materials too, for plain parts: `lamp_day lamp_beam lamp_high lamp_fog lamp_tail lamp_brake lamp_third
+lamp_reverse lamp_turn lamp_marker` and the joined ones; `lamp_nav_red` (left), `lamp_nav_green` (right),
+`lamp_nav_white` (tail, mast); `lamp_window` (a lit room behind a pane: ships, airliners, trains);
+`lamp_flash_blue _red _amber _white` (emergency lights, strobes, beacons: `lamp_flash_red@0.5` flashes half a round
+later); `lamp_engine`, `lamp_engine2` (inside nozzles and thrusters: dark until the engine runs). `colors` changes their
+light: `"lamp_engine": "#40ff90"`.
+
+**Skin**: a fine relief over a material: `"skin": {"paint": "flush"}`; `"plates:0.5"` is half as large. There are `rivets`
+(round heads: old aircraft, buses, trains), `flush` (sunk rivets: jets, airliners), `plates` (a ship's welded side),
+`cast` (tank armour), `tread` (chequer plate), `corrugated` (containers), `planks`, `tiles` (heat shield), `panels`
+(spacecraft plating), `canvas` (doped fabric over ribs), `grip` (rough walkway). With a skin give the paint `coat: 0`,
+`flakes: 0` and a roughness of 0.3 (gloss) to 0.7 (matt army paint): lacquer would hide it.
+
+**Livery** is painted from sides: `area`, line `p` with `w`, `text`, `disc`, `check`, `stripe [width, slant]`, `star` (points;
+`disc` is its radius), `camo [patch size, share, any number]`, `pixel` for square camouflage; `v` left out: from everywhere.
+
+## Parts that move: `nodes`
+
+```json
+"nodes": [
+  { "n": "turret", "local": true, "at": [0, 1.62, 0.2], "parts": [ … ],
+    "move": { "kind": "turn", "axis": [0, 1, 0], "range": [-180, 180], "name": "Turret" } },
+  { "n": "gun", "of": "turret", "local": true, "at": [0, 0.25, 0.9], "parts": [ … ],
+    "move": { "kind": "turn", "axis": [-1, 0, 0], "range": [-8, 20], "name": "Gun" } },
+  { "n": "flap", "both": true, "at": [2.1, 1.3, -1.0], "take": ["flap"],
+    "move": { "kind": "turn", "axis": [1, 0, 0.12], "range": [0, 40], "name": "Flap" } } ]
+```
+
+- `kind`: `turn` (degrees about `axis`, right-hand rule), `slide` (metres along it), `spin` (turns by itself; `range` is
+  turns a second at rest and at full speed). It is drawn as it stands at 0.
+- `at` is where it turns. **`local: true`**: its parts are drawn as seen from `at`, and it may have its own `masters`,
+  `curves`, `panels`, `press`, `join`; `yaw` turns it all. **Without `local`** its parts are drawn where they stand on the
+  vehicle and may lie on the vehicle's masters; `take` gives it panels of the vehicle (a door, a hatch, a canopy, an
+  aileron), which keep their even gaps.
+- `of`: the node it is fixed to (written before it); it moves along with that one.
+- `both`: also on the other side; the names get `_l` and `_r`. What turns turns the mirrored way.
+- Names that programs know: `steer` (handlebar and fork, a ship's wheel: driven by the steering), `wheel_…` with `spin`
+  (driven by the speed), `gear…` (landing gear), `rotor…` and `prop…` with `spin` (driven by the engine).
+- What spins shades only itself. Everything else is shaded as it stands at 0.
+- Look at it with `--pose turret=40,gun=12,gear=1`.
+
+A range of a hundred turrets is one kit (below), not a hundred copies.
+
+## Relatives: `from`
+
+`{"from": "sedan-sport", "name": "…", …}` says only what is different. Objects are merged, `null` takes something away, lists
+are replaced; or changed with a key that ends in a sign:
+
+- `"parts-": [{"t": "text"}, "door"]` takes away all that fit (a word fits an element's `n`, `c`, `t` or `at`),
+- `"parts~": [[{"t": "exhaust"}, {"r": 0.05}]]` changes all that fit,
+- `"parts+": [ … ]` adds.
+
+The same for `panels`, `press`, `axles`, `nodes`, `livery`, `inside`. A pattern that fits nothing is an error.
+
+`"stretch": {"z": [[-0.8, -0.35, 0.6]]}` makes everything between z -0.8 and -0.35 longer by 0.6 and moves what lies
+beyond along; `y` raises (a high roof), `x` widens (counted from the middle). Masters, curves, axles, parts, cabin, nodes
+and livery follow; the sizes of parts stay. A relative is a **different vehicle**, not another colour: other proportions
+and a different job, and never less finished than its base.
+
+## Kits
+
+`vehicles/kits/<name>.kit.json` is used by many vehicles:
+
+- `{"with": {"m": "gloss"}, "parts": [ … "m": "$m" … ]}`; used as `{"t": "kit", "kit": "police_bar", "at": …, "with": {"m":
+  "paint2"}}` among `parts` or `inside`. It takes `at`, `rot`, `scale`, `n`, `step`, `both` like a `group`.
+- `{"nodes": [{"parts": …, "move": …}, {"n": "barrel", …}]}`; used as `{"kit": "gun_turret", "n": "turret_a", "at": …, "yaw":
+  180}` among `nodes`. The first node takes the name and the place, the others hang on it (`turret_a_barrel`).
+
+## Inside
+
+Everything has an inside that can be looked at: a cockpit with instruments, seats and controls; a bridge; crew places in a
+tank; a hold. `cabin` makes it for cars and trucks. For all else put parts into `inside` (it stays with the body) and say
+where to look from:
+
+`"views": [{"n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5, 90]}]`: eyes at a seated or standing height; the page offers
+each as a place to stand.
+
+## Numbers to keep
+
+- 60,000 to 400,000 triangles; up to 900,000 for the largest ships. Quads only. Round things get enough sides: 24 for a wheel hub,
+  48 and more for a jet engine's lip or a hull.
+- Every road vehicle: beam, day, tail, brake, reverse, and indicators on both sides, front and rear. Aircraft: red left,
+  green right, white tail, strobes, a beacon, a landing light. Ships: red left, green right, white mast and stern.
+- `category` is one of the 14 of `FLEET.md`, `order` lies in its range, names are our own: no real makers, models, flags
+  or insignia.

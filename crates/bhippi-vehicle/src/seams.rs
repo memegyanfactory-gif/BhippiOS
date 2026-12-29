@@ -144,9 +144,7 @@ fn bend(line: &Line, m: &Master, to: V) -> Line {
 /// Bends the drawn curves until those that nearly meet do meet.
 fn gather(shop: &mut Shop, panels: &[Panel]) -> Result<Vec<Sides>, String> {
     let lay = |shop: &Shop| -> Result<Vec<Sides>, String> {
-        (panels.iter())
-            .map(|p| sides(shop, p).map_err(|e| format!("panel {}: {e}", p.n)))
-            .collect()
+        (panels.iter()).map(|p| sides(shop, p).map_err(|e| format!("panel {}: {e}", p.n))).collect()
     };
     let mut all = lay(shop)?;
     for _ in 0..4 {
@@ -223,7 +221,8 @@ pub(crate) fn arc(a: V, ta: V, b: V, tb: V, reach: f64, m: &Master) -> Line {
         .map(|i| {
             let t = i as f64 / n as f64;
             let u = 1.0 - t;
-            let q = a * (u * u * u) + p1 * (3.0 * u * u * t) + p2 * (3.0 * u * t * t) + b * (t * t * t);
+            let q =
+                a * (u * u * u) + p1 * (3.0 * u * u * t) + p2 * (3.0 * u * t * t) + b * (t * t * t);
             if i == 0 || i == n { q } else { m.snap(q).0 }
         })
         .collect();
@@ -248,9 +247,10 @@ fn round(shop: &Shop, panels: &[Panel], all: &mut [Sides]) -> Result<(), String>
             for (n, t) in all[i].turns[k].iter().enumerate() {
                 let pair = [names[n], names[n + 1]];
                 let at = all[i].lines[k].get(*t);
-                if let Some(t) = turns.iter_mut().find(|t| {
-                    (t.at - at).len() < 0.002 && same([&t.names[0], &t.names[1]], pair)
-                }) {
+                if let Some(t) = turns
+                    .iter_mut()
+                    .find(|t| (t.at - at).len() < 0.002 && same([&t.names[0], &t.names[1]], pair))
+                {
                     t.within.push((i, k, n));
                     continue;
                 }
@@ -429,7 +429,10 @@ fn weld(shop: &Shop, spec: &Spec, all: &mut [Sides]) -> Result<(), String> {
             }
         }
         if !any {
-            return Err(format!("the panels {} and {} share no line to be joined at", pair[0], pair[1]));
+            return Err(format!(
+                "the panels {} and {} share no line to be joined at",
+                pair[0], pair[1]
+            ));
         }
     }
     Ok(())

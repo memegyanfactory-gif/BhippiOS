@@ -79,7 +79,8 @@ pub(crate) fn strip(
         ups.push(k);
     }
     let section = bar_section(size[0], size[1], size[0].min(size[1]) * 0.35);
-    let g = if round { hoop(&path, &ups, &section, m) } else { sweep(&path, Some(&ups), &section, m) };
+    let g =
+        if round { hoop(&path, &ups, &section, m) } else { sweep(&path, Some(&ups), &section, m) };
     Ok(g.shaded(50.0))
 }
 
@@ -103,7 +104,8 @@ pub(crate) fn web(shop: &Shop, t: &Tip, wide: f64, m: Mat) -> Result<Geo, String
         let across = (b - a).unit();
         let ahead = (t.at - (a + b) * 0.5).unit();
         let x = i as f64 / 4.0;
-        let e = p.lerp(q, x) + across * (0.004 * (2.0 * x - 1.0)) + ahead * (0.004 * (1.0 - s / hi));
+        let e =
+            p.lerp(q, x) + across * (0.004 * (2.0 * x - 1.0)) + ahead * (0.004 * (1.0 - s / hi));
         master.snap(e)
     };
     let mut g = grid(4, rows, m, |i, j| {
@@ -138,12 +140,26 @@ pub(crate) fn backing(shop: &Shop, c: &str, span: [f64; 2]) -> Result<Geo, Strin
 pub(crate) fn behind(master: &Master, part: &Line) -> Geo {
     let n = ((part.length() / 0.04).ceil() as usize).clamp(2, 200);
     let pts = part.even(n);
-    let g = grid(n, 2, Mat::Dark, |i, j| {
+    let place = |i: usize, j: usize| {
         let (q, k) = master.snap(pts[i]);
         let t = (pts[(i + 1).min(n)] - pts[i.saturating_sub(1)]).unit();
-        let (p, k) = master.snap(q + k.cross(t).unit() * ((j as f64 - 1.0) * 0.022));
+        master.snap(q + k.cross(t).unit() * ((j as f64 - 1.0) * 0.022))
+    };
+    let mut g = grid(n, 2, Mat::Dark, |i, j| {
+        let (p, k) = place(i, j);
         p - k * 0.024
     });
+    // Not where the shape is so thin that it would come out on its other
+    // side, as at the edge of a spoiler.
+    let mut out = vec![false; g.p.len()];
+    for (o, p) in out.iter_mut().zip(&g.p) {
+        let (q, k) = master.snap(*p);
+        *o = k.dot(*p - q) > -0.002;
+    }
+    let keep: Vec<bool> = g.q.iter().map(|q| !q.iter().any(|i| out[*i as usize])).collect();
+    let mut keep = keep.iter();
+    g.q.retain(|_| *keep.next().unwrap_or(&true));
+    g.m.truncate(g.q.len());
     let k = master.snap(pts[n / 2]).1;
     g.facing(k).shaded(50.0)
 }
@@ -472,10 +488,12 @@ pub(crate) fn blade(s: &[Vec<f64>], m: Mat) -> Result<Geo, String> {
     let stops: Vec<Vec<(f64, f64)>> =
         (0..6).map(|k| s.iter().enumerate().map(|(j, a)| (j as f64, a[k])).collect()).collect();
     let last = (s.len() - 1) as f64;
-    let at = |t: f64| -> [f64; 6] {
-        std::array::from_fn(|k| through(&stops[k], t.clamp(0.0, last)))
-    };
-    let long: f64 = s.windows(2).map(|a| (V::of([a[1][0], a[1][1], a[1][2]]) - V::of([a[0][0], a[0][1], a[0][2]])).len()).sum();
+    let at =
+        |t: f64| -> [f64; 6] { std::array::from_fn(|k| through(&stops[k], t.clamp(0.0, last))) };
+    let long: f64 = s
+        .windows(2)
+        .map(|a| (V::of([a[1][0], a[1][1], a[1][2]]) - V::of([a[0][0], a[0][1], a[0][2]])).len())
+        .sum();
     let n = ((long / 0.05).ceil() as usize).clamp(3 * (s.len() - 1), 80);
     let rings: Vec<Vec<V>> = (0..=n)
         .map(|i| {
@@ -531,11 +549,8 @@ pub(crate) fn exhaust(
     ];
     let mut g = shape(lathe(&outer, 44, m));
     // Inside, the pipe itself: blue from heat, then soot.
-    let pipe = [
-        (-0.033 * k, r - 0.0150 * k),
-        (-0.036 * k, r - 0.0165 * k),
-        (-0.070 * k, r - 0.0180 * k),
-    ];
+    let pipe =
+        [(-0.033 * k, r - 0.0150 * k), (-0.036 * k, r - 0.0165 * k), (-0.070 * k, r - 0.0180 * k)];
     g.add(shape(lathe(&pipe, 44, Mat::Hot)));
     let bore = [
         (-0.070 * k, r - 0.0180 * k),
@@ -574,7 +589,9 @@ pub(crate) fn letters(
     // A ring or a dot is a bolt; it keeps its simple shape.
     let plain = text == "O";
     let (soft, fine) = if plain { (0.18, 0.5) } else { (0.24, 0.27) };
-    typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 }).raised(m, soft, fine, &put, face).shaded(34.0)
+    typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 })
+        .raised(m, soft, fine, &put, face)
+        .shaded(34.0)
 }
 
 pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {
@@ -824,9 +841,9 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
     }
     let top = v(inner + 0.02, (cy + r * 0.86).min(cy + r - 0.03), a.z - 0.03);
     // The spring has to find room below a low skin as well.
-    let top = [-0.05, 0.05].iter().fold(top, |t, dx| {
-        v(t.x, t.y.min(under(t + X * *dx + Y * 0.03).y - 0.03), t.z)
-    });
+    let top = [-0.05, 0.05]
+        .iter()
+        .fold(top, |t, dx| v(t.x, t.y.min(under(t + X * *dx + Y * 0.03).y - 0.03), t.z));
     let low = hub + v(-0.02, -0.07, -0.03);
     let along = (top - low).unit();
     let put = |t: f64| low.lerp(top, t);

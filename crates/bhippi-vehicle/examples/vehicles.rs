@@ -8,6 +8,7 @@
 //!                    back three-quarter; or yaw,pitch,dist,x,y,z
 //!   --style S        full, wire or zebra
 //!   --size WxH       of one view
+//!   --pose LIST      moving parts elsewhere: turret=30,gear=90
 //!   --shape MASTER   only the bare master surface
 //!   --gauge          only a list of its shut lines: gap, steps, folds
 //!   --viewer DIR     data for docs/vehicles/index.html
@@ -29,6 +30,7 @@ fn main() -> Res<()> {
     let mut style = Style::Full;
     let mut size = (760usize, 430usize);
     let mut gauge = false;
+    let mut pose: Vec<(String, f64)> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut next = || args.next().ok_or_else(|| format!("{a} needs a value"));
@@ -38,6 +40,12 @@ fn main() -> Res<()> {
             "--views" => views = next()?,
             "--shape" => shape = Some(next()?),
             "--gauge" => gauge = true,
+            "--pose" => {
+                for one in next()?.split([',', ';']) {
+                    let (n, by) = one.split_once('=').ok_or("a pose is like turret=30")?;
+                    pose.push((n.trim().into(), by.trim().parse()?));
+                }
+            }
             "--viewer" => viewer = Some(PathBuf::from(next()?)),
             "--size" => {
                 let s = next()?;
@@ -63,10 +71,7 @@ fn main() -> Res<()> {
             .map(|n| n.trim_end_matches(FILE).trim_end_matches(".json").to_string())
             .unwrap_or_default();
         if gauge {
-            let seams = std::fs::read_to_string(f)
-                .map_err(|e| e.to_string())
-                .and_then(|t| bhippi_vehicle::read(&t))
-                .and_then(|spec| bhippi_vehicle::gauge(&spec));
+            let seams = bhippi_vehicle::load(f).and_then(|spec| bhippi_vehicle::gauge(&spec));
             match seams {
                 Ok(s) => print_seams(&id, &s),
                 Err(e) => {
@@ -76,16 +81,13 @@ fn main() -> Res<()> {
             }
             continue;
         }
-        let made = std::fs::read_to_string(f)
-            .map_err(|e| e.to_string())
-            .and_then(|t| bhippi_vehicle::read(&t))
-            .and_then(|spec| {
-                let v = match &shape {
-                    Some(m) => bhippi_vehicle::shape(&spec, m)?,
-                    None => bhippi_vehicle::make(&spec)?,
-                };
-                Ok((spec, v))
-            });
+        let made = bhippi_vehicle::load(f).and_then(|spec| {
+            let v = match &shape {
+                Some(m) => bhippi_vehicle::shape(&spec, m)?,
+                None => bhippi_vehicle::make(&spec)?,
+            };
+            Ok((spec, v))
+        });
         let (spec, v) = match made {
             Ok(v) => v,
             Err(e) => {
@@ -118,7 +120,7 @@ fn main() -> Res<()> {
             } else {
                 to.clone()
             };
-            sheet(&Studio::new(&v.scene), &views, size, style, &to)?;
+            sheet(&Studio::posed(&v.scene, &pose), &views, size, style, &to)?;
         }
         if let Some(dir) = &viewer {
             pack(dir, &id, &spec, &v)?;
@@ -154,7 +156,13 @@ fn views(studio: &Studio, list: &str) -> Res<Vec<View>> {
                 if n.len() < 6 {
                     return Err(format!("a view is yaw,pitch,dist,x,y,z, not {other}").into());
                 }
-                View { yaw: n[0], pitch: n[1], dist: n[2], aim: [n[3], n[4], n[5]], fov: n.get(6).copied().unwrap_or(24.0) }
+                View {
+                    yaw: n[0],
+                    pitch: n[1],
+                    dist: n[2],
+                    aim: [n[3], n[4], n[5]],
+                    fov: n.get(6).copied().unwrap_or(24.0),
+                }
             }
         });
     }
@@ -248,13 +256,24 @@ fn print_seams(id: &str, seams: &[bhippi_vehicle::gauge::Seam]) {
     let off: f64 = seams.iter().map(|s| s.off).sum();
     let folds: usize = seams.iter().map(|s| s.folds).sum();
     println!("{id}: {long:.1} m of shut lines, {:.0} mm uneven, {folds} folds", off * 1000.0);
-    let mut list: Vec<_> = seams.iter().filter(|s| s.off > 0.0 || s.folds > 0 || s.step > 0.002).collect();
-    list.sort_by(|a, b| (b.off + b.folds as f64 * 0.02).total_cmp(&(a.off + a.folds as f64 * 0.02)));
+    let mut list: Vec<_> =
+        seams.iter().filter(|s| s.off > 0.0 || s.folds > 0 || s.step > 0.002).collect();
+    list.sort_by(|a, b| {
+        (b.off + b.folds as f64 * 0.02).total_cmp(&(a.off + a.folds as f64 * 0.02))
+    });
     for s in list {
         let [a, b, c] = s.gap.map(|g| g * 1000.0);
         println!(
             "  {:<12} {:<22} gap {a:>5.1} {b:>4.1} {c:>5.1}  uneven {:>4.0} mm  free {:>5.0} mm  step {:>4.1}  folds {:<3} at {:.3} {:.3} {:.3}",
-            s.panel, s.side, s.off * 1000.0, s.free * 1000.0, s.step * 1000.0, s.folds, s.at[0], s.at[1], s.at[2]
+            s.panel,
+            s.side,
+            s.off * 1000.0,
+            s.free * 1000.0,
+            s.step * 1000.0,
+            s.folds,
+            s.at[0],
+            s.at[1],
+            s.at[2]
         );
     }
 }

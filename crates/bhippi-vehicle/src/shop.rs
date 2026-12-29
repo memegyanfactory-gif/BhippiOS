@@ -104,7 +104,13 @@ impl Shop {
                 masters.insert(o.clone(), Master::new(m, &own, &arches)?);
             }
         }
-        let mut shop = Shop { masters, lines: BTreeMap::new(), tips: Vec::new(), lights: Default::default(), signals: Signals::of(spec) };
+        let mut shop = Shop {
+            masters,
+            lines: BTreeMap::new(),
+            tips: Vec::new(),
+            lights: Default::default(),
+            signals: Signals::of(spec),
+        };
         for (name, c) in spec.curves.iter().filter(|c| c.1.around.is_empty()) {
             let on = c.on.clone().unwrap_or_else(|| "body".into());
             let line = shop.lay(c, &on).map_err(|e| format!("curve {name}: {e}"))?;

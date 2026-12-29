@@ -48,6 +48,9 @@ impl Neg for V {
 }
 
 impl V {
+    pub fn of32(a: [f32; 3]) -> V {
+        V::of(a.map(f64::from))
+    }
     pub fn of(a: [f64; 3]) -> V {
         v(a[0], a[1], a[2])
     }

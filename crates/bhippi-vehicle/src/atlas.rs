@@ -8,7 +8,8 @@ pub(crate) struct Place {
     /// Its lower corner in metres, before it is moved.
     lo: [f64; 2],
     at: [f64; 2],
-    scale: f64,
+    /// Squares to a metre. The longest islands have less than the others.
+    pub scale: f64,
     turned: bool,
     pub used: bool,
 }

@@ -3,8 +3,8 @@
 //! told by how far any place is from its edge, and becomes a mesh of quads
 //! with a bevel all round.
 
-use crate::mats::Mat;
 use crate::math::*;
+use crate::mats::Mat;
 use crate::mesh::*;
 
 type P2 = [f64; 2];
@@ -200,10 +200,16 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
         }
         'B' => {
             g.bar([l, 0.0], [l, 1.0]);
-            g.path(&[(0.0, t, 0.0), (r - 0.03, t, low), (r - 0.03, mid, low), (0.0, mid, 0.0)], false);
+            g.path(
+                &[(0.0, t, 0.0), (r - 0.03, t, low), (r - 0.03, mid, low), (0.0, mid, 0.0)],
+                false,
+            );
             g.path(&[(0.0, mid, 0.0), (r, mid, low), (r, b, low), (0.0, b, 0.0)], false);
         }
-        'C' => g.path(&[(r, 0.665, 0.0), (r, t, big), (l, t, big), (l, b, big), (r, b, big), (r, 0.335, 0.0)], false),
+        'C' => g.path(
+            &[(r, 0.665, 0.0), (r, t, big), (l, t, big), (l, b, big), (r, b, big), (r, 0.335, 0.0)],
+            false,
+        ),
         'D' => {
             g.bar([l, 0.0], [l, 1.0]);
             g.path(&[(0.0, t, 0.0), (r, t, big), (r, b, big), (0.0, b, 0.0)], false);
@@ -218,7 +224,17 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
         }
         'G' => {
             let y = 0.46;
-            g.path(&[(r, 0.680, 0.0), (r, t, big), (l, t, big), (l, b, big), (r, b, big), (r, y + h, 0.0)], false);
+            g.path(
+                &[
+                    (r, 0.680, 0.0),
+                    (r, t, big),
+                    (l, t, big),
+                    (l, b, big),
+                    (r, b, big),
+                    (r, y + h, 0.0),
+                ],
+                false,
+            );
             g.bar([wide * 0.52, y], [wide, y]);
         }
         'H' => {
@@ -235,7 +251,10 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
             let s = 0.36;
             let from = [mix(a[0], z[0], s), mix(a[1], z[1], s)];
             let d = unit(sub([wide - h * 1.30, 0.0], from));
-            g.bar([from[0] - d[0] * h * 0.5, from[1] - d[1] * h * 0.5], [wide - h * 1.30 + d[0] * 0.4, d[1] * 0.4]);
+            g.bar(
+                [from[0] - d[0] * h * 0.5, from[1] - d[1] * h * 0.5],
+                [wide - h * 1.30 + d[0] * 0.4, d[1] * 0.4],
+            );
         }
         'L' => {
             g.bar([l, 0.0], [l, 1.0]);
@@ -268,15 +287,40 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
             if c == 'R' {
                 let (a, z) = ([wide * 0.47, y], [wide - h * 1.25, 0.0]);
                 let d = unit(sub(z, a));
-                g.bar([a[0] - d[0] * h * 0.5, a[1] - d[1] * h * 0.5], [z[0] + d[0] * 0.4, z[1] + d[1] * 0.4]);
+                g.bar(
+                    [a[0] - d[0] * h * 0.5, a[1] - d[1] * h * 0.5],
+                    [z[0] + d[0] * 0.4, z[1] + d[1] * 0.4],
+                );
             }
         }
         'S' | '5' => {
             if c == 'S' {
-                g.path(&[(r, 0.725, 0.0), (r, t, low), (l, t, low), (l, mid, low), (r, mid, low), (r, b, low), (l, b, low), (l, 0.275, 0.0)], false);
+                g.path(
+                    &[
+                        (r, 0.725, 0.0),
+                        (r, t, low),
+                        (l, t, low),
+                        (l, mid, low),
+                        (r, mid, low),
+                        (r, b, low),
+                        (l, b, low),
+                        (l, 0.275, 0.0),
+                    ],
+                    false,
+                );
             } else {
                 g.bar([l, t], [wide, t]);
-                g.path(&[(l, 1.0, 0.0), (l, 0.56, 0.0), (r, 0.56, low), (r, b, low), (l, b, low), (l, 0.27, 0.0)], false);
+                g.path(
+                    &[
+                        (l, 1.0, 0.0),
+                        (l, 0.56, 0.0),
+                        (r, 0.56, low),
+                        (r, b, low),
+                        (l, b, low),
+                        (l, 0.27, 0.0),
+                    ],
+                    false,
+                );
             }
         }
         'T' => {
@@ -289,7 +333,13 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
             let q = mix(a, wide / 2.0, 0.5);
             let run = (q - a) * 0.3;
             g.path(
-                &[(a - run, 1.3, 0.0), (q, 0.0, 0.0), (wide / 2.0, 1.0, 0.0), (wide - q, 0.0, 0.0), (wide - a + run, 1.3, 0.0)],
+                &[
+                    (a - run, 1.3, 0.0),
+                    (q, 0.0, 0.0),
+                    (wide / 2.0, 1.0, 0.0),
+                    (wide - q, 0.0, 0.0),
+                    (wide - a + run, 1.3, 0.0),
+                ],
                 false,
             );
         }
@@ -316,12 +366,34 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
             slant(&mut g, [0.0, 0.70], [r, 1.0 - h * 0.6]);
         }
         '2' => {
-            g.path(&[(l, 0.70, 0.0), (l, t, low), (r, t, low), (r, mid, low), (l, mid - 0.02, low), (l, 0.0, 0.0)], false);
+            g.path(
+                &[
+                    (l, 0.70, 0.0),
+                    (l, t, low),
+                    (r, t, low),
+                    (r, mid, low),
+                    (l, mid - 0.02, low),
+                    (l, 0.0, 0.0),
+                ],
+                false,
+            );
             g.bar([0.0, b], [wide, b]);
         }
         '3' => {
-            g.path(&[(l, 0.73, 0.0), (l, t, low), (r - 0.02, t, low), (r - 0.02, mid, low), (wide * 0.30, mid, 0.0)], false);
-            g.path(&[(wide * 0.30, mid, 0.0), (r, mid, low), (r, b, low), (l, b, low), (l, 0.27, 0.0)], false);
+            g.path(
+                &[
+                    (l, 0.73, 0.0),
+                    (l, t, low),
+                    (r - 0.02, t, low),
+                    (r - 0.02, mid, low),
+                    (wide * 0.30, mid, 0.0),
+                ],
+                false,
+            );
+            g.path(
+                &[(wide * 0.30, mid, 0.0), (r, mid, low), (r, b, low), (l, b, low), (l, 0.27, 0.0)],
+                false,
+            );
         }
         '4' => {
             let x = wide * 0.76 - h;
@@ -329,10 +401,21 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
             g.bar([0.0, 0.26], [wide, 0.26]);
             let a = [foot(x) * 0.62, 0.26];
             let d = unit(sub([x - h * 0.2, 1.0], a));
-            g.bar([a[0] - d[0] * h * 0.6, a[1] - d[1] * h * 0.6], [a[0] + d[0] * 1.2, a[1] + d[1] * 1.2]);
+            g.bar(
+                [a[0] - d[0] * h * 0.6, a[1] - d[1] * h * 0.6],
+                [a[0] + d[0] * 1.2, a[1] + d[1] * 1.2],
+            );
         }
         '6' | '9' => {
-            let p = [(r, 0.73, 0.0), (r, t, big), (l, t, big), (l, b, big), (r, b, low), (r, 0.555, low), (l, 0.555, 0.0)];
+            let p = [
+                (r, 0.73, 0.0),
+                (r, t, big),
+                (l, t, big),
+                (l, b, big),
+                (r, b, low),
+                (r, 0.555, low),
+                (l, 0.555, 0.0),
+            ];
             let p = if c == '6' { p } else { p.map(|q| (wide - q.0, 1.0 - q.1, q.2)) };
             g.path(&p, false);
         }
@@ -342,7 +425,15 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
             slant(&mut g, [wide * 0.28, 0.0], [wide - a * 0.95, 1.0]);
         }
         '8' => {
-            g.path(&[(l + 0.02, t, low), (l + 0.02, mid, low), (r - 0.02, mid, low), (r - 0.02, t, low)], true);
+            g.path(
+                &[
+                    (l + 0.02, t, low),
+                    (l + 0.02, mid, low),
+                    (r - 0.02, mid, low),
+                    (r - 0.02, t, low),
+                ],
+                true,
+            );
             g.path(&[(l, mid, low), (l, b, low), (r, b, low), (r, mid, low)], true);
         }
         '-' | '+' => {
@@ -354,7 +445,20 @@ fn letter(c: char, w: f64, k: f64) -> Letter {
         '/' => slant(&mut g, [h * 1.1, 0.0], [wide - h * 1.1, 1.0]),
         '.' => g.bar([0.0, b], [wide, b]),
         '&' => {
-            g.path(&[(r, 0.0, 0.0), (l + 0.06, 0.70, 0.12), (l + 0.06, t, low), (r - 0.10, t, low), (r - 0.10, mid + 0.05, low), (l, mid - 0.10, low), (l, b, low), (r - 0.08, b, low), (r, 0.40, 0.0)], false);
+            g.path(
+                &[
+                    (r, 0.0, 0.0),
+                    (l + 0.06, 0.70, 0.12),
+                    (l + 0.06, t, low),
+                    (r - 0.10, t, low),
+                    (r - 0.10, mid + 0.05, low),
+                    (l, mid - 0.10, low),
+                    (l, b, low),
+                    (r - 0.08, b, low),
+                    (r, 0.40, 0.0),
+                ],
+                false,
+            );
         }
         _ => {}
     }
@@ -380,7 +484,10 @@ pub(crate) fn set(text: &str, w: f64, k: f64, loose: f64) -> Words {
                 let n = 60;
                 let ink = |i: i32| l.away([l.wide * (f64::from(i) + 0.5) / f64::from(n), y]) < 0.0;
                 let a = (0..n).find(|i| ink(*i)).map_or(9.0, |i| f64::from(i) / f64::from(n));
-                let b = (0..n).rev().find(|i| ink(*i)).map_or(9.0, |i| 1.0 - (f64::from(i) + 1.0) / f64::from(n));
+                let b = (0..n)
+                    .rev()
+                    .find(|i| ink(*i))
+                    .map_or(9.0, |i| 1.0 - (f64::from(i) + 1.0) / f64::from(n));
                 (a * l.wide, b * l.wide)
             })
             .collect()
@@ -465,8 +572,10 @@ impl Letter {
                 0.5 + (j as f64 - ny as f64 / 2.0) * step,
             ]
         };
-        let inside: Vec<bool> =
-            (0..=nx).flat_map(|i| (0..=ny).map(move |j| (i, j))).map(|(i, j)| self.away(at(i, j)) < -bevel).collect();
+        let inside: Vec<bool> = (0..=nx)
+            .flat_map(|i| (0..=ny).map(move |j| (i, j)))
+            .map(|(i, j)| self.away(at(i, j)) < -bevel)
+            .collect();
         let is = |i: usize, j: usize| inside[i * (ny + 1) + j];
         // One point for every cell that has something inside, at the edge if
         // the edge runs through it.
@@ -501,7 +610,12 @@ impl Letter {
         for i in 1..nx {
             for j in 1..ny {
                 if is(i, j) {
-                    let q = [cell[(i - 1) * ny + j - 1], cell[i * ny + j - 1], cell[i * ny + j], cell[(i - 1) * ny + j]];
+                    let q = [
+                        cell[(i - 1) * ny + j - 1],
+                        cell[i * ny + j - 1],
+                        cell[i * ny + j],
+                        cell[(i - 1) * ny + j],
+                    ];
                     if q.iter().all(|k| *k != u32::MAX) {
                         quads.push(q);
                     }
@@ -509,7 +623,8 @@ impl Letter {
             }
         }
         // Its open edges, one after the other.
-        let mut next: std::collections::BTreeMap<(u32, u32), bool> = std::collections::BTreeMap::new();
+        let mut next: std::collections::BTreeMap<(u32, u32), bool> =
+            std::collections::BTreeMap::new();
         for q in &quads {
             for k in 0..4 {
                 let e = (q[k], q[(k + 1) % 4]);

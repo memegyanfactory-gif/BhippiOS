@@ -73,7 +73,8 @@ pub(crate) fn picture(f: &Face, size: [f64; 2], px: [f64; 4], out: f64) -> Geo {
 /// A display: glass over black, a thin metal edge behind it.
 pub(crate) fn display(f: &Face, size: [f64; 2], px: [f64; 4], edge: f64) -> Geo {
     let [w, h] = size;
-    let mut g = f.on(rbox([w + edge * 2.0, h + edge * 2.0, 0.008], 0.0038, Mat::Gloss)).shaded(50.0);
+    let mut g =
+        f.on(rbox([w + edge * 2.0, h + edge * 2.0, 0.008], 0.0038, Mat::Gloss)).shaded(50.0);
     let rim = rbox([w + edge * 2.0 + 0.003, h + edge * 2.0 + 0.003, 0.005], 0.0024, Mat::Satin);
     g.add(f.on(rim.at(v(0.0, 0.0, -0.0042))).shaded(50.0));
     g.add(picture(f, size, px, 0.0043));
@@ -152,13 +153,17 @@ pub(crate) fn turbine(f: &Face, r: f64) -> Geo {
         (0.0055, 0.0005),
     ];
     g.add(put(lathe(&hub, 24, Mat::Satin)).shaded(40.0));
-    g.add(f.on(rbox([r * 0.045, r * 0.24, 0.003], 0.001, Mat::Gloss).at(v(0.0, 0.0, 0.0065))).shaded(40.0));
+    g.add(
+        f.on(rbox([r * 0.045, r * 0.24, 0.003], 0.001, Mat::Gloss).at(v(0.0, 0.0, 0.0065)))
+            .shaded(40.0),
+    );
     g
 }
 
 /// A sheet of holes over a loudspeaker, with a metal ring.
 pub(crate) fn speaker(f: &Face, r: f64) -> Geo {
-    let dome = [(0.0004, r), (0.0030, r * 0.94), (0.0042, r * 0.7), (0.0048, r * 0.35), (0.0050, 0.0005)];
+    let dome =
+        [(0.0004, r), (0.0030, r * 0.94), (0.0042, r * 0.7), (0.0048, r * 0.35), (0.0050, 0.0005)];
     let mut g = lathe(&dome, 32, Mat::Mesh).moved(|p| f.lathe(V::default(), p));
     // The holes lie straight, not round the middle.
     let (right, up, at) = (f.right, f.up, f.at);

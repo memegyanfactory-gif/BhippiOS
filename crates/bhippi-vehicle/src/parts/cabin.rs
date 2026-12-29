@@ -97,14 +97,39 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
         // A long lever to shift, and one for the rear brakes.
         let s = -driver.signum();
         let x = driver + s * (c.seat_x.min(0.36) * 0.86).max(0.24);
-        for (z, high, lean, cap) in [(first + 0.42, 0.40, 0.05, Mat::Satin), (first + 0.30, 0.32, 0.08, Mat::Ruby)] {
+        for (z, high, lean, cap) in
+            [(first + 0.42, 0.40, 0.05, Mat::Satin), (first + 0.30, 0.32, 0.08, Mat::Ruby)]
+        {
             let foot = v(x, c.floor + 0.02, z);
-            g.add(boxed(foot + v(0.0, 0.04, 0.0), [0.050, 0.090, 0.100], 0.010, FLAT, [0.8, 0.8], Mat::Satin));
-            let p = [foot + v(0.0, 0.06, 0.0), foot + v(0.0, high * 0.6, -lean * 0.4), foot + v(0.0, high, -lean)];
+            g.add(boxed(
+                foot + v(0.0, 0.04, 0.0),
+                [0.050, 0.090, 0.100],
+                0.010,
+                FLAT,
+                [0.8, 0.8],
+                Mat::Satin,
+            ));
+            let p = [
+                foot + v(0.0, 0.06, 0.0),
+                foot + v(0.0, high * 0.6, -lean * 0.4),
+                foot + v(0.0, high, -lean),
+            ];
             g.add(tube(&spline(&p, &[], false, 5), 0.0085, 10, Mat::RimDark).shaded(60.0));
-            g.add(lathe(&[(0.0, 0.010), (0.006, 0.017), (0.05, 0.0175), (0.062, 0.015), (0.066, 0.0005)], 16, cap)
+            g.add(
+                lathe(
+                    &[
+                        (0.0, 0.010),
+                        (0.006, 0.017),
+                        (0.05, 0.0175),
+                        (0.062, 0.015),
+                        (0.066, 0.0005),
+                    ],
+                    16,
+                    cap,
+                )
                 .moved(|p| v(p.y, p.x, -p.z) + foot + v(0.0, high - 0.02, -lean))
-                .shaded(45.0));
+                .shaded(45.0),
+            );
         }
     }
     // Door linings, one beside each of the first two rows.
@@ -141,8 +166,22 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
                 }
                 let w = (c.seat_x - 0.275) * 2.0;
                 if w > 0.09 {
-                    g.add(boxed(v(0.0, y - 0.03, z + 0.14), [w, 0.24, 0.62], 0.030, FLAT, [0.94, 0.96], m));
-                    g.add(boxed(v(0.0, y + 0.096, z + 0.24), [w * 0.80, 0.012, 0.30], 0.005, FLAT, SAME, dash::decor(c)));
+                    g.add(boxed(
+                        v(0.0, y - 0.03, z + 0.14),
+                        [w, 0.24, 0.62],
+                        0.030,
+                        FLAT,
+                        [0.94, 0.96],
+                        m,
+                    ));
+                    g.add(boxed(
+                        v(0.0, y + 0.096, z + 0.24),
+                        [w * 0.80, 0.012, 0.30],
+                        0.005,
+                        FLAT,
+                        SAME,
+                        dash::decor(c),
+                    ));
                 }
             }
             (_, n) => g.add(seats::bench(v(0.0, y, *z), half - 0.155, *n, m, mid)),
@@ -152,13 +191,33 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
     let feet = v(driver, c.floor + 0.135, dz + 0.17);
     for (x, w, h, y) in [(-0.105, 0.050, 0.130, -0.015), (0.020, 0.074, 0.058, 0.010)] {
         let x = if driver > 0.0 { x } else { -x };
-        let f = Face { at: feet + v(x, y, 0.0), right: v(-1.0, 0.0, 0.0), up: turned(Y, [34.0, 0.0, 0.0]) };
+        let f = Face {
+            at: feet + v(x, y, 0.0),
+            right: v(-1.0, 0.0, 0.0),
+            up: turned(Y, [34.0, 0.0, 0.0]),
+        };
         g.add(f.on(rbox([w, h, 0.007], 0.003, Mat::Satin)).shaded(50.0));
         for i in 0..8 {
             let (a, b) = (f64::from(i % 2) - 0.5, (f64::from(i / 2) - 1.5) / 4.0);
-            g.add(lathe(&[(0.0030, 0.0056), (0.0052, 0.0050), (0.0054, 0.0005)], 10, Mat::Rubber).moved(|p| f.lathe(v(a * w * 0.52, b * h * 0.92, 0.0), p)).shaded(40.0));
+            g.add(
+                lathe(&[(0.0030, 0.0056), (0.0052, 0.0050), (0.0054, 0.0005)], 10, Mat::Rubber)
+                    .moved(|p| f.lathe(v(a * w * 0.52, b * h * 0.92, 0.0), p))
+                    .shaded(40.0),
+            );
         }
-        g.add(tube(&[f.put(v(0.0, h * 0.2, -0.004)), f.put(v(0.0, h * 0.2 + 0.05, -0.05)), f.put(v(0.0, 0.26, -0.06))], 0.006, 8, Mat::RimDark).shaded(60.0));
+        g.add(
+            tube(
+                &[
+                    f.put(v(0.0, h * 0.2, -0.004)),
+                    f.put(v(0.0, h * 0.2 + 0.05, -0.05)),
+                    f.put(v(0.0, 0.26, -0.06)),
+                ],
+                0.006,
+                8,
+                Mat::RimDark,
+            )
+            .shaded(60.0),
+        );
     }
     // Mats with a bound edge.
     if !race {
@@ -167,7 +226,14 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
             if a - b > 0.25 {
                 let at = v(s * c.seat_x, c.floor + 0.007, (a + b) / 2.0);
                 g.add(boxed(at, [0.40, 0.012, a - b], 0.0055, FLAT, SAME, Mat::Leather));
-                g.add(boxed(at + v(0.0, 0.0014, 0.0), [0.380, 0.012, a - b - 0.020], 0.0055, FLAT, SAME, Mat::Carpet));
+                g.add(boxed(
+                    at + v(0.0, 0.0014, 0.0),
+                    [0.380, 0.012, a - b - 0.020],
+                    0.0055,
+                    FLAT,
+                    SAME,
+                    Mat::Carpet,
+                ));
             }
         }
     }
@@ -180,12 +246,20 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
         let w = half - if shelf { 0.020 } else { 0.060 };
         let sheet = grid(12, 6, if shelf { Mat::Trim } else { Mat::Carpet }, |i, j| {
             let (x, t) = (f64::from(i as u32) / 6.0 - 1.0, j as f64 / 6.0);
-            v(x * w, y - if shelf { 0.03 * (1.0 - t).powi(6) } else { 0.0 }, mix(back + 0.02, z1 + 0.012, t))
+            v(
+                x * w,
+                y - if shelf { 0.03 * (1.0 - t).powi(6) } else { 0.0 },
+                mix(back + 0.02, z1 + 0.012, t),
+            )
         });
         g.add(sheet.facing(Y).shaded(50.0));
         if shelf {
             for s in [-1.0, 1.0] {
-                let f = Face { at: v(s * w * 0.58, y + 0.001, mix(back, z1, 0.52)), right: v(-1.0, 0.0, 0.0), up: Z };
+                let f = Face {
+                    at: v(s * w * 0.58, y + 0.001, mix(back, z1, 0.52)),
+                    right: v(-1.0, 0.0, 0.0),
+                    up: Z,
+                };
                 g.add(speaker(&f, 0.066));
             }
         }
@@ -199,17 +273,60 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
             let lean = if driver > 0.0 { -9.0 } else { 9.0 };
             let f = Face::new(at, -6.0, -lean);
             g.add(f.on(rbox([0.232, 0.062, 0.018], 0.0085, Mat::Gloss)).shaded(50.0));
-            g.add(f.on(rbox([0.226, 0.056, 0.003], 0.0014, Mat::Mirror).at(v(0.0, 0.0, 0.0092))).shaded(50.0));
-            g.add(tube(&[at + v(0.0, 0.0, 0.010), at + v(0.0, 0.034, 0.024), v(0.0, y - 0.012, a + 0.050)], 0.0075, 10, Mat::Trim).shaded(60.0));
+            g.add(
+                f.on(rbox([0.226, 0.056, 0.003], 0.0014, Mat::Mirror).at(v(0.0, 0.0, 0.0092)))
+                    .shaded(50.0),
+            );
+            g.add(
+                tube(
+                    &[
+                        at + v(0.0, 0.0, 0.010),
+                        at + v(0.0, 0.034, 0.024),
+                        v(0.0, y - 0.012, a + 0.050),
+                    ],
+                    0.0075,
+                    10,
+                    Mat::Trim,
+                )
+                .shaded(60.0),
+            );
             // Lamps and switches over it.
             let z = a - 0.105;
             let y = over(0.0, z);
-            g.add(boxed(v(0.0, y - 0.010, z), [0.150, 0.026, 0.190], 0.010, [-3.0, 0.0, 0.0], SAME, if work { Mat::Trim } else { Mat::Gloss }));
+            g.add(boxed(
+                v(0.0, y - 0.010, z),
+                [0.150, 0.026, 0.190],
+                0.010,
+                [-3.0, 0.0, 0.0],
+                SAME,
+                if work { Mat::Trim } else { Mat::Gloss },
+            ));
             for s in [-1.0, 1.0] {
-                g.add(boxed(v(s * 0.042, y - 0.0225, z - 0.040), [0.046, 0.004, 0.052], 0.0018, [-3.0, 0.0, 0.0], SAME, Mat::Lens));
-                g.add(boxed(v(s * 0.042, y - 0.0205, z - 0.040), [0.034, 0.003, 0.040], 0.0014, [-3.0, 0.0, 0.0], SAME, Mat::Reflector));
+                g.add(boxed(
+                    v(s * 0.042, y - 0.0225, z - 0.040),
+                    [0.046, 0.004, 0.052],
+                    0.0018,
+                    [-3.0, 0.0, 0.0],
+                    SAME,
+                    Mat::Lens,
+                ));
+                g.add(boxed(
+                    v(s * 0.042, y - 0.0205, z - 0.040),
+                    [0.034, 0.003, 0.040],
+                    0.0014,
+                    [-3.0, 0.0, 0.0],
+                    SAME,
+                    Mat::Reflector,
+                ));
                 for i in 0..2 {
-                    g.add(boxed(v(s * (0.018 + 0.030 * f64::from(i)), y - 0.0228, z + 0.030), [0.022, 0.005, 0.018], 0.0022, [-3.0, 0.0, 0.0], SAME, Mat::Plastic));
+                    g.add(boxed(
+                        v(s * (0.018 + 0.030 * f64::from(i)), y - 0.0228, z + 0.030),
+                        [0.022, 0.005, 0.018],
+                        0.0022,
+                        [-3.0, 0.0, 0.0],
+                        SAME,
+                        Mat::Plastic,
+                    ));
                 }
             }
             // Visors against the sun; they lean with the roof to its side too.
@@ -220,8 +337,26 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
                 let lean = ((q[0] + q[1] - p[0] - p[1]) / 0.270).atan().to_degrees();
                 let side = ((p[1] + q[1] - p[0] - q[0]) / 0.68).atan().to_degrees();
                 let y = (p[0] + p[1] + q[0] + q[1]) / 4.0 - 0.013;
-                g.add(boxed(v(x, y, a - 0.085), [0.360, 0.013, 0.150], 0.006, [-lean, 0.0, side], SAME, Mat::Lining));
-                g.add(tube(&[v(x - 0.17, p[0] - 0.010, a - 0.018), v(x + 0.17, p[1] - 0.010, a - 0.018)], 0.0042, 8, Mat::Trim).shaded(60.0));
+                g.add(boxed(
+                    v(x, y, a - 0.085),
+                    [0.360, 0.013, 0.150],
+                    0.006,
+                    [-lean, 0.0, side],
+                    SAME,
+                    Mat::Lining,
+                ));
+                g.add(
+                    tube(
+                        &[
+                            v(x - 0.17, p[0] - 0.010, a - 0.018),
+                            v(x + 0.17, p[1] - 0.010, a - 0.018),
+                        ],
+                        0.0042,
+                        8,
+                        Mat::Trim,
+                    )
+                    .shaded(60.0),
+                );
             }
             // Handles over the doors.
             for (k, r) in c.rows.iter().enumerate().take(2) {
@@ -244,7 +379,10 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
                     ];
                     let line = spline(&p, &[], false, 5);
                     let ups = vec![v(-s, -0.8, 0.0).unit(); line.len()];
-                    g.add(sweep(&line, Some(&ups), &bar_section(0.021, 0.011, 0.005), Mat::Lining).shaded(55.0));
+                    g.add(
+                        sweep(&line, Some(&ups), &bar_section(0.021, 0.011, 0.005), Mat::Lining)
+                            .shaded(55.0),
+                    );
                 }
             }
         } else {
@@ -252,7 +390,10 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
             let y = over(0.0, a);
             let f = Face::new(v(0.0, y - 0.075, a + 0.03), -6.0, 0.0);
             g.add(f.on(rbox([0.30, 0.055, 0.014], 0.006, Mat::Carbon)).shaded(50.0));
-            g.add(f.on(rbox([0.292, 0.047, 0.003], 0.0014, Mat::Mirror).at(v(0.0, 0.0, 0.0068))).shaded(50.0));
+            g.add(
+                f.on(rbox([0.292, 0.047, 0.003], 0.0014, Mat::Mirror).at(v(0.0, 0.0, 0.0068)))
+                    .shaded(50.0),
+            );
         }
     }
     if c.cage {

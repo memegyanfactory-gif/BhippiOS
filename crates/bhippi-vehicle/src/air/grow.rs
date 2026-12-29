@@ -1,0 +1,831 @@
+//! Turns the pieces of an aircraft into curves, panels, parts and nodes.
+
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::parts::air::foil;
+
+/// A place in a piece's settings that a longer or wider body moves along.
+pub(crate) enum Way<'a> {
+    At(&'a mut P3),
+    Z(&'a mut f64),
+    /// z, y.
+    Side(&'a mut P2),
+    /// x, z.
+    Top(&'a mut P2),
+}
+
+/// Every place in a piece.
+pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
+    match a {
+        Air::Hull(h) => h.rings.iter_mut().for_each(|z| f(Way::Z(z))),
+        Air::Row(r) => f(Way::Side(&mut r.at)),
+        Air::Lid(l) => {
+            let side = l.v == "s";
+            if side { f(Way::Side(&mut l.at)) } else { f(Way::Top(&mut l.at)) }
+            for p in &mut l.p {
+                if let [a, b, ..] = p.as_mut_slice() {
+                    let mut q = [*a, *b];
+                    if side { f(Way::Side(&mut q)) } else { f(Way::Top(&mut q)) }
+                    [*a, *b] = q;
+                }
+            }
+        }
+        Air::Canopy(c) => {
+            c.sill.iter_mut().for_each(|p| f(Way::Top(p)));
+            c.top.iter_mut().for_each(|p| f(Way::Side(p)));
+            c.frames.iter_mut().for_each(|z| f(Way::Z(z)));
+            let mut h = [c.hinge[1], c.hinge[0]];
+            f(Way::Side(&mut h));
+            c.hinge = [h[1], h[0]];
+        }
+        Air::Foil(w) | Air::Flap(Flap { of: w, .. }) => {
+            for s in &mut w.s {
+                if let [x, y, z, ..] = s.as_mut_slice() {
+                    let mut q = [*x, *y, *z];
+                    f(Way::At(&mut q));
+                    [*x, *y, *z] = q;
+                }
+            }
+        }
+        Air::Prop(p) | Air::Turning(p) => f(Way::At(&mut p.at)),
+        Air::Rotor(r) | Air::Blades(r) => f(Way::At(&mut r.at)),
+        Air::Nacelle(n) => {
+            f(Way::At(&mut n.at));
+            n.pylon.iter_mut().for_each(|p| f(Way::At(p)));
+        }
+        Air::Nozzle(n) => f(Way::At(&mut n.at)),
+        Air::Fan(n) => f(Way::At(&mut n.at)),
+        Air::Gear(g) | Air::Leg(Leg { of: g }) => {
+            f(Way::At(&mut g.at));
+            f(Way::At(&mut g.to));
+            for b in &mut g.braces {
+                let mut q = [b[1], b[2], b[3]];
+                f(Way::At(&mut q));
+                [b[1], b[2], b[3]] = q;
+            }
+        }
+        Air::Pit(p) => {
+            p.seats.iter_mut().for_each(|p| f(Way::At(p)));
+            p.ends.iter_mut().for_each(|z| f(Way::Z(z)));
+        }
+        Air::Seat(s) => f(Way::At(&mut s.at)),
+        Air::Cabin(c) => {
+            c.ends.iter_mut().for_each(|z| f(Way::Z(z)));
+            c.blocks.iter_mut().for_each(|b| f(Way::Z(&mut b[0])));
+            c.blocks_wc.iter_mut().for_each(|b| f(Way::Z(&mut b[0])));
+            c.walls.iter_mut().for_each(|z| f(Way::Z(z)));
+        }
+        Air::Store(s) => f(Way::At(&mut s.at)),
+        Air::Light(l) => f(Way::At(&mut l.at)),
+        Air::Duct(d) => f(Way::At(&mut d.to)),
+        Air::Aerial(a) => {
+            f(Way::At(&mut a.at));
+            a.to.iter_mut().for_each(|p| f(Way::At(p)));
+        }
+        Air::Wheel(w) => f(Way::At(&mut w.at)),
+        Air::End(e) => f(Way::Z(&mut e.z)),
+        Air::Pane(_) | Air::Door(_) | Air::Bay(_) => {}
+    }
+}
+
+/// A loft's surface by its own lines: rings across, lines along.
+pub(crate) struct Tube {
+    /// Close points along each line, from front to rear.
+    lines: Vec<Vec<V>>,
+    /// Whether its lowest and its highest line lie in the middle.
+    pub closed: [bool; 2],
+    /// Ends of the loft: front, rear.
+    pub ends: P2,
+    sections: Vec<Vec<V>>,
+}
+
+impl Tube {
+    pub fn of(spec: &Spec, name: &str) -> Result<Tube, String> {
+        let Some(MasterSpec::Loft(l)) = spec.masters.get(name) else {
+            return Err(format!("{name} is no loft"));
+        };
+        let l = l.drawn();
+        let sections: Vec<Vec<V>> = l
+            .sections
+            .iter()
+            .map(|s| {
+                (s.p.iter())
+                    .map(|p| v(p[0], p[1], s.z + p.get(2).copied().unwrap_or(0.0)))
+                    .collect()
+            })
+            .collect();
+        let n = sections.first().map_or(0, Vec::len);
+        if sections.len() < 2 || n < 2 {
+            return Err(format!("{name} has too few sections"));
+        }
+        let lines: Vec<Vec<V>> = (0..n)
+            .map(|j| {
+                let p: Vec<V> = sections.iter().map(|s| s[j]).collect();
+                spline(&p, &[], false, 14)
+            })
+            .collect();
+        let closed = [0, n - 1].map(|j| sections.iter().all(|s| s[j].x.abs() < 1e-6));
+        let ends = [sections[0][n / 2].z, sections[sections.len() - 1][n / 2].z];
+        Ok(Tube { lines, closed, ends, sections })
+    }
+    pub fn count(&self) -> usize {
+        self.lines.len()
+    }
+    /// A point on each line, at z.
+    pub fn ring(&self, z: f64) -> Vec<V> {
+        self.lines
+            .iter()
+            .map(|l| {
+                for w in l.windows(2) {
+                    if (w[0].z - z) * (w[1].z - z) <= 0.0 && (w[0].z - w[1].z).abs() > 1e-12 {
+                        return w[0].lerp(w[1], (w[0].z - z) / (w[0].z - w[1].z));
+                    }
+                }
+                let (a, b) = (l[0], l[l.len() - 1]);
+                if (a.z - z).abs() < (b.z - z).abs() { a } else { b }
+            })
+            .collect()
+    }
+    /// The same, `per` points to each stretch.
+    pub fn round(&self, z: f64, per: usize) -> Vec<V> {
+        spline_from(&self.ring(z), &[], false, per, self.closed)
+    }
+    /// The line `at`, from front to rear; between two when it is no whole
+    /// number.
+    pub fn line(&self, at: f64) -> Vec<V> {
+        let at = at.clamp(0.0, self.count() as f64 - 1.0);
+        self.sections
+            .iter()
+            .map(|s| {
+                if at.fract() < 1e-9 {
+                    return s[at as usize];
+                }
+                let p = spline_from(s, &[], false, 40, self.closed);
+                p[((at * 40.0).round() as usize).min(p.len() - 1)]
+            })
+            .collect()
+    }
+    /// Height of the lower or the upper side at x and z.
+    pub fn high(&self, x: f64, z: f64, top: bool) -> f64 {
+        let r = self.round(z, 16);
+        let mut best = None;
+        for w in r.windows(2) {
+            if (w[0].x - x) * (w[1].x - x) <= 0.0 && (w[0].x - w[1].x).abs() > 1e-12 {
+                let y = mix(w[0].y, w[1].y, (w[0].x - x) / (w[0].x - w[1].x));
+                best = Some(best.map_or(y, |b: f64| if top { b.max(y) } else { b.min(y) }));
+            }
+        }
+        best.unwrap_or_else(|| {
+            let widest = r.iter().max_by(|a, b| a.x.total_cmp(&b.x));
+            if x.abs() < 0.05 {
+                if top { r[r.len() - 1].y } else { r[0].y }
+            } else {
+                widest.map_or(0.0, |w| w.y)
+            }
+        })
+    }
+    /// How far out the side is at z and y.
+    pub fn wide(&self, z: f64, y: f64) -> f64 {
+        let r = self.round(z, 16);
+        let mut best: Option<f64> = None;
+        for w in r.windows(2) {
+            if (w[0].y - y) * (w[1].y - y) <= 0.0 && (w[0].y - w[1].y).abs() > 1e-12 {
+                let x = mix(w[0].x, w[1].x, (w[0].y - y) / (w[0].y - w[1].y));
+                best = Some(best.map_or(x, |b| b.max(x)));
+            }
+        }
+        best.unwrap_or(0.0)
+    }
+}
+
+fn numbers(p: V) -> Vec<f64> {
+    vec![p.x, p.y, p.z]
+}
+
+fn curve(on: &str, p: Vec<Vec<f64>>) -> Curve {
+    Curve { p, on: Some(on.into()), ..Curve::default() }
+}
+
+struct Grow {
+    s: Spec,
+    hulls: BTreeMap<String, Hull>,
+    windows: BTreeMap<String, Vec<(P2, P2, f64)>>,
+}
+
+/// The settings with their aircraft pieces worked out.
+pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
+    let mut s = spec.clone();
+    let list = std::mem::take(&mut s.air);
+    if list.is_empty() {
+        return Ok(s);
+    }
+    let mut g = Grow { s, hulls: BTreeMap::new(), windows: BTreeMap::new() };
+    for (step, a) in (0..4).flat_map(|k| list.iter().map(move |a| (k, a))) {
+        let when = match a {
+            Air::Hull(_) => 0,
+            Air::Canopy(_) => 1,
+            Air::Lid(_) | Air::Row(_) => 2,
+            _ => 3,
+        };
+        if when == step {
+            g.piece(a).map_err(|e| format!("{}: {e}", named(a)))?;
+        }
+    }
+    Ok(g.s)
+}
+
+fn named(a: &Air) -> String {
+    match a {
+        Air::Hull(h) => format!("hull {}", h.n),
+        Air::Row(r) => format!("row {}", r.n),
+        Air::Lid(l) => format!("lid {}", l.n),
+        Air::Canopy(c) => format!("canopy {}", c.n),
+        Air::Foil(w) => format!("foil {}", w.n),
+        Air::Gear(g) => format!("gear {}", g.n),
+        Air::Prop(p) => format!("prop {}", p.n),
+        Air::Rotor(r) => format!("rotor {}", r.n),
+        Air::Nacelle(n) => format!("nacelle {}", n.n),
+        Air::Nozzle(n) => format!("nozzle {}", n.n),
+        Air::Fan(n) => format!("fan {}", n.n),
+        Air::Pit(p) => format!("pit {}", p.n),
+        other => format!("{other:?}").chars().take(40).collect(),
+    }
+}
+
+fn motion(kind: &str, axis: V, range: P2, name: &str) -> Motion {
+    Motion { kind: kind.into(), axis: [axis.x, axis.y, axis.z], range, name: name.into() }
+}
+
+fn p3(p: V) -> P3 {
+    [p.x, p.y, p.z]
+}
+
+impl Grow {
+    fn part(&mut self, a: Air) {
+        self.s.parts.push(Part::Air(a));
+    }
+
+    fn piece(&mut self, a: &Air) -> Result<(), String> {
+        match a {
+            Air::Hull(h) => self.hull(h)?,
+            Air::Row(r) => self.row(r)?,
+            Air::Lid(l) => self.lid(l)?,
+            Air::Canopy(c) => self.canopy(c)?,
+            Air::Foil(w) => self.foil(w)?,
+            Air::Prop(p) => {
+                let axis = turned(Z, p.rot) * p.way;
+                self.s.nodes.push(Node {
+                    n: p.n.clone(),
+                    at: p.at,
+                    both: p.both,
+                    motion: Some(motion("spin", axis, [0.0, 8.0], &p.name)),
+                    parts: vec![Part::Air(Air::Turning(p.clone()))],
+                    ..Node::default()
+                });
+            }
+            Air::Rotor(r) => {
+                let axis = turned(Y, r.rot) * r.way;
+                self.part(Air::Rotor(r.clone()));
+                self.s.nodes.push(Node {
+                    n: r.n.clone(),
+                    at: r.at,
+                    both: r.both,
+                    motion: Some(motion("spin", axis, [0.0, r.speed], &r.name)),
+                    parts: vec![Part::Air(Air::Blades(r.clone()))],
+                    ..Node::default()
+                });
+            }
+            Air::Nacelle(n) => {
+                self.part(a.clone());
+                let f = crate::parts::air::jet::fan_of(n);
+                self.fan(&f);
+            }
+            Air::Fan(f) => {
+                self.part(a.clone());
+                self.fan(f);
+            }
+            Air::Gear(g) => self.gear(g),
+            Air::Pit(p) => {
+                self.s.inside.push(Part::Air(a.clone()));
+                for (k, s) in p.seats.iter().enumerate() {
+                    let n = match (p.seats.len(), k) {
+                        (1, _) | (2, 0) => "Cockpit".to_string(),
+                        (2, _) => "Second seat".into(),
+                        (_, k) => format!("Cockpit {}", k + 1),
+                    };
+                    let eye = [s[0], s[1] + 0.78, s[2] + 0.06];
+                    let to = [s[0], s[1] + 0.36, s[2] + 1.1];
+                    self.s.views.push(Look { n, at: eye, to });
+                }
+            }
+            Air::Cabin(c) => {
+                let mut open = Vec::new();
+                for w in &c.windows {
+                    let row = self.windows.get(w).ok_or_else(|| format!("there is no row {w}"))?;
+                    open.extend(row.iter().copied());
+                }
+                self.s.inside.push(Part::Air(a.clone()));
+                self.s.inside.push(Part::Air(Air::Walls(Walls { of: c.clone(), open })));
+                let mid = (c.ends[0] + c.ends[1]) / 2.0;
+                self.s.views.push(Look {
+                    n: "Cabin".into(),
+                    at: [0.0, c.floor + 1.55, c.ends[1] + 0.8],
+                    to: [0.0, c.floor + 1.25, mid],
+                });
+            }
+            other => self.part(other.clone()),
+        }
+        Ok(())
+    }
+
+    fn fan(&mut self, f: &Fan) {
+        if !f.spins {
+            return;
+        }
+        self.s.nodes.push(Node {
+            n: format!("{}_fan", f.n),
+            at: f.at,
+            both: f.both,
+            motion: Some(motion("spin", turned(Z, f.rot), [0.05, 6.0], &f.name)),
+            parts: vec![Part::Air(Air::Whirl(f.clone()))],
+            ..Node::default()
+        });
+    }
+
+    fn hull(&mut self, h: &Hull) -> Result<(), String> {
+        let t = Tube::of(&self.s, &h.on)?;
+        if h.rings.len() < 2 {
+            return Err("it needs two rings or more".into());
+        }
+        let name = |s: String| format!("{}_{s}", h.n);
+        for (i, z) in h.rings.iter().enumerate() {
+            let p = t.ring(*z).into_iter().map(numbers).collect();
+            self.s.curves.insert(name(format!("r{i}")), curve(&h.on, p));
+        }
+        let last = t.count() as f64 - 1.0;
+        let lines = h.lines.clone().unwrap_or_else(|| vec![(last / 2.0).round()]);
+        let mut across: Vec<String> = Vec::new();
+        for (k, at) in std::iter::once(0.0).chain(lines.iter().copied()).chain([last]).enumerate() {
+            let end = [k == 0, k == lines.len() + 1];
+            if (end[0] && t.closed[0]) || (end[1] && t.closed[1]) {
+                across.push("@c".into());
+                continue;
+            }
+            let n = name(format!("l{k}"));
+            let p = t.line(at).into_iter().map(numbers).collect();
+            self.s.curves.insert(n.clone(), curve(&h.on, p));
+            across.push(n);
+        }
+        let ways: Vec<char> = h.e.chars().collect();
+        let (r, l) = (ways.first().copied().unwrap_or('g'), ways.get(1).copied().unwrap_or('j'));
+        for i in 0..h.rings.len() - 1 {
+            for j in 0..across.len() - 1 {
+                let id = format!("{i}{}", (b'a' + j as u8) as char);
+                let own = h.set.get(&id).cloned().unwrap_or_default();
+                if own.skip {
+                    continue;
+                }
+                self.s.panels.push(Panel {
+                    n: format!("{}{id}", h.n),
+                    m: own.m.clone().unwrap_or_else(|| h.m.clone()),
+                    s: vec![
+                        across[j].clone(),
+                        name(format!("r{}", i + 1)),
+                        across[j + 1].clone(),
+                        name(format!("r{i}")),
+                    ],
+                    e: own.e.clone().unwrap_or_else(|| [l, r, l, r].iter().collect()),
+                    holes: own.holes.clone(),
+                    guides: own.guides.clone(),
+                    q: Some(own.q.unwrap_or(h.q)),
+                    rim: own.rim.clone(),
+                    lift: own.lift,
+                    back: h.back.clone(),
+                    on: Some(h.on.clone()),
+                    gap: Some(h.gap),
+                    roll: Some(h.roll),
+                });
+            }
+        }
+        for (k, z) in [(0, h.rings[0]), (1, h.rings[h.rings.len() - 1])] {
+            if h.cap[k] {
+                let front = k == 0;
+                self.part(Air::End(End { on: h.on.clone(), z, m: h.m.clone(), front, gap: h.gap }));
+            }
+        }
+        self.hulls.insert(h.n.clone(), h.clone());
+        Ok(())
+    }
+
+    /// Cuts an opening into a panel of a hull.
+    fn cut(&mut self, hull: &str, panel: &str, hole: HoleSpec) -> Result<String, String> {
+        let on = self.hulls.get(hull).map(|h| h.on.clone());
+        let on = on.ok_or_else(|| format!("there is no hull {hull}"))?;
+        let name = format!("{hull}{panel}");
+        let p = (self.s.panels.iter_mut().find(|p| p.n == name))
+            .ok_or_else(|| format!("there is no panel {name}"))?;
+        p.holes.push(hole);
+        Ok(on)
+    }
+
+    fn row(&mut self, r: &Row) -> Result<(), String> {
+        let h = self.hulls.get(&r.hull).ok_or_else(|| format!("there is no hull {}", r.hull))?;
+        let rings = h.rings.clone();
+        let mut open = Vec::new();
+        for k in (0..r.count).filter(|k| !r.skip.contains(k)) {
+            let at = [r.at[0] + r.step[0] * k as f64, r.at[1] + r.step[1] * k as f64];
+            let i = rings.windows(2).position(|w| w[0] > at[0] && at[0] > w[1]);
+            let i = i.ok_or_else(|| format!("window {k} lies outside of the hull"))?;
+            let room = (rings[i] - at[0]).min(at[0] - rings[i + 1]) - r.size[0] / 2.0;
+            if room < 0.015 {
+                return Err(format!("window {k} at {:.2} lies on a ring", at[0]));
+            }
+            let (s, c) = r.lean.to_radians().sin_cos();
+            let p = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| {
+                let (x, y) = (a * r.size[0] / 2.0, b * r.size[1] / 2.0);
+                vec![at[0] + x * c - y * s, at[1] + x * s + y * c, r.r]
+            });
+            let n = format!("{}{k}", r.n);
+            let panel = format!("{i}{}", r.row);
+            let hole = HoleSpec {
+                c: n.clone(),
+                roll: [0.004, 0.012],
+                deep: r.back + 0.02,
+                dir: None,
+                m: "tone1".into(),
+            };
+            let on = self.cut(&r.hull, &panel, hole)?;
+            let c = Curve { v: Some(Side::S), closed: true, ..curve(&on, p.to_vec()) };
+            self.s.curves.insert(n.clone(), c);
+            self.part(Air::Pane(Pane { c: n, on, back: r.back, m: r.m.clone(), both: true }));
+            open.push((at, r.size, r.r));
+        }
+        self.windows.insert(r.n.clone(), open);
+        Ok(())
+    }
+
+    fn lid(&mut self, l: &Lid) -> Result<(), String> {
+        let hull = self.hulls.get(&l.hull).ok_or_else(|| format!("there is no hull {}", l.hull))?;
+        let on = hull.on.clone();
+        let t = Tube::of(&self.s, &on)?;
+        // Its outline as it is seen; half of one that lies in the middle.
+        let half = l.v != "s" && l.p.is_empty() && l.at[0].abs() < 1e-9;
+        let (w, h) = (l.size[0] / 2.0, l.size[1] / 2.0);
+        let flat: Vec<Vec<f64>> = if !l.p.is_empty() {
+            l.p.clone()
+        } else if half {
+            let (a, b) = (l.at[1] + h, l.at[1] - h);
+            vec![vec![0.0, a], vec![w, a, l.r], vec![w, b, l.r], vec![0.0, b]]
+        } else {
+            [(-w, -h), (w, -h), (w, h), (-w, h)]
+                .map(|(a, b)| vec![l.at[0] + a, l.at[1] + b, l.r])
+                .to_vec()
+        };
+        let half = half || (l.v != "s" && l.p.first().is_some_and(|p| p[0].abs() < 1e-9));
+        let place = |p: &[f64]| match l.v.as_str() {
+            "s" => v(t.wide(p[0], p[1]), p[1], p[0]),
+            "t" => v(p[0], t.high(p[0], p[1], true), p[1]),
+            _ => v(p[0], t.high(p[0], p[1], false), p[1]),
+        };
+        let c = Curve {
+            v: match l.v.as_str() {
+                "s" => Some(Side::S),
+                "t" => Some(Side::T),
+                _ => None,
+            },
+            closed: !half,
+            p: if l.v == "b" {
+                // From below: every point on the skin, corners kept.
+                flat.iter()
+                    .map(|p| {
+                        let mut q = numbers(place(p));
+                        q.extend(p.get(2));
+                        q
+                    })
+                    .collect()
+            } else {
+                flat.clone()
+            },
+            ..curve(&on, Vec::new())
+        };
+        self.s.curves.insert(l.n.clone(), c);
+        let dir = l.dir.unwrap_or(match l.v.as_str() {
+            "s" => [-1.0, 0.0, 0.0],
+            "t" => [0.0, -1.0, 0.0],
+            _ => [0.0, 1.0, 0.0],
+        });
+        let hole = HoleSpec {
+            c: l.n.clone(),
+            roll: [0.0016, 0.006],
+            deep: l.thick.max(0.03),
+            dir: Some(dir),
+            m: l.back.clone(),
+        };
+        self.cut(&l.hull, &l.panel, hole)?;
+        if let Some((deep, m)) = &l.bay {
+            let both = l.both || half;
+            let bay = Bay { c: l.n.clone(), on: on.clone(), deep: *deep, dir, m: m.clone(), both };
+            self.part(Air::Bay(bay));
+        }
+        if l.bare {
+            return Ok(());
+        }
+        // Where it hangs.
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in &flat {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let side = l.v == "s";
+        let left = l.at[0] >= 0.0;
+        let halves = l.hinge == "x";
+        let edge = match (l.hinge.as_str(), side) {
+            ("f", true) => [[hi[0], lo[1]], [hi[0], hi[1]]],
+            ("r", true) => [[lo[0], lo[1]], [lo[0], hi[1]]],
+            ("u", true) => [[lo[0], hi[1]], [hi[0], hi[1]]],
+            ("d", true) => [[lo[0], lo[1]], [hi[0], lo[1]]],
+            ("f", false) => [[lo[0], hi[1]], [hi[0], hi[1]]],
+            ("r", false) => [[lo[0], lo[1]], [hi[0], lo[1]]],
+            ("i", false) if left && !half => [[lo[0], lo[1]], [lo[0], hi[1]]],
+            ("i", false) => [[hi[0], lo[1]], [hi[0], hi[1]]],
+            ("o" | "x", false) if left => [[hi[0], lo[1]], [hi[0], hi[1]]],
+            ("o" | "x", false) => [[lo[0], lo[1]], [lo[0], hi[1]]],
+            (other, _) => return Err(format!("it cannot hang on {other}")),
+        };
+        let mut edge = edge.map(|p| place(&p));
+        if half && !halves {
+            // Its hinge runs across the middle.
+            edge = [v(0.0, edge[0].y, edge[0].z), v(0.3, edge[0].y, edge[0].z)];
+        }
+        let at = if half && !halves { edge[0] } else { edge[0].lerp(edge[1], 0.5) };
+        let mut axis = (edge[1] - edge[0]).unit();
+        let middle = place(&mid);
+        // Out of the skin when the angle grows.
+        let out = -V::of(dir);
+        if axis.cross(middle - at).dot(out) < 0.0 {
+            axis = -axis;
+        }
+        let both = if half { halves } else { l.both };
+        let door = Door { of: l.clone(), on, half: 0.0, at: p3(at), axis: p3(axis) };
+        let part = Part::Air(Air::Door(door));
+        if l.name.is_empty() {
+            self.s.parts.push(if both { doubled(part) } else { part });
+            return Ok(());
+        }
+        let m = match l.slide {
+            Some(s) => motion("slide", V::of(s).unit(), l.range, &l.name),
+            None => motion("turn", axis, [l.range[0] - l.open, l.range[1] - l.open], &l.name),
+        };
+        self.s.nodes.push(Node {
+            n: l.n.clone(),
+            at: p3(at),
+            both,
+            motion: Some(m),
+            parts: vec![part],
+            ..Node::default()
+        });
+        Ok(())
+    }
+
+    fn canopy(&mut self, c: &Canopy) -> Result<(), String> {
+        let t = Tube::of(&self.s, &c.on)?;
+        if c.sill.len() < 3 || c.top.len() < 2 {
+            return Err("it needs a sill of three points or more, and its middle line".into());
+        }
+        // Half its width at z; the ends of the sill lie in the middle.
+        let flat: Vec<V> = c.sill.iter().map(|p| v(p[0], 0.0, p[1])).collect();
+        let outline = Line::new(spline_from(&flat, &[], false, 24, [true; 2]));
+        let wide = |z: f64| -> f64 {
+            for w in outline.p.windows(2) {
+                if (w[0].z - z) * (w[1].z - z) <= 0.0 && (w[0].z - w[1].z).abs() > 1e-12 {
+                    return mix(w[0].x, w[1].x, (w[0].z - z) / (w[0].z - w[1].z));
+                }
+            }
+            0.0
+        };
+        let mut top: Vec<(f64, f64)> = c.top.iter().map(|p| (p[0], p[1])).collect();
+        top.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (z0, z1) = (outline.p[0].z, outline.p[outline.p.len() - 1].z);
+        // More sections where it rises at the ends.
+        let n = 18;
+        let sections: Vec<LoftSection> = (0..=n)
+            .map(|i| {
+                let s = f64::from(i) / f64::from(n);
+                let k = mix(0.004, 0.996, mix(s, (1.0 - (s * std::f64::consts::PI).cos()) / 2.0, 0.75));
+                let z = mix(z0, z1, k);
+                let x = wide(z).max(0.012);
+                let foot = t.high(x, z, true);
+                let head = through(&top, z).max(foot + 0.003);
+                let m = 7;
+                let p = (0..m)
+                    .map(|j| {
+                        let a = f64::from(j) / f64::from(m - 1) * std::f64::consts::FRAC_PI_2;
+                        let e = 2.0 / c.full.max(0.6);
+                        let out = c.swell * (2.0 * a).sin().max(0.0) * smooth(0.0, 0.25, x);
+                        let (q, h) = (a.cos().max(0.0).powf(e), a.sin().max(0.0).powf(e));
+                        let x = if j == m - 1 { 0.0 } else { x * q + out };
+                        vec![x, foot + (head - foot) * h]
+                    })
+                    .collect();
+                LoftSection { z, p, ..LoftSection::default() }
+            })
+            .collect();
+        let loft = Loft { sections, fit: 1.0, ..Loft::default() };
+        self.s.masters.insert(c.n.clone(), MasterSpec::Loft(loft));
+        // The opening in the fuselage, a little inside of the sill.
+        let inset = c.wide * 0.42;
+        let ring: Vec<Vec<f64>> = c
+            .sill
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let s = outline.nearest(v(p[0], 0.0, p[1])).0;
+                let way = outline.tangent(s);
+                // Towards the middle of the cockpit.
+                let into = v(way.z, 0.0, -way.x) * inset;
+                let q = v(p[0], 0.0, p[1]) + into;
+                let end = i == 0 || i + 1 == c.sill.len();
+                vec![if end { 0.0 } else { q.x.max(0.0) }, q.z]
+            })
+            .collect();
+        let hole = format!("{}_open", c.n);
+        self.s.curves.insert(hole.clone(), Curve { v: Some(Side::T), ..curve(&c.on, ring) });
+        self.cut(
+            &c.hull,
+            &c.panel,
+            HoleSpec {
+                c: hole,
+                roll: [0.002, 0.008],
+                deep: c.deep,
+                dir: Some([0.0, -1.0, 0.0]),
+                m: "tone2".into(),
+            },
+        )?;
+        let mut rings = vec![z0 - (z0 - z1) * 0.006];
+        rings.extend(&c.frames);
+        rings.push(z1 + (z0 - z1) * 0.006);
+        let mut set = BTreeMap::new();
+        for k in &c.solid {
+            set.insert(format!("{k}a"), Patch { m: Some(c.frame_m.clone()), ..Patch::default() });
+        }
+        self.hull(&Hull {
+            n: c.n.clone(),
+            on: c.n.clone(),
+            rings: rings.clone(),
+            lines: Some(Vec::new()),
+            m: c.m.clone(),
+            q: c.q,
+            gap: 0.004,
+            roll: [0.0012, 0.003],
+            e: "gg".into(),
+            set,
+            ..Hull::default()
+        })?;
+        // Frames: along the sill of each part, and at both sides of a joint.
+        let strip = |c_: String, span: P2, w: f64, off: f64, lift: f64| Part::Strip {
+            c: c_,
+            from: span[0],
+            to: span[1],
+            w,
+            h: 0.012,
+            off,
+            lift,
+            m: c.frame_m.clone(),
+            both: true,
+            on: Some(c.n.clone()),
+        };
+        let sill = format!("{}_l0", c.n);
+        let line = Line::new(Tube::of(&self.s, &c.n)?.line(0.0));
+        let share = |z: f64| -> f64 {
+            let mut best = (0.0, f64::MAX);
+            for (p, s) in line.p.iter().zip(&line.at) {
+                if (p.z - z).abs() < best.1 {
+                    best = (*s, (p.z - z).abs());
+                }
+            }
+            // Between two sections.
+            let i = line.p.iter().position(|p| p.z <= z).unwrap_or(line.p.len() - 1).max(1);
+            let (a, b) = (line.p[i - 1], line.p[i]);
+            let u = ((a.z - z) / (a.z - b.z).max(1e-9)).clamp(0.0, 1.0);
+            mix(line.at[i - 1], line.at[i], u).max(best.0.min(0.0)) / line.length().max(1e-9)
+        };
+        let parts = rings.len() - 1;
+        let mut opens: Vec<Part> = Vec::new();
+        let mut still: Vec<Part> = Vec::new();
+        for k in 0..parts {
+            let to = if c.opens.contains(&k) { &mut opens } else { &mut still };
+            let span = [share(rings[k]), share(rings[k + 1])];
+            to.push(strip(sill.clone(), span, c.wide, 0.0, -0.004));
+            if k > 0 {
+                to.push(strip(format!("{}_r{k}", c.n), [0.0, 1.0], c.wide * 0.8, c.wide * 0.42, -0.003));
+            }
+            if k + 1 < parts {
+                to.push(strip(format!("{}_r{}", c.n, k + 1), [0.0, 1.0], c.wide * 0.8, -c.wide * 0.42, -0.003));
+            }
+        }
+        self.s.parts.extend(still);
+        if opens.is_empty() {
+            return Ok(());
+        }
+        let (kind, axis, range) = if c.slide != 0.0 {
+            ("slide", v(0.0, 0.0, -1.0), [0.0, c.slide])
+        } else if c.side != 0.0 {
+            ("turn", v(0.0, 0.0, -c.side), c.range)
+        } else {
+            ("turn", v(-1.0, 0.0, 0.0), c.range)
+        };
+        // Hinged behind it opens upwards; in front of it as well.
+        let middle = c.opens.iter().map(|k| (rings[*k] + rings[k + 1]) / 2.0).sum::<f64>()
+            / c.opens.len() as f64;
+        let axis = if kind == "turn" && c.side == 0.0 && c.hinge[1] > middle { -axis } else { axis };
+        let x = if c.side != 0.0 { c.side * wide(middle) } else { 0.0 };
+        self.s.nodes.push(Node {
+            n: c.n.clone(),
+            at: [x, c.hinge[0], c.hinge[1]],
+            motion: Some(motion(kind, axis, range, "Canopy")),
+            take: c.opens.iter().map(|k| format!("{}{k}a", c.n)).collect(),
+            parts: opens,
+            ..Node::default()
+        });
+        Ok(())
+    }
+
+    fn foil(&mut self, w: &Foil) -> Result<(), String> {
+        let shape = foil::Shape::new(w)?;
+        self.part(Air::Foil(w.clone()));
+        for (k, s) in w.surf.iter().enumerate() {
+            let (a, b) = foil::hinge(&shape, s);
+            let mut axis = (b - a).unit();
+            // Its free edge goes down.
+            let mid = shape.at((s.a[0] + s.a[1]) / 2.0, if s.lead { 0.0 } else { 1.0 }, true, 0.0);
+            let up = shape.rib((s.a[0] + s.a[1]) / 2.0).up;
+            let down = if up.y.abs() > 0.5 { -Y } else { -X };
+            if axis.cross(mid - a.lerp(b, 0.5)).dot(down) < 0.0 {
+                axis = -axis;
+            }
+            self.s.nodes.push(Node {
+                n: s.n.clone(),
+                at: p3(a),
+                both: w.both,
+                motion: Some(motion("turn", axis, s.range, &s.name)),
+                parts: vec![Part::Air(Air::Flap(Flap { of: w.clone(), k }))],
+                ..Node::default()
+            });
+        }
+        Ok(())
+    }
+
+    fn gear(&mut self, g: &Gear) {
+        let moves = g.range[0] != g.range[1];
+        self.s.nodes.push(Node {
+            n: g.n.clone(),
+            at: g.at,
+            both: g.both,
+            motion: moves.then(|| motion("turn", V::of(g.axis).unit(), g.range, &g.name)),
+            parts: vec![Part::Air(Air::Leg(Leg { of: g.clone() }))],
+            ..Node::default()
+        });
+        for k in 0..g.axles.max(1) {
+            let back = (k as f64 - (g.axles.max(1) as f64 - 1.0) / 2.0) * -g.pace;
+            let to = v(g.to[0], g.to[1], g.to[2] + back);
+            let n = g.wheels.max(1);
+            let parts = (0..n)
+                .map(|i| {
+                    let x = (i as f64 - (n as f64 - 1.0) / 2.0) * g.apart;
+                    let side = if n == 1 { 1.0 } else { x.signum() };
+                    let at = p3(to + v(x, 0.0, 0.0));
+                    Part::Air(Air::Wheel(Tyre { at, size: g.tyre, m: g.rim.clone(), side }))
+                })
+                .collect();
+            let n = if k == 0 { format!("{}_wheel", g.n) } else { format!("{}_wheel{}", g.n, k + 1) };
+            self.s.nodes.push(Node {
+                n,
+                of: g.n.clone(),
+                at: p3(to),
+                both: g.both,
+                motion: Some(motion("spin", X, [0.0, 3.0], "Wheels")),
+                parts,
+                ..Node::default()
+            });
+        }
+    }
+}
+
+/// A part of both sides.
+fn doubled(p: Part) -> Part {
+    Part::Group {
+        parts: vec![p],
+        at: [0.0; 3],
+        rot: [0.0; 3],
+        scale: 1.0,
+        n: [1; 3],
+        step: [0.0; 3],
+        round: 0,
+        axis: [0.0, 1.0, 0.0],
+        both: true,
+    }
+}

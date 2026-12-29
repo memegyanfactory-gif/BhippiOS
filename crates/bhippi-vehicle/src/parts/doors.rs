@@ -45,7 +45,8 @@ const UP: [[f64; 4]; 26] = [
     [-0.3300, 0.088, 0.006, 0.5],
 ];
 /// Below that: share of the way to the floor, how far in.
-const DOWN: [[f64; 2]; 5] = [[0.18, 0.096], [0.40, 0.108], [0.75, 0.124], [1.0, 0.142], [1.08, 0.166]];
+const DOWN: [[f64; 2]; 5] =
+    [[0.18, 0.096], [0.40, 0.108], [0.75, 0.124], [1.0, 0.142], [1.08, 0.166]];
 
 pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat) -> Geo {
     let [half, belt] = c.belt;
@@ -84,11 +85,29 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
             if q / nu < 4 { Mat::Dark } else { Mat::Carbon }
         } else {
             match q / nu {
-                0..=4 => if plain { Mat::Trim } else { m },
+                0..=4 => {
+                    if plain {
+                        Mat::Trim
+                    } else {
+                        m
+                    }
+                }
                 5 | 8 | 12 | 13 => Mat::Dark,
-                6 | 7 => if plain { Mat::Dark } else { Mat::Satin },
+                6 | 7 => {
+                    if plain {
+                        Mat::Dark
+                    } else {
+                        Mat::Satin
+                    }
+                }
                 9..=11 => trims,
-                14 => if plain { Mat::Dark } else { Mat::Glow },
+                14 => {
+                    if plain {
+                        Mat::Dark
+                    } else {
+                        Mat::Glow
+                    }
+                }
                 15 | 16 => m2,
                 17..=23 => m,
                 _ => Mat::Trim,
@@ -103,7 +122,9 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
         let line = spline(&p, &[], false, 6);
         let ups = vec![inward; line.len()];
         g.add(sweep(&line, Some(&ups), &bar_section(0.026, 0.003, 0.001), Mat::Ruby).shaded(50.0));
-        for (t, k) in [(0.05, 6.0), (0.5, 5.0), (0.95, 6.0), (0.05, 27.0), (0.5, 28.0), (0.95, 27.0)] {
+        for (t, k) in
+            [(0.05, 6.0), (0.5, 5.0), (0.95, 6.0), (0.05, 27.0), (0.5, 28.0), (0.95, 27.0)]
+        {
             let f = Face { at: on(t, k), right: Z * s, up: Y };
             let bolt = [(0.0, 0.009), (0.0025, 0.0085), (0.0035, 0.0065), (0.0035, 0.0005)];
             g.add(lathe(&bolt, 10, Mat::Satin).moved(|p| f.lathe(V::default(), p)).shaded(40.0));
@@ -115,7 +136,8 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
         (0..=n)
             .map(|i| {
                 let t = mix(a, b, i as f64 / n as f64);
-                let (du, dw) = (on(t + 0.004, k) - on(t - 0.004, k), on(t, k + 0.12) - on(t, k - 0.12));
+                let (du, dw) =
+                    (on(t + 0.004, k) - on(t - 0.004, k), on(t, k + 0.12) - on(t, k - 0.12));
                 let up = du.cross(dw).unit();
                 (on(t, k), if up.dot(v(-s, 0.35, 0.0)) < 0.0 { up * -1.0 } else { up })
             })
@@ -130,8 +152,20 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
     // The lever that opens it, in its bowl.
     let q = on(0.155, 11.0);
     g.add(boxed(q + inward * -0.003, [0.012, 0.031, 0.118], 0.005, FLAT, SAME, Mat::Gloss));
-    let lever = [q + v(0.0, 0.001, 0.046) + inward * 0.004, q + v(0.0, 0.001, 0.010) + inward * 0.013, q + v(0.0, 0.0, -0.042) + inward * 0.018];
-    g.add(sweep(&spline(&lever, &[], false, 5), Some(&[inward; 11]), &bar_section(0.017, 0.006, 0.0025), Mat::Satin).shaded(50.0));
+    let lever = [
+        q + v(0.0, 0.001, 0.046) + inward * 0.004,
+        q + v(0.0, 0.001, 0.010) + inward * 0.013,
+        q + v(0.0, 0.0, -0.042) + inward * 0.018,
+    ];
+    g.add(
+        sweep(
+            &spline(&lever, &[], false, 5),
+            Some(&[inward; 11]),
+            &bar_section(0.017, 0.006, 0.0025),
+            Mat::Satin,
+        )
+        .shaded(50.0),
+    );
     // A grip that grows out of the armrest.
     let p = [
         on(0.150, 15.3) + inward * 0.001,
@@ -148,17 +182,44 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
         // A thin line of metal lies along it.
         let on_top: Vec<V> = line.iter().zip(&ups).map(|(p, u)| *p + *u * 0.0112).collect();
         let n = on_top.len();
-        g.add(sweep(&on_top[2..n - 2], Some(&ups[2..n - 2]), &bar_section(0.0050, 0.0012, 0.0005), Mat::Satin).shaded(50.0));
+        g.add(
+            sweep(
+                &on_top[2..n - 2],
+                Some(&ups[2..n - 2]),
+                &bar_section(0.0050, 0.0012, 0.0005),
+                Mat::Satin,
+            )
+            .shaded(50.0),
+        );
     }
     // Switches on the armrest.
     let plate = on(0.42, 19.55);
     let tabs = if first { 4 } else { 1 };
-    g.add(boxed(plate + v(0.0, 0.0012, 0.0), [0.050, 0.006, if first { 0.112 } else { 0.056 }], 0.0026, FLAT, SAME, Mat::Gloss));
+    g.add(boxed(
+        plate + v(0.0, 0.0012, 0.0),
+        [0.050, 0.006, if first { 0.112 } else { 0.056 }],
+        0.0026,
+        FLAT,
+        SAME,
+        Mat::Gloss,
+    ));
     for i in 0..tabs {
         let (a, b) = (f64::from(i % 2) - 0.5, f64::from(i / 2));
-        let at = plate + v(a * 0.023 * f64::from((tabs > 1) as u8), 0.0056, if first { 0.026 - b * 0.040 } else { 0.0 });
+        let at = plate
+            + v(
+                a * 0.023 * f64::from((tabs > 1) as u8),
+                0.0056,
+                if first { 0.026 - b * 0.040 } else { 0.0 },
+            );
         g.add(boxed(at, [0.017, 0.007, 0.029], 0.003, [-7.0, 0.0, 0.0], [0.92, 0.9], Mat::Plastic));
-        g.add(boxed(at + v(0.0, 0.0036, 0.004), [0.007, 0.0008, 0.0014], 0.0003, [-7.0, 0.0, 0.0], SAME, Mat::Letter));
+        g.add(boxed(
+            at + v(0.0, 0.0036, 0.004),
+            [0.007, 0.0008, 0.0014],
+            0.0003,
+            [-7.0, 0.0, 0.0],
+            SAME,
+            Mat::Letter,
+        ));
     }
     // A loudspeaker behind a sheet of holes, and one for the high notes.
     let r = if first { 0.078 } else { 0.058 };
@@ -171,7 +232,15 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
     // The pocket along its foot.
     let (a, b) = (0.10 + r * 2.4 / long, 0.955);
     if (b - a) * long > 0.15 {
-        let rows: [(f64, f64); 7] = [(0.012, 0.0), (0.020, 0.036), (0.060, 0.044), (0.112, 0.047), (0.120, 0.044), (0.119, 0.037), (0.070, 0.030)];
+        let rows: [(f64, f64); 7] = [
+            (0.012, 0.0),
+            (0.020, 0.036),
+            (0.060, 0.044),
+            (0.112, 0.047),
+            (0.120, 0.044),
+            (0.119, 0.037),
+            (0.070, 0.030),
+        ];
         let n = 16;
         let mut pocket = grid(n, rows.len() - 1, Mat::Trim, |i, j| {
             let t = i as f64 / n as f64;
@@ -232,7 +301,8 @@ pub(crate) fn lining(g: Geo, keep: &dyn Fn(V, V) -> bool, deep: f64, m: Mat) -> 
             e.2 += 1;
         }
     }
-    let mut open: Vec<(u32, u32)> = edges.values().filter(|e| e.2 == 1).map(|e| (e.0, e.1)).collect();
+    let mut open: Vec<(u32, u32)> =
+        edges.values().filter(|e| e.2 == 1).map(|e| (e.0, e.1)).collect();
     open.sort_unstable();
     let mut seal = Geo::default();
     for (a, b) in open {

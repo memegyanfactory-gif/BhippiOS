@@ -325,8 +325,8 @@ pub(crate) fn png(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
         (image::codecs::png::CompressionType::Best, image::codecs::png::FilterType::Adaptive)
     };
     image::codecs::png::PngEncoder::new_with_quality(&mut out, how, filter)
-    .write_image(rgb, w, h, image::ExtendedColorType::Rgb8)
-    .map_err(|e| e.to_string())?;
+        .write_image(rgb, w, h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
     Ok(out)
 }
 
@@ -340,6 +340,20 @@ struct Ready {
     color: [f32; 3],
     line: Line,
     text: crate::face::Words,
+    /// Above this the clouds of a camouflage are painted.
+    camo: f64,
+}
+
+/// The clouds a camouflage is cut out of.
+fn patches(l: &Layer, p: V) -> f64 {
+    let p = if l.pixel > 0.0 {
+        let q = |x: f64| ((x / l.pixel).floor() + 0.5) * l.pixel;
+        v(q(p.x), q(p.y), q(p.z))
+    } else {
+        p
+    };
+    let s = 1.0 / l.camo[0].max(0.01);
+    clouds(p * s + v(l.camo[2] * 17.3, l.camo[2] * 5.1, l.camo[2] * 9.7), 3, 0)
 }
 
 impl Livery {
@@ -356,7 +370,23 @@ impl Livery {
                 } else {
                     Line::default()
                 };
-                Ok(Ready { color, line, text: crate::face::set(&l.text, if l.w > 0.0 { l.w } else { 0.2 }, 1.0, 0.19), layer: l.clone() })
+                let mut camo = 0.0;
+                if l.camo[0] > 0.0 {
+                    // The share that is asked for, counted.
+                    let mut c = Chance(41);
+                    let mut all: Vec<f64> = (0..3000)
+                        .map(|_| patches(l, v(c.next(), c.next(), c.next()) * (l.camo[0] * 60.0)))
+                        .collect();
+                    all.sort_by(f64::total_cmp);
+                    camo = all[((1.0 - l.camo[1].clamp(0.0, 1.0)) * 2999.0) as usize];
+                }
+                Ok(Ready {
+                    camo,
+                    color,
+                    line,
+                    text: crate::face::set(&l.text, if l.w > 0.0 { l.w } else { 0.2 }, 1.0, 0.19),
+                    layer: l.clone(),
+                })
             })
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Livery { layers })
@@ -380,7 +410,7 @@ impl Livery {
             if !facing {
                 continue;
             }
-            if self.hit(r, n, q) {
+            if self.hit(r, n, q) && (l.camo[0] <= 0.0 || patches(l, p) > r.camo) {
                 c = r.color;
             }
         }
@@ -412,6 +442,21 @@ impl Livery {
                 && (0.0..=1.0).contains(&a[1])
                 && r.text.away(a) < 0.0;
         }
+        if l.star > 2 && l.disc > 0.0 {
+            // The way up is up; inside one of its points.
+            let (x, y) = (q[0] - l.at[0], q[1] - l.at[1]);
+            let y = if l.v == Some(Side::T) { -y } else { y };
+            let part = std::f64::consts::PI / l.star as f64;
+            let a = (x.atan2(y).rem_euclid(2.0 * part) - part).abs();
+            let a = part - a;
+            let r = (x * x + y * y).sqrt();
+            // From the tip to the corner between two points.
+            let inner = l.disc * if l.star == 5 { 0.382 } else { 0.42 };
+            let (tx, ty) = (l.disc, 0.0);
+            let (cx, cy) = (inner * part.cos(), inner * part.sin());
+            let (px, py) = (r * a.cos(), r * a.sin());
+            return (cx - tx) * (py - ty) - (cy - ty) * (px - tx) > 0.0;
+        }
         if l.disc > 0.0 {
             return (q[0] - l.at[0]).powi(2) + (q[1] - l.at[1]).powi(2) < l.disc * l.disc;
         }
@@ -425,6 +470,11 @@ impl Livery {
                 {
                     inside = !inside;
                 }
+            }
+            if inside && l.stripe[0] > 0.0 {
+                let a = l.stripe[1].to_radians();
+                let d = (q[0] * a.cos() + q[1] * a.sin()) / l.stripe[0];
+                return (d.floor() as i64).rem_euclid(2) == 0;
             }
             if inside && l.check > 0.0 {
                 let cell = (q[0] / l.check).floor() as i64 + (q[1] / l.check).floor() as i64;

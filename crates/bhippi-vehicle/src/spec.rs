@@ -40,7 +40,8 @@ pub struct Spec {
     pub paint: Paint,
     /// The second colour: roof, stripes, cab.
     pub paint2: Option<Paint>,
-    /// Other materials' colours, "#rrggbb" by the material's name.
+    /// Other materials' colours by the material's name: "#rrggbb", or
+    /// "#rrggbb/0.4/1" with how rough and how much a metal it is.
     pub colors: BTreeMap<String, String>,
     pub masters: BTreeMap<String, MasterSpec>,
     pub press: Vec<Press>,
@@ -52,11 +53,97 @@ pub struct Spec {
     pub wheels: BTreeMap<String, Wheel>,
     pub cabin: Option<Cabin>,
     pub parts: Vec<Part>,
+    /// What stands inside, beside what `cabin` makes: seats of an airliner,
+    /// a bridge, a hold.
+    pub inside: Vec<Part>,
+    /// Parts that move by themselves: turrets, rotors, flaps, hatches.
+    pub nodes: Vec<Node>,
+    /// Longer, wider or higher between two places.
+    pub stretch: Stretch,
+    /// Fine relief on a material, by its name: rivets, plates, cast, tread,
+    /// corrugated, planks, tiles, panels, canvas; `rivets:1.5` is one and a
+    /// half times as large.
+    pub skin: BTreeMap<String, String>,
+    /// Places to look from, inside and out.
+    pub views: Vec<Look>,
     pub livery: Vec<Layer>,
     /// Size of a panel's quads.
     pub quad: f64,
     /// Gap at the shut lines.
     pub gap: f64,
+}
+
+/// Something that moves by itself.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Node {
+    pub n: String,
+    /// What it is fixed to: another node, or the body.
+    pub of: String,
+    /// Where it turns.
+    pub at: P3,
+    /// Drawn in its own measures, seen from `at`, with its own masters and
+    /// curves. Otherwise its parts are drawn where they stand on the
+    /// vehicle, and lie on the vehicle's masters.
+    pub local: bool,
+    /// Turned about the upright axis, in degrees (`local` only).
+    pub yaw: f64,
+    /// The same on the other side; the names get `_l` and `_r`.
+    pub both: bool,
+    #[serde(rename = "move")]
+    pub motion: Option<Motion>,
+    /// Panels of the vehicle that belong to it: a canopy, a hatch.
+    pub take: Vec<String>,
+    pub parts: Vec<Part>,
+    pub masters: BTreeMap<String, MasterSpec>,
+    pub press: Vec<Press>,
+    pub curves: BTreeMap<String, Curve>,
+    pub panels: Vec<Panel>,
+    pub join: Vec<[String; 2]>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Motion {
+    /// `turn` (degrees), `slide` (metres), `spin` (turns by itself).
+    pub kind: String,
+    pub axis: P3,
+    /// Its ends; it is drawn as it stands at 0. For `spin` the turns a
+    /// second at rest and at full speed.
+    pub range: P2,
+    /// What the page calls it: "Turret".
+    pub name: String,
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self {
+            kind: "turn".into(),
+            axis: [0.0, 1.0, 0.0],
+            range: [-30.0, 30.0],
+            name: String::new(),
+        }
+    }
+}
+
+/// [from, to, by how much] along each way; what lies beyond moves along.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Stretch {
+    pub x: Vec<P3>,
+    pub y: Vec<P3>,
+    pub z: Vec<P3>,
+}
+
+/// A place to look from.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Look {
+    /// "Bridge", "Cockpit".
+    pub n: String,
+    pub at: P3,
+    /// What it looks at.
+    pub to: P3,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -808,6 +895,86 @@ pub enum Part {
         #[serde(default)]
         both: bool,
     },
+    /// Parts drawn once and put up many times: `n` times along each way,
+    /// `step` apart; and `round` times about `axis`.
+    Group {
+        parts: Vec<Part>,
+        #[serde(default)]
+        at: P3,
+        #[serde(default)]
+        rot: P3,
+        #[serde(default = "one")]
+        scale: f64,
+        #[serde(default = "once")]
+        n: [usize; 3],
+        #[serde(default)]
+        step: P3,
+        #[serde(default)]
+        round: usize,
+        #[serde(default = "up")]
+        axis: P3,
+        #[serde(default)]
+        both: bool,
+    },
+    /// A wheel in its own measures, for what has no axle: landing gear,
+    /// bikes, trailers. It looks to the left.
+    Wheel {
+        at: P3,
+        r: f64,
+        w: f64,
+        rim: f64,
+        #[serde(default)]
+        rot: P3,
+        /// One of `wheels`.
+        #[serde(default)]
+        wheel: String,
+        #[serde(default)]
+        disc: f64,
+        #[serde(default)]
+        both: bool,
+    },
+    /// A railing along points: posts, and `rails` bars between them.
+    Rail {
+        p: Vec<P3>,
+        #[serde(default = "rail_h")]
+        h: f64,
+        #[serde(default = "rail_r")]
+        r: f64,
+        #[serde(default = "rail_step")]
+        step: f64,
+        #[serde(default = "three")]
+        rails: usize,
+        #[serde(default = "yes")]
+        lin: bool,
+        /// Which way the posts stand.
+        #[serde(default = "up")]
+        up: P3,
+        #[serde(default = "tone")]
+        m: String,
+        #[serde(default)]
+        both: bool,
+    },
+    /// Two uprights from `from` to `to` with rungs between; `out` is where
+    /// one stands who climbs it.
+    Ladder {
+        from: P3,
+        to: P3,
+        #[serde(default = "ladder_w")]
+        w: f64,
+        #[serde(default = "rail_r")]
+        r: f64,
+        #[serde(default = "rung")]
+        step: f64,
+        #[serde(default = "front")]
+        out: P3,
+        /// Hoops round whoever climbs it.
+        #[serde(default)]
+        cage: bool,
+        #[serde(default = "tone")]
+        m: String,
+        #[serde(default)]
+        both: bool,
+    },
     /// A wheel that is carried along: its middle, and which axle's wheel.
     /// It looks to the left until `rot` turns it.
     Spare {
@@ -851,6 +1018,15 @@ pub struct Layer {
     pub disc: f64,
     /// Checks of this size within the area.
     pub check: f64,
+    /// Stripes within the area: width and slant in degrees.
+    pub stripe: P2,
+    /// Camouflage within the area, or everywhere: size of the patches, share
+    /// of the surface they cover, and any number to vary them.
+    pub camo: P3,
+    /// Made of squares this large.
+    pub pixel: f64,
+    /// A star with this many points, `disc` its radius.
+    pub star: usize,
     /// Only on one side: 1 left, -1 right.
     pub only: f64,
     /// Which material it lies on (paint by default).
@@ -861,6 +1037,27 @@ pub struct Layer {
 
 fn one() -> f64 {
     1.0
+}
+fn rail_h() -> f64 {
+    1.0
+}
+fn rail_r() -> f64 {
+    0.018
+}
+fn rail_step() -> f64 {
+    1.5
+}
+fn three() -> usize {
+    3
+}
+fn ladder_w() -> f64 {
+    0.42
+}
+fn rung() -> f64 {
+    0.3
+}
+fn once() -> [usize; 3] {
+    [1; 3]
 }
 fn ones() -> P2 {
     [1.0, 1.0]
@@ -948,6 +1145,7 @@ macro_rules! words {
 }
 words!(
     gloss = "gloss",
+    tone = "tone1",
     plastic = "plastic",
     steel = "steel",
     paint = "paint",

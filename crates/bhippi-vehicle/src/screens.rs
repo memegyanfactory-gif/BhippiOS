@@ -55,7 +55,12 @@ impl Canvas {
         let (lines, long) = font::lines(s, 0.0);
         let x = if mid { x - long * high / 2.0 } else { x };
         let w = thick / 2.0 / high;
-        let r = [x - thick, y - high - thick, long * high + thick * 2.0 + high * 0.1, high + thick * 2.0];
+        let r = [
+            x - thick,
+            y - high - thick,
+            long * high + thick * 2.0 + high * 0.1,
+            high + thick * 2.0,
+        ];
         self.put(r, |a, b| {
             let d = font::away(&lines, [(a - x) / high, (y - b) / high]);
             (c, ((w - d) * high + 0.5).clamp(0.0, 1.0))
@@ -100,7 +105,17 @@ fn place(at: [f64; 2], r: f64, deg: f64) -> [f64; 2] {
 
 /// A round instrument with ticks, figures and a needle.
 #[allow(clippy::too_many_arguments)]
-fn dial(c: &mut Canvas, at: [f64; 2], r: f64, figures: &[&str], ticks: usize, now: f64, hot: f64, tint: Rgb, name: &str) {
+fn dial(
+    c: &mut Canvas,
+    at: [f64; 2],
+    r: f64,
+    figures: &[&str],
+    ticks: usize,
+    now: f64,
+    hot: f64,
+    tint: Rgb,
+    name: &str,
+) {
     let (from, to) = (-130.0, 130.0);
     c.ring(at, [0.0, r], [-180.0, 180.0], [0.012, 0.014, 0.018], 1.0);
     c.ring(at, [r * 0.965, r], [-180.0, 180.0], [0.30, 0.32, 0.35], 1.0);
@@ -135,14 +150,27 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
         let k = (1.0 - d).max(0.0);
         ([0.012 + deep[0] * 0.16 * k, 0.015 + deep[1] * 0.16 * k, 0.022 + deep[2] * 0.16 * k], 1.0)
     });
-    for (at, now, big, small) in [([118.0, 124.0], 0.36, "72", "KM/H"), ([522.0, 124.0], 0.44, "4", "GEAR")] {
+    for (at, now, big, small) in
+        [([118.0, 124.0], 0.36, "72", "KM/H"), ([522.0, 124.0], 0.44, "4", "GEAR")]
+    {
         c.ring(at, [84.0, 98.0], [-135.0, 135.0], [0.09, 0.10, 0.12], 1.0);
         c.ring(at, [84.0, 98.0], [-135.0, mix(-135.0, 135.0, now)], tint, 1.0);
-        c.ring(at, [74.0, 84.0], [mix(-135.0, 135.0, now) - 34.0, mix(-135.0, 135.0, now)], tint, 0.28);
+        c.ring(
+            at,
+            [74.0, 84.0],
+            [mix(-135.0, 135.0, now) - 34.0, mix(-135.0, 135.0, now)],
+            tint,
+            0.28,
+        );
         for i in 0..=27 {
             let a = mix(-135.0, 135.0, i as f64 / 27.0);
             let long = if i % 3 == 0 { 103.0 } else { 100.0 };
-            c.line(&[place(at, 110.0, a), place(at, long, a)], if i % 3 == 0 { 2.4 } else { 1.2 }, if i > 22 && at[0] > 300.0 { [0.95, 0.15, 0.12] } else { GREY }, 1.0);
+            c.line(
+                &[place(at, 110.0, a), place(at, long, a)],
+                if i % 3 == 0 { 2.4 } else { 1.2 },
+                if i > 22 && at[0] > 300.0 { [0.95, 0.15, 0.12] } else { GREY },
+                1.0,
+            );
         }
         c.text(big, at[0], at[1] + 24.0, 54.0, 7.5, WHITE, true);
         c.text(small, at[0], at[1] + 52.0, 11.0, 1.9, GREY, true);
@@ -169,7 +197,9 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
     c.text("21 C", 262.0, 32.0, 11.0, 1.7, GREY, true);
     c.text("D4", 378.0, 32.0, 12.0, 1.9, tint, true);
     c.text("486 KM", 320.0, 222.0, 12.0, 1.9, GREY, true);
-    for (x, k) in [(196.0, [0.16, 0.75, 0.36]), (444.0, [0.16, 0.75, 0.36]), (214.0, DIM), (426.0, DIM)] {
+    for (x, k) in
+        [(196.0, [0.16, 0.75, 0.36]), (444.0, [0.16, 0.75, 0.36]), (214.0, DIM), (426.0, DIM)]
+    {
         c.ring([x, 26.0], [4.2, 6.0], [-180.0, 180.0], k, 1.0);
     }
     // The map in the middle.
@@ -192,9 +222,22 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
         let y = my + 56.0 + 31.0 * f64::from(i);
         c.line(&[[120.0, y], [330.0, y + 18.0], [640.0, y - 26.0]], 2.6, road, 0.55);
     }
-    let main = [[120.0, my + 300.0], [250.0, my + 262.0], [330.0, my + 190.0], [450.0, my + 172.0], [640.0, my + 96.0]];
+    let main = [
+        [120.0, my + 300.0],
+        [250.0, my + 262.0],
+        [330.0, my + 190.0],
+        [450.0, my + 172.0],
+        [640.0, my + 96.0],
+    ];
     c.line(&main, 13.0, [0.30, 0.34, 0.40], 1.0);
-    let way = [[306.0, my + 318.0], [318.0, my + 238.0], [338.0, my + 190.0], [450.0, my + 172.0], [470.0, my + 96.0], [548.0, my + 40.0]];
+    let way = [
+        [306.0, my + 318.0],
+        [318.0, my + 238.0],
+        [338.0, my + 190.0],
+        [450.0, my + 172.0],
+        [470.0, my + 96.0],
+        [548.0, my + 40.0],
+    ];
     c.line(&way, 15.0, tint.map(|t| t * 0.45), 1.0);
     c.line(&way, 9.0, tint, 1.0);
     c.ring([318.0, my + 238.0], [0.0, 17.0], [-180.0, 180.0], tint, 0.35);
@@ -219,14 +262,54 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
         c.slab([22.0, y, 40.0, 40.0], 11.0, k, 1.0);
         let w = if i == 1 { [0.03, 0.04, 0.05] } else { WHITE };
         match i {
-            0 => c.line(&[[31.0, y + 21.0], [42.0, y + 11.0], [53.0, y + 21.0], [53.0, y + 30.0], [31.0, y + 30.0], [31.0, y + 21.0]], 2.6, w, 1.0),
-            1 => c.line(&[[33.0, y + 31.0], [42.0, y + 9.0], [51.0, y + 31.0], [42.0, y + 26.0], [33.0, y + 31.0]], 2.6, w, 1.0),
+            0 => c.line(
+                &[
+                    [31.0, y + 21.0],
+                    [42.0, y + 11.0],
+                    [53.0, y + 21.0],
+                    [53.0, y + 30.0],
+                    [31.0, y + 30.0],
+                    [31.0, y + 21.0],
+                ],
+                2.6,
+                w,
+                1.0,
+            ),
+            1 => c.line(
+                &[
+                    [33.0, y + 31.0],
+                    [42.0, y + 9.0],
+                    [51.0, y + 31.0],
+                    [42.0, y + 26.0],
+                    [33.0, y + 31.0],
+                ],
+                2.6,
+                w,
+                1.0,
+            ),
             2 => {
-                c.line(&[[37.0, y + 29.0], [37.0, y + 12.0], [51.0, y + 10.0], [51.0, y + 26.0]], 2.6, w, 1.0);
+                c.line(
+                    &[[37.0, y + 29.0], [37.0, y + 12.0], [51.0, y + 10.0], [51.0, y + 26.0]],
+                    2.6,
+                    w,
+                    1.0,
+                );
                 c.ring([34.5, y + 29.0], [0.0, 3.8], [-180.0, 180.0], w, 1.0);
                 c.ring([48.5, y + 26.5], [0.0, 3.8], [-180.0, 180.0], w, 1.0);
             }
-            3 => c.line(&[[33.0, y + 11.0], [33.0, y + 17.0], [46.0, y + 30.0], [52.0, y + 30.0], [52.0, y + 25.0], [46.0, y + 24.0]], 2.8, w, 1.0),
+            3 => c.line(
+                &[
+                    [33.0, y + 11.0],
+                    [33.0, y + 17.0],
+                    [46.0, y + 30.0],
+                    [52.0, y + 30.0],
+                    [52.0, y + 25.0],
+                    [46.0, y + 24.0],
+                ],
+                2.8,
+                w,
+                1.0,
+            ),
             _ => {
                 for k in 0..4 {
                     let (a, b) = (f64::from(k % 2) * 13.0, f64::from(k / 2) * 13.0);
@@ -246,7 +329,12 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
             c.slab([x + 2.0, y - 8.0, 4.5, 16.0], 1.5, WHITE, 1.0);
         } else {
             let s = if i == 0 { -1.0 } else { 1.0 };
-            c.line(&[[x - 5.0 * s, y - 7.0], [x + 4.0 * s, y], [x - 5.0 * s, y + 7.0]], 3.0, WHITE, 1.0);
+            c.line(
+                &[[x - 5.0 * s, y - 7.0], [x + 4.0 * s, y], [x - 5.0 * s, y + 7.0]],
+                3.0,
+                WHITE,
+                1.0,
+            );
         }
     }
     // The climate strip.
@@ -264,9 +352,24 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
         match i {
             0 | 4 => {
                 // A seat with warmth rising.
-                c.line(&[[x - 9.0, y + 36.0], [x - 5.0, y + 58.0], [x + 9.0, y + 58.0]], 4.0, k, 1.0);
-                c.line(&[[x + 2.0, y + 34.0], [x + 5.0, y + 41.0], [x + 2.0, y + 48.0]], 2.2, k, 1.0);
-                c.line(&[[x + 9.0, y + 34.0], [x + 12.0, y + 41.0], [x + 9.0, y + 48.0]], 2.2, k, 1.0);
+                c.line(
+                    &[[x - 9.0, y + 36.0], [x - 5.0, y + 58.0], [x + 9.0, y + 58.0]],
+                    4.0,
+                    k,
+                    1.0,
+                );
+                c.line(
+                    &[[x + 2.0, y + 34.0], [x + 5.0, y + 41.0], [x + 2.0, y + 48.0]],
+                    2.2,
+                    k,
+                    1.0,
+                );
+                c.line(
+                    &[[x + 9.0, y + 34.0], [x + 12.0, y + 41.0], [x + 9.0, y + 48.0]],
+                    2.2,
+                    k,
+                    1.0,
+                );
             }
             2 => {
                 for a in 0..4 {
@@ -276,10 +379,26 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
                 c.ring([x, y + 47.0], [0.0, 3.0], [-180.0, 180.0], [0.045, 0.052, 0.062], 1.0);
             }
             _ => {
-                c.line(&[[x - 13.0, y + 58.0], [x - 9.0, y + 37.0], [x + 9.0, y + 37.0], [x + 13.0, y + 58.0], [x - 13.0, y + 58.0]], 2.4, k, 1.0);
+                c.line(
+                    &[
+                        [x - 13.0, y + 58.0],
+                        [x - 9.0, y + 37.0],
+                        [x + 9.0, y + 37.0],
+                        [x + 13.0, y + 58.0],
+                        [x - 13.0, y + 58.0],
+                    ],
+                    2.4,
+                    k,
+                    1.0,
+                );
                 for a in 0..3 {
                     let q = x - 6.0 + 6.0 * f64::from(a);
-                    c.line(&[[q, y + 64.0], [q + 1.5, y + 54.0], [q - 1.5, y + 49.0], [q, y + 42.0]], 1.8, k, 1.0);
+                    c.line(
+                        &[[q, y + 64.0], [q + 1.5, y + 54.0], [q - 1.5, y + 49.0], [q, y + 42.0]],
+                        1.8,
+                        k,
+                        1.0,
+                    );
                 }
             }
         }
@@ -293,7 +412,12 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
             5..=9 => [0.95, 0.75, 0.08],
             _ => [0.95, 0.12, 0.10],
         };
-        c.slab([rx + 14.0 + 24.0 * f64::from(i), 12.0, 19.0, 15.0], 3.0, k, if i < 9 { 1.0 } else { 0.16 });
+        c.slab(
+            [rx + 14.0 + 24.0 * f64::from(i), 12.0, 19.0, 15.0],
+            3.0,
+            k,
+            if i < 9 { 1.0 } else { 0.16 },
+        );
     }
     c.slab([rx + 140.0, 44.0, 104.0, 128.0], 8.0, [0.05, 0.055, 0.065], 1.0);
     c.text("4", rx + 192.0, 152.0, 88.0, 14.0, WHITE, true);
@@ -301,10 +425,9 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
         c.text(t, rx + x, 92.0, 30.0, 4.8, WHITE, true);
         c.text(s, rx + x, 112.0, 10.0, 1.8, GREY, true);
     }
-    for (x, t, s, k) in [
-        (70.0, "88", "WATER", [0.25, 0.75, 0.95]),
-        (314.0, "104", "OIL", [0.95, 0.75, 0.08]),
-    ] {
+    for (x, t, s, k) in
+        [(70.0, "88", "WATER", [0.25, 0.75, 0.95]), (314.0, "104", "OIL", [0.95, 0.75, 0.08])]
+    {
         c.text(t, rx + x, 156.0, 22.0, 3.6, k, true);
         c.text(s, rx + x, 172.0, 9.0, 1.6, GREY, true);
     }
@@ -315,8 +438,28 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
     let [dx, dy, _, _] = DIALS;
     c.put(DIALS, |_, _| ([0.008, 0.009, 0.011], 1.0));
     let red = [0.98, 0.22, 0.10];
-    dial(&mut c, [dx + 96.0, dy + 96.0], 90.0, &["0", "40", "80", "120", "160", "200", "240"], 24, 0.0, 1.1, red, "KM/H");
-    dial(&mut c, [dx + 288.0, dy + 96.0], 90.0, &["0", "1", "2", "3", "4", "5", "6", "7", "8"], 32, 0.10, 0.82, red, "X1000");
+    dial(
+        &mut c,
+        [dx + 96.0, dy + 96.0],
+        90.0,
+        &["0", "40", "80", "120", "160", "200", "240"],
+        24,
+        0.0,
+        1.1,
+        red,
+        "KM/H",
+    );
+    dial(
+        &mut c,
+        [dx + 288.0, dy + 96.0],
+        90.0,
+        &["0", "1", "2", "3", "4", "5", "6", "7", "8"],
+        32,
+        0.10,
+        0.82,
+        red,
+        "X1000",
+    );
     dial(&mut c, [dx + 96.0, dy + 288.0], 90.0, &["E", "", "F"], 8, 0.72, 1.1, red, "FUEL");
     dial(&mut c, [dx + 288.0, dy + 288.0], 90.0, &["C", "", "H"], 8, 0.46, 0.88, red, "WATER");
     // A radio with keys.
@@ -329,8 +472,7 @@ pub(crate) fn picture(tint: Rgb) -> Result<Vec<u8>, String> {
         c.slab([x, oy + 92.0, 48.0, 34.0], 5.0, [0.07, 0.075, 0.085], 1.0);
         c.text(&format!("{}", i + 1), x + 24.0, oy + 115.0, 13.0, 2.1, WHITE, true);
     }
-    let rgb: Vec<u8> = (c.px.iter())
-        .flat_map(|p| p.map(|q| (q.clamp(0.0, 1.0) * 255.0 + 0.5) as u8))
-        .collect();
+    let rgb: Vec<u8> =
+        (c.px.iter()).flat_map(|p| p.map(|q| (q.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)).collect();
     png(&rgb, WIDE as u32, HIGH as u32)
 }

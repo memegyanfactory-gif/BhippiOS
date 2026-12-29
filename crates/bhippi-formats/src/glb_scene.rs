@@ -24,6 +24,9 @@ pub struct SceneMaterial {
     /// Linear RGBA.
     pub base_color: [f32; 4],
     pub base_color_texture: Option<usize>,
+    /// The UVs times this give the place in that picture: 1, unless finer
+    /// pictures are tiled beside it.
+    pub base_color_uv: f32,
     pub metallic: f32,
     pub roughness: f32,
     /// Green roughness, blue metallic.
@@ -89,12 +92,22 @@ pub struct SceneLight {
     pub dir: [f32; 3],
 }
 
+/// A place to look from, inside a vehicle or out: "Bridge".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SceneView {
+    pub name: String,
+    pub at: [f32; 3],
+    /// What it looks at.
+    pub to: [f32; 3],
+}
+
 impl Default for SceneMaterial {
     fn default() -> Self {
         Self {
             name: String::new(),
             base_color: [0.8, 0.8, 0.8, 1.0],
             base_color_texture: None,
+            base_color_uv: 1.0,
             metallic: 0.0,
             roughness: 0.6,
             metal_rough_texture: None,
@@ -144,6 +157,23 @@ pub struct SceneNode {
     pub translation: [f32; 3],
     /// Written as one mesh with a primitive each.
     pub meshes: Vec<SceneMesh>,
+    /// How it moves, when it does.
+    pub motion: Option<SceneMotion>,
+}
+
+/// How a part of a vehicle moves: "Moving parts" in
+/// `docs/vehicles/CONTRACT.md`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SceneMotion {
+    /// `turn` (degrees), `slide` (metres) or `spin` (turns by itself).
+    pub kind: &'static str,
+    /// The way it turns about or slides along.
+    pub axis: [f32; 3],
+    /// Its ends; as it is written, it stands at 0. For `spin`: turns a
+    /// second at rest and at full speed.
+    pub range: [f32; 2],
+    /// What to call it: "Turret".
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -154,13 +184,16 @@ pub struct Scene {
     pub nodes: Vec<SceneNode>,
     /// Kept with the node `body`.
     pub lights: Vec<SceneLight>,
+    /// Kept with the node `body` as well.
+    pub views: Vec<SceneView>,
 }
 
 const SURFACES: [&str; 6] = ["none", "paint", "metal", "plastic", "glass", "rubber"];
 /// What a lamp can do.
-pub const LAMP_FUNCTIONS: [&str; 8] =
-    ["day", "beam", "high", "fog", "tail", "brake", "reverse", "turn"];
+pub const LAMP_FUNCTIONS: [&str; 10] =
+    ["day", "beam", "high", "fog", "tail", "brake", "reverse", "turn", "flash", "engine"];
 const LAMP_SIDES: [&str; 3] = ["left", "right", "both"];
+const MOTIONS: [&str; 3] = ["turn", "slide", "spin"];
 const LIGHT_KINDS: [&str; 3] = ["beam", "spot", "strip"];
 
 /// An error when `name` is not in `list`.
@@ -229,6 +262,16 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
             return Err(format!("node `{}` has no place", node.name));
         }
         let mut out = json!({ "name": node.name });
+        if let Some(m) = &node.motion {
+            let of = format!("node `{}`", node.name);
+            known(&of, "kind of motion", m.kind, &MOTIONS)?;
+            if m.axis == [0.0; 3] || m.axis.iter().chain(&m.range).any(|v| !v.is_finite()) {
+                return Err(format!("{of}: its motion has no axis, or no ends"));
+            }
+            out["extras"] = json!({ "bhippi": { "move": {
+                "kind": m.kind, "axis": shorts(m.axis), "range": shorts(m.range), "name": m.name,
+            } } });
+        }
         if node.translation != [0.0; 3] {
             out["translation"] = shorts(node.translation);
         }
@@ -245,13 +288,22 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
     if meshes.is_empty() {
         return Err("the scene has no meshes".into());
     }
-    if !scene.lights.is_empty() {
+    if !scene.lights.is_empty() || !scene.views.is_empty() {
         let all: Result<Vec<Value>, String> = scene.lights.iter().map(light).collect();
         let body = nodes.iter_mut().find(|n| n["name"] == "body");
         let Some(body) = body else {
-            return Err("the lights belong to a node named `body`, and there is none".into());
+            return Err("lights and views belong to a node named `body`, and there is none".into());
         };
-        body["extras"] = json!({ "bhippi": { "lights": all? } });
+        let all = all?;
+        if !all.is_empty() {
+            body["extras"]["bhippi"]["lights"] = json!(all);
+        }
+        if !scene.views.is_empty() {
+            let views: Vec<Value> = (scene.views.iter())
+                .map(|v| json!({ "n": v.name, "at": shorts(v.at), "to": shorts(v.to) }))
+                .collect();
+            body["extras"]["bhippi"]["views"] = json!(views);
+        }
     }
     for (node, own) in nodes.iter_mut().zip(children) {
         if !own.is_empty() {
@@ -324,6 +376,12 @@ fn material(
     });
     if let Some(t) = m.base_color_texture {
         pbr["baseColorTexture"] = picture(t);
+        if (m.base_color_uv - 1.0).abs() > 1e-9 {
+            let s = short(m.base_color_uv);
+            pbr["baseColorTexture"]["extensions"] =
+                json!({ "KHR_texture_transform": { "scale": [s, s] } });
+            used.insert("KHR_texture_transform".into(), Value::Null);
+        }
     }
     if let Some(t) = m.metal_rough_texture {
         pbr["metallicRoughnessTexture"] = picture(t);

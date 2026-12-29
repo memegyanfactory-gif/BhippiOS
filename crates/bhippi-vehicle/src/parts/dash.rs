@@ -68,7 +68,13 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
     let at_driver = driver(c);
     let (race, work, lux) = (c.style == "race", c.style == "work", c.style == "lux");
     let half = (dw + 0.05).min(c.belt[0] - 0.045).max(dw);
-    let hood = if lux { 0.020 } else if work { 0.034 } else { 0.050 };
+    let hood = if lux {
+        0.020
+    } else if work {
+        0.034
+    } else {
+        0.050
+    };
     // A place on it: across, and along its side view.
     let on = |x: f64, k: f64| -> V {
         let i = (k.max(0.0).floor() as usize).min(SIDE.len() - 2);
@@ -80,7 +86,9 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
     };
     let mut g = Geo::default();
     let n = 60;
-    let mut face = grid(n, SIDE.len() - 1, Mat::Trim, |i, j| on(half * (2.0 * i as f64 / n as f64 - 1.0), j as f64));
+    let mut face = grid(n, SIDE.len() - 1, Mat::Trim, |i, j| {
+        on(half * (2.0 * i as f64 / n as f64 - 1.0), j as f64)
+    });
     let trims = decor(c);
     let (upper, lower) = if work || race { (Mat::Trim, Mat::Trim) } else { (m, m2) };
     for (q, k) in face.m.iter_mut().enumerate() {
@@ -126,20 +134,39 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
                 })
                 .collect();
             let ups = vec![Y; p.len()];
-            g.add(sweep(&p, Some(&ups), &bar_section(0.014, 0.0018, 0.0007), if work { Mat::Trim } else { Mat::Satin }).shaded(50.0));
+            g.add(
+                sweep(
+                    &p,
+                    Some(&ups),
+                    &bar_section(0.014, 0.0018, 0.0007),
+                    if work { Mat::Trim } else { Mat::Satin },
+                )
+                .shaded(50.0),
+            );
         }
         for x in [-0.84, -0.17, 0.17, 0.84] {
             for i in 0..9 {
                 let x = x * half + (f64::from(i) - 4.0) * 0.0165;
                 let q = on(x, 12.0);
                 let vane = grid(1, 1, Mat::Trim, |i, j| {
-                    v(x + 0.004 * i as f64, q.y + 0.003 + 0.022 * j as f64, q.z - 0.012 - 0.016 * i as f64)
+                    v(
+                        x + 0.004 * i as f64,
+                        q.y + 0.003 + 0.022 * j as f64,
+                        q.z - 0.012 - 0.016 * i as f64,
+                    )
                 });
                 let mut both = vane.clone();
                 both.add(vane.flipped());
                 g.add(both.shaded(20.0));
             }
-            g.add(boxed(on(x * half, 12.0) + v(0.0, 0.0125, -0.040), [0.012, 0.007, 0.010], 0.0025, FLAT, SAME, Mat::Satin));
+            g.add(boxed(
+                on(x * half, 12.0) + v(0.0, 0.0125, -0.040),
+                [0.012, 0.007, 0.010],
+                0.0025,
+                FLAT,
+                SAME,
+                Mat::Satin,
+            ));
         }
     } else if !race {
         for x in [-half * 0.86, -0.066, 0.066, half * 0.86] {
@@ -155,17 +182,27 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
         g.add(f.on(rbox([0.30, 0.150, 0.012], 0.005, Mat::Carbon)).shaded(50.0));
         for k in 0..10 {
             let (a, b) = ((k % 5) as f64 * 0.052 - 0.104, if k < 5 { 0.036 } else { -0.012 });
-            let cap = [Mat::Ruby, Mat::Satin, Mat::Satin, Mat::Letter, Mat::Satin][(k % 5) as usize];
+            let cap =
+                [Mat::Ruby, Mat::Satin, Mat::Satin, Mat::Letter, Mat::Satin][(k % 5) as usize];
             if k < 5 {
                 g.add(knob(&f, v(a, b, 0.006), 0.0095, 0.010, cap));
             } else {
-                g.add(f.on(rbox([0.020, 0.028, 0.005], 0.002, Mat::Dark).at(v(a, b, 0.008))).shaded(50.0));
+                g.add(
+                    f.on(rbox([0.020, 0.028, 0.005], 0.002, Mat::Dark).at(v(a, b, 0.008)))
+                        .shaded(50.0),
+                );
                 let lever = [f.put(v(a, b, 0.008)), f.put(v(a, b + 0.011, 0.028))];
                 g.add(tube(&lever, 0.0030, 8, Mat::Satin).shaded(60.0));
             }
         }
         for k in 0..3 {
-            g.add(knob(&f, v(f64::from(k) * 0.080 - 0.080, -0.052, 0.006), 0.016, 0.014, Mat::RimDark));
+            g.add(knob(
+                &f,
+                v(f64::from(k) * 0.080 - 0.080, -0.052, 0.006),
+                0.016,
+                0.014,
+                Mat::RimDark,
+            ));
         }
         let f = Face::new(v(x, dy + 0.012, dz - 0.012), 14.0, 0.0);
         g.add(display(&f, [0.215, 0.118], screens::RACE, 0.007));
@@ -173,12 +210,20 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
         let f = Face::new(v(x, dy - 0.002, dz - 0.010), 24.0, 0.0);
         g.add(f.on(rbox([0.420, 0.128, 0.014], 0.006, Mat::Gloss)).shaded(50.0));
         let [px, py, pw, _] = screens::DIALS;
-        for (k, (a, r)) in [(-0.150, 0.043), (-0.052, 0.050), (0.060, 0.050), (0.156, 0.043)].iter().enumerate() {
+        for (k, (a, r)) in
+            [(-0.150, 0.043), (-0.052, 0.050), (0.060, 0.050), (0.156, 0.043)].iter().enumerate()
+        {
             let q = [2, 0, 1, 3][k];
-            let cell = [px + f64::from(q % 2) * pw / 2.0, py + f64::from(q / 2) * pw / 2.0, pw / 2.0, pw / 2.0];
+            let cell = [
+                px + f64::from(q % 2) * pw / 2.0,
+                py + f64::from(q / 2) * pw / 2.0,
+                pw / 2.0,
+                pw / 2.0,
+            ];
             let at = Face { at: f.put(v(*a, 0.0, 0.0)), ..f };
             g.add(picture(&at, [r * 2.04, r * 2.04], cell, 0.0074));
-            let rim = [(0.0070, r * 1.09), (0.0108, r * 1.07), (0.0115, r * 1.02), (0.0076, r * 0.985)];
+            let rim =
+                [(0.0070, r * 1.09), (0.0108, r * 1.07), (0.0115, r * 1.02), (0.0076, r * 0.985)];
             g.add(lathe(&rim, 40, Mat::Satin).moved(|p| f.lathe(v(*a, 0.0, 0.0), p)).shaded(50.0));
         }
         let f = Face::new(v(0.0, dy - 0.020, dz - 0.030), 14.0, if x > 0.0 { 14.0 } else { -14.0 });
@@ -195,19 +240,36 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
         let wide = (a - b).abs();
         let f = Face::new(v((a + b) / 2.0, dy + 0.030, dz - 0.024), 10.0, 0.0);
         g.add(f.on(rbox([wide, 0.138, 0.010], 0.0048, Mat::Gloss)).shaded(50.0));
-        g.add(f.on(rbox([wide + 0.004, 0.142, 0.006], 0.0028, Mat::Satin).at(v(0.0, 0.0, -0.0055))).shaded(50.0));
+        g.add(
+            f.on(rbox([wide + 0.004, 0.142, 0.006], 0.0028, Mat::Satin).at(v(0.0, 0.0, -0.0055)))
+                .shaded(50.0),
+        );
         let there = |x: f64| Face { at: f.put(v((a + b) / 2.0 - x, 0.0, 0.0)), ..f };
         g.add(picture(&there(x), [0.300, 0.1125], screens::CLUSTER, 0.0053));
         g.add(picture(&there(-s * 0.035), [0.2150, 0.1210], screens::MAP, 0.0053));
         for q in [x - 0.09, x + 0.09, 0.0] {
-            g.add(boxed(v(q, dy - 0.030, dz + 0.010), [0.040, 0.060, 0.020], 0.006, FLAT, SAME, Mat::Gloss));
+            g.add(boxed(
+                v(q, dy - 0.030, dz + 0.010),
+                [0.040, 0.060, 0.020],
+                0.006,
+                FLAT,
+                SAME,
+                Mat::Gloss,
+            ));
         }
     } else {
         let f = Face::new(v(x, dy - 0.004, dz + 0.004), 12.0, 0.0);
         g.add(display(&f, [0.284, 0.1065], screens::CLUSTER, 0.007));
         let f = Face::new(v(0.0, dy + 0.066, dz - 0.004), 8.0, if x > 0.0 { 7.0 } else { -7.0 });
         g.add(display(&f, [0.250, 0.1406], screens::MAP, 0.006));
-        g.add(boxed(v(0.0, dy - 0.006, dz + 0.012), [0.070, 0.050, 0.022], 0.008, FLAT, SAME, Mat::Gloss));
+        g.add(boxed(
+            v(0.0, dy - 0.006, dz + 0.012),
+            [0.070, 0.050, 0.022],
+            0.008,
+            FLAT,
+            SAME,
+            Mat::Gloss,
+        ));
     }
     if !race && !work {
         // The climate strip below, with a knurled knob at each end.
@@ -281,7 +343,14 @@ pub(crate) fn wheel(at: V, tilt: f64, r: f64, style: &str, m: Mat, m2: Mat) -> G
             g.add(tube(&spline(&p, &[], false, 6), 0.0185, 14, Mat::Fabric).shaded(60.0));
             for k in 0..2 {
                 let y = r * (0.20 - 0.30 * f64::from(k));
-                g.add(boxed(v(s * r * 0.80, y, -0.030), [0.070, 0.030, 0.004], 0.0018, [0.0, s * 14.0, 0.0], SAME, Mat::Carbon));
+                g.add(boxed(
+                    v(s * r * 0.80, y, -0.030),
+                    [0.070, 0.030, 0.004],
+                    0.0018,
+                    [0.0, s * 14.0, 0.0],
+                    SAME,
+                    Mat::Carbon,
+                ));
             }
         }
         let f = Face { at: v(0.0, r * 0.16, 0.0085), right: X, up: Y };
@@ -291,8 +360,20 @@ pub(crate) fn wheel(at: V, tilt: f64, r: f64, style: &str, m: Mat, m2: Mat) -> G
             let s = if i % 2 == 0 { -1.0 } else { 1.0 };
             let row = f64::from(i / 2);
             let at = v(s * r * mix(0.60, 0.50, row / 3.0), r * (0.36 - 0.22 * row), 0.009);
-            g.add(lathe(&[(0.0, 0.0098), (0.003, 0.0098), (0.0038, 0.0080)], 16, Mat::Satin).moved(|p| f_plain(at, p)).shaded(40.0));
-            g.add(lathe(&[(0.002, 0.0078), (0.0075, 0.0074), (0.0086, 0.0060), (0.0088, 0.0005)], 16, caps[(i % 4) as usize]).moved(|p| f_plain(at, p)).shaded(40.0));
+            g.add(
+                lathe(&[(0.0, 0.0098), (0.003, 0.0098), (0.0038, 0.0080)], 16, Mat::Satin)
+                    .moved(|p| f_plain(at, p))
+                    .shaded(40.0),
+            );
+            g.add(
+                lathe(
+                    &[(0.002, 0.0078), (0.0075, 0.0074), (0.0086, 0.0060), (0.0088, 0.0005)],
+                    16,
+                    caps[(i % 4) as usize],
+                )
+                .moved(|p| f_plain(at, p))
+                .shaded(40.0),
+            );
         }
         let f = Face { at: V::default(), right: X, up: Y };
         for x in [-0.36, 0.0, 0.36] {
@@ -332,7 +413,14 @@ pub(crate) fn wheel(at: V, tilt: f64, r: f64, style: &str, m: Mat, m2: Mat) -> G
             ];
             let line = spline(&p, &[], false, 4);
             g.add(sweep(&line, None, &bar_section(0.010, 0.014, 0.0045), Mat::Trim).shaded(50.0));
-            g.add(boxed(v(s * 0.192, 0.041, -0.035), [0.034, 0.017, 0.013], 0.0055, [0.0, 0.0, s * 16.0], SAME, Mat::Satin));
+            g.add(boxed(
+                v(s * 0.192, 0.041, -0.035),
+                [0.034, 0.017, 0.013],
+                0.0055,
+                [0.0, 0.0, s * 16.0],
+                SAME,
+                Mat::Satin,
+            ));
         }
     }
     let g = put(g);
@@ -407,20 +495,44 @@ fn spokes(g: &mut Geo, r: f64, style: &str, m: Mat) {
             .map(|i| {
                 let (s, c) = (i as f64 / n as f64 * TAU).sin_cos();
                 let p = |x: f64, e: f64| x.signum() * x.abs().powf(e);
-                v(0.072 * k * p(c, 0.80), 0.060 * k * p(s, 0.80) - 0.004 + if s < 0.0 { -0.010 * k * s.abs() } else { 0.0 }, z)
+                v(
+                    0.072 * k * p(c, 0.80),
+                    0.060 * k * p(s, 0.80) - 0.004
+                        + if s < 0.0 { -0.010 * k * s.abs() } else { 0.0 },
+                    z,
+                )
             })
             .collect()
     };
-    let rings = [ring(0.94, -0.030), ring(1.02, -0.020), ring(1.0, 0.004), ring(0.93, 0.0135), ring(0.78, 0.0185), ring(0.50, 0.0215)];
+    let rings = [
+        ring(0.94, -0.030),
+        ring(1.02, -0.020),
+        ring(1.0, 0.004),
+        ring(0.93, 0.0135),
+        ring(0.78, 0.0185),
+        ring(0.50, 0.0215),
+    ];
     g.add(outward(loft(&rings, [true, true], m)).shaded(50.0));
-    let badge = [(0.0205, 0.0215), (0.0240, 0.0210), (0.0252, 0.0190), (0.0244, 0.0175), (0.0236, 0.0170), (0.0236, 0.0005)];
+    let badge = [
+        (0.0205, 0.0215),
+        (0.0240, 0.0210),
+        (0.0252, 0.0190),
+        (0.0244, 0.0175),
+        (0.0236, 0.0170),
+        (0.0236, 0.0005),
+    ];
     let mut b = lathe(&badge, 32, Mat::Chrome).moved(|p| f_plain(V::default(), p));
     let k = b.m.len();
     for x in b.m.iter_mut().skip(k - 32) {
         *x = Mat::Gloss;
     }
     g.add(b.facing(Z).shaded(40.0));
-    for (x, y, w, h) in [(-0.0055, 0.0, 0.0030, 0.019), (0.0, 0.0075, 0.012, 0.0030), (0.0, -0.0075, 0.012, 0.0030), (0.0060, 0.0, 0.0030, 0.014)] {
+    for (x, y, w, h) in [
+        (-0.0055, 0.0, 0.0030, 0.019),
+        (0.0, 0.0075, 0.012, 0.0030),
+        (0.0, -0.0075, 0.012, 0.0030),
+        (0.0060, 0.0, 0.0030, 0.014),
+    ] {
         g.add(rbox([w, h, 0.0016], 0.0006, Mat::Chrome).at(v(x, y, 0.0242)).shaded(40.0));
     }
     for s in [-1.0, 1.0] {
@@ -432,7 +544,8 @@ fn spokes(g: &mut Geo, r: f64, style: &str, m: Mat) {
                     let t = i as f64 / 8.0;
                     let (x, w) = (mix(x0, x1, t), mix(w0, w1, smooth(0.0, 1.0, t)) / 2.0);
                     let y = 0.004 + 0.008 * t;
-                    let mut p: Vec<V> = rows.iter().map(|(d, k)| v(s * x, y + w * k, z + d)).collect();
+                    let mut p: Vec<V> =
+                        rows.iter().map(|(d, k)| v(s * x, y + w * k, z + d)).collect();
                     p.extend(rows.iter().rev().map(|(d, k)| v(s * x, y - w * k, z + d)));
                     p
                 })
@@ -445,19 +558,36 @@ fn spokes(g: &mut Geo, r: f64, style: &str, m: Mat) {
             let (a, b) = ((i % 2) as f64, (i / 2) as f64);
             let at = v(s * (0.085 + a * 0.026), 0.0165 - b * 0.0185 + a * 0.002, 0.0085);
             g.add(rbox([0.0215, 0.0135, 0.0040], 0.0018, Mat::Plastic).at(at).shaded(50.0));
-            g.add(rbox([0.0070, 0.0016, 0.0010], 0.0004, Mat::Letter).at(at + v(0.0, 0.0, 0.0022)).shaded(40.0));
+            g.add(
+                rbox([0.0070, 0.0016, 0.0010], 0.0004, Mat::Letter)
+                    .at(at + v(0.0, 0.0, 0.0022))
+                    .shaded(40.0),
+            );
         }
         let roll = [v(s * 0.128, 0.0005, 0.0080), v(s * 0.128, 0.0200, 0.0080)];
         g.add(tube(&roll, 0.0052, 12, Mat::Satin).shaded(50.0));
         // Shift paddles behind.
         if style != "work" {
             let w = if sport { 0.092 } else { 0.062 };
-            g.add(boxed(v(s * 0.118, 0.030, -0.027), [0.044, w, 0.0042], 0.0018, [0.0, s * 12.0, s * -12.0], [0.72, 1.0], if sport { Mat::Carbon } else { Mat::Satin }));
+            g.add(boxed(
+                v(s * 0.118, 0.030, -0.027),
+                [0.044, w, 0.0042],
+                0.0018,
+                [0.0, s * 12.0, s * -12.0],
+                [0.72, 1.0],
+                if sport { Mat::Carbon } else { Mat::Satin },
+            ));
         }
         // Two bars down to the flat foot.
-        let line = [v(s * 0.018, -0.052, 0.001), v(s * 0.022, -0.096, 0.000), v(s * 0.030, -r * 0.875 + 0.010, -0.001)];
+        let line = [
+            v(s * 0.018, -0.052, 0.001),
+            v(s * 0.022, -0.096, 0.000),
+            v(s * 0.030, -r * 0.875 + 0.010, -0.001),
+        ];
         let ups = [Z; 3];
-        g.add(sweep(&line, Some(&ups), &bar_section(0.015, 0.0085, 0.003), Mat::Satin).shaded(50.0));
+        g.add(
+            sweep(&line, Some(&ups), &bar_section(0.015, 0.0085, 0.003), Mat::Satin).shaded(50.0),
+        );
     }
 }
 
@@ -543,19 +673,37 @@ pub(crate) fn console(c: &Cabin, m: Mat, m2: Mat) -> Geo {
         let at = flat(front + 0.12, 0.0);
         let path = [at.put(V::default()), at.put(v(0.0, -0.02, 0.10)), at.put(v(0.0, -0.05, 0.24))];
         g.add(tube(&spline(&path, &[], false, 5), 0.0085, 10, Mat::Dark).shaded(60.0));
-        g.add(blob([0.052, 0.075, 0.056], 2.5, 6, Mat::Trim).at(at.put(v(0.0, -0.055, 0.275))).shaded(60.0));
+        g.add(
+            blob([0.052, 0.075, 0.056], 2.5, 6, Mat::Trim)
+                .at(at.put(v(0.0, -0.055, 0.275)))
+                .shaded(60.0),
+        );
         return g;
     }
     // The shifter in its frame.
     let f = flat(front + 0.030, half * 0.18);
-    g.add(f.on(rbox([0.066, 0.100, 0.004], 0.0018, Mat::Satin).at(v(0.0, 0.0, 0.0018))).shaded(50.0));
+    g.add(
+        f.on(rbox([0.066, 0.100, 0.004], 0.0018, Mat::Satin).at(v(0.0, 0.0, 0.0018))).shaded(50.0),
+    );
     if lux {
         // A small lever of glass and metal.
-        g.add(f.on(blob([0.044, 0.052, 0.050], 2.8, 7, Mat::Crystal).at(v(0.0, 0.0, 0.030))).shaded(20.0));
-        g.add(f.on(rbox([0.048, 0.056, 0.008], 0.0035, Mat::Satin).at(v(0.0, 0.0, 0.006))).shaded(50.0));
+        g.add(
+            f.on(blob([0.044, 0.052, 0.050], 2.8, 7, Mat::Crystal).at(v(0.0, 0.0, 0.030)))
+                .shaded(20.0),
+        );
+        g.add(
+            f.on(rbox([0.048, 0.056, 0.008], 0.0035, Mat::Satin).at(v(0.0, 0.0, 0.006)))
+                .shaded(50.0),
+        );
     } else {
         // A leather boot, then the knob.
-        let boot = [(0.003, 0.044, 0.030), (0.016, 0.034, 0.024), (0.030, 0.022, 0.017), (0.046, 0.0125, 0.012), (0.054, 0.0105, 0.0105)];
+        let boot = [
+            (0.003, 0.044, 0.030),
+            (0.016, 0.034, 0.024),
+            (0.030, 0.022, 0.017),
+            (0.046, 0.0125, 0.012),
+            (0.054, 0.0105, 0.0105),
+        ];
         let rings: Vec<Vec<V>> = boot
             .iter()
             .map(|(z, y, x)| {
@@ -572,7 +720,10 @@ pub(crate) fn console(c: &Cabin, m: Mat, m2: Mat) -> Geo {
         g.add(f.on(blob([0.044, 0.050, 0.066], 2.5, 7, m).at(v(0.0, -0.010, 0.086))).shaded(60.0));
         let ring = [(0.050, 0.0150), (0.053, 0.0165), (0.057, 0.0160), (0.060, 0.0140)];
         g.add(lathe(&ring, 24, Mat::Satin).moved(|p| f.lathe(v(0.0, -0.007, 0.0), p)).shaded(50.0));
-        g.add(f.on(rbox([0.020, 0.024, 0.003], 0.0014, Mat::Gloss).at(v(0.0, -0.010, 0.1185))).shaded(50.0));
+        g.add(
+            f.on(rbox([0.020, 0.024, 0.003], 0.0014, Mat::Gloss).at(v(0.0, -0.010, 0.1185)))
+                .shaded(50.0),
+        );
     }
     // A tray for a phone where the console begins to climb.
     let foot = mix(first + 0.26, dz, 0.42);
@@ -587,11 +738,19 @@ pub(crate) fn console(c: &Cabin, m: Mat, m2: Mat) -> Geo {
             })
             .collect();
         let ups = vec![t.out(); brim.len()];
-        g.add(sweep(&brim, Some(&ups), &bar_section(0.0046, 0.0038, 0.0016), Mat::Satin).shaded(50.0));
-        g.add(t.on(rbox([w - 0.004, 0.152, 0.003], 0.0013, Mat::Rubber).at(v(0.0, 0.0, 0.0012))).shaded(50.0));
+        g.add(
+            sweep(&brim, Some(&ups), &bar_section(0.0046, 0.0038, 0.0016), Mat::Satin).shaded(50.0),
+        );
+        g.add(
+            t.on(rbox([w - 0.004, 0.152, 0.003], 0.0013, Mat::Rubber).at(v(0.0, 0.0, 0.0012)))
+                .shaded(50.0),
+        );
         for i in 0..5 {
             let y = (f64::from(i) - 2.0) * 0.026;
-            g.add(t.on(rbox([w * 0.62, 0.0030, 0.0018], 0.0008, Mat::Rubber).at(v(0.0, y, 0.0032))).shaded(50.0));
+            g.add(
+                t.on(rbox([w * 0.62, 0.0030, 0.0018], 0.0008, Mat::Rubber).at(v(0.0, y, 0.0032)))
+                    .shaded(50.0),
+            );
         }
     }
     // Keys, the starter, and a dial to turn.
@@ -602,16 +761,31 @@ pub(crate) fn console(c: &Cabin, m: Mat, m2: Mat) -> Geo {
     let ring = [(0.0, 0.0175), (0.0055, 0.0175), (0.0068, 0.0162), (0.0058, 0.0148)];
     g.add(lathe(&ring, 28, Mat::Satin).moved(|p| start.lathe(V::default(), p)).shaded(50.0));
     let cap = [(0.0010, 0.0148), (0.0052, 0.0146), (0.0060, 0.0130), (0.0058, 0.0005)];
-    g.add(lathe(&cap, 28, if lux { Mat::Gloss } else { Mat::Ruby }).moved(|p| start.lathe(V::default(), p)).shaded(50.0));
+    g.add(
+        lathe(&cap, 28, if lux { Mat::Gloss } else { Mat::Ruby })
+            .moved(|p| start.lathe(V::default(), p))
+            .shaded(50.0),
+    );
     for i in 0..3 {
-        let at = Face { at: d.put(v(-half * 0.92 + 0.012, (f64::from(i) - 1.0) * 0.026, 0.0)), ..d };
-        g.add(at.on(rbox([0.026, 0.022, 0.006], 0.0024, Mat::Plastic).at(v(0.0, 0.0, 0.002))).shaded(50.0));
-        g.add(at.on(rbox([0.008, 0.0016, 0.001], 0.0004, Mat::Letter).at(v(0.0, 0.003, 0.0053))).shaded(50.0));
+        let at =
+            Face { at: d.put(v(-half * 0.92 + 0.012, (f64::from(i) - 1.0) * 0.026, 0.0)), ..d };
+        g.add(
+            at.on(rbox([0.026, 0.022, 0.006], 0.0024, Mat::Plastic).at(v(0.0, 0.0, 0.002)))
+                .shaded(50.0),
+        );
+        g.add(
+            at.on(rbox([0.008, 0.0016, 0.001], 0.0004, Mat::Letter).at(v(0.0, 0.003, 0.0053)))
+                .shaded(50.0),
+        );
     }
     // Two cups, then the armrest with its split lid.
     if first - front < -0.20 {
         for i in 0..2 {
-            cup(&mut g, &flat(front - 0.118 - 0.086 * f64::from(i), half * 0.10), (half * 0.40).clamp(0.030, 0.038));
+            cup(
+                &mut g,
+                &flat(front - 0.118 - 0.086 * f64::from(i), half * 0.10),
+                (half * 0.40).clamp(0.030, 0.038),
+            );
         }
     }
     let (r0, r1) = (front - 0.262, b + 0.010);
@@ -622,17 +796,31 @@ pub(crate) fn console(c: &Cabin, m: Mat, m2: Mat) -> Geo {
             let w = half * 0.975;
             let lid = rbox([w, 0.056, long], 0.017, m).moved(|p| {
                 // A soft pad: its top is a little full.
-                let k = (1.0 - (p.x / (w / 2.0)).powi(2)).max(0.0) * (1.0 - (p.z / (long / 2.0)).powi(4)).max(0.0);
-                v(p.x + s * (w / 2.0 + 0.0008), p.y + if p.y > 0.0 { 0.005 * k } else { 0.0 } + y, p.z + mid)
+                let k = (1.0 - (p.x / (w / 2.0)).powi(2)).max(0.0)
+                    * (1.0 - (p.z / (long / 2.0)).powi(4)).max(0.0);
+                v(
+                    p.x + s * (w / 2.0 + 0.0008),
+                    p.y + if p.y > 0.0 { 0.005 * k } else { 0.0 } + y,
+                    p.z + mid,
+                )
             });
             g.add(lid.shaded(55.0));
             let p: Vec<V> = (0..=10)
-                .map(|i| v(s * (w - 0.019), y + 0.0262, mid + long * 0.47 * (1.0 - f64::from(i) / 5.0)))
+                .map(|i| {
+                    v(s * (w - 0.019), y + 0.0262, mid + long * 0.47 * (1.0 - f64::from(i) / 5.0))
+                })
                 .collect();
             let ups = vec![v(s * 0.35, 1.0, 0.0).unit(); p.len()];
             g.add(seam(&p, &ups, 0.0038));
         }
-        g.add(boxed(v(0.0, y - 0.006, r0 + 0.002), [0.036, 0.014, 0.010], 0.004, FLAT, SAME, Mat::Satin));
+        g.add(boxed(
+            v(0.0, y - 0.006, r0 + 0.002),
+            [0.036, 0.014, 0.010],
+            0.004,
+            FLAT,
+            SAME,
+            Mat::Satin,
+        ));
         let _ = m2;
     }
     g
@@ -652,6 +840,10 @@ fn cup(g: &mut Geo, f: &Face, r: f64) {
     for i in 0..3 {
         let a = f64::from(i) / 3.0 * TAU + 0.4;
         let at = v(r * 0.86 * a.cos(), r * 0.86 * a.sin(), 0.004);
-        g.add(f.on(rbox([0.010, 0.006, 0.004], 0.002, Mat::Rubber).moved(|p| turned(p, [0.0, 0.0, a.to_degrees() + 90.0]) + at)).shaded(50.0));
+        g.add(
+            f.on(rbox([0.010, 0.006, 0.004], 0.002, Mat::Rubber)
+                .moved(|p| turned(p, [0.0, 0.0, a.to_degrees() + 90.0]) + at))
+                .shaded(50.0),
+        );
     }
 }

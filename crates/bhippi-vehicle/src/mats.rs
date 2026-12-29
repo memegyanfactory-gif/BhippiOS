@@ -63,6 +63,7 @@ mats! {
     Glow = "glow",
     Mesh = "mesh",
     Belt = "belt",
+    Deck = "deck",
     LampDay = "lamp_day",
     LampDayTurn = "lamp_day_turn",
     LampBeam = "lamp_beam",
@@ -79,6 +80,26 @@ mats! {
     LampReverse = "lamp_reverse",
     LampTurn = "lamp_turn",
     LampMarker = "lamp_marker",
+    NavRed = "lamp_nav_red",
+    NavGreen = "lamp_nav_green",
+    NavWhite = "lamp_nav_white",
+    Window = "lamp_window",
+    FlashBlue = "lamp_flash_blue",
+    FlashRed = "lamp_flash_red",
+    FlashAmber = "lamp_flash_amber",
+    FlashWhite = "lamp_flash_white",
+    Engine = "lamp_engine",
+    Engine2 = "lamp_engine2",
+    Tone1 = "tone1",
+    Tone2 = "tone2",
+    Tone3 = "tone3",
+    Tone4 = "tone4",
+    Tone5 = "tone5",
+    Tone6 = "tone6",
+    Brass = "brass",
+    Copper = "copper",
+    Foil = "foil",
+    Solar = "solar",
 }
 
 type Gives = &'static [(&'static str, [f32; 3])];
@@ -114,6 +135,18 @@ impl Mat {
             Mat::LampReverse => &[("reverse", [9.0, 8.7, 8.3])],
             Mat::LampTurn => &[TURN],
             Mat::LampMarker => &[("day", [2.5, 0.8, 0.05])],
+            // Red is to the left, green to the right.
+            Mat::NavRed => &[("day", [4.0, 0.05, 0.03])],
+            Mat::NavGreen => &[("day", [0.03, 2.8, 0.7])],
+            Mat::NavWhite => &[("day", [4.0, 3.9, 3.7])],
+            // A room with its lights on, seen through the pane.
+            Mat::Window => &[("day", [1.5, 1.12, 0.68])],
+            Mat::FlashBlue => &[("flash", [0.35, 1.6, 16.0])],
+            Mat::FlashRed => &[("flash", [16.0, 0.25, 0.12])],
+            Mat::FlashAmber => &[("flash", [14.0, 4.6, 0.25])],
+            Mat::FlashWhite => &[("flash", [20.0, 19.6, 19.0])],
+            Mat::Engine => &[("engine", [12.0, 4.4, 1.1])],
+            Mat::Engine2 => &[("engine", [1.6, 6.0, 14.0])],
             _ => &[],
         }
     }
@@ -122,33 +155,46 @@ impl Mat {
     }
     /// Whether it lies in the vehicle's one unwrap, where wear is painted.
     pub fn outside(self) -> bool {
-        self.lamp().is_empty() && !matches!(
-            self,
-            Mat::Leather
-                | Mat::Leather2
-                | Mat::Fabric
-                | Mat::Trim
-                | Mat::Carpet
-                | Mat::Screen
-                | Mat::Wood
-                | Mat::LedWhite
-                | Mat::LedRed
-                | Mat::LedAmber
-                | Mat::Bulb
-                | Mat::Reflector
-                | Mat::Beam
-                | Mat::Ruby
-                | Mat::Crystal
-                | Mat::Smoke
-                | Mat::Lining
-                | Mat::Perf
-                | Mat::Quilt
-                | Mat::Stitch
-                | Mat::Glow
-                | Mat::Mesh
-                | Mat::Belt
-        )
+        self.lamp().is_empty()
+            && !matches!(
+                self,
+                Mat::Leather
+                    | Mat::Leather2
+                    | Mat::Fabric
+                    | Mat::Trim
+                    | Mat::Carpet
+                    | Mat::Screen
+                    | Mat::Wood
+                    | Mat::LedWhite
+                    | Mat::LedRed
+                    | Mat::LedAmber
+                    | Mat::Bulb
+                    | Mat::Reflector
+                    | Mat::Beam
+                    | Mat::Ruby
+                    | Mat::Crystal
+                    | Mat::Smoke
+                    | Mat::Lining
+                    | Mat::Perf
+                    | Mat::Quilt
+                    | Mat::Stitch
+                    | Mat::Glow
+                    | Mat::Mesh
+                    | Mat::Belt
+            )
     }
+}
+
+/// A colour of a settings file: "#rrggbb", or "#rrggbb/0.4/1" with how
+/// rough and how much a metal it is.
+pub(crate) fn finish(s: &str) -> Option<([f32; 3], Option<f32>, Option<f32>)> {
+    let mut parts = s.split('/');
+    let c = hex(parts.next()?.trim())?;
+    let mut number = || match parts.next() {
+        Some(t) => t.trim().parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v)).map(Some),
+        None => Some(None),
+    };
+    Some((c, number()?, number()?))
 }
 
 /// "#rrggbb" as linear light.
@@ -207,7 +253,13 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         let c = on.map_or([0.0; 3], |g| g.1);
         let most = c.iter().fold(0.0f32, |a, b| a.max(*b));
         let body = match m {
-            Mat::LampTurn | Mat::LampMarker => [0.72, 0.30, 0.05, 1.0],
+            Mat::LampTurn | Mat::LampMarker | Mat::FlashAmber => [0.72, 0.30, 0.05, 1.0],
+            Mat::NavRed | Mat::FlashRed => [0.42, 0.010, 0.012, 1.0],
+            Mat::NavGreen => [0.010, 0.30, 0.09, 1.0],
+            Mat::FlashBlue => [0.012, 0.05, 0.42, 1.0],
+            // Dark while nothing burns.
+            Mat::Engine | Mat::Engine2 => [0.035, 0.034, 0.036, 1.0],
+            Mat::Window => [0.020, 0.022, 0.024, 1.0],
             Mat::LampTail
             | Mat::LampTailTurn
             | Mat::LampTailBrake
@@ -313,6 +365,20 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
             s.emissive_strength = 0.9;
             s
         }
+        // Plain enamel in any colour: `colors` says which.
+        Mat::Tone1 => flat(m, [0.48, 0.50, 0.52], 0.0, 0.38, "paint"),
+        Mat::Tone2 => flat(m, [0.045, 0.048, 0.052], 0.0, 0.45, "paint"),
+        Mat::Tone3 => flat(m, [0.70, 0.36, 0.015], 0.0, 0.38, "paint"),
+        Mat::Tone4 => flat(m, [0.36, 0.012, 0.012], 0.0, 0.38, "paint"),
+        Mat::Tone5 => flat(m, [0.014, 0.050, 0.20], 0.0, 0.38, "paint"),
+        Mat::Tone6 => flat(m, [0.075, 0.085, 0.035], 0.0, 0.70, "paint"),
+        Mat::Brass => flat(m, [0.887, 0.789, 0.434], 1.0, 0.24, "metal"),
+        Mat::Copper => flat(m, [0.926, 0.721, 0.504], 1.0, 0.28, "metal"),
+        // Insulation of a spacecraft: gold behind clear film, all creases.
+        Mat::Foil => flat(m, [0.96, 0.62, 0.20], 1.0, 0.16, "metal"),
+        Mat::Solar => coat(flat(m, [1.0, 1.0, 1.0], 0.2, 0.30, "glass"), 1.0, 0.03),
+        // Teak, scrubbed grey.
+        Mat::Deck => flat(m, [0.36, 0.27, 0.18], 0.0, 0.72, "plastic"),
         Mat::Plate => flat(m, [0.75, 0.76, 0.74], 0.0, 0.45, "plastic"),
         Mat::PlateText => flat(m, [0.01, 0.012, 0.03], 0.0, 0.5, "plastic"),
         Mat::Wood => coat(flat(m, [0.16, 0.065, 0.022], 0.0, 0.5, "none"), 0.8, 0.08),
@@ -333,6 +399,16 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         | Mat::LampThird
         | Mat::LampReverse
         | Mat::LampTurn
-        | Mat::LampMarker => lamp(),
+        | Mat::LampMarker
+        | Mat::NavRed
+        | Mat::NavGreen
+        | Mat::NavWhite
+        | Mat::Window
+        | Mat::FlashBlue
+        | Mat::FlashRed
+        | Mat::FlashAmber
+        | Mat::FlashWhite
+        | Mat::Engine
+        | Mat::Engine2 => lamp(),
     }
 }

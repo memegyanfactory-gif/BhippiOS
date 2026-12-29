@@ -151,7 +151,8 @@ impl Room<'_> {
         for [a, b] in &self.edge {
             let ab = [b[0] - a[0], b[1] - a[1]];
             let l = ab[0] * ab[0] + ab[1] * ab[1];
-            let t = (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / l.max(1e-14)).clamp(0.0, 1.0);
+            let t =
+                (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / l.max(1e-14)).clamp(0.0, 1.0);
             let near = [a[0] + ab[0] * t, a[1] + ab[1] * t];
             let d = far(q, near);
             if d < best.0 {
@@ -232,13 +233,24 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
             _ => [0.0, 1.0 - t],
         }
     };
-    let c = cloth.at(0.5, 0.5).0.lerp(cloth.at(if middle == Some(3) { 0.0 } else { 0.5 }, 0.5).0, 0.5);
+    let c =
+        cloth.at(0.5, 0.5).0.lerp(cloth.at(if middle == Some(3) { 0.0 } else { 0.5 }, 0.5).0, 0.5);
     // Small lamps have smaller steps.
     let k = (cloth.size[1] / 0.09).clamp(0.25, 1.0);
-    let mut room =
-        Room { aim, cloth: &cloth, c, edge: Vec::new(), lip: LIP * k, middle, deep: l.depth, tubs: Vec::new(), tinted: clear && l.cover != Mat::Lens };
+    let mut room = Room {
+        aim,
+        cloth: &cloth,
+        c,
+        edge: Vec::new(),
+        lip: LIP * k,
+        middle,
+        deep: l.depth,
+        tubs: Vec::new(),
+        tinted: clear && l.cover != Mat::Lens,
+    };
     for s in (0..4).filter(|s| middle != Some(*s)) {
-        let p: Vec<P2> = (0..=40).map(|i| room.flat(room.cover(border(s, i as f64 / 40.0)).0)).collect();
+        let p: Vec<P2> =
+            (0..=40).map(|i| room.flat(room.cover(border(s, i as f64 / 40.0)).0)).collect();
         room.edge.extend(p.windows(2).map(|w| [w[0], w[1]]));
     }
     let mut ways = Vec::new();
@@ -248,7 +260,11 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
     let room = room;
     let deep = room.deep;
     let red = l.cover == Mat::LensRed;
-    let facet = if red || matches!(l.house, Mat::Chrome | Mat::Reflector) { Mat::Crystal } else { Mat::Smoke };
+    let facet = if red || matches!(l.house, Mat::Chrome | Mat::Reflector) {
+        Mat::Crystal
+    } else {
+        Mat::Smoke
+    };
     let (wall, line) = if clear { (Mat::Gloss, Mat::Satin) } else { (l.house, l.house) };
     let steps = [
         (0.0, 0.004, wall),
@@ -297,7 +313,11 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
         let up = if clear && i % 2 == 1 && j % 2 == 1 { 0.0027 } else { 0.0 };
         room.back(a, deep + room.sink(a) - up)
     });
-    if clear { made.cut.add(towards(rear)) } else { made.soft.add(towards(rear)) }
+    if clear {
+        made.cut.add(towards(rear))
+    } else {
+        made.soft.add(towards(rear))
+    }
     if l.shell {
         for s in (0..4).filter(|s| middle != Some(*s)) {
             let n = if s % 2 == 0 { 22 } else { 10 };
@@ -442,9 +462,8 @@ fn lay(room: &Room<'_>, it: &Item) -> Result<Way, String> {
             uv[k.unwrap_or(0)]
         })
         .collect();
-    let still: Vec<bool> = (0..=n)
-        .map(|k| (k == 0 || k == n) && room.on_middle(room.cover(a[k]).0))
-        .collect();
+    let still: Vec<bool> =
+        (0..=n).map(|k| (k == 0 || k == n) && room.on_middle(room.cover(a[k]).0)).collect();
     let need = it.w / 2.0 + if it.w > 0.0055 { SIDE + 0.0004 } else { 0.0024 };
     // What is in the way pushes it aside; the push spreads along the guide,
     // so that it keeps its own shape and runs round things in one sweep.
@@ -649,7 +668,8 @@ fn item(
                 (r * 0.010, r * 0.992),
                 (-r * 0.06, r * 0.985),
             ];
-            let ring_m = if color.blinks() || matches!(color, Mat::LedWhite) { Mat::Satin } else { color };
+            let ring_m =
+                if color.blinks() || matches!(color, Mat::LedWhite) { Mat::Satin } else { color };
             made.soft.add(put(lathe(&ring, 40, ring_m)));
             // The lens: a thick glass dome, a silver bowl behind it.
             let dome: Vec<(f64, f64)> = (0..=7)
@@ -754,7 +774,8 @@ fn item(
                 (0.0032, r - it.w * 0.5 - 0.0050),
                 (-0.012, r - it.w * 0.5 - 0.0050),
             ];
-            made.soft.add(lathe(&hem, n, Mat::Gloss).flipped().flipped().moved(|p| aim.lathe(at, p)));
+            made.soft
+                .add(lathe(&hem, n, Mat::Gloss).flipped().flipped().moved(|p| aim.lathe(at, p)));
             let p: Vec<V> = (0..=12)
                 .map(|i| {
                     let a = f64::from(i) / 12.0 * TAU;
@@ -780,7 +801,12 @@ fn item(
                     [-c * 0.98, high * 0.56, 0.0],
                     [-c, -0.0004, 0.0],
                 ];
-                made.soft.add(running(along(&at, aim.dir, &core, &[m]).toward(&at), core.len(), m, &at));
+                made.soft.add(running(
+                    along(&at, aim.dir, &core, &[m]).toward(&at),
+                    core.len(),
+                    m,
+                    &at,
+                ));
                 let t = if it.i == "bar" { 0.0 } else { h * 0.10 };
                 let clear = [
                     [h, 0.0002, 0.0],
@@ -821,7 +847,9 @@ fn item(
                     let side = up.cross(t).unit();
                     let end = grid(4, 1, Mat::Gloss, |i, j| {
                         let x = mix(-h - SIDE, h + SIDE, i as f64 / 4.0);
-                        p + side * x + up * if j == 0 { -room.deep } else { brim - 0.0002 } + t * 0.0003
+                        p + side * x
+                            + up * if j == 0 { -room.deep } else { brim - 0.0002 }
+                            + t * 0.0003
                     });
                     if !(room.on_middle(room.cover(w.a[k]).0)) {
                         made.soft.add(end.facing(t));
@@ -836,7 +864,12 @@ fn item(
                     [-h, high * 0.6, 0.0],
                     [-h, -0.0040, 0.0],
                 ];
-                made.soft.add(running(along(&at, aim.dir, &bar, &[m]).toward(&at), bar.len(), m, &at));
+                made.soft.add(running(
+                    along(&at, aim.dir, &bar, &[m]).toward(&at),
+                    bar.len(),
+                    m,
+                    &at,
+                ));
             }
             let far = Line::new(at.iter().map(|a| a.0 + a.1 * (high * 0.3)).collect());
             let n = ((far.length() / 0.045).ceil() as usize).clamp(2, 14);
@@ -867,7 +900,10 @@ fn item(
                             let d = far(*n, q).max(1e-6);
                             let gap = w.w / 2.0 + SIDE + 0.0006 + h / 2.0 - d;
                             if gap > 0.0 {
-                                q = [q[0] + (q[0] - n[0]) / d * gap, q[1] + (q[1] - n[1]) / d * gap];
+                                q = [
+                                    q[0] + (q[0] - n[0]) / d * gap,
+                                    q[1] + (q[1] - n[1]) / d * gap,
+                                ];
                             }
                         }
                     }
@@ -875,7 +911,10 @@ fn item(
                         let d = far(t.q, q).max(1e-6);
                         let gap = t.out + half - d;
                         if gap > 0.0 {
-                            q = [q[0] + (q[0] - t.q[0]) / d * gap, q[1] + (q[1] - t.q[1]) / d * gap];
+                            q = [
+                                q[0] + (q[0] - t.q[0]) / d * gap,
+                                q[1] + (q[1] - t.q[1]) / d * gap,
+                            ];
                         }
                     }
                 }
@@ -902,7 +941,8 @@ fn item(
                 made.cut.add(hem.facing(aim.dir));
                 let cup = grid(16, 2, Mat::Crystal, |i, j| {
                     let s = [0.445, 0.36, 0.25][j];
-                    let z = [0.0016, -deep * 0.42, -deep][j] - if j == 1 && i % 2 == 1 { deep * 0.16 } else { 0.0 };
+                    let z = [0.0016, -deep * 0.42, -deep][j]
+                        - if j == 1 && i % 2 == 1 { deep * 0.16 } else { 0.0 };
                     let i = i % 16;
                     let (c, t) = (i / 4, (i % 4) as f64 / 4.0);
                     let k = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
@@ -945,7 +985,8 @@ fn item(
                     let q = room.flat(room.cover(a).0);
                     let free = i < 61
                         && room.tubs.iter().all(|t| far(t.q, q) > t.out + 0.003)
-                        && (ways.iter()).all(|w| w.q.iter().all(|o| far(*o, q) > w.w / 2.0 + SIDE + 0.0020));
+                        && (ways.iter())
+                            .all(|w| w.q.iter().all(|o| far(*o, q) > w.w / 2.0 + SIDE + 0.0020));
                     if free {
                         run.push(room.back(a, d));
                     } else if run.len() > 3 {
@@ -999,9 +1040,8 @@ fn clear_of(m: Mat, room: &Room<'_>) -> Mat {
 impl Geo {
     /// Turned over quad by quad to look the way the guide's places face.
     fn toward(self, at: &[(V, V)]) -> Geo {
-        let near = |p: V| {
-            at.iter().min_by(|a, b| (a.0 - p).len().total_cmp(&(b.0 - p).len())).copied()
-        };
+        let near =
+            |p: V| at.iter().min_by(|a, b| (a.0 - p).len().total_cmp(&(b.0 - p).len())).copied();
         let mut g = self;
         for k in 0..g.q.len() {
             let q = g.q[k];

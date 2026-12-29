@@ -10,6 +10,7 @@
 mod atlas;
 mod bake;
 mod face;
+mod family;
 mod font;
 pub mod gauge;
 pub mod look;
@@ -25,18 +26,20 @@ mod seams;
 mod shop;
 pub mod spec;
 mod tree;
+mod warp;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bhippi_formats::glb_scene::{
-    Scene, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneNode, SceneTexture, write_scene,
+    Scene, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneMotion, SceneNode, SceneTexture,
+    SceneView, write_scene,
 };
 
 use math::*;
 use mats::{Mat, hex};
 use mesh::Geo;
 use panel::{End, Hole, Net, crossing};
-use parts::{cabin, lamp, trim, wheel};
+use parts::{cabin, deck, lamp, trim, wheel};
 use shop::Shop;
 pub use spec::Spec;
 use spec::{Panel, Part};
@@ -97,6 +100,20 @@ pub struct Facts {
     /// The driver's eye, and the hip point of every seat.
     pub eye: Option<[f32; 3]>,
     pub seats: Vec<[f32; 3]>,
+    /// Places to look from that the settings name: "Bridge".
+    pub views: Vec<spec::Look>,
+    /// Its moving parts: node, how, the ends, what it is called.
+    pub moves: Vec<Move>,
+}
+
+/// A part that moves, for whoever shows the vehicle.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct Move {
+    pub node: String,
+    pub kind: String,
+    pub axis: [f32; 3],
+    pub range: [f32; 2],
+    pub name: String,
 }
 
 pub struct Vehicle {
@@ -110,9 +127,24 @@ impl Vehicle {
     }
 }
 
-/// Reads a settings file.
+/// Reads a settings file that builds on no other.
 pub fn read(text: &str) -> Result<Spec, String> {
-    let spec: Spec = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    read_with(text, &|name| Err(format!("{name} is not there")))
+}
+
+/// Reads a settings file from a folder of them, with the files it builds on.
+pub fn load(path: &std::path::Path) -> Result<Spec, String> {
+    let open = |p: &std::path::Path| {
+        std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    read_with(&open(path)?, &|name| open(&dir.join(name)))
+}
+
+/// Reads a settings file; `fetch` finds the ones it builds on by name.
+pub fn read_with(text: &str, fetch: family::Fetch<'_>) -> Result<Spec, String> {
+    let whole = family::whole(text, fetch)?;
+    let spec: Spec = serde_json::from_value(whole).map_err(|e| e.to_string())?;
     if spec.format != "bhippi-vehicle" {
         return Err("a vehicle's settings start with \"format\": \"bhippi-vehicle\"".into());
     }
@@ -144,8 +176,6 @@ pub fn shape(spec: &Spec, master: &str) -> Result<Vehicle, String> {
         materials: vec![paint],
         nodes: vec![SceneNode {
             name: "body".into(),
-            parent: None,
-            translation: [0.0; 3],
             meshes: vec![SceneMesh {
                 name: "shape".into(),
                 positions: p.iter().map(|p| p.f32()).collect(),
@@ -154,6 +184,7 @@ pub fn shape(spec: &Spec, master: &str) -> Result<Vehicle, String> {
                 indices: t.into_iter().flatten().collect(),
                 material: 0,
             }],
+            ..SceneNode::default()
         }],
         ..Scene::default()
     };
@@ -258,7 +289,8 @@ fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
         };
         let (a, b) = (&a[a.len() - 1].1.line, &b[0].1.line);
         // They run together away from the side across.
-        let (Some(from), Some(to)) = (start[before].or(end[across]), end[after].or(start[across])) else {
+        let (Some(from), Some(to)) = (start[before].or(end[across]), end[after].or(start[across]))
+        else {
             return Err("the side across from a tip `~` must be a curve".into());
         };
         let mut best: Option<(f64, f64, f64)> = None;
@@ -407,13 +439,27 @@ pub fn gauge(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
     Ok(gauge::measure(&all))
 }
 
+/// A finished panel: one side of the vehicle, or all of it when it runs
+/// across the middle.
+struct Skin {
+    g: Geo,
+    whole: bool,
+    used: Used,
+}
+
+impl Skin {
+    fn both(self) -> Geo {
+        if self.whole { self.g } else { self.g.both() }
+    }
+}
+
 fn panel(
     shop: &Shop,
     spec: &Spec,
     p: &Panel,
     sides: Sides,
     rims: &mut Vec<gauge::Rim>,
-) -> Result<(Geo, Used), String> {
+) -> Result<Skin, String> {
     let on = shop.master(p.on.as_deref())?;
     let Sides { lines: sides, turns, used, joined, .. } = sides;
     let mut ends = [End::Gap; 4];
@@ -470,7 +516,7 @@ fn panel(
         joined,
     };
     let g = net.build_with(rims)?;
-    Ok((if middle { g } else { g.both() }, used))
+    Ok(Skin { g, whole: middle, used })
 }
 
 fn pair(g: Geo, both: bool) -> Geo {
@@ -478,6 +524,12 @@ fn pair(g: Geo, both: bool) -> Geo {
 }
 
 fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
+    let mut g = shape_of(shop, spec, p)?;
+    named(p, &mut g);
+    Ok(g)
+}
+
+fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
     let m = trim::mat;
     Ok(match p {
         Part::Strip { c, from, to, w, h, off, lift, m: k, both, on } => pair(
@@ -539,8 +591,22 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             // One that runs across the middle has both its halves.
             pair(g, *both && shop.line(c)?.closed)
         }
-        Part::Grille { c, dir, style, size, w, d, back, room,
-            turn, m: k, frame, frame_m, on, both } => {
+        Part::Grille {
+            c,
+            dir,
+            style,
+            size,
+            w,
+            d,
+            back,
+            room,
+            turn,
+            m: k,
+            frame,
+            frame_m,
+            on,
+            both,
+        } => {
             let g = lamp::grille(
                 shop,
                 &lamp::GrilleShape {
@@ -570,6 +636,22 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Handle { at, style, m: k, l, on } => {
             trim::handle(shop, *at, style, *l, m(k)?, on.as_deref())?.both()
         }
+        Part::Wheel { at, r, w, rim, rot, wheel: name, disc, both } => {
+            let shape = match spec.wheels.get(name) {
+                Some(w) => w.clone(),
+                None if name.is_empty() => spec.wheels.values().next().cloned().unwrap_or_default(),
+                None => return Err(format!("there is no wheel {name}")),
+            };
+            let a = spec::Axle { r: *r, w: *w, rim: *rim, disc: *disc, ..spec::Axle::default() };
+            pair(wheel::wheel(&a, &shape, 1.0).turned(*rot).at(V::of(*at)), *both)
+        }
+        Part::Rail { p, h, r, step, rails, lin, up, m: k, both } => {
+            pair(deck::rail(p, *lin, [*h, *r, *step], *rails, V::of(*up).unit(), m(k)?)?, *both)
+        }
+        Part::Ladder { from, to, w, r, step, out, cage, m: k, both } => pair(
+            deck::ladder(V::of(*from), V::of(*to), [*w, *r, *step], V::of(*out), *cage, m(k)?)?,
+            *both,
+        ),
         Part::Spare { at, rot, axle, both } => {
             let a = spec.axles.get(*axle).ok_or("no such axle")?;
             let w = spec.wheels.get(&a.wheel).cloned().unwrap_or_default();
@@ -706,6 +788,46 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             }
             g
         }
+        Part::Group { parts, at, rot, scale, n, step, round, axis, both } => {
+            let before = shop.lights.borrow().len();
+            let mut one = Geo::default();
+            for (i, p) in parts.iter().enumerate() {
+                one.add(part(shop, spec, p).map_err(|e| format!("in the group, {i}: {e}"))?);
+            }
+            let own: Vec<Light> = shop.lights.borrow_mut().split_off(before);
+            let axis = V::of(*axis).unit();
+            let times = n.map(|n| n.max(1));
+            let spin = (*round).max(1);
+            if times.iter().product::<usize>() * spin > 20_000 {
+                return Err("a group of more than 20,000".into());
+            }
+            let mut g = Geo::default();
+            for i in 0..times.iter().product::<usize>() * spin {
+                let (k, s) = (i / spin, i % spin);
+                let (a, b, c) = (k % times[0], k / times[0] % times[1], k / times[0] / times[1]);
+                let o = V::of(*at) + v(step[0] * a as f64, step[1] * b as f64, step[2] * c as f64);
+                let angle = s as f64 / spin as f64 * std::f64::consts::TAU;
+                let way = |p: V| math::turn(turned(p, *rot), axis, angle);
+                let mut copy = one.clone().moved(|p| way(p * *scale) + o);
+                copy.n.iter_mut().for_each(|n| *n = way(*n));
+                g.add(copy);
+                let mut lights = shop.lights.borrow_mut();
+                for l in &own {
+                    let p = l.p.iter().map(|p| (way(V::of32(*p) * *scale) + o).f32()).collect();
+                    let l = Light {
+                        p,
+                        dir: way(V::of32(l.dir)).f32(),
+                        r: l.r * *scale as f32,
+                        ..l.clone()
+                    };
+                    if *both {
+                        lights.push(l.mirrored());
+                    }
+                    lights.push(l);
+                }
+            }
+            pair(g, *both)
+        }
         Part::Seat { at, style, m: k, m2, both } => {
             pair(cabin::seat(V::of(*at), style, m(k)?, m(m2)?), *both)
         }
@@ -713,8 +835,12 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
     })
 }
 
+/// One node of the file.
 struct Piece {
     name: String,
+    /// What it is fixed to, by name; none: it stands by itself.
+    of: Option<String>,
+    motion: Option<SceneMotion>,
     /// Where its node stands; its points are relative to it.
     at: V,
     geo: Geo,
@@ -726,6 +852,161 @@ struct Piece {
     solid: u32,
 }
 
+impl Default for Piece {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            of: None,
+            motion: None,
+            at: V::default(),
+            geo: Geo::default(),
+            inside: false,
+            as_piece: None,
+            solid: u32::MAX,
+        }
+    }
+}
+
+impl Piece {
+    /// It turns by itself: only its own shape shades it, and it shades
+    /// nothing.
+    fn spins(&self) -> bool {
+        self.motion.as_ref().is_some_and(|m| m.kind == "spin")
+    }
+}
+
+/// A part that moves by itself, or two of them.
+fn moving(
+    shop: &Shop,
+    spec: &Spec,
+    n: &spec::Node,
+    taken: &mut BTreeMap<String, Skin>,
+    pieces: &mut Vec<Piece>,
+) -> Result<(), String> {
+    if n.n.is_empty() || pieces.iter().any(|p| p.name == n.n) {
+        return Err("a node needs a name of its own".into());
+    }
+    let of = if n.of.is_empty() { "body" } else { &n.of };
+    // Where it stands: a local one counts from what it is fixed to, and
+    // turns with it.
+    let mut yaw = 0.0;
+    let mut at = V::of(n.at);
+    if n.local {
+        yaw = n.yaw;
+        if of != "body" {
+            let (parent, turn) = spot(spec, of)?;
+            at = parent + turned(at, [0.0, turn, 0.0]);
+            yaw += turn;
+        }
+    }
+    let mut work = if n.local {
+        let own = Spec {
+            masters: n.masters.clone(),
+            press: n.press.clone(),
+            curves: n.curves.clone(),
+            panels: n.panels.clone(),
+            join: n.join.clone(),
+            parts: n.parts.clone(),
+            wheels: spec.wheels.clone(),
+            quad: spec.quad,
+            gap: spec.gap,
+            ..Spec::default()
+        };
+        let mut place = Shop::new(&own)?;
+        let sides = seams::fit(&mut place, &own)?;
+        let mut w = assemble(&place, &own, &sides)?;
+        w.geo = w.geo.turned([0.0, yaw, 0.0]);
+        let moved = |p: &[f32; 3]| (turned(V::of32(*p), [0.0, yaw, 0.0]) + at).f32();
+        for l in place.lights.take() {
+            let dir = turned(V::of32(l.dir), [0.0, yaw, 0.0]).f32();
+            shop.lights.borrow_mut().push(Light { p: l.p.iter().map(moved).collect(), dir, ..l });
+        }
+        w
+    } else {
+        let own = Spec { parts: n.parts.clone(), ..spec.clone() };
+        let own = Spec { panels: Vec::new(), join: Vec::new(), nodes: Vec::new(), ..own };
+        let mut w = assemble(shop, &own, &[])?;
+        w.geo = w.geo.at(-at);
+        w
+    };
+    let bare = work.geo.islands();
+    for name in &n.take {
+        let skin = taken.remove(name).ok_or_else(|| format!("there is no panel {name} to take"))?;
+        let g = if n.both { skin.g } else { skin.both() };
+        work.geo.add(g.at(-at));
+    }
+    if work.solid < bare {
+        // Its own letters came first; everything may shade it then.
+        work.solid = u32::MAX;
+    }
+    let motion = |side: f64| -> Result<Option<SceneMotion>, String> {
+        let Some(m) = &n.motion else { return Ok(None) };
+        let kind = ["turn", "slide", "spin"].into_iter().find(|k| *k == m.kind);
+        let kind =
+            kind.ok_or_else(|| format!("it cannot {}; it can turn, slide or spin", m.kind))?;
+        let mut axis = turned(V::of(m.axis), [0.0, yaw, 0.0]);
+        if side < 0.0 {
+            // Mirrored: what slides goes the other way across, what turns
+            // turns the other way round.
+            axis = if kind == "slide" { axis.mirrored() } else { -axis.mirrored() };
+        }
+        let name = match (n.both, side < 0.0) {
+            (false, _) => m.name.clone(),
+            (true, false) => format!("{} left", m.name),
+            (true, true) => format!("{} right", m.name),
+        };
+        let axis = axis.unit().f32().map(|c| if c.abs() < 1e-6 { 0.0 } else { c });
+        Ok(Some(SceneMotion { kind, axis, range: m.range.map(|r| r as f32), name }))
+    };
+    let first = pieces.len();
+    let on = |suffix: &str| {
+        // What stands on one of two stands on its own side's.
+        let twin = format!("{of}{suffix}");
+        if pieces.iter().any(|p| p.name == twin) { twin } else { of.to_string() }
+    };
+    let (left, right) = (on("_l"), on("_r"));
+    if of != "body" && !pieces.iter().any(|p| p.name == left) {
+        return Err(format!("it is fixed to {of}, which does not come before it"));
+    }
+    let mirror = n.both.then(|| work.geo.mirrored());
+    pieces.push(Piece {
+        name: if n.both { format!("{}_l", n.n) } else { n.n.clone() },
+        of: Some(left),
+        motion: motion(1.0)?,
+        at,
+        geo: work.geo,
+        solid: work.solid,
+        ..Piece::default()
+    });
+    if let Some(geo) = mirror {
+        pieces.push(Piece {
+            name: format!("{}_r", n.n),
+            of: Some(right),
+            motion: motion(-1.0)?,
+            at: at.mirrored(),
+            geo,
+            as_piece: Some(first),
+            solid: work.solid,
+            ..Piece::default()
+        });
+    }
+    Ok(())
+}
+
+/// Where a node stands on the vehicle, and how far it is turned.
+fn spot(spec: &Spec, name: &str) -> Result<(V, f64), String> {
+    let n = (spec.nodes.iter().find(|n| n.n == name))
+        .ok_or_else(|| format!("there is no node {name}"))?;
+    if !n.local {
+        return Ok((V::of(n.at), 0.0));
+    }
+    if n.of.is_empty() || n.of == "body" {
+        return Ok((V::of(n.at), n.yaw));
+    }
+    let (at, yaw) = spot(spec, &n.of)?;
+    Ok((at + turned(V::of(n.at), [0.0, yaw, 0.0]), yaw + n.yaw))
+}
+
 /// How far under the skin the roof and the pillars are lined.
 const LINED: f64 = 0.024;
 
@@ -734,8 +1015,10 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
     let skin = shop.master(None).ok();
     let over = |x: f64, z: f64| -> f64 {
         let seen = skin.map(|s| s.seen(spec::Side::T, x, z).0);
-        seen.filter(|p| (p.x - x).abs() < 0.03 && (p.z - z).abs() < 0.03 && (p.y - c.roof).abs() < 0.22)
-            .map_or(c.roof, |p| p.y - LINED)
+        seen.filter(|p| {
+            (p.x - x).abs() < 0.03 && (p.z - z).abs() < 0.03 && (p.y - c.roof).abs() < 0.22
+        })
+        .map_or(c.roof, |p| p.y - LINED)
     };
     let mut g = cabin::cabin(c, &over)?;
     if c.roof <= 0.0 {
@@ -760,7 +1043,8 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
             ..p.clone()
         };
         // What cannot be lined this way stays bare; it is in the dark.
-        let Ok((skin, _)) = panel(shop, spec, &copy, s.clone(), &mut Vec::new()) else { continue };
+        let Ok(skin) = panel(shop, spec, &copy, s.clone(), &mut Vec::new()) else { continue };
+        let skin = skin.both();
         let keep = |q: V, n: V| {
             let roof = n.y > 0.8;
             let [a, b] = c.roof_ends;
@@ -785,16 +1069,16 @@ struct Lit {
     dir: V,
 }
 
-/// Lights that are plain parts: what they do, and where they are.
-fn lit(p: &Part, g: &mut Geo, out: &mut Vec<Lit>) {
-    if matches!(p, Part::Lamp { .. } | Part::Mirror { .. }) {
+/// Lights that are plain parts: what they do, and when their turn comes in a
+/// signal: `lamp_turn@0.5`.
+fn named(p: &Part, g: &mut Geo) {
+    if matches!(p, Part::Lamp { .. } | Part::Mirror { .. } | Part::Group { .. }) {
         return;
     }
     let strip = matches!(p, Part::Strip { .. });
-    let mut boxes: BTreeMap<(Mat, bool), (V, V)> = BTreeMap::new();
-    for k in 0..g.m.len() {
-        let (a, c) = (g.p[g.q[k][0] as usize], g.p[g.q[k][2] as usize]);
-        let m = match g.m[k] {
+    let mut seen = vec![false; g.p.len()];
+    for (m, q) in g.m.iter_mut().zip(&g.q) {
+        *m = match *m {
             Mat::LedWhite if strip => Mat::LampDay,
             Mat::LedRed if strip => Mat::LampTail,
             Mat::LedWhite => Mat::LampFog,
@@ -802,34 +1086,43 @@ fn lit(p: &Part, g: &mut Geo, out: &mut Vec<Lit>) {
             Mat::LedRed => Mat::LampThird,
             m => m,
         };
-        g.m[k] = m;
-        if m.lamp().is_empty() {
+        if !m.lamp().is_empty() {
+            q.iter().for_each(|i| seen[*i as usize] = true);
+        }
+    }
+    if !seen.contains(&true) {
+        return;
+    }
+    let name = serde_json::to_value(p).ok().and_then(|p| Some(p.get("m")?.as_str()?.to_string()));
+    let turn = name.and_then(|n| n.split_once('@')?.1.parse::<f64>().ok()).unwrap_or(0.0);
+    for (uv, _) in g.uv.iter_mut().zip(&seen).filter(|(_, s)| **s) {
+        *uv = [turn, 0.0];
+    }
+}
+
+/// Where the plain parts that give light are.
+fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
+    if matches!(p, Part::Lamp { .. } | Part::Mirror { .. }) {
+        return;
+    }
+    let mut boxes: BTreeMap<(Mat, u32, bool), (V, V)> = BTreeMap::new();
+    for (q, m) in g.q.iter().zip(&g.m) {
+        // Windows and nozzles glow; they are no lamps.
+        let quiet = matches!(m, Mat::Window | Mat::Engine | Mat::Engine2);
+        if m.lamp().is_empty() || quiet {
             continue;
         }
-        let e = boxes.entry((m, a.x + c.x < 0.0)).or_insert((a, a));
-        for q in g.q[k] {
-            let q = g.p[q as usize];
+        let (a, c) = (g.p[q[0] as usize], g.p[q[2] as usize]);
+        // Each lamp of a group by itself.
+        let which = if matches!(p, Part::Group { .. }) { g.isl[q[0] as usize] } else { 0 };
+        let e = boxes.entry((*m, which, a.x + c.x < 0.0)).or_insert((a, a));
+        for i in q {
+            let q = g.p[*i as usize];
             e.0 = v(e.0.x.min(q.x), e.0.y.min(q.y), e.0.z.min(q.z));
             e.1 = v(e.1.x.max(q.x), e.1.y.max(q.y), e.1.z.max(q.z));
         }
     }
-    if boxes.is_empty() {
-        return;
-    }
-    // When its turn comes in a signal: `lamp_turn@0.5`.
-    let name = serde_json::to_value(p).ok().and_then(|p| Some(p.get("m")?.as_str()?.to_string()));
-    let turn = name.and_then(|n| n.split_once('@')?.1.parse::<f64>().ok()).unwrap_or(0.0);
-    let seen: Vec<bool> = {
-        let mut s = vec![false; g.p.len()];
-        for (q, _) in g.q.iter().zip(&g.m).filter(|(_, m)| !m.lamp().is_empty()) {
-            q.iter().for_each(|i| s[*i as usize] = true);
-        }
-        s
-    };
-    for (uv, _) in g.uv.iter_mut().zip(&seen).filter(|(_, s)| **s) {
-        *uv = [turn, 0.0];
-    }
-    for ((m, _), (lo, hi)) in boxes {
+    for ((m, _, _), (lo, hi)) in boxes {
         let at = (lo + hi) * 0.5;
         let r = ((hi.x - lo.x).max(hi.y - lo.y) * 0.5).clamp(0.004, 0.12);
         let rear = m.lamp().iter().any(|g| matches!(g.0, "tail" | "brake" | "reverse"));
@@ -841,7 +1134,10 @@ fn lit(p: &Part, g: &mut Geo, out: &mut Vec<Lit>) {
 /// Lights that stand close together count as one.
 fn cluster(all: &[Lit], out: &mut Vec<Light>) {
     let mut left: Vec<&Lit> = all.iter().collect();
-    while let Some(first) = left.first().copied() {
+    // A ship has hundreds; the first of each kind will do for real lights.
+    let mut room = 40;
+    while let Some(first) = left.first().copied().filter(|_| room > 0) {
+        room -= 1;
         let (near, far): (Vec<&Lit>, Vec<&Lit>) = left.iter().partition(|l| {
             l.m == first.m && l.at.x * first.at.x >= 0.0 && (l.at - first.at).len() < 0.75
         });
@@ -855,17 +1151,31 @@ fn cluster(all: &[Lit], out: &mut Vec<Light>) {
     }
 }
 
-/// Models a vehicle.
-pub fn make(spec: &Spec) -> Result<Vehicle, String> {
-    let mut shop = Shop::new(spec)?;
-    let sides = seams::fit(&mut shop, spec)?;
-    let shop = shop;
+/// What a body or a moving part is put together from.
+struct Work {
+    geo: Geo,
+    /// Islands from this one on lie on the skin and shade nothing.
+    solid: u32,
+    /// Panels that belong to something that moves.
+    taken: BTreeMap<String, Skin>,
+}
+
+/// Panels, what lies behind their gaps, and parts.
+fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
+    let taken: BTreeSet<&str> =
+        spec.nodes.iter().flat_map(|n| &n.take).map(String::as_str).collect();
+    let mut away = BTreeMap::new();
     let mut body = Geo::default();
     let mut cuts: BTreeMap<String, (f64, f64)> = BTreeMap::new();
-    for (p, s) in spec.panels.iter().zip(&sides) {
-        let (g, used) = panel(&shop, spec, p, s.clone(), &mut Vec::new())
+    for (p, s) in spec.panels.iter().zip(sides) {
+        let mut skin = panel(shop, spec, p, s.clone(), &mut Vec::new())
             .map_err(|e| format!("panel {}: {e}", p.n))?;
-        body.add(g);
+        let used = std::mem::take(&mut skin.used);
+        if taken.contains(p.n.as_str()) {
+            away.insert(p.n.clone(), skin);
+        } else {
+            body.add(skin.both());
+        }
         for b in &s.bows {
             body.add(trim::behind(shop.master(p.on.as_deref())?, b).both());
         }
@@ -887,7 +1197,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             if near(a) && near(b) {
                 let m = &spec.panels[a].m;
                 let m = trim::mat(if m.is_empty() { "paint" } else { m })?;
-                body.add(trim::web(&shop, t, 0.013, m)?.both());
+                body.add(trim::web(shop, t, 0.013, m)?.both());
             }
         }
     }
@@ -917,7 +1227,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
                 let to = (s - (b - a) / steps as f64).min(*b);
                 if to - f > 0.03 {
                     let span = [f / long, to / long];
-                    body.add(trim::backing(&shop, name, span)?.both());
+                    body.add(trim::backing(shop, name, span)?.both());
                 }
             }
         }
@@ -928,24 +1238,39 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
     let count_parts = std::env::var_os("COUNT").is_some();
     let mut lamps: Vec<Lit> = Vec::new();
     for (i, p) in spec.parts.iter().enumerate() {
-        let mut g = part(&shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
-        lit(p, &mut g, &mut lamps);
+        let g = part(shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
+        lit(p, &g, &mut lamps);
         if count_parts {
-            println!("part {i}: {} quads, {}", g.q.len(), format!("{p:?}").chars().take(70).collect::<String>());
+            println!(
+                "part {i}: {} quads, {}",
+                g.q.len(),
+                format!("{p:?}").chars().take(70).collect::<String>()
+            );
         }
         if matches!(p, Part::Text { .. } | Part::Strip { .. }) { thin.add(g) } else { body.add(g) }
     }
     cluster(&lamps, &mut shop.lights.borrow_mut());
     let solid = body.islands();
     body.add(thin);
-    let mut pieces = vec![Piece {
-        name: "body".into(),
-        at: V::default(),
-        geo: body,
-        inside: false,
-        as_piece: None,
-        solid,
-    }];
+    Ok(Work { geo: body, solid, taken: away })
+}
+
+/// Models a vehicle.
+pub fn make(spec: &Spec) -> Result<Vehicle, String> {
+    let spec = &warp::stretched(spec);
+    let mut shop = Shop::new(spec)?;
+    let sides = seams::fit(&mut shop, spec)?;
+    let shop = shop;
+    let Work { geo, solid, mut taken } = assemble(&shop, spec, &sides)?;
+    let mut pieces = vec![Piece { name: "body".into(), geo, solid, ..Piece::default() }];
+    for n in &spec.nodes {
+        moving(&shop, spec, n, &mut taken, &mut pieces)
+            .map_err(|e| format!("node {}: {e}", n.n))?;
+    }
+    let mut indoors = Geo::default();
+    for (i, p) in spec.inside.iter().enumerate() {
+        indoors.add(part(&shop, spec, p).map_err(|e| format!("inside {i}: {e}"))?);
+    }
     if let Some(c) = &spec.cabin {
         let mut g = inside(&shop, spec, &sides, c).map_err(|e| format!("cabin: {e}"))?;
         // The wheel wells take their room from it.
@@ -961,14 +1286,11 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
         g.q.retain(|_| *k.next().unwrap_or(&true));
         let mut k = keep.iter();
         g.m.retain(|_| *k.next().unwrap_or(&true));
-        pieces.push(Piece {
-            name: "cabin".into(),
-            at: V::default(),
-            geo: g,
-            inside: true,
-            as_piece: None,
-            solid: u32::MAX,
-        });
+        g.add(std::mem::take(&mut indoors));
+        indoors = g;
+    }
+    if !indoors.p.is_empty() {
+        pieces.push(Piece { name: "cabin".into(), geo: indoors, inside: true, ..Piece::default() });
     }
     let count = spec.axles.len();
     for (k, a) in spec.axles.iter().enumerate() {
@@ -994,46 +1316,40 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
                 name: format!("hub_{name}l"),
                 at: v(a.x, a.r, a.z),
                 geo: hub,
-                inside: false,
-                as_piece: None,
-                solid: u32::MAX,
+                ..Piece::default()
             });
             pieces.push(Piece {
                 name: format!("hub_{name}r"),
                 at: v(-a.x, a.r, a.z),
                 geo: wheel::caliper(a, &w, -1.0).mirrored(),
-                inside: false,
                 as_piece: Some(first),
-                solid: u32::MAX,
+                ..Piece::default()
             });
         }
         let left = wheel::wheel(a, &w, 1.0);
         let right = wheel::wheel(a, &w, -1.0).mirrored();
-        if count_parts {
-            println!("wheel {name}: {} quads", left.q.len());
-        }
         let first = pieces.len();
         pieces.push(Piece {
             name: format!("wheel_{name}l"),
             at: v(a.x, a.r, a.z),
             geo: left,
-            inside: false,
-            as_piece: None,
-            solid: u32::MAX,
+            ..Piece::default()
         });
         pieces.push(Piece {
             name: format!("wheel_{name}r"),
             at: v(-a.x, a.r, a.z),
             geo: right,
-            inside: false,
             as_piece: Some(first),
-            solid: u32::MAX,
+            ..Piece::default()
         });
     }
     let mut made = finish(spec, pieces)?;
     made.facts.lights = shop.lights.take();
     made.scene.lights = (made.facts.lights.iter())
         .map(|l| SceneLight { kind: l.kind, group: l.group, p: l.p.clone(), r: l.r, dir: l.dir })
+        .collect();
+    made.scene.views = (spec.views.iter())
+        .map(|w| SceneView { name: w.n.clone(), at: V::of(w.at).f32(), to: V::of(w.to).f32() })
         .collect();
     if let Some(c) = &spec.cabin {
         let (eye, seats) = cabin::places(c);
@@ -1042,6 +1358,46 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
     }
     Ok(made)
 }
+
+/// A material with a picture that is repeated.
+fn repeats(spec: &Spec, m: Mat) -> bool {
+    spec.skin.contains_key(m.name())
+        || matches!(
+            m,
+            Mat::Leather
+                | Mat::Leather2
+                | Mat::Perf
+                | Mat::Quilt
+                | Mat::Mesh
+                | Mat::Belt
+                | Mat::Wood
+                | Mat::Trim
+                | Mat::Plastic
+                | Mat::Lining
+                | Mat::Fabric
+                | Mat::Carpet
+                | Mat::Carbon
+                | Mat::Deck
+                | Mat::Foil
+                | Mat::Solar
+                | Mat::Satin
+                | Mat::Steel
+        )
+}
+
+const SKIN_NAMES: [&str; 11] = [
+    "rivets",
+    "flush",
+    "plates",
+    "cast",
+    "tread",
+    "corrugated",
+    "planks",
+    "tiles",
+    "panels",
+    "canvas",
+    "grip",
+];
 
 /// Unwraps, bakes, and puts the file's lists together.
 fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
@@ -1077,7 +1433,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         atlas::pack(&meshes, &|k, i| outside[k].get(i as usize).copied().unwrap_or(false));
     // Sky light: what stands still shades what stands still.
     let mut tris = Vec::new();
-    for p in &pieces {
+    for p in pieces.iter().filter(|p| !p.spins()) {
         bake::blockers(&p.geo, p.at, p.solid, &mut tris);
     }
     let all = tree::Tree::new(tris);
@@ -1090,7 +1446,11 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             hi = v(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
         }
     }
-    let size = if metres > 5.0 { 2048 } else { 1024 };
+    let size = match metres {
+        m if m > 40.0 => 4096,
+        m if m > 5.0 => 2048,
+        _ => 1024,
+    };
     let mut guide = bake::Picture::new(size);
     let livery = bake::Livery::new(&spec.livery)?;
     let painted = !spec.livery.is_empty();
@@ -1109,7 +1469,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             continue;
         }
         let g = &p.geo;
-        let light = if p.name == "body" || p.name.starts_with("hub_") {
+        let light = if !p.spins() && !p.name.starts_with("wheel_") {
             bake::sky(g, p.at, &all, 40, 0.9)
         } else {
             // A wheel turns: only its own shape shades it.
@@ -1180,17 +1540,28 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         let x: f64 = q.iter().map(|i| p.geo.p[*i as usize].x + p.at.x).sum();
         if x >= 0.0 { 1 } else { 2 }
     };
-    let mut keys: BTreeMap<(Mat, bool, u8), usize> = BTreeMap::new();
-    for p in &pieces {
+    // The longest islands lie smaller in the map than the others. A material
+    // that repeats needs its own measure on each of them.
+    let shrink = |k: usize, p: &Piece, q: &[u32; 4], m: Mat| -> u32 {
+        if p.inside || !repeats(spec, m) {
+            return 0;
+        }
+        let place = &places[p.as_piece.unwrap_or(k)][p.geo.isl[q[0] as usize] as usize];
+        let times = place.scale * metres;
+        if !place.used || times > 0.995 { 0 } else { (times * 1e6) as u32 }
+    };
+    let mut keys: BTreeMap<(Mat, bool, u8, u32), usize> = BTreeMap::new();
+    for (k, p) in pieces.iter().enumerate() {
         for (q, m) in p.geo.q.iter().zip(&p.geo.m) {
             let n = keys.len();
-            keys.entry((*m, p.inside, side(p, q, *m))).or_insert(n);
+            keys.entry((*m, p.inside, side(p, q, *m), shrink(k, p, q, *m))).or_insert(n);
         }
     }
     let mut tiles: HashMap<&'static str, usize> = HashMap::new();
     let mut materials: Vec<SceneMaterial> = vec![SceneMaterial::default(); keys.len()];
     let mut tiling: Vec<f64> = vec![1.0; keys.len()];
-    for ((m, inside, half), at) in &keys {
+    for ((m, inside, half, small), at) in &keys {
+        let metres = if *small == 0 { metres } else { metres / (f64::from(*small) * 1e-6) };
         let mut s = mats::base(*m);
         tint(spec, *m, &mut s)?;
         // How wide the material's own picture is, in metres.
@@ -1212,7 +1583,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
                 wide = 0.055;
             }
             Mat::Perf => {
-                s.base_color_texture = Some(tile("perforated_color", &|| Ok(maps::perforated()?.0))?);
+                s.base_color_texture =
+                    Some(tile("perforated_color", &|| Ok(maps::perforated()?.0))?);
                 s.normal_texture = Some(tile("perforated_normal", &|| Ok(maps::perforated()?.1))?);
                 s.normal_scale = 0.8;
                 wide = 0.018;
@@ -1267,6 +1639,22 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
                 s.base_color = [0.16, 0.165, 0.175, 1.0];
                 wide = 0.10;
             }
+            Mat::Deck => {
+                s.base_color_texture = Some(tile("deck_color", &maps::deck)?);
+                s.normal_texture = Some(tile("deck_normal", &|| {
+                    maps::skin("planks").map_or(Ok(Vec::new()), |k| k.1())
+                })?);
+                wide = 1.2;
+            }
+            Mat::Foil => {
+                s.normal_texture = Some(tile("foil", &maps::foil)?);
+                s.normal_scale = 1.0;
+                wide = 0.8;
+            }
+            Mat::Solar => {
+                s.base_color_texture = Some(tile("solar_color", &maps::solar)?);
+                wide = 0.64;
+            }
             Mat::Satin | Mat::Steel => {
                 s.normal_texture = Some(tile("brushed_normal", &maps::brushed)?);
                 s.normal_scale = 0.25;
@@ -1274,9 +1662,25 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             }
             _ => {}
         }
+        // A relief of its own: rivets, welded plates, rough casting.
+        if let Some(name) = spec.skin.get(m.name()).filter(|_| !inside) {
+            let (name, times) = name.split_once(':').unwrap_or((name, "1"));
+            let times: f64 =
+                times.parse().map_err(|_| format!("skin {name}: {times} is no number"))?;
+            let (metres, make) = maps::skin(name)
+                .ok_or_else(|| format!("there is no skin {name}; there are: {}", maps::SKINS))?;
+            let name: &'static str =
+                SKIN_NAMES.iter().find(|n| **n == name).copied().unwrap_or("skin");
+            s.normal_texture = Some(tile(name, &make)?);
+            s.normal_scale = 1.0;
+            wide = metres * times.max(0.01);
+        }
         if painted && matches!(m, Mat::Paint | Mat::Paint2) {
             s.base_color_texture = livery_at;
             s.base_color = [1.0; 4];
+            if wide > 0.0 {
+                s.base_color_uv = (wide / metres) as f32;
+            }
         }
         if *inside {
             s.name = format!("{}_in", s.name);
@@ -1298,13 +1702,39 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             if *half > 0 {
                 s.name = format!("{}_{side}", s.name);
             }
-            s.lamp = Some(SceneLamp { side, gives: m.lamp().to_vec() });
+            let mut gives = m.lamp().to_vec();
+            if let Some((c, ..)) = spec.colors.get(m.name()).and_then(|c| mats::finish(c)) {
+                // As strong as before, in its own colour.
+                let most = |c: &[f32; 3]| c.iter().fold(1e-6f32, |a, b| a.max(*b));
+                for (_, light) in &mut gives {
+                    let k = most(light) / most(&c);
+                    *light = c.map(|v| v * k);
+                }
+                if let Some((_, light)) =
+                    gives.iter().find(|g| matches!(g.0, "day" | "beam" | "tail"))
+                {
+                    s.emissive = light.map(|v| v / most(light));
+                }
+                if matches!(m, Mat::Engine | Mat::Engine2 | Mat::Window) {
+                    s.base_color = mats::base(*m).base_color;
+                }
+            }
+            s.lamp = Some(SceneLamp { side, gives });
         }
         materials[*at] = s;
     }
+    let moves = (pieces.iter())
+        .filter_map(|p| {
+            let m = p.motion.as_ref()?;
+            let (node, kind, name) = (p.name.clone(), m.kind.to_string(), m.name.clone());
+            Some(Move { node, kind, axis: m.axis, range: m.range, name })
+        })
+        .collect();
     let mut facts = Facts {
         name: spec.name.clone(),
         category: spec.category.clone(),
+        views: spec.views.clone(),
+        moves,
         size_m: (hi - lo).f32(),
         materials: materials.len(),
         textures: textures.len(),
@@ -1318,7 +1748,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         let from = p.as_piece.unwrap_or(k);
         let mut parts: BTreeMap<usize, (SceneMesh, HashMap<u32, u32>)> = BTreeMap::new();
         for (q, m) in g.q.iter().zip(&g.m) {
-            let at = keys[&(*m, p.inside, side(p, q, *m))];
+            let at = keys[&(*m, p.inside, side(p, q, *m), shrink(k, p, q, *m))];
             let (mesh, names) = parts.entry(at).or_insert_with(|| {
                 (
                     SceneMesh {
@@ -1359,16 +1789,17 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         }
         let meshes: Vec<SceneMesh> = parts.into_values().map(|p| p.0).collect();
         facts.vertices += meshes.iter().map(|m| m.positions.len()).sum::<usize>();
+        let parent = p.of.as_ref().and_then(|of| pieces[..k].iter().position(|p| p.name == *of));
         nodes.push(SceneNode {
             name: p.name.clone(),
-            parent: None,
-            translation: p.at.f32(),
+            parent,
+            translation: (p.at - parent.map_or(V::default(), |i| pieces[i].at)).f32(),
             meshes,
+            motion: p.motion.clone(),
         });
     }
     facts.quad_share = facts.quads as f64 / f64::from(faces.max(1));
-    let scene =
-        Scene { name: spec.name.clone(), textures, materials, nodes, ..Scene::default() };
+    let scene = Scene { name: spec.name.clone(), textures, materials, nodes, ..Scene::default() };
     Ok(Vehicle { scene, facts })
 }
 
@@ -1393,7 +1824,8 @@ fn tint(spec: &Spec, m: Mat, s: &mut SceneMaterial) -> Result<(), String> {
     // The cabin's own colours follow its style and its leather.
     let style = spec.cabin.as_ref().map_or("", |c| c.style.as_str());
     let own = |name: &str| spec.colors.get(name).and_then(|c| hex(c));
-    let set = |s: &mut SceneMaterial, c: [f32; 3]| s.base_color = [c[0], c[1], c[2], s.base_color[3]];
+    let set =
+        |s: &mut SceneMaterial, c: [f32; 3]| s.base_color = [c[0], c[1], c[2], s.base_color[3]];
     match m {
         Mat::Perf | Mat::Quilt => {
             if let Some(c) = own("leather2") {
@@ -1419,8 +1851,11 @@ fn tint(spec: &Spec, m: Mat, s: &mut SceneMaterial) -> Result<(), String> {
         _ => {}
     }
     if let Some(c) = spec.colors.get(m.name()) {
-        let c = hex(c).ok_or_else(|| format!("{c} is not a colour like #aabbcc"))?;
+        let (c, rough, metal) = mats::finish(c)
+            .ok_or_else(|| format!("{c} is not a colour like #aabbcc or #aabbcc/0.4/1"))?;
         s.base_color = [c[0], c[1], c[2], s.base_color[3]];
+        s.roughness = rough.unwrap_or(s.roughness);
+        s.metallic = metal.unwrap_or(s.metallic);
     }
     Ok(())
 }

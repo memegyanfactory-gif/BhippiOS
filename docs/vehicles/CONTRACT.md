@@ -79,6 +79,8 @@ Every material that gives light says which lamp it is and what it can do:
 | `brake` | brake lamps, also the third one up high | | `brake` over 0, times it |
 | `reverse` | white at the rear | | `reverse` |
 | `turn` | indicators | | `turn` is its side, or `hazard` |
+| `flash` | emergency lights, strobes, beacons | | `flash` |
+| `engine` | the glow in nozzles and thrusters | | `engine` over 0, times it (0 to 1) |
 
 - A material gives, for each colour, the most of all its functions that are on.
 - **Indicators.** `TEXCOORD_0.x` of a material with `turn` is the way along the strip from the middle of the vehicle
@@ -86,6 +88,11 @@ Every material that gives light says which lamp it is and what it can do:
   more gives `turn` or nothing, whatever else is on: the strip belongs to the signal. 90 flashes a minute (`rate`);
   lit for 55% of each. In the first `sweep` seconds of a flash (0.2; 0 is all at once) the lit part grows outwards
   from 0 to 1. A signal starts lit, and both sides of `hazard` flash together.
+- **Flashing lights.** `TEXCOORD_0.x` of a material with `flash` is its place in the round, 0 to 1. One round lasts 0.8 s;
+  with `t` in rounds a place `p` is lit while `fract(t - p)` is under 0.10 or between 0.16 and 0.26: two short flashes.
+  Blue at 0 and red at 0.5 take turns.
+- Lamp materials whose only function is `day` also make a ship's or an airliner's windows glow (`lamp_window`) and its
+  position lights: red to the left, green to the right, white behind.
 - The plain glTF emission (`emissiveFactor`, `KHR_materials_emissive_strength`) is the vehicle with its lights on:
   `day`, `beam` and `tail`, nothing else. Programs that know nothing of the above show that.
 - The node `body` lists the places where light leaves the lamps, for real lights in a scene:
@@ -97,6 +104,25 @@ Every material that gives light says which lamp it is and what it can do:
 ```
 
   `kind` is `beam`, `spot` or `strip` (a line of points), `group` one of the functions above; the side is the sign of x.
+
+## Parts that move
+
+A node that moves by itself says how:
+
+```json
+"extras": { "bhippi": { "move": { "kind": "turn", "axis": [0, 1, 0], "range": [-180, 180], "name": "Turret" } } }
+```
+
+- `turn`: degrees about `axis` through the node's own origin, right-hand rule. `slide`: metres along `axis`. `spin`: turns
+  by itself, `range` is turns a second at rest and at full speed. The model shows it at 0; `range` are its ends.
+- `axis` is a unit vector in the coordinates of the parent. Nodes nest: a barrel hangs on its turret.
+- The two of a pair are named `…_l` and `…_r`; one value moves both, their axes are already mirrored.
+- Known names: `steer` follows the steering; `wheel_…` with `spin` follows the speed; `rotor…` and `prop…` with `spin` follow
+  the engine; `gear…` is landing gear.
+- The node `body` may list places to look from, inside and out: `"views": [{ "n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5,
+  90] }]`, in the vehicle's coordinates.
+- The livery of a vehicle with a skin (rivets, plates) is sampled with `KHR_texture_transform` on `baseColorTexture`: a scale
+  only, the same as `wear_uv`.
 
 ## Texture coordinates
 

@@ -35,7 +35,8 @@ fn pad(way: &[Ring], n: usize, across: &[Across], channel: &dyn Fn(usize) -> f64
     let ctrl: Vec<V> = way.iter().map(|r| v(0.0, r[0], r[1])).collect();
     let line = Line::new(spline(&ctrl, &[], false, 14));
     let at: Vec<f64> = ctrl.iter().map(|p| line.nearest(*p).0).collect();
-    let stops = |k: usize| -> Vec<(f64, f64)> { at.iter().zip(way).map(|(s, r)| (*s, r[k])).collect() };
+    let stops =
+        |k: usize| -> Vec<(f64, f64)> { at.iter().zip(way).map(|(s, r)| (*s, r[k])).collect() };
     let (wide, side, thick) = (stops(2), stops(3), stops(4));
     let long = line.length();
     let rings: Vec<Vec<V>> = (0..=n)
@@ -44,8 +45,12 @@ fn pad(way: &[Ring], n: usize, across: &[Across], channel: &dyn Fn(usize) -> f64
             let p = line.along(s);
             let t = (line.along(s + 0.014) - line.along(s - 0.014)).unit();
             let up = X.cross(t).unit();
-            let (w, b, k, g) = (through(&wide, s), through(&side, s), through(&thick, s), channel(j));
-            across.iter().map(|a| p + X * (a.x * w) + up * (a.c + a.b * b - a.t * k + a.g * g)).collect()
+            let (w, b, k, g) =
+                (through(&wide, s), through(&side, s), through(&thick, s), channel(j));
+            across
+                .iter()
+                .map(|a| p + X * (a.x * w) + up * (a.c + a.b * b - a.t * k + a.g * g))
+                .collect()
         })
         .collect();
     let mut geo = loft(&rings, [true, true], across[across.len() / 2].m);
@@ -162,7 +167,15 @@ pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
     }
     let sport = matches!(style, "sport" | "race");
     let race = style == "race";
-    let side = if race { 0.105 } else if sport { 0.066 } else if style == "work" { 0.022 } else { 0.034 };
+    let side = if race {
+        0.105
+    } else if sport {
+        0.066
+    } else if style == "work" {
+        0.022
+    } else {
+        0.034
+    };
     let mid = middle(style, m2);
     let shell = race.then_some(Mat::Carbon);
     let back = if race { Mat::Carbon } else { Mat::Trim };
@@ -184,7 +197,8 @@ pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
     let across = one(mid, m, back, shell);
     let base = pad(&scaled(&CUSHION, side * 0.72, 1.0), 44, &across, &channel(10, 38));
     let way = if sport { scaled(&HIGH, side, 1.0) } else { scaled(&BACK, side, 1.0) };
-    let rest = pad(&way, if sport { 64 } else { 50 }, &across, &channel(6, if sport { 42 } else { 38 }));
+    let rest =
+        pad(&way, if sport { 64 } else { 50 }, &across, &channel(6, if sport { 42 } else { 38 }));
     if !race {
         for (p, span) in [(&base, [0.14, 0.97]), (&rest, [0.04, if sport { 0.70 } else { 0.90 }])] {
             for (i, k) in [(5, 6), (25, 24)] {
@@ -203,7 +217,14 @@ pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
             let at = v(s * 0.070, 0.588, -0.250);
             let rot = [-15.0, 0.0, s * 14.0];
             g.add(boxed(at, [0.062, 0.036, 0.012], 0.005, rot, [0.86, 1.0], Mat::Gloss));
-            g.add(boxed(at + v(0.0, 0.002, 0.0045), [0.048, 0.023, 0.006], 0.003, rot, [0.86, 1.0], Mat::Dark));
+            g.add(boxed(
+                at + v(0.0, 0.002, 0.0045),
+                [0.048, 0.023, 0.006],
+                0.003,
+                rot,
+                [0.86, 1.0],
+                Mat::Dark,
+            ));
         }
     }
     if !sport {
@@ -215,16 +236,34 @@ pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
         // Plastic along both flanks, with the switches on the outer one.
         let out = if at.x < 0.0 { -1.0 } else { 1.0 };
         for s in [-1.0, 1.0] {
-            g.add(boxed(v(s * 0.250, -0.118, 0.155), [0.034, 0.088, 0.430], 0.014, [0.0, 0.0, s * -4.0], [0.9, 0.94], Mat::Trim));
+            g.add(boxed(
+                v(s * 0.250, -0.118, 0.155),
+                [0.034, 0.088, 0.430],
+                0.014,
+                [0.0, 0.0, s * -4.0],
+                [0.9, 0.94],
+                Mat::Trim,
+            ));
         }
         let x = out * 0.2690;
-        for (z, y, w, h) in [(0.245, -0.098, 0.105, 0.017), (0.140, -0.094, 0.018, 0.050), (0.300, -0.128, 0.040, 0.010)] {
+        for (z, y, w, h) in [
+            (0.245, -0.098, 0.105, 0.017),
+            (0.140, -0.094, 0.018, 0.050),
+            (0.300, -0.128, 0.040, 0.010),
+        ] {
             g.add(boxed(v(x, y, z), [0.008, h, w], 0.0035, FLAT, SAME, Mat::Satin));
         }
         // The buckle for the belt, on the side of the middle.
         let q = v(-out * 0.272, 0.012, -0.075);
         g.add(boxed(q, [0.022, 0.085, 0.044], 0.008, [-14.0, 0.0, out * 8.0], SAME, Mat::Trim));
-        g.add(boxed(q + v(out * 0.002, 0.041, -0.010), [0.014, 0.008, 0.028], 0.003, [-14.0, 0.0, out * 8.0], SAME, Mat::Ruby));
+        g.add(boxed(
+            q + v(out * 0.002, 0.041, -0.010),
+            [0.014, 0.008, 0.028],
+            0.003,
+            [-14.0, 0.0, out * 8.0],
+            SAME,
+            Mat::Ruby,
+        ));
         g.add(boxed(v(0.0, -0.170, 0.150), [0.44, 0.10, 0.40], 0.03, FLAT, SAME, Mat::Dark));
     }
     g.at(at)
@@ -239,12 +278,16 @@ fn pocket(p: &Pad, span: [f64; 2], m: Mat) -> Geo {
         let r = &p.rings[a + j.min(n)];
         let out = (r[15] - r[0]).unit();
         let t = i / 10.0;
-        let full = smooth(0.0, 0.16, t) * (1.0 - smooth(0.84, 1.0, t)) * smooth(0.0, 0.22, j as f64 / n as f64);
+        let full = smooth(0.0, 0.16, t)
+            * (1.0 - smooth(0.84, 1.0, t))
+            * smooth(0.0, 0.22, j as f64 / n as f64);
         let sag = 0.006 * (1.0 - (2.0 * t - 1.0).powi(2)) * smooth(0.6, 1.0, j as f64 / n as f64);
         r[14].lerp(r[16], mix(-0.34, 1.34, t)) + out * (0.0015 + 0.017 * full * more) - Y * sag
     };
     // Its last row turns in, so that the brim has a thickness.
-    let mut g = grid(10, n + 1, m, |i, j| if j > n { at(i as f64, n, 0.62) - Y * 0.002 } else { at(i as f64, j, 1.0) });
+    let mut g = grid(10, n + 1, m, |i, j| {
+        if j > n { at(i as f64, n, 0.62) - Y * 0.002 } else { at(i as f64, j, 1.0) }
+    });
     g = g.facing(-Z).shaded(50.0);
     let brim: Vec<V> = (0..=20).map(|i| at(f64::from(i) / 2.0, n, 1.0) - Y * 0.012).collect();
     let up: Vec<V> = brim.iter().map(|_| v(0.0, 0.25, -1.0).unit()).collect();
@@ -285,8 +328,15 @@ fn headrest(at: V, wide: f64, m: Mat) -> Geo {
     g.add(stitches(&p, n - 4, n - 5, 0.25, [0.12, 0.90]));
     g.add(p.geo);
     for x in [-0.058, 0.058] {
-        g.add(tube(&[v(x, -0.170, 0.004), v(x, -0.040, -0.004)], 0.0062, 10, Mat::Chrome).shaded(60.0));
-        g.add(lathe(&[(0.0, 0.0115), (0.007, 0.0105), (0.008, 0.0060)], 14, Mat::Trim).moved(|p| v(x + p.y, -0.123 + p.x, 0.002 - p.z)).shaded(50.0));
+        g.add(
+            tube(&[v(x, -0.170, 0.004), v(x, -0.040, -0.004)], 0.0062, 10, Mat::Chrome)
+                .shaded(60.0),
+        );
+        g.add(
+            lathe(&[(0.0, 0.0115), (0.007, 0.0105), (0.008, 0.0060)], 14, Mat::Trim)
+                .moved(|p| v(x + p.y, -0.123 + p.x, 0.002 - p.z))
+                .shaded(50.0),
+        );
     }
     g.at(at)
 }
@@ -311,18 +361,38 @@ fn harness(g: &mut Geo) {
             0.050,
         ));
         g.add(band(
-            &[v(s * 0.205, 0.045, -0.055), v(s * 0.150, 0.060, 0.030), v(s * 0.070, 0.070, 0.055), v(s * 0.022, 0.070, 0.045)],
+            &[
+                v(s * 0.205, 0.045, -0.055),
+                v(s * 0.150, 0.060, 0.030),
+                v(s * 0.070, 0.070, 0.055),
+                v(s * 0.022, 0.070, 0.045),
+            ],
             v(0.0, 1.0, 0.55),
             0.046,
         ));
         for y in [0.455, 0.200] {
             let z = through(&[(0.17, -0.040), (0.33, -0.120), (0.52, -0.205)], y) + 0.006;
-            g.add(boxed(v(s * 0.076, y, z), [0.060, 0.030, 0.006], 0.0025, [-26.0, 0.0, 0.0], SAME, Mat::Satin));
+            g.add(boxed(
+                v(s * 0.076, y, z),
+                [0.060, 0.030, 0.006],
+                0.0025,
+                [-26.0, 0.0, 0.0],
+                SAME,
+                Mat::Satin,
+            ));
         }
     }
-    g.add(band(&[v(0.0, -0.020, 0.300), v(0.0, 0.010, 0.170), v(0.0, 0.055, 0.055)], v(0.0, 1.0, 0.3), 0.044));
+    g.add(band(
+        &[v(0.0, -0.020, 0.300), v(0.0, 0.010, 0.170), v(0.0, 0.055, 0.055)],
+        v(0.0, 1.0, 0.3),
+        0.044,
+    ));
     let lock = [(0.0, 0.030), (0.010, 0.030), (0.014, 0.026), (0.015, 0.0005)];
-    g.add(lathe(&lock, 24, Mat::Satin).moved(|p| turned(v(p.y, p.x, -p.z), [28.0, 0.0, 0.0]) + v(0.0, 0.072, 0.042)).shaded(40.0));
+    g.add(
+        lathe(&lock, 24, Mat::Satin)
+            .moved(|p| turned(v(p.y, p.x, -p.z), [28.0, 0.0, 0.0]) + v(0.0, 0.072, 0.042))
+            .shaded(40.0),
+    );
 }
 
 /// A bench for one or more: hollows with ridges between them.
@@ -380,7 +450,9 @@ pub(crate) fn bench(at: V, half: f64, seats: usize, m: Mat, mid: Mat) -> Geo {
         top.insert(top.len() - 3, Across { x: -0.976, c: 0.0, b: 0.0, t: 0.92, g: 0.0, m });
     }
     let fit = |way: &[Ring], side: f64| -> Vec<Ring> {
-        way.iter().map(|r| [r[0], r[1], half * mix(1.0, r[2] / 0.262, 0.10), r[3] * side, r[4]]).collect()
+        way.iter()
+            .map(|r| [r[0], r[1], half * mix(1.0, r[2] / 0.262, 0.10), r[3] * side, r[4]])
+            .collect()
     };
     let deep = if mid == Mat::Perf { 0.0050 } else { 0.0 };
     let channel = move |j: usize| {
@@ -415,7 +487,14 @@ pub(crate) fn bench(at: V, half: f64, seats: usize, m: Mat, mid: Mat) -> Geo {
         if k + 1 < seats || seats == 1 {
             let q = v(x + half / n * 0.96, 0.030, -0.078);
             g.add(boxed(q, [0.022, 0.060, 0.042], 0.007, [-18.0, 0.0, 0.0], SAME, Mat::Trim));
-            g.add(boxed(q + v(0.0, 0.029, -0.008), [0.014, 0.008, 0.026], 0.003, [-18.0, 0.0, 0.0], SAME, Mat::Ruby));
+            g.add(boxed(
+                q + v(0.0, 0.029, -0.008),
+                [0.014, 0.008, 0.026],
+                0.003,
+                [-18.0, 0.0, 0.0],
+                SAME,
+                Mat::Ruby,
+            ));
         }
     }
     g.at(at)
