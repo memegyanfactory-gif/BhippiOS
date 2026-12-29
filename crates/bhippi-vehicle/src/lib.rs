@@ -539,7 +539,7 @@ fn panel(
         for k in 0..g.q.len() {
             let q = g.q[k];
             let mid = q.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
-            if let Some(name) = livery.inlay(mid, g.face_normal(q).unit(), g.m[k]) {
+            if let Some(name) = livery.inlay(&p.n, mid, g.face_normal(q).unit(), g.m[k]) {
                 g.m[k] = trim::mat(name)?;
             }
         }

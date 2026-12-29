@@ -478,6 +478,8 @@ pub struct Press {
     pub ends: P2,
     /// An area grows from the first to the second place along the first way.
     pub ramp: Option<P2>,
+    /// The same along the second way.
+    pub fade: Option<P2>,
     /// The master it is for; and only the version called `only`.
     pub on: String,
     pub only: Option<String>,
@@ -496,6 +498,7 @@ impl Default for Press {
             edge: false,
             ends: [0.15, 0.15],
             ramp: None,
+            fade: None,
             on: "body".into(),
             only: None,
         }
@@ -1290,6 +1293,8 @@ pub struct Layer {
     /// Whole quads get this material instead of a colour in the picture:
     /// sharp from ever so near. The area's edges have to run along guides.
     pub m: String,
+    /// And only on these panels.
+    pub panels: Vec<String>,
 }
 
 fn one() -> f64 {

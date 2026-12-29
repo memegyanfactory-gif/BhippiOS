@@ -331,6 +331,10 @@ impl Net<'_> {
         let xs: Vec<f64> = su.iter().map(|s| s / lu.max(1e-9)).collect();
         let low = placed(&self.sides[0], &xs, &self.turns[0], false).0;
         let high = placed(&bands[bands.len() - 1].1, &xs, &self.turns[2], true).0;
+        // Closer where a guide bends as well, so that the lines across it
+        // run on as they come from the sides.
+        let on_guide: Vec<Vec<f64>> =
+            self.guides.iter().map(|g| placed(g, &xs, &[], false).0).collect();
         let mut grid: Vec<V> = Vec::new();
         let mut sv: Vec<f64> = vec![0.0];
         // The rows that follow a guide.
@@ -423,8 +427,8 @@ impl Net<'_> {
                         grid.push(p);
                         continue;
                     }
-                    let at_low = if k == 0 { low[i] } else { x };
-                    let at_high = if k + 1 == many { high[i] } else { x };
+                    let at_low = if k == 0 { low[i] } else { on_guide[k - 1][i] };
+                    let at_high = if k + 1 == many { high[i] } else { on_guide[k][i] };
                     let p = b.get(at_low) * (1.0 - y)
                         + t.get(at_high) * y
                         + l.get(to_left[j]) * (1.0 - x)

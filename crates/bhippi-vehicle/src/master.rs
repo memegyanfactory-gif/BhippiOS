@@ -578,12 +578,14 @@ impl Ready {
             if inside <= 0.0 {
                 return now;
             }
-            let ramp = f.ramp.map_or(1.0, |r| {
-                let span = r[1] - r[0];
-                let t = if span.abs() < 1e-9 { 1.0 } else { (q[0] - r[0]) / span };
-                smooth(0.0, 1.0, t)
-            });
-            smooth(0.0, f.w[0].max(1e-6), inside) * ramp
+            let grown = |r: Option<[f64; 2]>, k: usize| {
+                r.map_or(1.0, |r| {
+                    let span = r[1] - r[0];
+                    let t = if span.abs() < 1e-9 { 1.0 } else { (q[k] - r[0]) / span };
+                    smooth(0.0, 1.0, t)
+                })
+            };
+            smooth(0.0, f.w[0].max(1e-6), inside) * grown(f.ramp, 0) * grown(f.fade, 1)
         } else {
             let at = v(q[0], q[1], 0.0);
             let (s, d) = self.line.nearest(at);

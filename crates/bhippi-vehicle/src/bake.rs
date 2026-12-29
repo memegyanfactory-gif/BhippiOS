@@ -427,11 +427,12 @@ impl Livery {
     }
 
     /// The material of the last layer made of whole quads that lies here.
-    pub fn inlay(&self, p: V, n: V, on: Mat) -> Option<&str> {
+    pub fn inlay(&self, panel: &str, p: V, n: V, on: Mat) -> Option<&str> {
         let mut found = None;
         for r in self.layers.iter().filter(|r| !r.layer.m.is_empty()) {
             let l = &r.layer;
             let wanted = if l.on.is_empty() { on == Mat::Paint } else { l.on == on.name() };
+            let wanted = wanted && (l.panels.is_empty() || l.panels.iter().any(|a| a == panel));
             if !wanted || (l.only != 0.0 && p.x * l.only < 0.0) {
                 continue;
             }

@@ -504,6 +504,12 @@ fn lay(room: &Room<'_>, it: &Item) -> Result<Way, String> {
                 }
             }
         }
+        // An end on the vehicle's middle stays there, level with the rest.
+        for (k, next) in [(0, 1), (n, n - 1)] {
+            if still[k] {
+                push[k] = [0.0, push[next][1]];
+            }
+        }
     }
     // Where the lamp gets too narrow for it, the guide ends.
     let fits: Vec<bool> = (0..=n)
@@ -521,6 +527,9 @@ fn lay(room: &Room<'_>, it: &Item) -> Result<Way, String> {
     let (lo, hi) = if best.1 - best.0 >= 6 { best } else { (0, n + 1) };
     for k in lo..hi {
         a[k] = room.find(q[k], a[k]);
+        if let Some(s) = room.middle.filter(|_| still[k]) {
+            a[k][usize::from(s % 2 == 0)] = if s == 1 || s == 2 { 1.0 } else { 0.0 };
+        }
     }
     let foot = it.d.max(0.012) + 0.003;
     let high = it.size[1].min(foot - 0.0065).min(it.w * 1.3).max(0.003);
@@ -939,7 +948,12 @@ fn item(
                 }
                 let at = p - aim.dir * d;
                 let foot = (room.deep + room.sink(a) - d).max(0.0) + 0.010;
-                let shell = rbox([w, h, foot], 0.0018, Mat::Gloss);
+                let mut shell = rbox([w, h, foot], 0.0018, Mat::Gloss);
+                // Open in front: a lid would hide the cup and its light.
+                let lid: Vec<bool> = (shell.q.iter())
+                    .map(|q| q.iter().all(|i| shell.p[*i as usize].z > foot / 2.0 - 1e-7))
+                    .collect();
+                shell.keep(|k| !lid[k]);
                 made.soft.add(shell.moved(|p| aim.face(at, p - Z * (foot / 2.0 + 0.0006))));
                 // A cup of four mirror walls cut into facets, the light at
                 // its foot, a clear lens over it.
