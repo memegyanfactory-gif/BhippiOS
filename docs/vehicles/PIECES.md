@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 275 pieces now.
+stands in `FLEET.md`. 282 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -121,7 +121,7 @@ stands in `FLEET.md`. 275 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 10
+## Tanks and army (`army`): 14
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -135,6 +135,10 @@ stands in `FLEET.md`. 275 pieces now.
 | bridge-layer | Causeway 60 | Armoured bridge layer | 402,850 | 10.0 m |
 | tank-light | Thistle 90 | Light tank | 269,922 | 7.9 m |
 | amphib-carrier | Pelican | Amphibious troop carrier | 310,769 | 8.3 m |
+| tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,829 | 9.3 m |
+| tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,605 | 7.3 m |
+| tank-1917 | Old Rhino | Heavy tank, 1917 | 298,304 | 7.2 m |
+| gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
 
 ## Planes (`planes`): 14
 
@@ -182,12 +186,15 @@ stands in `FLEET.md`. 275 pieces now.
 | jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
 | jet-strike | Drake 34 | Side-by-side strike fighter | 329,613 | 23.0 m |
 
-## Helicopters (`helicopters`): 2
+## Helicopters (`helicopters`): 5
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
-| helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
+| helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,848 | 17.4 m |
+| helicopter-light | Wren 4 | Light helicopter | 125,408 | 11.8 m |
+| helicopter-news | Halo 350 | News helicopter | 183,201 | 12.7 m |
+| helicopter-police | Aegis P2 | Police helicopter | 188,611 | 11.9 m |
 
 ## Rockets, spaceships and UFOs (`space`): 36
 
