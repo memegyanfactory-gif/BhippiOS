@@ -1423,6 +1423,9 @@ pub struct Layer {
     pub star: usize,
     /// Only on one side: 1 left, -1 right.
     pub only: f64,
+    /// Only between these two along the look: z seen from the front or the
+    /// back, y seen from above, x from the middle seen from a side.
+    pub depth: P2,
     /// Seen from below instead: the lower side of wings and a belly.
     pub under: bool,
     /// Which material it lies on (paint by default).

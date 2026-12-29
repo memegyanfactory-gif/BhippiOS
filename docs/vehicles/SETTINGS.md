@@ -82,8 +82,9 @@ light: `"lamp_engine": "#40ff90"`.
 
 **Livery** is painted from sides: `area`, line `p` with `w`, `text`, `disc`, `check`, `stripe [width, slant]`, `star` (points;
 `disc` is its radius), `camo [patch size, share, any number]`, `pixel` for square camouflage; `v` left out: from everywhere.
-`panels` keeps a layer to some panels; `m` gives whole quads another material instead of painting them: an edge as sharp as
-the mesh, for stripes along a guide. A crease in a panel needs a `guide` on the same curve.
+`depth [a, b]` keeps a layer between two depths along the look: z for `f` and `r`, y for `t`, x from the middle for `s`; `only`
+to one side. `m` gives whole quads another material instead of painting them: an edge as sharp as the mesh, for stripes along
+a guide; `panels` keeps such a layer to some panels. A crease in a panel needs a `guide` on the same curve.
 
 ## Parts that move: `nodes`
 

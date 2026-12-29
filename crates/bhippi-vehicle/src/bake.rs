@@ -644,6 +644,18 @@ fn patches(l: &Layer, p: V) -> f64 {
     clouds(q + v(bend(11.0), bend(37.0), bend(71.0)) * 1.3, 3, 0)
 }
 
+/// Whether a point lies as far along the look as the layer asks for.
+fn within(l: &Layer, p: V) -> bool {
+    let [a, b] = l.depth;
+    let q = match l.v {
+        Some(Side::F | Side::R) => p.z,
+        Some(Side::T) => p.y,
+        _ if l.under => p.y,
+        _ => p.x.abs(),
+    };
+    a == b || (q >= a.min(b) && q <= a.max(b))
+}
+
 impl Livery {
     pub fn new(layers: &[Layer]) -> Result<Livery, String> {
         let layers = layers
@@ -685,6 +697,7 @@ impl Livery {
         for r in &self.layers {
             let l = &r.layer;
             let wanted = if l.on.is_empty() { on == Mat::Paint } else { l.on == on.name() };
+            let wanted = wanted && within(l, p);
             if !wanted || !l.m.is_empty() || (l.only != 0.0 && p.x * l.only < 0.0) {
                 continue;
             }
@@ -727,6 +740,7 @@ impl Livery {
             let l = &r.layer;
             let wanted = if l.on.is_empty() { on == Mat::Paint } else { l.on == on.name() };
             let wanted = wanted && (l.panels.is_empty() || l.panels.iter().any(|a| a == panel));
+            let wanted = wanted && within(l, p);
             if !wanted || (l.only != 0.0 && p.x * l.only < 0.0) {
                 continue;
             }
