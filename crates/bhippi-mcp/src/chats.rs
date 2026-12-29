@@ -1994,6 +1994,27 @@ impl CoreChatOps {
         }
     }
 
+    /// The model ids an agent's CLI listed last.
+    fn known_models(&self, agent: &str) -> Vec<String> {
+        self.hub
+            .with_store(|s| s.get_setting(&format!("{KNOWN_MODELS_PREFIX}{agent}")).ok().flatten())
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
+    /// Refuses a model that is another agent's: such a chat can only fail.
+    /// A name nobody lists is let through, CLIs know more than they list.
+    fn check_model(&self, agent: &str, model: Option<&str>) -> Result<(), String> {
+        let Some(model) = model else { return Ok(()) };
+        let listed: Vec<(String, Vec<String>)> = self
+            .hub
+            .agent_ids()
+            .into_iter()
+            .map(|id| (id.clone(), self.known_models(&id)))
+            .collect();
+        anothers_model(agent, model, &listed).map_or(Ok(()), Err)
+    }
+
     fn check_agent(&self, agent: &str) -> Result<(), String> {
         if self.hub.has_agent(agent) {
             Ok(())
@@ -2004,6 +2025,20 @@ impl CoreChatOps {
             ))
         }
     }
+}
+
+/// Why `agent` cannot take `model`, when `listed` says that it is another's.
+fn anothers_model(agent: &str, model: &str, listed: &[(String, Vec<String>)]) -> Option<String> {
+    let own = &listed.iter().find(|(id, _)| id == agent)?.1;
+    if own.is_empty() || own.iter().any(|m| m == model) {
+        return None;
+    }
+    let (other, _) = listed.iter().find(|(_, models)| models.iter().any(|m| m == model))?;
+    Some(format!(
+        "The model \"{model}\" is one of {other}, not of {agent}. Pass agent \"{other}\", omit \
+         model for {agent}'s default, or use one of: {}.",
+        own.join(", ")
+    ))
 }
 
 impl ChatOps for CoreChatOps {
@@ -2062,13 +2097,7 @@ impl ChatOps for CoreChatOps {
             .into_iter()
             .filter(|id| !off.contains(id))
             .map(|id| {
-                let models = self
-                    .hub
-                    .with_store(|s| {
-                        s.get_setting(&format!("{KNOWN_MODELS_PREFIX}{id}")).ok().flatten()
-                    })
-                    .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
-                    .unwrap_or_default();
+                let models = self.known_models(&id);
                 let accounts = self
                     .hub
                     .with_store(|s| s.list_accounts(Some(&id)))
@@ -2220,6 +2249,7 @@ impl ChatOps for CoreChatOps {
             ),
         };
         self.check_agent(&agent)?;
+        self.check_model(&agent, args.model.as_deref())?;
         // Full auto is never chosen by the Orchestrator on its own.
         let mode = if mode == PermissionMode::FullAuto { PermissionMode::Auto } else { mode };
         let chat = self
@@ -2323,6 +2353,8 @@ impl ChatOps for CoreChatOps {
                 if let Some(agent) = &call.agent {
                     self.check_agent(agent)?;
                 }
+                let agent = call.agent.as_deref().unwrap_or(&chat.agent_id);
+                self.check_model(agent, call.model.as_deref())?;
                 let mode = call.mode.as_deref().map(PermissionMode::parse);
                 show(AppAction::ChatSettings {
                     chat: chat.id,
@@ -2555,6 +2587,7 @@ impl ChatOps for CoreChatOps {
         } else {
             args.model
         };
+        self.check_model(&agent, model.as_deref())?;
         let outcome = self
             .hub
             .handoff(HandoffRequest {
@@ -2672,6 +2705,13 @@ impl ChatOps for CoreChatOps {
     fn spawn_subchat(&self, parent_chat_id: &str, args: SubChatArgs) -> Result<ChatInfo, String> {
         if let Some(agent) = &args.agent {
             self.check_agent(agent)?;
+        }
+        if args.model.is_some() {
+            let agent = match &args.agent {
+                Some(agent) => agent.clone(),
+                None => self.find_chat(parent_chat_id)?.agent_id,
+            };
+            self.check_model(&agent, args.model.as_deref())?;
         }
         let account_id = match args.account.as_deref() {
             Some(asked) => {
@@ -3870,6 +3910,25 @@ mod tests {
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
         Caller { chat_id: Some(chat.id), name: chat.planet_name }
+    }
+
+    /// 2026-12-21: the Orchestrator gave Codex a Claude model; every message
+    /// of that chat failed.
+    #[test]
+    fn a_model_of_another_agent_is_refused_and_unknown_names_are_not() {
+        let list = |id: &str, models: &[&str]| {
+            (id.to_string(), models.iter().map(|m| m.to_string()).collect())
+        };
+        let listed = [
+            list("claude", &["opus", "claude-fable-5-2"]),
+            list("codex", &["gpt-6-sol"]),
+            list("new", &[]),
+        ];
+        let why = anothers_model("codex", "claude-fable-5-2", &listed).unwrap();
+        assert!(why.contains("Pass agent \"claude\"") && why.contains("gpt-6-sol"), "{why}");
+        for (agent, model) in [("codex", "gpt-6-sol"), ("codex", "gpt-7"), ("new", "opus")] {
+            assert_eq!(anothers_model(agent, model, &listed), None);
+        }
     }
 
     #[test]

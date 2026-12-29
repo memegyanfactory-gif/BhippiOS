@@ -147,3 +147,8 @@ copy from the real `%APPDATA%\npm` and put the new one where only that app sees 
 - [ ] The model's own message and the provider's never lie on each other (screen `chat-open-model-missing`).
 - [ ] A CLI installed while Bhippi runs is found at the next look at its window (`needs_redetect`).
 - [ ] Checked in the installed app, not only in a trial: OpenCode and Claude Code found, a chat with an open model answers.
+- [ ] Open Models lists only models that are on this PC or that another program offers, made by Bhippi (`offered`), never OpenCode's online ones.
+- [ ] An account whose sign-in ended hands the message to the next account and says that it needs a sign-in (`login_now`).
+- [ ] New files over 10 MB stay out of code snapshots: Manga VOX's 1.9 GB of renders cost 20 s before every message (`leave_out_big`).
+- [ ] A chat cannot be started with another agent's model (`anothers_model`; it happened on 2026-12-21).
+- [ ] Every provider and account tried with a real message.

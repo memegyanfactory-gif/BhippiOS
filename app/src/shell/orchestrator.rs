@@ -984,9 +984,10 @@ impl Shell {
                     if docked_here {
                         self.orchestrator.docked = false;
                     }
-                    let (shell, main) = (cx.entity(), self.main_window);
+                    // The workspace's event opens the right page there.
+                    let main = self.main_window;
                     cx.defer(move |cx| {
-                        main.update(cx, |_, window, cx| {
+                        main.update(cx, |_, window, _| {
                             super::restore_window(crate::browser::window_hwnd(window));
                             window.activate_window();
                         })
