@@ -154,7 +154,7 @@
         const c = s.car; if (!c) continue; const l = c.level, soft = clamp(c.size[1] / 1.5, 0.7, 1.6);
         c.spin += v * dt; c.slide = (c.slide + v * dt) % 1000; c.pace = v * 0.016;
         c.sway = h > 0.004 ? [h * soft * (0.0045 * wave(9.1, 0) * wave(2.3, 1) + 0.0035 * wave(14.7, 2)), h * soft * (0.0022 * wave(6.3, 0.5) + 0.0014 * wave(11.9, 1.7)) + (a.driving ? -0.004 : 0.007) * h * (1 - h) * 4] : null;
-        if (a.driving) { l.mud = Math.min(0.92, l.mud + dt * h * 0.028 * (1.05 - l.mud)); l.dust = Math.min(0.55, l.dust + dt * h * 0.006); c.wet = Math.min(1, c.wet + dt * 0.5); }
+        if (a.driving) { l.mud = Math.min(0.92, l.mud + dt * h * 0.045 * (1.05 - l.mud)); l.dust = Math.min(0.55, l.dust + dt * h * 0.006); c.wet = Math.min(1, c.wet + dt * 0.5); }
         c.pose();
       }
       a.tell('drive'); if (v === 0 && !a.driving) { for (const s of a.slots) if (s.car) { s.car.sway = null; s.car.pace = 0; s.car.pose(); } a.tell('drive'); return false; }

@@ -336,7 +336,8 @@ void main(){
   // Scratches: dull lacquer, then primer, then steel.
   float s=map.b*1.15+uLevel.z*(.25+guide.g*.95);
   if(s>.002&&(paint||metalS||plastic)){
-   float x=dt.b-(1.-s);float dull=smoothstep(0.,.05,x);
+   // A drawn scratch cuts by itself, as deep as it was pressed.
+   float x=max(dt.b-(1.-s),map.b*.56-.105+(dt.g-.5)*.07*step(.02,map.b));float dull=smoothstep(0.,.05,x);
    if(paint){float pr=smoothstep(.10,.15,x),st=smoothstep(.27,.33,x);
     coatR=mix(coatR,.38,dull*.85);diff=mix(diff,diff+vec3(.10),dull*(1.-pr)*.8);
     diff=mix(diff,vec3(.44,.43,.41),pr);F0=mix(F0,vec3(.04),pr);rough=mix(rough,.62,pr);metal=mix(metal,0.,pr);
@@ -359,7 +360,7 @@ void main(){
     vec3 g=slope(texture(tSlope,tp.zy),texture(tSlope,tp.xz),texture(tSlope,tp.xy),tw,false);
     float thick=smoothstep(0.,.6,x);
     vec3 nm=lean(nDent,g*(1.1-.55*smoothstep(.5,1.,a))*1.25);
-    float wet=wetMud;vec3 mc=mix(vec3(.28,.20,.13),vec3(.10,.065,.04),wet)*(.72+.5*dt.g)*(1.-.22*thick);
+    float wet=wetMud;vec3 mc=mix(vec3(.275,.215,.155),vec3(.098,.073,.052),wet)*(.72+.5*dt.g)*(1.-.22*thick);
     diff=mix(diff,mc,m);F0=mix(F0,vec3(.035),m);rough=mix(rough,mix(.95,.35,wet*(.55+.45*dt.g)),m);n=normalize(mix(n,nm,m));nc=normalize(mix(nc,nm,m));
     coat*=1.-m;flakes*=1.-m;cover=max(cover,m);occ*=mix(1.,.82+.18*cl,m);}
   }
