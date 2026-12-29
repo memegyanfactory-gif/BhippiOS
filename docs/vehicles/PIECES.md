@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 269 pieces now.
+stands in `FLEET.md`. 273 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -313,7 +313,7 @@ stands in `FLEET.md`. 269 pieces now.
 | tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
 | cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
 
-## Work machines (`machines`): 21
+## Work machines (`machines`): 25
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -328,6 +328,8 @@ stands in `FLEET.md`. 269 pieces now.
 | tractor | Clover 240 | Farm tractor | 149,361 | 5.3 m |
 | combine | Goldfield 900 | Combine harvester | 166,916 | 9.9 m |
 | sprayer | Dragonfly 36 | Field sprayer | 128,196 | 6.7 m |
+| harvester | Lynx H8 | Forest harvester | 153,776 | 11.0 m |
+| snow-groomer | Alpina 500 | Snow groomer | 145,798 | 8.0 m |
 | crane-mobile | Giraffe 100 | Mobile crane | 215,777 | 11.9 m |
 | crane-crawler | Marabou 250 | Crawler crane | 96,829 | 29.3 m |
 | truck-mining | Mammoth 400 | Mining truck | 188,173 | 13.0 m |
@@ -335,6 +337,8 @@ stands in `FLEET.md`. 269 pieces now.
 | roller | Pebble R12 | Road roller | 104,820 | 5.5 m |
 | grader | Levant G14 | Motor grader | 168,810 | 9.7 m |
 | paver | Blackroad P8 | Road paver | 48,975 | 6.8 m |
+| drill-rig | Woodpecker 25 | Drilling rig | 97,228 | 16.9 m |
+| road-mill | Granite M2 | Road mill | 47,936 | 12.4 m |
 | airport-tug | Pug 300 | Airport tug | 114,530 | 7.0 m |
 | golf-cart | Fairway 2 | Golf cart | 79,274 | 2.5 m |
 | mower | Meadow 107 | Ride-on mower | 66,001 | 2.7 m |
