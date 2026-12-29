@@ -204,7 +204,9 @@ pub(crate) fn stay(l: &Link) -> Result<Geo, String> {
     Ok(out)
 }
 
-pub(crate) fn leg(g: &Gear) -> Result<Geo, String> {
+/// The leg with all that hangs on it; `truck`: only its bogie, or all but
+/// that.
+pub(crate) fn leg(g: &Gear, truck: Option<bool>) -> Result<Geo, String> {
     let m = mat(&g.m)?;
     let (at, to) = (V::of(g.at), V::of(g.to));
     let [big, wide, _] = g.tyre;
@@ -217,6 +219,42 @@ pub(crate) fn leg(g: &Gear) -> Result<Geo, String> {
     let long = (foot - at).len();
     let axis = V::of(g.axis).unit();
     let back = (-Z + d * Z.dot(d)).unit();
+    let bogie = |out: &mut Geo| {
+        let half = g.apart * (g.wheels.max(1) as f64 - 1.0) / 2.0;
+        let axles = g.axles.max(1);
+        for k in 0..axles {
+            let z = (k as f64 - (axles as f64 - 1.0) / 2.0) * -g.pace;
+            let o = to + Z * z;
+            let e = X * (half + wide * 0.55);
+            let from = if single { V::of([foot.x, o.y, o.z]) } else { o - e };
+            out.add(stick(from, o + e, (r * 0.62).max(0.012), 16, Mat::Steel));
+        }
+        if axles < 2 {
+            return;
+        }
+        // The beam, its middle joint, and the rods along it.
+        let l = g.pace * (axles as f64 - 1.0) / 2.0;
+        let mut rings = Vec::new();
+        for (t, k) in [(-1.10, 0.75), (-1.0, 1.0), (-0.3, 0.92), (0.0, 1.15), (0.3, 0.92), (1.0, 1.0), (1.10, 0.75)] {
+            let o = to + Z * (l * t);
+            rings.push(
+                round_box(r * 1.9 * k, r * 1.9 * k, r * 0.7, 3)
+                    .iter()
+                    .map(|q| o + X * q[0] + Y * q[1])
+                    .collect::<Vec<V>>(),
+            );
+        }
+        out.add(outward(loft(&rings, [true, true], m)).shaded(42.0));
+        out.add(stick(to - X * (r * 1.5), to + X * (r * 1.5), r * 0.62, 16, Mat::Steel));
+        for s in [1.0, -1.0] {
+            let o = X * (s * r * 1.05) - Y * (r * 0.95);
+            out.add(brace(to + o + Z * (l * 0.92), to + o - Z * (l * 0.92), r * 0.20, Mat::Steel));
+        }
+    };
+    if truck == Some(true) {
+        bogie(&mut out);
+        return Ok(out);
+    }
     match g.kind.as_str() {
         "oleo" | "fork" => {
             out.add(rod(
@@ -357,8 +395,6 @@ pub(crate) fn leg(g: &Gear) -> Result<Geo, String> {
         }
     }
     // The axle, or the beam with several.
-    let half = g.apart * (g.wheels.max(1) as f64 - 1.0) / 2.0;
-    let axles = g.axles.max(1);
     if fork {
         let crown = foot;
         let w = wide * 0.5 + r * 0.9;
@@ -379,34 +415,8 @@ pub(crate) fn leg(g: &Gear) -> Result<Geo, String> {
         }
         let e = X * (w + r * 0.6);
         out.add(stick(to - e, to + e, r * 0.42, 14, Mat::Steel));
-    } else {
-        for k in 0..axles {
-            let z = (k as f64 - (axles as f64 - 1.0) / 2.0) * -g.pace;
-            let o = to + Z * z;
-            let e = X * (half + wide * 0.55);
-            let from = if single { V::of([foot.x, o.y, o.z]) } else { o - e };
-            out.add(stick(from, o + e, (r * 0.62).max(0.012), 16, Mat::Steel));
-        }
-        if axles > 1 {
-            // The beam, its middle joint, and the rods along it.
-            let l = g.pace * (axles as f64 - 1.0) / 2.0;
-            let mut rings = Vec::new();
-            for (t, k) in [(-1.10, 0.75), (-1.0, 1.0), (-0.3, 0.92), (0.0, 1.15), (0.3, 0.92), (1.0, 1.0), (1.10, 0.75)] {
-                let o = to + Z * (l * t);
-                rings.push(
-                    round_box(r * 1.9 * k, r * 1.9 * k, r * 0.7, 3)
-                        .iter()
-                        .map(|q| o + X * q[0] + Y * q[1])
-                        .collect::<Vec<V>>(),
-                );
-            }
-            out.add(outward(loft(&rings, [true, true], m)).shaded(42.0));
-            out.add(stick(to - X * (r * 1.5), to + X * (r * 1.5), r * 0.62, 16, Mat::Steel));
-            for s in [1.0, -1.0] {
-                let o = X * (s * r * 1.05) - Y * (r * 0.95);
-                out.add(brace(to + o + Z * (l * 0.92), to + o - Z * (l * 0.92), r * 0.20, Mat::Steel));
-            }
-        }
+    } else if truck.is_none() {
+        bogie(&mut out);
     }
     for b in &g.braces {
         let from = at + d * (long * b[0]) - d.cross(axis) * 0.0;

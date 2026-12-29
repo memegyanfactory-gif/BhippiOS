@@ -881,6 +881,9 @@ pub struct Gear {
     pub both: bool,
     /// Covers over the wheels.
     pub spat: Option<String>,
+    /// How far a bogie turns against its leg (degrees) until that is up: -90
+    /// or so keeps it level when the leg folds to the front or the rear.
+    pub trim: f64,
 }
 
 impl Default for Gear {
@@ -907,6 +910,7 @@ impl Default for Gear {
             rim: "tone1".into(),
             both: true,
             spat: None,
+            trim: 0.0,
         }
     }
 }
@@ -1335,11 +1339,12 @@ pub struct Tyre {
     pub side: f64,
 }
 
-/// The leg by itself.
+/// The leg by itself; `truck`: only its bogie, or all but that.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Leg {
     pub of: Gear,
+    pub truck: Option<bool>,
 }
 
 /// Half of a brace that folds.

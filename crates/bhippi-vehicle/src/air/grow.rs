@@ -74,7 +74,7 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
         }
         Air::Nozzle(n) => f(Way::At(&mut n.at)),
         Air::Fan(n) | Air::Whirl(n) => f(Way::At(&mut n.at)),
-        Air::Gear(g) | Air::Leg(Leg { of: g }) => {
+        Air::Gear(g) | Air::Leg(Leg { of: g, .. }) => {
             f(Way::At(&mut g.at));
             f(Way::At(&mut g.to));
             for b in &mut g.braces {
@@ -257,6 +257,8 @@ fn curve(on: &str, p: Vec<Vec<f64>>) -> Curve {
 struct Grow {
     s: Spec,
     hulls: BTreeMap<String, Hull>,
+    /// The file has places of its own to look from.
+    own_views: bool,
 }
 
 /// The settings with their aircraft pieces worked out.
@@ -269,7 +271,7 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
     }
     // Cockpits come first among the places to look from, the file's own last.
     let own = s.views.len();
-    let mut g = Grow { s, hulls: BTreeMap::new() };
+    let mut g = Grow { s, hulls: BTreeMap::new(), own_views: own > 0 };
     for (step, a) in (0..4).flat_map(|k| list.iter().map(move |a| (k, a))) {
         let when = match a {
             Air::Hull(_) => 0,
@@ -438,10 +440,15 @@ impl Grow {
                 self.s.inside.push(Part::Air(a.clone()));
                 self.lining(&c.hull, &c.line, &c.wall_m, c.deep, c.floor, c.ends)?;
                 let mid = (c.ends[0] + c.ends[1]) / 2.0;
+                let x = crate::parts::air::hold::aisle(c);
+                // One from the rear, unless the file has its own.
+                if self.own_views {
+                    return Ok(());
+                }
                 self.s.views.push(Look {
                     n: "Cabin".into(),
-                    at: [0.0, c.floor + 1.55, c.ends[1] + 0.8],
-                    to: [0.0, c.floor + 1.25, mid],
+                    at: [x, c.floor + 1.55, c.ends[1] + 0.8],
+                    to: [x, c.floor + 1.25, mid],
                 });
             }
             Air::Lining(l) => self.lining(&l.hull, &l.line, &l.m, l.deep, l.floor, l.ends)?,
@@ -1224,14 +1231,32 @@ impl Grow {
 
     fn gear(&mut self, g: &Gear) {
         let moves = g.range[0] != g.range[1];
+        let truck = g.trim != 0.0 && g.axles > 1 && moves;
+        let of = if truck { format!("{}_truck", g.n) } else { g.n.clone() };
         self.s.nodes.push(Node {
             n: g.n.clone(),
             at: g.at,
             both: g.both,
             motion: moves.then(|| motion("turn", V::of(g.axis).unit(), g.range, &g.name)),
-            parts: vec![Part::Air(Air::Leg(Leg { of: g.clone() }))],
+            parts: vec![Part::Air(Air::Leg(Leg { of: g.clone(), truck: truck.then_some(false) }))],
             ..Node::default()
         });
+        if truck {
+            // The bogie goes by the leg.
+            let far = if g.range[0].abs() > g.range[1].abs() { g.range[0] } else { g.range[1] };
+            let mut table = vec![[0.0, 0.0], [far, g.trim]];
+            table.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            self.s.nodes.push(Node {
+                n: of.clone(),
+                of: g.n.clone(),
+                at: g.to,
+                both: g.both,
+                motion: Some(motion("turn", V::of(g.axis).unit(), [g.trim.min(0.0), g.trim.max(0.0)], &g.name)),
+                follow: Some(Follow { node: g.n.clone(), table }),
+                parts: vec![Part::Air(Air::Leg(Leg { of: g.clone(), truck: Some(true) }))],
+                ..Node::default()
+            });
+        }
         for (k, [share, beside]) in g.stays.iter().enumerate() {
             self.stay(g, k, *share, *beside);
         }
@@ -1251,7 +1276,7 @@ impl Grow {
             let n = if k == 0 { format!("wheel_{}", g.n) } else { format!("wheel_{}{}", g.n, k + 1) };
             self.s.nodes.push(Node {
                 n,
-                of: g.n.clone(),
+                of: of.clone(),
                 at: p3(to),
                 both: g.both,
                 motion: Some(motion("spin", X, [0.0, 3.0], "Wheels")),

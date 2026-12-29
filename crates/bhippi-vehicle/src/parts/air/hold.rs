@@ -388,9 +388,9 @@ pub(crate) fn cabin(shop: &Shop, c: &Rows) -> Result<Geo, String> {
             3 => {
                 // Freight: boxes with nets on their pallets.
                 let w = (half(*z) * 1.62).min(3.1);
-                let one = freight(w, (c.ceiling * 0.90).min(2.4), step - 0.10, m2);
                 for r in 0..rows {
-                    g.add(one.clone().at(v(0.0, y0, z - step * r as f64)));
+                    let one = freight(w, (c.ceiling * 0.90).min(2.4), step - 0.10, m2, r);
+                    g.add(one.at(v(0.0, y0, z - step * r as f64)));
                 }
             }
             4 => {
@@ -433,7 +433,7 @@ pub(crate) fn cabin(shop: &Shop, c: &Rows) -> Result<Geo, String> {
 
 /// How far from the middle the aisles lie: two of them beside a group of
 /// seats, or one in the middle.
-fn aisle(c: &Rows) -> f64 {
+pub(crate) fn aisle(c: &Rows) -> f64 {
     if c.across.len() > 2 { c.across[1] as f64 * c.seat / 2.0 + c.aisle / 2.0 } else { 0.0 }
 }
 
@@ -740,29 +740,90 @@ fn litter(m: Mat) -> Geo {
     g
 }
 
-/// Freight on a pallet, under a net.
-fn freight(w: f64, h: f64, l: f64, m: Mat) -> Geo {
-    let mut g = rbox([w, 0.06, l], 0.012, Mat::Satin).at(Y * 0.03).shaded(45.0);
-    // The box is narrower at its top, like the hull.
-    let ring = |z: f64, k: f64| -> Vec<V> {
-        let a = w * 0.485 * k;
-        [(-a, 0.07), (-a, h * 0.66), (-a * 0.70, h), (a * 0.70, h), (a, h * 0.66), (a, 0.07)]
-            .iter()
-            .map(|(x, y)| v(*x, *y, z))
-            .collect()
+/// Freight on a pallet, under a net: crates and boxes in layers, each load
+/// another one.
+fn freight(w: f64, h: f64, l: f64, m: Mat, k: usize) -> Geo {
+    let mut g = rbox([w, 0.055, l], 0.012, Mat::Satin).at(Y * 0.0275).shaded(45.0);
+    let mut seed = k as u32 * 7919 + 17;
+    let mut dice = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        f64::from(seed >> 16) / 65536.0
     };
-    let e = l / 2.0 - 0.02;
-    g.add(outward(loft(&[ring(e, 0.985), ring(e - 0.03, 1.0), ring(-e + 0.03, 1.0), ring(-e, 0.985)], [true, true], m)).shaded(30.0));
-    let over = |z: f64| -> Vec<V> {
-        ring(z, 1.004).into_iter().map(|p| v(p.x, p.y + if p.y > h * 0.8 { 0.008 } else { 0.0 }, p.z)).collect()
-    };
-    for k in 0..5 {
-        let z = (f64::from(k) - 2.0) * l * 0.22;
-        g.add(tube(&over(z), 0.012, 6, Mat::Belt).shaded(60.0));
+    // The load gets narrower to its top, like the hull.
+    let (wide, long) = (w - 0.20, l - 0.16);
+    let layers = [0.40, 0.33, 0.27];
+    let mut base = 0.06;
+    let mut tops: Vec<f64> = Vec::new();
+    for (n, share) in layers.iter().enumerate() {
+        let tall = (h - 0.06) * share;
+        let wide = wide * [1.0, 0.97, 0.72][n];
+        let (a, b) = [(2, 2), (3, 2), (2, 3)][(k + n) % 3];
+        for i in 0..a {
+            for j in 0..b {
+                let size = [wide / a as f64, tall, long / b as f64];
+                let (t, gap) = (1.0 - 0.16 * dice() * f64::from(u8::from(n == 2)), 0.012 + 0.02 * dice());
+                let at = v((i as f64 + 0.5 - a as f64 / 2.0) * size[0], base + tall * t / 2.0, (j as f64 + 0.5 - b as f64 / 2.0) * size[2]);
+                let kind = dice();
+                let one = [size[0] - gap, tall * t - 0.006, size[2] - gap];
+                if kind < 0.45 {
+                    // Cardboard, taped shut.
+                    g.add(rbox(one, 0.012, m).shaded(45.0).at(at));
+                    let top = at + Y * (one[1] / 2.0 + 0.0008);
+                    g.add(rbox([0.07, 0.0016, one[2] * 0.995], 0.0, Mat::Belt).shaded(45.0).at(top));
+                } else if kind < 0.75 {
+                    // A crate of boards.
+                    g.add(rbox([one[0] - 0.03, one[1] - 0.02, one[2] - 0.03], 0.0, Mat::Wood).shaded(45.0).at(at));
+                    for s in [1.0, -1.0] {
+                        for q in [1.0, -1.0] {
+                            let x = one[0] / 2.0 - 0.045;
+                            let z = one[2] / 2.0 - 0.045;
+                            g.add(rbox([0.09, one[1], 0.024], 0.004, Mat::Wood).shaded(45.0).at(at + v(s * x, 0.0, q * (one[2] / 2.0 - 0.012))));
+                            g.add(rbox([0.024, one[1], 0.09], 0.004, Mat::Wood).shaded(45.0).at(at + v(s * (one[0] / 2.0 - 0.012), 0.0, q * z)));
+                        }
+                        for y in [-0.42, 0.42] {
+                            g.add(rbox([one[0], 0.09, 0.022], 0.004, Mat::Wood).shaded(45.0).at(at + v(0.0, y * (one[1] - 0.10), s * (one[2] / 2.0 - 0.011))));
+                            g.add(rbox([0.022, 0.09, one[2]], 0.004, Mat::Wood).shaded(45.0).at(at + v(s * (one[0] / 2.0 - 0.011), y * (one[1] - 0.10), 0.0)));
+                        }
+                    }
+                } else {
+                    // A case of plastic with corners and handles.
+                    g.add(rbox(one, 0.03, Mat::Tone5).shaded(45.0).at(at));
+                    for s in [1.0, -1.0] {
+                        let o = at + v(s * one[0] / 2.0, one[1] * 0.18, 0.0);
+                        g.add(rbox([0.016, 0.10, 0.20], 0.006, Mat::Tone2).at(o).shaded(45.0));
+                    }
+                }
+            }
+        }
+        base += tall;
+        tops.push(base);
     }
-    for i in 0..6 {
-        let (a, b) = (over(e)[i], over(-e)[i]);
-        g.add(stick(a, b, 0.012, 6, Mat::Belt));
+    // The net over it: straps both ways, hooked into the pallet.
+    let e = w / 2.0 - 0.03;
+    let over = |half: f64, up: f64| -> Vec<[f64; 2]> {
+        vec![[e.max(half), 0.05], [half + 0.016, tops[0] * 0.72], [half + 0.012, tops[1]], [half * 0.80, tops[2] + up], [0.0, tops[2] + up + 0.01], [-half * 0.80, tops[2] + up], [-half - 0.012, tops[1]], [-half - 0.016, tops[0] * 0.72], [-e.max(half), 0.05]]
+    };
+    let strap = |p: Vec<V>, ups: Vec<V>, g: &mut Geo| {
+        g.add(outward(sweep(&p, Some(&ups), &bar_section(0.042, 0.005, 0.001), Mat::Belt)).shaded(60.0));
+    };
+    let out = |x: f64, k: usize| if k == 4 { Y } else if k == 3 || k == 5 { (Y + X * x.signum() * 0.6).unit() } else { X * x.signum() };
+    for i in 0..5 {
+        let z = (f64::from(i) - 2.0) * long * 0.235;
+        let p = over(wide / 2.0, 0.012);
+        strap(p.iter().map(|q| v(q[0], q[1], z)).collect(), p.iter().enumerate().map(|(k, q)| out(q[0], k)).collect(), &mut g);
+    }
+    for i in 0..4 {
+        let x = (f64::from(i) - 1.5) * wide * 0.22;
+        let p = over(long / 2.0, 0.017);
+        let turn = |q: V| v(0.0, q.y, q.x);
+        strap(p.iter().map(|q| v(x, q[1], q[0].clamp(-l / 2.0 + 0.03, l / 2.0 - 0.03))).collect(), p.iter().enumerate().map(|(k, q)| turn(out(q[0], k))).collect(), &mut g);
+    }
+    for y in [tops[0] * 0.72, tops[1] - 0.05] {
+        let (a, b) = (wide / 2.0 + 0.020, long / 2.0 + 0.020);
+        for s in [1.0, -1.0] {
+            strap(vec![v(s * a, y, b), v(s * a, y, -b)], vec![X * s; 2], &mut g);
+            strap(vec![v(a, y, s * b), v(-a, y, s * b)], vec![Z * s; 2], &mut g);
+        }
     }
     g
 }

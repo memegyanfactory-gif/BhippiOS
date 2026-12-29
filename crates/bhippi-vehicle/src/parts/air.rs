@@ -2,7 +2,7 @@
 
 pub(crate) mod foil;
 pub(crate) mod gear;
-mod hold;
+pub(crate) mod hold;
 pub(crate) mod jet;
 mod pit;
 mod skin;
@@ -41,7 +41,7 @@ pub(crate) fn air(shop: &Shop, a: &Air) -> Result<Geo, String> {
         Air::Nacelle(n) => sides(jet::nacelle(n)?, n.both),
         Air::Nozzle(n) => sides(jet::nozzle(n)?, n.both),
         Air::Duct(d) => sides(jet::duct(shop, d)?, d.both),
-        Air::Leg(l) => gear::leg(&l.of)?,
+        Air::Leg(l) => gear::leg(&l.of, l.truck)?,
         Air::Link(l) => gear::stay(l)?,
         Air::Wheel(w) => gear::tyre(w)?,
         Air::Pit(p) => pit::pit(shop, p)?,
