@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 282 pieces now.
+stands in `FLEET.md`. 283 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -37,7 +37,7 @@ stands in `FLEET.md`. 282 pieces now.
 |---|---|---|---|---|
 | suv-lux | Altara | Luxury SUV | 289,216 | 4.9 m |
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
-| offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
+| offroad-4x4 | Burro 4x4 | Open 4x4 | 215,899 | 4.1 m |
 
 ## Trucks, vans and buses (`trucks`): 32
 
@@ -286,7 +286,7 @@ stands in `FLEET.md`. 282 pieces now.
 | sail-galleon | Stella Maris | Galleon | 289,558 | 50.0 m |
 | boat-submersible | Nerite 3 | Submersible | 146,007 | 5.4 m |
 
-## Ships and warships (`ships`): 31
+## Ships and warships (`ships`): 32
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -300,6 +300,7 @@ stands in `FLEET.md`. 282 pieces now.
 | frigate | Kestrel | Frigate | 214,880 | 139.2 m |
 | cruiser-missile | Paladin | Missile cruiser | 285,331 | 177.2 m |
 | destroyer-stealth | Umbra | Stealth destroyer | 143,845 | 185.2 m |
+| corvette-sea | Skua | Corvette | 125,316 | 79.2 m |
 | patrol-cutter | Guardian | Coast guard cutter | 180,554 | 105.5 m |
 | minehunter | Dragonet | Minehunter | 120,870 | 57.2 m |
 | carrier-heli | Albatross | Helicopter carrier | 319,427 | 216.3 m |
