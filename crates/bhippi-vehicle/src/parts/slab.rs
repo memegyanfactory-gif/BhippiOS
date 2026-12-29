@@ -68,7 +68,9 @@ fn rounded(p: &[(P, f64)], least: f64) -> (Vec<(P, P)>, Vec<usize>) {
         let half = (turn.abs() / 2.0).tan();
         let far = (p[i].1.max(least) * half).min(0.48 * len(sub(b, a)).min(len(sub(c, b))));
         let r = far / half;
-        let step: f64 = if r > 0.02 { 18.0 } else { 45.0 };
+        // Never further than a millimetre from the true arc.
+        let step =
+            (2.0 * (1.0 - (0.001 / r.max(0.001)).min(1.0)).acos()).to_degrees().clamp(6.0, 45.0);
         let steps = 2 * ((turn.abs().to_degrees() / 2.0 / step).ceil() as usize).max(1);
         // On the side it turns to.
         let first = on(b, u, -far);
