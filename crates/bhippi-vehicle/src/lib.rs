@@ -423,7 +423,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             // One that runs across the middle has both its halves.
             pair(g, *both && shop.line(c)?.closed)
         }
-        Part::Grille { c, dir, style, size, w, d, back, m: k, frame, frame_m, on, both } => {
+        Part::Grille { c, dir, style, size, w, d, back, room, m: k, frame, frame_m, on, both } => {
             let g = lamp::grille(
                 shop,
                 &lamp::GrilleShape {
@@ -434,6 +434,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     w: *w,
                     d: *d,
                     back: *back,
+                    room: *room,
                     m: m(k)?,
                     frame: *frame,
                     frame_m: m(frame_m)?,
@@ -460,6 +461,7 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Wiper { foot, tip, blade, on } => {
             trim::wiper(shop, *foot, *tip, *blade, on.as_deref())?
         }
+        Part::Blade { s, m: k, both } => pair(trim::blade(s, m(k)?)?, *both),
         Part::Wing { at, span, chord, angle, thick, sweep, plate, feet, flap, m: k, plate_m } => {
             let at = V::of(*at);
             let shape = trim::WingShape {

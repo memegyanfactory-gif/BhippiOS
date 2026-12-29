@@ -407,6 +407,8 @@ pub(crate) struct GrilleShape<'a> {
     pub w: f64,
     pub d: f64,
     pub back: f64,
+    /// How far the dark behind the bars goes in.
+    pub room: f64,
     pub m: Mat,
     pub frame: f64,
     pub frame_m: Mat,
@@ -520,7 +522,7 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
     // Walls round it, so that nobody looks past it into the body; a frame by
     // itself has none.
     let walls = s.style != "frame";
-    let deep = s.back + s.d + 0.05;
+    let deep = s.back + s.d + s.room;
     let c = place(0.5, 0.5, deep);
     for (k, side) in sides.iter().enumerate() {
         if !walls || side.p.iter().all(|p| p.x.abs() < 1e-6) {

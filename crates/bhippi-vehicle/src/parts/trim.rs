@@ -397,6 +397,41 @@ pub(crate) fn wing(w: &WingShape, m: Mat) -> Geo {
     g
 }
 
+/// An aerofoil carried along a line from the middle outwards; it leans with
+/// the line, so that a wing's end may run up into its plate.
+pub(crate) fn blade(s: &[Vec<f64>], m: Mat) -> Result<Geo, String> {
+    if s.len() < 2 || s.iter().any(|a| a.len() < 6 || a[3] <= 0.0) {
+        return Err(
+            "a blade needs two sections or more of 6 numbers: x y z chord angle thickness".into()
+        );
+    }
+    let stops: Vec<Vec<(f64, f64)>> =
+        (0..6).map(|k| s.iter().enumerate().map(|(j, a)| (j as f64, a[k])).collect()).collect();
+    let last = (s.len() - 1) as f64;
+    let at = |t: f64| -> [f64; 6] {
+        std::array::from_fn(|k| through(&stops[k], t.clamp(0.0, last)))
+    };
+    let long: f64 = s.windows(2).map(|a| (V::of([a[1][0], a[1][1], a[1][2]]) - V::of([a[0][0], a[0][1], a[0][2]])).len()).sum();
+    let n = ((long / 0.05).ceil() as usize).clamp(3 * (s.len() - 1), 80);
+    let rings: Vec<Vec<V>> = (0..=n)
+        .map(|i| {
+            let t = i as f64 / n as f64 * last;
+            let (a, b, c) = (at(t), at(t - 0.02), at(t + 0.02));
+            let way = v(c[0] - b[0], c[1] - b[1], 0.0).unit();
+            let up = v(-way.y, way.x, 0.0);
+            let (sin, cos) = a[4].to_radians().sin_cos();
+            airfoil(8, a[5] / a[3])
+                .iter()
+                .map(|q| {
+                    let (z, y) = (-(q[0] - 0.5) * a[3], q[1] * a[3]);
+                    v(a[0], a[1], a[2]) + up * (y * cos - z * sin) + Z * (z * cos + y * sin)
+                })
+                .collect()
+        })
+        .collect();
+    Ok(outward(loft(&rings, [s[0][0].abs() > 1e-6, true], m)).shaded(40.0))
+}
+
 /// A pipe's end, open at the back, dark inside.
 pub(crate) fn exhaust(
     at: V,
@@ -728,6 +763,10 @@ pub(crate) fn well(shop: &Shop, a: &crate::spec::Axle, floor: f64) -> Result<Geo
         g.add(tube(&spline(&p, &[], false, 4), 0.014, 8, Mat::Steel).shaded(50.0));
     }
     let top = v(inner + 0.02, (cy + r * 0.86).min(cy + r - 0.03), a.z - 0.03);
+    // The spring has to find room below a low skin as well.
+    let top = [-0.05, 0.05].iter().fold(top, |t, dx| {
+        v(t.x, t.y.min(under(t + X * *dx + Y * 0.03).y - 0.03), t.z)
+    });
     let low = hub + v(-0.02, -0.07, -0.03);
     let along = (top - low).unit();
     let put = |t: f64| low.lerp(top, t);

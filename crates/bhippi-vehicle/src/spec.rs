@@ -624,6 +624,9 @@ pub enum Part {
         d: f64,
         #[serde(default = "set_back")]
         back: f64,
+        /// How far the dark behind the bars goes in: less above a wheel.
+        #[serde(default = "room")]
+        room: f64,
         #[serde(default = "gloss")]
         m: String,
         /// A frame of this width round it.
@@ -691,6 +694,17 @@ pub enum Part {
         m: String,
         #[serde(default = "carbon")]
         plate_m: String,
+    },
+    /// An aerofoil carried along a line from the middle outwards: wing
+    /// elements, vanes. It leans with the line, so its end may turn up.
+    Blade {
+        /// [x, y, z, chord, angle, thickness]: the middle of the chord, and
+        /// how far the tail is lifted, in degrees.
+        s: Vec<Vec<f64>>,
+        #[serde(default = "carbon")]
+        m: String,
+        #[serde(default)]
+        both: bool,
     },
     Exhaust {
         at: P3,
@@ -862,6 +876,9 @@ fn bar_d() -> f64 {
 }
 fn set_back() -> f64 {
     0.02
+}
+fn room() -> f64 {
+    0.05
 }
 fn handle_l() -> f64 {
     0.2
