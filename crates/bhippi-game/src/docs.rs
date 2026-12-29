@@ -635,6 +635,8 @@ reverse and engine:
   the nozzles of a jet or a spaceship.
 - real_lights: in the dark they light up the road and flash on it, the nearest vehicles first. In daylight that
   is too faint to see. false for traffic far away saves work; its lamps shine all the same.
+- glare: how much they dazzle who looks into them, 1 in clear air, 2 or 3 in fog, rain or behind a dirty
+  windscreen, 0 not at all. It tells a brake lamp from a tail lamp by day, and high beams from dipped ones.
 This one signals with Q and E or by itself when A and D steer, and ends it when the wheel is straight again;
 H is hazard, S brakes, L goes from the day's lamps to dipped, full and back.
 ```game.json

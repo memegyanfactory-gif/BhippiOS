@@ -19,6 +19,7 @@ mod editor;
 pub mod film;
 mod gather;
 mod geometry;
+mod glare;
 mod lamps;
 pub mod math;
 mod outline;
@@ -384,6 +385,16 @@ struct GpuModel {
     bounds: views::Bounds,
     /// The lights its lamps can throw.
     rays: Vec<lamps::Ray>,
+    /// The lamps one can look into.
+    flares: Vec<glare::Flare>,
+}
+
+impl GpuModel {
+    /// How each of its nodes has left its place (`anim::moved`).
+    fn moved(&self, world: &World, e: Entity) -> Vec<Option<M4>> {
+        let moved = |rig| crate::anim::moved(rig, &moves::shifts(world, e, rig));
+        self.rig.as_ref().map_or_else(Vec::new, moved)
+    }
 }
 
 struct Image {
@@ -504,6 +515,7 @@ pub struct GameRenderer {
     layouts: Layouts,
     studio: Option<Studio>,
     outliner: Option<outline::Outliner>,
+    glarer: Option<glare::Glares>,
     /// Made when the first shiny or glass mesh shows.
     screens: Option<screen::Screens>,
     /// HUD text: the font, its glyph atlas and the atlas on the GPU.
@@ -1181,6 +1193,7 @@ impl GameRenderer {
             },
             studio: None,
             outliner: None,
+            glarer: None,
             screens: None,
             text: TextEngine::default(),
             atlas: GlyphAtlas::new(ATLAS_SIZE),
@@ -1193,7 +1206,8 @@ impl GameRenderer {
             let part = r.new_part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
             let bounds = part.bounds;
             let (parts, rays) = (vec![part], Vec::new());
-            let model = GpuModel { rig: None, parts, materials: vec![], bounds, rays };
+            let flares = Vec::new();
+            let model = GpuModel { rig: None, parts, materials: vec![], bounds, rays, flares };
             r.shapes.insert(p, model);
         }
         Ok(r)
@@ -1436,7 +1450,7 @@ impl GameRenderer {
                     .fold(None, |b, p| views::join(b, [*p, *p]))
                     .unwrap_or_default();
                 // It looks at the lamps' meshes, which go to the parts.
-                let rays = lamps::rays(&m, bounds);
+                let (rays, flares) = (lamps::rays(&m, bounds), glare::flares(&m));
                 let parts: Vec<Part> = std::mem::take(&mut m.meshes)
                     .into_iter()
                     .filter(|mesh| !mesh.indices.is_empty())
@@ -1455,7 +1469,7 @@ impl GameRenderer {
                         part
                     })
                     .collect();
-                Some(GpuModel { rig, parts, materials, bounds, rays })
+                Some(GpuModel { rig, parts, materials, bounds, rays, flares })
             }
             Err(e) => {
                 self.report(format!("model {file}: {e}"));
@@ -1739,8 +1753,9 @@ impl GameRenderer {
         let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
         let env = world.query::<Environment>().next().map(|(_, e)| e.clone()).unwrap_or_default();
         let atmosphere = env.show_sky && env.atmosphere && env.mode == EnvironmentMode::Live;
+        let dark =
+            if two_d.is_none() { lamps::darkness(ground_light(world, &sky, &env)) } else { 0.0 };
         let thrown = if two_d.is_none() && lit {
-            let dark = lamps::darkness(ground_light(world, &sky, &env));
             // A flat view has nothing behind it.
             let ahead = if flat { [0.0; 3] } else { look.eye.forward };
             self.lamp_light(world, look.eye.pos, ahead, dark)
@@ -1965,7 +1980,7 @@ impl GameRenderer {
         let scene = match known {
             Some(scene) => scene,
             None => {
-                let scene = self.gather(world, two_d.is_some());
+                let scene = self.gather(world, two_d.is_some(), dark);
                 self.find_special(world, &scene, atmosphere);
                 scene
             }
@@ -2378,8 +2393,24 @@ impl GameRenderer {
             let l = math::linear4(c.clear_color);
             wgpu::Color { r: l[0] as f64, g: l[1] as f64, b: l[2] as f64, a: 1.0 }
         });
+        let glares = if look.colour && effects && lit && two_d.is_none() {
+            self.glares(world, look.eye.pos, look.eye.forward, dark)
+        } else {
+            Vec::new()
+        };
+        let shines = !glares.is_empty();
+        let glare_vb = shines.then(|| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("glare"),
+                contents: bytemuck::cast_slice(&glares),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        });
+        if shines && self.glarer.is_none() {
+            self.glarer = Some(glare::Glares::new(&self.device, &self.dynamic_layout_vertex));
+        }
         self.stages.mark("quads");
-        let target = self.target(w, h, look.editor, split);
+        let target = self.target(w, h, look.editor, split || shines);
         if split {
             self.ready_screen(target, &look.eye);
         }
@@ -2462,20 +2493,26 @@ impl GameRenderer {
         let ids = t.pick.as_ref().filter(|_| picking);
         let studio = self.studio.as_ref();
         // The picture in one go, or what is solid first and then, over it,
-        // what looks into that.
+        // what looks into that. Glare reads the depths of all of it, so it
+        // comes after, and what is over the picture after that.
         #[derive(Clone, Copy, PartialEq)]
         enum Go {
             Whole,
             Under,
             Over,
+            Shine,
         }
-        let goes: &[Go] = match (look.colour, split) {
-            (false, _) => &[],
-            (true, false) => &[Go::Whole],
-            (true, true) => &[Go::Under, Go::Over],
+        let goes: &[Go] = match (look.colour, split, shines) {
+            (false, ..) => &[],
+            (true, false, false) => &[Go::Whole],
+            (true, false, true) => &[Go::Whole, Go::Shine],
+            (true, true, false) => &[Go::Under, Go::Over],
+            (true, true, true) => &[Go::Under, Go::Over, Go::Shine],
         };
+        let last = goes.last().copied();
         let colour = goes.iter().map(|go| (None, *go));
         for (pick, go) in colour.chain(ids.map(|p| (Some(p), Go::Whole))) {
+            let ends = pick.is_some() || Some(go) == last;
             let mut into_picture = None;
             if go == Go::Over
                 && let (Some(with), Some(screen)) = (&self.screens, &t.screen)
@@ -2489,10 +2526,11 @@ impl GameRenderer {
                 label: Some("game frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: pick.map_or(&t.msaa, |p| &p.view),
-                    resolve_target: pick.is_none().then_some(&resolve),
+                    resolve_target: (pick.is_none() && (ends || go == Go::Under))
+                        .then_some(&resolve),
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: if go == Go::Over {
+                        load: if matches!(go, Go::Over | Go::Shine) {
                             wgpu::LoadOp::Load
                         } else {
                             wgpu::LoadOp::Clear(if pick.is_some() {
@@ -2501,7 +2539,7 @@ impl GameRenderer {
                                 clear.unwrap_or(wgpu::Color::BLACK)
                             })
                         },
-                        store: if pick.is_some() || go == Go::Under {
+                        store: if pick.is_some() || !ends {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2510,13 +2548,14 @@ impl GameRenderer {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: pick.map_or(&t.depth, |p| &p.depth),
-                    depth_ops: Some(wgpu::Operations {
+                    // Without any it is only read.
+                    depth_ops: (go != Go::Shine).then_some(wgpu::Operations {
                         load: if go == Go::Over {
                             wgpu::LoadOp::Load
                         } else {
                             wgpu::LoadOp::Clear(1.0)
                         },
-                        store: if pick.is_some() || outline.is_some() || go == Go::Under {
+                        store: if pick.is_some() || outline.is_some() || !ends {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2527,11 +2566,19 @@ impl GameRenderer {
                 timestamp_writes: self.stages.pass(match (pick.is_some(), go) {
                     (true, _) => "ids",
                     (_, Go::Over) => "shiny and glass",
+                    (_, Go::Shine) => "glare",
                     _ => "picture",
                 }),
                 ..Default::default()
             });
-            if two_d.is_none() {
+            if let (Go::Shine, Some(with), Some(vb)) = (go, &self.glarer, &glare_vb) {
+                let depths = with.depths(&self.device, &t.depth);
+                pass.set_pipeline(&with.pipeline);
+                pass.set_bind_group(0, &self.quad_views.group, &[0]);
+                pass.set_bind_group(1, &depths, &[]);
+                pass.set_vertex_buffer(0, vb.slice(..));
+                pass.draw(0..6, 0..glares.len() as u32);
+            } else if two_d.is_none() {
                 let whole = |pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline| {
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, &self.frame_group, &[]);
@@ -2576,6 +2623,7 @@ impl GameRenderer {
                             Go::Whole => true,
                             Go::Under => !draws[i].blend,
                             Go::Over => draws[i].blend || shiny[i],
+                            Go::Shine => false,
                         }
                 };
                 for row in rows(&wanted, 0) {
@@ -2668,7 +2716,7 @@ impl GameRenderer {
                     }
                 }
             }
-            if let Some(vb) = quad_vb.as_ref().filter(|_| go != Go::Under) {
+            if let Some(vb) = quad_vb.as_ref().filter(|_| ends) {
                 pass.set_vertex_buffer(0, vb.slice(..));
                 let group = |tex: &Tex| -> &wgpu::BindGroup {
                     match tex {

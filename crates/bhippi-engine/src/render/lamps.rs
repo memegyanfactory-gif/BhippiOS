@@ -6,10 +6,8 @@ use bhippi_formats::{LampFunction, LampLight, LampShape, LampSide, Model};
 
 use super::views::Bounds;
 use super::{GameRenderer, Light, LightKind, M4, MeshRenderer, V3, math};
-use crate::anim;
 use crate::lamps::{self, Lamps, Shown};
-use crate::moves;
-use crate::world::World;
+use crate::world::{Entity, World};
 
 /// A light and where it stands: one of the scene, or one a lamp throws.
 pub(super) struct Source {
@@ -155,19 +153,21 @@ struct Round<'a> {
 }
 
 /// The lamp a listed light comes from.
-struct Part {
+pub(super) struct Part {
+    /// Of the model's.
+    pub mesh: usize,
     /// What it is on: a turret, a landing gear, the body.
-    node: Option<usize>,
+    pub node: Option<usize>,
     /// Of an emergency light: its place in the round.
-    place: f32,
-    light: V3,
+    pub place: f32,
+    pub light: V3,
 }
 
 /// A file lists the lights of the whole vehicle in one place, so the lamp of
 /// one is that with its function whose corner is nearest.
-fn part(model: &Model, of: &LampLight) -> Option<Part> {
+pub(super) fn part(model: &Model, of: &LampLight) -> Option<Part> {
     let mut nearest = (f32::MAX, None);
-    for mesh in &model.meshes {
+    for (i, mesh) in model.meshes.iter().enumerate() {
         let lamp = mesh.material.and_then(|m| model.materials.get(m)?.lamp);
         let Some(light) = lamp.and_then(|l| l.gives(of.function)) else { continue };
         for (k, p) in mesh.positions.iter().enumerate() {
@@ -175,7 +175,7 @@ fn part(model: &Model, of: &LampLight) -> Option<Part> {
             let far = math::dot(off, off);
             if far < nearest.0 {
                 let place = mesh.uvs.get(k).map_or(0.0, |uv| uv[0]);
-                nearest = (far, Some(Part { node: mesh.node, place, light }));
+                nearest = (far, Some(Part { mesh: i, node: mesh.node, place, light }));
             }
         }
     }
@@ -183,7 +183,7 @@ fn part(model: &Model, of: &LampLight) -> Option<Part> {
 }
 
 /// A colour of which the most is 1.
-fn tint(light: V3) -> V3 {
+pub(super) fn tint(light: V3) -> V3 {
     let most = light.into_iter().fold(0.0, f32::max);
     if most > 0.0 { light.map(|v| v / most) } else { [1.0; 3] }
 }
@@ -214,6 +214,29 @@ pub(super) fn darkness(ground: f32) -> f32 {
     1.0 / (1.0 + (ground.max(0.0) / 0.3).powi(3))
 }
 
+/// A thing whose lamps show something, and where it stands.
+pub(super) struct Lit {
+    pub e: Entity,
+    pub m: M4,
+    pub shown: Shown,
+    pub file: String,
+}
+
+/// All of them, the nearest first.
+pub(super) fn lit(world: &World, eye: V3) -> Vec<Lit> {
+    let mut all = Vec::new();
+    for (e, mesh) in world.query::<MeshRenderer>() {
+        let shown = lamps::shown(world, e).filter(|_| mesh.visible);
+        if let Some((shown, file)) = shown.zip(mesh.model.clone()) {
+            let m = world.world_matrix(e);
+            let far = math::sub([m[3][0], m[3][1], m[3][2]], eye);
+            all.push((math::dot(far, far), world.stable_id(e), Lit { e, m, shown, file }));
+        }
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    all.into_iter().map(|(_, _, lit)| lit).collect()
+}
+
 impl GameRenderer {
     /// The lights of all lamps that shine, the most important first.
     /// `dark` is what `darkness` gives.
@@ -227,22 +250,12 @@ impl GameRenderer {
         if dark < FAINT || world.query::<Lamps>().next().is_none() {
             return Vec::new();
         }
-        let mut shining = Vec::new();
-        for (e, mesh) in world.query::<MeshRenderer>() {
-            let shown = lamps::shown(world, e).filter(|s| s.real_lights && mesh.visible);
-            if let Some((shown, file)) = shown.zip(mesh.model.clone()) {
-                let m = world.world_matrix(e);
-                let far = math::sub([m[3][0], m[3][1], m[3][2]], eye);
-                shining.push((math::dot(far, far), world.stable_id(e), e, m, shown, file));
-            }
-        }
-        shining.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let (mut beams, mut glows, mut casting) = (Vec::new(), Vec::new(), 0);
-        for (_, _, e, m, shown, file) in shining {
+        let shining = lit(world, eye).into_iter().filter(|l| l.shown.real_lights);
+        for Lit { e, m, shown, file } in shining {
             self.load_model(&file);
             let Some(Some(model)) = self.models.get(&file) else { continue };
-            let moved = |rig| anim::moved(rig, &moves::shifts(world, e, rig));
-            let moved = model.rig.as_ref().map_or_else(Vec::new, moved);
+            let moved = model.moved(world, e);
             let before = beams.len();
             for ray in &model.rays {
                 let Some((light, kind)) = ray.throws(&shown, &model.rays, dark) else { continue };

@@ -60,8 +60,7 @@ fn tank(dir: &Path) {
         r: 0.05,
         dir: [0., 0., 1.],
     }];
-    let file =
-        File { name: "tank".into(), nodes, materials, lights, views, ..Default::default() };
+    let file = File { name: "tank".into(), nodes, materials, lights, views, ..Default::default() };
     std::fs::write(dir.join("tank.glb"), write_scene(&file).unwrap()).unwrap();
 }
 

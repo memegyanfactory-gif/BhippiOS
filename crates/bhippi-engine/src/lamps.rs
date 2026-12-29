@@ -8,7 +8,8 @@
 //!   the simulation's own time, so a replay flashes the same, and sees from
 //!   how a thing moves whether it brakes or rolls back.
 //! - [`Shown`] is what comes of both. `render::gather` draws the lamps by it,
-//!   and `render::lamps` lets them light up what is around.
+//!   `render::lamps` lets them light up what is around, and `render::glare`
+//!   makes them dazzle who looks into them.
 use bhippi_formats::{Lamp, LampFunction, LampSide};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,9 @@ pub struct Lamps {
     /// In the dark its lamps light up what is around them. Off saves work
     /// for traffic far away; the lamps themselves shine all the same.
     pub real_lights: bool,
+    /// How much its lamps dazzle who looks into them: 1 as in clear air, more
+    /// in fog, rain or behind a dirty windscreen, 0 not at all.
+    pub glare: f32,
 }
 
 impl Default for Lamps {
@@ -95,6 +99,7 @@ impl Default for Lamps {
             sweep: 0.2,
             auto: true,
             real_lights: true,
+            glare: 1.0,
         }
     }
 }
@@ -106,6 +111,7 @@ impl SceneComponent for Lamps {
             ("engine", self.engine, 0.0, 1.0),
             ("rate", self.rate, 10.0, 600.0),
             ("sweep", self.sweep, 0.0, 2.0),
+            ("glare", self.glare, 0.0, 10.0),
         ];
         for (name, v, least, most) in limits {
             if !(least..=most).contains(&v) {
@@ -132,6 +138,8 @@ const BLINKS: [std::ops::Range<f32>; 2] = [0.0..0.10, 0.16..0.26];
 const STILL: f32 = 2.0;
 /// The soft edge of the lit part, of the whole strip. `EDGE` in paint.wgsl.
 const EDGE: f32 = 0.03;
+/// How much of a tail lamp shows in the sun.
+const TAIL_BY_DAY: f32 = 0.25;
 /// Two parts of a flash this close are the same: sums of steps are not exact.
 const NEAR: f32 = 1e-4;
 
@@ -266,6 +274,7 @@ pub struct Shown {
     /// they are off.
     round: Option<f32>,
     pub real_lights: bool,
+    pub glare: f32,
 }
 
 /// What the lamps of an entity, or of what it is a part of, show now.
@@ -302,8 +311,16 @@ impl Shown {
             (front, (1.0 - dark / FALLS).clamp(0.0, 1.0))
         });
         let round = lamps.flash.then(|| running.map_or(STILL, |r| r.round));
-        let (sides, real_lights) = (lamps.turn.sides(), lamps.real_lights);
-        Self { on, sides, front, level, round, real_lights }
+        let Lamps { real_lights, glare, .. } = *lamps;
+        Self { on, sides: lamps.turn.sides(), front, level, round, real_lights, glare }
+    }
+
+    /// The same as it looks while `dark` of the night is there, 0 to 1.
+    /// Nothing in a picture can be brighter than white, so what is weak in
+    /// the sun has to be darker there: a tail lamp next to a brake lamp.
+    pub(crate) fn in_light(mut self, dark: f32) -> Self {
+        self.on[LampFunction::Tail as usize] *= TAIL_BY_DAY + (1.0 - TAIL_BY_DAY) * dark;
+        self
     }
 
     /// How much of a function is on, 0 to 1; of the indicators, on that side,
@@ -313,6 +330,12 @@ impl Shown {
             return self.on[function as usize];
         }
         if self.signals(side) { self.front.min(1.0) * self.level } else { 0.0 }
+    }
+
+    /// How bright an indicator on that side is, and how much of its strip is
+    /// lit, from the inside out.
+    pub(crate) fn runs(&self, side: LampSide) -> (f32, f32) {
+        if self.signals(side) { (self.level, self.front) } else { (0.0, 0.0) }
     }
 
     /// Whether a signal runs there, lit or dark at this moment. A lamp without

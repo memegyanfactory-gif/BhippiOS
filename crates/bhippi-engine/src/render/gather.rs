@@ -69,7 +69,7 @@ impl GameRenderer {
     }
 
     /// Goes through the world's meshes and hands them to the GPU.
-    pub(super) fn gather(&mut self, world: &World, two_d: bool) -> Scene {
+    pub(super) fn gather(&mut self, world: &World, two_d: bool, night: f32) -> Scene {
         let mut object_data: Vec<ObjectU> = Vec::new();
         let mut ids: Vec<Option<StableId>> = Vec::new();
         let mut draws: Vec<Draw> = Vec::new();
@@ -132,6 +132,7 @@ impl GameRenderer {
                     }
                     // What its lamps show: its own, or those of the whole.
                     let shown = if any_lamps { lamps::shown(world, e) } else { None };
+                    let shown = shown.map(|s| s.in_light(night));
                     if world.has::<Lamps>(e) && !model.materials.iter().any(|m| m.lamp.is_some()) {
                         dark.push(file.clone());
                     }

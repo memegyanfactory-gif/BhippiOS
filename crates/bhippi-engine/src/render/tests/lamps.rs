@@ -3,6 +3,7 @@
 use bhippi_formats::glb_scene::{
     Scene as File, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneNode, write_scene,
 };
+use bhippi_formats::{LampFunction, LampLight, LampShape};
 
 use super::worn::{apart, block, model, picture};
 use super::*;
@@ -140,7 +141,7 @@ fn a_lamp_shows_what_is_on_and_a_signal_keeps_to_its_side() {
     let mut shows = |lamps: Option<Lamps>| -> Vec<&'static str> {
         for e in cars {
             match lamps {
-                Some(l) => drop(w.insert(e, Lamps { real_lights: false, ..l })),
+                Some(l) => drop(w.insert(e, Lamps { real_lights: false, glare: 0., ..l })),
                 None => drop(w.remove::<Lamps>(e)),
             }
         }
@@ -189,7 +190,7 @@ fn a_signal_runs_outwards_in_the_picture() {
     let mut w = World::new();
     night(&mut w);
     let (cars, on) = front_and_rear(&mut w, size);
-    let lamps = Lamps { real_lights: false, turn: Turn::Left, ..Default::default() };
+    let lamps = Lamps { real_lights: false, glare: 0., turn: Turn::Left, ..Default::default() };
     for e in cars {
         w.insert(e, lamps);
     }
@@ -282,7 +283,7 @@ fn lamps_are_left_alone_without_the_component() {
     night(&mut w);
     let (cars, _) = front_and_rear(&mut w, size);
     let plain = picture(&mut r, &w, size);
-    let low = Lamps { lights: Lights::Low, real_lights: false, ..Default::default() };
+    let low = Lamps { lights: Lights::Low, real_lights: false, glare: 0., ..Default::default() };
     for e in cars {
         w.insert(e, low);
     }
@@ -306,6 +307,154 @@ fn lamps_are_left_alone_without_the_component() {
     }
     assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
     assert!(r.errors[0].contains("box.glb") && r.errors[0].contains("`lamps`"), "{:?}", r.errors);
+}
+
+/// How much redder a colour is than grey.
+fn red(c: [u8; 3]) -> i32 {
+    let [r, g, b] = c.map(i32::from);
+    r - (g + b) / 2
+}
+
+/// The lamps themselves are as red as a picture can show, both of them; what
+/// tells a brake lamp from a tail lamp is the light around it.
+#[test]
+fn a_brake_lamp_outshines_a_tail_lamp_by_day_and_by_night() {
+    let dir = project("lamps-glare");
+    let Some(mut r) = renderer(&dir) else { return };
+    car(&dir);
+    let size = (240, 120);
+    for sunlit in [true, false] {
+        let mut w = World::new();
+        if sunlit {
+            super::worn::daylight(&mut w);
+        } else {
+            night(&mut w);
+        }
+        let ([_, away], on) = front_and_rear(&mut w, size);
+        let mut around = |lamps: Lamps| {
+            w.insert(away, Lamps { real_lights: false, ..lamps });
+            let f = picture(&mut r, &w, size);
+            // Above the lamp and below it, on the dark body.
+            [0.66, 0.34].map(|y| {
+                let [x, y] = on(1, [0.7, y, -2.]);
+                red(px(&f, x, y))
+            })
+        };
+        let off = Lamps { lights: Lights::Off, ..Default::default() };
+        let tail = Lamps { lights: Lights::Low, ..off };
+        let brake = Lamps { brake: 1., ..tail };
+        let [off, tail, brake] = [off, tail, brake].map(&mut around);
+        let told = format!("sunlit {sunlit}: off {off:?}, tail {tail:?}, brake {brake:?}");
+        for k in 0..2 {
+            assert!(off[k] <= 1 && tail[k] < 60 && brake[k] > tail[k] + 25, "{told}");
+        }
+        assert!(around(Lamps { glare: 0., ..Lamps { brake: 1., ..Default::default() } }) == off);
+    }
+}
+
+/// Glare lies over what stands beside its lamp, as light in a lens does, and
+/// goes as a whole when the lamp is hidden. The HUD lies over it.
+#[test]
+fn glare_goes_with_its_lamp() {
+    let dir = project("lamps-hidden");
+    let Some(mut r) = renderer(&dir) else { return };
+    car(&dir);
+    let size = (240, 120);
+    let mut w = World::new();
+    night(&mut w);
+    let ([ahead, _], on) = front_and_rear(&mut w, size);
+    let signal = Lamps { turn: Turn::Hazard, real_lights: false, ..Default::default() };
+    // Of soot, so that only glare can be seen on it.
+    let soot = Surface { color: [0., 0., 0., 1.], roughness: 1., ..Default::default() };
+    let board = put(&mut w, "board", Transform::default());
+    w.insert(board, MeshRenderer { surface: soot, ..Default::default() });
+    let mut shot = |at: V3, scale: V3, glare: f32| {
+        *w.get_mut::<Transform>(board).unwrap() =
+            Transform { translation: at, scale, ..Default::default() };
+        w.insert(ahead, Lamps { glare, ..signal });
+        picture(&mut r, &w, size)
+    };
+    // A post one metre before the car, beside the line to its left lamp.
+    let (post, thin) = ([-0.4, 0.5, 3.], [0.1, 1.4, 0.1]);
+    let [x, y] = on(0, [1., 0.5, 3.05]);
+    assert_eq!(px(&shot(post, thin, 0.), x, y), [0; 3], "the post itself");
+    let lit = shot(post, thin, 1.);
+    assert!(luma(px(&lit, x, y)) > 12., "glare over the post: {:?}", px(&lit, x, y));
+    // A wall before all of the car.
+    let (wall, wide) = ([-1.4, 1., 3.], [3., 3., 0.1]);
+    assert!(shot(wall, wide, 1.).bgra == shot(wall, wide, 0.).bgra, "nothing of it is left");
+    // More of it in fog, and never over the HUD.
+    let fog = shot(post, thin, 3.);
+    assert!(luma(px(&fog, x, y)) > luma(px(&lit, x, y)) + 10.);
+    let panel = widget("p", UiKind::Panel, [0., 0., 240., 120.], None, [0., 1., 0., 1.]);
+    let f = r.render(&w, &[], &[panel], size.0, size.1).unwrap();
+    assert!(f.bgra.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 255, 0]));
+}
+
+/// The editor shows it in the lit view, over polished floors and glass and
+/// under the line around what is chosen; its own shadings have none.
+#[test]
+fn glare_shows_in_the_editor() {
+    let dir = project("lamps-editor");
+    let Some(mut r) = renderer(&dir) else { return };
+    car(&dir);
+    let size = (240, 120);
+    let mut w = World::new();
+    night(&mut w);
+    let ([ahead, _], _) = front_and_rear(&mut w, size);
+    let floor = put(&mut w, "floor", Transform { scale: [12., 1., 12.], ..Default::default() });
+    let polished = Surface { metallic: 1., roughness: 0.05, ..Default::default() };
+    let primitive = Some(Primitive::Plane);
+    w.insert(floor, MeshRenderer { primitive, surface: polished, ..Default::default() });
+    let id = w.stable_id(ahead).unwrap();
+    let mut shot = |shading, glare| {
+        let lamps = Lamps { turn: Turn::Hazard, real_lights: false, ..Default::default() };
+        w.insert(ahead, Lamps { glare, ..lamps });
+        let mut s = Selection::default();
+        s.views.set(vec![ViewState { shading, ..Default::default() }], 0);
+        s.choose(Some(id), &[]);
+        r.selection = Some(s);
+        let f = picture(&mut r, &w, size);
+        let ids = r.selection.as_ref().unwrap().has_ids();
+        assert!(ids && r.screens.is_some());
+        f
+    };
+    let mut brighter = |shading| {
+        let [with, without] = [1., 0.].map(|glare| shot(shading, glare));
+        let all = (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
+        all.filter(|(x, y)| luma(px(&with, *x, *y)) > luma(px(&without, *x, *y)) + 8.).count()
+    };
+    let (lit, solid) = (brighter(Shading::Lit), brighter(Shading::Solid));
+    assert!(lit > 40 && solid == 0, "{lit} brighter places, {solid} in the editor's own shading");
+}
+
+/// A lamp given by its middle and half its width: only a bar becomes one.
+#[test]
+fn a_wide_low_lamp_glares_as_a_bar() {
+    let form = |scale: V3| {
+        let mut m = block(scale, 1, 0);
+        let middle = [3., 1.4 - scale[1] / 2., -2.];
+        m.positions.iter_mut().for_each(|p| *p = math::add(*p, middle));
+        let light = |radius| LampLight {
+            shape: LampShape::Spot,
+            function: LampFunction::Brake,
+            points: vec![[3., 1.4, -2.]],
+            radius,
+            dir: [0., 0., -1.],
+            node: None,
+        };
+        [glare::bar(&m.positions, &light(0.12)), glare::bar(&m.positions, &light(0.02))]
+    };
+    let [bar, small] = form([0.28, 0.02, 0.01]);
+    let (mut ends, high) = bar.expect("a bar");
+    ends.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    for (end, x) in ends.iter().zip([2.87, 3.13]) {
+        let off = math::sub(*end, [x, 1.4, -2.]);
+        assert!(math::dot(off, off).sqrt() < 0.006, "{ends:?}");
+    }
+    assert!((0.008..0.022).contains(&high), "{high}");
+    assert!(small.is_none(), "one cell of many");
+    assert!(form([0.14, 0.14, 0.05])[0].is_none(), "a round or square one");
 }
 
 /// At night the beams light the road ahead and signals flash on it, on
