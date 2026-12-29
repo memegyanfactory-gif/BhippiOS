@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 329 pieces now.
+stands in `FLEET.md`. 340 pieces now.
 
-## Race and sports cars (`sports`): 15
+## Race and sports cars (`sports`): 25
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -22,6 +22,16 @@ stands in `FLEET.md`. 329 pieces now.
 | roadster-1960s | Halden Mk II | Roadster of the 1960s | 186,050 | 4.0 m |
 | wedge-1980s | Cuneo V12 | Wedge of the 1980s | 234,772 | 4.5 m |
 | muscle-open | Ironside Drop Top | Muscle convertible | 235,141 | 4.8 m |
+| stock-car | Thunder 44 | Oval stock car | 187,825 | 5.1 m |
+| drift-coupe | Sideways 24 | Drift coupe | 209,131 | 4.5 m |
+| wide-body | Marlowe Widebody | Wide-body coupe | 245,980 | 4.8 m |
+| time-attack | Hundredth TA | Time-attack car | 200,103 | 4.9 m |
+| touring-car | Nocturne Cup | Touring car | 204,561 | 4.8 m |
+| spider | Vyra Spider | Open supercar | 213,253 | 4.5 m |
+| hyper-electric | Quiet Storm | Electric hypercar | 232,819 | 4.8 m |
+| track-day | Vyra Paddock | Track-day supercar | 212,909 | 4.8 m |
+| hill-climb | Pepper Unlimited | Hill-climb car | 203,318 | 5.3 m |
+| prototype-lm | Meteor LT | Long-tail endurance prototype | 217,545 | 5.6 m |
 
 ## Sedans and everyday cars (`cars`): 26
 
@@ -54,7 +64,7 @@ stands in `FLEET.md`. 329 pieces now.
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 | robotaxi | Errand One | Self-driving taxi | 255,928 | 4.7 m |
 
-## SUVs and off-roaders (`offroad`): 6
+## SUVs and off-roaders (`offroad`): 7
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -64,6 +74,7 @@ stands in `FLEET.md`. 329 pieces now.
 | dune-buggy | Sandpiper 66 | Dune buggy | 171,868 | 3.8 m |
 | sand-rail | Dust Devil V8 | Sand rail | 197,649 | 4.3 m |
 | quad | Bramble 700 | Quad | 151,477 | 2.3 m |
+| snowmobile | Firn 850 | Snowmobile | 129,161 | 3.1 m |
 
 ## Trucks, vans and buses (`trucks`): 36
 
