@@ -623,14 +623,16 @@ fn vehicles_are_found_by_their_shelves() {
     let d = Dir::new("vehicle-shelves");
     let run = |args: Value| said(&call(None, &d.0, "library_search", &args).unwrap());
     let all = run(json!({ "category": "vehicles" }));
-    let count = library_vehicles::pack().pack.items.len();
-    assert_eq!(all["found"], count);
-    let shelves: Vec<&str> =
-        all["shelves"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect();
-    assert!(shelves[0].starts_with("vehicles/sports: "), "{shelves:?}");
-    let on: usize =
-        shelves.iter().map(|s| s.rsplit(' ').next().unwrap().parse::<usize>().unwrap()).sum();
-    assert_eq!(on, count, "{shelves:?}");
+    // Other packs have a few vehicles too; ours come first.
+    let ours = library_vehicles::pack().pack.items.len();
+    let found = all["found"].as_u64().unwrap() as usize;
+    assert!(found >= ours, "{found}");
+    let shelves: Vec<(&str, usize)> = (all["shelves"].as_array().unwrap().iter())
+        .map(|s| s.as_str().unwrap().split_once(": ").unwrap())
+        .map(|(shelf, n)| (shelf, n.parse().unwrap()))
+        .collect();
+    assert_eq!(shelves[0].0, "vehicles/sports", "{shelves:?}");
+    assert_eq!(shelves.iter().map(|s| s.1).sum::<usize>(), found, "{shelves:?}");
     let jets = run(json!({ "category": "vehicles/jets" }));
     assert!(jets["shelves"].is_null() && jets["found"].as_u64().unwrap() > 0, "{jets}");
     let jet = &run(json!({ "query": "delta fighter jet" }))["items"][0];
@@ -669,6 +671,7 @@ fn a_vehicle_is_made_when_added() {
     assert_eq!((plan["open"].as_bool(), plan["shared_uvs"].as_bool()), (Some(true), Some(true)));
     let check = check_asset(&d.0.join(file), file, &expect).unwrap();
     assert!(check.passed, "{:?}", check.items);
+    println!("{:?}", check.notes);
     let model = bhippi_formats::read(&d.0.join(file)).unwrap();
     let listed = item.triangles.unwrap() as f64;
     assert!((model.stats.triangles as f64 / listed - 1.0).abs() < 0.1, "{listed}");
