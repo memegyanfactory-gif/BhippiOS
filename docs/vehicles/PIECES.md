@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 163 pieces now.
+stands in `FLEET.md`. 166 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -108,12 +108,14 @@ stands in `FLEET.md`. 163 pieces now.
 
 ## Tanks and army (`army`): 0
 
-## Planes (`planes`): 9
+## Planes (`planes`): 11
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| prop-trainer | Ostrel T2 | Single propeller plane | 179,574 | 11.3 m |
-| airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 426,216 | 37.8 m |
+| prop-trainer | Ostrel T2 | Single propeller plane | 172,303 | 11.3 m |
+| airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 427,697 | 37.8 m |
+| airliner-regional | Halden 90 | Regional jet | 333,342 | 37.2 m |
+| airliner-wide | Halden 900 | Wide-body airliner | 559,762 | 65.5 m |
 | prop-warbird | Brannoc V | Fighter of the 1940s | 129,130 | 11.1 m |
 | prop-biplane | Meadowlark 31 | Biplane of the 1930s, two open cockpits | 110,393 | 9.4 m |
 | prop-glider | Aerie 18 | Glider for one, 18 metres | 48,917 | 17.6 m |
@@ -126,14 +128,14 @@ stands in `FLEET.md`. 163 pieces now.
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| jet-delta | Corvane D | Single-engine delta fighter with canards | 216,821 | 15.0 m |
-| jet-stealth | Umbra S2 | Twin-engine stealth fighter | 214,706 | 18.4 m |
+| jet-delta | Corvane D | Single-engine delta fighter with canards | 208,229 | 15.0 m |
+| jet-stealth | Umbra S2 | Twin-engine stealth fighter | 214,966 | 18.4 m |
 
 ## Helicopters (`helicopters`): 2
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| helicopter-attack | Tarrok A4 | Attack helicopter | 251,618 | 14.1 m |
+| helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
 ## Rockets, spaceships and UFOs (`space`): 2
@@ -145,7 +147,7 @@ stands in `FLEET.md`. 163 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 35
+## Boats and jet skis (`boats`): 36
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -184,6 +186,7 @@ stands in `FLEET.md`. 163 pieces now.
 | boat-hydrofoil | Silver Heron 27 | Passenger hydrofoil | 206,704 | 27.4 m |
 | boat-dragon | Jade Current | Dragon boat | 120,970 | 14.7 m |
 | boat-longship | Wave Serpent | Longship | 300,499 | 23.5 m |
+| sail-junk | Red Lantern | Junk | 189,645 | 24.4 m |
 
 ## Ships and warships (`ships`): 32
 
