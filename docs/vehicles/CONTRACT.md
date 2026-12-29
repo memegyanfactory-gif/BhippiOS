@@ -41,7 +41,7 @@ Metallic-roughness, with these extensions where they apply:
 Every material also says what it is, for the live wear (mud, dust, scratches, dents, water), in its `extras`:
 
 ```json
-"extras": { "bhippi": { "surface": "paint", "flakes": 0.7, "flake_size_mm": 0.35, "wear_uv": 1.0 } }
+"extras": { "dynamic": { "surface": "paint", "flakes": 0.7, "flake_size_mm": 0.35, "wear_uv": 1.0 } }
 ```
 
 | `surface` | For | Live wear on it |
@@ -61,7 +61,7 @@ Every material also says what it is, for the live wear (mud, dust, scratches, de
 Every material that gives light says which lamp it is and what it can do:
 
 ```json
-"extras": { "bhippi": { "surface": "none", "wear_uv": 1.0,
+"extras": { "dynamic": { "surface": "none", "wear_uv": 1.0,
   "lamp": { "side": "left", "day": [6.0, 5.8, 5.5], "turn": [9.0, 2.9, 0.18] } } }
 ```
 
@@ -98,7 +98,7 @@ Every material that gives light says which lamp it is and what it can do:
 - The node `body` lists the places where light leaves the lamps, for real lights in a scene:
 
 ```json
-"extras": { "bhippi": { "lights": [
+"extras": { "dynamic": { "lights": [
   { "kind": "beam", "group": "beam", "p": [[0.71, 0.66, 2.05]], "r": 0.027, "dir": [0.05, 0, 1] },
   { "kind": "strip", "group": "turn", "p": [[0.62, 0.7, 2.1], [0.8, 0.72, 1.98]], "r": 0.003, "dir": [0.05, 0, 1] } ] } }
 ```
@@ -110,7 +110,7 @@ Every material that gives light says which lamp it is and what it can do:
 A node that moves by itself says how:
 
 ```json
-"extras": { "bhippi": { "move": { "kind": "turn", "axis": [0, 1, 0], "range": [-180, 180], "name": "Turret" } } }
+"extras": { "dynamic": { "move": { "kind": "turn", "axis": [0, 1, 0], "range": [-180, 180], "name": "Turret" } } }
 ```
 
 - `turn`: degrees about `axis` through the node's own origin, right-hand rule. `slide`: metres along `axis`. `spin`: turns

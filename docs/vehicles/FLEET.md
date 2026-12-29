@@ -13,8 +13,13 @@ the page (`docs/vehicles/index.html`, served at http://localhost:8731).
 - Worktree `D:\Projects\Bhippi OS\.claude\worktrees\vehicles`, branch `feat/vehicles`. Commit small and often, only your
   own paths: the PC restarts by itself. At most 5 helpers, `CARGO_BUILD_JOBS=3` each, no heavy work on the graphics
   card, no sound, nothing published or installed, no questions while the owner sleeps.
-- The maker: `crates/bhippi-vehicle`. One `vehicles/<id>.vehicle.json` is one vehicle. Build with
-  `CARGO_TARGET_DIR=D:/BhippiBuild/vehicles-kit cargo build -p bhippi-vehicle --example vehicles`.
+- The maker: `crates/bhippi-vehicle`. One `vehicles/<id>.vehicle.json` is one vehicle. The build disk is a slow hard
+  disk: everyone builds in one folder without debug data, `CARGO_TARGET_DIR=D:/BhippiBuild/vehicles-fast
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build -p bhippi-vehicle --example vehicles`.
+- **The owner's bar** (29 December 2026): they like the cars as they are, and every other piece must reach the cars'
+  quality, inside and outside, before it goes on the page. Quality before number.
+- **No "Bhippi" on or in the models**, so that people can use them freely: not on tyres, liveries, badges, plates or
+  screens, and not in the files (`extras.dynamic`, no `generator`). Neutral words of our own, no real makers either.
 - What a file must hold: `CONTRACT.md`. What a settings file may say: `SETTINGS.md`. Paint and wear: `SHADING.md`.
 - **A piece is done** when all of this holds: its shut lines are even (`--gauge`: no folds, next to nothing uneven); no
   part floats, sticks out or cuts through another; the inside is modelled wherever one can look or walk in; every lamp

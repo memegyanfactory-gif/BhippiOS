@@ -183,7 +183,7 @@
   {"n":"glass_q","s":["belt","~","dlotop","dq_r"],"m":"privacy","rim":[0.012,"frit"]}
  ],
  "wheels": {
-  "a": {"n":5,"arms":[{"at":-15,"lean":5,"w":[0.048,0.034],"d":[0.055,0.032]},{"at":15,"lean":-5,"w":[0.048,0.034],"d":[0.055,0.032]},{"at":0,"w":[0.03,0.018],"d":[0.04,0.022]}],"dish":0.055,"hub":0.08,"nuts":5,"m":"rim","m2":"rim_dark","tread":"road","text":"BHIPPI  GRAN TERRA  285/45 R22"}
+  "a": {"n":5,"arms":[{"at":-15,"lean":5,"w":[0.048,0.034],"d":[0.055,0.032]},{"at":15,"lean":-5,"w":[0.048,0.034],"d":[0.055,0.032]},{"at":0,"w":[0.03,0.018],"d":[0.04,0.022]}],"dish":0.055,"hub":0.08,"nuts":5,"m":"rim","m2":"rim_dark","tread":"road","text":"GRAND TOURING  285/45 R22"}
  },
  "cabin": {"style":"lux","floor":0.38,"hip":0.66,"rows":[[-0.02,2],[-0.92,3],[-1.68,2]],"seat_x":0.42,"dash":[0.72,1.03,0.8],"ends":[1.05,-2.25],"belt":[0.87,1.08],"roof":1.6,"roof_ends":[0.32,-2.02],"roof_x":0.62,"m":"leather","m2":"leather2"},
  "colors": {"leather":"#7a4a2b","leather2":"#1b1917"},

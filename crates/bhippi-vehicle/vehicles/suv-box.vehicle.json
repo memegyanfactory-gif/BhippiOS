@@ -116,7 +116,7 @@
   {"n":"glass_q","s":["belt","dlo_r","dlotop","dq_r"],"m":"privacy","rim":[0.018,"rubber"],"q":0.03}
  ],
  "wheels": {
-  "a": {"n":8,"arms":[{"at":0,"w":[0.05,0.062],"d":[0.06,0.04]}],"dish":0.055,"step":0.022,"hub":0.088,"nuts":6,"m":"rim_dark","m2":"rim_dark","lip":"satin","tread":"all","text":"BHIPPI  ALL COUNTRY  275/55 R20"}
+  "a": {"n":8,"arms":[{"at":0,"w":[0.05,0.062],"d":[0.06,0.04]}],"dish":0.055,"step":0.022,"hub":0.088,"nuts":6,"m":"rim_dark","m2":"rim_dark","lip":"satin","tread":"all","text":"ALL TERRAIN  275/55 R20"}
  },
  "cabin": {"style":"lux","floor":0.52,"hip":0.79,"rows":[[-0.05,2],[-0.92,3]],"seat_x":0.4,"dash":[0.72,1.12,0.78],"ends":[0.98,-2.1],"belt":[0.84,1.14],"roof":1.845,"roof_ends":[0.62,-2],"roof_x":0.66,"m":"leather","m2":"leather2"},
  "colors": {"leather":"#8a6a45","leather2":"#20201f"},

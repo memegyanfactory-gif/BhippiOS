@@ -17,6 +17,9 @@
     return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   };
 
+  // What a file says of lamps, moving parts and wear; older files have it under the maker's name.
+  const own = (o) => (o.extras && (o.extras.dynamic || o.extras.bhippi)) || {};
+
   function fromParts(n) {
     if (n.matrix) return new Float32Array(n.matrix);
     const [x, y, z, w] = n.rotation || [0, 0, 0, 1], s = n.scale || [1, 1, 1], t = n.translation || [0, 0, 0];
@@ -85,7 +88,7 @@
     const pieces = [], nodes = j.nodes || [], moves = [];
     const walk = (id, up, wheel, move, in_) => {
       const n = nodes[id], m = M.mul(up, fromParts(n)), mine = /^(wheel|hub)_/.test(n.name || '') ? { name: n.name, at: [m[12], m[13], m[14]] } : wheel;
-      const x = n.extras && n.extras.bhippi && n.extras.bhippi.move, room = in_ || n.name === 'cabin';
+      const x = own(n).move, room = in_ || n.name === 'cabin';
       if (x && Array.isArray(x.axis) && ['turn', 'slide', 'spin'].includes(x.kind)) {
         const [lo, hi] = Array.isArray(x.range) ? x.range : x.kind === 'spin' ? [0, 1] : x.kind === 'slide' ? [0, 0.5] : [-30, 30];
         const name = n.name || 'part' + id, spin = x.kind === 'spin', twin = /^(.*)_([lr])(?=_|$)(.*)$/.exec(name);
@@ -136,7 +139,7 @@
     splitHubs(groups, pos, idx);
 
     const mats = (j.materials || [{}]).map((m) => {
-      const p = m.pbrMetallicRoughness || {}, e = m.extensions || {}, x = (m.extras && m.extras.bhippi) || {}, c = e.KHR_materials_clearcoat || {};
+      const p = m.pbrMetallicRoughness || {}, e = m.extensions || {}, x = own(m), c = e.KHR_materials_clearcoat || {};
       const tex = (t) => { const k = t && t.extensions && t.extensions.KHR_texture_transform; return t ? { image: j.textures[t.index].source, set: t.texCoord || 0, scale: (k && k.scale && k.scale[0]) || 1 } : null; };
       const strength = e.KHR_materials_emissive_strength ? e.KHR_materials_emissive_strength.emissiveStrength : 1;
       const trans = e.KHR_materials_transmission ? e.KHR_materials_transmission.transmissionFactor || 0 : 0;
@@ -156,7 +159,7 @@
       const v = j.bufferViews[im.bufferView];
       return createImageBitmap(new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     }));
-    const said = (k) => (j.nodes || []).map((n) => n.extras && n.extras.bhippi && n.extras.bhippi[k]).find((x) => x !== undefined && x !== null), told = said('lights');
+    const said = (k) => (j.nodes || []).map((n) => own(n)[k]).find((x) => x !== undefined && x !== null), told = said('lights');
     return { pos, nor, uv, idx, groups, moves, mats, images, lo, hi, count: nv, lights: told && told.length ? told : null, waterline: said('waterline'), views: said('views') };
   };
 

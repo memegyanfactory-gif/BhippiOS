@@ -93,7 +93,7 @@ def index():
 
 def paint(doc):
     for m in doc.get('materials', []):
-        own = m.get('extras', {}).get('bhippi', {})
+        own = m.get('extras', {}).get('dynamic') or m.get('extras', {}).get('bhippi', {})
         if own.get('surface') == 'paint':
             c = m.get('pbrMetallicRoughness', {})
             rgb = c.get('baseColorFactor', [1, 1, 1, 1])[:3]
