@@ -390,7 +390,12 @@ void main(){vec3 q=aP;if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float 
   // Light on a place: the sun with soft shadows, the floor, the surroundings.
   const LIGHT = `
 uniform samplerCube tEnv;uniform sampler2DShadow tShade;uniform sampler2D tShadeZ,tFloorE;
-uniform vec3 uEye,uSun,uSunC;uniform mat4 uSunM;uniform vec4 uSunS;uniform vec3 uSH[9];
+uniform vec3 uEye,uSun,uSunC;uniform vec3 uSH[9];
+// The shadow of the sun: the whole vehicle in one map, and up to two more of
+// what one sees from close by, one over the other in the same picture. For
+// each: how much nearer the sun counts, how far to look for what is in the
+// way, how fast an edge gets soft, how far off its place a point is asked.
+uniform mat4 uSunM[3];uniform vec4 uSunS[3];uniform vec3 uSunT;
 uniform vec4 uRoomLo,uRoomHi,uFloorR;uniform vec3 uFloorA,uFloorE0;uniform float uSeed,uLods;
 // How big the vehicle is (a car is 1; rooms are built to its measure), how high
 // the ground lies, and whether that is water.
@@ -403,14 +408,16 @@ uniform float uNearTo;
 uniform vec2 uAll;
 vec3 shE(vec3 n){return max(vec3(0),uSH[0]+uSH[1]*n.y+uSH[2]*n.z+uSH[3]*n.x+uSH[4]*(n.x*n.y)+uSH[5]*(n.y*n.z)+uSH[6]*(3.*n.z*n.z-1.)+uSH[7]*(n.x*n.z)+uSH[8]*(n.x*n.x-n.y*n.y));}
 float sunSeen(vec3 P,vec3 N){
- if(uSunS.w<.5)return 1.;
- vec3 q=(uSunM*vec4(P+N*.010*uBig,1.)).xyz;
+ if(uSunS[0].w<=0.)return 1.;
+ int m=int(uSunT.x)-1;vec3 q=vec3(0);
+ for(int i=0;i<3;i++){q=(uSunM[m]*vec4(P+N*uSunS[m].w,1.)).xyz;if(m==0)break;float e=uSunS[m].y+.002;if(all(greaterThan(q.xy,vec2(e)))&&all(lessThan(q.xy,vec2(1.-e))))break;m--;}
  if(any(lessThan(q,vec3(.002)))||any(greaterThan(q,vec3(.998))))return 1.;
- float a=fract(ign(gl_FragCoord.xy)+uSeed*.61803399)*2.*PI,zb=0.,k=0.,wide=uSunS.y;
- for(int i=0;i<12;i++){float z=textureLod(tShadeZ,q.xy+vogel(i,12.,a)*wide,0.).r;if(z<q.z-uSunS.x){zb+=z;k+=1.;}}
+ vec4 S=uSunS[m];float a=fract(ign(gl_FragCoord.xy)+uSeed*.61803399)*2.*PI,zb=0.,k=0.,wide=S.y,row=float(m);vec2 as=vec2(1.,m==0?uSunT.z:1.);
+ #define AT(o) vec2(q.x+(o).x,(clamp(q.y+(o).y*as.y,.0005,.9995)+row)*uSunT.y)
+ for(int i=0;i<12;i++){float z=textureLod(tShadeZ,AT(vogel(i,12.,a)*wide),0.).r;if(z<q.z-S.x){zb+=z;k+=1.;}}
  if(k<.5)return 1.;
- float pen=clamp((q.z-zb/k)*uSunS.z,.0009,wide),s=0.;
- for(int i=0;i<20;i++)s+=texture(tShade,vec3(q.xy+vogel(i,20.,a)*pen,q.z-uSunS.x));
+ float pen=clamp((q.z-zb/k)*S.z,.0009,wide),s=0.;
+ for(int i=0;i<20;i++)s+=texture(tShade,vec3(AT(vogel(i,20.,a)*pen),q.z-S.x));
  return s/20.;}
 vec4 floorAt(vec2 p,float lod){vec2 t=(p-uFloorR.xy)/uFloorR.zw*.5+.5;vec2 e=abs(t-.5)*2.;float k=smoothstep(1.,.86,max(e.x,e.y));
  return mix(vec4(uFloorE0,1.),textureLod(tFloorE,clamp(t,0.,1.),max(max(lod,uFloorLod),log2(1.+60.*uDrift))),k*(1.-.7*uDrift));}
@@ -659,7 +666,7 @@ void main(){
  vec3 M=vM;if(uDome.w>0.){vec3 l=normalize(uDome.xyz-vP),e=r0*uDome.w;E+=e*clamp((max(dot(l,n),0.)+.12)/(max(dot(l,n0),0.)+.12),.3,2.2)*occ;M+=l*dot(e,vec3(.2126,.7152,.0722));}
  if(in_&&uIn<.5&&!gl_FrontFacing){E=uInner.rgb*31.4*(.8+.35*N.y);M=vec3(0.,dot(E,vec3(.25)),0.);open_=.1;}
  float seen=0.;vec3 L=uSun;float nl=dot(N,L),ng=dot(Ng,L);
- if(uSunS.w>.5&&(ng>0.||nl>0.))seen=sunSeen(vW,Ng)*smoothstep(-.02,.06,ng)*(in_?uPane.g:1.);
+ if(uSunS[0].w>0.&&(ng>0.||nl>0.))seen=sunSeen(vW,Ng)*smoothstep(-.02,.06,ng)*(in_?uPane.g:1.);
  float cf=(.04+.96*pow(1.-ncv,5.))*coat;
  float so=openTo(nv,ao,rough),sc=openTo(ncv,ao,coatR);
  // What reflects below the horizon of the smooth surface is not there.
@@ -862,7 +869,7 @@ void main(){
   c+=F*(m.rgb+(1.-min(m.a,1.))*around(vW,R,min(.3,dev*1.1)));T+=1.-F;}
  c/=8.;T/=8.;
  // The sun on the waves.
- if(uSun.y>0.&&uSunS.w>.5){vec3 H=normalize(uSun+V);if(H.y>.05){vec2 d=-H.xz/H.y-s;float v=var+.0012,vh=max(dot(V,H),0.);c+=uAll.x*uSunC*sunSeen(vW,vec3(0,1,0))*(.02+.98*pow(1.-vh,5.))*exp(-dot(d,d)/v)/(PI*v)/(4.*max(V.y,.05)*pow(H.y,4.));}}
+ if(uSun.y>0.&&uSunS[0].w>0.){vec3 H=normalize(uSun+V);if(H.y>.05){vec2 d=-H.xz/H.y-s;float v=var+.0012,vh=max(dot(V,H),0.);c+=uAll.x*uSunC*sunSeen(vW,vec3(0,1,0))*(.02+.98*pow(1.-vh,5.))*exp(-dot(d,d)/v)/(PI*v)/(4.*max(V.y,.05)*pow(H.y,4.));}}
 #if ENV<2
  float k=smoothstep(uFlat*.45,uFlat,far);vec3 b=behind(-V,uEye,uGround,uBig)*uAll.x;
 #elif ENV<4
@@ -911,7 +918,7 @@ void main(){
  for(int i=0;i<4;i++)if(uHead[i].w>0.){vec3 a=vW-uHead[i].xyz;float l=length(a);c+=alb/PI*vec3(1.,.985,.95)*uHead[i].w*thrown(a/l,uHeadD[i].xyz)*uHead[i].y/(l*l*l);}
  // What it mirrors: next to nothing when dry and seen from above.
  vec3 up=normalize(mix(n,vec3(0,1,0),.6));float nv=max(dot(up,V),.02),F=(damp>.5?.021:.035)+.96*pow(1.-nv,5.),a=max(rough*rough,.02);
- if(seen>0.&&uSunS.w>.5){vec3 H=normalize(uSun+V);float nl=max(dot(n,uSun),0.),nh=max(dot(n,H),0.),w=mix(a,.004,pool);c+=min(uSunC*seen*nl*(.035+.96*pow(1.-max(dot(V,H),0.),5.))*ggx(nh,max(w*w,1e-5))*smith(max(dot(n,V),.03),max(nl,.03),w*w)*mix(.045+.12*s.g,1.,damp)*mix(1.,.25,beside(p/uBig)),vec3(40.));}
+ if(seen>0.&&uSunS[0].w>0.){vec3 H=normalize(uSun+V);float nl=max(dot(n,uSun),0.),nh=max(dot(n,H),0.),w=mix(a,.004,pool);c+=min(uSunC*seen*nl*(.035+.96*pow(1.-max(dot(V,H),0.),5.))*ggx(nh,max(w*w,1e-5))*smith(max(dot(n,V),.03),max(nl,.03),w*w)*mix(.045+.12*s.g,1.,damp)*mix(1.,.25,beside(p/uBig)),vec3(40.));}
  float dull=mix(rough,.03,pool);vec3 R=reflect(-V,normalize(mix(up,vec3(0,1,0),pool)));R.y=max(R.y,.012);
  vec3 sky=around(vW+vec3(0,.02*uBig,0),normalize(R),max(dull,.24));if(pool>.01)sky=mix(sky,behind(normalize(R),vec3(vW.x,uGround+.02*uBig,vW.z),uGround,uBig)*uAll.x,pool);
 #if ENV<4

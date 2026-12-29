@@ -270,7 +270,7 @@
         if (v.beat >= 0 || v.n < SAMPLES || moving || v.fresh || (v.lack && v.m < BLINKS)) any = true;
       });
       if (any) this.slots.forEach((s, i) => {
-        const a = this.area(i), f = this.free(i), v = s.view; if (!ready(s)) { this.blank(a); s.blank = a.w + 'x' + a.h; return; }
+        const a = this.area(i), f = this.free(i), v = s.view; if (!ready(s)) { this.blank(a); s.blank = a.w + 'x' + a.h; return; } v.moving = moving;
         const cam = { ...this.camOf(s), sx: f.sx, sy: f.sy }; if (!v.n) { v.m = 0; v.fm = [0, 0, 0, 0]; } if (this.shotMode && !moving) s.car.blur(v.n % 32 ? BV.halton(v.n, 5) - 0.5 : 0); if (v.n < SAMPLES || moving) v.draw(s.car, s.place, cam, this.look, v.part); if (v.swept) v.draw(s.car, s.place, cam, this.look, 3); else if (v.lack && v.m < BLINKS) v.draw(s.car, s.place, cam, this.look, 2); if (v.beat >= 0) v.draw(s.car, s.place, cam, this.look, 4 + v.beat);
         v.fresh = false; v.show(null, a.x, a.y, a.w, a.h); if (v.n < SAMPLES || (v.lack && v.m < BLINKS) || v.beat >= 0) { more = true; if (v.n < SAMPLES || s.car.wants.hold !== null) done = false; }
       });

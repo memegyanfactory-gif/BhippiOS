@@ -217,7 +217,7 @@
       const pic = (t, srgb) => { if (!t) return null; const k = t.image + (srgb ? 's' : ''); if (!made.has(k)) { const im = glb.images[t.image]; made.set(k, g.texture({ w: im.width, h: im.height, data: im, format: srgb ? 'SRGB' : 'RGBA8', mips: true, wrap: true })); } return made.get(k); };
       this.mats = glb.mats.map((m) => {
         const f0 = ((m.ior - 1) / (m.ior + 1)) ** 2, on = (t) => (t ? t.set + 1 : 0), lit = m.emit[0] + m.emit[1] + m.emit[2] > 0, name = m.name.toLowerCase();
-        const amber = lit && m.emit[0] > m.emit[2] * 4 && m.emit[1] > m.emit[0] * 0.08 && m.emit[1] < m.emit[0] * 0.75, screen = /screen|lcd|display|gauge/.test(name);
+        const amber = lit && m.emit[0] > m.emit[2] * 4 && m.emit[1] > m.emit[0] * 0.08 && m.emit[1] < m.emit[0] * 0.75, screen = /screen|lcd|display|gauge|readout/.test(name);
         const u = new Float32Array(44);
         u.set([...m.base], 0); u.set([m.metal, m.rough, m.coat, m.coatRough], 4); const beam = lit && !amber && !screen && /beam|projector|bulb/.test(name), most = Math.max(...m.emit), glow = beam ? Math.max(1, 3.5 / most) : 1;
         u.set([...m.emit.map((x) => x * glow), !lit ? 0 : amber ? 2 : screen ? 3 : beam ? 5 : 1], 8);
@@ -374,7 +374,8 @@
       const f = this.entry.facts || {}, t = this.tree; let list = (f.seats || []).map((p) => p.slice(0, 3)); this.seats = []; this.dome = null; this.sitsIn = !!(f.eye || list.length || this.inRows);
       // The card may name more places to look from: a bridge, a deck.
       const more = (f.views || this.glb.views || []).filter((v) => v.at).map((v) => ({ eye: v.at.slice(0, 3), name: v.n || v.name || 'Lookout', view: true, to: v.to ? V.sub(v.to, v.at) : null }));
-      if (!this.sitsIn && more.length) { this.sitsIn = true; this.seats = more; const e = more[0].eye; this.cabin = { lo: e.map((x) => x - 1), hi: e.map((x) => x + 1) }; return; }
+      const box = this.inBox && (this.size[2] > 6.5 || this.size[0] > 2.8) ? { lo: this.inBox.lo.map((x) => x + 0.02), hi: this.inBox.hi.map((x) => x - 0.02) } : null;
+      if (more.length && !f.eye && !list.length) { this.sitsIn = true; this.seats = more; const e = more[0].eye; this.cabin = box || { lo: e.map((x) => x - 1), hi: e.map((x) => x + 1) }; if (box) this.roofLamp(e); return; }
       if (!this.sitsIn) { this.seats = [{ eye: [0, this.hi[1], this.mid[2]], name: 'On top' }]; this.cabin = { lo: [0, 0, 0], hi: [0, 0, 0] }; return; }
       if (f.eye) {
         // The card may give the seats themselves: then every eye is as far above its seat as the driver's.
@@ -390,17 +391,20 @@
       if (!list.length) list = [[0.36, Math.max(0.75, this.hi[1] - 0.30), -0.25]];
       const front = Math.max(...list.map((p) => p[2])); const first = list[0];
       this.seats = list.map((p, i) => ({ eye: p, name: i === 0 ? 'Driver' : (p[2] > front - 0.35 ? (Math.abs(p[0]) < 0.14 ? 'Middle seat' : 'Passenger') : Math.abs(p[0]) < 0.14 ? 'Back, middle' : p[0] > 0 ? 'Back, left' : 'Back, right') }));
-      const back = Math.min(...list.map((p) => p[2])); this.cabin = this.inBox && (this.size[2] > 6.5 || this.size[0] > 2.8) ? { lo: this.inBox.lo.map((x) => x + 0.02), hi: this.inBox.hi.map((x) => x - 0.02) } : { lo: [-this.size[0] / 2 + 0.16, 0.35, back - 0.42], hi: [this.size[0] / 2 - 0.16, this.hi[1] - 0.02, front + 0.85] };
+      const back = Math.min(...list.map((p) => p[2])); this.cabin = box || { lo: [-this.size[0] / 2 + 0.16, 0.35, back - 0.42], hi: [this.size[0] / 2 - 0.16, this.hi[1] - 0.02, front + 0.85] };
       this.seats.push(...more);
-      // The lamp in the roof: over the front seats, where there is a roof.
-      const z = first[2] + 0.06; for (const dz of [0, -0.15, 0.12, 0.3, 0.45, 0.6, -0.3, -0.5]) { const up = BV.cast(t, [0.02, first[1] - 0.05, z + dz], [0, 1, 0], 1.2); if (up && up.t > 0.08) { this.dome = [0, first[1] - 0.05 + up.t - 0.022, z + dz]; break; } }
+      this.roofLamp(first);
+    }
+    // The lamp in the roof: over the front seats, where there is a roof.
+    roofLamp(first) {
+      const t = this.tree, z = first[2] + 0.06; for (const dz of [0, -0.15, 0.12, 0.3, 0.45, 0.6, -0.3, -0.5]) { const up = BV.cast(t, [0.02, first[1] - 0.05, z + dz], [0, 1, 0], 1.2); if (up && up.t > 0.08) { this.dome = [0, first[1] - 0.05 + up.t - 0.022, z + dz]; break; } }
       if (this.domeOn === undefined) this.domeOn = true;
     }
     // How deep inside the cabin the eye is, 0 to 1.
     within(eye) {
       if (!this.inRows) return 0; const b = this.cabin; let d = 1e9; for (let k = 0; k < 3; k++) d = Math.min(d, eye[k] - b.lo[k] + (k ? 0.3 : 0.1), b.hi[k] - eye[k] + (k === 2 ? 0.5 : 0.1)); if (d <= 0) return 0; if (this.inAt && V.len(V.sub(this.inAt, eye)) < 1e-6) return this.in_;
       // Nothing but the vehicle all round: then this is its inside. Close to a window it fades.
-      if (this.panes.length) { let miss = 0; d = 1; for (let i = 0; i < 26; i++) { const y = 1 - (2 * i + 1) / 26, r = Math.sqrt(1 - y * y), a = i * 2.39996, h = BV.cast(this.tree, eye, [r * Math.cos(a), y, r * Math.sin(a)], 3.5, true); if (!h) { if (++miss > 1) break; } else if (!this.matIn[h.mat]) d = Math.min(d, h.t); } d = miss > 1 ? 0 : Math.min(1, d / 0.09); } else d = Math.max(0, Math.min(1, d / 0.16));
+      if (this.panes.length) { let miss = 0; d = 1; for (let i = 0; i < 26; i++) { const y = 1 - (2 * i + 1) / 26, r = Math.sqrt(1 - y * y), a = i * 2.39996, h = BV.cast(this.tree, eye, [r * Math.cos(a), y, r * Math.sin(a)], Math.max(3.5, 1.3 * Math.max(...V.sub(b.hi, b.lo))), true); if (!h) { if (++miss > 1) break; } else if (!this.matIn[h.mat]) d = Math.min(d, h.t); } d = miss > 1 ? 0 : Math.min(1, d / 0.09); } else d = Math.max(0, Math.min(1, d / 0.16));
       this.inAt = [...eye]; return (this.in_ = d * d * (3 - 2 * d));
     }
     // How light it is in front of each seat; `f` holds the finished light.
@@ -552,7 +556,7 @@
     }
     free() {
       const gl = this.g.gl; this.gone = true;
-      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.wire && this.wire.idx, this.tPos, this.tDir]) if (t) gl.deleteTexture(t);
+      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tPos, this.tDir]) if (t) gl.deleteTexture(t); if (this.fSun) gl.deleteFramebuffer(this.fSun); this.sun = this.fSun = null;
       for (const b of this.buffers) gl.deleteBuffer(b); for (const v of [this.all, this.solid]) gl.deleteVertexArray(v);
       gl.deleteFramebuffer(this.fRaw); gl.deleteFramebuffer(this.fWear); this.g.forget();
     }
@@ -560,6 +564,7 @@
 
   // ---- light on a vehicle, by rays (tree.js): from every side of the sky, from
   // the sun, off the floor, from the lamp in its roof, and off itself, twice.
+  const TO_CLIP = new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1]);
   class Bake {
     constructor(g, car, place) {
       Object.assign(this, { g, car, place, key: car.litKey(place), ground: car.groundIn(place) });
@@ -582,6 +587,8 @@
       }
       this.at = 0; this.total = w.length;
     }
+    // A smaller square of the same: middle and width, as the sun sees them.
+    static square(m, q) { const kx = m.wide / q.wide, ky = m.high / q.wide, u = M.mul(new Float32Array([kx, 0, 0, 0, 0, ky, 0, 0, 0, 0, 1, 0, 0.5 - ((q.x - m.lo[0]) / m.wide) * kx, 0.5 - ((q.y - m.lo[1]) / m.high) * ky, 0, 1]), m.unit); return { unit: u, clip: M.mul(TO_CLIP, u), wide: q.wide }; }
     // From the light's side: a box round the car, zero to one.
     static matrix(d, lo, hi, more = 0, rim = 0.03) {
       const z = d, x = V.unit(V.cross(Math.abs(z[1]) < 0.95 ? [0, 1, 0] : [0, 0, 1], z)), y = V.cross(z, x), a = [1e9, 1e9, 1e9], b = [-1e9, -1e9, -1e9];
@@ -589,7 +596,7 @@
       for (let k = 0; k < 3; k++) { a[k] -= rim; b[k] += rim; } a[2] -= more;
       const s = [1 / (b[0] - a[0]), 1 / (b[1] - a[1]), 1 / (b[2] - a[2])];
       const m = new Float32Array([x[0] * s[0], y[0] * s[1], -z[0] * s[2], 0, x[1] * s[0], y[1] * s[1], -z[1] * s[2], 0, x[2] * s[0], y[2] * s[1], -z[2] * s[2], 0, -a[0] * s[0], -a[1] * s[1], b[2] * s[2], 1]);
-      return { unit: m, clip: M.mul(new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1]), m), wide: b[0] - a[0], deep: b[2] - a[2] };
+      return { unit: m, clip: M.mul(TO_CLIP, m), wide: b[0] - a[0], high: b[1] - a[1], deep: b[2] - a[2], lo: a, axes: [x, y, z] };
     }
     step(n) {
       const { g, car, place, t, f } = this, gl = g.gl, F = this.size, p = place.p, h = car.rows;
@@ -627,7 +634,7 @@
   const NONE = new Float32Array(36), NOWHERE = [0, 0, 0, 0];
   const MODES = (BV.MODES = { full: 0, clay: 1, wire: 0, claywire: 1, normals: 4, uv: 5, sky: 6, edges: 7, mud: 8, wear: 9, zebra: 10 });
   class View {
-    constructor(g, shared) { this.g = g; this.shared = shared; this.w = this.h = 0; this.n = this.m = 0; this.fm = [0, 0, 0, 0]; this.scale = 1; this.part = 0; this.blinks = false; }
+    constructor(g, shared) { this.g = g; this.shared = shared; this.w = this.h = 0; this.n = this.m = 0; this.fm = [0, 0, 0, 0]; this.scale = 1; this.part = 0; this.blinks = false; this.near = []; }
     fit(w, h) {
       if (w === this.w && h === this.h) return;
       const g = this.g, gl = g.gl; this.drop(); this.w = w; this.h = h;
@@ -656,19 +663,54 @@
       return { eye, vp: M.mul(P, L) };
     }
 
-    // The sun's shadow, when there is one and something has moved.
-    sunMap(car, place, stage) {
-      if (!place.p.sun) return { unit: M.id(), s: [0, 0, 0, 0] };
-      const b = car.now || car, lo = [...b.lo], hi = [...b.hi], B = car.big; if (car.steer) { lo[0] -= 0.12; hi[0] += 0.12; }
-      const m = Bake.matrix(place.sun, lo, hi, 16 * B + (1.5 * car.lift) / Math.max(0.1, place.sun[1]), 0.03 * B), key = car.entry.id + place.key + place.sun[0].toFixed(3) + car.steer + '/' + car.spin + '/' + car.dentN + '/' + car.poseN + '/' + car.ground;
-      if (car.sunKey !== key || car.moved) {
-        const g = this.g, gl = g.gl; if (!car.sun) { car.sun = g.texture({ w: 2048, h: 2048, format: 'DEPTH' }); car.pics.push(car.sun); car.fSun = g.target([], car.sun); }
-        g.bind('tShade', null); g.bind('tShadeZ', null); g.into(car.fSun, 2048, 2048); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2);
-        g.bind('tDents', car.dentTex); const p = g.use(g.program(S.depthV, S.none), { uVP: m.clip, uSoft: car.dentN ? 1 : 0, uDentN: car.dentN }); gl.bindVertexArray(car.solid);
-        for (const q of car.groups) { g.put(p, { uAnim: q.anim }); gl.drawElements(gl.TRIANGLES, q.solid.count, gl.UNSIGNED_INT, q.solid.first * 4); }
-        gl.disable(gl.POLYGON_OFFSET_FILL); car.sunKey = key; car.moved = false;
+    // What one sees from close by gets maps of its own: rays from the eye tell how
+    // far off things are, and where they lie as the sun sees them (`z` towards
+    // it). Gives back squares, the smallest last: middle, width.
+    closeUps(car, place, cam, whole) {
+      const N = 14, R = 8, { eye, vp } = this.camera(cam, null), inv = M.inv(vp), [ax, ay, az] = whole.axes, B = car.big, h = this.h * this.scale, px = (2 * Math.tan(cam.fov / 2)) / h, low = car.ground, hits = [], b = car.now || car;
+      for (let j = 0; j < R; j++) for (let i = 0; i < N; i++) {
+        const p = M.at(inv, [((i + 0.5) / N) * 2 - 1, ((j + 0.5) / R) * 2 - 1, 0.5]), d = V.unit(V.sub(p, eye)), c = BV.cast(car.tree, eye, d); let t = c ? c.t : 0;
+        // The ground counts where a shadow of the vehicle may fall.
+        if (!c && d[1] < -1e-3 && eye[1] > low) { const g = (low - eye[1]) / d[1], q = V.add(eye, V.mul(d, g)); if (q[0] > b.lo[0] - 0.6 * B && q[0] < b.hi[0] + 0.6 * B && q[2] > b.lo[2] - 0.6 * B && q[2] < b.hi[2] + 0.6 * B) t = g; }
+        if (t > 0) { const q = V.add(eye, V.mul(d, t)); hits.push({ t, x: V.dot(ax, q), y: V.dot(ay, q) }); }
       }
-      return { unit: m.unit, s: [(0.006 * B) / m.deep, (0.42 * B) / m.wide, (m.deep * Math.tan(place.p.sun.size * RAD)) / m.wide, 1] };
+      const out = []; if (hits.length < 4) return out; hits.sort((p, q) => p.t - q.t); const near = hits[Math.floor(hits.length * 0.04)].t, far = hits[hits.length - 1].t, span = far / near, cell = 1.3 * Math.tan(cam.fov / 2) * (2 / R);
+      let was = Math.max(whole.wide, whole.high);
+      for (const part of span > 5 ? [0.72, 0.4] : [1]) {
+        if (was / 2048 < 1.25 * near * px) break; const upto = near * Math.pow(span, part), lo = [1e9, 1e9], hi = [-1e9, -1e9]; let n = 0;
+        for (const q of hits) { if (q.t > upto * 1.0001) break; const m = cell * q.t; lo[0] = Math.min(lo[0], q.x - m); hi[0] = Math.max(hi[0], q.x + m); lo[1] = Math.min(lo[1], q.y - m); hi[1] = Math.max(hi[1], q.y + m); n++; }
+        const wide = Math.max(hi[0] - lo[0], hi[1] - lo[1], 0.4 * Math.min(B, 1)) * 1.22; if (n < 3 || wide > 0.66 * was) continue;
+        out.push({ x: (lo[0] + hi[0]) / 2, y: (lo[1] + hi[1]) / 2, wide }); was = wide;
+      }
+      return out;
+    }
+    // The sun's shadow, when there is one and something has moved.
+    sunMap(car, place, cam) {
+      if (!place.p.sun) return { m: new Float32Array(48), s: new Float32Array(12), t: [1, 1, 1] };
+      const b = car.now || car, lo = [...b.lo], hi = [...b.hi], B = car.big, SIZE = 2048; if (car.steer) { lo[0] -= 0.12; hi[0] += 0.12; }
+      const m = Bake.matrix(place.sun, lo, hi, 16 * B + (1.5 * car.lift) / Math.max(0.1, place.sun[1]), 0.03 * B), g = this.g, gl = g.gl;
+      // Looked for again when the eye has moved, but not at every step; kept
+      // while it still fits.
+      {
+        const now = performance.now(), at = [cam.yaw, cam.pitch, cam.dist, cam.fov, ...cam.at, cam.sx || 0, cam.sy || 0, this.w, this.h, car.ground].join() + car.entry.id + place.key;
+        if (this.nearAt !== at && (!this.moving || !(now - this.nearWhen < 90))) {
+          this.nearAt = at; this.nearWhen = now; const want = this.closeUps(car, place, cam, m), old = this.nearOf === car && this.nearBy === place.key ? this.near : [];
+          const fits = want.length === old.length && want.every((q, i) => { const o = old[i], room = (o.wide - q.wide) / 2; return q.wide > 0.6 * o.wide && Math.abs(q.x - o.x) <= room && Math.abs(q.y - o.y) <= room; });
+          if (!fits) this.near = want.map((q) => { const wide = Math.pow(1.25, Math.ceil(Math.log(q.wide * 1.06) / Math.log(1.25))), k = wide / SIZE; return { x: Math.round(q.x / k) * k, y: Math.round(q.y / k) * k, wide }; }); this.nearOf = car; this.nearBy = place.key;
+        }
+      }
+      const near = this.nearOf === car && this.nearBy === place.key ? this.near : [], rows = near.length ? 3 : car.sunRows || 1, key = car.entry.id + place.key + place.sun[0].toFixed(3) + car.steer + '/' + car.spin + '/' + car.dentN + '/' + car.poseN + '/' + car.ground, fresh = car.sunKey !== key || car.moved || rows !== car.sunRows;
+      if (rows !== car.sunRows) { if (car.sun) { gl.deleteTexture(car.sun); gl.deleteFramebuffer(car.fSun); g.forget(); } car.sun = g.texture({ w: SIZE, h: SIZE * rows, format: 'DEPTH' }); car.sun.shadow = true; car.fSun = g.target([], car.sun); car.sunRows = rows; }
+      const maps = [m, ...near.map((q) => Bake.square(m, q))], nearKey = near.map((q) => [q.x, q.y, q.wide].join()).join('|'), todo = fresh ? maps.map((q, i) => i) : car.nearKey !== nearKey ? maps.map((q, i) => i).slice(1) : [];
+      if (todo.length) {
+        g.bind('tShade', null); g.bind('tShadeZ', null); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); gl.enable(gl.SCISSOR_TEST);
+        g.bind('tDents', car.dentTex); const p = g.use(g.program(S.depthV, S.none), { uSoft: car.dentN ? 1 : 0, uDentN: car.dentN }); gl.bindVertexArray(car.solid);
+        for (const i of todo) { g.into(car.fSun, SIZE, SIZE, 0, SIZE * i); gl.scissor(0, SIZE * i, SIZE, SIZE); gl.clear(gl.DEPTH_BUFFER_BIT); g.put(p, { uVP: maps[i].clip }); for (const q of car.groups) { g.put(p, { uAnim: q.anim }); gl.drawElements(gl.TRIANGLES, q.solid.count, gl.UNSIGNED_INT, q.solid.first * 4); } }
+        gl.disable(gl.SCISSOR_TEST); gl.disable(gl.POLYGON_OFFSET_FILL); car.sunKey = key; car.nearKey = nearKey; car.moved = false;
+      }
+      const all = new Float32Array(48), how = new Float32Array(12), tan = Math.tan(place.p.sun.size * RAD);
+      maps.forEach((q, i) => { all.set(q.unit, i * 16); const t = q.wide / SIZE; how.set(i ? [(1.8 * t) / m.deep, Math.min(0.42 * B, 0.07 * q.wide) / q.wide, (m.deep * tan) / q.wide, 2.6 * t] : [(0.006 * B) / m.deep, (0.42 * B) / m.wide, (m.deep * tan) / m.wide, 0.010 * B], i * 4); });
+      return { m: all, s: how, t: [maps.length, 1 / rows, m.wide / m.high] };
     }
 
     // Draws the car's pieces; `pass` 0 solid, 1 what glass lets through, 2 what it gives back.
@@ -698,13 +740,13 @@
     draw(car, place, cam, look, part = 0) {
       const g = this.g, gl = g.gl, k = this.scale, w = Math.round(this.w * k), h = Math.round(this.h * k), uv = [w / this.w, h / this.h];
       this.big = car.big; const sea = car.water ? { WATER: 1 } : {}, road = place.p.n > 1 && !car.water ? this.shared.road : null; car.refresh(); car.burn(part); const blink = part > 1, beat = part - 4, count = part === 3 ? 0 : beat >= 0 ? this.fm[beat] : blink ? this.m : this.n;
-      const sun = this.sunMap(car, place), j = count ? [BV.halton(count, 2) - 0.5, BV.halton(count, 3) - 0.5] : null, way = count * 2.39996323, out = Math.sqrt((count % 32) / 32), { eye, vp } = this.camera(cam, j, undefined, count && look.mode === 'full' ? [Math.cos(way) * out, Math.sin(way) * out] : null);
+      const sun = this.sunMap(car, place, cam), j = count ? [BV.halton(count, 2) - 0.5, BV.halton(count, 3) - 0.5] : null, way = count * 2.39996323, out = Math.sqrt((count % 32) / 32), { eye, vp } = this.camera(cam, j, undefined, count && look.mode === 'full' ? [Math.cos(way) * out, Math.sin(way) * out] : null);
       this.vp = vp; this.eye = eye; const inn = this.inside(car, eye, place); this.sits = inn.uInner[3] > 0.5; // clay windows would shut out the view
       const mode = MODES[look.mode] || 0, wire = look.mode === 'wire' || look.mode === 'claywire', flat = mode >= 4;
       const pv = place.values(), l = car.level, to = V.sub(car.mid, eye); to[1] = Math.max(to[1] * 0.4, -0.02 * V.len(to));
       pv.uGlow = [...V.unit(to), place.p.glow || 0]; pv.uOff = count; Object.assign(pv, { uBig: car.big, uGround: car.ground, uWater: car.water ? 1 : 0, uSea: SWALLOW, uUvM: uv, uFloorLod: Math.log2(1 + (car.water ? 0 : car.lift) * 30 / car.floorR[3]), uDrift: Math.min(1, Math.abs(car.ground - car.litGround) / (0.25 * (car.hi[1] - car.lo[1]))) }); if (car.water) Object.assign(pv, { uHullR: car.hullR, uBoxLo: [(car.now || car).lo[0], car.line, (car.now || car).lo[2]], uBoxHi: (car.now || car).hi, uTide: car.tide || 0, uPix: (h * 0.25) / Math.tan(cam.fov / 2) });
-      const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.unit, uSunS: sun.s, uFloorR: car.floorR, uSeed: count, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.on.beam + 0.5 * car.on.high, 0, car.run], uDeep: count ? 5 : 3, uAll: [blink ? 0 : 1, part === 1 ? 0 : 1], ...car.lampValues(place, part), ...inn };
-      if (blink) { const near = values.uNear.slice(); for (let i = 0; i < 4; i++) if (beat >= 0 || car.sigNow[(i & 1) * 2] <= 0) near[i * 4 + 3] = 0; Object.assign(values, { uSH: NONE, uSunC: NONE.subarray(0, 3), uSunS: [0, 0, 0, 0], uFloorE0: NONE.subarray(0, 3), uFill: NONE.subarray(0, 6), uShow: 0, uDome: [...inn.uDome.slice(0, 3), 0], uInner: [0, 0, 0, inn.uInner[3]], uMore: [car.wet, 0, 0, car.run], uNear: near }); }
+      const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.m, uSunS: sun.s, uSunT: sun.t, uFloorR: car.floorR, uSeed: count, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.on.beam + 0.5 * car.on.high, 0, car.run], uDeep: count ? 5 : 3, uAll: [blink ? 0 : 1, part === 1 ? 0 : 1], ...car.lampValues(place, part), ...inn };
+      if (blink) { const near = values.uNear.slice(); for (let i = 0; i < 4; i++) if (beat >= 0 || car.sigNow[(i & 1) * 2] <= 0) near[i * 4 + 3] = 0; Object.assign(values, { uSH: NONE, uSunC: NONE.subarray(0, 3), uSunS: NONE.subarray(0, 12), uFloorE0: NONE.subarray(0, 3), uFill: NONE.subarray(0, 6), uShow: 0, uDome: [...inn.uDome.slice(0, 3), 0], uInner: [0, 0, 0, inn.uInner[3]], uMore: [car.wet, 0, 0, car.run], uNear: near }); }
       const common = () => {
         g.bind('tEnv', place.cube, true); g.bind('tShade', car.sun || g.white, false, car.sun ? g.shadow : null); g.bind('tShadeZ', car.sun || g.white, false, g.nearest); g.bind('tFloorE', blink ? g.black : car.floorE); g.bind('tBake', car.bake); g.bind('tLean', car.lean); g.bind('tRoom', car.room); g.bind('tTree', car.tTree); g.bind('tPts', car.tPts);
         g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel); if (car.water) g.bind('tHull', car.hull);
