@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{Read, Seek as _, Write};
+use std::io::{Read, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -596,6 +596,36 @@ impl Drop for Turn {
     }
 }
 
+/// A download is written through to the disk after so many bytes.
+const KEPT_EVERY: u64 = 64 << 20;
+
+/// Cuts off the end of a half file that may never have reached the disk: when
+/// the PC loses power the file has its length, but zeros where its last
+/// bytes should be, and the checksum would refuse all of it after hours.
+fn trust_only_what_is_kept(file: &mut File) -> std::io::Result<()> {
+    const PIECE: u64 = 1 << 20;
+    let long = file.metadata()?.len();
+    let mut end = long;
+    let mut piece = vec![0; PIECE as usize];
+    while end > 0 {
+        let from = end.saturating_sub(PIECE);
+        let piece = &mut piece[..(end - from) as usize];
+        file.seek(SeekFrom::Start(from))?;
+        file.read_exact(piece)?;
+        if let Some(last) = piece.iter().rposition(|b| *b != 0) {
+            end = from + last as u64 + 1;
+            break;
+        }
+        end = from;
+    }
+    // A few zeros may be the file's own; more mean a cut, and then there can
+    // be holes in what was not yet written through.
+    if long - end > 4_096 {
+        file.set_len(end.saturating_sub(KEPT_EVERY))?;
+    }
+    file.rewind()
+}
+
 /// One file, going on where an earlier try stopped. It gets its real name
 /// only when all of it is here and its checksum is right.
 fn get_file(
@@ -631,6 +661,7 @@ fn get_file(
         .write(true)
         .open(&half)
         .map_err(disk)?;
+    trust_only_what_is_kept(&mut file).map_err(disk)?;
     let mut here = 0;
     let mut buffer = vec![0; 1 << 20];
     // What an earlier try got counts for the checksum too.
@@ -645,6 +676,7 @@ fn get_file(
         hash.update(&buffer[..n]);
         here += n as u64;
     }
+    let mut kept = here;
     let mut failed = 0;
     while part.size == 0 || here < part.size {
         let mut request = agent().get(url);
@@ -671,6 +703,10 @@ fn get_file(
                         file.write_all(&buffer[..n]).map_err(disk)?;
                         hash.update(&buffer[..n]);
                         here += n as u64;
+                        if here - kept >= KEPT_EVERY {
+                            file.sync_data().map_err(disk)?;
+                            kept = here;
+                        }
                         tell(here);
                     }
                     if part.size == 0 && here > got {
@@ -685,6 +721,7 @@ fn get_file(
                     file.set_len(0).and_then(|()| file.rewind()).map_err(disk)?;
                     hash = Sha256::new();
                     here = 0;
+                    kept = 0;
                 }
                 _ => {}
             },
@@ -984,5 +1021,24 @@ mod tests {
         assert_eq!(quant("Model-x-IQ4_XS"), "IQ4_XS");
         assert_eq!(without_number("a-Q8_0-00002-of-00003.gguf"), "a-Q8_0");
         assert_eq!(without_number("a.gguf"), "a");
+    }
+
+    #[test]
+    fn a_half_file_loses_only_the_end_a_power_cut_left_empty() {
+        let half = std::env::temp_dir().join(format!("bhippi-half-{}", std::process::id()));
+        let after = |good: usize, zeros: usize| {
+            let mut text = vec![7_u8; good];
+            text.resize(good + zeros, 0);
+            std::fs::write(&half, text).unwrap();
+            let mut file = File::options().read(true).write(true).open(&half).unwrap();
+            trust_only_what_is_kept(&mut file).unwrap();
+            file.metadata().unwrap().len()
+        };
+        let kept = KEPT_EVERY as usize;
+        assert_eq!(after(5_000, 0), 5_000);
+        assert_eq!(after(5_000, 100), 5_100, "a file's own zeros");
+        assert_eq!(after(kept + 9, 3 << 20), 9);
+        assert_eq!((after(5_000, 9_000), after(0, 9_000), after(0, 0)), (0, 0, 0));
+        let _ = std::fs::remove_file(&half);
     }
 }
