@@ -13,7 +13,20 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-29, version 0.1.46
+## START HERE: state on 2026-12-29, version 0.1.47
+
+0.1.47 joins everything that was finished on other branches (`docs/ui-fixes-plan.md`):
+
+- a new launch splash: a cursor draws it, a loop of lights, and a flight through it into the app (U50);
+- `/compact` with the models on this PC, and room made by itself in time (U51), found in the owner's Mistral 5 Nano run;
+- the faster git panel, the terminal switcher, Mission Control and the browser's new reading tools (U40 to U43);
+- more picture, film and sound tools (`docs/media-tools-plan.md`);
+- `scripts/model-report.py`: one page on what an open model did in a chat (`docs/model-runs/`), for the owner's videos.
+
+Not tried yet: U51 with a real model on the graphics card. Left out on purpose: `docs/new-readme` (waits for the owner's
+pictures).
+
+### 0.1.46
 
 0.1.46 mends what the owner met in 0.1.45 (`docs/local-models-plan.md`, last section): OpenCode vanished because a trial
 had updated it; Open Models listed OpenCode's online models; a chat failed on a signed-out account though others worked;

@@ -402,6 +402,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-29 | 0.1.47: new launch splash, `/compact` and room in time for open models, faster git panel, terminal switcher, browser reading tools [not built on a Mac] |
 | 2026-12-29 | 0.1.46: the next account when one is signed out, code snapshots without masses of big new files, Open Models' own list; no new Windows-only code |
 | 2026-12-27 | The QP button is a pill with moving squares and answers at once; long chats are read on a second, read-only SQLite connection (`Store::reader`); new pictures for empty cards and panes, drawn in code; the New chat menu is a strip of logos. In `vendor/gpui`, all portable: colours of logos right (`platform.rs`), tooltips stand beside small elements and stay away after a press (`div.rs`, `window.rs`). Demo runs on Windows no longer follow the real mouse (`smoke_drive.rs`, Windows-only like the whole of it) |
 | 2026-12-27 | 0.1.44: the chat says at once that it works, a monitor's approval shows its command, QP finds; no new Windows-only code |

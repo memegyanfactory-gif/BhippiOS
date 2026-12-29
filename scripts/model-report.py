@@ -93,6 +93,8 @@ def gather(chat, until=None):
             if until and when["completed"] - t0 > until:
                 continue
             used = data.get("tokens") or {}
+            if not used.get("output"):
+                continue  # refused by the server: nothing was answered
             cache = (used.get("cache") or {}).get("read", 0)
             first = when.get("firstToken") or when["completed"]
             reply = {"at": when["created"] - t0, "first": first - t0, "end": when["completed"] - t0,

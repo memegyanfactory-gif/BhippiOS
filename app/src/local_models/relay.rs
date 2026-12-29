@@ -109,6 +109,11 @@ fn serve(mut client: TcpStream) {
         {
             rest = short;
         }
+        if matches!(to, To::Own(_))
+            && let Some(short) = for_summary(&rest)
+        {
+            rest = short;
+        }
         if rest.len() != before {
             head = with_length(&head, rest.len());
         }
@@ -514,9 +519,7 @@ impl Talk {
         let request: Value = serde_json::from_slice(body).ok()?;
         request["tools"].as_array().filter(|t| !t.is_empty())?;
         let messages = request["messages"].as_array()?;
-        // In the words OpenCode asks for a chat's first and later summaries.
-        let last = messages.last()?["content"].to_string();
-        if last.contains("Do not continue the task or call tools") {
+        if asks_for_summary(messages) {
             return None;
         }
         let first = messages.iter().find(|m| m["role"] == "user")?["content"].to_string();
@@ -524,6 +527,66 @@ impl Talk {
         let start = sum.iter().take(8).fold(0, |all, b| all << 8 | u64::from(*b));
         Some(Self { start, text: messages.iter().map(text_of).sum() })
     }
+}
+
+/// In the words OpenCode asks for a chat's first and later summaries.
+fn asks_for_summary(messages: &[Value]) -> bool {
+    messages.last().is_some_and(|m| {
+        m["content"].to_string().contains("Do not continue the task or call tools")
+    })
+}
+
+/// A request for a summary with its long parts cut: results, thoughts and
+/// what was written to files, which are on the disk. The model reads the
+/// whole chat again for it, and needs room to answer: a full chat of 62,064
+/// tokens took 19 minutes and was cut off (Mistral 5 Nano, 2026-12-29).
+fn for_summary(body: &[u8]) -> Option<Vec<u8>> {
+    /// What stays of one result or thought, and of one text in a call.
+    const LONG: usize = 1_500;
+    const IN_CALL: usize = 400;
+    let mut request: Value = serde_json::from_slice(body).ok()?;
+    let messages = request["messages"].as_array_mut()?;
+    if !asks_for_summary(messages) {
+        return None;
+    }
+    let mut changed = false;
+    let mut trim = |text: &mut Value, most: usize| {
+        if let Some(short) = text.as_str().and_then(|t| ends(t, most)) {
+            *text = short.into();
+            changed = true;
+        }
+    };
+    for message in messages.iter_mut() {
+        if message["role"] == "tool" {
+            trim(&mut message["content"], LONG);
+        }
+        if let Some(thought) = message.get_mut("reasoning_content") {
+            trim(thought, LONG);
+        }
+        for call in
+            message.get_mut("tool_calls").and_then(Value::as_array_mut).into_iter().flatten()
+        {
+            // Still JSON afterwards: chat templates read it.
+            let given = call["function"]["arguments"].as_str();
+            let Some(Value::Object(mut given)) = given.and_then(|a| serde_json::from_str(a).ok())
+            else {
+                continue;
+            };
+            given.values_mut().for_each(|v| trim(v, IN_CALL));
+            call["function"]["arguments"] = Value::Object(given).to_string().into();
+        }
+    }
+    changed.then(|| request.to_string().into_bytes())
+}
+
+/// The start and the end of a long text.
+fn ends(text: &str, most: usize) -> Option<String> {
+    if text.len() <= most + 100 {
+        return None;
+    }
+    let start = text.floor_char_boundary(most / 3 * 2);
+    let end = text.ceil_char_boundary(text.len() - most / 3);
+    Some(format!("{} [… {} characters left out …] {}", &text[..start], end - start, &text[end..]))
 }
 
 /// Bytes of what a message says, thinks and calls.
@@ -768,6 +831,34 @@ fn speeds(tail: &str) -> Option<(Option<f64>, Option<f64>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_summary_is_asked_for_without_whole_files_and_leaves_room() {
+        let file = json!({ "path": "race.ts", "content": "é".repeat(20_000) }).to_string();
+        let request = |last: &str| {
+            json!({ "messages": [
+                { "role": "user", "content": "a long wish ".repeat(400) },
+                { "role": "assistant", "content": "I write it.", "reasoning_content": "hm ".repeat(9_000),
+                  "tool_calls": [{ "id": "1", "function": { "name": "write", "arguments": file } }] },
+                { "role": "tool", "tool_call_id": "1", "content": "line\n".repeat(3_000) },
+                { "role": "user", "content": last },
+            ]})
+            .to_string()
+            .into_bytes()
+        };
+        assert_eq!(for_summary(&request("go on")), None, "a chat at work keeps everything");
+        let asked = request("Summarize. Do not continue the task or call tools.");
+        let short = for_summary(&asked).unwrap();
+        assert!(asked.len() > 80_000 && short.len() < 11_000, "{}", short.len());
+        let short: Value = serde_json::from_slice(&short).unwrap();
+        let said = &short["messages"];
+        assert_eq!(said[0]["content"].as_str().unwrap().len(), 4_800, "what the user said stays");
+        assert_eq!(said[1]["content"], "I write it.");
+        let call = said[1]["tool_calls"][0]["function"]["arguments"].as_str().unwrap();
+        let call: Value = serde_json::from_str(call).unwrap();
+        assert_eq!(call["path"], "race.ts");
+        assert!(call["content"].as_str().unwrap().contains("characters left out"));
+    }
 
     #[test]
     fn a_chat_is_sent_back_for_a_summary_when_its_model_holds_less_than_it_was_told() {

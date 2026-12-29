@@ -26,7 +26,7 @@
    "0. Nothing left this PC"
   ]
  ],
- "verdict": "It wrote a whole racing game: track, cars, opponents, sound and screens. The game starts without errors and the first picture looks promising. But after two hours nobody has driven a lap, not even the model. Almost an hour went into two things: one giant answer that was cut off, and a fight with the format of the screen file.",
+ "verdict": "It wrote a whole racing game: track, cars, opponents, sound and screens. The game started without errors and the first picture looks promising. But after two and a half hours nobody has driven a lap, not even the model, and then its memory was full and it stopped. Almost an hour went into two things: one giant answer that was cut off, and a fight with the format of the screen file.",
  "room": 65536,
  "promised": 52429,
  "steps_title": "The nine build steps from the prompt",
@@ -150,9 +150,9 @@
   ],
   [
    130.2,
-   999,
-   "Memory full",
-   "At 65,508 of 65,536 tokens OpenCode stops it and asks for a summary of everything so far. The model has to read about 61,000 tokens again first.",
+   149.3,
+   "Memory full, and it stops",
+   "At 65,572 of 65,536 tokens nothing fits any more. OpenCode asks for a summary: the model reads for 13 minutes, writes for 6, and is cut off because there is no room left. The run ends with an error, with the bug hunt unfinished.",
    "bad"
   ]
  ],
@@ -166,7 +166,7 @@
   ],
   [
    "Invented a failure",
-   "5 min and counting",
+   "5 min",
    "It wrote this without running the check. The next checks all came back clean.",
    "Still trailing line10 despite offset [0,0]?",
    "125:09"
@@ -221,7 +221,7 @@
  "ours": [
   [
    "It did not make room in time",
-   "The chat began with room for 131,072 tokens. Seconds later the graphics card was nearly full and the model was loaded again with half. OpenCode was not told, so it waited too long.",
+   "The chat began with room for 131,072 tokens. Seconds later the graphics card was nearly full and the model was loaded again with half. OpenCode was not told, so it asked for a summary only when there was no room left to write one. This is what ended the run.",
    "Fixed for the next version"
   ],
   [
@@ -245,5 +245,6 @@
    "file": "mistral5nano-1.jpg",
    "text": "Its first and so far only picture of the game, 106 minutes in. The start screen's text overlaps, which it then set out to fix."
   }
- ]
+ ],
+ "ended": 149.3
 }
