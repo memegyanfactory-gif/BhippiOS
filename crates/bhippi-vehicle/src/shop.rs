@@ -17,6 +17,8 @@ pub(crate) struct Drawn {
 pub(crate) struct Shop {
     pub masters: HashMap<String, Master>,
     pub lines: BTreeMap<String, Drawn>,
+    /// Where the lamps made so far give their light.
+    pub lights: std::cell::RefCell<Vec<crate::Light>>,
 }
 
 /// Where each axle's arch is.
@@ -57,7 +59,7 @@ impl Shop {
                 masters.insert(o.clone(), Master::new(m, &own, &arches)?);
             }
         }
-        let mut shop = Shop { masters, lines: BTreeMap::new() };
+        let mut shop = Shop { masters, lines: BTreeMap::new(), lights: Default::default() };
         for (name, c) in &spec.curves {
             let on = c.on.clone().unwrap_or_else(|| "body".into());
             let line = shop.lay(c, &on).map_err(|e| format!("curve {name}: {e}"))?;

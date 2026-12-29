@@ -1,5 +1,13 @@
 //! Lamps with something in them, and grilles.
+//!
+//! A lamp is a room behind a clear cover: a black lip, steps leading down,
+//! a wall of cut mirror facets, and in it projectors, light guides and
+//! cells. Nothing in it crosses anything else: guides run round the
+//! projectors and keep clear of the cover and the walls.
 
+use std::f64::consts::{PI, TAU};
+
+use crate::Light;
 use crate::master::Master;
 use crate::math::*;
 use crate::mats::Mat;
@@ -47,6 +55,143 @@ pub(crate) struct LampShape<'a> {
     pub shell: bool,
 }
 
+type P2 = [f64; 2];
+
+/// How wide the black lip and the steps behind it are, in a large lamp.
+const LIP: f64 = 0.0092;
+/// The brim round a projector's lens, in lenses.
+const BRIM: f64 = 1.27;
+/// How much wider than its light a guide's trough is, on each side.
+const SIDE: f64 = 0.0036;
+
+fn far(a: P2, b: P2) -> f64 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// The room behind a cover, with its ways to find a place.
+struct Room<'a> {
+    aim: Aim,
+    cloth: &'a Cloth,
+    /// The middle of the cover.
+    c: V,
+    /// The outline as seen along `aim`; not its side on the vehicle's middle.
+    edge: Vec<[P2; 2]>,
+    /// How wide the black lip and the steps are.
+    lip: f64,
+    /// Which side lies on the vehicle's middle.
+    middle: Option<usize>,
+    /// How deep the rear wall lies.
+    deep: f64,
+    tubs: Vec<Tub>,
+    /// Its cover is coloured.
+    tinted: bool,
+}
+
+/// Something round that stands in a lamp.
+struct Tub {
+    q: P2,
+    at: V,
+    /// Its lens or ring, and all of it.
+    r: f64,
+    out: f64,
+    /// It looks along the lamp's way, and has the wall behind it.
+    solid: bool,
+}
+
+impl Room<'_> {
+    fn flat(&self, p: V) -> P2 {
+        let d = p - self.c;
+        [d.dot(self.aim.right), d.dot(self.aim.up)]
+    }
+    fn cover(&self, a: P2) -> (V, V) {
+        self.cloth.at(a[0], a[1])
+    }
+    fn on_middle(&self, p: V) -> bool {
+        self.middle.is_some() && p.x.abs() < 1e-6
+    }
+    /// A place `d` behind the cover along the lamp's way.
+    fn back(&self, a: P2, d: f64) -> V {
+        let p = self.cover(a).0;
+        let q = p - self.aim.dir * d;
+        if self.on_middle(p) { v(0.0, q.y, q.z) } else { q }
+    }
+    /// A place `d` under the cover, square to it, and the way it faces.
+    fn under(&self, a: P2, d: f64) -> (V, V) {
+        let (p, n) = self.cover(a);
+        let q = p - n * d;
+        if self.on_middle(p) { (v(0.0, q.y, q.z), v(0.0, n.y, n.z).unit()) } else { (q, n) }
+    }
+    /// The (u, v) that is seen at `q`, looking for it from `a`.
+    fn find(&self, q: P2, mut a: P2) -> P2 {
+        const E: f64 = 0.004;
+        for _ in 0..7 {
+            let at = |u: f64, w: f64| self.flat(self.cover([u, w]).0);
+            let (u, w) = (a[0].clamp(E, 1.0 - E), a[1].clamp(E, 1.0 - E));
+            let p = at(a[0], a[1]);
+            let (l, r, d, t) = (at(u - E, a[1]), at(u + E, a[1]), at(a[0], w - E), at(a[0], w + E));
+            let ju = [(r[0] - l[0]) / (2.0 * E), (r[1] - l[1]) / (2.0 * E)];
+            let jw = [(t[0] - d[0]) / (2.0 * E), (t[1] - d[1]) / (2.0 * E)];
+            let det = ju[0] * jw[1] - ju[1] * jw[0];
+            if det.abs() < 1e-9 {
+                break;
+            }
+            let o = [q[0] - p[0], q[1] - p[1]];
+            let du = (o[0] * jw[1] - o[1] * jw[0]) / det;
+            let dw = (ju[0] * o[1] - ju[1] * o[0]) / det;
+            a = [
+                (a[0] + du.clamp(-0.3, 0.3)).clamp(0.0, 1.0),
+                (a[1] + dw.clamp(-0.3, 0.3)).clamp(0.0, 1.0),
+            ];
+        }
+        a
+    }
+    /// How far a place is from the outline, and the way inward.
+    fn inward(&self, q: P2) -> (f64, P2) {
+        let mut best = (f64::MAX, [0.0, 0.0]);
+        for [a, b] in &self.edge {
+            let ab = [b[0] - a[0], b[1] - a[1]];
+            let l = ab[0] * ab[0] + ab[1] * ab[1];
+            let t = (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / l.max(1e-14)).clamp(0.0, 1.0);
+            let near = [a[0] + ab[0] * t, a[1] + ab[1] * t];
+            let d = far(q, near);
+            if d < best.0 {
+                best = (d, [(q[0] - near[0]) / d.max(1e-9), (q[1] - near[1]) / d.max(1e-9)]);
+            }
+        }
+        best
+    }
+    /// A place this far in from the outline, in metres, as (u, v).
+    fn inner(&self, a: P2, far: f64) -> P2 {
+        let k = |t: f64, size: f64, lo: bool, hi: bool| {
+            let d = (far / size.max(1e-6)).min(0.3);
+            mix(if lo { d } else { 0.0 }, if hi { 1.0 - d } else { 1.0 }, t)
+        };
+        let m = self.middle;
+        [
+            k(a[0], self.cloth.size[0], m != Some(3), m != Some(1)),
+            k(a[1], self.cloth.size[1], m != Some(0), m != Some(2)),
+        ]
+    }
+    /// How much deeper the wall must lie here to pass behind what is round.
+    fn sink(&self, a: P2) -> f64 {
+        let p = self.cover(a).0;
+        let q = self.flat(p);
+        (self.tubs.iter().filter(|t| t.solid))
+            .map(|t| {
+                let d = (p - t.at).dot(self.aim.dir) + 0.006;
+                (d - self.deep).max(0.0) * (1.0 - smooth(t.out + 0.004, t.out + 0.026, far(q, t.q)))
+            })
+            .fold(0.0, f64::max)
+    }
+}
+
+/// Parts of a lamp: smooth ones, and ones cut into flat facets.
+#[derive(Default)]
+struct Made {
+    soft: Geo,
+    cut: Geo,
+}
+
 pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
     let d = shop.line(l.c)?;
     let on: &Master = shop.master(Some(l.on.unwrap_or(&d.on)))?;
@@ -78,9 +223,7 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
     };
     // The cover of a lamp across the middle is whole already.
     let whole = cover.build()?;
-    let mut g = Geo::default();
-    // The housing: walls leading back from the outline, and a rear wall.
-    let border = |s: usize, t: f64| -> [f64; 2] {
+    let border = |s: usize, t: f64| -> P2 {
         match s {
             0 => [t, 0.0],
             1 => [1.0, t],
@@ -88,156 +231,356 @@ pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
             _ => [0.0, 1.0 - t],
         }
     };
-    let c = {
-        let (a, b) =
-            (cloth.at(0.5, 0.5).0, cloth.at(if middle == Some(3) { 0.0 } else { 0.5 }, 0.5).0);
-        a.lerp(b, 0.5)
-    };
-    let back = |p: V, d: f64| -> V {
-        let s = 1.0 - 0.12 * d / l.depth.max(1e-6);
-        let q = c + (p - c) * s - aim.dir * d;
-        if middle.is_some() && p.x.abs() < 1e-6 { v(0.0, q.y, q.z) } else { q }
-    };
-    let mut house = Geo::default();
-    // A place this far in from the outline, in metres.
-    let inner = |a: [f64; 2], far: f64| -> [f64; 2] {
-        let k = |t: f64, size: f64, lo: bool, hi: bool| {
-            let d = (far / size.max(1e-6)).min(0.3);
-            mix(if lo { d } else { 0.0 }, if hi { 1.0 - d } else { 1.0 }, t)
-        };
-        [
-            k(a[0], cloth.size[0], middle != Some(3), middle != Some(1)),
-            k(a[1], cloth.size[1], middle != Some(0), middle != Some(2)),
-        ]
-    };
-    // A black lip along the cover, then steps down to the rear wall. Small
-    // lamps have smaller steps.
+    let c = cloth.at(0.5, 0.5).0.lerp(cloth.at(if middle == Some(3) { 0.0 } else { 0.5 }, 0.5).0, 0.5);
+    // Small lamps have smaller steps.
     let k = (cloth.size[1] / 0.09).clamp(0.25, 1.0);
-    let deep = l.depth;
+    let mut room =
+        Room { aim, cloth: &cloth, c, edge: Vec::new(), lip: LIP * k, middle, deep: l.depth, tubs: Vec::new(), tinted: clear && l.cover != Mat::Lens };
+    for s in (0..4).filter(|s| middle != Some(*s)) {
+        let p: Vec<P2> = (0..=40).map(|i| room.flat(room.cover(border(s, i as f64 / 40.0)).0)).collect();
+        room.edge.extend(p.windows(2).map(|w| [w[0], w[1]]));
+    }
+    let mut ways = Vec::new();
+    if clear {
+        plan(&mut room, l.items, &mut ways)?;
+    }
+    let room = room;
+    let deep = room.deep;
     let red = l.cover == Mat::LensRed;
-    let (wall, line) = if clear {
-        (if red { Mat::Ruby } else { l.house }, if red { Mat::Ruby } else { Mat::Satin })
-    } else {
-        (l.house, l.house)
-    };
+    let facet = if red || matches!(l.house, Mat::Chrome | Mat::Reflector) { Mat::Crystal } else { Mat::Smoke };
+    let (wall, line) = if clear { (Mat::Gloss, Mat::Satin) } else { (l.house, l.house) };
     let steps = [
-        (0.0, 0.004, Mat::Gloss),
-        (0.006 * k, 0.006, Mat::Gloss),
-        (0.0075 * k, 0.010, l.house),
-        (0.0085 * k, mix(0.010, deep, 0.34), line),
-        (0.0125 * k, mix(0.011, deep, 0.35), l.house),
-        (0.0135 * k, mix(0.011, deep, 0.70), wall),
-        (0.0180 * k, mix(0.012, deep, 0.72), wall),
-        (0.0190 * k, deep, wall),
+        (0.0, 0.004, wall),
+        (0.0036 * k, 0.006, wall),
+        (0.0043 * k, 0.010, wall),
+        (0.0048 * k, mix(0.010, deep, 0.40), line),
+        (0.0063 * k, mix(0.011, deep, 0.41), wall),
+        (0.0069 * k, mix(0.011, deep, 0.74), wall),
+        (0.0086 * k, mix(0.012, deep, 0.76), wall),
+        (LIP * k, deep, wall),
     ];
-    for s in 0..4 {
-        if middle == Some(s) {
-            continue;
-        }
-        let n = if s % 2 == 0 { 26 } else { 10 };
+    let mut made = Made::default();
+    let mut house = Geo::default();
+    for s in (0..4).filter(|s| middle != Some(*s)) {
+        let n = if s % 2 == 0 { 44 } else { 14 };
         let mut side = grid(n, steps.len() - 1, l.house, |i, j| {
-            let a = border(s, i as f64 / n as f64);
             let (far, d, _) = steps[j];
-            let (p, m) = cloth.at(inner(a, far)[0], inner(a, far)[1]);
-            back(p - m * 0.004, d.min(deep))
+            let a = room.inner(border(s, i as f64 / n as f64), far);
+            let d = d.min(deep);
+            let m = room.cover(a).1;
+            room.back(a, d + room.sink(a) * (d / deep.max(1e-6)).powi(2)) - m * 0.002
         });
         for (q, m) in side.m.iter_mut().enumerate() {
             *m = steps[q / n].2;
         }
         house.add(side);
     }
-    // The rear wall is fluted: it glitters as a real one does.
-    let flutes = ((cloth.size[0] / 0.0065).round() as usize).clamp(8, 90) * 2;
-    house.add(grid(flutes, 6, wall, |i, j| {
-        let a = inner([i as f64 / flutes as f64, j as f64 / 6.0], 0.0190 * k);
-        let rib = if clear && i % 2 == 1 { 0.0022 } else { 0.0 };
-        back(cloth.at(a[0], a[1]).0, deep - rib)
-    }));
-    // Seen from the front, all of it faces the cover.
-    let eye = c + aim.dir * (l.depth * 4.0);
-    let mut turned = Geo::default();
-    let mut one = Geo::default();
-    let last = house.islands();
-    for k in 0..last {
-        one.clone_from(&Geo::default());
-        let mut names = std::collections::HashMap::new();
-        for (q, m) in house.q.iter().zip(&house.m) {
-            if house.isl[q[0] as usize] != k {
-                continue;
+    // From the front, all of it faces the cover.
+    let eye = c + room.aim.dir * (deep * 4.0).max(0.2);
+    let towards = |g: Geo| -> Geo {
+        let mut g = g;
+        for k in 0..g.q.len() {
+            let q = g.q[k];
+            if g.face_normal(q).dot(eye - g.p[q[0] as usize]) < 0.0 {
+                g.q[k] = [q[3], q[2], q[1], q[0]];
             }
-            let ids = q.map(|i| {
-                *names
-                    .entry(i)
-                    .or_insert_with(|| one.vert(house.p[i as usize], house.uv[i as usize], 0))
-            });
-            one.quad(ids, *m);
         }
-        let looks: f64 =
-            one.q.iter().map(|q| one.face_normal(*q).dot(eye - one.p[q[0] as usize])).sum();
-        turned.add(if looks < 0.0 { one.clone().flipped() } else { one.clone() });
-    }
-    g.add(turned.shaded(40.0));
+        g
+    };
+    made.soft.add(towards(house));
+    // The rear wall is cut like a jewel: rows of small pyramids of mirror.
+    let half = |s: f64, top: usize| ((s / 0.0098).round() as usize).clamp(3, top) * 2;
+    let (nu, nv) = if clear { (half(cloth.size[0], 60), half(cloth.size[1], 16)) } else { (12, 6) };
+    let rear = grid(nu, nv, if clear { facet } else { l.house }, |i, j| {
+        let a = room.inner([i as f64 / nu as f64, j as f64 / nv as f64], LIP * k);
+        let up = if clear && i % 2 == 1 && j % 2 == 1 { 0.0027 } else { 0.0 };
+        room.back(a, deep + room.sink(a) - up)
+    });
+    if clear { made.cut.add(towards(rear)) } else { made.soft.add(towards(rear)) }
     if l.shell {
         for s in (0..4).filter(|s| middle != Some(*s)) {
             let n = if s % 2 == 0 { 22 } else { 10 };
+            let full = l.depth.max(deep);
             let wall = grid(n, 2, l.house, |i, j| {
-                let a = border(s, i as f64 / n as f64);
-                let d = l.depth * [0.02, 0.45, 1.0][j];
-                let p = back(cloth.at(a[0], a[1]).0, d);
-                p + (p - (c - aim.dir * d)).unit() * 0.003
+                let d = full * [0.02, 0.45, 1.0][j];
+                let p = room.back(border(s, i as f64 / n as f64), d);
+                let o = c - room.aim.dir * d;
+                o + (p - o) * (1.0 - 0.12 * d / full) + (p - o).unit() * 0.003
             });
             let out: f64 = (wall.q.iter())
                 .map(|q| {
                     let p = wall.p[q[0] as usize] - c;
-                    wall.face_normal(*q).dot(p - aim.dir * p.dot(aim.dir))
+                    wall.face_normal(*q).dot(p - room.aim.dir * p.dot(room.aim.dir))
                 })
                 .sum();
-            g.add(if out < 0.0 { wall.flipped() } else { wall }.shaded(40.0));
+            made.soft.add(if out < 0.0 { wall.flipped() } else { wall });
         }
     }
-    let place = |a: [f64; 2], d: f64| back(cloth.at(a[0], a[1]).0, d);
+    let mut lights = Vec::new();
+    let mut tub = room.tubs.iter();
+    let mut way = ways.iter();
     for it in l.items {
-        g.add(item(it, &aim, &place)?);
+        item(it, &room, &mut tub, &mut way, &ways, &mut made, &mut lights)?;
     }
+    let mut g = made.soft.shaded(42.0);
+    g.add(made.cut.shaded(2.0));
     if middle.is_some() {
         g = g.both();
+        let other: Vec<Light> = lights.iter().map(Light::mirrored).collect();
+        lights.extend(other);
+    } else {
+        let other: Vec<Light> = lights.iter().map(Light::mirrored).collect();
+        lights.extend(other);
     }
+    shop.lights.borrow_mut().extend(lights);
     g.add(whole);
     Ok(g)
 }
 
-fn item(it: &Item, aim: &Aim, place: &dyn Fn([f64; 2], f64) -> V) -> Result<Geo, String> {
+/// A light guide's way through the lamp: places on the cover, how far under
+/// it the guide's foot lies, how high it stands.
+struct Way {
+    a: Vec<P2>,
+    q: Vec<P2>,
+    w: f64,
+    foot: f64,
+    high: f64,
+}
+
+fn round(it: &Item) -> bool {
+    matches!(it.i.as_str(), "projector" | "bulb" | "ring")
+}
+
+/// Finds a place for everything: no part may cross another.
+fn plan(room: &mut Room<'_>, items: &[Item], ways: &mut Vec<Way>) -> Result<(), String> {
+    let guide = |it: &Item| matches!(it.i.as_str(), "led" | "bar");
+    // Guides first, clear of the walls only.
+    let mut laid = Vec::new();
+    for it in items.iter().filter(|i| guide(i)) {
+        if it.p.len() < 2 {
+            return Err("a light strip needs two points or more in `p`".into());
+        }
+        laid.push(lay(room, it)?);
+    }
+    for it in items.iter().filter(|i| round(i)) {
+        let (p, _) = room.cover(it.at);
+        let q = room.flat(p);
+        // A ring round a lens, and one that stands alone.
+        let (grow, extra) = match it.i.as_str() {
+            "projector" => (BRIM, 0.0),
+            "bulb" => (1.05, 0.0),
+            _ => (1.0, it.w / 2.0),
+        };
+        let mut free = room.inward(q).0 - room.lip - 0.0005;
+        for w in &laid {
+            let near = w.q.iter().map(|o| far(*o, q)).fold(f64::MAX, f64::min);
+            free = free.min(near - w.w / 2.0 - SIDE - 0.0012);
+        }
+        let r = it.r.min(((free - extra) / grow).max(it.r * 0.60));
+        let out = r * grow + extra;
+        // Behind the cover everywhere, however much that leans.
+        let mut d = it.d;
+        for j in 0..=16 {
+            for i in 0..=32 {
+                let s = room.cover([i as f64 / 32.0, j as f64 / 16.0]).0;
+                let t = far(room.flat(s), q);
+                if t < out + 0.004 {
+                    let front = if it.i == "projector" && t < r {
+                        0.43 * r * (1.0 - (t / r).powi(2)).max(0.3)
+                    } else if it.i == "projector" {
+                        0.13 * r
+                    } else {
+                        0.012
+                    };
+                    d = d.max((p - s).dot(room.aim.dir) + front + 0.005);
+                }
+            }
+        }
+        room.tubs.push(Tub { q, at: p - room.aim.dir * d, r, out, solid: it.i != "ring" });
+    }
+    // Then once more, round the projectors.
+    for it in items.iter().filter(|i| guide(i)) {
+        ways.push(lay(room, it)?);
+    }
+    let mut deep: f64 = 0.020;
+    for w in ways.iter() {
+        deep = deep.max(w.foot + 0.013);
+    }
+    for it in items {
+        deep = deep.max(match it.i.as_str() {
+            "cells" => it.d + 0.013,
+            "block" => it.d + 0.006,
+            _ => 0.0,
+        });
+    }
+    for t in &room.tubs {
+        let d = (room.c - t.at).dot(room.aim.dir);
+        let own = (room.cover(room.find(t.q, [0.5, 0.5])).0 - t.at).dot(room.aim.dir);
+        deep = deep.max(own.min(d.max(own)) + 0.004);
+    }
+    room.deep = deep;
+    Ok(())
+}
+
+/// Lays a guide: evenly spaced places that keep clear of walls and tubs.
+fn lay(room: &Room<'_>, it: &Item) -> Result<Way, String> {
+    let p: Vec<V> = it.p.iter().map(|a| v(a[0], a[1], 0.0)).collect();
+    let uv: Vec<P2> = spline(&p, &[], false, 12)
+        .iter()
+        .map(|a| [a.x.clamp(0.0, 1.0), a.y.clamp(0.0, 1.0)])
+        .collect();
+    let seen: Vec<P2> = uv.iter().map(|a| room.flat(room.cover(*a).0)).collect();
+    let line = Line::new(seen.iter().map(|q| v(q[0], q[1], 0.0)).collect());
+    let n = ((line.length() / 0.0054).round() as usize).clamp(8, 180);
+    let mut q: Vec<P2> = line.even(n).iter().map(|p| [p.x, p.y]).collect();
+    let mut a: Vec<P2> = (q.iter())
+        .map(|q| {
+            let k = (0..seen.len()).min_by(|i, j| far(seen[*i], *q).total_cmp(&far(seen[*j], *q)));
+            uv[k.unwrap_or(0)]
+        })
+        .collect();
+    let still: Vec<bool> = (0..=n)
+        .map(|k| (k == 0 || k == n) && room.on_middle(room.cover(a[k]).0))
+        .collect();
+    let need = it.w / 2.0 + if it.w > 0.0055 { SIDE + 0.0004 } else { 0.0024 };
+    // What is in the way pushes it aside; the push spreads along the guide,
+    // so that it keeps its own shape and runs round things in one sweep.
+    let first = q.clone();
+    let mut push = vec![[0.0f64; 2]; n + 1];
+    for pass in 0..90 {
+        for k in 0..=n {
+            q[k] = [first[k][0] + push[k][0], first[k][1] + push[k][1]];
+            if still[k] {
+                continue;
+            }
+            let (e, way) = room.inward(q[k]);
+            let gap = room.lip + need - e;
+            if gap > 0.0 {
+                push[k] = [push[k][0] + way[0] * gap * 0.7, push[k][1] + way[1] * gap * 0.7];
+            }
+            for t in &room.tubs {
+                let d = far(q[k], t.q).max(1e-6);
+                let gap = t.out + need + 0.0008 - d;
+                if gap > 0.0 {
+                    for i in 0..2 {
+                        push[k][i] += (q[k][i] - t.q[i]) / d * gap * 0.8;
+                    }
+                }
+            }
+        }
+        if pass < 84 {
+            for _ in 0..4 {
+                let old = push.clone();
+                for k in 0..=n {
+                    if still[k] {
+                        continue;
+                    }
+                    let (a, b) = (old[k.saturating_sub(1)], old[(k + 1).min(n)]);
+                    for i in 0..2 {
+                        push[k][i] = mix(old[k][i], (a[i] + b[i]) / 2.0, 0.5);
+                    }
+                }
+            }
+        }
+    }
+    // Where the lamp gets too narrow for it, the guide ends.
+    let fits: Vec<bool> = (0..=n)
+        .map(|k| still[k] || room.inward(q[k]).0 > room.lip * 0.55 + it.w / 2.0 + 0.0015)
+        .collect();
+    let (mut best, mut from) = ((0, 0), 0);
+    for k in 0..=n + 1 {
+        if k > n || !fits[k] {
+            if k - from > best.1 - best.0 {
+                best = (from, k);
+            }
+            from = k + 1;
+        }
+    }
+    let (lo, hi) = if best.1 - best.0 >= 6 { best } else { (0, n + 1) };
+    for k in lo..hi {
+        a[k] = room.find(q[k], a[k]);
+    }
+    let foot = it.d.max(0.012) + 0.003;
+    let high = it.size[1].min(foot - 0.0065).min(it.w * 1.3).max(0.003);
+    Ok(Way { a: a[lo..hi].to_vec(), q: q[lo..hi].to_vec(), w: it.w, foot, high })
+}
+
+/// A strip of rings along a guide; `odd` moves every other ring's points.
+fn along(at: &[(V, V)], dir: V, section: &[[f64; 3]], m: &[Mat]) -> Geo {
+    let n = at.len() - 1;
+    let mut g = grid(section.len() - 1, n, m[0], |i, j| {
+        let (p, up) = at[j];
+        let t = (at[(j + 1).min(n)].0 - at[j.saturating_sub(1)].0).unit();
+        let side = up.cross(t).unit();
+        let side = if side.len() < 0.5 { dir.cross(t).unit() } else { side };
+        let up = t.cross(side).unit();
+        let [x, y, z] = section[i];
+        p + side * (x + if j % 2 == 1 { z } else { 0.0 }) + up * y
+    });
+    let k = section.len() - 1;
+    for (q, x) in g.m.iter_mut().enumerate() {
+        *x = m[(q % k).min(m.len() - 1)];
+    }
+    g
+}
+
+fn group(m: Mat) -> &'static str {
+    match m {
+        Mat::LedRed => "tail",
+        Mat::LedAmber => "turn",
+        _ => "front",
+    }
+}
+
+fn item(
+    it: &Item,
+    room: &Room<'_>,
+    tubs: &mut std::slice::Iter<'_, Tub>,
+    way: &mut std::slice::Iter<'_, Way>,
+    ways: &[Way],
+    made: &mut Made,
+    lights: &mut Vec<Light>,
+) -> Result<(), String> {
     let m = mat(&it.m)?;
-    let mut g = Geo::default();
+    let aim = &room.aim;
     match it.i.as_str() {
         "projector" => {
-            let at = place(it.at, it.d);
-            let r = it.r;
+            let t = tubs.next().ok_or("a projector has no place")?;
+            let (at, r) = (t.at, t.r);
             let put = |g: Geo| g.moved(|p| aim.lathe(at, p));
-            // A black bucket that steps down to the lens.
-            let mut bucket = vec![
-                (-it.d.max(r * 0.8), r * 1.34),
-                (r * 0.10, r * 1.36),
-                (r * 0.15, r * 1.33),
-                (r * 0.14, r * 1.285),
+            // A black tub with a flat brim, sunk into the wall behind it.
+            let foot = (r * 0.4).max(0.014);
+            let tub = [
+                (-foot, r * (BRIM - 0.005)),
+                (r * 0.095, r * BRIM),
+                (r * 0.13, r * (BRIM - 0.014)),
+                (r * 0.13, r * (BRIM - 0.045)),
+                (r * 0.105, r * (BRIM - 0.060)),
             ];
-            for k in 0..3 {
-                let (x, q) = (r * (0.10 - 0.07 * k as f64), r * (1.275 - 0.052 * k as f64));
-                bucket.push((x, q));
-                bucket.push((x - r * 0.055, q - r * 0.010));
-            }
-            bucket.push((-r * 0.12, r * 1.10));
-            g.add(put(lathe(&bucket, 40, Mat::Gloss)));
-            // Its bright ring.
+            made.soft.add(put(lathe(&tub, 40, Mat::Gloss)));
+            // Round the lens, two rows of cut mirror facets.
+            let n = 32;
+            let cone = grid(n, 2, Mat::Crystal, |i, j| {
+                let odd = (i % n) % 2 == 1;
+                let (x, q) = match j {
+                    0 => (0.105, BRIM - 0.060),
+                    1 => (if odd { 0.040 } else { -0.005 }, if odd { 1.150 } else { 1.122 }),
+                    _ => (-0.055, 1.066),
+                };
+                let a = (i % n) as f64 / n as f64 * TAU;
+                v(x * r, q * r * a.cos(), q * r * a.sin())
+            });
+            made.cut.add(put(cone.facing(X)));
+            // The lens' own ring.
             let ring = [
-                (-r * 0.14, r * 1.125),
-                (r * 0.00, r * 1.12),
-                (r * 0.05, r * 1.085),
-                (r * 0.055, r * 1.035),
-                (r * 0.02, r * 0.995),
+                (-r * 0.07, r * 1.075),
+                (r * 0.015, r * 1.070),
+                (r * 0.040, r * 1.050),
+                (r * 0.040, r * 1.015),
+                (r * 0.010, r * 0.992),
                 (-r * 0.06, r * 0.985),
             ];
-            g.add(put(lathe(&ring, 40, m)));
+            made.soft.add(put(lathe(&ring, 40, m)));
             // The lens: a thick glass dome, a silver bowl behind it.
             let dome: Vec<(f64, f64)> = (0..=7)
                 .map(|i| {
@@ -248,91 +591,170 @@ fn item(it: &Item, aim: &Aim, place: &dyn Fn([f64; 2], f64) -> V) -> Result<Geo,
                     )
                 })
                 .collect();
-            g.add(put(lathe(&dome, 40, Mat::Lens).flipped()));
-            let bowl: Vec<(f64, f64)> = (0..=7)
+            made.soft.add(put(lathe(&dome, 40, Mat::Lens).flipped()));
+            let bowl: Vec<(f64, f64)> = (0..=6)
                 .map(|i| {
-                    let t = 1.0 - i as f64 / 7.0;
+                    let t = 1.0 - i as f64 / 6.0;
                     (-r * (0.06 + 0.66 * (1.0 - t * t)), (r * 0.975 * t).max(0.0005))
                 })
                 .collect();
-            g.add(put(lathe(&bowl, 32, Mat::Beam)));
+            made.soft.add(put(lathe(&bowl, 36, Mat::Beam)));
             // The shutter that cuts the beam off, and the light itself.
             let shutter = grid(12, 2, Mat::Dark, |i, j| {
-                let a = -std::f64::consts::PI * i as f64 / 12.0;
-                let q = r * mix(0.62, 0.90, j as f64 / 2.0);
+                let a = -PI * i as f64 / 12.0;
+                let q = r * mix(0.66, 0.90, j as f64 / 2.0);
                 v(-r * 0.20, q * a.cos(), q * a.sin())
             });
-            g.add(put(shutter.facing(X)));
+            made.soft.add(put(shutter.facing(X)));
             let bulb = [(-r * 0.46, 0.0005), (-r * 0.47, r * 0.15), (-r * 0.66, r * 0.19)];
-            g.add(put(lathe(&bulb, 16, Mat::LedWhite).flipped()));
+            made.soft.add(put(lathe(&bulb, 16, Mat::LedWhite).flipped()));
+            lights.push(Light::new("beam", "front", &[at + aim.dir * (r * 0.2)], r * 0.9, aim.dir));
         }
         "bulb" => {
-            let at = place(it.at, it.d);
-            let r = it.r;
+            let t = tubs.next().ok_or("a bulb has no place")?;
+            let (at, r) = (t.at, t.r);
             let put = |g: Geo| g.moved(|p| aim.lathe(at, p));
             let rim = [(-0.01, r * 1.04), (0.008, r * 1.04), (0.012, r * 1.0), (0.004, r * 0.955)];
-            g.add(put(lathe(&rim, 40, Mat::Chrome)));
-            let bowl: Vec<(f64, f64)> = (0..=8)
-                .map(|i| {
-                    let t = 1.0 - i as f64 / 8.0;
-                    (0.004 - r * 0.62 * (1.0 - t * t), (r * 0.955 * t).max(0.0006))
-                })
-                .collect();
-            g.add(put(lathe(&bowl, 40, Mat::Reflector)));
-            g.add(put(blob([r * 0.46, r * 0.50, r * 0.50], 2.0, 4, m).at(v(-r * 0.36, 0.0, 0.0))));
+            made.soft.add(put(lathe(&rim, 40, Mat::Chrome)));
+            // A bowl of mirror cut into facets, as reflectors are.
+            let n = 28;
+            let bowl = grid(n, 6, Mat::Crystal, |i, j| {
+                let t = 1.0 - j as f64 / 6.0;
+                let odd = (i % n) % 2 == j % 2;
+                let lift = if j > 0 && j < 6 && odd { r * 0.022 } else { 0.0 };
+                let a = (i % n) as f64 / n as f64 * TAU;
+                let q = (r * 0.955 * t).max(r * 0.10);
+                v(0.004 - r * 0.62 * (1.0 - t * t) + lift, q * a.cos(), q * a.sin())
+            });
+            made.cut.add(put(bowl.facing(X)));
+            made.soft.add(put(blob([r * 0.42, r * 0.34, r * 0.34], 2.0, 4, m).at(v(-r * 0.40, 0.0, 0.0))));
             // A cap in front of the bulb.
             let cap = [(-r * 0.06, 0.0005), (-r * 0.07, r * 0.13), (-r * 0.14, r * 0.16)];
-            g.add(put(lathe(&cap, 20, Mat::Chrome).flipped()));
+            made.soft.add(put(lathe(&cap, 20, Mat::Chrome).flipped()));
+            lights.push(Light::new("spot", group(m), &[at - aim.dir * (r * 0.3)], r * 0.3, aim.dir));
         }
         "ring" => {
-            let at = place(it.at, it.d);
-            let n = 40;
-            g.add(outward(grid(n, 8, m, |i, j| {
-                let (a, b) = (
-                    (i % n) as f64 / n as f64 * std::f64::consts::TAU,
-                    (j % 8) as f64 / 8.0 * std::f64::consts::TAU,
-                );
-                let rr = it.r + it.w / 2.0 * b.cos();
-                aim.face(at, v(rr * a.cos(), rr * a.sin(), it.w * 0.4 * b.sin()))
-            })));
-        }
-        "led" | "bar" => {
-            let p: Vec<V> = it.p.iter().map(|a| place(*a, it.d)).collect();
-            if p.len() < 2 {
-                return Err("a light strip needs two points or more in `p`".into());
-            }
-            let line = Line::new(spline(&p, &[], false, 10));
-            let high = it.size[1].min(0.012);
-            // A guide of clear plastic, ribbed so that it lets its light out.
-            let n = ((line.length() / 0.0052).round() as usize).clamp(8, 160);
-            let pts = line.even(n);
-            let half = it.w / 2.0;
-            let rings: Vec<Vec<V>> = pts
-                .iter()
-                .enumerate()
-                .map(|(i, q)| {
-                    let t = (pts[(i + 1).min(n)] - pts[i.saturating_sub(1)]).unit();
-                    let side = aim.dir.cross(t).unit();
-                    let up = t.cross(side).unit();
-                    let k = if i % 2 == 0 || it.i == "bar" { 1.0 } else { 0.90 };
-                    let k = if i == 0 || i == n { 0.75 } else { k };
-                    [(1.0, 0.0), (1.0, 0.45), (0.72, 0.86), (0.28, 1.0)]
-                        .iter()
-                        .map(|(x, y)| (*x, *y))
-                        .chain([(-0.28, 1.0), (-0.72, 0.86), (-1.0, 0.45), (-1.0, 0.0)])
-                        .map(|(x, y)| *q + side * (x * half * k) + up * (y * high * k))
-                        .collect()
+            let t = tubs.next().ok_or("a ring has no place")?;
+            let (at, r) = (t.at, t.r);
+            let n = 48;
+            let turn = |i: usize| (i % n) as f64 / n as f64 * TAU;
+            // A glowing core under clear plastic, in a trough of facets.
+            let hoop = |w: f64, h: f64, up: f64, m: Mat, teeth: f64| {
+                outward(grid(n, 8, m, |i, j| {
+                    let (a, b) = (turn(i), (j % 8) as f64 / 8.0 * TAU);
+                    let k = if i % 2 == 1 { 1.0 - teeth } else { 1.0 };
+                    let rr = r + w / 2.0 * k * b.cos();
+                    aim.face(at, v(rr * a.cos(), rr * a.sin(), up + h * k * b.sin()))
+                }))
+            };
+            made.soft.add(hoop(it.w * 0.62, it.w * 0.24, 0.0, m, 0.0));
+            made.soft.add(hoop(it.w, it.w * 0.44, 0.0006, clear_of(m, room), 0.09));
+            let trough = grid(n, 3, Mat::Crystal, |i, j| {
+                let odd = (i % n) % 2 == 1;
+                let (q, z) = match j {
+                    0 => (it.w * 0.5 + 0.0042, 0.0035),
+                    1 => (it.w * 0.32 + if odd { 0.0012 } else { 0.0 }, -it.w * 0.42),
+                    2 => (-it.w * 0.32 - if odd { 0.0012 } else { 0.0 }, -it.w * 0.42),
+                    _ => (-it.w * 0.5 - 0.0042, 0.0035),
+                };
+                let a = turn(i);
+                aim.face(at, v((r + q) * a.cos(), (r + q) * a.sin(), z))
+            });
+            made.cut.add(trough.facing(aim.dir));
+            let hem = [
+                (-0.012, r + it.w * 0.5 + 0.0050),
+                (0.0032, r + it.w * 0.5 + 0.0050),
+                (0.0035, r + it.w * 0.5 + 0.0042),
+            ];
+            made.soft.add(lathe(&hem, n, Mat::Gloss).moved(|p| aim.lathe(at, p)));
+            let hem = [
+                (0.0035, r - it.w * 0.5 - 0.0042),
+                (0.0032, r - it.w * 0.5 - 0.0050),
+                (-0.012, r - it.w * 0.5 - 0.0050),
+            ];
+            made.soft.add(lathe(&hem, n, Mat::Gloss).flipped().flipped().moved(|p| aim.lathe(at, p)));
+            let p: Vec<V> = (0..=12)
+                .map(|i| {
+                    let a = f64::from(i) / 12.0 * TAU;
+                    aim.face(at, v(r * a.cos(), r * a.sin(), 0.001))
                 })
                 .collect();
-            g.add(outward(loft(&rings, [true, true], m)));
-            // The bright tray it lies in.
-            if it.w > 0.0045 {
-                let tray = if matches!(m, Mat::LedRed) { Mat::Ruby } else { Mat::Satin };
-                let path = line.even((n / 4).max(4));
-                let ups = vec![aim.dir; path.len()];
-                let path: Vec<V> = path.iter().map(|q| *q - aim.dir * 0.0065).collect();
-                g.add(sweep(&path, Some(&ups), &bar_section(it.w + 0.006, 0.006, 0.0015), tray));
+            lights.push(Light::new("strip", group(m), &p, it.w / 2.0, aim.dir));
+        }
+        "led" | "bar" => {
+            let w = way.next().ok_or("a light strip has no way")?;
+            let at: Vec<(V, V)> = w.a.iter().map(|a| room.under(*a, w.foot)).collect();
+            let (h, high) = (w.w / 2.0, w.high);
+            if w.w > 0.0055 {
+                // The core that glows, the clear guide over it with fine teeth.
+                let c = h * 0.52;
+                let core = [
+                    [c, -0.0004, 0.0],
+                    [c * 0.96, high * 0.30, 0.0],
+                    [c * 0.55, high * 0.42, 0.0],
+                    [-c * 0.55, high * 0.42, 0.0],
+                    [-c * 0.96, high * 0.30, 0.0],
+                    [-c, -0.0004, 0.0],
+                ];
+                made.soft.add(along(&at, aim.dir, &core, &[m]).toward(&at));
+                let t = if it.i == "bar" { 0.0 } else { h * 0.10 };
+                let clear = [
+                    [h, 0.0002, 0.0],
+                    [h, high * 0.50, -t],
+                    [h * 0.70, high * 0.90, -t],
+                    [h * 0.26, high, 0.0],
+                    [-h * 0.26, high, 0.0],
+                    [-h * 0.70, high * 0.90, t],
+                    [-h, high * 0.50, t],
+                    [-h, 0.0002, 0.0],
+                ];
+                made.soft.add(along(&at, aim.dir, &clear, &[clear_of(m, room)]).toward(&at));
+                // The trough of mirror facets it lies in, on a black foot.
+                let trough = [
+                    [h + SIDE - 0.0009, 0.0046, 0.0],
+                    [h + 0.0003, 0.0002, 0.0013],
+                    [h * 0.5, -0.0008, 0.0],
+                    [-h * 0.5, -0.0008, 0.0],
+                    [-h - 0.0003, 0.0002, -0.0013],
+                    [-h - SIDE + 0.0009, 0.0046, 0.0],
+                ];
+                made.cut.add(along(&at, aim.dir, &trough, &[Mat::Crystal]).toward(&at));
+                let foot = [
+                    [h + SIDE, -room.deep, 0.0],
+                    [h + SIDE - 0.0002, 0.0042, 0.0],
+                    [h + SIDE - 0.0009, 0.0046, 0.0],
+                ];
+                for s in [1.0, -1.0] {
+                    let p = foot.map(|q| [q[0] * s, q[1], 0.0]);
+                    let g = along(&at, aim.dir, &p, &[Mat::Gloss, Mat::Satin]);
+                    made.soft.add(outward_of(g, &at));
+                }
+                for (k, o) in [(0, 1), (at.len() - 1, at.len() - 2)] {
+                    let (p, up) = at[k];
+                    let t = (p - at[o].0).unit();
+                    let side = up.cross(t).unit();
+                    let end = grid(4, 1, Mat::Gloss, |i, j| {
+                        let x = mix(-h - SIDE, h + SIDE, i as f64 / 4.0);
+                        p + side * x + up * if j == 0 { -room.deep } else { 0.0044 } + t * 0.0003
+                    });
+                    if !(room.on_middle(room.cover(w.a[k]).0)) {
+                        made.soft.add(end.facing(t));
+                    }
+                }
+            } else {
+                let bar = [
+                    [h, -0.0040, 0.0],
+                    [h, high * 0.6, 0.0],
+                    [h * 0.5, high, 0.0],
+                    [-h * 0.5, high, 0.0],
+                    [-h, high * 0.6, 0.0],
+                    [-h, -0.0040, 0.0],
+                ];
+                made.soft.add(along(&at, aim.dir, &bar, &[m]).toward(&at));
             }
+            let far = Line::new(at.iter().map(|a| a.0 + a.1 * (high * 0.3)).collect());
+            let n = ((far.length() / 0.045).ceil() as usize).clamp(2, 14);
+            lights.push(Light::new("strip", group(m), &far.even(n), h * 0.6, aim.dir));
         }
         "cells" => {
             let (a, b) = match it.p.as_slice() {
@@ -341,53 +763,102 @@ fn item(it: &Item, aim: &Aim, place: &dyn Fn([f64; 2], f64) -> V) -> Result<Geo,
             };
             for k in 0..it.n {
                 let t = if it.n > 1 { k as f64 / (it.n - 1) as f64 } else { 0.5 };
-                let at = place([mix(a[0], b[0], t), mix(a[1], b[1], t)], it.d);
+                let a = [mix(a[0], b[0], t), mix(a[1], b[1], t)];
                 let [w, h] = it.size;
-                // A small silver cup with straight sides, the light at its
-                // foot, a clear lid over it.
-                let shell = rbox([w, h, 0.016], 0.002, Mat::Gloss);
-                g.add(shell.moved(|p| aim.face(at, p - Z * 0.0085)));
-                let deep = (w.min(h) * 0.45).min(0.012);
-                let cup = [
-                    (0.98, 0.0),
-                    (0.99, 0.0024),
-                    (0.90, 0.0026),
-                    (0.86, 0.0010),
-                    (0.60, 0.0012 - deep * 0.4),
-                    (0.58, -deep * 0.55),
-                ];
-                let rings: Vec<Vec<V>> = cup
-                    .iter()
-                    .map(|(s, z)| {
-                        let ring = bar_section(w * s, h * s, w.min(h) * 0.16 * s);
-                        ring.iter()
-                            .map(|q| aim.face(at, v(q[0], q[1] - h * s / 2.0, z + 0.0005)))
-                            .collect()
-                    })
-                    .collect();
-                let mut walls = loft(&rings, [false, false], Mat::Reflector);
-                for m in walls.m.iter_mut().take(24) {
-                    *m = Mat::Satin;
+                // Clear of the walls, of guides and of what is round.
+                let mut q = room.flat(room.cover(a).0);
+                let half = w.max(h) / 2.0 + 0.001;
+                for _ in 0..8 {
+                    let (e, way) = room.inward(q);
+                    let gap = room.lip + h / 2.0 + 0.001 - e;
+                    if gap > 0.0 {
+                        q = [q[0] + way[0] * gap, q[1] + way[1] * gap];
+                    }
+                    for w in ways {
+                        let near = w.q.iter().min_by(|a, b| far(**a, q).total_cmp(&far(**b, q)));
+                        if let Some(n) = near {
+                            let d = far(*n, q).max(1e-6);
+                            let gap = w.w / 2.0 + SIDE + 0.0006 + h / 2.0 - d;
+                            if gap > 0.0 {
+                                q = [q[0] + (q[0] - n[0]) / d * gap, q[1] + (q[1] - n[1]) / d * gap];
+                            }
+                        }
+                    }
+                    for t in &room.tubs {
+                        let d = far(t.q, q).max(1e-6);
+                        let gap = t.out + half - d;
+                        if gap > 0.0 {
+                            q = [q[0] + (q[0] - t.q[0]) / d * gap, q[1] + (q[1] - t.q[1]) / d * gap];
+                        }
+                    }
                 }
-                g.add(walls.facing(aim.dir));
-                let light = rbox([w * 0.60, h * 0.60, 0.002], 0.0008, m);
-                let foot = deep * 0.55 - 0.0012;
-                g.add(light.moved(|p| aim.face(at, p - Z * foot)));
-                let lid = rbox([w * 0.88, h * 0.88, 0.0024], 0.0010, Mat::Lens);
-                g.add(lid.moved(|p| aim.face(at, p + Z * 0.0022)));
+                let a = room.find(q, a);
+                // As deep as it must be for the cover to pass over it.
+                let mut d = it.d;
+                let p = room.cover(a).0;
+                for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    let o = room.find([q[0] + x * w / 2.0, q[1] + y * h / 2.0], a);
+                    d = d.max((p - room.cover(o).0).dot(aim.dir) + 0.009);
+                }
+                let at = p - aim.dir * d;
+                let foot = (room.deep + room.sink(a) - d).max(0.0) + 0.010;
+                let shell = rbox([w, h, foot], 0.0018, Mat::Gloss);
+                made.soft.add(shell.moved(|p| aim.face(at, p - Z * (foot / 2.0 + 0.0006))));
+                // A cup of four mirror walls cut into facets, the light at
+                // its foot, a clear lens over it.
+                let deep = (w.min(h) * 0.5).min(0.013);
+                let hem = grid(4, 1, Mat::Satin, |i, j| {
+                    let s = [0.5, 0.445][j];
+                    let c = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]][i % 4];
+                    aim.face(at, v(c[0] * w * s, c[1] * h * s, [0.0003, 0.0016][j]))
+                });
+                made.cut.add(hem.facing(aim.dir));
+                let cup = grid(16, 2, Mat::Crystal, |i, j| {
+                    let s = [0.445, 0.36, 0.25][j];
+                    let z = [0.0016, -deep * 0.42, -deep][j] - if j == 1 && i % 2 == 1 { deep * 0.16 } else { 0.0 };
+                    let i = i % 16;
+                    let (c, t) = (i / 4, (i % 4) as f64 / 4.0);
+                    let k = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
+                    let (a, b) = (k[c], k[(c + 1) % 4]);
+                    aim.face(at, v(mix(a[0], b[0], t) * w * s, mix(a[1], b[1], t) * h * s, z))
+                });
+                made.cut.add(cup.facing(aim.dir));
+                let light = rbox([w * 0.52, h * 0.52, 0.002], 0.0008, m);
+                made.soft.add(light.moved(|p| aim.face(at, p - Z * (deep - 0.0008))));
+                let high = w.min(h) * 0.16;
+                let lid = blob([w * 0.90, h * 0.90, high * 2.0], 3.2, 5, clear_of(m, room));
+                made.soft.add(lid.moved(|p| aim.face(at, v(p.x, p.y, p.z.max(0.0) + 0.0012))));
+                lights.push(Light::new("spot", group(m), &[at - aim.dir * (deep * 0.7)], w.min(h) * 0.27, aim.dir));
             }
         }
         "block" => {
-            let at = place(it.at, it.d);
-            g.add(rbox([it.size[0], it.size[1], it.w], 0.004, m).moved(|p| aim.face(at, p)));
+            let at = room.back(it.at, it.d);
+            made.soft.add(rbox([it.size[0], it.size[1], it.w], 0.004, m).moved(|p| aim.face(at, p)));
         }
         "fins" => {
-            for k in 0..it.n {
-                let t = (k as f64 + 0.5) / it.n as f64;
-                let line: Vec<V> =
-                    (0..=6).map(|i| place([t, 0.04 + 0.92 * i as f64 / 6.0], it.d)).collect();
-                let ups = vec![aim.dir; line.len()];
-                g.add(sweep(&line, Some(&ups), &bar_section(it.w, 0.01, 0.002), m));
+            // Thin blades along the lamp, broken where something stands.
+            let n = (it.n / 3).clamp(2, 6);
+            let d = (room.deep - 0.0070).max(0.010);
+            for k in 0..n {
+                let t = mix(0.20, 0.82, (k as f64 + 0.5) / n as f64);
+                let mut run: Vec<V> = Vec::new();
+                for i in 0..=61 {
+                    let a = room.inner([mix(0.02, 0.98, i as f64 / 60.0), t], room.lip);
+                    let q = room.flat(room.cover(a).0);
+                    let free = i < 61
+                        && room.tubs.iter().all(|t| far(t.q, q) > t.out + 0.003)
+                        && (ways.iter()).all(|w| w.q.iter().all(|o| far(*o, q) > w.w / 2.0 + SIDE + 0.0020));
+                    if free {
+                        run.push(room.back(a, d));
+                    } else if run.len() > 3 {
+                        let ups = vec![aim.dir; run.len()];
+                        let s = bar_section(it.w.min(0.0016), 0.006, 0.0007);
+                        made.soft.add(sweep(&run, Some(&ups), &s, m));
+                        run.clear();
+                    } else {
+                        run.clear();
+                    }
+                }
             }
         }
         other => {
@@ -396,7 +867,46 @@ fn item(it: &Item, aim: &Aim, place: &dyn Fn([f64; 2], f64) -> V) -> Result<Geo,
             ));
         }
     }
-    Ok(g.shaded(42.0))
+    Ok(())
+}
+
+/// The clear plastic a light of this colour shines through.
+fn clear_of(m: Mat, room: &Room<'_>) -> Mat {
+    match m {
+        // The cover colours it already.
+        _ if room.tinted => Mat::Lens,
+        Mat::LedRed => Mat::LensRed,
+        Mat::LedAmber => Mat::LensAmber,
+        _ => Mat::Lens,
+    }
+}
+
+impl Geo {
+    /// Turned over quad by quad to look the way the guide's places face.
+    fn toward(self, at: &[(V, V)]) -> Geo {
+        let near = |p: V| {
+            at.iter().min_by(|a, b| (a.0 - p).len().total_cmp(&(b.0 - p).len())).copied()
+        };
+        let mut g = self;
+        for k in 0..g.q.len() {
+            let q = g.q[k];
+            let mid = q.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
+            let Some((p, up)) = near(mid) else { continue };
+            // Sides look away from the middle, tops look up.
+            let n = g.face_normal(q).unit();
+            let away = mid - (p + up * -0.004);
+            let flank = away - up * away.dot(up);
+            if n.dot(up) * 2.0 + n.dot(flank.unit()) * 0.6 < 0.0 {
+                g.q[k] = [q[3], q[2], q[1], q[0]];
+            }
+        }
+        g
+    }
+}
+
+/// The outer flanks of a guide's foot look away from it.
+fn outward_of(g: Geo, at: &[(V, V)]) -> Geo {
+    g.toward(at)
 }
 
 pub(crate) struct GrilleShape<'a> {

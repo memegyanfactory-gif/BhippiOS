@@ -41,6 +41,36 @@ use spec::{Panel, Part};
 pub const FILE: &str = ".vehicle.json";
 pub const LICENCE: &str = "CC0-1.0";
 
+/// Where a lamp gives its light, so that its own mirrors can show it.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct Light {
+    /// `strip`: a line of points; `spot`: one point; `beam`: one point that
+    /// throws its light along `dir`.
+    pub kind: &'static str,
+    /// `front`, `tail` or `turn`.
+    pub group: &'static str,
+    pub p: Vec<[f32; 3]>,
+    pub r: f32,
+    pub dir: [f32; 3],
+}
+
+impl Light {
+    fn new(kind: &'static str, group: &'static str, p: &[V], r: f64, dir: V) -> Light {
+        let round = |v: [f32; 3]| v.map(|c| (c * 1e4).round() / 1e4);
+        Light {
+            kind,
+            group,
+            p: p.iter().map(|p| round(p.f32())).collect(),
+            r: (r * 1e4).round() as f32 / 1e4,
+            dir: round(dir.f32()),
+        }
+    }
+    fn mirrored(&self) -> Light {
+        let turn = |p: &[f32; 3]| [-p[0], p[1], p[2]];
+        Light { p: self.p.iter().map(turn).collect(), dir: turn(&self.dir), ..self.clone() }
+    }
+}
+
 /// Numbers about a finished vehicle.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Facts {
@@ -56,6 +86,11 @@ pub struct Facts {
     pub textures: usize,
     /// Metres of surface on one side of the wear map.
     pub map_metres: f64,
+    /// Where its lamps give their light, both sides.
+    pub lights: Vec<Light>,
+    /// The driver's eye, and the hip point of every seat.
+    pub eye: Option<[f32; 3]>,
+    pub seats: Vec<[f32; 3]>,
 }
 
 pub struct Vehicle {
@@ -741,7 +776,14 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             as_piece: Some(first),
         });
     }
-    finish(spec, pieces)
+    let mut made = finish(spec, pieces)?;
+    made.facts.lights = shop.lights.take();
+    if let Some(c) = &spec.cabin {
+        let (eye, seats) = cabin::places(c);
+        made.facts.eye = Some(eye);
+        made.facts.seats = seats;
+    }
+    Ok(made)
 }
 
 /// Unwraps, bakes, and puts the file's lists together.

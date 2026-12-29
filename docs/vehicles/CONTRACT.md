@@ -21,7 +21,10 @@ them alike.
 
 - `body`: everything that does not turn.
 - `wheel_fl`, `wheel_fr`, `wheel_rl`, `wheel_rr` (more axles: `wheel_ml`, `wheel_mr`, `wheel_r2l`, …): rim, tyre and
-  disc, with the node's origin at the middle of the hub and the axle along X. The brake caliper belongs to `body`.
+  disc, with the node's origin at the middle of the hub and the axle along X.
+- `hub_fl`, `hub_fr`, `hub_rl`, … (same endings, same origins): what steers with the wheel and moves with its spring
+  but does not spin, which is the brake caliper and what is bolted to it. A game turns the wheel's node about Y for
+  steering and then about X for rolling; the hub's node only about Y.
 - Other moving parts may have their own node with the origin at the hinge.
 
 ## Materials

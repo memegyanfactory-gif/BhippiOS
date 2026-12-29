@@ -155,7 +155,7 @@ pub(crate) fn steering(at: V, tilt: f64, r: f64, race: bool) -> Geo {
                 10,
                 if i % 3 == 0 { Mat::LedRed } else { Mat::LedAmber },
             );
-            g.add(b.moved(|p| v(p.z + x * r * 1.2, p.y + y * r, p.x + 0.014)));
+            g.add(b.flipped().moved(|p| v(p.z + x * r * 1.2, p.y + y * r, p.x + 0.014)));
         }
     } else {
         g.add(outward(grid(n, 10, Mat::Leather, |i, j| {
@@ -174,7 +174,7 @@ pub(crate) fn steering(at: V, tilt: f64, r: f64, race: bool) -> Geo {
             g.add(sweep(&line, Some(&ups), &bar_section(w, 0.013, 0.005), Mat::Satin));
         }
         let ring = [(0.0225, 0.0005), (0.0225, 0.016), (0.0205, 0.018)];
-        g.add(lathe(&ring, 20, Mat::Chrome).flipped().moved(|p| v(p.z, p.y, p.x)));
+        g.add(lathe(&ring, 20, Mat::Chrome).moved(|p| v(p.z, p.y, p.x)));
     }
     let column = [V::default(), v(0.0, 0.0, -0.34)];
     g.add(tube(&column, 0.028, 10, Mat::Trim));
@@ -556,4 +556,27 @@ pub(crate) fn cabin(c: &Cabin) -> Result<Geo, String> {
         pipe(&[v(x, top - 0.02, a), v(-x, top - 0.02, a)]);
     }
     Ok(g)
+}
+
+/// The driver's eye, and the hip point of every seat.
+pub(crate) fn places(c: &Cabin) -> ([f32; 3], Vec<[f32; 3]>) {
+    let driver = if c.right_hand { -c.seat_x } else { c.seat_x };
+    let first = c.rows.first().map_or(-0.1, |r| r.0);
+    let top = if c.roof > 0.0 { c.roof - 0.10 } else { f64::MAX };
+    let eye = v(driver, (c.hip + 0.64).min(top), first - 0.10);
+    let mut seats = Vec::new();
+    for (k, (z, n)) in c.rows.iter().enumerate() {
+        let y = c.hip + if k > 0 { 0.02 } else { 0.0 };
+        match n {
+            0 => {}
+            1 => seats.push(v(driver, y, *z).f32()),
+            2 => seats.extend([1.0, -1.0].map(|s| v(s * c.seat_x, y, *z).f32())),
+            n => {
+                let w = (c.belt[0] - 0.16) * 2.0 / *n as f64;
+                let mid = (*n as f64 - 1.0) / 2.0;
+                seats.extend((0..*n).map(|i| v((i as f64 - mid) * w, y, *z).f32()));
+            }
+        }
+    }
+    (eye.f32(), seats)
 }

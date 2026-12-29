@@ -137,7 +137,7 @@ fn views(studio: &Studio, list: &str) -> Res<Vec<View>> {
                 if n.len() < 6 {
                     return Err(format!("a view is yaw,pitch,dist,x,y,z, not {other}").into());
                 }
-                View { yaw: n[0], pitch: n[1], dist: n[2], aim: [n[3], n[4], n[5]], fov: 24.0 }
+                View { yaw: n[0], pitch: n[1], dist: n[2], aim: [n[3], n[4], n[5]], fov: n.get(6).copied().unwrap_or(24.0) }
             }
         });
     }

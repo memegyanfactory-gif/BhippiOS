@@ -54,6 +54,8 @@ mats! {
     Hot = "hot",
     Beam = "beam",
     Ruby = "ruby",
+    Crystal = "crystal",
+    Smoke = "smoke",
 }
 
 impl Mat {
@@ -78,6 +80,8 @@ impl Mat {
                 | Mat::Reflector
                 | Mat::Beam
                 | Mat::Ruby
+                | Mat::Crystal
+                | Mat::Smoke
         )
     }
 }
@@ -175,9 +179,9 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         // The bowl behind a projector's lens: silver, full of light when lit.
         Mat::Beam => SceneMaterial {
             name: m.name().into(),
-            base_color: [0.86, 0.89, 0.93, 1.0],
+            base_color: [0.34, 0.37, 0.42, 1.0],
             metallic: 1.0,
-            roughness: 0.14,
+            roughness: 0.12,
             emissive: [0.86, 0.94, 1.0],
             emissive_strength: 5.0,
             surface: "none",
@@ -185,6 +189,9 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         },
         // The ribbed red body inside a tail lamp.
         Mat::Ruby => coat(flat(m, [0.20, 0.003, 0.005], 0.0, 0.28, "none"), 1.0, 0.06),
+        // Cut mirror facets, bright and dark.
+        Mat::Crystal => flat(m, [0.92, 0.93, 0.94], 1.0, 0.035, "none"),
+        Mat::Smoke => flat(m, [0.17, 0.175, 0.185], 1.0, 0.07, "none"),
         Mat::Bulb => light([1.0, 0.93, 0.82], 3.0),
         Mat::Reflector => flat(m, [0.91, 0.92, 0.92], 1.0, 0.09, "none"),
         Mat::Disc => flat(m, [0.40, 0.39, 0.38], 1.0, 0.34, "metal"),
