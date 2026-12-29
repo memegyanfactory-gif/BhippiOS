@@ -168,6 +168,60 @@ pub(crate) fn path(p: &[[f64; 3]], lin: bool) -> Vec<V> {
     if lin || p.len() < 3 { p.iter().map(|a| V::of(*a)).collect() } else { smooth_path(p, 6) }
 }
 
+/// Places along a line, and how what stands there is turned: see
+/// `Part::Along`. `many`: how many, or how far apart.
+pub(crate) fn stands(
+    shop: &Shop,
+    p: &[Vec<f64>],
+    side: Option<Side>,
+    on: Option<&str>,
+    many: [f64; 2],
+    lin: bool,
+    up: [f64; 3],
+) -> Result<Vec<(V, [V; 3])>, String> {
+    let points: Vec<[f64; 3]> = p
+        .iter()
+        .map(|p| match (side, p.as_slice()) {
+            (Some(_), [a, b]) => Ok([*a, *b, 0.0]),
+            (None, [x, y, z]) => Ok([*x, *y, *z]),
+            (Some(_), _) => Err("on a master a place is [a, b], as seen from its side"),
+            _ => Err("a place in space is [x, y, z]"),
+        })
+        .collect::<Result<_, _>>()?;
+    let line = match points.len() {
+        0 => return Err("it needs a place to stand".into()),
+        1 => Line::new(vec![V::of(points[0]); 2]),
+        _ => Line::new(path(&points, lin)),
+    };
+    let long = line.length();
+    let count = if many[0] >= 1.0 { many[0] } else { (long / many[1].max(1e-3)).round() + 1.0 };
+    let count = if points.len() == 1 { 1 } else { count as usize };
+    if count > 20_000 {
+        return Err("more than 20,000 along one line".into());
+    }
+    let master = side.map(|_| shop.master(on)).transpose()?;
+    let place = |i: usize| -> (V, [V; 3]) {
+        let s = if count > 1 { long * i as f64 / (count - 1) as f64 } else { long * 0.5 };
+        let q = line.along(s);
+        let (Some(side), Some(master)) = (side, master) else {
+            let y = V::of(up).unit();
+            let x = if long > 1e-9 { line.tangent(s) } else { X };
+            let x = (x - y * x.dot(y)).unit();
+            return (q, [x, y, x.cross(y)]);
+        };
+        let (at, n) = master.seen(side, q.x, q.y);
+        // On a deck it stands on the surface, on a wall it looks out of it.
+        if n.y.abs() > 0.7 {
+            let z = (Z - n * Z.dot(n)).unit();
+            (at, [n.cross(z), n, z])
+        } else {
+            let y = (Y - n * Y.dot(n)).unit();
+            (at, [y.cross(n), y, n])
+        }
+    };
+    Ok((0..count).map(place).collect())
+}
+
 /// A box, its top smaller if wanted, turned and put in place.
 pub(crate) fn boxed(at: V, size: [f64; 3], r: f64, rot: [f64; 3], top: [f64; 2], m: Mat) -> Geo {
     rbox(size, r, m)
@@ -329,19 +383,21 @@ pub(crate) fn mirror(at: V, size: V, foot: V, slim: bool, m: Mat) -> Geo {
             bent(round(dx, dz, y), cut) + v(dx, 0.0, dz) * out
         };
         let (mid, half) = (-size.y * 0.115, 0.0042);
-        let strip = |half: f64, rise: f64, m: Mat, from: f64, to: f64| -> Geo {
+        // `flat`: how much of its width is full. The shell under it is made of
+        // small flat faces: a steep side comes out of them in an even line.
+        let strip = |half: f64, rise: f64, flat: f64, m: Mat, from: f64, to: f64| -> Geo {
             grid(28, 4, m, |i, j| {
                 let s = i as f64 / 28.0;
-                let across = [-1.0, -0.72, 0.0, 0.72, 1.0][j];
+                let across = [-1.0, -flat, 0.0, flat, 1.0][j];
                 // Its ends are drawn in to a round.
                 let end = (s.min(1.0 - s) * 28.0 / 1.5).min(1.0);
                 let round = (1.0 - (1.0 - end).powi(2)).max(0.0).sqrt();
-                let out = if j == 0 || j == 4 { -0.0015 } else { rise * round };
+                let out = if j == 0 || j == 4 { -0.0025 } else { rise * round };
                 at + on(mix(from, to, s), mid + across * half * mix(0.25, 1.0, round), out)
             })
         };
-        let frame = strip(half + 0.0016, 0.0005, Mat::Gloss, -0.02, 1.66);
-        let mut light = strip(half, 0.0016, Mat::LampTurn, 0.0, 1.64);
+        let frame = strip(half + 0.0016, 0.0011, 0.97, Mat::Gloss, -0.02, 1.66);
+        let mut light = strip(half, 0.0022, 0.80, Mat::LampTurn, 0.0, 1.64);
         for (k, uv) in light.uv.iter_mut().enumerate() {
             *uv = [(k % 29) as f64 / 28.0, 0.0];
         }

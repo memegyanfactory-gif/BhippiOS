@@ -377,7 +377,7 @@ impl Default for Canopy {
             slide: 0.0,
             side: 0.0,
             open: 0.0,
-            m: "glass".into(),
+            m: "canopy".into(),
             solid: Vec::new(),
             frame_m: paint(),
             wide: 0.045,

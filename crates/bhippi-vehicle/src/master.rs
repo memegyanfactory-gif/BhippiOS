@@ -38,8 +38,14 @@ impl Master {
         let mut cage = match spec {
             MasterSpec::Body(b) => body_cage(b)?,
             MasterSpec::Loft(l) => loft_cage(&l.drawn())?,
+            MasterSpec::Ship(s) => crate::parts::sea::Hull::new(s)?.cage(),
         };
-        let steps = if cage.q.len() > 900 { 3 } else { 4 };
+        let steps = match spec {
+            // As fine as it is drawn.
+            MasterSpec::Ship(_) => 0,
+            _ if cage.q.len() > 900 => 3,
+            _ => 4,
+        };
         for _ in 0..steps {
             cage = cage.refined();
         }

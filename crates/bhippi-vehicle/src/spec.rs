@@ -181,6 +181,7 @@ impl Default for Paint {
 pub enum MasterSpec {
     Body(Body),
     Loft(Loft),
+    Ship(ShipShape),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -270,6 +271,186 @@ impl Default for Loft {
             fit: 0.8,
             on: None,
             hold: [0.0; 2],
+        }
+    }
+}
+
+/// A ship's hull from a shipwright's lines, each `[z, value]` from the
+/// stern to the bow; the water is at y 0.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShipShape {
+    /// Its lowest point. Above the water it is the stem, or an overhanging
+    /// stern.
+    pub keel: Vec<P2>,
+    /// How high the side reaches, and half the breadth up there.
+    pub deck: Vec<P2>,
+    pub wide: Vec<P2>,
+    /// Half the breadth at the waterline, and of the flat bottom.
+    pub water: Vec<P2>,
+    pub flat: Vec<P2>,
+    /// How hollow the side is above the water: 1 straight, 2 a flared bow,
+    /// 0.6 round.
+    pub flare: Vec<P2>,
+    /// How boxy the side is below it: 2 a round bilge, 4 a tanker's, 1 a V.
+    pub full: Vec<P2>,
+    /// How far the deck lies below the side's upper edge, where it does: a
+    /// bulwark, a boat's sole.
+    pub sunk: Vec<P2>,
+    /// How thick such a bulwark is.
+    pub thick: f64,
+    /// How much higher the deck is in the middle, as a share of its breadth.
+    pub round: f64,
+    /// The stripe at the waterline.
+    pub boot: P2,
+    /// Half the thickness of the stem.
+    pub stem: f64,
+    /// How far the stern's upper edge lies behind its foot.
+    pub over: f64,
+    /// Columns along it, rows below the water and above.
+    pub n: [usize; 3],
+}
+
+impl Default for ShipShape {
+    fn default() -> Self {
+        Self {
+            keel: Vec::new(),
+            deck: Vec::new(),
+            wide: Vec::new(),
+            water: Vec::new(),
+            flat: Vec::new(),
+            flare: Vec::new(),
+            full: Vec::new(),
+            sunk: Vec::new(),
+            thick: 0.12,
+            round: 0.012,
+            boot: [-0.15, 0.25],
+            stem: 0.02,
+            over: 0.0,
+            n: [96, 9, 8],
+        }
+    }
+}
+
+/// A deckhouse: walls round a plan, storeys, windows, doors, a roof.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct House {
+    pub at: P3,
+    pub rot: P3,
+    /// Its corners at the foot, [x, z] or [x, z, radius]: the left half from
+    /// the front middle to the rear middle, or with `whole` all the way round.
+    pub plan: Vec<Vec<f64>>,
+    pub whole: bool,
+    /// Height of a storey, how many, and how far each stands back behind the
+    /// one below: front, sides, rear.
+    pub h: f64,
+    pub levels: usize,
+    pub back: P3,
+    /// How far the wall's top leans in: front, sides, rear.
+    pub lean: P3,
+    pub m: String,
+    pub roof: String,
+    /// How far the roof sticks out, and how thick it is.
+    pub over: P2,
+    /// How round its edge is.
+    pub edge: f64,
+    /// Windows, one entry for each row.
+    pub rows: Vec<Row>,
+    /// Doors: [x, z] of a place at the wall, then width and height.
+    pub doors: Vec<Vec<f64>>,
+    pub door_m: String,
+    /// Height of a railing round the roof; 0 for none.
+    pub rail: f64,
+    pub rail_m: String,
+    /// Thickness of walls that have openings.
+    pub thick: f64,
+    pub lining: String,
+    pub floor: String,
+    /// Closed below: a turret, whatever does not stand on a deck.
+    pub base: bool,
+    pub both: bool,
+}
+
+impl Default for House {
+    fn default() -> Self {
+        Self {
+            at: [0.0; 3],
+            rot: [0.0; 3],
+            plan: Vec::new(),
+            whole: false,
+            h: 2.5,
+            levels: 1,
+            back: [0.0; 3],
+            lean: [0.0; 3],
+            m: "paint".into(),
+            roof: String::new(),
+            over: [0.0, 0.06],
+            edge: 0.02,
+            rows: Vec::new(),
+            doors: Vec::new(),
+            door_m: "paint".into(),
+            rail: 0.0,
+            rail_m: "tone1".into(),
+            thick: 0.08,
+            lining: "tone1".into(),
+            floor: "carpet".into(),
+            base: false,
+            both: false,
+        }
+    }
+}
+
+/// A row of windows along a wall.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Row {
+    /// Walls it is on: front, side, rear, left, right; empty is all.
+    pub on: String,
+    /// Storeys it is on, from 0: [first, last].
+    pub levels: Vec<usize>,
+    /// The middle's height above the storey's floor.
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// From one to the next; their number follows from it.
+    pub step: f64,
+    /// Radius of the corners; `round`: portholes.
+    pub r: f64,
+    pub round: bool,
+    /// Part of the wall they stand on, 0 to 1, and room at its ends.
+    pub from: f64,
+    pub to: f64,
+    pub margin: f64,
+    /// Width of the frame and how far it stands out.
+    pub frame: f64,
+    pub deep: f64,
+    /// Glass, and frame.
+    pub m: String,
+    pub fm: String,
+    /// One can look in: the wall is cut, and lined inside.
+    pub open: bool,
+}
+
+impl Default for Row {
+    fn default() -> Self {
+        Self {
+            on: String::new(),
+            levels: Vec::new(),
+            y: 1.5,
+            w: 0.6,
+            h: 0.6,
+            step: 1.5,
+            r: 0.04,
+            round: false,
+            from: 0.0,
+            to: 1.0,
+            margin: 0.15,
+            frame: 0.05,
+            deep: 0.03,
+            m: "lamp_window".into(),
+            fm: "tone2".into(),
+            open: false,
         }
     }
 }
@@ -499,7 +680,7 @@ impl Default for Wheel {
             m: "rim".into(),
             m2: "rim".into(),
             tread: "road".into(),
-            text: "BHIPPI  GRAN SPORT".into(),
+            text: "STEEL BELTED RADIAL".into(),
             lip: None,
             steel: false,
         }
@@ -997,6 +1178,55 @@ pub enum Part {
         #[serde(default)]
         both: bool,
     },
+    /// The hull of a ship master, with its deck, transom and railing.
+    Hull {
+        /// The master of kind `ship`.
+        on: String,
+        #[serde(default = "paint")]
+        m: String,
+        /// Below the water, and the stripe at it.
+        #[serde(default = "tone4")]
+        under: String,
+        #[serde(default = "tone2")]
+        boot: String,
+        #[serde(default = "tone1")]
+        deck: String,
+        /// Railings along the side's edge: [from z, to z].
+        #[serde(default)]
+        rails: Vec<P2>,
+        #[serde(default = "rail_h")]
+        rail_h: f64,
+        #[serde(default = "tone1")]
+        rail_m: String,
+    },
+    House(House),
+    /// A piece of an aircraft (`air.rs`): `i` says which.
+    Air(crate::air::Air),
+    /// Parts put up along a line, upright on the place each stands on. On a
+    /// master, seen from `v`: on a wall z looks out of it, on a deck y does
+    /// and z looks forward. In space: y is `up`, x runs along the line, z
+    /// looks to its right.
+    Along {
+        parts: Vec<Part>,
+        p: Vec<Vec<f64>>,
+        #[serde(default)]
+        v: Option<Side>,
+        #[serde(default)]
+        on: Option<String>,
+        /// How many, or how far apart.
+        #[serde(default)]
+        n: usize,
+        #[serde(default = "one")]
+        step: f64,
+        #[serde(default)]
+        lin: bool,
+        #[serde(default = "up")]
+        up: P3,
+        #[serde(default)]
+        both: bool,
+    },
+    /// A round lamp by itself, with its case, ring, glass and mirror.
+    Spot(crate::parts::spot::Spot),
     /// A wheel that is carried along: its middle, and which axle's wheel.
     /// It looks to the left until `rot` turns it.
     Spare {
@@ -1017,8 +1247,6 @@ pub enum Part {
         #[serde(default)]
         race: bool,
     },
-    /// A piece of an aircraft (`air.rs`): `i` says which.
-    Air(crate::air::Air),
 }
 
 /// A layer of a livery, painted into the colour picture.
@@ -1059,6 +1287,9 @@ pub struct Layer {
     pub on: String,
     /// Metal shine and roughness of the layer are the paint's own.
     pub lin: bool,
+    /// Whole quads get this material instead of a colour in the picture:
+    /// sharp from ever so near. The area's edges have to run along guides.
+    pub m: String,
 }
 
 fn one() -> f64 {
@@ -1172,6 +1403,9 @@ macro_rules! words {
 words!(
     gloss = "gloss",
     tone = "tone1",
+    tone1 = "tone1",
+    tone2 = "tone2",
+    tone4 = "tone4",
     plastic = "plastic",
     steel = "steel",
     paint = "paint",

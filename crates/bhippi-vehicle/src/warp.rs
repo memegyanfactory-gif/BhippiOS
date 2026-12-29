@@ -88,6 +88,21 @@ impl Warp<'_> {
                     }
                 }
             }
+            MasterSpec::Ship(s) => {
+                // Places along it; then heights and half breadths.
+                let high = [&mut s.keel, &mut s.deck];
+                for p in high.into_iter().flatten() {
+                    self.z(&mut p[0]);
+                    self.y(&mut p[1]);
+                }
+                let wide = [&mut s.wide, &mut s.water, &mut s.flat];
+                for p in wide.into_iter().flatten() {
+                    self.z(&mut p[0]);
+                    self.x(&mut p[1]);
+                }
+                let other = [&mut s.flare, &mut s.full, &mut s.sunk];
+                other.into_iter().flatten().for_each(|p| self.z(&mut p[0]));
+            }
             MasterSpec::Loft(l) => {
                 *l = l.drawn();
                 for s in &mut l.sections {
@@ -129,6 +144,20 @@ impl Warp<'_> {
             | Part::Rail { p, .. } => {
                 p.iter_mut().for_each(|p| self.at(p));
             }
+            Part::Hull { rails, .. } => {
+                rails.iter_mut().flatten().for_each(|z| self.z(z));
+            }
+            Part::Along { p, v, .. } => {
+                for p in p {
+                    match (*v, p.as_mut_slice()) {
+                        (None, p) => self.list(p),
+                        (Some(side), [a, b, ..]) => self.seen(side, a, b),
+                        _ => {}
+                    }
+                }
+            }
+            Part::House(h) => self.at(&mut h.at),
+            Part::Spot(l) => self.at(&mut l.at),
             Part::Air(a) => self.air(a),
             Part::Loft { s, .. } | Part::Blade { s, .. } => {
                 s.iter_mut().for_each(|s| self.list(s));

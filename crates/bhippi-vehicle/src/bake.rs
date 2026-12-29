@@ -13,7 +13,15 @@ use crate::tree::Tree;
 /// Triangles that stop light.
 pub(crate) fn blockers(g: &Geo, at: V, solid: u32, out: &mut Vec<[V; 3]>) {
     for (q, m) in g.q.iter().zip(&g.m) {
-        if matches!(m, Mat::Glass | Mat::Privacy | Mat::Lens | Mat::LensRed | Mat::LensAmber) {
+        if matches!(
+            m,
+            Mat::Glass
+                | Mat::Canopy
+                | Mat::Privacy
+                | Mat::Lens
+                | Mat::LensRed
+                | Mat::LensAmber
+        ) {
             continue;
         }
         if g.isl[q[0] as usize] >= solid {
@@ -397,7 +405,7 @@ impl Livery {
         for r in &self.layers {
             let l = &r.layer;
             let wanted = if l.on.is_empty() { on == Mat::Paint } else { l.on == on.name() };
-            if !wanted || (l.only != 0.0 && p.x * l.only < 0.0) {
+            if !wanted || !l.m.is_empty() || (l.only != 0.0 && p.x * l.only < 0.0) {
                 continue;
             }
             let (q, facing) = match l.v {
@@ -416,6 +424,29 @@ impl Livery {
             }
         }
         c
+    }
+
+    /// The material of the last layer made of whole quads that lies here.
+    pub fn inlay(&self, p: V, n: V, on: Mat) -> Option<&str> {
+        let mut found = None;
+        for r in self.layers.iter().filter(|r| !r.layer.m.is_empty()) {
+            let l = &r.layer;
+            let wanted = if l.on.is_empty() { on == Mat::Paint } else { l.on == on.name() };
+            if !wanted || (l.only != 0.0 && p.x * l.only < 0.0) {
+                continue;
+            }
+            let (q, facing) = match l.v {
+                Some(Side::S) => ([p.z, p.y], n.x.abs() > 0.35),
+                Some(Side::T) => ([p.x, p.z], n.y > 0.10),
+                Some(Side::F) => ([p.x, p.y], n.z > 0.35),
+                Some(Side::R) => ([p.x, p.y], n.z < -0.35),
+                None => ([p.z, p.y], true),
+            };
+            if facing && self.hit(r, n, q) {
+                found = Some(l.m.as_str());
+            }
+        }
+        found
     }
 
     fn hit(&self, r: &Ready, n: V, q: [f64; 2]) -> bool {

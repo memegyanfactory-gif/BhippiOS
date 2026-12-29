@@ -563,7 +563,7 @@ pub(crate) fn caliper(a: &Axle, w: &Wheel, way: f64) -> Geo {
         let bolt = [(0.006, 0.0005), (0.006, 0.006), (0.0, 0.0065)];
         g.add(lathe(&bolt, 6, Mat::Steel).flipped().moved(|p| p + c));
     }
-    let (ribbons, long) = font::ribbons("BHIPPI", 0.18, 0.1);
+    let (ribbons, long) = font::ribbons("SPORT", 0.18, 0.1);
     let h = (hi - lo) * 0.30;
     let r = mix(lo, hi, 0.40);
     for l in ribbons.iter().filter(|l| l.len() > 1) {

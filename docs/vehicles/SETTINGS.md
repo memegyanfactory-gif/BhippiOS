@@ -47,7 +47,9 @@ stitch fabric lining trim carpet`.
 `"colors": {"tone1": "#d8dcde", "steel": "#3a3c3e/0.5/1"}`: any material's colour, and after slashes how rough and how much
 of a metal it is.
 
-**Lamps** are materials too, for plain parts: `lamp_day lamp_beam lamp_high lamp_fog lamp_tail lamp_brake lamp_third
+**Lamps** are materials too, for plain parts. Every lamp a vehicle carries lights in some step. `lamp_spot` (a bulb) and
+`lamp_spot_bowl` (the mirror round it) are for roof bars, rally lamps and work lamps: on with the high beam, and with the
+switch for fog and spot lamps. The others: `lamp_day lamp_beam lamp_high lamp_fog lamp_tail lamp_brake lamp_third
 lamp_reverse lamp_turn lamp_marker` and the joined ones; `lamp_nav_red` (left), `lamp_nav_green` (right),
 `lamp_nav_white` (tail, mast); `lamp_window` (a lit room behind a pane: ships, airliners, trains);
 `lamp_flash_blue _red _amber _white` (emergency lights, strobes, beacons: `lamp_flash_red@0.5` flashes half a round

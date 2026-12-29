@@ -2,7 +2,6 @@
   "with": {"m": "paint", "r": "tone1"},
   "nodes": [
     {
-      "n": "director",
       "at": [0, 0, 0],
       "local": true,
       "move": {"kind": "turn", "axis": [0, 1, 0], "range": [-170, 170], "name": "Director"},
@@ -14,7 +13,6 @@
     },
     {
       "n": "dish",
-      "of": "director",
       "at": [0, 1.55, 0.1],
       "local": true,
       "move": {"kind": "turn", "axis": [-1, 0, 0], "range": [-15, 80], "name": "Dish"},

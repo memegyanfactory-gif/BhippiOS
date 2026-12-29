@@ -19,24 +19,24 @@ use crate::spec::{Item, Side};
 
 /// Three ways: right, up and forward as something looking along `dir` sees
 /// them from the front.
-struct Aim {
-    right: V,
-    up: V,
-    dir: V,
+pub(crate) struct Aim {
+    pub right: V,
+    pub up: V,
+    pub dir: V,
 }
 
 impl Aim {
-    fn new(dir: V) -> Aim {
+    pub fn new(dir: V) -> Aim {
         let dir = dir.unit();
         let up = if dir.y.abs() > 0.8 { Z } else { Y };
         let right = up.cross(dir).unit();
         Aim { right, up: dir.cross(right).unit(), dir }
     }
     /// From a lathe's axes: X out.
-    fn lathe(&self, at: V, p: V) -> V {
+    pub fn lathe(&self, at: V, p: V) -> V {
         at + self.dir * p.x + self.right * p.y + self.up * p.z
     }
-    fn face(&self, at: V, p: V) -> V {
+    pub fn face(&self, at: V, p: V) -> V {
         at + self.right * p.x + self.up * p.y + self.dir * p.z
     }
 }
@@ -60,7 +60,7 @@ type P2 = [f64; 2];
 /// How wide the black lip and the steps behind it are, in a large lamp.
 const LIP: f64 = 0.0092;
 /// The brim round a projector's lens, in lenses.
-const BRIM: f64 = 1.27;
+pub(crate) const BRIM: f64 = 1.27;
 /// How much wider than its light a guide's trough is, on each side.
 const SIDE: f64 = 0.0036;
 
@@ -188,9 +188,9 @@ impl Room<'_> {
 
 /// Parts of a lamp: smooth ones, and ones cut into flat facets.
 #[derive(Default)]
-struct Made {
-    soft: Geo,
-    cut: Geo,
+pub(crate) struct Made {
+    pub soft: Geo,
+    pub cut: Geo,
 }
 
 pub(crate) fn lamp(shop: &Shop, l: &LampShape<'_>) -> Result<Geo, String> {
@@ -617,6 +617,126 @@ pub(crate) fn shine(out: &mut Vec<Light>, kind: &'static str, m: Mat, p: &[V], r
     }
 }
 
+/// A projector: a black tub, cut mirror facets, a thick lens with a silver
+/// bowl behind it, the shutter that cuts its beam off, and the light.
+pub(crate) fn projector(made: &mut Made, aim: &Aim, at: V, r: f64, color: Mat, light: Mat) {
+    let put = |g: Geo| g.moved(|p| aim.lathe(at, p));
+    // A black tub with a flat brim, sunk into the wall behind it.
+    let foot = (r * 0.4).max(0.014);
+    let tub = [
+        (-foot, r * (BRIM - 0.005)),
+        (r * 0.095, r * BRIM),
+        (r * 0.13, r * (BRIM - 0.014)),
+        (r * 0.13, r * (BRIM - 0.045)),
+        (r * 0.105, r * (BRIM - 0.060)),
+    ];
+    made.soft.add(put(lathe(&tub, 40, Mat::Gloss)));
+    // Round the lens, two rows of cut mirror facets.
+    let n = 32;
+    let cone = grid(n, 2, Mat::Crystal, |i, j| {
+        let odd = (i % n) % 2 == 1;
+        let (x, q) = match j {
+            0 => (0.105, BRIM - 0.060),
+            1 => (if odd { 0.040 } else { -0.005 }, if odd { 1.150 } else { 1.122 }),
+            _ => (-0.055, 1.066),
+        };
+        let a = (i % n) as f64 / n as f64 * TAU;
+        v(x * r, q * r * a.cos(), q * r * a.sin())
+    });
+    made.cut.add(put(cone.facing(X)));
+    // The lens' own ring.
+    let ring = [
+        (-r * 0.07, r * 1.075),
+        (r * 0.015, r * 1.070),
+        (r * 0.040, r * 1.050),
+        (r * 0.040, r * 1.015),
+        (r * 0.010, r * 0.992),
+        (-r * 0.06, r * 0.985),
+    ];
+    let ring_m =
+        if color.blinks() || matches!(color, Mat::LedWhite) { Mat::Satin } else { color };
+    made.soft.add(put(lathe(&ring, 40, ring_m)));
+    // The lens: a thick glass dome, a silver bowl behind it.
+    let dome: Vec<(f64, f64)> = (0..=7)
+        .map(|i| {
+            let a = i as f64 / 7.0 * 1.2;
+            (
+                r * (0.46 * (a.cos() - 1.2f64.cos()) / (1.0 - 1.2f64.cos()) - 0.04),
+                (r * 0.99 * a.sin() / 1.2f64.sin()).max(0.0004),
+            )
+        })
+        .collect();
+    made.soft.add(put(lathe(&dome, 40, Mat::Lens).flipped()));
+    let bowl: Vec<(f64, f64)> = (0..=6)
+        .map(|i| {
+            let t = 1.0 - i as f64 / 6.0;
+            (-r * (0.06 + 0.66 * (1.0 - t * t)), (r * 0.975 * t).max(0.0005))
+        })
+        .collect();
+    let mirror = match light {
+        Mat::LampBeam => Mat::Beam,
+        Mat::LampSpot => Mat::LampSpotBowl,
+        _ => Mat::Reflector,
+    };
+    made.soft.add(put(lathe(&bowl, 36, mirror)));
+    // The shutter that cuts the beam off, and the light itself.
+    let shutter = grid(12, 2, Mat::Dark, |i, j| {
+        let a = -PI * i as f64 / 12.0;
+        let q = r * mix(0.66, 0.90, j as f64 / 2.0);
+        v(-r * 0.20, q * a.cos(), q * a.sin())
+    });
+    made.soft.add(put(shutter.facing(X)));
+    let bulb = [(-r * 0.46, 0.0005), (-r * 0.47, r * 0.15), (-r * 0.66, r * 0.19)];
+    made.soft.add(put(lathe(&bulb, 16, light).flipped()));
+}
+
+/// A ring of light of radius `r` and width `w`, in a trough of its own.
+pub(crate) fn halo(made: &mut Made, aim: &Aim, at: V, [r, w]: [f64; 2], m: Mat, clear: Mat) {
+    let n = 48;
+    let turn = |i: usize| (i % n) as f64 / n as f64 * TAU;
+    // A glowing core under clear plastic, in a trough of facets.
+    let hoop = |w: f64, h: f64, up: f64, m: Mat, teeth: f64| {
+        outward(grid(n, 8, m, |i, j| {
+            let (a, b) = (turn(i), (j % 8) as f64 / 8.0 * TAU);
+            let k = if i % 2 == 1 { 1.0 - teeth } else { 1.0 };
+            let rr = r + w / 2.0 * k * b.cos();
+            aim.face(at, v(rr * a.cos(), rr * a.sin(), up + h * k * b.sin()))
+        }))
+    };
+    let mut core = hoop(w * 0.62, w * 0.24, 0.0, m, 0.0);
+    let side = if at.x < 0.0 { -1.0 } else { 1.0 };
+    for (uv, p) in core.uv.iter_mut().zip(&core.p) {
+        *uv = [phase(m, ((p.x - at.x) * side / r).clamp(-1.0, 1.0) * 0.5 + 0.5), 0.0];
+    }
+    made.soft.add(core);
+    made.soft.add(hoop(w, w * 0.44, 0.0006, clear, 0.09));
+    let trough = grid(n, 3, Mat::Crystal, |i, j| {
+        let odd = (i % n) % 2 == 1;
+        let (q, z) = match j {
+            0 => (w * 0.5 + 0.0042, 0.0035),
+            1 => (w * 0.32 + if odd { 0.0012 } else { 0.0 }, -w * 0.42),
+            2 => (-w * 0.32 - if odd { 0.0012 } else { 0.0 }, -w * 0.42),
+            _ => (-w * 0.5 - 0.0042, 0.0035),
+        };
+        let a = turn(i);
+        aim.face(at, v((r + q) * a.cos(), (r + q) * a.sin(), z))
+    });
+    made.cut.add(trough.facing(aim.dir));
+    let hem = [
+        (-0.012, r + w * 0.5 + 0.0050),
+        (0.0032, r + w * 0.5 + 0.0050),
+        (0.0035, r + w * 0.5 + 0.0042),
+    ];
+    made.soft.add(lathe(&hem, n, Mat::Gloss).moved(|p| aim.lathe(at, p)));
+    let hem = [
+        (0.0035, r - w * 0.5 - 0.0042),
+        (0.0032, r - w * 0.5 - 0.0050),
+        (-0.012, r - w * 0.5 - 0.0050),
+    ];
+    made.soft
+        .add(lathe(&hem, n, Mat::Gloss).moved(|p| aim.lathe(at, p)));
+}
+
 fn item(
     it: &Item,
     room: &Room<'_>,
@@ -635,75 +755,8 @@ fn item(
         "projector" => {
             let t = tubs.next().ok_or("a projector has no place")?;
             let (at, r) = (t.at, t.r);
-            let put = |g: Geo| g.moved(|p| aim.lathe(at, p));
-            // A black tub with a flat brim, sunk into the wall behind it.
-            let foot = (r * 0.4).max(0.014);
-            let tub = [
-                (-foot, r * (BRIM - 0.005)),
-                (r * 0.095, r * BRIM),
-                (r * 0.13, r * (BRIM - 0.014)),
-                (r * 0.13, r * (BRIM - 0.045)),
-                (r * 0.105, r * (BRIM - 0.060)),
-            ];
-            made.soft.add(put(lathe(&tub, 40, Mat::Gloss)));
-            // Round the lens, two rows of cut mirror facets.
-            let n = 32;
-            let cone = grid(n, 2, Mat::Crystal, |i, j| {
-                let odd = (i % n) % 2 == 1;
-                let (x, q) = match j {
-                    0 => (0.105, BRIM - 0.060),
-                    1 => (if odd { 0.040 } else { -0.005 }, if odd { 1.150 } else { 1.122 }),
-                    _ => (-0.055, 1.066),
-                };
-                let a = (i % n) as f64 / n as f64 * TAU;
-                v(x * r, q * r * a.cos(), q * r * a.sin())
-            });
-            made.cut.add(put(cone.facing(X)));
-            // The lens' own ring.
-            let ring = [
-                (-r * 0.07, r * 1.075),
-                (r * 0.015, r * 1.070),
-                (r * 0.040, r * 1.050),
-                (r * 0.040, r * 1.015),
-                (r * 0.010, r * 0.992),
-                (-r * 0.06, r * 0.985),
-            ];
-            let ring_m =
-                if color.blinks() || matches!(color, Mat::LedWhite) { Mat::Satin } else { color };
-            made.soft.add(put(lathe(&ring, 40, ring_m)));
-            // The lens: a thick glass dome, a silver bowl behind it.
-            let dome: Vec<(f64, f64)> = (0..=7)
-                .map(|i| {
-                    let a = i as f64 / 7.0 * 1.2;
-                    (
-                        r * (0.46 * (a.cos() - 1.2f64.cos()) / (1.0 - 1.2f64.cos()) - 0.04),
-                        (r * 0.99 * a.sin() / 1.2f64.sin()).max(0.0004),
-                    )
-                })
-                .collect();
-            made.soft.add(put(lathe(&dome, 40, Mat::Lens).flipped()));
-            let bowl: Vec<(f64, f64)> = (0..=6)
-                .map(|i| {
-                    let t = 1.0 - i as f64 / 6.0;
-                    (-r * (0.06 + 0.66 * (1.0 - t * t)), (r * 0.975 * t).max(0.0005))
-                })
-                .collect();
-            made.soft.add(put(lathe(&bowl, 36, Mat::Beam)));
-            // The shutter that cuts the beam off, and the light itself.
-            let shutter = grid(12, 2, Mat::Dark, |i, j| {
-                let a = -PI * i as f64 / 12.0;
-                let q = r * mix(0.66, 0.90, j as f64 / 2.0);
-                v(-r * 0.20, q * a.cos(), q * a.sin())
-            });
-            made.soft.add(put(shutter.facing(X)));
-            let bulb = [(-r * 0.46, 0.0005), (-r * 0.47, r * 0.15), (-r * 0.66, r * 0.19)];
             let light = if it.f.is_empty() { Mat::LampBeam } else { m };
-            made.soft.add(put(lathe(&bulb, 16, light).flipped()));
-            if light != Mat::LampBeam {
-                for x in made.soft.m.iter_mut().filter(|x| **x == Mat::Beam) {
-                    *x = Mat::Reflector;
-                }
-            }
+            projector(made, aim, at, r, color, light);
             shine(lights, "beam", light, &[at + aim.dir * (r * 0.2)], r * 0.9, aim.dir);
         }
         "bulb" => {
@@ -733,49 +786,7 @@ fn item(
         "ring" => {
             let t = tubs.next().ok_or("a ring has no place")?;
             let (at, r) = (t.at, t.r);
-            let n = 48;
-            let turn = |i: usize| (i % n) as f64 / n as f64 * TAU;
-            // A glowing core under clear plastic, in a trough of facets.
-            let hoop = |w: f64, h: f64, up: f64, m: Mat, teeth: f64| {
-                outward(grid(n, 8, m, |i, j| {
-                    let (a, b) = (turn(i), (j % 8) as f64 / 8.0 * TAU);
-                    let k = if i % 2 == 1 { 1.0 - teeth } else { 1.0 };
-                    let rr = r + w / 2.0 * k * b.cos();
-                    aim.face(at, v(rr * a.cos(), rr * a.sin(), up + h * k * b.sin()))
-                }))
-            };
-            let mut core = hoop(it.w * 0.62, it.w * 0.24, 0.0, m, 0.0);
-            let side = if at.x < 0.0 { -1.0 } else { 1.0 };
-            for (uv, p) in core.uv.iter_mut().zip(&core.p) {
-                *uv = [phase(m, ((p.x - at.x) * side / r).clamp(-1.0, 1.0) * 0.5 + 0.5), 0.0];
-            }
-            made.soft.add(core);
-            made.soft.add(hoop(it.w, it.w * 0.44, 0.0006, clear_of(color, room), 0.09));
-            let trough = grid(n, 3, Mat::Crystal, |i, j| {
-                let odd = (i % n) % 2 == 1;
-                let (q, z) = match j {
-                    0 => (it.w * 0.5 + 0.0042, 0.0035),
-                    1 => (it.w * 0.32 + if odd { 0.0012 } else { 0.0 }, -it.w * 0.42),
-                    2 => (-it.w * 0.32 - if odd { 0.0012 } else { 0.0 }, -it.w * 0.42),
-                    _ => (-it.w * 0.5 - 0.0042, 0.0035),
-                };
-                let a = turn(i);
-                aim.face(at, v((r + q) * a.cos(), (r + q) * a.sin(), z))
-            });
-            made.cut.add(trough.facing(aim.dir));
-            let hem = [
-                (-0.012, r + it.w * 0.5 + 0.0050),
-                (0.0032, r + it.w * 0.5 + 0.0050),
-                (0.0035, r + it.w * 0.5 + 0.0042),
-            ];
-            made.soft.add(lathe(&hem, n, Mat::Gloss).moved(|p| aim.lathe(at, p)));
-            let hem = [
-                (0.0035, r - it.w * 0.5 - 0.0042),
-                (0.0032, r - it.w * 0.5 - 0.0050),
-                (-0.012, r - it.w * 0.5 - 0.0050),
-            ];
-            made.soft
-                .add(lathe(&hem, n, Mat::Gloss).flipped().flipped().moved(|p| aim.lathe(at, p)));
+            halo(made, aim, at, [r, it.w], m, clear_of(color, room));
             let p: Vec<V> = (0..=12)
                 .map(|i| {
                     let a = f64::from(i) / 12.0 * TAU;
@@ -1167,32 +1178,37 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
                     [-w / 2.0 + k * 0.3, h - k * 1.7],
                 ]
             };
-            for k in 0..n {
-                let y = lo + pitch * (k as f64 + 0.5);
+            // Where the outline is at a height, on both hands.
+            let span = |y: f64| -> Option<[f64; 2]> {
                 let mut xs: Vec<f64> = (edge.windows(2))
                     .filter(|e| (e[0][1] > y) != (e[1][1] > y))
                     .map(|e| mix(e[0][0], e[1][0], (y - e[0][1]) / (e[1][1] - e[0][1])))
                     .collect();
                 xs.sort_by(f64::total_cmp);
-                let (Some(a), Some(b)) = (xs.first(), xs.last()) else { continue };
-                if b - a < 0.02 {
-                    continue;
-                }
-                let steps = (((b - a) / 0.03).ceil() as usize).max(3);
-                let (mut line, mut ups) = (Vec::new(), Vec::new());
-                for i in 0..=steps {
-                    let q = back([mix(*a, *b, i as f64 / steps as f64), y]);
-                    let (p, m) = on.seen(side, q[0], q[1]);
-                    line.push(p - m * (s.back + s.d));
-                    ups.push(m);
-                }
-                // The section's first way points up on every side.
-                let across = ups[0].cross((line[steps] - line[0]).unit());
-                if across.y < 0.0 || (side == Side::T && across.z < 0.0) {
-                    line.reverse();
-                    ups.reverse();
-                }
-                g.add(sweep(&line, Some(&ups), &blade(0.004), s.m));
+                Some([*xs.first()?, *xs.last()?])
+            };
+            let section = blade(0.004);
+            for k in 0..n {
+                let y = lo + pitch * (k as f64 + 0.5);
+                let Some(mid) = span(y).filter(|s| s[1] - s[0] >= 0.02) else { continue };
+                // Every edge of a blade ends at the outline by itself, however
+                // that slants.
+                let ends: Vec<[f64; 2]> =
+                    section.iter().map(|q| span(y + q[0]).unwrap_or(mid)).collect();
+                let steps = (((mid[1] - mid[0]) / 0.03).ceil() as usize).max(3);
+                let rings: Vec<Vec<V>> = (0..=steps)
+                    .map(|i| {
+                        let t = i as f64 / steps as f64;
+                        (section.iter().zip(&ends))
+                            .map(|(q, e)| {
+                                let at = back([mix(e[0], e[1], t), y + q[0]]);
+                                let (p, m) = on.seen(side, at[0], at[1]);
+                                p - m * (s.back + s.d - q[1])
+                            })
+                            .collect()
+                    })
+                    .collect();
+                g.add(outward(loft(&rings, [true, true], s.m)));
             }
         }
         "bars" => {
@@ -1338,7 +1354,7 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
         }
         // It reaches in past the opening's rolled edge, so that no paint
         // shows inside it.
-        let thick = if walls && s.roll > 0.0 { (s.roll + 0.008).max(0.010) } else { 0.010 };
+        let thick = if s.roll > 0.0 { (s.roll + 0.008).max(0.010) } else { 0.010 };
         let mut path = Vec::new();
         let mut ups = Vec::new();
         for p in &pts {

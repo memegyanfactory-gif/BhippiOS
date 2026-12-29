@@ -61,6 +61,8 @@ struct Mat {
     alpha: f64,
     clear: bool,
     glow: V,
+    /// The picture of what it gives off, and how often it repeats.
+    lit: Option<(usize, f64)>,
     /// Picture, and how often it repeats.
     pic: Option<(usize, f64)>,
     /// Relief: picture and how strong.
@@ -161,6 +163,10 @@ impl Studio {
                     .base_color_texture
                     .and_then(&mut picture)
                     .map(|i| (i, f64::from(m.base_color_uv))),
+                lit: m
+                    .emissive_texture
+                    .and_then(&mut picture)
+                    .map(|i| (i, f64::from(m.base_color_uv))),
                 bump: m
                     .normal_texture
                     .and_then(&mut picture)
@@ -232,6 +238,13 @@ impl Studio {
         let px = self.pixel(pic, t, w, times);
         let line = |b: f64| b.powf(2.2);
         v(m.color.x * line(px[0]), m.color.y * line(px[1]), m.color.z * line(px[2]))
+    }
+
+    /// What it gives off by itself: a screen shows its picture.
+    fn glow(&self, t: &Tri, w: [f64; 3], m: &Mat) -> V {
+        let Some((pic, times)) = m.lit else { return m.glow };
+        let px = self.pixel(pic, t, w, times).map(|b| b.powf(2.2));
+        v(m.glow.x * px[0], m.glow.y * px[1], m.glow.z * px[2])
     }
 
     fn pixel(&self, pic: usize, t: &Tri, w: [f64; 3], times: f64) -> [f64; 3] {
@@ -366,7 +379,7 @@ impl Studio {
         }
         let l = self.light(q, n);
         let k = color * (1.0 - m.metal);
-        let mut out = v(k.x * l.x, k.y * l.y, k.z * l.z) + m.glow;
+        let mut out = v(k.x * l.x, k.y * l.y, k.z * l.z) + self.glow(t, hit.w, m);
         // What the pigment, or the metal, mirrors.
         let shine = soft(r, m.rough);
         let open = l.y.clamp(0.0, 1.0).sqrt();

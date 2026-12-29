@@ -1068,8 +1068,8 @@ pub(crate) fn seat(e: &Eject) -> Result<Geo, String> {
             let mut b = Geo::default();
             // The rails it goes up on, and the frame between them.
             for s in [1.0, -1.0] {
-                b.add(rbox([0.046, 1.52, 0.062], 0.006, Mat::Tone1).at(v(s * 0.158, 0.40, -0.265)).shaded(40.0));
-                b.add(rbox([0.020, 1.46, 0.020], 0.003, Mat::Steel).at(v(s * 0.158, 0.40, -0.226)).shaded(40.0));
+                b.add(rbox([0.046, 1.36, 0.062], 0.006, Mat::Tone1).at(v(s * 0.158, 0.32, -0.265)).shaded(40.0));
+                b.add(rbox([0.020, 1.30, 0.020], 0.003, Mat::Steel).at(v(s * 0.158, 0.32, -0.226)).shaded(40.0));
                 for k in 0..6 {
                     b.add(rod(v(s * 0.182, 0.24 * f64::from(k) - 0.20, -0.262), v(s, 0.24 * f64::from(k) - 0.20, -0.262), &[(0.0, 0.007, Mat::Steel), (0.004, 0.006, Mat::Steel), (0.004, 0.0, Mat::Steel)], 6));
                 }

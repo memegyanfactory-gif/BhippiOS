@@ -2,7 +2,6 @@
   "with": {"m": "tone3", "c": "paint"},
   "nodes": [
     {
-      "n": "ciws",
       "at": [0, 0, 0],
       "local": true,
       "move": {"kind": "turn", "axis": [0, 1, 0], "range": [-160, 160], "name": "Close-in gun"},
@@ -16,7 +15,6 @@
     },
     {
       "n": "ciws_gun",
-      "of": "ciws",
       "at": [0, 1.75, 0.05],
       "local": true,
       "move": {"kind": "turn", "axis": [-1, 0, 0], "range": [-20, 80], "name": "Barrel"},

@@ -91,6 +91,47 @@ impl Geo {
         }
         self
     }
+    /// Takes in one more of a thing whose first one was put in when there
+    /// were `first` islands: it lies on the same places in the unwrap.
+    pub fn add_alike(&mut self, mut o: Geo, first: u32) {
+        o.isl.iter_mut().for_each(|i| *i += first);
+        self.add_same(o);
+    }
+    /// Drawn in its own measures, put up at `at`: where its x, y and z go.
+    pub fn framed(mut self, at: V, ways: [V; 3]) -> Geo {
+        let way = |p: V| ways[0] * p.x + ways[1] * p.y + ways[2] * p.z;
+        self.p.iter_mut().for_each(|p| *p = way(*p) + at);
+        self.n.iter_mut().for_each(|n| *n = way(*n));
+        self
+    }
+    /// Only the quads whose number is wanted.
+    pub fn keep(&mut self, wanted: impl Fn(usize) -> bool) {
+        let mut i = 0;
+        self.q.retain(|_| {
+            i += 1;
+            wanted(i - 1)
+        });
+        let mut i = 0;
+        self.m.retain(|_| {
+            i += 1;
+            wanted(i - 1)
+        });
+    }
+    /// Turned over as a whole when it looks towards `c` rather than away.
+    pub fn facing_out(self, c: V) -> Geo {
+        let sum: f64 = (self.q.iter())
+            .map(|q| {
+                let mid = q.iter().fold(V::default(), |a, i| a + self.p[*i as usize]) * 0.25;
+                self.face_normal(*q).dot(mid - c)
+            })
+            .sum();
+        if sum < 0.0 { self.flipped() } else { self }
+    }
+    /// Turned over as a whole when its first quad does not look along `d`.
+    pub fn facing_first(self, d: V) -> Geo {
+        let over = self.q.first().is_some_and(|q| self.face_normal(*q).dot(d) < 0.0);
+        if over { self.flipped() } else { self }
+    }
     /// The same on the other side of the vehicle.
     /// Turns every quad over that does not look along `d`.
     pub fn facing(mut self, d: V) -> Geo {
@@ -377,21 +418,31 @@ pub(crate) fn bar_section(w: f64, h: f64, r: f64) -> Vec<[f64; 2]> {
     ]
 }
 
-/// A box with rounded edges: three by three quads on each side.
+/// A box with rounded edges: three by three quads on each side. A long side
+/// has more, since light is worked out at the points: a floor whose only points
+/// lie in its corners would be as dark as they are.
 pub(crate) fn rbox(size: [f64; 3], r: f64, m: Mat) -> Geo {
     let h = size.map(|s| s / 2.0);
     let r = r.min(h[0] * 0.95).min(h[1] * 0.95).min(h[2] * 0.95).max(1e-5);
+    let cuts = h.map(|h| {
+        let flat = 2.0 * (h - r);
+        if flat < 0.5 { 1 } else { (flat / 0.2).round().clamp(2.0, 32.0) as usize }
+    });
     let mut g = Geo::default();
     for side in 0..6 {
         let k = side / 2;
         let (a, b) = ((k + 1) % 3, (k + 2) % 3);
         let sign = if side % 2 == 0 { 1.0 } else { -1.0 };
-        let face = grid(3, 3, m, |i, j| {
-            let stop = |i: usize, h: f64| [-h, -h + r, h - r, h][i];
+        let face = grid(cuts[a] + 2, cuts[b] + 2, m, |i, j| {
+            let stop = |i: usize, h: f64, n: usize| match i {
+                0 => -h,
+                i if i == n + 2 => h,
+                i => mix(-h + r, h - r, (i - 1) as f64 / n as f64),
+            };
             let mut c = [0.0; 3];
             c[k] = h[k] * sign;
-            c[a] = stop(i, h[a]);
-            c[b] = stop(j, h[b]);
+            c[a] = stop(i, h[a], cuts[a]);
+            c[b] = stop(j, h[b], cuts[b]);
             let inner = [0, 1, 2].map(|q| c[q].clamp(-h[q] + r, h[q] - r));
             let d = V::of([0, 1, 2].map(|q| c[q] - inner[q]));
             V::of(inner) + d.unit() * r

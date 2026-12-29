@@ -2,7 +2,6 @@
   "with": {"m": "paint"},
   "nodes": [
     {
-      "n": "search",
       "at": [0, 0, 0],
       "local": true,
       "move": {"kind": "spin", "axis": [0, 1, 0], "range": [0.2, 0.2], "name": "Search radar"},

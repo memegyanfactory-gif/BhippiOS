@@ -41,7 +41,7 @@ use math::*;
 use mats::{Mat, hex};
 use mesh::Geo;
 use panel::{End, Hole, Net, crossing};
-use parts::{cabin, deck, lamp, trim, wheel};
+use parts::{cabin, deck, house, lamp, sea, spot, trim, wheel};
 use shop::Shop;
 pub use spec::Spec;
 use spec::{Panel, Part};
@@ -533,7 +533,17 @@ fn panel(
         turns,
         joined,
     };
-    let g = net.build_with(rims)?;
+    let mut g = net.build_with(rims)?;
+    if spec.livery.iter().any(|l| !l.m.is_empty()) {
+        let livery = bake::Livery::new(&spec.livery)?;
+        for k in 0..g.q.len() {
+            let q = g.q[k];
+            let mid = q.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
+            if let Some(name) = livery.inlay(mid, g.face_normal(q).unit(), g.m[k]) {
+                g.m[k] = trim::mat(name)?;
+            }
+        }
+    }
     Ok(Skin { g, whole: middle, used })
 }
 
@@ -670,6 +680,27 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             deck::ladder(V::of(*from), V::of(*to), [*w, *r, *step], V::of(*out), *cage, m(k)?)?,
             *both,
         ),
+        Part::Hull { on, m: k, under, boot, deck, rails, rail_h, rail_m } => {
+            let Some(spec::MasterSpec::Ship(s)) = spec.masters.get(on) else {
+                return Err(format!("{on} is no master of kind ship"));
+            };
+            let look = sea::Look {
+                m: m(k)?,
+                under: m(under)?,
+                boot: m(boot)?,
+                deck: m(deck)?,
+                rails,
+                rail_h: *rail_h,
+                rail_m: m(rail_m)?,
+            };
+            sea::hull(s, &look)?
+        }
+        Part::House(h) => pair(house::house(h, &m)?, h.both),
+        Part::Along { parts, p, v: side, on, n, step, lin, up, both } => {
+            let places = trim::stands(shop, p, *side, on.as_deref(), [*n as f64, *step], *lin, *up)?;
+            pair(copies(shop, spec, parts, &places, 1.0, *both)?, *both)
+        }
+        Part::Spot(l) => spot::spot(shop, l)?,
         Part::Spare { at, rot, axle, both } => {
             let a = spec.axles.get(*axle).ok_or("no such axle")?;
             let w = spec.wheels.get(&a.wheel).cloned().unwrap_or_default();
@@ -807,43 +838,21 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             g
         }
         Part::Group { parts, at, rot, scale, n, step, round, axis, both } => {
-            let before = shop.lights.borrow().len();
-            let mut one = Geo::default();
-            for (i, p) in parts.iter().enumerate() {
-                one.add(part(shop, spec, p).map_err(|e| format!("in the group, {i}: {e}"))?);
-            }
-            let own: Vec<Light> = shop.lights.borrow_mut().split_off(before);
             let axis = V::of(*axis).unit();
             let times = n.map(|n| n.max(1));
             let spin = (*round).max(1);
             if times.iter().product::<usize>() * spin > 20_000 {
                 return Err("a group of more than 20,000".into());
             }
-            let mut g = Geo::default();
+            let mut places = Vec::new();
             for i in 0..times.iter().product::<usize>() * spin {
                 let (k, s) = (i / spin, i % spin);
                 let (a, b, c) = (k % times[0], k / times[0] % times[1], k / times[0] / times[1]);
                 let o = V::of(*at) + v(step[0] * a as f64, step[1] * b as f64, step[2] * c as f64);
                 let angle = s as f64 / spin as f64 * std::f64::consts::TAU;
-                let way = |p: V| math::turn(turned(p, *rot), axis, angle);
-                let mut copy = one.clone().moved(|p| way(p * *scale) + o);
-                copy.n.iter_mut().for_each(|n| *n = way(*n));
-                g.add(copy);
-                let mut lights = shop.lights.borrow_mut();
-                for l in &own {
-                    let p = l.p.iter().map(|p| (way(V::of32(*p) * *scale) + o).f32()).collect();
-                    let l = Light {
-                        p,
-                        dir: way(V::of32(l.dir)).f32(),
-                        r: l.r * *scale as f32,
-                        ..l.clone()
-                    };
-                    if *both {
-                        lights.push(l.mirrored());
-                    }
-                    lights.push(l);
-                }
+                places.push((o, [X, Y, Z].map(|w| math::turn(turned(w, *rot), axis, angle))));
             }
+            let g = copies(shop, spec, parts, &places, *scale, *both)?;
             pair(g, *both)
         }
         Part::Seat { at, style, m: k, m2, both } => {
@@ -852,6 +861,48 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Air(a) => parts::air::air(shop, a)?,
         Part::Steering { at, tilt, r, race } => cabin::steering(V::of(*at), *tilt, *r, *race),
     })
+}
+
+/// Where one of many stands, and where its x, y and z go.
+type Stand = (V, [V; 3]);
+
+/// Parts drawn once and put up at many places.
+fn copies(
+    shop: &Shop,
+    spec: &Spec,
+    parts: &[Part],
+    places: &[Stand],
+    scale: f64,
+    both: bool,
+) -> Result<Geo, String> {
+    let before = shop.lights.borrow().len();
+    let mut one = Geo::default();
+    for (i, p) in parts.iter().enumerate() {
+        one.add(part(shop, spec, p).map_err(|e| format!("in the group, {i}: {e}"))?);
+    }
+    let own: Vec<Light> = shop.lights.borrow_mut().split_off(before);
+    let one = one.moved(|p| p * scale);
+    let mut g = Geo::default();
+    for (o, ways) in places {
+        let copy = one.clone().framed(*o, *ways);
+        // Many alike share their places in the unwrap.
+        if places.len() > 8 { g.add_alike(copy, 0) } else { g.add(copy) }
+        let way = |p: V| ways[0] * p.x + ways[1] * p.y + ways[2] * p.z;
+        let mut lights = shop.lights.borrow_mut();
+        for l in &own {
+            let l = Light {
+                p: l.p.iter().map(|p| (way(V::of32(*p) * scale) + *o).f32()).collect(),
+                dir: way(V::of32(l.dir)).f32(),
+                r: l.r * scale as f32,
+                ..l.clone()
+            };
+            if both {
+                lights.push(l.mirrored());
+            }
+            lights.push(l);
+        }
+    }
+    Ok(g)
 }
 
 /// One node of the file.
@@ -1091,7 +1142,16 @@ struct Lit {
 /// Lights that are plain parts: what they do, and when their turn comes in a
 /// signal: `lamp_turn@0.5`.
 fn named(p: &Part, g: &mut Geo) {
-    if matches!(p, Part::Lamp { .. } | Part::Mirror { .. } | Part::Group { .. } | Part::Air(..)) {
+    let own = matches!(
+        p,
+        Part::Lamp { .. }
+            | Part::Spot(_)
+            | Part::Mirror { .. }
+            | Part::Group { .. }
+            | Part::Along { .. }
+            | Part::Air(..)
+    );
+    if own {
         return;
     }
     let strip = matches!(p, Part::Strip { .. });
@@ -1121,10 +1181,10 @@ fn named(p: &Part, g: &mut Geo) {
 
 /// Where the plain parts that give light are.
 fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
-    if matches!(p, Part::Lamp { .. } | Part::Mirror { .. }) {
+    if matches!(p, Part::Lamp { .. } | Part::Spot(_) | Part::Mirror { .. }) {
         return;
     }
-    let mut boxes: BTreeMap<(Mat, u32, bool), (V, V)> = BTreeMap::new();
+    let mut boxes: BTreeMap<(Mat, [i64; 3], bool), (V, V)> = BTreeMap::new();
     for (q, m) in g.q.iter().zip(&g.m) {
         // Windows and nozzles glow; they are no lamps.
         let quiet =
@@ -1133,8 +1193,11 @@ fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
             continue;
         }
         let (a, c) = (g.p[q[0] as usize], g.p[q[2] as usize]);
-        // Each lamp of a group by itself.
-        let which = if matches!(p, Part::Group { .. }) { g.isl[q[0] as usize] } else { 0 };
+        // Each lamp of a group by itself; pieces close together become one.
+        let many = matches!(p, Part::Group { .. } | Part::Along { .. });
+        let mid = (a + c) * 0.5;
+        let cell = |v: f64| if many { (v / 0.5).floor() as i64 } else { 0 };
+        let which = [cell(mid.x), cell(mid.y), cell(mid.z)];
         let e = boxes.entry((*m, which, a.x + c.x < 0.0)).or_insert((a, a));
         for i in q {
             let q = g.p[*i as usize];
@@ -1273,6 +1336,20 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
     let count_parts = std::env::var_os("COUNT").is_some();
     let mut lamps: Vec<Lit> = Vec::new();
     for (i, p) in spec.parts.iter().enumerate() {
+        let mut p = p.clone();
+        // So does the frame of a grille.
+        if let Part::Grille { style, frame, .. } = &mut p
+            && *frame > 0.0
+            && style != "frame"
+        {
+            let mut edge = spec.parts[i].clone();
+            if let Part::Grille { style, .. } = &mut edge {
+                *style = "frame".into();
+            }
+            *frame = 0.0;
+            thin.add(part(shop, spec, &edge).map_err(|e| format!("part {i}: {e}"))?);
+        }
+        let p = &p;
         let g = part(shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
         lit(p, &g, &mut lamps);
         if count_parts {
@@ -1282,7 +1359,12 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
                 format!("{p:?}").chars().take(70).collect::<String>()
             );
         }
-        if matches!(p, Part::Text { .. } | Part::Strip { .. }) { thin.add(g) } else { body.add(g) }
+        let flat = match p {
+            Part::Text { .. } | Part::Strip { .. } => true,
+            Part::Grille { style, .. } => style == "frame",
+            _ => false,
+        };
+        if flat { thin.add(g) } else { body.add(g) }
     }
     cluster(&lamps, &mut shop.lights.borrow_mut());
     let solid = body.islands();
@@ -1481,6 +1563,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             hi = v(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
         }
     }
+    // What shades a place stands near it, near being more on a larger thing.
+    let reach = 0.9 * ((hi - lo).len() / 5.4).sqrt().clamp(0.4, 9.0);
     let size = match metres {
         m if m > 40.0 => 4096,
         m if m > 5.0 => 2048,
@@ -1488,7 +1572,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
     };
     let mut guide = bake::Picture::new(size);
     let livery = bake::Livery::new(&spec.livery)?;
-    let painted = !spec.livery.is_empty();
+    let painted = spec.livery.iter().any(|l| l.m.is_empty());
     let mut color = bake::Picture::new(if painted { 4096 } else { 1 });
     let mut skin: Vec<([[f64; 2]; 3], [V; 3], [V; 3], Mat)> = Vec::new();
     let paint = |m: Mat| -> [f32; 3] {
@@ -1505,7 +1589,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         }
         let g = &p.geo;
         let light = if !p.spins() && !p.name.starts_with("wheel_") {
-            bake::sky(g, p.at, &all, 40, 0.9)
+            bake::sky(g, p.at, &all, 40, reach)
         } else {
             // A wheel turns: only its own shape shades it.
             let mut own = Vec::new();
@@ -1731,8 +1815,15 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         } else {
             tiling[*at] = if wide > 0.0 { 1.0 / wide } else { 1.0 };
         }
-        s.double_sided =
-            matches!(m, Mat::Glass | Mat::Privacy | Mat::Lens | Mat::LensRed | Mat::LensAmber);
+        s.double_sided = matches!(
+            m,
+            Mat::Glass
+                | Mat::Canopy
+                | Mat::Privacy
+                | Mat::Lens
+                | Mat::LensRed
+                | Mat::LensAmber
+        );
         if !m.lamp().is_empty() {
             let side = ["both", "left", "right"][usize::from(*half)];
             if *half > 0 {
@@ -1894,7 +1985,12 @@ fn tint(spec: &Spec, m: Mat, s: &mut SceneMaterial) -> Result<(), String> {
             .ok_or_else(|| format!("{c} is not a colour like #aabbcc or #aabbcc/0.4/1"))?;
         s.base_color = [c[0], c[1], c[2], s.base_color[3]];
         s.roughness = rough.unwrap_or(s.roughness);
-        s.metallic = metal.unwrap_or(s.metallic);
+        // Glass has no metal in it: there it is how dense its colour is.
+        if s.blend {
+            s.base_color[3] = metal.unwrap_or(s.base_color[3]);
+        } else {
+            s.metallic = metal.unwrap_or(s.metallic);
+        }
     }
     Ok(())
 }

@@ -2,7 +2,6 @@
   "with": {"w": "wood"},
   "nodes": [
     {
-      "n": "steer",
       "at": [0, 0.92, -0.38],
       "local": true,
       "move": {"kind": "turn", "axis": [0, 0, 1], "range": [-360, 360], "name": "Wheel"},

@@ -28,6 +28,7 @@ mats! {
     Steel = "steel",
     Glass = "glass",
     Privacy = "privacy",
+    Canopy = "canopy",
     Frit = "frit",
     Mirror = "mirror",
     Lens = "lens",
@@ -71,6 +72,8 @@ mats! {
     LampHigh = "lamp_high",
     LampBulb = "lamp_bulb",
     LampFog = "lamp_fog",
+    LampSpot = "lamp_spot",
+    LampSpotBowl = "lamp_spot_bowl",
     LampTail = "lamp_tail",
     LampTailTurn = "lamp_tail_turn",
     LampTailBrake = "lamp_tail_brake",
@@ -126,6 +129,10 @@ impl Mat {
             // A halogen bulb with two threads.
             Mat::LampBulb => &[("beam", [9.0, 7.6, 5.6]), ("high", [16.0, 13.6, 10.2])],
             Mat::LampFog => &[("fog", [10.0, 9.7, 9.2])],
+            // Lamps on a roof bar or in front of the grille: on with the high
+            // beam, and with a switch of their own.
+            Mat::LampSpot => &[("high", [15.0, 14.4, 13.2]), ("fog", [15.0, 14.4, 13.2])],
+            Mat::LampSpotBowl => &[("high", [3.4, 3.2, 2.9]), ("fog", [3.4, 3.2, 2.9])],
             Mat::LampTail => &[TAIL],
             Mat::LampTailTurn => &[TAIL, TURN],
             Mat::LampTailBrake => &[TAIL, BRAKE],
@@ -305,6 +312,8 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Satin => flat(m, [0.72, 0.725, 0.73], 1.0, 0.33, "metal"),
         Mat::Steel => flat(m, [0.50, 0.49, 0.48], 1.0, 0.42, "metal"),
         Mat::Glass => glass([0.02, 0.028, 0.026], 0.28, 1.52),
+        // Acrylic glass over a cockpit: clear.
+        Mat::Canopy => glass([0.42, 0.47, 0.46], 0.07, 1.49),
         Mat::Privacy => glass([0.006, 0.007, 0.008], 0.82, 1.52),
         Mat::Frit => coat(flat(m, [0.004, 0.004, 0.005], 0.0, 0.25, "glass"), 1.0, 0.02),
         Mat::Mirror => flat(m, [0.93, 0.94, 0.95], 1.0, 0.02, "glass"),
@@ -385,12 +394,17 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Wood => coat(flat(m, [0.16, 0.065, 0.022], 0.0, 0.5, "none"), 0.8, 0.08),
         // Titanium blued by heat, for exhaust tips.
         Mat::Hot => flat(m, [0.42, 0.36, 0.40], 1.0, 0.28, "metal"),
+        // A mirror while it is off, full of light while it is on.
+        Mat::LampSpotBowl => {
+            SceneMaterial { emissive: [0.0; 3], ..flat(m, [0.91, 0.92, 0.92], 1.0, 0.09, "none") }
+        }
         Mat::LampDay
         | Mat::LampDayTurn
         | Mat::LampBeam
         | Mat::LampHigh
         | Mat::LampBulb
         | Mat::LampFog
+        | Mat::LampSpot
         | Mat::LampTail
         | Mat::LampTailTurn
         | Mat::LampTailBrake
