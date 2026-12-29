@@ -307,7 +307,9 @@ pub(crate) fn dash(c: &Cabin, m: Mat, m2: Mat) -> Geo {
     let down = if work { 0.055 } else { 0.050 };
     let at = v(x, dy - down, dz - if work { 0.190 } else { 0.175 });
     let (tilt, r) = if work { (38.0, 0.215) } else { (22.0, 0.180) };
-    g.add(wheel(at, tilt, r, c.style.as_str(), m, m2));
+    if !c.alone {
+        g.add(wheel(at, tilt, r, c.style.as_str(), m, m2));
+    }
     g
 }
 

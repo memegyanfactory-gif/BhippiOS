@@ -28,16 +28,16 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 | `tube` `bar` `box` `blob` `lathe` `loft` `sheet` | basic shapes. `lathe` turns `[x, radius]` about its own X axis: `rot [0,-90,0]` points it forward, `[0,90,0]` back, `[0,0,90]` up; `arc: [from, to]` makes a part of the round only (half a fairing), and an outline that comes back to its beginning gets an edge at both ends. `loft` joins rounded rectangles `[x,y,z, width, height, corner]` along `x`, `y` or `z` |
 | `slab` | a plate cut to an outline `p` (`[a, b]` or `[a, b, corner radius]` as seen from `v`), `thick`, `at` its middle on the way through it, `r` its rounded edges, `holes` `[a, b, radius]` that go through: frames, gussets, brackets, booms and arms (thick ones are box beams), armour, the sides of a bucket. `c`: which four points are the corners of its grid, if it says that it folds |
 | `group` | parts drawn once, put up many times: `n [6,1,1]` with `step`, or `round: 12` about `axis`; `at`, `rot`, `scale`, `both` |
-| `wheel` | a wheel in its own measures (landing gear, bikes, trailers): `r`, `w`, `rim`, `wheel` (one of `wheels`), `disc` |
+| `wheel` | a wheel in its own measures (landing gear, bikes, trailers): `r`, `w`, `rim`, `wheel` (one of `wheels`), `disc`. One of `wheels` can also have a white band on its tyre (`white [from, to]`, shares of the wall's height; `white_m`) and a pressed cover instead of nuts (`cover [share of the rim, bulge]`, `cover_m`, `ribs`) |
 | `rail` | a railing along points: `h`, `step`, `rails` |
 | `ladder` | `from`, `to`, `out` (where the climber stands), `cage` |
 | `blade` `wing` | aerofoils: race wings, vanes, rotor and propeller blades |
 | `strip` | a bar along a curve |
-| `lamp` | a lamp with depth: `items` are projector, bulb, ring, led, cells, block, fins, each with `f` (its function) |
+| `lamp` | a lamp with depth: `items` are projector, bulb, ring, led, cells, block, fins, each with `f` (its function). A `bulb` stands in a bowl of mirror facets that is full of light while it is on; with `f: "bulb"` it has two threads, low and high beam in one: the round lamps of old cars |
 | `spot` | a round lamp: `at`, `dir`, `r`, `f` (`spot`, `beam`, `high`, `fog` …), `style` `rally` (deep mirror, bulb behind a cap), `classic` (domed, cut glass), `led` (projector in a ring of light), `cells`; `deep` gives it a case |
 | `grille` | hex, slats, louvres (`turn`), bars, mesh, cells, none (a recess, with walls of `m`), frame |
 | `decal` | a disc or a ring of foil on a master: `at`, `r [inner, outer]`: a start number's field with a clean edge |
-| `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say. `text` with `flat: true` is printed foil. `sheet` with `round` has round corners |
+| `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say. `text` with `flat: true` is printed foil, with `at3` it stands in space (`both`: readable on either side). `|` in a `plate`'s text begins a second line. `seat` in style `"lux low"` (any style and ` low`) has no headrest. `sheet` with `round` has round corners |
 
 `both: true` puts it on the other side too. A `group` with `flip: true` draws its parts on the left and puts them up on the right alone, as their mirror image.
 
@@ -190,6 +190,8 @@ where to look from:
 
 `"views": [{"n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5, 90]}]`: eyes at a seated or standing height; the page offers
 each as a place to stand.
+
+More of `cabin`: `low` is seats without headrests (old cars), `alone` has neither steering wheel nor pedals (it drives itself), `cage` a roll cage, `right_hand` the wheel on the right.
 
 A cabin whose body lies on a master of its own says so: `"cabin": {"on": "cab", …}`; then roof, pillars, doors and window
 openings of all panels on it are lined. Any other room gets its walls from the bodywork too, round its doors and windows:

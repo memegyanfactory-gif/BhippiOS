@@ -386,7 +386,9 @@ fn rim(w: &Wheel, t: &Tire, disc: f64) -> Geo {
         g.add(lathe(&hub, 40, face));
     }
     let xh = if w.steel { deep - w.dish } else { front(w.hub * 0.8) };
-    if w.lock {
+    if w.cover[0] > 0.0 {
+        g.add(cover(w, deep + 0.004, r * w.cover[0].min(0.95)));
+    } else if w.lock {
         let p = [
             (xh + 0.045, 0.012),
             (xh + 0.045, 0.024),
@@ -433,6 +435,65 @@ fn rim(w: &Wheel, t: &Tire, disc: f64) -> Geo {
         g.add(brake_disc(disc, disc_x(t, w)));
     }
     g
+}
+
+/// A pressed cover: a dome with the vehicle's letter, a groove, ribs, and a
+/// rolled edge of radius `r`; `x` is where the edge lies.
+fn cover(w: &Wheel, x: f64, r: f64) -> Geo {
+    let m = Mat::of(&w.cover_m).unwrap_or(Mat::Chrome);
+    let up = w.cover[1];
+    let mut p: Vec<(f64, f64)> = vec![(x + up, 0.0005)];
+    p.extend((1..=6).map(|i| {
+        let t = i as f64 / 6.0;
+        (x + up * (1.0 - 0.45 * t * t), r * 0.46 * t)
+    }));
+    p.extend([
+        (x + up * 0.40, r * 0.49),
+        (x + up * 0.34, r * 0.53),
+        (x + up * 0.42, r * 0.57),
+        (x + up * 0.36, r * 0.70),
+        (x + up * 0.24, r * 0.86),
+        (x + up * 0.10, r * 0.93),
+        (x + up * 0.16, r * 0.965),
+        (x, r),
+        (x - 0.010, r * 0.995),
+    ]);
+    let mut g = lathe(&p, 64, m).flipped();
+    for k in 0..w.ribs {
+        let a = k as f64 / w.ribs as f64 * TAU;
+        let long = r * 0.24;
+        let rib = rbox([0.006, long, (r * 0.05).min(0.012)], 0.0022, m);
+        g.add(rib.moved(|p| turn(p + v(x + up * 0.30, r * 0.735, 0.0), X, a)));
+    }
+    let (ribbons, long) = font::ribbons(&w.cap, 0.2, 0.0);
+    let h = r * 0.30;
+    for l in ribbons.iter().filter(|l| l.len() > 1) {
+        let s = grid(l.len() - 1, 1, Mat::Dark, |i, j| {
+            let q = l[i][j];
+            let (y, z) = ((q[1] - 0.5) * h, -(q[0] - long / 2.0) * h);
+            let t = (y * y + z * z) / (r * 0.46 * r * 0.46);
+            v(x + up * (1.0 - 0.45 * t) + 0.0010, y, z)
+        });
+        g.add(if s.face_normal(s.q[0]).x > 0.0 { s } else { s.flipped() });
+    }
+    g
+}
+
+/// The white band on the tyre's side: it follows the wall a hair above it.
+fn white(w: &Wheel, t: &Tire) -> Geo {
+    if w.white[1] <= w.white[0] {
+        return Geo::default();
+    }
+    let m = Mat::of(&w.white_m).unwrap_or(Mat::Tone12);
+    let n = 8;
+    let g = grid(72, n, m, |i, j| {
+        let k = mix(w.white[0], w.white[1], j as f64 / n as f64);
+        let r = t.rim + (t.r - t.rim) * k;
+        let up = if j == 0 || j == n { -0.0004 } else { 0.0016 };
+        polar(t.side_x(r) + up, r, (i % 72) as f64 / 72.0 * TAU)
+    });
+    let out = g.face_normal(g.q[0]).x > 0.0;
+    if out { g } else { g.flipped() }.shaded(60.0)
 }
 
 /// A round flat face looking along +X, in quads.
@@ -591,5 +652,6 @@ pub(crate) fn wheel(a: &Axle, w: &Wheel, way: f64) -> Geo {
         r.add(lathe(&[(o.x - t.half * 0.8, a.rim), (o.x + t.half, a.rim - 0.02)], 40, Mat::Dark));
     }
     g.add(r.shaded(36.0));
+    g.add(white(w, &t));
     g
 }

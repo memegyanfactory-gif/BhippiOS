@@ -96,6 +96,8 @@ struct Tub {
     out: f64,
     /// It looks along the lamp's way, and has the wall behind it.
     solid: bool,
+    /// How far its bowl reaches back.
+    back: f64,
 }
 
 impl Room<'_> {
@@ -179,7 +181,7 @@ impl Room<'_> {
         let q = self.flat(p);
         (self.tubs.iter().filter(|t| t.solid))
             .map(|t| {
-                let d = (p - t.at).dot(self.aim.dir) + 0.006;
+                let d = (p - t.at).dot(self.aim.dir) + 0.006 + t.back;
                 (d - self.deep).max(0.0) * (1.0 - smooth(t.out + 0.004, t.out + 0.026, far(q, t.q)))
             })
             .fold(0.0, f64::max)
@@ -427,7 +429,9 @@ fn plan(room: &mut Room<'_>, items: &[Item], ways: &mut Vec<Way>) -> Result<(), 
                 }
             }
         }
-        room.tubs.push(Tub { q, at: p - room.aim.dir * d, r, out, solid: it.i != "ring" });
+        let back = if it.i == "bulb" { r * 0.64 } else { 0.0 };
+        let at = p - room.aim.dir * d;
+        room.tubs.push(Tub { q, at, r, out, solid: it.i != "ring", back });
     }
     // Then once more, round the projectors.
     for it in items.iter().filter(|i| guide(i)) {
@@ -807,15 +811,29 @@ fn item(
             made.soft.add(put(lathe(&rim, 40, Mat::Chrome)));
             // A bowl of mirror cut into facets, as reflectors are.
             let n = 28;
-            let bowl = grid(n, 6, Mat::Crystal, |i, j| {
+            let mirror = match m {
+                Mat::LampBeam => Mat::LampBeamBowl,
+                Mat::LampHigh => Mat::LampHighBowl,
+                Mat::LampBulb => Mat::LampBulbBowl,
+                Mat::LampFog => Mat::LampFogBowl,
+                Mat::LampSpot => Mat::LampSpotBowl,
+                _ => Mat::Crystal,
+            };
+            let bowl = |i: usize, j: usize| {
                 let t = 1.0 - j as f64 / 6.0;
                 let odd = (i % n) % 2 == j % 2;
                 let lift = if j > 0 && j < 6 && odd { r * 0.022 } else { 0.0 };
                 let a = (i % n) as f64 / n as f64 * TAU;
                 let q = (r * 0.955 * t).max(r * 0.10);
                 v(0.004 - r * 0.62 * (1.0 - t * t) + lift, q * a.cos(), q * a.sin())
-            });
-            made.cut.add(put(bowl.looking(X)));
+            };
+            // Coloured lamps shine from the depth of the bowl, white ones
+            // fill all of it.
+            let deep = if mirror == Mat::Crystal && !m.lamp().is_empty() { 3 } else { 6 };
+            made.cut.add(put(grid(n, deep, mirror, bowl).looking(X)));
+            if deep < 6 {
+                made.cut.add(put(grid(n, 6 - deep, m, |i, j| bowl(i, j + deep)).looking(X)));
+            }
             let bulb = blob([r * 0.42, r * 0.34, r * 0.34], 2.0, 4, m).at(v(-r * 0.40, 0.0, 0.0));
             made.soft.add(put(at_once(bulb)));
             // A cap in front of the bulb.

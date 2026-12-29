@@ -189,17 +189,17 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
         let y = c.hip + if k > 0 { 0.02 } else { 0.0 };
         match (k, count) {
             (_, 0) => {}
-            (0, 1) => g.add(seat(v(driver, y, *z), &c.style, m, m2)),
-            (_, 1) => g.add(seat(v(0.0, y, *z), "bench", m, m2)),
+            (0, 1) => g.add(seat(v(driver, y, *z), &c.style, c.low, m, m2)),
+            (_, 1) => g.add(seat(v(0.0, y, *z), "bench", c.low, m, m2)),
             (0, 2) => {
                 for s in [-1.0, 1.0] {
-                    g.add(seat(v(s * c.seat_x, y, *z), &c.style, m, m2));
+                    g.add(seat(v(s * c.seat_x, y, *z), &c.style, c.low, m, m2));
                 }
             }
             (_, 2) if c.style == "lux" && k == last && k == 1 => {
                 // Two seats of their own, with a rest for the arms between.
                 for s in [-1.0, 1.0] {
-                    g.add(seat(v(s * c.seat_x, y, *z), "lux", m, m2));
+                    g.add(seat(v(s * c.seat_x, y, *z), "lux", c.low, m, m2));
                 }
                 let w = (c.seat_x - 0.275) * 2.0;
                 if w > 0.09 {
@@ -221,12 +221,13 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
                     ));
                 }
             }
-            (_, n) => g.add(seats::bench(v(0.0, y, *z), half - 0.155, *n, m, mid)),
+            (_, n) => g.add(seats::bench(v(0.0, y, *z), half - 0.155, *n, c.low, m, mid)),
         }
     }
     // Pedals, drilled, and a rest for the left foot.
     let feet = v(driver, c.floor + 0.135, dz + 0.17);
-    for (x, w, h, y) in [(-0.105, 0.050, 0.130, -0.015), (0.020, 0.074, 0.058, 0.010)] {
+    let pedals = [(-0.105, 0.050, 0.130, -0.015), (0.020, 0.074, 0.058, 0.010)];
+    for (x, w, h, y) in pedals.into_iter().filter(|_| !c.alone) {
         let x = if driver > 0.0 { x } else { -x };
         let f = Face {
             at: feet + v(x, y, 0.0),

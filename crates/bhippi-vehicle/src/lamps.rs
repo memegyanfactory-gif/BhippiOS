@@ -88,7 +88,14 @@ pub(crate) fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
         // Windows and nozzles glow; they are no lamps.
         let quiet = matches!(
             m,
-            Mat::Window | Mat::Engine | Mat::Engine2 | Mat::LampSpotBowl | Mat::LampFogBowl
+            Mat::Window
+                | Mat::Engine
+                | Mat::Engine2
+                | Mat::LampSpotBowl
+                | Mat::LampFogBowl
+                | Mat::LampBeamBowl
+                | Mat::LampHighBowl
+                | Mat::LampBulbBowl
         );
         if m.lamp().is_empty() || quiet {
             continue;

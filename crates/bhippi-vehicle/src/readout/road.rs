@@ -185,7 +185,7 @@ pub(super) fn rear(g: &mut Page<'_>) {
     for (y, h, c) in [(226.0, 0.0, RED), (176.0, 0.33, AMBER), (136.0, 0.62, GREEN)] {
         let half = |t: f64| 96.0 - 62.0 * t;
         g.line(&[[128.0 - half(h), y], [128.0 + half(h), y]], 2.2, c);
-        let n = (y + if h < 0.5 { 40.0 } else { 22.0 } * -1.0, h + if h < 0.5 { 0.26 } else { 0.16 });
+        let n = (y - if h < 0.5 { 40.0 } else { 22.0 }, h + if h < 0.5 { 0.26 } else { 0.16 });
         for s in [-1.0, 1.0] {
             g.line(&[[128.0 + s * half(h), y], [128.0 + s * half(n.1), n.0]], 2.2, c);
         }

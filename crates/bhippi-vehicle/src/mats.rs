@@ -76,6 +76,9 @@ mats! {
     LampSpot = "lamp_spot",
     LampSpotBowl = "lamp_spot_bowl",
     LampFogBowl = "lamp_fog_bowl",
+    LampBeamBowl = "lamp_beam_bowl",
+    LampHighBowl = "lamp_high_bowl",
+    LampBulbBowl = "lamp_bulb_bowl",
     LampTail = "lamp_tail",
     LampTailTurn = "lamp_tail_turn",
     LampTailBrake = "lamp_tail_brake",
@@ -142,6 +145,9 @@ impl Mat {
             Mat::LampSpot => &[("high", [15.0, 14.4, 13.2]), ("fog", [15.0, 14.4, 13.2])],
             Mat::LampSpotBowl => &[("high", [3.4, 3.2, 2.9]), ("fog", [3.4, 3.2, 2.9])],
             Mat::LampFogBowl => &[("fog", [2.7, 2.5, 2.2])],
+            Mat::LampBeamBowl => &[("beam", [3.6, 3.4, 3.1])],
+            Mat::LampHighBowl => &[("high", [3.8, 3.6, 3.3])],
+            Mat::LampBulbBowl => &[("beam", [2.9, 2.5, 1.9]), ("high", [4.6, 4.0, 3.1])],
             Mat::LampTail => &[TAIL],
             Mat::LampTailTurn => &[TAIL, TURN],
             Mat::LampTailBrake => &[TAIL, BRAKE],
@@ -414,7 +420,11 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         // Titanium blued by heat, for exhaust tips.
         Mat::Hot => flat(m, [0.42, 0.36, 0.40], 1.0, 0.28, "metal"),
         // A mirror while it is off, full of light while it is on.
-        Mat::LampSpotBowl | Mat::LampFogBowl => {
+        Mat::LampSpotBowl
+        | Mat::LampFogBowl
+        | Mat::LampBeamBowl
+        | Mat::LampHighBowl
+        | Mat::LampBulbBowl => {
             SceneMaterial { emissive: [0.0; 3], ..flat(m, [0.91, 0.92, 0.92], 1.0, 0.09, "none") }
         }
         Mat::LampDay

@@ -770,6 +770,15 @@ pub struct Wheel {
     pub text: String,
     /// The letter on the hub's cap; left out: the first of the vehicle's name.
     pub cap: String,
+    /// A white band on the tyre's side, from and to as shares of the wall's
+    /// height, and what it is made of.
+    pub white: P2,
+    pub white_m: String,
+    /// A pressed cover over the middle instead of nuts: its radius as a share
+    /// of the rim's, how far it bulges, ribs round it.
+    pub cover: P2,
+    pub cover_m: String,
+    pub ribs: usize,
     /// Colour of the outer edge of the rim, by material.
     pub lip: Option<String>,
     /// A plain steel wheel with round holes.
@@ -791,6 +800,11 @@ impl Default for Wheel {
             tread: "road".into(),
             text: "STEEL BELTED RADIAL".into(),
             cap: String::new(),
+            white: [0.0, 0.0],
+            white_m: "tone12".into(),
+            cover: [0.0, 0.0],
+            cover_m: "chrome".into(),
+            ribs: 0,
             lip: None,
             steel: false,
         }
@@ -827,6 +841,10 @@ pub struct Cabin {
     pub decor: Option<String>,
     pub cage: bool,
     pub right_hand: bool,
+    /// It drives itself: no steering wheel, no pedals.
+    pub alone: bool,
+    /// Seats of the old kind, without headrests.
+    pub low: bool,
     /// The master it sits in, if that is not `body`: what lies on it is
     /// lined, round its doors and windows too.
     pub on: Option<String>,
@@ -851,6 +869,8 @@ impl Default for Cabin {
             decor: None,
             cage: false,
             right_hand: false,
+            alone: false,
+            low: false,
             on: None,
         }
     }

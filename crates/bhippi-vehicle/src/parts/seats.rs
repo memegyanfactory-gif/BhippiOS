@@ -170,11 +170,11 @@ fn middle(style: &str, m2: Mat) -> Mat {
     }
 }
 
-pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
+pub(crate) fn seat(at: V, style: &str, low: bool, m: Mat, m2: Mat) -> Geo {
     if style == "bench" {
-        return bench(at, 0.235, 1, m, middle("sport", m2));
+        return bench(at, 0.235, 1, low, m, middle("sport", m2));
     }
-    let sport = matches!(style, "sport" | "race");
+    let sport = matches!(style, "sport" | "race") && !low;
     let race = style == "race";
     let side = if race {
         0.105
@@ -241,7 +241,7 @@ pub(crate) fn seat(at: V, style: &str, m: Mat, m2: Mat) -> Geo {
             ));
         }
     }
-    if !sport {
+    if !sport && !low {
         g.add(headrest(v(0.0, 0.738, -0.292), 0.275, m));
     }
     if race {
@@ -445,7 +445,7 @@ fn harness(g: &mut Geo) {
 }
 
 /// A bench for one or more: hollows with ridges between them.
-pub(crate) fn bench(at: V, half: f64, seats: usize, m: Mat, mid: Mat) -> Geo {
+pub(crate) fn bench(at: V, half: f64, seats: usize, low: bool, m: Mat, mid: Mat) -> Geo {
     let n = seats as f64;
     let mut top: Vec<Across> = Vec::new();
     let mut seams = Vec::new();
@@ -531,7 +531,9 @@ pub(crate) fn bench(at: V, half: f64, seats: usize, m: Mat, mid: Mat) -> Geo {
     for k in 0..seats {
         let x = half * (-1.0 + (2.0 * k as f64 + 1.0) / n);
         let wide = (half * 2.0 / n * 0.62).min(0.27);
-        g.add(headrest(v(x, 0.716, -0.300), wide, m));
+        if !low {
+            g.add(headrest(v(x, 0.716, -0.300), wide, m));
+        }
         // Buckles in the crease.
         if k + 1 < seats || seats == 1 {
             let q = v(x + half / n * 0.96, 0.030, -0.078);

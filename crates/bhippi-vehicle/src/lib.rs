@@ -985,7 +985,9 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             if *flip { g.mirrored() } else { pair(g, *both) }
         }
         Part::Seat { at, style, m: k, m2, both } => {
-            pair(cabin::seat(V::of(*at), style, m(k)?, m(m2)?), *both)
+            let old = style.strip_suffix(" low");
+            let g = cabin::seat(V::of(*at), old.unwrap_or(style), old.is_some(), m(k)?, m(m2)?);
+            pair(g, *both)
         }
         Part::Air(a) => parts::air::air(shop, a)?,
         Part::Steering { at, tilt, r, race } => cabin::steering(V::of(*at), *tilt, *r, *race),
