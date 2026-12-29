@@ -298,7 +298,7 @@ fn rim(w: &Wheel, t: &Tire, disc: f64) -> Geo {
     if w.steel {
         // A pressed disc with a raised ring and round holes shown dark.
         let p: Vec<(f64, f64)> = [
-            (0.0, 0.03),
+            (0.0, 0.0005),
             (0.0, w.hub),
             (0.016, w.hub + 0.018),
             (0.02, r * 0.56),
@@ -509,7 +509,7 @@ pub(crate) fn caliper(a: &Axle, w: &Wheel, way: f64) -> Geo {
     if a.open {
         // A wheel that stands free shows its inner side: a drum round the
         // brake closes it.
-        let (r, xi) = (a.rim - 0.036, -t.half * 0.82);
+        let (r, xi) = (a.rim - 0.0295, -t.half * 0.82);
         let p = [
             (xi - 0.020, 0.0005),
             (xi - 0.020, r * 0.34),
