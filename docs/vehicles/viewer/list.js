@@ -36,7 +36,7 @@
   P.readThumbs = function () { try { return JSON.parse(localStorage.getItem('bhippi-vehicle-thumbs')) || {}; } catch (e) { return {}; } };
   P.thumbOf = function (v) { const t = this.thumbs[v.id]; return v.thumb || (t && t.b === v.bytes ? t.u : null); };
   P.keepThumb = function (i) {
-    const s = this.app.slots[i], v = this.app.entry(s.id), c = s.car; if (!v || !c || c.entry !== v || this.thumbOf(v) || s.place.key !== 'studio' || c.paint || Object.values(c.level).some(Boolean) || c.own.length || c.sway) return;
+    const s = this.app.slots[i], v = this.app.entry(s.id), c = s.car; if (!v || !c || c.entry !== v || this.thumbOf(v) || s.place.name !== 'studio' || c.paint || Object.values(c.level).some(Boolean) || c.own.length || c.sway || c.poseN || c.lift || (c.swims && !c.water)) return;
     const u = this.app.thumb(i); if (!u) return; this.thumbs[v.id] = { b: v.bytes, u }; try { localStorage.setItem('bhippi-vehicle-thumbs', JSON.stringify(this.thumbs)); } catch (e) { /* no room: only for now */ }
     for (const im of [...this.root.querySelectorAll(`[data-thumb="${CSS.escape(v.id)}"]`), ...[this.cards.get(v.id)].filter(Boolean).map((e) => e.firstChild)]) this.paintThumb(im, u);
   };
@@ -90,7 +90,7 @@
     else out = shelves.flatMap(([k, l]) => [head(NAMES[k], l.length), ...l.map((v) => this.card(v))]);
     if (!out.length) out = [h('div', { class: 'nothing', html: svg('search', 22) }, h('b', {}, 'Nothing found'), h('small', {}, this.words.length ? `No vehicle fits “${this.elFind.value.trim()}”${this.cat === 'all' ? '' : ' here'}.` : 'No vehicle fits this choice.'), button('undo', 'Show all vehicles again', () => this.pickList({ cat: 'all', by: '', words: '' }), { label: 'Show all', class: 'words' }))];
     // Every choice keeps the place it was left at.
-    if (this.key !== undefined) this.spots.set(this.key, this.elCards.scrollTop); this.key = this.listKey(); this.elCards.replaceChildren(...out); this.syncList(); if (stay) this.reveal(); else this.elCards.scrollTop = this.spots.get(this.key) || 0;
+    if (this.shelf !== undefined) this.spots.set(this.shelf, this.elCards.scrollTop); this.shelf = this.listKey(); this.elCards.replaceChildren(...out); this.syncList(); if (stay) this.reveal(); else this.elCards.scrollTop = this.spots.get(this.shelf) || 0;
   };
   P.syncList = function () {
     if (!this.elCards) return; const slots = this.app.slots, ids = slots.map((s) => s.id);

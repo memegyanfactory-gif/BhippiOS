@@ -20,6 +20,11 @@
     move: (p) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p[0], p[1], p[2], 1]),
     turnX: (a) => { const s = Math.sin(a), c = Math.cos(a); return new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]); },
     turnY: (a) => { const s = Math.sin(a), c = Math.cos(a); return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]); },
+    // Turned by an angle about a way through a point.
+    about(p, d, a) {
+      const [x, y, z] = d, s = Math.sin(a), c = Math.cos(a), t = 1 - c, r = [t * x * x + c, t * x * y + s * z, t * x * z - s * y, t * x * y - s * z, t * y * y + c, t * y * z + s * x, t * x * z + s * y, t * y * z - s * x, t * z * z + c];
+      return new Float32Array([r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, p[0] - r[0] * p[0] - r[3] * p[1] - r[6] * p[2], p[1] - r[1] * p[0] - r[4] * p[1] - r[7] * p[2], p[2] - r[2] * p[0] - r[5] * p[1] - r[8] * p[2], 1]);
+    },
     mul(a, b) {
       const o = new Float32Array(16);
       for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
@@ -69,7 +74,7 @@
   const HEAD = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp samplerCube;precision highp sampler2DShadow;precision highp usampler2D;\n';
 
   // Every picture has its own fixed unit, so nothing has to be told twice.
-  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3, tTree: 16, tSkinA: 17, tSkinB: 18, tLean: 19, tRoom: 20, tAlb: 21, tE0: 22, tE1: 23, tX0: 24, tR0: 25, tR1: 26, tM0: 27, tM1: 28, tPts: 30, tShineF: 16, tShineG: 17, tL0: 22, tL1: 23, tL2: 24, tL3: 25, tL4: 26, tL5: 27 };
+  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3, tTree: 16, tSkinA: 17, tSkinB: 18, tLean: 19, tRoom: 20, tAlb: 21, tE0: 22, tE1: 23, tX0: 24, tR0: 25, tR1: 26, tM0: 27, tM1: 28, tPts: 30, tShineF: 16, tShineG: 17, tHull: 28, tWaves: 27, tL0: 22, tL1: 23, tL2: 24, tL3: 25, tL4: 26, tL5: 27 };
 
   class Gpu {
     constructor(canvas) {

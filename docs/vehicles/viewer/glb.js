@@ -28,13 +28,14 @@
 
   // `wheel`: goes with a wheel, so not with the body on its springs. A hub (the
   // brake caliper) steers with its wheel but does not roll.
-  const newGroup = (name, at) => ({ name, wheel: !!at, hub: /^hub_/.test(name), at: at || [0, 0, 0], left: /l$/.test(name), front: /_f[lr]$/.test(name), prims: [] });
+  // `move`: the part it goes with, when that can turn, slide or spin.
+  const newGroup = (name, at, move) => ({ name, move: move || null, wheel: !!at, hub: /^hub_/.test(name), at: at || [0, 0, 0], left: /l$/.test(name), front: /_f[lr]$/.test(name), prims: [] });
 
   // Files from before there were hubs keep their calipers in the body. Every
   // connected piece of the body that lies wholly inside a front wheel goes to
   // a hub of its own, so it turns with the wheel. Nothing changes its shape.
   function splitHubs(groups, pos, idx) {
-    const body = groups.find((g) => !g.wheel); if (!body) return;
+    const body = groups.find((g) => g.name === 'body'); if (!body) return;
     for (const w of groups.filter((g) => g.wheel && !g.hub && g.front)) {
       const name = w.name.replace('wheel_', 'hub_'); if (groups.some((g) => g.name === name)) continue;
       const [wx, wy, wz] = w.at, far = (0.72 * wy) ** 2, inside = (v) => { const y = pos[v * 3 + 1] - wy, z = pos[v * 3 + 2] - wz; return Math.abs(pos[v * 3] - wx) < 0.22 && y * y + z * z < far; };
@@ -81,14 +82,19 @@
     };
 
     // The pieces, each with where its node stands.
-    const pieces = [], nodes = j.nodes || [];
-    const walk = (id, up, wheel) => {
+    const pieces = [], nodes = j.nodes || [], moves = [];
+    const walk = (id, up, wheel, move, in_) => {
       const n = nodes[id], m = M.mul(up, fromParts(n)), mine = /^(wheel|hub)_/.test(n.name || '') ? { name: n.name, at: [m[12], m[13], m[14]] } : wheel;
-      if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, node: n.name || 'body' });
-      for (const c of n.children || []) walk(c, m, mine);
+      const x = n.extras && n.extras.bhippi && n.extras.bhippi.move, room = in_ || n.name === 'cabin';
+      if (x && Array.isArray(x.axis) && ['turn', 'slide', 'spin'].includes(x.kind)) {
+        const [lo, hi] = Array.isArray(x.range) ? x.range : x.kind === 'spin' ? [0, 1] : x.kind === 'slide' ? [0, 0.5] : [-30, 30];
+        move = { name: n.name || 'part' + id, title: x.name || (n.name || 'Part').replace(/_/g, ' '), kind: x.kind, axis: BV.V.unit(M.dir(m, x.axis)), at: [m[12], m[13], m[14]], lo: Math.min(lo, hi), hi: Math.max(lo, hi), up: move, v: 0, turns: 0, rate: 0, on: false, anim: M.id(), still: null }; moves.push(move);
+      }
+      if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, move, node: room ? 'cabin' : n.name || 'body' });
+      for (const c of n.children || []) walk(c, m, mine, move, room);
     };
     const scene = j.scenes ? j.scenes[j.scene || 0].nodes : nodes.map((_, i) => i);
-    for (const id of scene) walk(id, M.id(), null);
+    for (const id of scene) walk(id, M.id(), null, null, false);
     if (!pieces.length) throw new Error('There is nothing to draw in this file.');
 
     let nv = 0, ni = 0;
@@ -115,10 +121,10 @@
       let count = n;
       if (q.p.indices === undefined) for (let i = 0; i < n; i++) idx[i0 + i] = v0 + i;
       else { const I = whole(q.p.indices); count = I.length; for (let i = 0; i < count; i++) idx[i0 + i] = I[i] + v0; }
-      const key = q.wheel ? q.wheel.name : 'body';
+      const key = q.wheel ? q.wheel.name : q.move ? q.move.name : 'body';
       let g = of.get(key);
       if (!g) {
-        g = newGroup(key, q.wheel ? q.wheel.at : null);
+        g = newGroup(key, q.wheel ? q.wheel.at : null, q.move);
         of.set(key, g); groups.push(g);
       }
       g.prims.push({ first: i0, count, mat: q.p.material || 0, node: q.node });
@@ -128,7 +134,7 @@
 
     const mats = (j.materials || [{}]).map((m) => {
       const p = m.pbrMetallicRoughness || {}, e = m.extensions || {}, x = (m.extras && m.extras.bhippi) || {}, c = e.KHR_materials_clearcoat || {};
-      const tex = (t) => (t ? { image: j.textures[t.index].source, set: t.texCoord || 0 } : null);
+      const tex = (t) => { const k = t && t.extensions && t.extensions.KHR_texture_transform; return t ? { image: j.textures[t.index].source, set: t.texCoord || 0, scale: (k && k.scale && k.scale[0]) || 1 } : null; };
       const strength = e.KHR_materials_emissive_strength ? e.KHR_materials_emissive_strength.emissiveStrength : 1;
       const trans = e.KHR_materials_transmission ? e.KHR_materials_transmission.transmissionFactor || 0 : 0;
       const blend = m.alphaMode === 'BLEND', name = m.name || '';
@@ -147,8 +153,8 @@
       const v = j.bufferViews[im.bufferView];
       return createImageBitmap(new Blob([new Uint8Array(buf, bin + (v.byteOffset || 0), v.byteLength)], { type: im.mimeType }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     }));
-    const told = (j.nodes || []).map((n) => n.extras && n.extras.bhippi && n.extras.bhippi.lights).find((l) => l && l.length) || null;
-    return { pos, nor, uv, idx, groups, mats, images, lo, hi, count: nv, lights: told };
+    const said = (k) => (j.nodes || []).map((n) => n.extras && n.extras.bhippi && n.extras.bhippi[k]).find((x) => x !== undefined && x !== null), told = said('lights');
+    return { pos, nor, uv, idx, groups, moves, mats, images, lo, hi, count: nv, lights: told && told.length ? told : null, waterline: said('waterline') };
   };
 
   // For the wireframe: which of a triangle's three edges are real. The two

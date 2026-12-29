@@ -16,10 +16,16 @@
     night: { lamp: [0.7, 0.42], beam: [1.1, 0.75, 1], pool: 60, spill: 2.2, n: 4, name: 'Night street', room: [[-11, 0, -20], [11, 7, 20]], floor: [0.085, 0.088, 0.095], exp: 2.1, flat: 60, gloss: [1.1, 0.9, 0.0, 1], sun: { dir: aim(52, 50), color: [1.05, 0.72, 0.42], size: 2.2 }, sat: 1.2, swatch: ['#1b2340', '#07090f', '#ffb46a'] },
   };
 
+  // Water in place of a floor: what comes back out of it, and how much light
+  // it swallows on each metre.
+  const SEA = [0.030, 0.046, 0.050], SWALLOW = [0.62, 0.24, 0.21];
+
   // ---- pictures every vehicle shares
   class Shared {
+    // Small waves, made once there is some water.
+    get waves() { if (!this.sea) { const g = this.g, gl = g.gl, t = g.texture({ w: 512, h: 512, format: 'RGBA16F', mips: true, wrap: true }), f = g.target([t]); g.into(f, 512, 512); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); g.use(g.program(S.fill, S.waves)); g.fill(); g.mips(t); gl.deleteFramebuffer(f); this.sea = t; } return this.sea; }
     constructor(g) {
-      const gl = g.gl, N = 1024;
+      this.g = g; const gl = g.gl, N = 1024;
       // Scratches and drops are drawn point by point; the card does the rest.
       // One picture: scratches, how soon a drop is there, and its shape.
       const px = new Uint8Array(N * N * 4), r = BV.chance(7); for (let i = 0; i < N * N; i++) px[i * 4 + 2] = px[i * 4 + 3] = 128;
@@ -61,11 +67,11 @@
 
   // ---- surroundings
   class Place {
-    constructor(g, key) {
-      const gl = g.gl, p = (this.p = BV.PLACES[key]), SIZE = 1024, LEVELS = 7;
-      this.key = key; this.g = g;
+    constructor(g, key, water) {
+      const gl = g.gl, p = (this.p = water ? { ...BV.PLACES[key], floor: SEA, water: true } : BV.PLACES[key]), SIZE = 1024, LEVELS = 7;
+      this.key = key + (water ? '~' : ''); this.name = key; this.g = g;
       const room = p.room || [[-1, 0, -1], [1, 1, 1]];
-      this.lo = [...room[0], 0]; this.hi = [...room[1], p.room ? 1 : 0];
+      this.lo = [...room[0], 0]; this.hi = [...room[1], p.room ? (p.n === 4 ? 2 : 1) : 0];
       this.sun = p.sun ? V.unit(p.sun.dir) : SUN_NONE; this.sunC = p.sun ? p.sun.color : [0, 0, 0];
       this.defs = { ENV: p.n };
       const make = (size, levels, inner) => {
@@ -149,8 +155,13 @@
   class Car {
     constructor(g, glb, entry) {
       const gl = g.gl;
-      Object.assign(this, { g, entry, lo: glb.lo, hi: glb.hi, count: glb.count, groups: glb.groups, glb });
+      Object.assign(this, { g, entry, lo: glb.lo, hi: glb.hi, count: glb.count, groups: glb.groups, moves: glb.moves, glb });
       this.mid = V.mix(glb.lo, glb.hi, 0.5); this.size = V.sub(glb.hi, glb.lo);
+      // How big it is beside a car (1): rooms, distances and shadows follow it.
+      const wide = Math.max(this.size[0], this.size[2]), cat = BV.catOf ? BV.catOf(entry) : '', told = (entry.facts || {}).waterline ?? glb.waterline;
+      this.big = Math.max(wide < 3.6 ? wide / 3.6 : Math.max(1, wide / 6), this.size[1] / 3.4);
+      // Boats float (`water`), up to their water line; what flies may leave the ground.
+      this.swims = cat === 'boats' || cat === 'ships' || told !== undefined; this.flies = ['planes', 'jets', 'helicopters', 'space', 'flying'].includes(cat); this.line = told ?? this.lo[1] + 0.085 * Math.pow(wide, 0.85); this.water = false; this.lift = 0;
       const buffer = (data, to = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(to, b); gl.bufferData(to, data, gl.STATIC_DRAW); return b; };
       gl.bindVertexArray(null);
       const P = buffer(glb.pos), N = buffer(glb.nor), U = buffer(glb.uv);
@@ -174,21 +185,17 @@
         u.set([...m.base], 0); u.set([m.metal, m.rough, m.coat, m.coatRough], 4); const beam = lit && !amber && !screen && /beam|projector|bulb/.test(name), most = Math.max(...m.emit), glow = beam ? Math.max(1, 3.5 / most) : 1;
         u.set([...m.emit.map((x) => x * glow), !lit ? 0 : amber ? 2 : screen ? 3 : beam ? 5 : 1], 8);
         u.set([m.surface, m.flakes, m.flake, m.wearUv], 12); u.set([f0, m.trans, m.normalScale, m.tGuide ? m.occ : 0], 16);
-        u.set([on(m.tBase), on(m.tMR), on(m.tNor), on(m.tGuide)], 20); u.set([on(m.tEmi), m.blend ? 1 : 0, 0, 0], 24);
+        u.set([on(m.tBase), on(m.tMR), on(m.tNor), on(m.tGuide)], 20); u.set([on(m.tEmi), m.blend ? 1 : 0, 0, m.tBase ? m.tBase.scale : 1], 24);
         return { ...m, u, lit, red: lit && m.emit[0] > (m.emit[1] + m.emit[2]) * 2 && !amber, amber, screen, tex: { tBase: pic(m.tBase, true), tMR: pic(m.tMR), tNor: pic(m.tNor), tGuide: pic(m.tGuide), tEmi: pic(m.tEmi, true) } };
       });
       // Places and directions as pictures: the light is worked out point by point.
-      this.rows = Math.ceil(glb.count / 1024);
-      const at4 = new Float32Array(this.rows * 4096), to4 = new Float32Array(this.rows * 4096);
-      for (let i = 0; i < glb.count; i++) for (let k = 0; k < 3; k++) { at4[i * 4 + k] = glb.pos[i * 3 + k]; to4[i * 4 + k] = glb.nor[i * 4 + k] / 32767; }
-      // How far along its strip a point of an indicator lies.
-      for (const q of glb.groups) for (const p of q.prims) { const l = this.mats[p.mat].lamp; if (l && l.turn) for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i]; to4[v * 4 + 3] = glb.uv[v * 4]; } }
-      // Points of the cabin are lit through the windows.
-      let from = glb.count, upto = 0; for (const q of glb.groups) for (const p of q.prims) if (this.isInside({ ...p, group: q }, glb)) for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i]; at4[v * 4 + 3] = 1; if (v < from) from = v; if (v > upto) upto = v; }
-      this.inRows = from <= upto ? [from >> 10, (upto >> 10) - (from >> 10) + 1] : null;
-      this.tPos = g.texture({ w: 1024, h: this.rows, data: at4, format: 'RGBA32F', nearest: true }); this.tDir = g.texture({ w: 1024, h: this.rows, data: to4, format: 'RGBA16F', nearest: true });
+      this.rows = Math.ceil(glb.count / 1024); this.lay(glb.pos, glb.nor);
       this.pics = [...made.values()]; this.tones(glb);
       for (const im of glb.images) im.close();
+      // Points of the cabin are lit through the windows.
+      let from = glb.count, upto = 0; const inLo = [1e9, 1e9, 1e9], inHi = [-1e9, -1e9, -1e9]; for (const q of glb.groups) for (const p of q.prims) if (this.isInside({ ...p, group: q }, glb)) for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i]; if (v < from) from = v; if (v > upto) upto = v; for (let k = 0; k < 3; k++) { const x = glb.pos[v * 3 + k]; if (x < inLo[k]) inLo[k] = x; if (x > inHi[k]) inHi[k] = x; } }
+      this.inBox = from <= upto ? { lo: inLo, hi: inHi } : null;
+      this.inRows = from <= upto ? [from >> 10, (upto >> 10) - (from >> 10) + 1] : null;
       // Everything solid in one list, for shadows.
       const solid = [], list = []; let at = 0;
       for (const q of this.groups) {
@@ -196,6 +203,9 @@
         for (const p of q.prims) { p.id = list.length; p.group = q; p.inside = this.isInside(p, glb); list.push(p); if (!this.mats[p.mat].clear) { solid.push(glb.idx.subarray(p.first, p.first + p.count)); at += p.count; q.solid.count += p.count; } }
         q.anim = M.id();
       }
+      // How far each part that moves reaches, as it was made.
+      this.rest = { lo: [...glb.lo], hi: [...glb.hi] }; if (this.moves.length) { const none = () => ({ lo: [1e9, 1e9, 1e9], hi: [-1e9, -1e9, -1e9] }), add = (b, q) => { for (const p of q.prims) for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i] * 3; for (let k = 0; k < 3; k++) { const x = glb.pos[v + k]; if (x < b.lo[k]) b.lo[k] = x; if (x > b.hi[k]) b.hi[k] = x; } } return b; }; this.rest = none(); for (const q of this.groups) if (q.move) q.box = add(none(), q); else add(this.rest, q); }
+      this.poseN = 0; this.litPose = 0;
       this.list = list; this.solidCount = at; this.matIn = this.mats.map((m, i) => list.some((p) => p.inside && p.mat === i)); this.learn();
       // Wheels that lie on the same place of the map as another one.
       const laid = new Set(); for (const q of this.groups) if (q.wheel && q.prims.length) { const k = Array.from({ length: 12 }, (_, i) => { const v = glb.idx[q.prims[0].first + i * 3] * 4; return glb.uv[v].toFixed(3) + ' ' + glb.uv[v + 1].toFixed(3); }).join(); q.twin = laid.has(k); laid.add(k); }
@@ -230,11 +240,37 @@
       this.paint = null; this.clearWear();
     }
 
+    // Places and directions of all points, for the light.
+    lay(pos, nor) {
+      const { g, glb } = this, n = this.rows * 4096, at4 = new Float32Array(n), to4 = new Float32Array(n);
+      for (let i = 0; i < glb.count; i++) for (let k = 0; k < 3; k++) { at4[i * 4 + k] = pos[i * 3 + k]; to4[i * 4 + k] = nor[i * 4 + k] / 32767; }
+      // The fourth: is it in the cabin; how far along its strip a point of an indicator lies.
+      for (const q of glb.groups) for (const p of q.prims) { const l = this.mats[p.mat].lamp, in_ = this.isInside({ ...p, group: q }, glb); if (in_ || (l && l.turn)) for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i] * 4; if (in_) at4[v + 3] = 1; if (l && l.turn) to4[v + 3] = glb.uv[v]; } }
+      if (this.tPos) { const gl = g.gl; for (const [t, a] of [[this.tPos, at4], [this.tDir, to4]]) { gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, this.rows, gl.RGBA, gl.FLOAT, a); } return; }
+      this.tPos = g.texture({ w: 1024, h: this.rows, data: at4, format: 'RGBA32F', nearest: true }); this.tDir = g.texture({ w: 1024, h: this.rows, data: to4, format: 'RGBA16F', nearest: true });
+    }
+    // Parts have come to rest in another place: a new tree with them there,
+    // and all light starts from it. False when they moved on meanwhile.
+    async rearrange() {
+      const { pos, nor, idx } = this.glb, n = this.poseN, P = pos.slice(), N = nor.slice(), done = new Uint8Array(this.count);
+      for (const q of this.groups) { const m = q.move && q.move.still; if (!m) continue; for (const p of q.prims) for (let i = p.first; i < p.first + p.count; i++) { const v = idx[i]; if (done[v]) continue; done[v] = 1; const a = M.at(m, [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]]), b = M.dir(m, [nor[v * 4], nor[v * 4 + 1], nor[v * 4 + 2]]); for (let k = 0; k < 3; k++) { P[v * 3 + k] = a[k]; N[v * 4 + k] = b[k]; } } }
+      const tree = await BV.growTree(P, idx, Car.runs(this.glb)); if (this.gone || n !== this.poseN) return false;
+      this.g.gl.deleteTexture(this.tTree); this.g.forget(); this.lay(P, N); this.posed = P; this.inAt = null; this.setTree(tree); this.litPose = n; this.litBy = null; this.shineG = null; return true;
+    }
+
+    // How high the ground or the water lies, seen from the vehicle; as shown
+    // now, or as it will be in a place.
+    get ground() { return this.water ? this.line : -this.lift; }
+    groundIn(place) { return place.p.water ? this.line : -this.lift; }
+    litKey(place) { return place.key + '@' + this.groundIn(place).toFixed(3) + '/' + this.litPose; }
+    // The lowest part one sees: a floating hull begins at the water.
+    get base() { return this.water ? this.line : this.lo[1]; }
+
     // Does a piece belong to the cabin? Files that have a `cabin` say so
     // themselves; in the others it is what no wear reaches, lamps aside.
     isInside(p, glb) {
       if (p.group && p.group.wheel) return false; if (this.hasCabin === undefined) this.hasCabin = glb.groups.some((g) => g.prims.some((q) => q.node === 'cabin'));
-      if (this.hasCabin) return p.node === 'cabin'; const m = this.mats[p.mat]; return !m.surface && (!m.lit || m.screen);
+      if (this.hasCabin || this.entry.maker === 'claude') return p.node === 'cabin'; const m = this.mats[p.mat]; return !m.surface && (!m.lit || m.screen);
     }
 
     // The colour its picture has at each point, and the number of its material.
@@ -242,8 +278,8 @@
       const px = new Uint8Array(this.rows * 4096).fill(255), of = new Map();
       const look = (t) => { if (!of.has(t.image)) { const c = new OffscreenCanvas(256, 256), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(glb.images[t.image], 0, 0, 256, 256); of.set(t.image, x.getImageData(0, 0, 256, 256).data); } return of.get(t.image); };
       for (const q of this.groups) for (const p of q.prims) {
-        const m = glb.mats[p.mat], d = m.tBase ? look(m.tBase) : null, k = m.tBase && m.tBase.set ? 2 : 0;
-        for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i], o = v * 4; px[o + 3] = p.mat; if (d) { const x = Math.floor((glb.uv[o + k] - Math.floor(glb.uv[o + k])) * 256) & 255, y = Math.floor((glb.uv[o + k + 1] - Math.floor(glb.uv[o + k + 1])) * 256) & 255, j = (y * 256 + x) * 4; px[o] = d[j]; px[o + 1] = d[j + 1]; px[o + 2] = d[j + 2]; } }
+        const m = glb.mats[p.mat], d = m.tBase ? look(m.tBase) : null, k = m.tBase && m.tBase.set ? 2 : 0, z = d ? m.tBase.scale : 1;
+        for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i], o = v * 4; px[o + 3] = p.mat; if (d) { const a = glb.uv[o + k] * z, b = glb.uv[o + k + 1] * z, x = Math.floor((a - Math.floor(a)) * 256) & 255, y = Math.floor((b - Math.floor(b)) * 256) & 255, j = (y * 256 + x) * 4; px[o] = d[j]; px[o + 1] = d[j + 1]; px[o + 2] = d[j + 2]; } }
       }
       this.tAlb = this.g.texture({ w: 1024, h: this.rows, data: px, format: 'SRGB', nearest: true });
     }
@@ -258,14 +294,14 @@
       const g = this.g, gl = g.gl, rows = tree.data.length / 8192; this.tree = tree; this.treeAt = [tree.tris, tree.mats];
       this.tTree = g.texture({ w: 2048, h: rows, format: 'RGBA32F', nearest: true }); this.table();
       gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tTree); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2048, rows, gl.RGBA, gl.FLOAT, tree.data);
-      this.findSeats(); this.windows();
+      if (!this.seats) this.findSeats(); this.windows();
     }
     // Places all over the windows, each standing for a piece of glass: through
     // them the light comes in. A cabin without a roof takes it from the sky.
     windows() {
-      const t = this.tree, g = this.glb, eye = V.add(this.seats[0].eye, [0, -0.05, 0]); let shut = 0; for (let i = 0; i < 40; i++) { const y = 1 - (i + 0.5) / 40 * 1.1, r = Math.sqrt(1 - y * y), a = i * 2.39996; if (BV.cast(t, eye, [r * Math.cos(a), y, r * Math.sin(a)], 4, true)) shut++; }
+      const t = this.tree, g = { idx: this.glb.idx, pos: this.posed || this.glb.pos }, eye = V.add(this.seats[0].eye, [0, -0.05, 0]); let shut = 0; for (let i = 0; i < 40; i++) { const y = 1 - (i + 0.5) / 40 * 1.1, r = Math.sqrt(1 - y * y), a = i * 2.39996; if (BV.cast(t, eye, [r * Math.cos(a), y, r * Math.sin(a)], Math.max(4, this.size[0] * 0.8), true)) shut++; }
       this.panes = []; if (shut < 35 || !this.inRows) return; const tris = []; let all = 0; const lo = this.cabin.lo, hi = this.cabin.hi;
-      for (const q of this.list) { const m = this.mats[q.mat]; if (!m.clear || q.inside || q.group.wheel || /lens|lamp|optic|light/i.test(m.name)) continue; for (let i = q.first; i < q.first + q.count; i += 3) { const p = [0, 1, 2].map((k) => { const v = g.idx[i + k] * 3; return [g.pos[v], g.pos[v + 1], g.pos[v + 2]]; }), n = V.cross(V.sub(p[1], p[0]), V.sub(p[2], p[0])), s = V.len(n) / 2; if (s < 1e-8 || p[0][1] < 0.5) continue; all += s; tris.push({ p, n: V.mul(n, 0.5 / s), s, m }); } }
+      for (const q of this.list) { const m = this.mats[q.mat]; if (!m.clear || q.inside || q.group.wheel || /lens|lamp|optic|light/i.test(m.name)) continue; for (let i = q.first; i < q.first + q.count; i += 3) { const p = [0, 1, 2].map((k) => { const v = g.idx[i + k] * 3; return [g.pos[v], g.pos[v + 1], g.pos[v + 2]]; }), n = V.cross(V.sub(p[1], p[0]), V.sub(p[2], p[0])), s = V.len(n) / 2; if (s < 1e-8 || p[0][1] < Math.min(0.5, this.size[1] * 0.3)) continue; all += s; tris.push({ p, n: V.mul(n, 0.5 / s), s, m }); } }
       const N = 260, r = BV.chance(11); let sum = 0, k = 0; const some = [];
       for (const q of tris) { sum += q.s; while (k < N && sum >= ((k + 0.5) / N) * all) { k++; let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const p = V.add(q.p[0], V.add(V.mul(V.sub(q.p[1], q.p[0]), u), V.mul(V.sub(q.p[2], q.p[0]), v)));
         // Which way is in, and is there a second sheet?
@@ -283,7 +319,11 @@
     // Where eyes are, for the view from each seat: as the card says, or found
     // from the head rests.
     findSeats() {
-      const f = this.entry.facts || {}, t = this.tree; let list = (f.seats || []).map((p) => p.slice(0, 3)); this.seats = []; this.dome = null;
+      const f = this.entry.facts || {}, t = this.tree; let list = (f.seats || []).map((p) => p.slice(0, 3)); this.seats = []; this.dome = null; this.sitsIn = !!(f.eye || list.length || this.inRows);
+      // The card may name more places to look from: a bridge, a deck.
+      const more = (f.views || []).filter((v) => v.at).map((v) => ({ eye: v.at.slice(0, 3), name: v.n || v.name || 'Lookout', to: v.to ? V.sub(v.to, v.at) : null }));
+      if (!this.sitsIn && more.length) { this.sitsIn = true; this.seats = more; const e = more[0].eye; this.cabin = { lo: e.map((x) => x - 1), hi: e.map((x) => x + 1) }; return; }
+      if (!this.sitsIn) { this.seats = [{ eye: [0, this.hi[1], this.mid[2]], name: 'On top' }]; this.cabin = { lo: [0, 0, 0], hi: [0, 0, 0] }; return; }
       if (f.eye) {
         // The card may give the seats themselves: then every eye is as far above its seat as the driver's.
         const near = list.reduce((b, p, i) => { const d = Math.hypot(p[0] - f.eye[0], p[2] - f.eye[2]); return d < b[0] ? [d, i] : b; }, [0.35, -1])[1];
@@ -298,14 +338,15 @@
       if (!list.length) list = [[0.36, Math.max(0.75, this.hi[1] - 0.30), -0.25]];
       const front = Math.max(...list.map((p) => p[2])); const first = list[0];
       this.seats = list.map((p, i) => ({ eye: p, name: i === 0 ? 'Driver' : (p[2] > front - 0.35 ? (Math.abs(p[0]) < 0.14 ? 'Middle seat' : 'Passenger') : Math.abs(p[0]) < 0.14 ? 'Back, middle' : p[0] > 0 ? 'Back, left' : 'Back, right') }));
-      const back = Math.min(...list.map((p) => p[2])); this.cabin = { lo: [-this.size[0] / 2 + 0.16, 0.35, back - 0.42], hi: [this.size[0] / 2 - 0.16, this.hi[1] - 0.02, front + 0.85] };
+      const back = Math.min(...list.map((p) => p[2])); this.cabin = this.inBox && (this.size[2] > 6.5 || this.size[0] > 2.8) ? { lo: this.inBox.lo.map((x) => x + 0.02), hi: this.inBox.hi.map((x) => x - 0.02) } : { lo: [-this.size[0] / 2 + 0.16, 0.35, back - 0.42], hi: [this.size[0] / 2 - 0.16, this.hi[1] - 0.02, front + 0.85] };
+      this.seats.push(...more);
       // The lamp in the roof: over the front seats, where there is a roof.
       const z = first[2] + 0.06; for (const dz of [0, -0.15, 0.12, 0.3, 0.45, 0.6, -0.3, -0.5]) { const up = BV.cast(t, [0.02, first[1] - 0.05, z + dz], [0, 1, 0], 1.2); if (up && up.t > 0.08) { this.dome = [0, first[1] - 0.05 + up.t - 0.022, z + dz]; break; } }
       if (this.domeOn === undefined) this.domeOn = true;
     }
     // How deep inside the cabin the eye is, 0 to 1.
     within(eye) {
-      const b = this.cabin; let d = 1e9; for (let k = 0; k < 3; k++) d = Math.min(d, eye[k] - b.lo[k] + (k ? 0.3 : 0.1), b.hi[k] - eye[k] + (k === 2 ? 0.5 : 0.1)); if (d <= 0) return 0; if (this.inAt && V.len(V.sub(this.inAt, eye)) < 1e-6) return this.in_;
+      if (!this.inRows) return 0; const b = this.cabin; let d = 1e9; for (let k = 0; k < 3; k++) d = Math.min(d, eye[k] - b.lo[k] + (k ? 0.3 : 0.1), b.hi[k] - eye[k] + (k === 2 ? 0.5 : 0.1)); if (d <= 0) return 0; if (this.inAt && V.len(V.sub(this.inAt, eye)) < 1e-6) return this.in_;
       // Nothing but the vehicle all round: then this is its inside. Close to a window it fades.
       if (this.panes.length) { let miss = 0; d = 1; for (let i = 0; i < 26; i++) { const y = 1 - (2 * i + 1) / 26, r = Math.sqrt(1 - y * y), a = i * 2.39996, h = BV.cast(this.tree, eye, [r * Math.cos(a), y, r * Math.sin(a)], 3.5, true); if (!h) { if (++miss > 1) break; } else if (!this.matIn[h.mat]) d = Math.min(d, h.t); } d = miss > 1 ? 0 : Math.min(1, d / 0.09); } else d = Math.max(0, Math.min(1, d / 0.16));
       this.inAt = [...eye]; return (this.in_ = d * d * (3 - 2 * d));
@@ -344,11 +385,27 @@
       const [r, g, b] = c; this.pearl = [Math.min(1, b * 0.7 + 0.25 + r * 0.2), Math.min(1, r * 0.35 + 0.12 + g * 0.2), Math.min(1, g * 0.6 + 0.35 + b * 0.3), p.pearl || 0];
     }
 
-    // ---- wheels
+    // ---- wheels, and all else that moves
     pose() {
+      for (const m of this.moves) {
+        const v = m.kind === 'spin' ? m.turns * 2 * Math.PI : m.kind === 'turn' ? m.v * RAD : m.v, own = m.kind === 'slide' ? M.move(V.mul(m.axis, v)) : M.about(m.at, m.axis, v), up = m.up;
+        m.anim = up ? M.mul(up.anim, own) : own; m.still = m.kind === 'spin' || !m.v ? (up ? up.still : null) : up && up.still ? M.mul(up.still, own) : own;
+      }
       // The body rides on its springs: a little up and down, a little lean.
-      const b = this.sway; if (b || this.swayed) { this.swayed = !!b; const m = b ? M.mul(M.move([0, b[0] + 0.35, 0]), M.mul(M.turnX(b[1]), M.move([0, -0.35, 0]))) : M.id(); for (const q of this.groups) if (!q.wheel) q.anim = m; }
+      const b = this.sway; if (b || this.swayed) { this.swayed = !!b; const m = b ? M.mul(M.move([0, b[0] + 0.35, 0]), M.mul(M.turnX(b[1]), M.move([0, -0.35, 0]))) : M.id(); this.tilt = b ? m : null; for (const q of this.groups) if (!q.wheel) q.anim = m; }
+      if (this.moves.length) for (const q of this.groups) if (q.move && !q.wheel) q.anim = this.tilt ? M.mul(this.tilt, q.move.anim) : q.move.anim;
       for (const q of this.groups) if (q.wheel) q.anim = M.mul(M.move(q.at), M.mul(M.turnY(q.front ? this.steer : 0), M.mul(M.turnX(q.hub ? 0 : this.spin / Math.max(0.1, q.at[1])), M.move(V.mul(q.at, -1)))));
+      if (this.moves.length) {
+        for (const q of this.groups) if (q.wheel && q.move) q.anim = M.mul(q.move.anim, q.anim);
+        const lo = [...this.rest.lo], hi = [...this.rest.hi]; for (const q of this.groups) if (q.box && q.box.lo[0] <= q.box.hi[0]) for (let i = 0; i < 8; i++) { const p = M.at(q.anim, [0, 1, 2].map((k) => (i >> k & 1 ? q.box.hi[k] : q.box.lo[k]))); for (let k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; } } this.now = { lo, hi };
+      }
+    }
+    // One part to a new place: degrees or metres.
+    set(m, v) { v = Math.max(m.lo, Math.min(m.hi, v)); if (v === m.v) return; m.v = v; this.poseN++; this.pose(); }
+    // What spins gathers speed and runs down. True while it turns.
+    whirl(dt) {
+      let any = false; for (const m of this.moves) if (m.kind === 'spin') { const to = m.on ? m.hi || 1 : 0; if (m.rate === to && !to) continue; m.rate += (to - m.rate) * (1 - Math.exp(-dt * (to ? 1.1 : 0.9))); if (Math.abs(to - m.rate) < 0.004 * Math.max(1, m.hi)) m.rate = to; m.turns = (m.turns + m.rate * dt) % 1; any = true; }
+      if (any) { this.pose(); this.moved = true; } return any;
     }
 
     // ---- wear
@@ -385,13 +442,13 @@
       const list = [...this.own], much = this.level.dents;
       if (much > 0) {
         if (!this.spots) {
-          const r = BV.chance(23), glb = this.glb, m = this.main; this.spots = [];
+          const r = BV.chance(23), glb = this.glb, m = this.main, size = this.big < 1 ? this.big : Math.sqrt(this.big); this.spots = [];
           const prims = this.list.filter((q) => q.mat === m && !q.group.wheel), all = prims.reduce((s, q) => s + q.count, 0);
           for (let i = 0; i < 400 && this.spots.length < 34 && all; i++) {
             let k = Math.floor(r() * all), q = prims[0]; for (q of prims) { if (k < q.count) break; k -= q.count; }
             const v = glb.idx[q.first + k], p = [0, 1, 2].map((c) => glb.pos[v * 3 + c]), n = V.unit([0, 1, 2].map((c) => glb.nor[v * 4 + c]));
-            if (p[1] < 0.25 || n[1] < -0.3 || this.spots.some((s) => V.len(V.sub(s.p, p)) < 0.24)) continue;
-            const flat = Math.max(0, n[1]), big = flat > 0.7 ? 0.035 + 0.04 * r() : 0.06 + 0.16 * r() * r();
+            if (p[1] < 0.25 * size || n[1] < -0.3 || this.spots.some((s) => V.len(V.sub(s.p, p)) < 0.24 * size)) continue;
+            const flat = Math.max(0, n[1]), big = size * (flat > 0.7 ? 0.035 + 0.04 * r() : 0.06 + 0.16 * r() * r());
             this.spots.push({ p, n: V.mul(n, -1), r: big, d: big * (0.10 + 0.09 * r()) });
           }
         }
@@ -420,8 +477,8 @@
       return (this.wire = { quads, idx: g.texture({ w: 2048, h: rows, data: I, format: 'R32UI' }), pos: this.tPos });
     }
     free() {
-      const gl = this.g.gl;
-      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.wire && this.wire.idx, this.tPos, this.tDir]) if (t) gl.deleteTexture(t);
+      const gl = this.g.gl; this.gone = true;
+      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.wire && this.wire.idx, this.tPos, this.tDir]) if (t) gl.deleteTexture(t);
       for (const b of this.buffers) gl.deleteBuffer(b); for (const v of [this.all, this.solid]) gl.deleteVertexArray(v);
       gl.deleteFramebuffer(this.fRaw); gl.deleteFramebuffer(this.fWear); this.g.forget();
     }
@@ -431,26 +488,31 @@
   // the sun, off the floor, from the lamp in its roof, and off itself, twice.
   class Bake {
     constructor(g, car, place) {
-      Object.assign(this, { g, car, place });
+      Object.assign(this, { g, car, place, key: car.litKey(place), ground: car.groundIn(place) });
       const F = 512, gl = g.gl, T = (this.t = {}); this.size = F;
       for (const k of ['tE0', 'tM0', 'tX0', 'tR0', 'tE1', 'tM1', 'tR1', 'tSkinA', 'tSkinB']) T[k] = g.texture({ w: 1024, h: car.rows, format: 'RGBA16F', nearest: true });
       this.floor = g.texture({ w: F, h: F, format: 'RGBA16F', mips: true });
       this.f = { first: g.target([T.tE0, T.tM0, T.tX0]), room: g.target([T.tR0]), more: g.target([T.tE1, T.tM1, T.tR1]), skin: g.target([T.tSkinA, T.tSkinB]), floor: g.target([this.floor]) };
       gl.clearColor(0, 0, 0, 0); for (const k in this.f) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.f[k]); gl.clear(gl.COLOR_BUFFER_BIT); }
-      const half = [car.size[0] / 2 + 3.2, car.size[2] / 2 + 3.2]; this.rect = [car.mid[0], car.mid[2], half[0], half[1]];
+      const more = 3.2 * car.big + 0.7 * (place.p.water ? 0 : car.lift), half = [car.size[0] / 2 + more, car.size[2] / 2 + more]; this.rect = [car.mid[0], car.mid[2], half[0], half[1]];
       const w = (this.work = place.lamps.map((l) => ({ ...l, kind: 0 })));
       if (place.p.sun) { const s = place.sun, u = V.unit(V.cross(s, [0, 1, 0])), v = V.cross(u, s), wide = Math.tan((place.p.sun.size * Math.PI) / 180); for (let i = 0; i < 12; i++) { const r = Math.sqrt((i + 0.5) / 12) * wide, a = i * 2.39996; w.push({ kind: 1, d: V.unit(V.add(s, V.add(V.mul(u, r * Math.cos(a)), V.mul(v, r * Math.sin(a))))), c: [1 / 12, 0, 0], w: 0 }); } }
       w.push({ kind: 3 }, ...place.below.map((l) => ({ ...l, kind: 2 }))); for (const q of car.panes) w.push({ kind: 4, ...q });
       if (car.dome) for (let i = 0; i < 48; i++) w.push({ kind: 5, d: V.add(car.dome, [(BV.halton(i + 1, 2) - 0.5) * 0.46, 0, (BV.halton(i + 1, 3) - 0.5) * 0.24]), c: [1 / 48, 0.80 / 48, 0.60 / 48] });
       // Off itself: every round sees what the one before has lit.
       for (const [n, turn, in_] of [[40, 0.3], [150, 1.7], [130, 2.9, true]]) { if (!in_) w.push({ kind: 6 }); else if (!car.inRows) break; for (let i = 0; i < n; i++) { const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * 2.39996323 + turn; w.push({ kind: 7, d: [r * Math.cos(a), y, r * Math.sin(a)], w: (4 * Math.PI) / n, in_ }); } }
+      // On water: which places of its surface lie inside the hull.
+      if (place.p.water) {
+        const long = Math.max(car.size[0], car.size[2]), W = Math.max(64, Math.round((1024 * car.size[0]) / long)), H = Math.max(64, Math.round((1024 * car.size[2]) / long)); this.hullR = [car.mid[0], car.mid[2], car.size[0] / 2 + long * 0.004, car.size[2] / 2 + long * 0.004]; this.hull = g.texture({ w: W, h: H, format: 'R8' }); this.f.hull = g.target([this.hull]); gl.clear(gl.COLOR_BUFFER_BIT);
+        for (let i = 0; i < 16; i++) { const a = ((i + 0.37) / 16) * 2 * Math.PI; w.unshift({ kind: 8, d: [Math.cos(a), 0, Math.sin(a)] }); }
+      }
       this.at = 0; this.total = w.length;
     }
     // From the light's side: a box round the car, zero to one.
-    static matrix(d, lo, hi, more = 0) {
+    static matrix(d, lo, hi, more = 0, rim = 0.03) {
       const z = d, x = V.unit(V.cross(Math.abs(z[1]) < 0.95 ? [0, 1, 0] : [0, 0, 1], z)), y = V.cross(z, x), a = [1e9, 1e9, 1e9], b = [-1e9, -1e9, -1e9];
       for (let i = 0; i < 8; i++) { const p = [i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]]; [x, y, z].forEach((e, k) => { const v = V.dot(e, p); a[k] = Math.min(a[k], v); b[k] = Math.max(b[k], v); }); }
-      for (let k = 0; k < 3; k++) { a[k] -= 0.03; b[k] += 0.03; } a[2] -= more;
+      for (let k = 0; k < 3; k++) { a[k] -= rim; b[k] += rim; } a[2] -= more;
       const s = [1 / (b[0] - a[0]), 1 / (b[1] - a[1]), 1 / (b[2] - a[2])];
       const m = new Float32Array([x[0] * s[0], y[0] * s[1], -z[0] * s[2], 0, x[1] * s[0], y[1] * s[1], -z[1] * s[2], 0, x[2] * s[0], y[2] * s[1], -z[2] * s[2], 0, -a[0] * s[0], -a[1] * s[1], b[2] * s[2], 1]);
       return { unit: m, clip: M.mul(new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1]), m), wide: b[0] - a[0], deep: b[2] - a[2] };
@@ -458,12 +520,13 @@
     step(n) {
       const { g, car, place, t, f } = this, gl = g.gl, F = this.size, p = place.p, h = car.rows;
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tTree', car.tTree);
-      const at = { uTree: car.treeAt, uFloorR: this.rect }, points = () => { g.bind('tPos', car.tPos); g.bind('tDir', car.tDir); };
+      const at = { uTree: car.treeAt, uFloorR: this.rect, uGround: this.ground, uBig: car.big }, points = () => { g.bind('tPos', car.tPos); g.bind('tDir', car.tDir); };
       const skin = () => { gl.disable(gl.BLEND); for (const k of ['tE0', 'tE1', 'tX0', 'tR0', 'tR1']) g.bind(k, t[k]); g.bind('tAlb', car.tAlb); g.into(f.skin, 1024, h); g.use(g.program(S.fill, S.skinF), { ...at, uSunC: place.sunC }); g.fill(); g.into(f.more, 1024, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); };
       for (let i = 0; i < n && this.at < this.work.length; i++, this.at++) {
         const l = this.work[this.at];
         if (l.kind === 3) { g.mips(this.floor); continue; } if (l.kind === 6) { skin(); continue; }
         gl.enable(gl.BLEND);
+        if (l.kind === 8) { g.into(f.hull, this.hull.w, this.hull.h); g.use(g.program(S.fill, S.hullF), { ...at, uHullR: this.hullR, uD: l.d }); g.fill(); continue; }
         if (l.kind < 2) { g.into(f.floor, F, F); g.use(g.program(S.fill, S.bakeFloorF), { ...at, uD: l.d, uC: l.c, uOnlySun: l.kind }); g.fill(); }
         points();
         if (l.kind < 3) { g.bind('tFloorE', l.kind === 2 ? this.floor : g.black); g.into(f.first, 1024, h); g.use(g.program(S.fill, S.bakeF), { ...at, uD: l.d, uC: l.c, uW: l.w, uKind: l.kind, uFloorA2: [...p.floor, p.n < 2 ? 0.45 : 1], uFloorE0: place.floorE0, uSunC: place.sunC, uSunY: Math.max(0, place.sun[1]), uShut: car.panes.length ? 1 : 0 }); g.fill(); }
@@ -477,13 +540,13 @@
       // All of it together, in the pictures the vehicle is drawn with.
       const T = () => g.texture({ w: 1024, h, format: 'RGBA16F', nearest: true }), out = [T(), T(), T()], fo = g.target(out);
       for (const k of ['tE0', 'tE1', 'tM0', 'tM1', 'tR0', 'tR1', 'tX0']) g.bind(k, t[k]); g.into(fo, 1024, h); g.use(g.program(S.fill, S.sumF)); g.fill();
-      for (const q of [car.bake, car.lean, car.room, car.floorE]) if (q) gl.deleteTexture(q);
-      [car.bake, car.lean, car.room] = out; car.floorE = this.floor; car.floorR = this.rect; car.litBy = place.key; car.meter(fo); gl.deleteFramebuffer(fo); if (!car.reach) car.shineOn(this.rect); car.points(place);
+      for (const q of [car.bake, car.lean, car.room, car.floorE, this.hull && car.hull]) if (q) gl.deleteTexture(q);
+      [car.bake, car.lean, car.room] = out; car.floorE = this.floor; car.floorR = this.rect; if (this.hull) { car.hull = this.hull; car.hullR = this.hullR; } car.litBy = this.key; car.litGround = this.ground; car.meter(fo); gl.deleteFramebuffer(fo); if (car.shineG !== this.ground) car.shineOn(this.rect, this.ground); car.points(place);
       this.free(true); return true;
     }
     // Only the rows that hold points of the cabin.
     only() { const gl = this.g.gl, r = this.car.inRows; if (r) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, r[0], 1024, r[1]); } }
-    free(keep) { const gl = this.g.gl; for (const k in this.f) gl.deleteFramebuffer(this.f[k]); for (const k in this.t) gl.deleteTexture(this.t[k]); if (!keep) gl.deleteTexture(this.floor); this.g.forget(); }
+    free(keep) { const gl = this.g.gl; for (const k in this.f) gl.deleteFramebuffer(this.f[k]); for (const k in this.t) gl.deleteTexture(this.t[k]); if (!keep) { gl.deleteTexture(this.floor); if (this.hull) gl.deleteTexture(this.hull); } this.g.forget(); }
   }
 
   // ---- one picture of one vehicle
@@ -507,19 +570,19 @@
     }
     drop() { const gl = this.g.gl; if (!this.tex) return; for (const t of this.tex) gl.deleteTexture(t); for (const f of this.fbo) gl.deleteFramebuffer(f); for (const b of this.rb) gl.deleteRenderbuffer(b); this.tex = null; this.w = this.h = 0; this.g.forget(); }
 
-    camera(cam, jitter) {
+    camera(cam, jitter, big = this.big || 1) {
       const eye = V.add(cam.at, V.mul([Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch)], cam.dist));
-      const near = Math.max(0.012, Math.min(0.5, cam.dist * 0.05)), a = this.w / this.h, k = this.scale;
+      const near = Math.max(0.012 * Math.min(1, big), Math.min(0.5 * big, cam.dist * 0.05)), far = cam.dist + 900 * big, a = this.w / this.h, k = this.scale;
       const j = jitter ? [(2 * jitter[0]) / (this.w * k), (2 * jitter[1]) / (this.h * k)] : [0, 0];
-      const P = M.persp(cam.fov, a, near, 900, (cam.sx || 0) + j[0], (cam.sy || 0) + j[1]), L = M.look(eye, cam.at, [0, 1, 0]);
+      const P = M.persp(cam.fov, a, near, far, (cam.sx || 0) + j[0], (cam.sy || 0) + j[1]), L = M.look(eye, cam.at, [0, 1, 0]);
       return { eye, vp: M.mul(P, L) };
     }
 
     // The sun's shadow, when there is one and something has moved.
     sunMap(car, place, stage) {
       if (!place.p.sun) return { unit: M.id(), s: [0, 0, 0, 0] };
-      const lo = [...car.lo], hi = [...car.hi]; if (car.steer) { lo[0] -= 0.12; hi[0] += 0.12; }
-      const m = Bake.matrix(place.sun, lo, hi, 16), key = car.entry.id + place.key + car.steer + car.spin + car.dentN;
+      const b = car.now || car, lo = [...b.lo], hi = [...b.hi], B = car.big; if (car.steer) { lo[0] -= 0.12; hi[0] += 0.12; }
+      const m = Bake.matrix(place.sun, lo, hi, 16 * B + (1.5 * car.lift) / Math.max(0.1, place.sun[1]), 0.03 * B), key = car.entry.id + place.key + car.steer + '/' + car.spin + '/' + car.dentN + '/' + car.poseN + '/' + car.ground;
       if (car.sunKey !== key || car.moved) {
         const g = this.g, gl = g.gl; if (!car.sun) { car.sun = g.texture({ w: 2048, h: 2048, format: 'DEPTH' }); car.pics.push(car.sun); car.fSun = g.target([], car.sun); }
         g.bind('tShade', null); g.bind('tShadeZ', null); g.into(car.fSun, 2048, 2048); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2);
@@ -527,7 +590,7 @@
         for (const q of car.groups) { g.put(p, { uAnim: q.anim }); gl.drawElements(gl.TRIANGLES, q.solid.count, gl.UNSIGNED_INT, q.solid.first * 4); }
         gl.disable(gl.POLYGON_OFFSET_FILL); car.sunKey = key; car.moved = false;
       }
-      return { unit: m.unit, s: [0.006 / m.deep, 0.42 / m.wide, (m.deep * Math.tan(place.p.sun.size * RAD)) / m.wide, 1] };
+      return { unit: m.unit, s: [(0.006 * B) / m.deep, (0.42 * B) / m.wide, (m.deep * Math.tan(place.p.sun.size * RAD)) / m.wide, 1] };
     }
 
     // Draws the car's pieces; `pass` 0 solid, 1 what glass lets through, 2 what it gives back.
@@ -555,41 +618,45 @@
     // while they blink, and what they light is drawn once, not at every flash.
     draw(car, place, cam, look, part = 0) {
       const g = this.g, gl = g.gl, k = this.scale, w = Math.round(this.w * k), h = Math.round(this.h * k), uv = [w / this.w, h / this.h];
-      car.refresh(); car.burn(); const blink = part > 1, count = part === 3 ? 0 : blink ? this.m : this.n;
+      this.big = car.big; const sea = car.water ? { WATER: 1 } : {}; car.refresh(); car.burn(); const blink = part > 1, count = part === 3 ? 0 : blink ? this.m : this.n;
       const sun = this.sunMap(car, place), j = count ? [BV.halton(count, 2) - 0.5, BV.halton(count, 3) - 0.5] : null, { eye, vp } = this.camera(cam, j);
       this.vp = vp; this.eye = eye; const inn = this.inside(car, eye, place); this.sits = inn.uInner[3] > 0.5; // clay windows would shut out the view
       const mode = MODES[look.mode] || 0, wire = look.mode === 'wire' || look.mode === 'claywire', flat = mode >= 4;
       const pv = place.values(), l = car.level, to = V.sub(car.mid, eye); to[1] = Math.max(to[1] * 0.4, -0.02 * V.len(to));
-      pv.uGlow = [...V.unit(to), place.p.glow || 0]; pv.uOff = count;
+      pv.uGlow = [...V.unit(to), place.p.glow || 0]; pv.uOff = count; Object.assign(pv, { uBig: car.big, uGround: car.ground, uWater: car.water ? 1 : 0, uSea: SWALLOW, uUvM: uv, uFloorLod: Math.log2(1 + (car.water ? 0 : car.lift) * 30 / car.floorR[3]), uDrift: Math.min(1, Math.abs(car.ground - car.litGround) / (0.25 * (car.hi[1] - car.lo[1]))) }); if (car.water) Object.assign(pv, { uHullR: car.hullR, uBoxLo: [(car.now || car).lo[0], car.line, (car.now || car).lo[2]], uBoxHi: (car.now || car).hi, uTide: car.tide || 0, uPix: (h * 0.25) / Math.tan(cam.fov / 2) });
       const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.unit, uSunS: sun.s, uFloorR: car.floorR, uSeed: count, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.on.beam + 0.5 * car.on.high, 0, car.run], uDeep: count ? 5 : 3, uAll: [blink ? 0 : 1, part === 1 ? 0 : 1], ...car.lampValues(place), ...inn };
       if (blink) { const near = values.uNear.slice(); for (let i = 0; i < 4; i++) if (car.sigNow[(i & 1) * 2] <= 0) near[i * 4 + 3] = 0; Object.assign(values, { uSH: NONE, uSunC: NONE.subarray(0, 3), uSunS: [0, 0, 0, 0], uFloorE0: NONE.subarray(0, 3), uFill: NONE.subarray(0, 6), uShow: 0, uDome: [...inn.uDome.slice(0, 3), 0], uInner: [0, 0, 0, inn.uInner[3]], uMore: [car.wet, 0, 0, car.run], uNear: near }); }
       const common = () => {
         g.bind('tEnv', place.cube, true); g.bind('tShade', car.sun || g.white, false, car.sun ? g.shadow : null); g.bind('tShadeZ', car.sun || g.white, false, g.nearest); g.bind('tFloorE', blink ? g.black : car.floorE); g.bind('tBake', car.bake); g.bind('tLean', car.lean); g.bind('tRoom', car.room); g.bind('tTree', car.tTree); g.bind('tPts', car.tPts);
-        g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel);
+        g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel); if (car.water) g.bind('tHull', car.hull);
       };
       if (!car.sun) { if (!g.noShade) { g.noShade = g.texture({ w: 1, h: 1, format: 'DEPTH' }); const f = g.target([], g.noShade); g.into(f, 1, 1); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.deleteFramebuffer(f); } }
       const shade = () => { common(); if (!car.sun) { g.bind('tShade', g.noShade, false, g.shadow); g.bind('tShadeZ', g.noShade, false, g.nearest); } };
       gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0);
-      const above = eye[1] > 0.001, mirror = above && !flat && mode === 0 && place.p.gloss[1] > 0;
+      const above = eye[1] > car.ground + 0.001, mirror = above && !flat && mode === 0 && place.p.gloss[1] > 0;
       if (mirror) {
         const mw = Math.max(1, w >> 1), mh = Math.max(1, h >> 1);
         g.bind('tMirror', null); g.into(this.fMir, mw, mh); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); shade();
-        const p = g.use(g.program(S.carV, S.mirrorF), { ...values, uMirror: -1, uCheap: 1, uMode: 0 }); gl.frontFace(gl.CW); this.low = true; this.pieces(car, p, 0, 0); this.low = false; gl.frontFace(gl.CCW); g.mips(this.mir);
+        const p = g.use(g.program(S.carV, S.mirrorF, sea), { ...values, uMirror: -1, uCheap: 1, uMode: 0 }); gl.frontFace(gl.CW); this.low = true; this.pieces(car, p, 0, 0); this.low = false; gl.frontFace(gl.CCW); g.mips(this.mir);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); gl.viewport(0, 0, w, h); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); shade();
-      const roomy = () => { const h = car.house, q = g.use(g.program(S.carV, S.carF, { ROOM: 1 }), { ...values, uLock: [Math.sin(car.steer), Math.cos(car.steer), h.a, h.b], uHouse: [...h.at, h.r] }); g.use(p); return q; };
-      const p = g.use(g.program(S.carV, S.carF), values); this.pieces(car, p, 0, mode, roomy); if (mode === 0) this.sparks(car, values, false);
-      if (car.tight) g.warm(S.carV, S.carF, { ROOM: 1 });
+      const sky = () => { if (place.back) g.bind('tCube', place.back, true); if (!blink) { g.use(g.program(S.skyV, S.skyF, place.defs), { ...pv, uInv: M.inv(vp) }); g.fill(); } };
+      // Water: the sky and the deep come first, then what stands in it, seen
+      // through the surface that is laid over it.
+      if (car.water && !flat) { gl.depthMask(false); sky(); if (above) { g.use(g.program(S.floorV, S.deepF, sea), values); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); } gl.depthMask(true); }
+      const roomy = () => { const h = car.house, q = g.use(g.program(S.carV, S.carF, { ROOM: 1, ...sea }), { ...values, uLock: [Math.sin(car.steer), Math.cos(car.steer), h.a, h.b], uHouse: [...h.at, h.r] }); g.use(p); return q; };
+      const p = g.use(g.program(S.carV, S.carF, sea), values); this.pieces(car, p, 0, mode, roomy); if (mode === 0) this.sparks(car, values, false);
+      if (car.tight) g.warm(S.carV, S.carF, { ROOM: 1, ...sea });
       gl.depthMask(false);
       if (flat) {
         g.use(g.program(S.fill, 'out vec4 o;uniform vec3 uC;void main(){o=vec4(uC,1.);}'), { uC: look.mode === 'zebra' ? [0.10, 0.10, 0.105] : [0.0118, 0.0118, 0.0122] }); g.fill();
       } else {
-        if (place.back) g.bind('tCube', place.back, true);
-        if (!blink) { g.use(g.program(S.skyV, S.skyF, place.defs), { ...pv, uInv: M.inv(vp) }); g.fill(); }
+        if (!car.water) sky();
         if (above) {
+          if (car.water) { g.bind('tWaves', this.shared.waves); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(true); }
           if (mirror) g.bind('tMirror', this.mir); else g.bind('tMirror', g.black);
           g.bind('tShineF', car.floorS[0]); g.bind('tShineG', car.floorS[1]);
-          g.use(g.program(S.floorV, S.floorF, place.defs), { ...values, uView: [1 / w, 1 / h], ...car.thrown(place), ...(blink ? { uHead: NONE.subarray(0, 16) } : null), uMirrorOn: mirror ? 1 : 0, uRide: [car.slide, car.pace || 0] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6);
+          g.use(g.program(S.floorV, S.floorF, { ...place.defs, ...sea }), { ...values, uView: [1 / this.w, 1 / this.h], ...car.thrown(place), ...(blink ? { uHead: NONE.subarray(0, 16) } : null), uMirrorOn: mirror ? 1 : 0, uRide: [car.slide, car.pace || 0] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); if (car.water) { gl.depthMask(false); gl.disable(gl.BLEND); }
         }
       }
       if (mode !== 1) {
@@ -638,7 +705,7 @@
 
     // Glow, tone and grain, into `target` at a place.
     show(target, x, y, w, h) {
-      const g = this.g, gl = g.gl, [uw, uh] = this.used, uv = [uw / this.w, uh / this.h], place = this.placeNow, also = this.flat || !this.blinks ? g.black : this.swept ? this.accW : this.m ? this.accS : g.black, uAlso = this.swept ? 1 : this.level; gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+      const g = this.g, gl = g.gl, [uw, uh] = this.used, uv = [uw / this.w, uh / this.h], place = this.placeNow, also = this.flat || !this.blinks ? g.black : this.swept ? this.accW : this.m ? this.accS : g.black, uAlso = this.swept ? 1 : this.level ?? 1; gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
       if (!this.flat) {
         let src = this.acc, sw = this.w, sh = this.h;
         this.blooms.forEach((b, i) => { g.into(b.f, Math.ceil(b.w * uv[0]), Math.ceil(b.h * uv[1])); g.bind('tA', src); g.bind('tC', also); g.use(g.program(S.fill, S.downF), { uPx: [1 / sw, 1 / sh], uUv: uv, uFirst: i ? 0 : 1, uAlso }); g.fill(); src = b.t; sw = b.w; sh = b.h; });

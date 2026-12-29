@@ -9,8 +9,8 @@
   S.shineF = BV.TREE + POINT + `out vec4 o;
 void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz,p=texelFetch(tPos,i,0).xyz,q=uD-p;float l=dot(q,q);if(l>9.)discard;float t=sqrt(l);q/=t;float c=dot(n,q),s=-dot(uN,q);if(c<=.001||s<=0.)discard;
  Hit h;vec3 tint;if(meet(p+(n+q)*.0006,q,t-.0014,true,h,tint))discard;o=uC*(c*s/(l+.00007)*max(tint.r,max(tint.g,tint.b)));}`;
-  S.shineFloorF = BV.TREE + `in vec2 vT;out vec4 o;uniform vec3 uD,uN;uniform vec4 uC,uFloorR;
-void main(){vec2 g=(vT*2.-1.)*uFloorR.zw+uFloorR.xy;vec3 p=vec3(g.x,.001,g.y),q=uD-p;float l=dot(q,q),t=sqrt(l);q/=t;float s=-dot(uN,q);if(s<=0.)discard;
+  S.shineFloorF = BV.TREE + `in vec2 vT;out vec4 o;uniform vec3 uD,uN;uniform vec4 uC,uFloorR;uniform float uGround;
+void main(){vec2 g=(vT*2.-1.)*uFloorR.zw+uFloorR.xy;vec3 p=vec3(g.x,uGround+.001,g.y),q=uD-p;float l=dot(q,q),t=sqrt(l);q/=t;float s=-dot(uN,q);if(s<=0.)discard;
  Hit h;vec3 tint;if(meet(p,q,t-.0014,true,h,tint))discard;o=uC*(q.y*s/l*max(tint.r,max(tint.g,tint.b)));}`;
   // All that a ray wants to know of a point, in one picture: which way it
   // faces and how far along a light strip it lies, its colour, the light on
@@ -44,9 +44,9 @@ float ign(vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))
 in vec2 vT;flat in vec4 vSeen;flat in vec4 vAt[2];out vec4 o;uniform sampler2D tC;uniform mat4 uInv;uniform vec3 uEye;
 // Headlamps first, then what shines at the back: place and size, direction and
 // reach, colour and how much.
-uniform vec4 uA[8],uB[8],uCol[8];uniform vec2 uSize,uStar;uniform float uSeed;uniform vec3 uStarC;
+uniform vec4 uA[8],uB[8],uCol[8];uniform vec2 uSize,uStar;uniform float uSeed,uGround;uniform vec3 uStarC;
 void main(){
- float z=texelFetch(tC,ivec2(gl_FragCoord.xy),0).r;vec4 p=uInv*vec4(vT*2.-1.,z*2.-1.,1.);vec3 d=p.xyz/p.w-uEye;float far=length(d);d/=far;if(z>.99999)far=60.;if(d.y<-1e-4)far=min(far,-uEye.y/d.y);
+ float z=texelFetch(tC,ivec2(gl_FragCoord.xy),0).r;vec4 p=uInv*vec4(vT*2.-1.,z*2.-1.,1.);vec3 d=p.xyz/p.w-uEye;float far=length(d);d/=far;if(z>.99999)far=60.;if(d.y<-1e-4&&uEye.y>uGround)far=min(far,(uGround-uEye.y)/d.y);
  float jit=fract(ign(gl_FragCoord.xy)+uSeed*.61803399);vec3 c=vec3(0);
  for(int i=0;i<8;i++){
   if(uCol[i].w<=0.)continue;vec3 a=uA[i].xyz-uEye,f=uB[i].xyz;float reach=uB[i].w,tc=dot(a,d),D=max(length(a-d*tc),uA[i].w*.7);
@@ -174,12 +174,13 @@ void main(){
 
   // Once for each vehicle: its lamps do not care where it stands. How far each
   // one reaches, over the vehicle and over the floor.
-  P.shineOn = function (rect) {
+  P.shineOn = function (rect, ground) {
+    for (const t of [...(this.reach || []), ...(this.reachF || []), ...(this.floorS || [])]) this.g.gl.deleteTexture(t); for (const f of this.fFloorS || []) this.g.gl.deleteFramebuffer(f); this.g.forget(); this.shineG = ground;
     const g = this.g, gl = g.gl, h = this.rows, F = 256, n = Math.ceil(this.lit.length / 4), T = (w, h, nearest) => g.texture({ w, h, format: 'RGBA16F', nearest }), one = (s) => ({ uTree: this.treeAt, uD: s.p, uN: s.n, uC: [0, 1, 2, 3].map((k) => (k === (s.g & 3) ? s.w : 0)) });
     this.reach = []; this.reachF = []; this.floorS = [T(F, F), T(F, F)]; this.fFloorS = this.floorS.map((t) => g.target([t])); gl.clearColor(0, 0, 0, 0); for (const f of this.fFloorS) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clear(gl.COLOR_BUFFER_BIT); }
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tTree', this.tTree); g.bind('tPos', this.tPos); g.bind('tDir', this.tDir);
     for (let k = 0; k < n; k++) for (const floor of [false, true]) {
-      const t = floor ? T(F, F) : T(1024, h, true), f = g.target([t]), p = g.use(g.program(S.fill, floor ? S.shineFloorF : S.shineF), floor ? { uFloorR: rect } : null); (floor ? this.reachF : this.reach).push(t);
+      const t = floor ? T(F, F) : T(1024, h, true), f = g.target([t]), p = g.use(g.program(S.fill, floor ? S.shineFloorF : S.shineF), floor ? { uFloorR: rect, uGround: ground } : null); (floor ? this.reachF : this.reach).push(t);
       if (floor) g.into(f, F, F); else g.into(f, 1024, h); gl.disable(gl.BLEND); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); for (const s of this.shiners) if (s.g >> 2 === k) { g.put(p, one(s)); g.fill(); } gl.deleteFramebuffer(f);
     }
     gl.disable(gl.BLEND); this.stillOld = this.sigOld = true; this.any = null;
@@ -218,6 +219,6 @@ void main(){
     if (!some.length && beam < 0.01) return;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fDepth); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fHdr); gl.viewport(0, 0, w, h); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tC', this.depth); g.bind('tDetail', this.shared.detail);
-    g.use(g.program(S.airV, S.airF), { uVP: vp, uInv: M.inv(vp), uEye: eye, uA: flat(A, 8), uB: flat(B, 8), uCol: flat(C, 8), uSize: [w, h], uStar: [k[2] * star * 5, 0.30], uStarC: [1, 0.98, 0.95], uSeed: seed, uSteps: 7, uHigh: car.on.high }); g.fill(); gl.disable(gl.BLEND);
+    g.use(g.program(S.airV, S.airF), { uVP: vp, uInv: M.inv(vp), uEye: eye, uA: flat(A, 8), uB: flat(B, 8), uCol: flat(C, 8), uSize: [w, h], uStar: [k[2] * star * 5, 0.30], uStarC: [1, 0.98, 0.95], uGround: car.ground, uSeed: seed, uSteps: 7, uHigh: car.on.high }); g.fill(); gl.disable(gl.BLEND);
   };
 })();

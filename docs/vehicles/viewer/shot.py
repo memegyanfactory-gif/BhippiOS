@@ -6,7 +6,9 @@
 The words after the picture's name are the page's own: id, with (a second
 vehicle beside it), view (front34, side, front, rear, rear34, top, low34,
 high34, wheel, paint, cabin, or yaw,pitch,distance,x,y,z,lens), mode, env,
-mud, dust, scratches, dents, water, wet, steer, spin, color. The lamps:
+mud, dust, scratches, dents, water, wet, steer, spin, color. sea=0 stands a boat
+on the floor, lift=2 raises an aircraft by two metres, parts=turret:40;gun:12
+moves parts by their node or their name (degrees, metres, turns). The lamps:
 lights=off|day|low|high, brake=1, reverse=1, fog=1, turn=left|right|hazard
 with phase=0..1, the moment of its flash (lit up to 0.55, running outwards up
 to 0.3). Several pictures in one call share one browser and are much quicker.
