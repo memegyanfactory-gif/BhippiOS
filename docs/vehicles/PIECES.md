@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 235 pieces now.
+stands in `FLEET.md`. 242 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -9,11 +9,11 @@ stands in `FLEET.md`. 235 pieces now.
 |---|---|---|---|---|
 | supercar | Vyra R | Mid-engine supercar | 226,587 | 4.5 m |
 | hypercar | Halcyon LMX | Le Mans hypercar | 203,299 | 5.0 m |
-| gt-coupe | Marlowe GT | Grand tourer coupe | 234,337 | 4.7 m |
+| gt-coupe | Marlowe GT | Grand tourer coupe | 234,443 | 4.7 m |
 | race-gt | Torrent Cup | GT race car | 226,306 | 4.6 m |
 | formula | Monoposto One | Formula single-seater | 126,886 | 5.2 m |
 | muscle | Ironside V8 | Muscle car | 233,895 | 4.8 m |
-| hatch-rally | Pepper Rally | Rally hatchback | 241,922 | 4.2 m |
+| hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
 
 ## Sedans and everyday cars (`cars`): 11
 
@@ -28,8 +28,8 @@ stands in `FLEET.md`. 235 pieces now.
 | hatch-compact | Clover 5 | Compact hatchback | 231,600 | 4.0 m |
 | car-city | Pico | City car | 228,680 | 3.5 m |
 | car-kei | Tansy 660 | Kei car | 229,710 | 3.4 m |
-| hatch-delivery | Clover Cargo | Delivery hatchback | 221,647 | 4.0 m |
-| hatch-school | Clover Learner | Driving-school car | 245,846 | 4.0 m |
+| hatch-delivery | Clover Cargo | Delivery hatchback | 221,139 | 4.0 m |
+| hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 
 ## SUVs and off-roaders (`offroad`): 3
 
@@ -151,7 +151,7 @@ stands in `FLEET.md`. 235 pieces now.
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
 
-## Fighter jets (`jets`): 10
+## Fighter jets (`jets`): 14
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -165,6 +165,10 @@ stands in `FLEET.md`. 235 pieces now.
 | jet-carrier | Orca N8 | Carrier-borne strike fighter | 249,438 | 16.7 m |
 | jet-jump | Springbok V3 | Jump jet | 223,451 | 14.9 m |
 | jet-swept | Rowan 52 | Swept-wing fighter of the 1950s | 154,049 | 11.8 m |
+| jet-boom | Sprite 48 | Twin-boom jet fighter of the 1940s | 167,728 | 11.7 m |
+| jet-sixties | Bulldog 64 | Two-seat fighter-bomber of the 1960s | 266,764 | 17.7 m |
+| jet-interceptor | Pike 62 | Supersonic interceptor | 204,402 | 18.2 m |
+| jet-light | Sparrow 5 | Light twin-engine fighter | 199,149 | 15.4 m |
 
 ## Helicopters (`helicopters`): 2
 
@@ -173,7 +177,7 @@ stands in `FLEET.md`. 235 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 23
+## Rockets, spaceships and UFOs (`space`): 26
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -198,8 +202,11 @@ stands in `FLEET.md`. 235 pieces now.
 | dropship | Anvil 04 | Dropship | 279,801 | 16.5 m |
 | shuttle-space | Swiftline 11 | Passenger shuttle | 159,607 | 14.9 m |
 | interceptor | Hoop 3 | Interceptor | 68,248 | 12.3 m |
+| miner | Mole 7 | Mining ship | 175,338 | 17.4 m |
 | pod-work | Bobbin 05 | Work pod | 53,231 | 4.2 m |
+| pod-escape | Lifeboat 9 | Escape pod | 68,162 | 5.8 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
+| alien-fighter | Skarab | Alien fighter | 50,028 | 10.2 m |
 
 ## Flying cars (`flying`): 1
 
