@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 291 pieces now.
+stands in `FLEET.md`. 298 pieces now.
 
-## Race and sports cars (`sports`): 7
+## Race and sports cars (`sports`): 8
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -14,13 +14,18 @@ stands in `FLEET.md`. 291 pieces now.
 | formula | Monoposto One | Formula single-seater | 126,886 | 5.2 m |
 | muscle | Ironside V8 | Muscle car | 234,156 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
+| kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
 
-## Sedans and everyday cars (`cars`): 11
+## Sedans and everyday cars (`cars`): 15
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | sedan-lux | Regent L | Luxury sedan | 270,244 | 5.4 m |
 | sedan-sport | Nocturne S | Sports sedan | 239,221 | 4.7 m |
+| sedan-electric | Aeon E | Electric sedan | 231,325 | 4.7 m |
+| police-unmarked | Warden 5 | Unmarked police car | 259,524 | 4.9 m |
+| police-sedan | Warden Patrol | Police sedan | 265,057 | 5.0 m |
+| taxi | City Cab | Taxi | 272,139 | 4.9 m |
 | estate | Fernway 2.0 | Family estate | 258,068 | 4.8 m |
 | estate-sport | Fernway RS | Fast estate | 265,578 | 4.8 m |
 | estate-shooting | Solenne S | Shooting brake | 246,732 | 4.8 m |
@@ -31,13 +36,15 @@ stands in `FLEET.md`. 291 pieces now.
 | hatch-delivery | Clover Cargo | Delivery hatchback | 221,139 | 4.0 m |
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
 
-## SUVs and off-roaders (`offroad`): 3
+## SUVs and off-roaders (`offroad`): 5
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | suv-lux | Altara | Luxury SUV | 289,216 | 4.9 m |
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 215,899 | 4.1 m |
+| dune-buggy | Sandpiper 66 | Dune buggy | 171,868 | 3.8 m |
+| sand-rail | Dust Devil V8 | Sand rail | 197,649 | 4.3 m |
 
 ## Trucks, vans and buses (`trucks`): 36
 
