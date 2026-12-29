@@ -436,6 +436,8 @@ pub fn gauge(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
     for (p, s) in spec.panels.iter().zip(sides) {
         let mut rims = Vec::new();
         panel(&shop, spec, p, s, &mut rims).map_err(|e| format!("panel {}: {e}", p.n))?;
+        // A free edge has no neighbour to keep a gap to.
+        rims.retain(|r| p.e.chars().nth(r.side) != Some('f'));
         let gap = p.gap.unwrap_or(if spec.gap > 0.0 { spec.gap } else { 0.004 });
         all.push((p.n.clone(), p.s.clone(), gap, rims));
     }
@@ -1205,12 +1207,23 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         }
     }
     // Something dark behind every shut line.
+    let lamps: Vec<&Line> = (spec.parts.iter())
+        .filter_map(|p| match p {
+            Part::Lamp { c, .. } => shop.line(c).ok().map(|d| &d.line),
+            _ => None,
+        })
+        .collect();
     for (name, (a, b)) in &cuts {
         let d = shop.line(name)?;
         let long = d.line.length();
         if long < 0.05 {
             continue;
         }
+        // Not through the lamps on both sides of it, whose edge it is there.
+        let in_lamp = |s: f64| -> bool {
+            let at = |ds: f64| d.line.along((s + ds).clamp(0.0, long));
+            lamps.iter().any(|l| [-0.008, 0.0, 0.008].iter().all(|ds| l.nearest(at(*ds)).1 < 0.003))
+        };
         // Not across an open wheel arch.
         let clear = |s: f64| -> bool {
             let p = d.line.along(s);
@@ -1224,7 +1237,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         let mut from: Option<f64> = None;
         for i in 0..=steps + 1 {
             let s = mix(*a, *b, i as f64 / steps as f64);
-            if i <= steps && clear(s) {
+            if i <= steps && clear(s) && !in_lamp(s) {
                 from.get_or_insert(s);
             } else if let Some(f) = from.take() {
                 let to = (s - (b - a) / steps as f64).min(*b);

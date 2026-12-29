@@ -182,8 +182,11 @@ impl Shop {
         }
         let on = c.on.clone().unwrap_or_else(|| list[0].on.clone());
         let m = self.master(Some(&on))?;
-        // The part of each curve between its neighbours, all going round.
-        let cut = |lines: &[Line]| -> Vec<Line> {
+        // The part of each curve between its neighbours, all going round. Lines
+        // that were moved may cross in a second place: they meet close to
+        // where the plain ones did.
+        let reach = c.inset.iter().fold(0.0f64, |a, w| a.max(w.abs())) * 12.0 + 0.05;
+        let cut = |lines: &[Line], was: Option<&[Line]>| -> Vec<Line> {
             let whole = lines[0].length();
             // Where each meets the next: the way along both.
             let meet: Vec<(f64, f64)> = if n == 2 {
@@ -193,8 +196,17 @@ impl Shop {
                 vec![(two.0 + half, two.1), (one.1, one.0)]
             } else {
                 (0..n)
-                    .map(|k| crossing(&lines[k], &lines[(k + 1) % n]))
-                    .map(|c| (c.0, c.1))
+                    .map(|k| {
+                        let (l, next) = (&lines[k], &lines[(k + 1) % n]);
+                        let Some(was) = was else {
+                            let c = crossing(l, next);
+                            return (c.0, c.1);
+                        };
+                        let at = l.nearest(was[k].get(1.0)).0;
+                        let from = (at - reach).max(0.0);
+                        let c = crossing(&l.part(from, (at + reach).min(l.length())), next);
+                        (c.0 + from, c.1)
+                    })
                     .collect()
             };
             (0..n)
@@ -210,7 +222,7 @@ impl Shop {
                 .collect()
         };
         let mut lines: Vec<Line> = list.iter().map(|d| d.line.clone()).collect();
-        let plain = cut(&lines);
+        let plain = cut(&lines, None);
         let mut tips = Vec::new();
         for k in 0..n {
             let (a, b) = (&plain[k], &plain[(k + 1) % n]);
@@ -247,7 +259,7 @@ impl Shop {
                 lines[k] = Line::new(p.collect());
             }
         }
-        let parts = cut(&lines);
+        let parts = cut(&lines, Some(&plain));
         let mut p: Vec<V> = Vec::new();
         // The corners: cut both ways off and bend across.
         let mut trim = vec![[0.0f64; 2]; n];
