@@ -10,6 +10,7 @@ pub mod glb;
 pub mod glb_scene;
 mod gltf_reader;
 pub mod hdri;
+mod lamps;
 mod model;
 mod obj;
 pub mod picture;
@@ -24,6 +25,7 @@ pub mod wire;
 
 use std::path::Path;
 
+pub use lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 pub use model::{
     Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats,
     Surface, Texture, Track, WeightTrack, smooth_normals,
@@ -33,7 +35,7 @@ pub use model::{
 /// output for the same file changes (a fix or a new feature), so caches of
 /// read models (the app's model cache) never serve an older result.
 pub const READERS_TAG: &str = "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11+obj-faces-2026-12-16\
-     +material-maps-2026-12-16+clear-coat-and-wear-2026-12-29";
+     +material-maps-2026-12-16+clear-coat-and-wear-2026-12-29+lamps-2026-12-29";
 
 /// File extensions the viewer opens (lower case, without the dot).
 pub const EXTENSIONS: &[&str] = &[

@@ -15,6 +15,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::ReadError;
+use crate::lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 use crate::model::{
     self, Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin,
     Surface, TextureSource, Track, WeightTrack,
@@ -62,6 +63,16 @@ fn floats<const N: usize>(v: &Value, key: &str, default: [f32; N]) -> [f32; N] {
         }
         _ => default,
     }
+}
+
+/// A list of numbers; none when it is something else or too short.
+fn numbers<const N: usize>(v: &Value) -> Option<[f32; N]> {
+    let list = v.as_array().filter(|a| a.len() >= N)?;
+    let mut out = [0.0; N];
+    for (o, x) in out.iter_mut().zip(list) {
+        *o = x.as_f64()? as f32;
+    }
+    Some(out)
 }
 
 fn index_list(v: &Value, key: &str) -> Vec<usize> {
@@ -417,6 +428,38 @@ fn soft(m: &Value) -> [f32; 3] {
     })
 }
 
+/// What a lamp can do; functions of another day are passed over.
+fn lamp(of: &Value) -> Option<Lamp> {
+    let side = of["side"].as_str().and_then(LampSide::named).unwrap_or_default();
+    let has = LampFunction::ALL.into_iter().filter(|f| of.get(f.name()).is_some());
+    let all = has.fold(Lamp::new(side), |l, f| l.with(f, floats(of, f.name(), [0.0; 3])));
+    (!all.is_empty()).then_some(all)
+}
+
+/// Where light leaves the lamps of a node that stands at `world`.
+fn lights(node: &Value, bone: usize, world: &M4) -> Vec<LampLight> {
+    let read = |l: &Value| {
+        let points: Vec<[f32; 3]> = arr(l, "p")
+            .iter()
+            .filter_map(numbers)
+            .map(|p| model::transform_point(world, p))
+            .collect();
+        let origin = model::transform_point(world, [0.0; 3]);
+        let ahead = model::transform_point(world, floats(l, "dir", [0.0, 0.0, 1.0]));
+        let dir: [f32; 3] = std::array::from_fn(|k| ahead[k] - origin[k]);
+        let long = dir.iter().map(|v| v * v).sum::<f32>().sqrt();
+        (!points.is_empty() && long > 1e-6).then_some(LampLight {
+            shape: LampShape::named(l["kind"].as_str()?)?,
+            function: LampFunction::named(l["group"].as_str()?)?,
+            points,
+            radius: num(l, "r", 0.0).max(0.0),
+            dir: dir.map(|v| v / long),
+            node: Some(bone),
+        })
+    };
+    arr(&node["extras"]["bhippi"], "lights").iter().filter_map(read).collect()
+}
+
 /// The image a texture shows: its own source, else one from an image
 /// extension we can decode (WebP); GPU formats (Basis, DDS) are skipped.
 fn texture_image(doc: &Doc, texture: usize) -> Option<usize> {
@@ -502,6 +545,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             flake_size: num(own, "flake_size_mm", FLAKE_SIZE * 1000.0).clamp(0.05, 5.0) / 1000.0,
             surface: Surface::named(own["surface"].as_str().unwrap_or("")),
             wear_uv: if wear_uv > 0.0 { wear_uv } else { 1.0 },
+            lamp: lamp(&own["lamp"]),
         });
         colors.push(color);
     }
@@ -548,6 +592,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         });
         bone_of.insert(ni, bone);
         placed.push((ni, bone, world));
+        out.lights.extend(lights(n, bone, &world));
         for c in index_list(n, "children").into_iter().rev() {
             stack.push((c, Some(bone), world));
         }

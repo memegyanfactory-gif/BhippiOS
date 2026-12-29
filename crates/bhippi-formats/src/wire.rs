@@ -5,15 +5,16 @@
 //! never a panic or a huge allocation.
 
 use crate::ReadError;
+use crate::lamps::{Lamp, LampFunction, LampLight, LampShape, LampSide};
 use crate::model::{
     Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Surface,
     Texture, Track, WeightTrack,
 };
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-5-clear-coat-2026-12-29";
+pub const FORMAT_TAG: &str = "bhmd-6-lamps-2026-12-29";
 
 type M4 = [[f32; 4]; 4];
 
@@ -79,6 +80,11 @@ struct R<'a> {
 
 fn bad() -> ReadError {
     ReadError("The model data is damaged.".into())
+}
+
+/// By its number.
+fn one_of<T: Copy>(all: &[T], number: u8) -> Result<T, ReadError> {
+    all.get(usize::from(number)).copied().ok_or_else(bad)
 }
 
 impl<'a> R<'a> {
@@ -236,6 +242,13 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.f32(mat.flake_size);
         w.u8(mat.surface.number());
         w.f32(mat.wear_uv);
+        w.u8(u8::from(mat.lamp.is_some()));
+        if let Some(l) = &mat.lamp {
+            w.u8(l.side as u8);
+            for f in LampFunction::ALL {
+                w.floats(l.gives(f).as_slice());
+            }
+        }
     }
     w.len(m.textures.len());
     for t in &m.textures {
@@ -281,6 +294,15 @@ pub fn encode(m: &Model) -> Vec<u8> {
     for c in &m.morph_channels {
         w.str(&c.name);
         w.f32(c.weight);
+    }
+    w.len(m.lights.len());
+    for l in &m.lights {
+        w.u8(l.shape as u8);
+        w.u8(l.function as u8);
+        w.floats(&l.points);
+        w.f32(l.radius);
+        w.floats(&[l.dir]);
+        w.opt(l.node);
     }
     w.m4s(&[m.root]);
     w.u64(m.joint_count as u64);
@@ -430,8 +452,20 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             clearcoat_roughness: r.f32()?,
             flakes: r.f32()?,
             flake_size: r.f32()?,
-            surface: *Surface::ALL.get(usize::from(r.u8()?)).ok_or_else(bad)?,
+            surface: one_of(&Surface::ALL, r.u8()?)?,
             wear_uv: r.f32()?,
+            lamp: match r.u8()? {
+                0 => None,
+                _ => {
+                    let mut lamp = Lamp::new(one_of(&LampSide::ALL, r.u8()?)?);
+                    for f in LampFunction::ALL {
+                        if let Some(light) = r.floats::<3>()?.first() {
+                            lamp = lamp.with(f, *light);
+                        }
+                    }
+                    Some(lamp)
+                }
+            },
         });
     }
     let textures = r.len(16)?;
@@ -491,6 +525,17 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
         let name = r.str()?;
         let weight = r.f32()?;
         m.morph_channels.push(MorphChannel { name, weight });
+    }
+    let nl = r.len(16)?;
+    for _ in 0..nl {
+        m.lights.push(LampLight {
+            shape: one_of(&LampShape::ALL, r.u8()?)?,
+            function: one_of(&LampFunction::ALL, r.u8()?)?,
+            points: r.floats::<3>()?,
+            radius: r.f32()?,
+            dir: *r.floats::<3>()?.first().ok_or_else(bad)?,
+            node: r.opt()?,
+        });
     }
     m.root = *r.m4s()?.first().ok_or_else(bad)?;
     m.joint_count = r.usize()?;

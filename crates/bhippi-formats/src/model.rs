@@ -1,5 +1,7 @@
 //! The internal model every reader produces.
 
+use crate::lamps::{Lamp, LampLight};
+
 /// A decoded image, RGBA 8-bit, sRGB for colour maps.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Texture {
@@ -71,6 +73,9 @@ pub struct Material {
     /// thing (`extras.bhippi`). A surface with a kind reads its occlusion
     /// map there too.
     pub wear_uv: f32,
+    /// What it can do as a lamp (`extras.bhippi`). `emissive` is how it looks
+    /// where nothing says which of it is on.
+    pub lamp: Option<Lamp>,
 }
 
 /// What mud, dust, scratches and dents do to a surface goes by what it is
@@ -154,6 +159,7 @@ impl Default for Material {
             flake_size: FLAKE_SIZE,
             surface: Surface::None,
             wear_uv: 1.0,
+            lamp: None,
         }
     }
 }
@@ -315,6 +321,8 @@ pub struct Model {
     pub clips: Vec<Clip>,
     /// Blend-shape weights the meshes' morphs follow.
     pub morph_channels: Vec<MorphChannel>,
+    /// Where light leaves its lamps (`extras.bhippi` of a node).
+    pub lights: Vec<LampLight>,
     /// Applied after posing: the reader's axis and unit conversion (bones
     /// and bind vertices stay in the file's own space).
     pub root: M4,
@@ -341,6 +349,7 @@ impl Default for Model {
             bones: Vec::new(),
             clips: Vec::new(),
             morph_channels: Vec::new(),
+            lights: Vec::new(),
             root: IDENTITY,
             joint_count: 0,
             source_faces: 0,

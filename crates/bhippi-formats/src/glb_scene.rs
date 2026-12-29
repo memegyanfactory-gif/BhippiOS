@@ -510,7 +510,7 @@ fn primitive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Surface;
+    use crate::{LampFunction, LampShape, LampSide, Surface};
 
     fn picture(name: &str, rgba: [u8; 4]) -> SceneTexture {
         let mut out = std::io::Cursor::new(Vec::new());
@@ -683,10 +683,54 @@ mod tests {
         assert!(close(lamp.emissive[0], 6.0) && close(lamp.emissive[1], 3.0));
         assert!(close(lamp.transmission, 0.8));
         assert_eq!((lamp.clearcoat, lamp.flakes, lamp.wear_uv), (0.0, 0.0, 1.0));
+        let does = lamp.lamp.expect("it is a lamp");
+        assert_eq!(does.side, LampSide::Left);
+        assert_eq!(does.gives(LampFunction::Day), Some([6.0, 5.8, 5.5]));
+        assert_eq!(does.gives(LampFunction::Turn), Some([9.0, 2.9, 0.18]));
+        assert_eq!(does.gives(LampFunction::Tail), None);
+        assert_eq!(paint.lamp, None);
+        // Where the light leaves it, fixed to the body.
+        let [beam, turn] = &model.lights[..] else { panic!("{:?}", model.lights) };
+        assert_eq!((beam.shape, beam.function), (LampShape::Beam, LampFunction::Beam));
+        assert_eq!((turn.shape, turn.function), (LampShape::Strip, LampFunction::Turn));
+        assert_eq!(turn.points, [[0.62, 0.7, 2.1], [0.8, 0.72, 1.98]]);
+        assert!(close(beam.radius, 0.027) && close(beam.dir[2], 0.998_75), "{:?}", beam.dir);
+        assert_eq!(model.bones[turn.node.unwrap()].name, "body");
 
         // And through the form a model is passed on and cached in.
         let again = crate::wire::decode(&crate::wire::encode(&model)).unwrap();
-        assert_eq!(again.materials, model.materials);
+        assert_eq!((again.materials, again.lights), (model.materials, model.lights));
+    }
+
+    /// A body that stands somewhere else, and what a later version may say.
+    #[test]
+    fn lights_stand_where_their_node_puts_them_and_strange_words_are_passed_over() {
+        let mut scene = vehicle();
+        scene.nodes[0].translation = [0.0, 0.5, 2.0];
+        let bytes = write_scene(&scene).unwrap();
+        let model = read_back("moved", bytes.clone());
+        assert_eq!(model.lights[1].points, [[0.62, 1.2, 4.1], [0.8, 1.22, 3.98]]);
+
+        // Words of the same length, so the file stays whole.
+        let swap = |bytes: &[u8], from: &str, to: &str| {
+            let at = bytes.windows(from.len()).position(|w| w == from.as_bytes()).unwrap();
+            [&bytes[..at], to.as_bytes(), &bytes[at + from.len()..]].concat()
+        };
+        let odd = swap(&bytes, "\"kind\":\"beam\"", "\"kind\":\"glow\"");
+        let odd = swap(&odd, "\"day\":", "\"dim\":");
+        let model = read_back("odd", odd);
+        assert_eq!(model.lights.len(), 1, "{:?}", model.lights);
+        let lamp = model.materials[1].lamp.unwrap();
+        assert_eq!(lamp.gives(LampFunction::Day), None);
+        assert!(lamp.gives(LampFunction::Turn).is_some());
+    }
+
+    #[test]
+    fn the_writer_and_the_reader_know_the_same_words() {
+        assert_eq!(LAMP_FUNCTIONS, LampFunction::ALL.map(LampFunction::name));
+        assert!(LampSide::ALL.iter().all(|s| LAMP_SIDES.contains(&s.name())));
+        assert_eq!(LIGHT_KINDS, LampShape::ALL.map(LampShape::name));
+        assert_eq!(SURFACES, Surface::ALL.map(Surface::name));
     }
 
     #[test]
