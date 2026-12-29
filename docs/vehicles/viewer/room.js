@@ -78,7 +78,7 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
         const S_ = place.sun, down = V.mul(S_, -1), cell = this.c[0] * this.c[1] * this.c[2], got = new Map(), D = t.data, nor = car.glb.nor, lin = (x) => BV.toLinear(x / 255), step = Math.max(1, Math.ceil(this.count / 9000)), out = (p, d) => Math.min(...[0, 1, 2].map((k) => (Math.abs(d[k]) < 1e-6 ? 1e9 : ((d[k] > 0 ? this.hi[k] : this.lo[k]) - p[k]) / d[k])));
         for (let i = 0; i < this.count; i += step) {
           if (!this.ok[i]) continue; const p = this.at(i); if (BV.cast(t, p, S_)) continue; const g = BV.cast(t, p, S_, 1e9, true), b = BV.cast(t, p, down); if (!b || b.back || !car.matIn[b.mat]) continue;
-          const T = g ? BV.Car.through(car.mats[g.mat]) : [1, 1, 1], long = Math.max(0.2 * Math.cbrt(cell), Math.min(g ? g.t : 1e9, out(p, S_)) + b.t), q = V.add(p, V.mul(down, b.t)), v = [3, 7, 11].map((k) => D[b.tri + k] % 1048576), w = [1 - b.b[0] - b.b[1], ...b.b], n = [0, 0, 0], a = [0, 0, 0];
+          const T = g ? BV.Car.through(car.mats[g.mat]) : [1, 1, 1], long = Math.max(0.2 * Math.cbrt(cell), Math.min(g ? g.t : 1e9, out(p, S_)) + b.t), q = V.add(p, V.mul(down, b.t)), v = BV.corners(t, b.tri), w = [1 - b.b[0] - b.b[1], ...b.b], n = [0, 0, 0], a = [0, 0, 0];
           v.forEach((o, j) => { for (let k = 0; k < 3; k++) { n[k] += w[j] * nor[o * 4 + k]; a[k] += w[j] * lin(car.tint[o * 4 + k]); } }); const u = car.mats[b.mat].u, N = V.unit(n), flux = (cell * step) / long, f = [0, 1, 2].map((k) => (flux * T[k] * place.sunC[k] * a[k] * u[k]) / Math.PI), e = f[0] + f[1] + f[2]; if (!(e > 0)) continue;
           const wide = 1.4 * Math.max(...this.c), key = [...q.map((x) => Math.round(x / wide)), ...N.map((x) => Math.round(x * 1.2))].join(), o = got.get(key) || got.set(key, { e: 0, p: [0, 0, 0], n: [0, 0, 0], c: [0, 0, 0], a: 0 }).get(key); o.e += e; o.p = V.add(o.p, V.mul(q, e)); o.n = V.add(o.n, V.mul(N, e)); o.c = V.add(o.c, f); o.a += flux;
         }
@@ -139,7 +139,7 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
       const sum = [0, 0, 0, 0], logs = [0, 0]; let W = 0, tint = 0;
       for (const [d, w] of rays) {
         const h = BV.cast(t, this.eye, d, 1e9, true); if (!h || h.back) continue; const m = car.mats[h.mat]; if (m.clear || m.lit || !car.matIn[h.mat]) continue; const p = V.add(this.eye, V.mul(d, h.t)), k = [1 - h.b[0] - h.b[1], ...h.b], n = [0, 0, 0]; let a = 0;
-        [3, 7, 11].forEach((o, j) => { const v = D[h.tri + o] % 1048576; for (let c = 0; c < 3; c++) { n[c] += k[j] * nor[v * 4 + c]; a += k[j] * LUM[c] * lin(car.tint[v * 4 + c]) * m.u[c]; } });
+        BV.corners(t, h.tri).forEach((v, j) => { for (let c = 0; c < 3; c++) { n[c] += k[j] * nor[v * 4 + c]; a += k[j] * LUM[c] * lin(car.tint[v * 4 + c]) * m.u[c]; } });
         const q = V.unit(n), at = this.index(...p.map((x, c) => Math.max(0, Math.min(this.n[c] - 1, Math.floor((x - this.lo[c]) / this.c[c] + 0.6 * q[c]))))), e = [0, 0, 0, 0]; for (let c = 0; c < 3; c++) { const o = ((c * 2 + (q[c] < 0 ? 1 : 0)) * N + at) * 4; for (let x = 0; x < 4; x++) e[x] += q[c] * q[c] * all[o + x]; }
         W += w; tint += w * a; for (let c = 0; c < 4; c++) sum[c] += w * e[c]; logs[0] += w * Math.log(lum(e) + 1e-7); logs[1] += w * Math.log(e[3] + 1e-7);
       }

@@ -343,7 +343,7 @@
     }
     // The tree for rays, with a short table of the materials at its end.
     setTree(tree) {
-      const g = this.g, gl = g.gl, rows = tree.data.length / 8192; if (this.seats) this.freeRooms(); this.tree = tree; this.treeAt = [tree.tris, tree.mats];
+      const g = this.g, gl = g.gl, rows = tree.data.length / 8192; tree.most = this.mats.length; if (this.seats) this.freeRooms(); this.tree = tree; this.treeAt = [tree.tris, tree.mats];
       this.tTree = g.texture({ w: 2048, h: rows, format: 'RGBA32F', nearest: true }); this.table();
       gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tTree); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2048, rows, gl.RGBA, gl.FLOAT, tree.data);
       if (!this.seats) { this.findSeats(); this.lampsIn(); } this.windows();

@@ -812,14 +812,14 @@ vec3 follow(vec3 p,vec3 d,float r,int deep,out vec3 own){
    if(in0&&in1){bool swap=n1<n0;at=swap?c1:c0;stack[top]=swap?c0:c1;top++;continue;}
    if(in0||in1){at=in0?c0:c1;continue;}
   }else{
-   int q=-at,first=q>>3,n=q&7;
+   int q=-at-1,first=q>>2,n=(q&3)+1;
    for(int j=0;j<n;j++){
     int t=uTree.x+(first+j)*3;vec4 v=leaf(t),e1=leaf(t+1),e2=leaf(t+2);vec3 x=cross(d,e2.xyz);float det=dot(e1.xyz,x);
     float inv=1./det;vec3 s=p-v.xyz;float u=dot(s,x)*inv;vec3 y=cross(s,e1.xyz);float w=dot(d,y)*inv,z=dot(e2.xyz,y)*inv;
     if(abs(det)>1e-14&&u>=0.&&w>=0.&&u+w<=1.&&z>0.&&z<ht){
-     int w0=int(v.w),w1=int(e1.w),w2=int(e2.w),m=(w0>>20)+(w1>>20)*16;
-     if(((w2>>20)&1)==1)tint*=leaf(uTree.y+m*4+2).rgb;
-     else{got=true;ht=z;hb=vec2(u,w);hv=ivec3(w0,w1,w2)&1048575;hm=m;back=det<0.;}}
+     int w0=floatBitsToInt(v.w),w1=floatBitsToInt(e1.w),w2=floatBitsToInt(e2.w),m=((w0>>23)&63)+((w1>>23)&63)*64;
+     if(((w2>>23)&1)==1)tint*=leaf(uTree.y+m*4+2).rgb;
+     else{got=true;ht=z;hb=vec2(u,w);hv=ivec3(w0,w1,w2)&8388607;hm=m;back=det<0.;}}
    }
   }
   if(top>0){top--;at=stack[top];continue;}

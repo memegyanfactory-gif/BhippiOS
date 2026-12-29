@@ -43,16 +43,20 @@
       return i === from || i === to ? (from + to) >> 1 : i;
     };
     const ref = (from, to, depth) => {
-      const m = to - from > 1 ? cut(from, to, depth) : -1; if (m < 0) return -(from * 8 + (to - from));
+      const m = to - from > 1 ? cut(from, to, depth) : -1; if (m < 0) return -(from * 4 + (to - from));
       const id = nodes++, o = id * 16; bounds(from, m, o); bounds(m, to, o + 6);
       const a = ref(from, m, depth + 1), b = ref(m, to, depth + 1); out[o + 12] = a; out[o + 13] = b; return id;
     };
-    if (ref(0, n, 0) < 0) { bounds(0, n, 0); out[6] = out[7] = out[8] = 1e9; out[9] = out[10] = out[11] = 1e9; out[12] = -(n & 7); out[13] = -(n & 7); nodes = 1; }
-    const tris = nodes * 4, mats = Math.ceil((tris + n * 3) / 2048) * 2048, data = new Float32Array((mats + 2048) * 4); data.set(out.subarray(0, nodes * 16));
+    if (ref(0, n, 0) < 0) { bounds(0, n, 0); out[6] = out[7] = out[8] = 1e9; out[9] = out[10] = out[11] = 1e9; out[12] = -n; out[13] = -n; nodes = 1; }
+    const tris = nodes * 4, mats = Math.ceil((tris + n * 3) / 2048) * 2048, data = new Float32Array((mats + 2048) * 4), word = new Uint32Array(data.buffer); data.set(out.subarray(0, nodes * 16));
+    // Beside each corner stands its number, with a part of the material's number
+    // in the bits above: 23 bits for a point (8 million), 14 for the material,
+    // one for `light goes through`. Always a plain float, so no card alters it.
+    const say = (at, v, k) => { word[at] = (v | ((64 + k) << 23)) >>> 0; };
     for (let i = 0; i < n; i++) {
       const t = order[i], f = tri[t], m = mat[t] & 255, a = idx[f], b = idx[f + 1], c = idx[f + 2], o = (tris + i * 3) * 4, x = pos[a * 3], y = pos[a * 3 + 1], z = pos[a * 3 + 2];
-      data[o] = x; data[o + 1] = y; data[o + 2] = z; data[o + 3] = a + (m & 15) * 1048576; data[o + 4] = pos[b * 3] - x; data[o + 5] = pos[b * 3 + 1] - y; data[o + 6] = pos[b * 3 + 2] - z; data[o + 7] = b + (m >> 4) * 1048576;
-      data[o + 8] = pos[c * 3] - x; data[o + 9] = pos[c * 3 + 1] - y; data[o + 10] = pos[c * 3 + 2] - z; data[o + 11] = c + (mat[t] >> 8) * 1048576;
+      data[o] = x; data[o + 1] = y; data[o + 2] = z; say(o + 3, a, m & 63); data[o + 4] = pos[b * 3] - x; data[o + 5] = pos[b * 3 + 1] - y; data[o + 6] = pos[b * 3 + 2] - z; say(o + 7, b, m >> 6);
+      data[o + 8] = pos[c * 3] - x; data[o + 9] = pos[c * 3 + 1] - y; data[o + 10] = pos[c * 3 + 2] - z; say(o + 11, c, mat[t] >> 8);
     }
     return { data, tris, mats, nodes, count: n };
   }
@@ -73,19 +77,22 @@
     const id = ++asked; open.set(id, { ok, again: here }); w.postMessage({ id, pos, idx, runs });
   });
 
+  // What stands beside the corners of a triangle: their numbers.
+  const words = (tree) => tree.words || (tree.words = new Uint32Array(tree.data.buffer, tree.data.byteOffset, tree.data.length));
+  BV.corners = (tree, tri) => { const w = words(tree); return [w[tri + 3] & 0x7fffff, w[tri + 7] & 0x7fffff, w[tri + 11] & 0x7fffff]; };
   // The nearest solid place along a ray, worked out here and not on the card.
   BV.cast = (tree, o, d, far = 1e9, clear = false) => {
-    const D = tree.data, k = d.map((x) => 1 / (Math.abs(x) < 1e-9 ? 1e-9 : x)), stack = [0]; let best = far, out = null;
+    const W = words(tree), last = (tree.most || 256) - 1, D = tree.data, k = d.map((x) => 1 / (Math.abs(x) < 1e-9 ? 1e-9 : x)), stack = [0]; let best = far, out = null;
     const into = (at) => { let a = 0, b = best; for (let q = 0; q < 3; q++) { let x = (D[at + q] - o[q]) * k[q], y = (D[at + 3 + q] - o[q]) * k[q]; if (x > y) { const t = x; x = y; y = t; } if (x > a) a = x; if (y < b) b = y; } return a <= b ? a : -1; };
     while (stack.length) {
       const r = stack.pop();
       if (r >= 0) { const p = r * 16, a = into(p), b = into(p + 6); if (a >= 0 && b >= 0) { if (a < b) stack.push(D[p + 13], D[p + 12]); else stack.push(D[p + 12], D[p + 13]); } else if (a >= 0) stack.push(D[p + 12]); else if (b >= 0) stack.push(D[p + 13]); continue; }
-      const q = -r, first = q >> 3, n = q & 7;
+      const q = -r - 1, first = q >> 2, n = (q & 3) + 1;
       for (let i = first; i < first + n; i++) {
-        const t = (tree.tris + i * 3) * 4; if (!clear && Math.floor(D[t + 11] / 1048576) & 1) continue;
+        const t = (tree.tris + i * 3) * 4; if (!clear && (W[t + 11] >>> 23) & 1) continue;
         const e1 = [D[t + 4], D[t + 5], D[t + 6]], e2 = [D[t + 8], D[t + 9], D[t + 10]], p = V.cross(d, e2), det = V.dot(e1, p); if (Math.abs(det) < 1e-14) continue;
         const s = [o[0] - D[t], o[1] - D[t + 1], o[2] - D[t + 2]], u = V.dot(s, p) / det; if (u < 0 || u > 1) continue; const c = V.cross(s, e1), v = V.dot(d, c) / det; if (v < 0 || u + v > 1) continue;
-        const w = V.dot(e2, c) / det; if (w > 1e-5 && w < best) { best = w; out = { t: w, back: det < 0, b: [u, v], tri: t, mat: (Math.floor(D[t + 3] / 1048576) & 15) + (Math.floor(D[t + 7] / 1048576) & 15) * 16 }; }
+        const w = V.dot(e2, c) / det; if (w > 1e-5 && w < best) { best = w; out = { t: w, back: det < 0, b: [u, v], tri: t, mat: Math.min(last, ((W[t + 3] >>> 23) & 63) + ((W[t + 7] >>> 23) & 63) * 64) }; }
       }
     }
     return out;
@@ -111,16 +118,16 @@ bool meet(vec3 o,vec3 d,float far,bool some,out Hit h,out vec3 tint){
    if(in0){at=c0;continue;}
    if(in1){at=c1;continue;}
   }else{
-   int q=-at,first=q>>3,n=q&7;
+   int q=-at-1,first=q>>2,n=(q&3)+1;
    for(int j=0;j<n;j++){
     int t=uTree.x+(first+j)*3;vec4 v=leaf(t),e1=leaf(t+1),e2=leaf(t+2);vec3 p=cross(d,e2.xyz);float det=dot(e1.xyz,p);
     if(abs(det)<1e-14)continue;
     float inv=1./det;vec3 s=o-v.xyz;float x=dot(s,p)*inv;vec3 r=cross(s,e1.xyz);float y=dot(d,r)*inv,z=dot(e2.xyz,r)*inv;
     if(x<0.||y<0.||x+y>1.||z<=0.||z>=h.t)continue;
-    int w0=int(v.w),w1=int(e1.w),w2=int(e2.w),m=(w0>>20)+(w1>>20)*16;
-    if(((w2>>20)&1)==1){tint*=leaf(uTree.y+m*4+2).rgb;continue;}
+    int w0=floatBitsToInt(v.w),w1=floatBitsToInt(e1.w),w2=floatBitsToInt(e2.w),m=((w0>>23)&63)+((w1>>23)&63)*64;
+    if(((w2>>23)&1)==1){tint*=leaf(uTree.y+m*4+2).rgb;continue;}
     got=true;if(some)return true;
-    h.t=z;h.b=vec2(x,y);h.v=ivec3(w0,w1,w2)&1048575;h.mat=m;h.back=det<0.;
+    h.t=z;h.b=vec2(x,y);h.v=ivec3(w0,w1,w2)&8388607;h.mat=m;h.back=det<0.;
    }
   }
   if(top==0)break;
