@@ -38,6 +38,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 | `grille` | hex, slats, louvres (`turn`), bars, mesh, cells, none (a recess, with walls of `m`), frame |
 | `decal` | a disc or a ring of foil on a master: `at`, `r [inner, outer]`: a start number's field with a clean edge |
 | `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say. `text` with `flat: true` is printed foil, with `at3` it stands in space (`both`: readable on either side). `|` in a `plate`'s text begins a second line. `seat` in style `"lux low"` (any style and ` low`) has no headrest. `sheet` with `round` has round corners |
+| `screen` | a display that is on: `at` (its middle), `size`, `rot` (it looks to the front, `[0, 180, 0]` back), `edge` (width of its frame), `show`: `radar` `chart` `conning` `engine` `status` `depth` `camera` `targets` `stars` `hull` `orbit` `power` `dials` `route` `works` (cranes, machines) `rear` (reversing camera) |
 
 `both: true` puts it on the other side too. A `group` with `flip: true` draws its parts on the left and puts them up on the right alone, as their mirror image.
 
@@ -57,7 +58,7 @@ steering axis, the front wheel into `wheel_front` with `of: "steer"`, the rear o
 
 ## Materials
 
-`paint`, `paint2`; plain enamel `tone1` to `tone12` (7 to 12 for loads of many colours: containers, crates, sails); `carbon gloss plastic dark rubber tire letter`; metals `chrome satin
+`paint`, `paint2`; plain enamel `tone1` to `tone18` (7 to 18 for loads of many colours: containers, crates, sails); `carbon gloss plastic dark rubber tire letter`; metals `chrome satin
 steel brass copper hot disc caliper rim rim_dark`; `glass privacy frit mirror lens lens_red lens_amber`; `foil` (gold film
 of a spacecraft), `solar` (cells), `deck` (teak), `belt mesh wood screen glow leather leather2 leather_perf leather_quilt
 stitch fabric lining trim carpet`.

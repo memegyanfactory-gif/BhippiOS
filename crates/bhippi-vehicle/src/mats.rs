@@ -115,6 +115,12 @@ mats! {
     Copper = "copper",
     Foil = "foil",
     Solar = "solar",
+    Tone13 = "tone13",
+    Tone14 = "tone14",
+    Tone15 = "tone15",
+    Tone16 = "tone16",
+    Tone17 = "tone17",
+    Tone18 = "tone18",
 }
 
 type Gives = &'static [(&'static str, [f32; 3])];
@@ -407,6 +413,12 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Tone10 => flat(m, [0.62, 0.16, 0.012], 0.0, 0.52, "paint"),
         Mat::Tone11 => flat(m, [0.56, 0.55, 0.51], 0.0, 0.52, "paint"),
         Mat::Tone12 => flat(m, [0.055, 0.19, 0.22], 0.0, 0.52, "paint"),
+        Mat::Tone13 => flat(m, [0.70, 0.66, 0.56], 0.0, 0.52, "paint"),
+        Mat::Tone14 => flat(m, [0.42, 0.10, 0.07], 0.0, 0.52, "paint"),
+        Mat::Tone15 => flat(m, [0.05, 0.13, 0.30], 0.0, 0.52, "paint"),
+        Mat::Tone16 => flat(m, [0.10, 0.22, 0.09], 0.0, 0.52, "paint"),
+        Mat::Tone17 => flat(m, [0.62, 0.30, 0.04], 0.0, 0.52, "paint"),
+        Mat::Tone18 => flat(m, [0.20, 0.13, 0.08], 0.0, 0.52, "paint"),
         Mat::Brass => flat(m, [0.890, 0.690, 0.340], 1.0, 0.26, "metal"),
         Mat::Copper => flat(m, [0.926, 0.721, 0.504], 1.0, 0.28, "metal"),
         // Insulation of a spacecraft: gold behind clear film, all creases.

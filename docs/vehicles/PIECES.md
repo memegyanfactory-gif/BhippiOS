@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 265 pieces now.
+stands in `FLEET.md`. 269 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -39,12 +39,14 @@ stands in `FLEET.md`. 265 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 28
+## Trucks, vans and buses (`trucks`): 32
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | pickup | Boulder HD | Lifted pickup truck | 294,305 | 6.2 m |
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
+| tractor-cabover | Meridian 500 | Cab-over tractor | 311,545 | 6.4 m |
+| tractor-electric | Meridian E6 | Electric tractor | 266,063 | 6.4 m |
 | truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
 | garbage-truck | Magpie 26 | Garbage truck | 390,325 | 10.5 m |
 | minivan | Homeward 8 | Minivan, three rows | 298,945 | 5.2 m |
@@ -52,6 +54,8 @@ stands in `FLEET.md`. 265 pieces now.
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
+| truck-fridge | Meridian Frost | Refrigerated truck | 653,780 | 10.4 m |
+| truck-tanker | Meridian Helio | Fuel tanker | 336,071 | 10.2 m |
 | van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
 | van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
 | ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
