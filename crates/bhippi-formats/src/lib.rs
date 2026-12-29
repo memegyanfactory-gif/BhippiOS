@@ -31,7 +31,7 @@ pub use model::{
     Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats,
     Surface, Texture, Track, WeightTrack, smooth_normals,
 };
-pub use motion::{Move, MoveKind, Viewpoint};
+pub use motion::{Aim, Follow, Move, MoveKind, Viewpoint};
 
 /// Names the readers' current behaviour. Change it whenever a reader's
 /// output for the same file changes (a fix or a new feature), so caches of

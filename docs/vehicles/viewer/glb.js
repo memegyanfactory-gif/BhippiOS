@@ -85,7 +85,7 @@
     };
 
     // The pieces, each with where its node stands.
-    const pieces = [], nodes = j.nodes || [], moves = [];
+    const pieces = [], nodes = j.nodes || [], moves = [], stands = new Map();
     const walk = (id, up, wheel, move, in_) => {
       const n = nodes[id], m = M.mul(up, fromParts(n)), mine = /^(wheel|hub)_/.test(n.name || '') ? { name: n.name, at: [m[12], m[13], m[14]] } : wheel;
       const x = own(n).move, room = in_ || n.name === 'cabin';
@@ -97,12 +97,18 @@
         const gear = /^gear/.test(name) && !spin && Math.abs(Math.min(lo, hi)) > Math.abs(Math.max(lo, hi)), turned = gear ? -1 : 1, ends = [lo * turned, hi * turned];
         move = { name, title: x.name || name.replace(/_/g, ' '), kind: x.kind, axis: BV.V.unit(M.dir(m, x.axis.map((c) => c * turned))), at: [m[12], m[13], m[14]], lo: spin ? lo : Math.min(...ends), hi: spin ? hi : Math.max(...ends), up: move, v: 0, turns: 0, rate: 0, anim: M.id(), still: null,
           by: /^steer/.test(name) && !spin ? 'steer' : spin ? (/^wheel_/.test(name) ? 'wheel' : 'engine') : '', pair: twin ? twin[1] + twin[3] : null, side: twin ? twin[2] : '', gear: /^gear/.test(name) }; moves.push(move);
+        // It goes by where another part is, by pairs of the other's place and its own.
+        if (x.follow && Array.isArray(x.follow.table) && x.follow.table.length) { move.by = 'follow'; move.lead = x.follow; }
       }
+      // It keeps pointing at a place on another part: each half of a cylinder.
+      const aim = own(n).aim; if (aim && Array.isArray(aim.at)) { move = { name: n.name || 'part' + id, title: '', kind: 'aim', by: 'aim', aim, axis: [1, 0, 0], at: [m[12], m[13], m[14]], lo: 0, hi: 0, up: move, v: 0, turns: 0, rate: 0, anim: M.id(), still: null, pair: null, side: '', gear: false }; moves.push(move); }
+      if (n.name && !stands.has(n.name)) stands.set(n.name, { m, move });
       if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, move, node: room ? 'cabin' : n.name || 'body' });
       for (const c of n.children || []) walk(c, m, mine, move, room);
     };
     const scene = j.scenes ? j.scenes[j.scene || 0].nodes : nodes.map((_, i) => i);
     for (const id of scene) walk(id, M.id(), null, null, false);
+    for (const q of moves) { const to = stands.get((q.aim || q.lead || {}).node); if (q.aim) { q.to = to && to.move; q.end = to ? M.at(to.m, q.aim.at) : null; } if (q.lead) q.lead = to && to.move ? { move: to.move, table: q.lead.table } : null; }
     if (!pieces.length) throw new Error('There is nothing to draw in this file.');
 
     let nv = 0, ni = 0;

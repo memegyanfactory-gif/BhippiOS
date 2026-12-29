@@ -171,6 +171,25 @@ pub struct SceneNode {
     pub meshes: Vec<SceneMesh>,
     /// How it moves, when it does.
     pub motion: Option<SceneMotion>,
+    /// It turns about its own origin so that it keeps pointing at a place on
+    /// another node: each half of a hydraulic cylinder.
+    pub aim: Option<SceneAim>,
+    /// Its motion goes by where another node is.
+    pub follow: Option<SceneFollow>,
+}
+
+/// A place on another node, in that node's own coordinates.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SceneAim {
+    pub node: usize,
+    pub at: [f32; 3],
+}
+
+/// Pairs: where the other node is, rising, and where this one is then.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SceneFollow {
+    pub node: usize,
+    pub table: Vec<[f32; 2]>,
 }
 
 /// How a part of a vehicle moves: "Moving parts" in
@@ -283,6 +302,22 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
             out["extras"] = json!({ "dynamic": { "move": {
                 "kind": m.kind, "axis": shorts(m.axis), "range": shorts(m.range), "name": m.name,
             } } });
+        }
+        let other = |k: usize| match scene.nodes.get(k).filter(|_| k != i) {
+            Some(n) => Ok(&n.name),
+            None => Err(format!("node `{}` goes by a node that is not there", node.name)),
+        };
+        if let Some(a) = &node.aim {
+            out["extras"]["dynamic"]["aim"] = json!({ "node": other(a.node)?, "at": shorts(a.at) });
+        }
+        if let Some(f) = &node.follow {
+            let rises = f.table.windows(2).all(|p| p[0][0] < p[1][0]);
+            if f.table.is_empty() || !rises || node.motion.is_none() {
+                return Err(format!("node `{}` follows without a way or a table", node.name));
+            }
+            let table: Vec<Value> = f.table.iter().map(|p| shorts(*p)).collect();
+            out["extras"]["dynamic"]["move"]["follow"] =
+                json!({ "node": other(f.node)?, "table": table });
         }
         if node.translation != [0.0; 3] {
             out["translation"] = shorts(node.translation);
@@ -801,6 +836,7 @@ mod tests {
             translation: [0.0, 1.0, 0.0],
             meshes: vec![quads(0)],
             motion,
+            ..SceneNode::default()
         };
         scene.nodes[1].motion = moving("spin", [1.0, 0.0, 0.0], [0.0, 8.0], "");
         let turret = moving("turn", [0.0, 1.0, 0.0], [-180.0, 180.0], "Turret");
@@ -830,6 +866,51 @@ mod tests {
         assert_eq!(model.bones[seat.node].name, "body");
         let again = crate::wire::decode(&crate::wire::encode(&model)).unwrap();
         assert_eq!((again.moves, again.views), (model.moves, model.views));
+    }
+
+    /// A boom, the cylinder that lifts it and a link that goes along.
+    #[test]
+    fn cylinders_point_at_booms_and_links_go_by_them() {
+        let mut scene = vehicle();
+        let turn = SceneMotion {
+            kind: "turn",
+            axis: [-1.0, 0.0, 0.0],
+            range: [0.0, 60.0],
+            name: "Boom".into(),
+        };
+        let part = |name: &str| SceneNode {
+            name: name.into(),
+            parent: Some(0),
+            translation: [0.0, 1.0, 0.0],
+            meshes: vec![quads(0)],
+            ..SceneNode::default()
+        };
+        let boom = scene.nodes.len();
+        scene.nodes.push(SceneNode { motion: Some(turn.clone()), ..part("boom") });
+        let aim = SceneAim { node: boom, at: [0.0, 0.2, 1.5] };
+        scene.nodes.push(SceneNode { aim: Some(aim), ..part("barrel") });
+        let table = vec![[0.0, 0.0], [30.0, -12.5], [60.0, -40.0]];
+        let follow = Some(SceneFollow { node: boom, table: table.clone() });
+        scene.nodes.push(SceneNode { motion: Some(turn), follow: follow.clone(), ..part("link") });
+        let model = read_back("aims", write_scene(&scene).unwrap());
+        let bone = |name: &str| model.bones.iter().position(|b| b.name == name).unwrap();
+        let aim = crate::Aim { node: bone("barrel"), to: bone("boom"), at: [0.0, 0.2, 1.5] };
+        let link = crate::Follow { node: bone("link"), lead: bone("boom"), table };
+        assert_eq!((&model.aims[..], &model.follows[..]), (&[aim][..], &[link][..]));
+        let at = |v: f32| model.follows[0].at(v);
+        assert_eq!([-9.0, 15.0, 60.0, 90.0].map(at), [0.0, -6.25, -40.0, -40.0]);
+        let again = crate::wire::decode(&crate::wire::encode(&model)).unwrap();
+        assert_eq!((again.aims, again.follows), (model.aims, model.follows));
+        // Nothing goes by itself, by nothing, or without a way.
+        let last = scene.nodes.len() - 1;
+        let bad = |change: fn(&mut SceneNode)| {
+            let mut s = scene.clone();
+            change(&mut s.nodes[last]);
+            write_scene(&s).unwrap_err()
+        };
+        assert!(bad(|n| n.aim = Some(SceneAim { node: 99, at: [0.0; 3] })).contains("not there"));
+        assert!(bad(|n| n.motion = None).contains("without a way"));
+        assert!(bad(|n| n.follow = Some(SceneFollow::default())).contains("without a way"));
     }
 
     /// The colour picture alone laid down more often than the rest.

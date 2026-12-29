@@ -20,7 +20,7 @@ use crate::model::{
     self, Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin,
     Surface, TextureSource, Track, WeightTrack,
 };
-use crate::motion::{Move, MoveKind, Viewpoint};
+use crate::motion::{Aim, Follow, Move, MoveKind, Viewpoint};
 use crate::pose;
 
 type M4 = [[f32; 4]; 4];
@@ -491,6 +491,21 @@ fn movement(node: &Value, bone: usize, local: &M4) -> Option<Move> {
     })
 }
 
+/// What a node points at, and what it goes by: other nodes, by their names.
+fn tied(node: &Value, bone: usize, bones: &[Bone]) -> (Option<Aim>, Option<Follow>) {
+    let other = |of: &Value| {
+        let name = of["node"].as_str()?;
+        bones.iter().position(|b| b.name == name).filter(|b| *b != bone)
+    };
+    let own = dynamic(node);
+    let (aim, follow) = (&own["aim"], &own["move"]["follow"]);
+    let aim = other(aim).zip(numbers(&aim["at"])).map(|(to, at)| Aim { node: bone, to, at });
+    let table: Vec<[f32; 2]> = arr(follow, "table").iter().filter_map(numbers).collect();
+    let rises = !table.is_empty() && table.windows(2).all(|p| p[0][0] < p[1][0]);
+    let follow = other(follow).filter(|_| rises).map(|lead| Follow { node: bone, lead, table });
+    (aim, follow)
+}
+
 /// The places to look from of a node that stands at `world`.
 fn views(node: &Value, bone: usize, world: &M4) -> Vec<Viewpoint> {
     let read = |v: &Value| {
@@ -666,6 +681,12 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         for c in index_list(n, "children").into_iter().rev() {
             stack.push((c, Some(bone), world));
         }
+    }
+    // What points at other parts or goes by them, once all have their bones.
+    for &(ni, bone, _) in &placed {
+        let (aim, follow) = tied(&nodes[ni], bone, &out.bones);
+        out.aims.extend(aim);
+        out.follows.extend(follow);
     }
     // Blend-shape channels: one per morph target of each node's mesh (its
     // weights are the node's, else the mesh's).

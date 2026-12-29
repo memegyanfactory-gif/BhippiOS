@@ -120,6 +120,12 @@ A node that moves by itself says how:
   by itself, `range` is turns a second at rest and at full speed. The model shows it at 0; `range` are its ends.
 - `axis` is a unit vector in the coordinates of the parent. Nodes nest: a barrel hangs on its turret.
 - The two of a pair are named `…_l` and `…_r`; one value moves both, their axes are already mirrored.
+- `"move": {…, "follow": { "node": "bucket", "table": [[0, 0], [45, -18], [90, -61]] }}`: it does not move by itself but goes
+  by another part: pairs of where that one is, rising, and where this one is then, straight between them (the links of a
+  bucket, the sections of a ladder). It has no slider of its own.
+- `"aim": { "node": "boom", "at": [0, 0.2, 1.5] }` beside `move`: it turns about its own origin, the short way, so that it
+  keeps pointing at a place on another node (in that node's own coordinates), as it does at rest. Hydraulic cylinders are two
+  such nodes: the barrel on one part and the rod on the other, each pointing at the other's eye.
 - Known names: `steer` follows the steering; `wheel_…` with `spin` follows the speed; `rotor…` and `prop…` with `spin` follow
   the engine; `gear…` is landing gear.
 - The node `body` may list places to look from, inside and out: `"views": [{ "n": "Bridge", "at": [0, 31.5, 40], "to": [0, 30.5,

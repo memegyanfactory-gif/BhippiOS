@@ -544,7 +544,10 @@
 
     // ---- wheels, and all else that moves
     pose() {
-      for (const m of this.moves) {
+      // Twice when some point at others: those have to stand where they should first.
+      for (let round = this.moves.some((m) => m.by === 'aim') ? 0 : 1; round < 2; round++) for (const m of this.moves) {
+        if (m.by === 'aim') { this.point(m); continue; }
+        if (m.lead) { const t = m.lead.table, v = m.lead.move.v; let k = t.findIndex((p) => p[0] >= v); if (k < 0) k = t.length; m.v = k === 0 ? t[0][1] : k === t.length ? t[k - 1][1] : t[k - 1][1] + (t[k][1] - t[k - 1][1]) * (v - t[k - 1][0]) / (t[k][0] - t[k - 1][0]); }
         if (m.by === 'steer') { const k = this.steer / (34 * RAD); m.v = k >= 0 ? k * m.hi : k * -m.lo; } else if (m.by === 'wheel') m.turns = this.spin / (2 * Math.PI * Math.max(0.04, m.reach));
         const v = m.kind === 'spin' ? m.turns * 2 * Math.PI : m.kind === 'turn' ? m.v * RAD : m.v, own = m.kind === 'slide' ? M.move(V.mul(m.axis, v)) : M.about(m.at, m.axis, v), up = m.up;
         m.anim = up ? M.mul(up.anim, own) : own; m.still = m.kind === 'spin' || m.by === 'steer' || !m.v ? (up ? up.still : null) : up && up.still ? M.mul(up.still, own) : own;
@@ -559,6 +562,12 @@
       }
     }
     // One part to a new place: degrees or metres.
+    // Turned about its own place until it points at where its end has gone.
+    point(m) {
+      const up = m.up; m.anim = up ? up.anim : M.id(); m.still = up ? up.still : null; if (!m.end) return;
+      const end = m.to ? M.at(m.to.anim, m.end) : m.end, here = up ? M.at(M.inv(up.anim), end) : end, a = V.unit(V.sub(m.end, m.at)), b = V.unit(V.sub(here, m.at)), x = V.cross(a, b), l = V.len(x);
+      if (l < 1e-6) return; const own = M.about(m.at, V.unit(x), Math.atan2(l, V.dot(a, b))); m.anim = M.mul(m.anim, own); m.still = up && up.still ? M.mul(up.still, own) : own;
+    }
     set(m, v) { v = Math.max(m.lo, Math.min(m.hi, v)); if (v === m.v) return; m.v = v; this.poseN++; this.pose(); }
     // What the engine turns gathers speed and runs down. True while it turns.
     whirl(dt) {

@@ -76,6 +76,66 @@ fn rgb(c: [f32; 3]) -> V {
     v(f64::from(c[0]), f64::from(c[1]), f64::from(c[2]))
 }
 
+/// Where every node stands, its three ways and its place, with parts moved by
+/// their names.
+fn stood(scene: &Scene, pose: &[(String, f64)]) -> Vec<[V; 4]> {
+    let way = |f: &[V; 4], q: V| f[0] * q.x + f[1] * q.y + f[2] * q.z;
+    let asked = |n: &str| {
+        let twin = |k: &String| n.strip_suffix(['l', 'r']) == Some(&format!("{k}_"));
+        pose.iter().find(|(k, _)| k == n || twin(k)).map_or(0.0, |(_, by)| *by)
+    };
+    let value = |i: usize| match &scene.nodes[i].follow {
+        Some(f) => {
+            let (v, t) = (asked(&scene.nodes[f.node].name) as f32, f.table.clone());
+            f64::from(bhippi_formats::Follow { node: i, lead: f.node, table: t }.at(v))
+        }
+        None => asked(&scene.nodes[i].name),
+    };
+    let (mut rest, mut frames) = (Vec::<V>::new(), Vec::<[V; 4]>::new());
+    for node in &scene.nodes {
+        // Parents come before what stands on them.
+        let up = node.parent.and_then(|i| rest.get(i).copied()).unwrap_or_default();
+        rest.push(up + rgb(node.translation));
+    }
+    // What points at another part does so once that stands where it should.
+    for aimed in [false, true] {
+        let before = std::mem::take(&mut frames);
+        for (i, node) in scene.nodes.iter().enumerate() {
+            let mut own = [X, Y, Z, rgb(node.translation)];
+            if let Some(m) = &node.motion {
+                let (axis, by) = (rgb(m.axis), value(i));
+                match m.kind {
+                    "slide" => own[3] += axis * by,
+                    kind => {
+                        let turns = if kind == "spin" { 360.0 } else { 1.0 };
+                        for a in &mut own[..3] {
+                            *a = turn(*a, axis, (by * turns).to_radians());
+                        }
+                    }
+                }
+            }
+            let up = node.parent.map_or([X, Y, Z, V::default()], |i| frames[i]);
+            if let Some(a) = node.aim.as_ref().filter(|_| aimed) {
+                let to = way(&before[a.node], rgb(a.at)) + before[a.node][3];
+                let to = to - (way(&up, own[3]) + up[3]);
+                let (from, to) = (
+                    (rest[a.node] + rgb(a.at) - rest[i]).unit(),
+                    v(up[0].dot(to), up[1].dot(to), up[2].dot(to)).unit(),
+                );
+                let axis = from.cross(to);
+                if axis.len() > 1e-9 {
+                    let by = axis.len().atan2(from.dot(to));
+                    for w in &mut own[..3] {
+                        *w = turn(*w, axis.unit(), by);
+                    }
+                }
+            }
+            frames.push([way(&up, own[0]), way(&up, own[1]), way(&up, own[2]), way(&up, own[3]) + up[3]]);
+        }
+    }
+    frames
+}
+
 impl Studio {
     pub fn new(scene: &Scene) -> Studio {
         Studio::posed(scene, &[])
@@ -85,31 +145,9 @@ impl Studio {
     /// turns.
     pub fn posed(scene: &Scene, pose: &[(String, f64)]) -> Studio {
         let (mut p, mut tris) = (Vec::new(), Vec::new());
-        // Parents come before what stands on them.
-        let mut frames: Vec<[V; 4]> = Vec::with_capacity(scene.nodes.len());
-        for node in &scene.nodes {
-            let mut own = [X, Y, Z, rgb(node.translation)];
-            let asked = |n: &str| {
-                pose.iter()
-                    .find(|(k, _)| k == n || n.strip_suffix(['l', 'r']) == Some(&format!("{k}_")))
-            };
-            if let (Some(m), Some((_, by))) = (&node.motion, asked(&node.name)) {
-                let axis = rgb(m.axis);
-                match m.kind {
-                    "slide" => own[3] += axis * *by,
-                    kind => {
-                        let turns = if kind == "spin" { 360.0 } else { 1.0 };
-                        for a in &mut own[..3] {
-                            *a = turn(*a, axis, (by * turns).to_radians());
-                        }
-                    }
-                }
-            }
-            let way = |f: &[V; 4], q: V| f[0] * q.x + f[1] * q.y + f[2] * q.z;
-            if let Some(up) = node.parent.and_then(|i| frames.get(i)) {
-                own = [way(up, own[0]), way(up, own[1]), way(up, own[2]), way(up, own[3]) + up[3]];
-            }
-            frames.push(own);
+        let way = |f: &[V; 4], q: V| f[0] * q.x + f[1] * q.y + f[2] * q.z;
+        let frames = stood(scene, pose);
+        for (node, own) in scene.nodes.iter().zip(&frames) {
             for mesh in &node.meshes {
                 let pick = |l: &[[f32; 3]], i: u32| rgb(l[i as usize]);
                 let mut before = [u32::MAX; 3];
@@ -118,7 +156,7 @@ impl Studio {
                     // A quad is written as (a, b, c) (a, c, d).
                     let second = c[0] == before[0] && c[1] == before[2];
                     tris.push(Tri {
-                        n: c.map(|i| way(&own, pick(&mesh.normals, i))),
+                        n: c.map(|i| way(own, pick(&mesh.normals, i))),
                         uv: c.map(|i| mesh.uvs.get(i as usize).copied().unwrap_or_default()),
                         mat: mesh.material as u32,
                         fold: if second { 2 } else { 0 },
@@ -126,7 +164,7 @@ impl Studio {
                     if second && let Some(k) = tris.len().checked_sub(2) {
                         tris[k].fold = 1;
                     }
-                    p.push(c.map(|i| way(&own, pick(&mesh.positions, i)) + own[3]));
+                    p.push(c.map(|i| way(own, pick(&mesh.positions, i)) + own[3]));
                     before = if second { [u32::MAX; 3] } else { c };
                 }
             }
@@ -487,4 +525,57 @@ fn soft(d: V, rough: f64) -> V {
         c += v(1.0, 0.97, 0.92) * (3.0 * pane(d.x * k, d.y * k - 2.4, 2.8, 0.7));
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bhippi_formats::glb_scene::{SceneAim, SceneFollow, SceneMotion, SceneNode};
+
+    /// A boom that lifts, its cylinder from the ground, and a jib that folds
+    /// back as far as the boom goes up.
+    #[test]
+    fn cylinders_point_where_booms_have_gone() {
+        let motion = |axis| {
+            Some(SceneMotion { kind: "turn", axis, range: [0.0, 90.0], name: String::new() })
+        };
+        let scene = Scene {
+            nodes: vec![
+                SceneNode { name: "body".into(), ..SceneNode::default() },
+                SceneNode {
+                    name: "boom".into(),
+                    parent: Some(0),
+                    translation: [0.0, 1.0, 0.0],
+                    motion: motion([-1.0, 0.0, 0.0]),
+                    ..SceneNode::default()
+                },
+                SceneNode {
+                    name: "barrel".into(),
+                    parent: Some(0),
+                    translation: [0.0, 1.0, -2.0],
+                    aim: Some(SceneAim { node: 1, at: [0.0, 0.0, 2.0] }),
+                    ..SceneNode::default()
+                },
+                SceneNode {
+                    name: "jib".into(),
+                    parent: Some(1),
+                    translation: [0.0, 0.0, 3.0],
+                    motion: motion([1.0, 0.0, 0.0]),
+                    follow: Some(SceneFollow { node: 1, table: vec![[0.0, 0.0], [90.0, 90.0]] }),
+                    ..SceneNode::default()
+                },
+            ],
+            ..Scene::default()
+        };
+        let near = |a: V, b: V| assert!((a - b).len() < 1e-6, "{a:?} {b:?}");
+        let still = stood(&scene, &[]);
+        near(still[2][2], Z);
+        let up = stood(&scene, &[("boom".into(), 90.0)]);
+        // The end of the boom is right over its foot: 45 degrees up from the
+        // barrel, two metres behind it.
+        near(up[2][2], v(0.0, 1.0, 1.0).unit());
+        near(up[2][3], v(0.0, 1.0, -2.0));
+        near(up[3][3], v(0.0, 4.0, 0.0));
+        near(up[3][2], Z);
+    }
 }

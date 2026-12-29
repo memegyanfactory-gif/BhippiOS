@@ -100,6 +100,16 @@ pub struct Node {
     pub both: bool,
     #[serde(rename = "move")]
     pub motion: Option<Motion>,
+    /// It turns about `at` so that it keeps pointing at a place on another
+    /// node, drawn as both stand at rest: each half of a cylinder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aim: Option<Aim>,
+    /// Its motion goes by where another node is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<Follow>,
+    /// It goes far from where it is drawn (a crane's boom, a ladder): it and
+    /// what it stands over do not shade each other.
+    pub free: bool,
     /// Panels of the vehicle that belong to it: a canopy, a hatch.
     pub take: Vec<String>,
     /// It is only seen from inside or while something is open: no wear, and
@@ -111,6 +121,23 @@ pub struct Node {
     pub curves: BTreeMap<String, Curve>,
     pub panels: Vec<Panel>,
     pub join: Vec<[String; 2]>,
+}
+
+/// A place on another node, where it is at rest: on the vehicle, or as seen
+/// from where that node stands when the one that points is `local`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Aim {
+    pub node: String,
+    pub at: P3,
+}
+
+/// Pairs: where the other node is, rising, and where this one is then.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Follow {
+    pub node: String,
+    pub table: Vec<P2>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -239,6 +239,16 @@ fn placed(kit: &str, own: &Map<String, Value>, nodes: Value) -> Result<Vec<Value
                 *c = json!(c.as_f64().unwrap_or(0.0) * scale);
             }
         }
+        // Other nodes of the kit it points at or goes by.
+        for key in ["aim", "follow"] {
+            let Some(to) = n.get_mut(key).and_then(Value::as_object_mut) else { continue };
+            let of = to.get("node").and_then(Value::as_str).unwrap_or_default();
+            let of = if of.is_empty() { name.clone() } else { format!("{name}_{of}") };
+            to.insert("node".into(), json!(of));
+            for c in to.get_mut("at").and_then(Value::as_array_mut).into_iter().flatten() {
+                *c = json!(c.as_f64().unwrap_or(0.0) * scale);
+            }
+        }
         if i == 0 {
             let three = |v: Option<&Value>| -> [f64; 3] {
                 let of = |i| v.and_then(|v| v.get(i)).and_then(Value::as_f64).unwrap_or(0.0);
@@ -278,7 +288,7 @@ mod tests {
             }
             "kits/gun.kit.json" => {
                 r#"{"nodes": [{"parts": [{"t": "kit", "kit": "bar"}]}, {"n": "barrel", "at": [0, 0, 1]},
-                {"n": "tip", "of": "barrel"}]}"#
+                {"n": "tip", "of": "barrel", "aim": {"node": "", "at": [0, 1, 0]}, "follow": {"node": "barrel", "table": []}}]}"#
             }
             other => return Err(format!("{other} is not there")),
         }
@@ -323,5 +333,7 @@ mod tests {
             (&json!("turret_a_barrel"), &json!("turret_a"))
         );
         assert_eq!(nodes[2]["of"], "turret_a_barrel");
+        assert_eq!(nodes[2]["aim"]["node"], "turret_a");
+        assert_eq!(nodes[2]["follow"]["node"], "turret_a_barrel");
     }
 }

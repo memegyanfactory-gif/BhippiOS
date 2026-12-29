@@ -33,7 +33,8 @@ fn tank(dir: &Path) {
         m
     };
     let node = |name: &str, parent, translation: V3, meshes, motion: Option<SceneMotion>| {
-        SceneNode { name: name.into(), parent, translation, meshes, motion }
+        let place = SceneNode { name: name.into(), parent, translation, ..Default::default() };
+        SceneNode { meshes, motion, ..place }
     };
     let turn = SceneMotion {
         kind: "turn",

@@ -107,6 +107,13 @@ a guide; `panels` keeps such a layer to some panels. A crease in a panel needs a
   along: a tipping body stays whole.
 - `of`: the node it is fixed to (written before it); it moves along with that one.
 - `both`: also on the other side; the names get `_l` and `_r`. What turns turns the mirrored way.
+- **Cylinders:** `"aim": {"node": "boom", "at": [0.2, 1.9, 1.4]}` turns a node about its `at` so that it keeps pointing at that
+  place on another node (where that is at rest, on the vehicle; with `local` as seen from the other node's `at`). A hydraulic
+  cylinder is two nodes: the barrel fixed `of` one part, the rod `of` the other, each with the other's eye as its `aim`. Draw
+  the rod nearly as long as the barrel: it lies inside while the cylinder is short.
+- **Links and telescopes:** `"follow": {"node": "bucket", "table": [[0, 0], [45, -18]]}` beside `move`: it goes by where
+  another node is, by pairs (the other's value, its own), and has no slider of its own.
+- `free: true` on what goes far from where it is drawn (a crane's boom, a ladder): it paints no shade on what it stands over.
 - Names that programs know: `steer` (handlebar and fork, a ship's wheel: driven by the steering), `wheel_…` with `spin`
   (driven by the speed), `gear…` (landing gear), `rotor…` and `prop…` with `spin` (driven by the engine).
 - What spins shades only itself. Everything else is shaded as it stands at 0.

@@ -10,12 +10,12 @@ use crate::model::{
     Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Surface,
     Texture, Track, WeightTrack,
 };
-use crate::motion::{Move, MoveKind, Viewpoint};
+use crate::motion::{Aim, Follow, Move, MoveKind, Viewpoint};
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-10-baked-wear-2026-12-29";
+pub const FORMAT_TAG: &str = "bhmd-11-aims-2026-12-30";
 
 type M4 = [[f32; 4]; 4];
 
@@ -317,6 +317,18 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.floats(&[p.range]);
         w.str(&p.name);
     }
+    w.len(m.aims.len());
+    for a in &m.aims {
+        w.u64(a.node as u64);
+        w.u64(a.to as u64);
+        w.floats(&[a.at]);
+    }
+    w.len(m.follows.len());
+    for f in &m.follows {
+        w.u64(f.node as u64);
+        w.u64(f.lead as u64);
+        w.floats(&f.table);
+    }
     w.len(m.views.len());
     for v in &m.views {
         w.str(&v.name);
@@ -570,6 +582,15 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             range: *r.floats::<2>()?.first().ok_or_else(bad)?,
             name: r.str()?,
         });
+    }
+    let na = r.len(16)?;
+    for _ in 0..na {
+        let (node, to) = (r.usize()?, r.usize()?);
+        m.aims.push(Aim { node, to, at: *r.floats::<3>()?.first().ok_or_else(bad)? });
+    }
+    let nf = r.len(16)?;
+    for _ in 0..nf {
+        m.follows.push(Follow { node: r.usize()?, lead: r.usize()?, table: r.floats::<2>()? });
     }
     let nv = r.len(16)?;
     for _ in 0..nv {

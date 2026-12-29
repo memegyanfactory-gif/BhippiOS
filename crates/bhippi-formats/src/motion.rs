@@ -42,6 +42,42 @@ pub struct Move {
     pub name: String,
 }
 
+/// A part that keeps pointing at a place on another one while either of them
+/// moves: each half of a hydraulic cylinder. It turns about its own origin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aim {
+    /// The bone that points.
+    pub node: usize,
+    /// What it points at, and where on that, in that one's own coordinates.
+    pub to: usize,
+    pub at: [f32; 3],
+}
+
+/// A part that goes by where another one is, not by itself: the links of a
+/// bucket, the sections of a telescope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Follow {
+    pub node: usize,
+    pub lead: usize,
+    /// Pairs: where the other one is, rising, and where this one is then.
+    pub table: Vec<[f32; 2]>,
+}
+
+impl Follow {
+    /// Where it is while the other one is at `v`: by the table, straight
+    /// between its pairs and at its ends beyond them.
+    pub fn at(&self, v: f32) -> f32 {
+        let t = &self.table;
+        let next = t.iter().position(|p| p[0] >= v).unwrap_or(t.len());
+        match (next.checked_sub(1).map(|i| t[i]), t.get(next)) {
+            (Some(a), Some(b)) => a[1] + (b[1] - a[1]) * (v - a[0]) / (b[0] - a[0]),
+            (None, Some(end)) => end[1],
+            (Some(end), None) => end[1],
+            (None, None) => 0.0,
+        }
+    }
+}
+
 /// A place to look from, in the model's coordinates: "Bridge".
 #[derive(Debug, Clone, PartialEq)]
 pub struct Viewpoint {

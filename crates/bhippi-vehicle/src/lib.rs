@@ -36,8 +36,8 @@ mod wear;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bhippi_formats::glb_scene::{
-    Scene, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneMotion, SceneNode, SceneTexture,
-    SceneView, write_scene,
+    Scene, SceneAim, SceneFollow, SceneLamp, SceneLight, SceneMaterial, SceneMesh, SceneMotion,
+    SceneNode, SceneTexture, SceneView, write_scene,
 };
 
 use math::*;
@@ -1030,6 +1030,12 @@ struct Piece {
     /// What it is fixed to, by name; none: it stands by itself.
     of: Option<String>,
     motion: Option<SceneMotion>,
+    /// What it points at, and where on the vehicle that is.
+    aim: Option<(String, V)>,
+    /// What its motion goes by.
+    follow: Option<(String, Vec<[f32; 2]>)>,
+    /// It goes far from where it is drawn.
+    free: bool,
     /// Where its node stands; its points are relative to it.
     at: V,
     geo: Geo,
@@ -1050,6 +1056,9 @@ impl Default for Piece {
             name: String::new(),
             of: None,
             motion: None,
+            aim: None,
+            follow: None,
+            free: false,
             at: V::default(),
             geo: Geo::default(),
             inside: false,
@@ -1061,10 +1070,12 @@ impl Default for Piece {
 }
 
 impl Piece {
-    /// It turns by itself: only its own shape shades it, and it shades
-    /// nothing.
+    /// It turns by itself, slides out of the other half of a cylinder or goes
+    /// far: only its own shape shades it, and it shades nothing.
     fn spins(&self) -> bool {
-        self.motion.as_ref().is_some_and(|m| m.kind == "spin")
+        self.free
+            || self.aim.is_some()
+            || self.motion.as_ref().is_some_and(|m| m.kind == "spin")
     }
     /// What blinks is there once for each side: 1 left, 2 right; the rest 0.
     fn half(&self, q: &[u32; 4], m: Mat) -> u8 {
@@ -1194,6 +1205,26 @@ fn moving(
     if of != "body" && !pieces.iter().any(|p| p.name == left) {
         return Err(format!("it is fixed to {of}, which does not come before it"));
     }
+    // Another node by its name, or the one of two on this one's side.
+    let other = |name: &str, side: f64| {
+        let twin = |n: &spec::Node| n.n == name && n.both;
+        let end = if side < 0.0 { "_r" } else { "_l" };
+        let two = spec.nodes.iter().any(twin) && !name.ends_with(end);
+        if two { format!("{name}{end}") } else { name.to_string() }
+    };
+    let aim = |side: f64| -> Result<Option<(String, V)>, String> {
+        let Some(a) = &n.aim else { return Ok(None) };
+        let mut to = V::of(a.at);
+        if n.local && a.node != "body" {
+            let (place, turn) = spot(spec, &a.node)?;
+            to = place + turned(to, [0.0, turn, 0.0]);
+        }
+        Ok(Some((other(&a.node, side), if side < 0.0 { to.mirrored() } else { to })))
+    };
+    let follow = |side: f64| {
+        let table = |f: &spec::Follow| f.table.iter().map(|p| p.map(|v| v as f32)).collect();
+        n.follow.as_ref().map(|f| (other(&f.node, side), table(f)))
+    };
     let mirror = n.both.then(|| work.geo.mirrored());
     // With letters on it the other one needs a picture of its own, or they
     // would be mirrored there.
@@ -1208,6 +1239,9 @@ fn moving(
         name: if n.both { format!("{}_l", n.n) } else { n.n.clone() },
         of: Some(left),
         motion: motion(1.0)?,
+        aim: aim(1.0)?,
+        follow: follow(1.0),
+        free: n.free,
         at,
         geo: work.geo,
         inside: n.inside,
@@ -1220,6 +1254,9 @@ fn moving(
             name: format!("{}_r", n.n),
             of: Some(right),
             motion: motion(-1.0)?,
+            aim: aim(-1.0)?,
+            follow: follow(-1.0),
+            free: n.free,
             at: at.mirrored(),
             geo,
             inside: n.inside,
@@ -2302,7 +2339,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     }
     let moves = (pieces.iter())
         .filter_map(|p| {
-            let m = p.motion.as_ref()?;
+            // What goes by another part does not move by itself.
+            let m = p.motion.as_ref().filter(|_| p.follow.is_none())?;
             let (node, kind, name) = (p.name.clone(), m.kind.to_string(), m.name.clone());
             Some(Move { node, kind, axis: m.axis, range: m.range, name })
         })
@@ -2371,12 +2409,25 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         let meshes: Vec<SceneMesh> = parts.into_values().map(|p| p.0).collect();
         facts.vertices += meshes.iter().map(|m| m.positions.len()).sum::<usize>();
         let parent = p.of.as_ref().and_then(|of| pieces[..k].iter().position(|p| p.name == *of));
+        let find = |name: &String| {
+            (pieces.iter().position(|o| o.name == *name))
+                .ok_or_else(|| format!("node {}: there is no node {name}", p.name))
+        };
+        let aim = |(name, at): &(String, V)| -> Result<SceneAim, String> {
+            let node = find(name)?;
+            Ok(SceneAim { node, at: (*at - pieces[node].at).f32() })
+        };
+        let follow = |(name, table): &(String, Vec<[f32; 2]>)| -> Result<SceneFollow, String> {
+            Ok(SceneFollow { node: find(name)?, table: table.clone() })
+        };
         nodes.push(SceneNode {
             name: p.name.clone(),
             parent,
             translation: (p.at - parent.map_or(V::default(), |i| pieces[i].at)).f32(),
             meshes,
             motion: p.motion.clone(),
+            aim: p.aim.as_ref().map(aim).transpose()?,
+            follow: p.follow.as_ref().map(follow).transpose()?,
         });
     }
     facts.quad_share = facts.quads as f64 / f64::from(faces.max(1));
