@@ -29,12 +29,12 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
   S.roomPaneF = HEAD + `void main(){vec3 p=place(),q=uD-p;float l=dot(q,q),t=sqrt(l);q/=t;float s=-dot(uN,q);if(s<=.004)discard;Hit h;vec3 c,n;bool got=meet(p,q,1e9,false,h,c);if(got&&h.t<t-.02)discard;
  vec3 e;if(got){vec4 a=back(h,n);e=a.rgb*outside(h)/3.14159;}else e=sky(q);give(q,vec4(e*c,0.)*(s*uW/(l+.5*uW)));}`;
   // What comes from one direction: off a wall, or through a door.
-  S.roomF = HEAD + `void main(){vec3 p=place();Hit h;vec3 c,n;vec4 l=vec4(0);float bad=0.;
+  S.roomF = HEAD + `void main(){vec3 p=place();Hit h;vec3 c,n;vec4 l=vec4(0);float bad=0.,free=0.;
  if(meet(p,uD,1e9,false,h,c)){vec4 a=back(h,n);vec3 q=p+uD*h.t,r=.3*uVolC;if(h.back)bad=1.;if(dot(n,uD)>0.)n=-n;
   bool here=all(greaterThan(q,uVolLo-r))&&all(lessThan(q,uVolLo+uVolN*uVolC+r));
   if(min(c.r,min(c.g,c.b))>.999||uC.x<.5){l=(here?roomLight(q,n):vec4(outside(h),0.))*a/3.14159;if(h.back)l*=.3;}
- }else if(min(c.r,min(c.g,c.b))>.999||uC.x<.5)l.rgb=sky(uD)*c;
- give(uD,l*uW);o6=vec4(bad*uC.w,0.,0.,0.);}`;
+ }else if(min(c.r,min(c.g,c.b))>.999||uC.x<.5){l.rgb=sky(uD)*c;free=1.;}
+ give(uD,l*uW);o6=vec4(bad*uC.w,free*uC.w,0.,0.);}`;
 
   const ways = (n, turn) => Array.from({ length: n }, (_, i) => { const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * 2.39996323 + turn; return [r * Math.cos(a), y, r * Math.sin(a)]; });
 
@@ -138,7 +138,8 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
       const some = this.work.slice(this.i, this.i + n); this.pass(some); this.i += some.length; if (this.i < this.work.length) return false; this.work = null;
       if (this.phase === 0) { this.reach(this.read(0, 0)); this.clear(0); } else {
         if (this.phase < 3) this.first = [0, 1, 2, 3, 4, 5].map((k) => this.read(0, k)); let more = null; if (this.phase === 1) { this.phase++; return n > 300 ? this.step(n) : false; }
-        if (this.phase > 2) { more = [0, 1, 2, 3, 4, 5].map((k) => this.read(1, k)); if (this.phase === 3) { const s = this.read(1, 6); for (let i = 0; i < this.count; i++) if (s[i * 4] > 0.30) this.ok[i] = 0; } }
+        if (this.phase > 2) { more = [0, 1, 2, 3, 4, 5].map((k) => this.read(1, k)); if (this.phase === 3) { const s = this.read(1, 6); // Behind a wall, or out in the open before a door.
+          for (let i = 0; i < this.count; i++) if (s[i * 4] > 0.30 || s[i * 4 + 1] > 0.42) this.ok[i] = 0; } }
         this.fill(more);
       }
       if (this.phase === 5) { this.drop(); this.first = null; this.done = this.ready = true; return true; }
