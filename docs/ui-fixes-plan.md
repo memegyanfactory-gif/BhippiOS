@@ -775,6 +775,7 @@ Seen in the same chat and read from the code. Proposed; the owner chooses what i
 - [ ] **U53.4** The picture: bloom, motion blur, ambient occlusion, colour grading.
 - [ ] **U53.5** Sound: pitch and volume that a script changes while it plays (engines, tyres), and buses.
 - [ ] **U53.6** A tool that measures the game's frames a second and what costs time. `game_perf` only says how busy the PC is: Opus called it, then had to talk to the player program itself.
+- [ ] **U53.13** When the vehicle library (`feat/vehicles`, and what Codex made for it) is finished: go through both and take what makes the engine better. Not before (owner, 2026-12-29: "let it finish first, then we will learn from it"). Vehicles (U53.3) and car paint wait for it too.
 
 ### The questions behind U53 (owner, 2026-12-29: "worlds best engine … test against blender … ask yourself some important questions … any AI provider")
 
@@ -791,11 +792,15 @@ Each is answered by a measurement, written here with its date. Nothing is called
 
 Measured in 0.1.46 on the owner's PC with a chat working: the drawing thread takes 35 % of a core without a pause, the rest of the PC is idle. `--perf` with four chats streaming: a frame takes 10.9 ms (median), 37 ms at worst, and 97 screen refreshes were missed. Every step of a spinner in a chat draws the workspace again, and with it the sidebar and all its rows.
 
-- [ ] **U54.1** The sidebar is a cached view of its own: it draws when something in it changed.
-- [ ] **U54.2** The same for other parts that draw without a change (found with `BHIPPI_RENDER_STATS=1`).
-- [ ] **U54.3** `--perf` before and after, same PC, same settings.
+- [x] **U54.1** The sidebar is a cached view of its own: it draws when something in it changed or moves. (`SidebarView`. While a chat of the list works its dot still breathes there, so then it draws too: `--perf` counts it as often as the workspace.)
+- [x] **U54.2** One clock for everything that moves. Each chat's status line had a clock of its own, out of step with the others, so every working chat drew the window up to 30 more times a second. Behind another program the clock goes at 10 a second instead of 30. (Test `marks_move_slower_behind_another_program`.)
+- [x] **U54.3** `--perf` before and after, taking turns, three runs each (25 words, one every 350 ms, four chats): missed refreshes 8, 4, 8 → 2, 2, 2; the slowest twentieth of frames 8.2, 6.6, 8.4 ms → 6.1, 5.5, 5.3 ms. All its chats start together, so it cannot show the clocks out of step.
+- [x] **U54.5** Checks, 2026-12-29: clippy clean; smoke exit 0; 3,722 tests passed. Two waited too long while another session filled the disk (a graphics turn, the phone's viewport): each passes 3 of 3 alone. `bhippi-film` could not finish then (its gate waits while the PC is busy); it does not use what changed here, and passed at 16:47 the same day, its 200-sounds test alone.
+- [ ] **U54.4** The drawing thread of the installed app with a chat working: 35 % of a core in 0.1.46.
 
 ## U55 A big font library for every AI (owner, 2026-12-29: "make sure we have all the good fonts … any AI in any project either in video or in game … big library … compress it")
+
+Measured on 2026-12-29 (google/fonts at `d50d12f`): 2,044 families, 3,781 files, 2.4 GB; without the 81 families over 6 MB, 1,963 families come to about 318 MB compressed.
 
 A game's text has one font, Inter Regular. Films use what Windows has.
 
@@ -810,7 +815,7 @@ A game's text has one font, Inter Regular. Films use what Windows has.
 Drawn by our own program from strokes and shapes, no outline copied from another font.
 
 - [ ] **U56.1** The font maker: one skeleton for each letter, and pens, ends, widths and weights that turn it into families; writes real `.ttf` files with spacing and kerning.
-- [ ] **U56.2** First samples shown to the owner: a racing/HUD, a clean and a pixel family.
+- [ ] **U56.2** (Made, not yet judged by the owner: `docs/fonts/first-samples.png`, by `scripts/font-maker/`; the pixel family is still to come.) First samples shown to the owner: a racing/HUD, a clean and a pixel family.
 - [ ] **U56.3** Every category, with weights and slants: sans, serif, slab, mono, display, racing and science fiction, pixel, handwriting, brush, blackletter, horror, fantasy, comic, stencil, western, art deco.
 - [ ] **U56.4** Checked: every letter present, no crossed outlines, readable at small sizes, a picture of each looked at.
 

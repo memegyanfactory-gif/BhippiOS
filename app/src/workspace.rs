@@ -538,6 +538,7 @@ pub struct Workspace {
     confirm_bypass: Option<String>,
     /// Sidebar rows' hover backgrounds, fading in and out.
     hover_fx: bhippi_ui::hover::HoverFade,
+    sidebar_view: Option<gpui::Entity<sidebar_collapsed::SidebarView>>,
     /// The "Remove worktree?" question, while open.
     remove_worktree: Option<worktree_ui::RemoveWorktree>,
     /// The open "Delete chat?" question.
@@ -796,6 +797,7 @@ impl Workspace {
             terminal_prefs: bhippi_terminal::TerminalPrefs::default(),
             confirm_bypass: None,
             hover_fx: bhippi_ui::hover::HoverFade::default(),
+            sidebar_view: None,
             remove_worktree: None,
             delete_chat: None,
             user_worktrees: Default::default(),
@@ -3382,7 +3384,7 @@ impl Render for Workspace {
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .when(self.filled().is_none(), |d| d.child(self.render_sidebar(&theme, window, cx)))
+            .when(self.filled().is_none(), |d| d.child(self.sidebar_element(cx)))
             // No size, so a click never moves the focus here.
             .when(self.tool_filled(), |d| {
                 d.child(div().absolute().size_0().track_focus(&self.filled_focus))

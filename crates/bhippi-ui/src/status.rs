@@ -131,6 +131,15 @@ pub const PULSE: Duration = Duration::from_millis(1200);
 /// How often the ticker wakes views showing a working dot (~30 fps: a slow
 /// opacity breath looks the same as at the display's rate).
 pub const TICK: Duration = Duration::from_millis(33);
+/// The same while the user is in another program: the marks still move, at a
+/// third of the work.
+pub const TICK_BEHIND: Duration = Duration::from_millis(100);
+
+/// The time to the next tick: `active` when a window that shows a moving
+/// mark is the one in use.
+fn tick(active: bool) -> Duration {
+    if active { TICK } else { TICK_BEHIND }
+}
 
 /// A working dot's opacity `t` into the animation: a smooth breath between
 /// 0.3 and 1 (raised cosine, so it eases at both ends and never jumps).
@@ -145,6 +154,8 @@ struct Pulse {
     epoch: Instant,
     /// Views that drew a working dot since the last tick.
     views: HashSet<EntityId>,
+    /// One of them is in the window in use.
+    active: bool,
     running: bool,
     /// Windows' "Animation effects" (Settings › Accessibility); off: solid dots.
     motion: bool,
@@ -154,7 +165,13 @@ impl Global for Pulse {}
 
 impl Default for Pulse {
     fn default() -> Self {
-        Self { epoch: Instant::now(), views: HashSet::new(), running: false, motion: true }
+        Self {
+            epoch: Instant::now(),
+            views: HashSet::new(),
+            active: true,
+            running: false,
+            motion: true,
+        }
     }
 }
 
@@ -171,17 +188,23 @@ pub fn motion(cx: &App) -> bool {
 
 /// The current view will be drawn again on the next tick (while it keeps
 /// drawing working dots). Starts the ticker when it was idle.
-fn wake_on_tick(window: &Window, cx: &mut App) {
+pub(crate) fn wake_on_tick(window: &Window, cx: &mut App) {
     let view = window.current_view();
     let pulse = cx.default_global::<Pulse>();
     pulse.views.insert(view);
+    pulse.active |= window.is_window_active();
     if pulse.running {
         return;
     }
     pulse.running = true;
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(TICK).await;
+            let Ok(active) =
+                cx.update(|cx| std::mem::take(&mut cx.default_global::<Pulse>().active))
+            else {
+                return;
+            };
+            cx.background_executor().timer(tick(active)).await;
             let views = cx.update(|cx| {
                 let pulse = cx.default_global::<Pulse>();
                 let views: Vec<EntityId> = pulse.views.drain().collect();
@@ -236,6 +259,14 @@ pub fn dot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marks_move_slower_behind_another_program() {
+        assert_eq!(tick(true), TICK);
+        assert!(tick(false) >= TICK * 3);
+        // Still a breath, not a blink.
+        assert!(tick(false) * 8 < PULSE);
+    }
 
     #[test]
     fn statuses_map_to_dots_and_colours() {
