@@ -94,7 +94,7 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | starfreighter | Spaceship with bridge, hold and ramp | space | |
 | ufo-saucer | UFO with dome, inside | space | |
 | flying-car | Flying car on ducted fans | flying | |
-| garbage-truck | Garbage truck, rear loader with moving hopper | trucks | |
+| garbage-truck | Garbage truck, rear loader with moving hopper | trucks | [x] Magpie 26: 388,079 quads, 0 folds, 0 mm uneven; seen from all sides, near, in the cab and at night; tailgate, press, blade and bin lift move |
 | minivan | Minivan, three rows | trucks | |
 | pickup-crew | Heavy double-cab pickup | trucks | |
 | scooter-city | Motor scooter | bikes | |
