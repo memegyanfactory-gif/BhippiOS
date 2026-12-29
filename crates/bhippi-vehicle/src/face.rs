@@ -620,16 +620,27 @@ impl Path {
             };
             let off =
                 |k: usize| (put(at(k, 0.0)).lerp(put(at(k, 1.0)), 0.5) - put(at(k, 0.5))).len();
-            let steps = (off(0).max(off(1)) / 0.0002).sqrt().ceil().clamp(1.0, 12.0) as usize;
+            let steps = (off(0).max(off(1)) / 0.0002).sqrt().ceil().clamp(1.0, 24.0) as usize;
             for s in 1..=steps {
                 let t = s as f64 / steps as f64;
                 rows.push([at(0, t), at(1, t)]);
             }
         }
-        let ids: Vec<[u32; 2]> =
-            rows.iter().map(|r| [0, 1].map(|k: usize| g.vert(put(r[k]), r[k], 0))).collect();
+        // Broad ones bend across as well: big words on a tank.
+        let between = |r: &[P2; 2], t: f64| [mix(r[0][0], r[1][0], t), mix(r[0][1], r[1][1], t)];
+        let bow = |r: &[P2; 2]| (put(r[0]).lerp(put(r[1]), 0.5) - put(between(r, 0.5))).len();
+        let bow = rows.iter().map(bow).fold(0.0, f64::max);
+        let across = (bow / 0.0002).sqrt().ceil().clamp(1.0, 8.0) as usize;
+        let ids: Vec<Vec<u32>> = (rows.iter())
+            .map(|r| {
+                let point = |k: usize| between(r, k as f64 / across as f64);
+                (0..=across).map(|k| g.vert(put(point(k)), point(k), 0)).collect()
+            })
+            .collect();
         for w in ids.windows(2) {
-            g.quad([w[0][0], w[0][1], w[1][1], w[1][0]], m);
+            for k in 0..across {
+                g.quad([w[0][k], w[0][k + 1], w[1][k + 1], w[1][k]], m);
+            }
         }
     }
 }

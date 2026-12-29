@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 349 pieces now.
+stands in `FLEET.md`. 354 pieces now.
 
 ## Race and sports cars (`sports`): 25
 
@@ -79,7 +79,7 @@ stands in `FLEET.md`. 349 pieces now.
 | rock-crawler | Granite 540 | Rock crawler | 214,228 | 3.8 m |
 | amphibian-8x8 | Otter 8x8 | Amphibious eight-wheeler | 150,479 | 3.1 m |
 
-## Trucks, vans and buses (`trucks`): 38
+## Trucks, vans and buses (`trucks`): 43
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -101,12 +101,17 @@ stands in `FLEET.md`. 349 pieces now.
 | truck-dump | Meridian Site 41 | Dump truck | 477,499 | 8.8 m |
 | truck-crane | Meridian Site 26 | Crane truck | 361,156 | 9.9 m |
 | truck-skip | Meridian Skip 18 | Skip loader | 438,557 | 7.8 m |
+| trailer-box | Freightline 53 | Box trailer | 311,977 | 14.8 m |
 | van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
+| trailer-curtain | Linea 136 Curtain | Curtain trailer | 249,981 | 13.8 m |
 | van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
 | ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
 | trailer-tanker | Lattea 30 | Milk tank trailer | 152,486 | 13.5 m |
+| trailer-flatbed | Plateau 136 | Flat bed trailer | 521,484 | 13.7 m |
 | van-police | Carta Patrol | Police van | 339,455 | 6.0 m |
+| trailer-container | Atlas Box 40 | Container trailer | 177,987 | 12.5 m |
 | van-camper | Carta Voyager | Camper van | 327,146 | 6.9 m |
+| trailer-lowboy | Titan Low 60 | Low loader | 313,463 | 14.0 m |
 | van-ice-cream | Carta Gelato | Ice-cream van | 363,338 | 6.0 m |
 | van-cash | Carta Vault | Cash van | 319,684 | 6.1 m |
 | van-box | Carta Box | Box van | 297,478 | 7.1 m |

@@ -168,8 +168,9 @@ fn road_vehicles_signal_at_all_four_corners_and_have_what_a_road_asks_for() {
             // Two wheels have no reverse gear, and a race car's beam is one.
             let spared = [("bikes", "reverse"), ("sports", "high")];
             let has = |l: &Lamp| l.gives.iter().any(|g| g.0 == does);
-            let has =
-                lamps.lamps.iter().any(has) || ["beam", "high"].contains(&does) && track_only(spec);
+            // A trailer has no head lamps; all its other ones it must have.
+            let no_head = track_only(spec) || id.starts_with("trailer-");
+            let has = lamps.lamps.iter().any(has) || ["beam", "high"].contains(&does) && no_head;
             if !has && !spared.contains(&(spec.category.as_str(), does)) {
                 faults.push(format!("{id}: no lamp for {does}"));
             }
