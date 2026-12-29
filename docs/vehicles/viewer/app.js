@@ -125,7 +125,8 @@
     // stop. The light follows then.
     play(car, on) {
       if (car.playing) { this.live.delete(car.playing); car.playing = null; } if (!on) { this.soon(car); this.redraw(); this.tell('parts'); return; }
-      const lots = new Map(); for (const m of car.moves) { if (m.by || m.hi - m.lo < 1e-6) continue; const k = m.gear ? 'gear' : m.pair || m.name; (lots.get(k) || lots.set(k, []).get(k)).push(m); }
+      const lots = new Map(), titles = new Map(), of = (m) => m.kind + ' ' + m.title.replace(/( left| right)$|^(left|right) /i, ''); for (const m of car.moves) if (!m.by) titles.set(of(m), (titles.get(of(m)) || 0) + 1);
+      for (const m of car.moves) { if (m.by || m.hi - m.lo < 1e-6) continue; const k = m.gear ? 'gear' : titles.get(of(m)) > 2 ? of(m) : m.pair || m.name; (lots.get(k) || lots.set(k, []).get(k)).push(m); }
       const ways = [...lots.values()].map((list, i) => { const m = list[0], span = m.hi - m.lo, long = m.kind === 'turn' ? Math.max(3.2, Math.min(12, span / 24)) : 3.6; return { list, long, wait: i * 0.45, at: Math.acos(1 - 2 * Math.max(0, Math.min(1, (m.v - m.lo) / span))) / Math.PI }; }); let t = 0;
       car.playing = (dt) => { if (car.gone) return false; t += dt; for (const w of ways) { const k = 0.5 - 0.5 * Math.cos(Math.PI * (w.at + Math.max(0, t - w.wait) / w.long)); for (const m of w.list) car.set(m, m.lo + (m.hi - m.lo) * k); } this.tell('parts'); return true; }; this.live.add(car.playing); this.wake(); this.tell('parts');
     }

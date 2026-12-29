@@ -178,8 +178,14 @@
         if ((c.flies || box.children.length > 1) && free.length) box.append(h('hr'));
         const line = (list, name) => { const m = list[0], el = slider({ name, icon: m.kind === 'turn' ? 'hinge' : 'slide', min: m.lo, max: m.hi, step: m.kind === 'turn' ? (m.hi - m.lo > 40 ? 1 : 0.5) : (m.hi - m.lo) / 200, value: m.v, show: show(m), go: (v) => { if (c.playing) { a.play(c, false); fill(); } const k = (v - m.lo) / (m.hi - m.lo); for (const x of list) a.setPart(c, x, x.lo + (x.hi - x.lo) * k); } }); this.partLines.push([el, m]); return el; };
         const done = new Set(), gear = free.filter((m) => m.gear); if (gear.length > 1) { gear.forEach((m) => done.add(m)); box.append(line(gear, 'Landing gear')); }
+        // Many of one kind, the legs or the engines of a rocket, go together too.
+        const lots = new Map(); for (const m of free) { const k = m.kind + ' ' + m.title.replace(side, ''); (lots.get(k) || lots.set(k, []).get(k)).push(m); }
         for (const m of free) {
-          if (done.has(m)) continue; done.add(m); const mate = m.pair && c.moves.find((x) => !done.has(x) && !x.by && x.pair === m.pair && x.kind === m.kind && x.side !== m.side), name = m.pair ? m.title.replace(side, '') : m.title, first = name[0].toUpperCase() + name.slice(1);
+          if (done.has(m)) continue; const key = m.kind + ' ' + m.title.replace(side, ''), lot = lots.get(key); if (lot.length > 2) {
+            lot.forEach((x) => done.add(x)); const two = apart.has(key), name = m.title.replace(side, ''), all = button('link', two ? 'Move all of them together' : 'Move each by itself', () => { if (two) { apart.delete(key); const k = (m.v - m.lo) / (m.hi - m.lo); for (const x of lot) a.setPart(c, x, x.lo + (x.hi - x.lo) * k); } else apart.add(key); fill(); }, { size: 14 }); press(all, !two);
+            box.append(h('div', { class: 'both' }, h('div', { class: 'lines' }, two ? lot.map((x, i) => line([x], `${name} ${i + 1}`)) : line(lot, name)), all)); continue;
+          }
+          done.add(m); const mate = m.pair && c.moves.find((x) => !done.has(x) && !x.by && x.pair === m.pair && x.kind === m.kind && x.side !== m.side), name = m.pair ? m.title.replace(side, '') : m.title, first = name[0].toUpperCase() + name.slice(1);
           if (!mate) { box.append(line([m], m.title)); continue; } done.add(mate); const two = apart.has(m.pair), link = button('link', two ? 'Move both sides together' : 'Move each side by itself', () => { if (two) { apart.delete(m.pair); a.setPart(c, mate, m.v); } else apart.add(m.pair); fill(); }, { size: 14 }); press(link, !two);
           box.append(h('div', { class: 'both' }, h('div', { class: 'lines' }, two ? [line([m], m.title), line([mate], mate.title)] : line([m, mate], first)), link));
         }
