@@ -8,7 +8,7 @@ use crate::math::*;
 /// The measures the places below are given in; the picture is twice as fine.
 pub(crate) const WIDE: f64 = 1024.0;
 pub(crate) const HIGH: f64 = 768.0;
-const FINE: f64 = 2.0;
+pub(crate) const FINE: f64 = 2.0;
 
 pub(crate) const PFD: [f64; 4] = [0.0, 0.0, 256.0, 256.0];
 pub(crate) const ND: [f64; 4] = [256.0, 0.0, 256.0, 256.0];
@@ -64,14 +64,18 @@ const PINK: Rgb = [0.95, 0.22, 0.85];
 const RED: Rgb = [0.95, 0.10, 0.08];
 const BLACK: Rgb = [0.006, 0.007, 0.009];
 
-struct Paper {
-    px: Vec<Rgb>,
+pub(crate) struct Paper {
+    pub px: Vec<Rgb>,
     /// Nothing is drawn outside of this.
-    clip: [f64; 4],
+    pub clip: [f64; 4],
 }
 
 impl Paper {
-    fn put(&mut self, r: [f64; 4], f: impl Fn(f64, f64) -> (Rgb, f64)) {
+    pub fn new() -> Paper {
+        let n = (WIDE * FINE * HIGH * FINE) as usize;
+        Paper { px: vec![BLACK; n], clip: [0.0, 0.0, WIDE, HIGH] }
+    }
+    pub fn put(&mut self, r: [f64; 4], f: impl Fn(f64, f64) -> (Rgb, f64)) {
         let c = self.clip;
         let (x0, y0) = (r[0].max(c[0]), r[1].max(c[1]));
         let (x1, y1) = ((r[0] + r[2]).min(c[0] + c[2]), (r[1] + r[3]).min(c[1] + c[3]));
@@ -89,10 +93,10 @@ impl Paper {
             }
         }
     }
-    fn fill(&mut self, r: [f64; 4], c: Rgb) {
+    pub fn fill(&mut self, r: [f64; 4], c: Rgb) {
         self.put(r, |_, _| (c, 1.0));
     }
-    fn slab(&mut self, r: [f64; 4], round: f64, c: Rgb) {
+    pub fn slab(&mut self, r: [f64; 4], round: f64, c: Rgb) {
         self.put(r, |x, y| {
             let (hx, hy) = (r[2] / 2.0 - round, r[3] / 2.0 - round);
             let dx = ((x - r[0] - r[2] / 2.0).abs() - hx).max(0.0);
@@ -100,11 +104,11 @@ impl Paper {
             (c, (round - dx.hypot(dy)) * FINE + 0.5)
         });
     }
-    fn frame(&mut self, r: [f64; 4], w: f64, c: Rgb) {
+    pub fn frame(&mut self, r: [f64; 4], w: f64, c: Rgb) {
         let [x, y, a, b] = r;
         self.line(&[[x, y], [x + a, y], [x + a, y + b], [x, y + b], [x, y]], w, c);
     }
-    fn line(&mut self, p: &[[f64; 2]], w: f64, c: Rgb) {
+    pub fn line(&mut self, p: &[[f64; 2]], w: f64, c: Rgb) {
         for s in p.windows(2) {
             let (a, b) = (s[0], s[1]);
             let r = [
@@ -122,7 +126,7 @@ impl Paper {
             });
         }
     }
-    fn ring(&mut self, at: [f64; 2], r: [f64; 2], a: [f64; 2], c: Rgb) {
+    pub fn ring(&mut self, at: [f64; 2], r: [f64; 2], a: [f64; 2], c: Rgb) {
         let b = r[1] + 1.0;
         self.put([at[0] - b, at[1] - b, b * 2.0, b * 2.0], |x, y| {
             let (dx, dy) = (x - at[0], y - at[1]);
@@ -134,7 +138,7 @@ impl Paper {
         });
     }
     /// `x` is its middle, or where it starts when `left`.
-    fn text(&mut self, s: &str, x: f64, y: f64, high: f64, c: Rgb, left: bool) {
+    pub fn text(&mut self, s: &str, x: f64, y: f64, high: f64, c: Rgb, left: bool) {
         let (lines, long) = font::lines(s, 0.0);
         let x = if left { x } else { x - long * high / 2.0 };
         let thick = (high * 0.15).max(0.8);
@@ -147,7 +151,7 @@ impl Paper {
     }
 }
 
-fn spot(at: [f64; 2], r: f64, deg: f64) -> [f64; 2] {
+pub(crate) fn spot(at: [f64; 2], r: f64, deg: f64) -> [f64; 2] {
     let (s, c) = deg.to_radians().sin_cos();
     [at[0] + r * s, at[1] - r * c]
 }
@@ -717,7 +721,7 @@ fn dials(p: &mut Paper) {
 /// All of them in one picture.
 pub(crate) fn picture() -> Result<Vec<u8>, String> {
     let (w, h) = ((WIDE * FINE) as usize, (HIGH * FINE) as usize);
-    let mut p = Paper { px: vec![BLACK; w * h], clip: [0.0, 0.0, WIDE, HIGH] };
+    let mut p = Paper::new();
     pfd(&mut p);
     nd(&mut p);
     radar(&mut p);

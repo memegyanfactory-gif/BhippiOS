@@ -858,6 +858,20 @@ pub enum Part {
         #[serde(default)]
         both: bool,
     },
+    /// A display with one page of the picture `readout`; it looks ahead (+z)
+    /// until `rot` turns it.
+    Screen {
+        at: P3,
+        size: P2,
+        #[serde(default)]
+        rot: P3,
+        show: String,
+        /// Width of its frame.
+        #[serde(default = "edge_r")]
+        edge: f64,
+        #[serde(default)]
+        both: bool,
+    },
     Blob {
         at: P3,
         size: P3,
@@ -1086,6 +1100,22 @@ pub enum Part {
         #[serde(default)]
         flat: bool,
         #[serde(default = "chrome")]
+        m: String,
+        #[serde(default)]
+        on: Option<String>,
+        #[serde(default)]
+        both: bool,
+    },
+    /// A disc or a ring of foil laid on a master; `r`: inner and outer
+    /// radius.
+    Decal {
+        #[serde(default)]
+        v: Side,
+        at: P2,
+        r: P2,
+        #[serde(default = "foil")]
+        d: f64,
+        #[serde(default = "gloss")]
         m: String,
         #[serde(default)]
         on: Option<String>,
@@ -1486,6 +1516,9 @@ fn whole() -> f64 {
 }
 fn stroke() -> f64 {
     0.16
+}
+fn foil() -> f64 {
+    0.0006
 }
 fn raise() -> f64 {
     0.003

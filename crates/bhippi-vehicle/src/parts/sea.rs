@@ -196,7 +196,16 @@ pub(crate) fn hull(s: &ShipShape, look: &Look<'_>) -> Result<Geo, String> {
     let last = h.rows.len() - 1;
     // Seen from the middle of the deck above, all of it looks away.
     for (from, to, m) in [(0, b0, look.under), (b0, b1, look.boot), (b1, last, look.m)] {
-        let side = mesh::grid(n, to - from, m, |i, j| h.rows[from + j][i]);
+        let mut side = mesh::grid(n, to - from, m, |i, j| h.rows[from + j][i]);
+        // The stem and a stern that hangs over have their colour by height.
+        for k in 0..side.q.len() {
+            let low = side.q[k].iter().map(|i| side.p[*i as usize].y).fold(f64::MAX, f64::min);
+            if from == 0 && low > s.boot[1] - 1e-6 {
+                side.m[k] = look.m;
+            } else if from == 0 && low > s.boot[0] - 1e-6 {
+                side.m[k] = look.boot;
+            }
+        }
         g.add(side.flipped().shaded(26.0).both());
         // The transom.
         let across = 8;

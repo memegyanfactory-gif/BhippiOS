@@ -22,7 +22,7 @@ const SOOT: C = [0.0105, 0.0100, 0.0100];
 const RUBBER: C = [0.0165, 0.0160, 0.0160];
 const OIL: C = [0.0110, 0.0085, 0.0060];
 const RUST: [C; 3] = [[0.040, 0.0150, 0.0080], [0.150, 0.0500, 0.0155], [0.330, 0.1230, 0.0340]];
-const STAIN: C = [0.215, 0.0820, 0.0260];
+const STAIN: C = [0.198, 0.0850, 0.0265];
 const ALGAE: [C; 2] = [[0.0230, 0.0310, 0.0110], [0.070, 0.080, 0.036]];
 const SALT: C = [0.55, 0.56, 0.54];
 
@@ -143,8 +143,8 @@ const CELL: f64 = 4.0;
 fn usual(category: &str) -> [f64; 8] {
     match category {
         "sports" => [0.24, 0.30, 0.02, 0.0, 0.08, 0.10, 0.16, 0.40],
-        "offroad" => [0.46, 0.50, 0.14, 0.04, 0.22, 0.25, 0.38, 0.45],
-        "trucks" => [0.46, 0.60, 0.36, 0.18, 0.30, 0.35, 0.48, 0.60],
+        "offroad" => [0.52, 0.54, 0.20, 0.04, 0.24, 0.25, 0.42, 0.50],
+        "trucks" => [0.62, 0.68, 0.52, 0.22, 0.36, 0.40, 0.55, 0.65],
         "bikes" => [0.26, 0.42, 0.04, 0.04, 0.14, 0.15, 0.28, 0.50],
         "army" => [0.56, 0.70, 0.46, 0.16, 0.48, 0.45, 0.56, 0.70],
         "planes" => [0.12, 0.46, 0.40, 0.0, 0.20, 0.30, 0.26, 0.60],
@@ -154,7 +154,7 @@ fn usual(category: &str) -> [f64; 8] {
         "flying" => [0.16, 0.38, 0.16, 0.0, 0.12, 0.18, 0.20, 0.45],
         "boats" => [0.05, 0.40, 0.36, 0.06, 0.12, 0.26, 0.26, 0.45],
         "ships" => [0.05, 0.55, 0.78, 0.52, 0.34, 0.46, 0.36, 0.65],
-        "machines" => [0.56, 0.66, 0.42, 0.26, 0.55, 0.36, 0.66, 0.65],
+        "machines" => [0.66, 0.72, 0.52, 0.30, 0.60, 0.40, 0.72, 0.70],
         _ => [0.30, 0.35, 0.05, 0.0, 0.08, 0.15, 0.16, 0.40],
     }
 }
@@ -504,6 +504,11 @@ impl Ways {
             let k = smooth(0.0, 0.5, out * 0.9 + mid * 0.7 - (1.35 - self.scuffs * 0.6));
             o.color = o.color.map(|c| mix(c, c * 1.8 + 0.030, 0.5 * k));
         }
+        // Under a roof it stays dry.
+        let open = match self.water {
+            Some(y) if p.y < y + 1.0 => 1.0,
+            _ => smooth(0.02, 0.20, s.light),
+        };
         // Rust: at edges, in corners, along seams and near the water.
         let mut wet = 0.0;
         if let Some(y) = self.water {
@@ -515,6 +520,7 @@ impl Ways {
             let x = self.rust * 0.75 + seat * 0.52 + 1.0 * (mid - 0.5) + 0.55 * (fine - 0.5)
                 + 0.45 * (big - 0.5)
                 - 0.86;
+            let x = x - 0.45 * (1.0 - open);
             let halo = smooth(-0.13, 0.02, x) * 0.42;
             o.under(halo, STAIN, 0.82, 0.0);
             let t = (fine * 0.55 + mid * 0.45 - 0.5) * 2.6 + 1.0;
@@ -547,13 +553,15 @@ impl Ways {
                 let from = smooth(0.56, 0.74, self.drawn(s, f * 0.9, 0.0, 280.0 + row));
                 free = free.max(from * (1.0 - below / long.max(0.05)).max(0.0) * 0.75);
             }
-            let k = self.streaks * steep * (line * 0.95 + free);
+            let k = self.streaks * steep * (line * 0.95 + free) * mix(0.06, 1.0, open);
             if k > 0.0 {
                 let r = smooth(0.32, 0.62, self.drawn(s, f * 0.34, 0.0, 300.0)
                     + (self.rust - 0.42) * 0.7)
                     * (self.rust * 2.2).min(1.0);
-                let strong = mix(0.62, 0.78, r);
-                o.under((k * strong).min(0.86), mix3(RUN, STAIN, r), 0.80, 0.0);
+                // Thin water at the sides, the thick of it in the middle.
+                let k = mix(k, k.powf(1.35) * 1.25, r);
+                let strong = mix(0.62, 0.95, r);
+                o.under((k * strong).min(0.90), mix3(RUN, STAIN, r), 0.80, 0.0);
             }
         }
         // Dirt of the road, and dust that settles.
@@ -661,7 +669,7 @@ impl Ways {
                     }
                     3 => {
                         let k = 1.0 - smooth(0.55, 1.0, d / r + (edge - 0.5) * 1.4);
-                        o.under(k * t.k, mix3(RUST[1], RUST[2], fine), 0.93, 0.0);
+                        o.under(k * t.k, mix3(RUST[0], RUST[1], 0.35 + fine * 0.8), 0.93, 0.0);
                     }
                     _ => {
                         let k = (1.0 - smooth(0.3, 1.0, d / r)) * edge;
@@ -690,7 +698,7 @@ impl Ways {
                 * (1.0 - part).max(0.0).powf(0.7)
                 * (0.45 + 0.9 * ribs)
                 * smooth(0.16, 0.52, gaps + (1.0 - part) * 0.18);
-            left *= 1.0 - (k * t.k).clamp(0.0, 0.95);
+            left *= 1.0 - (k * t.k * 1.9).clamp(0.0, 0.95);
         }
         if left < 1.0 {
             o.under((1.0 - left).min(0.93), RUBBER, 0.70, 0.0);

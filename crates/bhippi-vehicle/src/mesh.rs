@@ -505,7 +505,7 @@ pub(crate) fn rbox(size: [f64; 3], r: f64, m: Mat) -> Geo {
     let r = r.min(h[0] * 0.95).min(h[1] * 0.95).min(h[2] * 0.95).max(1e-5);
     let cuts = h.map(|h| {
         let flat = 2.0 * (h - r);
-        if flat < 0.5 { 1 } else { (flat / 0.2).round().clamp(2.0, 32.0) as usize }
+        if flat < 0.5 { 1 } else { (flat / 0.45).round().clamp(2.0, 8.0) as usize }
     });
     let mut g = Geo::default();
     for side in 0..6 {

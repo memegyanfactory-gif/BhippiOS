@@ -401,6 +401,9 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
             (c.roof_x.min(half - 0.05), if c.roof > 0.0 { c.roof - 0.03 } else { belt + 0.42 });
         let z = first - 0.36;
         let a = c.roof_ends[0];
+        // With room behind the hoop its stays go down to the walls.
+        let long = z1 < z - 0.62;
+        let stay = (z - 0.92).max(z1 + 0.16);
         let mut pipe =
             |p: &[V]| g.add(tube(&spline(p, &[], false, 6), 0.020, 10, Mat::RimDark).shaded(60.0));
         pipe(&[
@@ -428,10 +431,29 @@ pub(crate) fn cabin(c: &Cabin, over: &dyn Fn(f64, f64) -> f64) -> Result<Geo, St
                 v(s * (half - 0.09), c.floor + 0.14, z),
                 v(s * (half - 0.09), c.floor + 0.40, dz + 0.12),
             ]);
-            pipe(&[v(s * x, top - 0.03, z), v(s * x * 0.9, belt - 0.05, z - 0.55)]);
+            if long {
+                pipe(&[v(s * x, top - 0.03, z), v(s * (half - 0.055), belt - 0.24, stay)]);
+            } else {
+                pipe(&[v(s * x, top - 0.03, z), v(s * x * 0.9, belt - 0.05, z - 0.55)]);
+            }
         }
         pipe(&[v(x, top - 0.02, z), v(-x + 0.1, c.floor + 0.2, z)]);
         pipe(&[v(x, top - 0.02, a), v(-x, top - 0.02, a)]);
+        if long {
+            // Bolted to the walls, and a cross between the two.
+            pipe(&[v(x, top - 0.05, z - 0.02), v(-half + 0.075, belt - 0.24, stay + 0.03)]);
+            for s in [-1.0, 1.0] {
+                let at = v(s * (half - 0.050), belt - 0.24, stay);
+                let foot = boxed(at, [0.010, 0.130, 0.130], 0.004, FLAT, SAME, Mat::RimDark);
+                g.add(foot);
+                for (y, z) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                    let head = [(0.0, 0.0095), (0.007, 0.0095), (0.0085, 0.008), (0.009, 0.0005)];
+                    let head = lathe(&head, 6, Mat::Steel).shaded(30.0);
+                    let head = if s > 0.0 { head.turned([0.0, 180.0, 0.0]) } else { head };
+                    g.add(head.at(at + v(-s * 0.005, y * 0.047, z * 0.047)));
+                }
+            }
+        }
     }
     Ok(g)
 }

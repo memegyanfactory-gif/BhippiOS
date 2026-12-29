@@ -268,22 +268,78 @@ pub(crate) fn door(c: &Cabin, s: f64, z: [f64; 2], first: bool, m: Mat, m2: Mat)
     g
 }
 
-/// The inner side of the bodywork: roof and pillars, `deep` below the skin,
-/// closed at its edges with a black seal. `g` is the skin moved in already.
-pub(crate) fn lining(g: Geo, keep: &dyn Fn(V, V) -> bool, deep: f64, m: Mat) -> Geo {
-    let mut out = g;
-    let stay: Vec<bool> = out
-        .q
-        .iter()
-        .map(|q| {
-            let mid = q.iter().fold(V::default(), |a, i| a + out.p[*i as usize]) * 0.25;
-            keep(mid, out.face_normal(*q).unit())
+/// What of a mesh lies within limits, cut off in straight lines, in quads. A
+/// limit is a way and how far along it the mesh begins.
+fn trimmed(mut g: Geo, limits: &dyn Fn(V) -> Vec<(V, f64)>) -> Geo {
+    let all: Vec<([u32; 4], Mat)> = g.q.drain(..).zip(g.m.drain(..)).collect();
+    // Both quads at an edge cut it at the same point.
+    let mut made: HashMap<(u32, u32, usize), u32> = HashMap::new();
+    let mut mix_of = |g: &mut Geo, a: u32, b: u32, t: f64, which: usize| -> u32 {
+        let (a, b, t) = if a < b { (a, b, t) } else { (b, a, 1.0 - t) };
+        *made.entry((a, b, which)).or_insert_with(|| {
+            let (i, k) = (a as usize, b as usize);
+            let uv = [0, 1].map(|c| g.uv[i][c] + (g.uv[k][c] - g.uv[i][c]) * t);
+            let (p, n) = (g.p[i].lerp(g.p[k], t), g.n[i].lerp(g.n[k], t).unit());
+            let id = g.vert(p, uv, g.isl[i]);
+            g.n.push(n);
+            id
         })
-        .collect();
-    let mut k = stay.iter();
-    out.q.retain(|_| *k.next().unwrap_or(&true));
-    let mut k = stay.iter();
-    out.m.retain(|_| *k.next().unwrap_or(&true));
+    };
+    for (q, m) in all {
+        let mut parts = vec![q];
+        for (which, (way, far)) in limits(g.face_normal(q).unit()).into_iter().enumerate() {
+            let mut left = Vec::new();
+            for q in parts {
+                let d = q.map(|i| {
+                    let d = g.p[i as usize].dot(way) - far;
+                    if d.abs() < 0.002 { 0.0 } else { d }
+                });
+                if d.iter().all(|d| *d >= 0.0) {
+                    left.push(q);
+                    continue;
+                }
+                if d.iter().all(|d| *d <= 0.0) {
+                    continue;
+                }
+                // The corners of what is left, and which lie on the cut.
+                let mut l: Vec<(u32, bool)> = Vec::new();
+                for i in 0..4 {
+                    let k = (i + 1) % 4;
+                    if d[i] >= 0.0 {
+                        l.push((q[i], d[i] == 0.0));
+                    }
+                    if d[i] * d[k] < 0.0 {
+                        let t = d[i] / (d[i] - d[k]);
+                        l.push((mix_of(&mut g, q[i], q[k], t, which), true));
+                    }
+                }
+                let n = l.len();
+                let cut = (0..n).find(|i| l[*i].1 && l[(i + 1) % n].1);
+                let at = |i: usize| l[i % n].0;
+                match (n, cut) {
+                    (4, _) => left.push([at(0), at(1), at(2), at(3)]),
+                    (3 | 5, Some(c)) => {
+                        let half = mix_of(&mut g, at(c), at(c + 1), 0.5, 100 + which);
+                        left.push([half, at(c + 1), at(c + 2), at(c + 3)]);
+                        if n == 5 {
+                            left.push([at(c + 3), at(c + 4), at(c), half]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            parts = left;
+        }
+        parts.into_iter().for_each(|q| g.quad(q, m));
+    }
+    g
+}
+
+/// The inner side of the bodywork: roof and pillars, `deep` below the skin,
+/// closed at its edges with a black seal. `g` is the skin moved in already;
+/// `limits` tells for what looks that way where the lining ends.
+pub(crate) fn lining(g: Geo, limits: &dyn Fn(V) -> Vec<(V, f64)>, deep: f64, m: Mat) -> Geo {
+    let out = trimmed(g, limits);
     if out.q.is_empty() {
         return Geo::default();
     }

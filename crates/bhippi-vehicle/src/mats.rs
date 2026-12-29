@@ -50,6 +50,7 @@ mats! {
     Carpet = "carpet",
     Screen = "screen",
     Avionics = "avionics",
+    Readout = "readout",
     Plate = "plate",
     PlateText = "plate_text",
     Wood = "wood",
@@ -172,6 +173,7 @@ impl Mat {
                     | Mat::Trim
                     | Mat::Carpet
                     | Mat::Screen
+                    | Mat::Readout
                     | Mat::Wood
                     | Mat::LedWhite
                     | Mat::LedRed
@@ -368,7 +370,7 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Fabric => flat(m, [0.03, 0.03, 0.033], 0.0, 0.95, "none"),
         Mat::Trim => flat(m, [0.016, 0.016, 0.017], 0.0, 0.6, "none"),
         Mat::Carpet => flat(m, [0.012, 0.012, 0.013], 0.0, 1.0, "none"),
-        Mat::Screen | Mat::Avionics => {
+        Mat::Screen | Mat::Avionics | Mat::Readout => {
             // What it shows is a picture; the glass over it is smooth.
             let mut s = flat(m, [0.004, 0.004, 0.005], 0.0, 0.10, "none");
             s.emissive = [1.0, 1.0, 1.0];
@@ -382,7 +384,7 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Tone4 => flat(m, [0.36, 0.012, 0.012], 0.0, 0.38, "paint"),
         Mat::Tone5 => flat(m, [0.014, 0.050, 0.20], 0.0, 0.38, "paint"),
         Mat::Tone6 => flat(m, [0.075, 0.085, 0.035], 0.0, 0.70, "paint"),
-        Mat::Brass => flat(m, [0.887, 0.789, 0.434], 1.0, 0.24, "metal"),
+        Mat::Brass => flat(m, [0.890, 0.690, 0.340], 1.0, 0.26, "metal"),
         Mat::Copper => flat(m, [0.926, 0.721, 0.504], 1.0, 0.28, "metal"),
         // Insulation of a spacecraft: gold behind clear film, all creases.
         Mat::Foil => flat(m, [0.96, 0.62, 0.20], 1.0, 0.16, "metal"),

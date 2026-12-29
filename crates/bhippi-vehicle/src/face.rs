@@ -595,7 +595,10 @@ impl Path {
             let mid = unit([a[0] + b[0], a[1] + b[1]]);
             let far = l.h / dot(mid, a).max(0.42);
             for (k, s) in [1.0, -1.0].into_iter().enumerate() {
-                sides[k].push([p[i][0] - mid[1] * far * s, p[i][1] + mid[0] * far * s]);
+                // A sharp corner ends at the line and at the top, too.
+                let y = p[i][1] + mid[0] * far * s;
+                let y = if i > 0 && i + 1 < n { y.clamp(0.0, 1.0) } else { y };
+                sides[k].push([p[i][0] - mid[1] * far * s, y]);
             }
         }
         // Slanting strokes run past the line and the top: cut there.
@@ -608,9 +611,23 @@ impl Path {
                 }
             }
         }
-        let ids: Vec<[u32; 2]> = (0..n)
-            .map(|i| [0, 1].map(|k: usize| g.vert(put(sides[k][i]), sides[k][i], 0)))
-            .collect();
+        // Long strokes bend along with what they are printed on.
+        let mut rows: Vec<[P2; 2]> = vec![[sides[0][0], sides[1][0]]];
+        for i in 1..n {
+            let at = |k: usize, t: f64| {
+                let (a, b) = (sides[k][i - 1], sides[k][i]);
+                [mix(a[0], b[0], t), mix(a[1], b[1], t)]
+            };
+            let off = |k: usize| (put(at(k, 0.0)).lerp(put(at(k, 1.0)), 0.5) - put(at(k, 0.5))).len();
+            let steps = (off(0).max(off(1)) / 0.0002).sqrt().ceil().clamp(1.0, 12.0) as usize;
+            for s in 1..=steps {
+                let t = s as f64 / steps as f64;
+                rows.push([at(0, t), at(1, t)]);
+            }
+        }
+        let n = rows.len();
+        let ids: Vec<[u32; 2]> =
+            rows.iter().map(|r| [0, 1].map(|k: usize| g.vert(put(r[k]), r[k], 0))).collect();
         for w in ids.windows(2) {
             g.quad([w[0][0], w[0][1], w[1][1], w[1][0]], m);
         }

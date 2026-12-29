@@ -183,12 +183,14 @@ impl Warp<'_> {
                 Some(p) => self.at(p),
                 None => self.seen2(*v, at),
             },
+            Part::Decal { v, at, .. } => self.seen2(*v, at),
             Part::Floor { y, ends, x, .. } => {
                 self.y(y);
                 ends.iter_mut().for_each(|z| self.z(z));
                 self.x(x);
             }
             Part::Box { at, .. }
+            | Part::Screen { at, .. }
             | Part::Blob { at, .. }
             | Part::Lathe { at, .. }
             | Part::Exhaust { at, .. }

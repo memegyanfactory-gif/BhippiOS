@@ -2,6 +2,7 @@
 //! letters and the underside.
 
 use std::collections::HashMap;
+use std::f64::consts::TAU;
 
 use crate::face as typeface;
 use crate::master::Master;
@@ -233,6 +234,29 @@ pub(crate) fn boxed(at: V, size: [f64; 3], r: f64, rot: [f64; 3], top: [f64; 2],
             turned(q, rot) + at
         })
         .shaded(50.0)
+}
+
+/// A display: glass over black in a thin frame, a page of `readout` on it.
+pub(crate) fn monitor(at: V, size: [f64; 2], rot: [f64; 3], px: [f64; 4], edge: f64) -> Geo {
+    let [w, h] = size;
+    let e = edge.clamp(0.002, 0.05);
+    let mut g = rbox([w + e * 2.0, h + e * 2.0, 0.030], 0.006, Mat::Dark).at(v(0.0, 0.0, -0.016));
+    let mut page = crate::mesh::grid(1, 1, Mat::Readout, |i, j| {
+        v((i as f64 - 0.5) * w, (j as f64 - 0.5) * h, 0.0)
+    });
+    // The middle of the page when the display has another shape.
+    let k = (w / h).max(1e-6) / (px[2] / px[3]);
+    let (sx, sy) = if k > 1.0 { (1.0, (1.0 / k).max(0.4)) } else { (k.max(0.4), 1.0) };
+    for j in 0..2 {
+        for i in 0..2 {
+            let x = px[0] + px[2] * (0.5 + (i as f64 - 0.5) * sx);
+            // The page's head stays when its foot has to go.
+            let y = px[1] + px[3] * sy * (1.0 - j as f64);
+            page.uv[j * 2 + i] = [x / crate::flight::WIDE, y / crate::flight::HIGH];
+        }
+    }
+    g.add(page);
+    g.moved(|p| turned(p, rot) + at).shaded(45.0)
 }
 
 /// Rounded rectangles from one to the next.
@@ -765,6 +789,27 @@ pub(crate) fn printed(
     face: V,
 ) -> Geo {
     typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 }).printed(m, put, face).shaded(34.0)
+}
+
+/// A disc, or a ring from the first radius to the second, whose points `put`
+/// lays where they belong.
+pub(crate) fn decal(r: [f64; 2], m: Mat, put: &dyn Fn([f64; 2]) -> V) -> Geo {
+    let around = ((r[1] * TAU / 0.018).ceil() as usize).clamp(24, 160).next_multiple_of(4);
+    if r[0] > 0.0 {
+        let across = (((r[1] - r[0]) / 0.03).ceil() as usize).max(1);
+        return grid(around, across, m, |i, j| {
+            let (s, c) = (i as f64 / around as f64 * TAU).sin_cos();
+            let far = mix(r[0], r[1], j as f64 / across as f64);
+            put([c * far, s * far])
+        });
+    }
+    let n = around / 4;
+    grid(n, n, m, |i, j| {
+        // A square drawn round.
+        let [x, y] = [i, j].map(|k| (k as f64 / n as f64 - 0.5) * std::f64::consts::FRAC_PI_2);
+        let (x, y) = (x.tan(), y.tan());
+        put([x * (1.0 - y * y / 2.0).sqrt() * r[1], y * (1.0 - x * x / 2.0).sqrt() * r[1]])
+    })
 }
 
 pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {

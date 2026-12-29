@@ -23,6 +23,7 @@ mod mats;
 mod mesh;
 mod panel;
 mod parts;
+mod readout;
 mod screens;
 mod seams;
 mod shop;
@@ -589,6 +590,9 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Box { at, size, r, rot, m: k, top, both } => {
             pair(trim::boxed(V::of(*at), *size, *r, *rot, *top, m(k)?), *both)
         }
+        Part::Screen { at, size, rot, show, edge, both } => {
+            pair(trim::monitor(V::of(*at), *size, *rot, readout::page(show)?, *edge), *both)
+        }
         Part::Blob { at, size, pow, rot, m: k, n, both } => {
             let g = mesh::blob(*size, *pow, *n, m(k)?).shaded(60.0).turned(*rot).at(V::of(*at));
             pair(g, *both)
@@ -836,6 +840,20 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                 g
             };
             g
+        }
+        Part::Decal { v: side, at, r, d, m: k, on, both } => {
+            let master = shop.master(on.as_deref())?;
+            let put = |q: [f64; 2]| {
+                let (p, n) = master.seen(*side, at[0] + q[0], at[1] + q[1]);
+                p + n * *d
+            };
+            let face = match side {
+                spec::Side::S => X,
+                spec::Side::T => Y,
+                spec::Side::F => Z,
+                spec::Side::R => -Z,
+            };
+            pair(trim::decal(*r, m(k)?, &put).facing(face).shaded(40.0), *both)
         }
         Part::Floor { y, ends, x, fins } => {
             let wells: Vec<(f64, f64, f64)> = spec
@@ -1090,8 +1108,9 @@ fn spot(spec: &Spec, name: &str) -> Result<(V, f64), String> {
     Ok((at + turned(V::of(n.at), [0.0, yaw, 0.0]), yaw + n.yaw))
 }
 
-/// How far under the skin the roof and the pillars are lined.
-const LINED: f64 = 0.024;
+/// How far under the skin the roof and the pillars are lined: deeper than
+/// what lies behind the shut lines.
+const LINED: f64 = 0.028;
 
 /// The cabin, its roof and pillars lined along the bodywork.
 fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<Geo, String> {
@@ -1128,15 +1147,15 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
         // What cannot be lined this way stays bare; it is in the dark.
         let Ok(skin) = panel(shop, spec, &copy, s.clone(), &mut Vec::new()) else { continue };
         let skin = skin.both();
-        let keep = |q: V, n: V| {
-            let roof = n.y > 0.8;
-            let [a, b] = c.roof_ends;
-            q.y > belt + 0.030
-                && q.z < z0 + 0.10
-                && q.z > z1 - 0.04
-                && (!roof || (q.z < a + 0.10 && q.z > b - 0.10))
+        let limits = |n: V| {
+            let mut l = vec![(Y, belt + 0.030), (-Z, -z0 - 0.10), (Z, z1 - 0.04)];
+            if n.y > 0.8 {
+                let [a, b] = c.roof_ends;
+                l.extend([(-Z, -a - 0.10), (Z, b - 0.10)]);
+            }
+            l
         };
-        let l = parts::doors::lining(skin, &keep, LINED - 0.001, m);
+        let l = parts::doors::lining(skin, &limits, LINED - 0.001, m);
         if !l.q.is_empty() {
             g.add(l);
         }
@@ -1377,7 +1396,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             );
         }
         let flat = match p {
-            Part::Text { .. } | Part::Strip { .. } => true,
+            Part::Text { .. } | Part::Strip { .. } | Part::Decal { .. } => true,
             Part::Grille { style, .. } => style == "frame",
             _ => false,
         };
@@ -1882,6 +1901,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
                 s.emissive_texture = Some(tile("screens", &|| screens::picture(glow))?);
             }
             Mat::Avionics => s.emissive_texture = Some(tile("avionics", &flight::picture)?),
+            Mat::Readout => s.emissive_texture = Some(tile("readout", &readout::picture)?),
             Mat::Trim | Mat::Plastic => {
                 s.normal_texture = Some(tile("grain_normal", &maps::grain)?);
                 s.normal_scale = 0.35;
