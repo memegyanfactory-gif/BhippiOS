@@ -56,7 +56,9 @@ fn filled(d: &Drawn, m: &Master, back: f64, m_: Mat, grow: f64) -> Result<Geo, S
 pub(crate) fn pane(shop: &Shop, p: &Pane) -> Result<Geo, String> {
     let d = shop.line(&p.c)?;
     let m = shop.master(Some(&p.on))?;
-    let mut g = filled(d, m, p.back, mat(&p.m)?, 0.005)?;
+    // Its corners are cut: under a border it reaches further out.
+    let more = if p.frame.is_some() { 0.013 } else { 0.005 };
+    let mut g = filled(d, m, p.back, mat(&p.m)?, more)?;
     if let Some(stuff) = &p.frame {
         // A smooth border over the edge of its opening.
         let rows = [(0.014, 0.0008), (-0.004, -0.0020), (-0.0085, 0.0015), (-0.0100, p.back + 0.003)];
@@ -77,7 +79,7 @@ fn hem(d: &Drawn, m: &Master, rows: &[(f64, f64)], n: usize, stuff: Mat, flat: u
     // Close steps round its corners, long ones between them.
     let round = d.line.length() / n as f64;
     let mut placed: Vec<(V, V)> =
-        (d.line.stops(0.0005, round * 4.0, round * 0.3).iter()).map(|t| m.snap(d.line.get(*t))).collect();
+        (d.line.stops(0.0008, round * 4.0, round * 0.4).iter()).map(|t| m.snap(d.line.get(*t))).collect();
     placed.pop();
     let rings: Vec<Vec<V>> = rows
         .iter()

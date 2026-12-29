@@ -125,6 +125,30 @@ impl Tree {
         best
     }
 
+    /// Whether the first thing along a ray is seen from its back: then the
+    /// ray starts inside of something.
+    pub fn behind(&self, o: V, d: V, far: f64) -> bool {
+        let mut limit = far;
+        let mut back = false;
+        self.walk(
+            o,
+            d,
+            &mut |k, far| {
+                let t = &self.tri[k as usize];
+                if let Some((at, _)) = meets(o, d, t)
+                    && at < limit
+                {
+                    limit = at;
+                    back = (t[1] - t[0]).cross(t[2] - t[0]).dot(d) > 0.0;
+                    *far = at;
+                }
+                false
+            },
+            far,
+        );
+        back
+    }
+
     /// Whether anything is within `far` along a ray.
     pub fn blocked(&self, o: V, d: V, far: f64) -> bool {
         self.blocked_by(o, d, far, &|_| true)

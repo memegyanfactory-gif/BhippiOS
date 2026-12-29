@@ -49,6 +49,8 @@ fn blocking(g: &Geo, solid: u32, mut f: impl FnMut(&[u32; 4], bool)) {
 pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32> {
     let n = g.p.len();
     let mut out = vec![1.0f32; n];
+    // Points that lie inside of another thing.
+    let mut sunk = vec![false; n];
     // A corner that touches another thing sees nothing of the sky, and a
     // large face would be dark up to its other end: look a little inside.
     let mut inner = vec![(V::default(), 0.0f64); n];
@@ -91,10 +93,10 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
         })
         .collect();
     std::thread::scope(|s| {
-        for (k, chunk) in out.chunks_mut(part).enumerate() {
+        for (k, (chunk, sunk)) in out.chunks_mut(part).zip(sunk.chunks_mut(part)).enumerate() {
             let dirs = &dirs;
             s.spawn(move || {
-                for (j, o) in chunk.iter_mut().enumerate() {
+                for (j, (o, sunk)) in chunk.iter_mut().zip(sunk).enumerate() {
                     let i = k * part + j;
                     let m = g.n[i];
                     let (sum, k) = inner[i];
@@ -147,11 +149,45 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
                     } else {
                         *o = 0.0;
                     }
+                    // Most of what it sees there is the back of a skin.
+                    if *o < 0.5 {
+                        let some = dirs.iter().step_by(3);
+                        let back = some.clone().filter(|d| {
+                            let (x, y) = (d.x * c - d.y * s, d.x * s + d.y * c);
+                            tree.behind(p, u * x + w * y + m * d.z, far)
+                        });
+                        *sunk = back.count() * 5 > some.len() * 2;
+                    }
                 }
             });
         }
     });
+    mend(g, &sunk, &mut out);
     out
+}
+
+/// Where one part runs into another, its points inside there are dark, and
+/// the dark would spread in patches over the faces that come out: they take
+/// the light of the open points next to them. Shut lines stay as they are.
+fn mend(g: &Geo, sunk: &[bool], out: &mut [f32]) {
+    let mut near: HashMap<u32, (f64, f64)> = HashMap::new();
+    for q in &g.q {
+        for k in 0..4 {
+            let (a, b) = (q[k], q[(k + 1) % 4]);
+            for (a, b) in [(a, b), (b, a)] {
+                let long = (g.p[a as usize] - g.p[b as usize]).len();
+                if sunk[a as usize] && !sunk[b as usize] && long > 0.02 {
+                    let e = near.entry(a).or_insert((0.0, 0.0));
+                    e.0 += f64::from(out[b as usize]) / long;
+                    e.1 += 1.0 / long;
+                }
+            }
+        }
+    }
+    for (a, (sum, k)) in near {
+        let o = &mut out[a as usize];
+        *o = o.max((sum / k * 0.94) as f32);
+    }
 }
 
 /// How much each point stands out from its neighbours: 1 on a sharp edge.
