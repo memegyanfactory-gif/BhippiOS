@@ -14,6 +14,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 4. **Panels** between four curves, with openings (`holes`), a rolled edge and a 4 mm gap to the next. Side endings `e`:
    `g` gap, `j` joined, `f` a free edge (rolled in, nothing dark behind it: the trailing edge of a spoiler). A side `~` ends a panel where its neighbours run together. `join: [["pillar", "side"]]` makes
    two panels one piece of metal. `rim: [0.012, "gloss"]` is a border inside a panel (glass in its trim).
+   `only: "l"` or `"r"`: the panel is there on that side alone (a bus with its doors on the right): draw it on the left all the same.
 5. **Parts**: everything that is no panel.
 6. **Nodes**: parts that move.
 7. **`cabin`** (cars, trucks) and **`inside`** (anything): what is inside.
@@ -37,7 +38,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 | `decal` | a disc or a ring of foil on a master: `at`, `r [inner, outer]`: a start number's field with a clean edge |
 | `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say. `text` with `flat: true` is printed foil. `sheet` with `round` has round corners |
 
-`both: true` puts it on the other side too.
+`both: true` puts it on the other side too. A `group` with `flip: true` draws its parts on the left and puts them up on the right alone, as their mirror image.
 
 ### Two-wheelers: `{"t": "cycle", "i": "…"}`
 

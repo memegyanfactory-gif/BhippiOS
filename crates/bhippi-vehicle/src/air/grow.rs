@@ -490,6 +490,7 @@ impl Grow {
                     holes: own.holes.clone(),
                     guides: own.guides.clone(),
                     q: Some(own.q.unwrap_or(h.q)),
+                    only: None,
                     rim: own.rim.clone(),
                     lift: own.lift,
                     back: h.back.clone(),
@@ -1167,5 +1168,6 @@ fn doubled(p: Part) -> Part {
         round: 0,
         axis: [0.0, 1.0, 0.0],
         both: true,
+        flip: false,
     }
 }

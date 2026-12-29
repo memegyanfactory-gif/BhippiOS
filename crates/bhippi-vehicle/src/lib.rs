@@ -459,7 +459,11 @@ pub fn gauge(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
         // (`c`) the neighbour is a part.
         rims.retain(|r| !matches!(p.e.chars().nth(r.side), Some('f' | 'c')));
         let gap = p.gap.unwrap_or(if spec.gap > 0.0 { spec.gap } else { 0.004 });
-        all.push((p.n.clone(), p.s.clone(), gap, rims));
+        let only = one_side(p)?;
+        if only.is_some_and(|s| s < 0.0) {
+            rims = rims.into_iter().map(gauge::Rim::mirrored).collect();
+        }
+        all.push((p.n.clone(), p.s.clone(), gap, rims, only.is_some()));
     }
     Ok(gauge::measure(&all))
 }
@@ -470,11 +474,34 @@ struct Skin {
     g: Geo,
     whole: bool,
     used: Used,
+    only: Option<f64>,
 }
 
 impl Skin {
     fn both(self) -> Geo {
-        if self.whole { self.g } else { self.g.both() }
+        if self.whole { self.g } else { sided(self.g, self.only) }
+    }
+}
+
+/// The side a panel is made for alone: 1 left, -1 right.
+fn one_side(p: &Panel) -> Result<Option<f64>, String> {
+    match p.only.as_deref() {
+        None => Ok(None),
+        Some(_) if p.s.iter().any(|s| s == "@c") => {
+            Err(format!("panel {}: it crosses the middle, so it is on both sides", p.n))
+        }
+        Some("l") => Ok(Some(1.0)),
+        Some("r") => Ok(Some(-1.0)),
+        Some(o) => Err(format!("panel {}: only is l or r, not {o}", p.n)),
+    }
+}
+
+/// On both sides, or on the one it is made for.
+fn sided(g: Geo, only: Option<f64>) -> Geo {
+    match only {
+        None => g.both(),
+        Some(s) if s < 0.0 => g.mirrored(),
+        Some(_) => g,
     }
 }
 
@@ -551,7 +578,7 @@ fn panel(
             }
         }
     }
-    Ok(Skin { g, whole: middle, used })
+    Ok(Skin { g, whole: middle, used, only: one_side(p)? })
 }
 
 fn pair(g: Geo, both: bool) -> Geo {
@@ -716,7 +743,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         }
         Part::Along { parts, p, v: side, on, n, step, lin, up, both } => {
             let places = trim::stands(shop, p, *side, on.as_deref(), [*n as f64, *step], *lin, *up)?;
-            pair(copies(shop, spec, parts, &places, 1.0, *both)?, *both)
+            pair(copies(shop, spec, parts, &places, 1.0, *both, false)?, *both)
         }
         Part::Spot(l) => spot::spot(shop, l)?,
         Part::Cycle(c) => cycle::cycle(c)?,
@@ -875,7 +902,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             }
             g
         }
-        Part::Group { parts, at, rot, scale, n, step, round, axis, both } => {
+        Part::Group { parts, at, rot, scale, n, step, round, axis, both, flip } => {
             let axis = V::of(*axis).unit();
             let times = n.map(|n| n.max(1));
             let spin = (*round).max(1);
@@ -890,8 +917,8 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                 let angle = s as f64 / spin as f64 * std::f64::consts::TAU;
                 places.push((o, [X, Y, Z].map(|w| math::turn(turned(w, *rot), axis, angle))));
             }
-            let g = copies(shop, spec, parts, &places, *scale, *both)?;
-            pair(g, *both)
+            let g = copies(shop, spec, parts, &places, *scale, *both, *flip)?;
+            if *flip { g.mirrored() } else { pair(g, *both) }
         }
         Part::Seat { at, style, m: k, m2, both } => {
             pair(cabin::seat(V::of(*at), style, m(k)?, m(m2)?), *both)
@@ -912,6 +939,7 @@ fn copies(
     places: &[Stand],
     scale: f64,
     both: bool,
+    flip: bool,
 ) -> Result<Geo, String> {
     let before = shop.lights.borrow().len();
     let mut one = Geo::default();
@@ -934,10 +962,12 @@ fn copies(
                 r: l.r * scale as f32,
                 ..l.clone()
             };
-            if both {
+            if both || flip {
                 lights.push(l.mirrored());
             }
-            lights.push(l);
+            if !flip {
+                lights.push(l);
+            }
         }
     }
     Ok(g)
@@ -1370,11 +1400,13 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         spec.nodes.iter().flat_map(|n| &n.take).map(String::as_str).collect();
     let mut away = BTreeMap::new();
     let mut body = Geo::default();
-    let mut cuts: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    // By name, and by the side it is on alone.
+    let mut cuts: BTreeMap<(String, i8), (f64, f64)> = BTreeMap::new();
     for (p, s) in spec.panels.iter().zip(sides) {
         let mut skin = panel(shop, spec, p, s.clone(), &mut Vec::new())
             .map_err(|e| format!("panel {}: {e}", p.n))?;
         let used = std::mem::take(&mut skin.used);
+        let only = skin.only;
         if taken.contains(p.n.as_str()) {
             away.insert(p.n.clone(), skin);
         } else {
@@ -1385,15 +1417,30 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             body.add(g);
         }
         for b in &s.bows {
-            body.add(trim::behind(shop.master(p.on.as_deref())?, b).both());
+            body.add(sided(trim::behind(shop.master(p.on.as_deref())?, b), only));
         }
         for (k, name, a, b) in used {
             if matches!(p.e.chars().nth(k), Some('j' | 'f')) {
                 continue;
             }
-            let c = cuts.entry(name).or_insert((a, b));
+            let c = cuts.entry((name, only.unwrap_or(0.0) as i8)).or_insert((a, b));
             *c = (c.0.min(a), c.1.max(b));
         }
+    }
+    // A line two panels have, each on its own side, is there on both; and one
+    // that is there on both needs nothing more on one.
+    for name in cuts.keys().map(|k| k.0.clone()).collect::<BTreeSet<_>>() {
+        let mut of = |s: i8| cuts.remove(&(name.clone(), s));
+        let (l, both, r) = (of(1), of(0), of(-1));
+        match (l, both, r) {
+            (Some(c), None, None) => cuts.insert((name, 1), c),
+            (None, None, Some(c)) => cuts.insert((name, -1), c),
+            _ => {
+                let all = [l, both, r].into_iter().flatten();
+                let c = all.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).unwrap_or((0.0, 0.0));
+                cuts.insert((name, 0), c)
+            }
+        };
     }
     // Two that are one piece of metal also fill the tip of the window
     // between them.
@@ -1416,7 +1463,8 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             _ => None,
         })
         .collect();
-    for (name, (a, b)) in &cuts {
+    for ((name, side), (a, b)) in &cuts {
+        let only = (*side != 0).then_some(f64::from(*side));
         let d = shop.line(name)?;
         let long = d.line.length();
         if long < 0.05 {
@@ -1446,7 +1494,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
                 let to = (s - (b - a) / steps as f64).min(*b);
                 if to - f > 0.03 {
                     let span = [f / long, to / long];
-                    body.add(trim::backing(shop, name, span)?.both());
+                    body.add(sided(trim::backing(shop, name, span)?, only));
                 }
             }
         }

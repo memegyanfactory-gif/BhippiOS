@@ -595,6 +595,9 @@ pub struct Panel {
     pub on: Option<String>,
     pub gap: Option<f64>,
     pub roll: Option<P2>,
+    /// `l` or `r`: made for that side alone, as with a bus, whose doors are
+    /// all on one side. Its curves are drawn on the left one all the same.
+    pub only: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1212,6 +1215,9 @@ pub enum Part {
         axis: P3,
         #[serde(default)]
         both: bool,
+        /// Drawn on the left, put up on the right alone: its mirror image.
+        #[serde(default)]
+        flip: bool,
     },
     /// A wheel in its own measures, for what has no axle: landing gear,
     /// bikes, trailers. It looks to the left.

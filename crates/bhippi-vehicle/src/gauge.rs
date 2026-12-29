@@ -52,8 +52,9 @@ pub struct Seam {
     pub at: [f64; 3],
 }
 
-/// A panel's name, its sides' names, the gap it wants, its edges.
-pub(crate) type Edges = (String, Vec<String>, f64, Vec<Rim>);
+/// A panel's name, its sides' names, the gap it wants, its edges, and
+/// whether it is there on this side alone.
+pub(crate) type Edges = (String, Vec<String>, f64, Vec<Rim>, bool);
 
 const CELL: f64 = 0.02;
 /// Nothing further off than this is a neighbour.
@@ -69,7 +70,9 @@ pub(crate) fn measure(panels: &[Edges]) -> Vec<Seam> {
     for (k, p) in panels.iter().enumerate() {
         for r in &p.3 {
             all.push((2 * k, *r));
-            all.push((2 * k + 1, r.mirrored()));
+            if !p.4 {
+                all.push((2 * k + 1, r.mirrored()));
+            }
         }
     }
     let mut near: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
@@ -110,7 +113,7 @@ pub(crate) fn measure(panels: &[Edges]) -> Vec<Seam> {
         best.map(|b| b.1)
     };
     let mut out = Vec::new();
-    for (k, (name, sides, want, rims)) in panels.iter().enumerate() {
+    for (k, (name, sides, want, rims, _)) in panels.iter().enumerate() {
         for (s, side) in sides.iter().enumerate() {
             let mut seam = Seam {
                 panel: name.clone(),
