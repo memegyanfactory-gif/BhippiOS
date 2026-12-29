@@ -466,9 +466,18 @@
       ]
     },
     {
-      "n": "rudder",
-      "both": true,
+      "n": "rudder_l",
       "at": [3.1, -6, -116],
+      "local": true,
+      "move": {"kind": "turn", "axis": [0, 1, 0], "range": [-35, 35], "name": "Rudder"},
+      "parts": [
+        {"t": "lathe", "at": [0, 0.5, 0], "rot": [0, 0, 90], "p": [[0, 0.34], [3.4, 0.34]], "m": "tone4", "n": 18},
+        {"t": "loft", "s": [[0, -3.6, -0.5, 0.32, 3.6, 0.14], [0, -1.5, -0.6, 0.62, 4.6, 0.28], [0, 1, -0.6, 0.7, 4.8, 0.32]], "along": "y", "smooth": 2, "m": "tone4"}
+      ]
+    },
+    {
+      "n": "rudder_r",
+      "at": [-3.1, -6, -116],
       "local": true,
       "move": {"kind": "turn", "axis": [0, 1, 0], "range": [-35, 35], "name": "Rudder"},
       "parts": [
