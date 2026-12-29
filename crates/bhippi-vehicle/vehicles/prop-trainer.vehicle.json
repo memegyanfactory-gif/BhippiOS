@@ -145,7 +145,7 @@
     {"i": "light", "kind": "beacon", "at": [0, 1.235, -1], "dir": [0, -1, 0], "size": [0.11, 0.075, 0.06]},
     {"i": "light", "kind": "land", "at": [2.62, 1.5113, 0.8487], "dir": [0, 0, 1], "size": [0.16, 0.06, 0.035], "both": true},
     {
-      "i": "nozzle", "n": "exhaust", "at": [0.462, 1.742, 3.86], "rot": [0, -24, 0], "r": 0.088, "exit": 0.084, "l": 0.2, "deep": 0.9, "kind": "ring",
+      "i": "nozzle", "n": "exhaust", "at": [0.462, 1.742, 3.86], "rot": [0, -24, 0], "r": 0.088, "exit": 0.084, "l": 0.2, "deep": 0.1, "kind": "ring",
       "m": "hot", "inner": "dark", "both": true
     },
     {"i": "light", "kind": "tail", "at": [0, 2.185, -6.05], "dir": [0, 0, -1], "size": [0.05, 0.05, 0.035]}
