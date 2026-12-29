@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 160 pieces now.
+stands in `FLEET.md`. 161 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -144,7 +144,7 @@ stands in `FLEET.md`. 160 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 33
+## Boats and jet skis (`boats`): 34
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -181,6 +181,7 @@ stands in `FLEET.md`. 160 pieces now.
 | boat-narrow | Rosie Fern | Narrowboat | 163,757 | 17.3 m |
 | boat-hydroplane | Thunder Jay | Racing hydroplane | 50,161 | 9.7 m |
 | boat-hydrofoil | Silver Heron 27 | Passenger hydrofoil | 206,704 | 27.4 m |
+| boat-dragon | Jade Current | Dragon boat | 120,970 | 14.7 m |
 
 ## Ships and warships (`ships`): 32
 
