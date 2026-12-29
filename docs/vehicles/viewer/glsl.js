@@ -1049,19 +1049,32 @@ uniform sampler2D tPos,tDir;uniform vec3 uD,uC;uniform float uW,uGround,uBig;
 #define OFF min(uBig,1.)
 const float PI=3.14159265;
 float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+// Points of large plates have eight places to start from, spread over what they stand for.
+uniform sampler2D tStart;uniform int uTurn;
+vec3 from(vec4 p){if(p.w>-.5)return p.xyz;int j=(int(.5-p.w)-1)*8+uTurn;return texelFetch(tStart,ivec2(j&1023,j>>10),0).xyz;}
 `;
+  // Which of those places are free: not under something that stands there, nor inside it.
+  S.startA = BV.TREE + `uniform sampler2D tA,tDir;out vec4 o;
+void main(){vec4 p=texelFetch(tA,ivec2(gl_FragCoord.xy),0);int v=int(p.w+.5);vec3 n=texelFetch(tDir,ivec2(v&1023,v>>10),0).xyz;Hit h;vec3 tint;
+ o=vec4(p.xyz,meet(p.xyz+n*.004,n,6.,false,h,tint)&&(h.back||h.t<.3)?0.:1.);}`;
+  // Another one in the place of each that is not.
+  S.startB = `uniform sampler2D tA,tB,tPos;out vec4 o;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);int j=i.y*1024+i.x,b=j&~7;for(int k=0;k<8;k++){int q=b+((j+k)&7);o=texelFetch(tA,ivec2(q&1023,q>>10),0);if(o.w>.5)return;}
+ int v=int(texelFetch(tB,i,0).w+.5);o=vec4(texelFetch(tPos,ivec2(v&1023,v>>10),0).xyz,0.);}`;
   // Straight from the sky (0), from the sun (1), from the lit floor (2): how
   // much, from which side, and what the sun alone gives.
   S.bakeF = BV.TREE + POINT + `
 layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;
-uniform sampler2D tFloorE;uniform vec4 uFloorR,uFloorA2;uniform vec3 uFloorE0,uSunC;uniform float uSunY,uShut;uniform int uKind;
-void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec4 p4=texelFetch(tPos,i,0);if(uKind!=1&&uShut>.5&&p4.w>.5)discard;vec3 p=p4.xyz;
+uniform sampler2D tFloorE;uniform vec4 uFloorR,uFloorA2;uniform vec3 uFloorE0,uSunC,uRim;uniform float uSunY,uShut;uniform int uKind;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec4 p4=texelFetch(tPos,i,0);if(uKind!=1&&uShut>.5&&p4.w>.5)discard;vec3 p=from(p4);
  if(uKind==2&&p.y<uGround-.02*uBig)discard;
  float t=max(p.y-uGround,0.)/max(-uD.y,.02);Hit h;vec3 tint;if(meet(p+(n*.0065+uD*.005)*OFF,uD,uKind==2?t:1e9,true,h,tint))discard;
  o0=o1=o2=vec4(0);if(uKind==1){o2=vec4(tint*c*uC.x,0.);return;}
  vec3 l=uC;
  if(uKind==2){vec2 g=p.xz+uD.xz*t,f=(g-uFloorR.xy)/uFloorR.zw*.5+.5;vec2 e=abs(f-.5)*2.;float k=smoothstep(1.,.86,max(e.x,e.y));
-  vec4 s=mix(vec4(uFloorE0,1.),textureLod(tFloorE,clamp(f,0.,1.),2.),k);l=uFloorA2.rgb/PI*(s.rgb+uSunC*uSunY*s.a)*uW*mix(1.,uFloorA2.w,smoothstep(3.,14.,length(g)/uBig));}
+  vec4 s=mix(vec4(uFloorE0,1.),textureLod(tFloorE,clamp(f,0.,1.),2.),k);l=uFloorA2.rgb/PI*(s.rgb+uSunC*uSunY*s.a)*uW*mix(1.,uFloorA2.w,smoothstep(3.,14.,length(g)/uBig));
+  // Water also mirrors the low sky, the flatter the more, and scatters light in it.
+  if(uRim.g>0.){float m=1.+uD.y;l+=uRim*uW*(.02+.60*m*m*m*m);l+=vec3(.040,.040,.038)/PI*(uFloorE0+uSunC*uSunY)*uW;}}
  l*=tint;o0=vec4(l*c,c*uW/PI);o1=vec4(uD*lum(l),0.);}`;
   // Through a place on a window: what is outside in that direction.
   S.bakePaneF = BV.TREE + POINT + `
@@ -1076,7 +1089,7 @@ void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz,p=tex
   // From everything the vehicle itself shows in one direction.
   S.bounceF = BV.TREE + POINT + `
 layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;uniform sampler2D tSkinA,tSkinB;uniform vec3 uMost;uniform float uOnly;
-void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec4 p4=texelFetch(tPos,i,0);vec3 p=p4.xyz;float w=uW;if(uOnly>.5){if(p4.w<.5)discard;}else if(p4.w>.5)w*=.54;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec4 p4=texelFetch(tPos,i,0);vec3 p=from(p4);float w=uW;if(uOnly>.5){if(p4.w<.5)discard;}else if(p4.w>.5)w*=.54;
  Hit h;vec3 tint;if(!meet(p+(n*.0065+uD*.005)*OFF,uD,1e9,false,h,tint)||h.back)discard;
  vec3 k=vec3(1.-h.b.x-h.b.y,h.b),a=vec3(0),b=vec3(0);for(int j=0;j<3;j++){ivec2 q=ivec2(h.v[j]&1023,h.v[j]>>10);a+=texelFetch(tSkinA,q,0).rgb*k[j];b+=texelFetch(tSkinB,q,0).rgb*k[j];}
  a*=tint;b*=tint;if(p4.w>.5)a=min(a,uMost);o0=vec4(a*c*w,0.);o1=vec4(uD*lum(a)*w,0.);o2=vec4(b*c*w,0.);}`;

@@ -21,7 +21,7 @@
   // it swallows on each metre.
   // Half the width of the lens, as a share of how far off the sharp place is.
   const LENS_WIDE = 0.00115;
-  const SEA = [0.030, 0.046, 0.050], SWALLOW = [0.62, 0.24, 0.21];
+  const SEA = [0.030, 0.046, 0.050], SWALLOW = [0.62, 0.24, 0.21], HAZE = 2.0;
 
   // ---- pictures every vehicle shares
   class Shared {
@@ -145,6 +145,14 @@
       for (const t of dirs) { const y = Y(t.d); for (let i = 0; i < 9; i++) for (let c = 0; c < 3; c++) sh[i][c] += t.c[c] * t.w * y[i]; }
       const soft = [1, 0.92, 0.92, 0.92, 0.72, 0.72, 0.72, 0.72, 0.72];
       this.sh = new Float32Array(sh.flatMap((v, i) => v.map((x) => x * K[i] * soft[i])));
+      // At sea under the sun: haze and the lit water throw much light into the
+      // shade, and it is nearly white. `rim`: how bright the sky is low down,
+      // which the water mirrors to what stands in it.
+      this.rim = [0, 0, 0]; if (p.water && p.open && !p.open.grey) {
+        const L = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, pale = (c, k) => { const l = L(c); return c.map((x) => (l + (x - l) * 0.42) * k); }; let w = 0;
+        for (const t of dirs) if (t.d[1] > 0 && t.d[1] < 0.26) { w += t.w; for (let c = 0; c < 3; c++) this.rim[c] += t.c[c] * t.w; } this.rim = pale(this.rim.map((x) => x / w), 1);
+        for (const t of dirs) if (t.d[1] > 0) t.c = pale(t.c, HAZE); for (let i = 0; i < 9; i++) this.sh.set(pale(this.sh.subarray(i * 3, i * 3 + 3), HAZE), i * 3);
+      }
       this.lamps = this.gather(dirs.filter((t) => t.d[1] > 0.012), 132);
       this.below = Array.from({ length: 44 }, (_, i) => { const y = (i + 0.5) / 44, a = i * 2.39996323, r = Math.sqrt(1 - y * y); return { d: [r * Math.cos(a), -y, r * Math.sin(a)], w: (2 * Math.PI) / 44, c: [0, 0, 0] }; });
     }
@@ -293,8 +301,42 @@
       for (let i = 0; i < glb.count; i++) for (let k = 0; k < 3; k++) { at4[i * 4 + k] = pos[i * 3 + k]; to4[i * 4 + k] = nor[i * 4 + k] / 32767; }
       // The fourth: is it in the cabin; how far along its strip a point of an indicator lies.
       for (const q of glb.groups) for (const p of q.prims) { const l = this.mats[p.mat].lamp, in_ = this.isInside({ ...p, group: q }, glb); if (in_ || (l && (l.turn || l.flash))) for (let i = p.first; i < p.first + p.count; i++) { const v = glb.idx[i] * 4; if (in_) at4[v + 3] = 1; if (l && (l.turn || l.flash)) to4[v + 3] = glb.uv[v]; } }
+      this.spread(at4, to4);
       if (this.tPos) { const gl = g.gl; for (const [t, a] of [[this.tPos, at4], [this.tDir, to4]]) { gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, this.rows, gl.RGBA, gl.FLOAT, a); } return; }
       this.tPos = g.texture({ w: 1024, h: this.rows, data: at4, format: 'RGBA32F', nearest: true }); this.tDir = g.texture({ w: 1024, h: this.rows, data: to4, format: 'RGBA16F', nearest: true });
+    }
+    // Points of large plates gather their light all over the quarters of the plates
+    // round them, from eight places: else a window ring or a lamp that happens to
+    // stand on a point would darken four plates.
+    spread(at, to) {
+      const { idx } = this.glb, N = this.count, WIDE = 0.36, K = 8, wide = [], d2 = (a, b) => { const x = at[a * 4] - at[b * 4], y = at[a * 4 + 1] - at[b * 4 + 1], z = at[a * 4 + 2] - at[b * 4 + 2]; return x * x + y * y + z * z; };
+      if (this.tStart) { this.g.gl.deleteTexture(this.tStart); this.tStart = null; } this.starts = null;
+      for (const w of this.glb.groups) for (const q of w.prims) { if (this.isInside({ ...q, group: w }, this.glb)) continue; for (let i = q.first; i < q.first + q.count; ) { const a = idx[i], b = idx[i + 1], c = idx[i + 2], four = i + 5 < q.first + q.count && idx[i + 3] === a && idx[i + 4] === c, d = four ? idx[i + 5] : c; if (Math.max(d2(a, c), d2(b, d)) > WIDE) wide.push(a, b, c, d); i += four ? 6 : 3; } }
+      if (!wide.length) return;
+      // The same place with the same direction is one point, however often the file has it.
+      const rep = new Int32Array(N).fill(-1), size = 1 << Math.ceil(Math.log2(wide.length * 1.5 + 16)), table = new Int32Array(size).fill(-1), r = (x) => Math.round(x * 2000);
+      for (const v of wide) {
+        if (rep[v] >= 0) continue; const o = v * 4; let h = (Math.imul(r(at[o]), 73856093) ^ Math.imul(r(at[o + 1]), 19349663) ^ Math.imul(r(at[o + 2]), 83492791)) & (size - 1);
+        for (;;) { const w = table[h]; if (w < 0) { table[h] = rep[v] = v; break; } if (d2(v, w) < 1e-7 && to[o] * to[w * 4] + to[o + 1] * to[w * 4 + 1] + to[o + 2] * to[w * 4 + 2] > 0.995) { rep[v] = w; break; } h = (h + 1) & (size - 1); }
+      }
+      const num = new Int32Array(N + 1); for (const v of wide) num[rep[v]]++; const from = new Int32Array(N + 1), at_ = new Int32Array(N); let sum = 0, n = 0; for (let v = 0; v < N; v++) { from[v] = sum; sum += num[v]; }
+      const face = new Int32Array(sum); for (let i = 0; i < wide.length; i++) { const v = rep[wide[i]]; face[from[v] + at_[v]++] = i; }
+      const no = new Int32Array(N).fill(-1); for (let v = 0; v < N; v++) if (num[v]) no[v] = n++; const rows = Math.ceil((n * K) / 1024), out = new Float32Array(rows * 4096), f = (x) => x - Math.floor(x), P = (v, k) => at[v * 4 + k];
+      for (let v = 0; v < N; v++) {
+        const m = num[v]; if (!m) continue;
+        for (let j = 0; j < K; j++) {
+          const w = j % m, turn = Math.floor(j / m) + 1, i = face[from[v] + w], b = i & ~3, c = i & 3, tri = wide[b + 2] === wide[b + 3], e = wide[b + ((c + 1) & 3)], g = wide[b + ((c + 3) & 3)], z = wide[b + ((c + 2) & 3)], k = tri ? 0.31 : 0.47, s = 0.03 + k * f(0.5 + turn * 0.7548776662 + w * 0.31), t = 0.03 + k * f(0.5 + turn * 0.5698402910 + w * 0.57), o = (no[v] * K + j) * 4, p = [0, 0, 0], x = [0, 0, 0], y = [0, 0, 0], q = [0, 0, 0];
+          const E = tri && c === 2 ? wide[b] : e, G = tri && c === 0 ? wide[b + 2] : g; for (let u = 0; u < 3; u++) { const a = P(v, u); x[u] = P(E, u) - a; y[u] = P(G, u) - a; q[u] = tri ? 0 : P(z, u) - a - x[u] - y[u]; p[u] = a + s * x[u] + t * y[u] + s * t * q[u]; }
+          const l = V.cross(x, y), len = V.len(l) || 1, up = V.dot(l, [to[v * 4], to[v * 4 + 1], to[v * 4 + 2]]) < 0 ? -1 / len : 1 / len, lift = 0.003 + 0.25 * Math.abs(V.dot(l, q)) / len; for (let u = 0; u < 3; u++) out[o + u] = p[u] + l[u] * up * lift; out[o + 3] = v;
+        }
+      }
+      for (let v = 0; v < N; v++) if (rep[v] >= 0) at[v * 4 + 3] = -1 - no[rep[v]]; this.starts = { data: out, rows };
+    }
+    // The free ones of these places, once the tree is there.
+    startsReady() {
+      const s = this.starts, g = this.g, gl = g.gl; if (!s) return; this.starts = null; const T = (data) => g.texture({ w: 1024, h: s.rows, data, format: 'RGBA32F', nearest: true }), a = T(s.data), b = T(), t = (this.tStart = T()), fb = g.target([b]), ft = g.target([t]); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+      g.bind('tTree', this.tTree); g.bind('tDir', this.tDir); g.bind('tA', a); g.into(fb, 1024, s.rows); g.use(g.program(S.fill, S.startA), { uTree: this.treeAt }); g.fill();
+      g.bind('tA', b); g.bind('tB', a); g.bind('tPos', this.tPos); g.into(ft, 1024, s.rows); g.use(g.program(S.fill, S.startB)); g.fill(); gl.deleteFramebuffer(fb); gl.deleteFramebuffer(ft); gl.deleteTexture(a); gl.deleteTexture(b); g.forget();
     }
     // Parts have come to rest in another place: a new tree with them there,
     // and all light starts from it. False when they moved on meanwhile.
@@ -575,7 +617,7 @@
     }
     free() {
       const gl = this.g.gl; this.gone = true; this.freeRooms();
-      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tPos, this.tDir]) if (t) gl.deleteTexture(t); if (this.fSun) gl.deleteFramebuffer(this.fSun); this.sun = this.fSun = null;
+      this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tPos, this.tDir, this.tStart]) if (t) gl.deleteTexture(t); if (this.fSun) gl.deleteFramebuffer(this.fSun); this.sun = this.fSun = null;
       for (const b of this.buffers) gl.deleteBuffer(b); for (const v of [this.all, this.solid]) gl.deleteVertexArray(v);
       gl.deleteFramebuffer(this.fRaw); gl.deleteFramebuffer(this.fWear); this.g.forget();
     }
@@ -586,7 +628,7 @@
   const TO_CLIP = new Float32Array([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -1, -1, -1, 1]);
   class Bake {
     constructor(g, car, place) {
-      Object.assign(this, { g, car, place, key: car.litKey(place), ground: car.groundIn(place) });
+      Object.assign(this, { g, car, place, key: car.litKey(place), ground: car.groundIn(place) }); car.startsReady();
       const F = 512, gl = g.gl, T = (this.t = {}); this.size = F;
       for (const k of ['tE0', 'tM0', 'tX0', 'tR0', 'tE1', 'tM1', 'tR1', 'tSkinA', 'tSkinB']) T[k] = g.texture({ w: 1024, h: car.rows, format: 'RGBA16F', nearest: true });
       this.floor = g.texture({ w: F, h: F, format: 'RGBA16F', mips: true });
@@ -621,7 +663,7 @@
     step(n) {
       const { g, car, place, t, f } = this, gl = g.gl, F = this.size, p = place.p, h = car.rows;
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tTree', car.tTree);
-      const at = { uTree: car.treeAt, uFloorR: this.rect, uGround: this.ground, uBig: car.big }, points = () => { g.bind('tPos', car.tPos); g.bind('tDir', car.tDir); };
+      const at = { uTree: car.treeAt, uFloorR: this.rect, uGround: this.ground, uBig: car.big }, points = () => { g.bind('tPos', car.tPos); g.bind('tDir', car.tDir); g.bind('tStart', car.tStart || g.black); };
       const skin = () => { gl.disable(gl.BLEND); for (const k of ['tE0', 'tE1', 'tX0', 'tR0', 'tR1']) g.bind(k, t[k]); g.bind('tAlb', car.tAlb); g.into(f.skin, 1024, h); g.use(g.program(S.fill, S.skinF), { ...at, uSunC: place.sunC }); g.fill(); g.into(f.more, 1024, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); };
       for (let i = 0; i < n && this.at < this.work.length; i++, this.at++) {
         const l = this.work[this.at];
@@ -629,8 +671,8 @@
         gl.enable(gl.BLEND);
         if (l.kind === 8) { g.into(f.hull, this.hull.w, this.hull.h); g.use(g.program(S.fill, S.hullF), { ...at, uHullR: this.hullR, uD: l.d }); g.fill(); continue; }
         if (l.kind < 2) { g.into(f.floor, F, F); g.use(g.program(S.fill, S.bakeFloorF), { ...at, uD: l.d, uC: l.c, uOnlySun: l.kind }); g.fill(); }
-        points();
-        if (l.kind < 3) { g.bind('tFloorE', l.kind === 2 ? this.floor : g.black); g.into(f.first, 1024, h); g.use(g.program(S.fill, S.bakeF), { ...at, uD: l.d, uC: l.c, uW: l.w, uKind: l.kind, uFloorA2: [...p.floor, p.n < 2 ? 0.45 : 1], uFloorE0: place.floorE0, uSunC: place.sunC, uSunY: Math.max(0, place.sun[1]), uShut: car.panes.length ? 1 : 0 }); g.fill(); }
+        points(); at.uTurn = (this.at * 5 + (this.at >> 3) * 3) & 7;
+        if (l.kind < 3) { g.bind('tFloorE', l.kind === 2 ? this.floor : g.black); g.into(f.first, 1024, h); g.use(g.program(S.fill, S.bakeF), { ...at, uD: l.d, uC: l.c, uW: l.w, uKind: l.kind, uFloorA2: [...p.floor, p.n < 2 ? 0.45 : 1], uFloorE0: place.floorE0, uRim: place.rim, uSunC: place.sunC, uSunY: Math.max(0, place.sun[1]), uShut: car.panes.length ? 1 : 0 }); g.fill(); }
         else if (l.kind === 4) { g.bind('tEnv', place.cube, true); g.into(f.first, 1024, h); this.only(); g.use(g.program(S.fill, S.bakePaneF), { ...at, uD: l.p, uN: l.n, uC: l.T, uW: l.w, uFloorL: place.floorL }); g.fill(); gl.disable(gl.SCISSOR_TEST); }
         else if (l.kind === 5) { g.into(f.room, 1024, h); this.only(); g.use(g.program(S.fill, S.bakeRoomF), { ...at, uD: l.d, uC: l.c, uNear: l.near || 0.012 }); g.fill(); gl.disable(gl.SCISSOR_TEST); }
         else { g.bind('tSkinA', t.tSkinA); g.bind('tSkinB', t.tSkinB); g.into(f.more, 1024, h); if (l.in_) this.only(); g.use(g.program(S.fill, S.bounceF), { ...at, uD: l.d, uW: l.w * (l.in_ ? 0.46 : 1), uOnly: l.in_ ? 1 : 0, uMost: place.floorE0.map((c) => c * 0.12) }); g.fill(); if (l.in_) gl.disable(gl.SCISSOR_TEST); }
