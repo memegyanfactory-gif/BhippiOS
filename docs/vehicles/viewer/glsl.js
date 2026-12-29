@@ -31,30 +31,30 @@ uniform vec4 uRoomLo,uRoomHi;
 uniform vec3 uFloorL;
 vec3 roomHit(vec3 o,vec3 d){vec3 t=max((uRoomLo.xyz-o)/d,(uRoomHi.xyz-o)/d);return o+d*min(min(t.x,t.y),t.z);}
 float rect(vec2 p,vec2 c,vec2 h,float s){vec2 d=abs(p-c)-h;return (1.-smoothstep(-s,s,d.x))*(1.-smoothstep(-s,s,d.y));}
+// A light panel as studios have them: soft at the rim, a little dimmer towards it.
+float panel(vec2 p,vec2 c,vec2 h,float s,float fall){vec2 q=clamp((p-c)/h,-1.2,1.2);return rect(p,c,h,s)*(1.-fall*q.x*q.x)*(1.-fall*q.y*q.y);}
 #if ENV==0
-// Dark studio: a long light bank overhead, strips along both sides.
+// Dark studio: one very large light bank overhead that fades to one side, a
+// soft wall of light where the camera stands, thin rims from the back, and
+// walls that run out of the floor in a curve.
 vec3 place(vec3 d){
  vec3 p=roomHit(vec3(0,1,0),d);vec3 c=vec3(0);
  if(p.y>uRoomHi.y-.01){
-  float bank=rect(p.xz,vec2(0,.2),vec2(1.55,4.1),.10);
-  c+=vec3(1.,.985,.96)*bank*(7.5+3.*smoothstep(-4.,4.,p.z));
-  c+=vec3(.95,.98,1.)*rect(p.xz,vec2(-3.6,-.6),vec2(.22,3.8),.07)*7.;
-  c+=vec3(.95,.98,1.)*rect(p.xz,vec2(3.6,-.6),vec2(.22,3.8),.07)*7.;
-  c+=vec3(.014,.015,.017);
+  float x=clamp((p.x+2.3)/5.2,0.,1.);vec2 off=max(abs(p.xz-vec2(.35,.35))-vec2(2.6,4.9),0.);
+  c+=vec3(1.,.985,.962)*panel(p.xz,vec2(.35,.35),vec2(2.6,4.9),.30,.30)*(3.4+9.5*x*x);
+  c+=vec3(.93,.965,1.)*panel(p.xz,vec2(0.,-8.3),vec2(3.4,.42),.16,.35)*7.5;
+  // What the bank spills on the white ceiling round it.
+  c+=vec3(1.,.985,.97)*.50*exp(-length(off)*.80)+vec3(.012);
  }else if(p.y<uRoomLo.y+.01)return uFloorL;
  else{
   float h=p.y;
-  c+=vec3(.030,.033,.038)*(1.-smoothstep(0.,3.2,h))+vec3(.007,.0075,.009);
+  // The curve between floor and wall catches the light of the bank.
+  c+=mix(uFloorL*.80,vec3(.0095,.0102,.0120),smoothstep(-.1,2.2,h));
   if(abs(p.x)>uRoomHi.x-.01){
-   float side=p.x>0.?1.:.72;
-   c+=vec3(1.,.985,.965)*rect(vec2(p.z,h),vec2(.4,2.35),vec2(4.9,.34),.08)*5.4*side;
-   c+=vec3(.93,.97,1.)*rect(vec2(p.z,h),vec2(.4,.95),vec2(5.6,.05),.03)*1.5*side;
-  }else if(p.z>0.){
-   c+=vec3(1.,.985,.965)*rect(vec2(p.x,h),vec2(3.9,1.9),vec2(1.0,1.25),.10)*4.2;
-   c+=vec3(.94,.975,1.)*rect(vec2(p.x,h),vec2(-3.9,1.9),vec2(1.0,1.25),.10)*2.7;
-  }else{
-   c+=vec3(.93,.97,1.)*rect(vec2(abs(p.x),h),vec2(3.3,2.0),vec2(.42,1.45),.07)*7.;
-  }
+   if(p.x>0.)c+=vec3(1.,.985,.965)*panel(vec2(p.z,h),vec2(.6,3.0),vec2(5.8,2.15),.40,.30)*3.9*smoothstep(.85,3.9,h);
+   else c+=vec3(.94,.97,1.)*panel(vec2(p.z,h),vec2(-.4,3.15),vec2(5.6,.34),.14,.35)*5.5;
+  }else if(p.z>0.)c+=vec3(1.,.985,.965)*panel(vec2(p.x,h),vec2(1.4,2.3),vec2(3.1,1.05),.30,.38)*3.0*smoothstep(.9,2.9,h);
+  else c+=vec3(.93,.965,1.)*panel(vec2(abs(p.x),h),vec2(4.3,2.3),vec2(.42,1.5),.14,.35)*5.5;
  }
  return c;}
 #elif ENV==1
@@ -370,7 +370,7 @@ void main(){
  // Lacquer is never quite flat.
  if(coat>.0&&paint&&uCheap<.5){
   vec3 q=vP*4.;vec2 a=texture(tPeel,q.zy).xy-.5,b=texture(tPeel,q.xz).xy-.5,c=texture(tPeel,q.xy).xy-.5;
-  nc=lean(nc,(vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(c.x,c.y,0)*tw.z)*.0070);}
+  nc=lean(nc,(vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(c.x,c.y,0)*tw.z)*.0048);}
  float occ=mix(1.,guide.r,uM[4].w);
  float wetMud=clamp(max(uMore.x,uLevel.w*.9),0.,1.);
  bool worn=surf>.5&&uMode!=1&&uCheap<.5;

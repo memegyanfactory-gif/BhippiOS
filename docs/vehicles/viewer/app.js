@@ -3,6 +3,8 @@
 'use strict';
 (() => {
   const BV = window.BV, { M, V } = BV, RAD = Math.PI / 180;
+  // The lens for the whole vehicle: about 75 mm on a full-frame camera.
+  const LENS = 18.2 * Math.PI / 180;
   const SAMPLES = 32, KEEP = 4;
 
   const waiting = new Map();
@@ -21,7 +23,7 @@
       this.list = window.VEHICLES || []; this.cars = new Map(); this.places = new Map(); this.loading = new Map();
       this.look = { mode: 'full', place: 'studio' };
       this.slots = [this.slot()]; this.active = 0;
-      this.cam = { yaw: 0.6, pitch: 0.15, dist: 7, at: [0, 0.6, 0], fov: 26 * RAD }; this.goal = null;
+      this.cam = { yaw: 0.6, pitch: 0.15, dist: 7, at: [0, 0.6, 0], fov: LENS }; this.goal = null;
       this.seat = null; this.head = [0, 0, 0]; this.inset = { l: 0, r: 0, t: 0, b: 0 }; this.quality = 1; this.ratio = 1;
       this.turntable = false; this.driving = false; this.speed = 0; this.live = new Set(); this.on = {};
       this.raf = 0; this.last = 0; this.slow = 0; this.quick = 0;
@@ -128,14 +130,14 @@
       return d;
     }
     preset(name, car = this.car) {
-      const fov = 24 * RAD, mid = [car.mid[0], car.size[1] * 0.46, car.mid[2]];
+      const fov = LENS, mid = [car.mid[0], car.size[1] * 0.46, car.mid[2]];
       const round = (yaw, pitch, fill) => { yaw *= RAD; pitch *= RAD; return { yaw, pitch, at: mid, fov, dist: this.distance(car, yaw, pitch, fov, mid, fill) }; };
       const wheel = car.groups.find((g) => g.name === 'wheel_fl') || car.groups.find((g) => g.wheel && !g.hub);
       switch (name) {
         case 'side': return round(90, 2.5); case 'front': return round(0, 4, 0.8); case 'rear': return round(180, 5, 0.8); case 'rear34': return round(145, 9); case 'top': return round(90, 88, 0.9);
         case 'low34': return round(30, 1.5); case 'high34': return round(40, 24);
-        case 'wheel': { const p = wheel ? wheel.at : [car.hi[0], 0.35, 1.2]; return { yaw: 66 * RAD, pitch: 5 * RAD, at: [p[0], p[1], p[2]], fov, dist: 2.15 * (p[1] / 0.34) }; }
-        case 'paint': { const p = this.nearPaint(car, [car.hi[0], (wheel ? wheel.at[1] : 0.34) * 2 + 0.24, (wheel ? wheel.at[2] : 1.2) - 0.16]); return { yaw: 58 * RAD, pitch: 24 * RAD, at: p, fov, dist: 0.46 }; }
+        case 'wheel': { const p = wheel ? wheel.at : [car.hi[0], 0.35, 1.2]; return { yaw: 66 * RAD, pitch: 5 * RAD, at: [p[0], p[1], p[2]], fov, dist: 2.95 * (p[1] / 0.34) }; }
+        case 'paint': { const p = this.nearPaint(car, [car.hi[0], (wheel ? wheel.at[1] : 0.34) * 2 + 0.24, (wheel ? wheel.at[2] : 1.2) - 0.16]); return { yaw: 58 * RAD, pitch: 24 * RAD, at: p, fov, dist: 0.63 }; }
         // At the driver's eyes, or another seat's: a glance at the dash, a little to the middle.
         case 'cabin': { const e = this.seatOf(car).eye; return { yaw: (180 - Math.sign(Math.round(e[0] * 8)) * (this.seat && e[2] < car.seats[0].eye[2] - 0.4 ? 15 : 7)) * RAD, pitch: 9 * RAD, at: [...e], fov: 60 * RAD, dist: 0.03 }; }
         default: return round(37, 7.5);
@@ -148,7 +150,7 @@
     }
     where(name) {
       const car = this.car; if (!car) return null; if (!/^-?[\d.]+,/.test(name)) return this.preset(name, car);
-      const n = name.split(',').map(Number), mid = [car.mid[0], car.size[1] * 0.46, car.mid[2]], to = { yaw: n[0] * RAD, pitch: n[1] * RAD, at: n.length > 5 ? n.slice(3, 6) : mid, fov: (n[6] || 24) * RAD };
+      const n = name.split(',').map(Number), mid = [car.mid[0], car.size[1] * 0.46, car.mid[2]], to = { yaw: n[0] * RAD, pitch: n[1] * RAD, at: n.length > 5 ? n.slice(3, 6) : mid, fov: n[6] ? n[6] * RAD : LENS };
       to.dist = n[2] || this.distance(car, to.yaw, to.pitch, to.fov, to.at); return to;
     }
     // ---- inside: the eye stays at a seat and looks around from there
@@ -220,7 +222,7 @@
       const s = this.slots[slot], g = this.g, gl = g.gl; if (!s.car || !s.place || !s.car.bake) return null;
       const v = new BV.View(g, this.shared); v.scale = 1; v.fit(w * 2, h * 2);
       const keep = this.inset, was = this.slots; this.inset = { l: 0, r: 0, t: 0, b: 0 };
-      const yaw = 37 * RAD, pitch = 7.5 * RAD, fov = 24 * RAD, at = [s.car.mid[0], s.car.size[1] * 0.46, s.car.mid[2]], area = this.area; this.area = () => ({ x: 0, y: 0, w: w * 2, h: h * 2 }); this.slots = [s];
+      const yaw = 37 * RAD, pitch = 7.5 * RAD, fov = LENS, at = [s.car.mid[0], s.car.size[1] * 0.46, s.car.mid[2]], area = this.area; this.area = () => ({ x: 0, y: 0, w: w * 2, h: h * 2 }); this.slots = [s];
       const cam = { yaw, pitch, fov, at, dist: this.distance(s.car, yaw, pitch, fov, at, 0.9) }; this.area = area; this.slots = was; this.inset = keep; delete this.area;
       for (let i = 0; i < 8; i++) v.draw(s.car, s.place, cam, { mode: 'full' });
       const t = g.texture({ w, h }), f = g.target([t]); v.show(f, 0, 0, w, h); const px = new Uint8Array(w * h * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);

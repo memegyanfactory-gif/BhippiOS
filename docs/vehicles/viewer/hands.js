@@ -41,7 +41,7 @@
       if (e.type === 'pointerup' && this.moved < 4 && this.doing === 'turn') a.tell('tap', e);
       this.doing = null;
     }
-    turn(dx, dy) { if (this.app.seat !== null) { const k = this.app.cam.fov / this.el.clientHeight; this.app.look_((c) => { c.yaw += dx * k; c.pitch -= dy * k; }); return; } const s = Math.min(1, this.app.cam.fov / 0.42) * 0.0052; this.app.nudge((c) => { c.yaw -= dx * s; c.pitch += dy * s; }); }
+    turn(dx, dy) { if (this.app.seat !== null) { const k = this.app.cam.fov / this.el.clientHeight; this.app.look_((c) => { c.yaw += dx * k; c.pitch -= dy * k; }); return; } const s = Math.min(1, this.app.cam.fov / 0.315) * 0.0052; this.app.nudge((c) => { c.yaw -= dx * s; c.pitch += dy * s; }); }
     pan(dx, dy) { const a = this.app; if (a.seat !== null) { const c = a.cam, k = (1.1 * Math.tan(c.fov / 2)) / this.el.clientHeight, x = [Math.cos(c.yaw), 0, -Math.sin(c.yaw)]; a.head = V.add(a.head, [-x[0] * dx * k, dy * k, -x[2] * dx * k]); a.look_(() => {}); return; } a.nudge((c) => { const k = (2 * c.dist * Math.tan(c.fov / 2)) / this.el.clientHeight, d = [Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), Math.cos(c.yaw) * Math.cos(c.pitch)], x = V.unit(V.cross([0, 1, 0], d)), y = V.cross(d, x); c.at = V.add(c.at, V.add(V.mul(x, -dx * k), V.mul(y, dy * k))); for (const i of [0, 2]) c.at[i] = Math.max(-9, Math.min(9, c.at[i])); }); }
     // The picture glides on a little after a quick turn.
     coast(dt) { const k = Math.exp(-dt * 8.5), g = this.glide; if (Math.hypot(...g) < 9) return false; this.turn(g[0] * dt, g[1] * dt); g[0] *= k; g[1] *= k; return true; }
