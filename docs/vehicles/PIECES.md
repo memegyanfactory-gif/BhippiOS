@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 177 pieces now.
+stands in `FLEET.md`. 179 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -54,7 +54,7 @@ stands in `FLEET.md`. 177 pieces now.
 | truck-ladder | Redwing Reach 32 | Turntable ladder | 346,807 | 10.0 m |
 | van-cargo | Carta 35 | Panel van | 301,221 | 6.0 m |
 | van-service | Carta 35 Workshop | Service van | 336,067 | 6.6 m |
-| ambulance | Carta Medic | Ambulance | 348,946 | 6.3 m |
+| ambulance | Carta Medic | Ambulance | 348,710 | 6.3 m |
 | van-police | Carta Patrol | Police van | 339,455 | 6.0 m |
 | van-camper | Carta Voyager | Camper van | 327,146 | 6.9 m |
 | van-ice-cream | Carta Gelato | Ice-cream van | 363,338 | 6.0 m |
@@ -116,13 +116,14 @@ stands in `FLEET.md`. 177 pieces now.
 | tank-main | Aurochs 120 | Main battle tank | 367,135 | 10.5 m |
 | tank-medium | Hobnail 75 | Medium tank, 1940s | 308,452 | 6.7 m |
 
-## Planes (`planes`): 13
+## Planes (`planes`): 14
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | prop-trainer | Ostrel T2 | Single propeller plane | 172,303 | 11.3 m |
 | airliner | Halden 180 | Twin-engine airliner, cabin and cockpit | 427,697 | 37.8 m |
 | airliner-regional | Halden 90 | Regional jet | 333,342 | 37.2 m |
+| airliner-double | Colossa 800 | Double-deck airliner | 812,747 | 80.7 m |
 | airliner-wide | Halden 900 | Wide-body airliner | 559,762 | 65.5 m |
 | airliner-tanker | Halden T7 | Tanker plane | 425,882 | 51.7 m |
 | airliner-radar | Argus 30 | Radar plane | 369,323 | 44.8 m |
@@ -161,7 +162,7 @@ stands in `FLEET.md`. 177 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 36
+## Boats and jet skis (`boats`): 37
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -201,6 +202,7 @@ stands in `FLEET.md`. 177 pieces now.
 | boat-dragon | Jade Current | Dragon boat | 120,970 | 14.7 m |
 | boat-longship | Wave Serpent | Longship | 300,499 | 23.5 m |
 | sail-junk | Red Lantern | Junk | 189,645 | 24.4 m |
+| sail-galleon | Stella Maris | Galleon | 288,222 | 50.0 m |
 
 ## Ships and warships (`ships`): 32
 
