@@ -360,7 +360,7 @@
     // themselves; in the others it is what no wear reaches, lamps aside.
     isInside(p, glb) {
       if (p.group && p.group.wheel) return false; if (this.hasCabin === undefined) this.hasCabin = glb.groups.some((g) => g.prims.some((q) => q.node === 'cabin'));
-      if (this.hasCabin || this.entry.maker === 'claude') return p.node === 'cabin'; const m = this.mats[p.mat]; return !m.surface && (!m.lit || m.screen);
+      if (this.hasCabin || this.entry.maker === 'claude') return p.node === 'cabin' || /_in$/.test(this.mats[p.mat].name); const m = this.mats[p.mat]; return !m.surface && (!m.lit || m.screen);
     }
 
     // The colour its picture has at each point, and the number of its material;
@@ -417,7 +417,7 @@
       const f = this.entry.facts || {}, t = this.tree; let list = (f.seats || []).map((p) => p.slice(0, 3)); this.seats = []; this.dome = null; this.sitsIn = !!(f.eye || list.length || this.inRows);
       // The card may name more places to look from: a bridge, a deck.
       const more = (f.views && f.views.length ? f.views : this.glb.views || []).filter((v) => v.at).map((v) => ({ eye: v.at.slice(0, 3), name: v.n || v.name || 'Lookout', view: true, to: v.to ? V.sub(v.to, v.at) : null }));
-      const box = this.inBox && (this.size[2] > 6.5 || this.size[0] > 2.8) ? { lo: this.inBox.lo.map((x) => x + 0.02), hi: this.inBox.hi.map((x) => x - 0.02) } : null;
+      const box = this.inBox && (this.size[2] > 6.5 || this.size[0] > 2.8 || this.size[1] > 2.3) ? { lo: this.inBox.lo.map((x) => x + 0.02), hi: this.inBox.hi.map((x) => x - 0.02) } : null;
       const told = more.filter((v) => /^(Driver|Passenger|Rear seat|Third row|Row \d+)$/.test(v.name));
       if (told.length) {
         const z = told.map((s) => s.eye[2]); this.sitsIn = true; this.seats = [...told.map((s) => ({ ...s, view: false })), ...more.filter((v) => !told.includes(v))];
@@ -451,7 +451,7 @@
     // Lamps in the ceiling of a large room (an airliner's cabin, a bridge, a
     // crew's quarters): what shines white in there and looks down lights it.
     lampsIn() {
-      this.ceil = []; if (!this.inBox || !(this.size[2] > 6.5 || this.size[0] > 2.8)) return; const { idx, pos } = this.glb, some = []; let all = 0;
+      this.ceil = []; if (!this.inBox || !(this.size[2] > 6.5 || this.size[0] > 2.8 || this.size[1] > 2.3)) return; const { idx, pos } = this.glb, some = []; let all = 0;
       for (const q of this.list) { const m = this.mats[q.mat], most = Math.max(...m.emit); if (!q.inside || !m.lit || m.screen || Math.min(...m.emit) < most * 0.3) continue;
         for (let i = q.first; i < q.first + q.count; i += 3) { const p = [0, 1, 2].map((k) => { const v = idx[i + k] * 3; return [pos[v], pos[v + 1], pos[v + 2]]; }), n = V.cross(V.sub(p[1], p[0]), V.sub(p[2], p[0])), s = V.len(n) / 2; if (s < 1e-7 || n[1] > -1.2 * s) continue; all += s; some.push({ p, s, c: m.emit.map((x) => x / most) }); } }
       const N = Math.min(120, Math.ceil(all * 60) + 12), r = BV.chance(5); let sum = 0, k = 0; if (all < 0.004) return;
@@ -703,7 +703,7 @@
         if (l.kind === 8) { g.into(f.hull, this.hull.w, this.hull.h); g.use(g.program(S.fill, S.hullF), { ...at, uHullR: this.hullR, uD: l.d }); g.fill(); continue; }
         if (l.kind < 2) { g.into(f.floor, F, F); g.use(g.program(S.fill, S.bakeFloorF), { ...at, uD: l.d, uC: l.c, uOnlySun: l.kind, uLoose: car.flies && !l.kind ? Math.sqrt((l.w || 0) / Math.PI) : 0, uNth: this.at }); g.fill(); }
         points(); at.uTurn = (this.at * 5 + (this.at >> 3) * 3) & 7;
-        if (l.kind < 3) { g.bind('tFloorE', l.kind === 2 ? this.floor : g.black); g.into(f.first, 1024, h); g.use(g.program(S.fill, S.bakeF), { ...at, uD: l.d, uC: l.c, uW: l.w, uKind: l.kind, uFloorA2: [...p.floor, p.n < 2 ? 0.45 : 1], uFloorE0: place.floorE0, uRim: place.rim, uSunC: place.sunC, uSunY: Math.max(0, place.sun[1]), uShut: car.panes.length ? 1 : 0 }); g.fill(); }
+        if (l.kind < 3) { g.bind('tFloorE', l.kind === 2 ? this.floor : g.black); g.into(f.first, 1024, h); g.use(g.program(S.fill, S.bakeF), { ...at, uD: l.d, uC: l.c, uW: l.w, uKind: l.kind, uFloorA2: [...p.floor, p.n < 2 ? 0.45 : 1], uFloorE0: place.floorE0, uRim: place.rim, uSunC: place.sunC, uSunY: Math.max(0, place.sun[1]), uShut: !car.panes.length ? 0 : car.posed || car.seats.some((s) => s.view) ? 1 : 2 }); g.fill(); }
         else if (l.kind === 4) { g.bind('tEnv', place.cube, true); g.into(f.first, 1024, h); this.only(); g.use(g.program(S.fill, S.bakePaneF), { ...at, uD: l.p, uN: l.n, uC: l.T, uW: l.w, uFloorL: place.floorL }); g.fill(); gl.disable(gl.SCISSOR_TEST); }
         else if (l.kind === 5) { g.into(f.room, 1024, h); this.only(); g.use(g.program(S.fill, S.bakeRoomF), { ...at, uD: l.d, uC: l.c, uNear: l.near || 0.012 }); g.fill(); gl.disable(gl.SCISSOR_TEST); }
         else { g.bind('tSkinA', t.tSkinA); g.bind('tSkinB', t.tSkinB); g.into(f.more, 1024, h); if (l.in_) this.only(); g.use(g.program(S.fill, S.bounceF), { ...at, uD: l.d, uW: l.w * (l.in_ ? 0.46 : 1), uOnly: l.in_ ? 1 : 0, uMost: place.floorE0.map((c) => c * 0.12) }); g.fill(); if (l.in_) gl.disable(gl.SCISSOR_TEST); }
