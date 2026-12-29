@@ -411,7 +411,25 @@ impl Grow {
         for (k, z) in [(0, h.rings[0]), (1, h.rings[h.rings.len() - 1])] {
             if h.cap[k] {
                 let front = k == 0;
-                self.part(Air::End(End { on: h.on.clone(), z, m: h.m.clone(), front, gap: h.gap }));
+                // Closer together at the tip, where it is round.
+                let tip = t.ends[k];
+                let from = z + (tip - z).signum() * h.gap / 2.0;
+                let n = (((tip - from).abs() / h.q * 1.3).round() as usize).clamp(6, 40);
+                let rings = (0..=n)
+                    .map(|i| {
+                        let s = 1.0 - i as f64 / n as f64;
+                        let ring = Line::new(t.round(tip + (from - tip) * s.powf(1.7), 8));
+                        ring.even(20).into_iter().map(p3).collect()
+                    })
+                    .collect();
+                self.part(Air::End(End {
+                    on: h.on.clone(),
+                    z,
+                    rings,
+                    m: h.m.clone(),
+                    front,
+                    gap: h.gap,
+                }));
             }
         }
         self.hulls.insert(h.n.clone(), h.clone());
@@ -515,6 +533,13 @@ impl Grow {
             "t" => [0.0, -1.0, 0.0],
             _ => [0.0, 1.0, 0.0],
         });
+        if let Some([a, b, w, h, r]) = l.pane {
+            let p = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+                .map(|(x, y)| vec![a + x * w, b + y * h, r]);
+            let v = Some(if l.v == "s" { Side::S } else { Side::T });
+            let c = Curve { v, closed: true, ..curve(&on, p.to_vec()) };
+            self.s.curves.insert(format!("{}_w", l.n), c);
+        }
         let hole = HoleSpec {
             c: l.n.clone(),
             roll: [0.0016, 0.006],

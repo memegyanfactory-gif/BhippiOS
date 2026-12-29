@@ -992,6 +992,8 @@ impl Default for Aerial {
 pub struct End {
     pub on: String,
     pub z: f64,
+    /// Half its rings from the shut line to the tip, from the bottom up.
+    pub rings: Vec<Vec<P3>>,
     pub m: String,
     pub front: bool,
     pub gap: f64,
