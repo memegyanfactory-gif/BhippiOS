@@ -37,7 +37,7 @@ stands in `FLEET.md`. 61 pieces now.
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
 | truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
 | garbage-truck | Magpie 26 | Garbage truck | 388,587 | 10.5 m |
-| truck-fire | Redwing 18 | Fire engine | 471,878 | 8.1 m |
+| truck-fire | Redwing 18 | Fire engine | 473,918 | 8.1 m |
 
 ## Bikes and scooters (`bikes`): 6
 
