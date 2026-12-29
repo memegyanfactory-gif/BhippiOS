@@ -15,6 +15,7 @@ mod family;
 mod flight;
 mod font;
 pub mod gauge;
+mod lamps;
 pub mod look;
 mod maps;
 mod master;
@@ -45,6 +46,7 @@ use mesh::Geo;
 use panel::{End, Hole, Net, crossing};
 use parts::{cabin, cycle, deck, house, lamp, sea, slab, spot, trim, wheel};
 use shop::Shop;
+pub use lamps::{Lamp, Lamps, lamps};
 pub use spec::Spec;
 use spec::{Panel, Part};
 
@@ -126,6 +128,16 @@ pub struct Move {
 pub struct Vehicle {
     pub scene: Scene,
     pub facts: Facts,
+}
+
+/// How large a panel or a part is.
+#[derive(Clone, Debug)]
+pub struct Count {
+    /// `panel door`, `part 12`, `inside 3`.
+    pub what: String,
+    /// How its settings begin, for a part.
+    pub kind: String,
+    pub quads: usize,
 }
 
 impl Vehicle {
@@ -719,7 +731,9 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             pair(g, *both)
         }
         Part::Mirror { at, size, foot, m: k, slim } => {
-            trim::mirror(V::of(*at), V::of(*size), V::of(*foot), *slim, m(k)?).both()
+            let g = trim::mirror(V::of(*at), V::of(*size), V::of(*foot), *slim, m(k)?);
+            shop.lights.borrow_mut().extend(lamp::repeater(&g));
+            g.both()
         }
         Part::Handle { at, style, m: k, l, on } => {
             trim::handle(shop, *at, style, *l, m(k)?, on.as_deref())?.both()
@@ -1051,6 +1065,14 @@ impl Piece {
     fn spins(&self) -> bool {
         self.motion.as_ref().is_some_and(|m| m.kind == "spin")
     }
+    /// What blinks is there once for each side: 1 left, 2 right; the rest 0.
+    fn half(&self, q: &[u32; 4], m: Mat) -> u8 {
+        if !m.blinks() {
+            return 0;
+        }
+        let x: f64 = q.iter().map(|i| self.geo.p[*i as usize].x + self.at.x).sum();
+        if x >= 0.0 { 1 } else { 2 }
+    }
 
     /// A direction on it as it lies when it is shut.
     fn shut(&self, p: V) -> V {
@@ -1085,6 +1107,7 @@ fn moving(
             yaw += turn;
         }
     }
+    let before = shop.lights.borrow().len();
     let mut work = if n.local {
         let own = Spec {
             masters: n.masters.clone(),
@@ -1099,8 +1122,13 @@ fn moving(
             ..Spec::default()
         };
         let mut place = Shop::new(&own)?;
+        let asked = shop.counts.borrow().is_some();
+        place.counts = std::cell::RefCell::new(asked.then(Vec::new));
         let sides = seams::fit(&mut place, &own)?;
         let mut w = assemble(&place, &own, &sides)?;
+        if let Some(all) = shop.counts.borrow_mut().as_mut() {
+            all.extend(place.counts.take().unwrap_or_default());
+        }
         w.geo.add(std::mem::take(&mut w.rooms));
         w.geo = w.geo.turned([0.0, yaw, 0.0]);
         let moved = |p: &[f32; 3]| (turned(V::of32(*p), [0.0, yaw, 0.0]) + at).f32();
@@ -1157,6 +1185,12 @@ fn moving(
         return Err(format!("it is fixed to {of}, which does not come before it"));
     }
     let mirror = n.both.then(|| work.geo.mirrored());
+    if n.both {
+        // The lamps on it are there on the other side as well.
+        let mut lights = shop.lights.borrow_mut();
+        let other: Vec<Light> = lights[before..].iter().map(Light::mirrored).collect();
+        lights.extend(other);
+    }
     pieces.push(Piece {
         name: if n.both { format!("{}_l", n.n) } else { n.n.clone() },
         of: Some(left),
@@ -1310,14 +1344,6 @@ fn inside(shop: &Shop, spec: &Spec, sides: &[Sides], c: &spec::Cabin) -> Result<
     Ok(g)
 }
 
-/// A light that stands on the vehicle by itself, not in a lamp with a cover.
-struct Lit {
-    m: Mat,
-    at: V,
-    r: f64,
-    dir: V,
-}
-
 /// Lights that are plain parts: what they do, and when their turn comes in a
 /// signal: `lamp_turn@0.5`.
 fn named(p: &Part, g: &mut Geo) {
@@ -1358,64 +1384,6 @@ fn named(p: &Part, g: &mut Geo) {
     }
 }
 
-/// Where the plain parts that give light are.
-fn lit(p: &Part, g: &Geo, out: &mut Vec<Lit>) {
-    if matches!(p, Part::Lamp { .. } | Part::Spot(_) | Part::Mirror { .. }) {
-        return;
-    }
-    let mut boxes: BTreeMap<(Mat, [i64; 3], bool), (V, V)> = BTreeMap::new();
-    for (q, m) in g.q.iter().zip(&g.m) {
-        // Windows and nozzles glow; they are no lamps.
-        let quiet = matches!(
-            m,
-            Mat::Window | Mat::Engine | Mat::Engine2 | Mat::LampSpotBowl | Mat::LampFogBowl
-        );
-        if m.lamp().is_empty() || quiet {
-            continue;
-        }
-        let (a, c) = (g.p[q[0] as usize], g.p[q[2] as usize]);
-        // Each lamp of a group by itself; pieces close together become one.
-        let many = matches!(p, Part::Group { .. } | Part::Along { .. });
-        let mid = (a + c) * 0.5;
-        let cell = |v: f64| if many { (v / 0.5).floor() as i64 } else { 0 };
-        let which = [cell(mid.x), cell(mid.y), cell(mid.z)];
-        let e = boxes.entry((*m, which, a.x + c.x < 0.0)).or_insert((a, a));
-        for i in q {
-            let q = g.p[*i as usize];
-            e.0 = v(e.0.x.min(q.x), e.0.y.min(q.y), e.0.z.min(q.z));
-            e.1 = v(e.1.x.max(q.x), e.1.y.max(q.y), e.1.z.max(q.z));
-        }
-    }
-    for ((m, _, _), (lo, hi)) in boxes {
-        let at = (lo + hi) * 0.5;
-        let r = ((hi.x - lo.x).max(hi.y - lo.y) * 0.5).clamp(0.004, 0.12);
-        let rear = m.lamp().iter().any(|g| matches!(g.0, "tail" | "brake" | "reverse"));
-        let dir =
-            if rear || (at.z < 0.0 && !matches!(m, Mat::LampFog | Mat::LampSpot)) { -Z } else { Z };
-        out.push(Lit { m, at, r, dir });
-    }
-}
-
-/// Lights that stand close together count as one.
-fn cluster(all: &[Lit], out: &mut Vec<Light>) {
-    let mut left: Vec<&Lit> = all.iter().collect();
-    // A ship has hundreds; the first of each kind will do for real lights.
-    let mut room = 40;
-    while let Some(first) = left.first().copied().filter(|_| room > 0) {
-        room -= 1;
-        let (near, far): (Vec<&Lit>, Vec<&Lit>) = left.iter().partition(|l| {
-            l.m == first.m && l.at.x * first.at.x >= 0.0 && (l.at - first.at).len() < 0.75
-        });
-        let n = near.len() as f64;
-        let at = near.iter().fold(V::default(), |a, l| a + l.at) * (1.0 / n);
-        let r = near.iter().map(|l| (l.at - at).len() + l.r).fold(0.0, f64::max);
-        let beam = first.m.lamp().iter().any(|g| matches!(g.0, "beam" | "high" | "fog"));
-        let kind = if beam { "beam" } else { "spot" };
-        parts::lamp::shine(out, kind, first.m, &[at], r.min(0.2), first.dir);
-        left = far;
-    }
-}
-
 /// What a body or a moving part is put together from.
 struct Work {
     geo: Geo,
@@ -1445,9 +1413,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             away.insert(p.n.clone(), skin);
         } else {
             let g = skin.both();
-            if std::env::var_os("COUNT").is_some() {
-                println!("panel {}: {} quads", p.n, g.q.len());
-            }
+            shop.count(|| [format!("panel {}", p.n), String::new()], g.q.len());
             body.add(g);
         }
         for b in &s.bows {
@@ -1540,8 +1506,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
     // on the metal under them.
     let mut thin = Geo::default();
     let mut rooms = Geo::default();
-    let count_parts = std::env::var_os("COUNT").is_some();
-    let mut lamps: Vec<Lit> = Vec::new();
+    let mut plain = Vec::new();
     for (i, p) in spec.parts.iter().enumerate() {
         let mut p = p.clone();
         // So does the frame of a grille.
@@ -1570,14 +1535,9 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             }
             _ => part(shop, spec, p).map_err(|e| format!("part {i}: {e}"))?,
         };
-        lit(p, &g, &mut lamps);
-        if count_parts {
-            println!(
-                "part {i}: {} quads, {}",
-                g.q.len(),
-                format!("{p:?}").chars().take(70).collect::<String>()
-            );
-        }
+        lamps::lit(p, &g, &mut plain);
+        let kind = || format!("{p:?}").chars().take(70).collect();
+        shop.count(|| [format!("part {i}"), kind()], g.q.len());
         let flat = match p {
             Part::Text { .. } | Part::Strip { .. } | Part::Decal { .. } => true,
             Part::Grille { style, .. } => style == "frame",
@@ -1585,7 +1545,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         };
         if flat { thin.add(g) } else { body.add(g) }
     }
-    cluster(&lamps, &mut shop.lights.borrow_mut());
+    lamps::listed(plain, &mut shop.lights.borrow_mut());
     let solid = body.islands();
     body.add(thin);
     Ok(Work { geo: body, solid, taken: away, rooms })
@@ -1596,11 +1556,17 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
     make_at(spec, 4096)
 }
 
-/// The same with pictures of at most so many pixels a side.
-pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
-    let most = most.clamp(256, 8192);
-    let spec = &air::expanded(&warp::stretched(spec))?;
+/// How many quads each panel and part has; nothing is unwrapped or painted.
+pub fn counts(spec: &Spec) -> Result<Vec<Count>, String> {
+    let (shop, _) = pieces(&air::expanded(&warp::stretched(spec))?, true)?;
+    Ok(shop.counts.take().unwrap_or_default())
+}
+
+/// Everything a vehicle is put together from, each with its shape and its
+/// materials, before it is unwrapped and painted.
+fn pieces(spec: &Spec, count: bool) -> Result<(Shop, Vec<Piece>), String> {
     let mut shop = Shop::new(spec)?;
+    shop.counts = std::cell::RefCell::new(count.then(Vec::new));
     let sides = seams::fit(&mut shop, spec)?;
     let shop = shop;
     let Work { geo, solid, mut taken, rooms } = assemble(&shop, spec, &sides)?;
@@ -1612,9 +1578,7 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
     let mut indoors = rooms;
     for (i, p) in spec.inside.iter().enumerate() {
         let g = part(&shop, spec, p).map_err(|e| format!("inside {i}: {e}"))?;
-        if std::env::var_os("COUNT").is_some() {
-            println!("inside {i}: {} quads", g.q.len());
-        }
+        shop.count(|| [format!("inside {i}"), String::new()], g.q.len());
         indoors.add(g);
     }
     for l in &spec.lined {
@@ -1692,6 +1656,14 @@ pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
             ..Piece::default()
         });
     }
+    Ok((shop, pieces))
+}
+
+/// The same with pictures of at most so many pixels a side.
+pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
+    let most = most.clamp(256, 8192);
+    let spec = &air::expanded(&warp::stretched(spec))?;
+    let (shop, pieces) = pieces(spec, false)?;
     let mut made = finish(spec, pieces, most)?;
     made.facts.lights = shop.lights.take();
     made.scene.lights = (made.facts.lights.iter())
@@ -2057,14 +2029,6 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         });
     }
     // Materials, each once, and the pictures they need.
-    // What blinks is there once for each side.
-    let side = |p: &Piece, q: &[u32; 4], m: Mat| -> u8 {
-        if !m.blinks() {
-            return 0;
-        }
-        let x: f64 = q.iter().map(|i| p.geo.p[*i as usize].x + p.at.x).sum();
-        if x >= 0.0 { 1 } else { 2 }
-    };
     // The longest islands lie smaller in the map than the others. A material
     // that repeats needs its own measure on each of them.
     let shrink = |k: usize, p: &Piece, q: &[u32; 4], m: Mat| -> u32 {
@@ -2079,7 +2043,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
     for (k, p) in pieces.iter().enumerate() {
         for (q, m) in p.geo.q.iter().zip(&p.geo.m) {
             let n = keys.len();
-            keys.entry((*m, p.inside, side(p, q, *m), shrink(k, p, q, *m))).or_insert(n);
+            keys.entry((*m, p.inside, p.half(q, *m), shrink(k, p, q, *m))).or_insert(n);
         }
     }
     let mut tiles: HashMap<&'static str, usize> = HashMap::new();
@@ -2240,7 +2204,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
             Mat::Glass | Mat::Canopy | Mat::Privacy | Mat::Lens | Mat::LensRed | Mat::LensAmber
         );
         if !m.lamp().is_empty() {
-            let side = ["both", "left", "right"][usize::from(*half)];
+            let side = lamps::SIDES[usize::from(*half)];
             if *half > 0 {
                 s.name = format!("{}_{side}", s.name);
             }
@@ -2293,7 +2257,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         let from = p.as_piece.unwrap_or(k);
         let mut parts: BTreeMap<usize, (SceneMesh, HashMap<u32, u32>)> = BTreeMap::new();
         for (q, m) in g.q.iter().zip(&g.m) {
-            let at = keys[&(*m, p.inside, side(p, q, *m), shrink(k, p, q, *m))];
+            let at = keys[&(*m, p.inside, p.half(q, *m), shrink(k, p, q, *m))];
             let (mesh, names) = parts.entry(at).or_insert_with(|| {
                 (
                     SceneMesh {

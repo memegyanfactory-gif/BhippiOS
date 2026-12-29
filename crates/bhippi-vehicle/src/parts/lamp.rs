@@ -636,6 +636,28 @@ pub(crate) fn shine(out: &mut Vec<Light>, kind: &'static str, m: Mat, p: &[V], r
     }
 }
 
+/// The light of the indicator in a mirror's shell, on both sides: a strip
+/// that says for each of its points how far along it lies.
+pub(crate) fn repeater(mirror: &Geo) -> Vec<Light> {
+    let mut on = vec![false; mirror.p.len()];
+    for (q, _) in mirror.q.iter().zip(&mirror.m).filter(|(_, m)| **m == Mat::LampTurn) {
+        q.iter().for_each(|i| on[*i as usize] = true);
+    }
+    // The middle of the points a third of the way apart.
+    let place = |s: f64| -> Option<V> {
+        let near = |i: &usize| on[*i] && (mirror.uv[*i][0] - s).abs() < 0.03;
+        let of: Vec<V> = (0..on.len()).filter(near).map(|i| mirror.p[i]).collect();
+        (!of.is_empty())
+            .then(|| of.iter().fold(V::default(), |a, p| a + *p) * (1.0 / of.len() as f64))
+    };
+    let line: Vec<V> = (0..4).filter_map(|k| place(f64::from(k) / 3.0)).collect();
+    if line.len() < 2 {
+        return Vec::new();
+    }
+    let light = Light::new("strip", "turn", &line, 0.004, v(0.6, 0.0, 0.8));
+    vec![light.mirrored(), light]
+}
+
 /// A projector: a black tub, cut mirror facets, a thick lens with a silver
 /// bowl behind it, the shutter that cuts its beam off, and the light.
 pub(crate) fn projector(made: &mut Made, aim: &Aim, at: V, r: f64, color: Mat, light: Mat) {

@@ -11,6 +11,8 @@
 //!   --pose LIST      moving parts elsewhere: turret=30,gear=90
 //!   --shape MASTER   only the bare master surface
 //!   --gauge          only a list of its shut lines: gap, steps, folds
+//!   --count          only how many quads each panel and part has
+//!   --lamps          only its lamps: what each does, and where
 //!   --viewer DIR     data for docs/vehicles/index.html
 //! ```
 
@@ -29,7 +31,9 @@ fn main() -> Res<()> {
     let mut views = "q,s,b,f,r,t".to_string();
     let mut style = Style::Full;
     let mut size = (760usize, 430usize);
-    let mut gauge = false;
+    let (mut gauge, mut lamps) = (false, false);
+    // Scripts of old set a variable; they get the picture as well.
+    let (mut count, asked) = (false, std::env::var_os("COUNT").is_some());
     let mut pose: Vec<(String, f64)> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -40,6 +44,8 @@ fn main() -> Res<()> {
             "--views" => views = next()?,
             "--shape" => shape = Some(next()?),
             "--gauge" => gauge = true,
+            "--count" => count = true,
+            "--lamps" => lamps = true,
             "--pose" => {
                 for one in next()?.split([',', ';']) {
                     let (n, by) = one.split_once('=').ok_or("a pose is like turret=30")?;
@@ -79,6 +85,18 @@ fn main() -> Res<()> {
                     failed += 1;
                 }
             }
+            continue;
+        }
+        if count || lamps || asked {
+            let said = bhippi_vehicle::load(f)
+                .and_then(|spec| if lamps { print_lamps(&id, &spec) } else { print_counts(&spec) });
+            if let Err(e) = said {
+                println!("{id}: {e}");
+                failed += 1;
+                continue;
+            }
+        }
+        if count || lamps {
             continue;
         }
         let made = bhippi_vehicle::load(f).and_then(|spec| {
@@ -130,6 +148,31 @@ fn main() -> Res<()> {
         index(dir)?;
     }
     if failed > 0 { Err(format!("{failed} failed").into()) } else { Ok(()) }
+}
+
+fn print_counts(spec: &Spec) -> Result<(), String> {
+    for c in bhippi_vehicle::counts(spec)? {
+        let kind = if c.kind.is_empty() { String::new() } else { format!(", {}", c.kind) };
+        println!("{}: {} quads{kind}", c.what, c.quads);
+    }
+    Ok(())
+}
+
+fn print_lamps(id: &str, spec: &Spec) -> Result<(), String> {
+    let all = bhippi_vehicle::lamps(spec)?;
+    println!("{id}: {} lamps, {} lights", all.lamps.len(), all.lights.len());
+    for l in &all.lamps {
+        let does: Vec<&str> = l.gives.iter().map(|g| g.0).collect();
+        let [a, b] = [l.lo, l.hi].map(|p| p.map(|c| format!("{c:.2}")).join(" "));
+        println!(
+            "  {:28} {:5} {:18} {} quads, {a} to {b}",
+            l.name,
+            l.side,
+            does.join("+"),
+            l.quads
+        );
+    }
+    Ok(())
 }
 
 fn views(studio: &Studio, list: &str) -> Res<Vec<View>> {

@@ -29,6 +29,8 @@ pub(crate) struct Shop {
     /// How much further apart the places along its strips lie than on a car:
     /// a lorry is made of larger pieces.
     pub coarse: f64,
+    /// How large each panel and part is, when somebody asks ([`crate::counts`]).
+    pub counts: std::cell::RefCell<Option<Vec<crate::Count>>>,
 }
 
 pub(crate) struct Tip {
@@ -75,6 +77,13 @@ pub(crate) fn arches(spec: &Spec) -> Vec<ArchAt> {
 }
 
 impl Shop {
+    /// Notes how many quads a panel or a part has, for whoever asked.
+    pub fn count(&self, what: impl FnOnce() -> [String; 2], quads: usize) {
+        if let Some(all) = self.counts.borrow_mut().as_mut() {
+            let [what, kind] = what();
+            all.push(crate::Count { what, kind, quads });
+        }
+    }
     pub fn new(spec: &Spec) -> Result<Shop, String> {
         let arches = arches(spec);
         let mut masters = HashMap::new();
@@ -114,6 +123,7 @@ impl Shop {
             lights: Default::default(),
             signals: Signals::of(spec),
             coarse: if spec.quad > 0.035 { spec.quad / 0.022 } else { 1.0 },
+            counts: Default::default(),
         };
         for (name, c) in spec.curves.iter().filter(|c| c.1.around.is_empty()) {
             let on = c.on.clone().unwrap_or_else(|| "body".into());

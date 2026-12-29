@@ -298,30 +298,6 @@ impl Studio {
         // Seen from behind: a fault in the mesh unless it is glass.
         let back = face.dot(d) > 0.0;
         let m = &self.mats[t.mat as usize];
-        if back
-            && !m.clear
-            && style != Style::Full
-            && depth == 0
-            && std::env::var_os("PROBE").is_some()
-        {
-            eprintln!(
-                "mat {} p {:.4} {:.4} {:.4} face {:.2} {:.2} {:.2} n {:.2} {:.2} {:.2} d {:.2} {:.2} {:.2} | {:?}",
-                t.mat,
-                p.x,
-                p.y,
-                p.z,
-                face.x,
-                face.y,
-                face.z,
-                t.n[0].x,
-                t.n[0].y,
-                t.n[0].z,
-                d.x,
-                d.y,
-                d.z,
-                c.map(|q| q.f32())
-            );
-        }
         if back && !m.clear && style != Style::Full {
             return v(1.4, 0.0, 1.2);
         }

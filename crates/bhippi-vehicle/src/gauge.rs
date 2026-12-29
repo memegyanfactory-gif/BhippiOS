@@ -151,23 +151,6 @@ pub(crate) fn measure(panels: &[Edges]) -> Vec<Seam> {
                 seam.gap[2] = seam.gap[2].max(wide);
                 seam.step = seam.step.max(up.abs());
                 all.push((wide, long));
-                if std::env::var("RIM").is_ok_and(|r| r == format!("{name}:{s}")) {
-                    println!(
-                        "   {:.3} {:.3} {:.3}  gap {:.1} up {:.1}  to {:.3} {:.3} {:.3} n {:.2} {:.2} {:.2} len {:.1}",
-                        q.x,
-                        q.y,
-                        q.z,
-                        wide * 1000.0,
-                        up * 1000.0,
-                        p.x,
-                        p.y,
-                        p.z,
-                        r.n.x,
-                        r.n.y,
-                        r.n.z,
-                        long * 1000.0
-                    );
-                }
                 let bad = ((wide - want) / want).abs();
                 if bad > 0.5 {
                     seam.off += long;
