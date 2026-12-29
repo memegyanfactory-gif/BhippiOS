@@ -85,7 +85,7 @@
         const t = (tree.tris + i * 3) * 4; if (!clear && Math.floor(D[t + 11] / 1048576) & 1) continue;
         const e1 = [D[t + 4], D[t + 5], D[t + 6]], e2 = [D[t + 8], D[t + 9], D[t + 10]], p = V.cross(d, e2), det = V.dot(e1, p); if (Math.abs(det) < 1e-14) continue;
         const s = [o[0] - D[t], o[1] - D[t + 1], o[2] - D[t + 2]], u = V.dot(s, p) / det; if (u < 0 || u > 1) continue; const c = V.cross(s, e1), v = V.dot(d, c) / det; if (v < 0 || u + v > 1) continue;
-        const w = V.dot(e2, c) / det; if (w > 1e-5 && w < best) { best = w; out = { t: w, back: det < 0, mat: (Math.floor(D[t + 3] / 1048576) & 15) + (Math.floor(D[t + 7] / 1048576) & 15) * 16 }; }
+        const w = V.dot(e2, c) / det; if (w > 1e-5 && w < best) { best = w; out = { t: w, back: det < 0, b: [u, v], tri: t, mat: (Math.floor(D[t + 3] / 1048576) & 15) + (Math.floor(D[t + 7] / 1048576) & 15) * 16 }; }
       }
     }
     return out;

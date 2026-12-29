@@ -197,7 +197,7 @@
     // ---- inside: the eye stays at a seat and looks around from there
     seatOf(car) { return car.seats[Math.min(this.seat || 0, car.seats.length - 1)]; }
     sit(i) { const n = this.car ? this.car.seats.length : 1; this.seat = ((i % n) + n) % n; this.view('cabin'); }
-    camOf(s) { const c = this.cam; if (this.seat === null || !s.car || !this.car || s.car === this.car) return c; return { ...c, at: V.add(c.at, V.sub(this.seatOf(s.car).eye, this.seatOf(this.car).eye)) }; }
+    camOf(s, c = this.cam) { if (this.seat === null || !s.car || !this.car || s.car === this.car) return c; return { ...c, at: V.add(c.at, V.sub(this.seatOf(s.car).eye, this.seatOf(this.car).eye)) }; }
     look_(f) { this.goal = null; const c = this.cam; f(c); c.pitch = Math.max(-1.15, Math.min(1.25, c.pitch)); c.fov = Math.max(0.30, Math.min(1.75, c.fov)); const h = this.head; for (const [i, m] of [0.30, 0.13, 0.30].entries()) h[i] = Math.max(-m, Math.min(m, h[i])); c.at = V.add(this.seatOf(this.car).eye, h); this.redraw(); }
     view(name, at_once = false) { if (name === 'cabin' && this.car && !this.car.sitsIn) name = 'high34'; this.viewName = name; if (name !== 'cabin') this.seat = null; else { if (this.seat === null) this.seat = 0; this.head = [0, 0, 0]; } const to = this.where(name); if (to) this.fly(to, at_once); this.tell('view'); }
     fly(to, at_once) {
@@ -258,7 +258,16 @@
         if (!s.bake) return; done = false; more = true;
         if (s.bake.step(this.shotMode ? 24 : 14)) this.arrive(s, s.bake.car, s.bake.place); else { s.share = s.bake.at / s.bake.total; this.tell('share', i); }
       });
-      const ready = (s) => s.car && s.car.bake && s.place, k = moving || whirl ? this.quality : 1;
+      // The room one is in, or is on the way to, gets its light a little at a time.
+      const ready = (s) => s.car && s.car.bake && s.place;
+      for (const s of this.slots) {
+        const c = s.car, at = ready(s) && c.inRows ? c.roomAt(BV.eyeOf(this.camOf(s, this.goal ? this.goal.to : this.cam))) : null, r = at || (ready(s) && c.inRows && c.openHall()) || null; if (!r) { s.room = null; continue; }
+        // A hall that one only sees from outside waits until the picture stands.
+        if (!at && !this.shotMode && (moving || s.view.n < s.view.most)) { if (r.done && r.key === s.place.key + c.litBy) s.room = r.key + r.eye; continue; }
+        if (!s.view.halls(c)) { more = true; done = false; continue; } const key = s.place.key + c.litBy; if (r.key !== key) r.start(s.place, key); if (!r.done) r.step(this.shotMode ? 1e4 : 70);
+        if (!r.done) { more = true; done = false; } else if (s.room !== key + r.eye) { s.room = key + r.eye; s.view.n = 0; }
+      }
+      const k = moving || whirl ? this.quality : 1;
       this.slots.forEach((s, i) => {
         const v = s.view, a = this.area(i); if (v.scale !== k) { v.scale = k; v.n = 0; } if (!ready(s)) { if (!s.blank || s.blank !== a.w + 'x' + a.h) any = true; return; } s.blank = null; v.fit(a.w, a.h);
         // Indicators at rest are a picture of their own over the other one: drawn
@@ -267,18 +276,18 @@
         v.blinks = !!part && bright > 0; v.swept = v.blinks && !held && Math.max(q[1], q[3]) < 1; v.level = held ? 1 : bright; v.lack = v.blinks && !v.swept && (held || bright === 1); v.flashes = c.flashNow;
         // Of the flashing lights the beat with the fewest samples is next, one that burns first.
         v.beat = -1; if (part && beats) { let low = BLINKS; if (!v.n) v.fm = [0, 0, 0, 0]; for (let b = 0; b < beats; b++) { const lit = c.flashNow >> b & 1, m = v.fm[b] - (lit ? 0.5 : 0); if (v.fm[b] < BLINKS && m < low && (!held || lit)) { low = m; v.beat = b; } } }
-        if (v.beat >= 0 || v.n < SAMPLES || moving || v.fresh || (v.lack && v.m < BLINKS)) any = true;
+        if (v.beat >= 0 || v.n < v.most || moving || v.fresh || (v.lack && v.m < BLINKS)) any = true;
       });
       if (any) this.slots.forEach((s, i) => {
         const a = this.area(i), f = this.free(i), v = s.view; if (!ready(s)) { this.blank(a); s.blank = a.w + 'x' + a.h; return; } v.moving = moving;
-        const cam = { ...this.camOf(s), sx: f.sx, sy: f.sy }; if (!v.n) { v.m = 0; v.fm = [0, 0, 0, 0]; } if (this.shotMode && !moving) s.car.blur(v.n % 32 ? BV.halton(v.n, 5) - 0.5 : 0); if (v.n < SAMPLES || moving) v.draw(s.car, s.place, cam, this.look, v.part); if (v.swept) v.draw(s.car, s.place, cam, this.look, 3); else if (v.lack && v.m < BLINKS) v.draw(s.car, s.place, cam, this.look, 2); if (v.beat >= 0) v.draw(s.car, s.place, cam, this.look, 4 + v.beat);
-        v.fresh = false; v.show(null, a.x, a.y, a.w, a.h); if (v.n < SAMPLES || (v.lack && v.m < BLINKS) || v.beat >= 0) { more = true; if (v.n < SAMPLES || s.car.wants.hold !== null) done = false; }
+        const cam = { ...this.camOf(s), sx: f.sx, sy: f.sy }; if (!v.n) { v.m = 0; v.fm = [0, 0, 0, 0]; } if (this.shotMode && !moving) s.car.blur(v.n % 32 ? BV.halton(v.n, 5) - 0.5 : 0); if (v.n < v.most || moving) v.draw(s.car, s.place, cam, this.look, v.part); if (v.swept) v.draw(s.car, s.place, cam, this.look, 3); else if (v.lack && v.m < BLINKS) v.draw(s.car, s.place, cam, this.look, 2); if (v.beat >= 0) v.draw(s.car, s.place, cam, this.look, 4 + v.beat);
+        v.fresh = false; v.show(null, a.x, a.y, a.w, a.h); if (v.n < v.most || (v.lack && v.m < BLINKS) || v.beat >= 0) { more = true; if (v.n < v.most || s.car.wants.hold !== null) done = false; }
       });
       // Slow cards get fewer points while things move.
       if ((moving || whirl) && dt > 0.026) { if (++this.slow > 6) { this.quality = Math.max(0.5, this.quality - 0.15); this.slow = 0; } this.quick = 0; } else if (moving || whirl) { this.slow = Math.max(0, this.slow - 1); if (dt < 0.0125 && ++this.quick > 90) { this.quality = Math.min(1, this.quality + 0.1); this.quick = 0; } }
       this.tell('frame', dt);
       const rests = this.resting; if (more || wait === 0) { this.wake(true); if (more && !done) this.resting = false; } else { this.last = 0; if (wait < Infinity) { clearTimeout(this.alarm); this.alarm = setTimeout(() => this.wake(true), Math.max(1, wait)); } }
-      if (done && !moving && !whirl && !rests) { this.resting = true; this.tell('rest'); this.later(); }
+      if (done && !moving && !whirl && !rests) { this.resting = true; this.tell('rest'); this.later(); for (const s of this.slots) if (ready(s) && s.car.roomy()) s.view.halls(s.car); }
     }
     blank(a) {
       const gl = this.g.gl, c = BV.PLACES[this.look.place].n === 1 ? 0.86 : 0.075;

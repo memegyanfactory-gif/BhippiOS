@@ -89,7 +89,7 @@ void main(){
       else if (m.amber) d = { turn: of(Math.max(1, 7 / top3(m.emit))) }; else if (m.red) d = { tail: of(1), brake: of(3.4) }; else if (m.u[11] === 5) d = { beam: of(1), high: of(1.6) }; else d = { day: of(1) };
       m.does = d; if (!m.u[11] || m.u[11] === 2) m.u[11] = 1; m.u.set([0, 0, 0], 8); m.u[26] = m.lamp ? 1 : 0; m.u.set(d.turn ? [...d.turn, m.side > 0 ? 1 : m.side < 0 ? 2 : 3] : d.flash ? [...d.flash, 4] : [0, 0, 0, 0], 28);
       // Lit windows and position lights: bright, but with next to no glow.
-      m.window = !!m.lamp && !!d.day && /window/.test(m.name); if (m.window) m.u[11] = 6; if (m.lamp && Object.keys(d).join() === 'day') { const most = top3(d.day); if (m.window || most < 5) m.u[31] = m.window ? -0.06 : -0.3; }
+      m.window = !!m.lamp && !!d.day && /window/.test(m.name); m.room = !!m.lamp && this.matIn[i] && Object.keys(d).join() === 'day'; if (m.window || m.room) m.u[11] = 6; if (m.lamp && Object.keys(d).join() === 'day') { const most = top3(d.day); if (m.window || most < 5) m.u[31] = m.window ? -0.06 : -0.3; }
     });
     // Places in the round of the flashing lights, four at most.
     const at = new Set(), idx = this.glb.idx, uv = this.glb.uv; for (const q of this.list) if (this.mats[q.mat].does && this.mats[q.mat].does.flash) for (let i = q.first; i < q.first + q.count; i++) at.add(Math.round(part_(uv[idx[i] * 4] + 1e-4) * 100) / 100 % 1);
@@ -100,7 +100,7 @@ void main(){
   // Is a strip taken by the signal on its side now?
   const sideOf = (q) => (q.side > 0 ? 0 : 2);
   P.taken = function (q) { return q.seg && this.sigNow[sideOf(q) + 1] >= 0; };
-  const still = (car, m) => { const c = [0, 0, 0]; for (const k of WORK) { const e = m.does[k], v = car.on[k]; if (e && v > 0) for (let i = 0; i < 3; i++) c[i] = Math.max(c[i], e[i] * v); } return c; };
+  const still = (car, m) => { if (m.room) return m.does.day; const c = [0, 0, 0]; for (const k of WORK) { const e = m.does[k], v = car.on[k]; if (e && v > 0) for (let i = 0; i < 3; i++) c[i] = Math.max(c[i], e[i] * v); } return c; };
   P.stillNow = function (q) { return this.taken(q) ? [0, 0, 0] : still(this, this.mats[q.mat]); };
   P.turnNow = function (q) { if (!this.taken(q)) return [0, 0, 0]; const o = sideOf(q), k = this.sigNow[o] * Math.max(0, Math.min(1, (this.sigNow[o + 1] * 1.05 - q.seg[0]) / (q.seg[1] - q.seg[0]))); return this.mats[q.mat].does.turn.map((x) => x * k); };
 

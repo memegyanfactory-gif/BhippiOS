@@ -9,12 +9,12 @@
   // Rooms are in metres. `gloss`: how sharp the floor mirrors, how much, how
   // fast its light falls off to the sides, and what is left of it there.
   BV.PLACES = {
-    studio: { lamp: [0.8, 0.30], beam: [3.2, 0, 0.8], pool: 140, spill: 2.2, n: 0, name: 'Dark studio', room: [[-7.6, 0, -10], [7.6, 5.4, 10]], floor: [0.066, 0.068, 0.073], exp: 1.30, flat: 15, gloss: [0.4, 1.1, 0.026, 0.11], back: [[0.0165, 0.0172, 0.0190], [0.0030, 0.0032, 0.0038], [0.0165, 0.0172, 0.0190]], glow: 2.1, tone: 0, sat: 1.26, swatch: ['#2b2f35', '#0d0e10', '#ffffff'] },
-    light: { lamp: [0.6, 0.10], beam: [0.5, 0, 0.35], pool: 18, spill: 1.2, n: 1, name: 'Light studio', room: [[-7, 0, -9.5], [7, 5, 9.5]], floor: [0.60, 0.60, 0.606], exp: 0.86, flat: 13, gloss: [2.0, 0.42, 0.007, 0.70], back: [[0.86, 0.866, 0.878], [0.60, 0.61, 0.632], [0.86, 0.865, 0.875]], glow: 0.10, tone: 1, sat: 1.22, swatch: ['#f2f3f5', '#c9ccd1', '#ffffff'] },
-    sunset: { lamp: [0.8, 0.22], beam: [1.6, 0, 0.7], pool: 40, spill: 2.0, n: 2, name: 'Low sun', floor: [0.140, 0.137, 0.132], exp: 2.05, flat: 95, gloss: [0, 0, 0, 1], sun: { size: 0.9 }, open: { turn: 208, up: 11, haze: 2.4, light: 15, white: [0.90, 1, 1.14], cloud: [0.42, 1500, 900, 0.028], veil: [0.8, 0.46, 0.74], hills: [0.84, 0.5, 700] }, sat: 1.25, swatch: ['#f0a35a', '#5a5f8c', '#ffcf8a'] },
+    studio: { inn: 7, lamp: [0.8, 0.30], beam: [3.2, 0, 0.8], pool: 140, spill: 2.2, n: 0, name: 'Dark studio', room: [[-7.6, 0, -10], [7.6, 5.4, 10]], floor: [0.066, 0.068, 0.073], exp: 1.30, flat: 15, gloss: [0.4, 1.1, 0.026, 0.11], back: [[0.0165, 0.0172, 0.0190], [0.0030, 0.0032, 0.0038], [0.0165, 0.0172, 0.0190]], glow: 2.1, tone: 0, sat: 1.26, swatch: ['#2b2f35', '#0d0e10', '#ffffff'] },
+    light: { inn: 7, lamp: [0.6, 0.10], beam: [0.5, 0, 0.35], pool: 18, spill: 1.2, n: 1, name: 'Light studio', room: [[-7, 0, -9.5], [7, 5, 9.5]], floor: [0.60, 0.60, 0.606], exp: 0.86, flat: 13, gloss: [2.0, 0.42, 0.007, 0.70], back: [[0.86, 0.866, 0.878], [0.60, 0.61, 0.632], [0.86, 0.865, 0.875]], glow: 0.10, tone: 1, sat: 1.22, swatch: ['#f2f3f5', '#c9ccd1', '#ffffff'] },
+    sunset: { inn: 7, lamp: [0.8, 0.22], beam: [1.6, 0, 0.7], pool: 40, spill: 2.0, n: 2, name: 'Low sun', floor: [0.140, 0.137, 0.132], exp: 2.05, flat: 95, gloss: [0, 0, 0, 1], sun: { size: 0.9 }, open: { turn: 208, up: 11, haze: 2.4, light: 15, white: [0.90, 1, 1.14], cloud: [0.42, 1500, 900, 0.028], veil: [0.8, 0.46, 0.74], hills: [0.84, 0.5, 700] }, sat: 1.25, swatch: ['#f0a35a', '#5a5f8c', '#ffcf8a'] },
     sunny: { lamp: [0.7, 0.14], beam: [0.7, 0, 0.4], pool: 26, spill: 1.6, n: 2, name: 'Sunny day', floor: [0.165, 0.160, 0.152], exp: 0.74, flat: 95, gloss: [0, 0, 0, 1], sun: { size: 0.7 }, open: { turn: 42, up: 47, haze: 1.2, light: 14, white: [1, 1, 1], cloud: [0.55, 1400, 1300, 0.022], veil: [0.35, 0.5, 0.8], hills: [0.80, 0.35, 3000] }, sat: 1.2, swatch: ['#7fb4ea', '#8f948f', '#ffffff'] },
-    cloudy: { lamp: [0.7, 0.16], beam: [0.9, 0, 0.5], pool: 30, spill: 1.7, n: 3, name: 'After the rain', floor: [0.125, 0.125, 0.124], exp: 1.72, flat: 90, wet: 0.8, gloss: [0.3, 1, 0, 1], sun: { size: 11 }, open: { turn: 38, up: 46, haze: 2, light: 14, white: [1, 1, 1], sunny: 0.045, grey: 1, cloud: [0, 1, 1, 0], veil: [0, 0, 1], hills: [0.86, 0.5, 900] }, sat: 1.25, swatch: ['#dfe6ee', '#8c979f', '#ffffff'] },
-    night: { lamp: [0.7, 0.42], beam: [1.1, 0.08, 0.8], pool: 60, spill: 2.2, n: 4, name: 'Night street', room: [[-11, 0, -20], [11, 7, 20]], floor: [0.085, 0.088, 0.095], exp: 2.1, flat: 60, wet: 0.9, gloss: [0.3, 1, 0.0, 1], sun: { dir: aim(52, 50), color: [1.05, 0.72, 0.42], size: 2.2 }, sat: 1.2, swatch: ['#1b2340', '#07090f', '#ffb46a'] },
+    cloudy: { inn: 8, lamp: [0.7, 0.16], beam: [0.9, 0, 0.5], pool: 30, spill: 1.7, n: 3, name: 'After the rain', floor: [0.125, 0.125, 0.124], exp: 1.72, flat: 90, wet: 0.8, gloss: [0.3, 1, 0, 1], sun: { size: 11 }, open: { turn: 38, up: 46, haze: 2, light: 14, white: [1, 1, 1], sunny: 0.045, grey: 1, cloud: [0, 1, 1, 0], veil: [0, 0, 1], hills: [0.86, 0.5, 900] }, sat: 1.25, swatch: ['#dfe6ee', '#8c979f', '#ffffff'] },
+    night: { inn: 3, lamp: [0.7, 0.42], beam: [1.1, 0.08, 0.8], pool: 60, spill: 2.2, n: 4, name: 'Night street', room: [[-11, 0, -20], [11, 7, 20]], floor: [0.085, 0.088, 0.095], exp: 2.1, flat: 60, wet: 0.9, gloss: [0.3, 1, 0.0, 1], sun: { dir: aim(52, 50), color: [1.05, 0.72, 0.42], size: 2.2 }, sat: 1.2, swatch: ['#1b2340', '#07090f', '#ffb46a'] },
   };
 
   // Water in place of a floor: what comes back out of it, and how much light
@@ -343,18 +343,18 @@
     }
     // The tree for rays, with a short table of the materials at its end.
     setTree(tree) {
-      const g = this.g, gl = g.gl, rows = tree.data.length / 8192; this.tree = tree; this.treeAt = [tree.tris, tree.mats];
+      const g = this.g, gl = g.gl, rows = tree.data.length / 8192; if (this.seats) this.freeRooms(); this.tree = tree; this.treeAt = [tree.tris, tree.mats];
       this.tTree = g.texture({ w: 2048, h: rows, format: 'RGBA32F', nearest: true }); this.table();
       gl.activeTexture(g.spare); gl.bindTexture(gl.TEXTURE_2D, this.tTree); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 2048, rows, gl.RGBA, gl.FLOAT, tree.data);
-      if (!this.seats) this.findSeats(); this.windows();
+      if (!this.seats) { this.findSeats(); this.lampsIn(); } this.windows();
     }
     // Places all over the windows, each standing for a piece of glass: through
     // them the light comes in. A cabin without a roof takes it from the sky.
     windows() {
       const t = this.tree, g = { idx: this.glb.idx, pos: this.posed || this.glb.pos }, eye = V.add(this.seats[0].eye, [0, -0.05, 0]); let shut = 0; for (let i = 0; i < 40; i++) { const y = 1 - (i + 0.5) / 40 * 1.1, r = Math.sqrt(1 - y * y), a = i * 2.39996; if (BV.cast(t, eye, [r * Math.cos(a), y, r * Math.sin(a)], Math.max(4, this.size[0] * 0.8), true)) shut++; }
       this.panes = []; if (shut < 35 || !this.inRows) return; const tris = []; let all = 0; const lo = this.cabin.lo, hi = this.cabin.hi;
-      for (const q of this.list) { const m = this.mats[q.mat]; if (!m.clear || q.inside || q.group.wheel || /lens|lamp|optic|light/i.test(m.name)) continue; for (let i = q.first; i < q.first + q.count; i += 3) { const p = [0, 1, 2].map((k) => { const v = g.idx[i + k] * 3; return [g.pos[v], g.pos[v + 1], g.pos[v + 2]]; }), n = V.cross(V.sub(p[1], p[0]), V.sub(p[2], p[0])), s = V.len(n) / 2; if (s < 1e-8 || p[0][1] < Math.min(0.5, this.size[1] * 0.3)) continue; all += s; tris.push({ p, n: V.mul(n, 0.5 / s), s, m }); } }
-      const N = 260, r = BV.chance(11); let sum = 0, k = 0; const some = [];
+      for (const q of this.list) { const m = this.mats[q.mat]; if (!m.clear || q.inside || q.group.wheel || /lens|lamp|optic|light/i.test(m.name)) continue; for (let i = q.first; i < q.first + q.count; i += 3) { const p = [0, 1, 2].map((k) => { const v = g.idx[i + k] * 3; return [g.pos[v], g.pos[v + 1], g.pos[v + 2]]; }), n = V.cross(V.sub(p[1], p[0]), V.sub(p[2], p[0])), s = V.len(n) / 2; if (s < 1e-8 || p[0][1] < Math.min(0.5, this.size[1] * 0.3) || [0, 1, 2].some((c) => p[0][c] < this.inBox.lo[c] - 0.8 || p[0][c] > this.inBox.hi[c] + 0.8)) continue; all += s; tris.push({ p, n: V.mul(n, 0.5 / s), s, m }); } }
+      const N = Math.round(Math.max(260, Math.min(420, all * 25))), r = BV.chance(11); let sum = 0, k = 0; const some = [];
       for (const q of tris) { sum += q.s; while (k < N && sum >= ((k + 0.5) / N) * all) { k++; let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const p = V.add(q.p[0], V.add(V.mul(V.sub(q.p[1], q.p[0]), u), V.mul(V.sub(q.p[2], q.p[0]), v)));
         // Which way is in, and is there a second sheet?
         const to = V.sub(eye, p), n = V.dot(q.n, to) > 0 ? q.n : V.mul(q.n, -1); let sheets = 1; for (const s of [1, -1]) { const h = BV.cast(t, V.add(p, V.mul(n, 0.0006 * s)), V.mul(n, s), 0.02, true); if (h && this.mats[h.mat].clear) sheets++; }
@@ -406,8 +406,21 @@
       const t = this.tree, z = first[2] + 0.06; for (const dz of [0, -0.15, 0.12, 0.3, 0.45, 0.6, -0.3, -0.5]) { const up = BV.cast(t, [0.02, first[1] - 0.05, z + dz], [0, 1, 0], 1.2); if (up && up.t > 0.08) { this.dome = [0, first[1] - 0.05 + up.t - 0.022, z + dz]; break; } }
       if (this.domeOn === undefined) this.domeOn = true;
     }
+    // Lamps in the ceiling of a large room (an airliner's cabin, a bridge, a
+    // crew's quarters): what shines white in there and looks down lights it.
+    lampsIn() {
+      this.ceil = []; if (!this.inBox || !(this.size[2] > 6.5 || this.size[0] > 2.8)) return; const { idx, pos } = this.glb, some = []; let all = 0;
+      for (const q of this.list) { const m = this.mats[q.mat], most = Math.max(...m.emit); if (!q.inside || !m.lit || m.screen || Math.min(...m.emit) < most * 0.3) continue;
+        for (let i = q.first; i < q.first + q.count; i += 3) { const p = [0, 1, 2].map((k) => { const v = idx[i + k] * 3; return [pos[v], pos[v + 1], pos[v + 2]]; }), n = V.cross(V.sub(p[1], p[0]), V.sub(p[2], p[0])), s = V.len(n) / 2; if (s < 1e-7 || n[1] > -1.2 * s) continue; all += s; some.push({ p, s, c: m.emit.map((x) => x / most) }); } }
+      const N = Math.min(120, Math.ceil(all * 60) + 12), r = BV.chance(5); let sum = 0, k = 0; if (all < 0.004) return;
+      for (const q of some) { sum += q.s; while (k < N && sum >= ((k + 0.5) / N) * all) { k++; let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const p = V.add(q.p[0], V.add(V.mul(V.sub(q.p[1], q.p[0]), u), V.mul(V.sub(q.p[2], q.p[0]), v))); p[1] -= 0.006; this.ceil.push({ p, c: q.c.map((x) => x * Math.min(0.25, (4 * all) / N)) }); } }
+      // As soft as they stand apart: no spots on what is close to one of them.
+      for (const a of this.ceil) { let d = 1; for (const b of this.ceil) if (a !== b) d = Math.min(d, V.len(V.sub(a.p, b.p))); a.near = Math.max(0.012, Math.min(0.16, d * d * 0.5)); }
+      if (this.domeOn === undefined) this.domeOn = true;
+    }
     // How deep inside the cabin the eye is, 0 to 1.
     within(eye) {
+      { const r = this.roomAt(eye); if (r) return r.deep(eye); }
       if (!this.inRows) return 0; const b = this.cabin; let d = 1e9; for (let k = 0; k < 3; k++) d = Math.min(d, eye[k] - b.lo[k] + (k ? 0.3 : 0.1), b.hi[k] - eye[k] + (k === 2 ? 0.5 : 0.1)); if (d <= 0) return 0; if (this.inAt && V.len(V.sub(this.inAt, eye)) < 1e-6) return this.in_;
       // Nothing but the vehicle all round: then this is its inside. Close to a window it fades.
       if (this.panes.length) { let miss = 0; d = 1; for (let i = 0; i < 26; i++) { const y = 1 - (2 * i + 1) / 26, r = Math.sqrt(1 - y * y), a = i * 2.39996, h = BV.cast(this.tree, eye, [r * Math.cos(a), y, r * Math.sin(a)], Math.max(3.5, 1.3 * Math.max(...V.sub(b.hi, b.lo))), true); if (!h) { if (++miss > 1) break; } else if (!this.matIn[h.mat]) d = Math.min(d, h.t); } d = miss > 1 ? 0 : Math.min(1, d / 0.09); } else d = Math.max(0, Math.min(1, d / 0.16));
@@ -561,7 +574,7 @@
       return (this.wire = { quads, idx: g.texture({ w: 2048, h: rows, data: I, format: 'R32UI' }), pos: this.tPos });
     }
     free() {
-      const gl = this.g.gl; this.gone = true;
+      const gl = this.g.gl; this.gone = true; this.freeRooms();
       this.freeLamps(); for (const t of [...this.pics, this.tTree, this.tAlb, this.lean, this.room, this.wearRaw, this.wear, this.cover, this.dentTex, this.bake, this.floorE, this.hull, this.sun, this.wire && this.wire.idx, this.tPos, this.tDir]) if (t) gl.deleteTexture(t); if (this.fSun) gl.deleteFramebuffer(this.fSun); this.sun = this.fSun = null;
       for (const b of this.buffers) gl.deleteBuffer(b); for (const v of [this.all, this.solid]) gl.deleteVertexArray(v);
       gl.deleteFramebuffer(this.fRaw); gl.deleteFramebuffer(this.fWear); this.g.forget();
@@ -584,6 +597,7 @@
       if (place.p.sun) { const s = place.sun, u = V.unit(V.cross(s, [0, 1, 0])), v = V.cross(u, s), wide = Math.tan((place.p.sun.size * Math.PI) / 180); for (let i = 0; i < 12; i++) { const r = Math.sqrt((i + 0.5) / 12) * wide, a = i * 2.39996; w.push({ kind: 1, d: V.unit(V.add(s, V.add(V.mul(u, r * Math.cos(a)), V.mul(v, r * Math.sin(a))))), c: [1 / 12, 0, 0], w: 0 }); } }
       w.push({ kind: 3 }, ...place.below.map((l) => ({ ...l, kind: 2 }))); for (const q of car.panes) w.push({ kind: 4, ...q });
       if (car.dome) for (let i = 0; i < 48; i++) w.push({ kind: 5, d: V.add(car.dome, [(BV.halton(i + 1, 2) - 0.5) * 0.46, 0, (BV.halton(i + 1, 3) - 0.5) * 0.24]), c: [1 / 48, 0.80 / 48, 0.60 / 48] });
+      for (const l of car.ceil || []) w.push({ kind: 5, d: l.p, c: l.c, near: l.near });
       // Off itself: every round sees what the one before has lit.
       for (const [n, turn, in_] of [[40, 0.3], [150, 1.7], [130, 2.9, true]]) { if (!in_) w.push({ kind: 6 }); else if (!car.inRows) break; for (let i = 0; i < n; i++) { const y = 1 - (2 * i + 1) / n, r = Math.sqrt(1 - y * y), a = i * 2.39996323 + turn; w.push({ kind: 7, d: [r * Math.cos(a), y, r * Math.sin(a)], w: (4 * Math.PI) / n, in_ }); } }
       // On water: which places of its surface lie inside the hull.
@@ -618,7 +632,7 @@
         points();
         if (l.kind < 3) { g.bind('tFloorE', l.kind === 2 ? this.floor : g.black); g.into(f.first, 1024, h); g.use(g.program(S.fill, S.bakeF), { ...at, uD: l.d, uC: l.c, uW: l.w, uKind: l.kind, uFloorA2: [...p.floor, p.n < 2 ? 0.45 : 1], uFloorE0: place.floorE0, uSunC: place.sunC, uSunY: Math.max(0, place.sun[1]), uShut: car.panes.length ? 1 : 0 }); g.fill(); }
         else if (l.kind === 4) { g.bind('tEnv', place.cube, true); g.into(f.first, 1024, h); this.only(); g.use(g.program(S.fill, S.bakePaneF), { ...at, uD: l.p, uN: l.n, uC: l.T, uW: l.w, uFloorL: place.floorL }); g.fill(); gl.disable(gl.SCISSOR_TEST); }
-        else if (l.kind === 5) { g.into(f.room, 1024, h); this.only(); g.use(g.program(S.fill, S.bakeRoomF), { ...at, uD: l.d, uC: l.c }); g.fill(); gl.disable(gl.SCISSOR_TEST); }
+        else if (l.kind === 5) { g.into(f.room, 1024, h); this.only(); g.use(g.program(S.fill, S.bakeRoomF), { ...at, uD: l.d, uC: l.c, uNear: l.near || 0.012 }); g.fill(); gl.disable(gl.SCISSOR_TEST); }
         else { g.bind('tSkinA', t.tSkinA); g.bind('tSkinB', t.tSkinB); g.into(f.more, 1024, h); if (l.in_) this.only(); g.use(g.program(S.fill, S.bounceF), { ...at, uD: l.d, uW: l.w * (l.in_ ? 0.46 : 1), uOnly: l.in_ ? 1 : 0, uMost: place.floorE0.map((c) => c * 0.12) }); g.fill(); if (l.in_) gl.disable(gl.SCISSOR_TEST); }
       }
       gl.disable(gl.BLEND);
@@ -637,10 +651,12 @@
   }
 
   // ---- one picture of one vehicle
-  const NONE = new Float32Array(36), NOWHERE = [0, 0, 0, 0];
+  // BRIGHT: how much more open the picture is in a room with its lamps on.
+  const NONE = new Float32Array(36), NOWHERE = [0, 0, 0, 0], BRIGHT = 11;
   const MODES = (BV.MODES = { full: 0, clay: 1, wire: 0, claywire: 1, normals: 4, uv: 5, sky: 6, edges: 7, mud: 8, wear: 9, zebra: 10 });
+  BV.eyeOf = (cam) => V.add(cam.at, V.mul([Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch)], cam.dist));
   class View {
-    constructor(g, shared) { this.g = g; this.shared = shared; this.w = this.h = 0; this.n = this.m = 0; this.fm = [0, 0, 0, 0]; this.scale = 1; this.part = 0; this.blinks = false; this.near = []; }
+    constructor(g, shared) { this.g = g; this.shared = shared; this.w = this.h = 0; this.n = this.m = 0; this.fm = [0, 0, 0, 0]; this.scale = 1; this.part = 0; this.blinks = false; this.near = []; this.most = 32; }
     fit(w, h) {
       if (w === this.w && h === this.h) return;
       const g = this.g, gl = g.gl; this.drop(); this.w = w; this.h = h;
@@ -660,7 +676,7 @@
     // `lens`: where on the lens this sample goes through (-1 to 1). What is as far
     // off as the middle of the vehicle's near side stays sharp.
     camera(cam, jitter, big = this.big || 1, lens = null) {
-      let eye = V.add(cam.at, V.mul([Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch)], cam.dist));
+      let eye = BV.eyeOf(cam);
       const near = Math.max(0.012 * Math.min(1, big), Math.min(0.5 * big, cam.dist * 0.05)), far = cam.dist + 900 * big, a = this.w / this.h, k = this.scale;
       const j = jitter ? [(2 * jitter[0]) / (this.w * k), (2 * jitter[1]) / (this.h * k)] : [0, 0];
       const P = M.persp(cam.fov, a, near, far, (cam.sx || 0) + j[0], (cam.sy || 0) + j[1]); let at = cam.at;
@@ -747,19 +763,21 @@
       const g = this.g, gl = g.gl, k = this.scale, w = Math.round(this.w * k), h = Math.round(this.h * k), uv = [w / this.w, h / this.h];
       this.big = car.big; const sea = car.water ? { WATER: 1 } : {}, road = place.p.n > 1 && !car.water ? this.shared.road : null; car.refresh(); car.burn(part); const blink = part > 1, beat = part - 4, count = part === 3 ? 0 : beat >= 0 ? this.fm[beat] : blink ? this.m : this.n;
       const sun = this.sunMap(car, place, cam), j = count ? [BV.halton(count, 2) - 0.5, BV.halton(count, 3) - 0.5] : null, way = count * 2.39996323, out = Math.sqrt((count % 32) / 32), { eye, vp } = this.camera(cam, j, undefined, count && look.mode === 'full' ? [Math.cos(way) * out, Math.sin(way) * out] : null);
-      this.vp = vp; this.eye = eye; const inn = this.inside(car, eye, place); this.sits = inn.uInner[3] > 0.5; // clay windows would shut out the view
+      this.vp = vp; this.eye = eye; const room = this.roomNow(car, eye, place), inn = this.inside(car, eye, place, room), all = room ? { HALL: 1, ...sea } : sea; this.most = room && inn.uInner[3] > 0 ? 96 : 32; this.sits = inn.uInner[3] > 0.5; // clay windows would shut out the view
       const mode = MODES[look.mode] || 0, wire = look.mode === 'wire' || look.mode === 'claywire', flat = mode >= 4;
       const pv = place.values(), l = car.level, to = V.sub(car.mid, eye); to[1] = Math.max(to[1] * 0.4, -0.02 * V.len(to));
-      pv.uGlow = [...V.unit(to), place.p.glow || 0]; pv.uOff = count; Object.assign(pv, { uBig: car.big, uGround: car.ground, uWater: car.water ? 1 : 0, uSea: SWALLOW, uUvM: uv, uFloorLod: Math.log2(1 + (car.water ? 0 : car.lift) * 30 / car.floorR[3]), uDrift: Math.min(1, Math.abs(car.ground - car.litGround) / (0.25 * (car.hi[1] - car.lo[1]))) }); if (car.water) Object.assign(pv, { uHullR: car.hullR, uBoxLo: [(car.now || car).lo[0], car.line, (car.now || car).lo[2]], uBoxHi: (car.now || car).hi, uTide: car.tide || 0, uPix: (h * 0.25) / Math.tan(cam.fov / 2) });
+      pv.uGlow = [...V.unit(to), place.p.glow || 0]; pv.uOff = count; Object.assign(pv, { uOutW: inn.uOutW, uBig: car.big, uGround: car.ground, uWater: car.water ? 1 : 0, uSea: SWALLOW, uUvM: uv, uFloorLod: Math.log2(1 + (car.water ? 0 : car.lift) * 30 / car.floorR[3]), uDrift: Math.min(1, Math.abs(car.ground - car.litGround) / (0.25 * (car.hi[1] - car.lo[1]))) }); if (car.water) Object.assign(pv, { uHullR: car.hullR, uBoxLo: [(car.now || car).lo[0], car.line, (car.now || car).lo[2]], uBoxHi: (car.now || car).hi, uTide: car.tide || 0, uPix: (h * 0.25) / Math.tan(cam.fov / 2) });
       const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.m, uSunS: sun.s, uSunT: sun.t, uFloorR: car.floorR, uSeed: count, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.on.beam + 0.5 * car.on.high, 0, car.run], uDeep: count ? 5 : 3, uAll: [blink ? 0 : 1, part === 1 ? 0 : 1], ...car.lampValues(place, part), ...inn };
-      if (blink) { const near = values.uNear.slice(); for (let i = 0; i < 4; i++) if (beat >= 0 || car.sigNow[(i & 1) * 2] <= 0) near[i * 4 + 3] = 0; Object.assign(values, { uSH: NONE, uSunC: NONE.subarray(0, 3), uSunS: NONE.subarray(0, 12), uFloorE0: NONE.subarray(0, 3), uFill: NONE.subarray(0, 6), uShow: 0, uDome: [...inn.uDome.slice(0, 3), 0], uInner: [0, 0, 0, inn.uInner[3]], uMore: [car.wet, 0, 0, car.run], uNear: near }); }
+      if (blink) { const near = values.uNear.slice(); for (let i = 0; i < 4; i++) if (beat >= 0 || car.sigNow[(i & 1) * 2] <= 0) near[i * 4 + 3] = 0; Object.assign(values, { uSH: NONE, uSunC: NONE.subarray(0, 3), uSunS: NONE.subarray(0, 12), uFloorE0: NONE.subarray(0, 3), uFill: NONE.subarray(0, 6), uShow: 0, uLampK: 0, uVolL: NOWHERE, uDome: [...inn.uDome.slice(0, 3), 0], uInner: [0, 0, 0, inn.uInner[3]], uMore: [car.wet, 0, 0, car.run], uNear: near }); }
       const common = () => {
         g.bind('tEnv', place.cube, true); g.bind('tShade', car.sun || g.white, false, car.sun ? g.shadow : null); g.bind('tShadeZ', car.sun || g.white, false, g.nearest); g.bind('tFloorE', blink ? g.black : car.floorE); g.bind('tBake', car.bake); g.bind('tLean', car.lean); g.bind('tRoom', car.room); g.bind('tTree', car.tTree); g.bind('tPts', car.tPts);
-        g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel); if (car.water) g.bind('tHull', car.hull);
+        g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel); if (car.water) g.bind('tHull', car.hull); if (room) { g.bind('tVol', room.vol); if (room.seen) g.bind('tProbe', room.seen, true); }
       };
       if (!car.sun) { if (!g.noShade) { g.noShade = g.texture({ w: 1, h: 1, format: 'DEPTH' }); const f = g.target([], g.noShade); g.into(f, 1, 1); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.deleteFramebuffer(f); } }
       const shade = () => { common(); if (!car.sun) { g.bind('tShade', g.noShade, false, g.shadow); g.bind('tShadeZ', g.noShade, false, g.nearest); } };
       gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.clearColor(0, 0, 0, 0);
+      const sky = (at = eye, how = vp) => { if (place.back) g.bind('tCube', place.back, true); if (!blink) { g.use(g.program(S.skyV, S.skyF, place.defs), { ...pv, uEye: at, uInv: M.inv(how) }); g.fill(); } };
+      if (room && !blink && this.sits) { shade(); this.lookRound(car, place, room, values, g.program(S.carV, S.carF, all), sky); }
       const above = eye[1] > car.ground + 0.001, mirror = above && !flat && mode === 0 && place.p.gloss[1] > 0;
       if (mirror) {
         const mw = Math.max(1, w >> 1), mh = Math.max(1, h >> 1);
@@ -767,12 +785,11 @@
         const p = g.use(g.program(S.carV, S.mirrorF, sea), { ...values, uMirror: -1, uCheap: 1, uMode: 0 }); gl.frontFace(gl.CW); this.low = true; this.pieces(car, p, 0, 0); this.low = false; gl.frontFace(gl.CCW); g.mips(this.mir);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); gl.viewport(0, 0, w, h); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); shade();
-      const sky = () => { if (place.back) g.bind('tCube', place.back, true); if (!blink) { g.use(g.program(S.skyV, S.skyF, place.defs), { ...pv, uEye: eye, uInv: M.inv(vp) }); g.fill(); } };
       // Water: the sky and the deep come first, then what stands in it, seen
       // through the surface that is laid over it.
       if (car.water && !flat) { gl.depthMask(false); sky(); if (above) { g.use(g.program(S.floorV, S.deepF, sea), values); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6); } gl.depthMask(true); }
-      const roomy = () => { const h = car.house, q = g.use(g.program(S.carV, S.carF, { ROOM: 1, ...sea }), { ...values, uLock: [Math.sin(car.steer), Math.cos(car.steer), h.a, h.b], uHouse: [...h.at, h.r] }); g.use(p); return q; };
-      const p = g.use(g.program(S.carV, S.carF, sea), values); this.pieces(car, p, 0, mode, roomy); if (mode === 0) this.sparks(car, values, false);
+      const roomy = () => { const h = car.house, q = g.use(g.program(S.carV, S.carF, { ROOM: 1, ...all }), { ...values, uLock: [Math.sin(car.steer), Math.cos(car.steer), h.a, h.b], uHouse: [...h.at, h.r] }); g.use(p); return q; };
+      const p = g.use(g.program(S.carV, S.carF, all), values); this.pieces(car, p, 0, mode, roomy); if (mode === 0) this.sparks(car, values, false);
       if (car.tight) g.warm(S.carV, S.carF, { ROOM: 1, ...sea });
       gl.depthMask(false);
       if (flat) {
@@ -822,12 +839,53 @@
 
     // From inside: the lamp in the roof is on, and the picture is exposed for
     // the cabin, not for what is outside.
-    inside(car, eye, place) {
-      const p = place.p, k = car.within(eye); this.exp = p.exp; const near = car.seats.reduce((a, b) => (V.len(V.sub(b.eye, eye)) < V.len(V.sub(a.eye, eye)) ? b : a)), uFill = [...near.sky.map((x) => x * 0.17), ...near.room.map((x) => x * 0.22)], off = { uDome: [...(car.dome || car.cabin.lo), 0], uInner: [0, 0, 0, 0], uPane: car.pane, uShow: 1, uFill, uCabLo: car.cabin.lo, uCabHi: car.cabin.hi }; if (!k) return off;
-      const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, s = near, sky = lum(s.sky), room = lum(s.room);
-      const dome = car.domeOn && car.dome && room > 1e-7 ? ((p.dome || 0.55) * sky) / room : 0, E = [0, 1, 2].map((c) => s.sky[c] + dome * s.room[c]);
-      const want = Math.max(p.exp * 0.6, Math.min(p.exp * 30, (Math.PI * 1.3) / Math.max(lum(E), 1e-5))); this.exp = p.exp * Math.pow(want / p.exp, k); this.dim = p.exp / this.exp;
-      return { uDome: [...(car.dome || s.eye), dome], uInner: [...E.map((x) => (x * 0.10) / Math.PI), k], uPane: car.pane, uShow: this.dim, uFill, uCabLo: car.cabin.lo, uCabHi: car.cabin.hi };
+    roomNow(car, eye, place) { const r = car.roomAt(eye) || (car.inRows && car.openHall()) || null; return r && r.ready && r.place === place && this.halls(car) ? r : null; }
+    // The programs for rooms, made while one still looks at the picture before.
+    halls(car) { const d = { HALL: 1, ...(car.water ? { WATER: 1 } : {}) }; return [...[d, ...(car.tight ? [{ ROOM: 1, ...d }] : [])].map((k) => [S.carV, S.carF, k]), [S.fill, S.roomLinkF], [S.fill, S.roomLampF], [S.fill, S.roomPaneF], [S.fill, S.roomF]].map((k) => this.g.ready(...k)).every(Boolean); }
+    inside(car, eye, place, room) {
+      const p = place.p, k = car.within(eye); this.exp = p.exp; const near = car.seats.reduce((a, b) => (V.len(V.sub(b.eye, eye)) < V.len(V.sub(a.eye, eye)) ? b : a)), uFill = [...near.sky.map((x) => x * 0.17), ...near.room.map((x) => x * 0.22)], off = { uDome: [...(car.dome || car.cabin.lo), 0], uInner: [0, 0, 0, 0], uPane: car.pane, uShow: 1, uLampK: car.domeOn ? 1 : 0, uWhite: [1, 1, 1], uOutW: [1, 1, 1], uFill, uCabLo: car.cabin.lo, uCabHi: car.cabin.hi }; if (!k) this.exp *= this.shaded(car, eye, place); if (!k) return room ? { ...off, ...this.through(car, place, room) } : off;
+      const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, s = near, sky = lum(s.sky), own = lum(s.room);
+      if (room) return this.stand(car, eye, place, room, k, off);
+      // Under a ceiling with lamps they are the light, however small the windows are.
+      const over = (car.ceil || []).reduce((a, l) => { const d = V.len(V.sub(l.p, eye)); return l.p[1] > eye[1] && d < a[0] ? [d, l.p] : a; }, [3, null])[1], from = over || car.dome;
+      const dome = car.domeOn && from && own > 1e-7 ? Math.max((p.dome || 0.55) * sky, over ? 0.4 / p.exp : 0) / own : 0, E = [0, 1, 2].map((c) => s.sky[c] + dome * s.room[c]);
+      const seen = this.sights(car, s, place), open = (Math.PI * 1.3) / Math.max(lum(E), 1e-5) / p.exp, want = p.exp * Math.max(0.6, Math.min(30, open > 1 ? Math.pow(open, 1 - 0.9 * seen.lit) : open)); this.exp = p.exp * Math.pow(want / p.exp, k); this.dim = p.exp / this.exp;
+      return { uWhite: this.balance(E, (E[0] < E[2] ? 0.7 : 0.3) * k), uLampK: car.domeOn ? this.dim : 0, uOutW: this.beyond([1, 1, 1], 0), uDome: [...(from || s.eye), dome], uInner: [...E.map((x) => (x * 0.10) / Math.PI), k], uPane: car.pane, uShow: this.dim, uFill, uCabLo: car.cabin.lo, uCabHi: car.cabin.hi };
+    }
+
+    // The eye takes what is outside darker than what is round it: a window is
+    // bright, but one still sees what is behind it.
+    beyond(E, much) { const f = Math.min(1, Math.pow(5 * Math.max(this.dim, 1e-4), 0.55)); return this.balance(E, much).map((x) => x * f); }
+    // What one sees from a seat: how much of it is inside and lies in the sun.
+    sights(car, s, place) {
+      const as = place.key + car.litPose; if (s.sightAs === as) return s.sight; s.sightAs = as; const sun = place.p.sun ? place.sun : null, f = V.unit(s.to || [0, 0, 1]), r = V.unit(V.cross(f, [0, 1, 0])), u = V.cross(r, f), N = 220; let lit = 0, out = 0;
+      for (let i = 1; i <= N; i++) { const d = V.unit(V.add(f, V.add(V.mul(r, 1.5 * (BV.halton(i, 2) - 0.5)), V.mul(u, 0.9 * (BV.halton(i, 3) - 0.5))))), h = BV.cast(car.tree, s.eye, d, 1e9, false); if (!h) out++; else if (sun && !BV.cast(car.tree, V.add(s.eye, V.mul(d, h.t * 0.9995)), sun, 1e9, false)) lit++; }
+      return (s.sight = { lit: lit / N, out: out / N });
+    }
+    // A camera takes the colour of the light out of the picture: `much` 1 all of it.
+    balance(E, much) { const w = [0.2126, 0.7152, 0.0722], l = Math.max(1e-9, E.reduce((a, x, c) => a + x * w[c], 0)), g = E.map((x) => Math.pow(Math.max(x / l, 0.05), -much)), even = E.reduce((a, x, c) => a + x * g[c] * w[c], 0) / l; return g.map((x) => x / Math.max(even, 1e-6)); }
+    // At a seat in the open on something large the picture is taken as bright as
+    // what one sees from there asks for: more of it shaded, up to 2.6 times.
+    shaded(car, eye, place) {
+      const s = car.seats.find((q) => V.len(V.sub(q.eye, eye)) < 0.6), as = place.key + car.litPose; if (!s || !place.p.open || !car.inRows || !car.roomy()) return 1;
+      if (s.shadeAt !== as) {
+        s.shadeAt = as; const t = car.tree, f = V.unit(s.to || [0, 0, 1]), r = V.unit(V.cross(f, [0, 1, 0])), u = V.cross(r, f), sun = place.p.open.grey ? null : place.sun; let sum = 0;
+        for (let i = 0; i < 160; i++) { const d = V.unit(V.add(f, V.add(V.mul(r, 1.5 * (BV.halton(i + 1, 2) - 0.5)), V.mul(u, 0.9 * (BV.halton(i + 1, 3) - 0.5))))), h = BV.cast(t, s.eye, d, 1e9, true); let l = d[1] > 0 ? 1 : 0.7; if (h) { const p = V.add(s.eye, V.mul(d, h.t * 0.9995)); l = car.matIn[h.mat] ? 0.35 : sun && !BV.cast(t, p, sun) ? 0.8 : sun ? 0.10 : 0.45; } sum += Math.log(l); }
+        s.shade = Math.max(1, Math.min(2.6, Math.pow(0.45 / Math.exp(sum / 160), 0.85)));
+      }
+      return s.shade;
+    }
+    // Seen from outside through its door: by day a dim hall, at night it glows.
+    through(car, place, room) {
+      const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, p = place.p, lamps = room.isLit() ? (Math.PI * (p.n === 4 ? 1.5 : 0.42)) / (this.exp * room.lamp) : 0, tone = room.colour.map((x) => Math.pow(x, p.n === 4 ? 0.9 : 0.6));
+      return { ...room.values, uVolL: [...tone.map((x) => (x * lamps) / lum(tone)), 1], uVolD: [1, 1, 1], uOutW: [1, 1, 1], uReach: Math.max(0.5, 1.9 * Math.max(...room.c)), uTree: car.treeAt, uProbe: [...room.eye, 0], uLampK: Math.min(lamps, 7 / p.exp) };
+    }
+    // In a room to stand in: its lamps burn as bright as it takes for a picture
+    // that shows the room and still something of what is outside.
+    stand(car, eye, place, room, k, off) {
+      const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, p = place.p, day = room.day, D = lum(day), grey = Math.PI * 1.08 * Math.max(0.85, Math.min(1.4, Math.pow(0.40 / Math.max(room.tint, 0.02), 0.45))), lamps = room.isLit() ? Math.max(0.5 * D, grey / ((p.inn || BRIGHT) * p.exp) - D) / room.lamp : 0, tone = room.colour.map((x) => Math.pow(x, 0.45)), L = tone.map((x) => (x * lamps) / lum(tone)), white = this.balance(day, 0.78), E = day.map((x, c) => x * white[c] + L[c] * room.lamp);
+      const want = Math.max(p.exp * 0.6, Math.min(p.exp * (p.n === 4 ? 9 : 36), grey / Math.max(lum(E), 1e-6))); this.exp = p.exp * Math.pow(want / p.exp, k); this.dim = p.exp / this.exp;
+      return { ...off, ...room.values, uVolL: [...L, 1], uVolD: white, uOutW: this.beyond(day, 0.45 * k), uReach: Math.max(0.5, 1.9 * Math.max(...room.c)), uTree: car.treeAt, uProbe: [...room.eye, 6], uLampK: Math.min(lamps, 9 / this.exp), uShow: 1.3 / this.exp, uInner: [...E.map((x) => (x * 0.10) / Math.PI), k], uDome: [...eye, 0] };
     }
 
     // Indicators and flashing lights that burn now, in one picture.

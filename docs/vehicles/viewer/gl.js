@@ -74,7 +74,7 @@
   const HEAD = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp samplerCube;precision highp sampler3D;precision highp sampler2DShadow;precision highp usampler2D;\n';
 
   // Every picture has its own fixed unit, so nothing has to be told twice.
-  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3, tTree: 16, tSkinA: 17, tSkinB: 18, tLean: 19, tRoom: 20, tAlb: 21, tE0: 22, tE1: 23, tX0: 24, tR0: 25, tR1: 26, tM0: 27, tM1: 28, tPts: 30, tShineF: 16, tShineG: 17, tHull: 28, tWaves: 27, tL0: 22, tL1: 23, tL2: 24, tL3: 25, tL4: 26, tL5: 27, tAir: 0, tFoam: 1, tPlan: 3, tStones: 22, tMacro: 23 };
+  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3, tTree: 16, tSkinA: 17, tSkinB: 18, tLean: 19, tRoom: 20, tAlb: 21, tE0: 22, tE1: 23, tX0: 24, tR0: 25, tR1: 26, tM0: 27, tM1: 28, tPts: 30, tShineF: 16, tShineG: 17, tHull: 28, tWaves: 27, tL0: 22, tL1: 23, tL2: 24, tL3: 25, tL4: 26, tL5: 27, tAir: 0, tFoam: 1, tPlan: 3, tStones: 22, tMacro: 23, tVol: 29, tProbe: 12 };
 
   class Gpu {
     constructor(canvas) {
@@ -99,7 +99,7 @@
       this.nearest = s(gl.NEAREST, gl.CLAMP_TO_EDGE, false);
       this.white = this.texture({ w: 1, h: 1, data: new Uint8Array([255, 255, 255, 255]) });
       this.black = this.texture({ w: 1, h: 1, data: new Uint8Array([0, 0, 0, 0]) });
-      this.samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+      this.samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES)); this.later = gl.getExtension('KHR_parallel_shader_compile');
     }
 
     // Compiled once for each pair of sources and set of switches. `warm` only
@@ -114,6 +114,11 @@
       const a = make(gl.VERTEX_SHADER, vs), b = make(gl.FRAGMENT_SHADER, fs), id = gl.createProgram();
       gl.attachShader(id, a); gl.attachShader(id, b); gl.linkProgram(id);
       return { a, b, id, top };
+    }
+    // Whether it is there without waiting; if not, it is on its way from now on.
+    ready(vs, fs, defs = {}) {
+      const key = vs + '\u0001' + fs + '\u0001' + JSON.stringify(defs); if (this.programs.has(key)) return true;
+      if (!this.started.has(key)) this.started.set(key, this.begin(vs, fs, defs)); return !this.later || !!this.gl.getProgramParameter(this.started.get(key).id, this.later.COMPLETION_STATUS_KHR);
     }
     program(vs, fs, defs = {}) {
       const key = vs + '\u0001' + fs + '\u0001' + JSON.stringify(defs);
