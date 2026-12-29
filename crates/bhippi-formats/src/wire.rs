@@ -6,14 +6,14 @@
 
 use crate::ReadError;
 use crate::model::{
-    Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Texture,
-    Track, WeightTrack,
+    Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Surface,
+    Texture, Track, WeightTrack,
 };
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-4-strands-2026-12-25";
+pub const FORMAT_TAG: &str = "bhmd-5-clear-coat-2026-12-29";
 
 type M4 = [[f32; 4]; 4];
 
@@ -229,6 +229,12 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.floats(&[mat.soft]);
         w.floats(&[[mat.strands]]);
         w.f32(mat.cutoff);
+        w.f32(mat.clearcoat);
+        w.f32(mat.clearcoat_roughness);
+        w.f32(mat.flakes);
+        w.f32(mat.flake_size);
+        w.u8(mat.surface.number());
+        w.f32(mat.wear_uv);
     }
     w.len(m.textures.len());
     for t in &m.textures {
@@ -408,6 +414,12 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             soft: *r.floats::<3>()?.first().ok_or_else(bad)?,
             strands: r.floats::<1>()?.first().ok_or_else(bad)?[0],
             cutoff: r.f32()?,
+            clearcoat: r.f32()?,
+            clearcoat_roughness: r.f32()?,
+            flakes: r.f32()?,
+            flake_size: r.f32()?,
+            surface: *Surface::ALL.get(usize::from(r.u8()?)).ok_or_else(bad)?,
+            wear_uv: r.f32()?,
         });
     }
     let textures = r.len(16)?;

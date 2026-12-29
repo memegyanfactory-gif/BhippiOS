@@ -58,6 +58,62 @@ pub struct Material {
     /// Where the picture's alpha is below this there is nothing (glTF's
     /// MASK); 0 when it is not cut out.
     pub cutoff: f32,
+    /// Lacquer over everything else, 0–1 (glTF's KHR_materials_clearcoat).
+    pub clearcoat: f32,
+    pub clearcoat_roughness: f32,
+    /// How much metal flake lies in the paint, 0–1, and how wide a flake is
+    /// in metres (`extras.bhippi`, docs/vehicles/CONTRACT.md).
+    pub flakes: f32,
+    pub flake_size: f32,
+    /// What it is, for the live wear (`extras.bhippi`).
+    pub surface: Surface,
+    /// The UVs times this give the place in the one wear map of the whole
+    /// thing (`extras.bhippi`). A surface with a kind reads its occlusion
+    /// map there too.
+    pub wear_uv: f32,
+}
+
+/// What mud, dust, scratches and dents do to a surface goes by what it is
+/// (docs/vehicles/CONTRACT.md).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Surface {
+    /// Nothing sticks to it.
+    #[default]
+    None,
+    Paint,
+    Metal,
+    Plastic,
+    Glass,
+    Rubber,
+}
+
+impl Surface {
+    pub const ALL: [Surface; 6] = [
+        Surface::None,
+        Surface::Paint,
+        Surface::Metal,
+        Surface::Plastic,
+        Surface::Glass,
+        Surface::Rubber,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Surface::None => "none",
+            Surface::Paint => "paint",
+            Surface::Metal => "metal",
+            Surface::Plastic => "plastic",
+            Surface::Glass => "glass",
+            Surface::Rubber => "rubber",
+        }
+    }
+    /// By its name; anything else is no surface.
+    pub fn named(name: &str) -> Self {
+        Self::ALL.into_iter().find(|s| s.name() == name).unwrap_or_default()
+    }
+    /// Its number, as shaders and files have it.
+    pub fn number(self) -> u8 {
+        self as u8
+    }
 }
 
 impl Material {
@@ -92,9 +148,18 @@ impl Default for Material {
             soft: [0.0; 3],
             strands: 0.0,
             cutoff: 0.0,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.0,
+            flakes: 0.0,
+            flake_size: FLAKE_SIZE,
+            surface: Surface::None,
+            wear_uv: 1.0,
         }
     }
 }
+
+/// How wide a flake of metal in car paint is when nothing says so, metres.
+pub const FLAKE_SIZE: f32 = 0.000_35;
 
 /// One mesh in world space (node transforms already applied).
 #[derive(Debug, Clone, Default, PartialEq)]

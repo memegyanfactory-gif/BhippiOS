@@ -16,8 +16,8 @@ use serde_json::Value;
 
 use crate::ReadError;
 use crate::model::{
-    self, Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, TextureSource,
-    Track, WeightTrack,
+    self, Bone, Clip, FLAKE_SIZE, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin,
+    Surface, TextureSource, Track, WeightTrack,
 };
 use crate::pose;
 
@@ -390,6 +390,25 @@ fn strands(m: &Value) -> f32 {
     if along > 0.7 { (number("anisotropyStrength") * along).clamp(0.0, 1.0) } else { 0.0 }
 }
 
+/// The lacquer over a material: how much, and how rough.
+fn clear_coat(m: &Value) -> (f32, f32) {
+    let name = "KHR_materials_clearcoat";
+    m.get("extensions").and_then(|e| e.get(name)).map_or((0.0, 0.0), |c| {
+        (
+            num(c, "clearcoatFactor", 0.0).clamp(0.0, 1.0),
+            num(c, "clearcoatRoughnessFactor", 0.0).clamp(0.0, 1.0),
+        )
+    })
+}
+
+/// How bright it glows: over 1 with the extension for lamps.
+fn glow_strength(m: &Value) -> f32 {
+    let name = "KHR_materials_emissive_strength";
+    m.get("extensions")
+        .and_then(|e| e.get(name))
+        .map_or(1.0, |g| num(g, "emissiveStrength", 1.0).max(0.0))
+}
+
 fn soft(m: &Value) -> [f32; 3] {
     let name = "KHR_materials_diffuse_transmission";
     m.get("extensions").and_then(|e| e.get(name)).map_or([0.0; 3], |d| {
@@ -452,13 +471,18 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         let glow = map(m.get("emissiveTexture"), "emissive");
         let pbr = m.get("pbrMetallicRoughness");
         let (transmission, ior) = glass(m);
+        let (clearcoat, clearcoat_roughness) = clear_coat(m);
+        let strength = glow_strength(m);
+        // What docs/vehicles/CONTRACT.md adds.
+        let own = &m["extras"]["bhippi"];
+        let wear_uv = num(own, "wear_uv", 1.0);
         out.materials.push(Material {
             name: m.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
             base_color: color.factor,
             base_color_texture: slot,
             metallic: pbr.map_or(0.0, |p| num(p, "metallicFactor", 1.0)),
             roughness: pbr.map_or(0.6, |p| num(p, "roughnessFactor", 1.0)),
-            emissive: floats(m, "emissiveFactor", [0.0; 3]),
+            emissive: floats(m, "emissiveFactor", [0.0; 3]).map(|v| v * strength),
             metal_rough_texture: metal_rough,
             occlusion_texture: occlusion,
             normal_texture: normal,
@@ -472,6 +496,12 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
                 Some("MASK") => num(m, "alphaCutoff", 0.5).clamp(0.0, 1.0),
                 _ => 0.0,
             },
+            clearcoat,
+            clearcoat_roughness,
+            flakes: num(own, "flakes", 0.0).clamp(0.0, 1.0),
+            flake_size: num(own, "flake_size_mm", FLAKE_SIZE * 1000.0).clamp(0.05, 5.0) / 1000.0,
+            surface: Surface::named(own["surface"].as_str().unwrap_or("")),
+            wear_uv: if wear_uv > 0.0 { wear_uv } else { 1.0 },
         });
         colors.push(color);
     }

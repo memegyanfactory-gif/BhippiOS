@@ -419,3 +419,147 @@ fn primitive(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Surface;
+
+    fn picture(name: &str, rgba: [u8; 4]) -> SceneTexture {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(2, 2, image::Rgba(rgba))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        SceneTexture { name: name.into(), bytes: out.into_inner(), mime: "image/png" }
+    }
+
+    /// Two squares side by side, the second starting at another corner: only
+    /// their order says which triangles belong together.
+    fn quads(material: usize) -> SceneMesh {
+        SceneMesh {
+            name: "panel".into(),
+            positions: vec![
+                [0., 0., 0.],
+                [1., 0., 0.],
+                [1., 1., 0.],
+                [0., 1., 0.],
+                [2., 0., 0.],
+                [2., 1., 0.],
+            ],
+            normals: vec![[0., 0., 1.]; 6],
+            uvs: vec![[0., 1.], [4., 1.], [4., 0.], [0., 0.], [8., 1.], [8., 0.]],
+            indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 2, 4, 2, 1],
+            material,
+        }
+    }
+
+    fn vehicle() -> Scene {
+        let paint = SceneMaterial {
+            name: "paint".into(),
+            base_color: [0.5, 0.02, 0.03, 1.0],
+            metallic: 0.25,
+            roughness: 0.42,
+            normal_texture: Some(1),
+            occlusion_texture: Some(0),
+            clearcoat: 1.0,
+            clearcoat_roughness: 0.04,
+            ior: 1.52,
+            surface: "paint",
+            flakes: 0.7,
+            flake_size: 0.0004,
+            wear_uv: 0.125,
+            ..SceneMaterial::default()
+        };
+        let lamp = SceneMaterial {
+            name: "lamp".into(),
+            occlusion_texture: Some(0),
+            emissive: [3.0, 1.5, 0.0],
+            emissive_strength: 2.0,
+            transmission: 0.8,
+            blend: true,
+            double_sided: true,
+            ..SceneMaterial::default()
+        };
+        let node = |name: &str, parent, translation, meshes| SceneNode {
+            name: name.into(),
+            parent,
+            translation,
+            meshes,
+        };
+        Scene {
+            name: "car".into(),
+            textures: vec![
+                picture("guide", [255, 0, 128, 255]),
+                picture("orange peel", [128, 128, 255, 255]),
+                picture("nobody uses it", [1, 2, 3, 255]),
+            ],
+            materials: vec![paint, lamp],
+            nodes: vec![
+                node("body", None, [0.; 3], vec![quads(0), quads(1)]),
+                node("wheel_fl", Some(0), [0.8, 0.35, 1.4], vec![quads(0)]),
+            ],
+        }
+    }
+
+    fn read_back(name: &str, bytes: Vec<u8>) -> crate::Model {
+        let path = std::env::temp_dir().join(format!("bhippi-{name}-{}.glb", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let model = crate::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        model
+    }
+
+    #[test]
+    fn a_vehicle_reads_back_with_its_parts_places_and_materials() {
+        let scene = vehicle();
+        let bytes = write_scene(&scene).unwrap();
+        assert_eq!(bytes, write_scene(&scene).unwrap(), "the same bytes every time");
+        let model = read_back("scene", bytes);
+        assert!(model.warnings.is_empty(), "{:?}", model.warnings);
+        // Two pictures, though three materials' slots name them and one is
+        // left over.
+        assert_eq!(model.textures.len(), 2);
+        let names: Vec<_> = model.bones.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["car", "body", "wheel_fl"]);
+        assert_eq!(model.meshes.len(), 3);
+        // The order of triangles, so quads can be found again.
+        assert!(model.meshes.iter().all(|m| m.indices == quads(0).indices));
+        // The wheel stands where its node says.
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
+        assert!(near(model.meshes[2].positions[0], [0.8, 0.35, 1.4]));
+
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let paint = &model.materials[0];
+        assert!(close(paint.clearcoat, 1.0) && close(paint.clearcoat_roughness, 0.04));
+        assert!(close(paint.ior, 1.52) && close(paint.metallic, 0.25));
+        assert!(close(paint.flakes, 0.7) && (paint.flake_size - 0.0004).abs() < 1e-7);
+        assert_eq!((paint.surface, paint.wear_uv), (Surface::Paint, 0.125));
+        assert!(paint.occlusion_texture.is_some() && paint.normal_texture.is_some());
+        assert_eq!(paint.metal_rough_texture, None);
+        let lamp = &model.materials[1];
+        assert_eq!(lamp.surface, Surface::None);
+        assert!(close(lamp.emissive[0], 6.0) && close(lamp.emissive[1], 3.0));
+        assert!(close(lamp.transmission, 0.8));
+        assert_eq!((lamp.clearcoat, lamp.flakes, lamp.wear_uv), (0.0, 0.0, 1.0));
+
+        // And through the form a model is passed on and cached in.
+        let again = crate::wire::decode(&crate::wire::encode(&model)).unwrap();
+        assert_eq!(again.materials, model.materials);
+    }
+
+    #[test]
+    fn what_does_not_fit_is_refused_by_name() {
+        let refused = |change: &dyn Fn(&mut Scene)| {
+            let mut scene = vehicle();
+            change(&mut scene);
+            write_scene(&scene).unwrap_err()
+        };
+        assert!(refused(&|s| s.materials[0].surface = "wood").contains("`wood`"));
+        assert!(refused(&|s| s.materials[0].normal_texture = Some(9)).contains("texture 9"));
+        assert!(refused(&|s| s.nodes[0].parent = Some(1)).contains("`body`"));
+        assert!(refused(&|s| s.nodes[1].meshes[0].material = 5).contains("material"));
+        assert!(refused(&|s| s.nodes[1].meshes[0].indices[3] = 60).contains("`panel`"));
+        assert!(refused(&|s| s.nodes[1].meshes[0].uvs[0][0] = f32::NAN).contains("number"));
+        assert!(refused(&|s| s.nodes.clear()).contains("no meshes"));
+    }
+}
