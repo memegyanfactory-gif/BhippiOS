@@ -442,7 +442,9 @@ impl Grow {
             }
             Air::Cabin(c) => {
                 self.s.inside.push(Part::Air(a.clone()));
-                self.lining(&c.hull, &c.line, &c.wall_m, c.deep, c.floor, c.ends)?;
+                // Shades belong to passengers.
+                let shades = c.blocks.iter().any(|b| b[3] < 1.5);
+                self.lining(&c.hull, &c.line, &c.wall_m, c.deep, c.floor, c.ends, shades)?;
                 let mid = (c.ends[0] + c.ends[1]) / 2.0;
                 let x = crate::parts::air::hold::aisle(c);
                 // One from the rear, unless the file has its own.
@@ -455,7 +457,9 @@ impl Grow {
                     to: [x, c.floor + 1.25, mid],
                 });
             }
-            Air::Lining(l) => self.lining(&l.hull, &l.line, &l.m, l.deep, l.floor, l.ends)?,
+            Air::Lining(l) => {
+                self.lining(&l.hull, &l.line, &l.m, l.deep, l.floor, l.ends, false)?
+            }
             Air::Shelf(_) => self.s.inside.push(Part::Air(a.clone())),
             other => self.part(other.clone()),
         }
@@ -463,6 +467,7 @@ impl Grow {
     }
 
     /// Walls along the skin of a hull, between two ends.
+    #[allow(clippy::too_many_arguments)]
     fn lining(
         &mut self,
         hull: &str,
@@ -471,6 +476,7 @@ impl Grow {
         deep: f64,
         floor: f64,
         ends: P2,
+        shaded: bool,
     ) -> Result<(), String> {
         let h = self.hulls.get(hull).ok_or_else(|| format!("there is no hull {hull}"))?;
         let mut names = Vec::new();
@@ -490,8 +496,12 @@ impl Grow {
         if panels.is_empty() {
             return Ok(());
         }
-        // Its windows are framed, and here and there a shade is drawn.
-        let shades = [0.0, 0.0, 0.24, 0.0, 0.0, 0.0, 0.48, 0.0, 1.0, 0.0, 0.0, 0.24, 0.0];
+        // Its windows are framed; a cabin's have a shade here and there.
+        let shades = if shaded {
+            [0.0, 0.0, 0.24, 0.0, 0.0, 0.0, 0.48, 0.0, 1.0, 0.0, 0.0, 0.24, 0.0]
+        } else {
+            [0.0; 13]
+        };
         let (mut frames, mut seen) = (Vec::new(), BTreeSet::new());
         for h in panels.iter().flat_map(|p| &p.holes) {
             let pane = self.s.parts.iter().find_map(|p| match p {
