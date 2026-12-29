@@ -425,9 +425,11 @@ fn plan(room: &mut Room<'_>, items: &[Item], ways: &mut Vec<Way>) -> Result<(), 
 /// Lays a guide: evenly spaced places that keep clear of walls and tubs.
 fn lay(room: &Room<'_>, it: &Item) -> Result<Way, String> {
     let p: Vec<V> = it.p.iter().map(|a| v(a[0], a[1], 0.0)).collect();
+    // On the outline itself nothing tells which way is in: begin inside it.
+    let edge = |s: usize| if room.middle == Some(s) { 0.0 } else { 0.02 };
     let uv: Vec<P2> = spline(&p, &[], false, 12)
         .iter()
-        .map(|a| [a.x.clamp(0.0, 1.0), a.y.clamp(0.0, 1.0)])
+        .map(|a| [a.x.clamp(edge(3), 1.0 - edge(1)), a.y.clamp(edge(0), 1.0 - edge(2))])
         .collect();
     let seen: Vec<P2> = uv.iter().map(|a| room.flat(room.cover(*a).0)).collect();
     let line = Line::new(seen.iter().map(|q| v(q[0], q[1], 0.0)).collect());
