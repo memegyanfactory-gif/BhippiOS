@@ -94,7 +94,7 @@ Your chats, settings and logs live in `%APPDATA%\BhippiOS`. Set `BHIPPI_DATA_DIR
 
 Bhippi opens with a living form of light. It grows out of one green spark and folds and turns like silk; every start-up step that finishes sends a wave of light through it. The line under it says what is starting, for how long, and why if it takes long. When the app is ready the threads spin into the Bhippi B, it rushes past, and Bhippi is open behind it.
 
-<p align="center"><img src="docs/screenshots/splash.png" alt="The launch splash: a glowing form of fine blue, white, orange and red light threads on a dark card, with the name Bhippi OS, six thin progress lines and what is starting below it" width="80%"></p>
+<p align="center"><img src="docs/screenshots/splash.png" alt="The launch splash: a loop of small white lights on a dark card, with the name Bhippi OS, and below it the start-up as a git branch that fills up as each step finishes" width="80%"></p>
 
 On a fresh install, with no project yet, the start screen offers a folder to open, a new project, a sample to try and a six-step tour.
 

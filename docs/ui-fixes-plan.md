@@ -727,3 +727,14 @@ A tooltip came at the pointer, so on a small button it lay over the button itsel
 - [x] **U45.1** For anything up to 48 px high it stands 5 px under it, or above where there is no room, in its middle; in a long row it stays at the pointer. Four pixels from the window's edge. (`beside` in our GPUI's `window.rs`, tried by itself; pictures of QP, the model picker, the logo strip and the buttons at the top.)
 - [x] **U45.2** Lint, tests, smoke.
   (2026-12-27: `cargo clippy` exit 0; 1,302 tests of the changed crates passed, 0 failed; `bhippi.exe --smoke` exit 0.)
+
+## U50 A new launch splash, drawn by a cursor (owner, 2026-12-29: "a mouse comes and draws the splash screen like how we do selection", "make the infinity open up the behind UI like Netflix")
+
+Replaces "The Entity" (U32). The owner chose it from pages that play: `docs/splash/index.html` (six first ideas) and `docs/splash/cursor.html` (the chosen one). No green in it, small text, one line of words.
+
+- [x] **U50.1** A cursor comes in from off the screen, draws a box and it opens into the card. The cursor is a tiny window of its own. (`app/src/splash/cursor.rs`, `timeline.rs`; test `the_cursor_comes_from_off_the_screen_draws_the_box_and_leaves`; pictures of the real app.)
+- [x] **U50.2** White lights run round a loop; under it the start-up as a git branch, a dot for every real step. (`art.rs`, `card.rs`; tests `the_lights_start_on_the_outline_and_gather_in_the_loop`, `dots_light_in_order_and_the_line_never_goes_back`.)
+- [x] **U50.3** The loop's holes open onto the live app window and you fly through. (Test `the_flight_opens_the_loop_onto_the_app_and_leaves_nothing`; pictures of the real app.)
+- [ ] **U50.4** Lint, all tests, smoke, and its speed in an optimised build.
+  (2026-12-29: `cargo clippy --workspace` exit 0; `--smoke` exit 0; the ending in the release build p50 13.6 ms, p95 16.5 ms, none over 20 ms. `cargo test --workspace`: 3,861 passed, 2 failed, both in `bhippi-film`: `two_hundred_at_once` (a time limit; fails when the whole crate's tests run together) and `two_that_finish_at_the_same_time` (failed once, beside a release build). Alone both passed 5 times of 5. Open until those two hold in a full run.)
+- [ ] **U50.5** The owner has seen it in the real app and is happy with it. Then the picture in `README.md` too.

@@ -24,7 +24,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 ## 1. What works where (keep current)
 
-2026-12-23 launch splash (U32): on Windows the splash is a window and thread of its own, up before the
+2026-12-29 launch splash (U50, new look; windows as in U32): on Windows the splash is a window and thread of its own, up before the
 start-up's work. On macOS there is none yet: the app opens without a splash [unverified on a Mac].
 
 2026-12-21 merge and audit: the screener in tool-output spill with `screen_file`, the harder
@@ -397,6 +397,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | 2026-12-27 | The QP button is a pill with moving squares and answers at once; long chats are read on a second, read-only SQLite connection (`Store::reader`); new pictures for empty cards and panes, drawn in code; the New chat menu is a strip of logos. In `vendor/gpui`, all portable: colours of logos right (`platform.rs`), tooltips stand beside small elements and stay away after a press (`div.rs`, `window.rs`). Demo runs on Windows no longer follow the real mouse (`smoke_drive.rs`, Windows-only like the whole of it) |
 | 2026-12-27 | 0.1.44: the chat says at once that it works, a monitor's approval shows its command, QP finds; no new Windows-only code |
 | 2026-12-26 | QP, the quality pass, replaces the chat's QA button; no new Windows-only code |
+| 2026-12-29 | A new launch splash (ui-fixes U50); as before only its windows (`splash/window.rs`, `splash/win.rs`) are behind `cfg(windows)`, the drawing is portable |
 | 2026-12-26 | The sidebar moves smoothly between its two looks (ui-mix M8); Stop, messages in a running turn and compacting mended (ui-fixes U37); no new Windows-only code |
 | 2026-12-26 | 0.1.43: the Orchestrator's own messages can be retried, edited and taken back; long chats are read in part; saves with `synchronous = NORMAL`; no new Windows-only code |
 | 2026-12-27 | Depth maps with a built-in model, flicker maps, sheets of takes: pure Rust on the processor; the crate `matrixmultiply` chooses the processor's own instructions, on Apple chips NEON [unverified] |

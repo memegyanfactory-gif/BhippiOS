@@ -70,6 +70,11 @@ impl StepId {
         }
     }
 
+    /// What the splash says with `lit` of [`Self::SHOWN`] done.
+    pub fn told(lit: usize) -> &'static str {
+        Self::SHOWN.get(lit).map_or("Ready", |step| step.doing())
+    }
+
     /// One sentence for a step that is taking long: what Bhippi is waiting
     /// on, in plain words.
     fn holding(self) -> &'static str {
@@ -195,25 +200,6 @@ impl Steps {
         })
     }
 
-    /// How far each step's line is filled at `now`. Nobody knows how long a
-    /// step will still take, so a running one fills quickly at first, slower
-    /// and slower after, and never to the end.
-    pub fn fills(&self, now: f32) -> [f32; 6] {
-        StepId::SHOWN.map(|id| match &self.states[id.index()] {
-            State::Active { since } => 0.92 * (1. - (-(now - since).max(0.) / 0.7).exp()),
-            State::Done { .. } => 1.,
-            _ => 0.,
-        })
-    }
-
-    /// Whether nothing is left but the last step (and the agents, which the
-    /// app does not wait for).
-    pub fn nearly(&self) -> bool {
-        StepId::ALL.iter().zip(&self.states).all(|(id, state)| {
-            matches!(id, StepId::Agents | StepId::Panels) || matches!(state, State::Done { .. })
-        })
-    }
-
     /// The step the app is waiting for: the first one running, but the
     /// agents only when nothing else is (the app opens without them).
     fn waited_for(&self) -> Option<(StepId, f32)> {
@@ -263,6 +249,7 @@ impl Steps {
     }
 
     /// How many of [`StepId::SHOWN`] are done, and how many there are.
+    #[cfg(test)]
     pub fn progress(&self) -> (usize, usize) {
         let done = self.looks(0.).into_iter().filter(|&look| look == Look::Done).count();
         (done, StepId::SHOWN.len())
@@ -322,22 +309,6 @@ mod tests {
         assert_eq!(steps.looks(9.)[5], Look::Done);
         assert_eq!(steps.looks(9.)[3], Look::Waiting);
         assert_eq!(steps.holding(9.), None);
-    }
-
-    #[test]
-    fn a_running_step_fills_its_line_but_only_a_finished_one_is_full() {
-        let mut steps = Steps::default();
-        steps.begin(StepId::Data, 0.);
-        assert_eq!(steps.fills(0.)[0], 0.);
-        assert!(steps.fills(1.)[0] > steps.fills(0.3)[0]);
-        assert!(steps.fills(60.)[0] < 0.95);
-        steps.done(StepId::Data, 60., "");
-        assert_eq!(steps.fills(60.)[..2], [1., 0.]);
-        assert!(!steps.nearly());
-        for id in [StepId::Sessions, StepId::Window, StepId::Server, StepId::Projects] {
-            steps.done(id, 61., "");
-        }
-        assert!(steps.nearly());
     }
 
     #[test]

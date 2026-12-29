@@ -507,7 +507,7 @@ mod tests {
                 let len = buffer.len();
                 let from = (next() as usize) % (len + 1);
                 let to = (from + (next() % 90) as usize).min(len);
-                let to = if next() % 3 == 0 { to } else { from };
+                let to = if next().is_multiple_of(3) { to } else { from };
                 let put = match next() % 4 {
                     0 => String::new(),
                     1 => words(&mut next, 9),
@@ -516,13 +516,13 @@ mod tests {
                 };
                 buffer.replace_ranges(vec![(from..to, put)]);
             }
-            if next() % 4 == 0 {
+            if next().is_multiple_of(4) {
                 buffer.undo();
             }
             if let Some(touched) = buffer.take_touched_lines() {
                 map.change(buffer.rope(), touched);
             }
-            if next() % 5 == 0 {
+            if next().is_multiple_of(5) {
                 cols = 8 + (next() % 60) as usize;
                 map.set_cols(buffer.rope(), cols);
             }

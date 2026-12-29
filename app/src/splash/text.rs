@@ -3,9 +3,9 @@
 //! rasterised here with `swash` (already part of the build through GPUI's
 //! text stack) from a font of the system's, and kept per size.
 //!
-//! No font file is shipped: on Windows this reads Bahnschrift (or Segoe UI)
+//! No font file is shipped: on Windows this reads Segoe UI
 //! from the Fonts folder. With no font at all the splash shows its picture
-//! and its progress lines without words.
+//! and its progress line without words.
 
 use std::collections::HashMap;
 
@@ -15,21 +15,24 @@ use swash::zeno::Format;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Face {
-    /// The name and the status line: thin and wide.
-    Light,
-    /// Small print, a little heavier so it stays readable.
+    /// The app's name.
+    Name,
+    /// Everything else.
     Small,
+    /// Codes and numbers.
+    Mono,
 }
 
 impl Face {
-    const ALL: [Self; 2] = [Self::Light, Self::Small];
+    const ALL: [Self; 3] = [Self::Name, Self::Small, Self::Mono];
 
     /// File names to try, in order.
     fn files(self) -> &'static [&'static str] {
         #[cfg(windows)]
         match self {
-            Self::Light => &["bahnschrift.ttf", "segoeuil.ttf", "segoeui.ttf", "arial.ttf"],
-            Self::Small => &["bahnschrift.ttf", "segoeui.ttf", "arial.ttf"],
+            Self::Name => &["SegUIVar.ttf", "seguisb.ttf", "segoeui.ttf", "arial.ttf"],
+            Self::Small => &["SegUIVar.ttf", "segoeui.ttf", "arial.ttf"],
+            Self::Mono => &["CascadiaMono.ttf", "consola.ttf", "cour.ttf"],
         }
         #[cfg(target_os = "macos")]
         {
@@ -44,8 +47,8 @@ impl Face {
     /// Its weight, in a font that has them all in one file.
     fn weight(self) -> f32 {
         match self {
-            Self::Light => 300.,
-            Self::Small => 370.,
+            Self::Name => 600.,
+            Self::Small | Self::Mono => 400.,
         }
     }
 }
@@ -75,7 +78,7 @@ struct Glyph {
     advance: f32,
 }
 
-/// An opaque BGRA picture to draw on.
+/// A BGRA picture to draw on (text only where it is opaque).
 pub struct Canvas<'a> {
     pub buf: &'a mut [u8],
     pub w: usize,
@@ -114,7 +117,7 @@ impl Fonts {
     /// Whether any text can be drawn.
     #[cfg(test)]
     pub fn any(&self) -> bool {
-        self.faces.contains_key(&Face::Light)
+        self.faces.contains_key(&Face::Name)
     }
 
     fn glyph(&mut self, face: Face, size: f32, ch: char) -> Option<&Glyph> {
@@ -266,26 +269,26 @@ mod tests {
             // No system font here (a bare build machine): nothing to check.
             return;
         }
-        let wide = fonts.width("Your data", Face::Light, 13., 0.);
+        let wide = fonts.width("Your data", Face::Name, 13., 0.);
         assert!(wide > 30. && wide < 90., "{wide}");
         // Letter spacing adds between characters, not after the last.
         let spaced =
-            fonts.width("AB", Face::Light, 13., 2.) - fonts.width("AB", Face::Light, 13., 0.);
+            fonts.width("AB", Face::Name, 13., 2.) - fonts.width("AB", Face::Name, 13., 0.);
         assert!((spaced - 2.).abs() < 1e-3);
-        let cut = fonts.fit("Claude Code, Codex, Gemini CLI, OpenCode", Face::Light, 13., 90.);
-        assert!(cut.ends_with('…') && fonts.width(&cut, Face::Light, 13., 0.) <= 90.);
-        assert_eq!(fonts.fit("Codex", Face::Light, 13., 200.), "Codex");
+        let cut = fonts.fit("Claude Code, Codex, Gemini CLI, OpenCode", Face::Name, 13., 90.);
+        assert!(cut.ends_with('…') && fonts.width(&cut, Face::Name, 13., 0.) <= 90.);
+        assert_eq!(fonts.fit("Codex", Face::Name, 13., 200.), "Codex");
 
         let lines = fonts.wrap(
             "Opening the chat database. A large one takes longer.",
-            Face::Light,
+            Face::Name,
             12.,
             150.,
             2,
         );
         assert_eq!(lines.len(), 2);
-        assert!(lines.iter().all(|l| fonts.width(l, Face::Light, 12., 0.) <= 150.));
-        assert_eq!(fonts.wrap("Short", Face::Light, 12., 150., 2), ["Short"]);
+        assert!(lines.iter().all(|l| fonts.width(l, Face::Name, 12., 0.) <= 150.));
+        assert_eq!(fonts.wrap("Short", Face::Name, 12., 150., 2), ["Short"]);
 
         let (w, h) = (120, 30);
         let mut buf = vec![0u8; w * h * 4];

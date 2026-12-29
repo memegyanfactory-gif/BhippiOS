@@ -3,9 +3,10 @@
 //! clock. It shares nothing with GPUI, so nothing the app does can hold it
 //! up.
 //!
-//! It is as big as the card, until the app is ready: then it covers the app
-//! window, the card grows to that size, and the app comes out from under it
-//! as the mark rushes past.
+//! It is as big as the card and its shadow, until the app is ready: then it
+//! covers the app window, the card grows to that size, and the app comes out
+//! under it and is seen through the loop. The mouse cursor that draws the
+//! card is a tiny window of its own, so it can come from off the screen.
 
 use std::time::Instant;
 
@@ -34,20 +35,18 @@ use windows::core::{PCWSTR, w};
 
 use super::boot;
 use super::card::{Body, Card, SIZE as CARD, Scene};
-use super::entity::Moment;
+use super::cursor;
 use super::pace::{FrameLog, FrameStat, frame_due, refresh_divisor};
 use super::stage::{RADIUS, Stage};
 use super::steps::{Look, StepId};
-use super::timeline::{self, ASK_AT, FADE, FAILED_FOR, PASS, Waves};
+use super::timeline::{self, ASK_AT, AWAY, Course, FAILED_FOR, FLIGHT};
 use super::win::{self, DevRect};
 
-/// The card is shown a little smaller than its own 940 × 560 units.
-const ZOOM: f32 = 0.81;
-/// An app window with more pixels than this is not grown to: the card
-/// clears where it is.
+/// An app window with more pixels than this is not grown to: the loop opens
+/// where the card is.
 const MOST: i64 = 9_000_000;
-/// The moment of its life the form is shown at when nothing may move.
-const STILL: f32 = 1.7;
+/// The moment the splash is shown at when nothing may move.
+const STILL: f32 = 50.;
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // The card can be dragged out of the way like a title bar.
@@ -131,8 +130,9 @@ fn dev_rect(r: RECT) -> DevRect {
 }
 
 /// Where the card goes: the middle of `around` when that is still on a
-/// display, else of the main display; and that display's scale.
-fn placement(around: Option<DevRect>) -> (DevRect, f32) {
+/// display, else of the main display; that display's scale and its right
+/// edge.
+fn placement(around: Option<DevRect>) -> (DevRect, f32, i32) {
     // SAFETY: plain queries about the displays, into locals.
     unsafe {
         let middle = around.map(|r| POINT { x: r.x + r.w / 2, y: r.y + r.h / 2 });
@@ -147,15 +147,15 @@ fn placement(around: Option<DevRect>) -> (DevRect, f32) {
             MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(monitor, &mut info);
         let area = around.filter(|_| on.is_some()).unwrap_or_else(|| dev_rect(info.rcWork));
-        (area, scale)
+        (area, scale, info.rcMonitor.right)
     }
 }
 
-/// The card's size in device pixels inside `area`: 761 × 454 at the
+/// The card's size in device pixels inside `area`: 560 × 320 at the
 /// display's scale, or smaller to keep 32 px clear round it.
 fn card_size(area: DevRect, scale: f32) -> (usize, usize) {
     let (w, h) = (area.w as f32 / scale, area.h as f32 / scale);
-    let width = (CARD.0 * ZOOM).min(w - 64.).min((h - 64.) * CARD.0 / CARD.1).max(320.);
+    let width = CARD.0.min(w - 64.).min((h - 64.) * CARD.0 / CARD.1).max(320.);
     ((width * scale).round() as usize, (width * CARD.1 / CARD.0 * scale).round() as usize)
 }
 
@@ -280,48 +280,65 @@ fn next_frame(work: Instant, interval: f32, divisor: u32) {
     }
 }
 
-/// The window over the app window while the card grows to it and clears.
+/// The window over the app window while the card grows to it and opens.
 struct Over {
     dib: Dib,
     at: DevRect,
-    /// The card where it was, and the app window, in this window's pixels.
-    from: DevRect,
-    to: DevRect,
+    /// The card's corner, and the app window, in this window's pixels.
+    card: (f32, f32),
+    app: DevRect,
 }
 
 impl Over {
-    /// Over the app window `app` and the card at `card`; `None` when that
-    /// is too much to draw or cannot be made.
+    /// Over the app window `app` and the card at `card`; `None` when it
+    /// cannot be made.
     fn new(app: isize, card: DevRect) -> Option<Self> {
-        let to = win::visible_rect(app).unwrap_or(card);
-        let (x, y) = (to.x.min(card.x), to.y.min(card.y));
-        let right = (to.x + to.w).max(card.x + card.w);
-        let foot = (to.y + to.h).max(card.y + card.h);
+        let app = win::visible_rect(app).unwrap_or(card);
+        let (x, y) = (app.x.min(card.x), app.y.min(card.y));
+        let right = (app.x + app.w).max(card.x + card.w);
+        let foot = (app.y + app.h).max(card.y + card.h);
         let at = DevRect { x, y, w: right - x, h: foot - y };
-        if i64::from(at.w) * i64::from(at.h) > MOST {
-            return Self::still(card);
-        }
-        let inside = |r: DevRect| DevRect { x: r.x - x, y: r.y - y, ..r };
-        let dib = Dib::new(at.w as usize, at.h as usize)?;
-        Some(Self { dib, at, from: inside(card), to: inside(to) })
+        // Too much to draw: only over the card itself.
+        let (at, app) =
+            if i64::from(at.w) * i64::from(at.h) > MOST { (card, card) } else { (at, app) };
+        Some(Self {
+            dib: Dib::new(at.w as usize, at.h as usize)?,
+            at,
+            card: ((card.x - at.x) as f32, (card.y - at.y) as f32),
+            app: DevRect { x: app.x - at.x, y: app.y - at.y, ..app },
+        })
     }
 
-    /// Only over the card itself.
-    fn still(card: DevRect) -> Option<Self> {
-        let dib = Dib::new(card.w as usize, card.h as usize)?;
-        let at = DevRect { x: 0, y: 0, ..card };
-        Some(Self { dib, at: card, from: at, to: at })
-    }
-
-    /// The card's shape at `pass`.
-    fn body(&self, pass: f32, radius: f32) -> Body {
-        let k = timeline::grown(pass);
-        let mix = |a: i32, b: i32| a as f32 + (b - a) as f32 * k;
-        let (a, b) = (self.from, self.to);
+    fn body(&self, f: f32, radius: f32) -> Body {
+        let a = self.app;
         // Windows rounds a window's corners by 8 at 100 %.
-        let radius = radius * (1. - k * (1. - 8. / RADIUS));
-        let (x, y, w, h) = (mix(a.x, b.x), mix(a.y, b.y), mix(a.w, b.w), mix(a.h, b.h));
-        Body { x, y, w, h, radius, clear: timeline::clear(pass) }
+        let radius = radius * timeline::mix(1., 8. / RADIUS, timeline::grown(f));
+        Body { card: self.card, app: (a.x as f32, a.y as f32, a.w as f32, a.h as f32), radius }
+    }
+}
+
+/// The cursor's window.
+struct Pointer {
+    window: Owned,
+    dib: Dib,
+    side: usize,
+    tip: i32,
+}
+
+impl Pointer {
+    fn new(scale: f32) -> Option<Self> {
+        let (side, tip, picture) = cursor::picture(scale);
+        let mut dib = Dib::new(side, side)?;
+        dib.bytes().copy_from_slice(&picture);
+        let at = DevRect { x: -32000, y: -32000, w: side as i32, h: side as i32 };
+        let window = layered(w!("BhippiSplashPointer"), at, WS_EX_TRANSPARENT).ok()?;
+        Some(Self { window, dib, side, tip })
+    }
+
+    /// Puts its tip at `x`, `y` on the screen.
+    fn go(&self, x: f32, y: f32) {
+        let to = POINT { x: x.round() as i32 - self.tip, y: y.round() as i32 - self.tip };
+        present(self.window.0, &self.dib, (self.side, self.side), 1., Some(to));
     }
 }
 
@@ -333,7 +350,7 @@ pub fn run(around: Option<DevRect>) -> Result<(), String> {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let motion = crate::shell::bubble::animations_on();
-    let (area, scale) = placement(around);
+    let (area, scale, screen_end) = placement(around);
     let (card_w, card_h) = card_size(area, scale);
     let mut card = Card::new(card_w, card_h);
     let stage = Stage::new(card_w, card_h, scale);
@@ -348,59 +365,56 @@ pub fn run(around: Option<DevRect>) -> Result<(), String> {
     let hwnd = layered(w!("BhippiSplash"), at, WINDOW_EX_STYLE::default())?;
 
     let interval = refresh_interval();
-    let usual = refresh_divisor(interval);
-    let mut divisor = usual;
+    let divisor = refresh_divisor(interval);
     let mut log = FrameLog::from_env();
-    stage.set(dib.bytes());
     // The splash's clock starts when its first frame shows.
     let mut born: Option<(Instant, f32)> = None;
     let mut failed_at: Option<f32> = None;
-    let mut morph_from: Option<f32> = None;
+    let mut over_at: Option<f32> = None;
+    let mut fly_from: Option<f32> = None;
     let mut over: Option<Over> = None;
     let mut out = false;
     let mut last = Instant::now();
-    let mut waves = Waves::default();
-    let (mut steps_done, mut done) = (0, 0.);
+    let mut course = Course::default();
+    let mut pointer = if motion { Pointer::new(scale) } else { None };
+    let unit = card_w as f32 / CARD.0;
+    let corner = (at.x + stage.margin as i32, at.y + stage.margin as i32);
     loop {
         let work = Instant::now();
         let clicked = pump();
         let state = boot::snapshot();
         let now = boot::now();
-        let t = born.map_or(0., |(at, _)| at.elapsed().as_secs_f32());
+        let since = born.map_or(0., |(at, _)| at.elapsed().as_secs_f32());
+        let t = if motion { since } else { STILL };
         let dt = (work - last).as_secs_f32();
         let ready = state.app.is_some();
         // Gone without its ending: the splash was turned off, or the app
         // window was shown without it.
-        let leaving = if !out && (state.over || boot::was_shown()) { FADE } else { -1. };
+        if !out && (state.over || boot::was_shown()) {
+            over_at.get_or_insert(since);
+        }
 
         let mut steps = state.steps;
         if ready {
             steps.leave(StepId::Agents);
         }
-        let finished = steps.progress().0;
-        if finished > steps_done {
-            steps_done = finished;
-            waves.send(t);
-        }
-        done += (finished as f32 - done) * (1. - (-dt.min(0.1) * 7.).exp());
-        if (ready || steps.nearly()) && morph_from.is_none() {
-            morph_from = Some(timeline::morph_start(t));
-        }
+        let looks = steps.looks(now);
+        course.follow(t, looks.map(|look| ready || look == Look::Done), !motion);
         // The app's readiness on this clock (it may beat the first frame).
         let started = born.map_or(now, |(_, at)| at);
-        let pass_from = state.app.zip(morph_from).map(|((_, at), morph)| {
-            if motion { timeline::pass_start(morph, (at - started).max(0.)) } else { t }
-        });
-        let passed = pass_from.map_or(-1., |from| t - from);
-        let pass = (passed / PASS).clamp(0., 1.);
-        let form = if motion {
-            Moment { t, done, waves: waves.running(t), morph: timeline::morph(t, morph_from), pass }
-        } else {
-            Moment { t: STILL, done, ..Moment::default() }
-        };
-        let looks = steps.looks(now);
+        if let (Some((_, at)), Some(told)) = (state.app, course.finished())
+            && over_at.is_none()
+        {
+            fly_from.get_or_insert(if motion {
+                timeline::flight_from((at - started).max(0.), told)
+            } else {
+                since
+            });
+        }
+        let passed = fly_from.map_or(-1., |from| since - from);
+        let f = (passed / FLIGHT).clamp(0., 1.);
 
-        if passed > 0. && motion && over.is_none() && leaving < 0. {
+        if passed > 0. && motion && over.is_none() && over_at.is_none() {
             // From here on the window lies over the app window, and clicks
             // go through it.
             let_clicks_through(hwnd.0);
@@ -413,33 +427,38 @@ pub fn run(around: Option<DevRect>) -> Result<(), String> {
                 DevRect { x: place.x + m, y: place.y + m, w: card_w as i32, h: card_h as i32 };
             over = state.app.and_then(|(app, _)| Over::new(app, from));
         }
+        let (status, holding) = (steps.status(now, ready), steps.holding(now));
+        let scene = Scene {
+            t,
+            still: !motion,
+            course: &course,
+            line: StepId::told(course.lit().len()),
+            status: &status,
+            holding: holding.as_deref(),
+            version: env!("CARGO_PKG_VERSION"),
+        };
         let mut alpha = 1.;
         let drawn;
         if let Some(over) = &mut over {
-            let body = over.body(pass, RADIUS * scale);
+            let body = over.body(f, RADIUS * scale);
             let size = (over.at.w as usize, over.at.h as usize);
-            card.pass(over.dib.bytes(), size.0, &form, body);
+            card.fly(over.dib.bytes(), size.0, f, &body, &scene);
             drawn = work.elapsed().as_secs_f32();
             present(hwnd.0, &over.dib, size, 1., Some(POINT { x: over.at.x, y: over.at.y }));
         } else {
-            alpha = timeline::fade(if passed > 0. { passed } else { leaving }, motion);
-            card.draw(
-                dib.bytes(),
-                stage.margin,
-                &Scene {
-                    form,
-                    still: !motion,
-                    words: if motion { timeline::words(t, pass) } else { 1. },
-                    looks: &looks,
-                    fills: &steps.fills(now),
-                    status: &steps.status(now, ready),
-                    holding: steps.holding(now).as_deref(),
-                    version: env!("CARGO_PKG_VERSION"),
-                },
-            );
-            stage.trim(dib.bytes());
+            let leaving = over_at.map_or(passed, |from| since - from);
+            alpha = timeline::fade(leaving, motion);
+            card.draw(dib.bytes(), &stage, &scene);
             drawn = work.elapsed().as_secs_f32();
             present(hwnd.0, &dib, (stage.w, stage.h), alpha, None);
+        }
+        if let Some(arrow) = &pointer {
+            let end = (screen_end - corner.0) as f32 / unit;
+            let (x, y) = timeline::cursor(t, CARD, end);
+            arrow.go(corner.0 as f32 + x * unit, corner.1 as f32 + y * unit);
+            if t > AWAY || over_at.is_some() {
+                pointer = None;
+            }
         }
         let took = work.elapsed().as_secs_f32();
         let sys_ms = (took - drawn) * 1000.;
@@ -448,9 +467,14 @@ pub fn run(around: Option<DevRect>) -> Result<(), String> {
             unsafe {
                 let _ = ShowWindow(hwnd.0, SW_SHOWNOACTIVATE);
             }
+            if let Some(arrow) = &pointer {
+                // SAFETY: the same for the cursor's window, above the card.
+                unsafe {
+                    let _ = ShowWindow(arrow.window.0, SW_SHOWNOACTIVATE);
+                }
+            }
             born = Some((Instant::now(), boot::now()));
         } else {
-            card.keep_up(took, interval * divisor as f32 * 0.8);
             if let Some(log) = &mut log {
                 let work_ms = took * 1000.;
                 log.push(FrameStat { at: now, dt, finale: passed, work_ms, sys_ms });
@@ -461,29 +485,25 @@ pub fn run(around: Option<DevRect>) -> Result<(), String> {
         // The app comes out once the card covers its window.
         if let Some((app, _)) = state.app
             && !out
-            && leaving < 0.
-            && (pass >= ASK_AT || (!motion && passed >= 0.))
+            && over_at.is_none()
+            && passed >= 0.
+            && (f >= ASK_AT || over.is_none())
         {
             out = true;
             let_clicks_through(hwnd.0);
             win::cloak(app, false);
             boot::shown();
         }
-        if alpha <= 0. || leaving > 0. || (out && (pass >= 1. || !motion)) {
+        if alpha <= 0. || f >= 1. || (out && !motion) {
             break;
         }
         if looks.contains(&Look::Failed) {
-            let since = *failed_at.get_or_insert(t);
-            if clicked || t - since > FAILED_FOR {
+            let from = *failed_at.get_or_insert(since);
+            if clicked || since - from > FAILED_FOR {
                 break;
             }
         }
         next_frame(work, interval, divisor);
-        // Too much for this computer: one refresh more for each frame, which
-        // looks smoother than now and then missing one.
-        if over.is_some() && took > interval * divisor as f32 {
-            divisor = usual + 1;
-        }
     }
     if let Some(log) = &log {
         log.write();

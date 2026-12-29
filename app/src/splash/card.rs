@@ -1,399 +1,408 @@
-//! The splash card, drawn whole on the CPU: the living form of light
-//! ([`entity`](super::entity)) on a dark ground, and under it, small and
-//! thin, the app's name, a fine line per start-up step and what Bhippi is
-//! doing. Nothing here touches a window, so a frame can be drawn in a test
-//! and looked at.
+//! The splash's pictures, drawn whole on the CPU: the box the cursor draws,
+//! the card it becomes (the name, the loop of lights ([`art`](super::art))
+//! and the start-up as a git branch that fills up), and the flight through
+//! the loop into the app. Nothing here touches a window, so a frame can be
+//! drawn in a test and looked at.
 //!
-//! The layout is in the card's own 940 × 560 units and scales with the
+//! The layout is in the card's own 560 × 320 units and scales with the
 //! card (a small window gets a smaller card, a 200 % display a sharper one).
 
-use super::entity::{Entity, Moment};
-use super::glow::Glow;
+use super::art::{Swarm, View, edge, outline};
+use super::paint::{Clip, disc, lights, over, ring, slab};
+use super::stage::Stage;
 use super::steps::{Look, Status};
 use super::team;
 use super::text::{Canvas, Face, Fonts};
-use super::timeline::{clamp01, ease_out, smooth};
+use super::timeline::{
+    Course, DROP, PRESS, STEPS, clamp01, ease_out, grown, mix, opened, pulled, shown, smooth,
+};
 
 /// The card's own size.
-pub const SIZE: (f32, f32) = (940., 560.);
-/// The form is worked out at no more pixels than this per card unit, and
-/// enlarged on a sharper display.
-const SHARPEST: f32 = 1.35;
+pub const SIZE: (f32, f32) = (560., 320.);
 
-/// The ground, before its corners darken: red, green, blue.
-const GROUND: [f32; 3] = [10., 11., 13.];
-const WHITE: [u8; 3] = [240, 243, 246];
-const SOFT: [u8; 3] = [200, 206, 212];
-const DIM: [u8; 3] = [128, 134, 142];
-const GREEN: [u8; 3] = [0x3b, 0xe4, 0x7a];
+const GROUND: [u8; 3] = [14, 15, 17];
+const WHITE: [u8; 3] = [255; 3];
+const NAME: [u8; 3] = [236, 238, 239];
+const SOFT: [u8; 3] = [223, 226, 228];
+const DIM: [u8; 3] = [123, 129, 135];
 const AMBER: [u8; 3] = [0xff, 0xb4, 0x5c];
 const RED: [u8; 3] = [0xff, 0x7a, 0x7a];
+/// The branch before and after the start-up passed.
+const REST: [u8; 3] = [52, 56, 60];
+const DONE: [u8; 3] = [230, 232, 234];
 
-/// Where the words are, in card units.
-const NAME_Y: f32 = 446.;
-const LINES_Y: f32 = 467.;
-const STATUS_Y: f32 = 497.;
-const SENTENCE_Y: f32 = 519.;
-const SENTENCE_W: f32 = 620.;
-const CORNER: (f32, f32) = (30., 534.);
-/// A step's line: how long, how high, and the gap to the next.
-const LINE: (f32, f32, f32) = (26., 1.8, 6.);
+/// The words' and the branch's edges, and their lines.
+const PAD: f32 = 28.;
+const TOP: f32 = 38.;
+const RULE: f32 = 255.5;
+const LANE: f32 = 12.;
+const FOOT: f32 = 289.;
+/// The steps on the side branches.
+const ASIDE: [usize; 2] = [1, 3];
+/// The part of the card the branch is in.
+const BRANCH: Clip = (PAD - 2., RULE - LANE - 3., SIZE.0 - PAD + 2., RULE + 3.);
+/// A code for every step, as a commit has one. They are only for show.
+const CODES: [&str; STEPS] = ["3be47a1", "9f04c2d", "c71e8b0", "05ad6f3", "e2b9147", "6d83fa5"];
 
 /// What a frame shows.
 pub struct Scene<'a> {
-    pub form: Moment,
-    /// Animation effects are off: the form's clock stands still, and a new
-    /// line of words is there at once.
+    pub t: f32,
+    /// Animation effects are off: the card is there at once and stands still.
     pub still: bool,
-    /// How much of the words shows, 0 to 1.
-    pub words: f32,
-    pub looks: &'a [Look],
-    /// How far each step's line is filled, 0 to 1.
-    pub fills: &'a [f32],
+    pub course: &'a Course,
+    /// What the step being told says; the last is "Ready".
+    pub line: &'static str,
     pub status: &'a Status,
-    /// The sentence under the status: what a slow step waits on, or why the
-    /// start-up failed.
+    /// What a slow step waits on, or why the start-up failed.
     pub holding: Option<&'a str>,
     pub version: &'a str,
 }
 
-/// The card on its way to the app window's size, in the window's pixels.
+/// The card on its way to the app window, in the window's pixels.
 #[derive(Debug, Clone, Copy)]
 pub struct Body {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
+    /// Where the card was, and the app window.
+    pub card: (f32, f32),
+    pub app: Clip,
+    /// The corners' radius now.
     pub radius: f32,
-    /// How much of its dark has cleared, 0 to 1.
-    pub clear: f32,
 }
 
 pub struct Card {
     pub w: usize,
     pub h: usize,
-    entity: Entity,
-    glow: Glow,
-    /// The dark ground with a fine grain (so its slow gradients show no
-    /// steps): how light it is, in 128ths of [`GROUND`].
-    ground: Vec<u8>,
-    /// The form as a picture, while the mark rushes past.
-    picture: Vec<u8>,
+    swarm: Swarm,
+    /// How far each pixel of [`BRANCH`] is from the branch's line, in
+    /// pixels, line after line of `wide`.
+    branch: Vec<f32>,
+    wide: usize,
     fonts: Fonts,
-    /// The line shown and when it changed.
-    said: (&'static str, f32),
-    /// How many of the form's points are drawn, 0 to 1.
-    fine: f32,
 }
 
-fn ground(w: usize, h: usize) -> Vec<u8> {
-    let mut out = vec![0; w * h];
-    team::lines(&mut out, w, |y, line| {
-        let mut seed = (y as u32 + 1).wrapping_mul(0x9e37_79b9) | 1;
-        let mut roll = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            (seed >> 8) as f32 / 16_777_216. - 0.5
-        };
-        for (x, px) in line.iter_mut().enumerate() {
-            let away = (x as f32 / w as f32 - 0.5).hypot(y as f32 / h as f32 - 0.42);
-            let light = 1.25 - 0.6 * away;
-            let grain = (roll() + roll() + roll()) * 0.24;
-            *px = ((light + grain) * 128.).clamp(0., 255.) as u8;
+/// Where step `i`'s dot is.
+fn dot(i: usize) -> (f32, f32) {
+    let end = if i + 1 == STEPS { 3.5 } else { 0. };
+    let x = PAD + (SIZE.0 - 2. * PAD) * (i + 1) as f32 / STEPS as f32 - end;
+    (x, RULE - if ASIDE.contains(&i) { LANE } else { 0. })
+}
+
+/// The branch as short straight pieces: the main line, and the side
+/// branches that leave it and come back.
+fn branch() -> Vec<[(f32, f32); 2]> {
+    let mut out = vec![[(PAD, RULE), dot(STEPS - 1)]];
+    for i in ASIDE {
+        let (a, b, y, c) = (dot(i - 1).0 + 8., dot(i + 1).0 - 8., RULE - LANE, 22.);
+        let mut points = Vec::new();
+        for n in 0..=12 {
+            let (k, u) = (n as f32 / 12., 1. - n as f32 / 12.);
+            let across = 3. * u * u * k * 0.6 + 3. * u * k * k * 0.4 + k * k * k;
+            let up = 3. * u * k * k + k * k * k;
+            points.push((a + c * across, mix(RULE, y, up)));
         }
-    });
+        let back: Vec<_> = points.iter().rev().map(|p| (b - (p.0 - a), p.1)).collect();
+        points.extend(back);
+        out.extend(points.windows(2).map(|p| [p[0], p[1]]));
+    }
     out
-}
-
-/// Line `y` of `from` (`w` × `h` BGRA) moved and enlarged: pixel `x` of
-/// `out` shows it at `left + x * step`.
-fn enlarged(
-    from: &[u8],
-    (w, h): (usize, usize),
-    y: f32,
-    left: f32,
-    step: f32,
-    out: &mut [[u8; 4]],
-) {
-    if y < -1. || y > h as f32 {
-        return out.fill([0; 4]);
-    }
-    let y = y.clamp(0., (h - 1) as f32);
-    let (y0, fy) = (y as usize, (y.fract() * 256.) as u32);
-    let line = |y: usize| from[y * w * 4..(y + 1) * w * 4].as_chunks::<4>().0;
-    let (top, foot) = (line(y0), line((y0 + 1).min(h - 1)));
-    for (x, o) in out.iter_mut().enumerate() {
-        let u = left + x as f32 * step;
-        if u < 0. || u >= (w - 1) as f32 {
-            *o = [0; 4];
-            continue;
-        }
-        let (x0, fx) = (u as usize, (u.fract() * 256.) as u32);
-        let (a, b, c, d) = (top[x0], top[x0 + 1], foot[x0], foot[x0 + 1]);
-        *o = std::array::from_fn(|i| {
-            let up = a[i] as u32 * (256 - fx) + b[i] as u32 * fx;
-            let low = c[i] as u32 * (256 - fx) + d[i] as u32 * fx;
-            ((up * (256 - fy) + low * fy) >> 16) as u8
-        });
-    }
-}
-
-fn fill(
-    out: &mut [u8],
-    w: usize,
-    (x, y): (f32, f32),
-    (wide, high): (f32, f32),
-    rgb: [u8; 3],
-    a: f32,
-) {
-    // A box whose edges may lie between pixels.
-    let cover = |at: usize, from: f32, to: f32| {
-        ((at as f32 + 1.).min(to) - (at as f32).max(from)).clamp(0., 1.)
-    };
-    for row in y as usize..(y + high).ceil() as usize {
-        for col in x as usize..(x + wide).ceil() as usize {
-            let a = a * cover(row, y, y + high) * cover(col, x, x + wide);
-            if let Some(px) = out.get_mut((row * w + col) * 4..(row * w + col) * 4 + 3) {
-                for (c, v) in [rgb[2], rgb[1], rgb[0]].into_iter().enumerate() {
-                    px[c] = (px[c] as f32 + (v as f32 - px[c] as f32) * a).round() as u8;
-                }
-            }
-        }
-    }
 }
 
 impl Card {
     /// A card of `w` × `h` device pixels.
     pub fn new(w: usize, h: usize) -> Self {
         let k = w as f32 / SIZE.0;
-        let scale = k.min(SHARPEST);
-        let (lw, lh) = if scale < k {
-            ((w as f32 * scale / k).round() as usize, (h as f32 * scale / k).round() as usize)
-        } else {
-            (w, h)
-        };
-        Self {
-            w,
-            h,
-            entity: Entity::new(lw, lh, scale, team::size()),
-            glow: Glow::new(lw, lh, scale),
-            ground: ground(w, h),
-            picture: vec![0; lw * lh * 4],
-            fonts: Fonts::load(),
-            said: ("", -1.),
-            fine: 1.,
-        }
+        let wide = ((BRANCH.2 - BRANCH.0) * k).ceil() as usize;
+        let mut away = vec![0f32; wide * ((BRANCH.3 - BRANCH.1) * k).ceil() as usize];
+        let pieces = branch();
+        // From a whole pixel of the card on.
+        let (left, top) = ((BRANCH.0 * k).round(), (BRANCH.1 * k).round());
+        team::lines(&mut away, wide, |row, line| {
+            for (col, out) in line.iter_mut().enumerate() {
+                let x = (left + col as f32 + 0.5) / k;
+                let y = (top + row as f32 + 0.5) / k;
+                let near = pieces.iter().map(|&[(ax, ay), (bx, by)]| {
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let at = clamp01(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy));
+                    (x - ax - dx * at).hypot(y - ay - dy * at)
+                });
+                *out = near.fold(f32::MAX, f32::min) * k;
+            }
+        });
+        let swarm = Swarm::new(SIZE.0, SIZE.1);
+        Self { w, h, swarm, branch: away, wide, fonts: Fonts::load() }
     }
 
-    /// A slow computer draws fewer points: `took` is the last frame's work
-    /// and `budget` what it may take.
-    pub fn keep_up(&mut self, took: f32, budget: f32) {
-        if took > budget {
-            self.fine = (self.fine - 0.1).max(0.2);
-        } else if took < budget * 0.6 {
-            self.fine = (self.fine + 0.02).min(1.);
-        }
-    }
-
-    fn form(&mut self, form: &Moment) {
-        self.entity.draw(form, self.fine);
-        let spark = smooth(0., 0.05, form.t + 0.02) * (1. - smooth(0., 0.55, form.t));
-        self.glow.gather(&self.entity, spark);
-    }
-
-    /// Draws the frame into the middle of `out` (BGRA, with `margin` pixels
-    /// round the card).
-    pub fn draw(&mut self, out: &mut [u8], margin: usize, scene: &Scene) {
-        let (w, h) = (self.w, self.h);
-        let wide = w + 2 * margin;
-        if out.len() != wide * (h + 2 * margin) * 4 {
+    /// Draws the frame on `out`, the whole window of `stage` (premultiplied
+    /// BGRA).
+    pub fn draw(&mut self, out: &mut [u8], stage: &Stage, scene: &Scene) {
+        if out.len() != stage.w * stage.h * 4 {
             return;
         }
-        self.form(&scene.form);
-        let same = self.glow.w == w;
-        if !same {
-            self.glow.develop(&mut self.picture);
-        }
-        let (glow, ground, picture) = (&self.glow, &self.ground, &self.picture);
-        let step = glow.w as f32 / w as f32;
-        // The ground's colour for every lightness, so a line is one look-up.
-        let tones: Vec<[u32; 3]> = (0..256)
-            .map(|v| [2, 1, 0].map(|c: usize| (GROUND[c] * v as f32 * 2.) as u32))
-            .collect();
-        let shade = |light: [u8; 4], under: u8| {
-            let tone = &tones[under as usize];
-            let c = |i: usize| {
-                let light = light[i] as u32;
-                (light + ((tone[i] * (255 - light)) >> 16)).min(255) as u8
-            };
-            [c(0), c(1), c(2), 255]
-        };
-        let card = &mut out[margin * wide * 4..(margin + h) * wide * 4];
-        team::lines(card, wide * 4, |y, line| {
-            let line = &mut line.as_chunks_mut::<4>().0[margin..margin + w];
-            let under = &ground[y * w..(y + 1) * w];
-            if same {
-                glow.line(y, |x, light| line[x] = shade(light, under[x]));
-            } else {
-                let y = (y as f32 + 0.5) * step - 0.5;
-                enlarged(picture, (glow.w, glow.h), y, 0.5 * step - 0.5, step, line);
-                line.iter_mut().zip(under).for_each(|(px, &under)| *px = shade(*px, under));
-            }
-        });
-        if scene.words > 0. {
-            self.words(out, margin, scene);
-        }
-    }
-
-    /// Draws the mark rushing past while the card, grown to `body`, clears
-    /// off the app, into `out` (premultiplied BGRA, `w` wide).
-    pub fn pass(&mut self, out: &mut [u8], w: usize, form: &Moment, body: Body) {
-        // It moves fast now and the window is bigger: fewer points do.
-        self.entity.draw(form, self.fine * 0.7);
-        self.glow.gather(&self.entity, 0.);
-        self.glow.develop(&mut self.picture);
-        let (glow, picture) = (&self.glow, &self.picture);
-        let zoom = (body.w / glow.w as f32).max(body.h / glow.h as f32);
-        let left = body.x + body.w / 2. - glow.w as f32 / 2. * zoom;
-        let top = body.y + body.h * 0.385 - glow.h as f32 * 0.385 * zoom;
-        let dark = 1. - body.clear;
-        // The last of the light goes with the dark.
-        let last = 1. - smooth(0.75, 1., form.pass);
-        let under = GROUND.map(|v| v * 1.05);
-        team::lines(out, w * 4, |y, line| {
-            let line = line.as_chunks_mut::<4>().0;
-            let v = y as f32 + 0.5 - body.y;
-            if v <= -1. || v >= body.h + 1. {
-                return line.fill([0; 4]);
-            }
-            // The rounded corners: how far in this line starts.
-            let r = body.radius;
-            let deep = (r - v).max(v - (body.h - r)).clamp(0., r);
-            let inset = r - (r * r - deep * deep).sqrt();
-            let (from, to) = (body.x + inset, body.x + body.w - inset);
-            let edge = (v + 0.5).min(body.h - v + 0.5).clamp(0., 1.);
-            let first = (from.floor().max(0.) as usize).min(w);
-            let end = (to.ceil().max(0.) as usize).clamp(first, w);
-            line[..first].fill([0; 4]);
-            line[end..].fill([0; 4]);
-            let at = (y as f32 + 0.5 - top) / zoom - 0.5;
-            let start = (first as f32 + 0.5 - left) / zoom - 0.5;
-            let size = (glow.w, glow.h);
-            enlarged(picture, size, at, start, 1. / zoom, &mut line[first..end]);
-            let shown = (last * 256.) as u32;
-            let base = [under[2], under[1], under[0]].map(|v| (v * dark * 256.) as u32);
-            let solid = (dark * 255.) as u32;
-            for px in &mut line[first..end] {
-                let light = px.map(|v| (v as u32 * shown) >> 8);
-                for c in 0..3 {
-                    px[c] = (light[c] + ((base[c] * (255 - light[c])) >> 16)).min(255) as u8;
-                }
-                px[3] = (light[3] + ((solid * (255 - light[3])) / 255)).min(255) as u8;
-            }
-            let mut soften = |x: usize, cover: f32| {
-                if let Some(px) = line.get_mut(x) {
-                    *px = px.map(|v| (v as f32 * cover) as u8);
-                }
-            };
-            if end > first {
-                soften(first, (first as f32 + 1. - from).clamp(0., 1.));
-                soften(end - 1, (to - (end - 1) as f32).clamp(0., 1.));
-            }
-            if edge < 1. {
-                (first..end).for_each(|x| soften(x, edge));
-            }
-        });
-    }
-
-    fn words(&mut self, out: &mut [u8], margin: usize, scene: &Scene) {
+        let open = if scene.still { 1. } else { opened(scene.t) };
         let k = self.w as f32 / SIZE.0;
-        let px = |v: f32| v * k;
-        let edge = margin as f32;
-        // Down the card, on the whole picture.
-        let down = |v: f32| v * k + edge;
-        let (w, h, shown) = (self.w + 2 * margin, self.h + 2 * margin, scene.words);
-        let middle = w as f32 / 2.;
+        let m = stage.margin as f32;
+        if open > 0. {
+            stage.set(out);
+            let [b, g, r] = [GROUND[2], GROUND[1], GROUND[0]];
+            for line in out.chunks_exact_mut(stage.w * 4).skip(stage.margin).take(self.h) {
+                let line = &mut line.as_chunks_mut::<4>().0[stage.margin..stage.margin + self.w];
+                line.fill([b, g, r, 255]);
+            }
+            let all = self.swarm.lights(scene.t, scene.course.lit(), k, (m, m));
+            let mut canvas = Canvas { buf: out, w: stage.w, h: stage.h };
+            let clip = (m, m, m + self.w as f32, m + self.h as f32);
+            lights(&mut canvas, &all, clip);
+            self.words(&mut canvas, (m, m), 1., scene);
+            stage.trim(out);
+            if open < 1. {
+                let much = (open * 256.) as u32;
+                out.iter_mut().for_each(|v| *v = ((*v as u32 * much) >> 8) as u8);
+            }
+        } else {
+            out.fill(0);
+        }
+        if !scene.still {
+            let mut canvas = Canvas { buf: out, w: stage.w, h: stage.h };
+            self.marquee(&mut canvas, m, k, scene.t, open);
+        }
+    }
+
+    /// The box as the cursor draws it, its size, and the two clicks.
+    fn marquee(&mut self, canvas: &mut Canvas, m: f32, k: f32, t: f32, open: f32) {
+        for (at, corner) in [(PRESS, (0., 0.)), (DROP, SIZE)] {
+            let a = (t - at) / 0.35;
+            if a > 0. && a < 1. {
+                let place = (m + corner.0 * k, m + corner.1 * k);
+                ring(canvas, place, (4. + 20. * ease_out(a)) * k, 1.5 * k, WHITE, 0.6 * (1. - a));
+            }
+        }
+        if t < PRESS || open >= 1. {
+            return;
+        }
+        let k01 = pulled(t);
+        let (w, h) = ((self.w as f32 * k01).round().max(2.), (self.h as f32 * k01).round().max(2.));
+        let line = k.round().max(1.);
+        slab(canvas, (m, m, w, h), 0., WHITE, 0.07 * (1. - open));
+        let rim = 0.85 * (1. - open);
+        for part in [
+            (m, m, w, line),
+            (m, m + h - line, w, line),
+            (m, m + line, line, h - 2. * line),
+            (m + w - line, m + line, line, h - 2. * line),
+        ] {
+            slab(canvas, part, 0., WHITE, rim);
+        }
+        let tools = 1. - smooth(DROP, DROP + 0.16, t);
+        if tools <= 0. {
+            return;
+        }
+        let side = (5. * k).round();
+        for (x, y) in [(0., 0.), (w, 0.), (0., h), (w, h)] {
+            let place = ((m + x - side / 2.).round(), (m + y - side / 2.).round(), side, side);
+            slab(canvas, place, 0., WHITE, tools);
+        }
+        let say = format!("{:.0} × {:.0}", SIZE.0 * k01, SIZE.1 * k01);
+        let size = 10.5 * k;
+        let wide = self.fonts.width(&say, Face::Mono, size, 0.);
+        if w > 60. * k {
+            let x = m + w / 2. - wide / 2.;
+            let place = (x - 7. * k, m + h + 9. * k, wide + 14. * k, 18. * k);
+            slab(canvas, place, 4. * k, WHITE, tools);
+            let ink = [16., 18., 20.].map(|v| (v * tools) as u8);
+            let y = m + h + 21.7 * k;
+            self.fonts.draw(canvas, x, y, &say, Face::Mono, size, ink, tools, 0.);
+        }
+    }
+
+    /// The name, the version, the branch and what is being done, on the
+    /// opaque card whose corner is at `corner`, at `shown`.
+    fn words(&mut self, canvas: &mut Canvas, corner: (f32, f32), shown: f32, scene: &Scene) {
+        let (k, t) = (self.w as f32 / SIZE.0, scene.t);
+        let come = if scene.still { 1. } else { smooth(DROP + 0.12, DROP + 0.5, t) } * shown;
+        if come <= 0. {
+            return;
+        }
+        let place = |x: f32, y: f32| (corner.0 + x * k, corner.1 + y * k);
+        let right = SIZE.0 - PAD;
         let fonts = &mut self.fonts;
+        let (x, y) = place(PAD, TOP);
+        fonts.draw(canvas, x, y, "Bhippi OS", Face::Name, 13. * k, NAME, come, 0.);
+        let version = format!("Version {}", scene.version);
+        let x = place(right, 0.).0 - fonts.width(&version, Face::Small, 10.5 * k, 0.);
+        fonts.draw(canvas, x, y, &version, Face::Small, 10.5 * k, DIM, come, 0.);
 
-        // The steps, a fine line each.
-        let count = scene.looks.len() as f32;
-        let (long, high, gap) = LINE;
-        let start = middle - px(count * long + (count - 1.) * gap) / 2.;
-        for (i, &look) in scene.looks.iter().enumerate() {
-            let x = (start + px(i as f32 * (long + gap))).round();
-            let at = (x, down(LINES_Y).round());
-            let size = (px(long).round(), px(high).round().max(1.));
-            fill(out, w, at, size, [62, 65, 70], shown * 0.9);
-            let (tone, much) = match look {
-                Look::Waiting => continue,
-                Look::Done => (WHITE, 1.),
-                Look::Active => (GREEN, scene.fills.get(i).copied().unwrap_or(0.)),
-                Look::Slow => (AMBER, scene.fills.get(i).copied().unwrap_or(0.)),
-                Look::Failed => (RED, 1.),
-            };
-            fill(out, w, at, (size.0 * clamp01(much), size.1), tone, shown);
+        if scene.status.look == Look::Failed {
+            let (x, y) = place(PAD, RULE - 6.);
+            fonts.draw(canvas, x, y, scene.status.line, Face::Small, 12. * k, RED, come, 0.);
+            let why = scene.holding.unwrap_or_default();
+            let lines = fonts.wrap(why, Face::Small, 11. * k, (right - PAD) * k, 2);
+            for (i, line) in lines.iter().enumerate() {
+                let y = place(0., FOOT - 16. + 16. * i as f32).1;
+                fonts.draw(canvas, x, y, line, Face::Small, 11. * k, SOFT, come, 0.);
+            }
+            return;
         }
 
-        let mut canvas = Canvas { buf: out, w, h };
-        // The name draws together as it comes.
-        let apart = px(11. + 7. * (1. - shown));
-        let (name, size) = ("BHIPPI OS", px(26.));
-        let wide = fonts.width(name, Face::Light, size, apart);
-        let x = middle - wide / 2.;
-        fonts.draw(&mut canvas, x, down(NAME_Y), name, Face::Light, size, WHITE, shown, apart);
-
-        // What it is doing: a new line comes up from below.
-        let status = scene.status;
-        if status.line != self.said.0 {
-            self.said = (status.line, scene.form.t);
+        // The branch, white as far as the start-up is.
+        let head = place(PAD + (right - PAD) * scene.course.far(t), 0.).0;
+        let left = (corner.0 + (BRANCH.0 * k).round()) as usize;
+        let top = (corner.1 + (BRANCH.1 * k).round()) as usize;
+        let half = 0.625 * k;
+        for (row, line) in self.branch.chunks_exact(self.wide).enumerate() {
+            let at = ((top + row) * canvas.w + left) * 4;
+            let Some(out) = canvas.buf.get_mut(at..at + self.wide * 4) else { break };
+            for (col, (px, away)) in out.as_chunks_mut::<4>().0.iter_mut().zip(line).enumerate() {
+                let cover = clamp01(half + 0.5 - away);
+                if cover > 0. {
+                    let past = clamp01(head - (left + col) as f32);
+                    let tone =
+                        std::array::from_fn(|c| mix(REST[c] as f32, DONE[c] as f32, past) as u8);
+                    over(px, tone, cover * come);
+                }
+            }
         }
-        let turn =
-            if scene.still { 1. } else { ease_out((scene.form.t - self.said.1 + 0.03) / 0.25) };
-        let tone = match status.look {
-            Look::Slow => AMBER,
-            Look::Failed => RED,
-            _ => SOFT,
-        };
-        let y = down(STATUS_Y + 5. * (1. - turn));
-        let (size, apart) = (px(15.4), px(0.4));
-        let wide = fonts.width(status.line, Face::Small, size, apart);
-        let x = middle - wide / 2.;
-        let a = turn * shown;
-        fonts.draw(&mut canvas, x, y, status.line, Face::Small, size, tone, a, apart);
-        let x = middle + wide / 2. + px(11.);
-        fonts.draw(&mut canvas, x, y, &status.time, Face::Small, px(14.2), DIM, a, 0.);
-        if let Some(sentence) = scene.holding {
-            let size = px(14.2);
-            for (i, line) in
-                fonts.wrap(sentence, Face::Small, size, px(SENTENCE_W), 2).iter().enumerate()
-            {
-                let x = middle - fonts.width(line, Face::Small, size, 0.) / 2.;
-                let y = down(SENTENCE_Y + 18. * i as f32);
-                fonts.draw(&mut canvas, x, y, line, Face::Small, size, SOFT, shown * 0.9, 0.);
+        let slow = scene.status.look == Look::Slow;
+        for i in 0..STEPS {
+            let (x, y) = dot(i);
+            let at = place(x, y);
+            // A gap round the dot keeps the line off it.
+            disc(canvas, at, 5.6 * k, GROUND, come);
+            match scene.course.lit().get(i) {
+                Some(lit) => {
+                    let pop = 1. - ease_out((t - lit) / 0.45);
+                    if pop > 0. {
+                        ring(canvas, at, (13. - 9. * pop) * k, k, WHITE, 0.5 * pop * come);
+                    }
+                    disc(canvas, at, (3.2 + 1.2 * pop) * k, WHITE, come);
+                }
+                None => {
+                    let tone =
+                        if slow && i == scene.course.lit().len() { AMBER } else { [74, 79, 84] };
+                    ring(canvas, at, 3.2 * k, 1.25 * k, tone, come);
+                }
             }
         }
 
-        // In the corners: how many steps are done, and the version.
-        let done = scene.looks.iter().filter(|&&look| look == Look::Done).count();
-        let count = format!("{done:02} / {:02}", scene.looks.len());
-        let version = format!("v{}", scene.version);
-        let (size, y) = (px(12.8), down(CORNER.1));
-        let apart = px(0.7);
-        fonts.draw(
-            &mut canvas,
-            edge + px(CORNER.0),
-            y,
-            &count,
-            Face::Small,
-            size,
-            DIM,
-            shown,
-            apart,
-        );
-        let wide = fonts.width(&version, Face::Small, size, apart);
-        let x = w as f32 - edge - px(CORNER.0) - wide;
-        fonts.draw(&mut canvas, x, y, &version, Face::Small, size, DIM, shown, apart);
+        // What it is doing: the old line goes, then the new one comes up.
+        let since = t - scene.course.since(scene.course.lit().len());
+        let turn = ease_out((since - 0.09) / 0.3);
+        let (x, y) = place(PAD, FOOT + 6. * (1. - turn));
+        let size = 12. * k;
+        let mut used =
+            fonts.draw(canvas, x, y, scene.line, Face::Small, size, SOFT, come * turn, 0.);
+        if slow {
+            let time = &scene.status.time;
+            used += 8. * k;
+            used +=
+                fonts.draw(canvas, x + used, y, time, Face::Small, size, AMBER, come * turn, 0.);
+        }
+        // On the right the step's code, which turns over like a counter
+        // before it settles, or what a slow step waits on.
+        let y = place(0., FOOT).1;
+        let end = place(right, 0.).0;
+        if let Some(why) = scene.holding.filter(|_| slow) {
+            let size = 10.5 * k;
+            let why = fonts.fit(why, Face::Small, size, end - x - used - 20. * k);
+            let x = end - fonts.width(&why, Face::Small, size, 0.);
+            fonts.draw(canvas, x, y, &why, Face::Small, size, DIM, come, 0.);
+            return;
+        }
+        let code: String = CODES[scene.course.lit().len().min(STEPS - 1)]
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let turned = (t * 28.).floor() as usize * 7 + i * 5;
+                let any = b"0123456789abcdef"[(turned * turned / 3 + i) % 16];
+                if since > 0.12 + i as f32 * 0.045 { c } else { any as char }
+            })
+            .collect();
+        let size = 11. * k;
+        let x = end - fonts.width(&code, Face::Mono, size, 0.);
+        fonts.draw(canvas, x, y, &code, Face::Mono, size, DIM, come, 0.);
+    }
+
+    /// Draws the flight at `f` into `out` (premultiplied BGRA, `w` wide):
+    /// the card grown towards the app window, the app seen through the
+    /// loop's holes, and the lights streaking past.
+    pub fn fly(&mut self, out: &mut [u8], w: usize, f: f32, body: &Body, scene: &Scene) {
+        let (k, t) = (self.w as f32 / SIZE.0, scene.t);
+        let (app, grow) = (body.app, grown(f));
+        let x = mix(body.card.0, app.0, grow);
+        let y = mix(body.card.1, app.1, grow);
+        let wide = mix(self.w as f32, app.2, grow);
+        let high = mix(self.h as f32, app.3, grow);
+        // The app window's middle in the card's units.
+        let to = ((app.0 + app.2 / 2. - body.card.0) / k, (app.1 + app.3 / 2. - body.card.1) / k);
+        let view = |f: f32| View::new(f, to, app.2 / k);
+        let now = view(f);
+        let line = outline(t, &now);
+        let holes: Vec<(f32, f32)> =
+            line.iter().map(|p| (body.card.0 + p.0 * k, body.card.1 + p.1 * k)).collect();
+        let clear = shown(f);
+        // What the loop never reached clears with the last of the lights.
+        let dark = 1. - smooth(0.86, 1., f);
+        let [b, g, r] = [GROUND[2], GROUND[1], GROUND[0]].map(|v| (v as f32 * dark) as u8);
+        let solid = [b, g, r, (255. * dark) as u8];
+        team::lines(out, w * 4, |row, line| {
+            let line = line.as_chunks_mut::<4>().0;
+            line.fill([0; 4]);
+            let v = row as f32 + 0.5 - y;
+            if v <= 0. || v >= high {
+                return;
+            }
+            let (from, end) = (x.max(0.) as usize, ((x + wide).ceil() as usize).min(w));
+            line[from..end].fill(solid);
+            if clear <= 0. {
+                return;
+            }
+            let at = row as f32 + 0.5;
+            let mut cuts: Vec<f32> = holes
+                .windows(2)
+                .filter(|p| (p[0].1 > at) != (p[1].1 > at))
+                .map(|p| p[0].0 + (p[1].0 - p[0].0) * (at - p[0].1) / (p[1].1 - p[0].1))
+                .collect();
+            cuts.sort_by(f32::total_cmp);
+            for hole in cuts.as_chunks::<2>().0 {
+                let (a, b) = (hole[0].max(from as f32), hole[1].min(end as f32));
+                if a >= b {
+                    continue;
+                }
+                for (i, px) in
+                    line[..(b.ceil() as usize).min(end)].iter_mut().enumerate().skip(a as usize)
+                {
+                    let cover = ((i as f32 + 1.).min(b) - (i as f32).max(a)).clamp(0., 1.);
+                    let keep = ((1. - clear * cover) * 256.) as u32;
+                    *px = px.map(|v| ((v as u32 * keep) >> 8) as u8);
+                }
+            }
+        });
+        let high_lines = out.len() / (w * 4);
+        let mut canvas = Canvas { buf: out, w, h: high_lines };
+        let was = view((f - 0.02).max(0.));
+        let mut all = edge(&line, f, &now, k, body.card);
+        all.extend(self.swarm.streaks(t, f, (&was, &now), k, body.card));
+        lights(&mut canvas, &all, (x, y, x + wide, y + high));
+        self.words(&mut canvas, body.card, 1. - smooth(0., 0.13, f), scene);
+        round(out, w, (x, y, wide, high), body.radius);
+    }
+}
+
+/// Clears the corners of the box `x`, `y`, `w`, `h` outside `radius`.
+fn round(out: &mut [u8], wide: usize, (x, y, w, h): Clip, radius: f32) {
+    let r = radius.ceil() as usize + 1;
+    let (left, top) = (x.max(0.) as usize, y.max(0.) as usize);
+    let (right, foot) = ((x + w).ceil() as usize, (y + h).ceil() as usize);
+    for row in (top..top + r).chain(foot.saturating_sub(r)..foot) {
+        for col in (left..left + r).chain(right.saturating_sub(r)..right) {
+            let dx = (col as f32 + 0.5 - x - w / 2.).abs() - w / 2. + radius;
+            let dy = (row as f32 + 0.5 - y - h / 2.).abs() - h / 2. + radius;
+            let keep = clamp01(0.5 - (dx.max(0.).hypot(dy.max(0.)) - radius));
+            if keep < 1.
+                && col < wide
+                && let Some(px) = out.get_mut((row * wide + col) * 4..(row * wide + col) * 4 + 4)
+            {
+                px.iter_mut().for_each(|v| *v = (*v as f32 * keep) as u8);
+            }
+        }
     }
 }
 
@@ -402,180 +411,93 @@ mod tests {
     use super::super::steps::{StepId, Steps};
     use super::*;
 
-    fn still(card: &mut Card, steps: &Steps, now: f32, form: Moment) -> Vec<u8> {
-        let mut out = vec![0u8; card.w * card.h * 4];
-        let (looks, fills) = (steps.looks(now), steps.fills(now));
-        let status = steps.status(now, false);
-        let (still, words, holding, version) = (true, 1., None, "0.1.42");
-        let scene = Scene {
-            form,
-            still,
-            words,
-            looks: &looks,
-            fills: &fills,
-            status: &status,
-            holding,
-            version,
-        };
-        card.draw(&mut out, 0, &scene);
+    fn frame(card: &mut Card, stage: &Stage, steps: &Steps, course: &Course, t: f32) -> Vec<u8> {
+        let mut out = vec![0u8; stage.w * stage.h * 4];
+        let (status, holding) = (steps.status(t, false), steps.holding(t));
+        let line = StepId::told(course.lit().len());
+        let (still, holding, version) = (false, holding.as_deref(), "0.1.44");
+        let status = &status;
+        card.draw(&mut out, stage, &Scene { t, still, course, line, status, holding, version });
         out
     }
 
-    fn frame(card: &mut Card, steps: &Steps, now: f32, form: Moment, words: f32) -> Vec<u8> {
-        let holding = steps.holding(now);
-        let scene = Scene {
-            form,
-            still: false,
-            words,
-            looks: &steps.looks(now),
-            fills: &steps.fills(now),
-            status: &steps.status(now, steps.progress().0 == StepId::SHOWN.len()),
-            holding: holding.as_deref(),
-            version: "0.1.42",
-        };
-        let mut out = vec![0u8; card.w * card.h * 4];
-        card.draw(&mut out, 0, &scene);
-        out
+    fn brightest(out: &[u8], w: usize, x: std::ops::Range<usize>, y: std::ops::Range<usize>) -> u8 {
+        let rows = y.map(|y| &out[(y * w + x.start) * 4..(y * w + x.end) * 4]);
+        rows.flat_map(|r| r.as_chunks::<4>().0).map(|p| p[1]).max().unwrap_or(0)
     }
 
     #[test]
-    fn with_animation_effects_off_a_new_line_of_words_is_there_at_once() {
-        let mut steps = Steps::default();
-        steps.begin(StepId::Data, 0.);
-        // Where the status line stands, on a card whose clock stands still.
-        let words = |card: &Card, frame: &[u8]| bright(card, frame, 0.40..0.60, 0.86..0.90);
-        let mut card = Card::new(760, 453);
-        let first = still(&mut card, &steps, 0.1, at(1.7));
-        let first = words(&card, &first);
-        let mut card = Card::new(760, 453);
-        frame(&mut card, &steps, 0.1, at(1.7), 1.);
-        let settled = frame(&mut card, &steps, 0.1, at(2.7), 1.);
-        let settled = words(&card, &settled);
-        assert!((first - settled).abs() < settled * 0.1, "{first} {settled}");
-        // While with them on it fades in.
-        let mut card = Card::new(760, 453);
-        let fading = frame(&mut card, &steps, 0.1, at(1.7), 1.);
-        assert!(words(&card, &fading) < first * 0.8);
-    }
-
-    fn at(t: f32) -> Moment {
-        Moment { t, ..Moment::default() }
-    }
-
-    /// The average brightness of the card's part `x`, `y` (0 to 1).
-    fn bright(card: &Card, frame: &[u8], x: std::ops::Range<f32>, y: std::ops::Range<f32>) -> f32 {
-        let (w, h) = (card.w as f32, card.h as f32);
-        let (mut sum, mut n) = (0., 0.);
-        for row in (y.start * h) as usize..(y.end * h) as usize {
-            for col in (x.start * w) as usize..(x.end * w) as usize {
-                sum += frame[(row * card.w + col) * 4 + 1] as f32;
-                n += 1.;
-            }
-        }
-        sum / n
-    }
-
-    #[test]
-    fn the_form_grows_from_a_spark_and_stays_clear_of_the_words() {
-        let mut card = Card::new(470, 280);
-        let steps = Steps::default();
-        let first = frame(&mut card, &steps, 0., at(0.02), 0.);
-        assert!(first.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
-        // The first frame already has its green spark, on a dark card.
-        let spark = bright(&card, &first, 0.48..0.52, 0.35..0.42);
-        assert!(spark > 60., "{spark}");
-        assert!(bright(&card, &first, 0. ..0.2, 0.7..1.) < 25.);
-        for t in [1., 2., 3., 6., 30.] {
-            let grown = frame(&mut card, &steps, 0., at(t), 0.);
-            let form = bright(&card, &grown, 0.35..0.65, 0.2..0.6);
-            assert!(form > 60., "{t}: {form}");
-            let foot = bright(&card, &grown, 0.3..0.7, 0.84..0.96);
-            assert!(foot < 45., "{t}: {foot}");
-        }
-    }
-
-    #[test]
-    fn the_mark_has_its_green_node_at_the_top_left() {
-        let mut card = Card::new(470, 280);
-        let form = Moment { t: 3., morph: 1., ..Moment::default() };
-        let mark = frame(&mut card, &Steps::default(), 0., form, 0.);
-        let greenest = mark
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .enumerate()
-            .filter(|(_, px)| px[1] as i32 - px[2].max(px[0]) as i32 > 70)
-            .map(|(i, _)| (i % 470, i / 470))
-            .collect::<Vec<_>>();
-        assert!(greenest.len() > 40, "{}", greenest.len());
-        assert!(greenest.iter().all(|&(x, y)| x < 235 && y < 90), "{greenest:?}");
-    }
-
-    #[test]
-    fn at_the_end_nothing_is_left_over_the_app() {
-        let mut card = Card::new(470, 280);
-        let (w, h) = (600, 400);
-        let body = |clear| Body { x: 0., y: 0., w: 600., h: 400., radius: 8., clear };
-        let mut out = vec![7u8; w * h * 4];
-        let form = |pass| Moment { t: 3., morph: 1., pass, ..Moment::default() };
-        card.pass(&mut out, w, &form(0.3), body(0.));
-        // The app is covered, but for the rounded corners.
-        assert_eq!(out[3], 0);
-        assert_eq!(out[(200 * w + 300) * 4 + 3], 255);
-        card.pass(&mut out, w, &form(0.6), body(0.5));
-        // Premultiplied: no colour is brighter than its alpha.
-        assert!(out.as_chunks::<4>().0.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])));
-        card.pass(&mut out, w, &form(1.), body(1.));
+    fn the_box_is_drawn_opens_and_holds_the_loop_and_the_branch() {
+        let (mut card, stage) = (Card::new(560, 320), Stage::new(560, 320, 1.));
+        let (steps, mut course) = (Steps::default(), Course::default());
+        let m = stage.margin;
+        // Nothing until the cursor has pressed.
+        let out = frame(&mut card, &stage, &steps, &course, 0.3);
         assert!(out.iter().all(|&v| v == 0));
+        // Half drawn: see-through, with a line round it.
+        let out = frame(&mut card, &stage, &steps, &course, 0.93);
+        let inside = out[((m + 40) * stage.w + m + 40) * 4 + 3];
+        assert!((10..30).contains(&inside), "{inside}");
+        assert_eq!(out[((m + 300) * stage.w + m + 500) * 4 + 3], 0);
+        assert!(brightest(&out, stage.w, m..m + 200, m..m + 2) > 180);
+        // Open: solid, the loop in the middle, the words clear of it.
+        course.follow(3., [true, true, false, false, false, false], false);
+        course.follow(3.2, [true, true, false, false, false, false], false);
+        let out = frame(&mut card, &stage, &steps, &course, 4.);
+        assert_eq!(out[((m + 100) * stage.w + m + 60) * 4 + 3], 255);
+        assert!(brightest(&out, stage.w, m + 150..m + 410, m + 80..m + 200) > 200);
+        assert!(brightest(&out, stage.w, m + 30..m + 530, m + 218..m + 238) < 40);
+        // The branch is white where the start-up was and grey ahead.
+        let line = (m as f32 + RULE) as usize;
+        assert!(brightest(&out, stage.w, m + 60..m + 80, line - 1..line + 2) > 200);
+        assert!(brightest(&out, stage.w, m + 390..m + 420, line - 1..line + 2) < 90);
+        assert!(out.as_chunks::<4>().0.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])));
     }
 
-    /// Writes the card at several moments of a start-up to
-    /// `BHIPPI_SHOT_DIR` (or the temp folder) for a look, and prints what a
-    /// frame takes: `cargo test -p bhippi splash_pictures -- --ignored`.
     #[test]
-    #[ignore = "writes pictures for a visual check"]
-    fn splash_pictures() {
-        let dir = std::env::var_os("BHIPPI_SHOT_DIR")
-            .map_or_else(|| std::env::temp_dir().join("bhippi-splash"), std::path::PathBuf::from);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (suffix, w, h) in [("", 760, 453), ("@2x", 1520, 906)] {
-            let save = |name: &str, bgra: &[u8]| {
-                let mut rgba = bgra.to_vec();
-                rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px.swap(0, 2));
-                let kind = image::ColorType::Rgba8;
-                image::save_buffer(dir.join(format!("{name}{suffix}.png")), &rgba, w, h, kind)
-                    .unwrap();
-            };
-            let made = std::time::Instant::now();
-            let mut card = Card::new(w as usize, h as usize);
-            println!("{w}: made in {:?}", made.elapsed());
-            let mut steps = Steps::default();
-            steps.begin(StepId::Data, 0.03);
-            save("1-first", &frame(&mut card, &steps, 0.06, at(0.02), 0.));
-            save("2-born", &frame(&mut card, &steps, 0.2, at(0.2), 0.3));
-            steps.done(StepId::Data, 0.11, "");
-            steps.done(StepId::Sessions, 0.4, "");
-            steps.begin(StepId::Window, 0.4);
-            let form = Moment { t: 0.75, done: 2., waves: vec![0.3], ..Moment::default() };
-            save("3-window", &frame(&mut card, &steps, 0.9, form, 1.));
-            save("4-later", &frame(&mut card, &steps, 1.7, at(1.7), 1.));
-            steps.done(StepId::Window, 1.8, "");
-            steps.done(StepId::Server, 1.8, "");
-            let mut slow = steps.clone();
-            slow.begin(StepId::Projects, 1.8);
-            save("5-slow", &frame(&mut card, &slow, 5.6, at(5.6), 1.));
-            slow.fail(StepId::Projects, "the database is locked by another program");
-            save("6-failed", &frame(&mut card, &slow, 6., at(6.), 1.));
-            StepId::ALL.into_iter().for_each(|id| steps.done(id, 2.3, ""));
-            for (i, morph) in [0.3, 0.6, 0.8, 1.].into_iter().enumerate() {
-                let form = Moment { t: 2.3, done: 7., morph, ..Moment::default() };
-                save(&format!("7-mark-{i}"), &frame(&mut card, &steps, 2.3, form, 1.));
-            }
-            let started = std::time::Instant::now();
-            for i in 0..60 {
-                frame(&mut card, &steps, 2.3, at(1. + i as f32 / 60.), 1.);
-            }
-            println!("{w}: {:?} a frame", started.elapsed() / 60);
-        }
+    fn the_flight_opens_the_loop_onto_the_app_and_leaves_nothing() {
+        let mut card = Card::new(560, 320);
+        let (w, h) = (1000, 640);
+        let app = (0., 0., 1000., 640.);
+        let body = Body { card: (220., 160.), app, radius: 9. };
+        let (steps, mut course) = (Steps::default(), Course::default());
+        course.follow(9., [true; STEPS], true);
+        let status = &steps.status(9., true);
+        let mut fly = |f: f32| {
+            let mut out = vec![7u8; w * h * 4];
+            let (t, line, still) = (9. + f, "Ready", false);
+            let scene =
+                Scene { t, still, course: &course, line, status, holding: None, version: "1" };
+            card.fly(&mut out, w, f, &body, &scene);
+            assert!(out.as_chunks::<4>().0.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])));
+            out
+        };
+        // Covered whole before the app comes out under it, but its corners.
+        let out = fly(super::super::timeline::ASK_AT);
+        let clear = out.as_chunks::<4>().0.iter().filter(|p| p[3] < 255).count();
+        assert!(clear > 4 && clear < 200, "{clear}");
+        assert_eq!(out[3], 0);
+        // Half way: the app shows through the holes, not beside them.
+        let out = fly(0.55);
+        let through = |x: usize, y: usize| out[(y * w + x) * 4 + 3];
+        let open = (300..340).flat_map(|y| (480..520).map(move |x| (x, y)));
+        assert!(open.filter(|&(x, y)| through(x, y) == 0).count() > 800);
+        assert_eq!(through(960, 20), 255);
+        assert!(fly(1.).iter().all(|&v| v == 0));
+    }
+
+    #[test]
+    fn a_slow_step_and_a_failure_say_what_is_wrong() {
+        let (mut card, stage) = (Card::new(560, 320), Stage::new(560, 320, 1.));
+        let (mut steps, course) = (Steps::default(), Course::default());
+        steps.begin(StepId::Data, 0.);
+        let redder = |out: &[u8]| {
+            let px = out.as_chunks::<4>().0.iter();
+            px.filter(|p| p[2] as i32 - p[0] as i32 > 80).count()
+        };
+        assert_eq!(redder(&frame(&mut card, &stage, &steps, &course, 2.2)), 0);
+        assert!(redder(&frame(&mut card, &stage, &steps, &course, 5.)) > 20);
+        steps.fail(StepId::Data, "the database is locked by another program");
+        assert!(redder(&frame(&mut card, &stage, &steps, &course, 5.)) > 60);
     }
 }

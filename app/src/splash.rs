@@ -1,8 +1,8 @@
 //! The launch splash: on a cold start, a card in the middle of where Bhippi
-//! will open, with a living form of light in it ([`entity`], [`glow`]) and
-//! under it what the start-up is doing at that moment ([`steps`], reported
-//! through [`boot`]). Each finished step sends a wave of light through the
-//! form; at the end its threads spin into the mark.
+//! will open. A mouse cursor comes in from off the screen and draws it like a
+//! selection; it opens, and in it small white lights run round a loop
+//! ([`art`]) over a git branch with a dot for every step of the start-up
+//! ([`steps`], reported through [`boot`]), which fills up as they finish.
 //!
 //! It runs on a thread of its own with a window of its own ([`window`]),
 //! from the first moments of `main`: before the database is opened and
@@ -10,21 +10,24 @@
 //! the start-up is busy with, on whatever thread, it keeps moving and says
 //! what is being waited for. It makes the start-up wait for nothing: the app
 //! window is made hidden (cloaked by DWM, but drawing), and once it is drawn
-//! the mark rushes past and the app is there behind it ([`timeline`]).
+//! the loop's holes open onto it and you fly through into the app
+//! ([`timeline`]).
 //!
 //! Everything is drawn live on the CPU ([`card`]) by a few threads
 //! ([`team`]); there are no pictures to load and no GPU work is added. Only
 //! Windows has the window so far; elsewhere the app opens without a splash.
 
+#[cfg_attr(not(windows), allow(dead_code))]
+mod art;
 pub mod boot;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod card;
 #[cfg_attr(not(windows), allow(dead_code))]
-mod entity;
-#[cfg_attr(not(windows), allow(dead_code))]
-mod glow;
+mod cursor;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod pace;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod paint;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod stage;
 pub mod steps;
