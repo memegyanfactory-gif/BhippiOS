@@ -770,17 +770,24 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
     // Which way the opening looks: one in a side not to the front.
     let out = (0..n).fold(V::default(), |a, k| a + (ring[k] - mid).cross(ring[(k + 1) % n] - mid)).unit();
     let out = if out.dot(mid - to) < 0.0 { -out } else { out };
+    // Square to its edge, into the opening.
+    let into: Vec<V> = (0..n)
+        .map(|k| {
+            let along = (ring[(k + 1) % n] - ring[(k + n - 1) % n]).unit();
+            let q = out.cross(along).unit();
+            if q.dot(mid - ring[k]) < 0.0 { -q } else { q }
+        })
+        .collect();
+    // One that looks ahead begins straight to the rear, however raked it is.
+    let begin = (-out).lerp(-Z, smooth(0.45, 0.75, out.z)).unit();
     // Round the lip first.
     let e = d.lip;
     for a in [0.0f64, 0.5, 1.0] {
         let a = a * PI / 2.0;
         rings.push(
             ring.iter()
-                .map(|q| {
-                    let into = mid - *q;
-                    let into = (into - out * into.dot(out)).unit();
-                    *q + into * (e * (1.0 - a.cos())) + out * (e * 0.7 * a.sin())
-                })
+                .zip(&into)
+                .map(|(q, into)| *q + *into * (e * (1.0 - a.cos())) + out * (e * 0.7 * a.sin()))
                 .collect(),
         );
     }
@@ -793,12 +800,11 @@ pub(crate) fn duct(shop: &Shop, d: &Duct) -> Result<Geo, String> {
         rings.push(
             ring.iter()
                 .zip(&goal)
-                .map(|(q, g)| {
-                    let into = mid - *q;
-                    let into = (into - out * into.dot(out)).unit();
-                    let a = *q + into * (e * mix(1.6, 2.2, smooth(0.0, 0.2, t))) - out * (e * 0.4);
+                .zip(&into)
+                .map(|((q, g), into)| {
+                    let a = *q + *into * (e * mix(1.6, 2.2, smooth(0.0, 0.2, t))) - out * (e * 0.4);
                     let far = (a - *g).len();
-                    a * h0 - out * (far * h1) + *g * (1.0 - h0) - Z * (far * h3)
+                    a * h0 + begin * (far * h1) + *g * (1.0 - h0) - Z * (far * h3)
                 })
                 .collect(),
         );

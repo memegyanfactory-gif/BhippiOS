@@ -979,11 +979,44 @@ impl Net<'_> {
             let (a, b) = (line[i % n], line[if touch { (i + 1).min(n - 1) } else { (i + 1) % n }]);
             ([mix(a.0[0], b.0[0], f), mix(a.0[1], b.0[1], f)], a.1.lerp(b.1, f))
         };
+        // Where else it bends: the teeth of a door.
+        let bends: Vec<usize> = {
+            let step = (n / 60).max(1);
+            let bend = |i: usize| {
+                let (a, b, c) = (line[(i + n - step) % n].1, line[i % n].1, line[(i + step) % n].1);
+                1.0 - (b - a).unit().dot((c - b).unit())
+            };
+            let ends = if touch { 2 * step } else { 0 };
+            (ends..n - ends)
+                .filter(|i| {
+                    bend(*i) > 0.12
+                        && (1..=2 * step).all(|d| bend(*i) >= bend(i + d) && bend(*i) > bend(i + n - d))
+                })
+                .collect()
+        };
         let mut goal: Vec<([f64; 2], V)> = Vec::with_capacity(ring.len());
         for m in marks.windows(2) {
-            for k in m[0].0..m[1].0 {
-                let f = (k - m[0].0) as f64 / (m[1].0 - m[0].0) as f64;
-                goal.push(place(mix(m[0].1 as f64, m[1].1 as f64, f)));
+            let ((k0, a), (k1, b)) = (m[0], m[1]);
+            // A point on each of its bends, the others evenly between.
+            let room = n / 40 + 1;
+            let mut own: Vec<usize> = (bends.iter().flat_map(|c| [*c, *c + n]))
+                .filter(|c| *c > a + room && *c + room < b)
+                .collect();
+            own.sort_unstable();
+            if k1 - k0 < own.len() + 2 {
+                own.clear();
+            }
+            let mut stops = vec![(k0, a)];
+            for (i, c) in own.iter().enumerate() {
+                let want = k0 + ((c - a) as f64 / (b - a) as f64 * (k1 - k0) as f64).round() as usize;
+                stops.push((want.clamp(stops[i].0 + 1, k1 - (own.len() - i)), *c));
+            }
+            stops.push((k1, b));
+            for s in stops.windows(2) {
+                for k in s[0].0..s[1].0 {
+                    let f = (k - s[0].0) as f64 / (s[1].0 - s[0].0) as f64;
+                    goal.push(place(mix(s[0].1 as f64, s[1].1 as f64, f)));
+                }
             }
         }
         if touch {
@@ -1003,19 +1036,6 @@ impl Net<'_> {
         };
         if !touch && lay.others.iter().any(close) {
             let flat: Vec<[f64; 2]> = line.iter().map(|a| a.0).collect();
-            let bends: Vec<usize> = {
-                let step = (n / 60).max(1);
-                let bend = |i: usize| {
-                    let (a, b, c) = (line[(i + n - step) % n].1, line[i % n].1, line[(i + step) % n].1);
-                    1.0 - (b - a).unit().dot((c - b).unit())
-                };
-                (0..n)
-                    .filter(|i| {
-                        bend(*i) > 0.12
-                            && (1..=2 * step).all(|d| bend(*i) >= bend(i + d) && bend(*i) > bend(i + n - d))
-                    })
-                    .collect()
-            };
             if let Some((own, round)) = covered(&flat, w.nu, w.nv) {
                 goal = paired(&round, &flat, &bends).into_iter().map(place).collect();
                 (cells, ring) = (own, round);
