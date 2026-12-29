@@ -12,6 +12,8 @@ struct Object {
     worn: vec4<f32>,
     core: vec4<u32>,
     lamp: vec4<f32>,
+    maps: vec4<f32>,
+    clean: vec4<f32>,
 }
 
 struct MeshIn {
@@ -108,5 +110,6 @@ fn vs_cut_skinned(
 @fragment
 fn fs_cut(in: Cut) {
     let object = objects[in.object];
-    if textureSample(base_tex, base_sampler, in.uv).a * object.color.a < object.soft.w { discard; }
+    let at = in.uv * object.material.z;
+    if textureSample(base_tex, base_sampler, at).a * object.color.a < object.soft.w { discard; }
 }

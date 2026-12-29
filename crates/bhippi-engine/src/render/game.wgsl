@@ -39,7 +39,7 @@ struct Object {
     model: mat4x4<f32>,
     normal: mat4x4<f32>,
     color: vec4<f32>,       // linear RGBA
-    material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
+    material: vec4<f32>,    // x metallic, y roughness, z how often the colour picture is laid down (0: there is none), w strength of the normal map (0 none)
     emissive: vec4<f32>, // rgb glow, w over 0 the optional ground grid, below 0 how far the shine runs along V, as on hair
     skin: vec4<u32>,        // x where its bones start in the palette, y its number in the ID picture, zw for glass (screen.wgsl)
     soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
@@ -47,6 +47,8 @@ struct Object {
     worn: vec4<f32>,        // its UVs times x are its place in the wear map; y what it is and z what it has (dents.wgsl); w how much lacquer mirrors head on
     core: vec4<u32>,        // six half floats: the middle of its model and how far its core reaches; four bytes: mud, dust, scratches, water
     lamp: vec4<f32>,        // the light of what flashes in it, and which part of that is lit (`shining` in paint.wgsl)
+    maps: vec4<f32>,        // x how often the picture of metal and roughness is laid down, y 1 when its red says how much of the lacquer is left
+    clean: vec4<f32>,       // what the colour picture shows of clean paint, w 1 when that is painted anew
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -594,6 +596,7 @@ struct Place {
     glow: vec3<f32>,
     soft: vec3<f32>,
     reached: vec3<f32>,     // the occlusion as soft surfaces have it
+    left: f32,              // how much of the lacquer is left
     on: Facing,
     strands: f32,           // how far its shine runs along `along`
     along: vec3<f32>,
@@ -610,8 +613,11 @@ fn point_at(in: MeshOut, front: bool) -> Place {
     s.on = Facing(s.n, grain(in.pos.xy) * 2.0 * PI);
     s.v = normalize(frame.camera_pos.xyz - in.world);
     s.base = object.color;
-    if object.material.z > 0.5 {
-        s.base *= textureSample(base_tex, base_sampler, in.uv);
+    let mr = textureSample(metal_rough_tex, base_sampler, in.uv * object.maps.x);
+    s.left = select(1.0, mr.r, object.maps.y > 0.5);
+    if object.material.z > 0.0 {
+        let seen = textureSample(base_tex, base_sampler, in.uv * object.material.z);
+        s.base = coloured(s.base, seen, object.clean, select(-1.0, 1.0 - mr.r, object.maps.y > 0.5));
     }
     s.albedo = s.base.rgb;
     if object.emissive.w > 0.5 {
@@ -620,7 +626,6 @@ fn point_at(in: MeshOut, front: bool) -> Place {
         let fade = 1.0 - smoothstep(12.0, 42.0, distance(frame.camera_pos.xyz, in.world));
         s.albedo *= 1.0 - fade * max(0.20 * minor, 0.36 * major);
     }
-    let mr = textureSample(metal_rough_tex, base_sampler, in.uv);
     s.occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
     s.soft = object.soft.rgb;
     s.reached = pow(vec3<f32>(s.occlusion), 1.0 / (1.0 + s.soft * 1.4));
@@ -785,7 +790,8 @@ struct CutOut {
 @fragment
 fn fs_cut(in: MeshOut, @builtin(front_facing) front: bool) -> CutOut {
     let s = point_at(in, front);
-    let mask = samples(covered(s.base.a, in.uv, objects[in.id & OBJECT].soft.w));
+    let object = objects[in.id & OBJECT];
+    let mask = samples(covered(s.base.a, in.uv * object.material.z, object.soft.w));
     let c = lacquered(s, in.world, body(s, in.world), lacquer_sky(s, in.world)) + direct(s, in.world) + s.glow;
     if mask == 0u { discard; }
     return CutOut(vec4<f32>(developed(c, in.world, s.v), 1.0), mask);
@@ -795,8 +801,8 @@ fn fs_cut(in: MeshOut, @builtin(front_facing) front: bool) -> CutOut {
 fn fs_pick(in: MeshOut) -> @location(0) u32 {
     let object = objects[in.id & OBJECT];
     var alpha = object.color.a;
-    if object.material.z > 0.5 {
-        alpha *= textureSample(base_tex, base_sampler, in.uv).a;
+    if object.material.z > 0.0 {
+        alpha *= textureSample(base_tex, base_sampler, in.uv * object.material.z).a;
     }
     if alpha < max(object.soft.w, 0.004) { discard; }
     return object.skin.y;

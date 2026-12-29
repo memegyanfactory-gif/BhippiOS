@@ -4,11 +4,11 @@
 //! are drawn as ever, with `plain.wgsl` in its place.
 use std::sync::OnceLock;
 
-use bhippi_formats::Surface;
+use bhippi_formats::{Model, Surface};
 
 use super::studio::Layouts;
 use super::views::Bounds;
-use super::{COLOR, DEPTH, SAMPLES, SkinVertex, Vertex, screen};
+use super::{COLOR, DEPTH, SAMPLES, SkinVertex, V3, Vertex, math, screen};
 
 /// The game's shader with what follows it.
 pub(super) fn game_source(painted: bool, more: &str) -> String {
@@ -46,6 +46,10 @@ pub(super) struct Finish {
     mirrors: f32,
     /// Its occlusion map says where wear goes first.
     guide: bool,
+    /// The paint that `mesh.paint` gives another colour ([`main_paint`]).
+    main: bool,
+    /// What its colour picture shows of clean paint, if it says so.
+    clean: Option<V3>,
 }
 
 impl Finish {
@@ -62,7 +66,25 @@ impl Finish {
             wear_uv: m.wear_uv,
             mirrors: ((ior - 1.0) / (ior + 1.0)).powi(2),
             guide: m.surface != Surface::None && m.occlusion_texture.is_some(),
+            main: false,
+            clean: m.paint.filter(|_| m.base_color_texture.is_some()),
         })
+    }
+
+    /// Those of all materials of a model.
+    pub fn all(model: &Model) -> Vec<Option<Self>> {
+        let mut all: Vec<_> = model.materials.iter().map(Self::of).collect();
+        for (finish, main) in all.iter_mut().zip(main_paint(model)) {
+            finish.iter_mut().for_each(|f| f.main = main);
+        }
+        all
+    }
+
+    /// With this colour on it (linear): the material's own and
+    /// `ObjectU::clean`; none when it is not the main paint.
+    pub fn repainted(&self, colour: V3) -> Option<(V3, [f32; 4])> {
+        let clean = self.clean.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]);
+        self.main.then_some((colour, clean))
     }
 
     /// Its UVs times this are its place in the wear map.
@@ -85,6 +107,54 @@ impl Finish {
         let has = has | if self.guide { HAS_GUIDE } else { 0 };
         [self.wear_uv, f32::from(self.surface.number()), has as f32, self.mirrors]
     }
+}
+
+/// Which materials are what a vehicle is painted with: of all paint there is
+/// the one with the largest area, as often as its colour is there. A second
+/// colour, a roof or the mirrors, say, keeps its own.
+pub(super) fn main_paint(model: &Model) -> Vec<bool> {
+    let paints = |i: usize| model.materials.get(i).is_some_and(|m| m.surface == Surface::Paint);
+    let mut area = vec![0.0f32; model.materials.len()];
+    for mesh in &model.meshes {
+        let Some(i) = mesh.material.filter(|i| paints(*i)) else { continue };
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| mesh.positions.get(i as usize).copied().unwrap_or_default());
+            let over = math::cross(math::sub(b, a), math::sub(c, a));
+            area[i] += 0.5 * math::dot(over, over).sqrt();
+        }
+    }
+    let largest =
+        (0..area.len()).filter(|i| paints(*i)).max_by(|a, b| area[*a].total_cmp(&area[*b]));
+    let colour = |i: usize| {
+        let m = &model.materials[i];
+        let [r, g, b, _] = m.base_color;
+        let clean = m.paint.unwrap_or([1.0; 3]);
+        [r * clean[0], g * clean[1], b * clean[2]]
+    };
+    let own = largest.map(colour);
+    let same = |i: usize, own: V3| math::sub(colour(i), own).iter().all(|d| d.abs() < 2e-3);
+    (0..area.len()).map(|i| paints(i) && own.is_some_and(|own| same(i, own))).collect()
+}
+
+/// Paint in another colour (`new`, linear) where the colour picture has
+/// `seen`: `coloured` in paint.wgsl.
+pub(super) fn anew(new: V3, seen: V3, clean: V3, on: Option<f32>) -> V3 {
+    let ease = |from: f32, to: f32, v: f32| {
+        let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let was = clean.map(|v| v.max(0.002));
+    let least = (0..3).map(|c| seen[c] / was[c]).fold(f32::MAX, f32::min);
+    let shows = least.min(on.map_or(1.2, |on| 1.15 * (1.0 - on)));
+    let rest: V3 = std::array::from_fn(|c| (seen[c] - shows * was[c]).max(0.0));
+    let (under, over) = match on {
+        Some(on) => (1.0, ease(0.0, 0.3, on)),
+        None => {
+            let hides = (math::dot(rest, [0.3, 0.6, 0.1]) * 6.0).clamp(0.0, 1.0);
+            (1.0 - hides * ease(1.2, 2.5, least), 1.0)
+        }
+    };
+    std::array::from_fn(|c| new[c] * shows * under + rest[c] * over)
 }
 
 /// `ObjectU::core`: the core dents push towards, and the levels of wear

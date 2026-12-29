@@ -304,6 +304,7 @@ struct MaterialUniform {
     params: [f32; 4],
     emissive: [f32; 4],
     soft: [f32; 4],
+    maps: [f32; 4],
 }
 
 impl Viewer {
@@ -831,11 +832,12 @@ impl Viewer {
                     params: [
                         m.metallic,
                         m.roughness,
-                        if tex.is_some() { 1.0 } else { 0.0 },
+                        tex.map_or(0.0, |_| m.base_color_uv),
                         bump.map_or(0.0, |_| m.normal_scale),
                     ],
                     emissive: [m.emissive[0], m.emissive[1], m.emissive[2], m.strands],
                     soft: [m.soft[0], m.soft[1], m.soft[2], m.cutoff],
+                    maps: [m.metal_rough_uv, 0.0, 0.0, 0.0],
                 };
                 let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("material"),

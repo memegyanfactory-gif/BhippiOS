@@ -187,6 +187,29 @@ fn over_pane(s: Place, world: vec3<f32>, pane: vec4<f32>) -> vec4<f32> {
     return vec4<f32>((c * much + pane.rgb * pane.a * (1.0 - much)) / a, a);
 }
 
+// ---- its colour -----------------------------------------------------------
+
+// `seen` is what the colour picture has here. When the paint has got another
+// colour (`own`) that goes under what lies on it, which stays: `clean` is
+// what the picture has where nothing does, and `on` how much there is here,
+// below 0 when nobody knows. `anew` in render/paint.rs.
+fn coloured(own: vec4<f32>, seen: vec4<f32>, clean: vec4<f32>, on: f32) -> vec4<f32> {
+    if clean.w < 0.5 { return own * seen; }
+    let was = max(clean.rgb, vec3<f32>(0.002));
+    let k = seen.rgb / was;
+    let least = min(k.r, min(k.g, k.b));
+    let shows = min(least, select(1.15 * (1.0 - on), 1.2, on < 0.0));
+    let rest = max(seen.rgb - shows * was, vec3<f32>(0.0));
+    var c = own.rgb * shows;
+    if on >= 0.0 {
+        c += rest * smoothstep(0.0, 0.3, on);
+    } else {
+        let hides = clamp(dot(rest, vec3<f32>(0.3, 0.6, 0.1)) * 6.0, 0.0, 1.0);
+        c = c * (1.0 - hides * smoothstep(1.2, 2.5, least)) + rest;
+    }
+    return vec4<f32>(c, own.a * seen.a);
+}
+
 // ---- lamps ----------------------------------------------------------------
 
 // `Object::lamp.w` above this: a lamp; from zero on its signal runs.
@@ -310,11 +333,11 @@ fn finished(in: MeshOut, plain: Place) -> Place {
     let level = unpack4x8unorm(object.core.w);
     let face = s.on.plane;
     var p: Paint;
-    p.coat = object.coat.x;
+    p.coat = object.coat.x * s.left;
     p.coat_rough = clamp(object.coat.y, 0.02, 1.0);
     p.coat_n = face;
     p.f0 = object.worn.w;
-    p.flakes = object.coat.z;
+    p.flakes = object.coat.z * s.left;
 
     // All that changes from pixel to pixel is asked for before any `if`.
     let bend_x = dpdx(face);

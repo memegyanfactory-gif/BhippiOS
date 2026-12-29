@@ -18,9 +18,10 @@ struct Frame {
 
 struct Material {
     base_color: vec4<f32>,
-    params: vec4<f32>,      // x metallic, y roughness, z has texture (1/0), w strength of the normal map
+    params: vec4<f32>,      // x metallic, y roughness, z how often the colour picture is laid down (0: there is none), w strength of the normal map
     emissive: vec4<f32>,    // rgb glow, w how far the shine runs along V, as on hair
     soft: vec4<f32>,        // rgb how far light bleeds through, as in skin; w where a cut-out ends
+    maps: vec4<f32>,        // x how often the picture of metal and roughness is laid down
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -168,8 +169,8 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
 
 fn surface(i: VsOut, front: bool) -> vec4<f32> {
     var albedo = material.base_color.rgb;
-    if (material.params.z > 0.5) {
-        albedo *= textureSample(base_tex, base_smp, i.uv).rgb;
+    if (material.params.z > 0.0) {
+        albedo *= textureSample(base_tex, base_smp, i.uv * material.params.z).rgb;
     }
     let checker = frame.flags.x > 0.5;
     if (checker) {
@@ -183,7 +184,7 @@ fn surface(i: VsOut, front: bool) -> vec4<f32> {
     // Hair is lit as one body, whichever side of a card is seen.
     let strands = material.emissive.w;
     if (!front && strands == 0.0) { n = -n; }
-    let mr = textureSample(metal_rough_tex, base_smp, i.uv);
+    let mr = textureSample(metal_rough_tex, base_smp, i.uv * material.maps.x);
     let occlusion = textureSample(occlusion_tex, base_smp, i.uv).r;
     let glow = textureSample(emissive_tex, base_smp, i.uv).rgb * material.emissive.rgb;
     let smooth_n = n;
@@ -275,8 +276,9 @@ struct CutOut {
 
 @fragment
 fn fs_cut(i: VsOut, @builtin(front_facing) front: bool) -> CutOut {
-    let alpha = textureSample(base_tex, base_smp, i.uv).a * material.base_color.a;
-    let mask = samples(covered(alpha, i.uv, material.soft.w));
+    let at = i.uv * material.params.z;
+    let alpha = textureSample(base_tex, base_smp, at).a * material.base_color.a;
+    let mask = samples(covered(alpha, at, material.soft.w));
     let color = surface(i, front);
     if (mask == 0u) { discard; }
     return CutOut(color, mask);
@@ -294,7 +296,8 @@ fn vs_depth_cut(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @lo
 
 @fragment
 fn fs_depth_cut(i: CutDepth) {
-    if (textureSample(base_tex, base_smp, i.uv).a * material.base_color.a < material.soft.w) { discard; }
+    let at = i.uv * material.params.z;
+    if (textureSample(base_tex, base_smp, at).a * material.base_color.a < material.soft.w) { discard; }
 }
 
 // Contact shadow: a disc under the model, darkest at the centre.

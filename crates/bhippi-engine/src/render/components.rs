@@ -108,6 +108,11 @@ pub struct MeshRenderer {
     /// Multiplies a model's own colours.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tint: Option<[f32; 4]>,
+    /// Another colour for what a vehicle is painted with (its file says which
+    /// materials are paint). Glass, lamps, trim and a second colour keep
+    /// theirs, and so does dirt that the file's pictures show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paint: Option<[f32; 3]>,
     pub cast_shadows: bool,
     pub visible: bool,
 }
@@ -120,6 +125,7 @@ impl Default for MeshRenderer {
             surface: Surface::default(),
             ground_grid: false,
             tint: None,
+            paint: None,
             cast_shadows: true,
             visible: true,
         }

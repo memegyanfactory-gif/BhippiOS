@@ -197,6 +197,15 @@ impl GameRenderer {
                         });
                         let mat = part.material.and_then(|i| model.materials.get(i));
                         let mut color = mat.map_or([0.8, 0.8, 0.8, 1.0], |m| m.color);
+                        let finish = mat.and_then(|m| m.finish);
+                        let mut clean = [0.0; 4];
+                        let anew = mr.paint.zip(finish);
+                        if let Some(anew) =
+                            anew.and_then(|(to, f)| f.repainted(to.map(math::linear)))
+                        {
+                            let [r, g, b] = anew.0;
+                            (color, clean) = ([r, g, b, color[3]], anew.1);
+                        }
                         if let Some(t) = mr.tint {
                             let t = math::linear4(t);
                             color = [
@@ -206,11 +215,9 @@ impl GameRenderer {
                                 color[3] * t[3],
                             ];
                         }
-                        let textured = mat.is_some_and(|m| m.textured);
                         let [clear, thick] = mat.map_or([0; 2], |mat| {
                             screen::glass(mat.transmission, mat.ior, part.bounds, &m)
                         });
-                        let finish = mat.and_then(|m| m.finish);
                         // Without `lamps` it glows as its file says.
                         let lamp = mat.and_then(|m| m.lamp);
                         let glow = match lamp.zip(shown) {
@@ -229,6 +236,8 @@ impl GameRenderer {
                         ids.push(world.stable_id(e));
                         object_data.push(ObjectU {
                             lamp: [r, g, b, lit],
+                            maps: mat.map_or([1.0, 0.0, 0.0, 0.0], |m| m.rough),
+                            clean,
                             coat: finish.map_or([0.0; 4], |f| f.coat),
                             worn: finish
                                 .map_or([0.0; 4], |f| f.worn(if f.wears() { has } else { 0 })),
@@ -239,7 +248,7 @@ impl GameRenderer {
                             material: [
                                 mat.map_or(0.0, |m| m.metallic),
                                 mat.map_or(0.6, |m| m.roughness),
-                                if textured { 1.0 } else { 0.0 },
+                                mat.map_or(0.0, |m| m.tiles),
                                 mat.map_or(0.0, |m| m.bump),
                             ],
                             emissive: [glow[0], glow[1], glow[2], mat.map_or(0.0, |m| -m.strands)],
@@ -289,6 +298,8 @@ impl GameRenderer {
                         worn: [0.0; 4],
                         core: [0; 4],
                         lamp: [0.0, 0.0, 0.0, paint::NO_LAMP],
+                        maps: [1.0, 0.0, 0.0, 0.0],
+                        clean: [0.0; 4],
                     });
                     let group = *shape_groups.entry(p).or_insert_with(|| {
                         groups.push(Group {

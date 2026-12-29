@@ -40,8 +40,8 @@ fn fs_xray(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
 fn fs_textured(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let object = objects[in.id & OBJECT];
     var base = object.color;
-    if object.material.z > 0.5 {
-        base *= textureSample(base_tex, base_sampler, in.uv);
+    if object.material.z > 0.0 {
+        base *= textureSample(base_tex, base_sampler, in.uv * object.material.z);
     }
     if base.a < object.soft.w { discard; }
     let glow = min(object.emissive.rgb * textureSample(emissive_tex, base_sampler, in.uv).rgb, vec3<f32>(1.0));

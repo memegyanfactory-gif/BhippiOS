@@ -14,8 +14,8 @@ const SEEN: &str = "
 fn fs_seen(in: MeshOut) -> @location(0) vec4<f32> {
     let object = objects[in.id & OBJECT];
     var alpha = object.color.a;
-    if object.material.z > 0.5 {
-        alpha *= textureSample(base_tex, base_sampler, in.uv).a;
+    if object.material.z > 0.0 {
+        alpha *= textureSample(base_tex, base_sampler, in.uv * object.material.z).a;
     }
     if alpha < 0.004 { discard; }
     return select(vec4<f32>(0.0, 1.0, 0.0, 1.0), vec4<f32>(1.0, 0.0, 0.0, 1.0), in.id >> 29u == 1u);

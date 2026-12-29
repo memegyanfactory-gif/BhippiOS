@@ -338,6 +338,11 @@ struct Look {
     color: [f32; 3],
     glow: [f32; 3],
     color_map: Option<Picture>,
+    /// How often that is laid down, and `rough_map`.
+    tiles: [f32; 2],
+    /// Painted anew (`paint::anew`): what clean paint looks like in
+    /// `color_map`, and whether the red of `rough_map` says how much lies on it.
+    clean: Option<(V3, bool)>,
     glow_map: Option<Picture>,
     /// A closed shape: its back is only seen from inside it.
     closed: bool,
@@ -361,6 +366,8 @@ impl Look {
             color,
             glow: [0.; 3],
             color_map: None,
+            tiles: [1.; 2],
+            clean: None,
             glow_map: None,
             closed: false,
             alpha: 1.,
@@ -395,12 +402,29 @@ impl Look {
         if film { self.alpha <= 0.001 } else { self.alpha < 0.999 || self.transmission >= 0.5 }
     }
 
+    /// Its colour at `uv`.
+    fn colour(&self, uv: [f32; 2]) -> V3 {
+        let Some(map) = &self.color_map else { return self.color };
+        let seen = map.at(uv.map(|v| v * self.tiles[0]));
+        match self.clean {
+            Some((clean, told)) => {
+                let on = told.then(|| 1. - self.rough_at(uv)[0]);
+                super::paint::anew(self.color, seen, clean, on)
+            }
+            None => [0, 1, 2].map(|c| self.color[c] * seen[c]),
+        }
+    }
+
+    /// Its picture of metal (blue) and roughness (green) at `uv`.
+    fn rough_at(&self, uv: [f32; 2]) -> V3 {
+        self.rough_map.as_ref().map_or([1.; 3], |m| m.raw(uv.map(|v| v * self.tiles[1])))
+    }
+
     /// What it is made of at `uv`, seen from `inside` it or not.
     fn skin(&self, uv: [f32; 2], inside: bool) -> film::Skin {
-        let tex = self.color_map.as_ref().map_or([1.; 3], |m| m.at(uv));
-        let [_, rough, metal] = self.rough_map.as_ref().map_or([1.; 3], |m| m.raw(uv));
+        let [_, rough, metal] = self.rough_at(uv);
         film::Skin {
-            color: [0, 1, 2].map(|c| (self.color[c] * tex[c]).clamp(0., 1.)),
+            color: self.colour(uv).map(|c| c.clamp(0., 1.)),
             metallic: self.metallic * metal,
             rough: (self.roughness * rough).clamp(0.015, 1.),
             transmission: self.transmission,
@@ -739,7 +763,12 @@ impl Scene {
                 };
                 let first = s.looks.len();
                 let shown = crate::lamps::shown(world, e);
-                for mat in &model.materials {
+                let anew = mr.paint.map(|c| c.map(math::linear));
+                let main = anew.map_or_else(Vec::new, |_| super::paint::main_paint(model));
+                for (i, mat) in model.materials.iter().enumerate() {
+                    let [r, g, b, _] = mat.base_color;
+                    let anew = anew.filter(|_| main.get(i) == Some(&true));
+                    let own = anew.unwrap_or([r, g, b]);
                     // A lamp gives what is on now. An indicator does so all
                     // along its strip; it has no place in light that stays.
                     let glow = match mat.lamp.zip(shown) {
@@ -752,12 +781,14 @@ impl Scene {
                     };
                     s.looks.push(Look {
                         interface,
-                        color: [0, 1, 2].map(|c| mat.base_color[c] * tint[c]),
+                        color: [0, 1, 2].map(|c| own[c] * tint[c]),
                         glow,
                         roughness: mat.roughness,
                         metallic: mat.metallic,
                         rough_map: picture(mat.metal_rough_texture),
                         color_map: picture(mat.base_color_texture),
+                        tiles: [mat.base_color_uv, mat.metal_rough_uv],
+                        clean: anew.and(mat.paint).map(|clean| (clean, mat.coat_in_red)),
                         glow_map: picture(mat.emissive_texture),
                         closed: false,
                         alpha: if film && mat.transmission > 0. {
@@ -1234,8 +1265,8 @@ impl Scene {
                 }
             }
             let uv = self.uv(tri, place);
-            let map = |m: &Option<Picture>| m.as_ref().map_or([1.0; 3], |m| m.at(uv));
-            let (tex, glow) = (map(&look.color_map), map(&look.glow_map));
+            let colour = look.colour(uv);
+            let glow = look.glow_map.as_ref().map_or([1.0; 3], |m| m.at(uv));
             // Paths from a mapped receiver through a specular chain to an
             // emitter are already counted by the flux pass.
             let weight = if mapped && specular_chain && look.sample_light() {
@@ -1263,7 +1294,7 @@ impl Scene {
                 let (next, side, jacobian) = interface.scatter(dir, n, exiting, rng);
                 dir = next;
                 through = scale(through, jacobian);
-                through = [0, 1, 2].map(|c| through[c] * look.color[c] * tex[c]);
+                through = [0, 1, 2].map(|c| through[c] * colour[c]);
                 from = add(hit, scale(n, side * 0.0001));
                 prev_pdf = 0.;
                 (start, hops, run) = (from, hops + 1, 0.);
@@ -1328,7 +1359,7 @@ impl Scene {
                 specular_chain = false;
                 continue;
             }
-            through = [0, 1, 2].map(|c| through[c] * (look.color[c] * tex[c]).clamp(0.0, 0.95));
+            through = [0, 1, 2].map(|c| through[c] * colour[c].clamp(0.0, 0.95));
             from = add(hit, scale(geometric, 1e-3 * (1.0 + t * 1e-2)));
             let mut direct = self.direct(from, n);
             let flux = self.floor.as_ref().and_then(|map| map.at(hit, n));

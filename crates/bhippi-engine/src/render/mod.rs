@@ -176,6 +176,11 @@ struct ObjectU {
     core: [u32; 4],
     /// The light of what flashes in it, and what `paint::ROUND` tells of.
     lamp: [f32; 4],
+    /// How often its picture of metal and roughness is laid down, and
+    /// whether the red of that is what is left of the lacquer.
+    maps: [f32; 4],
+    /// Clean paint in its colour picture, and 1 when it is painted anew.
+    clean: [f32; 4],
 }
 
 #[repr(C)]
@@ -242,7 +247,10 @@ struct GpuMaterial {
     metallic: f32,
     roughness: f32,
     emissive: [f32; 3],
-    textured: bool,
+    /// How often its colour picture is laid down; 0 without one.
+    tiles: f32,
+    /// `ObjectU::maps`.
+    rough: [f32; 4],
     /// Strength of the normal map; 0 without one.
     bump: f32,
     /// How smooth its smoothest parts are.
@@ -1364,7 +1372,7 @@ impl GameRenderer {
                         None => white.clone(),
                     }
                 };
-                let finishes: Vec<_> = m.materials.iter().map(paint::Finish::of).collect();
+                let finishes = paint::Finish::all(&m);
                 if self.detail.is_none() && finishes.iter().flatten().next().is_some() {
                     let side = paint::DETAIL as u32;
                     self.detail = Some(crate::viewer::upload_mipped(
@@ -1391,7 +1399,8 @@ impl GameRenderer {
                         metallic: mat.metallic,
                         roughness: mat.roughness,
                         emissive: mat.emissive,
-                        textured: mat.base_color_texture.is_some(),
+                        tiles: mat.base_color_texture.map_or(0.0, |_| mat.base_color_uv),
+                        rough: [mat.metal_rough_uv, f32::from(u8::from(mat.coat_in_red)), 0.0, 0.0],
                         bump: mat.normal_texture.map_or(0.0, |_| mat.normal_scale),
                         transmission: mat.transmission,
                         ior: mat.ior,
