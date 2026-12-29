@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 199 pieces now.
+stands in `FLEET.md`. 205 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -113,12 +113,15 @@ stands in `FLEET.md`. 199 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 2
+## Tanks and army (`army`): 5
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | tank-main | Aurochs 120 | Main battle tank | 367,135 | 10.5 m |
 | tank-medium | Hobnail 75 | Medium tank, 1940s | 308,452 | 6.7 m |
+| ifv | Bulwark 35 | Infantry fighting vehicle | 314,497 | 7.4 m |
+| howitzer | Basalt 155 | Self-propelled howitzer | 338,626 | 11.5 m |
+| air-defence | Hailstone 35 | Anti-aircraft tank | 321,283 | 8.1 m |
 
 ## Planes (`planes`): 14
 
@@ -159,7 +162,7 @@ stands in `FLEET.md`. 199 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 15
+## Rockets, spaceships and UFOs (`space`): 17
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -178,8 +181,14 @@ stands in `FLEET.md`. 199 pieces now.
 | probe-deep | Petrel 2 | Deep space probe | 30,602 | 11.8 m |
 | rover-moon | Pebble | Open car for the moon | 40,237 | 3.4 m |
 | rover-mars | Sandpiper | Six-wheeled Mars rover | 37,692 | 4.0 m |
+| starfreighter | Drayman K-90 | Star freighter with a hold and a ramp | 272,335 | 33.0 m |
+| ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
 
-## Flying cars (`flying`): 0
+## Flying cars (`flying`): 1
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| flying-car | Swallowtail Four | Flying car with four ducted fans | 97,114 | 5.0 m |
 
 ## Boats and jet skis (`boats`): 38
 

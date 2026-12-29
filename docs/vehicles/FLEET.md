@@ -91,9 +91,9 @@ Named in the order they were asked for. Each is a base that later pieces are bui
 | rocket-orbital | Launch rocket with stages, engines, capsule | space | [x] Talaria 2: 274,184 quads, 202.7 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, near, in the capsule, at night; engines swivel, boosters, stages, craft, capsule and tower come apart, hatch opens |
 | rocket-booster | Booster that lands again, legs and grid fins | space | [x] Fulmar R1: 93,789 quads, 72.2 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, engines from below, engine bay and open top inside, sunny, cloudy, at sunset; moves: nine engines, four legs with telescopes, four lattice fins twice each, bay door |
 | starfighter | Spaceship, one pilot | space | [x] Estoc 7: 274,369 quads, 116.1 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, near, in the cockpit, at night; canopy, folding wings, gear, bays and flaps move |
-| starfreighter | Spaceship with bridge, hold and ramp | space | |
-| ufo-saucer | UFO with dome, inside | space | |
-| flying-car | Flying car on ducted fans | flying | |
+| starfreighter | Spaceship with bridge, hold and ramp | space | [x] Drayman K-90: 272,335 quads, 468 m of shut lines, 0 mm uneven, 0 folds; looked at from all sides, from below, pilot's seat, bridge, hold from both ends, sunny and at night; moves: ramp with its end, engine pods tilt, fans, turret, dish, five legs, side door, engine covers |
+| ufo-saucer | UFO with dome, inside | space | [x] Visitor 47: 151,834 quads, 0 mm uneven, 0 folds; looked at from above, below, near, three places in the round room, at night with drive and rim lit; moves: rim turns with its lamps, legs, steps |
+| flying-car | Flying car on ducted fans | flying | [x] Swallowtail Four: 97,114 quads, 0 mm uneven, 0 folds; looked at from all sides, near, driver's seat and behind, sunny and at night with all lamps; moves: canopy, fans tilt and turn, tail rudders, wheels, charging port |
 | garbage-truck | Garbage truck, rear loader with moving hopper | trucks | [x] Magpie 26: 388,079 quads, 0 folds, 0 mm uneven; seen from all sides, near, in the cab and at night; tailgate, press, blade and bin lift move |
 | minivan | Minivan, three rows | trucks | |
 | pickup-crew | Heavy double-cab pickup | trucks | |
