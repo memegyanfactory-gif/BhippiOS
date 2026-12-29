@@ -363,7 +363,7 @@ impl Workspace {
     }
 
     /// Kept for sub-chats' agent_options, which cannot ask the CLI.
-    pub(super) fn keep_known_models(&self, id: &str) {
+    pub(super) fn keep_known_models(&mut self, id: &str) {
         let Some(Ok(models)) = self.extras.get(id).and_then(|e| e.models.clone()) else { return };
         let models = if id == crate::local_models::AGENT {
             crate::local_models::offered(models)
