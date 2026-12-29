@@ -404,8 +404,8 @@ fn rim(w: &Wheel, t: &Tire, disc: f64) -> Geo {
         g.add(lathe(&p, 24, Mat::Gloss).flipped());
         let ring = [(xh + 0.0078, c * 0.60), (xh + 0.0088, c * 0.66), (xh + 0.0074, c * 0.72)];
         g.add(lathe(&ring, 24, Mat::Chrome).flipped());
-        // A B on the cap.
-        let (ribbons, long) = font::ribbons("B", 0.2, 0.0);
+        // The vehicle's own letter on the cap.
+        let (ribbons, long) = font::ribbons(&w.cap, 0.2, 0.0);
         let h = c * 0.62;
         for l in ribbons.iter().filter(|l| l.len() > 1) {
             let s = grid(l.len() - 1, 1, Mat::Chrome, |i, j| {

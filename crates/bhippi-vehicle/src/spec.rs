@@ -664,6 +664,8 @@ pub struct Wheel {
     pub tread: String,
     /// On the tyre's side.
     pub text: String,
+    /// The letter on the hub's cap; left out: the first of the vehicle's name.
+    pub cap: String,
     /// Colour of the outer edge of the rim, by material.
     pub lip: Option<String>,
     /// A plain steel wheel with round holes.
@@ -684,6 +686,7 @@ impl Default for Wheel {
             m2: "rim".into(),
             tread: "road".into(),
             text: "STEEL BELTED RADIAL".into(),
+            cap: String::new(),
             lip: None,
             steel: false,
         }

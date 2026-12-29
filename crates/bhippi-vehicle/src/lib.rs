@@ -149,9 +149,13 @@ pub fn load(path: &std::path::Path) -> Result<Spec, String> {
 /// Reads a settings file; `fetch` finds the ones it builds on by name.
 pub fn read_with(text: &str, fetch: family::Fetch<'_>) -> Result<Spec, String> {
     let whole = family::whole(text, fetch)?;
-    let spec: Spec = serde_json::from_value(whole).map_err(|e| e.to_string())?;
+    let mut spec: Spec = serde_json::from_value(whole).map_err(|e| e.to_string())?;
     if spec.format != "bhippi-vehicle" {
         return Err("a vehicle's settings start with \"format\": \"bhippi-vehicle\"".into());
+    }
+    let first: String = spec.name.chars().take(1).collect();
+    for w in spec.wheels.values_mut().filter(|w| w.cap.is_empty()) {
+        w.cap.clone_from(&first);
     }
     Ok(spec)
 }
