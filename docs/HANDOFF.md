@@ -37,9 +37,9 @@ and install it. Next: the new README with pictures from the installed app (`docs
 
 ### Checks on this version
 
-`fmt`, `clippy -D warnings`, build and `--smoke` exit 0. Full suite 2026-12-29: 137 programs, **3,943 passed, 1 failed**, 69
-ignored. The one (`roto::a_film_of_any_size_is_cut_up_to_its_rim`) ran into the tool's own time limit while everything else ran
-beside it; alone it passes in 1.6 s. Run `bhippi-film` with `--test-threads=10`: its speed tests need room.
+0.1.46: `fmt`, `clippy -D warnings`, build and `--smoke` exit 0. Full suite 2026-12-29 at the lowest priority beside another
+build: 137 programs, **3,946 passed, 2 failed**, 69 ignored. Both ran out of time (`gpu_turn::one_thread_at_a_time…`,
+`mix::two_hundred_at_once`: 5 s allowed, 0.8 s alone); each passes by itself. Run `bhippi-film` with `--test-threads=10`.
 
 `cargo test -p bhippi-core --test steering_live -- --ignored` tries Stop, messages meanwhile and monitors with the real
 Claude Code on its smallest model (a few cents). Use it after every change to `lib.rs`' turn handling or the Claude adapter.
