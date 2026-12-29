@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 307 pieces now.
+stands in `FLEET.md`. 320 pieces now.
 
-## Race and sports cars (`sports`): 8
+## Race and sports cars (`sports`): 12
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -15,8 +15,12 @@ stands in `FLEET.md`. 307 pieces now.
 | muscle | Ironside V8 | Muscle car | 234,156 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
 | kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
+| roadster | Petrel S | Two-seat roadster | 199,340 | 4.0 m |
+| kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
+| targa | Calder T | Targa sports car | 198,597 | 4.3 m |
+| gt-1960s | Vellano 300 | Grand tourer of the 1960s | 209,315 | 4.5 m |
 
-## Sedans and everyday cars (`cars`): 20
+## Sedans and everyday cars (`cars`): 25
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -26,6 +30,7 @@ stands in `FLEET.md`. 307 pieces now.
 | police-unmarked | Warden 5 | Unmarked police car | 259,524 | 4.9 m |
 | police-sedan | Warden Patrol | Police sedan | 265,057 | 5.0 m |
 | taxi | City Cab | Taxi | 272,139 | 4.9 m |
+| car-bubble | Dumpling 250 | Bubble car | 196,629 | 2.5 m |
 | car-1950s | Skyway Regal | Sedan of the 1950s | 262,418 | 5.5 m |
 | car-1960s | Pomona 1100 | Small sedan of the 1960s | 218,925 | 4.2 m |
 | car-1970s | Meridian Brougham | Sedan of the 1970s | 298,922 | 5.8 m |
@@ -35,11 +40,15 @@ stands in `FLEET.md`. 307 pieces now.
 | estate-shooting | Solenne S | Shooting brake | 246,732 | 4.8 m |
 | hearse | Evenfall | Hearse | 262,229 | 5.5 m |
 | limousine | Regent Longwheel | Limousine | 293,933 | 5.7 m |
+| limo-stretch | Regent Royale | Stretch limousine | 321,739 | 7.4 m |
+| coupe | Solenne C | Four-seat coupe | 245,172 | 4.9 m |
+| convertible | Solenne Cabrio | Four-seat convertible | 231,230 | 4.9 m |
 | hatch-compact | Clover 5 | Compact hatchback | 231,600 | 4.0 m |
 | car-city | Pico | City car | 228,680 | 3.5 m |
 | car-kei | Tansy 660 | Kei car | 229,710 | 3.4 m |
 | hatch-delivery | Clover Cargo | Delivery hatchback | 221,139 | 4.0 m |
 | hatch-school | Clover Learner | Driving-school car | 245,438 | 4.0 m |
+| robotaxi | Errand One | Self-driving taxi | 255,928 | 4.7 m |
 
 ## SUVs and off-roaders (`offroad`): 6
 
@@ -210,17 +219,17 @@ stands in `FLEET.md`. 307 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,848 | 17.4 m |
 | helicopter-light | Wren 4 | Light helicopter | 126,596 | 11.8 m |
-| helicopter-news | Halo 350 | News helicopter | 183,159 | 12.7 m |
-| helicopter-police | Aegis P2 | Police helicopter | 188,419 | 11.9 m |
-| helicopter-medevac | Samar H5 | Air ambulance without a tail rotor | 200,687 | 11.9 m |
-| helicopter-transport | Tusk T60 | Army transport helicopter | 247,925 | 18.5 m |
-| helicopter-naval | Tern N9 | Naval helicopter | 259,228 | 19.6 m |
-| helicopter-tandem | Colossus T47 | Tandem rotor transport helicopter | 283,765 | 21.5 m |
+| helicopter-news | Halo 350 | News helicopter | 185,709 | 12.7 m |
+| helicopter-police | Aegis P2 | Police helicopter | 190,741 | 11.9 m |
+| helicopter-medevac | Samar H5 | Air ambulance without a tail rotor | 203,039 | 11.9 m |
+| helicopter-transport | Tusk T60 | Army transport helicopter | 249,235 | 18.5 m |
+| helicopter-naval | Tern N9 | Naval helicopter | 260,538 | 19.6 m |
+| helicopter-tandem | Colossus T47 | Tandem rotor transport helicopter | 285,075 | 21.5 m |
 | helicopter-crane | Atlas C90 | Flying crane | 222,756 | 22.6 m |
 | helicopter-coaxial | Krill K32 | Coaxial rotor helicopter | 242,133 | 15.4 m |
 | helicopter-scout | Shrike S6 | Light scout helicopter | 145,997 | 9.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 36
+## Rockets, spaceships and UFOs (`space`): 40
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -249,11 +258,15 @@ stands in `FLEET.md`. 307 pieces now.
 | bomber-space | Night Heron | Space bomber | 143,979 | 26.7 m |
 | interceptor | Hoop 3 | Interceptor | 68,248 | 12.3 m |
 | corvette | Lancet F 217 | Corvette | 270,240 | 57.2 m |
+| cruiser-space | Bulwark C 041 | Space cruiser | 272,441 | 146.5 m |
+| carrier-space | Continent | Space carrier | 360,821 | 290.8 m |
 | miner | Mole 7 | Mining ship | 175,338 | 17.4 m |
 | explorer | Far Look | Exploration ship | 203,487 | 62.8 m |
 | pod-work | Bobbin 05 | Work pod | 53,231 | 4.2 m |
 | pod-escape | Lifeboat 9 | Escape pod | 68,162 | 5.8 m |
 | yacht-space | Soprano | Space yacht | 125,332 | 26.5 m |
+| space-plane | Tern 3 | Space plane | 160,205 | 26.8 m |
+| alien-mothership | Seven Leaves | Alien mothership | 316,133 | 56.1 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
 | alien-cigar | Long Night | Alien cigar ship | 241,244 | 44.9 m |
 | alien-triangle | Quiet Delta | Alien triangle | 129,664 | 16.0 m |
