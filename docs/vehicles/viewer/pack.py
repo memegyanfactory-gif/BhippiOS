@@ -3,11 +3,13 @@
     python docs/vehicles/viewer/pack.py car.glb --id codex-suv --name "SUV" --kind "Luxury SUV" --maker codex --pair suv --order 101 --about "..."
     python docs/vehicles/viewer/pack.py --thumbs [id ...]     pictures for the list, taken with the viewer itself
 
-Every number on a card is read from the file. Vehicles made by this
+Packing a file again needs only its --id: the words on its card stay. Every
+number on a card is read from the file, and no name of ours stays inside it.
+Vehicles made by this
 repository's own maker come from `cargo run -p bhippi-vehicle --example
 vehicles -- <file> --viewer docs/vehicles/data` instead.
 """
-import argparse, base64, gzip, json, struct, sys
+import argparse, base64, gzip, json, re, struct, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +23,25 @@ def read(path):
     size, _ = struct.unpack_from('<II', raw, 12)
     doc = json.loads(raw[20:20 + size])
     return raw, doc, raw[20 + size + 8:]
+
+
+def neutral(doc, blob):
+    """The same file without our name: `extras.bhippi` is `extras.dynamic`, as in every vehicle of ours."""
+    word = re.compile(r'(?i)[\s_:/-]*bhippi(\s*os\b)?[\s_:/-]*')
+
+    def clean(x):
+        if isinstance(x, dict):
+            return {('dynamic' if k.lower() == 'bhippi' else word.sub(' ', k).strip()): clean(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [clean(v) for v in x]
+        return word.sub(' ', x).strip() if isinstance(x, str) and word.search(x) else x
+
+    doc = clean(doc)
+    text = json.dumps(doc, ensure_ascii=False, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4)
+    size = len(blob) + -len(blob) % 4
+    raw = struct.pack('<4sII', b'glTF', 2, 20 + len(text) + 8 + size) + struct.pack('<II', len(text), 0x4E4F534A) + text
+    return raw + struct.pack('<II', size, 0x004E4942) + blob.ljust(size, b'\0'), doc
 
 
 def facts(doc, blob):
@@ -105,15 +126,17 @@ def paint(doc):
 
 
 def add(o):
-    raw, doc, blob = read(o.glb)
+    _, doc, blob = read(o.glb)
+    raw, doc = neutral(doc, blob)
     text = base64.b64encode(gzip.compress(raw, 6)).decode()
     body = f'vehicleData({json.dumps(o.id)},"{text}");\n'
     DATA.mkdir(exist_ok=True)
     (DATA / f'{o.id}.js').write_text(body, encoding='utf-8', newline='\n')
     old = DATA / f'{o.id}.card.json'
     was = json.loads(old.read_text(encoding='utf-8')) if old.exists() else {}
-    card = {'id': o.id, 'name': o.name or was.get('name') or o.id, 'kind': o.kind or '', 'maker': o.maker, 'pair': o.pair, 'about': o.about or '', 'facts': facts(doc, blob),
-            'file': f'data/{o.id}.js', 'bytes': len(raw), 'paint': paint(doc) or was.get('paint'), 'thumb': f'data/{o.id}.png' if (DATA / f'{o.id}.png').exists() else None, 'order': o.order}
+    said = lambda k, other: getattr(o, k) or was.get(k) or other
+    card = {**was, 'id': o.id, 'name': said('name', o.id), 'kind': said('kind', ''), 'maker': said('maker', 'codex'), 'pair': said('pair', None), 'about': said('about', ''), 'facts': facts(doc, blob),
+            'file': f'data/{o.id}.js', 'bytes': len(raw), 'paint': paint(doc) or was.get('paint'), 'thumb': f'data/{o.id}.png' if (DATA / f'{o.id}.png').exists() else None, 'order': said('order', 99)}
     old.write_text(json.dumps(card, indent=2, ensure_ascii=False), encoding='utf-8', newline='\n')
     print(o.id, card['facts'])
 
@@ -136,8 +159,8 @@ if __name__ == '__main__':
     a.add_argument('--thumbs', nargs='*')
     for k in ('id', 'name', 'kind', 'pair', 'about'):
         a.add_argument('--' + k)
-    a.add_argument('--maker', default='codex')
-    a.add_argument('--order', type=int, default=99)
+    a.add_argument('--maker')
+    a.add_argument('--order', type=int)
     o = a.parse_args()
     if o.glb:
         o.id = o.id or Path(o.glb).stem
