@@ -841,6 +841,8 @@ Drawn by our own program from strokes and shapes, no outline copied from another
 - [ ] **U57.2** A game opens faster: models and their pictures are read several at once.
 - [ ] **U57.3** A running game costs less: time of a picture, memory, and work on the window's own thread. Numbers before and after, on the owner's game (2,534 meshes).
 
+State on 2026-12-29, 21:40: U57, U58.1/3/4, U55.3 to U55.5 and the first half of U59.7 (one renderer stays ready between models) are written and committed. Lint clean; 4,028 tests passed, 3 failed under load and passed alone 3 of 3 (run before the last style changes). Still to do before the boxes are ticked and `main` is moved: measure the owner's game and selecting in the release build, look at pictures of the folders, time model to model, `--smoke`. The font library's file is not in the installer yet. A dry run of `feat/vehicles` clashes in `game.wgsl`, `script/mod.rs` and `script/tests.rs`.
+
 ## U58 The Game view's things in folders (owner, 2026-12-29: "it should be properly categorized in a folder and in subfolders … and if it wants to close and see anything else in the side view … he can do that")
 
 The owner's racing game has 2,643 things in one flat list: 760 `grass`, 480 `bush`, 280 `skid`, 250 `pine` and so on; only 85 have a parent.
