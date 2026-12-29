@@ -15,7 +15,7 @@ use crate::rpc::{ToolOutput, tool_def};
 pub const NAME: &str = "more_tools";
 
 /// The one line of server instructions while anything is unlisted.
-pub const RULE: &str = "Via more_tools: panel (\"show me\"), terminal (the user's); video_frames; browser_extract (rows), browser_network; chat_timer, chat_table, chat_checklist (live); media_guide for exact work on pictures, drawings, film, sound.";
+pub const RULE: &str = "Via more_tools: panel (\"show me\"), the user's terminal; video_frames; browser_extract (rows), browser_network; chat_timer, chat_table, chat_checklist; media_guide for exact work on pictures, drawings, film, sound";
 
 /// The `more_tools` definition. Its text never changes (H4.4).
 pub fn definition() -> Value {
