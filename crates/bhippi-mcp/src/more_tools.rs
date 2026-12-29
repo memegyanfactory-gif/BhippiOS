@@ -140,7 +140,7 @@ impl UsedGroups {
 }
 
 /// `more_tools` with only a name: the tool's description and parameters.
-pub fn describe(def: &Value) -> ToolOutput {
+fn described(def: &Value) -> ToolOutput {
     ToolOutput::text(
         json!({
             "name": def["name"],
@@ -149,6 +149,20 @@ pub fn describe(def: &Value) -> ToolOutput {
         })
         .to_string(),
     )
+}
+
+/// What `more_tools` says to a name alone: the tool and its parameters. One
+/// that needs none says how to run it: a model read this answer four times
+/// as the tool's own (Mistral 5 Nano, 2026-12-29).
+pub fn describe(def: &Value) -> ToolOutput {
+    let mut told = described(def);
+    let schema = &def["inputSchema"];
+    let needs = schema["required"].as_array().is_some_and(|r| !r.is_empty());
+    if !needs && let Some(text) = told.content[0]["text"].as_str() {
+        told.content[0]["text"] =
+            format!("{text}\nNot run yet. To run it, send \"arguments\": {{}} too.").into();
+    }
+    told
 }
 
 /// Other words people and models use for what the tools call by one name.
@@ -231,6 +245,17 @@ pub fn unknown(name: &str, hidden: &[Value]) -> ToolOutput {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn a_tool_that_needs_nothing_says_how_to_run_it() {
+        let text = |required: Value| {
+            let def = json!({ "name": "game_validate", "description": "Checks.",
+                "inputSchema": { "type": "object", "properties": {}, "required": required } });
+            describe(&def).content[0]["text"].as_str().unwrap().to_string()
+        };
+        assert!(text(json!([])).ends_with("To run it, send \"arguments\": {} too."));
+        assert!(!text(json!(["path"])).contains("Not run yet"));
+    }
 
     #[test]
     fn a_tool_is_found_by_what_it_is_for() {

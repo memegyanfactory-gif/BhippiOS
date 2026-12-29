@@ -300,7 +300,7 @@ pub fn check_file(
             EngineError::new(
                 "bad_value",
                 place,
-                format!("This {} file does not fit its schema: {e}.", kind.name()),
+                format!("This {} file does not fit its schema: {}.", kind.name(), plain(&e)),
             )
             .fix(format!(
                 "Check it against {} (engine_docs \"{}\").",
@@ -337,3 +337,13 @@ pub fn check_file(
 mod tests;
 #[cfg(test)]
 mod validate_tests;
+
+/// serde calls a list with too many values "trailing characters", which sends
+/// the reader looking for broken JSON.
+fn plain(e: &serde_json::Error) -> String {
+    let text = e.to_string();
+    match text.strip_prefix("trailing characters") {
+        Some(place) => format!("a list has more values than fit{place}"),
+        None => text,
+    }
+}

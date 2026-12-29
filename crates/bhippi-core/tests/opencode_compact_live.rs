@@ -20,6 +20,9 @@ use bhippi_core::{ChatSettings, ChatTarget, Core, CoreUpdate};
 use bhippi_protocol::{AgentEvent, ChatAction, ChatStatus, CompactState, HarnessNotice};
 use bhippi_store::Store;
 
+/// In every request for a summary, the first and the later ones.
+const SUMMARY: &str = "Do not continue the task or call tools";
+
 /// Answers one request the way a model's server does. Asked for a summary,
 /// it fills in OpenCode's template, or chats on when it is `weak`.
 fn answer(mut stream: TcpStream, weak: bool, asked: &Mutex<Vec<String>>) -> std::io::Result<()> {
@@ -34,7 +37,7 @@ fn answer(mut stream: TcpStream, weak: bool, asked: &Mutex<Vec<String>>) -> std:
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
     let body = String::from_utf8_lossy(&body).into_owned();
-    let summary = body.contains("structured summary that will be given to another agent");
+    let summary = body.contains(SUMMARY);
     let text = if summary && !weak {
         "## Objective\\n- Remember BANANA\\n\\n## Requirements\\n- (none)\\n\\n## Decisions\\n- (none)\
          \\n\\n## Work State\\n### Completed\\n- (none)\\n\\n### Active\\n- (none)\\n\\n### Blocked\\n- (none)\
@@ -43,19 +46,49 @@ fn answer(mut stream: TcpStream, weak: bool, asked: &Mutex<Vec<String>>) -> std:
         "Fine."
     };
     let used = body.len() / 4;
+    // As the app's door does (`too_long` in relay.rs): this model holds less
+    // than OpenCode was told. Sent back once, not again after the summary.
+    let full = body.contains("LOOK NOW")
+        && body.contains("SMALL MODEL")
+        && !summary
+        && !asked.lock().unwrap().iter().any(|b| b.contains("SMALL MODEL"));
     asked.lock().unwrap().push(body);
+    if full {
+        let why = "{\"error\":{\"message\":\"request (9000 tokens) exceeds the available context \
+                   size (8000 tokens), with room kept for the answer\",\
+                   \"type\":\"invalid_request_error\"}}";
+        return write!(
+            stream,
+            "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{why}",
+            why.len()
+        );
+    }
     let part = |delta: &str, end: &str, usage: &str| {
         format!(
             "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":\
              [{{\"index\":0,\"delta\":{delta},\"finish_reason\":{end}}}]{usage}}}\n\n"
         )
     };
-    let said = part(&format!("{{\"role\":\"assistant\",\"content\":\"{text}\"}}"), "null", "");
+    let look = asked
+        .lock()
+        .unwrap()
+        .last()
+        .is_some_and(|b| b.contains("LOOK NOW") && !b.contains("SMALL MODEL"));
+    let said = if look && !summary {
+        "{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call00001\",\"type\":\
+         \"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"note.txt\\\"}\"}}]}"
+            .to_string()
+    } else {
+        format!("{{\"role\":\"assistant\",\"content\":\"{text}\"}}")
+    };
+    let said = part(&said, "null", "");
     let usage = format!(
         ",\"usage\":{{\"prompt_tokens\":{used},\"completion_tokens\":5,\"total_tokens\":{}}}",
         used + 5
     );
-    let end = part("{}", "\"stop\"", &usage);
+    let why = if look && !summary { "\"tool_calls\"" } else { "\"stop\"" };
+    let end = part("{}", why, &usage);
     write!(
         stream,
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n\
@@ -153,6 +186,17 @@ fn compact_works_with_a_model_on_this_pc() {
     send("What was the word?".into());
     assert!(last().contains("Remember BANANA"), "it knows the summary");
     assert!(!last().contains("filler text filler text"), "and nothing of the long text");
+
+    // Told more than the model holds, and full in the middle of its work: the
+    // door sends the request back, OpenCode sums up and goes on by itself.
+    std::fs::write(home.join("work/note.txt"), "SMALL MODEL").unwrap();
+    let before = asked.lock().unwrap().len();
+    send("LOOK NOW at note.txt".into());
+    let since: Vec<String> = asked.lock().unwrap()[before..].to_vec();
+    let sums = since.iter().filter(|b| b.contains(SUMMARY)).count();
+    println!("{} requests, {sums} for a summary", since.len());
+    assert_eq!(sums, 1);
+    assert!(last().contains("Remember BANANA") && !last().contains("exceeds the available"));
 
     // One too weak for that: Bhippi's record of the conversation.
     weak.store(true, Ordering::Relaxed);

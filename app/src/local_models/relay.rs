@@ -98,6 +98,7 @@ fn serve(mut client: TcpStream) {
     };
     // From here on, so the model is not taken away while this gets ready.
     let _answering = matches!(to, To::Own(_)).then(Answering::new);
+    let mut talk = None;
     if complete {
         let before = rest.len();
         if let Some(short) = lean(&rest, wants_short_ids(&to)) {
@@ -111,13 +112,30 @@ fn serve(mut client: TcpStream) {
         if rest.len() != before {
             head = with_length(&head, rest.len());
         }
+        if let To::Own(model) = &to {
+            talk = Talk::of(&rest);
+            let context = u64::from(server::context_for(model));
+            if let Some(talk) = &talk
+                && let Some(tokens) = talks().too_long(model.id, talk, context)
+            {
+                crate::diagnostics::log(&format!(
+                    "{}: a chat holds {tokens} of {context} tokens, asked for a summary",
+                    model.name
+                ));
+                let why = format!(
+                    "request ({tokens} tokens) exceeds the available context size ({context} \
+                     tokens), with room kept for the answer"
+                );
+                return refuse(&mut client, "400 Bad Request", &why);
+            }
+        }
     }
     // For measuring what a request is made of: a folder to keep them in.
     if let Ok(folder) = std::env::var("BHIPPI_MODEL_REQUESTS") {
         let name = format!("{}.json", bhippi_protocol::now_ms());
         let _ = std::fs::write(std::path::Path::new(&folder).join(name), &rest);
     }
-    if let Err(e) = pass(&mut client, upstream, &to, &head, &rest) {
+    if let Err(e) = pass(&mut client, upstream, &to, &head, &rest, talk) {
         crate::diagnostics::log(&format!("local model relay: {e}"));
     }
 }
@@ -477,6 +495,87 @@ fn shorten(body: &[u8], context: usize) -> Option<Vec<u8>> {
     left_out.then(|| request.to_string().into_bytes())
 }
 
+/// A chat's request, as far as its length goes. OpenCode makes room by the
+/// context it was told when it started. A model that was loaded smaller since
+/// then would be full long before that (2026-12-29: told 131,072, held 65,536),
+/// so the door says when it is time, in the words OpenCode answers with a
+/// summary, also in the middle of its work.
+#[derive(Clone, Copy)]
+struct Talk {
+    /// Stands for how the chat begins; a chat with a summary begins anew.
+    start: u64,
+    /// Bytes of text, pictures left out.
+    text: usize,
+}
+
+impl Talk {
+    /// `None`: not a chat at work, as when a summary is written.
+    fn of(body: &[u8]) -> Option<Self> {
+        let request: Value = serde_json::from_slice(body).ok()?;
+        request["tools"].as_array().filter(|t| !t.is_empty())?;
+        let messages = request["messages"].as_array()?;
+        // In the words OpenCode asks for a chat's first and later summaries.
+        let last = messages.last()?["content"].to_string();
+        if last.contains("Do not continue the task or call tools") {
+            return None;
+        }
+        let first = messages.iter().find(|m| m["role"] == "user")?["content"].to_string();
+        let sum = Sha256::digest(first);
+        let start = sum.iter().take(8).fold(0, |all, b| all << 8 | u64::from(*b));
+        Some(Self { start, text: messages.iter().map(text_of).sum() })
+    }
+}
+
+/// Bytes of what a message says, thinks and calls.
+fn text_of(message: &Value) -> usize {
+    let plain = |v: &Value| v.as_str().map_or(0, str::len);
+    let content = match &message["content"] {
+        Value::Array(parts) => parts.iter().map(|p| plain(&p["text"])).sum(),
+        content => plain(content),
+    };
+    let calls = message["tool_calls"].as_array().into_iter().flatten();
+    content
+        + plain(&message["reasoning_content"])
+        + calls.map(|c| plain(&c["function"]["arguments"])).sum::<usize>()
+}
+
+/// Per model and chat: tokens and text of its last answered request, and
+/// whether it was sent back since.
+#[derive(Default)]
+struct Talks(HashMap<(&'static str, u64), (u64, usize, bool)>);
+
+fn talks() -> MutexGuard<'static, Talks> {
+    static TALKS: LazyLock<Mutex<Talks>> = LazyLock::new(Mutex::default);
+    TALKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Talks {
+    /// More chats than this are not remembered.
+    const MOST: usize = 256;
+
+    fn answered(&mut self, model: &'static str, talk: &Talk, tokens: u64) {
+        if self.0.len() >= Self::MOST {
+            self.0.clear();
+        }
+        self.0.insert((model, talk.start), (tokens, talk.text, false));
+    }
+
+    /// The tokens of a request that leaves too little room: four fifths of
+    /// the context, which is what the chat's usage card promises. Once only:
+    /// a chat that cannot be made shorter goes on.
+    fn too_long(&mut self, model: &'static str, talk: &Talk, context: u64) -> Option<u64> {
+        /// About how much text one token is.
+        const TOKEN: usize = 3;
+        let (tokens, text, sent_back) = self.0.get_mut(&(model, talk.start))?;
+        let more = (talk.text.saturating_sub(*text) / TOKEN) as u64;
+        let less = (text.saturating_sub(talk.text) / TOKEN) as u64;
+        let now = (*tokens + more).saturating_sub(less);
+        let long = now >= context / 5 * 4 && !*sent_back;
+        *sent_back = long;
+        long.then_some(now)
+    }
+}
+
 /// The start and the end of a long result, in whole lines, with a word on
 /// how to see the middle.
 fn cut(text: &str, most: usize) -> Option<String> {
@@ -577,6 +676,7 @@ fn pass(
     to: &To,
     head: &str,
     rest: &[u8],
+    talk: Option<Talk>,
 ) -> std::io::Result<()> {
     server.write_all(head.as_bytes())?;
     server.write_all(rest)?;
@@ -611,6 +711,9 @@ fn pass(
         // Before the note: that is what makes others look.
         if let Some(tokens) = tokens(&tail) {
             used_now().insert(model.id, tokens);
+            if let Some(talk) = talk {
+                talks().answered(model.id, &talk, tokens);
+            }
         }
         if let Some((reading, writing)) = speeds(&tail) {
             server::note(model, |f| {
@@ -665,6 +768,45 @@ fn speeds(tail: &str) -> Option<(Option<f64>, Option<f64>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_is_sent_back_for_a_summary_when_its_model_holds_less_than_it_was_told() {
+        let request = |text: &str, tools: Value| {
+            json!({ "tools": tools, "messages": [
+                { "role": "system", "content": "s" },
+                { "role": "user", "content": "make a game" },
+                { "role": "assistant", "content": "", "tool_calls": [
+                    { "id": "1", "function": { "name": "write", "arguments": text } }] },
+                { "role": "user", "content": [
+                    { "type": "text", "text": "look" },
+                    { "type": "image_url", "image_url": { "url": "x".repeat(90_000) } }] },
+            ]})
+            .to_string()
+            .into_bytes()
+        };
+        let tools = json!([{ "type": "function", "function": { "name": "write" } }]);
+        let talk = Talk::of(&request("abc", tools.clone())).unwrap();
+        assert_eq!(talk.text, "smake a gameabclook".len(), "a picture is not text");
+        let mut talks = Talks::default();
+        assert_eq!(talks.too_long("m", &talk, 65_536), None, "nothing known yet");
+        talks.answered("m", &talk, 52_000);
+        assert_eq!(talks.too_long("m", &talk, 65_536), None);
+        assert_eq!(talks.too_long("m", &talk, 32_768), Some(52_000), "loaded smaller since");
+        assert_eq!(talks.too_long("m", &talk, 32_768), None, "never twice in a row");
+        // A long result came since the last answer.
+        let longer = Talk::of(&request(&"a".repeat(3_003), tools.clone())).unwrap();
+        talks.answered("m", &talk, 52_000);
+        assert_eq!(talks.too_long("m", &longer, 65_536), Some(53_000));
+        // Old results were left out: it is shorter than before.
+        talks.answered("m", &longer, 53_000);
+        assert_eq!(talks.too_long("m", &talk, 65_536), None);
+        // The summary itself always goes through.
+        assert!(Talk::of(&request("abc", json!([]))).is_none());
+        let mut summary: Value = serde_json::from_slice(&request("abc", tools)).unwrap();
+        summary["messages"][3]["content"] =
+            "Do not continue the task or call tools. Update the existing checkpoint".into();
+        assert!(Talk::of(summary.to_string().as_bytes()).is_none());
+    }
 
     #[test]
     fn a_request_goes_to_its_model_and_web_pages_do_not_get_in() {

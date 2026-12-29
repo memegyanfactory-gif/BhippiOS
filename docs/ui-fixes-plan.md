@@ -748,6 +748,9 @@ OpenCode, which runs them, did compact, but Bhippi showed nothing of it. When a 
 - [x] **U51.3** The command goes alone; notes wait for the next message. (The same test.)
 - [x] **U51.4** Asked for during a turn: a line says that it waits and that Stop brings it now; asked twice, it comes once. (Test `a_compact_during_a_turn_says_that_it_waits_and_comes_once`.)
 - [x] **U51.5** Tried with the real OpenCode 2.6.7 and a stand-in for the model: 20,752 tokens before, 8,515 after. (`cargo test -p bhippi-core --test opencode_compact_live -- --ignored`.)
+- [x] **U51.7** It makes room by itself, also when the model was loaded smaller after the chat began. The owner's Mistral 5 Nano chat had been told 131,072 tokens, held 65,536 and went to 65,508 instead of making room at 52k. The relay now sends a request back at four fifths of what the model really holds; OpenCode sums up in the middle of its work and goes on. (Tests `a_chat_is_sent_back_for_a_summary_when_its_model_holds_less_than_it_was_told` and, with the real OpenCode, `opencode_compact_live`: 4 requests, 1 summary, answer finished.)
+- [x] **U51.8** Found in the same chat: a tool that needs no input says how to run it (`a_tool_that_needs_nothing_says_how_to_run_it`), and a list with too many values is called that, not "trailing characters" (`check_errors_point_at_the_line`).
+- [ ] **U51.9** A summary makes the model read the whole chat once more (about 61,000 tokens, over ten minutes on Mistral 5 Nano), because OpenCode asks without the tools the chat began with. Look for a way to keep what was read.
 - [ ] **U51.6** With a real model on the graphics card (not tried: the owner's own chat was using it).
 
 ## U40 The git panel is slow and crooked (owner, 2026-12-27: "it took like 3 to 4 seconds to open … when I close the panel the full app runs smooth")

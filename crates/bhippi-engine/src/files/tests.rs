@@ -235,5 +235,8 @@ fn check_errors_point_at_the_line() {
     assert_eq!(e.code, "bad_value");
     assert!(e.location.starts_with("materials/m.mat.json:3:"), "{}", e.location);
     assert!(e.message.contains("base_colour"), "{}", e.message);
+    let text = "{\"version\":1,\"root\":{\"kind\":\"panel\",\"id\":\"r\",\"offset\":[0,0,0,0]}}";
+    let e = check_file("ui/a.ui.json", text, &reg, &Migrations::new()).unwrap_err();
+    assert!(e.message.contains("a list has more values than fit at line 1"), "{}", e.message);
     let _ = (Name::default(), Transform::default());
 }
