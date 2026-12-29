@@ -202,7 +202,7 @@ stands in `FLEET.md`. 179 pieces now.
 | boat-dragon | Jade Current | Dragon boat | 120,970 | 14.7 m |
 | boat-longship | Wave Serpent | Longship | 300,499 | 23.5 m |
 | sail-junk | Red Lantern | Junk | 189,645 | 24.4 m |
-| sail-galleon | Stella Maris | Galleon | 288,222 | 50.0 m |
+| sail-galleon | Stella Maris | Galleon | 289,558 | 50.0 m |
 
 ## Ships and warships (`ships`): 32
 
