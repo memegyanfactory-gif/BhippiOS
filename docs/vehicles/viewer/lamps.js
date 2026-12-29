@@ -230,15 +230,15 @@ void main(){
   };
 
   // Shafts and stars, over the picture with its depth. `part` 2: only what blinks.
-  BV.View.prototype.air = function (car, place, vp, eye, w, h, part, seed) {
+  BV.View.prototype.air = function (car, place, vp, eye, w, h, part, seed, own = null) {
     const g = this.g, gl = g.gl, k = place.p.beam || [1, 1, 1], n = Math.max(1, car.beams.length), A = [], B = [], C = [], beam = part > 1 ? 0 : car.on.beam + 0.6 * car.on.high; let star = 0;
     for (let i = 0; i < 4; i++) { const b = car.beams[i]; A.push(b ? [...b.p, b.r] : [0, 0, 0, 0]); B.push(b ? [...b.dir, 5.5] : [0, 0, 1, 1]); C.push(b && beam > 0.01 ? [1, 0.985, 0.95, (0.055 * k[1] * beam * 2) / n] : [0, 0, 0, 0]); if (b) star = beam; }
     // At the back, and where it blinks: the strongest few.
     const some = car.glows.map((b) => { const q = car.lit[b.g], c = [0, 0, 0]; if (part < 2) car.stillNow(q).forEach((x, i) => (c[i] += x)); if (part !== 1) car.blinkNow(q, part).forEach((x, i) => (c[i] += x)); const m = top3(c); return { b, c, m, w: m * b.w * (q.k > 0.5 ? 1 : 0) }; }).filter((x) => x.w > 1e-6).sort((a, b) => b.w - a.w).slice(0, 4);
     for (const x of some) { A.push([...x.b.p, 0.05]); B.push([...(x.b.round ? V.unit(V.sub(eye, x.b.p)) : x.b.dir), 1.7]); C.push([...x.c.map((v) => v / x.m), Math.min(0.020, 0.75 * k[1] * x.w)]); }
     if (k[1] <= 0) for (const c of C) c[3] = 0; if (k[1] <= 0 ? star * k[2] < 0.01 : !some.length && beam < 0.01) return;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fDepth); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fHdr); gl.viewport(0, 0, w, h); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tC', this.depth); g.bind('tDetail', this.shared.detail);
+    if (!own) { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fDepth); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, own ? own.fAir : this.fHdr); gl.viewport(0, 0, w, h); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); g.bind('tC', own ? own.depth : this.depth); g.bind('tDetail', this.shared.detail);
     g.use(g.program(S.airV, S.airF), { uVP: vp, uInv: M.inv(vp), uEye: eye, uA: flat(A, 8), uB: flat(B, 8), uCol: flat(C, 8), uSize: [w, h], uStar: [k[2] * star * 5, 0.26], uStarC: [1, 0.98, 0.95], uGround: car.ground, uSeed: seed, uSteps: 7, uHigh: car.on.high }); g.fill(); gl.disable(gl.BLEND);
   };
 })();

@@ -29,7 +29,9 @@
       this.slots = [this.slot()]; this.active = 0;
       this.cam = { yaw: 0.6, pitch: 0.15, dist: 7, at: [0, 0.6, 0], fov: LENS }; this.goal = null;
       this.seat = null; this.head = [0, 0, 0]; this.inset = { l: 0, r: 0, t: 0, b: 0 }; this.quality = 1; this.ratio = 1;
-      this.turntable = false; this.driving = false; this.speed = 0; this.live = new Set(); this.on = {};
+      this.turntable = false; this.driving = false; this.speed = 0; this.live = new Set(); this.on = {}; this.photo = null;
+      // Whatever sets something going ends a photo.
+      this.live.add = (f) => { this.endPhoto(); return Set.prototype.add.call(this.live, f); };
       this.raf = 0; this.last = 0; this.slow = 0; this.quick = 0; this.alarm = 0;
       this.lamps = { lights: 0, fog: 0, brake: 0, reverse: 0, turn: '', since: 0, flash: 0, sinceF: 0, engine: 0 }; this.auto = true; this.byWheel = ''; this.braking = {};
       canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); console.error('The graphics card dropped the picture.'); this.tell('error', 'The graphics card dropped the picture. Reload the page.'); });
@@ -233,7 +235,22 @@
     }
 
     // ---- drawing
-    redraw() { for (const s of this.slots) s.view.n = 0; this.wake(); }
+    redraw() { this.endPhoto(); for (const s of this.slots) s.view.n = 0; this.wake(); }
+    // A photo of what one sees now (photo.js). Time stands still for it, and it
+    // starts once the picture is ready; whatever changes the picture ends it.
+    shoot() {
+      if (this.photo) { this.endPhoto(); return; } if (BV.MODES[this.look.mode] !== 0 || this.look.mode !== 'full') this.setMode('full');
+      for (const s of this.slots) { const c = s.car; if (!c) return; c.lampsAt(); if (c.wants.turn && c.wants.hold === null) { c.sigNow = [c.wants.turn !== 'right' ? 1 : 0, c.wants.turn !== 'right' ? 1 : -1, c.wants.turn !== 'left' ? 1 : 0, c.wants.turn !== 'left' ? 1 : -1]; c.stillOld = true; c.stamp++; } if (c.wants.flash && c.wants.hold === null) { c.flashNow = 1; c.stamp++; } }
+      this.photo = { list: null, share: 0, done: false }; this.tell('photo'); this.wake();
+    }
+    endPhoto() { const p = this.photo; if (!p) return; this.photo = null; for (const x of p.list || []) x.q.free(); for (const s of this.slots) { s.view.over = null; s.view.fresh = true; } this.tell('photo'); this.wake(); }
+    // Its next piece; both halves in turn. True while there is more to do.
+    expose(dt) {
+      const p = this.photo; if (!p.list) p.list = this.slots.map((s, i) => { const f = this.free(i); return { s, q: new BV.Photo(this, s, { ...this.camOf(s), sx: f.sx, sy: f.sy }) }; });
+      const open = p.list.filter((x) => !x.q.done); if (!open.length) return false; const x = open.reduce((a, b) => (b.q.share < a.q.share ? b : a)); p.pace = (p.pace || 0.016) * 0.9 + 0.1 * Math.max(0.004, Math.min(0.017, dt)); x.q.step(this.shotMode ? 11 : p.pace * 480);
+      if (x.q.fresh) { x.q.fresh = false; this.slots.forEach((s, i) => { const a = this.area(i); s.view.show(null, a.x, a.y, a.w, a.h); }); }
+      const was = p.share; p.share = p.list.reduce((a, b) => a + b.q.share, 0) / p.list.length; p.done = p.list.every((b) => b.q.done); if (p.done || Math.floor(p.share * 200) !== Math.floor(was * 200)) this.tell('photo'); return !p.done;
+    }
     // `still`: only an indicator goes on or off, the rest of the picture rests.
     wake(still) { if (!this.raf && !document.hidden) this.raf = requestAnimationFrame((t) => { try { this.frame(t); } catch (e) { console.error(e); if (this.shotMode) document.title = 'error: ' + e.message; this.tell('error', e.message); } }); if (!still) this.resting = false; }
     frame(now) {
@@ -244,13 +261,13 @@
         this.cam = { ...b, yaw: mix(a.yaw, b.yaw), pitch: mix(a.pitch, b.pitch), dist: Math.exp(mix(Math.log(a.dist), Math.log(b.dist))), fov: mix(a.fov, b.fov), at: V.mix(a.at, b.at, e) };
         if (q.t >= 1) this.goal = null; moving = true;
       }
-      if (this.turntable && !this.goal) { this.cam.yaw += dt * 0.32; moving = true; }
-      for (const f of this.live) { const more = f(dt); if (more === undefined || more) moving = true; if (more === false) this.live.delete(f); }
+      const held = !!this.photo; if (this.turntable && !this.goal && !held) { this.cam.yaw += dt * 0.32; moving = true; }
+      if (!held) for (const f of this.live) { const more = f(dt); if (more === undefined || more) moving = true; if (more === false) this.live.delete(f); }
       // Rotors and the like run on while the rest of the picture stands: it
       // stays, and they blur in it.
-      let whirl = false; if (!this.shotMode) for (const s of this.slots) if (s.car && s.car.bake && s.car.whirl(dt)) { whirl = true; s.view.n = Math.min(s.view.n, 9); }
+      let whirl = false; if (!this.shotMode && !held) for (const s of this.slots) if (s.car && s.car.bake && s.car.whirl(dt)) { whirl = true; s.view.n = Math.min(s.view.n, 9); }
       // The indicators keep their own time.
-      let wait = Infinity; for (const s of this.slots) { const c = s.car; if (!c || !c.bake) continue; const was = c.stamp; wait = Math.min(wait, c.signal(now)); if (c.stamp !== was) { s.view.fresh = true; if (s === this.slots[this.active]) this.tell('flash', c.sigNow); } if (c.stillOld) s.view.n = 0; }
+      let wait = Infinity; for (const s of this.slots) { const c = s.car; if (!c || !c.bake) continue; const was = c.stamp; if (!held || c.wants.hold !== null) wait = Math.min(wait, c.signal(now)); if (c.stamp !== was) { s.view.fresh = true; if (s === this.slots[this.active]) this.tell('flash', c.sigNow); } if (c.stillOld) s.view.n = 0; }
       if (moving) for (const s of this.slots) s.view.n = 0;
       let more = moving || whirl, done = !whirl, any = false;
       this.slots.forEach((s, i) => {
@@ -286,6 +303,7 @@
       // Slow cards get fewer points while things move.
       if ((moving || whirl) && dt > 0.026) { if (++this.slow > 6) { this.quality = Math.max(0.5, this.quality - 0.15); this.slow = 0; } this.quick = 0; } else if (moving || whirl) { this.slow = Math.max(0, this.slow - 1); if (dt < 0.0125 && ++this.quick > 90) { this.quality = Math.min(1, this.quality + 0.1); this.quick = 0; } }
       this.tell('frame', dt);
+      if (held && done && !moving && this.photo && this.expose(dt)) { more = true; done = false; }
       const rests = this.resting; if (more || wait === 0) { this.wake(true); if (more && !done) this.resting = false; } else { this.last = 0; if (wait < Infinity) { clearTimeout(this.alarm); this.alarm = setTimeout(() => this.wake(true), Math.max(1, wait)); } }
       if (done && !moving && !whirl && !rests) { this.resting = true; this.tell('rest'); this.later(); for (const s of this.slots) if (ready(s) && s.car.roomy()) s.view.halls(s.car); }
     }
@@ -318,7 +336,7 @@
   BV.lampsFrom = (q) => { const num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0)); return { lights: { off: 0, day: 1, low: 2, high: 3 }[q.get('lights')] ?? (num('lamps') > 0.4 ? 2 : 0), brake: num('brake'), reverse: num('reverse'), fog: num('fog'), turn: ['left', 'right', 'hazard'].includes(q.get('turn')) ? q.get('turn') : '', flash: num('flash'), engine: num('engine') }; };
   BV.go = async (query) => {
     const app = BV.app, q = new URLSearchParams(query), num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0));
-    document.title = 'busy'; app.shotMode = true; if (q.has('tone')) BV.tone = Number(q.get('tone'));
+    document.title = 'busy'; app.shotMode = true; app.endPhoto(); if (q.has('tone')) BV.tone = Number(q.get('tone'));
     const id = q.get('id') || (app.list[0] && app.list[0].id), other = q.get('with');
     app.look.mode = q.get('mode') in BV.MODES ? q.get('mode') : 'full'; app.look.place = q.get('env') in BV.PLACES ? q.get('env') : 'studio';
     app.look.water = q.get('sea') !== '0'; app.look.ev = Number(q.get('ev')) || 0; for (const s of app.slots) s.view.ev = app.look.ev; app.viewName = q.get('view') || 'front34'; app.seat = app.viewName === 'cabin' ? Number(q.get('seat')) || 0 : null;
@@ -330,6 +348,6 @@
       const L = BV.lampsFrom(q); Object.assign(app.lamps, L); Object.assign(c.wants, L, { hold: L.turn || L.flash ? (q.has('phase') ? num('phase') : L.turn ? 0.4 : 0.05) : null }); c.lampsAt();
       c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.pose(); c.dents();
     }
-    app.view(app.viewName || q.get('view') || 'front34', true); app.redraw();
+    app.view(app.viewName || q.get('view') || 'front34', true); app.redraw(); if (q.get('photo') === '1') app.shoot();
   };
 })();

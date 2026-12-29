@@ -7,7 +7,7 @@
 // apart; a surface asks the places before it.
 'use strict';
 (() => {
-  const BV = window.BV, { V, S } = BV, LUM = [0.2126, 0.7152, 0.0722], lum = (c) => c[0] * LUM[0] + c[1] * LUM[1] + c[2] * LUM[2], PLACES = 6000;
+  const BV = window.BV, { V, S } = BV, LUM = [0.2126, 0.7152, 0.0722], lum = (c) => c[0] * LUM[0] + c[1] * LUM[1] + c[2] * LUM[2], PLACES = 6000, STOREYS = 18000;
 
   const HEAD = BV.TREE + BV.S.VOL + `
 uniform vec3 uD,uN,uFloorL;uniform vec4 uC;uniform float uW,uRowsP;uniform samplerCube tEnv;uniform sampler2D tPts;
@@ -51,9 +51,22 @@ vec3 sky(vec3 d){return mix(textureLod(tEnv,d,3.5).rgb,uFloorL,smoothstep(.02,-.
     has(p, more = 0.3) { return p.every((x, k) => x > this.lo[k] - more && x < this.hi[k] + more) && (!this.ok || !!this.ok[this.index(...p.map((x, k) => Math.max(0, Math.min(this.n[k] - 1, Math.floor((x - this.lo[k]) / this.c[k])))))]); }
     // How deep in it a place is, 0 to 1.
     deep(p) { const d = Math.max(0, Math.min(1, Math.min(...p.map((x, k) => Math.min(x - this.lo[k], this.hi[k] - x))) / 0.22)); return d * d * (3 - 2 * d); }
+    // What lies round a corner, or under a gallery, belongs to it too: looked for
+    // from places on all that one sees from the seat, and once more from there.
+    // A door may stand open, so it never gets very much bigger.
+    widen() {
+      const car = this.car, t = car.tree, box = car.inBox, far = 1.3 * V.len(this.size), most = this.size.map((x) => Math.max(5, 0.7 * x)), lo0 = this.lo, hi0 = this.hi; let lo = [...lo0], hi = [...hi0], from = [this.eye];
+      const look = (eye, ds, out) => { for (const d of ds) { const h = BV.cast(t, eye, d, far, true); if (!h || h.back || !car.matIn[h.mat] || car.mats[h.mat].clear) continue; const p = eye.map((x, k) => x + d[k] * h.t); if (p.some((x, k) => x < lo0[k] - most[k] || x > hi0[k] + most[k] || x < box.lo[k] - 0.05 || x > box.hi[k] + 0.05)) continue; for (let k = 0; k < 3; k++) { if (p[k] - 0.03 < lo[k]) lo[k] = p[k] - 0.03; if (p[k] + 0.03 > hi[k]) hi[k] = p[k] + 0.03; } out.push(eye.map((x, k) => x + d[k] * (h.t - Math.min(0.3, 0.3 * h.t)))); } };
+      for (let round = 0; round < 3; round++) {
+        const seen = []; from.forEach((p, i) => look(p, ways(round ? 56 : 320, 0.7 + round + i), seen));
+        // Some of them, far from each other.
+        const side = 0.22 * Math.cbrt((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2])), got = new Map(); for (const p of seen) { const key = p.map((x) => Math.floor(x / side)).join(); if (!got.has(key)) got.set(key, p); } from = [...got.values()]; if (from.length > 36) { const k = from.length / 36; from = Array.from({ length: 36 }, (_, i) => from[Math.floor(i * k)]); }
+      }
+      this.lo = lo; this.hi = hi; this.size = V.sub(hi, lo);
+    }
     // How its places lie.
     plan() {
-      const L = this.size, s = Math.max(0.10, Math.cbrt((L[0] * L[1] * L[2]) / PLACES)); this.n = L.map((x, k) => Math.max(k === 1 ? 5 : 3, Math.min(k === 1 ? 24 : 96, Math.round(x / s)))); this.c = L.map((x, k) => x / this.n[k]);
+      this.widen(); const L = this.size, room = L[0] * L[1] * L[2], s = Math.max(0.10, Math.cbrt(room / Math.max(PLACES, Math.min(STOREYS, room / 0.11)))); this.n = L.map((x, k) => Math.max(k === 1 ? 5 : 3, Math.min(k === 1 ? 24 : 96, Math.round(x / s)))); this.c = L.map((x, k) => x / this.n[k]);
       const [a, b, c] = this.n; this.w = a * c; this.h = b; this.count = a * b * c; this.values = { uVolLo: this.lo, uVolN: this.n, uVolC: this.c };
     }
     at(i) { const [a, b] = this.n, x = i % a, r = Math.floor(i / a), z = r % this.n[2], y = Math.floor(r / this.n[2]); return [x, y, z].map((v, k) => this.lo[k] + (v + 0.5) * this.c[k]); }

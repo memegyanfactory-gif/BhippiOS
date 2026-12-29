@@ -74,7 +74,7 @@
   const HEAD = '#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp samplerCube;precision highp sampler3D;precision highp sampler2DShadow;precision highp usampler2D;\n';
 
   // Every picture has its own fixed unit, so nothing has to be told twice.
-  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3, tTree: 16, tSkinA: 17, tSkinB: 18, tLean: 19, tRoom: 20, tAlb: 21, tE0: 22, tE1: 23, tX0: 24, tR0: 25, tR1: 26, tM0: 27, tM1: 28, tPts: 30, tShineF: 16, tShineG: 17, tHull: 28, tWaves: 27, tL0: 22, tL1: 23, tL2: 24, tL3: 25, tL4: 26, tL5: 27, tAir: 0, tFoam: 1, tPlan: 3, tStones: 22, tMacro: 23, tVol: 29, tStart: 29, tProbe: 12 };
+  const UNITS = { tBase: 0, tMR: 1, tNor: 2, tGuide: 3, tEmi: 4, tEnv: 5, tShade: 6, tShadeZ: 7, tFloorE: 8, tBake: 9, tWear: 10, tDetail: 11, tSlope: 12, tDents: 13, tPeel: 14, tMirror: 15, tA: 0, tB: 1, tC: 2, tCube: 2, tIdx: 1, tPos: 2, tDir: 3, tTree: 16, tSkinA: 17, tSkinB: 18, tLean: 19, tRoom: 20, tAlb: 21, tE0: 22, tE1: 23, tX0: 24, tR0: 25, tR1: 26, tM0: 27, tM1: 28, tPts: 30, tShineF: 16, tShineG: 17, tHull: 28, tWaves: 27, tL0: 22, tL1: 23, tL2: 24, tL3: 25, tL4: 26, tL5: 27, tAir: 0, tFoam: 1, tPlan: 3, tStones: 22, tMacro: 23, tVol: 29, tStart: 29, tProbe: 12, tG0: 20, tG1: 21, tG2: 22, tG3: 23, tG4: 24, tG5: 25, tG6: 26, tOpen: 27 };
 
   class Gpu {
     constructor(canvas) {

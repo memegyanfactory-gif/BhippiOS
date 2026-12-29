@@ -13,7 +13,7 @@
     for (let r = 0; r < runs.length; r += 4) for (let i = runs[r]; i < runs[r] + runs[r + 1]; i += 3) {
       const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
       for (let q = 0; q < 3; q++) { const x = pos[a + q], y = pos[b + q], z = pos[c + q], lo = x < y ? (x < z ? x : z) : y < z ? y : z, hi = x > y ? (x > z ? x : z) : y > z ? y : z; box[k * 6 + q] = lo; box[k * 6 + 3 + q] = hi; mid[k * 3 + q] = (lo + hi) / 2; }
-      tri[k] = i; mat[k] = runs[r + 2] | (runs[r + 3] << 8); order[k] = k; k++;
+      tri[k] = i; mat[k] = runs[r + 2] | (runs[r + 3] << 14); order[k] = k; k++;
     }
     let out = new Float32Array(16 * Math.max(2, n)), nodes = 0; const B = 12, cnt = new Int32Array(B), bb = new Float32Array(B * 6), right = new Float32Array(B), lo = [0, 0, 0], hi = [0, 0, 0];
     const bounds = (from, to, at) => {
@@ -54,9 +54,9 @@
     // one for `light goes through`. Always a plain float, so no card alters it.
     const say = (at, v, k) => { word[at] = (v | ((64 + k) << 23)) >>> 0; };
     for (let i = 0; i < n; i++) {
-      const t = order[i], f = tri[t], m = mat[t] & 255, a = idx[f], b = idx[f + 1], c = idx[f + 2], o = (tris + i * 3) * 4, x = pos[a * 3], y = pos[a * 3 + 1], z = pos[a * 3 + 2];
+      const t = order[i], f = tri[t], m = mat[t] & 16383, a = idx[f], b = idx[f + 1], c = idx[f + 2], o = (tris + i * 3) * 4, x = pos[a * 3], y = pos[a * 3 + 1], z = pos[a * 3 + 2];
       data[o] = x; data[o + 1] = y; data[o + 2] = z; say(o + 3, a, m & 63); data[o + 4] = pos[b * 3] - x; data[o + 5] = pos[b * 3 + 1] - y; data[o + 6] = pos[b * 3 + 2] - z; say(o + 7, b, m >> 6);
-      data[o + 8] = pos[c * 3] - x; data[o + 9] = pos[c * 3 + 1] - y; data[o + 10] = pos[c * 3 + 2] - z; say(o + 11, c, mat[t] >> 8);
+      data[o + 8] = pos[c * 3] - x; data[o + 9] = pos[c * 3 + 1] - y; data[o + 10] = pos[c * 3 + 2] - z; say(o + 11, c, mat[t] >> 14);
     }
     return { data, tris, mats, nodes, count: n };
   }
