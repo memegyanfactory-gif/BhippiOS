@@ -634,6 +634,7 @@ mod tests {
             parent,
             translation,
             meshes,
+            ..SceneNode::default()
         };
         Scene {
             name: "car".into(),
@@ -663,6 +664,7 @@ mod tests {
                     dir: [0.05, 0.0, 1.0],
                 },
             ],
+            ..Scene::default()
         }
     }
 

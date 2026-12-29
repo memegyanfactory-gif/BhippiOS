@@ -19,10 +19,14 @@ pub enum LampFunction {
     Reverse,
     /// The indicators.
     Turn,
+    /// Emergency lights, strobes and beacons.
+    Flash,
+    /// The glow in nozzles and thrusters.
+    Engine,
 }
 
 impl LampFunction {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Day,
         Self::Beam,
         Self::High,
@@ -31,6 +35,8 @@ impl LampFunction {
         Self::Brake,
         Self::Reverse,
         Self::Turn,
+        Self::Flash,
+        Self::Engine,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -42,6 +48,8 @@ impl LampFunction {
             Self::Brake => "brake",
             Self::Reverse => "reverse",
             Self::Turn => "turn",
+            Self::Flash => "flash",
+            Self::Engine => "engine",
         }
     }
     pub fn named(name: &str) -> Option<Self> {
@@ -82,7 +90,7 @@ const BRIGHTEST: f32 = 10_000.0;
 pub struct Lamp {
     pub side: LampSide,
     /// In the order of [`LampFunction::ALL`].
-    gives: [Option<[f32; 3]>; 8],
+    gives: [Option<[f32; 3]>; LampFunction::ALL.len()],
 }
 
 impl Lamp {

@@ -35,7 +35,7 @@ pub use model::{
 /// output for the same file changes (a fix or a new feature), so caches of
 /// read models (the app's model cache) never serve an older result.
 pub const READERS_TAG: &str = "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11+obj-faces-2026-12-16\
-     +material-maps-2026-12-16+clear-coat-and-wear-2026-12-29+lamps-2026-12-29";
+     +material-maps-2026-12-16+clear-coat-and-wear-2026-12-29+lamps-that-flash-2026-12-29";
 
 /// File extensions the viewer opens (lower case, without the dot).
 pub const EXTENSIONS: &[&str] = &[

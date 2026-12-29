@@ -12,9 +12,9 @@ use crate::model::{
 };
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-6-lamps-2026-12-29";
+pub const FORMAT_TAG: &str = "bhmd-7-flashing-lights-2026-12-29";
 
 type M4 = [[f32; 4]; 4];
 
