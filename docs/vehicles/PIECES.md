@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 213 pieces now.
+stands in `FLEET.md`. 215 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -167,7 +167,7 @@ stands in `FLEET.md`. 213 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 17
+## Rockets, spaceships and UFOs (`space`): 19
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -186,7 +186,9 @@ stands in `FLEET.md`. 213 pieces now.
 | probe-deep | Petrel 2 | Deep space probe | 30,602 | 11.8 m |
 | rover-moon | Pebble | Open car for the moon | 40,237 | 3.4 m |
 | rover-mars | Sandpiper | Six-wheeled Mars rover | 37,692 | 4.0 m |
-| starfreighter | Drayman K-90 | Star freighter with a hold and a ramp | 272,335 | 33.0 m |
+| starfreighter | Drayman K-90 | Star freighter with a hold and a ramp | 272,539 | 33.0 m |
+| gunship | Hammer 21 | Gunship | 188,008 | 18.6 m |
+| racer-space | Firefinch 88 | Racing ship | 119,034 | 14.5 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
 
 ## Flying cars (`flying`): 1
