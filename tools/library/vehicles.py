@@ -6,10 +6,12 @@ files themselves are packed into the program by the build.
     (the page draws their pictures: docs/vehicles/data/<id>.png)
     python tools/library/vehicles.py
 
-A vehicle that the page does not have yet is left out, and named.
+A vehicle that the page does not have yet, or whose settings are not in git, is
+left out, and named.
 """
 import json
 import re
+import subprocess
 from pathlib import Path
 
 from PIL import Image
@@ -73,12 +75,18 @@ def item(card):
     return out
 
 
+def in_git():
+    """The settings files that git has: others may still be at work on the rest."""
+    listed = subprocess.run(["git", "ls-files", "."], cwd=SETTINGS, capture_output=True, text=True, check=True)
+    return set(listed.stdout.split())
+
+
 def main():
-    cards, missing = [], []
+    cards, missing, known = [], [], in_git()
     for settings in sorted(SETTINGS.glob("*" + ENDING)):
         id = settings.name.removesuffix(ENDING)
         card, picture = PAGE / f"{id}.card.json", PAGE / f"{id}.png"
-        ready = card.is_file() and picture.is_file()
+        ready = settings.name in known and card.is_file() and picture.is_file()
         card = json.loads(card.read_text(encoding="utf8")) if ready else {}
         if card.get("category") in SHELVES:
             cards.append((list(SHELVES).index(card["category"]), card["order"], id, card))
@@ -102,7 +110,7 @@ def main():
     (LIBRARY / "vehicles.json").write_text(text + "\n", encoding="utf8", newline="\n")
     print(f"{len(items)} vehicles in the library")
     if missing:
-        print("not on the page yet, or without a category or a picture:", ", ".join(missing))
+        print("not in git or on the page yet, or without a category or a picture:", ", ".join(missing))
 
 
 main()
