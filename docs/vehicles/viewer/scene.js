@@ -943,7 +943,7 @@
       return (s.sight = { lit: lit / N, out: out / N });
     }
     // A camera takes the colour of the light out of the picture: `much` 1 all of it.
-    balance(E, much) { const w = [0.2126, 0.7152, 0.0722], l = Math.max(1e-9, E.reduce((a, x, c) => a + x * w[c], 0)), g = E.map((x) => Math.pow(Math.max(x / l, 0.05), -much)), even = E.reduce((a, x, c) => a + x * g[c] * w[c], 0) / l; return g.map((x) => x / Math.max(even, 1e-6)); }
+    balance(E, much) { const w = [0.2126, 0.7152, 0.0722], l = Math.max(1e-9, E.reduce((a, x, c) => a + x * w[c], 0)); if (l < 1e-7) return [1, 1, 1]; const g = E.map((x) => Math.pow(Math.max(x / l, 0.05), -much)), even = E.reduce((a, x, c) => a + x * g[c] * w[c], 0) / l; return g.map((x) => x / Math.max(even, 1e-6)); }
     // At a seat in the open on something large the picture is taken as bright as
     // what one sees from there asks for: more of it shaded, up to 2.6 times.
     shaded(car, eye, place) {

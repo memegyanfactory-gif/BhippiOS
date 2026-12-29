@@ -33,9 +33,48 @@ fn row(x0: f64, x1: f64, n: usize, fill: f64, skew: f64, phase: f64) -> Row {
     Row { x: [x0, x1], n, fill, skew, phase, odd: 0.0 }
 }
 
-fn tread(kind: &str) -> (f64, Vec<Row>) {
+/// The blocks of a tyre of radius `r`: how high they stand, and their rows.
+fn tread(kind: &str, r: f64) -> (f64, Vec<Row>) {
     match kind {
         "slick" => (0.0, vec![]),
+        // Long bars that meet in the middle and point the way it rolls.
+        "tractor" => (
+            r * 0.052,
+            vec![row(-1.12, 0.07, 21, 0.27, 1.15, 0.0), row(-0.07, 1.12, 21, 0.27, -1.15, 0.5)],
+        ),
+        // Earthmovers: broad blocks for loaders, deep flat ones for haulers.
+        "loader" => (
+            r * 0.040,
+            vec![
+                Row { odd: 0.16, ..row(-1.10, -0.07, 24, 0.60, 0.55, 0.0) },
+                Row { odd: 0.16, ..row(0.07, 1.10, 24, 0.60, -0.55, 0.5) },
+            ],
+        ),
+        "rock" => (
+            r * 0.034,
+            vec![
+                Row { odd: 0.10, ..row(-1.06, -0.58, 28, 0.72, 0.30, 0.0) },
+                row(-0.50, -0.05, 28, 0.76, 0.75, 0.30),
+                row(0.05, 0.50, 28, 0.76, -0.75, 0.80),
+                Row { odd: 0.10, ..row(0.58, 1.06, 28, 0.72, -0.30, 0.5) },
+            ],
+        ),
+        // Low round-edged blocks that spare a lawn.
+        "turf" => (
+            r * 0.022,
+            vec![
+                row(-1.04, -0.66, 34, 0.66, 0.25, 0.0),
+                row(-0.58, -0.22, 34, 0.70, 0.40, 0.5),
+                row(-0.15, 0.15, 34, 0.74, 0.0, 0.0),
+                row(0.22, 0.58, 34, 0.70, -0.40, 0.5),
+                row(0.66, 1.04, 34, 0.66, -0.25, 0.0),
+            ],
+        ),
+        // Solid rubber, for forklifts and tugs.
+        "solid" => (
+            r * 0.030,
+            vec![row(-1.0, -0.06, 20, 0.80, 0.35, 0.0), row(0.06, 1.0, 20, 0.80, -0.35, 0.5)],
+        ),
         "sport" => (
             0.0065,
             vec![
@@ -256,6 +295,107 @@ fn tire(t: &Tire, rows: &[Row], kind: &str, text: &str, way: f64) -> Geo {
             }
         }
     }
+    g
+}
+
+/// The wheel of a work machine: a broad rim with its lock ring, a thick disc
+/// held by a ring of nuts, the round case of the final drive in its middle.
+/// `dish` is how deep the disc lies, `step` how far the case stands out of it.
+fn heavy(w: &Wheel, t: &Tire) -> Geo {
+    let face = Mat::of(&w.m).unwrap_or(Mat::Rim);
+    let hub = Mat::of(&w.m2).unwrap_or(face);
+    let lip = w.lip.as_deref().and_then(Mat::of).unwrap_or(face);
+    let (r, k) = (t.rim, t.rim / 0.32);
+    let xo = t.half * 0.84;
+    let xd = xo - w.dish;
+    let bolts = (w.hub + 0.045 * k).min(r - 0.10 * k);
+    let mut g = Geo::default();
+    let flange = [
+        (xo - 0.008 * k, r + 0.018 * k),
+        (xo + 0.002 * k, r + 0.022 * k),
+        (xo + 0.009 * k, r + 0.017 * k),
+        (xo + 0.010 * k, r + 0.002 * k),
+        (xo + 0.005 * k, r - 0.007 * k),
+        (xo - 0.008 * k, r - 0.010 * k),
+    ];
+    g.add(lathe(&flange, 72, lip));
+    let ring = [
+        (xo - 0.008 * k, r - 0.010 * k),
+        (xo - 0.001 * k, r - 0.013 * k),
+        (xo + 0.001 * k, r - 0.019 * k),
+        (xo - 0.003 * k, r - 0.026 * k),
+        (xo - 0.012 * k, r - 0.029 * k),
+    ];
+    g.add(lathe(&ring, 72, Mat::Steel));
+    let base = [
+        (xo - 0.012 * k, r - 0.029 * k),
+        (xo - 0.022 * k, r - 0.031 * k),
+        (mix(xo - 0.022 * k, xd, 0.5), r - 0.034 * k),
+        (xd + 0.016 * k, r - 0.038 * k),
+        (xd + 0.004 * k, r - 0.046 * k),
+        (xd, r - 0.060 * k),
+        (xd, mix(r - 0.060 * k, bolts, 0.5)),
+        (xd, bolts + 0.030 * k),
+        (xd + 0.006 * k, bolts + 0.022 * k),
+        (xd + 0.006 * k, w.hub * 1.01),
+    ];
+    g.add(lathe(&base, 64, face));
+    let end = xd + 0.006 * k + w.step;
+    let case = [
+        (xd + 0.006 * k, w.hub * 1.01),
+        (xd + 0.012 * k, w.hub),
+        (mix(xd, end, 0.72), w.hub * 0.96),
+        (mix(xd, end, 0.74), w.hub * 1.02),
+        (mix(xd, end, 0.90), w.hub * 1.02),
+        (end - 0.004 * k, w.hub * 0.99),
+        (end, w.hub * 0.93),
+        (end + 0.002 * k, w.hub * 0.56),
+        (end + 0.012 * k, w.hub * 0.50),
+        (end + 0.014 * k, w.hub * 0.20),
+        (end + 0.014 * k, 0.0005),
+    ];
+    g.add(lathe(&case, 48, hub));
+    // The nuts on their studs, the screws of the case, its oil plug.
+    let turned = |p: &[(f64, f64)], n: usize, c: V| lathe(p, n, Mat::Steel).flipped().at(c);
+    for i in 0..w.nuts {
+        let a = (i as f64 + 0.5) / w.nuts as f64 * TAU;
+        let c = polar(xd + 0.006 * k, bolts, a);
+        let q = 0.0155 * k;
+        let nut = [
+            (0.018 * k, 0.0004),
+            (0.018 * k, q * 0.52),
+            (0.011 * k, q * 0.54),
+            (0.011 * k, q * 0.92),
+            (0.002 * k, q),
+            (0.0, q * 1.2),
+        ];
+        g.add(turned(&nut, 6, c));
+    }
+    for i in 0..12 {
+        let a = i as f64 / 12.0 * TAU;
+        let q = 0.0085 * k;
+        let screw = [(0.007 * k, 0.0004), (0.007 * k, q * 0.85), (0.0, q)];
+        g.add(turned(&screw, 6, polar(end, w.hub * 0.80, a)));
+    }
+    let q = 0.012 * k;
+    let plug = [(0.010 * k, 0.0004), (0.010 * k, q * 0.9), (0.0, q)];
+    g.add(turned(&plug, 6, polar(end + 0.013 * k, w.hub * 0.34, 0.9)));
+    // Its inner side, seen from under the machine.
+    let back = [
+        (-xo * 0.2, 0.0005),
+        (-xo * 0.2, w.hub * 1.1),
+        (xd - 0.05 * k - xo * 0.1, w.hub * 1.25),
+        (xd - 0.03 * k, r - 0.08 * k),
+        (xd - 0.05 * k, r - 0.036 * k),
+        (-xo + 0.03 * k, r - 0.030 * k),
+        (-xo - 0.004 * k, r - 0.012 * k),
+        (-xo - 0.008 * k, r + 0.012 * k),
+        (-xo + 0.004 * k, r + 0.018 * k),
+    ];
+    g.add(lathe(&back, 48, face));
+    // The valve.
+    let c = polar(xd + 0.014 * k, r - 0.052 * k, 0.4);
+    g.add(tube(&[c, c + v(0.03 * k, -0.004, 0.0)], 0.0045 * k, 6, Mat::Rubber));
     g
 }
 
@@ -563,7 +703,7 @@ pub(crate) fn caliper(a: &Axle, w: &Wheel, way: f64) -> Geo {
     if a.disc <= 0.0 {
         return Geo::default();
     }
-    let (high, _) = tread(&w.tread);
+    let (high, _) = tread(&w.tread, a.r);
     let t = Tire::new(a.r, a.w, a.rim, high, false);
     let x = disc_x(&t, w);
     let mut g = Geo::default();
@@ -639,11 +779,14 @@ pub(crate) fn caliper(a: &Axle, w: &Wheel, way: f64) -> Geo {
 
 /// A whole wheel, modelled on the left; `way` as for the caliper.
 pub(crate) fn wheel(a: &Axle, w: &Wheel, way: f64) -> Geo {
-    let (high, rows) = tread(&w.tread);
-    let square = matches!(w.tread.as_str(), "slick" | "truck");
+    let (high, rows) = tread(&w.tread, a.r);
+    let square = matches!(
+        w.tread.as_str(),
+        "slick" | "truck" | "tractor" | "loader" | "rock" | "turf" | "solid"
+    );
     let t = Tire::new(a.r, a.w, a.rim, high, square);
     let mut g = tire(&t, &rows, &w.tread, &w.text, way).shaded(34.0);
-    let mut r = rim(w, &t, a.disc);
+    let mut r = if w.heavy { heavy(w, &t) } else { rim(w, &t, a.disc) };
     if a.dual {
         // The outer rim is deep, the inner tyre stands right behind it.
         let o = v(-(a.w + 0.035), 0.0, 0.0);

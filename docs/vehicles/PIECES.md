@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 205 pieces now.
+stands in `FLEET.md`. 209 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -113,15 +113,16 @@ stands in `FLEET.md`. 205 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 5
+## Tanks and army (`army`): 6
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | tank-main | Aurochs 120 | Main battle tank | 367,135 | 10.5 m |
-| tank-medium | Hobnail 75 | Medium tank, 1940s | 308,452 | 6.7 m |
+| tank-medium | Hobnail 75 | Medium tank, 1940s | 288,432 | 6.7 m |
 | ifv | Bulwark 35 | Infantry fighting vehicle | 314,497 | 7.4 m |
 | howitzer | Basalt 155 | Self-propelled howitzer | 338,626 | 11.5 m |
 | air-defence | Hailstone 35 | Anti-aircraft tank | 321,283 | 8.1 m |
+| apc-tracked | Packhorse | Tracked troop carrier | 215,172 | 5.5 m |
 
 ## Planes (`planes`): 14
 
@@ -270,7 +271,13 @@ stands in `FLEET.md`. 205 pieces now.
 | tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
 | cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
 
-## Work machines (`machines`): 0
+## Work machines (`machines`): 3
+
+| Id | Name | What | Quads | Longest side |
+|---|---|---|---|---|
+| excavator | Bruin 360 | Crawler excavator | 133,884 | 11.3 m |
+| dozer | Rhino 500 | Bulldozer | 136,703 | 6.8 m |
+| loader-wheel | Bison 24 | Wheel loader | 200,075 | 8.8 m |
 
 ## ? (`?`): 3
 

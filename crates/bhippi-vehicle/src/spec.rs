@@ -764,7 +764,8 @@ pub struct Wheel {
     /// Face and sides.
     pub m: String,
     pub m2: String,
-    /// slick, sport, road, all, mud, truck, rain
+    /// slick, sport, road, all, mud, truck, rain; for work machines tractor,
+    /// loader, rock, turf, solid
     pub tread: String,
     /// On the tyre's side.
     pub text: String,
@@ -783,6 +784,10 @@ pub struct Wheel {
     pub lip: Option<String>,
     /// A plain steel wheel with round holes.
     pub steel: bool,
+    /// The wheel of a work machine: broad rim, lock ring, thick disc `dish`
+    /// deep on `nuts` nuts, the final drive's case of radius `hub` standing
+    /// `step` out of it.
+    pub heavy: bool,
 }
 
 impl Default for Wheel {
@@ -807,6 +812,7 @@ impl Default for Wheel {
             ribs: 0,
             lip: None,
             steel: false,
+            heavy: false,
         }
     }
 }
