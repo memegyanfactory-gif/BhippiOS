@@ -113,7 +113,7 @@ a guide; `panels` keeps such a layer to some panels. A crease in a panel needs a
   the rod nearly as long as the barrel: it lies inside while the cylinder is short.
 - **Links and telescopes:** `"follow": {"node": "bucket", "table": [[0, 0], [45, -18]]}` beside `move`: it goes by where
   another node is, by pairs (the other's value, its own), and has no slider of its own.
-- `free: true` on what goes far from where it is drawn (a crane's boom, a ladder): it paints no shade on what it stands over.
+- `free: true` on what goes far from where it is drawn (a crane's boom, a ladder, a tank's turret): it paints no shade on what it stands over. Nodes that stand on it (a turret's gun and hatches) go with it; they and it shade each other.
 - Names that programs know: `steer` (handlebar and fork, a ship's wheel: driven by the steering), `wheel_…` with `spin`
   (driven by the speed), `gear…` (landing gear), `rotor…` and `prop…` with `spin` (driven by the engine).
 - What spins shades only itself. Everything else is shaded as it stands at 0.

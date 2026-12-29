@@ -1051,6 +1051,21 @@ struct Piece {
     shut: f64,
 }
 
+/// What each piece goes far with, if it does: a turret itself, and the gun and
+/// the hatches that stand on it. Those shade each other, and nothing else does.
+fn homes(pieces: &[Piece]) -> Vec<Option<usize>> {
+    let home = |k: usize| {
+        let mut p = &pieces[k];
+        loop {
+            if p.free {
+                return pieces.iter().position(|q| q.name == p.name);
+            }
+            p = pieces.iter().find(|q| Some(&q.name) == p.of.as_ref())?;
+        }
+    };
+    (0..pieces.len()).map(home).collect()
+}
+
 impl Default for Piece {
     fn default() -> Self {
         Self {
@@ -1071,11 +1086,10 @@ impl Default for Piece {
 }
 
 impl Piece {
-    /// It turns by itself, slides out of the other half of a cylinder or goes
-    /// far: only its own shape shades it, and it shades nothing.
+    /// It turns by itself or slides out of the other half of a cylinder: only
+    /// its own shape shades it, and it shades nothing.
     fn spins(&self) -> bool {
-        self.free
-            || self.aim.is_some()
+        self.aim.is_some()
             || self.motion.as_ref().is_some_and(|m| m.kind == "spin")
     }
     /// What blinks is there once for each side: 1 left, 2 right; the rest 0.
@@ -1933,12 +1947,27 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         firsts.push(islands);
         islands += p.geo.islands();
     }
+    let homes = homes(&pieces);
     let mut owners = vec![Vec::new()];
-    for (p, first) in pieces.iter().zip(&firsts).filter(|(p, _)| !p.spins()) {
+    for (k, p) in pieces.iter().enumerate().filter(|(k, p)| !p.spins() && homes[*k].is_none()) {
         bake::blockers(&p.geo, p.at, p.solid, &mut tris);
-        bake::owners(&p.geo, p.solid, *first, &mut owners[0]);
+        bake::owners(&p.geo, p.solid, firsts[k], &mut owners[0]);
     }
     let mut trees = vec![tree::Tree::new(tris)];
+    let mut far: BTreeMap<usize, usize> = BTreeMap::new();
+    for h in homes.iter().flatten() {
+        if far.contains_key(h) {
+            continue;
+        }
+        let (mut own, mut whose) = (Vec::new(), Vec::new());
+        for (k, p) in pieces.iter().enumerate().filter(|(k, p)| homes[*k] == Some(*h) && !p.spins()) {
+            bake::blockers(&p.geo, p.at, p.solid, &mut own);
+            bake::owners(&p.geo, p.solid, firsts[k], &mut whose);
+        }
+        far.insert(*h, trees.len());
+        trees.push(tree::Tree::new(own));
+        owners.push(whose);
+    }
     let wheels: Vec<(f64, f64, f64)> = spec.axles.iter().map(|a| (a.z, a.r, a.x)).collect();
     let (mut lo, mut hi) = (V::of([1e9; 3]), V::of([-1e9; 3]));
     for p in &pieces {
@@ -1956,7 +1985,8 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>, limit: u32) -> Result<Vehicle, St
         if p.inside || p.as_piece.is_some() {
             lights.push((Vec::new(), 0));
         } else if !(p.spins() || p.name.starts_with("wheel_")) {
-            lights.push((bake::sky(&p.geo, p.at, &trees[0], 40, reach), 0));
+            let tree = homes[k].map_or(0, |h| far[&h]);
+            lights.push((bake::sky(&p.geo, p.at, &trees[tree], 40, reach), tree as u16));
         } else {
             // What turns: only its own shape shades it.
             let (mut own, mut whose) = (Vec::new(), Vec::new());
@@ -2508,4 +2538,28 @@ fn tint(spec: &Spec, m: Mat, s: &mut SceneMaterial) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_stands_on_a_turret_goes_far_with_it() {
+        let piece = |name: &str, of: &str, free: bool| Piece {
+            name: name.into(),
+            of: (!of.is_empty()).then(|| of.into()),
+            free,
+            ..Piece::default()
+        };
+        let all = [
+            piece("body", "", false),
+            piece("hatch", "body", false),
+            piece("turret", "body", true),
+            piece("gun", "turret", false),
+            piece("breech", "gun", false),
+            piece("crane", "turret", true),
+        ];
+        assert_eq!(homes(&all), [None, None, Some(2), Some(2), Some(2), Some(5)]);
+    }
 }
