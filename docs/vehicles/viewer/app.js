@@ -126,12 +126,12 @@
     preset(name, car = this.car) {
       const fov = 24 * RAD, mid = [car.mid[0], car.size[1] * 0.46, car.mid[2]];
       const round = (yaw, pitch, fill) => { yaw *= RAD; pitch *= RAD; return { yaw, pitch, at: mid, fov, dist: this.distance(car, yaw, pitch, fov, mid, fill) }; };
-      const wheel = car.groups.find((g) => g.name === 'wheel_fl') || car.groups.find((g) => g.wheel);
+      const wheel = car.groups.find((g) => g.name === 'wheel_fl') || car.groups.find((g) => g.wheel && !g.hub);
       switch (name) {
         case 'side': return round(90, 2.5); case 'front': return round(0, 4, 0.8); case 'rear': return round(180, 5, 0.8); case 'rear34': return round(145, 9); case 'top': return round(90, 88, 0.9);
         case 'low34': return round(30, 1.5); case 'high34': return round(40, 24);
         case 'wheel': { const p = wheel ? wheel.at : [car.hi[0], 0.35, 1.2]; return { yaw: 66 * RAD, pitch: 5 * RAD, at: [p[0], p[1], p[2]], fov, dist: 2.15 * (p[1] / 0.34) }; }
-        case 'paint': { const p = this.nearPaint(car, [car.hi[0], (wheel ? wheel.at[1] : 0.34) * 2 + 0.24, (wheel ? wheel.at[2] : 1.2) - 0.16]); return { yaw: 58 * RAD, pitch: 24 * RAD, at: p, fov, dist: 0.85 }; }
+        case 'paint': { const p = this.nearPaint(car, [car.hi[0], (wheel ? wheel.at[1] : 0.34) * 2 + 0.24, (wheel ? wheel.at[2] : 1.2) - 0.16]); return { yaw: 58 * RAD, pitch: 24 * RAD, at: p, fov, dist: 0.46 }; }
         case 'cabin': { const y = Math.max(0.75, car.hi[1] - 0.30); return { yaw: 180 * RAD, pitch: 6 * RAD, at: [0.0, y - 0.14, 0.62], fov: 62 * RAD, dist: 1.02 }; }
         default: return round(37, 7.5);
       }

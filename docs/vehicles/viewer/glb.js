@@ -26,6 +26,40 @@
       2 * (x * z + y * w) * s[2], 2 * (y * z - x * w) * s[2], (1 - 2 * (x * x + y * y)) * s[2], 0, t[0], t[1], t[2], 1]);
   }
 
+  // `wheel`: goes with a wheel, so not with the body on its springs. A hub (the
+  // brake caliper) steers with its wheel but does not roll.
+  const newGroup = (name, at) => ({ name, wheel: !!at, hub: /^hub_/.test(name), at: at || [0, 0, 0], left: /l$/.test(name), front: /_f[lr]$/.test(name), prims: [] });
+
+  // Files from before there were hubs keep their calipers in the body. Every
+  // connected piece of the body that lies wholly inside a front wheel goes to
+  // a hub of its own, so it turns with the wheel. Nothing changes its shape.
+  function splitHubs(groups, pos, idx) {
+    const body = groups.find((g) => !g.wheel); if (!body) return;
+    for (const w of groups.filter((g) => g.wheel && !g.hub && g.front)) {
+      const name = w.name.replace('wheel_', 'hub_'); if (groups.some((g) => g.name === name)) continue;
+      const [wx, wy, wz] = w.at, far = (0.72 * wy) ** 2, inside = (v) => { const y = pos[v * 3 + 1] - wy, z = pos[v * 3 + 2] - wz; return Math.abs(pos[v * 3] - wx) < 0.22 && y * y + z * z < far; };
+      // Corners at the same place are one; pieces grow over shared corners.
+      const ids = new Map(), up = [], id = (v) => { const k = Math.round(pos[v * 3] * 2e4) + ' ' + Math.round(pos[v * 3 + 1] * 2e4) + ' ' + Math.round(pos[v * 3 + 2] * 2e4); let i = ids.get(k); if (i === undefined) { i = up.length; ids.set(k, i); up.push(i); } return i; };
+      const root = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, out = [], hits = [];
+      for (const p of body.prims) for (let t = p.first; t < p.first + p.count; t += 3) {
+        const a = inside(idx[t]), b = inside(idx[t + 1]), c = inside(idx[t + 2]); if (!a && !b && !c) continue;
+        let r = -1; for (const [v, on] of [[idx[t], a], [idx[t + 1], b], [idx[t + 2], c]]) if (on) { const i = root(id(v)); if (r < 0) r = i; else up[i] = r; }
+        if (a && b && c) hits.push(p, t, r); else out.push(r);
+      }
+      const bad = new Set(out.map(root)), take = new Map();
+      for (let i = 0; i < hits.length; i += 3) if (!bad.has(root(hits[i + 2]))) { if (!take.has(hits[i])) take.set(hits[i], []); take.get(hits[i]).push(hits[i + 1]); }
+      if (!take.size) continue;
+      const hub = newGroup(name, w.at);
+      for (const [p, list] of take) {
+        // Theirs move to the end of the run, in the same order.
+        const src = idx.slice(p.first, p.first + p.count), mine = new Uint8Array(p.count / 3); for (const t of list) mine[(t - p.first) / 3] = 1;
+        let o = p.first; for (const want of [0, 1]) for (let t = 0; t < mine.length; t++) if (mine[t] === want) { idx[o++] = src[t * 3]; idx[o++] = src[t * 3 + 1]; idx[o++] = src[t * 3 + 2]; }
+        p.count -= list.length * 3; hub.prims.push({ first: p.first + p.count, count: list.length * 3, mat: p.mat, node: name });
+      }
+      body.prims = body.prims.filter((p) => p.count); groups.push(hub);
+    }
+  }
+
   BV.readGlb = async (buf) => {
     const head = new DataView(buf);
     if (head.getUint32(0, true) !== 0x46546c67) throw new Error('This is not a .glb file.');
@@ -49,7 +83,7 @@
     // The pieces, each with where its node stands.
     const pieces = [], nodes = j.nodes || [];
     const walk = (id, up, wheel) => {
-      const n = nodes[id], m = M.mul(up, fromParts(n)), mine = /^wheel_/.test(n.name || '') ? { name: n.name, at: [m[12], m[13], m[14]] } : wheel;
+      const n = nodes[id], m = M.mul(up, fromParts(n)), mine = /^(wheel|hub)_/.test(n.name || '') ? { name: n.name, at: [m[12], m[13], m[14]] } : wheel;
       if (n.mesh !== undefined) for (const p of j.meshes[n.mesh].primitives) if ((p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined) pieces.push({ p, m, wheel: mine, node: n.name || 'body' });
       for (const c of n.children || []) walk(c, m, mine);
     };
@@ -84,13 +118,13 @@
       const key = q.wheel ? q.wheel.name : 'body';
       let g = of.get(key);
       if (!g) {
-        const left = /l$/.test(key), front = /_f[lr]$/.test(key);
-        g = { name: key, wheel: !!q.wheel, at: q.wheel ? q.wheel.at : [0, 0, 0], left, front, prims: [] };
+        g = newGroup(key, q.wheel ? q.wheel.at : null);
         of.set(key, g); groups.push(g);
       }
       g.prims.push({ first: i0, count, mat: q.p.material || 0, node: q.node });
       v0 += n; i0 += count;
     }
+    splitHubs(groups, pos, idx);
 
     const mats = (j.materials || [{}]).map((m) => {
       const p = m.pbrMetallicRoughness || {}, e = m.extensions || {}, x = (m.extras && m.extras.bhippi) || {}, c = e.KHR_materials_clearcoat || {};

@@ -78,7 +78,7 @@
       if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This graphics card cannot draw into floating point pictures.');
       gl.getExtension('OES_texture_float_linear');
       this.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-      this.programs = new Map();
+      this.programs = new Map(); this.started = new Map(); gl.getExtension('KHR_parallel_shader_compile');
       this.empty = gl.createVertexArray();
       this.units = [];
       // Uploads have a unit of their own, so they never push out a picture in use.
@@ -97,16 +97,24 @@
       this.samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
     }
 
-    // Compiled once for each pair of sources and set of switches.
+    // Compiled once for each pair of sources and set of switches. `warm` only
+    // starts it, for one that will be wanted soon: the card compiles meanwhile.
+    warm(vs, fs, defs = {}) {
+      const key = vs + '\u0001' + fs + '\u0001' + JSON.stringify(defs); if (this.programs.has(key) || this.started.has(key)) return;
+      this.started.set(key, this.begin(vs, fs, defs));
+    }
+    begin(vs, fs, defs) {
+      const gl = this.gl, top = HEAD + Object.entries(defs).map(([k, v]) => `#define ${k} ${v}\n`).join('');
+      const make = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, top + text); gl.compileShader(s); return s; };
+      const a = make(gl.VERTEX_SHADER, vs), b = make(gl.FRAGMENT_SHADER, fs), id = gl.createProgram();
+      gl.attachShader(id, a); gl.attachShader(id, b); gl.linkProgram(id);
+      return { a, b, id, top };
+    }
     program(vs, fs, defs = {}) {
       const key = vs + '\u0001' + fs + '\u0001' + JSON.stringify(defs);
       let p = this.programs.get(key);
       if (p) return p;
-      const gl = this.gl;
-      const top = HEAD + Object.entries(defs).map(([k, v]) => `#define ${k} ${v}\n`).join('');
-      const make = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, top + text); gl.compileShader(s); return s; };
-      const a = make(gl.VERTEX_SHADER, vs), b = make(gl.FRAGMENT_SHADER, fs), id = gl.createProgram();
-      gl.attachShader(id, a); gl.attachShader(id, b); gl.linkProgram(id);
+      const gl = this.gl, { a, b, id, top } = this.started.get(key) || this.begin(vs, fs, defs); this.started.delete(key);
       if (!gl.getProgramParameter(id, gl.LINK_STATUS)) {
         for (const [s, text] of [[a, vs], [b, fs]]) {
           const log = gl.getShaderInfoLog(s);

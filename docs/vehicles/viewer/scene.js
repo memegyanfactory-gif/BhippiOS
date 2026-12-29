@@ -34,7 +34,7 @@
         }
       };
       const lean = () => (r() < 0.7 ? (r() - 0.5) * 0.6 : r() * Math.PI) + (r() < 0.1 ? Math.PI / 2 : 0);
-      for (let k = 0; k < 620; k++) line(r() * N, r() * N, lean(), 30 + Math.pow(r(), 2) * 560, 70 + 160 * Math.pow(r(), 0.8), 0.45 + 0.5 * r(), (r() - 0.5) * 0.003, 0.35);
+      for (let k = 0; k < 620; k++) line(r() * N, r() * N, lean(), 30 + Math.pow(r(), 2) * 560, 92 + 158 * Math.pow(r(), 0.52), 0.45 + 0.5 * r(), (r() - 0.5) * 0.003, 0.35);
       for (let k = 0; k < 70; k++) line(r() * N, r() * N, lean(), 40 + 300 * r() * r(), 170 + 85 * r(), 1.1 + 1.6 * r() * r(), (r() - 0.5) * 0.004, 0.45);
       // Scrapes: many side by side, as along a wall.
       for (let k = 0; k < 11; k++) { const x = r() * N, y = r() * N, a = (r() - 0.5) * 0.5, n = 7 + r() * 16, long = 90 + 260 * r(); for (let i = 0; i < n; i++) line(x + (r() - 0.5) * 60 - Math.sin(a) * i * 3.2, y + Math.cos(a) * i * 3.2 + r() * 2, a + (r() - 0.5) * 0.02, long * (0.35 + 0.65 * r()), 120 + 135 * r(), 0.6 + 1.2 * r(), 0, 0.55); }
@@ -187,7 +187,7 @@
       const solid = [], list = []; let at = 0;
       for (const q of this.groups) {
         q.solid = { first: at, count: 0 };
-        for (const p of q.prims) { p.id = list.length; p.group = q; list.push(p); if (!this.mats[p.mat].clear) { solid.push(glb.idx.subarray(p.first, p.first + p.count)); at += p.count; q.solid.count += p.count; } }
+        for (const p of q.prims) { p.id = list.length; p.group = q; p.inside = this.isInside(p, glb); list.push(p); if (!this.mats[p.mat].clear) { solid.push(glb.idx.subarray(p.first, p.first + p.count)); at += p.count; q.solid.count += p.count; } }
         q.anim = M.id();
       }
       this.list = list; this.solidCount = at;
@@ -206,8 +206,22 @@
       for (const p of list) { const m = this.mats[p.mat]; if (m.surface) { g.put(cover, { uWear: m.wearUv }); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, p.first * 4); } }
       gl.deleteFramebuffer(c);
       this.level = { mud: 0, dust: 0, scratches: 0, dents: 0, water: 0 }; this.wet = 0; this.lamps = 0; this.slide = 0; this.run = 0;
+      { const w = this.groups.find((q) => q.wheel && !q.hub && q.front && q.left); if (w) { let a = 1e9, b = -1e9, r = 0; for (const p of w.prims) for (let i = p.first; i < p.first + p.count; i++) { const o = glb.idx[i] * 3, x = glb.pos[o] - w.at[0]; if (x < a) a = x; if (x > b) b = x; r = Math.max(r, Math.hypot(glb.pos[o + 1] - w.at[1], glb.pos[o + 2] - w.at[2])); } this.house = { at: w.at, r: r + 0.004, a: a - 0.004, b: b + 0.004 }; } }
+      if (this.house) {
+        // Does the cabin stand in the way of a turned wheel?
+        const h = this.house, lock = 34 * RAD, c = Math.cos(lock); let in_ = false;
+        for (const p of list) { if (!p.inside || in_) continue; for (let i = p.first; i < p.first + p.count; i += 3) { const o = glb.idx[i] * 3, dx = Math.abs(glb.pos[o]) - h.at[0], dy = glb.pos[o + 1] - h.at[1], dz = Math.abs(glb.pos[o + 2] - h.at[2]), a = dx * c + dz * Math.sin(lock), b = dz * c - dx * Math.sin(lock); if (dy * dy + b * b < h.r * h.r && a > h.a && a < h.b + 0.15) { in_ = true; break; } } }
+        this.tight = in_;
+      }
       this.steer = 0; this.spin = 0; this.blink = 0; this.sway = null; this.own = []; this.dentTex = g.texture({ w: 64, h: 2, format: 'RGBA32F', nearest: true }); this.dentN = 0;
       this.paint = null; this.clearWear();
+    }
+
+    // Does a piece belong to the cabin? Files that have a `cabin` say so
+    // themselves; in the others it is what no wear reaches, lamps aside.
+    isInside(p, glb) {
+      if (p.group && p.group.wheel) return false; if (this.hasCabin === undefined) this.hasCabin = glb.groups.some((g) => g.prims.some((q) => q.node === 'cabin'));
+      if (this.hasCabin) return p.node === 'cabin'; const m = this.mats[p.mat]; return !m.surface && (!m.lit || m.screen);
     }
 
     // How much there is of each material, and which paint is the car's own.
@@ -243,7 +257,7 @@
     pose() {
       // The body rides on its springs: a little up and down, a little lean.
       const b = this.sway; if (b || this.swayed) { this.swayed = !!b; const m = b ? M.mul(M.move([0, b[0] + 0.35, 0]), M.mul(M.turnX(b[1]), M.move([0, -0.35, 0]))) : M.id(); for (const q of this.groups) if (!q.wheel) q.anim = m; }
-      for (const q of this.groups) if (q.wheel) q.anim = M.mul(M.move(q.at), M.mul(M.turnY(q.front ? this.steer : 0), M.mul(M.turnX(this.spin / Math.max(0.1, q.at[1])), M.move(V.mul(q.at, -1)))));
+      for (const q of this.groups) if (q.wheel) q.anim = M.mul(M.move(q.at), M.mul(M.turnY(q.front ? this.steer : 0), M.mul(M.turnX(q.hub ? 0 : this.spin / Math.max(0.1, q.at[1])), M.move(V.mul(q.at, -1)))));
     }
 
     // ---- wear
@@ -419,18 +433,21 @@
     }
 
     // Draws the car's pieces; `pass` 0 solid, 1 what glass lets through, 2 what it gives back.
-    pieces(car, prog, pass, mode, mirrored) {
-      const g = this.g, gl = g.gl; gl.bindVertexArray(car.all); let group = null;
+    pieces(car, prog, pass, mode, roomy) {
+      const g = this.g, gl = g.gl, room = roomy && car.tight && car.steer ? roomy() : null; gl.bindVertexArray(car.all); let group = null, cutting = false;
       for (const q of car.list) {
         const m = car.mats[q.mat], clear = m.clear && mode !== 1; if (clear !== pass > 0) continue;
-        if (q.group !== group) { group = q.group; g.put(prog, { uAnim: group.anim }); }
+        const cut = room && q.inside; if (cut !== cutting) { cutting = cut; group = null; g.use(cut ? room : prog); }
+        const now = cut ? room : prog;
+        if (q.group !== group) { group = q.group; g.put(now, { uAnim: group.anim }); }
         for (const k in m.tex) if (m.tex[k]) g.bind(k, m.tex[k]);
-        g.put(prog, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel ? 1 : 0, uPearl: q.mat === car.main && car.pearl ? car.pearl : [0, 0, 0, 0] });
+        g.put(now, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel ? 1 : 0, uPearl: q.mat === car.main && car.pearl ? car.pearl : [0, 0, 0, 0] });
         if (clear) { gl.enable(gl.CULL_FACE); for (const side of [gl.FRONT, gl.BACK]) { gl.cullFace(side); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); } gl.cullFace(gl.BACK); } else {
           if (m.twoSided) gl.disable(gl.CULL_FACE); else { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); }
           gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4);
         }
       }
+      if (cutting) g.use(prog);
       gl.disable(gl.CULL_FACE);
     }
 
@@ -456,10 +473,12 @@
       if (mirror) {
         const mw = Math.max(1, w >> 1), mh = Math.max(1, h >> 1);
         g.bind('tMirror', null); g.into(this.fMir, mw, mh); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); shade();
-        const p = g.use(g.program(S.carV, S.mirrorF, { ENV: place.p.n }), { ...values, uMirror: -1, uCheap: 1, uMode: 0 }); gl.frontFace(gl.CW); this.pieces(car, p, 0, 0, true); gl.frontFace(gl.CCW); g.mips(this.mir);
+        const p = g.use(g.program(S.carV, S.mirrorF, { ENV: place.p.n }), { ...values, uMirror: -1, uCheap: 1, uMode: 0 }); gl.frontFace(gl.CW); this.pieces(car, p, 0, 0); gl.frontFace(gl.CCW); g.mips(this.mir);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms); gl.viewport(0, 0, w, h); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); shade();
-      const p = g.use(g.program(S.carV, S.carF, { ENV: place.p.n }), values); this.pieces(car, p, 0, mode);
+      const roomy = () => { const h = car.house, q = g.use(g.program(S.carV, S.carF, { ENV: place.p.n, ROOM: 1 }), { ...values, uLock: [Math.sin(car.steer), Math.cos(car.steer), h.a, h.b], uHouse: [...h.at, h.r] }); g.use(p); return q; };
+      const p = g.use(g.program(S.carV, S.carF, { ENV: place.p.n }), values); this.pieces(car, p, 0, mode, roomy);
+      if (car.tight) g.warm(S.carV, S.carF, { ENV: place.p.n, ROOM: 1 });
       gl.depthMask(false);
       if (flat) {
         g.use(g.program(S.fill, 'out vec4 o;uniform vec3 uC;void main(){o=vec4(uC,1.);}'), { uC: look.mode === 'zebra' ? [0.10, 0.10, 0.105] : [0.0118, 0.0118, 0.0122] }); g.fill();
@@ -489,9 +508,16 @@
     }
 
     wire(car, vp, mode, w) {
-      const g = this.g, gl = g.gl, t = car.wires(); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-0.6, -2);
+      const g = this.g, gl = g.gl, t = car.wires();
+      if (mode !== 1) {
+        // Only the outside: what lies behind the glass keeps its lines to itself.
+        gl.colorMask(false, false, false, false); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); const q0 = g.use(g.program(S.depthV, S.none), { uVP: vp, uSoft: 0, uDentN: car.dentN }); gl.bindVertexArray(car.all);
+        for (const q of car.list) if (car.mats[q.mat].clear) { g.put(q0, { uAnim: q.group.anim }); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); }
+        gl.colorMask(true, true, true, true); gl.depthMask(false);
+      }
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-0.6, -2);
       g.bind('tIdx', t.idx); g.bind('tPos', t.pos); g.bind('tDents', car.dentTex);
-      const p = g.use(g.program(S.wireV, S.wireF), { uVP: vp, uLine: mode === 1 ? [0.012, 0.014, 0.017, 0.92] : [0.35, 1.4, 0.62, 0.85], uWide: Math.max(0.9, w / 2100), uDentN: car.dentN }); gl.bindVertexArray(g.empty);
+      const p = g.use(g.program(S.wireV, S.wireF), { uVP: vp, uLine: mode === 1 ? [0.010, 0.012, 0.015, 0.90] : [0.20, 0.92, 0.44, 0.80], uWide: Math.max(0.72, w / 2600), uDentN: car.dentN }); gl.bindVertexArray(g.empty);
       for (const q of car.list) { const m = car.mats[q.mat]; if (m.clear && mode !== 1) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); g.put(p, { uAnim: q.group.anim, uSoft: car.dentN && m.surface > 0 && m.surface < 4 && !q.group.wheel ? 1 : 0 }); gl.drawArrays(gl.TRIANGLES, q.first, q.count); }
       gl.disable(gl.CULL_FACE); gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.BLEND);
     }
@@ -499,7 +525,7 @@
     // The lamp in the roof lining, on while the eye is inside.
     inside(car, eye) {
       const e = 0.04, on = eye[0] > car.lo[0] + e && eye[0] < car.hi[0] - e && eye[2] > car.lo[2] + 0.4 && eye[2] < car.hi[2] - 0.4 && eye[1] > 0.4 && eye[1] < car.hi[1] - 0.02;
-      return on ? [0, Math.min(car.hi[1] - 0.16, eye[1] + 0.4), eye[2] + 0.35, 0.16 / this.placeExp()] : [0, 0, 0, 0];
+      return on ? [0, Math.min(car.hi[1] - 0.16, eye[1] + 0.4), eye[2] + 0.35, 2.1 / this.placeExp()] : [0, 0, 0, 0];
     }
     placeExp() { return this.exp || 1; }
 

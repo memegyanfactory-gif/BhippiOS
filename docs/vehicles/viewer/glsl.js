@@ -201,7 +201,7 @@ void main(){float e=1./uSize;float a=texture(tA,vT+vec2(e,0)).r,b=texture(tA,vT-
 float lat(vec2 p,float n,float z){vec2 i=floor(p),f=p-i;f=f*f*f*(f*(f*6.-15.)+10.);
  #define L(a,b) rnd(ivec3(int(mod(i.x+a,n)),int(mod(i.y+b,n)),int(z))).x
  return mix(mix(L(0.,0.),L(1.,0.),f.x),mix(L(0.,1.),L(1.,1.),f.x),f.y);}
-float h(vec2 t){return lat(t*34.,34.,1.)*.65+lat(t*79.,79.,2.)*.25;}
+float h(vec2 t){return lat(t*29.,29.,1.)*.75+lat(t*67.,67.,2.)*.13;}
 void main(){float e=1./512.;o=vec4(vec2(h(vT+vec2(e,0))-h(vT-vec2(e,0)),h(vT+vec2(0,e))-h(vT-vec2(0,e)))*3.+.5,0.,1.);}`;
 
   // ---- dents: what they do to a place and to the way it faces
@@ -280,7 +280,7 @@ float openTo(float nv,float ao,float r){return clamp(pow(nv+ao,exp2(-16.*r-1.))-
 in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;
 uniform vec4 uM[8];uniform mat4 uAnim;
 uniform sampler2D tBase,tMR,tNor,tGuide,tEmi,tWear,tDetail,tSlope,tPeel;
-uniform vec4 uLevel,uMore,uPearl,uDome;uniform int uMode;uniform float uSoft,uCheap,uPass;
+uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock;uniform int uMode;uniform float uSoft,uCheap,uPass;
 const float TILE=1./.62;
 vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
 vec4 tri(sampler2D t,vec3 p,vec3 w){vec4 c=vec4(0);if(w.x>.02)c+=texture(t,p.zy,-1.)*w.x;if(w.y>.02)c+=texture(t,p.xz,-1.)*w.y;if(w.z>.02)c+=texture(t,p.xy,-1.)*w.z;return c;}
@@ -292,12 +292,18 @@ vec3 lean(vec3 n,vec3 g){return normalize(n-(g-n*dot(g,n)));}
 mat3 frame(vec3 n,vec3 p,vec2 t){vec3 a=dFdx(p),b=dFdy(p);vec2 c=dFdx(t),d=dFdy(t);vec3 e=cross(b,n),f=cross(n,a),T=e*c.x+f*d.x,B=e*c.y+f*d.y;
  float k=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-20));return mat3(T*k,B*k,n);}
 // One sheet of flakes: which way the one here leans, and how much of it shows.
-vec3 flakeAt(vec2 p,int sheet){ivec2 c=ivec2(floor(p));vec3 r=rnd(ivec3(c,sheet));vec2 f=p-vec2(c)-.5-(r.xy-.5)*.42;
+vec4 flakeAt(vec2 p,int sheet){ivec2 c=ivec2(floor(p));vec3 r=rnd(ivec3(c,sheet));vec2 f=p-vec2(c)-.5-(r.xy-.5)*.42;
  float s=.27+.21*r.z,e=max(fwidth(p.x)+fwidth(p.y),.02);vec3 q=rnd(ivec3(c,sheet+57));
  float a=q.x*2.*PI,t=.27*sqrt(-log(1.-q.y*.97)*.32);
- return vec3(cos(a)*t,sin(a)*t,smoothstep(s+e*.5,s-e*.5,max(abs(f.x*cos(a)+f.y*sin(a)),abs(f.y*cos(a)-f.x*sin(a)))));}
+ return vec4(cos(a)*t,sin(a)*t,smoothstep(s+e*.5,s-e*.5,max(abs(f.x*cos(a)+f.y*sin(a)),abs(f.y*cos(a)-f.x*sin(a)))),.45+2.4*q.z*q.z*q.z*q.z);}
 
 void main(){
+#ifdef ROOM
+ // A cabin whose tub reaches into the wheel house gives way to the turned wheel.
+ {float s=vW.x>0.?1.:-1.;vec3 d=vW-vec3(s*uHouse.x,uHouse.yz);
+  float a=(d.x*uLock.y-d.z*uLock.x)*s,b=d.x*uLock.x+d.z*uLock.y,r=length(vec2(d.y,b));
+  if(r<uHouse.w&&a>(uLock.z+uLock.w)*.5&&a<uLock.w+.07)discard;}
+#endif
  float surf=uM[3].x;bool paint=surf==1.,metalS=surf==2.,plastic=surf==3.,glass=surf==4.,rubber=surf==5.;
  mat3 turn=mat3(uAnim);
  vec3 V=normalize(uEye-vW);
@@ -326,7 +332,7 @@ void main(){
  // Lacquer is never quite flat.
  if(coat>.0&&paint&&uCheap<.5){
   vec3 q=vP*4.;vec2 a=texture(tPeel,q.zy).xy-.5,b=texture(tPeel,q.xz).xy-.5,c=texture(tPeel,q.xy).xy-.5;
-  nc=lean(nc,(vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(c.x,c.y,0)*tw.z)*.030);}
+  nc=lean(nc,(vec3(0,a.y,a.x)*tw.x+vec3(b.x,0,b.y)*tw.y+vec3(c.x,c.y,0)*tw.z)*.013);}
  float occ=mix(1.,guide.r,uM[4].w);
  float wetMud=clamp(max(uMore.x,uLevel.w*.9),0.,1.);
  bool worn=surf>.5&&uMode!=1&&uCheap<.5;
@@ -334,8 +340,9 @@ void main(){
   vec4 dt=tri(tDetail,tp,tw);
   float up=max(n0.y,0.);
   // Scratches: dull lacquer, then primer, then steel.
-  float s=map.b*1.15+uLevel.z*(.25+guide.g*.95);
+  float s=map.b*1.15+uLevel.z*(.34+guide.g*.95);
   if(s>.002&&(paint||metalS||plastic)){
+   float far=tri(tDetail,tp*.29+.57,tw).b;dt.b=max(dt.b,far*1.10-.13*(1.-uLevel.z));
    // A drawn scratch cuts by itself, as deep as it was pressed.
    float x=max(dt.b-(1.-s),map.b*.56-.105+(dt.g-.5)*.07*step(.02,map.b));float dull=smoothstep(0.,.05,x);
    if(paint){float pr=smoothstep(.10,.15,x),st=smoothstep(.27,.33,x);
@@ -405,7 +412,7 @@ void main(){
  rough=clamp(rough,.03,1.);coatR=clamp(coatR,.015,1.);
  vec3 E=vE.rgb*min(1.,occ/max(open_,.05));
  vec3 e1=shE(N),e0=shE(Ng);E*=clamp((e1+.02)/(e0+.02),vec3(.35),vec3(2.2));
- if(uDome.w>0.&&surf<.5){vec3 l=uDome.xyz-vP;float d=dot(l,l);l/=sqrt(d);E+=vec3(1.,.93,.84)*uDome.w*(max(dot(n,l),0.)*.85+.15)/(d+.12)*occ;ao=max(ao,.35*min(1.,uDome.w*4.));}
+ if(uDome.w>0.&&surf<.5){vec3 l=uDome.xyz-vP;float d=dot(l,l);l/=sqrt(d);E+=vec3(1.,.95,.88)*uDome.w*(max(dot(n,l),0.)*.75+.25)/(d*.8+.30)*occ;ao=max(ao,.4);}
  float seen=0.;vec3 L=uSun;float nl=dot(N,L),ng=dot(Ng,L);
  if(uSunS.w>.5&&(ng>0.||nl>0.))seen=sunSeen(vW,Ng)*smoothstep(-.02,.06,ng);
  float cf=(.04+.96*pow(1.-ncv,5.))*coat;
@@ -424,11 +431,11 @@ void main(){
   for(int k=0;k<2;k++){
    float l=l0+float(k),part=k==0?1.-lt:lt,much=exp2(-l*.62)*part;if(much<.02)continue;
    for(int j=0;j<2;j++){
-    vec3 f=flakeAt(p/(cell*exp2(l))+float(j)*vec2(.37,.71)+l*7.3,sh+int(l)*131+j*17);if(f.z<.02)continue;
+    vec4 f=flakeAt(p/(cell*exp2(l))+float(j)*vec2(.37,.71)+l*7.3,sh+int(l)*131+j*17);if(f.z<.02)continue;
     vec3 nf=normalize(turn*normalize(n+ta*f.x+tb*f.y));vec3 ri=reflect(vi,nf),ro=refract(ri,-Nc,1.5);
     if(dot(ro,ro)<.5)continue;
-    vec3 c=around(vW,ro,.13);if(seen>0.)c+=uSunC*seen*pow(max(dot(ro,L),0.),420.)*14.;
-    float g=f.z*much*.62;sum+=c*g;w+=g;}
+    vec3 c=around(vW,ro,.10);if(seen>0.)c+=uSunC*seen*pow(max(dot(ro,L),0.),420.)*14.;
+    float g=f.z*much*.62;sum+=c*g*f.w;w+=g;}
   }
   w=min(w,.92)*flakes;if(w>.0)lobe=mix(lobe,sum/max(w/flakes,1e-3),w);
  }
@@ -601,7 +608,7 @@ void main(){int t=gl_VertexID/3;uint k=texelFetch(tIdx,ivec2(gl_VertexID&2047,gl
   S.wireF = `in vec3 vB;flat in uint vF;in float vZ;out vec4 o;uniform vec4 uLine;uniform float uWide;
 void main(){vec3 d=vB/max(fwidth(vB),vec3(1e-6));float e=1e9;if((vF&1u)!=0u)e=min(e,d.z);if((vF&2u)!=0u)e=min(e,d.x);if((vF&4u)!=0u)e=min(e,d.y);
  // Where quads get smaller than a few pixels the lines fade.
- vec3 g=fwidth(vB);float small=max(max(g.x,g.y),g.z);float k=1.-smoothstep(uWide-.5,uWide+.6,e);k*=1.-smoothstep(.16,.55,small)*.82;
+ vec3 g=fwidth(vB);float small=max(max(g.x,g.y),g.z);float k=1.-smoothstep(uWide-.5,uWide+.6,e);k*=mix(1.,.30,smoothstep(.09,.50,small));
  if(k<.01)discard;o=vec4(uLine.rgb,uLine.a*k);}`;
 
   // ---- the finished picture
