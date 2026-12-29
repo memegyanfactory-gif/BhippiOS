@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 153 pieces now.
+stands in `FLEET.md`. 154 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -136,7 +136,7 @@ stands in `FLEET.md`. 153 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 31
+## Boats and jet skis (`boats`): 32
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -171,6 +171,7 @@ stands in `FLEET.md`. 153 pieces now.
 | boat-hovercraft | Breeze 10 | Hovercraft | 106,802 | 10.4 m |
 | boat-houseboat | Lantern House | Houseboat | 293,154 | 14.9 m |
 | boat-narrow | Rosie Fern | Narrowboat | 163,757 | 17.3 m |
+| boat-hydroplane | Thunder Jay | Racing hydroplane | 50,161 | 9.7 m |
 
 ## Ships and warships (`ships`): 32
 

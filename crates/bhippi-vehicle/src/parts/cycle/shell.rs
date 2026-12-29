@@ -192,7 +192,9 @@ pub(super) fn shell(s: &Shell) -> Result<Geo, String> {
     let t = s.thick;
     let mut g = grid(nw, nu, m, |i, j| all[j][i].0);
     let under = grid(nw, nu, inner, |i, j| all[j][i].0 - all[j][i].1 * (way * t));
-    let flip = g.face_normal(g.q[g.q.len() / 2]).dot(all[nu / 2][nw / 2].1 * way) < 0.0;
+    // Asked of one face and the skin at that very place: sides may hang straight down.
+    let at = g.q[(nu / 2) * nw + nw / 2];
+    let flip = g.face_normal(at).dot(all[nu / 2][nw / 2].1 * way) < 0.0;
     if flip {
         g = g.flipped();
     }
@@ -348,5 +350,26 @@ mod tests {
         }
         assert!(open.values().all(|n| *n == 0), "it has open edges, or faces turned over");
         assert!(up > 0.0);
+    }
+
+    #[test]
+    fn a_shell_with_upright_sides_shows_its_outer_side() {
+        // Its sides hang down and a little inwards, with an even and an odd number of quads.
+        for q in [0.05, 0.06, 0.07, 0.08] {
+            let s: Shell = serde_json::from_str(&format!(
+                r#"{{"p":[[[0,1.7,-0.4],[0.35,1.6,-0.4],[0.48,1.3,-0.4],[0.46,1.0,-0.4]],
+                    [[0,1.6,-1.8],[0.4,1.5,-1.8],[0.54,1.25,-1.8],[0.52,1.0,-1.8]]],
+                    "mid":true,"m":"paint","inner":"dark","q":{q}}}"#
+            ))
+            .unwrap();
+            let g = shell(&s).unwrap();
+            let paint = mat("paint").unwrap();
+            for (k, f) in g.q.iter().enumerate().filter(|(k, _)| g.m[*k] == paint) {
+                let c = f.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
+                let n = g.face_normal(*f);
+                let out = n.dot(c - v(0.0, 1.0, c.z));
+                assert!(out > -0.02, "face {k} at {q} looks inwards: {out}");
+            }
+        }
     }
 }
