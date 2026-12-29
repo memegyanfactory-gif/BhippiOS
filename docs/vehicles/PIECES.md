@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 251 pieces now.
+stands in `FLEET.md`. 256 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -151,12 +151,13 @@ stands in `FLEET.md`. 251 pieces now.
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
 
-## Fighter jets (`jets`): 15
+## Fighter jets (`jets`): 19
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | jet-delta | Corvane D | Single-engine delta fighter with canards | 208,229 | 15.0 m |
 | jet-stealth | Umbra S2 | Twin-engine stealth fighter | 214,966 | 18.4 m |
+| jet-stealth-single | Umbra S1 | Single-engine stealth fighter | 203,376 | 15.2 m |
 | jet-multirole | Vesper M1 | Single-engine multirole fighter | 191,307 | 15.9 m |
 | jet-twin | Varda 35 | Twin-engine air superiority fighter | 291,992 | 18.9 m |
 | jet-swing | Levanter VG | Two-seat swing-wing strike fighter | 278,286 | 17.4 m |
@@ -169,7 +170,10 @@ stands in `FLEET.md`. 251 pieces now.
 | jet-sixties | Bulldog 64 | Two-seat fighter-bomber of the 1960s | 266,764 | 17.7 m |
 | jet-interceptor | Pike 62 | Supersonic interceptor | 204,402 | 18.2 m |
 | jet-high | Stratus U9 | High-altitude reconnaissance aircraft | 228,207 | 31.0 m |
+| jet-fast | Obsidian R3 | High-speed reconnaissance aircraft | 306,655 | 30.8 m |
 | jet-light | Sparrow 5 | Light twin-engine fighter | 199,149 | 15.4 m |
+| jet-bomber | Monarch B7 | Strategic bomber | 458,325 | 43.7 m |
+| jet-wing | Nocturne B3 | Stealth bomber | 192,023 | 40.0 m |
 
 ## Helicopters (`helicopters`): 2
 
@@ -178,7 +182,7 @@ stands in `FLEET.md`. 251 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 30
+## Rockets, spaceships and UFOs (`space`): 32
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -203,9 +207,11 @@ stands in `FLEET.md`. 251 pieces now.
 | dropship | Anvil 04 | Dropship | 279,801 | 16.5 m |
 | shuttle-space | Swiftline 11 | Passenger shuttle | 159,607 | 14.9 m |
 | interceptor | Hoop 3 | Interceptor | 68,248 | 12.3 m |
+| corvette | Lancet F 217 | Corvette | 270,240 | 57.2 m |
 | miner | Mole 7 | Mining ship | 175,338 | 17.4 m |
 | pod-work | Bobbin 05 | Work pod | 53,231 | 4.2 m |
 | pod-escape | Lifeboat 9 | Escape pod | 68,162 | 5.8 m |
+| yacht-space | Soprano | Space yacht | 125,332 | 26.5 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
 | alien-cigar | Long Night | Alien cigar ship | 241,244 | 44.9 m |
 | alien-triangle | Quiet Delta | Alien triangle | 129,664 | 16.0 m |
@@ -262,7 +268,7 @@ stands in `FLEET.md`. 251 pieces now.
 | sail-galleon | Stella Maris | Galleon | 289,558 | 50.0 m |
 | boat-submersible | Nerite 3 | Submersible | 146,007 | 5.4 m |
 
-## Ships and warships (`ships`): 32
+## Ships and warships (`ships`): 31
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -276,7 +282,6 @@ stands in `FLEET.md`. 251 pieces now.
 | frigate | Kestrel | Frigate | 214,880 | 139.2 m |
 | cruiser-missile | Paladin | Missile cruiser | 285,331 | 177.2 m |
 | destroyer-stealth | Umbra | Stealth destroyer | 143,845 | 185.2 m |
-| corvette | Skua | Corvette | 125,443 | 79.2 m |
 | patrol-cutter | Guardian | Coast guard cutter | 180,554 | 105.5 m |
 | minehunter | Dragonet | Minehunter | 120,870 | 57.2 m |
 | carrier-heli | Albatross | Helicopter carrier | 319,427 | 216.3 m |
