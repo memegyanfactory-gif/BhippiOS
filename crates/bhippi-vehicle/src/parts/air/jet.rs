@@ -561,7 +561,7 @@ fn petals(n: &Nozzle, m: Mat, inner: Mat) -> Geo {
     let outside = [(0.0, 0.985), (0.12, 1.0), (0.35, 0.985), (0.70, 0.90), (1.0, e / r)];
     let line: Vec<(f64, f64)> = outside.iter().map(|p| (p.0, p.1 * r)).collect();
     let flap = |wide: f64, sink: f64, thick: f64, t0: f64, t1: f64, point: f64, m: Mat, low: bool| -> Geo {
-        let (na, nz) = (6, 12);
+        let (na, nz) = if wide > 0.6 { (6, 9) } else { (4, 8) };
         let ring = |j: usize| -> Vec<V> {
             let t = mix(t0, t1, j as f64 / nz as f64);
             let place = |i: usize, h: f64| {
@@ -586,7 +586,7 @@ fn petals(n: &Nozzle, m: Mat, inner: Mat) -> Geo {
     let one = {
         let mut one = flap(0.93, 0.0, thick, 0.07, 1.0, 0.035, m, false);
         // A rib down its middle, and the bolt of its hinge.
-        let nz = 10;
+        let nz = 7;
         let rib: Vec<Vec<V>> = (0..=nz)
             .map(|j| {
                 let t = mix(0.10, 0.62, j as f64 / nz as f64);
@@ -608,7 +608,7 @@ fn petals(n: &Nozzle, m: Mat, inner: Mat) -> Geo {
     let seal = flap(0.42, thick * 1.05, thick * 0.7, 0.09, 0.985, 0.0, Mat::Steel, false);
     let deep = {
         // The inner flaps, from the lip in to the throat and out again.
-        let (na, nz) = (4, 10);
+        let (na, nz) = (4, 8);
         let shape = [(0.985, e * 0.955), (0.72, e * 0.90), (0.50, e * 0.88), (0.30, r * 0.80)];
         let mut one = Geo::default();
         for (w, sink, m) in [(0.90, 0.0, inner), (0.5, -r * 0.008, Mat::Steel)] {

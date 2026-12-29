@@ -12,6 +12,18 @@ use crate::tree::Tree;
 
 /// Triangles that stop light.
 pub(crate) fn blockers(g: &Geo, at: V, solid: u32, out: &mut Vec<[V; 3]>) {
+    blocking(g, solid, |q, second| {
+        let [a, b, c, d] = q.map(|i| g.p[i as usize] + at);
+        out.push(if second { [a, c, d] } else { [a, b, c] });
+    });
+}
+
+/// The islands the same triangles belong to, counted from `first`.
+pub(crate) fn owners(g: &Geo, solid: u32, first: u32, out: &mut Vec<u32>) {
+    blocking(g, solid, |q, _| out.push(first + g.isl[q[0] as usize]));
+}
+
+fn blocking(g: &Geo, solid: u32, mut f: impl FnMut(&[u32; 4], bool)) {
     for (q, m) in g.q.iter().zip(&g.m) {
         if matches!(
             m,
@@ -27,10 +39,9 @@ pub(crate) fn blockers(g: &Geo, at: V, solid: u32, out: &mut Vec<[V; 3]>) {
         if g.isl[q[0] as usize] >= solid {
             continue;
         }
-        let [a, b, c, d] = q.map(|i| g.p[i as usize] + at);
-        out.push([a, b, c]);
+        f(q, false);
         if q[2] != q[3] {
-            out.push([a, c, d]);
+            f(q, true);
         }
     }
 }
@@ -39,6 +50,18 @@ pub(crate) fn blockers(g: &Geo, at: V, solid: u32, out: &mut Vec<[V; 3]>) {
 pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32> {
     let n = g.p.len();
     let mut out = vec![1.0f32; n];
+    // A corner that touches another thing sees nothing of the sky, and a
+    // large face would be dark up to its other end: look a little inside.
+    let mut inner = vec![(V::default(), 0.0f64); n];
+    for q in &g.q {
+        let mid = q.iter().fold(V::default(), |a, i| a + g.p[*i as usize]) * 0.25;
+        for i in q {
+            let e = &mut inner[*i as usize];
+            e.0 += mid;
+            e.1 += 1.0;
+        }
+    }
+    let inner = &inner;
     let threads = std::thread::available_parallelism().map_or(4, |t| t.get()).clamp(1, 8);
     let part = n.div_ceil(threads).max(1);
     // Evenly spread over the half ball, more of them near its top.
@@ -57,7 +80,11 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
                 for (j, o) in chunk.iter_mut().enumerate() {
                     let i = k * part + j;
                     let m = g.n[i];
-                    let p = g.p[i] + at + m * 0.0015;
+                    let (sum, k) = inner[i];
+                    let way = if k > 0.0 { (sum * (1.0 / k) - g.p[i]) * 0.28 } else { V::default() };
+                    // The middle of a face lies below what is round.
+                    let q = g.p[i] + way - m * way.dot(m).min(0.0);
+                    let p = q + at + m * 0.0015;
                     let u = if m.x.abs() < 0.9 { X.cross(m).unit() } else { Y.cross(m).unit() };
                     let w = m.cross(u);
                     // Each point's rays are turned a little further round.
@@ -136,6 +163,115 @@ pub(crate) fn mud_at(p: V, n: V, wheels: &[(f64, f64, f64)], ends: (f64, f64)) -
     let _ = ends;
     // Flat tops catch less of it.
     most * (1.0 - 0.55 * smooth(0.5, 0.95, n.y))
+}
+
+/// Works on the rows of something `wide` across, some for each thread.
+pub(crate) fn rows<T: Send>(all: &mut [T], wide: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+    let some = if wide > 9000 { 1 } else { 8 };
+    let left = std::sync::Mutex::new(all.chunks_mut(wide.max(1) * some).enumerate());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                loop {
+                    let Some((k, part)) = left.lock().ok().and_then(|mut l| l.next()) else {
+                        return;
+                    };
+                    for (i, row) in part.chunks_mut(wide.max(1)).enumerate() {
+                        f(k * some + i, row);
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Which triangle lies at each pixel of the unwrap, and where in it.
+pub(crate) struct Hits {
+    pub size: usize,
+    px: Vec<(u32, [f32; 2])>,
+}
+
+/// Set where a pixel only touches its triangle.
+const TOUCHES: u32 = 1 << 31;
+
+impl Hits {
+    /// Later triangles lie over earlier ones.
+    pub fn new(size: usize, all: &[[[f64; 2]; 3]]) -> Hits {
+        let mut px = vec![(u32::MAX, [0.0f32; 2]); size * size];
+        let n = size as f64;
+        // The triangles each band of rows has to look at.
+        let high = size.div_ceil(48).max(8);
+        let mut bands: Vec<Vec<u32>> = vec![Vec::new(); size.div_ceil(high)];
+        for (i, t) in all.iter().enumerate() {
+            let lo = t.iter().map(|a| a[1]).fold(f64::MAX, f64::min) * n - 1.5;
+            let hi = t.iter().map(|a| a[1]).fold(f64::MIN, f64::max) * n + 1.5;
+            let band = |y: f64| (y.clamp(0.0, n - 1.0) as usize) / high;
+            for b in &mut bands[band(lo)..=band(hi)] {
+                b.push(i as u32);
+            }
+        }
+        rows(&mut px, size * high, |k, part| {
+            let y0 = k * high;
+            for i in bands.get(k).into_iter().flatten() {
+                let q = all[*i as usize].map(|a| [a[0] * n, a[1] * n]);
+                let area = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1])
+                    - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
+                if area.abs() < 1e-12 {
+                    continue;
+                }
+                let lo = [0, 1].map(|k| q.iter().map(|a| a[k]).fold(f64::MAX, f64::min) - 1.0);
+                let hi = [0, 1].map(|k| q.iter().map(|a| a[k]).fold(f64::MIN, f64::max) + 1.0);
+                let side = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+                    ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / area
+                };
+                let slack = |a: [f64; 2], b: [f64; 2]| {
+                    0.72 * ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt() / area.abs()
+                };
+                let s = [slack(q[1], q[2]), slack(q[2], q[0]), slack(q[0], q[1])];
+                let clip = |x: f64| x.clamp(0.0, n - 1.0) as usize;
+                for y in clip(lo[1]).max(y0)..=clip(hi[1]).min(y0 + part.len() / size - 1) {
+                    for x in clip(lo[0])..=clip(hi[0]) {
+                        let c = [x as f64 + 0.5, y as f64 + 0.5];
+                        let w = [side(q[1], q[2], c), side(q[2], q[0], c), side(q[0], q[1], c)];
+                        if (0..3).any(|k| w[k] < -s[k]) {
+                            continue;
+                        }
+                        let inside = w.iter().all(|k| *k >= 0.0);
+                        let p = &mut part[(y - y0) * size + x];
+                        if inside || p.0 & TOUCHES != 0 {
+                            let w = w.map(|k| k.max(0.0));
+                            let sum: f64 = w.iter().sum::<f64>().max(1e-9);
+                            let mark = if inside { 0 } else { TOUCHES };
+                            *p = (i | mark, [(w[0] / sum) as f32, (w[1] / sum) as f32]);
+                        }
+                    }
+                }
+            }
+        });
+        Hits { size, px }
+    }
+
+    /// The triangle, the weights of its corners, and whether the pixel's
+    /// middle lies in it.
+    pub fn at(&self, x: usize, y: usize) -> Option<(usize, [f64; 3], bool)> {
+        let (i, w) = self.px[y * self.size + x];
+        if i == u32::MAX {
+            return None;
+        }
+        let (a, b) = (f64::from(w[0]), f64::from(w[1]));
+        Some(((i & !TOUCHES) as usize, [a, b, 1.0 - a - b], i & TOUCHES == 0))
+    }
+
+    /// The first of four pixels that has one.
+    pub fn first(&self, x: usize, y: usize) -> Option<(usize, [f64; 3])> {
+        let here = |dx: usize, dy: usize| {
+            (x + dx < self.size && y + dy < self.size).then(|| self.at(x + dx, y + dy)).flatten()
+        };
+        let all = [here(0, 0), here(1, 0), here(0, 1), here(1, 1)];
+        let whole = all.iter().flatten().find(|h| h.2);
+        whole.or(all.iter().flatten().next()).map(|h| (h.0, h.1))
+    }
 }
 
 pub(crate) struct Picture {
@@ -235,8 +371,44 @@ impl Picture {
         }
     }
 
+    /// Half as large, each pixel the mean of the four.
+    pub fn half(&self) -> Picture {
+        let n = self.size / 2;
+        let mut out = Picture::new(n);
+        rows(&mut out.px, n, |y, row| {
+            for (x, o) in row.iter_mut().enumerate() {
+                let (mut sum, mut k) = ([0.0f32; 3], 0.0f32);
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let p = self.px[(y * 2 + dy) * self.size + x * 2 + dx];
+                    for c in 0..3 {
+                        sum[c] += p[c] * p[3];
+                    }
+                    k += p[3];
+                }
+                if k > 0.0 {
+                    *o = [sum[0] / k, sum[1] / k, sum[2] / k, 1.0];
+                }
+            }
+        });
+        out
+    }
+
+    /// As a JPEG of this quality; `srgb` for colours.
+    pub fn jpeg(&self, srgb: bool, quality: u8) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        let n = self.size as u32;
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+            .encode(&self.bytes(srgb), n, n, image::ExtendedColorType::Rgb8)
+            .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
     /// As a PNG; `srgb` for colours.
     pub fn png(&self, srgb: bool) -> Result<Vec<u8>, String> {
+        png(&self.bytes(srgb), self.size as u32, self.size as u32)
+    }
+
+    fn bytes(&self, srgb: bool) -> Vec<u8> {
         let level: Vec<u8> = (0..=65535u32)
             .map(|i| {
                 let c = i as f32 / 65535.0;
@@ -256,7 +428,7 @@ impl Picture {
                 bytes.push(level[(c.clamp(0.0, 1.0) * 65535.0 + 0.5) as usize]);
             }
         }
-        png(&bytes, self.size as u32, self.size as u32)
+        bytes
     }
 }
 
@@ -361,6 +533,13 @@ fn patches(l: &Layer, p: V) -> f64 {
         p
     };
     let s = 1.0 / l.camo[0].max(0.01);
+    let way = V::of(l.shard);
+    let long = way.len();
+    if long > 0.0 {
+        let d = way * (1.0 / long);
+        let p = p - d * (p.dot(d) * (1.0 - 1.0 / long.max(1.0)));
+        return splinters(p * s + v(l.camo[2] * 17.3, l.camo[2] * 5.1, l.camo[2] * 9.7));
+    }
     clouds(p * s + v(l.camo[2] * 17.3, l.camo[2] * 5.1, l.camo[2] * 9.7), 3, 0)
 }
 
@@ -409,14 +588,28 @@ impl Livery {
                 continue;
             }
             let (q, facing) = match l.v {
-                _ if l.under => ([p.x, p.z], n.y < -0.35),
-                Some(Side::S) => ([p.z, p.y], n.x.abs() > 0.35),
-                Some(Side::T) => ([p.x, p.z], n.y > 0.35),
-                Some(Side::F) => ([p.x, p.y], n.z > 0.35),
-                Some(Side::R) => ([p.x, p.y], n.z < -0.35),
-                None => ([p.z, p.y], true),
+                _ if l.under => ([p.x, p.z], -n.y),
+                Some(Side::S) => ([p.z, p.y], n.x.abs()),
+                Some(Side::T) => ([p.x, p.z], n.y),
+                Some(Side::F) => ([p.x, p.y], n.z),
+                Some(Side::R) => ([p.x, p.y], -n.z),
+                None => ([p.z, p.y], 1.0),
             };
-            if !facing {
+            if l.soft > 0.0 || l.share > 0.0 {
+                let much = if l.share > 0.0 { l.share } else { 1.0 };
+                let much = much
+                    * if l.soft > 0.0 {
+                        smooth(0.12, 0.58, facing)
+                    } else {
+                        f64::from(u8::from(facing > 0.35))
+                    };
+                if much > 0.0 {
+                    let k = (much * self.cover(r, p, n, q)) as f32;
+                    c = [0, 1, 2].map(|i| c[i] + (r.color[i] - c[i]) * k);
+                }
+                continue;
+            }
+            if facing <= 0.35 {
                 continue;
             }
             if self.hit(r, n, q) && (l.camo[0] <= 0.0 || patches(l, p) > r.camo) {
@@ -448,6 +641,41 @@ impl Livery {
             }
         }
         found
+    }
+
+    /// How much of a layer with a soft edge lies here, 0 to 1.
+    fn cover(&self, r: &Ready, p: V, n: V, q: [f64; 2]) -> f64 {
+        let l = &r.layer;
+        // Metres inside of its edge.
+        let mut deep = f64::MAX;
+        if l.camo[0] > 0.0 {
+            deep = (patches(l, p) - r.camo) * l.camo[0] * 1.4;
+        }
+        let half = !matches!(l.v, Some(Side::S) | None) || l.under;
+        let own = if half { [q[0].abs(), q[1]] } else { q };
+        let plain = l.text.is_empty() && l.star == 0;
+        if plain && l.disc > 0.0 {
+            deep = deep.min(l.disc - ((q[0] - l.at[0]).powi(2) + (q[1] - l.at[1]).powi(2)).sqrt());
+        } else if plain && l.area.len() > 2 {
+            let mut near = f64::MAX;
+            for i in 0..l.area.len() {
+                let (a, b) = (l.area[i], l.area[(i + 1) % l.area.len()]);
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let (px, py) = (own[0] - a[0], own[1] - a[1]);
+                let t = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+                near = near.min(((px - dx * t).powi(2) + (py - dy * t).powi(2)).sqrt());
+            }
+            deep = deep.min(if self.hit(r, n, q) { near } else { -near });
+        } else if plain && r.line.p.len() > 1 {
+            deep = deep.min(l.w / 2.0 - r.line.nearest(v(own[0], own[1], 0.0)).1);
+        } else if !self.hit(r, n, q) {
+            return 0.0;
+        }
+        if l.soft > 0.0 {
+            smooth(-l.soft / 2.0, l.soft / 2.0, deep)
+        } else {
+            f64::from(u8::from(deep > 0.0))
+        }
     }
 
     fn hit(&self, r: &Ready, n: V, q: [f64; 2]) -> bool {

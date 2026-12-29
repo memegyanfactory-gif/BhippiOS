@@ -60,7 +60,9 @@ pub(crate) fn strip(
         d.line.part(span[0] * long, span[1] * long)
     };
     let round = d.closed && span[0] <= 0.0 && span[1] >= 1.0;
-    let mut pts: Vec<V> = part.stops(0.00012, 0.03, 0.0018).iter().map(|t| part.get(*t)).collect();
+    // A broad one needs no more places than it is wide.
+    let far = 0.03f64.max(size[0] * 1.3);
+    let mut pts: Vec<V> = part.stops(0.00012, far, 0.0018).iter().map(|t| part.get(*t)).collect();
     if round {
         pts.pop();
     }
@@ -315,6 +317,73 @@ pub(crate) fn sheet(p: &[[f64; 3]], thick: f64, bulge: f64, m: Mat) -> Result<Ge
         at(a, b, if j == 0 { -thick / 2.0 } else { thick / 2.0 })
     }));
     Ok(g.shaded(40.0))
+}
+
+/// A sheet whose corners are round and whose edges catch the light.
+pub(crate) fn card(p: &[[f64; 3]], thick: f64, bulge: f64, round: f64, m: Mat) -> Result<Geo, String> {
+    let [a, b, c, d] = p else { return Err("a sheet has four corners".into()) };
+    let c = [a, b, c, d].map(|a| V::of(*a));
+    let n = (c[2] - c[0]).cross(c[3] - c[1]).unit();
+    // Each corner as an arc, cut in two halves at its middle.
+    let arcs: [Vec<V>; 4] = std::array::from_fn(|k| {
+        let (to, from) = (c[(k + 1) % 4] - c[k], c[(k + 3) % 4] - c[k]);
+        let half = (to.unit().dot(from.unit()).clamp(-1.0, 1.0).acos() / 2.0).max(0.1);
+        let far = (round / half.tan()).min(to.len().min(from.len()) * 0.48);
+        let r = far * half.tan();
+        let mid = c[k] + (to.unit() + from.unit()).unit() * (r / half.sin());
+        let first = c[k] + from.unit() * far - mid;
+        let last = c[k] + to.unit() * far - mid;
+        let whole = first.unit().dot(last.unit()).clamp(-1.0, 1.0).acos();
+        let side = (last - first.unit() * last.dot(first.unit())).unit();
+        (0..=8)
+            .map(|i| {
+                let a = whole * i as f64 / 8.0;
+                mid + first * a.cos() + side * (r * a.sin())
+            })
+            .collect()
+    });
+    // The sides run from the middle of one corner to the middle of the next.
+    let count = |k: usize| (((c[(k + 1) % 4] - c[k]).len() / 0.12).ceil() as usize).clamp(1, 24);
+    let (nu, nv) = (count(0).max(count(2)), count(1).max(count(3)));
+    let sides: [Vec<V>; 4] = std::array::from_fn(|k| {
+        let n = if k % 2 == 0 { nu } else { nv };
+        let (from, to) = (&arcs[k][4..], &arcs[(k + 1) % 4][..=4]);
+        let mut l = from.to_vec();
+        l.extend((1..n).map(|i| from[4].lerp(to[0], i as f64 / n as f64)));
+        l.extend_from_slice(to);
+        l
+    });
+    let (nu, nv) = (nu + 8, nv + 8);
+    let at = |i: usize, j: usize, up: f64, less: f64| -> V {
+        let (x, y) = (i as f64 / nu as f64, j as f64 / nv as f64);
+        let (low, high) = (sides[0][i], sides[2][nu - i]);
+        let (left, right) = (sides[3][nv - j], sides[1][j]);
+        let both = low.lerp(high, y) + left.lerp(right, x);
+        let corners = sides[0][0].lerp(sides[0][nu], x).lerp(sides[2][nu].lerp(sides[2][0], x), y);
+        let q = both - corners;
+        let q = q + (((c[0] + c[1] + c[2] + c[3]) * 0.25) - q).unit() * less;
+        q + n * (up + bulge * 16.0 * x * (1.0 - x) * y * (1.0 - y))
+    };
+    let cut = (thick * 0.3).min(0.0015);
+    let edge = |i: usize, j: usize| i == 0 || j == 0 || i == nu || j == nv;
+    let face = |up: f64| {
+        grid(nu, nv, m, |i, j| at(i, j, up * thick / 2.0, if edge(i, j) { cut } else { 0.0 }))
+    };
+    let mut g = face(1.0);
+    g.add(face(-1.0).flipped());
+    let mut around: Vec<(usize, usize)> = Vec::new();
+    around.extend((0..nu).map(|i| (i, 0)));
+    around.extend((0..nv).map(|j| (nu, j)));
+    around.extend((0..nu).map(|i| (nu - i, nv)));
+    around.extend((0..nv).map(|j| (0, nv - j)));
+    let k = around.len();
+    let h = thick / 2.0;
+    let steps = [(-h, cut), (-h + cut, 0.0), (h - cut, 0.0), (h, cut)];
+    g.add(grid(k, 3, m, |i, j| {
+        let (a, b) = around[i % k];
+        at(a, b, steps[j].0, steps[j].1)
+    }));
+    Ok(g.shaded(50.0))
 }
 
 /// A door mirror on its arm; the glass looks back.
@@ -684,6 +753,18 @@ pub(crate) fn letters(
     typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 })
         .raised(m, soft, fine, &put, face)
         .shaded(34.0)
+}
+
+/// Letters printed flat, for stencils and small print: cheap.
+pub(crate) fn printed(
+    text: &str,
+    w: f64,
+    k: f64,
+    m: Mat,
+    put: &dyn Fn([f64; 2]) -> V,
+    face: V,
+) -> Geo {
+    typeface::set(text, w, k, if k < 0.9 { 0.13 } else { 0.21 }).printed(m, put, face).shaded(34.0)
 }
 
 pub(crate) fn plate(at: V, rot: [f64; 3], text: &str, size: [f64; 2]) -> Geo {

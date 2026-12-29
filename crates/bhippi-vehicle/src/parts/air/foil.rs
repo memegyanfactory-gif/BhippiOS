@@ -219,7 +219,10 @@ struct Piece<'a> {
     pairs: usize,
 }
 
-const NOSE: usize = 5;
+const NOSE: usize = 6;
+/// No line runs along the very edge in front: two beside it, so that a cut
+/// through a wing has as many places above as below.
+const EDGE: f64 = 0.0008;
 
 impl<'a> Piece<'a> {
     fn new(
@@ -236,7 +239,11 @@ impl<'a> Piece<'a> {
         for k in 0..=fine {
             let s = k as f64 / fine as f64;
             // Closer together at the nose.
-            let u = if lead.is_none() { 1.0 - (s * std::f64::consts::FRAC_PI_2).cos() } else { s };
+            let u = if lead.is_none() {
+                (1.0 - (s * std::f64::consts::FRAC_PI_2).cos()).max(EDGE)
+            } else {
+                s
+            };
             one.push((u, [-1.0, 0.0, 0.0]));
         }
         for s in spars.iter().filter(|s| **s > l + 0.03 && **s < c - 0.03) {
@@ -259,10 +266,8 @@ impl<'a> Piece<'a> {
             for k in 1..=NOSE {
                 ring.push(Stop::Nose { a: 180.0 * k as f64 / (NOSE + 1) as f64 });
             }
-            ring.extend(one.iter().map(|o| stop(o, false)));
-        } else {
-            ring.extend(one.iter().skip(1).map(|o| stop(o, false)));
         }
+        ring.extend(one.iter().map(|o| stop(o, false)));
         let pairs = ring.len();
         if trail.is_some() {
             for k in 1..=NOSE {
@@ -511,12 +516,9 @@ pub(crate) fn flap(f: &Foil, k: usize) -> Result<Geo, String> {
     let mut ring: Vec<(f64, bool, f64)> = Vec::new();
     if s.lead {
         // From its rear edge over the nose to the rear edge below.
-        for i in 0..=fine {
-            ring.push((1.0 - i as f64 / fine as f64, true, 0.0));
-        }
-        for i in 1..=fine {
-            ring.push((i as f64 / fine as f64, false, 0.0));
-        }
+        let u = |i: usize| (i as f64 / fine as f64).max(0.08);
+        ring.extend((0..=fine).rev().map(|i| (u(i), true, 0.0)));
+        ring.extend((0..=fine).map(|i| (u(i), false, 0.0)));
     } else {
         for i in 0..=fine {
             ring.push((1.0 - i as f64 / fine as f64, true, 0.0));

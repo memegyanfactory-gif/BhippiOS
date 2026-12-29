@@ -71,6 +71,8 @@ pub struct Spec {
     /// How high the water reaches; boats and ships are drawn with it at 0.
     pub water: Option<f64>,
     pub livery: Vec<Layer>,
+    /// What years of use left on it.
+    pub wear: Wear,
     /// Size of a panel's quads.
     pub quad: f64,
     /// Gap at the shut lines.
@@ -897,13 +899,16 @@ pub enum Part {
         #[serde(default)]
         both: bool,
     },
-    /// A sheet between four corners, with a thickness.
+    /// A sheet between four corners, with a thickness; `round`: the radius
+    /// of its corners.
     Sheet {
         p: Vec<P3>,
         #[serde(default = "sheet_t")]
         thick: f64,
         #[serde(default)]
         bulge: f64,
+        #[serde(default)]
+        round: f64,
         #[serde(default = "plastic")]
         m: String,
         #[serde(default)]
@@ -1077,6 +1082,9 @@ pub enum Part {
         wide: f64,
         #[serde(default = "raise")]
         d: f64,
+        /// Printed instead of raised: a few quads for a letter.
+        #[serde(default)]
+        flat: bool,
         #[serde(default = "chrome")]
         m: String,
         #[serde(default)]
@@ -1281,6 +1289,13 @@ pub struct Layer {
     /// Camouflage within the area, or everywhere: size of the patches, share
     /// of the surface they cover, and any number to vary them.
     pub camo: P3,
+    /// Splinters with straight edges instead of clouds, drawn out this way;
+    /// as many times longer as the arrow is long.
+    pub shard: P3,
+    /// Its edge is blurred this wide.
+    pub soft: f64,
+    /// How strongly it covers what is under it: 1 (or left out) wholly.
+    pub share: f64,
     /// Made of squares this large.
     pub pixel: f64,
     /// A star with this many points, `disc` its radius.
@@ -1298,6 +1313,85 @@ pub struct Layer {
     pub m: String,
     /// And only on these panels.
     pub panels: Vec<String>,
+}
+
+/// How used a vehicle is. What is left out follows from its category: little
+/// on cars, much on ships, tanks and work machines.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Wear {
+    /// Times all of the shares below: 0 is fresh from the factory, 1 (or left
+    /// out) as usual for its category.
+    pub level: Option<f64>,
+    /// Each 0 to 1. A film of road dirt and dust.
+    pub film: Option<f64>,
+    /// Dark dirt in corners and joints.
+    pub grime: Option<f64>,
+    /// Streaks below everything water runs off; along the wind on aircraft.
+    pub streaks: Option<f64>,
+    pub rust: Option<f64>,
+    /// Paint gone from edges, chips from stones.
+    pub chips: Option<f64>,
+    /// Bleached and dull where the sun falls, and uneven all over.
+    pub fade: Option<f64>,
+    /// Scratches and smears.
+    pub scuffs: Option<f64>,
+    /// Behind exhausts, engines and the places in `smoke`.
+    pub soot: Option<f64>,
+    /// The colours of its dirt, and of what is under its paint: "#rrggbb".
+    pub dirt: String,
+    pub primer: String,
+    /// Any number: the same wear in other places.
+    pub seed: f64,
+    /// Smoke that blackens what is near: x, y, z, its way x, y, z, how wide
+    /// the outlet is, how far it reaches.
+    pub smoke: Vec<[f64; 8]>,
+    pub marks: Vec<Mark>,
+}
+
+/// Marks on what looks up: decks, ramps, roofs, load beds.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Mark {
+    /// `skid` (black rubber), `oil`, `scorch`, `rust`, or `walk` (worn by
+    /// feet).
+    pub t: String,
+    /// Along this way, seen from above (x, z): for tyres the way they roll.
+    pub p: Vec<P2>,
+    /// Or round this place, and how large.
+    pub at: P3,
+    pub r: f64,
+    /// How many of them, strewn this far to all sides.
+    pub n: usize,
+    pub spread: f64,
+    /// Width of one tyre or path, and between the two wheels of an axle (0:
+    /// one wheel).
+    pub w: f64,
+    pub track: f64,
+    /// How far they swerve.
+    pub bend: f64,
+    /// How dark.
+    pub k: f64,
+    /// Only between these heights.
+    pub y: P2,
+}
+
+impl Default for Mark {
+    fn default() -> Self {
+        Mark {
+            t: "skid".into(),
+            p: Vec::new(),
+            at: [0.0; 3],
+            r: 0.4,
+            n: 1,
+            spread: 0.0,
+            w: 0.25,
+            track: 0.0,
+            bend: 0.0,
+            k: 0.5,
+            y: [0.0; 2],
+        }
+    }
 }
 
 fn one() -> f64 {

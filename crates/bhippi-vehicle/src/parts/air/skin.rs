@@ -121,10 +121,11 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         joined: Default::default(),
     };
     let long = sides[0].length().max(sides[1].length());
-    let size = (long / 22.0).clamp(0.022, 0.10);
+    let plain = l.name.is_empty() && l.pane.is_none();
+    let size = if plain { 0.058 } else { (long / 22.0).clamp(0.022, 0.10) };
     let t = l.thick;
     let mut g = net(0.0, l.gap * 2.0, [0.0016, t], m, size).build()?;
-    if l.name.is_empty() && l.pane.is_none() {
+    if plain {
         // A plate that is screwed on: nobody sees its inner side.
         g.add(screws(c, on, m, l.gap + 0.013));
         return Ok(if whole { g.both() } else { g });
@@ -243,13 +244,26 @@ fn screws(d: &Drawn, m: &Master, stuff: Mat, into: f64) -> Geo {
         if q.x < 0.004 {
             continue;
         }
-        let ring = |r: f64, h: f64| (h, r, Mat::Dark);
-        let mut p = [ring(0.0062, 0.0004), ring(0.0046, 0.0005), ring(0.0044, 0.0007), ring(0.0, 0.0007)];
-        p[1].2 = stuff;
-        p[2].2 = stuff;
-        g.add(rod(q, q + out, &p, 8));
+        // A dark ring round a flat head.
+        let (a, b) = (side, out.cross(side));
+        let mut ids = [[0u32; 8]; 2];
+        for (j, r) in [0.0062, 0.0045].into_iter().enumerate() {
+            for (i, id) in ids[j].iter_mut().enumerate() {
+                let (s, c) = (i as f64 / 8.0 * std::f64::consts::TAU).sin_cos();
+                let p = q + a * (c * r) + b * (s * r) + out * (0.0004 + 0.0002 * j as f64);
+                *id = g.vert(p, [c * r, s * r], 0);
+            }
+        }
+        let [o, n] = ids;
+        for i in 0..8 {
+            let k = (i + 1) % 8;
+            g.quad([o[i], o[k], n[k], n[i]], Mat::Dark);
+        }
+        for c in [[0, 1, 2, 3], [0, 3, 4, 7], [4, 5, 6, 7]] {
+            g.quad(c.map(|i| n[i]), stuff);
+        }
     }
-    g
+    g.shaded(40.0)
 }
 
 /// The room behind an opening, with ribs, stringers and pipes.
@@ -360,7 +374,7 @@ pub(crate) fn bay(shop: &Shop, b: &Bay) -> Result<Geo, String> {
             continue;
         }
         let stuff = [Mat::Steel, Mat::Tone2, Mat::Copper, Mat::Rubber, Mat::Satin][k as usize % 5];
-        g.add(tube(&spline(&q, &[], false, 6), r, 8, stuff).shaded(60.0));
+        g.add(tube(&spline(&q, &[], false, 4), r, 7, stuff).shaded(60.0));
     }
     for _ in 0..3 {
         let a = mix(u0, u1, 0.2 + 0.6 * chance.next());
@@ -448,9 +462,9 @@ pub(crate) fn light(l: &Light) -> Result<Geo, String> {
     let put = |g: Geo| g.moved(|p| at + side * p.x + out * p.y + along * p.z).shaded_again();
     let foot = |k: f64, h: f64, m: Mat| -> Geo {
         let ring = |r: f64, y: f64| -> Vec<V> {
-            (0..28)
+            (0..20)
                 .map(|i| {
-                    let a = f64::from(i) / 28.0 * TAU;
+                    let a = f64::from(i) / 20.0 * TAU;
                     v(a.cos() * (wide / 2.0 * k + r), y, a.sin() * (long / 2.0 * k + r))
                 })
                 .collect()
@@ -474,14 +488,14 @@ pub(crate) fn light(l: &Light) -> Result<Geo, String> {
                 _ => Mat::FlashWhite,
             });
             g.add(put(foot(1.05, 0.003, Mat::Satin)));
-            g.add(put(drop(0.62, bulb, 5)));
-            g.add(put(drop(1.0, Mat::Lens, 8)));
+            g.add(put(drop(0.62, bulb, 3)));
+            g.add(put(drop(1.0, Mat::Lens, 6)));
         }
         "beacon" => {
             let bulb = own.unwrap_or(Mat::FlashRed);
             g.add(put(foot(1.10, 0.012, Mat::Satin)));
-            g.add(put(drop(0.60, bulb, 5)));
-            g.add(put(drop(1.0, Mat::LensRed, 8)));
+            g.add(put(drop(0.60, bulb, 3)));
+            g.add(put(drop(1.0, Mat::LensRed, 6)));
         }
         "land" => {
             // A round lamp behind a pane, looking along `dir`.
@@ -512,8 +526,8 @@ pub(crate) fn light(l: &Light) -> Result<Geo, String> {
             // A flat strip that glows.
             let bulb = own.unwrap_or(Mat::Window);
             let p = round_box(long, wide, wide * 0.3, 3);
-            g.add(slab(&round_box(long + 0.014, wide + 0.014, wide * 0.3, 3), at, along, side, 0.006, Mat::Tone2));
-            g.add(slab(&p, at + out * 0.0022, along, side, 0.004, bulb));
+            g.add(slab(&round_box(long + 0.012, wide + 0.012, wide * 0.3, 3), at, along, side, 0.003, Mat::Tone2));
+            g.add(slab(&p, at + out * 0.0012, along, side, 0.0022, bulb));
         }
         k => {
             return Err(format!(

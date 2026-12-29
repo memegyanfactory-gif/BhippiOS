@@ -357,6 +357,10 @@ pub struct Canopy {
     pub q: f64,
     /// How deep the opening's walls go down.
     pub deep: f64,
+    /// A wavy cord under the glass that breaks it when the seat goes up.
+    pub cord: bool,
+    /// Mirrors behind the front frame of the part that opens: 1 or 3.
+    pub mirrors: usize,
 }
 
 impl Default for Canopy {
@@ -383,6 +387,8 @@ impl Default for Canopy {
             wide: 0.045,
             q: 0.05,
             deep: 0.12,
+            cord: false,
+            mirrors: 0,
         }
     }
 }

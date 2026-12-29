@@ -50,9 +50,9 @@ pub(super) fn blade(cuts: &[Cut], steps: usize, fine: usize, dress: Dress<'_>) -
     let (a, b) = (cuts[0].r, cuts[cuts.len() - 1].r);
     // From the trailing edge above to the nose and back below.
     let mut xs: Vec<(f64, bool)> = Vec::new();
-    let x = |k: usize| 1.0 - (k as f64 / fine as f64 * PI / 2.0).cos();
+    let x = |k: usize| (1.0 - (k as f64 / fine as f64 * PI / 2.0).cos()).max(0.0015);
     xs.extend((0..=fine).rev().map(|k| (x(k), true)));
-    xs.extend((1..=fine).map(|k| (x(k), false)));
+    xs.extend((0..=fine).map(|k| (x(k), false)));
     let n = xs.len();
     let mut rings: Vec<Vec<V>> = Vec::new();
     let mut at: Vec<f64> = Vec::new();

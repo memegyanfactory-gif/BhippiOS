@@ -79,8 +79,7 @@ fn hull(p: &[(f64, f64, Mat)], joints: &[f64], n: usize) -> Geo {
             let e = 0.0014;
             all.extend([
                 (z - e, r, Mat::Dark),
-                (z - e * 0.6, r - 0.0022, Mat::Dark),
-                (z + e * 0.6, r - 0.0022, Mat::Dark),
+                (z, r - 0.0026, Mat::Dark),
                 (z + e, r, a.2),
             ]);
         }
@@ -105,7 +104,8 @@ fn nose(z: f64, r: f64, long: f64, blunt: f64, full: f64, m: Mat) -> Vec<(f64, f
 fn one(s: &Store) -> Result<Geo, String> {
     let (m, m2) = (mat(&s.m)?, mat(&s.m2)?);
     let (r, l) = (s.r, s.l);
-    let n = 32;
+    // Slim ones need fewer sides.
+    let n = (((r * 230.0) as usize) / 4 * 4).clamp(20, 32);
     let mut g = Geo::default();
     // The motor's nozzle at the rear end.
     let motor = |g: &mut Geo, r: f64| {

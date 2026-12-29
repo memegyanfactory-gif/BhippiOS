@@ -57,7 +57,9 @@ pub(crate) fn pack(meshes: &[&Geo], wanted: &dyn Fn(usize, u32) -> bool) -> (Vec
         }
     }
     all.sort_by(|a, b| b.size[1].total_cmp(&a.size[1]).then(b.size[0].total_cmp(&a.size[0])));
-    let gutter = 2.6 / 1024.0;
+    // A thing as large as a ship gets a larger picture, and pixels are dear.
+    let area: f64 = all.iter().map(|a| a.size[0] * a.size[1]).sum();
+    let gutter = if area > 1200.0 { 1.5 } else { 2.6 } / 1024.0;
     // Rows from the highest islands to the lowest; small ones fill the ends.
     let lay = |scale: f64, out: Option<&mut Vec<Vec<Place>>>| -> bool {
         let mut shelves: Vec<(f64, f64, f64)> = Vec::new();
@@ -92,9 +94,10 @@ pub(crate) fn pack(meshes: &[&Geo], wanted: &dyn Fn(usize, u32) -> bool) -> (Vec
         }
         true
     };
-    let (mut lo, mut hi) = (0.01, 2.0);
-    for _ in 0..22 {
-        let mid = (lo + hi) / 2.0;
+    // From a square of ten kilometres to one of half a metre.
+    let (mut lo, mut hi) = (1e-4f64, 2.0f64);
+    for _ in 0..24 {
+        let mid = (lo * hi).sqrt();
         if lay(mid, None) {
             lo = mid;
         } else {

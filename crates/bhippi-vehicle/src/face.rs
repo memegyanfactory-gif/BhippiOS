@@ -552,6 +552,71 @@ impl Words {
     }
 }
 
+impl Words {
+    /// The letters printed flat: every stroke a ribbon of a few quads.
+    /// `put` places a point of the text, in heights from its middle.
+    pub fn printed(&self, m: Mat, put: &dyn Fn(P2) -> V, face: V) -> Geo {
+        let mut g = Geo::default();
+        for (l, x) in &self.letters {
+            for p in &l.paths {
+                p.ribbon(l, m, &mut g, &|q| put([q[0] + x - self.long / 2.0, q[1] - 0.5]));
+            }
+        }
+        g.facing(face)
+    }
+}
+
+impl Path {
+    /// Its stroke as one row of quads, cut off flat at the letter's edges.
+    fn ribbon(&self, l: &Letter, m: Mat, g: &mut Geo, put: &dyn Fn(P2) -> V) {
+        // Only the points where it has turned enough since the last.
+        let n = self.p.len();
+        let way = |i: usize| unit(sub(self.p[i + 1], self.p[i]));
+        let mut keep = vec![0];
+        let mut last = way(0);
+        for i in 1..n - 1 {
+            if dot(way(i), last) < 0.965 {
+                keep.push(i);
+                last = way(i);
+            }
+        }
+        keep.push(n - 1);
+        let p: Vec<P2> = keep.iter().map(|i| self.p[*i]).collect();
+        let n = p.len();
+        let mut sides: [Vec<P2>; 2] = Default::default();
+        for i in 0..n {
+            let after = (i + 1 < n).then(|| unit(sub(p[i + 1], p[i])));
+            let before = (i > 0).then(|| unit(sub(p[i], p[i - 1])));
+            let (a, b) = if self.closed {
+                (before.unwrap_or_else(|| unit(sub(p[n - 1], p[n - 2]))), after.unwrap_or_else(|| unit(sub(p[1], p[0]))))
+            } else {
+                (before.or(after).unwrap_or([1.0, 0.0]), after.or(before).unwrap_or([1.0, 0.0]))
+            };
+            let mid = unit([a[0] + b[0], a[1] + b[1]]);
+            let far = l.h / dot(mid, a).max(0.42);
+            for (k, s) in [1.0, -1.0].into_iter().enumerate() {
+                sides[k].push([p[i][0] - mid[1] * far * s, p[i][1] + mid[0] * far * s]);
+            }
+        }
+        // Slanting strokes run past the line and the top: cut there.
+        for s in &mut sides {
+            for (e, i) in [(0, 1), (n - 1, n - 2)] {
+                let (a, b) = (s[e], s[i]);
+                let edge = a[1].clamp(0.0, 1.0);
+                if a[1] != edge && (b[1] - a[1]).abs() > 1e-9 {
+                    s[e] = [mix(a[0], b[0], (edge - a[1]) / (b[1] - a[1])), edge];
+                }
+            }
+        }
+        let ids: Vec<[u32; 2]> = (0..n)
+            .map(|i| [0, 1].map(|k: usize| g.vert(put(sides[k][i]), sides[k][i], 0)))
+            .collect();
+        for w in ids.windows(2) {
+            g.quad([w[0][0], w[0][1], w[1][1], w[1][0]], m);
+        }
+    }
+}
+
 impl Letter {
     fn slope(&self, q: P2) -> P2 {
         let e = 1e-4;

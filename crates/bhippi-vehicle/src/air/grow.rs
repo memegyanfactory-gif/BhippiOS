@@ -623,7 +623,7 @@ impl Grow {
         self.cut(&l.hull, &panel, hole)?;
         self.s.parts.push(Part::Grille {
             c: l.n.clone(),
-            dir,
+            dir: dir.map(|d: f64| -d),
             style: l.style.clone(),
             size: l.step,
             w: l.w,
@@ -923,6 +923,15 @@ impl Grow {
                 to.push(strip(format!("{}_r{}", c.n, k + 1), [0.0, 1.0], c.wide * 0.8, -c.wide * 0.42, -0.003));
             }
         }
+        let glass = Tube::of(&self.s, &c.n)?;
+        for k in 0..parts {
+            let moves = c.opens.contains(&k);
+            if c.solid.contains(&k) || (!moves && !c.opens.is_empty()) {
+                continue;
+            }
+            let own = fittings(c, &glass, rings[k], rings[k + 1]);
+            if moves { opens.extend(own) } else { still.extend(own) }
+        }
         self.s.parts.extend(still);
         if opens.is_empty() {
             return Ok(());
@@ -1010,6 +1019,70 @@ impl Grow {
             });
         }
     }
+}
+
+/// What sits under a canopy's glass between two places: the cord that breaks
+/// it, mirrors on its front frame, the hooks that hold it shut.
+fn fittings(c: &Canopy, glass: &Tube, front: f64, rear: f64) -> Vec<Part> {
+    let mut out = Vec::new();
+    let long = front - rear;
+    let block = |at: V, size: P3, r: f64, rot: P3, m: &str| Part::Box {
+        at: p3(at),
+        size,
+        r,
+        rot,
+        m: m.into(),
+        top: [1.0, 1.0],
+        both: false,
+    };
+    if c.cord {
+        let n = (long / 0.022).ceil().max(8.0) as usize;
+        let waves = (long / 0.36).round().max(1.0);
+        let p = (0..=n)
+            .map(|i| {
+                let s = i as f64 / n as f64;
+                let z = mix(front - c.wide - 0.03, rear + 0.16 * long, s);
+                let x = 0.052 * (waves * s * std::f64::consts::TAU).sin();
+                [x, glass.high(x.abs(), z, true) - 0.0085, z]
+            })
+            .collect();
+        out.push(Part::Tube { p, r: 0.0030, m: "tone1".into(), n: 6, lin: false, both: false });
+    }
+    if c.mirrors > 0 {
+        let z = front - c.wide * 0.9;
+        let ring = Line::new(glass.round(z, 12));
+        let shares: &[f64] = if c.mirrors > 1 { &[1.0, 0.60] } else { &[1.0] };
+        for s in shares {
+            let at = ring.length() * s;
+            let (p, way) = (ring.along(at), ring.tangent(at));
+            // Towards the head.
+            let into = v(-way.y.abs(), -way.x.abs(), 0.0).unit();
+            let sides: &[f64] = if *s < 1.0 { &[1.0, -1.0] } else { &[1.0] };
+            for k in sides {
+                let flip = |q: V| v(q.x * k, q.y, q.z);
+                let roll = if *s < 1.0 { -k * into.x.abs().atan2(into.y.abs()).to_degrees() } else { 0.0 };
+                let m = flip(p + into * 0.040);
+                let rot = [-14.0, 0.0, roll];
+                out.push(block(m, [0.120, 0.050, 0.016], 0.007, rot, "tone2"));
+                out.push(block(m - Z * 0.0072, [0.106, 0.037, 0.004], 0.003, rot, "mirror"));
+                let q = [p3(m + Z * 0.004), p3(flip(p + into * 0.006) + Z * 0.012)].to_vec();
+                out.push(Part::Tube { p: q, r: 0.0065, m: "satin".into(), n: 8, lin: true, both: false });
+            }
+        }
+    }
+    if !c.opens.is_empty() {
+        let sill = glass.line(0.0);
+        for k in 0..4 {
+            let z = mix(front - 0.12, rear + 0.14 * long, f64::from(k) / 3.0);
+            let Some(w) = sill.windows(2).find(|w| w[0].z >= z && w[1].z <= z) else { continue };
+            let p = w[0].lerp(w[1], (w[0].z - z) / (w[0].z - w[1].z).max(1e-9));
+            for s in [1.0, -1.0] {
+                let q = v(s * (p.x - 0.016), p.y - 0.012, z);
+                out.push(block(q, [0.012, 0.034, 0.050], 0.003, [0.0; 3], "satin"));
+            }
+        }
+    }
+    out
 }
 
 /// A part of both sides.

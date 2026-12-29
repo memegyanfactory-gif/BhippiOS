@@ -29,6 +29,7 @@ mod shop;
 pub mod spec;
 mod tree;
 mod warp;
+mod wear;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -602,7 +603,10 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Loft { s, along, m: k, smooth, both } => {
             pair(trim::sections(s, along, *smooth, m(k)?)?, *both)
         }
-        Part::Sheet { p, thick, bulge, m: k, both } => {
+        Part::Sheet { p, thick, bulge, round, m: k, both } if *round > 0.0 => {
+            pair(trim::card(p, *thick, *bulge, *round, m(k)?)?, *both)
+        }
+        Part::Sheet { p, thick, bulge, m: k, both, .. } => {
             pair(trim::sheet(p, *thick, *bulge, m(k)?)?, *both)
         }
         Part::Lamp { c, dir, depth, cover, house, items, shell, on, both } => {
@@ -790,15 +794,20 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Plate { at, rot, text, size, both } => {
             pair(trim::plate(V::of(*at), *rot, text, *size), *both)
         }
-        Part::Text { text, v: side, at, at3, rot, h, w, wide, d, m: k, on, both } => {
+        Part::Text { text, v: side, at, at3, rot, h, w, wide, d, flat, m: k, on, both } => {
             // Letters of metal have a body to them; printed ones do not.
             let solid = matches!(m(k)?, Mat::Chrome | Mat::Satin | Mat::Gloss | Mat::Steel);
-            let d = &if solid { d.max(h * 0.085) } else { *d };
+            let d = &if solid && !flat { d.max(h * 0.085) } else { *d };
+            let letters = |put: &dyn Fn([f64; 2], f64) -> V, face: V| -> Result<Geo, String> {
+                Ok(if *flat {
+                    trim::printed(text, *w, *wide, m(k)?, &|q| put(q, 1.0), face)
+                } else {
+                    trim::letters(text, *w, *wide, m(k)?, put, face)
+                })
+            };
             let g = if let Some(o) = at3 {
                 let o = V::of(*o);
-                trim::letters(text, *w, *wide, m(k)?, |q, up| v(q[0] * h, q[1] * h, up * d), Z)
-                    .turned(*rot)
-                    .at(o)
+                letters(&|q, up| v(q[0] * h, q[1] * h, up * d), Z)?.turned(*rot).at(o)
             } else {
                 let master = shop.master(on.as_deref())?;
                 let (mirror, face) = match side {
@@ -813,7 +822,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     let (p, n) = master.seen(*side, at[0] + mirror * q[0] * h, at[1] + q[1] * rise);
                     p + n * (up * d)
                 };
-                let g = trim::letters(text, *w, *wide, m(k)?, put, face);
+                let g = letters(&put, face)?;
                 if *both && *side == spec::Side::S {
                     // Letters must not be mirrored: the right side has its own.
                     let put = |q: [f64; 2], up: f64| {
@@ -821,7 +830,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                         (p + n * (up * d)).mirrored()
                     };
                     let mut g = g;
-                    g.add(trim::letters(text, *w, *wide, m(k)?, put, -X));
+                    g.add(letters(&put, -X)?);
                     return Ok(g);
                 }
                 g
@@ -1265,7 +1274,11 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
         if taken.contains(p.n.as_str()) {
             away.insert(p.n.clone(), skin);
         } else {
-            body.add(skin.both());
+            let g = skin.both();
+            if std::env::var_os("COUNT").is_some() {
+                println!("panel {}: {} quads", p.n, g.q.len());
+            }
+            body.add(g);
         }
         for b in &s.bows {
             body.add(trim::behind(shop.master(p.on.as_deref())?, b).both());
@@ -1520,6 +1533,41 @@ const SKIN_NAMES: [&str; 11] = [
     "grip",
 ];
 
+/// Where smoke comes out: the exhaust pipes, and the engines that glow.
+fn smokes(spec: &Spec, pieces: &[Piece]) -> Vec<(V, V, f64)> {
+    let mut out = Vec::new();
+    for p in &spec.parts {
+        if let Part::Exhaust { at, r, rot, both, .. } = p {
+            let (at, dir) = (V::of(*at), turned(-Z, *rot));
+            out.push((at, dir, *r));
+            if *both {
+                out.push((at.mirrored(), dir.mirrored(), *r));
+            }
+        }
+    }
+    let mut glows: BTreeMap<[i64; 3], (V, V, V, f64)> = BTreeMap::new();
+    for p in pieces.iter().filter(|p| !p.inside) {
+        for (q, _) in p.geo.q.iter().zip(&p.geo.m).filter(|(_, m)| matches!(m, Mat::Engine | Mat::Engine2)) {
+            let mid = q.iter().fold(V::default(), |a, i| a + p.geo.p[*i as usize]) * 0.25 + p.at;
+            let n = p.geo.face_normal(*q);
+            let key = [mid.x, mid.y, mid.z].map(|c| (c / 1.6).floor() as i64);
+            let e = glows.entry(key).or_insert((mid, mid, V::default(), 0.0));
+            e.0 = v(e.0.x.min(mid.x), e.0.y.min(mid.y), e.0.z.min(mid.z));
+            e.1 = v(e.1.x.max(mid.x), e.1.y.max(mid.y), e.1.z.max(mid.z));
+            e.2 += n;
+            e.3 += n.len();
+        }
+    }
+    for (a, b, n, area) in glows.into_values() {
+        // Only what looks one way: a nozzle's end.
+        if n.len() > area * 0.5 {
+            let r = ((b - a).len() / 2.6).max(0.03);
+            out.push(((a + b) * 0.5, n.unit(), r));
+        }
+    }
+    out
+}
+
 /// Unwraps, bakes, and puts the file's lists together.
 fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
     // Nothing without a size.
@@ -1533,6 +1581,16 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         if g.p.iter().chain(&g.n).any(|v| !(v.x + v.y + v.z).is_finite()) {
             return Err(format!("{} has a point that is not a number", p.name));
         }
+    }
+    // Large plain faces in pieces, on a ship larger ones than on a car.
+    let size = |k: usize| {
+        let all = pieces.iter().flat_map(|p| p.geo.p.iter().map(move |q| (*q + p.at).axis(k)));
+        let (lo, hi) = all.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        hi - lo
+    };
+    let most = 0.42 * (size(0).max(size(2)) / 5.0).max(0.5).sqrt();
+    for p in pieces.iter_mut().filter(|p| !p.inside) {
+        p.geo.fine(most, |m| m.outside());
     }
     // Which islands lie outside.
     let outside: Vec<Vec<bool>> = pieces
@@ -1554,10 +1612,19 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         atlas::pack(&meshes, &|k, i| outside[k].get(i as usize).copied().unwrap_or(false));
     // Sky light: what stands still shades what stands still.
     let mut tris = Vec::new();
-    for p in pieces.iter().filter(|p| !p.spins()) {
-        bake::blockers(&p.geo, p.at, p.solid, &mut tris);
+    // Each island of each piece has a number of its own.
+    let mut firsts = Vec::with_capacity(pieces.len());
+    let mut islands = 0;
+    for p in &pieces {
+        firsts.push(islands);
+        islands += p.geo.islands();
     }
-    let all = tree::Tree::new(tris);
+    let mut owners = vec![Vec::new()];
+    for (p, first) in pieces.iter().zip(&firsts).filter(|(p, _)| !p.spins()) {
+        bake::blockers(&p.geo, p.at, p.solid, &mut tris);
+        bake::owners(&p.geo, p.solid, *first, &mut owners[0]);
+    }
+    let mut trees = vec![tree::Tree::new(tris)];
     let wheels: Vec<(f64, f64, f64)> = spec.axles.iter().map(|a| (a.z, a.r, a.x)).collect();
     let (mut lo, mut hi) = (V::of([1e9; 3]), V::of([-1e9; 3]));
     for p in &pieces {
@@ -1577,8 +1644,13 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
     let mut guide = bake::Picture::new(size);
     let livery = bake::Livery::new(&spec.livery)?;
     let painted = spec.livery.iter().any(|l| l.m.is_empty());
-    let mut color = bake::Picture::new(if painted { 4096 } else { 1 });
+    let long = (hi.x - lo.x).max(hi.z - lo.z);
+    let fine = if metres > 2.5 { 4096 } else { 2048 };
+    let ways = wear::Ways::new(spec, long, metres / fine as f64, &smokes(spec, &pieces))?;
+    let mut color = bake::Picture::new(if painted || !ways.none { fine } else { 1 });
     let mut skin: Vec<([[f64; 2]; 3], [V; 3], [V; 3], Mat)> = Vec::new();
+    let mut sheets: Vec<wear::Sheet> = Vec::new();
+    let mut lies: Vec<[[f64; 2]; 3]> = Vec::new();
     let paint = |m: Mat| -> [f32; 3] {
         let p = if m == Mat::Paint2 {
             spec.paint2.as_ref().unwrap_or(&spec.paint)
@@ -1592,20 +1664,49 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             continue;
         }
         let g = &p.geo;
-        let light = if !p.spins() && !p.name.starts_with("wheel_") {
-            bake::sky(g, p.at, &all, 40, reach)
+        let turns = p.spins() || p.name.starts_with("wheel_");
+        let light = if !turns {
+            bake::sky(g, p.at, &trees[0], 40, reach)
         } else {
             // A wheel turns: only its own shape shades it.
-            let mut own = Vec::new();
+            let (mut own, mut whose) = (Vec::new(), Vec::new());
             bake::blockers(g, V::default(), p.solid, &mut own);
-            bake::sky(g, V::default(), &tree::Tree::new(own), 32, 0.35)
+            bake::owners(g, p.solid, firsts[k], &mut whose);
+            trees.push(tree::Tree::new(own));
+            owners.push(whose);
+            bake::sky(g, V::default(), &trees[trees.len() - 1], 32, 0.35)
         };
         let edge = bake::edges(g);
+        let sharp = if ways.none { Vec::new() } else { wear::sharp(g) };
         // Backwards: edges that roll in come first, and the skin over them.
-        for (q, m) in g.q.iter().zip(&g.m).rev() {
+        for (j, (q, m)) in g.q.iter().zip(&g.m).enumerate().rev() {
             let place = &places[k][g.isl[q[0] as usize] as usize];
             if !place.used || !m.outside() {
                 continue;
+            }
+            if !ways.none && wear::takes(*m).1 {
+                let at = if turns { V::default() } else { p.at };
+                let ids = q.map(|i| i as usize);
+                sheets.push(wear::Sheet {
+                    p: ids.map(|i| g.p[i] + at),
+                    n: ids.map(|i| g.n[i]),
+                    k: ids.map(|i| {
+                        let mud = if p.name.starts_with("wheel_") {
+                            0.85
+                        } else {
+                            bake::mud_at(g.p[i] + p.at, g.n[i], &wheels, (lo.z, hi.z))
+                        };
+                        [light[i], edge[i], mud as f32]
+                    }),
+                    m: *m,
+                    sharp: sharp[j],
+                    own: firsts[k] + g.isl[ids[0]],
+                    tree: if turns { trees.len() as u16 - 1 } else { 0 },
+                    wheel: turns,
+                });
+                let uv = ids.map(|i| place.uv(g.uv[i]));
+                lies.push([uv[0], uv[1], uv[2]]);
+                lies.push([uv[0], uv[2], uv[3]]);
             }
             for t in [[0, 1, 2], [0, 2, 3]] {
                 let ids = t.map(|c| q[c] as usize);
@@ -1637,6 +1738,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         mime: "image/png",
     }];
     let mut livery_at = None;
+    let mut rough_at = None;
     if painted {
         let base = [paint(Mat::Paint), paint(Mat::Paint2)];
         let uv: Vec<[[f64; 2]; 3]> = skin.iter().map(|s| s.0).collect();
@@ -1646,12 +1748,51 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             let n = ns[0] * w[0] + ns[1] * w[1] + ns[2] * w[2];
             livery.color(q, n.unit(), base[usize::from(*m == Mat::Paint2)], *m)
         });
-        color.spread(5, base[0]);
+        if ways.none {
+            color.spread(5, base[0]);
+            livery_at = Some(textures.len());
+            textures.push(SceneTexture {
+                name: "livery".into(),
+                bytes: color.png(true)?,
+                mime: "image/png",
+            });
+        }
+    }
+    // The material as it is when nothing happened to it yet.
+    let clean = |m: Mat| -> Result<SceneMaterial, String> {
+        let mut s = mats::base(m);
+        tint(spec, m, &mut s)?;
+        Ok(s)
+    };
+    if !ways.none {
+        for m in Mat::ALL {
+            clean(*m)?;
+        }
+        let hits = bake::Hits::new(fine, &lies);
+        let skin = |m: Mat| {
+            let s = clean(m).unwrap_or_default();
+            wear::Skin {
+                color: [0, 1, 2].map(|c| f64::from(s.base_color[c])),
+                rough: f64::from(s.roughness),
+                metal: f64::from(s.metallic),
+                coat: 1.0,
+            }
+        };
+        let px = wear::paint(&hits, &sheets, &trees, &owners, &ways, &mut color.px, &skin);
+        let mut rough = bake::Picture { size: fine, px }.half();
+        color.spread(5, paint(Mat::Paint));
+        rough.spread(3, [1.0, 0.5, 0.0]);
         livery_at = Some(textures.len());
         textures.push(SceneTexture {
-            name: "livery".into(),
-            bytes: color.png(true)?,
-            mime: "image/png",
+            name: "color".into(),
+            bytes: color.jpeg(true, 90)?,
+            mime: "image/jpeg",
+        });
+        rough_at = Some(textures.len());
+        textures.push(SceneTexture {
+            name: "coat_rough_metal".into(),
+            bytes: rough.jpeg(false, 86)?,
+            mime: "image/jpeg",
         });
     }
     // Materials, each once, and the pictures they need.
@@ -1799,11 +1940,23 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
             s.normal_scale = 1.0;
             wide = metres * times.max(0.01);
         }
-        if painted && matches!(m, Mat::Paint | Mat::Paint2) {
+        let (colored, roughened) = wear::takes(*m);
+        let own = if wide > 0.0 { (wide / metres) as f32 } else { 1.0 };
+        if !inside && if ways.none { painted && matches!(m, Mat::Paint | Mat::Paint2) } else { colored }
+        {
+            let [r, g, b, _] = s.base_color;
+            s.paint = Some([r, g, b]);
             s.base_color_texture = livery_at;
             s.base_color = [1.0; 4];
-            if wide > 0.0 {
-                s.base_color_uv = (wide / metres) as f32;
+            s.base_color_uv = own;
+        }
+        if !inside && !ways.none && roughened {
+            s.metal_rough_texture = rough_at;
+            s.metal_rough_uv = own;
+            s.metallic = 1.0;
+            s.roughness = 1.0;
+            if s.clearcoat > 0.0 {
+                s.clearcoat_texture = rough_at;
             }
         }
         if *inside {

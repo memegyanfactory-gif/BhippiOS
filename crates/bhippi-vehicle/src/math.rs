@@ -362,6 +362,35 @@ pub(crate) fn noise(p: V, wrap: i64) -> f64 {
     mix(mix(x(0, 0), x(1, 0), ty), mix(x(0, 1), x(1, 1), ty), tz)
 }
 
+/// Space broken into splinters with straight edges, one to a unit cube; a
+/// number for the one a place lies in, 0 to 1.
+pub(crate) fn splinters(p: V) -> f64 {
+    let f = v(p.x.floor(), p.y.floor(), p.z.floor());
+    let t = p - f;
+    let (mut near, mut who) = (f64::MAX, 0.0);
+    // The cube it lies in first: most others are too far away then.
+    for k in [13].into_iter().chain((0..27).filter(|k| *k != 13)) {
+        let c = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
+        let away = |c: i64, t: f64| match c {
+            0 => 0.0,
+            1 => 1.0 - t,
+            _ => t,
+        };
+        let least = away(c[0], t.x).powi(2) + away(c[1], t.y).powi(2) + away(c[2], t.z).powi(2);
+        if least >= near {
+            continue;
+        }
+        let (x, y, z) = (f.x as i64 + c[0], f.y as i64 + c[1], f.z as i64 + c[2]);
+        let own = |k: i64| lattice(x + 7919 * k, y - 104_729 * k, z + 1299 * k);
+        let q = v(c[0] as f64 + own(1), c[1] as f64 + own(2), c[2] as f64 + own(3)) - t;
+        let d = q.dot(q);
+        if d < near {
+            (near, who) = (d, own(4));
+        }
+    }
+    who
+}
+
 /// Several sizes of noise, 0 to 1.
 pub(crate) fn clouds(p: V, octaves: u32, wrap: i64) -> f64 {
     let (mut sum, mut amp, mut all, mut q, mut w) = (0.0, 1.0, 0.0, p, wrap);

@@ -67,6 +67,9 @@ struct Mat {
     pic: Option<(usize, f64)>,
     /// Relief: picture and how strong.
     bump: Option<(usize, f64)>,
+    /// What is left of the lacquer, roughness, metal; and how often the
+    /// picture repeats.
+    worn: Option<(usize, f64)>,
 }
 
 fn rgb(c: [f32; 3]) -> V {
@@ -167,6 +170,10 @@ impl Studio {
                     .emissive_texture
                     .and_then(&mut picture)
                     .map(|i| (i, f64::from(m.base_color_uv))),
+                worn: m
+                    .metal_rough_texture
+                    .and_then(&mut picture)
+                    .map(|i| (i, f64::from(m.metal_rough_uv))),
                 bump: m
                     .normal_texture
                     .and_then(&mut picture)
@@ -377,23 +384,27 @@ impl Studio {
             let body = v(color.x * l.x, color.y * l.y, color.z * l.z) * m.alpha;
             return mirror * f + (through * (1.0 - m.alpha) + body) * (1.0 - f);
         }
+        let [coat, rough, metal] = m.worn.map_or([m.coat, m.rough, m.metal], |(i, times)| {
+            let [c, r, b] = self.pixel(i, t, hit.w, times);
+            [c * m.coat, r * m.rough, b * m.metal]
+        });
         let l = self.light(q, n);
-        let k = color * (1.0 - m.metal);
+        let k = color * (1.0 - metal);
         let mut out = v(k.x * l.x, k.y * l.y, k.z * l.z) + self.glow(t, hit.w, m);
         // What the pigment, or the metal, mirrors.
-        let shine = soft(r, m.rough);
+        let shine = soft(r, rough);
         let open = l.y.clamp(0.0, 1.0).sqrt();
         let f = |c: f64| {
-            let f0 = m.f0 * (1.0 - m.metal) + c * m.metal;
-            f0 + (1.0 - f0) * see * (1.0 - m.rough)
+            let f0 = m.f0 * (1.0 - metal) + c * metal;
+            f0 + (1.0 - f0) * see * (1.0 - rough)
         };
         out += v(shine.x * f(color.x), shine.y * f(color.y), shine.z * f(color.z)) * open;
-        if m.coat > 0.0 {
-            let f = (0.04 + 0.96 * see) * m.coat;
+        if coat > 0.0 {
+            let f = (0.04 + 0.96 * see) * coat;
             let mirror =
                 if depth < 2 { self.trace(q, r, style, depth + 2, px) } else { soft(r, 0.05) };
             out = out * (1.0 - f) + mirror * f;
-        } else if m.rough < 0.12 && m.metal > 0.5 && depth < 5 {
+        } else if rough < 0.12 && metal > 0.5 && depth < 5 {
             let mirror = self.trace(q, r, style, depth + 2, px);
             out = v(mirror.x * color.x, mirror.y * color.y, mirror.z * color.z);
         }

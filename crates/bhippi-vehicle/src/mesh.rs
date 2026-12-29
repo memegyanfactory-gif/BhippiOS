@@ -104,6 +104,85 @@ impl Geo {
         self.n.iter_mut().for_each(|n| *n = way(*n));
         self
     }
+    /// Quads longer than `most` in pieces, so that light and dirt can change
+    /// on them. Neighbours with sides of the same length stay joined.
+    pub fn fine(&mut self, most: f64, wanted: impl Fn(Mat) -> bool) {
+        let count = self.q.len();
+        let (mut q, mut m) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        // Points on a side both neighbours have.
+        let mut made: std::collections::HashMap<(u32, u32, u32, u32), u32> = Default::default();
+        for k in 0..count {
+            let (a, mat) = (self.q[k], self.m[k]);
+            let long = |i: usize| {
+                (self.p[a[(i + 1) % 4] as usize] - self.p[a[i] as usize]).len()
+            };
+            let parts = |x: f64| ((x / most - 0.02).ceil().max(1.0) as u32).min(48);
+            let (nu, nv) = (parts(long(0).max(long(2))), parts(long(1).max(long(3))));
+            if a[2] == a[3] || nu * nv == 1 || !wanted(mat) {
+                q.push(a);
+                m.push(mat);
+                continue;
+            }
+            let mut ids = Vec::with_capacity(((nu + 1) * (nv + 1)) as usize);
+            for j in 0..=nv {
+                for i in 0..=nu {
+                    let (s, t) = (f64::from(i) / f64::from(nu), f64::from(j) / f64::from(nv));
+                    // On which side, and how far along it from its lower end.
+                    let side = |x: u32, y: u32, i: u32, n: u32| {
+                        if x < y { (x, y, i, n) } else { (y, x, n - i, n) }
+                    };
+                    let key = match (i, j) {
+                        (0, 0) => Err(a[0]),
+                        (i, 0) if i == nu => Err(a[1]),
+                        (i, j) if i == nu && j == nv => Err(a[2]),
+                        (0, j) if j == nv => Err(a[3]),
+                        (i, 0) => Ok(Some(side(a[0], a[1], i, nu))),
+                        (i, j) if j == nv => Ok(Some(side(a[3], a[2], i, nu))),
+                        (0, j) => Ok(Some(side(a[0], a[3], j, nv))),
+                        (i, j) if i == nu => Ok(Some(side(a[1], a[2], j, nv))),
+                        _ => Ok(None),
+                    };
+                    let key = match key {
+                        Err(corner) => {
+                            ids.push(corner);
+                            continue;
+                        }
+                        Ok(k) => k,
+                    };
+                    if let Some(i) = key.and_then(|k| made.get(&k)) {
+                        ids.push(*i);
+                        continue;
+                    }
+                    let w = [(1.0 - s) * (1.0 - t), s * (1.0 - t), s * t, (1.0 - s) * t];
+                    let sum = |l: &[V]| {
+                        (0..4).fold(V::default(), |o, c| o + l[a[c] as usize] * w[c])
+                    };
+                    let (p, n) = (sum(&self.p), sum(&self.n).unit());
+                    let uv = [0, 1].map(|d| {
+                        (0..4).map(|c| self.uv[a[c] as usize][d] * w[c]).sum::<f64>()
+                    });
+                    let new = self.p.len() as u32;
+                    self.p.push(p);
+                    self.n.push(n);
+                    self.uv.push(uv);
+                    self.isl.push(self.isl[a[0] as usize]);
+                    if let Some(k) = key {
+                        made.insert(k, new);
+                    }
+                    ids.push(new);
+                }
+            }
+            for j in 0..nv {
+                for i in 0..nu {
+                    let at = |i: u32, j: u32| ids[(j * (nu + 1) + i) as usize];
+                    q.push([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+                    m.push(mat);
+                }
+            }
+        }
+        self.q = q;
+        self.m = m;
+    }
     /// Only the quads whose number is wanted.
     pub fn keep(&mut self, wanted: impl Fn(usize) -> bool) {
         let mut i = 0;
