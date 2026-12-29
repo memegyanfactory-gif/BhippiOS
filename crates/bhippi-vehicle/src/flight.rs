@@ -167,7 +167,7 @@ fn horizon(p: &mut Paper, at: [f64; 2], r: [f64; 2], bank: f64, pitch: f64, step
         };
         ([0, 1, 2].map(|k| mix(base[k], WHITE[k], line)), 1.0)
     });
-    for k in [-4, -3, -2, -1, 1, 2, 3, 4] {
+    for k in [-4i32, -3, -2, -1, 1, 2, 3, 4] {
         let h = f64::from(k) * step;
         let w = if k % 2 == 0 { 24.0 } else { 12.0 } * (step / 17.0);
         let q = |x: f64| {

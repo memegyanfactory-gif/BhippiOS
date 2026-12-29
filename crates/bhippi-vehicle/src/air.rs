@@ -34,6 +34,7 @@ pub enum Air {
     Light(Light),
     Duct(Duct),
     Aerial(Aerial),
+    Lining(Lining),
     // Made by the others.
     End(End),
     Walls(Walls),
@@ -46,6 +47,45 @@ pub enum Air {
     Leg(Leg),
     Blades(Rotor),
     Turning(Prop),
+}
+
+impl Loft {
+    /// With its rounds worked out as sections: equal steps along the skin,
+    /// the widest place in the middle.
+    pub(crate) fn drawn(&self) -> Loft {
+        if self.ovals.is_empty() {
+            return self.clone();
+        }
+        let n = (self.n.max(5) / 2) * 2 + 1;
+        let sections = (self.ovals.iter())
+            .map(|o| {
+                let get = |k: usize, or: f64| o.get(k).copied().unwrap_or(or);
+                let (y, w, up) = (get(1, 0.0), get(2, 0.1), get(3, 0.1));
+                let down = get(4, up);
+                let quarter = |h: f64, full: f64| -> Vec<V> {
+                    let e = 2.0 / full.max(0.4);
+                    let p = (0..=160)
+                        .map(|k| {
+                            let a = f64::from(k) / 160.0 * std::f64::consts::FRAC_PI_2;
+                            let (s, c) = (a.sin().max(0.0).powf(e), a.cos().max(0.0).powf(e));
+                            v(w * s, y + h * c, 0.0)
+                        })
+                        .collect();
+                    // From the middle to the widest place.
+                    Line::new(p).even(n / 2)
+                };
+                let mut p = quarter(-down, get(6, 2.0));
+                p.pop();
+                p.extend(quarter(up, get(5, 2.0)).into_iter().rev());
+                let k = p.len() - 1;
+                p[0].x = 0.0;
+                p[k].x = 0.0;
+                let p = p.iter().map(|q| vec![q.x, q.y]).collect();
+                LoftSection { z: get(0, 0.0), p, sharp: get(7, 0.0) }
+            })
+            .collect();
+        Loft { sections, ovals: Vec::new(), ..self.clone() }
+    }
 }
 
 fn body() -> String {
@@ -725,7 +765,8 @@ impl Default for Gear {
 #[serde(default, deny_unknown_fields)]
 pub struct Pit {
     pub n: String,
-    /// `fighter`, `trainer`, `heli`, `liner`, `classic`, `glider`.
+    /// `fighter`, `wide` (one large screen), `trainer`, `heli`, `liner`,
+    /// `classic` (round dials), `glider`.
     pub kind: String,
     /// The hip points of the seats: x, y, z.
     pub seats: Vec<P3>,
@@ -747,8 +788,10 @@ pub struct Pit {
     pub m: String,
     pub m2: String,
     pub trim: String,
-    /// Dual controls for the seats behind.
-    pub dual: bool,
+    /// How wide it still is at its front end, and how far the hood over the
+    /// panel rises.
+    pub taper: f64,
+    pub rise: f64,
 }
 
 impl Default for Pit {
@@ -768,7 +811,8 @@ impl Default for Pit {
             m: "fabric".into(),
             m2: "tone6".into(),
             trim: "tone2".into(),
-            dual: false,
+            taper: 0.6,
+            rise: 0.03,
         }
     }
 }
@@ -808,8 +852,9 @@ pub struct Rows {
     /// The floor's height, its ends (front, rear).
     pub floor: f64,
     pub ends: P2,
-    /// Blocks of seats: z of the first row, how many rows, the step, the
-    /// kind (0 economy, 1 business, 2 troop benches along the walls).
+    /// Blocks: z of the first row, how many rows, the step, the kind (0
+    /// economy, 1 business, 2 benches along the walls, 3 freight, 4
+    /// litters).
     pub blocks: Vec<[f64; 4]>,
     /// Seats in a row, by groups between the aisles.
     pub across: Vec<usize>,
@@ -820,8 +865,15 @@ pub struct Rows {
     /// none.
     pub ceiling: f64,
     pub bins: f64,
-    /// Rows of windows its walls leave open.
-    pub windows: Vec<String>,
+    /// The hull whose skin is lined, which of its rows of panels, and how
+    /// far in the lining lies.
+    pub hull: String,
+    pub line: Vec<String>,
+    pub deep: f64,
+    /// Ends without a wall: `front`, `rear`.
+    pub open: Vec<String>,
+    /// Lit signs over the ways out: z.
+    pub exits: Vec<f64>,
     /// Kitchens and washrooms: z of the front, length, side (1 left, -1
     /// right, 0 both).
     pub blocks_wc: Vec<P3>,
@@ -845,7 +897,11 @@ impl Default for Rows {
             seat: 0.45,
             ceiling: 2.1,
             bins: 1.0,
-            windows: Vec::new(),
+            hull: "f".into(),
+            line: vec!["b".into()],
+            deep: 0.09,
+            open: Vec::new(),
+            exits: Vec::new(),
             blocks_wc: Vec::new(),
             walls: Vec::new(),
             m: "fabric".into(),
@@ -999,12 +1055,43 @@ pub struct End {
     pub gap: f64,
 }
 
-/// The walls of a cabin with its windows: middle (z, y), size, corners.
+/// Walls inside along the skin of a hull, its windows left open: a cockpit's.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lining {
+    pub hull: String,
+    /// Which of its rows of panels.
+    pub line: Vec<String>,
+    pub m: String,
+    pub deep: f64,
+    pub floor: f64,
+    pub ends: P2,
+}
+
+impl Default for Lining {
+    fn default() -> Self {
+        Self {
+            hull: "f".into(),
+            line: vec!["b".into()],
+            m: "tone1".into(),
+            deep: 0.05,
+            floor: 0.0,
+            ends: [0.0; 2],
+        }
+    }
+}
+
+/// The skin's panels once more, further in: the walls of a cabin.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Walls {
-    pub of: Rows,
-    pub open: Vec<(P2, P2, f64)>,
+    pub panels: Vec<Panel>,
+    pub m: String,
+    pub deep: f64,
+    pub q: f64,
+    /// Nothing below this height, or beyond these ends.
+    pub floor: f64,
+    pub ends: P2,
 }
 
 /// A pane in an opening.
@@ -1061,4 +1148,4 @@ pub struct Leg {
     pub of: Gear,
 }
 
-pub(crate) use grow::{Tube, Way, expanded, places};
+pub(crate) use grow::{Way, expanded, places};

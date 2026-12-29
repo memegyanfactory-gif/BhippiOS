@@ -51,7 +51,13 @@ pub(crate) fn air(shop: &Shop, a: &Air) -> Result<Geo, String> {
         Air::Door(d) => skin::door(shop, d)?,
         Air::Bay(b) => sides(skin::bay(shop, b)?, b.both),
         Air::End(e) => skin::end(shop, e)?,
-        Air::Hull(_) | Air::Row(_) | Air::Lid(_) | Air::Canopy(_) | Air::Prop(_) | Air::Gear(_) => {
+        Air::Hull(_)
+        | Air::Row(_)
+        | Air::Lid(_)
+        | Air::Canopy(_)
+        | Air::Prop(_)
+        | Air::Gear(_)
+        | Air::Lining(_) => {
             return Err("this piece belongs into the list `air`".into());
         }
     })

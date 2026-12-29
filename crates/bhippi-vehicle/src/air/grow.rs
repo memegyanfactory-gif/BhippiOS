@@ -55,7 +55,7 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
             n.pylon.iter_mut().for_each(|p| f(Way::At(p)));
         }
         Air::Nozzle(n) => f(Way::At(&mut n.at)),
-        Air::Fan(n) => f(Way::At(&mut n.at)),
+        Air::Fan(n) | Air::Whirl(n) => f(Way::At(&mut n.at)),
         Air::Gear(g) | Air::Leg(Leg { of: g }) => {
             f(Way::At(&mut g.at));
             f(Way::At(&mut g.to));
@@ -74,7 +74,7 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
             c.ends.iter_mut().for_each(|z| f(Way::Z(z)));
             c.blocks.iter_mut().for_each(|b| f(Way::Z(&mut b[0])));
             c.blocks_wc.iter_mut().for_each(|b| f(Way::Z(&mut b[0])));
-            c.walls.iter_mut().for_each(|z| f(Way::Z(z)));
+            c.walls.iter_mut().chain(&mut c.exits).for_each(|z| f(Way::Z(z)));
         }
         Air::Store(s) => f(Way::At(&mut s.at)),
         Air::Light(l) => f(Way::At(&mut l.at)),
@@ -84,8 +84,9 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
             a.to.iter_mut().for_each(|p| f(Way::At(p)));
         }
         Air::Wheel(w) => f(Way::At(&mut w.at)),
+        Air::Lining(l) => l.ends.iter_mut().for_each(|z| f(Way::Z(z))),
         Air::End(e) => f(Way::Z(&mut e.z)),
-        Air::Pane(_) | Air::Door(_) | Air::Bay(_) => {}
+        Air::Pane(_) | Air::Door(_) | Air::Bay(_) | Air::Walls(_) => {}
     }
 }
 
@@ -210,7 +211,6 @@ fn curve(on: &str, p: Vec<Vec<f64>>) -> Curve {
 struct Grow {
     s: Spec,
     hulls: BTreeMap<String, Hull>,
-    windows: BTreeMap<String, Vec<(P2, P2, f64)>>,
 }
 
 /// The settings with their aircraft pieces worked out.
@@ -220,7 +220,7 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
     if list.is_empty() {
         return Ok(s);
     }
-    let mut g = Grow { s, hulls: BTreeMap::new(), windows: BTreeMap::new() };
+    let mut g = Grow { s, hulls: BTreeMap::new() };
     for (step, a) in (0..4).flat_map(|k| list.iter().map(move |a| (k, a))) {
         let when = match a {
             Air::Hull(_) => 0,
@@ -320,13 +320,8 @@ impl Grow {
                 }
             }
             Air::Cabin(c) => {
-                let mut open = Vec::new();
-                for w in &c.windows {
-                    let row = self.windows.get(w).ok_or_else(|| format!("there is no row {w}"))?;
-                    open.extend(row.iter().copied());
-                }
                 self.s.inside.push(Part::Air(a.clone()));
-                self.s.inside.push(Part::Air(Air::Walls(Walls { of: c.clone(), open })));
+                self.lining(&c.hull, &c.line, &c.wall_m, c.deep, c.floor, c.ends)?;
                 let mid = (c.ends[0] + c.ends[1]) / 2.0;
                 self.s.views.push(Look {
                     n: "Cabin".into(),
@@ -334,7 +329,34 @@ impl Grow {
                     to: [0.0, c.floor + 1.25, mid],
                 });
             }
+            Air::Lining(l) => self.lining(&l.hull, &l.line, &l.m, l.deep, l.floor, l.ends)?,
             other => self.part(other.clone()),
+        }
+        Ok(())
+    }
+
+    /// Walls along the skin of a hull, between two ends.
+    fn lining(
+        &mut self,
+        hull: &str,
+        rows: &[String],
+        m: &str,
+        deep: f64,
+        floor: f64,
+        ends: P2,
+    ) -> Result<(), String> {
+        let h = self.hulls.get(hull).ok_or_else(|| format!("there is no hull {hull}"))?;
+        let mut names = Vec::new();
+        for (i, w) in h.rings.windows(2).enumerate() {
+            if w[0] > ends[1] && w[1] < ends[0] {
+                names.extend(rows.iter().map(|r| format!("{hull}{i}{r}")));
+            }
+        }
+        let panels: Vec<Panel> =
+            self.s.panels.iter().filter(|p| names.contains(&p.n)).cloned().collect();
+        if !panels.is_empty() {
+            let w = Walls { panels, m: m.into(), deep, q: h.q * 1.6, floor, ends };
+            self.s.inside.push(Part::Air(Air::Walls(w)));
         }
         Ok(())
     }
@@ -450,7 +472,6 @@ impl Grow {
     fn row(&mut self, r: &Row) -> Result<(), String> {
         let h = self.hulls.get(&r.hull).ok_or_else(|| format!("there is no hull {}", r.hull))?;
         let rings = h.rings.clone();
-        let mut open = Vec::new();
         for k in (0..r.count).filter(|k| !r.skip.contains(k)) {
             let at = [r.at[0] + r.step[0] * k as f64, r.at[1] + r.step[1] * k as f64];
             let i = rings.windows(2).position(|w| w[0] > at[0] && at[0] > w[1]);
@@ -477,9 +498,7 @@ impl Grow {
             let c = Curve { v: Some(Side::S), closed: true, ..curve(&on, p.to_vec()) };
             self.s.curves.insert(n.clone(), c);
             self.part(Air::Pane(Pane { c: n, on, back: r.back, m: r.m.clone(), both: true }));
-            open.push((at, r.size, r.r));
         }
-        self.windows.insert(r.n.clone(), open);
         Ok(())
     }
 
@@ -826,7 +845,8 @@ impl Grow {
                     Part::Air(Air::Wheel(Tyre { at, size: g.tyre, m: g.rim.clone(), side }))
                 })
                 .collect();
-            let n = if k == 0 { format!("{}_wheel", g.n) } else { format!("{}_wheel{}", g.n, k + 1) };
+            // `wheel_`: a name that programs know, driven by the speed.
+            let n = if k == 0 { format!("wheel_{}", g.n) } else { format!("wheel_{}{}", g.n, k + 1) };
             self.s.nodes.push(Node {
                 n,
                 of: g.n.clone(),
