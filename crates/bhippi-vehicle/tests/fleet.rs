@@ -130,6 +130,12 @@ fn has_pedals(spec: &Spec) -> bool {
     serde_json::to_string(spec).unwrap().contains(r#""i":"crank""#)
 }
 
+/// A motorcycle without a number plate is for the race track: no headlamp and
+/// no indicators, as a real one.
+fn track_only(spec: &Spec) -> bool {
+    spec.category == "bikes" && !serde_json::to_string(spec).unwrap().contains(r#""t":"plate""#)
+}
+
 /// Which corners a function has a light at.
 fn corners(lights: &[Light], does: &str) -> Vec<&'static str> {
     let at = |left: bool, front: bool| {
@@ -154,7 +160,7 @@ fn road_vehicles_signal_at_all_four_corners_and_have_what_a_road_asks_for() {
         }
         let turn = corners(&lamps.lights, "turn");
         for corner in ["left front", "right front", "left rear", "right rear"] {
-            if !turn.contains(&corner) {
+            if !turn.contains(&corner) && !track_only(spec) {
                 faults.push(format!("{id}: no indicator at the {corner}"));
             }
         }
@@ -162,7 +168,8 @@ fn road_vehicles_signal_at_all_four_corners_and_have_what_a_road_asks_for() {
             // Two wheels have no reverse gear, and a race car's beam is one.
             let spared = [("bikes", "reverse"), ("sports", "high")];
             let has = |l: &Lamp| l.gives.iter().any(|g| g.0 == does);
-            let has = lamps.lamps.iter().any(has);
+            let has =
+                lamps.lamps.iter().any(has) || ["beam", "high"].contains(&does) && track_only(spec);
             if !has && !spared.contains(&(spec.category.as_str(), does)) {
                 faults.push(format!("{id}: no lamp for {does}"));
             }
@@ -178,8 +185,8 @@ fn red_is_to_the_left_and_green_to_the_right() {
         // What is parked on a deck has position lights of its own, wherever
         // it stands.
         let own = |p: &&Part| !matches!(p, Part::Group { .. });
-        let parked =
-            spec.category == "ships" && lamps.lamps.iter().any(|l| l.name == "lamp_nav_red");
+        let parked = matches!(spec.category.as_str(), "ships" | "boats")
+            && lamps.lamps.iter().any(|l| l.name == "lamp_nav_red");
         let bare = parked.then(|| {
             let parts = spec.parts.iter().filter(own).cloned().collect();
             let bare = Spec { parts, nodes: Vec::new(), ..spec.clone() };

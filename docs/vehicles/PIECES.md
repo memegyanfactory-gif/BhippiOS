@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 183 pieces now.
+stands in `FLEET.md`. 184 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -39,7 +39,7 @@ stands in `FLEET.md`. 183 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 20
+## Trucks, vans and buses (`trucks`): 21
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -63,6 +63,7 @@ stands in `FLEET.md`. 183 pieces now.
 | van-tipper | Carta Tipper | Builder's tipper | 258,209 | 6.1 m |
 | motorhome | Carta Nomad | Motorhome | 353,354 | 7.4 m |
 | minibus | Carta 17 | Minibus | 330,805 | 6.5 m |
+| bus-double | Cityline Two | Double-decker bus | 448,046 | 11.0 m |
 
 ## Bikes and scooters (`bikes`): 40
 
@@ -92,7 +93,7 @@ stands in `FLEET.md`. 183 pieces now.
 | bike-tourer | Sundown Voyage | Touring motorcycle | 225,245 | 2.5 m |
 | bike-police | Sundown Patrol | Police motorcycle | 224,607 | 2.4 m |
 | trike-motor | Sundown Three | Motor trike | 253,788 | 2.6 m |
-| bike-sidecar | Alder 750 Outfit | Motorcycle with sidecar | 264,094 | 2.4 m |
+| bike-sidecar | Alder 750 Outfit | Motorcycle with sidecar | 264,578 | 2.3 m |
 | bike-dirt | Skirr 450 | Enduro bike | 142,619 | 2.2 m |
 | bike-supermoto | Skirr 450 SM | Supermoto | 139,597 | 2.1 m |
 | bike-trial | Skirr Trial 300 | Trial bike | 111,817 | 2.0 m |
