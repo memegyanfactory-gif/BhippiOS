@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 136 pieces now.
+stands in `FLEET.md`. 149 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -15,12 +15,21 @@ stands in `FLEET.md`. 136 pieces now.
 | muscle | Ironside V8 | Muscle car | 233,895 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 241,922 | 4.2 m |
 
-## Sedans and everyday cars (`cars`): 2
+## Sedans and everyday cars (`cars`): 11
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | sedan-lux | Regent L | Luxury sedan | 268,075 | 5.4 m |
 | sedan-sport | Nocturne S | Sports sedan | 239,221 | 4.7 m |
+| estate | Fernway 2.0 | Family estate | 259,067 | 4.8 m |
+| estate-sport | Fernway RS | Fast estate | 266,577 | 4.8 m |
+| estate-shooting | Solenne S | Shooting brake | 247,529 | 4.8 m |
+| hearse | Evenfall | Hearse | 264,385 | 5.5 m |
+| hatch-compact | Clover 5 | Compact hatchback | 232,008 | 4.0 m |
+| car-city | Pico | City car | 227,748 | 3.5 m |
+| car-kei | Tansy 660 | Kei car | 230,286 | 3.4 m |
+| hatch-delivery | Clover Cargo | Delivery hatchback | 221,647 | 4.0 m |
+| hatch-school | Clover Learner | Driving-school car | 245,846 | 4.0 m |
 
 ## SUVs and off-roaders (`offroad`): 3
 
@@ -30,7 +39,7 @@ stands in `FLEET.md`. 136 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 9
+## Trucks, vans and buses (`trucks`): 10
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -38,6 +47,7 @@ stands in `FLEET.md`. 136 pieces now.
 | semi | Longhaul 18 | Semi tractor | 381,469 | 8.0 m |
 | truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
 | garbage-truck | Magpie 26 | Garbage truck | 388,587 | 10.5 m |
+| minivan | Homeward 8 | Minivan, three rows | 299,856 | 5.2 m |
 | truck-fire | Redwing 18 | Fire engine | 473,918 | 8.1 m |
 | garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
 | street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
@@ -122,7 +132,7 @@ stands in `FLEET.md`. 136 pieces now.
 
 ## Flying cars (`flying`): 0
 
-## Boats and jet skis (`boats`): 28
+## Boats and jet skis (`boats`): 31
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -154,6 +164,9 @@ stands in `FLEET.md`. 136 pieces now.
 | jetski-wake | Mako Wake 230 | Tow jet ski | 60,373 | 3.7 m |
 | sail-catamaran | Pelican 46 | Sailing catamaran | 174,640 | 23.2 m |
 | yacht-super | Aurelian 74 | Superyacht | 634,285 | 75.8 m |
+| boat-hovercraft | Breeze 10 | Hovercraft | 106,802 | 10.4 m |
+| boat-houseboat | Lantern House | Houseboat | 293,154 | 14.9 m |
+| boat-narrow | Rosie Fern | Narrowboat | 163,757 | 17.3 m |
 
 ## Ships and warships (`ships`): 32
 
