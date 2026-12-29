@@ -249,7 +249,7 @@
       "i": "gear", "n": "gear_main", "name": "Landing gear", "at": [3.05, 2.38, -0.35], "to": [3.08, 0.58, -0.35], "r": 0.135,
       "tyre": [0.58, 0.42, 0.27], "wheels": 2, "apart": 0.96, "axis": [0, 0, 1], "range": [0, -90], "stays": [[0.4, 0]]
     },
-    {"i": "lining", "hull": "n", "line": ["b"], "m": "tone1", "deep": 0.06, "floor": 3.41, "ends": [15.55, 12.93]},
+    {"i": "lining", "hull": "n", "line": ["b", "c"], "m": "tone1", "deep": 0.06, "floor": 3.41, "ends": [15.55, 12.93]},
     {"i": "lining", "hull": "g", "line": ["b"], "m": "tone1", "deep": 0.09, "floor": 3.41, "ends": [-11.9325, -14.56]},
     {"i": "shelf", "y": [4.525, 4.335], "ends": [15.6, 14.6], "deep": 0.045, "m": "trim"},
     {

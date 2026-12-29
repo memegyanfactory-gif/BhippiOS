@@ -412,7 +412,10 @@ pub(crate) fn cabin(shop: &Shop, c: &Rows) -> Result<Geo, String> {
     }
     for z in &c.exits {
         for s in [1.0, -1.0] {
-            g.add(exit(v(0.0, top - 0.075, z - s * 0.02), s));
+            g.add(exit(v(aisle(c), top - 0.075, z - s * 0.02), s));
+            if aisle(c) > 0.0 {
+                g.add(exit(v(-aisle(c), top - 0.075, z - s * 0.02), s));
+            }
         }
     }
     // Kitchens and washrooms.
@@ -421,11 +424,20 @@ pub(crate) fn cabin(shop: &Shop, c: &Rows) -> Result<Geo, String> {
         for s in sides {
             monument(&mut g, &room, c, *z, *long, *s, wall, top);
         }
+        if *side == 0.0 && aisle(c) > 0.0 {
+            between(&mut g, c, *z, *long, wall, top);
+        }
     }
     Ok(g)
 }
 
-/// A wall across the cabin, with a way through of some width.
+/// How far from the middle the aisles lie: two of them beside a group of
+/// seats, or one in the middle.
+fn aisle(c: &Rows) -> f64 {
+    if c.across.len() > 2 { c.across[1] as f64 * c.seat / 2.0 + c.aisle / 2.0 } else { 0.0 }
+}
+
+/// A wall across the cabin, with a way through of some width in each aisle.
 fn across(room: &Room<'_>, c: &Rows, z: f64, s: f64, way: f64, m: Mat) -> Geo {
     let y0 = c.floor;
     let (nv, nu) = (12, 5);
@@ -436,16 +448,28 @@ fn across(room: &Room<'_>, c: &Rows, z: f64, s: f64, way: f64, m: Mat) -> Geo {
         top += 0.02;
     }
     let mut g = Geo::default();
+    let mid = if way > 0.0 { aisle(c) } else { 0.0 };
+    let (inner, outer) = (mid - way / 2.0, mid + way / 2.0);
     for side in [1.0, -1.0] {
         let half = grid(nu, nv, m, |i, j| {
             let y = mix(y0, top, j as f64 / nv as f64);
-            let x = mix(way / 2.0, edge(y).max(way / 2.0 + 0.01), i as f64 / nu as f64);
+            let x = mix(outer, edge(y).max(outer + 0.01), i as f64 / nu as f64);
             v(side * x, y, z)
         });
         g.add(half.facing(Z * s).shaded(30.0));
+        let mut post = |x: f64| {
+            g.add(rbox([0.022, c.ceiling, 0.05], 0.006, Mat::Satin).at(v(side * x, (y0 + top) / 2.0, z)).shaded(45.0));
+        };
         if way > 0.0 {
-            g.add(rbox([0.022, c.ceiling, 0.05], 0.006, Mat::Satin).at(v(side * way / 2.0, (y0 + top) / 2.0, z)).shaded(45.0));
+            post(outer);
         }
+        if mid > 0.0 {
+            post(inner);
+        }
+    }
+    if mid > 0.0 {
+        let part = grid(4, nv, m, |i, j| v((i as f64 / 2.0 - 1.0) * inner, mix(y0, top, j as f64 / nv as f64), z));
+        g.add(part.facing(Z * s).shaded(30.0));
     }
     g
 }
@@ -466,7 +490,10 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
     };
     let count = ((z0 - z1) / 1.02).floor().max(1.0) as usize;
     let long = (z0 - z1) / count as f64;
-    let inner = c.aisle / 2.0 + 0.24;
+    let mid_aisle = aisle(c);
+    let inner = mid_aisle + c.aisle / 2.0 + 0.24;
+    // Bins over the seats between two aisles.
+    let centre = mid_aisle - c.aisle / 2.0 - 0.24;
     for k in 0..count {
         let (a, b) = (z0 - long * k as f64 - 0.004, z0 - long * (k as f64 + 1.0) + 0.004);
         let mid = (a + b) / 2.0;
@@ -481,6 +508,33 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
                 g.add(side.facing(-Y).shaded(30.0));
             }
             continue;
+        }
+        if centre > 0.25 {
+            let h = top - low;
+            let mut q: Vec<[f64; 2]> = vec![
+                [centre - 0.10 * size, low - 0.012],
+                [centre - 0.035, low + 0.018],
+                [centre + 0.030, low + h * 0.30],
+                [centre + 0.040, low + h * 0.60],
+                [centre + 0.010, low + h * 0.90],
+                [centre - 0.03, top],
+            ];
+            let other: Vec<[f64; 2]> = q.iter().rev().map(|p| [-p[0], p[1]]).collect();
+            q.extend(other);
+            let ring = |z: f64, k: f64| -> Vec<V> {
+                let cy = (low + top) / 2.0;
+                q.iter().map(|p| v(p[0] * k, cy + (p[1] - cy) * k, z)).collect()
+            };
+            let e = 0.006;
+            g.add(outward(loft(&[ring(a, 0.985), ring(a - e, 1.0), ring(mid, 1.0), ring(b + e, 1.0), ring(b, 0.985)], [true, true], Mat::Lining)).shaded(38.0));
+            for s in [1.0, -1.0] {
+                g.add(tile(v(s * (centre + 0.002), low + 0.075, mid), Z * -s, Y, [0.12, 0.022], 0.010, Mat::Satin));
+            }
+            g.add(tile(v(0.0, low - 0.010, mid), X, Z, [centre * 1.5, 0.26], 0.012, Mat::Tone1));
+            for i in 0..3 {
+                let o = v((f64::from(i) - 1.0) * centre * 0.46, low - 0.022, mid);
+                g.add(rod(o, o - Y, &[(0.0, 0.016, Mat::Satin), (0.006, 0.014, Mat::Satin), (0.003, 0.0, Mat::LedWhite)], 8));
+            }
         }
         // As wide as the narrower of its two ends allows.
         let half = |y: f64| room.half(a, y).min(room.half(b, y));
@@ -535,9 +589,15 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
     });
     g.add(ceiling.facing(-Y).shaded(50.0));
     for s in [1.0, -1.0] {
-        let p = [v(s * (inner + 0.012), top + 0.004, z0 - 0.02), v(s * (inner + 0.012), top + 0.004, z1 + 0.02)];
-        let ups = [-Y; 2];
-        g.add(outward(sweep(&p, Some(&ups), &bar_section(0.040, 0.012, 0.004), Mat::LedWhite)).shaded(50.0));
+        let line = |x: f64| {
+            let p = [v(s * x, top + 0.004, z0 - 0.02), v(s * x, top + 0.004, z1 + 0.02)];
+            let ups = [-Y; 2];
+            outward(sweep(&p, Some(&ups), &bar_section(0.040, 0.012, 0.004), Mat::LedWhite)).shaded(50.0)
+        };
+        g.add(line(inner + 0.012));
+        if centre > 0.25 {
+            g.add(line(centre + 0.030));
+        }
         // Light under the bins along the windows.
         let steps = 24;
         let p: Vec<V> = (0..=steps)
@@ -551,12 +611,33 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
     }
 }
 
+/// A kitchen between two aisles: carts and ovens on both of its ends.
+fn between(g: &mut Geo, c: &Rows, z: f64, long: f64, m: Mat, top: f64) {
+    let y0 = c.floor;
+    let (z, long) = (z - long.min(0.0), long.abs());
+    let half = aisle(c) - c.aisle / 2.0 - 0.04;
+    let mid = z - long / 2.0;
+    g.add(slab(&round_box(half * 2.0, top - y0, 0.02, 2), v(0.0, (y0 + top) / 2.0, mid), X, Y, long, m));
+    let cols = ((half * 2.0 / 0.33) as usize).clamp(1, 6);
+    let step = half * 2.0 / cols as f64;
+    for (face, way) in [(z + 0.004, 1.0), (z - long - 0.004, -1.0)] {
+        for i in 0..cols {
+            let x = (i as f64 + 0.5) * step - half;
+            for (y, h, m) in [(0.53, 0.98, Mat::Satin), (1.30, 0.30, Mat::Satin), (1.64, 0.32, Mat::Tone1)] {
+                g.add(slab(&round_box(step * 0.90, h, 0.015, 1), v(x, y0 + y, face), X, Y, 0.014, m));
+                g.add(rbox([step * 0.36, 0.018, 0.018], 0.005, Mat::Tone4).at(v(x, y0 + y + h * 0.40, face + way * 0.014)).shaded(45.0));
+            }
+        }
+        g.add(rbox([half * 1.92, 0.030, 0.10], 0.006, Mat::Satin).at(v(0.0, y0 + 1.06, face + way * 0.03)).shaded(45.0));
+    }
+}
+
 /// A kitchen or a washroom: a box from the floor to the ceiling, its doors
 /// towards the aisle and towards the ends.
 #[allow(clippy::too_many_arguments)]
 fn monument(g: &mut Geo, room: &Room<'_>, c: &Rows, z: f64, long: f64, s: f64, m: Mat, top: f64) {
     let y0 = c.floor;
-    let x0 = c.aisle / 2.0 + 0.04;
+    let x0 = aisle(c) + c.aisle / 2.0 + 0.04;
     // Which way its ovens look, and its own front end.
     let ahead = if long < 0.0 { -1.0 } else { 1.0 };
     let (z, long) = (z - long.min(0.0), long.abs());
@@ -689,7 +770,7 @@ fn freight(w: f64, h: f64, l: f64, m: Mat) -> Geo {
 /// The word over a way out, lit.
 fn exit(at: V, s: f64) -> Geo {
     let mut g = rbox([0.26, 0.09, 0.03], 0.01, Mat::Tone1).at(at).shaded(45.0);
-    let f = |q: [f64; 2], up: f64| at + v(-s * q[0] * 0.05, q[1] * 0.05, s * (0.0158 + up * 0.002));
+    let f = |q: [f64; 2], up: f64| at + v(s * q[0] * 0.05, q[1] * 0.05, s * (0.0158 + up * 0.002));
     g.add(letters("EXIT", 0.17, 1.0, Mat::LedRed, f, Z * s));
     g
 }
