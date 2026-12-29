@@ -48,12 +48,14 @@ pub(crate) fn air(shop: &Shop, a: &Air) -> Result<Geo, String> {
         Air::Light(l) => sides(skin::light(l)?, l.both),
         Air::Aerial(a) => sides(skin::aerial(shop, a)?, a.both),
         Air::Pane(p) => sides(skin::pane(shop, p)?, p.both),
-        Air::Door(d) => skin::door(shop, d)?,
+        // It is drawn as it stands: open already, if it says so.
+        Air::Door(d) => swung(skin::door(shop, d)?, V::of(d.at), V::of(d.axis), d.of.open),
         Air::Bay(b) => sides(skin::bay(shop, b)?, b.both),
         Air::End(e) => skin::end(shop, e)?,
         Air::Hull(_)
         | Air::Row(_)
         | Air::Lid(_)
+        | Air::Vent(_)
         | Air::Canopy(_)
         | Air::Prop(_)
         | Air::Gear(_)
@@ -61,6 +63,17 @@ pub(crate) fn air(shop: &Shop, a: &Air) -> Result<Geo, String> {
             return Err("this piece belongs into the list `air`".into());
         }
     })
+}
+
+/// Turned about an axis through `at`, in degrees.
+fn swung(mut g: Geo, at: V, axis: V, deg: f64) -> Geo {
+    if deg == 0.0 {
+        return g;
+    }
+    let (axis, a) = (axis.unit(), deg.to_radians());
+    g.p.iter_mut().for_each(|p| *p = at + turn(*p - at, axis, a));
+    g.n.iter_mut().for_each(|n| *n = turn(*n, axis, a));
+    g
 }
 
 /// Turned about Z: (z, radius, what the stretch that begins there is made

@@ -19,6 +19,7 @@ pub enum Air {
     Hull(Hull),
     Row(Row),
     Lid(Lid),
+    Vent(Vent),
     Canopy(Canopy),
     Foil(Foil),
     Prop(Prop),
@@ -112,7 +113,8 @@ pub struct Hull {
     pub q: f64,
     pub gap: f64,
     pub roll: P2,
-    /// Gaps at the rings, and at the lines: `g`, or `j` for one piece.
+    /// Gaps at the rings, and at the lines: `g`, or `j` for one piece; a
+    /// third letter for its outer edges (`f`: they lie on another skin).
     pub e: String,
     /// The front and the rear end are closed.
     pub cap: [bool; 2],
@@ -200,9 +202,10 @@ impl Default for Row {
 #[serde(default, deny_unknown_fields)]
 pub struct Lid {
     pub n: String,
-    /// What the page calls it; without a name it stays shut.
+    /// What the page calls it; without a name it stays shut: a plate with
+    /// its screws.
     pub name: String,
-    /// The hull and the panel it is cut out of.
+    /// The hull and the panel it is cut out of (found by itself).
     pub hull: String,
     pub panel: String,
     /// Seen from: `s`, `t`, or `b` from below.
@@ -262,6 +265,59 @@ impl Default for Lid {
             bay: None,
             dir: None,
             bare: false,
+        }
+    }
+}
+
+/// An opening with louvres, bars or a grid in it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Vent {
+    pub n: String,
+    pub hull: String,
+    pub panel: String,
+    /// Seen from: `s`, `t`, or `b` from below.
+    pub v: String,
+    pub at: P2,
+    pub size: P2,
+    pub r: f64,
+    /// Or its outline.
+    pub p: Vec<Vec<f64>>,
+    /// Leaning, in degrees.
+    pub lean: f64,
+    /// A grille's: `louvres`, `slats`, `bars`, `mesh`, `hex`, `cells`.
+    pub style: String,
+    /// How far its bars are apart, how thick and how deep they are, how far
+    /// they are turned, how far behind the skin they lie.
+    pub step: f64,
+    pub w: f64,
+    pub d: f64,
+    pub turn: f64,
+    pub back: f64,
+    pub m: String,
+    pub both: bool,
+}
+
+impl Default for Vent {
+    fn default() -> Self {
+        Self {
+            n: "vent".into(),
+            hull: "f".into(),
+            panel: String::new(),
+            v: "s".into(),
+            at: [0.0; 2],
+            size: [0.3, 0.15],
+            r: 0.02,
+            p: Vec::new(),
+            lean: 0.0,
+            style: "louvres".into(),
+            step: 0.03,
+            w: 0.0025,
+            d: 0.02,
+            turn: 35.0,
+            back: 0.004,
+            m: "tone2".into(),
+            both: true,
         }
     }
 }

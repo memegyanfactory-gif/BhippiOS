@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::master::Master;
 use crate::parts::air::foil;
 
 /// A place in a piece's settings that a longer or wider body moves along.
@@ -21,6 +22,17 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
         Air::Hull(h) => h.rings.iter_mut().for_each(|z| f(Way::Z(z))),
         Air::Row(r) => f(Way::Side(&mut r.at)),
         Air::Lid(l) => {
+            let side = l.v == "s";
+            if side { f(Way::Side(&mut l.at)) } else { f(Way::Top(&mut l.at)) }
+            for p in &mut l.p {
+                if let [a, b, ..] = p.as_mut_slice() {
+                    let mut q = [*a, *b];
+                    if side { f(Way::Side(&mut q)) } else { f(Way::Top(&mut q)) }
+                    [*a, *b] = q;
+                }
+            }
+        }
+        Air::Vent(l) => {
             let side = l.v == "s";
             if side { f(Way::Side(&mut l.at)) } else { f(Way::Top(&mut l.at)) }
             for p in &mut l.p {
@@ -216,6 +228,7 @@ struct Grow {
 /// The settings with their aircraft pieces worked out.
 pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
     let mut s = spec.clone();
+    held(&mut s)?;
     let list = std::mem::take(&mut s.air);
     if list.is_empty() {
         return Ok(s);
@@ -225,7 +238,7 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
         let when = match a {
             Air::Hull(_) => 0,
             Air::Canopy(_) => 1,
-            Air::Lid(_) | Air::Row(_) => 2,
+            Air::Lid(_) | Air::Row(_) | Air::Vent(_) => 2,
             _ => 3,
         };
         if when == step {
@@ -235,11 +248,40 @@ pub(crate) fn expanded(spec: &Spec) -> Result<Spec, String> {
     Ok(g.s)
 }
 
+/// Puts the edges of lofts that grow out of another master onto it.
+fn held(s: &mut Spec) -> Result<(), String> {
+    let mut done = Vec::new();
+    for (name, m) in &s.masters {
+        let MasterSpec::Loft(l) = m else { continue };
+        let Some(on) = &l.on else { continue };
+        let body = s.masters.get(on).ok_or_else(|| format!("{name} grows out of {on}, which is not there"))?;
+        let press: Vec<&Press> = s.press.iter().filter(|p| p.on == *on && p.only.is_none() && p.c.is_none()).collect();
+        let body = Master::new(body, &press, &[])?;
+        let mut l = l.drawn();
+        let hold = l.hold;
+        for s in l.sections.iter_mut().filter(|s| s.z <= hold[0] && s.z >= hold[1]) {
+            let (z, last) = (s.z, s.p.len() - 1);
+            for k in [0, last] {
+                let p = &mut s.p[k];
+                let q = v(p[0], p[1], z + p.get(2).copied().unwrap_or(0.0));
+                let (at, out) = body.snap(q);
+                let at = at + out * 0.0004;
+                *p = vec![at.x.max(0.0), at.y, at.z - z];
+            }
+        }
+        l.on = None;
+        done.push((name.clone(), MasterSpec::Loft(l)));
+    }
+    s.masters.extend(done);
+    Ok(())
+}
+
 fn named(a: &Air) -> String {
     match a {
         Air::Hull(h) => format!("hull {}", h.n),
         Air::Row(r) => format!("row {}", r.n),
         Air::Lid(l) => format!("lid {}", l.n),
+        Air::Vent(l) => format!("vent {}", l.n),
         Air::Canopy(c) => format!("canopy {}", c.n),
         Air::Foil(w) => format!("foil {}", w.n),
         Air::Gear(g) => format!("gear {}", g.n),
@@ -271,6 +313,7 @@ impl Grow {
             Air::Hull(h) => self.hull(h)?,
             Air::Row(r) => self.row(r)?,
             Air::Lid(l) => self.lid(l)?,
+            Air::Vent(w) => self.vent(w)?,
             Air::Canopy(c) => self.canopy(c)?,
             Air::Foil(w) => self.foil(w)?,
             Air::Prop(p) => {
@@ -401,6 +444,9 @@ impl Grow {
         }
         let ways: Vec<char> = h.e.chars().collect();
         let (r, l) = (ways.first().copied().unwrap_or('g'), ways.get(1).copied().unwrap_or('j'));
+        // Its outer lines, where it does not reach the middle.
+        let far = ways.get(2).copied().unwrap_or(l);
+        let rows = across.len() - 1;
         for i in 0..h.rings.len() - 1 {
             for j in 0..across.len() - 1 {
                 let id = format!("{i}{}", (b'a' + j as u8) as char);
@@ -417,7 +463,10 @@ impl Grow {
                         across[j + 1].clone(),
                         name(format!("r{i}")),
                     ],
-                    e: own.e.clone().unwrap_or_else(|| [l, r, l, r].iter().collect()),
+                    e: own.e.clone().unwrap_or_else(|| {
+                        let (a, b) = (if j == 0 { far } else { l }, if j + 1 == rows { far } else { l });
+                        [a, r, b, r].iter().collect()
+                    }),
                     holes: own.holes.clone(),
                     guides: own.guides.clone(),
                     q: Some(own.q.unwrap_or(h.q)),
@@ -456,6 +505,24 @@ impl Grow {
         }
         self.hulls.insert(h.n.clone(), h.clone());
         Ok(())
+    }
+
+    /// Which panel of a hull a place lies on.
+    fn spot(&self, hull: &str, p: V) -> Result<String, String> {
+        let h = self.hulls.get(hull).ok_or_else(|| format!("there is no hull {hull}"))?;
+        let t = Tube::of(&self.s, &h.on)?;
+        let i = h.rings.windows(2).position(|w| w[0] > p.z && p.z > w[1]);
+        let i = i.ok_or_else(|| format!("z {:.2} lies outside of the hull {hull}", p.z))?;
+        let ring = t.round(p.z, 40);
+        let near = (0..ring.len()).min_by(|a, b| {
+            let far = |k: usize| (ring[k] - p).len();
+            far(*a).total_cmp(&far(*b))
+        });
+        let at = near.unwrap_or(0) as f64 / 40.0;
+        let last = t.count() as f64 - 1.0;
+        let lines = h.lines.clone().unwrap_or_else(|| vec![(last / 2.0).round()]);
+        let j = lines.iter().filter(|l| **l < at).count();
+        Ok(format!("{i}{}", (b'a' + j as u8) as char))
     }
 
     /// Cuts an opening into a panel of a hull.
@@ -499,6 +566,77 @@ impl Grow {
             self.s.curves.insert(n.clone(), c);
             self.part(Air::Pane(Pane { c: n, on, back: r.back, m: r.m.clone(), both: true }));
         }
+        Ok(())
+    }
+
+    fn vent(&mut self, l: &Vent) -> Result<(), String> {
+        let hull = self.hulls.get(&l.hull).ok_or_else(|| format!("there is no hull {}", l.hull))?;
+        let on = hull.on.clone();
+        let t = Tube::of(&self.s, &on)?;
+        let place = |a: f64, b: f64| match l.v.as_str() {
+            "s" => v(t.wide(a, b), b, a),
+            "t" => v(a, t.high(a, b, true), b),
+            _ => v(a, t.high(a, b, false), b),
+        };
+        let (s, c) = l.lean.to_radians().sin_cos();
+        let flat: Vec<Vec<f64>> = if l.p.is_empty() {
+            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .map(|(a, b)| {
+                    let (x, y) = (a * l.size[0] / 2.0, b * l.size[1] / 2.0);
+                    vec![l.at[0] + x * c - y * s, l.at[1] + x * s + y * c, l.r]
+                })
+                .to_vec()
+        } else {
+            l.p.clone()
+        };
+        let n = flat.len() as f64;
+        let mid = flat.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+        let panel = if l.panel.is_empty() {
+            self.spot(&l.hull, place(mid[0], mid[1]))?
+        } else {
+            l.panel.clone()
+        };
+        let (side, dir) = match l.v.as_str() {
+            "s" => (Some(Side::S), [-1.0, 0.0, 0.0]),
+            "t" => (Some(Side::T), [0.0, -1.0, 0.0]),
+            _ => (None, [0.0, 1.0, 0.0]),
+        };
+        let p = if side.is_some() {
+            flat
+        } else {
+            (flat.iter())
+                .map(|p| {
+                    let mut q = numbers(place(p[0], p[1]));
+                    q.extend(p.get(2));
+                    q
+                })
+                .collect()
+        };
+        self.s.curves.insert(l.n.clone(), Curve { v: side, closed: true, ..curve(&on, p) });
+        let hole = HoleSpec {
+            c: l.n.clone(),
+            roll: [0.0016, 0.005],
+            deep: l.d + l.back + 0.01,
+            dir: Some(dir),
+            m: "tone2".into(),
+        };
+        self.cut(&l.hull, &panel, hole)?;
+        self.s.parts.push(Part::Grille {
+            c: l.n.clone(),
+            dir,
+            style: l.style.clone(),
+            size: l.step,
+            w: l.w,
+            d: l.d,
+            back: l.back,
+            room: 0.05,
+            turn: l.turn,
+            m: l.m.clone(),
+            frame: 0.0,
+            frame_m: l.m.clone(),
+            on: Some(on),
+            both: l.both,
+        });
         Ok(())
     }
 
@@ -566,7 +704,15 @@ impl Grow {
             dir: Some(dir),
             m: l.back.clone(),
         };
-        self.cut(&l.hull, &l.panel, hole)?;
+        let panel = if l.panel.is_empty() {
+            let n = flat.len() as f64;
+            let mid = flat.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+            let mid = if half { [0.0, mid[1]] } else { mid };
+            self.spot(&l.hull, place(&mid))?
+        } else {
+            l.panel.clone()
+        };
+        self.cut(&l.hull, &panel, hole)?;
         if let Some((deep, m)) = &l.bay {
             let both = l.both || half;
             let bay = Bay { c: l.n.clone(), on: on.clone(), deep: *deep, dir, m: m.clone(), both };
@@ -698,9 +844,15 @@ impl Grow {
             .collect();
         let hole = format!("{}_open", c.n);
         self.s.curves.insert(hole.clone(), Curve { v: Some(Side::T), ..curve(&c.on, ring) });
+        let panel = if c.panel.is_empty() {
+            let z = (z0 + z1) / 2.0;
+            self.spot(&c.hull, v(0.0, t.high(0.0, z, true), z))?
+        } else {
+            c.panel.clone()
+        };
         self.cut(
             &c.hull,
-            &c.panel,
+            &panel,
             HoleSpec {
                 c: hole,
                 roll: [0.002, 0.008],

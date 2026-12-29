@@ -53,6 +53,8 @@ pub struct Spec {
     pub wheels: BTreeMap<String, Wheel>,
     pub cabin: Option<Cabin>,
     pub parts: Vec<Part>,
+    /// The pieces of an aircraft, which become curves, panels, parts, nodes.
+    pub air: Vec<crate::air::Air>,
     /// What stands inside, beside what `cabin` makes: seats of an airliner,
     /// a bridge, a hold.
     pub inside: Vec<Part>,
@@ -244,14 +246,31 @@ pub struct LoftSection {
 #[serde(default)]
 pub struct Loft {
     pub sections: Vec<LoftSection>,
+    /// Or rounds, from front to rear: z, height of the widest place, half
+    /// the width there, how far it reaches up and down, how full it is above
+    /// and below (2 is an ellipse, 4 a box, 1 a diamond). `n` points each.
+    pub ovals: Vec<Vec<f64>>,
+    pub n: usize,
     /// Sharpness along each line.
     pub sharp: Vec<f64>,
     pub fit: f64,
+    /// An open loft whose edges lie on this other master, for sections
+    /// between these two z: an engine's trunk that grows out of a fuselage.
+    pub on: Option<String>,
+    pub hold: P2,
 }
 
 impl Default for Loft {
     fn default() -> Self {
-        Self { sections: Vec::new(), sharp: Vec::new(), fit: 0.8 }
+        Self {
+            sections: Vec::new(),
+            ovals: Vec::new(),
+            n: 9,
+            sharp: Vec::new(),
+            fit: 0.8,
+            on: None,
+            hold: [0.0; 2],
+        }
     }
 }
 
@@ -998,6 +1017,8 @@ pub enum Part {
         #[serde(default)]
         race: bool,
     },
+    /// A piece of an aircraft (`air.rs`): `i` says which.
+    Air(crate::air::Air),
 }
 
 /// A layer of a livery, painted into the colour picture.
@@ -1032,6 +1053,8 @@ pub struct Layer {
     pub star: usize,
     /// Only on one side: 1 left, -1 right.
     pub only: f64,
+    /// Seen from below instead: the lower side of wings and a belly.
+    pub under: bool,
     /// Which material it lies on (paint by default).
     pub on: String,
     /// Metal shine and roughness of the layer are the paint's own.

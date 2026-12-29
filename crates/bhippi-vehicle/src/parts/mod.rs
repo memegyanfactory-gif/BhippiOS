@@ -1,5 +1,6 @@
 //! The pieces a vehicle is put together from.
 
+pub(crate) mod air;
 pub(crate) mod cabin;
 pub(crate) mod dash;
 pub(crate) mod deck;

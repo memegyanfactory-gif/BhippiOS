@@ -401,6 +401,7 @@ impl Livery {
                 continue;
             }
             let (q, facing) = match l.v {
+                _ if l.under => ([p.x, p.z], n.y < -0.35),
                 Some(Side::S) => ([p.z, p.y], n.x.abs() > 0.35),
                 Some(Side::T) => ([p.x, p.z], n.y > 0.35),
                 Some(Side::F) => ([p.x, p.y], n.z > 0.35),
@@ -422,6 +423,7 @@ impl Livery {
         if !l.text.is_empty() {
             // Read from the front of its side: letters run left to right.
             let along = match l.v {
+                _ if l.under => -(q[0] - l.at[0]),
                 Some(Side::S) | None => {
                     if n.x > 0.0 {
                         -(q[0] - l.at[0])
@@ -434,7 +436,8 @@ impl Livery {
                 Some(Side::R) => -(q[0] - l.at[0]),
             };
             // On top they are read from the front of the vehicle.
-            let up = (q[1] - l.at[1]) * if l.v == Some(Side::T) { -1.0 } else { 1.0 };
+            let up = (q[1] - l.at[1])
+                * if l.v == Some(Side::T) && !l.under { -1.0 } else { 1.0 };
             let h = l.h.max(1e-6);
             let high = up / h + 0.5;
             let a = [along / h + r.text.long / 2.0 - (high - 0.5) * l.lean, high];
@@ -461,7 +464,7 @@ impl Livery {
             return (q[0] - l.at[0]).powi(2) + (q[1] - l.at[1]).powi(2) < l.disc * l.disc;
         }
         if l.area.len() > 2 {
-            let q = if matches!(l.v, Some(Side::S) | None) { q } else { [q[0].abs(), q[1]] };
+            let q = if matches!(l.v, Some(Side::S) | None) && !l.under { q } else { [q[0].abs(), q[1]] };
             let mut inside = false;
             for i in 0..l.area.len() {
                 let (a, b) = (l.area[i], l.area[(i + 1) % l.area.len()]);
@@ -483,7 +486,7 @@ impl Livery {
             return inside;
         }
         if r.line.p.len() > 1 {
-            let q = if matches!(l.v, Some(Side::S) | None) { q } else { [q[0].abs(), q[1]] };
+            let q = if matches!(l.v, Some(Side::S) | None) && !l.under { q } else { [q[0].abs(), q[1]] };
             return r.line.nearest(v(q[0], q[1], 0.0)).1 < l.w / 2.0;
         }
         // Neither: the whole side.

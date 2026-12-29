@@ -37,7 +37,7 @@ impl Master {
     pub fn new(spec: &MasterSpec, press: &[&Press], arches: &[ArchAt]) -> Result<Master, String> {
         let mut cage = match spec {
             MasterSpec::Body(b) => body_cage(b)?,
-            MasterSpec::Loft(l) => loft_cage(l)?,
+            MasterSpec::Loft(l) => loft_cage(&l.drawn())?,
         };
         let steps = if cage.q.len() > 900 { 3 } else { 4 };
         for _ in 0..steps {
@@ -133,12 +133,12 @@ impl Master {
     pub fn seen(&self, side: Side, a: f64, b: f64) -> (V, V) {
         let look = |a: f64, b: f64| {
             let (o, d, near) = match side {
-                Side::S => (v(6.0, b, a), v(-1.0, 0.0, 0.0), v(0.85, b, a)),
-                Side::T => (v(a, 9.0, b), v(0.0, -1.0, 0.0), v(a, 1.2, b)),
-                Side::F => (v(a, b, 9.0), v(0.0, 0.0, -1.0), v(a, b, 2.2)),
-                Side::R => (v(a, b, -9.0), v(0.0, 0.0, 1.0), v(a, b, -2.2)),
+                Side::S => (v(60.0, b, a), v(-1.0, 0.0, 0.0), v(0.85, b, a)),
+                Side::T => (v(a, 90.0, b), v(0.0, -1.0, 0.0), v(a, 1.2, b)),
+                Side::F => (v(a, b, 90.0), v(0.0, 0.0, -1.0), v(a, b, 2.2)),
+                Side::R => (v(a, b, -90.0), v(0.0, 0.0, 1.0), v(a, b, -2.2)),
             };
-            match self.tree.ray(o, d, 30.0) {
+            match self.tree.ray(o, d, 200.0) {
                 Some(h) => (self.at(h.tri, h.w), true),
                 None => (self.snap(near), false),
             }

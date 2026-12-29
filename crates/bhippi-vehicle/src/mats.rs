@@ -48,6 +48,7 @@ mats! {
     Trim = "trim",
     Carpet = "carpet",
     Screen = "screen",
+    Avionics = "avionics",
     Plate = "plate",
     PlateText = "plate_text",
     Wood = "wood",
@@ -358,7 +359,7 @@ pub(crate) fn base(m: Mat) -> SceneMaterial {
         Mat::Fabric => flat(m, [0.03, 0.03, 0.033], 0.0, 0.95, "none"),
         Mat::Trim => flat(m, [0.016, 0.016, 0.017], 0.0, 0.6, "none"),
         Mat::Carpet => flat(m, [0.012, 0.012, 0.013], 0.0, 1.0, "none"),
-        Mat::Screen => {
+        Mat::Screen | Mat::Avionics => {
             // What it shows is a picture; the glass over it is smooth.
             let mut s = flat(m, [0.004, 0.004, 0.005], 0.0, 0.10, "none");
             s.emissive = [1.0, 1.0, 1.0];

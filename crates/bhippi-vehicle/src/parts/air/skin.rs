@@ -124,6 +124,11 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
     let size = (long / 22.0).clamp(0.022, 0.10);
     let t = l.thick;
     let mut g = net(0.0, l.gap * 2.0, [0.0016, t], m, size).build()?;
+    if l.name.is_empty() && l.pane.is_none() {
+        // A plate that is screwed on: nobody sees its inner side.
+        g.add(screws(c, on, m, l.gap + 0.013));
+        return Ok(if whole { g.both() } else { g });
+    }
     // Inside: a frame round pressed fields.
     let cloth = Cloth::new(&sides, on);
     let [w, h] = cloth.size;
@@ -214,6 +219,37 @@ pub(crate) fn door(shop: &Shop, d: &Door) -> Result<Geo, String> {
         }
     }
     Ok(if whole { g.both() } else { g })
+}
+
+/// Flush screws along an outline, this far inside of it.
+fn screws(d: &Drawn, m: &Master, stuff: Mat, into: f64) -> Geo {
+    let mut g = Geo::default();
+    let line = &d.line;
+    let long = line.length();
+    if long < 0.3 {
+        return g;
+    }
+    let n = ((long / 0.085).round() as usize).max(6);
+    let mid = line.even(24).iter().fold(V::default(), |a, q| a + *q) * (1.0 / 25.0);
+    for k in 0..n {
+        let s = (k as f64 + 0.5) / n as f64 * long;
+        let (q, out) = m.snap(line.along(s));
+        let way = line.tangent(s);
+        let mut side = out.cross(way).unit();
+        if side.dot(mid - q) < 0.0 {
+            side = -side;
+        }
+        let (q, out) = m.snap(q + side * into);
+        if q.x < 0.004 {
+            continue;
+        }
+        let ring = |r: f64, h: f64| (h, r, Mat::Dark);
+        let mut p = [ring(0.0062, 0.0004), ring(0.0046, 0.0005), ring(0.0044, 0.0007), ring(0.0, 0.0007)];
+        p[1].2 = stuff;
+        p[2].2 = stuff;
+        g.add(rod(q, q + out, &p, 8));
+    }
+    g
 }
 
 /// The room behind an opening, with ribs, stringers and pipes.

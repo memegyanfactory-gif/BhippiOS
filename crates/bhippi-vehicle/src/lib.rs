@@ -7,10 +7,12 @@
 //!
 //! All shapes, pictures and letters are made here.
 
+pub mod air;
 mod atlas;
 mod bake;
 mod face;
 mod family;
+mod flight;
 mod font;
 pub mod gauge;
 pub mod look;
@@ -156,6 +158,7 @@ pub fn read_with(text: &str, fetch: family::Fetch<'_>) -> Result<Spec, String> {
 
 /// The bare master surface, to look at the shape by itself.
 pub fn shape(spec: &Spec, master: &str) -> Result<Vehicle, String> {
+    let spec = &air::expanded(&warp::stretched(spec))?;
     let shop = Shop::new(spec)?;
     let (p, n, t) = shop.master(Some(master))?.shown();
     let (mut lo, mut hi) = (V::of([1e9; 3]), V::of([-1e9; 3]));
@@ -271,13 +274,13 @@ fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
             }
             (Edge::Drawn(a), Edge::Middle) => {
                 let l = &a[a.len() - 1].1.line;
-                let s = middle_end(l);
+                let s = middle_end(l, j);
                 end[k] = Some(s);
                 corner[k] = Some(v(0.0, l.along(s).y, l.along(s).z));
             }
             (Edge::Middle, Edge::Drawn(b)) => {
                 let l = &b[0].1.line;
-                let s = middle_end(l);
+                let s = middle_end(l, k);
                 start[j] = Some(s);
                 corner[k] = Some(v(0.0, l.along(s).y, l.along(s).z));
             }
@@ -422,14 +425,24 @@ fn sides(shop: &Shop, p: &Panel) -> Result<Sides, String> {
     Ok(Sides { lines, turns, used, bows: Vec::new(), joined: Default::default() })
 }
 
-fn middle_end(l: &Line) -> f64 {
-    if l.p[0].x.abs() <= l.p[l.p.len() - 1].x.abs() { 0.0 } else { l.length() }
+/// The end of a curve that lies in the middle. One that has both there (it
+/// goes round a fuselage) is taken by its lower end for a panel's side 0 and
+/// by its upper end for side 2.
+fn middle_end(l: &Line, side: usize) -> f64 {
+    let (a, b) = (l.p[0], l.p[l.p.len() - 1]);
+    let first = if a.x.abs() < 1e-6 && b.x.abs() < 1e-6 && (a - b).len() > 1e-3 {
+        (a.y < b.y) == (side == 0)
+    } else {
+        a.x.abs() <= b.x.abs()
+    };
+    if first { 0.0 } else { l.length() }
 }
 
 type Used = Vec<(usize, String, f64, f64)>;
 
 /// Measures the gaps between a vehicle's panels.
 pub fn gauge(spec: &Spec) -> Result<Vec<gauge::Seam>, String> {
+    let spec = &air::expanded(&warp::stretched(spec))?;
     let mut shop = Shop::new(spec)?;
     let sides = seams::fit(&mut shop, spec)?;
     let mut all = Vec::new();
@@ -836,6 +849,7 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Seat { at, style, m: k, m2, both } => {
             pair(cabin::seat(V::of(*at), style, m(k)?, m(m2)?), *both)
         }
+        Part::Air(a) => parts::air::air(shop, a)?,
         Part::Steering { at, tilt, r, race } => cabin::steering(V::of(*at), *tilt, *r, *race),
     })
 }
@@ -1077,7 +1091,7 @@ struct Lit {
 /// Lights that are plain parts: what they do, and when their turn comes in a
 /// signal: `lamp_turn@0.5`.
 fn named(p: &Part, g: &mut Geo) {
-    if matches!(p, Part::Lamp { .. } | Part::Mirror { .. } | Part::Group { .. }) {
+    if matches!(p, Part::Lamp { .. } | Part::Mirror { .. } | Part::Group { .. } | Part::Air(..)) {
         return;
     }
     let strip = matches!(p, Part::Strip { .. });
@@ -1278,7 +1292,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
 
 /// Models a vehicle.
 pub fn make(spec: &Spec) -> Result<Vehicle, String> {
-    let spec = &warp::stretched(spec);
+    let spec = &air::expanded(&warp::stretched(spec))?;
     let mut shop = Shop::new(spec)?;
     let sides = seams::fit(&mut shop, spec)?;
     let shop = shop;
@@ -1638,6 +1652,7 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
                 let glow = mats::base(Mat::Glow).emissive.map(f64::from);
                 s.emissive_texture = Some(tile("screens", &|| screens::picture(glow))?);
             }
+            Mat::Avionics => s.emissive_texture = Some(tile("avionics", &flight::picture)?),
             Mat::Trim | Mat::Plastic => {
                 s.normal_texture = Some(tile("grain_normal", &maps::grain)?);
                 s.normal_scale = 0.35;

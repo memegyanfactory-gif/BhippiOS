@@ -89,6 +89,7 @@ impl Warp<'_> {
                 }
             }
             MasterSpec::Loft(l) => {
+                *l = l.drawn();
                 for s in &mut l.sections {
                     self.z(&mut s.z);
                     for p in &mut s.p {
@@ -110,6 +111,15 @@ impl Warp<'_> {
             }
         }
     }
+    fn air(&self, a: &mut crate::air::Air) {
+        use crate::air::Way;
+        crate::air::places(a, &mut |w| match w {
+            Way::At(p) => self.at(p),
+            Way::Z(z) => self.z(z),
+            Way::Side(p) => self.seen2(Side::S, p),
+            Way::Top(p) => self.seen2(Side::T, p),
+        });
+    }
     fn part(&self, p: &mut Part) {
         match p {
             Part::Strip { .. } | Part::Lamp { .. } | Part::Grille { .. } => {}
@@ -119,6 +129,7 @@ impl Warp<'_> {
             | Part::Rail { p, .. } => {
                 p.iter_mut().for_each(|p| self.at(p));
             }
+            Part::Air(a) => self.air(a),
             Part::Loft { s, .. } | Part::Blade { s, .. } => {
                 s.iter_mut().for_each(|s| self.list(s));
             }
@@ -192,6 +203,7 @@ pub(crate) fn stretched(spec: &Spec) -> Spec {
         c.rows.iter_mut().for_each(|r| w.z(&mut r.0));
     }
     s.parts.iter_mut().chain(&mut s.inside).for_each(|p| w.part(p));
+    s.air.iter_mut().for_each(|a| w.air(a));
     for n in s.nodes.iter_mut().filter(|n| n.of.is_empty() || n.of == "body" || !n.local) {
         w.at(&mut n.at);
         if !n.local {
