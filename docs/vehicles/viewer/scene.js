@@ -191,6 +191,8 @@
         q.anim = M.id();
       }
       this.list = list; this.solidCount = at;
+      // Wheels that lie on the same place of the map as another one.
+      const laid = new Set(); for (const q of this.groups) if (q.wheel && q.prims.length) { const k = Array.from({ length: 12 }, (_, i) => { const v = glb.idx[q.prims[0].first + i * 3] * 4; return glb.uv[v].toFixed(3) + ' ' + glb.uv[v + 1].toFixed(3); }).join(); q.twin = laid.has(k); laid.add(k); }
       const s = new Uint32Array(at); let o = 0; for (const p of solid) { s.set(p, o); o += p.length; }
       this.solid = vao(s);
       this.areas(glb); this.lampSpots(glb);
@@ -203,8 +205,8 @@
       const cover = g.use(g.program(S.coverV, S.coverF)); gl.bindVertexArray(this.all);
       for (const p of list) { const m = this.mats[p.mat]; if (m.surface) { g.put(cover, { uWear: m.wearUv }); gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, p.first * 4); } }
       gl.deleteFramebuffer(c);
-      this.level = { mud: 0, dust: 0, scratches: 0, dents: 0, water: 0 }; this.wet = 0; this.lamps = 0; this.slide = 0;
-      this.steer = 0; this.spin = 0; this.own = []; this.dentTex = g.texture({ w: 64, h: 2, format: 'RGBA32F', nearest: true }); this.dentN = 0;
+      this.level = { mud: 0, dust: 0, scratches: 0, dents: 0, water: 0 }; this.wet = 0; this.lamps = 0; this.slide = 0; this.run = 0;
+      this.steer = 0; this.spin = 0; this.blink = 0; this.sway = null; this.own = []; this.dentTex = g.texture({ w: 64, h: 2, format: 'RGBA32F', nearest: true }); this.dentN = 0;
       this.paint = null; this.clearWear();
     }
 
@@ -239,6 +241,8 @@
 
     // ---- wheels
     pose() {
+      // The body rides on its springs: a little up and down, a little lean.
+      const b = this.sway; if (b || this.swayed) { this.swayed = !!b; const m = b ? M.mul(M.move([0, b[0] + 0.35, 0]), M.mul(M.turnX(b[1]), M.move([0, -0.35, 0]))) : M.id(); for (const q of this.groups) if (!q.wheel) q.anim = m; }
       for (const q of this.groups) if (q.wheel) q.anim = M.mul(M.move(q.at), M.mul(M.turnY(q.front ? this.steer : 0), M.mul(M.turnX(this.spin / Math.max(0.1, q.at[1])), M.move(V.mul(q.at, -1)))));
     }
 
@@ -262,6 +266,14 @@
         gl.colorMask(true, true, true, true); gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND);
       }
       this.dirty = true;
+    }
+    // Mud and dust of the sliders become marks like any other.
+    settle() {
+      const l = this.level; if (l.mud < 0.002 && l.dust < 0.002) return;
+      const g = this.g, gl = g.gl; g.into(this.fRaw, WEAR, WEAR); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE); gl.colorMask(true, true, false, false);
+      const p = g.use(g.program(S.settleV, S.settleF), { uLv: [l.mud, l.dust] }); gl.bindVertexArray(this.all);
+      for (const q of this.list) { const m = this.mats[q.mat]; if (!m.surface || q.group.twin) continue; if (m.tex.tGuide) g.bind('tGuide', m.tex.tGuide); g.put(p, { uWear: m.wearUv, uM: m.u }); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); }
+      gl.colorMask(true, true, true, true); gl.disable(gl.BLEND); l.mud = l.dust = 0; this.dirty = true;
     }
     // Hammer blows, and those the slider asks for, always at the same spots.
     dents() {
@@ -367,7 +379,7 @@
   // ---- one picture of one vehicle
   const MODES = (BV.MODES = { full: 0, clay: 1, wire: 0, claywire: 1, normals: 4, uv: 5, sky: 6, edges: 7, mud: 8, wear: 9, zebra: 10 });
   class View {
-    constructor(g, shared) { this.g = g; this.shared = shared; this.w = this.h = 0; this.n = 0; }
+    constructor(g, shared) { this.g = g; this.shared = shared; this.w = this.h = 0; this.n = 0; this.scale = 1; }
     fit(w, h) {
       if (w === this.w && h === this.h) return;
       const g = this.g, gl = g.gl; this.drop(); this.w = w; this.h = h;
@@ -426,13 +438,13 @@
     // smooth its edges and shadows while nothing moves.
     draw(car, place, cam, look) {
       const g = this.g, gl = g.gl, k = this.scale, w = Math.round(this.w * k), h = Math.round(this.h * k), uv = [w / this.w, h / this.h];
-      car.refresh();
+      car.refresh(); this.exp = place.p.exp;
       const sun = this.sunMap(car, place), j = this.n ? [BV.halton(this.n, 2) - 0.5, BV.halton(this.n, 3) - 0.5] : null, { eye, vp } = this.camera(cam, j);
       this.vp = vp; this.eye = eye;
       const mode = MODES[look.mode] || 0, wire = look.mode === 'wire' || look.mode === 'claywire', flat = mode >= 4;
       const pv = place.values(), l = car.level, to = V.sub(car.mid, eye); to[1] = Math.max(to[1] * 0.4, -0.02 * V.len(to));
       pv.uGlow = [...V.unit(to), place.p.glow || 0]; pv.uOff = this.n;
-      const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.unit, uSunS: sun.s, uFloorR: car.floorR, uSeed: this.n, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.lamps, 0, car.slide] };
+      const values = { ...pv, uVP: vp, uEye: eye, uSunM: sun.unit, uSunS: sun.s, uFloorR: car.floorR, uSeed: this.n, uDentN: car.dentN, uMode: mode, uMirror: 1, uCheap: 0, uPass: 0, uLevel: [l.mud, l.dust, l.scratches, l.water], uMore: [car.wet, car.lamps, car.blink, car.run], uDome: this.inside(car, eye) };
       const common = () => {
         g.bind('tEnv', place.cube, true); g.bind('tShade', car.sun || g.white, false, car.sun ? g.shadow : null); g.bind('tShadeZ', car.sun || g.white, false, g.nearest); g.bind('tFloorE', car.floorE); g.bind('tBake', car.bake);
         g.bind('tWear', car.wear); g.bind('tDetail', this.shared.detail); g.bind('tSlope', this.shared.slope); g.bind('tDents', car.dentTex); g.bind('tPeel', this.shared.peel);
@@ -457,7 +469,7 @@
         if (above) {
           if (mirror) g.bind('tMirror', this.mir); else g.bind('tMirror', g.black);
           const heads = car.heads.flatMap((q) => [q[0], q[1], q[2], q[3] * car.lamps * (place.key === 'night' ? 0.55 : 0.12)]);
-          g.use(g.program(S.floorV, S.floorF, place.defs), { ...values, uView: [1 / w, 1 / h], uHead: heads, uMirrorOn: mirror ? 1 : 0 }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6);
+          g.use(g.program(S.floorV, S.floorF, place.defs), { ...values, uView: [1 / w, 1 / h], uHead: heads, uMirrorOn: mirror ? 1 : 0, uRide: [car.slide, car.pace || 0] }); gl.bindVertexArray(g.empty); gl.drawArrays(gl.TRIANGLES, 0, 6);
         }
       }
       if (mode !== 1) {
@@ -483,6 +495,13 @@
       for (const q of car.list) { const m = car.mats[q.mat]; if (m.clear && mode !== 1) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); g.put(p, { uAnim: q.group.anim, uSoft: car.dentN && m.surface > 0 && m.surface < 4 && !q.group.wheel ? 1 : 0 }); gl.drawArrays(gl.TRIANGLES, q.first, q.count); }
       gl.disable(gl.CULL_FACE); gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.BLEND);
     }
+
+    // The lamp in the roof lining, on while the eye is inside.
+    inside(car, eye) {
+      const e = 0.04, on = eye[0] > car.lo[0] + e && eye[0] < car.hi[0] - e && eye[2] > car.lo[2] + 0.4 && eye[2] < car.hi[2] - 0.4 && eye[1] > 0.4 && eye[1] < car.hi[1] - 0.02;
+      return on ? [0, Math.min(car.hi[1] - 0.16, eye[1] + 0.4), eye[2] + 0.35, 0.16 / this.placeExp()] : [0, 0, 0, 0];
+    }
+    placeExp() { return this.exp || 1; }
 
     // Glow, tone and grain, into `target` at a place.
     show(target, x, y, w, h) {

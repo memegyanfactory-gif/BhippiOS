@@ -280,7 +280,7 @@ float openTo(float nv,float ao,float r){return clamp(pow(nv+ao,exp2(-16.*r-1.))-
 in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;
 uniform vec4 uM[8];uniform mat4 uAnim;
 uniform sampler2D tBase,tMR,tNor,tGuide,tEmi,tWear,tDetail,tSlope,tPeel;
-uniform vec4 uLevel,uMore,uPearl;uniform int uMode;uniform float uSoft,uCheap,uPass;
+uniform vec4 uLevel,uMore,uPearl,uDome;uniform int uMode;uniform float uSoft,uCheap,uPass;
 const float TILE=1./.62;
 vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
 vec4 tri(sampler2D t,vec3 p,vec3 w){vec4 c=vec4(0);if(w.x>.02)c+=texture(t,p.zy,-1.)*w.x;if(w.y>.02)c+=texture(t,p.xz,-1.)*w.y;if(w.z>.02)c+=texture(t,p.xy,-1.)*w.z;return c;}
@@ -315,8 +315,7 @@ void main(){
  vec3 guide=vec3(1,0,.35);if(uM[5].w>.5)guide=texture(tGuide,setOf(uM[5].w)).rgb;
  vec4 map=surf>.5?texture(tWear,wuv):vec4(0);
  float f0=uM[4].x;vec3 emit=uM[2].rgb;if(uM[6].x>.5)emit*=texture(tEmi,setOf(uM[6].x)).rgb;
- emit*=uMore.y*(uM[2].w>1.5?0.:1.)+(uM[2].w==1.?.0:0.);
- if(uM[2].w==3.)emit=uM[2].rgb;
+ emit*=uM[2].w>2.5?1.:uM[2].w>1.5?uMore.z:uMore.y;
  vec3 F0=mix(vec3(f0),base.rgb,metal),diff=base.rgb*(1.-metal);
  float flakes=uM[3].y,clear=0.,cover=0.;
  vec3 T=vec3(0);
@@ -343,7 +342,6 @@ void main(){
     diff=mix(diff,vec3(.44,.43,.41),pr);F0=mix(F0,vec3(.04),pr);rough=mix(rough,.62,pr);metal=mix(metal,0.,pr);
     F0=mix(F0,vec3(.56,.57,.58),st);diff=mix(diff,vec3(0),st);rough=mix(rough,.35,st);
     coat*=1.-pr;flakes*=1.-pr;
-    float e=dFdx(x)+dFdy(x);nc=normalize(nc+n0*0.+vec3(e)*dull*.0);
    }else if(plastic){diff=mix(diff,diff*1.6+vec3(.09,.09,.088),dull*.8);rough=mix(rough,.7,dull);coat*=1.-dull*.8;}
    else{rough=mix(rough,.5,dull);F0=mix(F0,vec3(.60,.60,.60),smoothstep(.1,.3,x)*.6);coat*=1.-dull;}
   }
@@ -386,7 +384,7 @@ void main(){
   }
  }
  vec3 N=normalize(turn*n),Nc=normalize(turn*nc),Ng=normalize(turn*n0);
- float open_=clamp(vE.a,0.,1.);float ao=min(open_*1.06,mix(1.,guide.r,.0)*1.);ao=min(ao,occ);
+ float open_=clamp(vE.a,0.,1.);float ao=min(min(open_*1.06,1.),occ);
  if(uMode==1){diff=vec3(glass?.20:.40);F0=vec3(.04);rough=.52;coat=0.;flakes=0.;emit=vec3(0);N=normalize(turn*nDent);cover=1.;}
  if(uMode>=4){
   vec3 c=vec3(0);float lit=.55+.45*max(dot(Ng,normalize(vec3(.35,.8,.45))),0.);
@@ -397,15 +395,16 @@ void main(){
   else if(uMode==7)c=surf<.5?vec3(.02):mix(vec3(.035)*lit*2.,vec3(.05,1.,.32),smoothstep(.05,.8,guide.g));
   else if(uMode==8)c=surf<.5?vec3(.02):mix(vec3(.05)*lit*2.,mix(vec3(.30,.15,.05),vec3(1.,.62,.22),guide.b),smoothstep(.0,.5,guide.b));
   else if(uMode==9)c=surf<.5?vec3(.02):vec3(.035)*lit*2.+vec3(map.r,map.g,map.b)*.95+vec3(.8,.1,.9)*map.a*.7;
-  else if(uMode==10){vec3 R=reflect(-V,Ng);float z=atan(R.y,length(R.xz))*13.+atan(R.x,R.z)*.0;float w=max(fwidth(z),1e-3);
-   c=mix(vec3(.02),vec3(.92),smoothstep(-w,w,sin(z*1.)*.32));if(rubber||surf<.5)c=vec3(.03)*lit;}
+  else if(uMode==10){vec3 R=reflect(-V,Ng);float z=atan(R.y,length(R.xz))*13.;float w=max(fwidth(z),1e-3);
+   c=mix(vec3(.02),vec3(.92),smoothstep(-w,w,sin(z)*.32));if(rubber||surf<.5)c=vec3(.03)*lit;}
   o=vec4(c,1.);return;}
 
  // ---- light
  float nv=clamp(abs(dot(N,V)),1e-3,1.),ncv=clamp(abs(dot(Nc,V)),1e-3,1.);
  rough=clamp(rough,.03,1.);coatR=clamp(coatR,.015,1.);
- vec3 E=vE.rgb*(occ/max(max(open_,occ),.05)>1.?1.:mix(1.,occ/max(open_,.05),step(occ,open_)));
+ vec3 E=vE.rgb*min(1.,occ/max(open_,.05));
  vec3 e1=shE(N),e0=shE(Ng);E*=clamp((e1+.02)/(e0+.02),vec3(.35),vec3(2.2));
+ if(uDome.w>0.&&surf<.5){vec3 l=uDome.xyz-vP;float d=dot(l,l);l/=sqrt(d);E+=vec3(1.,.93,.84)*uDome.w*(max(dot(n,l),0.)*.85+.15)/(d+.12)*occ;ao=max(ao,.35*min(1.,uDome.w*4.));}
  float seen=0.;vec3 L=uSun;float nl=dot(N,L),ng=dot(Ng,L);
  if(uSunS.w>.5&&(ng>0.||nl>0.))seen=sunSeen(vW,Ng)*smoothstep(-.02,.06,ng);
  float cf=(.04+.96*pow(1.-ncv,5.))*coat;
@@ -451,7 +450,7 @@ void main(){
   // Light it gives back; what lies on it is lit like anything else.
   vec3 r=around(vW,R,rough)*F*so*(1.-cover);
   if(seen>0.&&nl>0.){float a=max(rough*rough,.003);a*=a;r+=min(uSunC*seen*nl*F*ggx(max(dot(N,H),0.),a)*smith(nv,nl,a),vec3(60.))*(1.-cover);}
-  o=vec4(r+diff*(E+uSunC*max(nl,0.)*seen)/PI*mix(1.,1.,cover),1.);return;}
+  o=vec4(r+diff*(E+uSunC*max(nl,0.)*seen)/PI,1.);return;}
  o=vec4(max(col,0.),1.);}`;
 
   // ---- the floor and what stands behind the car
@@ -477,13 +476,15 @@ void main(){vec3 d=normalize(vD);vec3 c=behind(d);
 #endif
  o=vec4(c,1.);}`;
   S.floorF = NOISE + LIGHT + PLACE.replace('uniform vec4 uRoomLo,uRoomHi;', '') + BACK + `
-in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tWear;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4];uniform vec4 uLevel;uniform float uFlat,uMirrorOn;
+in vec3 vW;out vec4 o;uniform sampler2D tMirror,tDetail,tWear;uniform vec4 uGloss;uniform vec2 uView;uniform vec4 uHead[4];uniform vec4 uLevel;uniform float uFlat,uMirrorOn;uniform vec2 uRide;
+// The ground runs past while driving, blurred along the way.
+vec4 ground(vec2 p,float k){vec2 a=dFdx(p)*k,b=dFdy(p)*k,r=vec2(0,uRide.y*k);return textureGrad(tDetail,(p+vec2(0,uRide.x))*k,a+r*.5,b+r*.5);}
 void main(){
  vec3 V=normalize(uEye-vW);float far=length(vW.xz);vec4 e=floorAt(vW.xz,0.);
  float seen=sunSeen(vW,vec3(0,1,0));
  vec3 alb=uFloorA;
 #if ENV>=2
- float g=texture(tDetail,vW.xz*1.7).g,g2=texture(tDetail,vW.xz*.23).g,g3=texture(tDetail,vW.xz*.041).r,close=smoothstep(26.,4.,length(uEye-vW));
+ float g=ground(vW.xz,1.7).g,g2=ground(vW.xz,.23).g,g3=ground(vW.xz,.041).r,close=smoothstep(26.,4.,length(uEye-vW));
  alb*=mix(1.,.62+.55*g,close*.8)*(.78+.40*g2)*(.86+.28*g3);
 #else
  float g=texture(tDetail,vW.xz*.9).g,g2=texture(tDetail,vW.xz*.11).r;alb*=.96+.05*g2+.03*(g-.5);
@@ -500,7 +501,7 @@ void main(){
  float nv=max(V.y,1e-3),F=.04+.96*pow(1.-nv,5.);
  float wet=uGloss.y;
 #if ENV==4
- float pud=smoothstep(.42,.62,texture(tDetail,vW.xz*.055+.2).r);wet=mix(.35,1.,pud);
+ float pud=smoothstep(.42,.62,ground(vW.xz+3.6,.055).r);wet=mix(.35,1.,pud);
 #endif
  vec2 t=gl_FragCoord.xy*uView;
  vec3 wob=vec3(0,1,0);
@@ -575,6 +576,9 @@ void main(){
  }
  float v=max(best,sum);if(v<=.002)discard;
  o=vec4(v);}`;
+  S.settleV = `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;uniform float uWear;out vec4 vU;out float vUp;void main(){vU=aU;vUp=max(normalize(aN.xyz).y,0.);gl_Position=vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
+  S.settleF = `in vec4 vU;in float vUp;out vec4 o;uniform sampler2D tGuide;uniform vec4 uM[8];uniform vec2 uLv;
+void main(){float b=uM[5].w>.5?texture(tGuide,uM[5].w>1.5?vU.zw:vU.xy).b:.35;o=vec4(uLv.x*(.2+1.5*b),uLv.y*(.35+.65*vUp),0.,0.);}`;
   S.coverV = `layout(location=0)in vec3 aP;layout(location=2)in vec4 aU;uniform float uWear;void main(){gl_Position=vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
   S.coverF = `out vec4 o;void main(){o=vec4(1);}`;
   // Over the borders of the islands, so that nothing thin shows at seams.

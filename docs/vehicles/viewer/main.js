@@ -1,12 +1,20 @@
-// Starts the page.
+// Starts the page. `ui=0` in the address leaves only the car, for pictures by script.
 'use strict';
 (async () => {
-  const BV = window.BV, q = new URLSearchParams(location.search);
+  const BV = window.BV, q = new URLSearchParams(location.search), bare = q.get('ui') === '0';
   if (q.has('hold')) { document.title = 'ready'; return; }
+  const fail = (text) => { const e = document.createElement('div'); e.className = 'wait on bad'; e.style.left = '50%'; e.innerHTML = BV.svg('warn', 22) + '<b>The page could not start</b><small></small>'; e.querySelector('small').textContent = text; document.body.append(e); document.title = 'error: ' + text; };
   try {
+    window.VEHICLES = (window.VEHICLES || []).map((v, i) => ({ ...v, order: v.order ?? i })).sort((a, b) => a.order - b.order);
+    if (!window.VEHICLES.length) { fail('No vehicles are packed yet (docs/vehicles/data/index.js is missing or empty).'); return; }
+    if (bare) document.body.classList.add('shot');
     const app = (BV.app = new BV.App(document.getElementById('stage')));
-    app.listen('rest', () => { if (app.shotMode) document.title = 'ready'; });
-    if (q.get('ui') === '0') await BV.go(location.search);
-    else await app.show(q.get('id') || app.list[0].id, 0);
-  } catch (e) { console.error(e); document.title = 'error: ' + e.message; }
+    app.tools = new BV.Tools(app); app.drive = new BV.Drive(app); app.listen('rest', () => { if (app.shotMode) document.title = 'ready'; });
+    if (bare) { await BV.go(location.search); return; }
+    app.hands = new BV.Hands(app, app.canvas); app.notes = new BV.Notes(app.list); app.ui = new BV.Ui(app, app.notes); BV.ui = app.ui;
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) app.redraw(); });
+    if (q.get('env') in BV.PLACES) app.look.place = q.get('env'); if (q.get('mode') in BV.MODES) app.look.mode = q.get('mode'); if (q.get('view')) app.viewName = q.get('view');
+    const id = app.entry(q.get('id')) ? q.get('id') : app.list[0].id; if (app.entry(q.get('with'))) await app.compare(id, q.get('with')); else await app.show(id, 0);
+    app.ui.sync(); document.body.dataset.up = '1';
+  } catch (e) { console.error(e); fail(e.message); }
 })();

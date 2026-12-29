@@ -3,17 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Vehicles</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233be47a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.300 16.500H3.200a.9.9 0 0 1-.9-.9v-2.300c0-.9.6-1.500 1.500-1.700l3-.6 2.700-3.100c.5-.6 1-.8 1.800-.8h3.400c.8 0 1.500.3 2 .9l2.300 2.900 1.500.3c.8.2 1.300.8 1.300 1.600v2.800a.9.9 0 0 1-.9.9h-.7M9 16.500h6.200'/%3E%3Ccircle cx='6.700' cy='16.600' r='2.100'/%3E%3Ccircle cx='17.500' cy='16.600' r='2.100'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="viewer/style.css">
 </head>
 <body>
-<canvas id="stage"></canvas>
+<canvas id="stage" tabindex="0" aria-label="The vehicle. Drag to turn it."></canvas>
+<div id="ui"></div>
 <script src="data/index.js"></script>
 <script src="viewer/gl.js"></script>
 <script src="viewer/glb.js"></script>
 <script src="viewer/glsl.js"></script>
 <script src="viewer/scene.js"></script>
 <script src="viewer/app.js"></script>
+<script src="viewer/wear.js"></script>
+<script src="viewer/hands.js"></script>
+<script src="viewer/notes.js"></script>
+<script src="viewer/ui.js"></script>
 <script src="viewer/main.js"></script>
 </body>
 </html>
