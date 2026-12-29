@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 247 pieces now.
+stands in `FLEET.md`. 251 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -178,7 +178,7 @@ stands in `FLEET.md`. 247 pieces now.
 | helicopter-attack | Tarrok A4 | Attack helicopter | 243,195 | 14.1 m |
 | helicopter-rescue | Merrow R5 | Rescue helicopter with cabin and winch | 285,808 | 17.4 m |
 
-## Rockets, spaceships and UFOs (`space`): 26
+## Rockets, spaceships and UFOs (`space`): 30
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -207,7 +207,11 @@ stands in `FLEET.md`. 247 pieces now.
 | pod-work | Bobbin 05 | Work pod | 53,231 | 4.2 m |
 | pod-escape | Lifeboat 9 | Escape pod | 68,162 | 5.8 m |
 | ufo-saucer | Visitor 47 | Flying saucer with a round room | 151,834 | 12.2 m |
+| alien-cigar | Long Night | Alien cigar ship | 241,244 | 44.9 m |
+| alien-triangle | Quiet Delta | Alien triangle | 129,664 | 16.0 m |
+| alien-sphere | Moonstone | Alien sphere | 138,131 | 11.7 m |
 | alien-fighter | Skarab | Alien fighter | 50,028 | 10.2 m |
+| alien-walker | Heron on Stilts | Alien walker | 70,474 | 12.5 m |
 
 ## Flying cars (`flying`): 1
 
