@@ -378,10 +378,12 @@ fn storey(
         };
         let under = flat(&within(&base), mat(&s.floor)?).facing(Y);
         rooms.add(under.shaded(25.0).at(Y * 0.012));
-        rooms.add(flat(&within(&top), lining).facing(-Y).shaded(25.0).at(Y * -0.02));
+        if s.roof != "open" {
+            rooms.add(flat(&within(&top), lining).facing(-Y).shaded(25.0).at(Y * -0.02));
+        }
     }
     // The roof: a slab that may stick out, its edge a little round.
-    if s.roof == "none" {
+    if s.roof == "none" || s.roof == "open" {
         return Ok(g);
     }
     let roof = mat(if s.roof.is_empty() { &s.m } else { &s.roof })?;

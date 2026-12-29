@@ -122,7 +122,10 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
                             let (a, b) = (0.03 + 0.47 * a, 0.03 + 0.47 * b);
                             let q = q0 + (q1 - q0) * a + (q3 - q0) * b + (q0 - q1 + q2 - q3) * (a * b);
                             let way = q - g.p[i];
-                            let q = q - m * way.dot(m).min(0.0) + at + m * 0.003;
+                            // A twisted face lies up to half its twist above
+                            // what is between its corners.
+                            let twist = ((q0 + q2) - (q1 + q3)).dot(m).abs() * 0.25;
+                            let q = q - m * way.dot(m).min(0.0) + at + m * (0.003 + twist);
                             // A lamp or a porthole that sits there covers its
                             // own place only.
                             if tree.blocked(q, m, 0.3) {

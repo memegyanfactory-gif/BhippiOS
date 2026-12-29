@@ -737,7 +737,10 @@ impl Ways {
         let scum = (-(rel - 0.15).powi(2) / 0.16).exp() * 0.62;
         o.under(scum * k, [0.018, 0.0185, 0.0125], 0.62, 0.0);
         let col = self.drawn(s, 30.0 / self.unit.powf(1.3), 1.4 / self.unit, 400.0);
-        let salt = (-(rel - 1.35).powi(2) / 0.9).exp() * smooth(0.40, 0.90, col) * 0.20;
+        // It runs down a wall; a deck is washed.
+        let steep = 1.0 - smooth(0.35, 0.80, s.n.y);
+        let salt =
+            (-(rel - 1.35).powi(2) / 0.9).exp() * smooth(0.40, 0.90, col) * 0.20 * steep;
         o.under(salt * k, SALT, 0.9, 0.0);
     }
 }
