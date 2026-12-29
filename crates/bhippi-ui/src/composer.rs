@@ -48,6 +48,23 @@ pub struct ProviderOption {
     pub usage: Option<TileUsage>,
 }
 
+/// The provider whose models run on this PC, and what it runs through.
+pub const OPEN_MODELS: &str = "open-models";
+pub const OPEN_MODELS_NEED: &str =
+    "Open models work in chats through OpenCode, which is not on this PC.";
+
+impl ProviderOption {
+    pub fn is_open_models(&self) -> bool {
+        self.id == OPEN_MODELS
+    }
+
+    /// It works, but there is no model to pick yet. Other CLIs without a
+    /// list still take their default, or a name that is typed in.
+    pub fn lacks_open_models(&self) -> bool {
+        self.is_open_models() && self.status.is_ready() && self.models.is_empty()
+    }
+}
+
 /// A tile's plan-limits reading.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TileUsage(pub bhippi_protocol::LimitsSnapshot);
@@ -456,13 +473,14 @@ impl PickerState {
             if let Some(provider) = self.providers.get(self.tab)
                 && provider.status.is_ready()
                 && provider.models.is_empty()
+                && !provider.is_open_models()
             {
                 rows.push(PickerRow { provider: self.tab, kind: RowKind::Custom, enabled: true });
             }
             return rows;
         }
         let Some(provider) = self.providers.get(self.tab) else { return rows };
-        if !provider.status.is_ready() {
+        if !provider.status.is_ready() || provider.lacks_open_models() {
             return rows;
         }
         let enabled = self.tab_enabled(self.tab);
@@ -701,7 +719,7 @@ impl PickerState {
     /// The message-panel action for a provider tab that is not ready.
     fn setup_action(&self) -> PickerAction {
         match self.providers.get(self.tab) {
-            Some(provider) if !provider.status.is_ready() => {
+            Some(provider) if !provider.status.is_ready() || provider.lacks_open_models() => {
                 PickerAction::Setup { agent_id: provider.id.clone() }
             }
             _ => PickerAction::None,

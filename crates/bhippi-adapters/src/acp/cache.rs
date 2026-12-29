@@ -2,7 +2,8 @@
 //! process so the Providers page and model pickers do not start a whole ACP
 //! session every time they ask.
 //!
-//! - Models are cached per (program path, version, launch arguments, env):
+//! - Models are cached per (agent, program path, version, launch arguments, env):
+//!   two agents may run one program with other settings, and offer other models;
 //!   an update of the CLI changes its version and so asks again. Only
 //!   successful probes are cached, so an agent that needed a sign-in is asked
 //!   again next time.
@@ -21,6 +22,7 @@ use bhippi_protocol::ModelInfo;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ModelsKey {
+    pub agent: String,
     pub path: PathBuf,
     pub version: Option<String>,
     pub args: Vec<String>,
@@ -39,7 +41,8 @@ type VersionEntry = ((u64, Option<SystemTime>), Option<String>);
 
 static VERSIONS: LazyLock<Mutex<HashMap<VersionKey, VersionEntry>>> = LazyLock::new(Mutex::default);
 
-static SIGNED_OUT: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+/// By agent and program.
+static SIGNED_OUT: LazyLock<Mutex<HashSet<(String, PathBuf)>>> = LazyLock::new(Mutex::default);
 
 pub(crate) fn models_slot(key: ModelsKey) -> ModelsSlot {
     let mut map = MODELS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -72,15 +75,17 @@ pub(crate) fn forget_version(path: &Path) {
     map.retain(|(p, _), _| p != path);
 }
 
-pub(crate) fn set_signed_out(path: &Path, signed_out: bool) {
+pub(crate) fn set_signed_out(agent: &str, path: &Path, signed_out: bool) {
+    let key = (agent.to_owned(), path.to_path_buf());
     let mut set = SIGNED_OUT.lock().unwrap_or_else(PoisonError::into_inner);
     if signed_out {
-        set.insert(path.to_path_buf());
+        set.insert(key);
     } else {
-        set.remove(path);
+        set.remove(&key);
     }
 }
 
-pub(crate) fn signed_out(path: &Path) -> bool {
-    SIGNED_OUT.lock().unwrap_or_else(PoisonError::into_inner).contains(path)
+pub(crate) fn signed_out(agent: &str, path: &Path) -> bool {
+    let key = (agent.to_owned(), path.to_path_buf());
+    SIGNED_OUT.lock().unwrap_or_else(PoisonError::into_inner).contains(&key)
 }

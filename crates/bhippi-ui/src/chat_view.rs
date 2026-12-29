@@ -4079,6 +4079,9 @@ pub fn provider_notice(provider: &ProviderOption) -> Option<(String, &'static st
     let name = &provider.name;
     match &provider.status {
         ProviderStatus::Ready => None,
+        ProviderStatus::NotInstalled { .. } if provider.is_open_models() => {
+            Some((crate::composer::OPEN_MODELS_NEED.to_string(), "Get OpenCode"))
+        }
         ProviderStatus::NotInstalled { .. } => {
             Some((format!("{name} is not installed on this PC."), "Install"))
         }
@@ -4871,6 +4874,11 @@ mod tests {
         assert_eq!(action, "Sign in");
         let missing = ProviderStatus::NotInstalled { install_page: "https://x".into() };
         assert_eq!(provider_notice(&provider(missing)).map(|n| n.1), Some("Install"));
+        let missing = ProviderStatus::NotInstalled { install_page: "".into() };
+        let local = ProviderOption { id: crate::composer::OPEN_MODELS.into(), ..provider(missing) };
+        let (text, action) = provider_notice(&local).unwrap();
+        assert!(text.contains("OpenCode"), "says what is really missing: {text}");
+        assert_eq!(action, "Get OpenCode");
         let broken = ProviderStatus::Error("session/new timed out".into());
         let (text, action) = provider_notice(&provider(broken)).unwrap();
         assert_eq!(text, "Codex isn't working: session/new timed out");

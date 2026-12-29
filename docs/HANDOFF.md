@@ -13,7 +13,14 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-29, version 0.1.45
+## START HERE: state on 2026-12-29, version 0.1.46
+
+0.1.46 mends what the owner met in 0.1.45 (`docs/local-models-plan.md`, last section): OpenCode vanished because a trial
+had updated it; Open Models listed OpenCode's online models; a chat failed on a signed-out account though others worked;
+every message in a folder with 1.9 GB of new renders waited 20 s. **Never let a trial (`--smoke`) change this PC's
+programs, and check the installed app itself after an install.**
+
+### 0.1.45
 
 0.1.45 brings the open models (`docs/local-models-plan.md`, `docs/local-models/HANDOFF.md`), the video editor
 (`docs/video-plan.md`) and the picture, sound and 2D tools together in `main`. The owner said on 2026-12-29: push, commit
@@ -30,9 +37,9 @@ and install it. Next: the new README with pictures from the installed app (`docs
 
 ### Checks on this version
 
-`fmt`, `clippy -D warnings`, build and `--smoke` exit 0. Full suite 2026-12-29: 137 programs, **3,943 passed, 1 failed**, 69
-ignored. The one (`roto::a_film_of_any_size_is_cut_up_to_its_rim`) ran into the tool's own time limit while everything else ran
-beside it; alone it passes in 1.6 s. Run `bhippi-film` with `--test-threads=10`: its speed tests need room.
+0.1.46: `fmt`, `clippy -D warnings`, build and `--smoke` exit 0. Full suite 2026-12-29 at the lowest priority beside another
+build: 137 programs, **3,946 passed, 2 failed**, 69 ignored. Both ran out of time (`gpu_turn::one_thread_at_a_time…`,
+`mix::two_hundred_at_once`: 5 s allowed, 0.8 s alone); each passes by itself. Run `bhippi-film` with `--test-threads=10`.
 
 `cargo test -p bhippi-core --test steering_live -- --ignored` tries Stop, messages meanwhile and monitors with the real
 Claude Code on its smallest model (a few cents). Use it after every change to `lib.rs`' turn handling or the Claude adapter.

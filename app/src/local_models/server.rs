@@ -87,6 +87,8 @@ struct State {
     room: Option<(Instant, Room)>,
     /// Downloads under way, by model; set to true, one stops.
     downloads: HashMap<&'static str, Arc<AtomicBool>>,
+    /// Whether a model's files are on this PC, by the last look.
+    here: HashMap<&'static str, bool>,
     /// The same for an engine that is fetched to load a model.
     fetching: HashMap<&'static str, Arc<AtomicBool>>,
     /// Hugging Face ids of models whose folder is being deleted.
@@ -156,6 +158,22 @@ pub(super) fn note(model: &'static LocalModel, change: impl FnOnce(&mut LocalMod
     let before = facts.clone();
     change(facts);
     if *facts != before {
+        changed();
+    }
+}
+
+/// Whether a model's files are on this PC, or a server runs it.
+pub fn is_here(model: &LocalModel) -> bool {
+    if let Some(here) = state().here.get(model.id) {
+        return *here;
+    }
+    // Not looked at yet: only its files are, that takes no time.
+    let here = files(model).is_some();
+    *state().here.entry(model.id).or_insert(here)
+}
+
+pub(super) fn set_here(model: &LocalModel, here: bool) {
+    if state().here.insert(model.id, here) != Some(here) {
         changed();
     }
 }
@@ -408,6 +426,7 @@ pub fn look(model: &'static LocalModel) {
         // here when it is done, and a message waits for it.
         _ => LocalPhase::Off,
     };
+    set_here(model, phase != LocalPhase::Missing);
     let context = (phase == LocalPhase::Ready).then(|| running_context(model)).flatten();
     note(model, |f| {
         f.phase = phase;
@@ -513,6 +532,7 @@ fn finish(model: &'static LocalModel, done: Result<(), Trouble>) -> Result<(), S
         Err(why) => {
             let why = why.say(model);
             let missing = files(model).is_none();
+            set_here(model, !missing);
             note(model, |f| {
                 f.phase =
                     if missing { LocalPhase::Missing } else { LocalPhase::Failed(why.clone()) };
@@ -1163,7 +1183,10 @@ pub fn download(model: &'static LocalModel, then: impl FnOnce() + Send + 'static
                 then();
             }
             Err(why) if why == hub::STOPPED => look(model),
-            Err(why) => note(model, |f| f.phase = LocalPhase::Failed(why)),
+            Err(why) => {
+                set_here(model, files(model).is_some());
+                note(model, |f| f.phase = LocalPhase::Failed(why));
+            }
         }
     });
 }

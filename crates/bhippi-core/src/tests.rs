@@ -4519,6 +4519,27 @@ fn changed_cli_login_stops_a_pinned_message_before_start() {
     assert!(lock(&h.received).is_empty());
 }
 
+/// The owner's case of 2026-12-29: the first sign-in had ended, two others
+/// worked, and the chat failed instead of going on with the next.
+#[test]
+fn a_known_sign_in_that_ended_hands_the_message_to_the_next_account() {
+    let h = acc_harness(1);
+    let (a, b) = (h.add_profile("A"), h.add_profile("B"));
+    for (account, label) in [(&a, "A"), (&b, "B")] {
+        let who = identity(&format!("{label}@example.test"));
+        lock(&h.logins).insert(profile_dir(label), who);
+        h.core.check_account(&account.id).recv_blocking().unwrap().unwrap();
+    }
+    h.core.set_account_enabled(&h.account(DEFAULT_ACCOUNT_LABEL).id, false).unwrap();
+    lock(&h.logins).remove(&profile_dir("A"));
+    h.send(0, "hi");
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(lock(&h.received).len(), 1, "delivered once");
+    assert_eq!(h.start_env(0), profile_env("B"));
+    assert!(h.account("A").needs_login, "and the account says that it needs a sign-in");
+    assert_eq!(switched(&h.events(0)).len(), 1);
+}
+
 #[test]
 fn mid_turn_pick_changes_terminal_and_next_turn_but_not_the_running_account() {
     let mut adapter = ScriptedAdapter::new(Script::Hold);

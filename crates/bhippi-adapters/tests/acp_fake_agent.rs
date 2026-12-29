@@ -1003,6 +1003,12 @@ async fn models_are_cached_until_refreshed() {
         assert_eq!(session_starts(&log), 2);
         assert_eq!(adapter.refresh_models(&env).await.expect("refresh"), first);
         assert_eq!(session_starts(&log), 3);
+        // Another agent on the same program is asked itself: it may offer
+        // other models (Open Models runs on OpenCode's program).
+        let mut twin = config(&[]);
+        twin.id = "twin".into();
+        AcpAdapter::new(twin).models(&env).await.expect("models");
+        assert_eq!(session_starts(&log), 4);
     })
     .await;
 }

@@ -44,6 +44,23 @@ pub fn pick_agent(wanted: &str, preferred: &[&str], agents: &[String], off: &[St
         .unwrap_or_else(|| wanted.to_string())
 }
 
+/// The setting with the model ids an agent offered last (a JSON list, the
+/// default first for open models), written by the app: `models.known.<agent>`.
+pub const KNOWN_MODELS_PREFIX: &str = "models.known.";
+
+/// The provider whose models run on this PC.
+pub const OPEN_MODELS: &str = "open-models";
+
+/// The model a new chat gets that names none. Only open models need one: which
+/// of them comes first changes with every download, and a chat keeps its own.
+pub fn model_for_new_chat(store: &Store, agent: &str, asked: Option<String>) -> Option<String> {
+    if asked.is_some() || agent != OPEN_MODELS {
+        return asked;
+    }
+    let known = store.get_setting(&format!("{KNOWN_MODELS_PREFIX}{agent}")).ok().flatten()?;
+    serde_json::from_str::<Vec<String>>(&known).ok()?.into_iter().next()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

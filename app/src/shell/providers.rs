@@ -603,6 +603,10 @@ impl Shell {
     /// Install: npm's install in the terminal when the CLI comes from npm,
     /// else the vendor's install page in the browser.
     fn install_provider(&mut self, agent_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if agent_id == crate::local_models::AGENT {
+            // What is missing is OpenCode: its page installs it.
+            return self.open_provider_page("opencode", cx);
+        }
         let Some(source) = bhippi_services::cli_source(agent_id) else { return };
         match source.npm_package {
             Some(package) => self.run_in_provider_terminal(

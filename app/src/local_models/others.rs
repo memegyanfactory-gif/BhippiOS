@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bhippi_ui::limits::{LocalModelState, LocalPhase};
 use serde::{Deserialize, Serialize};
@@ -180,6 +180,18 @@ pub fn look(server: &Server) {
 
 pub fn look_at_all() {
     servers().iter().for_each(look);
+}
+
+/// Looks beside the app's work, at most every few seconds: a program that was
+/// started or closed meanwhile is noticed when the user comes back.
+pub fn look_soon() {
+    const GAP: Duration = Duration::from_secs(5);
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if last.is_none_or(|at| at.elapsed() >= GAP) {
+        *last = Some(Instant::now());
+        std::thread::spawn(look_at_all);
+    }
 }
 
 fn ask(server: &Server) -> Option<Vec<Offer>> {
