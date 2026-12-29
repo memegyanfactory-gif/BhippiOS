@@ -56,7 +56,7 @@ steering axis, the front wheel into `wheel_front` with `of: "steer"`, the rear o
 
 ## Materials
 
-`paint`, `paint2`; plain enamel `tone1` to `tone6`; `carbon gloss plastic dark rubber tire letter`; metals `chrome satin
+`paint`, `paint2`; plain enamel `tone1` to `tone12` (7 to 12 for loads of many colours: containers, crates, sails); `carbon gloss plastic dark rubber tire letter`; metals `chrome satin
 steel brass copper hot disc caliper rim rim_dark`; `glass privacy frit mirror lens lens_red lens_amber`; `foil` (gold film
 of a spacecraft), `solar` (cells), `deck` (teak), `belt mesh wood screen glow leather leather2 leather_perf leather_quilt
 stitch fabric lining trim carpet`.
