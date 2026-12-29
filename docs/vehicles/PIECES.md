@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 355 pieces now.
+stands in `FLEET.md`. 356 pieces now.
 
-## Race and sports cars (`sports`): 25
+## Race and sports cars (`sports`): 26
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -15,6 +15,7 @@ stands in `FLEET.md`. 355 pieces now.
 | muscle | Ironside V8 | Muscle car | 234,156 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
 | kart | Veloce KZ | Racing kart | 76,954 | 1.9 m |
+| hot-rod | Ember 32 | Hot rod | 154,195 | 3.8 m |
 | roadster | Petrel S | Two-seat roadster | 199,340 | 4.0 m |
 | kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
 | targa | Calder T | Targa sports car | 198,597 | 4.3 m |
