@@ -435,8 +435,10 @@ impl Ways {
         let kind = mats::base(s.m).surface;
         let (metal, rubber) = (kind == "metal", kind == "rubber");
         let alloy = self.alloy.contains(&s.m);
+        // Stone, earth, cardboard, cloth: nothing on it could chip or rust.
+        let raw = kind == "paint" && was.rough >= 0.9;
         let steel =
-            !alloy && (kind == "paint" || matches!(s.m, Mat::Steel | Mat::Dark | Mat::Gloss));
+            !alloy && !raw && (kind == "paint" || matches!(s.m, Mat::Steel | Mat::Dark | Mat::Gloss));
         let plates = self.plates && !alloy && !s.wheel && n.y.abs() < 0.72 && kind == "paint";
         let q = if s.wheel { p + v(0.0, 0.0, 50.0) } else { p };
         let big = self.cloud(q, 0.9 / u, 4, 3.0);
@@ -483,7 +485,7 @@ impl Ways {
         // Scratches: on lacquer they break the shine, on plastic they are grey.
         let hold = if top > 0.4 { 1.35 } else { 1.0 };
         let line = self.lines(s, self.scuffs * 0.42 * hold);
-        if line > 0.0 && !rubber {
+        if line > 0.0 && !rubber && !raw {
             let k = line * (0.35 + 0.65 * self.scuffs);
             if metal {
                 o.rough = mix(o.rough, (o.rough + 0.24).min(0.8), k);
@@ -497,7 +499,7 @@ impl Ways {
         // Edges lose their paint first; stones hit the front.
         let width = (0.0034 * u.powf(1.1)).max(self.px * 0.9);
         let out = (-s.rim / width).exp().max(s.edge * 0.72);
-        if self.chips > 0.0 && (kind == "paint" || matches!(s.m, Mat::Rim | Mat::RimDark | Mat::Caliper | Mat::Gloss)) {
+        if self.chips > 0.0 && !raw && (kind == "paint" || matches!(s.m, Mat::Rim | Mat::RimDark | Mat::Caliper | Mat::Gloss)) {
             let grain = self.cloud(q, 170.0 / u.powf(1.25), 3, 171.0) * 0.65 + mid * 0.35;
             let mut x = out * 0.86 + grain * 0.95 - (1.56 - self.chips * 0.72);
             let hit = if self.road && !s.wheel {

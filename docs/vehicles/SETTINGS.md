@@ -37,7 +37,7 @@ the vehicle's **left**, y up, z to the **front**, the ground (or the waterline o
 | `spot` | a round lamp: `at`, `dir`, `r`, `f` (`spot`, `beam`, `high`, `fog` …), `style` `rally` (deep mirror, bulb behind a cap), `classic` (domed, cut glass), `led` (projector in a ring of light), `button` (a high dome that lies on the skin and needs no hole), `cells`; `deep` gives it a case |
 | `grille` | hex, slats, louvres (`turn`), bars, mesh, cells, none (a recess, with walls of `m`), frame |
 | `decal` | a disc or a ring of foil on a master: `at`, `r [inner, outer]`: a start number's field with a clean edge |
-| `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say. `text` with `flat: true` is printed foil, with `at3` it stands in space (`both`: readable on either side). `|` in a `plate`'s text begins a second line. `seat` in style `"lux low"` (any style and ` low`) has no headrest. `sheet` with `round` has round corners |
+| `mirror` `handle` `wiper` `exhaust` `plate` `text` `floor` `seat` `spare` `steering` | what they say. `text` with `flat: true` is printed foil, with `at3` it stands in space (`both`: readable on either side). `|` in a `plate`'s text begins a second line. `seat` in style `"lux low"` (any style and ` low`) has no headrest. `sheet` with `round` has round corners; with `row: 8` it goes through a net of points, 8 in a row, as many rows as there are: bent plates, funnels, bands round a drum, heaps (`thick: 0`: an upper side only) |
 | `screen` | a display that is on: `at` (its middle), `size`, `rot` (it looks to the front, `[0, 180, 0]` back), `edge` (width of its frame), `show`: `radar` `chart` `conning` `engine` `status` `depth` `camera` `targets` `stars` `hull` `orbit` `power` `dials` `route` `works` (cranes, machines) `rear` (reversing camera) |
 
 `both: true` puts it on the other side too. A `group` with `flip: true` draws its parts on the left and puts them up on the right alone, as their mirror image.
@@ -154,6 +154,9 @@ comes from the category: little on `sports` and `cars` (their silver and black p
 | `seed` | Another number, another pattern: give every relative its own |
 | `smoke` | `[[x,y,z, dx,dy,dz, r, length]]` soot blown along the skin. Exhausts and glowing engines get theirs by themselves |
 | `marks` | Lie on faces that look up, `y: [low, high]` limits them to one deck. `skid`: tyres, `p` the way they rolled, `track` the distance between two wheels. `scorch`, `oil`, `rust`: a place `at` with radius `r`. `walk`: a path feet have worn. `n` of them, `spread` metres apart, `k` how strong |
+
+An enamel (`tone1` to `tone18`) as rough as 0.9 or more is taken for stone, earth, cardboard or cloth: it does not
+chip, rust or show scratches.
 
 Look at the first picture and ask: would this one stand in a street, a harbour, a field like that? Too clean looks like
 plastic, too dirty hides the shape. A thing with wheels on its deck needs skid marks where they touch down and turn.

@@ -373,6 +373,42 @@ pub(crate) fn sheet(p: &[[f64; 3]], thick: f64, bulge: f64, m: Mat) -> Result<Ge
     Ok(g.shaded(40.0))
 }
 
+/// A sheet through a net of points, `row` of them side by side.
+pub(crate) fn net(p: &[[f64; 3]], row: usize, thick: f64, m: Mat) -> Result<Geo, String> {
+    let rows = p.len() / row.max(1);
+    if row < 2 || rows < 2 || rows * row != p.len() {
+        return Err(format!(
+            "a sheet with `row` {row} needs two full rows or more: it has {} points",
+            p.len()
+        ));
+    }
+    let (nu, nv) = (row - 1, rows - 1);
+    let on = |i: usize, j: usize| V::of(p[j * row + i]);
+    let at = |i: usize, j: usize, up: f64| {
+        if up == 0.0 {
+            return on(i, j);
+        }
+        let a = on((i + 1).min(nu), j) - on(i.saturating_sub(1), j);
+        let b = on(i, (j + 1).min(nv)) - on(i, j.saturating_sub(1));
+        on(i, j) + a.cross(b).unit() * up
+    };
+    let mut g = grid(nu, nv, m, |i, j| at(i, j, thick / 2.0));
+    if thick > 0.0 {
+        g.add(grid(nu, nv, m, |i, j| at(i, j, -thick / 2.0)).flipped());
+        let mut around: Vec<(usize, usize)> = Vec::new();
+        around.extend((0..nu).map(|i| (i, 0)));
+        around.extend((0..nv).map(|j| (nu, j)));
+        around.extend((0..nu).map(|i| (nu - i, nv)));
+        around.extend((0..nv).map(|j| (0, nv - j)));
+        let k = around.len();
+        g.add(grid(k, 1, m, |i, j| {
+            let (a, b) = around[i % k];
+            at(a, b, if j == 0 { -thick / 2.0 } else { thick / 2.0 })
+        }));
+    }
+    Ok(g.shaded(40.0))
+}
+
 /// A sheet whose corners are round and whose edges catch the light.
 pub(crate) fn card(
     p: &[[f64; 3]],

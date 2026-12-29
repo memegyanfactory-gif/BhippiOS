@@ -1060,9 +1060,13 @@ pub enum Part {
         both: bool,
     },
     /// A sheet between four corners, with a thickness; `round`: the radius
-    /// of its corners.
+    /// of its corners. With `row` it goes through a net of points, so many
+    /// side by side: bent plates, funnels, bands round a drum, heaps.
+    /// Without a thickness it has an upper side only.
     Sheet {
         p: Vec<P3>,
+        #[serde(default)]
+        row: usize,
         #[serde(default = "sheet_t")]
         thick: f64,
         #[serde(default)]

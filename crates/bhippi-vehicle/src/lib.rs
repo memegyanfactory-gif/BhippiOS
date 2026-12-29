@@ -673,7 +673,10 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
         Part::Loft { s, along, m: k, smooth, n, both } => {
             pair(trim::sections(s, along, *smooth, *n, m(k)?)?, *both)
         }
-        Part::Sheet { p, thick, bulge, round, m: k, both } if *round > 0.0 => {
+        Part::Sheet { p, row, thick, m: k, both, .. } if *row > 0 => {
+            pair(trim::net(p, *row, *thick, m(k)?)?, *both)
+        }
+        Part::Sheet { p, thick, bulge, round, m: k, both, .. } if *round > 0.0 => {
             pair(trim::card(p, *thick, *bulge, *round, m(k)?)?, *both)
         }
         Part::Sheet { p, thick, bulge, m: k, both, .. } => {
