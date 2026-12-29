@@ -14,6 +14,7 @@ pub(super) fn path(p: &[P3], lin: bool, per: usize) -> Vec<V> {
 /// One tube, its middle line and its radii.
 struct Pipework {
     line: Line,
+    side: Vec<V>,
     r: P2,
     flat: f64,
     m: Mat,
@@ -23,12 +24,26 @@ impl Pipework {
     fn r_at(&self, s: f64) -> f64 {
         mix(self.r[0], self.r[1], s / self.line.length().max(1e-9))
     }
-    /// The two ways across it at a place, the first one level.
+    /// The two ways across it at a place, the first one level where it begins
+    /// and carried along from there: a steep tube does not twist.
     fn across(&self, s: f64) -> (V, V) {
         let t = self.line.tangent(s);
-        let up = if t.y.abs() < 0.95 { Y } else { Z };
-        let a = up.cross(t).unit();
+        let i = self.line.at.partition_point(|a| *a <= s).clamp(1, self.side.len()) - 1;
+        let a = (self.side[i] - t * self.side[i].dot(t)).unit();
         (a, t.cross(a))
+    }
+    /// For each point of a line which way is across it.
+    fn sides(line: &Line) -> Vec<V> {
+        let t = line.tangent(0.0);
+        let level = Y.cross(t);
+        let mut last = if level.len() > 0.3 { level } else { X };
+        (line.at.iter())
+            .map(|s| {
+                let t = line.tangent(*s);
+                last = (last - t * last.dot(t)).unit();
+                last
+            })
+            .collect()
     }
     /// The skin at an angle.
     fn skin(&self, s: f64, a: f64) -> V {
@@ -60,7 +75,8 @@ pub(super) fn frame(f: &Frame) -> Result<Geo, String> {
         let line = Line::new(path(&t.p, t.lin, 6));
         let r2 = if t.r2 > 0.0 { t.r2 } else { t.r };
         let own = if t.m.is_empty() { m } else { mat(&t.m)? };
-        all.push((Pipework { line, r: [t.r, r2], flat: t.flat, m: own }, t.both));
+        let side = Pipework::sides(&line);
+        all.push((Pipework { line, side, r: [t.r, r2], flat: t.flat, m: own }, t.both));
     }
     let mut g = Geo::default();
     for (i, (t, both)) in all.iter().enumerate() {

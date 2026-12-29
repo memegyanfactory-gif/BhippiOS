@@ -371,7 +371,9 @@ fn rim(w: &Wheel, b: f64) -> Result<Geo, String> {
 fn cast(w: &Wheel) -> Result<Geo, String> {
     let m = mat(&w.m2)?;
     let mut g = Geo::default();
-    let (r0, r1) = (w.hub[0] * 0.90, w.rim - w.deep + 0.005);
+    // A deep rim is narrow at its edge: the arms have to reach well into it.
+    let into = if w.deep > 0.035 { w.deep * 0.45 } else { 0.005 };
+    let (r0, r1) = (w.hub[0] * 0.90, w.rim - w.deep + into);
     let arms: &[f64] = if w.fork > 0.0 { &[-1.0, 1.0] } else { &[0.0] };
     let stop = [0.0, 0.04, 0.10, 0.18, 0.30, 0.45, 0.60, 0.74, 0.85, 0.93, 0.975, 1.0];
     for k in 0..w.n {
