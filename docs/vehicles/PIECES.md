@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 219 pieces now.
+stands in `FLEET.md`. 229 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -281,13 +281,23 @@ stands in `FLEET.md`. 219 pieces now.
 | tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
 | cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
 
-## Work machines (`machines`): 3
+## Work machines (`machines`): 13
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
 | excavator | Bruin 360 | Crawler excavator | 133,884 | 11.3 m |
+| excavator-mini | Mole 18 | Mini excavator | 106,420 | 4.1 m |
 | dozer | Rhino 500 | Bulldozer | 136,703 | 6.8 m |
 | loader-wheel | Bison 24 | Wheel loader | 200,075 | 8.8 m |
+| backhoe | Stork 90 | Backhoe loader | 189,977 | 7.4 m |
+| skid-steer | Terrier S7 | Skid steer loader | 103,865 | 3.3 m |
+| telehandler | Mantis 17 | Telescopic handler | 121,964 | 6.0 m |
+| forklift | Ox 25 | Forklift | 72,498 | 3.5 m |
+| tractor | Clover 240 | Farm tractor | 149,361 | 5.3 m |
+| truck-mining | Mammoth 400 | Mining truck | 188,173 | 13.0 m |
+| dumper | Camel 40 | Articulated dump truck | 170,295 | 11.2 m |
+| roller | Pebble R12 | Road roller | 104,820 | 5.5 m |
+| grader | Levant G14 | Motor grader | 168,810 | 9.7 m |
 
 ## ? (`?`): 3
 
