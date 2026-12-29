@@ -30,6 +30,10 @@ pub(crate) fn air(shop: &Shop, a: &Air) -> Result<Geo, String> {
     Ok(match a {
         Air::Foil(f) => sides(foil::foil(shop, f)?, f.both),
         Air::Flap(f) => foil::flap(&f.of, f.k)?,
+        Air::Cover(c) => {
+            let (at, axis) = foil::hangs(&c.of, c.k)?;
+            swung(foil::cover(&c.of, c.k)?, at, axis, c.of.lids[c.k].open)
+        }
         Air::Turning(p) => turn::prop(p)?,
         Air::Rotor(r) => sides(turn::mast(r)?, r.both),
         Air::Blades(r) => turn::rotor(r)?,

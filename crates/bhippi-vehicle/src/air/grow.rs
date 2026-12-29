@@ -51,7 +51,7 @@ pub(crate) fn places(a: &mut Air, f: &mut dyn FnMut(Way<'_>)) {
             f(Way::Side(&mut h));
             c.hinge = [h[1], h[0]];
         }
-        Air::Foil(w) | Air::Flap(Flap { of: w, .. }) => {
+        Air::Foil(w) | Air::Flap(Flap { of: w, .. }) | Air::Cover(Cover { of: w, .. }) => {
             for s in &mut w.s {
                 if let [x, y, z, ..] = s.as_mut_slice() {
                     let mut q = [*x, *y, *z];
@@ -978,6 +978,17 @@ impl Grow {
                 both: w.both,
                 motion: Some(motion("turn", axis, s.range, &s.name)),
                 parts: vec![Part::Air(Air::Flap(Flap { of: w.clone(), k }))],
+                ..Node::default()
+            });
+        }
+        for (k, l) in w.lids.iter().enumerate().filter(|l| !l.1.name.is_empty()) {
+            let (at, axis) = foil::hangs(w, k)?;
+            self.s.nodes.push(Node {
+                n: l.n.clone(),
+                at: p3(at),
+                both: w.both,
+                motion: Some(motion("turn", axis, [l.range[0] - l.open, l.range[1] - l.open], &l.name)),
+                parts: vec![Part::Air(Air::Cover(Cover { of: w.clone(), k }))],
                 ..Node::default()
             });
         }

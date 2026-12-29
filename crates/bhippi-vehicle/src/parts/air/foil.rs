@@ -1,7 +1,7 @@
 //! Wings, fins and tailplanes: real aerofoils from station to station, their
 //! flaps, ailerons and slats cut out as pieces of their own.
 
-use crate::air::{Foil, Surf};
+use crate::air::{Foil, Hatch, Surf};
 use crate::math::*;
 use crate::mats::Mat;
 use crate::mesh::*;
@@ -229,11 +229,11 @@ impl<'a> Piece<'a> {
         shape: &'a Shape,
         lead: Option<&'a Surf>,
         trail: Option<&'a Surf>,
-        spars: &[f64],
-        line: f64,
+        f: &Foil,
         at: f64,
         fine: usize,
     ) -> Piece<'a> {
+        let line = f.line;
         let (l, c) = (lead.map_or(0.0, |s| cut(s, at)), trail.map_or(1.0, |s| cut(s, at)));
         let mut one: Vec<(f64, [f64; 3])> = Vec::new();
         for k in 0..=fine {
@@ -246,7 +246,13 @@ impl<'a> Piece<'a> {
             };
             one.push((u, [-1.0, 0.0, 0.0]));
         }
-        for s in spars.iter().filter(|s| **s > l + 0.03 && **s < c - 0.03) {
+        // The edges of openings lie on lines of their own.
+        for x in f.lids.iter().flat_map(|h| h.c).filter(|x| *x > l + 0.01 && *x < c - 0.01) {
+            let u = (x - l) / (c - l);
+            one.retain(|o| (o.0 - u).abs() > 0.020 || o.0 <= EDGE * 1.01 || o.0 >= 1.0);
+            one.push((u, [x, 0.0, 0.0]));
+        }
+        for s in f.spars.iter().filter(|s| **s > l + 0.03 && **s < c - 0.03) {
             let u = (s - l) / (c - l);
             one.retain(|o| o.1[0] >= 0.0 || (o.0 - u).abs() > 0.018 || o.0 <= 0.0 || o.0 >= 1.0);
             for (k, sink) in [(-1.0, 0.0), (0.0, 0.9), (1.0, 0.0)] {
@@ -370,6 +376,7 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
     let edge = f.edge.as_ref().map(|(w, n)| mat(n).map(|m| (*w, m))).transpose()?;
     let mut keys = vec![0.0, 1.0];
     keys.extend(f.surf.iter().flat_map(|s| s.a));
+    keys.extend(f.lids.iter().flat_map(|l| l.a));
     keys.sort_by(f64::total_cmp);
     keys.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
     let has = |t: f64, lead: bool| {
@@ -381,7 +388,7 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
         let (a, b) = (w[0], w[1]);
         let mid = (a + b) / 2.0;
         let (lead, trail) = (has(mid, true), has(mid, false));
-        let piece = Piece::new(shape, lead, trail, &f.spars, f.line, mid, 14);
+        let piece = Piece::new(shape, lead, trail, f, mid, 14);
         let mut rings: Vec<Vec<V>> = Vec::new();
         let steps = spans(shape, a, b, f.q, &f.ribs, f.line);
         let mut dark: Vec<bool> = Vec::new();
@@ -446,6 +453,13 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
                 };
             }
         }
+        for h in f.lids.iter().filter(|h| h.a[0] < mid && mid < h.a[1]) {
+            let there = |s: &Stop| {
+                let (x, top, sink) = at(s);
+                sink >= 0.0 && top == h.top && x > h.c[0] - 1e-6 && x < h.c[1] + 1e-6
+            };
+            skin.keep(|k| !(there(&piece.ring[k % n]) && there(&piece.ring[(k % n + 1) % n])));
+        }
         g.add(skin);
         let along = shape.rib(b).along;
         // Faces where it is cut otherwise from here on.
@@ -482,6 +496,9 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
         });
         let up = shape.out((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, top);
         g.add(line.facing(up));
+    }
+    for h in &f.lids {
+        g.add(room(shape, h)?);
     }
     let mut g = g.shaded(38.0);
     if f.nav {
@@ -588,6 +605,151 @@ pub(crate) fn flap(f: &Foil, k: usize) -> Result<Geo, String> {
     let mut g = g.shaded(38.0);
     if !s.lead {
         g.add(wicks(f, shape, &|t| t > s.a[0] - 1e-4 && t < s.a[1] + 1e-4));
+    }
+    Ok(g)
+}
+
+/// How deep the room behind an opening is at a place: never through the
+/// other side.
+fn depth(shape: &Shape, h: &Hatch, t: f64, x: f64) -> f64 {
+    let full = (shape.at(t, x, true, 0.0) - shape.at(t, x, false, 0.0)).len();
+    h.deep.min(full - 0.012).max(0.003)
+}
+
+/// The room behind an opening, with ribs across it.
+fn room(shape: &Shape, h: &Hatch) -> Result<Geo, String> {
+    let m = mat(&h.room)?;
+    let at = |u: f64, w: f64, s: f64| {
+        let (t, x) = (mix(h.a[0], h.a[1], u), mix(h.c[0], h.c[1], w));
+        shape.at(t, x, h.top, depth(shape, h, t, x) * s)
+    };
+    let mid = at(0.5, 0.5, 0.0);
+    let out = shape.out((h.a[0] + h.a[1]) / 2.0, (h.c[0] + h.c[1]) / 2.0, h.top);
+    let long = (at(1.0, 0.5, 0.0) - at(0.0, 0.5, 0.0)).len();
+    let wide = (at(0.5, 1.0, 0.0) - at(0.5, 0.0, 0.0)).len();
+    let (nu, nv) = (((long / 0.10) as usize).clamp(3, 40), ((wide / 0.10) as usize).clamp(3, 16));
+    let mut g = grid(nu, nv, m, |i, j| at(i as f64 / nu as f64, j as f64 / nv as f64, 1.0)).facing(out);
+    for side in h.walls.chars() {
+        let n = if matches!(side, 'f' | 'r') { nu } else { nv };
+        let wall = grid(n, 3, m, |i, j| {
+            let (u, s) = (i as f64 / n as f64, j as f64 / 3.0);
+            match side {
+                'f' => at(u, 0.0, s),
+                'r' => at(u, 1.0, s),
+                'i' => at(0.0, u, s),
+                _ => at(1.0, u, s),
+            }
+        });
+        let here = match side {
+            'f' => at(0.5, 0.0, 0.5),
+            'r' => at(0.5, 1.0, 0.5),
+            'i' => at(0.0, 0.5, 0.5),
+            _ => at(1.0, 0.5, 0.5),
+        };
+        g.add(wall.facing(mid - here));
+    }
+    // Ribs across its floor and one along it, pipes beside that.
+    let deep = depth(shape, h, (h.a[0] + h.a[1]) / 2.0, (h.c[0] + h.c[1]) / 2.0);
+    if deep > 0.05 {
+        let e = (deep * 0.07).clamp(0.008, 0.03);
+        let ribs = ((long / 0.24).round() as usize).clamp(2, 14);
+        for k in 0..ribs {
+            let u = (k as f64 + 0.5) / ribs as f64;
+            let line: Vec<V> = (0..=4).map(|j| at(u, f64::from(j) / 4.0, 1.0) + out * (e * 0.5)).collect();
+            let ups = [out; 5];
+            g.add(sweep(&line, Some(&ups), &bar_section(e * 0.6, e * 1.3, e * 0.2), m));
+        }
+        for (w, r, m) in [(0.28, 0.35, Mat::Steel), (0.35, 0.24, Mat::Copper), (0.70, 0.42, Mat::Rubber)] {
+            let r = e * r;
+            let line: Vec<V> = (0..=8)
+                .map(|j| {
+                    let u = 0.03 + 0.94 * f64::from(j) / 8.0;
+                    at(u, w + 0.02 * (u * 9.0).sin(), 1.0) + out * (e * 1.2 + r)
+                })
+                .collect();
+            g.add(tube(&line, r, 7, m));
+        }
+    }
+    Ok(g)
+}
+
+/// Where the cover of an opening hangs, and the way it turns to open.
+pub(crate) fn hangs(f: &Foil, k: usize) -> Result<(V, V), String> {
+    let shape = &Shape::new(f)?;
+    let h = f.lids.get(k).ok_or("there is no such opening")?;
+    let at = |t: f64, x: f64| shape.at(t, x, h.top, 0.0);
+    let ([a, b], [c, d]) = (h.a, h.c);
+    let (p, q) = match h.hinge.as_str() {
+        "f" => (at(a, c), at(b, c)),
+        "r" => (at(a, d), at(b, d)),
+        "i" => (at(a, c), at(a, d)),
+        "o" => (at(b, c), at(b, d)),
+        other => return Err(format!("it cannot hang on {other}")),
+    };
+    let axis = (q - p).unit();
+    let (t, x) = ((a + b) / 2.0, (c + d) / 2.0);
+    let o = p.lerp(q, 0.5);
+    let turned = axis.cross(at(t, x) - o).dot(shape.out(t, x, h.top)) < 0.0;
+    Ok((o, if turned { -axis } else { axis }))
+}
+
+/// The cover of an opening, shut.
+pub(crate) fn cover(f: &Foil, k: usize) -> Result<Geo, String> {
+    let shape = &Shape::new(f)?;
+    let h = f.lids.get(k).ok_or("there is no such opening")?;
+    let own = if h.top { None } else { f.m2.as_deref() };
+    let m = mat(h.m.as_deref().or(own).unwrap_or(&f.m))?;
+    let back = mat(&h.back)?;
+    let count = h.count.max(1);
+    let out = shape.out((h.a[0] + h.a[1]) / 2.0, (h.c[0] + h.c[1]) / 2.0, h.top);
+    let mut g = Geo::default();
+    for i in 0..count {
+        let share = |s: f64| mix(h.a[0], h.a[1], (i as f64 + s) / count as f64);
+        let gap = h.gap / shape.length;
+        let (a, b) = (share(0.0) + gap, share(1.0) - gap);
+        let chord = shape.rib((a + b) / 2.0).chord;
+        let (c, d) = (h.c[0] + h.gap / chord, h.c[1] - h.gap / chord);
+        let (long, wide) = ((b - a) * shape.length, (d - c) * chord);
+        let (nu, nv) = (((long / 0.12).ceil() as usize).clamp(2, 24), ((wide / 0.10).ceil() as usize).clamp(2, 12));
+        // Its edge is broken a little.
+        let e = 0.0035;
+        let stops = |n: usize, size: f64| {
+            let mut s = vec![0.0];
+            s.extend((0..=n).map(|k| mix(e / size, 1.0 - e / size, k as f64 / n as f64)));
+            s.push(1.0);
+            s
+        };
+        let (su, sv) = (stops(nu, long), stops(nv, wide));
+        let (mu, mv) = (su.len() - 1, sv.len() - 1);
+        let at = |u: f64, w: f64, sink: f64| {
+            let (t, x) = (mix(a, b, u), mix(c, d, w));
+            shape.at(t, x, h.top, sink.min(depth(shape, h, t, x) * 0.8))
+        };
+        let edge = |i: usize, j: usize| i == 0 || j == 0 || i == mu || j == mv;
+        let skin = |i: usize, j: usize| at(su[i], sv[j], if edge(i, j) { 0.0012 } else { 0.0 });
+        g.add(grid(mu, mv, m, skin).facing(out).shaded(38.0));
+        // Inside: a frame round a pressed field.
+        let inner = |i: usize, j: usize| {
+            let field = i > 1 && j > 1 && i + 1 < mu && j + 1 < mv;
+            at(su[i], sv[j], h.thick * if field { 0.55 } else { 1.0 })
+        };
+        g.add(grid(mu, mv, back, inner).facing(-out).shaded(38.0));
+        let mid = at(0.5, 0.5, h.thick * 0.5);
+        for (n, along) in [(mu, true), (mv, false)] {
+            for end in [false, true] {
+                let place = |k: usize, s: usize| {
+                    let (i, j) = match (along, end) {
+                        (true, false) => (k, 0),
+                        (true, true) => (k, mv),
+                        (false, false) => (0, k),
+                        (false, true) => (mu, k),
+                    };
+                    if s == 0 { skin(i, j) } else { inner(i, j) }
+                };
+                let wall = grid(n, 1, m, place);
+                g.add(wall.facing(place(n / 2, 0) - mid).shaded(38.0));
+            }
+        }
     }
     Ok(g)
 }

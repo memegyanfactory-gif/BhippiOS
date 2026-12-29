@@ -41,6 +41,7 @@ pub enum Air {
     Walls(Walls),
     Whirl(Fan),
     Flap(Flap),
+    Cover(Cover),
     Pane(Pane),
     Door(Door),
     Bay(Bay),
@@ -423,6 +424,8 @@ pub struct Foil {
     pub root: Option<String>,
     pub fillet: f64,
     pub surf: Vec<Surf>,
+    /// Openings in its skin with their covers: gear doors, spoilers.
+    pub lids: Vec<Hatch>,
     /// Fairings of the flap tracks: share of the span, length, height.
     pub tracks: Vec<P3>,
     /// Lights at the tip.
@@ -453,6 +456,7 @@ impl Default for Foil {
             root: None,
             fillet: 0.0,
             surf: Vec::new(),
+            lids: Vec::new(),
             tracks: Vec::new(),
             nav: false,
             wicks: None,
@@ -495,6 +499,68 @@ impl Default for Surf {
             gap: 0.006,
         }
     }
+}
+
+/// A piece of a foil's skin that opens: a gear door, a spoiler, an air brake.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Hatch {
+    pub n: String,
+    /// Without a name there is no cover: only the opening.
+    pub name: String,
+    /// Shares of the span and of the chord it reaches over.
+    pub a: P2,
+    pub c: P2,
+    /// In the upper side: a spoiler.
+    pub top: bool,
+    /// The side it hangs on: `f`, `r`, or `i` and `o` for the end nearer to
+    /// the root or to the tip.
+    pub hinge: String,
+    /// How far it stands open, and how far it goes.
+    pub open: f64,
+    pub range: P2,
+    /// So many side by side that move together.
+    pub count: usize,
+    pub thick: f64,
+    /// How deep the room behind it is, what it is made of, and which of its
+    /// walls are there.
+    pub deep: f64,
+    pub room: String,
+    pub walls: String,
+    pub m: Option<String>,
+    pub back: String,
+    pub gap: f64,
+}
+
+impl Default for Hatch {
+    fn default() -> Self {
+        Self {
+            n: "hatch".into(),
+            name: String::new(),
+            a: [0.1, 0.3],
+            c: [0.3, 0.5],
+            top: false,
+            hinge: "f".into(),
+            open: 0.0,
+            range: [0.0, 80.0],
+            count: 1,
+            thick: 0.016,
+            deep: 0.2,
+            room: "tone1".into(),
+            walls: "frio".into(),
+            m: None,
+            back: "tone1".into(),
+            gap: 0.003,
+        }
+    }
+}
+
+/// The cover of one of a foil's openings.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cover {
+    pub of: Foil,
+    pub k: usize,
 }
 
 /// One moving surface of a foil.
