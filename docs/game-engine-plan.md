@@ -1794,6 +1794,14 @@ Made by our own crate `bhippi-vehicle` from a settings file each (`library/*.veh
 - [ ] **G3.48d** The HTML viewer `docs/vehicles/index.html`: turn, zoom, wireframe, maps, paint, live wear, a feedback box on every vehicle.
 - [ ] **G3.48e** Three of them also made by Codex from the same request, shown beside ours with a tag on each.
 - [ ] **G3.48f** The vehicles in the library, with pictures, sizes and shelves, made when they are added.
+- [ ] **G3.48g** Lamps that do what real ones do: daytime, dipped and full beam, fog, tail, brake and reverse lamps and indicators that run outwards, on every vehicle, worked by component, script and the viewer (owner, 2026-12-29).
+
+Added 2026-12-29 at the owner's request ("300 to 400 pieces", "properly categorized", "same detailing from inside and outside both"). The list with every piece and its state is `docs/vehicles/FLEET.md`.
+
+- [ ] **G3.49** The fleet. First the fifteen vehicles of G3.48a completely, then one of everything the owner named (wave 2: tanks, planes, fighter jets, helicopters, rockets, spaceships, UFO, flying car, garbage truck, minivan, scooters, bikes, jet ski, boats, cruise ship, warships), then the families up to 300 to 400 pieces.
+- [ ] **G3.49a** Moving parts: a settings file may have nodes that turn, spin or slide (turret, rotor, propeller, track, landing gear, hatch, crane), with axis and range in the file, moved by component and script.
+- [ ] **G3.49b** Relatives: a settings file can start `from` another one and change it.
+- [ ] **G3.49c** Categories: fourteen of them, the same on the page and as shelves in the library.
 
 ### 17.5 G4 — Editing in the viewport
 

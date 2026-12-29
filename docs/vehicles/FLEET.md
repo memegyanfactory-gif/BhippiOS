@@ -1,0 +1,158 @@
+# The fleet: every vehicle of the library
+
+STATUS: WORKING
+
+The owner's order of 29 December 2026: finish the first 15 cars completely, then tanks, planes, fighter jets, rockets,
+spaceships, UFOs, flying cars, pickups, garbage trucks, minivans, scooters, bikes, jet skis, boats, cruise ships and 3 to
+5 warships up to the biggest one where helicopters land, and helicopters. "With same precision and same detailing from
+inside and outside both. It should have everything." 300 to 400 pieces in total, properly categorized, all of them on
+the page (`docs/vehicles/index.html`, served at http://localhost:8731).
+
+## How to go on with this work
+
+- Worktree `D:\Projects\Bhippi OS\.claude\worktrees\vehicles`, branch `feat/vehicles`. Commit small and often, only your
+  own paths: the PC restarts by itself. At most 5 helpers, `CARGO_BUILD_JOBS=3` each, no heavy work on the graphics
+  card, no sound, nothing published or installed, no questions while the owner sleeps.
+- The maker: `crates/bhippi-vehicle`. One `vehicles/<id>.vehicle.json` is one vehicle. Build with
+  `CARGO_TARGET_DIR=D:/BhippiBuild/vehicles-kit cargo build -p bhippi-vehicle --example vehicles`.
+- What a file must hold: `CONTRACT.md`. What a settings file may say: `SETTINGS.md`. Paint and wear: `SHADING.md`.
+- **A piece is done** when all of this holds: its shut lines are even (`--gauge`: no folds, next to nothing uneven); no
+  part floats, sticks out or cuts through another; the inside is modelled wherever one can look or walk in; every lamp
+  works (day, beam, tail, brake, reverse, indicators); what moves has its own node; it is 100% quads and within its
+  budget; somebody has looked at it from all sides, close up and inside, and compared it with photos of real ones; it
+  is packed for the page with a picture, a category and its facts.
+- Tick `[x]` only then. `[~]` is built but not finished.
+
+## Categories
+
+The page filters by them and the library's shelves use the same ones (`category` in the settings file):
+
+| `category` | On the page | Order numbers |
+|---|---|---|
+| `sports` | Race and sports cars | 1000 |
+| `cars` | Sedans and everyday cars | 2000 |
+| `offroad` | SUVs and off-roaders | 3000 |
+| `trucks` | Trucks, vans and buses | 4000 |
+| `bikes` | Bikes and scooters | 5000 |
+| `army` | Tanks and army | 6000 |
+| `planes` | Planes | 7000 |
+| `jets` | Fighter jets | 8000 |
+| `helicopters` | Helicopters | 9000 |
+| `space` | Rockets, spaceships and UFOs | 10000 |
+| `flying` | Flying cars | 11000 |
+| `boats` | Boats and jet skis | 12000 |
+| `ships` | Ships and warships | 13000 |
+| `machines` | Work machines | 14000 |
+
+`kind` says it more exactly ("Garbage truck") and is searched too.
+
+## Wave 1: the first fifteen (finish these first)
+
+| Id | Name | Category | State |
+|---|---|---|---|
+| supercar | | sports | [~] |
+| hypercar | | sports | [~] |
+| gt-coupe | Marlowe GT | sports | [~] |
+| race-gt | | sports | [~] |
+| formula | Monoposto One | sports | [~] |
+| muscle | Ironside | sports | [~] |
+| sedan-lux | Regent | cars | [~] |
+| sedan-sport | | cars | [~] |
+| hatch-rally | Pepper | sports | [~] |
+| suv-lux | Altara | offroad | [~] |
+| suv-box | | offroad | [~] |
+| offroad-4x4 | | offroad | [~] |
+| pickup | | trucks | [~] |
+| semi | | trucks | [~] |
+| truck-6x6 | Goliath 6x6 | trucks | [ ] |
+
+## Wave 2: one of everything the owner named
+
+Named in the order they were asked for. Each is a base that later pieces are built from.
+
+| Id | What | Category |
+|---|---|---|
+| tank-main | Modern main battle tank | army |
+| tank-medium | Tank of the 1940s | army |
+| airliner | Twin-engine airliner, cabin and cockpit | planes |
+| prop-trainer | Single propeller plane | planes |
+| jet-stealth | Twin-engine stealth fighter | jets |
+| jet-delta | Single-engine delta fighter with canards | jets |
+| rocket-orbital | Launch rocket with stages, engines, capsule | space |
+| rocket-booster | Booster that lands again, legs and grid fins | space |
+| starfighter | Spaceship, one pilot | space |
+| starfreighter | Spaceship with bridge, hold and ramp | space |
+| ufo-saucer | UFO with dome, inside | space |
+| flying-car | Flying car on ducted fans | flying |
+| garbage-truck | Garbage truck, rear loader with moving hopper | trucks |
+| minivan | Minivan, three rows | trucks |
+| pickup-crew | Heavy double-cab pickup | trucks |
+| scooter-city | Motor scooter | bikes |
+| scooter-kick | Electric kick scooter | bikes |
+| bike-super | Superbike | bikes |
+| bike-cruiser | Cruiser | bikes |
+| bike-dirt | Dirt bike | bikes |
+| bicycle-road | Road bicycle | bikes |
+| jetski | Jet ski: motorboat and bike in one | boats |
+| speedboat | Open speedboat | boats |
+| yacht | Motor yacht with cabins | boats |
+| cruise-ship | Cruise ship | ships |
+| battleship-heavy | The heaviest battleship: triple turrets, helipad aft | ships |
+| carrier | Aircraft carrier: deck, island, lifts, helipads | ships |
+| destroyer | Destroyer with helipad and hangar | ships |
+| frigate | Frigate with helipad | ships |
+| helicopter-attack | Attack helicopter | helicopters |
+| helicopter-rescue | Rescue helicopter with cabin and winch | helicopters |
+
+## Wave 3: the families, up to 300 to 400 pieces
+
+A base gets relatives through `from` in the settings file: they share what is the same and differ in body, purpose and
+fittings, never only in colour. Counted with waves 1 and 2.
+
+- **sports (32)**: roadster, targa, spider, track-day car, Le Mans prototype, touring car, stock car, rally-raid car,
+  drift coupe, time-attack car, dragster, land-speed car, hill-climb car, electric hypercar, grand tourer of the 1960s,
+  roadster of the 1960s, wedge of the 1980s, racer of the 1930s, junior formula, oval racer, kart, hot rod, kei sports
+  car, wide-body coupe, muscle convertible, lightweight club racer.
+- **cars (30)**: compact hatchback, city car, kei car, estate, sports estate, shooting brake, limousine, stretch
+  limousine, electric sedan, four-seat coupe, four-seat convertible, taxi, police sedan, unmarked police car, cars of
+  the 1950s, 1960s, 1970s and 1980s, bubble car, hearse, driving-school car, delivery hatchback, robotaxi, lowrider.
+- **offroad (26)**: crossover, coupe SUV, electric SUV, two-door 4x4, open safari 4x4, expedition 4x4 with roof tent,
+  police SUV, mountain-rescue SUV, 6x6 off-roader, rock crawler, sand rail, dune buggy, side-by-side, quad, snowmobile,
+  amphibious 4x4, desert racer, military 4x4, beach car.
+- **trucks (58)**: single-cab, lifted, classic and utility pickups, tow truck, cargo van, high-roof van, camper van, food
+  truck, ice-cream van, ambulance, police van, parcel van, cash van, motorhome, minibus, city bus, articulated bus,
+  double-decker, school bus, coach, sleeper bus; box truck, flatbed, dump truck, concrete mixer, tanker, car carrier,
+  logging truck, container truck, refrigerated truck, livestock truck, street sweeper, snow plough, water truck, fire
+  engine, ladder truck, heavy wrecker, aerial lift, crane truck, side-loader garbage truck, skip truck, cab-over
+  tractor, classic long-nose tractor, electric tractor; trailers: box, curtain, tanker, flatbed, lowboy, container.
+- **bikes (36)**: naked bike, cafe racer, scrambler, chopper, bobber, tourer, adventure bike, supermoto, trial bike,
+  electric motorcycle, police motorcycle, sidecar outfit, race replica, classic twin, moped, maxi scooter, three-wheel
+  scooter, trike, auto rickshaw, cargo trike, mountain bike, city bike, BMX, folding bike, cargo bike, e-bike, tandem,
+  time-trial bike, penny-farthing, child's bike, monowheel, light bike of the future.
+- **army (34)**: heavy tank, light tank, tank destroyer, tank of 1917, infantry fighting vehicle, 8x8 carrier, tracked
+  carrier, self-propelled howitzer, rocket launcher truck, air-defence vehicle, missile truck, armoured car, mine-proof
+  truck, half-track, scout car of the 1940s, patrol 4x4, 6x6 army truck, tank transporter, bridge layer, recovery tank,
+  amphibious carrier, command vehicle, radar truck, field ambulance, fuel truck, scout robot, hover tank, walker.
+- **planes (34)**: wide-body airliner, double-deck airliner, regional jet, turboprop, business jet, cargo plane, big
+  freighter, bush plane, seaplane, flying boat, biplane, triplane, aerobatic plane, glider, crop duster, water bomber,
+  supersonic airliner, airliner of the 1930s, mail plane, ultralight, fighters and bombers of the 1940s, tanker plane,
+  radar plane, racing plane, quadcopter drone, fixed-wing drone.
+- **jets (22)**: air-superiority twin, multirole single, swing-wing, attack jet, trainer, jump jet, carrier jet, stealth
+  single, stealth bomber, strategic bomber, spy plane, jets of the 1950s, interceptor, combat drone, sixth generation.
+- **helicopters (20)**: light, news, police, medevac, transport, tandem rotor, heavy crane, naval, coaxial, scout,
+  stealth, tilt rotor, firefighting, VIP, autogyro, two-seater of the 1950s, delivery drone.
+- **space (40)**: moon rocket, heavy launcher, small launcher, space plane, capsule, lander, moon rover, Mars rover,
+  station, satellites, telescope; interceptor, bomber, gunship, dropship, shuttle, corvette, cruiser, capital ship,
+  miner, explorer, racer, escape pod, probe; mothership, cigar, triangle, sphere, alien fighter, alien walker.
+- **flying (14)**: air taxi, police flying car, sports flying car, flying van, roadable plane, hover bike, hover board,
+  racing pod, cargo drone, jet pack.
+- **boats (34)**: stand-up and touring jet skis, RIB, fishing boat, trawler, sailing yacht, catamaran, superyacht,
+  sailing dinghy, rowing boat, canoe, kayak, gondola, pontoon boat, airboat, tugboat, lifeboat, police boat, fire boat,
+  hovercraft, hydrofoil, houseboat, offshore racer, hydroplane, pedal boat, longship, junk, galleon, submersible.
+- **ships (28)**: battleship of 1916, fast battleship, missile cruiser, stealth destroyer, corvette, helicopter carrier,
+  landing ship, patrol ship, minehunter, attack submarine, missile submarine, submarine of the 1940s, hospital ship;
+  ferry, container ship, bulk carrier, oil tanker, gas carrier, icebreaker, research ship, ocean liner of 1912, paddle
+  steamer, tall ship, car carrier, heavy-lift ship.
+- **machines (24)**: excavator, mini excavator, bulldozer, wheel loader, backhoe, grader, roller, paver, dumper, mining
+  truck, mobile crane, crawler crane, forklift, telehandler, tractor, combine, sprayer, skid steer, airport tug, golf
+  cart, ride-on mower, drilling rig.
