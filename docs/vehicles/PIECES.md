@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 256 pieces now.
+stands in `FLEET.md`. 259 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -151,7 +151,7 @@ stands in `FLEET.md`. 256 pieces now.
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
 
-## Fighter jets (`jets`): 19
+## Fighter jets (`jets`): 22
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -174,6 +174,9 @@ stands in `FLEET.md`. 256 pieces now.
 | jet-light | Sparrow 5 | Light twin-engine fighter | 199,149 | 15.4 m |
 | jet-bomber | Monarch B7 | Strategic bomber | 458,325 | 43.7 m |
 | jet-wing | Nocturne B3 | Stealth bomber | 192,023 | 40.0 m |
+| jet-drone | Revenant X2 | Carrier-borne combat drone | 91,882 | 15.8 m |
+| jet-sixth | Aether NX | Sixth-generation prototype | 229,845 | 20.9 m |
+| jet-strike | Drake 34 | Side-by-side strike fighter | 329,613 | 23.0 m |
 
 ## Helicopters (`helicopters`): 2
 
