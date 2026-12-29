@@ -470,6 +470,9 @@ fn part(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
                     d: *d,
                     back: *back,
                     room: *room,
+                    roll: (spec.panels.iter().flat_map(|p| &p.holes))
+                        .filter(|h| h.c == *c)
+                        .fold(0.0, |a, h| h.roll[1].max(a)),
                     m: m(k)?,
                     frame: *frame,
                     frame_m: m(frame_m)?,

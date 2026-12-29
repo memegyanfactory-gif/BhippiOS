@@ -921,6 +921,8 @@ pub(crate) struct GrilleShape<'a> {
     pub back: f64,
     /// How far the dark behind the bars goes in.
     pub room: f64,
+    /// How far the opening's own rolled edge goes in.
+    pub roll: f64,
     pub m: Mat,
     pub frame: f64,
     pub frame_m: Mat,
@@ -933,7 +935,8 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
     let on = shop.master(Some(s.on.unwrap_or(&d.on)))?;
     let aim = Aim::new(s.dir);
     let sides = quarters(d, on, aim.dir)?;
-    let cloth = Cloth::new(&sides, on);
+    // One that lies deep spans its opening; it does not follow the bodywork.
+    let cloth = if s.back < 0.05 { Cloth::new(&sides, on) } else { Cloth::bare(&sides) };
     let [wide, high] = cloth.size;
     let place = |u: f64, w: f64, back: f64| cloth.at(u, w).0 - aim.dir * back;
     let mut g = Geo::default();
@@ -1036,22 +1039,55 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
     let walls = s.style != "frame";
     let deep = s.back + s.d + s.room;
     let c = place(0.5, 0.5, deep);
-    for (k, side) in sides.iter().enumerate() {
-        if !walls || side.p.iter().all(|p| p.x.abs() < 1e-6) {
-            continue;
-        }
-        let n = if k % 2 == 0 { 24 } else { 12 };
-        let wall = grid(n, 3, Mat::Dark, |i, j| {
-            let (p, k) = on.snap(side.get(i as f64 / n as f64));
-            p - k * 0.012 - aim.dir * (deep * [0.0, 0.12, 0.5, 1.0][j])
-        });
-        let f = wall.face_normal(wall.q[wall.q.len() / 2]);
-        let at = wall.p[wall.q[wall.q.len() / 2][0] as usize];
-        g.add(if f.dot(c - at) >= 0.0 { wall } else { wall.flipped() });
-    }
-    // Dark behind it.
     if walls {
-        let b = grid(12, 6, Mat::Dark, |i, j| place(i as f64 / 12.0, j as f64 / 6.0, deep));
+        // The outline, its points closer together where it turns.
+        let mut ring: Vec<(V, V)> = Vec::new();
+        let mut from = vec![0];
+        for side in &sides {
+            let stops = side.stops(0.0005, 0.08);
+            ring.extend(stops[..stops.len() - 1].iter().map(|t| on.snap(side.get(*t))));
+            from.push(ring.len());
+        }
+        let n = ring.len();
+        let mut out: Vec<V> = (0..n)
+            .map(|i| {
+                let (p, k) = ring[i];
+                let t = (ring[(i + 1) % n].0 - p).unit() + (p - ring[(i + n - 1) % n].0).unit();
+                let o = t.cross(k);
+                if p.x.abs() < 1e-6 { v(0.0, o.y, o.z).unit() } else { o.unit() }
+            })
+            .collect();
+        let mid = place(0.5, 0.5, 0.0);
+        if ring.iter().zip(&out).map(|(r, o)| o.dot(r.0 - mid)).sum::<f64>() < 0.0 {
+            out.iter_mut().for_each(|o| *o = *o * -1.0);
+        }
+        // They begin behind the rolled edge of the opening, not in it.
+        let edge = if s.roll + 0.008 < deep { s.roll } else { 0.0 };
+        for (k, side) in sides.iter().enumerate() {
+            if side.p.iter().all(|p| p.x.abs() < 1e-6) {
+                continue;
+            }
+            let wall = grid(from[k + 1] - from[k], 3, Mat::Dark, |i, j| {
+                let i = (from[k] + i) % n;
+                let ((p, k), o) = (ring[i], out[i] * 0.003);
+                match j {
+                    0 if edge > 0.0 => p + o - k * (edge * 0.75),
+                    1 if edge > 0.0 => p + o - k * (edge + 0.0015),
+                    2 if edge > 0.0 => p - aim.dir * (edge + 0.006),
+                    3 => p - aim.dir * (deep + 0.003),
+                    _ => p - k * 0.012 - aim.dir * (deep * [0.0, 0.12, 0.5][j]),
+                }
+            });
+            let f = wall.face_normal(wall.q[wall.q.len() / 2]);
+            let at = wall.p[wall.q[wall.q.len() / 2][0] as usize];
+            g.add(if f.dot(c - at) >= 0.0 { wall } else { wall.flipped() });
+        }
+        // Dark behind it, a little wider than the walls.
+        let b = grid(12, 6, Mat::Dark, |i, j| {
+            let q = place(i as f64 / 12.0, j as f64 / 6.0, deep);
+            let w = c + (q - c) * 1.05;
+            if q.x.abs() < 1e-6 { v(0.0, w.y, w.z) } else { w }
+        });
         g.add(if b.face_normal(b.q[0]).dot(aim.dir) >= 0.0 { b } else { b.flipped() });
     }
     if s.frame > 0.0 {

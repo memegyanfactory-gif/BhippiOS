@@ -344,6 +344,13 @@ pub(crate) struct Cloth {
 
 impl Cloth {
     pub fn new(sides: &[Line; 4], m: &Master) -> Cloth {
+        Cloth::over(sides, |q| m.snap(q))
+    }
+    /// One that only its outline holds, whatever the surface does between.
+    pub fn bare(sides: &[Line; 4]) -> Cloth {
+        Cloth::over(sides, |q| (q, Y))
+    }
+    fn over(sides: &[Line; 4], lay: impl Fn(V) -> (V, V)) -> Cloth {
         let n = [36, 20];
         let mut top = sides[2].p.clone();
         top.reverse();
@@ -360,7 +367,7 @@ impl Cloth {
                         + b.get(1.0) * (x * (1.0 - y))
                         + t.get(0.0) * ((1.0 - x) * y)
                         + t.get(1.0) * (x * y));
-                let (s, k) = m.snap(q);
+                let (s, k) = lay(q);
                 p.push(s);
                 normal.push(k);
             }

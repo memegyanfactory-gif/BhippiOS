@@ -122,21 +122,23 @@ impl Master {
         let (mut found, hit) = look(a, b);
         if hit && !self.press.is_empty() {
             // A pressing moves the place sideways a little: aim again.
-            for _ in 0..2 {
-                let q = found.0;
-                let (x, y) = match side {
-                    Side::S => (q.z, q.y),
-                    Side::T => (q.x, q.z),
-                    Side::F | Side::R => (q.x, q.y),
-                };
-                if (x - a).abs().max((y - b).abs()) < 1e-4 {
+            let off = |q: V| match side {
+                Side::S => (a - q.z, b - q.y),
+                Side::T => (a - q.x, b - q.z),
+                Side::F | Side::R => (a - q.x, b - q.y),
+            };
+            let (mut aim, mut d) = ((a, b), off(found.0));
+            for _ in 0..4 {
+                if d.0.abs().max(d.1.abs()) < 1e-4 {
                     break;
                 }
-                let (next, hit) = look(2.0 * a - x, 2.0 * b - y);
-                if !hit {
+                aim = (aim.0 + d.0, aim.1 + d.1);
+                let (next, hit) = look(aim.0, aim.1);
+                let left = off(next.0);
+                if !hit || left.0.hypot(left.1) >= d.0.hypot(d.1) {
                     break;
                 }
-                found = next;
+                (found, d) = (next, left);
             }
         }
         found
