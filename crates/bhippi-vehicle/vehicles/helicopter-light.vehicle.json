@@ -6,7 +6,7 @@
   "skin": {"paint": "flush:0.55"},
   "colors": {
     "tone1": "#ccd0cf/0.72/0", "tone2": "#23272a/0.55/0", "tone3": "#e3b52a/0.5/0", "tone4": "#c0301f/0.45/0", "tone5": "#70777b/0.5/0",
-    "tone6": "#8d8478/0.8/0", "fabric": "#5b4a3a", "hot": "#5a5148/0.45/1", "lamp_window": "#b9c86a/0.5/0", "leather2": "#6b563f", "carpet": "#4a453e"
+    "tone6": "#8d8478/0.8/0", "fabric": "#5b4a3a", "hot": "#5a5148/0.45/1", "lamp_window": "#ccd8e2/0.5/0", "leather2": "#6b563f", "carpet": "#4a453e"
   },
   "masters": {
     "body": {
