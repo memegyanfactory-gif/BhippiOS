@@ -193,6 +193,11 @@ pub fn view(input: &PickerInput, now: i64, with_logos: bool) -> Picker {
             let p = &input.providers[*ix];
             let name = &p.name;
             let (status, title, why) = match &p.status {
+                ProviderStatus::Ready if p.lacks_open_models() => (
+                    "missing",
+                    Some("No open models yet".into()),
+                    Some("Get one on the PC, in Settings › Get models.".into()),
+                ),
                 ProviderStatus::Ready => ("ready", None, None),
                 ProviderStatus::NotInstalled { .. } if p.is_open_models() => (
                     "missing",
@@ -274,7 +279,7 @@ pub fn check(input: &PickerInput, pick: &Pick) -> Result<(), String> {
     let tile = tiles
         .find(|p| p.account.as_ref().map(|a| a.id.as_ref()) == pick.account.as_deref())
         .ok_or("That provider is not set up on the PC.")?;
-    if !tile.status.is_ready() {
+    if !tile.status.is_ready() || tile.lacks_open_models() {
         return Err(format!("{} can't be used right now.", tile.name));
     }
     if pick.model.as_ref().is_some_and(|m| m.trim().is_empty() || m.len() > 200) {

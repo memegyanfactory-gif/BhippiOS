@@ -389,6 +389,14 @@ pub fn default_choice() -> String {
     offered().into_iter().next().map_or_else(|| OWN[0].choice(), |m| m.id)
 }
 
+/// The model a chat has, or the first one there is: a chat keeps its own. One
+/// of OpenCode's online models (offered by mistake until 0.1.45) is none.
+pub fn keep_or_first(model: Option<String>) -> Option<String> {
+    model
+        .filter(|m| m.starts_with("bhippi-"))
+        .or_else(|| offered().into_iter().next().map(|m| m.id))
+}
+
 /// The model on this PC a choice names, if it is one of those.
 pub fn chosen(choice: &str) -> Option<&'static LocalModel> {
     models().into_iter().find(|m| m.choice() == choice || m.id == choice)
@@ -882,14 +890,17 @@ mod tests {
     #[test]
     fn only_models_that_are_here_are_offered() {
         let gone = &OWN[OWN.len() - 1];
+        server::set_here(&OWN[0], true);
         server::set_here(gone, false);
         let list = offered();
-        server::set_here(gone, true);
         assert!(list.iter().all(|m| m.id != gone.choice()), "{list:?}");
         assert!(list.iter().all(|m| m.id.starts_with("bhippi-")), "none of OpenCode's own");
         assert!(list.iter().any(|m| m.id == OWN[0].choice()));
         assert_eq!(list.iter().filter(|m| m.is_default).count(), 1);
         assert_eq!(default_choice(), list[0].id, "one answer for the picker and the chat");
+        let kept = Some("bhippi-18082/coder".to_string());
+        assert_eq!(keep_or_first(kept.clone()), kept);
+        assert_eq!(keep_or_first(Some("opencode/big-pickle".into())), Some(list[0].id.clone()));
     }
 
     #[test]

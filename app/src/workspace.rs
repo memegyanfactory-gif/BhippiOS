@@ -1886,7 +1886,7 @@ impl Workspace {
         // An open model is always named: which one comes first changes with
         // every download.
         if agent == crate::local_models::AGENT {
-            model.get_or_insert_with(crate::local_models::default_choice);
+            model = crate::local_models::keep_or_first(model);
         }
         // Picking the CLI's own default means "no explicit model".
         else if let Some(Ok(models)) = self.extras.get(&agent).and_then(|e| e.models.as_ref())
@@ -1987,7 +1987,10 @@ impl Workspace {
         };
         let permission = self.default_mode();
         // Settings › Models & Keys: the agent's default model and effort.
-        let (model, effort) = crate::prefs::agent_defaults(&self.store, &agent);
+        let (mut model, effort) = crate::prefs::agent_defaults(&self.store, &agent);
+        if agent == crate::local_models::AGENT {
+            model = crate::local_models::keep_or_first(model);
+        }
         let chat = self.with_store(|store| {
             let mut chat = store.create_chat(project_id, &agent)?;
             store.set_chat_settings(
@@ -2353,13 +2356,30 @@ impl Workspace {
                 }
             };
         }
-        let (chat, project) = self.chat_and_project(chat_id)?;
+        let (chat, _) = self.chat_and_project(chat_id)?;
         let agent_id = chat.agent_id.clone();
-        let settings = ChatSettings {
-            model: chat.model.clone(),
-            effort: chat.effort.clone(),
-            mode: chat.mode,
-        };
+        let mut model = chat.model.clone();
+        if agent_id == crate::local_models::AGENT {
+            // Chats from before 0.1.46 may have none, or an online one.
+            model = crate::local_models::keep_or_first(model);
+            if model != chat.model {
+                let (effort, mode) = (chat.effort.clone(), chat.mode);
+                self.with_store(|store| {
+                    store.set_chat_settings(
+                        chat_id,
+                        &agent_id,
+                        model.as_deref(),
+                        effort.as_deref(),
+                        mode,
+                    )
+                });
+                if let Some(chat) = self.chats.iter_mut().find(|c| c.id == chat_id) {
+                    chat.model = model.clone();
+                }
+            }
+        }
+        let (chat, project) = self.chat_and_project(chat_id)?;
+        let settings = ChatSettings { model, effort: chat.effort.clone(), mode: chat.mode };
         let cwd = match self.cwds.get(chat_id) {
             Some(cwd) => Ok(cwd.clone()),
             None if chat.workspace == WorkspaceMode::Worktree => {

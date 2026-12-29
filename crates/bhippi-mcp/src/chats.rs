@@ -294,7 +294,7 @@ pub trait ChatOps: Send + Sync {
 
 /// The setting holding the model ids an agent's CLI listed last (a JSON
 /// list), written by the app when it reads the models: `models.known.<agent>`.
-pub const KNOWN_MODELS_PREFIX: &str = "models.known.";
+pub use bhippi_core::providers::KNOWN_MODELS_PREFIX;
 
 /// One agent in `agent_options`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -2582,12 +2582,12 @@ impl ChatOps for CoreChatOps {
             },
             None => draft.brief,
         };
+        self.check_model(&agent, args.model.as_deref())?;
         let model = if agent == source.agent_id && args.model.is_none() {
             source.model.clone()
         } else {
             args.model
         };
-        self.check_model(&agent, model.as_deref())?;
         let outcome = self
             .hub
             .handoff(HandoffRequest {

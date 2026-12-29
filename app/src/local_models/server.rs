@@ -87,8 +87,8 @@ struct State {
     room: Option<(Instant, Room)>,
     /// Downloads under way, by model; set to true, one stops.
     downloads: HashMap<&'static str, Arc<AtomicBool>>,
-    /// Models whose files are not on this PC, by the last look.
-    gone: HashSet<&'static str>,
+    /// Whether a model's files are on this PC, by the last look.
+    here: HashMap<&'static str, bool>,
     /// The same for an engine that is fetched to load a model.
     fetching: HashMap<&'static str, Arc<AtomicBool>>,
     /// Hugging Face ids of models whose folder is being deleted.
@@ -164,12 +164,16 @@ pub(super) fn note(model: &'static LocalModel, change: impl FnOnce(&mut LocalMod
 
 /// Whether a model's files are on this PC, or a server runs it.
 pub fn is_here(model: &LocalModel) -> bool {
-    !state().gone.contains(model.id)
+    if let Some(here) = state().here.get(model.id) {
+        return *here;
+    }
+    // Not looked at yet: only its files are, that takes no time.
+    let here = files(model).is_some();
+    *state().here.entry(model.id).or_insert(here)
 }
 
 pub(super) fn set_here(model: &LocalModel, here: bool) {
-    let news = if here { state().gone.remove(model.id) } else { state().gone.insert(model.id) };
-    if news {
+    if state().here.insert(model.id, here) != Some(here) {
         changed();
     }
 }
@@ -528,6 +532,7 @@ fn finish(model: &'static LocalModel, done: Result<(), Trouble>) -> Result<(), S
         Err(why) => {
             let why = why.say(model);
             let missing = files(model).is_none();
+            set_here(model, !missing);
             note(model, |f| {
                 f.phase =
                     if missing { LocalPhase::Missing } else { LocalPhase::Failed(why.clone()) };

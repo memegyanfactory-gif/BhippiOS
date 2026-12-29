@@ -555,7 +555,7 @@ impl Workspace {
             return false;
         }
         // Nothing is wrong with it: there is no model on this PC yet.
-        if agent_id == crate::local_models::AGENT && matches!(extras.models, Some(Ok(_))) {
+        if agent_id == crate::local_models::AGENT && !matches!(extras.models, Some(Err(_))) {
             cx.emit(super::WorkspaceEvent::GetOpenModels);
             return true;
         }

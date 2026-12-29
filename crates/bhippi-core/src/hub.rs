@@ -289,10 +289,11 @@ impl ChatHub {
         let chat = {
             let mut store = lock(&self.inner.store);
             let chat = store.create_chat(&project.id, &new.agent_id)?;
+            let model = crate::providers::model_for_new_chat(&store, &new.agent_id, new.model);
             store.set_chat_settings(
                 &chat.id,
                 &new.agent_id,
-                new.model.as_deref(),
+                model.as_deref(),
                 new.effort.as_deref(),
                 new.mode,
             )?;

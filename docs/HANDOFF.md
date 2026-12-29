@@ -13,7 +13,14 @@ Written 2026-11-27, updated 2026-12-29. Read this first, then `PLAN.md` (§11 st
 - `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
 - `AGENTS.md` — the short rules every agent follows.
 
-## START HERE: state on 2026-12-29, version 0.1.45
+## START HERE: state on 2026-12-29, version 0.1.46
+
+0.1.46 mends what the owner met in 0.1.45 (`docs/local-models-plan.md`, last section): OpenCode vanished because a trial
+had updated it; Open Models listed OpenCode's online models; a chat failed on a signed-out account though others worked;
+every message in a folder with 1.9 GB of new renders waited 20 s. **Never let a trial (`--smoke`) change this PC's
+programs, and check the installed app itself after an install.**
+
+### 0.1.45
 
 0.1.45 brings the open models (`docs/local-models-plan.md`, `docs/local-models/HANDOFF.md`), the video editor
 (`docs/video-plan.md`) and the picture, sound and 2D tools together in `main`. The owner said on 2026-12-29: push, commit
