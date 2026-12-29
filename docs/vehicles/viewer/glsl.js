@@ -340,7 +340,7 @@ void main(){
  vec3 nc=n;
  if(uM[5].z>.5&&uCheap<.5){vec3 t=texture(tNor,setOf(uM[5].z)).xyz*2.-1.;t.xy*=uM[4].z;t.y=-t.y;n=normalize(frame(n,vP,setOf(uM[5].z))*t);}
  vec2 wuv=vU.xy*uM[3].w;
- vec3 guide=vec3(1,0,.35);if(uM[5].w>.5)guide=texture(tGuide,setOf(uM[5].w)).rgb;
+ vec3 guide=vec3(1,0,.35);if(uM[5].w>.5)guide=texture(tGuide,uM[5].w>1.5?vU.zw:wuv).rgb;
  vec4 map=surf>.5?texture(tWear,wuv):vec4(0);
  float f0=uM[4].x;vec3 emit=uM[2].rgb;if(uM[6].x>.5)emit*=texture(tEmi,setOf(uM[6].x)).rgb;
  // Lamps: 1 strips and bulbs, 2 indicators, 5 what glows inside a projector.
@@ -742,7 +742,7 @@ void main(){
  o=vec4(v);}`;
   S.settleV = `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;uniform float uWear;out vec4 vU;out float vUp;void main(){vU=aU;vUp=max(normalize(aN.xyz).y,0.);gl_Position=vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
   S.settleF = `in vec4 vU;in float vUp;out vec4 o;uniform sampler2D tGuide;uniform vec4 uM[8];uniform vec2 uLv;
-void main(){float b=uM[5].w>.5?texture(tGuide,uM[5].w>1.5?vU.zw:vU.xy).b:.35;o=vec4(uLv.x*(.2+1.5*b),uLv.y*(.35+.65*vUp),0.,0.);}`;
+void main(){float b=uM[5].w>.5?texture(tGuide,uM[5].w>1.5?vU.zw:vU.xy*uM[3].w).b:.35;o=vec4(uLv.x*(.2+1.5*b),uLv.y*(.35+.65*vUp),0.,0.);}`;
   S.coverV = `layout(location=0)in vec3 aP;layout(location=2)in vec4 aU;uniform float uWear;void main(){gl_Position=vec4(aU.xy*uWear*2.-1.,0.,1.);}`;
   S.coverF = `out vec4 o;void main(){o=vec4(1);}`;
   // Over the borders of the islands, so that nothing thin shows at seams.
