@@ -2536,6 +2536,11 @@ fn tint(spec: &Spec, m: Mat, s: &mut SceneMaterial) -> Result<(), String> {
         } else {
             s.metallic = metal.unwrap_or(s.metallic);
         }
+        // A strip of light shines in its colour.
+        if m == Mat::Glow {
+            let most = c[0].max(c[1]).max(c[2]).max(1e-3);
+            s.emissive = c.map(|x| x / most);
+        }
     }
     Ok(())
 }

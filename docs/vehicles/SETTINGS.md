@@ -72,7 +72,7 @@ lamp_reverse lamp_turn lamp_marker` and the joined ones; `lamp_nav_red` (left), 
 `lamp_nav_white` (tail, mast); `lamp_window` (a lit room behind a pane: ships, airliners, trains);
 `lamp_flash_blue _red _amber _white` (emergency lights, strobes, beacons: `lamp_flash_red@0.5` flashes half a round
 later); `lamp_engine`, `lamp_engine2` (inside nozzles and thrusters: dark until the engine runs). `colors` changes their
-light: `"lamp_engine": "#40ff90"`.
+light: `"lamp_engine": "#40ff90"`, and that of strips in a cabin: `"glow": "#ffe9d0"`.
 
 **Skin**: a fine relief over a material: `"skin": {"paint": "flush"}`; `"plates:0.5"` is half as large. There are `rivets`
 (round heads: old aircraft, buses, trains), `flush` (sunk rivets: jets, airliners), `plates` (a ship's welded side),
