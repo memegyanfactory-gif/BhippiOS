@@ -273,12 +273,15 @@ fn bulkhead(room: &Room<'_>, c: &Rows, z: f64, m: Mat) -> Geo {
         for side in [1.0, -1.0] {
             let half = grid(nu, nv, m, |i, j| {
                 let y = mix(y0, peak, (j as f64 / nv as f64).powf(0.8));
-                v(side * mix(way / 2.0, (room.half(z, y) + 0.012).max(way / 2.0), i as f64 / nu as f64), y, z)
+                let edge = room.half(z, y) + 0.012;
+                v(side * mix(edge.min(way / 2.0), edge, i as f64 / nu as f64), y, z)
             });
             g.add(half.facing(Z * s).shaded(30.0));
         }
+        // Under the crown the cabin is narrower than the door.
         let head = grid(4, 3, m, |i, j| {
-            v((i as f64 / 2.0 - 1.0) * way / 2.0, mix(y0 + high, peak, j as f64 / 3.0), z)
+            let y = mix(y0 + high, peak, j as f64 / 3.0);
+            v((i as f64 / 2.0 - 1.0) * (room.half(z, y) + 0.012).min(way / 2.0), y, z)
         });
         g.add(head.facing(Z * s).shaded(30.0));
     }
@@ -440,18 +443,38 @@ fn bins(g: &mut Geo, c: &Rows, room: &Room<'_>, top: f64) {
     let y0 = c.floor;
     let size = c.bins;
     let low = y0 + 1.62;
-    let taken = |z: f64| c.blocks_wc.iter().any(|b| z < b[0] + 0.05 && z > b[0] - b[1] - 0.05);
+    // Not where a kitchen or washroom stands (from `front` to `rear`).
+    let taken = |front: f64, rear: f64| {
+        c.blocks_wc.iter().any(|b| {
+            let (a, e) = (b[0].max(b[0] - b[1]), b[0].min(b[0] - b[1]));
+            rear < a - 0.02 && front > e + 0.02
+        })
+    };
     let count = ((z0 - z1) / 1.02).floor().max(1.0) as usize;
     let long = (z0 - z1) / count as f64;
     let inner = c.aisle / 2.0 + 0.24;
     for k in 0..count {
         let (a, b) = (z0 - long * k as f64 - 0.004, z0 - long * (k as f64 + 1.0) + 0.004);
         let mid = (a + b) / 2.0;
-        if taken(mid) || c.walls.iter().any(|w| (w - mid).abs() < long * 0.5) {
+        if taken(a, b) || c.walls.iter().any(|w| (w - mid).abs() < long * 0.5) {
+            // No bins here: the ceiling goes on to the wall.
+            for s in [1.0, -1.0] {
+                let side = grid(3, 4, Mat::Lining, |i, j| {
+                    let z = mix(a + 0.004, b - 0.004, j as f64 / 4.0);
+                    let edge = (room.half(z, top) + 0.012).max(inner + 0.02);
+                    v(s * mix(inner - 0.02, edge, i as f64 / 3.0), top, z)
+                });
+                g.add(side.facing(-Y).shaded(30.0));
+            }
             continue;
         }
-        let out = room.half(mid, low).min(room.half(mid, top - 0.06));
-        let out_top = room.half(mid, top - 0.02).max(inner + 0.05);
+        // As wide as the narrower of its two ends allows.
+        let half = |y: f64| room.half(a, y).min(room.half(b, y));
+        let out = half(low).min(half(top - 0.06));
+        let out_top = half(top - 0.02).max(inner + 0.05);
+        if out < inner + 0.20 {
+            continue;
+        }
         // A section: under it flat, its door bulging towards the aisle.
         let h = top - low;
         let q = [
@@ -527,14 +550,20 @@ fn monument(g: &mut Geo, room: &Room<'_>, c: &Rows, z: f64, long: f64, s: f64, m
     let ring = |z: f64| -> Vec<V> {
         let mut p: Vec<V> = (0..=n)
             .map(|k| {
-                let y = mix(y0, top, f64::from(k) / f64::from(n));
+                let y = mix(y0, top, k as f64 / n as f64);
                 v(s * (room.half(z, y) + 0.008).max(x0 + 0.05), y, z)
             })
             .collect();
-        p.extend((0..=n).rev().map(|k| v(s * x0, mix(y0, top, f64::from(k) / f64::from(n)), z)));
+        p.extend((0..=n).rev().map(|k| v(s * x0, mix(y0, top, k as f64 / n as f64), z)));
         p
     };
-    g.add(outward(loft(&[ring(z), ring(mid), ring(z - long)], [true, true], m)).shaded(30.0));
+    g.add(outward(loft(&[ring(z), ring(mid), ring(z - long)], [false, false], m)).shaded(30.0));
+    // Its ends row by row: never wider than the cabin is at that height.
+    for (z, way) in [(z, 1.0), (z - long, -1.0)] {
+        let p = ring(z);
+        let end = grid(3, n, m, |i, j| p[j].lerp(p[2 * n + 1 - j], i as f64 / 3.0));
+        g.add(end.facing(Z * way).shaded(30.0));
+    }
     // A folding door in the side, with its handle and a sign.
     let w = (long * 0.62).min(0.62);
     let o = v(s * (x0 - 0.006), y0 + 0.98, mid);
@@ -549,14 +578,24 @@ fn monument(g: &mut Geo, room: &Room<'_>, c: &Rows, z: f64, long: f64, s: f64, m
         let face = if ahead > 0.0 { z + 0.004 } else { z - long - 0.004 };
         let cols = ((wide / 0.33) as usize).clamp(1, 4);
         let step = wide / cols as f64;
+        // Each row of doors ends where the round wall is at its own height.
+        let limit = |low: f64, high: f64| {
+            room.half(face, y0 + low).min(room.half(face, y0 + high)) - 0.012
+        };
         for i in 0..cols {
-            let x = s * (x0 + step * (i as f64 + 0.5));
             for (y, h, m) in [(0.53, 0.98, Mat::Satin), (1.30, 0.30, Mat::Satin), (1.64, 0.32, Mat::Tone1)] {
-                g.add(slab(&round_box(step * 0.90, h, 0.015, 1), v(x, y0 + y, face), X, Y, 0.014, m));
-                g.add(rbox([step * 0.36, 0.018, 0.018], 0.005, Mat::Tone4).at(v(x, y0 + y + h * 0.40, face + ahead * 0.014)).shaded(45.0));
+                let a = x0 + step * i as f64;
+                let b = (a + step).min(limit(y - h / 2.0, y + h / 2.0));
+                if b - a < 0.10 {
+                    continue;
+                }
+                let (x, w) = (s * (a + b) / 2.0, b - a);
+                g.add(slab(&round_box(w * 0.90, h, 0.015, 1), v(x, y0 + y, face), X, Y, 0.014, m));
+                g.add(rbox([w * 0.36, 0.018, 0.018], 0.005, Mat::Tone4).at(v(x, y0 + y + h * 0.40, face + ahead * 0.014)).shaded(45.0));
             }
         }
-        g.add(rbox([wide * 0.96, 0.030, 0.10], 0.006, Mat::Satin).at(v(s * (x0 + wide / 2.0), y0 + 1.06, face + ahead * 0.03)).shaded(45.0));
+        let shelf = limit(1.04, 1.08).min(x0 + wide) - x0;
+        g.add(rbox([shelf * 0.96, 0.030, 0.10], 0.006, Mat::Satin).at(v(s * (x0 + shelf / 2.0), y0 + 1.06, face + ahead * 0.03)).shaded(45.0));
     }
 }
 

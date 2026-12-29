@@ -1,6 +1,7 @@
 //! Wings, fins and tailplanes: real aerofoils from station to station, their
 //! flaps, ailerons and slats cut out as pieces of their own.
 
+use super::rod;
 use crate::air::{Foil, Hatch, Surf};
 use crate::math::*;
 use crate::mats::Mat;
@@ -184,6 +185,11 @@ impl Shape {
     }
 }
 
+/// A nose of glass: it stands still, and lamps are behind it.
+pub(crate) fn clear(s: &Surf) -> bool {
+    s.lead && matches!(s.m.as_deref(), Some("glass" | "lens" | "canopy"))
+}
+
 /// Where a surface is cut off at a share of the span.
 fn cut(s: &Surf, t: f64) -> f64 {
     mix(s.c[0], s.c[1], ((t - s.a[0]) / (s.a[1] - s.a[0]).max(1e-9)).clamp(0.0, 1.0))
@@ -235,34 +241,37 @@ impl<'a> Piece<'a> {
     ) -> Piece<'a> {
         let line = f.line;
         let (l, c) = (lead.map_or(0.0, |s| cut(s, at)), trail.map_or(1.0, |s| cut(s, at)));
+        // The same places of the chord in every piece, or slits would open
+        // where two pieces meet. Closer together at the nose.
+        let (l1, c1) = (lead.map_or(0.0, |s| s.c[0].max(s.c[1])), trail.map_or(1.0, |s| s.c[0].min(s.c[1])));
+        let far = |k: f64| (1.0 - (k / fine as f64 * std::f64::consts::FRAC_PI_2).cos()).powf(1.3);
         let mut one: Vec<(f64, [f64; 3])> = Vec::new();
-        for k in 0..=fine {
-            let s = k as f64 / fine as f64;
-            // Closer together at the nose.
-            let u = if lead.is_none() {
-                (1.0 - (s * std::f64::consts::FRAC_PI_2).cos()).max(EDGE)
-            } else {
-                s
-            };
-            one.push((u, [-1.0, 0.0, 0.0]));
+        for k in 1..fine {
+            let k = k as f64;
+            let (x, step) = (far(k), (far(k + 1.0) - far(k - 1.0)) * 0.2);
+            if x > l1 + if lead.is_some() { step } else { 0.0 } && x < c1 - step {
+                one.push((x, [x, 0.0, 0.0]));
+            }
         }
         // The edges of openings lie on lines of their own.
         for x in f.lids.iter().flat_map(|h| h.c).filter(|x| *x > l + 0.01 && *x < c - 0.01) {
-            let u = (x - l) / (c - l);
-            one.retain(|o| (o.0 - u).abs() > 0.020 || o.0 <= EDGE * 1.01 || o.0 >= 1.0);
-            one.push((u, [x, 0.0, 0.0]));
+            one.retain(|o| (o.0 - x).abs() > 0.020 || o.0 < 0.008);
+            one.push((x, [x, 0.0, 0.0]));
         }
         for s in f.spars.iter().filter(|s| **s > l + 0.03 && **s < c - 0.03) {
-            let u = (s - l) / (c - l);
-            one.retain(|o| o.1[0] >= 0.0 || (o.0 - u).abs() > 0.018 || o.0 <= 0.0 || o.0 >= 1.0);
+            let lid = |x: f64| f.lids.iter().any(|h| h.c.contains(&x));
+            one.retain(|o| (o.0 - s).abs() > 0.018 || o.0 < 0.008 || lid(o.0));
             for (k, sink) in [(-1.0, 0.0), (0.0, 0.9), (1.0, 0.0)] {
-                one.push((u + k * 1e-4, [*s, k * line / 2.0, sink * line]));
+                one.push((s + k * 1e-4, [*s, k * line / 2.0, sink * line]));
             }
         }
+        // Its own ends: the nose, or where something else begins.
+        one.push(if lead.is_none() { (EDGE, [EDGE, 0.0, 0.0]) } else { (0.0, [-1.0, 0.0, 0.0]) });
+        one.push((1.0, [-1.0, 0.0, 0.0]));
         one.sort_by(|a, b| a.0.total_cmp(&b.0));
         let stop = |o: &(f64, [f64; 3]), top: bool| {
             if o.1[0] < 0.0 {
-                Stop::Skin { u: o.0, top }
+                Stop::Skin { u: o.0.round(), top }
             } else {
                 Stop::Line { x: o.1[0], beside: o.1[1], sink: o.1[2], top }
             }
@@ -306,7 +315,8 @@ impl<'a> Piece<'a> {
                 let sink = sink.max(own);
                 r.put(x, if top { h - sink } else { h + sink })
             }
-            Stop::Nose { a } => round(l, a, 0.9),
+            // Behind a glass nose is a hollow with the lamps.
+            Stop::Nose { a } => round(l, a, if self.lead.is_some_and(clear) { -0.45 } else { 0.9 }),
             Stop::Cove { a } => round(c, a, 0.62),
         }
     }
@@ -440,6 +450,8 @@ pub(crate) fn foil(shop: &Shop, f: &Foil) -> Result<Geo, String> {
                 let low = !p.1 || !q.1;
                 skin.m[j * n + i] = if dark[j] || (p.2 > 0.0 || q.2 > 0.0) && !cove {
                     Mat::Dark
+                } else if cove && lead.is_some_and(clear) {
+                    Mat::Plastic
                 } else if cove {
                     Mat::Tone1
                 } else if let Some((w, m)) = edge.filter(|e| p.0.max(q.0) <= e.0 + 0.012) {
@@ -582,6 +594,9 @@ pub(crate) fn flap(f: &Foil, k: usize) -> Result<Geo, String> {
         }
     }
     let pairs = ring.len();
+    if clear(s) {
+        return Ok(window(shape, s, (a, b)));
+    }
     if s.lead {
         for i in 1..=NOSE {
             ring.push((-1.0, true, 180.0 - 180.0 * i as f64 / (NOSE + 1) as f64));
@@ -631,6 +646,59 @@ pub(crate) fn flap(f: &Foil, k: usize) -> Result<Geo, String> {
         g.add(wicks(f, shape, &|t| t > s.a[0] - 1e-4 && t < s.a[1] + 1e-4));
     }
     Ok(g)
+}
+
+/// A nose of glass in a dark frame with its screws.
+fn window(shape: &Shape, s: &Surf, (a, b): (f64, f64)) -> Geo {
+    let rim = 0.016;
+    let fine = 9;
+    let chord = shape.rib((a + b) / 2.0).chord;
+    let w = rim / shape.length;
+    let mut span = vec![a, a + w];
+    let n = (((b - a) * shape.length / 0.06).ceil() as usize).clamp(4, 40);
+    span.extend((1..n).map(|k| mix(a + w, b - w, k as f64 / n as f64)));
+    span.extend([b - w, b]);
+    // From its rear edge above round the nose to the one below.
+    let mut way: Vec<(f64, bool)> = vec![(1.0, true)];
+    let edge = (s.c[0] + s.c[1]) / 2.0;
+    let inner = 1.0 - rim / (chord * edge);
+    let u = |k: usize| inner * (1.0 - (k as f64 / fine as f64 * std::f64::consts::FRAC_PI_2).cos()).powf(1.2);
+    way.extend((1..=fine).rev().map(|k| (u(k), true)));
+    way.push((0.0, true));
+    way.extend((1..=fine).map(|k| (u(k), false)));
+    way.push((1.0, false));
+    let at = |i: usize, j: usize| {
+        let (t, (u, top)) = (span[j], way[i]);
+        let x = u * (cut(s, t) - s.gap / shape.rib(t).chord);
+        // The frame stands a little above the glass.
+        let edge = j < 1 || j + 1 == span.len() || i < 1 || i + 1 == way.len();
+        shape.at(t, x, top, if edge { 0.0025 } else { 0.0 })
+    };
+    let (nu, nv) = (way.len() - 1, span.len() - 1);
+    let mut g = grid(nu, nv, Mat::Lens, at);
+    for j in 0..nv {
+        for i in 0..nu {
+            if i == 0 || i + 1 == nu || j == 0 || j + 1 == nv {
+                g.m[j * nu + i] = Mat::Satin;
+            }
+        }
+    }
+    let mid = shape.at((a + b) / 2.0, 0.3, true, 0.0).lerp(shape.at((a + b) / 2.0, 0.3, false, 0.0), 0.5);
+    let q = g.q[(nv / 2) * nu + nu / 2];
+    if g.face_normal(q).dot(g.p[q[0] as usize] - mid) < 0.0 {
+        g = g.flipped();
+    }
+    let mut g = g.shaded(50.0);
+    // Screws all round.
+    for (i, top) in [(0, true), (nu, false)] {
+        for j in 1..nv {
+            let (t, t2) = (span[j], span[j + 1]);
+            let p = at(i, j).lerp(at(if top { 1 } else { nu - 1 }, j), 0.5).lerp(at(i, j + 1), 0.25);
+            let out = shape.out((t + t2) / 2.0, edge * 0.97, top);
+            g.add(rod(p, p + out, &[(0.0, 0.0032, Mat::Steel), (0.0012, 0.0028, Mat::Steel), (0.0014, 0.0, Mat::Steel)], 8));
+        }
+    }
+    g
 }
 
 /// How deep the room behind an opening is at a place: never through the
@@ -784,9 +852,11 @@ fn fillet(shop: &Shop, f: &Foil, shape: &Shape, on: &str, m: Mat, under: Mat) ->
     let lead = f.surf.iter().find(|s| s.lead && s.a[0] < 0.02);
     let trail = f.surf.iter().find(|s| !s.lead && s.a[0] < 0.02);
     let (l, c) = (lead.map_or(0.0, |s| s.c[0] + 0.01), trail.map_or(1.0, |s| s.c[0] - 0.01));
-    let n = 22;
+    let n = 26;
     let mut stops: Vec<(f64, bool)> = Vec::new();
-    let x = |k: usize| mix(l, c, 1.0 - (k as f64 / n as f64 * std::f64::consts::FRAC_PI_2).cos());
+    // Close together round the nose.
+    let power = if lead.is_some() { 1.0 } else { 1.55 };
+    let x = |k: usize| mix(l, c, (1.0 - (k as f64 / n as f64 * std::f64::consts::FRAC_PI_2).cos()).powf(power));
     stops.extend((0..=n).rev().map(|k| (x(k), true)));
     stops.extend((1..=n).map(|k| (x(k), false)));
     let far = |p: V| {

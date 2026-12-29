@@ -1054,6 +1054,10 @@ impl Grow {
         let shape = foil::Shape::new(w)?;
         self.part(Air::Foil(w.clone()));
         for (k, s) in w.surf.iter().enumerate() {
+            if foil::clear(s) {
+                self.part(Air::Flap(Flap { of: w.clone(), k }));
+                continue;
+            }
             let (a, b) = foil::hinge(&shape, s);
             let mut axis = (b - a).unit();
             // Its free edge goes down.

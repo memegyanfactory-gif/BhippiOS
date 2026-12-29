@@ -62,7 +62,7 @@ pub(crate) fn pane(shop: &Shop, p: &Pane) -> Result<Geo, String> {
     if let Some(stuff) = &p.frame {
         // A smooth border over the edge of its opening.
         let rows = [(0.014, 0.0008), (-0.004, -0.0020), (-0.0085, 0.0015), (-0.0100, p.back + 0.003)];
-        g.add(hem(d, m, &rows, 26, mat(stuff)?, 0).shaded(50.0));
+        g.add(hem(d, m, &rows, 44, mat(stuff)?, 0).shaded(50.0));
     }
     if d.closed && d.line.length() > 1.5 {
         g.add(ring(d, m, p.back - 0.001, [0.014, 0.006], Mat::Rubber));
@@ -79,7 +79,7 @@ fn hem(d: &Drawn, m: &Master, rows: &[(f64, f64)], n: usize, stuff: Mat, flat: u
     // Close steps round its corners, long ones between them.
     let round = d.line.length() / n as f64;
     let mut placed: Vec<(V, V)> =
-        (d.line.stops(0.0008, round * 4.0, round * 0.4).iter()).map(|t| m.snap(d.line.get(*t))).collect();
+        (d.line.stops(0.0004, round * 7.0, round * 0.5).iter()).map(|t| m.snap(d.line.get(*t))).collect();
     placed.pop();
     let rings: Vec<Vec<V>> = rows
         .iter()
@@ -105,14 +105,12 @@ pub(crate) fn reveal(shop: &Shop, r: &Reveal) -> Result<Geo, String> {
     let out = m.snap(mid).1;
     // A funnel, a flange over the edge of the wall, and back behind it.
     let rows = [
-        (-0.003, r.back + 0.004),
-        (0.002, mix(r.back, r.deep, 0.55)),
-        (0.010, r.deep - 0.002),
+        (-0.011, r.back + 0.003),
+        (0.008, r.deep - 0.002),
         (0.021, r.deep + 0.008),
-        (0.031, r.deep + 0.006),
-        (0.036, r.deep - 0.006),
+        (0.034, r.deep + 0.002),
     ];
-    let frame = hem(d, m, &rows, 30, stuff, 3).flipped().shaded(50.0);
+    let frame = hem(d, m, &rows, 44, stuff, 2).flipped().shaded(50.0);
     let tall = line.iter().map(|q| (q.y - mid.y).abs()).fold(0.0, f64::max) + 0.006;
     let wide = line.iter().map(|q| (q.z - mid.z).abs()).fold(0.0, f64::max) + 0.006;
     let mut g = Geo::default();
@@ -581,24 +579,36 @@ pub(crate) fn light(l: &Light) -> Result<Geo, String> {
             g.add(put(drop(0.60, bulb, 3)));
             g.add(put(drop(1.0, Mat::LensRed, 6)));
         }
-        "land" => {
-            // A round lamp behind a pane, looking along `dir`.
+        "land" | "beam" => {
+            // A round lamp, looking along `dir`: `land` has a pane of its own.
             let r = wide / 2.0;
             let bulb = own.unwrap_or(Mat::LampBeam);
+            // The bowl of a landing light is full of light when it is on.
+            let shine = if bulb == Mat::LampSpot { Mat::LampSpotBowl } else { Mat::Reflector };
+            let bowl = |s: f64| (-r * 0.72 * (1.0 - s * s) - 0.004, r * 0.97 * s, shine);
             g.add(rod(
                 at,
                 at + out,
                 &[
-                    (0.004, r * 1.10, Mat::Satin),
+                    (-0.012, r * 1.12, Mat::Satin),
+                    (0.002, r * 1.12, Mat::Satin),
+                    (0.004, r * 1.09, Mat::Satin),
                     (0.004, r * 1.0, Mat::Satin),
-                    (-0.004, r * 0.97, Mat::Reflector),
-                    (-r * 0.5, r * 0.62, Mat::Reflector),
-                    (-r * 0.66, 0.0, Mat::Reflector),
+                    bowl(1.0),
+                    bowl(0.80),
+                    bowl(0.58),
+                    bowl(0.34),
+                    (-r * 0.72 - 0.004, 0.0, shine),
                 ],
                 28,
             )
             .inside_out(at, out));
-            g.add(blob([r * 0.7, r * 0.7, r * 0.7], 2.0, 5, bulb).shaded(60.0).at(at - out * (r * 0.38)));
+            g.add(blob([r * 0.6, r * 0.6, r * 0.6], 2.0, 5, bulb).shaded(60.0).at(at - out * (r * 0.44)));
+            // What holds the bulb.
+            g.add(rod(at - out * (r * 0.70), at, &[(0.0, r * 0.26, Mat::Steel), (r * 0.16, r * 0.24, Mat::Steel), (r * 0.18, 0.0, Mat::Steel)], 16));
+            if l.kind == "beam" {
+                return Ok(g);
+            }
             g.add(rod(
                 at,
                 at + out,
@@ -615,7 +625,7 @@ pub(crate) fn light(l: &Light) -> Result<Geo, String> {
         }
         k => {
             return Err(format!(
-                "there is no light {k}; there are: nav, tail, strobe, beacon, land, form"
+                "there is no light {k}; there are: nav, tail, strobe, beacon, land, beam, form"
             ));
         }
     }
