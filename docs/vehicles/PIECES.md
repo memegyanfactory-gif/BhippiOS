@@ -1,9 +1,9 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 320 pieces now.
+stands in `FLEET.md`. 329 pieces now.
 
-## Race and sports cars (`sports`): 12
+## Race and sports cars (`sports`): 15
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -19,8 +19,11 @@ stands in `FLEET.md`. 320 pieces now.
 | kei-sports | Tansy Spark | Kei sports car | 171,707 | 3.4 m |
 | targa | Calder T | Targa sports car | 198,597 | 4.3 m |
 | gt-1960s | Vellano 300 | Grand tourer of the 1960s | 209,315 | 4.5 m |
+| roadster-1960s | Halden Mk II | Roadster of the 1960s | 186,050 | 4.0 m |
+| wedge-1980s | Cuneo V12 | Wedge of the 1980s | 234,772 | 4.5 m |
+| muscle-open | Ironside Drop Top | Muscle convertible | 235,141 | 4.8 m |
 
-## Sedans and everyday cars (`cars`): 25
+## Sedans and everyday cars (`cars`): 26
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -35,6 +38,7 @@ stands in `FLEET.md`. 320 pieces now.
 | car-1960s | Pomona 1100 | Small sedan of the 1960s | 218,925 | 4.2 m |
 | car-1970s | Meridian Brougham | Sedan of the 1970s | 298,922 | 5.8 m |
 | car-1980s | Kessler 190 | Sedan of the 1980s | 250,835 | 4.5 m |
+| lowrider | Velvet Avenue | Lowrider | 274,340 | 5.5 m |
 | estate | Fernway 2.0 | Family estate | 258,068 | 4.8 m |
 | estate-sport | Fernway RS | Fast estate | 265,578 | 4.8 m |
 | estate-shooting | Solenne S | Shooting brake | 246,732 | 4.8 m |
@@ -147,7 +151,7 @@ stands in `FLEET.md`. 320 pieces now.
 | bicycle-high | Meridian 52 | High wheel bicycle of 1885 | 40,216 | 1.7 m |
 | bicycle-child | Pip 16 | Child's bicycle | 93,394 | 1.3 m |
 
-## Tanks and army (`army`): 14
+## Tanks and army (`army`): 19
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -163,8 +167,13 @@ stands in `FLEET.md`. 320 pieces now.
 | amphib-carrier | Pelican | Amphibious troop carrier | 310,769 | 8.3 m |
 | tank-heavy | Bastion 90 | Heavy tank, 1940s | 337,829 | 9.3 m |
 | tank-destroyer | Badger 75 | Tank destroyer, 1940s | 239,605 | 7.3 m |
-| tank-1917 | Old Rhino | Heavy tank, 1917 | 298,304 | 7.2 m |
+| tank-1917 | Old Rhino | Heavy tank, 1917 | 299,484 | 7.2 m |
 | gun-towed | Longbow 105 | Field howitzer, 1940s | 48,816 | 5.5 m |
+| apc-wheeled | Vanguard 8x8 | Wheeled carrier 8x8 | 268,289 | 6.9 m |
+| armoured-car | Kestrel 37 | Armoured car, 1940s | 183,062 | 4.7 m |
+| mrap | Boulder | Mine-proof truck | 204,216 | 6.4 m |
+| scout-car | Whippet | Scout car, 1940s | 130,266 | 5.7 m |
+| half-track | Drover | Half-track carrier, 1940s | 196,096 | 6.1 m |
 
 ## Planes (`planes`): 14
 
