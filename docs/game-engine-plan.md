@@ -1783,6 +1783,18 @@ Every item has a category path (`furniture/seating/chairs`), a style (`realistic
 - [ ] **G3.45** Own detailed sets, made with our tools, in batches: nature, furniture, buildings, tools, electronics, street, and 2D sets. Each picture is looked at; each model passes the asset gate.
 - [ ] **G3.46** Library panel: browse by category and style, with a mark on items that download and visible progress.
 
+**Vehicles (owner, 2026-12-29: "15 vehicles, cars, some trucks, some race cars, some sedans, some SUVs, some jeeps … so much detail … shaders like actual cars … very dynamic maps for scratches, bumps, mud")**
+
+Made by our own crate `bhippi-vehicle` from a settings file each (`library/*.vehicle.json`), as people are, so nothing heavy is in the program. What the files keep to: `docs/vehicles/CONTRACT.md`. How paint and wear are drawn: `docs/vehicles/SHADING.md`.
+
+- [ ] **G3.48** The vehicle maker: bodies in quads on smooth master surfaces, panels with real gaps, lamps, grilles, wheels, tyres, brakes, glass, interior; unique unwrap; occlusion, edge and mud map baked.
+- [ ] **G3.48a** Fifteen vehicles of our own design: sports and race cars, sedans, SUVs, off-roaders, pickups, trucks. Each looked at from all sides, close up and as a wireframe.
+- [ ] **G3.48b** Car paint in the engine: clear coat with its index of refraction, metal flakes, read from and written to glTF.
+- [ ] **G3.48c** Live wear in the engine: component `wear`, levels for mud, dust, scratches and water, a wear map painted while the game runs (mud, dust, scratches, dents, washing), marks from scripts and from collisions.
+- [ ] **G3.48d** The HTML viewer `docs/vehicles/index.html`: turn, zoom, wireframe, maps, paint, live wear, a feedback box on every vehicle.
+- [ ] **G3.48e** Three of them also made by Codex from the same request, shown beside ours with a tag on each.
+- [ ] **G3.48f** The vehicles in the library, with pictures, sizes and shelves, made when they are added.
+
 ### 17.5 G4 — Editing in the viewport
 
 Approved by the owner in chat, 2026-12-16 (§17.0 and §16.2). Keep the viewport clear by default (§8). Scene and HUD edits use the same project files as the agent. Validate before saving and report conflicts if another editor changes the file. Keep play input separate from editing.
