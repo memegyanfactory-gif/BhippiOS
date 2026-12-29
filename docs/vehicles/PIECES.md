@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 77 pieces now.
+stands in `FLEET.md`. 80 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -29,7 +29,7 @@ stands in `FLEET.md`. 77 pieces now.
 | suv-box | Bastion | Boxy off-road SUV | 270,371 | 4.9 m |
 | offroad-4x4 | Burro 4x4 | Open 4x4 | 213,351 | 4.1 m |
 
-## Trucks, vans and buses (`trucks`): 5
+## Trucks, vans and buses (`trucks`): 8
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -38,6 +38,9 @@ stands in `FLEET.md`. 77 pieces now.
 | truck-6x6 | Goliath 6x6 | Expedition truck | 445,214 | 9.1 m |
 | garbage-truck | Magpie 26 | Garbage truck | 388,587 | 10.5 m |
 | truck-fire | Redwing 18 | Fire engine | 473,918 | 8.1 m |
+| garbage-side | Magpie Reach 22 | Garbage truck, side loader | 335,999 | 8.7 m |
+| street-sweeper | Brushtail 15 | Street sweeper | 318,302 | 7.3 m |
+| truck-ladder | Redwing Reach 32 | Turntable ladder | 345,191 | 10.0 m |
 
 ## Bikes and scooters (`bikes`): 17
 
