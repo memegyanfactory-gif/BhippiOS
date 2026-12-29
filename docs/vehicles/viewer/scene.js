@@ -471,7 +471,7 @@
     // How light it is in front of each seat; `f` holds the finished light.
     meter(f) {
       const gl = this.g.gl, h = this.rows, a = new Float32Array(h * 4096), b = new Float32Array(h * 4096), { idx, pos, nor } = this.glb; gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-      const c = this.flies || this.swims ? new Float32Array(h * 4096) : null, all = c ? [a, c, b] : [a, null, b]; all.forEach((x, k) => { if (!x) return; gl.readBuffer(gl.COLOR_ATTACHMENT0 + k); gl.readPixels(0, 0, 1024, h, gl.RGBA, gl.FLOAT, x); }); gl.readBuffer(gl.COLOR_ATTACHMENT0); if (c) this.mend(all);
+      const c = this.flies || this.swims || this.size[1] > 1.9 ? new Float32Array(h * 4096) : null, all = c ? [a, c, b] : [a, null, b]; all.forEach((x, k) => { if (!x) return; gl.readBuffer(gl.COLOR_ATTACHMENT0 + k); gl.readPixels(0, 0, 1024, h, gl.RGBA, gl.FLOAT, x); }); gl.readBuffer(gl.COLOR_ATTACHMENT0); if (c) this.mend(all);
       if (!this.some) { const all = this.list.filter((q) => q.inside), n = all.reduce((s, q) => s + q.count, 0), step = Math.max(1, Math.floor(n / 9000)), out = []; let k = 0; for (const q of all) for (let i = 0; i < q.count; i++) if (k++ % step === 0) out.push(idx[q.first + i]); this.some = out; }
       for (const s of this.seats) {
         const sky = [0, 0, 0], room = [0, 0, 0]; let all = 1e-9;

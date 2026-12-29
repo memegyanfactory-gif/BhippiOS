@@ -26,12 +26,7 @@ fn blocking(g: &Geo, solid: u32, mut f: impl FnMut(&[u32; 4], bool)) {
     for (q, m) in g.q.iter().zip(&g.m) {
         if matches!(
             m,
-            Mat::Glass
-                | Mat::Canopy
-                | Mat::Privacy
-                | Mat::Lens
-                | Mat::LensRed
-                | Mat::LensAmber
+            Mat::Glass | Mat::Canopy | Mat::Privacy | Mat::Lens | Mat::LensRed | Mat::LensAmber
         ) {
             continue;
         }
@@ -49,8 +44,9 @@ fn blocking(g: &Geo, solid: u32, mut f: impl FnMut(&[u32; 4], bool)) {
 pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32> {
     let n = g.p.len();
     let mut out = vec![1.0f32; n];
-    // Points that lie inside of another thing.
-    let mut sunk = vec![false; n];
+    // Points that lie inside of another thing: how short a way it may be to one
+    // that does not, for that to tell how light it is there.
+    let mut sunk = vec![None; n];
     // A corner that touches another thing sees nothing of the sky, and a
     // large face would be dark up to its other end: look a little inside.
     let mut inner = vec![(V::default(), 0.0f64); n];
@@ -68,17 +64,22 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
     // to it would darken the whole wall.
     let corner = |q: &[u32; 4], c: usize| [0, 1, 2, 3].map(|k| g.p[q[(c + k) % 4] as usize]);
     let mut wide: Vec<Vec<(u32, u8)>> = Vec::new();
+    // On smaller faces only where something stands close to a point: it would
+    // darken them as far as the next point.
+    let mut near: Vec<Vec<(u32, u8)>> = Vec::new();
     for (j, q) in g.q.iter().enumerate() {
         let [a, b, c, d] = corner(q, 0);
-        if (c - a).len().max((d - b).len()) < 0.6 {
+        let across = (c - a).len().max((d - b).len());
+        if across < 0.03 {
             continue;
         }
-        wide.resize(n, Vec::new());
+        let list = if across < 0.6 { &mut near } else { &mut wide };
+        list.resize(n, Vec::new());
         for (c, i) in q.iter().enumerate() {
-            wide[*i as usize].push((j as u32, c as u8));
+            list[*i as usize].push((j as u32, c as u8));
         }
     }
-    let wide = &wide;
+    let (wide, near) = (&wide, &near);
     let vast = far > 2.0;
     let corner = &corner;
     let threads = std::thread::available_parallelism().map_or(4, |t| t.get()).clamp(1, 8);
@@ -100,7 +101,8 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
                     let i = k * part + j;
                     let m = g.n[i];
                     let (sum, k) = inner[i];
-                    let way = if k > 0.0 { (sum * (1.0 / k) - g.p[i]) * 0.28 } else { V::default() };
+                    let way =
+                        if k > 0.0 { (sum * (1.0 / k) - g.p[i]) * 0.28 } else { V::default() };
                     // The middle of a face lies below what is round.
                     let q = g.p[i] + way - m * way.dot(m).min(0.0);
                     let p = q + at + m * 0.0015;
@@ -108,40 +110,58 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
                     let w = m.cross(u);
                     // Each point's rays are turned a little further round.
                     let (s, c) = (noise(g.p[i] * 311.0, 0) * std::f64::consts::TAU).sin_cos();
-                    let mut open = 0.0;
-                    let mut taken = 0.0;
-                    let faces = wide.get(i).map_or(&[][..], |f| &f[..]);
-                    for (r, d) in dirs.iter().enumerate() {
-                        let (x, y) = (d.x * c - d.y * s, d.x * s + d.y * c);
-                        let p = if faces.is_empty() {
-                            p
-                        } else {
-                            let (j, c) = faces[r % faces.len()];
-                            let [q0, q1, q2, q3] = corner(&g.q[j as usize], c as usize);
-                            // Spread without pattern: two irrational steps.
-                            let t = noise(g.p[i] * 97.0, 1) + r as f64;
-                            let (a, b) = ((t * 0.754_877_7).fract(), (t * 0.569_840_3).fract());
-                            let (a, b) = (0.03 + 0.47 * a, 0.03 + 0.47 * b);
-                            let q = q0 + (q1 - q0) * a + (q3 - q0) * b + (q0 - q1 + q2 - q3) * (a * b);
-                            let way = q - g.p[i];
-                            // A twisted face lies up to half its twist above
-                            // what is between its corners.
-                            let twist = ((q0 + q2) - (q1 + q3)).dot(m).abs() * 0.25;
-                            let q = q - m * way.dot(m).min(0.0) + at + m * (0.003 + twist);
-                            // A lamp or a porthole that sits there covers its
-                            // own place only.
-                            if tree.blocked(q, m, 0.3) {
-                                continue;
+                    // `on`: how thick a thing is that lies on a face.
+                    let look = |faces: &[(u32, u8)], on: f64| {
+                        let mut open = 0.0;
+                        let mut taken = 0.0;
+                        for (r, d) in dirs.iter().enumerate() {
+                            let (x, y) = (d.x * c - d.y * s, d.x * s + d.y * c);
+                            let p = if faces.is_empty() {
+                                p
+                            } else {
+                                let (j, c) = faces[r % faces.len()];
+                                let [q0, q1, q2, q3] = corner(&g.q[j as usize], c as usize);
+                                // Spread without pattern: two irrational steps.
+                                let t = noise(g.p[i] * 97.0, 1) + r as f64;
+                                let (a, b) = ((t * 0.754_877_7).fract(), (t * 0.569_840_3).fract());
+                                let (a, b) = (0.03 + 0.47 * a, 0.03 + 0.47 * b);
+                                let q = q0
+                                    + (q1 - q0) * a
+                                    + (q3 - q0) * b
+                                    + (q0 - q1 + q2 - q3) * (a * b);
+                                let way = q - g.p[i];
+                                // A twisted face lies up to half its twist above
+                                // what is between its corners.
+                                let twist = ((q0 + q2) - (q1 + q3)).dot(m).abs() * 0.25;
+                                let q = q - m * way.dot(m).min(0.0) + at + m * (0.003 + twist);
+                                // A lamp or a porthole that sits there covers its
+                                // own place only.
+                                if tree.blocked(q, m, on) {
+                                    continue;
+                                }
+                                q
+                            };
+                            taken += 1.0;
+                            let way = u * x + w * y + m * d.z;
+                            if !tree.blocked(p, way, far) {
+                                open += 1.0;
+                            } else if vast && !tree.blocked(p, way, far * 0.2) {
+                                // A deck some metres away throws light back.
+                                open += 0.55;
                             }
-                            q
-                        };
-                        taken += 1.0;
-                        let way = u * x + w * y + m * d.z;
-                        if !tree.blocked(p, way, far) {
-                            open += 1.0;
-                        } else if vast && !tree.blocked(p, way, far * 0.2) {
-                            // A deck some metres away throws light back.
-                            open += 0.55;
+                        }
+                        (open, taken)
+                    };
+                    let plates = wide.get(i).map_or(&[][..], |f| &f[..]);
+                    let faces = near.get(i).map_or(&[][..], |f| &f[..]);
+                    let (mut open, mut taken) = look(plates, 0.3);
+                    // Something lies on all of the faces round it.
+                    let mut under = false;
+                    if plates.is_empty() && !faces.is_empty() && open < 0.8 * taken {
+                        let (o, t) = look(faces, 0.02);
+                        under = t < 0.05 * taken;
+                        if t > 0.2 * taken {
+                            (open, taken) = (o, t);
                         }
                     }
                     if taken > 0.0 {
@@ -156,7 +176,11 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
                             let (x, y) = (d.x * c - d.y * s, d.x * s + d.y * c);
                             tree.behind(p, u * x + w * y + m * d.z, far)
                         });
-                        *sunk = back.count() * 5 > some.len() * 2;
+                        *sunk = if under {
+                            Some(0.006)
+                        } else {
+                            (back.count() * 5 > some.len() * 2).then_some(0.02)
+                        };
                     }
                 }
             });
@@ -170,14 +194,14 @@ pub(crate) fn sky(g: &Geo, at: V, tree: &Tree, rays: usize, far: f64) -> Vec<f32
 /// Takes the grain of the few rays out of the shade: a point leans on those
 /// next to it that see about as much as it does, so that a ceiling is even
 /// and the dark line where two parts meet stays.
-fn calm(g: &Geo, sunk: &[bool], out: &mut [f32]) {
+fn calm(g: &Geo, sunk: &[Option<f64>], out: &mut [f32]) {
     let mut last = vec![(0.0f32, 0.0f32); out.len()];
     for _ in 0..4 {
         last.fill((0.0, 0.0));
         for q in &g.q {
             for k in 0..4 {
                 let (a, b) = (q[k] as usize, q[(k + 1) % 4] as usize);
-                if a == b || sunk[a] || sunk[b] {
+                if a == b || sunk[a].is_some() || sunk[b].is_some() {
                     continue;
                 }
                 let flat = g.n[a].dot(g.n[b]) as f32;
@@ -199,14 +223,14 @@ fn calm(g: &Geo, sunk: &[bool], out: &mut [f32]) {
 /// Where one part runs into another, its points inside there are dark, and
 /// the dark would spread in patches over the faces that come out: they take
 /// the light of the open points next to them. Shut lines stay as they are.
-fn mend(g: &Geo, sunk: &[bool], out: &mut [f32]) {
+fn mend(g: &Geo, sunk: &[Option<f64>], out: &mut [f32]) {
     let mut near: HashMap<u32, (f64, f64)> = HashMap::new();
     for q in &g.q {
         for k in 0..4 {
             let (a, b) = (q[k], q[(k + 1) % 4]);
             for (a, b) in [(a, b), (b, a)] {
                 let long = (g.p[a as usize] - g.p[b as usize]).len();
-                if sunk[a as usize] && !sunk[b as usize] && long > 0.02 {
+                if sunk[b as usize].is_none() && sunk[a as usize].is_some_and(|d| long > d) {
                     let e = near.entry(a).or_insert((0.0, 0.0));
                     e.0 += f64::from(out[b as usize]) / long;
                     e.1 += 1.0 / long;
@@ -599,7 +623,12 @@ fn fill(
                     (0..3).any(|k| (o[k] - c[k]).abs() > 0.012)
                 };
                 const FAR: f64 = 0.85;
-                if fine && (other(-FAR, -FAR) || other(FAR, FAR) || other(-FAR, FAR) || other(FAR, -FAR)) {
+                if fine
+                    && (other(-FAR, -FAR)
+                        || other(FAR, FAR)
+                        || other(-FAR, FAR)
+                        || other(FAR, -FAR))
+                {
                     // Soft over two pixels: a slanting edge then stays
                     // straight between them, seen from near.
                     let mut sum = [0.0f32; 4];
@@ -668,7 +697,11 @@ fn patches(l: &Layer, p: V) -> f64 {
     }
     // Askew and bent, so that no edge of a cloud runs along an axis.
     let q = p * s;
-    let q = v(q.x * 0.36 + q.y * 0.48 - q.z * 0.80, q.y * 0.60 - q.x * 0.80, q.x * 0.48 + q.y * 0.64 + q.z * 0.60);
+    let q = v(
+        q.x * 0.36 + q.y * 0.48 - q.z * 0.80,
+        q.y * 0.60 - q.x * 0.80,
+        q.x * 0.48 + q.y * 0.64 + q.z * 0.60,
+    );
     let q = q + v(l.camo[2] * 17.3, l.camo[2] * 5.1, l.camo[2] * 9.7);
     let bend = |a: f64| clouds(q * 0.8 + v(a, a * 2.0, -a), 1, 0) - 0.5;
     clouds(q + v(bend(11.0), bend(37.0), bend(71.0)) * 1.3, 3, 0)
@@ -841,8 +874,7 @@ impl Livery {
                 Some(Side::R) => -(q[0] - l.at[0]),
             };
             // On top they are read from the front of the vehicle.
-            let up = (q[1] - l.at[1])
-                * if l.v == Some(Side::T) && !l.under { -1.0 } else { 1.0 };
+            let up = (q[1] - l.at[1]) * if l.v == Some(Side::T) && !l.under { -1.0 } else { 1.0 };
             let (along, up) = if l.aft { (-along, -up) } else { (along, up) };
             let h = l.h.max(1e-6);
             let high = up / h + 0.5;
@@ -870,7 +902,11 @@ impl Livery {
             return (q[0] - l.at[0]).powi(2) + (q[1] - l.at[1]).powi(2) < l.disc * l.disc;
         }
         if l.area.len() > 2 {
-            let q = if matches!(l.v, Some(Side::S) | None) && !l.under { q } else { [q[0].abs(), q[1]] };
+            let q = if matches!(l.v, Some(Side::S) | None) && !l.under {
+                q
+            } else {
+                [q[0].abs(), q[1]]
+            };
             let mut inside = false;
             for i in 0..l.area.len() {
                 let (a, b) = (l.area[i], l.area[(i + 1) % l.area.len()]);
@@ -892,7 +928,11 @@ impl Livery {
             return inside;
         }
         if r.line.p.len() > 1 {
-            let q = if matches!(l.v, Some(Side::S) | None) && !l.under { q } else { [q[0].abs(), q[1]] };
+            let q = if matches!(l.v, Some(Side::S) | None) && !l.under {
+                q
+            } else {
+                [q[0].abs(), q[1]]
+            };
             return r.line.nearest(v(q[0], q[1], 0.0)).1 < l.w / 2.0;
         }
         // Neither: the whole side.

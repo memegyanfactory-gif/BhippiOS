@@ -1196,9 +1196,11 @@ void main(){ivec2 i=ivec2(gl_FragCoord.xy);int j=i.y*1024+i.x,b=j&~7;for(int k=0
   S.bakeF = BV.TREE + POINT + `
 layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;
 uniform sampler2D tFloorE;uniform vec4 uFloorR,uFloorA2;uniform vec3 uFloorE0,uSunC,uRim;uniform float uSunY,uShut;uniform int uKind;
-void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec4 p4=texelFetch(tPos,i,0);if(uKind!=1&&uShut>.5&&p4.w>.5)discard;vec3 p=from(p4);
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec4 p4=texelFetch(tPos,i,0);bool open_=uKind!=1&&uShut>.5&&p4.w>.5;if(open_&&uShut>1.5)discard;vec3 p=from(p4);
  if(uKind==2&&p.y<uGround-.02*uBig)discard;
  float t=max(p.y-uGround,0.)/max(-uD.y,.02);Hit h;vec3 tint;if(meet(p+(n*.0065+uD*.005)*OFF,uD,uKind==2?t:1e9,true,h,tint))discard;
+ // What comes through glass is worked out by itself: here only an open door counts.
+ if(open_&&min(tint.r,min(tint.g,tint.b))<.999)discard;
  o0=o1=o2=vec4(0);if(uKind==1){o2=vec4(tint*c*uC.x,0.);return;}
  vec3 l=uC;
  if(uKind==2){vec2 g=p.xz+uD.xz*t,f=(g-uFloorR.xy)/uFloorR.zw*.5+.5;vec2 e=abs(f-.5)*2.;float k=smoothstep(1.,.86,max(e.x,e.y));
