@@ -1078,9 +1078,9 @@ pub(crate) fn grille(shop: &Shop, s: &GrilleShape<'_>) -> Result<Geo, String> {
                     _ => p - k * 0.012 - aim.dir * (deep * [0.0, 0.12, 0.5][j]),
                 }
             });
-            let f = wall.face_normal(wall.q[wall.q.len() / 2]);
-            let at = wall.p[wall.q[wall.q.len() / 2][0] as usize];
-            g.add(if f.dot(c - at) >= 0.0 { wall } else { wall.flipped() });
+            let inwards = |q: &[u32; 4]| wall.face_normal(*q).dot(c - wall.p[q[0] as usize]);
+            let right = wall.q.iter().map(inwards).sum::<f64>() >= 0.0;
+            g.add(if right { wall } else { wall.flipped() });
         }
         // Dark behind it, a little wider than the walls.
         let b = grid(12, 6, Mat::Dark, |i, j| {
