@@ -371,7 +371,7 @@ float dent(vec3 q,int i,out vec3 g,out vec3 way){
   // ---- the car
   S.carV = NOISE + DENT + `
 layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;
-uniform mat4 uVP,uAnim;uniform sampler2D tBake,tLean,tRoom,tPts;uniform float uMirror,uSoft,uShineK,uRowsP,uSpill,uGround;uniform vec2 uAll;
+uniform mat4 uVP,uAnim,uWas;uniform sampler2D tBake,tLean,tRoom,tPts;uniform float uMirror,uSoft,uShineK,uRowsP,uSpill,uGround;uniform vec2 uAll;
 out vec3 vP,vNo,vW,vM,vR;out vec4 vU;out vec4 vE;
 #ifdef PHOTO
 out vec3 vL;
@@ -380,7 +380,7 @@ void main(){
  vec3 q=aP;
  if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(aP,i,g,w);q+=w*h;}
  vec4 w=uAnim*vec4(q,1.);vP=aP;vNo=aN.xyz;vW=w.xyz;vU=aU;
- ivec2 i=ivec2(gl_VertexID&1023,gl_VertexID>>10);vE=texelFetch(tBake,i,0);vM=texelFetch(tLean,i,0).xyz;vR=texelFetch(tRoom,i,0).rgb;
+ ivec2 i=ivec2(gl_VertexID&1023,gl_VertexID>>10);vE=texelFetch(tBake,i,0);vM=mat3(uWas)*texelFetch(tLean,i,0).xyz;vR=texelFetch(tRoom,i,0).rgb;
  // Light of the lamps: what burns, and what blinks.
  int r=int(uRowsP);vec3 l=(texelFetch(tPts,i+ivec2(0,r*3),0).rgb*uAll.x+texelFetch(tPts,i+ivec2(0,r*4),0).rgb*uAll.y)*uShineK*uSpill;vE.rgb=vE.rgb*uAll.x+l;
 #ifdef PHOTO
@@ -785,7 +785,7 @@ void main(){
  if(sit)
 #endif
  {float a=max(dot(vM,n0),1e-5),b=max(dot(vM,n),0.);E*=clamp((b+.05*a)/(a*1.05),.2,2.4);}
- vec3 M=vM;if(uDome.w>0.){vec3 l=normalize(uDome.xyz-vP),e=r0*uDome.w;E+=e*clamp((max(dot(l,n),0.)+.12)/(max(dot(l,n0),0.)+.12),.3,2.2)*occ;M+=l*dot(e,vec3(.2126,.7152,.0722));}
+ vec3 M=vM;if(uDome.w>0.){vec3 l=normalize(uDome.xyz-vP),e=r0*uDome.w;E+=e*clamp((max(dot(l,n),0.)+.12)/(max(dot(l,n0),0.)+.12),.3,2.2)*occ;M+=l*dot(e,vec3(.2126,.7152,.0722));}M=turn*M;
  if(in_&&uIn<.5&&!gl_FrontFacing){E=uInner.rgb*31.4*(.8+.35*N.y);M=vec3(0.,dot(E,vec3(.25)),0.);open_=.1;}
 #ifdef HALL
  // A room to stand in: its light is asked of the places round here. What is

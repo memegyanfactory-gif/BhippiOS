@@ -3,7 +3,7 @@
 'use strict';
 (() => {
   const BV = window.BV, { M, V, S, SURFACE } = BV;
-  const RAD = Math.PI / 180, SUN_NONE = [0, 1, 0];
+  const RAD = Math.PI / 180, SUN_NONE = [0, 1, 0], SAME = M.id();
   const aim = (turn, up) => [Math.sin(turn * RAD) * Math.cos(up * RAD), Math.sin(up * RAD), Math.cos(turn * RAD) * Math.cos(up * RAD)];
 
   // Rooms are in metres. `gloss`: how sharp the floor mirrors, how much, how
@@ -344,7 +344,7 @@
       const { pos, nor, idx } = this.glb, n = this.poseN, P = pos.slice(), N = nor.slice(), done = new Uint8Array(this.count);
       for (const q of this.groups) { const m = q.move && q.move.still; if (!m) continue; for (const p of q.prims) for (let i = p.first; i < p.first + p.count; i++) { const v = idx[i]; if (done[v]) continue; done[v] = 1; const a = M.at(m, [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]]), b = M.dir(m, [nor[v * 4], nor[v * 4 + 1], nor[v * 4 + 2]]); for (let k = 0; k < 3; k++) { P[v * 3 + k] = a[k]; N[v * 4 + k] = b[k]; } } }
       const tree = await BV.growTree(P, idx, Car.runs(this.glb)); if (this.gone || n !== this.poseN) return false;
-      this.g.gl.deleteTexture(this.tTree); this.g.forget(); this.lay(P, N); this.posed = P; this.inAt = null; this.setTree(tree); this.litPose = n; this.litBy = null; this.shineG = null; return true;
+      this.g.gl.deleteTexture(this.tTree); this.g.forget(); this.lay(P, N); this.posed = P; for (const q of this.groups) q.stood = q.move && q.move.still ? M.flip(q.move.still) : null; this.inAt = null; this.setTree(tree); this.litPose = n; this.litBy = null; this.shineG = null; return true;
     }
 
     // How high the ground or the water lies, seen from the vehicle; as shown
@@ -706,7 +706,7 @@
       const T = () => g.texture({ w: 1024, h, format: 'RGBA16F', nearest: true }), out = [T(), T(), T()], fo = g.target(out);
       for (const k of ['tE0', 'tE1', 'tM0', 'tM1', 'tR0', 'tR1', 'tX0']) g.bind(k, t[k]); g.into(fo, 1024, h); g.use(g.program(S.fill, S.sumF)); g.fill();
       for (const q of [car.bake, car.lean, car.room, car.floorE, this.hull && car.hull]) if (q) gl.deleteTexture(q);
-      [car.bake, car.lean, car.room] = out; car.floorE = this.floor; car.floorR = this.rect; if (this.hull) { car.hull = this.hull; car.hullR = this.hullR; } car.litBy = this.key; car.litGround = this.ground; car.meter(fo); gl.deleteFramebuffer(fo); if (car.shineG !== this.ground) car.shineOn(this.rect, this.ground); car.points(place);
+      [car.bake, car.lean, car.room] = out; car.floorE = this.floor; car.floorR = this.rect; if (this.hull) { car.hull = this.hull; car.hullR = this.hullR; } car.litBy = this.key; for (const q of car.groups) q.was = q.stood; car.litGround = this.ground; car.meter(fo); gl.deleteFramebuffer(fo); if (car.shineG !== this.ground) car.shineOn(this.rect, this.ground); car.points(place);
       this.free(true); return true;
     }
     // Only the rows that hold points of the cabin.
@@ -805,7 +805,7 @@
       for (const q of car.list) {
         const m = car.mats[q.mat], clear = m.clear && mode !== 1; if (clear !== pass > 0 || (m.clear && !clear && this.sits)) continue;
         const by = room && q.inside ? room : prog; if (by !== now) { now = by; group = null; g.use(now); }
-        if (q.group !== group) { group = q.group; g.put(now, { uAnim: group.anim }); }
+        if (q.group !== group) { group = q.group; g.put(now, { uAnim: group.anim, uWas: group.was || SAME }); }
         for (const k in m.tex) if (m.tex[k]) g.bind(k, m.tex[k]);
         g.put(now, { uM: m.u, uSoft: car.dentN && (m.surface === 1 || m.surface === 2 || m.surface === 3) && !group.wheel ? 1 : 0, uPearl: car.pearl && car.coats.has(q.mat) ? car.pearl : [0, 0, 0, 0], uIn: q.inside ? 1 : 0, uTraced: q.lamp && mode === 0 && !this.low ? 1 : 0, uShineK: clear ? 0.1 : 1, uAxle: m.turned && (group.wheel || group.move) ? [...group.at, 1] : NOWHERE });
         if (clear) { gl.enable(gl.CULL_FACE); for (const side of [gl.FRONT, gl.BACK]) { gl.cullFace(side); gl.drawElements(gl.TRIANGLES, q.count, gl.UNSIGNED_INT, q.first * 4); } gl.cullFace(gl.BACK); } else {

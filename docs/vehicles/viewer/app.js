@@ -109,7 +109,7 @@
       const fresh = s.car !== car, i = this.slots.indexOf(s), keep = s.next && s.next.keepView;
       const sank = car.water !== !!place.p.water; car.water = !!place.p.water; s.car = car; s.place = place; s.bake = null; s.next = null; s.view.n = 0; Object.assign(car.wants, this.lamps); car.lampsAt();
       if (fresh) { this.tell('car', i); if (!keep && i === this.active) this.view(this.viewName || 'front34', true); else this.settleView(); } else if (sank) this.settleView();
-      this.clear(); this.tell('lit', i); this.tell('state'); if (s.heard) { s.heard(); s.heard = null; } this.wake();
+      this.clear(); this.tell('lit', i); this.tell('state'); if (s.heard && car.poseN === car.litPose) { s.heard(); s.heard = null; } this.wake();
     }
     // How bright the picture is taken, in stops.
     setEv(v) { this.look.ev = v; for (const s of this.slots) { s.view.ev = v; s.view.fresh = true; } this.wake(true); this.tell('state'); }
@@ -336,18 +336,19 @@
   BV.lampsFrom = (q) => { const num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0)); return { lights: { off: 0, day: 1, low: 2, high: 3 }[q.get('lights')] ?? (num('lamps') > 0.4 ? 2 : 0), brake: num('brake'), reverse: num('reverse'), fog: num('fog'), turn: ['left', 'right', 'hazard'].includes(q.get('turn')) ? q.get('turn') : '', flash: num('flash'), engine: num('engine') }; };
   BV.go = async (query) => {
     const app = BV.app, q = new URLSearchParams(query), num = (k) => Math.max(0, Math.min(1, Number(q.get(k)) || 0));
-    document.title = 'busy'; app.shotMode = true; app.endPhoto(); if (q.has('tone')) BV.tone = Number(q.get('tone'));
+    // Until all is set, a picture that has come to rest is not yet the one asked for.
+    document.title = 'busy'; app.shotMode = app.setting = true; app.endPhoto(); if (q.has('tone')) BV.tone = Number(q.get('tone'));
     const id = q.get('id') || (app.list[0] && app.list[0].id), other = q.get('with');
     app.look.mode = q.get('mode') in BV.MODES ? q.get('mode') : 'full'; app.look.place = q.get('env') in BV.PLACES ? q.get('env') : 'studio';
     app.look.water = q.get('sea') !== '0'; app.look.ev = Number(q.get('ev')) || 0; for (const s of app.slots) s.view.ev = app.look.ev; app.viewName = q.get('view') || 'front34'; app.seat = app.viewName === 'cabin' ? Number(q.get('seat')) || 0 : null;
     if (other) await app.compare(id, other); else await app.single(id);
     for (const s of app.slots) if (s.car) { if (s.car.flies) s.car.lift = Number(q.get('lift')) || 0; for (const w of (q.get('pose') || q.get('parts') || '').split(/[,;]/)) { const [n, v] = w.split(':'), as = (n || '').trim().toLowerCase(), all = s.car.moves.filter((m) => m.name === as || m.pair === as || m.title.toLowerCase() === as || (m.gear && as === 'gear')); for (const m of as ? all : []) { if (m.kind === 'spin') { m.turns = Number(v) || 0; s.car.pose(); } else s.car.set(m, Number(v) || 0); } } if (q.get('color')) s.car.setPaint({ ...s.car.ownPaint, color: '#' + q.get('color').replace('#', '') }); else if (s.car.paint) s.car.setPaint(null); await app.lit(s); }
     for (const s of app.slots) {
-      const c = s.car; if (!c) { document.title = 'error: ' + (s.error || 'nothing loaded'); return; }
+      const c = s.car; if (!c) { app.setting = false; document.title = 'error: ' + (s.error || 'nothing loaded'); return; }
       Object.assign(c.level, { mud: num('mud'), dust: num('dust'), scratches: num('scratches'), water: num('water'), dents: num('dents') });
       const L = BV.lampsFrom(q); Object.assign(app.lamps, L); Object.assign(c.wants, L, { hold: L.turn || L.flash ? (q.has('phase') ? num('phase') : L.turn ? 0.4 : 0.05) : null }); c.lampsAt();
       c.domeOn = q.get('dome') !== '0'; c.wet = num('wet'); c.steer = (Number(q.get('steer')) || 0) * RAD; c.spin = Number(q.get('spin')) || 0; c.pose(); c.dents();
     }
-    app.view(app.viewName || q.get('view') || 'front34', true); app.redraw(); if (q.get('photo') === '1') app.shoot();
+    app.setting = false; app.view(app.viewName || q.get('view') || 'front34', true); app.redraw(); if (q.get('photo') === '1') app.shoot();
   };
 })();

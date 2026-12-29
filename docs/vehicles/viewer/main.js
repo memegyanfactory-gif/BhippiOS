@@ -9,7 +9,7 @@
     if (!window.VEHICLES.length) { fail('No vehicles are packed yet (docs/vehicles/data/index.js is missing or empty).'); return; }
     if (bare) document.body.classList.add('shot');
     const app = (BV.app = new BV.App(document.getElementById('stage')));
-    app.tools = new BV.Tools(app); app.drive = new BV.Drive(app); app.listen('rest', () => { if (app.shotMode) document.title = 'ready'; });
+    app.tools = new BV.Tools(app); app.drive = new BV.Drive(app); app.listen('rest', () => { if (app.shotMode && !app.setting) document.title = 'ready'; });
     if (bare) { await BV.go(location.search); return; }
     app.hands = new BV.Hands(app, app.canvas); app.notes = new BV.Notes(app.list); app.ui = new BV.Ui(app, app.notes); BV.ui = app.ui;
     document.addEventListener('visibilitychange', () => { if (!document.hidden) app.redraw(); });
