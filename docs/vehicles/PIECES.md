@@ -1,7 +1,7 @@
 # Every piece on the page
 
 Written by `python docs/vehicles/viewer/pieces.py` from what is packed; do not edit by hand. What is planned
-stands in `FLEET.md`. 242 pieces now.
+stands in `FLEET.md`. 247 pieces now.
 
 ## Race and sports cars (`sports`): 7
 
@@ -12,14 +12,14 @@ stands in `FLEET.md`. 242 pieces now.
 | gt-coupe | Marlowe GT | Grand tourer coupe | 234,443 | 4.7 m |
 | race-gt | Torrent Cup | GT race car | 226,306 | 4.6 m |
 | formula | Monoposto One | Formula single-seater | 126,886 | 5.2 m |
-| muscle | Ironside V8 | Muscle car | 233,895 | 4.8 m |
+| muscle | Ironside V8 | Muscle car | 234,156 | 4.8 m |
 | hatch-rally | Pepper Rally | Rally hatchback | 243,068 | 4.2 m |
 
 ## Sedans and everyday cars (`cars`): 11
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
-| sedan-lux | Regent L | Luxury sedan | 268,075 | 5.4 m |
+| sedan-lux | Regent L | Luxury sedan | 270,244 | 5.4 m |
 | sedan-sport | Nocturne S | Sports sedan | 239,221 | 4.7 m |
 | estate | Fernway 2.0 | Family estate | 258,068 | 4.8 m |
 | estate-sport | Fernway RS | Fast estate | 265,578 | 4.8 m |
@@ -151,7 +151,7 @@ stands in `FLEET.md`. 242 pieces now.
 | prop-aerobatic | Zephyr 330 | Aerobatic plane | 64,492 | 7.8 m |
 | jet-business | Solace 650 | Business jet | 274,759 | 26.6 m |
 
-## Fighter jets (`jets`): 14
+## Fighter jets (`jets`): 15
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -168,6 +168,7 @@ stands in `FLEET.md`. 242 pieces now.
 | jet-boom | Sprite 48 | Twin-boom jet fighter of the 1940s | 167,728 | 11.7 m |
 | jet-sixties | Bulldog 64 | Two-seat fighter-bomber of the 1960s | 266,764 | 17.7 m |
 | jet-interceptor | Pike 62 | Supersonic interceptor | 204,402 | 18.2 m |
+| jet-high | Stratus U9 | High-altitude reconnaissance aircraft | 228,207 | 31.0 m |
 | jet-light | Sparrow 5 | Light twin-engine fighter | 199,149 | 15.4 m |
 
 ## Helicopters (`helicopters`): 2
@@ -294,7 +295,7 @@ stands in `FLEET.md`. 242 pieces now.
 | tall-ship | Windhover | Full-rigged tall ship | 165,661 | 94.6 m |
 | cruise-ship | Aurora Serenade | Cruise ship | 1,066,199 | 334.5 m |
 
-## Work machines (`machines`): 13
+## Work machines (`machines`): 17
 
 | Id | Name | What | Quads | Longest side |
 |---|---|---|---|---|
@@ -307,6 +308,10 @@ stands in `FLEET.md`. 242 pieces now.
 | telehandler | Mantis 17 | Telescopic handler | 121,964 | 6.0 m |
 | forklift | Ox 25 | Forklift | 72,498 | 3.5 m |
 | tractor | Clover 240 | Farm tractor | 149,361 | 5.3 m |
+| combine | Goldfield 900 | Combine harvester | 166,916 | 9.9 m |
+| sprayer | Dragonfly 36 | Field sprayer | 128,196 | 6.7 m |
+| crane-mobile | Giraffe 100 | Mobile crane | 215,777 | 11.9 m |
+| crane-crawler | Marabou 250 | Crawler crane | 96,829 | 29.3 m |
 | truck-mining | Mammoth 400 | Mining truck | 188,173 | 13.0 m |
 | dumper | Camel 40 | Articulated dump truck | 170,295 | 11.2 m |
 | roller | Pebble R12 | Road roller | 104,820 | 5.5 m |
