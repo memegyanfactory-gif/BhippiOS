@@ -68,16 +68,16 @@ pub struct Material {
     pub clearcoat: f32,
     pub clearcoat_roughness: f32,
     /// How much metal flake lies in the paint, 0–1, and how wide a flake is
-    /// in metres (`extras.bhippi`, docs/vehicles/CONTRACT.md).
+    /// in metres (`extras.dynamic`, docs/vehicles/CONTRACT.md).
     pub flakes: f32,
     pub flake_size: f32,
-    /// What it is, for the live wear (`extras.bhippi`).
+    /// What it is, for the live wear (`extras.dynamic`).
     pub surface: Surface,
     /// The UVs times this give the place in the one wear map of the whole
-    /// thing (`extras.bhippi`). A surface with a kind reads its occlusion
+    /// thing (`extras.dynamic`). A surface with a kind reads its occlusion
     /// map there too.
     pub wear_uv: f32,
-    /// What it can do as a lamp (`extras.bhippi`). `emissive` is how it looks
+    /// What it can do as a lamp (`extras.dynamic`). `emissive` is how it looks
     /// where nothing says which of it is on.
     pub lamp: Option<Lamp>,
 }
@@ -326,10 +326,10 @@ pub struct Model {
     pub clips: Vec<Clip>,
     /// Blend-shape weights the meshes' morphs follow.
     pub morph_channels: Vec<MorphChannel>,
-    /// Where light leaves its lamps (`extras.bhippi` of a node).
+    /// Where light leaves its lamps (`extras.dynamic` of a node).
     pub lights: Vec<LampLight>,
     /// Which of its parts can move, and the places to look from
-    /// (`extras.bhippi` as well).
+    /// (`extras.dynamic` as well).
     pub moves: Vec<Move>,
     pub views: Vec<Viewpoint>,
     /// Applied after posing: the reader's axis and unit conversion (bones

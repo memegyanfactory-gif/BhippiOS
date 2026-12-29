@@ -31,6 +31,9 @@ pub struct SceneMaterial {
     pub roughness: f32,
     /// Green roughness, blue metallic.
     pub metal_rough_texture: Option<usize>,
+    /// The UVs times this give the place in that picture, and in
+    /// `clearcoat_texture`.
+    pub metal_rough_uv: f32,
     /// Tangent space, green up.
     pub normal_texture: Option<usize>,
     pub normal_scale: f32,
@@ -43,6 +46,9 @@ pub struct SceneMaterial {
     /// Lacquer over it, 0 to 1.
     pub clearcoat: f32,
     pub clearcoat_roughness: f32,
+    /// Red: how much of the lacquer is left. It may be the same picture as
+    /// `metal_rough_texture`.
+    pub clearcoat_texture: Option<usize>,
     /// Index of refraction.
     pub ior: f32,
     /// How much light goes through, 0 to 1.
@@ -61,6 +67,9 @@ pub struct SceneMaterial {
     pub flake_size: f32,
     /// The UVs times this give the place in the vehicle's one wear map.
     pub wear_uv: f32,
+    /// Linear RGB of the clean paint in the colour picture: another colour
+    /// for it is `base_color` divided by this.
+    pub paint: Option<[f32; 3]>,
     /// Which lamp it is, when it gives light. `emissive` stays what programs
     /// show that know nothing of lamps.
     pub lamp: Option<SceneLamp>,
@@ -111,6 +120,7 @@ impl Default for SceneMaterial {
             metallic: 0.0,
             roughness: 0.6,
             metal_rough_texture: None,
+            metal_rough_uv: 1.0,
             normal_texture: None,
             normal_scale: 1.0,
             occlusion_texture: None,
@@ -119,6 +129,7 @@ impl Default for SceneMaterial {
             emissive_texture: None,
             clearcoat: 0.0,
             clearcoat_roughness: 0.0,
+            clearcoat_texture: None,
             ior: 1.5,
             transmission: 0.0,
             cutoff: 0.0,
@@ -128,6 +139,7 @@ impl Default for SceneMaterial {
             flakes: 0.0,
             flake_size: 0.000_35,
             wear_uv: 1.0,
+            paint: None,
             lamp: None,
         }
     }
@@ -268,7 +280,7 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
             if m.axis == [0.0; 3] || m.axis.iter().chain(&m.range).any(|v| !v.is_finite()) {
                 return Err(format!("{of}: its motion has no axis, or no ends"));
             }
-            out["extras"] = json!({ "bhippi": { "move": {
+            out["extras"] = json!({ "dynamic": { "move": {
                 "kind": m.kind, "axis": shorts(m.axis), "range": shorts(m.range), "name": m.name,
             } } });
         }
@@ -296,13 +308,13 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
         };
         let all = all?;
         if !all.is_empty() {
-            body["extras"]["bhippi"]["lights"] = json!(all);
+            body["extras"]["dynamic"]["lights"] = json!(all);
         }
         if !scene.views.is_empty() {
             let views: Vec<Value> = (scene.views.iter())
                 .map(|v| json!({ "n": v.name, "at": shorts(v.at), "to": shorts(v.to) }))
                 .collect();
-            body["extras"]["bhippi"]["views"] = json!(views);
+            body["extras"]["dynamic"]["views"] = json!(views);
         }
     }
     for (node, own) in nodes.iter_mut().zip(children) {
@@ -315,7 +327,7 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
     nodes.push(json!({ "name": scene.name, "children": tops }));
 
     let mut root = json!({
-        "asset": { "version": "2.0", "generator": "Bhippi OS" },
+        "asset": { "version": "2.0" },
         "scene": 0, "scenes": [{ "name": scene.name, "nodes": [top] }],
         "nodes": nodes, "meshes": meshes, "accessors": accessors, "bufferViews": bin.views,
         "buffers": [{ "byteLength": bin.bytes.len() }],
@@ -336,10 +348,11 @@ pub fn write_scene(scene: &Scene) -> Result<Vec<u8>, String> {
     pack(&root, &bin.bytes)
 }
 
-fn slots(m: &SceneMaterial) -> [Option<usize>; 5] {
+fn slots(m: &SceneMaterial) -> [Option<usize>; 6] {
     [
         m.base_color_texture,
         m.metal_rough_texture,
+        m.clearcoat_texture,
         m.normal_texture,
         m.occlusion_texture,
         m.emissive_texture,
@@ -365,27 +378,35 @@ fn material(
         m.flakes,
         m.flake_size,
         m.wear_uv,
+        m.base_color_uv,
+        m.metal_rough_uv,
     ];
-    if numbers.iter().chain(&m.base_color).chain(&m.emissive).any(|v| !v.is_finite()) {
+    let paint = m.paint.iter().flatten();
+    if numbers.iter().chain(&m.base_color).chain(&m.emissive).chain(paint).any(|v| !v.is_finite()) {
         return Err(format!("material `{}` has a value that is not a number", m.name));
     }
     let picture = |t: usize| json!({ "index": place[t] });
+    // A picture with a measure of its own.
+    let mut scaled = |t: usize, by: f32| {
+        let mut out = picture(t);
+        if (by - 1.0).abs() > 1e-9 {
+            let s = short(by);
+            out["extensions"] = json!({ "KHR_texture_transform": { "scale": [s, s] } });
+            used.insert("KHR_texture_transform".into(), Value::Null);
+        }
+        out
+    };
     let mut pbr = json!({
         "baseColorFactor": shorts(m.base_color),
         "metallicFactor": short(m.metallic), "roughnessFactor": short(m.roughness),
     });
     if let Some(t) = m.base_color_texture {
-        pbr["baseColorTexture"] = picture(t);
-        if (m.base_color_uv - 1.0).abs() > 1e-9 {
-            let s = short(m.base_color_uv);
-            pbr["baseColorTexture"]["extensions"] =
-                json!({ "KHR_texture_transform": { "scale": [s, s] } });
-            used.insert("KHR_texture_transform".into(), Value::Null);
-        }
+        pbr["baseColorTexture"] = scaled(t, m.base_color_uv);
     }
     if let Some(t) = m.metal_rough_texture {
-        pbr["metallicRoughnessTexture"] = picture(t);
+        pbr["metallicRoughnessTexture"] = scaled(t, m.metal_rough_uv);
     }
+    let coat = m.clearcoat_texture.map(|t| scaled(t, m.metal_rough_uv));
     let mut out = json!({ "name": m.name, "pbrMetallicRoughness": pbr });
     if let Some(t) = m.normal_texture {
         out["normalTexture"] = picture(t);
@@ -413,13 +434,14 @@ fn material(
         }
     }
     if m.clearcoat > 0.0 {
-        more.insert(
-            "KHR_materials_clearcoat".into(),
-            json!({
-                "clearcoatFactor": short(m.clearcoat),
-                "clearcoatRoughnessFactor": short(m.clearcoat_roughness),
-            }),
-        );
+        let mut out = json!({
+            "clearcoatFactor": short(m.clearcoat),
+            "clearcoatRoughnessFactor": short(m.clearcoat_roughness),
+        });
+        if let Some(t) = coat {
+            out["clearcoatTexture"] = t;
+        }
+        more.insert("KHR_materials_clearcoat".into(), out);
     }
     if (m.ior - 1.5).abs() > 1e-6 {
         more.insert("KHR_materials_ior".into(), json!({ "ior": short(m.ior) }));
@@ -446,16 +468,19 @@ fn material(
         out["doubleSided"] = json!(true);
     }
     let plain = m.surface == "none" && m.flakes <= 0.0 && (m.wear_uv - 1.0).abs() <= 1e-9;
-    if !plain || m.lamp.is_some() {
+    if !plain || m.lamp.is_some() || m.paint.is_some() {
         let mut own = json!({ "surface": m.surface, "wear_uv": short(m.wear_uv) });
         if m.flakes > 0.0 {
             own["flakes"] = short(m.flakes);
             own["flake_size_mm"] = short((m.flake_size * 1e7).round() / 1e4);
         }
+        if let Some(c) = m.paint {
+            own["paint"] = shorts(c);
+        }
         if let Some(l) = &m.lamp {
             own["lamp"] = lamp(&format!("material `{}`", m.name), l)?;
         }
-        out["extras"] = json!({ "bhippi": own });
+        out["extras"] = json!({ "dynamic": own });
     }
     Ok(out)
 }
@@ -679,14 +704,14 @@ mod tests {
     fn lamps_are_written_as_the_contract_says() {
         let file = json_of(&write_scene(&vehicle()).unwrap());
         assert_eq!(
-            file["materials"][1]["extras"]["bhippi"],
+            file["materials"][1]["extras"]["dynamic"],
             json!({ "surface": "none", "wear_uv": 1.0, "lamp": {
                 "side": "left", "day": [6.0, 5.8, 5.5], "turn": [9.0, 2.9, 0.18] } })
         );
-        assert!(file["materials"][0]["extras"]["bhippi"].get("lamp").is_none());
+        assert!(file["materials"][0]["extras"]["dynamic"].get("lamp").is_none());
         assert_eq!(
             file["nodes"][0]["extras"],
-            json!({ "bhippi": { "lights": [
+            json!({ "dynamic": { "lights": [
                 { "kind": "beam", "group": "beam", "p": [[0.71, 0.66, 2.05]], "r": 0.027,
                   "dir": [0.05, 0.0, 1.0] },
                 { "kind": "strip", "group": "turn", "p": [[0.62, 0.7, 2.1], [0.8, 0.72, 1.98]],

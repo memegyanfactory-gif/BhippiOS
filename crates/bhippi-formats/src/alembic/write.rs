@@ -268,8 +268,10 @@ pub fn write_scene(scene: &AbcScene) -> Result<Vec<u8>, WriteError> {
     if frames > 1 {
         samplings.extend(sampling(frames as u32, scene.fps, scene.start));
     }
-    let about =
-        format!("FramesPerTimeUnit={:.6};_ai_Application=Bhippi OS;_ai_Description=", scene.fps);
+    let about = format!(
+        "FramesPerTimeUnit={:.6};_ai_Application=Alembic writer;_ai_Description=",
+        scene.fps
+    );
     let root = [
         out.data(&0i32.to_le_bytes()),
         // The library version whose layout this follows (1.7.1, as Blender's files).

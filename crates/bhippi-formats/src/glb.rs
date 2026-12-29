@@ -126,7 +126,7 @@ pub fn write_bound(asset: &GlbAsset, skin: &Binding) -> Result<Vec<u8>, String> 
     }));
 
     let mut root = json!({
-        "asset": { "version": "2.0", "generator": "Bhippi OS" },
+        "asset": { "version": "2.0" },
         "scene": 0,
         "scenes": [{ "nodes": [0] }],
         "nodes": [{ "name": asset.name, "mesh": 0 }],
@@ -334,7 +334,7 @@ pub fn write_rigged(
         return Err("there are no parts".into());
     }
     let mut root = json!({
-        "asset": { "version": "2.0", "generator": "Bhippi OS" }, "scene": 0,
+        "asset": { "version": "2.0" }, "scene": 0,
         "samplers": [{ "magFilter": 9729, "minFilter": 9987 }],
     });
     let mut lists: [Vec<serde_json::Value>; 7] = Default::default();

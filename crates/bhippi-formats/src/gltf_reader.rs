@@ -443,6 +443,13 @@ fn lamp(of: &Value) -> Option<Lamp> {
     (!all.is_empty()).then_some(all)
 }
 
+/// What a file says about lamps, moving parts, wear: under `dynamic`, in
+/// older files under the maker's name.
+fn dynamic(of: &Value) -> &Value {
+    let all = &of["extras"];
+    if all["dynamic"].is_object() { &all["dynamic"] } else { &all["bhippi"] }
+}
+
 /// Where light leaves the lamps of a node that stands at `world`.
 fn lights(node: &Value, bone: usize, world: &M4) -> Vec<LampLight> {
     let read = |l: &Value| {
@@ -464,12 +471,12 @@ fn lights(node: &Value, bone: usize, world: &M4) -> Vec<LampLight> {
             node: Some(bone),
         })
     };
-    arr(&node["extras"]["bhippi"], "lights").iter().filter_map(read).collect()
+    arr(dynamic(node), "lights").iter().filter_map(read).collect()
 }
 
 /// How a node moves by itself. The file has the axis in the parent's ways.
 fn movement(node: &Value, bone: usize, local: &M4) -> Option<Move> {
-    let own = &node["extras"]["bhippi"]["move"];
+    let own = &dynamic(node)["move"];
     let kind = MoveKind::named(own["kind"].as_str()?)?;
     let way: [f32; 3] = floats(own, "axis", [0.0; 3]);
     let axis = [0, 1, 2].map(|k| (0..3).map(|i| local[k][i] * way[i]).sum::<f32>());
@@ -492,7 +499,7 @@ fn views(node: &Value, bone: usize, world: &M4) -> Vec<Viewpoint> {
         let name = v["n"].as_str().unwrap_or_default().to_string();
         (at != to).then_some(Viewpoint { name, at, to, node: bone })
     };
-    arr(&node["extras"]["bhippi"], "views").iter().filter_map(read).collect()
+    arr(dynamic(node), "views").iter().filter_map(read).collect()
 }
 
 /// The image a texture shows: its own source, else one from an image
@@ -552,7 +559,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         let (clearcoat, clearcoat_roughness) = clear_coat(m);
         let strength = glow_strength(m);
         // What docs/vehicles/CONTRACT.md adds.
-        let own = &m["extras"]["bhippi"];
+        let own = dynamic(m);
         let wear_uv = num(own, "wear_uv", 1.0);
         // What else lies on this surface keeps its place when only the
         // colour is laid down more often; otherwise all go along.
@@ -1226,10 +1233,19 @@ mod tests {
         assert_eq!(glass(&bare), (0.0, 1.5));
     }
 
+    #[test]
+    fn older_files_keep_their_lamps_and_moving_parts() {
+        let new = serde_json::json!({ "extras": { "dynamic": { "wear_uv": 1.0 } } });
+        let old = serde_json::json!({ "extras": { "bhippi": { "wear_uv": 1.0 } } });
+        assert_eq!(dynamic(&new)["wear_uv"], 1.0);
+        assert_eq!(dynamic(&old)["wear_uv"], 1.0);
+        assert!(dynamic(&serde_json::json!({})).is_null());
+    }
+
     /// The axis of a part is given in its parent's ways and kept in its own.
     #[test]
     fn a_turned_part_moves_about_its_own_axis() {
-        let node = |of: Value| serde_json::json!({ "name": "door", "extras": { "bhippi": { "move": of } } });
+        let node = |of: Value| serde_json::json!({ "name": "door", "extras": { "dynamic": { "move": of } } });
         // A quarter turn about Y: its own X runs back along the parent's Z.
         let half = std::f32::consts::FRAC_1_SQRT_2;
         let local = pose::trs([1.0, 2.0, 3.0], [0.0, half, 0.0, half], [2.0; 3]);
