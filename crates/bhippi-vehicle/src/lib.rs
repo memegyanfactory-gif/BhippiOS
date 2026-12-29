@@ -1269,16 +1269,23 @@ fn moving(
     Ok(())
 }
 
-/// Whether words of the livery lie on this piece, seen from the side.
+/// Whether words of the livery lie on this piece or on its other one: seen
+/// from the side, from above or from below.
 fn lettered(spec: &Spec, g: &Geo, at: V) -> bool {
-    let words = spec.livery.iter().filter(|l| {
-        !l.text.is_empty() && !l.under && matches!(l.v, None | Some(spec::Side::S))
-    });
+    let words = spec.livery.iter().filter(|l| !l.text.is_empty());
     words.into_iter().any(|l| {
         let half = l.h * 0.4 * l.text.chars().count() as f64;
-        g.p.iter().any(|p| {
+        let side = !l.under && matches!(l.v, None | Some(spec::Side::S));
+        let flat = l.under || l.v == Some(spec::Side::T);
+        g.p.iter().zip(&g.n).any(|(p, n)| {
             let p = *p + at;
-            (p.z - l.at[0]).abs() < half && (p.y - l.at[1]).abs() < l.h * 0.5
+            if side {
+                (p.z - l.at[0]).abs() < half && (p.y - l.at[1]).abs() < l.h * 0.5
+            } else {
+                flat && if l.under { n.y < -0.35 } else { n.y > 0.35 }
+                    && (p.x.abs() - l.at[0].abs()).abs() < half
+                    && (p.z - l.at[1]).abs() < l.h * 0.5
+            }
         })
     })
 }

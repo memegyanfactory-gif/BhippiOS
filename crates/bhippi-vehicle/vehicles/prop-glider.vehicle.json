@@ -105,7 +105,9 @@
     {
       "i": "pit", "kind": "glider", "seats": [[0, 0.555, 1.02]], "wide": 0.225, "floor": 0.115, "wall": 0.32, "dash": [0.7, 0.17, 0.4],
       "ends": [2.1, 0.3], "taper": 0.55, "tail": 0.95, "stick": "stick", "hud": false, "m": "fabric", "trim": "tone2", "m2": "tone6", "on": "body"
-    }
+    },
+    {"i": "light", "kind": "strobe", "at": [0, 1.6, -3.475], "dir": [0, 0, 1], "size": [0.035, 0.1, 0.03]},
+    {"i": "light", "kind": "beacon", "at": [0, 0.5808, -1.4], "dir": [0, -1, 0], "size": [0.08, 0.055, 0.045]}
   ],
   "parts": [
     {"t": "box", "at": [0, 0.8, 0.27], "size": [0.4, 0.33, 0.015], "r": 0.004, "m": "tone5"},
