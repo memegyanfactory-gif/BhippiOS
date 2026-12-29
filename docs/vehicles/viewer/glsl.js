@@ -226,13 +226,13 @@ float dent(vec3 q,int i,out vec3 g,out vec3 way){
   // ---- the car
   S.carV = NOISE + DENT + `
 layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;
-uniform mat4 uVP,uAnim;uniform sampler2D tBake;uniform float uMirror,uSoft;
-out vec3 vP,vNo,vW;out vec4 vU;out vec4 vE;
+uniform mat4 uVP,uAnim;uniform sampler2D tBake,tLean,tRoom;uniform float uMirror,uSoft;
+out vec3 vP,vNo,vW,vM,vR;out vec4 vU;out vec4 vE;
 void main(){
  vec3 q=aP;
  if(uSoft>.5)for(int i=0;i<int(uDentN);i++){vec3 g,w;float h=dent(aP,i,g,w);q+=w*h;}
  vec4 w=uAnim*vec4(q,1.);vP=aP;vNo=aN.xyz;vW=w.xyz;vU=aU;
- vE=texelFetch(tBake,ivec2(gl_VertexID&1023,gl_VertexID>>10),0);
+ ivec2 i=ivec2(gl_VertexID&1023,gl_VertexID>>10);vE=texelFetch(tBake,i,0);vM=texelFetch(tLean,i,0).xyz;vR=texelFetch(tRoom,i,0).rgb;
  w.y*=uMirror;gl_Position=uVP*w;}`;
   S.depthV = NOISE + DENT + `
 layout(location=0)in vec3 aP;uniform mat4 uVP,uAnim;uniform float uSoft;
@@ -278,10 +278,10 @@ float openTo(float nv,float ao,float r){return clamp(pow(nv+ao,exp2(-16.*r-1.))-
 `;
 
   S.carF = NOISE + DENT + LIGHT + `
-in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;
+in vec3 vP,vNo,vW,vM,vR;in vec4 vU;in vec4 vE;out vec4 o;
 uniform vec4 uM[8];uniform mat4 uAnim;
 uniform sampler2D tBase,tMR,tNor,tGuide,tEmi,tWear,tDetail,tSlope,tPeel;
-uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock;uniform int uMode;uniform float uSoft,uCheap,uPass;
+uniform vec4 uLevel,uMore,uPearl,uDome,uHouse,uLock,uInner;uniform vec3 uPane;uniform int uMode;uniform float uSoft,uCheap,uPass,uIn,uShow;
 const float TILE=1./.62;
 vec2 setOf(float k){return k>1.5?vU.zw:vU.xy;}
 vec4 tri(sampler2D t,vec3 p,vec3 w){vec4 c=vec4(0);if(w.x>.02)c+=texture(t,p.zy,-1.)*w.x;if(w.y>.02)c+=texture(t,p.xz,-1.)*w.y;if(w.z>.02)c+=texture(t,p.xy,-1.)*w.z;return c;}
@@ -292,6 +292,11 @@ vec3 slope(vec4 x,vec4 y,vec4 z,vec3 w,bool drops){
 vec3 lean(vec3 n,vec3 g){return normalize(n-(g-n*dot(g,n)));}
 mat3 frame(vec3 n,vec3 p,vec2 t){vec3 a=dFdx(p),b=dFdy(p);vec2 c=dFdx(t),d=dFdy(t);vec3 e=cross(b,n),f=cross(n,a),T=e*c.x+f*d.x,B=e*c.y+f*d.y;
  float k=inversesqrt(max(max(dot(T,T),dot(B,B)),1e-20));return mat3(T*k,B*k,n);}
+// What the cabin shows in the direction R: its own walls, and through the
+// windows a little of what is outside.
+vec3 within(vec3 R,vec3 E,vec3 M,float r,float open_){
+ float m=length(M)+1e-5,l=max(dot(E,vec3(.2126,.7152,.0722)),1e-5),s=dot(M,R)/m;vec3 far=E/l*m*(1.3+3.*max(s,0.))/(4.*PI);
+ vec3 near=mix(uInner.rgb,around(vW,R,r)*uPane,clamp(open_*1.6,0.,1.)*smoothstep(-.1,.7,s));return mix(near,far,smoothstep(.12,.5,r));}
 // One sheet of flakes: which way the one here leans, and how much of it shows.
 vec4 flakeAt(vec2 p,int sheet,float lone){ivec2 c=ivec2(floor(p));vec3 r=rnd(ivec3(c,sheet));vec2 f=p-vec2(c)-.5-(r.xy-.5)*.42;
  float s=.27+.21*r.z,e=max(fwidth(p.x)+fwidth(p.y),.02);vec3 q=rnd(ivec3(c,sheet+57));
@@ -323,7 +328,7 @@ void main(){
  vec4 map=surf>.5?texture(tWear,wuv):vec4(0);
  float f0=uM[4].x;vec3 emit=uM[2].rgb;if(uM[6].x>.5)emit*=texture(tEmi,setOf(uM[6].x)).rgb;
  // Lamps: 1 strips and bulbs, 2 indicators, 5 what glows inside a projector.
- float kind=uM[2].w,on=kind==3.?1.:kind==2.?uMore.z:uMore.y;emit*=on;
+ float kind=uM[2].w,on=kind==3.||uIn>.5?uShow:kind==2.?uMore.z:uMore.y;emit*=on;
  vec3 F0=mix(vec3(f0),base.rgb,metal),diff=base.rgb*(1.-metal);
  if(kind>0.&&kind!=3.&&uMode!=1){float facing=clamp(abs(dot(n,V)),0.,1.);
   if(kind==5.){diff=vec3(.006,.009,.014);F0=vec3(.20,.245,.32);rough=.12;metal=0.;emit*=mix(.35,1.7,facing*facing*facing);}
@@ -336,7 +341,7 @@ void main(){
   // Coloured glass lets its own colour through and swallows the others; dark
   // glass only takes light away.
   if(uM[6].y>.5){float m=max(base.r,max(base.g,base.b)),a=base.a,body=smoothstep(.06,.30,m);vec3 hue=max(base.rgb/max(m,1e-3),vec3(.004));
-   T=pow(hue,vec3(a*mix(.5,2.2,body)))*(1.-a*(1.-pow(m,.4545)*body));
+   T=pow(hue,vec3(a*mix(.13,2.2,body)))*(1.-a*(1.-pow(m,.4545)*body));
    diff=base.rgb*a*mix(1.,.05,body*(1.-min(hue.r,min(hue.g,hue.b))));}
   else{T=base.rgb*uM[4].y;diff=vec3(0);}}
  // Which way the pictures of wear are laid on.
@@ -423,17 +428,20 @@ void main(){
  // ---- light
  float nv=clamp(abs(dot(N,V)),1e-3,1.),ncv=clamp(abs(dot(Nc,V)),1e-3,1.);
  rough=clamp(rough,.03,1.);coatR=clamp(coatR,.015,1.);
+ bool in_=uIn>.5;if(!gl_FrontFacing&&uInner.w>.5&&!glass)in_=true;
  vec3 E=vE.rgb*min(1.,occ/max(open_,.05));
- vec3 e1=shE(N),e0=shE(Ng);E*=clamp((e1+.02)/(e0+.02),vec3(.35),vec3(2.2));
- if(uDome.w>0.&&surf<.5){vec3 l=uDome.xyz-vP;float d=dot(l,l);l/=sqrt(d);E+=vec3(1.,.95,.88)*uDome.w*(max(dot(n,l),0.)*.75+.25)/(d*.8+.30)*occ;ao=max(ao,.4);}
+ // Light has a side it comes from: slopes that face it get more.
+ {float a=max(dot(vM,n0),1e-5),b=max(dot(vM,n),0.);E*=clamp((b+.05*a)/(a*1.05),.2,2.4);}
+ vec3 M=vM;if(uDome.w>0.){vec3 l=normalize(uDome.xyz-vP),e=vR*uDome.w;E+=e*clamp((max(dot(l,n),0.)+.12)/(max(dot(l,n0),0.)+.12),.3,2.2)*occ;M+=l*dot(e,vec3(.2126,.7152,.0722));}
+ if(in_&&uIn<.5){E=uInner.rgb*31.4*(.8+.35*N.y);M=vec3(0.,dot(E,vec3(.25)),0.);open_=.1;}
  float seen=0.;vec3 L=uSun;float nl=dot(N,L),ng=dot(Ng,L);
- if(uSunS.w>.5&&(ng>0.||nl>0.))seen=sunSeen(vW,Ng)*smoothstep(-.02,.06,ng);
+ if(uSunS.w>.5&&(ng>0.||nl>0.))seen=sunSeen(vW,Ng)*smoothstep(-.02,.06,ng)*(in_?uPane.g:1.);
  float cf=(.04+.96*pow(1.-ncv,5.))*coat;
  float so=openTo(nv,ao,rough),sc=openTo(ncv,ao,coatR);
  // What reflects below the horizon of the smooth surface is not there.
  vec3 col=diff*(E+uSunC*max(nl,0.)*seen)/PI;
  vec3 R=reflect(-V,N);vec2 ab=dfg(nv,rough);vec3 spec=F0*ab.x+ab.y;
- vec3 lobe=around(vW,normalize(mix(R,N,rough*rough*.5)),rough);
+ vec3 lobe=in_?within(R,E,M,rough,open_):around(vW,normalize(mix(R,N,rough*rough*.5)),rough);if(in_)so=1.;
  vec3 H=normalize(L+V);
  // Flakes: small mirrors under the lacquer, each leaning its own way.
  if(flakes>.01&&paint&&uCheap<.5){
@@ -461,7 +469,7 @@ void main(){
  if(coat>.001){
   float through=(1.-cf)*(1.-.09*coat);col*=through;
   vec3 Rc=reflect(-V,Nc);vec2 cb=dfg(ncv,coatR);
-  col+=around(vW,Rc,coatR)*(.04*cb.x+cb.y)*coat*sc;
+  col+=(in_?within(Rc,E,M,coatR,open_):around(vW,Rc,coatR)*sc)*(.04*cb.x+cb.y)*coat;
   float cl=dot(Nc,L);if(seen>0.&&cl>0.){float a=max(coatR*coatR,.0022);a*=a;float nh=max(dot(Nc,H),0.),vh=max(dot(V,H),0.);
    col+=min(uSunC*seen*cl*(.04+.96*pow(1.-vh,5.))*ggx(nh,max(a,1e-5))*smith(ncv,cl,a)*coat,vec3(60.));}
  }
@@ -469,7 +477,8 @@ void main(){
   float F=f0+(1.-f0)*pow(1.-nv,5.);F=2.*F/(1.+F);
   if(uPass<1.5){o=vec4(T*(1.-F)*(1.-cover),1.);return;}
   // Light it gives back; what lies on it is lit like anything else.
-  vec3 r=around(vW,R,rough)*F*so*(1.-cover);
+  // From the inside a window shows the cabin, faintly.
+  vec3 r=(uInner.w>0.&&dot(R,uDome.xyz-vW)>0.?mix(around(vW,R,rough)*so,uInner.rgb,uInner.w):around(vW,R,rough)*so)*F*(1.-cover);
   if(seen>0.&&nl>0.){float a=max(rough*rough,.003);a*=a;r+=min(uSunC*seen*nl*F*ggx(max(dot(N,H),0.),a)*smith(nv,nl,a),vec3(60.))*(1.-cover);}
   o=vec4(r+diff*(E+uSunC*max(nl,0.)*seen)/PI,0.);return;}
  // Alpha: the light a place gives by itself. Only that spreads a glow.
@@ -549,22 +558,47 @@ void main(){
  o=vec4(max(c,0.),0.);}`;
 
   // The car upside down, for the floor to show. Alpha keeps how high it is.
-  S.mirrorF = S.carF.replace('in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;', 'in vec3 vP,vNo,vW;in vec4 vU;in vec4 vE;out vec4 o;').replace('o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}', 'o=vec4(max(col,0.),clamp(vW.y,0.,1.));}');
+  S.mirrorF = S.carF.replace('o=vec4(max(col,0.),max(emit.r,max(emit.g,emit.b)));}', 'o=vec4(max(col,0.),clamp(vW.y,0.,1.));}');
 
-  // ---- light worked out once for each vehicle: see light.js
-  // Every pixel of the picture is one point of the vehicle.
-  S.bakeF = `uniform sampler2D tPos,tDir;
-uniform mat4 uL;uniform vec3 uD,uC;uniform vec4 uFloorR,uFloorA2;uniform vec3 uFloorE0,uSunC;uniform float uDown,uW,uSunY;
-uniform sampler2DShadow tShade;uniform sampler2D tFloorE;out vec4 o;
-void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz,p=texelFetch(tPos,i,0).xyz;float c=dot(n,uD);if(c<=0.)discard;
- vec3 q=(uL*vec4(p+n*.007+uD*.006,1.)).xyz;float v=textureLod(tShade,vec3(q.xy,q.z-.0004),0.);vec3 l=uC;
- if(uDown>.5){float t=max(p.y,0.)/max(-uD.y,.02);vec2 h=p.xz+uD.xz*t,f=(h-uFloorR.xy)/uFloorR.zw*.5+.5;vec2 e=abs(f-.5)*2.;float k=smoothstep(1.,.86,max(e.x,e.y));
-  vec4 s=mix(vec4(uFloorE0,1.),textureLod(tFloorE,clamp(f,0.,1.),2.),k);l=uFloorA2.rgb/3.14159*(s.rgb+uSunC*uSunY*s.a)*uW*mix(1.,uFloorA2.w,smoothstep(3.,14.,length(h)));}
- o=vec4(l*c*v,v*c*uW/3.14159);}`;
-  S.bakeFloorF = `in vec2 vT;out vec4 o;uniform mat4 uL;uniform vec4 uFloorR;uniform vec3 uC;uniform float uOnlySun,uDy;uniform sampler2DShadow tShade;
-void main(){vec2 p=(vT*2.-1.)*uFloorR.zw+uFloorR.xy;vec3 q=(uL*vec4(p.x,.002,p.y,1.)).xyz;float v=1.;
- if(all(greaterThan(q.xy,vec2(0)))&&all(lessThan(q.xy,vec2(1))))v=textureLod(tShade,vec3(q.xy,min(q.z,1.)-.0006),0.);
- o=uOnlySun>.5?vec4(0,0,0,uC.x*v):vec4(uC*uDy*v,0.);}`;
+  // ---- light worked out once for each vehicle, by rays (tree.js). Every
+  // pixel of these pictures is one point of the vehicle.
+  const POINT = `
+uniform sampler2D tPos,tDir;uniform vec3 uD,uC;uniform float uW;
+const float PI=3.14159265;
+float lum(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+`;
+  // Straight from the sky (0), from the sun (1), from the lit floor (2): how
+  // much, from which side, and what the sun alone gives.
+  S.bakeF = BV.TREE + POINT + `
+layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;
+uniform sampler2D tFloorE;uniform vec4 uFloorR,uFloorA2;uniform vec3 uFloorE0,uSunC;uniform float uSunY;uniform int uKind;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec3 p=texelFetch(tPos,i,0).xyz;
+ float t=max(p.y,0.)/max(-uD.y,.02);Hit h;vec3 tint;if(meet(p+n*.0065+uD*.005,uD,uKind==2?t:1e9,true,h,tint))discard;
+ o0=o1=o2=vec4(0);if(uKind==1){o2=vec4(tint*c*uC.x,0.);return;}
+ vec3 l=uC;
+ if(uKind==2){vec2 g=p.xz+uD.xz*t,f=(g-uFloorR.xy)/uFloorR.zw*.5+.5;vec2 e=abs(f-.5)*2.;float k=smoothstep(1.,.86,max(e.x,e.y));
+  vec4 s=mix(vec4(uFloorE0,1.),textureLod(tFloorE,clamp(f,0.,1.),2.),k);l=uFloorA2.rgb/PI*(s.rgb+uSunC*uSunY*s.a)*uW*mix(1.,uFloorA2.w,smoothstep(3.,14.,length(g)));}
+ l*=tint;o0=vec4(l*c,c*uW/PI);o1=vec4(uD*lum(l),0.);}`;
+  // From the lamp in the roof: `uD` is a place on it.
+  S.bakeRoomF = BV.TREE + POINT + `out vec4 o;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz,p=texelFetch(tPos,i,0).xyz,q=uD-p;float t=length(q);q/=t;float c=dot(n,q);if(c<=.001||q.y<=0.||t>4.)discard;
+ Hit h;vec3 tint;if(meet(p+n*.0065+q*.005,q,t-.003,true,h,tint))discard;o=vec4(uC*tint*c*(q.y*.7+.3)/max(t*t,.012),0.);}`;
+  // From everything the vehicle itself shows in one direction.
+  S.bounceF = BV.TREE + POINT + `
+layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;uniform sampler2D tSkinA,tSkinB;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(tDir,i,0).xyz;float c=dot(n,uD);if(c<=.001)discard;vec3 p=texelFetch(tPos,i,0).xyz;
+ Hit h;vec3 tint;if(!meet(p+n*.0065+uD*.005,uD,1e9,false,h,tint)||h.back)discard;
+ vec3 k=vec3(1.-h.b.x-h.b.y,h.b),a=vec3(0),b=vec3(0);for(int j=0;j<3;j++){ivec2 q=ivec2(h.v[j]&1023,h.v[j]>>10);a+=texelFetch(tSkinA,q,0).rgb*k[j];b+=texelFetch(tSkinB,q,0).rgb*k[j];}
+ a*=tint;b*=tint;o0=vec4(a*c*uW,0.);o1=vec4(uD*lum(a)*uW,0.);o2=vec4(b*c*uW,0.);}`;
+  // What each point gives back of all the light it has so far.
+  S.skinF = `layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;uniform sampler2D tAlb,tE0,tE1,tX0,tR0,tR1,tTree;uniform ivec2 uTree;uniform vec3 uSunC;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tAlb,i,0);int m=uTree.y+int(a.a*255.+.5)*4;a.rgb*=texelFetch(tTree,ivec2(m&2047,m>>11),0).rgb/3.14159265;
+ o0=vec4(a.rgb*(texelFetch(tE0,i,0).rgb+texelFetch(tE1,i,0).rgb+uSunC*texelFetch(tX0,i,0).rgb),0.);o1=vec4(a.rgb*(texelFetch(tR0,i,0).rgb+texelFetch(tR1,i,0).rgb),0.);}`;
+  S.sumF = `layout(location=0)out vec4 o0;layout(location=1)out vec4 o1;layout(location=2)out vec4 o2;uniform sampler2D tE0,tE1,tM0,tM1,tR0,tR1;
+void main(){ivec2 i=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(tE0,i,0);o0=vec4(a.rgb+texelFetch(tE1,i,0).rgb,a.a);o1=vec4(texelFetch(tM0,i,0).rgb+texelFetch(tM1,i,0).rgb,0.);o2=vec4(texelFetch(tR0,i,0).rgb+texelFetch(tR1,i,0).rgb,0.);}`;
+  S.bakeFloorF = BV.TREE + `in vec2 vT;out vec4 o;uniform vec4 uFloorR;uniform vec3 uC,uD;uniform float uOnlySun;
+void main(){vec2 p=(vT*2.-1.)*uFloorR.zw+uFloorR.xy;Hit h;vec3 tint;if(meet(vec3(p.x,.0015,p.y),uD,1e9,true,h,tint))discard;
+ o=uOnlySun>.5?vec4(0,0,0,uC.x*dot(tint,vec3(.3333))):vec4(uC*uD.y*tint,0.);}`;
 
   // ---- marks painted into the wear map (SHADING.md, "Marks")
   S.markV = `layout(location=0)in vec3 aP;layout(location=1)in vec4 aN;layout(location=2)in vec4 aU;

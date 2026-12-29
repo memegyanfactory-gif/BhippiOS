@@ -134,8 +134,15 @@ def shots(jobs, w=1600, h=900, angle='d3d11' if os.name == 'nt' else 'default', 
         try:
             p.wait(5)
         except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait(5)
+            # Its helpers go with it, also on a busy computer.
+            if os.name == 'nt':
+                subprocess.run(['taskkill', '/F', '/T', '/PID', str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                p.kill()
+            try:
+                p.wait(20)
+            except subprocess.TimeoutExpired:
+                pass
         for _ in range(20):
             shutil.rmtree(home, ignore_errors=True)
             if not os.path.exists(home):
