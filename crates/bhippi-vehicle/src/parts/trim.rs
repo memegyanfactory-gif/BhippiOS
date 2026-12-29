@@ -794,9 +794,10 @@ pub(crate) fn printed(
 /// A disc, or a ring from the first radius to the second, whose points `put`
 /// lays where they belong.
 pub(crate) fn decal(r: [f64; 2], m: Mat, put: &dyn Fn([f64; 2]) -> V) -> Geo {
-    let around = ((r[1] * TAU / 0.018).ceil() as usize).clamp(24, 160).next_multiple_of(4);
+    // Fine enough to follow a crease that it lies over.
+    let around = ((r[1] * TAU / 0.009).ceil() as usize).clamp(24, 200).next_multiple_of(4);
     if r[0] > 0.0 {
-        let across = (((r[1] - r[0]) / 0.03).ceil() as usize).max(1);
+        let across = (((r[1] - r[0]) / 0.012).ceil() as usize).max(1);
         return grid(around, across, m, |i, j| {
             let (s, c) = (i as f64 / around as f64 * TAU).sin_cos();
             let far = mix(r[0], r[1], j as f64 / across as f64);

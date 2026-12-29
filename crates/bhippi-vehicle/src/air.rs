@@ -916,9 +916,10 @@ pub struct Pit {
     pub m: String,
     pub m2: String,
     pub trim: String,
-    /// How wide it still is at its front end, and how far the hood over the
-    /// panel rises.
+    /// How wide it still is at its front end, behind its last seat, and how
+    /// far the hood over the panel rises.
     pub taper: f64,
+    pub tail: f64,
     pub rise: f64,
 }
 
@@ -940,6 +941,7 @@ impl Default for Pit {
             m2: "tone6".into(),
             trim: "tone2".into(),
             taper: 0.6,
+            tail: 1.0,
             rise: 0.03,
         }
     }

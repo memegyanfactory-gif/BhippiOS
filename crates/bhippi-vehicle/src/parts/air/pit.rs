@@ -463,7 +463,9 @@ pub(crate) fn pit(p: &Pit) -> Result<Geo, String> {
 fn half_at(p: &Pit, z: f64, rows: &[Row]) -> f64 {
         let from = rows[0].mid.z + p.dash[0] * 0.6;
         let t = ((z - from) / (p.ends[0] - from).max(1e-6)).clamp(0.0, 1.0);
-        p.wide * mix(1.0, p.taper, t)
+        let last = rows[rows.len() - 1].mid.z - 0.15;
+        let back = smooth(0.0, 1.0, ((last - z) / (last - p.ends[1]).max(1e-6)).clamp(0.0, 1.0));
+        p.wide * mix(1.0, p.taper, t) * mix(1.0, p.tail, back)
 }
 
 impl Pits<'_> {

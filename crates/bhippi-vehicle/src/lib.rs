@@ -707,7 +707,11 @@ fn shape_of(shop: &Shop, spec: &Spec, p: &Part) -> Result<Geo, String> {
             };
             sea::hull(s, &look)?
         }
-        Part::House(h) => pair(house::house(h, &m)?, h.both),
+        Part::House(h) => {
+            let (mut g, rooms) = house::house(h, &m)?;
+            g.add(rooms);
+            pair(g, h.both)
+        }
         Part::Along { parts, p, v: side, on, n, step, lin, up, both } => {
             let places = trim::stands(shop, p, *side, on.as_deref(), [*n as f64, *step], *lin, *up)?;
             pair(copies(shop, spec, parts, &places, 1.0, *both)?, *both)
@@ -1016,6 +1020,7 @@ fn moving(
         let mut place = Shop::new(&own)?;
         let sides = seams::fit(&mut place, &own)?;
         let mut w = assemble(&place, &own, &sides)?;
+        w.geo.add(std::mem::take(&mut w.rooms));
         w.geo = w.geo.turned([0.0, yaw, 0.0]);
         let moved = |p: &[f32; 3]| (turned(V::of32(*p), [0.0, yaw, 0.0]) + at).f32();
         for l in place.lights.take() {
@@ -1027,6 +1032,7 @@ fn moving(
         let own = Spec { parts: n.parts.clone(), ..spec.clone() };
         let own = Spec { panels: Vec::new(), join: Vec::new(), nodes: Vec::new(), ..own };
         let mut w = assemble(shop, &own, &[])?;
+        w.geo.add(std::mem::take(&mut w.rooms));
         w.geo = w.geo.at(-at);
         w
     };
@@ -1277,6 +1283,8 @@ struct Work {
     solid: u32,
     /// Panels that belong to something that moves.
     taken: BTreeMap<String, Skin>,
+    /// What is inside of deckhouses one can look into.
+    rooms: Geo,
 }
 
 /// Panels, what lies behind their gaps, and parts.
@@ -1369,6 +1377,7 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
     // Letters and strips lie so close that they would only smear the shade
     // on the metal under them.
     let mut thin = Geo::default();
+    let mut rooms = Geo::default();
     let count_parts = std::env::var_os("COUNT").is_some();
     let mut lamps: Vec<Lit> = Vec::new();
     for (i, p) in spec.parts.iter().enumerate() {
@@ -1386,7 +1395,16 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
             thin.add(part(shop, spec, &edge).map_err(|e| format!("part {i}: {e}"))?);
         }
         let p = &p;
-        let g = part(shop, spec, p).map_err(|e| format!("part {i}: {e}"))?;
+        let g = match p {
+            // Rooms are no part of the skin: nothing weathers there.
+            Part::House(h) if h.rows.iter().any(|r| r.open) => {
+                let (g, inner) = house::house(h, &trim::mat)
+                    .map_err(|e| format!("part {i}: {e}"))?;
+                rooms.add(if h.both { inner.both() } else { inner });
+                if h.both { g.both() } else { g }
+            }
+            _ => part(shop, spec, p).map_err(|e| format!("part {i}: {e}"))?,
+        };
         lit(p, &g, &mut lamps);
         if count_parts {
             println!(
@@ -1405,22 +1423,28 @@ fn assemble(shop: &Shop, spec: &Spec, sides: &[Sides]) -> Result<Work, String> {
     cluster(&lamps, &mut shop.lights.borrow_mut());
     let solid = body.islands();
     body.add(thin);
-    Ok(Work { geo: body, solid, taken: away })
+    Ok(Work { geo: body, solid, taken: away, rooms })
 }
 
 /// Models a vehicle.
 pub fn make(spec: &Spec) -> Result<Vehicle, String> {
+    make_at(spec, 4096)
+}
+
+/// The same with pictures of at most so many pixels a side.
+pub fn make_at(spec: &Spec, most: u32) -> Result<Vehicle, String> {
+    let most = most.clamp(256, 8192);
     let spec = &air::expanded(&warp::stretched(spec))?;
     let mut shop = Shop::new(spec)?;
     let sides = seams::fit(&mut shop, spec)?;
     let shop = shop;
-    let Work { geo, solid, mut taken } = assemble(&shop, spec, &sides)?;
+    let Work { geo, solid, mut taken, rooms } = assemble(&shop, spec, &sides)?;
     let mut pieces = vec![Piece { name: "body".into(), geo, solid, ..Piece::default() }];
     for n in &spec.nodes {
         moving(&shop, spec, n, &mut taken, &mut pieces)
             .map_err(|e| format!("node {}: {e}", n.n))?;
     }
-    let mut indoors = Geo::default();
+    let mut indoors = rooms;
     for (i, p) in spec.inside.iter().enumerate() {
         indoors.add(part(&shop, spec, p).map_err(|e| format!("inside {i}: {e}"))?);
     }
@@ -1496,7 +1520,7 @@ pub fn make(spec: &Spec) -> Result<Vehicle, String> {
             ..Piece::default()
         });
     }
-    let mut made = finish(spec, pieces)?;
+    let mut made = finish(spec, pieces, most)?;
     made.facts.lights = shop.lights.take();
     made.scene.lights = (made.facts.lights.iter())
         .map(|l| SceneLight { kind: l.kind, group: l.group, p: l.p.clone(), r: l.r, dir: l.dir })
@@ -1588,7 +1612,7 @@ fn smokes(spec: &Spec, pieces: &[Piece]) -> Vec<(V, V, f64)> {
 }
 
 /// Unwraps, bakes, and puts the file's lists together.
-fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
+fn finish(spec: &Spec, mut pieces: Vec<Piece>, most: u32) -> Result<Vehicle, String> {
     // Nothing without a size.
     for p in &mut pieces {
         let g = &mut p.geo;
@@ -1659,12 +1683,13 @@ fn finish(spec: &Spec, mut pieces: Vec<Piece>) -> Result<Vehicle, String> {
         m if m > 40.0 => 4096,
         m if m > 5.0 => 2048,
         _ => 1024,
-    };
+    }
+    .min(most as usize);
     let mut guide = bake::Picture::new(size);
     let livery = bake::Livery::new(&spec.livery)?;
     let painted = spec.livery.iter().any(|l| l.m.is_empty());
     let long = (hi.x - lo.x).max(hi.z - lo.z);
-    let fine = if metres > 2.5 { 4096 } else { 2048 };
+    let fine = if metres > 2.5 { 4096 } else { 2048 }.min(most as usize);
     let ways = wear::Ways::new(spec, long, metres / fine as f64, &smokes(spec, &pieces))?;
     let mut color = bake::Picture::new(if painted || !ways.none { fine } else { 1 });
     let mut skin: Vec<([[f64; 2]; 3], [V; 3], [V; 3], Mat)> = Vec::new();

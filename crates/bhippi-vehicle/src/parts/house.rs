@@ -165,9 +165,12 @@ fn door(w: f64, h: f64, m: Mat) -> Geo {
     g
 }
 
-pub(crate) fn house(s: &House, mat: Mats<'_>) -> Result<Geo, String> {
+/// The house, and by itself what is indoors: linings, floors and ceilings of
+/// rooms one can look into.
+pub(crate) fn house(s: &House, mat: Mats<'_>) -> Result<(Geo, Geo), String> {
     let c = corners(s)?;
     let mut g = Geo::default();
+    let mut rooms = Geo::default();
     // Things that are there many times share their place in the unwrap.
     let mut known: Vec<Option<u32>> = vec![None; s.rows.len()];
     let levels = s.levels.max(1);
@@ -175,10 +178,12 @@ pub(crate) fn house(s: &House, mat: Mats<'_>) -> Result<Geo, String> {
         return Err("a house of more than 40 storeys".into());
     }
     for level in 0..levels {
-        let one = storey(s, &c, level, level + 1 == levels, &mut g, &mut known, mat)?;
+        let last = level + 1 == levels;
+        let one = storey(s, &c, level, last, [&mut g, &mut rooms], &mut known, mat)?;
         g.add(one);
     }
-    Ok(g.turned(s.rot).at(V::of(s.at)))
+    let put = |g: Geo| g.turned(s.rot).at(V::of(s.at));
+    Ok((put(g), put(rooms)))
 }
 
 fn storey(
@@ -186,7 +191,7 @@ fn storey(
     c: &[[f64; 3]],
     level: usize,
     top_one: bool,
-    out: &mut Geo,
+    [out, rooms]: [&mut Geo; 2],
     known: &mut [Option<u32>],
     mat: Mats<'_>,
 ) -> Result<Geo, String> {
@@ -325,16 +330,18 @@ fn storey(
     if cut.contains(&true) {
         let lining = mat(if s.lining.is_empty() { &s.m } else { &s.lining })?;
         for (w, holes) in walls.iter().zip(&open).filter(|(_, o)| !o.is_empty()) {
-            g.add(pierced(w, s.h, holes, [m, lining], s.thick, mat)?);
+            let (wall, inner) = pierced(w, s.h, holes, [m, lining], s.thick, mat)?;
+            g.add(wall);
+            rooms.add(inner);
         }
         let mut lined = whole(lining, s.thick);
         lined.keep(|i| !cut[parts[i % round].0]);
         if !lined.q.is_empty() {
-            g.add(lined.flipped().shaded(25.0));
+            rooms.add(lined.flipped().shaded(25.0));
         }
-        let under = mesh::cap_of(&even(&base), mat(&s.floor)?).facing(Y);
-        g.add(under.shaded(25.0).at(Y * 0.012));
-        g.add(mesh::cap_of(&even(&top), lining).facing(-Y).shaded(25.0).at(Y * -0.02));
+        let under = flat(&base, mat(&s.floor)?).facing(Y);
+        rooms.add(under.shaded(25.0).at(Y * 0.012));
+        rooms.add(flat(&top, lining).facing(-Y).shaded(25.0).at(Y * -0.02));
     }
     // The roof: a slab that may stick out, its edge a little round.
     let roof = mat(if s.roof.is_empty() { &s.m } else { &s.roof })?;
@@ -452,7 +459,7 @@ fn pierced(
     [m, lining]: [Mat; 2],
     thick: f64,
     mat: Mats<'_>,
-) -> Result<Geo, String> {
+) -> Result<(Geo, Geo), String> {
     let sorted = |mut l: Vec<f64>| {
         l.sort_by(f64::total_cmp);
         l.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
@@ -475,12 +482,13 @@ fn pierced(
         holes.iter().any(|(a, b, _)| x > a[0] && x < a[1] && y > b[0] && y < b[1])
     };
     let wide = xs.len() - 1;
-    let mut g = Geo::default();
-    for (deep, m, d) in [(0.0, m, w.out), (thick, lining, -w.out)] {
+    let side = |deep: f64, m: Mat, d: V| {
         let mut side = mesh::grid(wide, ys.len() - 1, m, |i, j| at(xs[i], ys[j], deep));
         side.keep(|k| !free(k % wide, k / wide));
-        g.add(side.facing(d).shaded(20.0));
-    }
+        side.facing(d).shaded(20.0)
+    };
+    let mut g = side(0.0, m, w.out);
+    let inner = side(thick, lining, -w.out);
     for (a, b, r) in holes {
         let ring = |deep: f64, in_: f64| {
             let [x0, x1] = [a[0] + in_, a[1] - in_];
@@ -503,5 +511,5 @@ fn pierced(
         let pane = mesh::cap_of(&ring(thick * 0.46, f * 0.5), mat(&r.m)?);
         g.add(pane.facing(w.out).shaded(20.0));
     }
-    Ok(g)
+    Ok((g, inner))
 }
